@@ -1,6 +1,7 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
+import { isInternalAdminAccount } from "@/lib/admin-internal-accounts";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 export const MAPC_WINDOW_DAYS = 30;
@@ -48,16 +49,8 @@ export type SubscriptionNorthStar = {
 
 type BillingCohort = "monthly" | "annual";
 
-function exactEmailDomain(email: string): string {
-  const normalized = email.trim().toLowerCase();
-  const separator = normalized.lastIndexOf("@");
-  return separator > 0 ? normalized.slice(separator + 1) : "";
-}
-
 export function isInternalNorthStarAccount(user: Pick<NorthStarUserEvidence, "email" | "role">): boolean {
-  return user.role === "ADMIN"
-    || user.email.trim().toLowerCase() === "duckyhero@gmail.com"
-    || exactEmailDomain(user.email) === "aoacademy.co";
+  return isInternalAdminAccount(user);
 }
 
 /**

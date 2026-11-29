@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { collectInternalUserIds } from "./admin-internal-accounts";
 
 /** Safety cap for window ToolCallAudit reads on /admin/insights (retention is 90 days + poll-throttled). */
 export const MCP_AUDIT_WINDOW_ROW_CAP = 100_000;
@@ -77,13 +78,7 @@ export type McpUsageQuoteJobRow = {
 };
 
 export function buildInternalOrAdminUserIds(users: ReadonlyArray<McpUsageUserFact>): Set<string> {
-  const excluded = new Set<string>();
-  for (const user of users) {
-    if (user.role === "ADMIN" || (user.email ?? "").toLowerCase().includes("@aoacademy")) {
-      excluded.add(user.id);
-    }
-  }
-  return excluded;
+  return collectInternalUserIds(users);
 }
 
 export function isNotReadyAuditResponse(responseJson: string | null | undefined): boolean {
