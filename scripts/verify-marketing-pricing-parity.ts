@@ -20,6 +20,7 @@ assert.match(freeCapabilities, /ไม่ต้องสมัครหรือ
 assert.match(freeCapabilities, /ภาพประกอบจากคลัง/u, "Free explains the included automatic supporting visuals in plain Thai");
 
 const proCapabilities = canonicalPlanCapabilities("pro").join(" | ");
+assert.match(proCapabilities, /รับฟรี 50 เครดิตทุกเดือน/u, "Pro highlights canonical 50 monthly free credits");
 assert.match(proCapabilities, /ทุกอย่างใน Free/u, "Pro explicitly inherits Free capabilities");
 assert.match(proCapabilities, /ช่วยคิดและเขียนสคริปต์ได้ไม่จำกัด/u, "Pro includes unlimited AI-assisted scripts");
 assert.match(proCapabilities, /บันทึกข้อมูลแบรนด์ได้สูงสุด 5 แบรนด์/u, "Pro exposes the enforced five-profile cap");
@@ -28,6 +29,7 @@ assert.match(proCapabilities, /สร้างและเลือกภาพ�
 assert.match(proCapabilities, /ภาพ AI 2 เครดิต\/ภาพ/u, "Pro discloses the canonical Hero AI Image credit cost");
 
 const businessCapabilities = canonicalPlanCapabilities("business").join(" | ");
+assert.match(businessCapabilities, /รับฟรี 150 เครดิตทุกเดือน/u, "Business highlights canonical 150 monthly free credits");
 assert.match(businessCapabilities, /ทุกอย่างใน Pro/u, "Business explicitly inherits Pro capabilities");
 assert.match(businessCapabilities, /บันทึกข้อมูลแบรนด์ได้ไม่จำกัด/u, "Business exposes unlimited brand profiles");
 

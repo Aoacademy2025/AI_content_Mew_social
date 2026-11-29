@@ -5,7 +5,7 @@ import {
   minutesPerMonthForPlan,
   storageDaysForPlan,
 } from "@/lib/plan-limits";
-import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
+import { HERO_AI_IMAGE_CREDITS, MONTHLY_GRANT } from "@/lib/credit-costs";
 
 export type MarketingTierKey = "free" | "pro" | "business";
 
@@ -32,17 +32,21 @@ export function canonicalPlanCapabilities(tier: MarketingTierKey): string[] {
   }
 
   if (tier === "pro") {
+    const proFreeImages = Math.floor(MONTHLY_GRANT.PRO / HERO_AI_IMAGE_CREDITS);
     return [
-      "ทุกอย่างใน Free — รวม AI พร้อมใช้ ซับไทย และภาพประกอบอัตโนมัติ",
+      `รับฟรี ${MONTHLY_GRANT.PRO} เครดิตทุกเดือน (สร้างภาพ AI ฟรี ${proFreeImages} ภาพ) · ส่งออกคมชัด 1080p ไม่มีลายน้ำ`,
       `ช่วยคิดและเขียนสคริปต์ได้ไม่จำกัด · บันทึกข้อมูลแบรนด์ได้สูงสุด ${limits.brandProfiles} แบรนด์`,
       "คุมภาพทุกฉากให้ตรงกับแบรนด์ของคุณ",
       `สร้างและเลือกภาพประกอบให้อัตโนมัติ · ใช้ภาพจากคลัง ภาพถ่าย หรือภาพที่สร้างด้วย AI (ภาพ AI ${HERO_AI_IMAGE_CREDITS} เครดิต/ภาพ)`,
+      "ทุกอย่างใน Free — รวม AI พร้อมใช้ ซับไทย และภาพประกอบอัตโนมัติ",
     ];
   }
 
+  const businessFreeImages = Math.floor(MONTHLY_GRANT.BUSINESS / HERO_AI_IMAGE_CREDITS);
   return [
-    "ทุกอย่างใน Pro — รวมการเขียนสคริปต์ คุมภาพตามแบรนด์ สร้างภาพ และเลือกภาพประกอบอัตโนมัติ",
+    `รับฟรี ${MONTHLY_GRANT.BUSINESS} เครดิตทุกเดือน (สร้างภาพ AI ฟรี ${businessFreeImages} ภาพ) · ส่งออกคมชัด 1080p ไม่มีลายน้ำ`,
     "บันทึกข้อมูลแบรนด์ได้ไม่จำกัด สำหรับหลายแบรนด์หรือหลายลูกค้า",
+    "ทุกอย่างใน Pro — รวมการเขียนสคริปต์ คุมภาพตามแบรนด์ สร้างภาพ และเลือกภาพประกอบอัตโนมัติ",
   ];
 }
 
@@ -81,13 +85,20 @@ export function marketingPlanFeatures(
   tier: MarketingTierKey,
   minuteQuotaEnabled: boolean,
 ): string[] {
+  const capabilities = canonicalPlanCapabilities(tier);
+  const facts = corePlanFacts(tier, minuteQuotaEnabled);
+  if (tier === "free") {
+    return [...facts, ...capabilities];
+  }
   return [
-    ...canonicalPlanCapabilities(tier),
-    ...corePlanFacts(tier, minuteQuotaEnabled),
+    capabilities[0],
+    ...facts,
+    ...capabilities.slice(1),
   ];
 }
 
 const CORE_FACT_PATTERNS = [
+  /^รับฟรี\s+\d+\s*เครดิต/u,
   /^ทดลอง\s+PRO\b/iu,
   /^หลังทดลอง\s*:/u,
   /^ทุกอย่างใน\s+FREE\b/iu,
