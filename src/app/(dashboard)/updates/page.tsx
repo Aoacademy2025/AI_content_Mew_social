@@ -286,6 +286,17 @@ export default function UpdatesPage() {
                       <time className="shrink-0 text-xs text-slate-500">{formatDate(update.publishedAt)}</time>
                     </div>
 
+                    {update.imageUrl && (
+                      <div className="mt-4 overflow-hidden rounded-lg border border-white/10 bg-[#09090E]">
+                        <img
+                          src={update.imageUrl}
+                          alt={update.title}
+                          loading="lazy"
+                          className="block w-full h-auto"
+                        />
+                      </div>
+                    )}
+
                     {update.body && (
                       <div className="mt-4 whitespace-pre-wrap rounded-md border border-white/10 bg-black/20 p-3 text-sm leading-relaxed text-slate-300">
                         {update.body}

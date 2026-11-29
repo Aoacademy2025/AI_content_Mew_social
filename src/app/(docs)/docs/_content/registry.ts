@@ -1,22 +1,26 @@
 import type { DocEntry, DocMeta } from "./types";
 import * as gettingStarted from "./getting-started";
-import * as setupApiKeys from "./setup-api-keys";
+import * as brandKit from "./brand-kit";
 import * as heroScript from "./hero-script";
 import * as createVideo from "./create-video";
 import * as subtitles from "./subtitles";
 import * as avatar from "./avatar";
+import * as mcpAgent from "./mcp-agent";
 import * as minutesCredits from "./minutes-credits";
+import * as setupApiKeys from "./setup-api-keys";
 import * as troubleshooting from "./troubleshooting";
 
 // เพิ่มหัวข้อใหม่ = import ที่นี่ แล้วใส่ใน modules[]
 const modules = [
   gettingStarted,
-  setupApiKeys,
+  brandKit,
   heroScript,
   createVideo,
   subtitles,
   avatar,
+  mcpAgent,
   minutesCredits,
+  setupApiKeys,
   troubleshooting,
 ];
 

@@ -480,6 +480,7 @@ jobs:
           npm run verify:story-director
           npm run verify:hero-ops-wave1
           npm run verify:settings-credits-northstar
+          npm run verify:docs-and-updates
 
       - name: Build
         run: npm run build

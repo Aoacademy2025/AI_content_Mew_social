@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getDoc, docs } from "../_content/registry";
 
 export function generateStaticParams() {
@@ -7,16 +9,66 @@ export function generateStaticParams() {
 
 export default async function DocPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const entry = getDoc(slug);
-  if (!entry) notFound();
-  const { Component, meta } = entry;
+  const idx = docs.findIndex((d) => d.meta.slug === slug);
+  if (idx === -1) notFound();
+  const { Component, meta } = docs[idx];
+  const prev = idx > 0 ? docs[idx - 1].meta : null;
+  const next = idx < docs.length - 1 ? docs[idx + 1].meta : null;
+
   return (
-    <article className="space-y-5">
-      <header>
-        <p className="eyebrow mb-1.5">{meta.category}</p>
-        <h1 className="text-2xl font-bold" style={{ color: "var(--ui-text-primary)", fontFamily: "'Bai Jamjuree', sans-serif" }}>{meta.title}</h1>
+    <article className="space-y-6">
+      <header className="space-y-1.5">
+        <p className="eyebrow">{meta.category}</p>
+        <h1
+          className="text-2xl md:text-3xl font-bold tracking-tight"
+          style={{ color: "var(--ui-text-primary)", fontFamily: "'Bai Jamjuree', sans-serif" }}
+        >
+          {meta.title}
+        </h1>
+        <p className="text-[13.5px]" style={{ color: "var(--ui-text-muted)" }}>
+          {meta.summary}
+        </p>
       </header>
+
       <Component />
+
+      {(prev || next) && (
+        <nav
+          aria-label="เปลี่ยนบทคู่มือ"
+          className="grid gap-3 pt-4 border-t sm:grid-cols-2"
+          style={{ borderColor: "var(--ui-divider)" }}
+        >
+          {prev ? (
+            <Link
+              href={`/docs/${prev.slug}`}
+              className="premium-card premium-card-interactive flex items-center gap-3 p-4"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0 text-violet-300" />
+              <div className="min-w-0">
+                <p className="text-[11px]" style={{ color: "var(--ui-text-muted)" }}>บทก่อนหน้า</p>
+                <p className="text-[13.5px] font-bold truncate" style={{ color: "var(--ui-text-primary)" }}>
+                  {prev.title}
+                </p>
+              </div>
+            </Link>
+          ) : <div />}
+
+          {next ? (
+            <Link
+              href={`/docs/${next.slug}`}
+              className="premium-card premium-card-interactive flex items-center justify-end gap-3 p-4 text-right"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px]" style={{ color: "var(--ui-text-muted)" }}>บทถัดไป</p>
+                <p className="text-[13.5px] font-bold truncate" style={{ color: "var(--ui-text-primary)" }}>
+                  {next.title}
+                </p>
+              </div>
+              <ArrowRight className="h-4 w-4 shrink-0 text-violet-300" />
+            </Link>
+          ) : <div />}
+        </nav>
+      )}
     </article>
   );
 }
