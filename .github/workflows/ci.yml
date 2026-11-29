@@ -481,6 +481,7 @@ jobs:
           npm run verify:hero-ops-wave1
           npm run verify:settings-credits-northstar
           npm run verify:docs-and-updates
+          npm run verify:pricing-northstar
 
       - name: Build
         run: npm run build

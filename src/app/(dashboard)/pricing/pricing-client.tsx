@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  AlertCircle, ArrowRight, Check, ChevronDown, Crown, Loader2,
-  ShieldCheck, Building2, Zap, Tag, Clock,
+  AlertCircle, ArrowRight, Check, ChevronDown, CreditCard, Crown, Loader2,
+  QrCode, ShieldCheck, Sparkles, Building2, Zap, Tag, Clock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -69,16 +69,43 @@ type Me = {
   minutesLimit?: number;
 } | null;
 
-const TIER_META: { key: PlanKey; cfgKey: keyof PlanConfig; icon: React.ElementType; highlight?: boolean }[] = [
-  { key: "FREE", cfgKey: "free", icon: Zap },
-  { key: "PRO", cfgKey: "pro", icon: Crown, highlight: true },
-  { key: "BUSINESS", cfgKey: "business", icon: Building2 },
+const TIER_META: {
+  key: PlanKey;
+  cfgKey: keyof PlanConfig;
+  icon: React.ElementType;
+  highlight?: boolean;
+  orderClass: string;
+}[] = [
+  { key: "FREE", cfgKey: "free", icon: Zap, orderClass: "order-3 md:order-1" },
+  { key: "PRO", cfgKey: "pro", icon: Crown, highlight: true, orderClass: "order-1 md:order-2" },
+  { key: "BUSINESS", cfgKey: "business", icon: Building2, orderClass: "order-2 md:order-3" },
 ];
 
 const FAQS = [
-  { q: "รายปีจ่ายครั้งเดียว ตัดเงินอัตโนมัติไหม?", a: "ถ้าเลือก PromptPay = จ่ายครั้งเดียว ใช้ได้ 1 ปี ไม่ตัดอัตโนมัติ · ถ้าเลือกบัตร = ต่ออัตโนมัติ ยกเลิกได้จาก billing portal" },
-  { q: "ยกเลิก / เปลี่ยนแผนได้ไหม?", a: "ได้ จัดการได้จากหน้า Settings → Billing ใช้งานต่อได้จนจบรอบที่จ่ายไว้" },
-  { q: "จ่ายเงินยังไง?", a: "บัตรเครดิต/เดบิต หรือ PromptPay (สแกนจ่าย)" },
+  {
+    q: "จ่ายด้วย PromptPay ต่างจากบัตรเครดิต/เดบิตยังไง?",
+    a: "เลือกสแกน PromptPay QR ผ่านแอปธนาคารไทยได้ทันที (ทั้งแบบ 30 วัน หรือรายปี 1 ปี) คิดเงินครั้งเดียว ไม่ตัดเงินอัตโนมัติ เมื่อใกล้ครบกำหนดค่อยกดต่ออายุเองได้ · ส่วนบัตรเครดิต/เดบิตจะต่ออายุให้อัตโนมัติเพื่อความต่อเนื่อง และกดยกเลิกเองได้ทุกเมื่อ",
+  },
+  {
+    q: "ราคาผู้ก่อตั้ง (รายปีลด 50%) คิดเงินยังไง?",
+    a: "เมื่อสลับเป็นแบบรายปีในช่วงสิทธิ์ 100 ที่นั่งแรก ระบบลดราคาให้ 50% จากราคารายปีปกติทันทีโดยไม่ต้องกรอกโค้ด (เช่น แพ็ก Pro เฉลี่ยเพียงเดือนละ ฿250) เลือกจ่ายได้ทั้งสแกน PromptPay QR ครั้งเดียว หรือตัดบัตรรายปี",
+  },
+  {
+    q: "สมัครตอนยังเหลือวันทดลองฟรี 7 วัน วันทดลองที่เหลือจะหายไหม?",
+    a: "ไม่หายค่ะ ระบบจะเก็บวันทดลองที่เหลือไว้ให้ครบ แล้วเริ่มนับรอบแพ็กเกจใหม่ต่อให้อัตโนมัติ อัปเกรดตอนนี้เพื่อปลดล็อกโควตาและรับเครดิตฟรีรายเดือนได้ทันทีโดยไม่เสียวันฟรี",
+  },
+  {
+    q: "เครดิตฟรีที่ได้ทุกเดือน (50 / 150 เครดิต) ต่างจากแพ็กเติมเครดิตยังไง?",
+    a: "แพ็ก Pro รับฟรี 50 เครดิตทุกเดือน (สร้างภาพ AI ได้ฟรี 25 ภาพ) และ Business รับฟรี 150 เครดิตทุกเดือน (75 ภาพ) โดยรีเซ็ตใหม่ทุกรอบเดือน · ส่วนเครดิตที่ซื้อเติมเพิ่มจะไม่มีวันหมดอายุ เก็บสะสมไว้ใช้ข้ามเดือนได้เรื่อยๆ โดยระบบจะหักเครดิตแถมรายเดือนให้ก่อนเสมอ",
+  },
+  {
+    q: "ยกเลิกหรือเปลี่ยนแพ็กเกจเองได้ไหม?",
+    a: "ได้ทุกเมื่อค่ะ จัดการได้ด้วยตัวเองที่หน้า ตั้งค่า → แพ็กเกจ & เครดิต หลังยกเลิกการต่ออายุอัตโนมัติแล้ว คุณยังใช้งานสิทธิ์เดิมต่อได้จนครบรอบที่ชำระไว้",
+  },
+  {
+    q: "สแกนจ่ายแล้วระบบเปิดสิทธิ์ให้ตอนไหน? มีใบเสร็จไหม?",
+    a: "ทันทีที่สแกน PromptPay QR หรือตัดบัตรสำเร็จ ระบบจะอัปเกรดแพ็กเกจและเติมเครดิตให้ภายในไม่กี่วินาที พร้อมบันทึกประวัติการชำระเงินและใบเสร็จออนไลน์ให้ดาวน์โหลดได้ในหน้า ตั้งค่า → แพ็กเกจ & เครดิต",
+  },
 ];
 
 export function PricingClient({
@@ -572,7 +599,7 @@ export function PricingClient({
 
       {/* personalized status band */}
       {userChecked && currentPlan && (
-        <div className="ve-card mx-auto mb-8 max-w-3xl overflow-hidden rounded-[18px] p-5" style={{ borderColor: "hsl(258 90% 66% / .22)" }}>
+        <div className="ve-card mx-auto mb-4 max-w-3xl overflow-hidden rounded-[18px] p-4 sm:p-5" style={{ borderColor: "hsl(258 90% 66% / .22)" }}>
           {onTrial ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -580,26 +607,30 @@ export function PricingClient({
                   <Clock className="h-4 w-4" style={{ color: "#FBBF24" }} strokeWidth={2.5} aria-hidden />
                   ทดลอง PRO เหลือ <span style={{ color: "#FBBF24" }}>{daysLeft} วัน</span>
                 </span>
-                {me?.minuteQuota
-                  ? ((me.minutesLimit ?? 0) > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {me.minutesUsed}/{me.minutesLimit} นาทีเดือนนี้</span>)
-                  : (usageLimit > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {usageCount}/{usageLimit} คลิปเดือนนี้</span>)}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {me?.minuteQuota
+                    ? ((me.minutesLimit ?? 0) > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {me.minutesUsed}/{me.minutesLimit} นาทีช่วงทดลอง</span>)
+                    : (usageLimit > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {usageCount}/{usageLimit} คลิปเดือนนี้</span>)}
+                  <a
+                    href="#plan-pro"
+                    className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold md:hidden"
+                    style={{ background: VIOLET_TILE_BG, border: `1px solid ${VIOLET_TILE_BORDER}`, color: VIOLET_LIGHT }}
+                  >
+                    เลือกแพ็ก Pro ↓
+                  </a>
+                </div>
               </div>
               {(me?.minuteQuota ? (me.minutesLimit ?? 0) > 0 : usageLimit > 0) && (
-                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--ui-divider)" }}>
+                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--ui-divider)" }}>
                   <div className="h-full rounded-full" style={{ width: `${usagePct}%`, background: VIOLET_GRAD }} />
                 </div>
               )}
-              {me?.minuteQuota && (
-                <p className="mt-2 text-[13px] font-semibold" style={{ color: "#FBBF24" }}>
-                  โควต้าทดลอง: 15 นาที ใน 7 วัน
-                </p>
-              )}
               <p className="mt-2 text-[13px] leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
-                หลังหมดทดลองจะกลับเป็น Free — เหลือ <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "5 นาที/เดือน · ~5 คลิป" : "2 คลิป/เดือน"}</b> · เก็บวิดีโอ 3 วัน · ปิด Avatar / โคลนเสียง / ตัดต่อในเว็บ
-                <b style={{ color: VIOLET_LIGHT }}> อัปเกรดเพื่อใช้ต่อไม่สะดุด</b>
+                หลังหมดทดลองจะกลับเป็น Free — เหลือ <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "5 นาที/เดือน (สูงสุด 2 คลิป)" : "สูงสุด 2 คลิป/เดือน"}</b> · เก็บวิดีโอ 3 วัน · ไม่มีเครดิตสร้างภาพ AI รายเดือน
+                <b style={{ color: VIOLET_LIGHT }}> · อัปเกรด Pro รับ 80 นาที + ฟรี 50 เครดิตทุกเดือน</b>
               </p>
               {preserveTrialOnConvert && (
-                <p className="mt-2 text-[13px] font-semibold" style={{ color: "#34D399" }}>
+                <p className="mt-1.5 text-[13px] font-semibold" style={{ color: "#34D399" }}>
                   {PRESERVE_TRIAL_CONVERT_LINE}
                 </p>
               )}
@@ -608,17 +639,26 @@ export function PricingClient({
             <>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[15px] font-semibold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>คุณกำลังใช้แผน Free</span>
-                {me?.minuteQuota
-                  ? ((me.minutesLimit ?? 0) > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {me.minutesUsed}/{me.minutesLimit} นาทีเดือนนี้</span>)
-                  : (usageLimit > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {usageCount}/{usageLimit} คลิปเดือนนี้</span>)}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {me?.minuteQuota
+                    ? ((me.minutesLimit ?? 0) > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {me.minutesUsed}/{me.minutesLimit} นาทีเดือนนี้</span>)
+                    : (usageLimit > 0 && <span className="text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>ใช้ไป {usageCount}/{usageLimit} คลิปเดือนนี้</span>)}
+                  <a
+                    href="#plan-pro"
+                    className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12px] font-semibold md:hidden"
+                    style={{ background: VIOLET_TILE_BG, border: `1px solid ${VIOLET_TILE_BORDER}`, color: VIOLET_LIGHT }}
+                  >
+                    ดูแพ็ก Pro ↓
+                  </a>
+                </div>
               </div>
               {(me?.minuteQuota ? (me.minutesLimit ?? 0) > 0 : usageLimit > 0) && (
-                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--ui-divider)" }}>
+                <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full" style={{ background: "var(--ui-divider)" }}>
                   <div className="h-full rounded-full" style={{ width: `${usagePct}%`, background: VIOLET_GRAD }} />
                 </div>
               )}
-              <p className="mt-3 text-[13px] leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
-                อัปเกรด PRO ปลดล็อก <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "80 นาที/เดือน · ~80 คลิป" : "100 คลิป/เดือน"}</b> · AI Avatar · เสียงโคลน · ซับไวรัล · ตัดต่อในเว็บ
+              <p className="mt-2.5 text-[13px] leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
+                อัปเกรด Pro ปลดล็อก <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "80 นาที/เดือน (สูงสุด 100 คลิป)" : "สูงสุด 100 คลิป/เดือน"} + รับฟรี 50 เครดิตทุกเดือน</b> · ส่งออก 1080p ไม่มีลายน้ำ · ผู้กำกับตัดต่อ AI ครบชุด
               </p>
             </>
           ) : (
@@ -630,102 +670,168 @@ export function PricingClient({
                   ? ((me.minutesLimit ?? 0) > 0 && <span className="text-[13px] font-normal" style={{ color: "var(--ui-text-secondary)" }}>· ใช้ไป {me.minutesUsed}/{me.minutesLimit} นาที</span>)
                   : (usageLimit > 0 && <span className="text-[13px] font-normal" style={{ color: "var(--ui-text-secondary)" }}>· ใช้ไป {usageCount}/{usageLimit} คลิป</span>)}
               </span>
-              <Link href="/settings?tab=billing" className="text-[13px] font-medium transition-colors" style={{ color: VIOLET_LIGHT }}>จัดการบิล →</Link>
+              <Link href="/settings?tab=billing" className="text-[13px] font-medium transition-colors" style={{ color: VIOLET_LIGHT }}>จัดการแผน &amp; เครดิต →</Link>
             </div>
           )}
         </div>
       )}
 
-      {/* founding — semantic amber (promo urgency), not the house accent */}
+      {/* founding — interactive pill so clicking it switches immediately to annual */}
       {founding?.active && !appliedCoupon && (
-        <p className="mb-5 text-center text-sm font-semibold" style={{ color: "#FBBF24" }}>
-          🔥 ราคาผู้ก่อตั้ง — รายปีลด {founding.percentOff}% · เหลือ {founding.remaining}/{founding.total} ที่นั่ง
-        </p>
+        <div className="mb-3 flex justify-center px-2">
+          {!yearly ? (
+            <button
+              type="button"
+              onClick={() => setPeriod("annual")}
+              className="inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-center text-[13px] font-semibold transition hover:brightness-110"
+              style={{
+                background: "rgba(251,191,36,.10)",
+                border: "1px solid rgba(251,191,36,.35)",
+                color: "#FBBF24",
+              }}
+            >
+              <span>🔥 ราคาผู้ก่อตั้ง — รายปีลด {founding.percentOff}% · เหลือ {founding.remaining}/{founding.total} ที่นั่ง</span>
+              <span className="underline">แตะดูราคารายปี →</span>
+            </button>
+          ) : (
+            <p
+              className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-center text-[13px] font-semibold"
+              style={{
+                background: "rgba(52,211,153,.10)",
+                border: "1px solid rgba(52,211,153,.30)",
+                color: "#6EE7B7",
+              }}
+            >
+              🔥 เปิดใช้ราคาผู้ก่อตั้ง — รายปีลด {founding.percentOff}% แล้ว · เหลือ {founding.remaining}/{founding.total} ที่นั่ง
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* active coupon pill (shown near controls only when already applied) */}
+      {appliedCoupon && (
+        <div className="mb-3 flex justify-center">
+          <span className="inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-semibold" style={{ background: "rgba(52,211,153,.12)", border: "1px solid rgba(52,211,153,.3)", color: "#6EE7B7" }}>
+            ✓ ใช้โค้ด {appliedCoupon.code}{appliedCoupon.percentOff !== null ? ` ลด ${appliedCoupon.percentOff}%` : ""} แล้ว
+            <button className="underline opacity-80 hover:opacity-100" onClick={() => setAppliedCoupon(null)}>ลบ</button>
+          </span>
+        </div>
       )}
 
       {/* controls — clean cluster. Touch targets ≥44px tall (#334): min-h-11 + flex-wrap so
           this survives down to a 360px-wide viewport without clipping. */}
       <div className="mb-2 flex justify-center px-2">
         <div className="ve-card flex flex-wrap items-center justify-center gap-1 rounded-full p-1">
-          <button onClick={() => setPeriod("monthly")} className={cn("inline-flex min-h-11 items-center justify-center rounded-full px-5 py-2 text-sm font-semibold transition")} style={!yearly ? { background: VIOLET_GRAD, color: "#fff" } : { color: "var(--ui-text-muted)" }}>รายเดือน</button>
-          <button onClick={() => setPeriod("annual")} className={cn("inline-flex min-h-11 items-center justify-center rounded-full px-5 py-2 text-sm font-semibold transition")} style={yearly ? { background: VIOLET_GRAD, color: "#fff" } : { color: "var(--ui-text-muted)" }}>
-            รายปี <span className="ml-1.5 rounded-full px-1.5 py-0.5 text-[11px]" style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}>2 เดือนฟรี</span>
+          <button
+            type="button"
+            onClick={() => setPeriod("monthly")}
+            className={cn("inline-flex min-h-11 items-center justify-center rounded-full px-5 py-2 text-sm font-semibold transition")}
+            style={!yearly ? { background: VIOLET_GRAD, color: "#fff" } : { color: "var(--ui-text-muted)" }}
+          >
+            รายเดือน
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeriod("annual")}
+            className={cn("inline-flex min-h-11 items-center justify-center rounded-full px-5 py-2 text-sm font-semibold transition")}
+            style={yearly ? { background: VIOLET_GRAD, color: "#fff" } : { color: "var(--ui-text-muted)" }}
+          >
+            รายปี{" "}
+            <span
+              className="ml-1.5 rounded-full px-2 py-0.5 text-[11px] font-bold"
+              style={
+                founding?.active && !appliedCoupon
+                  ? { border: "1px solid rgba(251,191,36,.45)", background: "rgba(251,191,36,.15)", color: "#FDE68A" }
+                  : { border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG, color: VIOLET_LIGHT }
+              }
+            >
+              {founding?.active && !appliedCoupon ? `ลด ${founding.percentOff}%` : "2 เดือนฟรี"}
+            </span>
           </button>
         </div>
       </div>
 
       {yearly && (
-        <div className="mb-2 flex justify-center px-2">
-          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[13px]">
+        <div className="mb-4 flex flex-col items-center px-2">
+          <div className="ve-card inline-flex flex-wrap items-center justify-center gap-1 rounded-full p-1 text-[13px]">
             {/* #300: recurring-first order when the flag is on; today's PromptPay-first order otherwise. */}
             {(PRICING_DEFAULT_RECURRING ? (["card", "promptpay"] as const) : (["promptpay", "card"] as const)).map((m) => (
               <button
                 key={m}
+                type="button"
                 onClick={() => setMethod(m)}
-                className="inline-flex min-h-11 items-center justify-center rounded-full px-4 py-2 font-medium transition"
-                style={method === m ? { background: VIOLET_TILE_BG, color: VIOLET_LIGHT } : { color: "var(--ui-text-muted)" }}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-4 py-2 font-semibold transition"
+                style={
+                  method === m
+                    ? { background: VIOLET_TILE_BG, border: `1px solid ${VIOLET_TILE_BORDER}`, color: "#fff" }
+                    : { color: "var(--ui-text-secondary)" }
+                }
               >
+                {m === "promptpay" ? <QrCode className="h-4 w-4 shrink-0" style={{ color: "#34D399" }} aria-hidden /> : <CreditCard className="h-4 w-4 shrink-0" style={{ color: VIOLET_LIGHT }} aria-hidden />}
                 {m === "promptpay" ? "PromptPay · จ่ายครั้งเดียว" : "บัตร · ต่ออัตโนมัติ"}
               </button>
             ))}
           </div>
+          <p className="mt-1.5 text-center text-[12px]" style={{ color: "var(--ui-text-muted)" }}>
+            {method === "promptpay"
+              ? "สแกน QR ผ่านแอปธนาคารไทย · คิดเงินครั้งเดียว ไม่ตัดเงินอัตโนมัติ"
+              : "ไม่มีบัตรเครดิต? แตะเลือก PromptPay ด้านบนเพื่อสแกน QR แอปธนาคารได้เลย"}
+          </p>
         </div>
       )}
 
       {/* ADR 0066 — monthly PromptPay 30-day term, only when offered. Card is always first
           and always the default; no flag-based reordering (unlike the annual toggle above). */}
       {!yearly && monthlyToggleVisible && (
-        <div className="mb-2 flex justify-center px-2">
-          <div className="flex flex-wrap items-center justify-center gap-1.5 text-[13px]">
+        <div className="mb-4 flex flex-col items-center px-2">
+          <div className="ve-card inline-flex flex-wrap items-center justify-center gap-1 rounded-full p-1 text-[13px]">
             {(["card", "promptpay"] as const).map((m) => (
               <button
                 key={m}
+                type="button"
                 onClick={() => setMonthlyMethod(m)}
-                className="inline-flex min-h-11 items-center justify-center rounded-full px-4 py-2 font-medium transition"
-                style={monthlyMethod === m ? { background: VIOLET_TILE_BG, color: VIOLET_LIGHT } : { color: "var(--ui-text-muted)" }}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-4 py-2 font-semibold transition"
+                style={
+                  monthlyMethod === m
+                    ? { background: VIOLET_TILE_BG, border: `1px solid ${VIOLET_TILE_BORDER}`, color: "#fff" }
+                    : { color: "var(--ui-text-secondary)" }
+                }
               >
+                {m === "promptpay" ? <QrCode className="h-4 w-4 shrink-0" style={{ color: "#34D399" }} aria-hidden /> : <CreditCard className="h-4 w-4 shrink-0" style={{ color: VIOLET_LIGHT }} aria-hidden />}
                 {m === "promptpay" ? "PromptPay · 30 วัน" : "บัตร · ต่ออัตโนมัติ"}
               </button>
             ))}
           </div>
+          <p className="mt-1.5 text-center text-[12px]" style={{ color: "var(--ui-text-muted)" }}>
+            {monthlyMethod === "promptpay"
+              ? "สแกน QR ผ่านแอปธนาคารไทย · ใช้ได้ 30 วัน ไม่ตัดเงินอัตโนมัติ"
+              : "ไม่มีบัตรเครดิต? แตะเลือก PromptPay · 30 วัน ด้านบนเพื่อสแกน QR ได้ทันที"}
+          </p>
         </div>
       )}
 
-      {/* coupon (collapsed) */}
-      <div className="mb-8 flex flex-col items-center">
-        {appliedCoupon ? (
-          <span className="inline-flex items-center gap-2 text-xs" style={{ color: "#6EE7B7" }}>
-            ✓ ใช้โค้ด {appliedCoupon.code}{appliedCoupon.percentOff !== null ? ` ลด ${appliedCoupon.percentOff}%` : ""} แล้ว
-            <button className="underline opacity-80 hover:opacity-100" onClick={() => setAppliedCoupon(null)}>ลบ</button>
-          </span>
-        ) : showCoupon ? (
-          <div className="w-full max-w-md">
-            <CouponBox variant="inline" onDiscountApplied={(c) => setAppliedCoupon({ code: c.code, percentOff: c.percentOff })} />
-          </div>
-        ) : (
-          <button onClick={() => setShowCoupon(true)} className="inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition"
-            style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}>
-            <Tag className="h-4 w-4" strokeWidth={2.3} /> มีโค้ดส่วนลด? แตะกรอกที่นี่
-          </button>
-        )}
-      </div>
-
-      {/* tiers */}
-      <div className="grid gap-4 md:grid-cols-3">
-        {TIER_META.map(({ key, cfgKey, icon: Icon, highlight }) => {
+      {/* tiers — PRO first on mobile (order-1), classic FREE | PRO | BUSINESS on md+ */}
+      <div className="grid items-stretch gap-4 md:grid-cols-3">
+        {TIER_META.map(({ key, cfgKey, icon: Icon, highlight, orderClass }) => {
           const data = planConfig?.[cfgKey];
           const price = data?.price ?? (key === "PRO" ? 599 : key === "BUSINESS" ? 990 : 0);
           const features = [
             ...marketingPlanFeatures(cfgKey, minuteQuotaEnabled),
             ...supplementalPlanFeatures(data?.features ?? []),
           ];
+          const visibleLimit = key === "PRO" ? 5 : 5;
+          const visibleFeatures = features.slice(0, visibleLimit);
+          const moreFeatures = features.slice(visibleLimit);
           const name = data?.name ?? key;
           const tagline = data?.tagline ?? "";
-          const badge = key === "PRO" ? (data?.badge ?? "แนะนำ") : data?.badge ?? null;
+          const isPaid = key !== "FREE";
+          const pb = isPaid ? priceBlock(price, key) : null;
+          const badge = key === "PRO"
+            ? (yearly && founding?.active && !appliedCoupon ? `🔥 ลด ${founding.percentOff}% · แนะนำ` : (data?.badge ?? "แนะนำ"))
+            : (key === "BUSINESS" && yearly && founding?.active && !appliedCoupon ? `ลด ${founding.percentOff}%` : (data?.badge ?? null));
           // A trial user holds PRO but hasn't paid — they MUST still be able to subscribe, so the
           // PRO card is NOT treated as "current" for them (otherwise the button is disabled and
           // there is no way to convert a trial into a paid plan in-product).
-          const isPaid = key !== "FREE";
           const isTrialPlan = onTrial && key === "PRO";
           const cardMode = currentPlan && isPaid
               ? paidPlanCardMode({
@@ -749,7 +855,6 @@ export function PricingClient({
           const isRenewCurrent = cardMode === "renew";
           const isLoading = loading === key;
           const isSignedOut = userChecked && !currentPlan;
-          const pb = isPaid ? priceBlock(price, key) : null;
 
           const hasActiveSub = me?.subStatus === "active";
           const isFoundingConversion = !!currentPlan && isPaid && isFoundingAnnualConversionEligible({
@@ -772,126 +877,215 @@ export function PricingClient({
           const isTimedPlanCardWait = cardMode === "wait";
           const isDowngradeLocked = cardMode === "downgrade";
 
+          const ctaElement = !userChecked ? (
+            // Pre-load placeholder — avoids a CTA flash that could mis-route a click before we
+            // know who the user is (the FREE card used to flash "ใช้แผน Free" → /dashboard).
+            <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
+              <Loader2 className="h-4 w-4 animate-spin" />
+            </div>
+          ) : isPaid ? (
+            isFoundingConversion ? (
+              <button
+                onClick={() => handleFoundingAnnual(key as "PRO" | "BUSINESS")}
+                disabled={isLoading}
+                className={cn("inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed", !highlight && "ve-card ve-card-hover")}
+                style={highlight ? { background: VIOLET_GRAD, color: "#fff", boxShadow: GLOW } : { color: "var(--ui-text-primary)" }}
+              >
+                {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>เปลี่ยนเป็น Founding รายปี <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>}
+              </button>
+            ) : isPromptPayOverlap ? (
+              <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
+                PromptPay รายปีเริ่มได้หลังสมาชิกรายเดือนสิ้นสุด
+              </div>
+            ) : isTimedPlanCardWait ? (
+              <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
+                เริ่มบัตรได้หลังแพ็กเกจเดิมสิ้นสุด เพื่อรักษาวันคงเหลือ
+              </div>
+            ) : isCurrent ? (
+              <div className="ve-card inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-secondary)" }}><ShieldCheck className="h-4 w-4" strokeWidth={2.5} /> แผนปัจจุบัน</div>
+            ) : isManageViaPortal ? (
+              <Link href="/settings?tab=billing" className="ve-card ve-card-hover inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
+                จัดการแผนผ่านบิล <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
+              </Link>
+            ) : isDowngradeLocked ? (
+              <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>รวมอยู่ในแผนของคุณ</div>
+            ) : (
+              <button
+                onClick={() => handleUpgrade(key as "PRO" | "BUSINESS")}
+                disabled={isLoading}
+                className={cn("inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed",
+                  !highlight && "ve-card ve-card-hover")}
+                style={highlight ? { background: VIOLET_GRAD, color: "#fff", boxShadow: GLOW } : { color: "var(--ui-text-primary)" }}
+              >
+                {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (<>{isTrialPlan ? `สมัคร ${name} เลย` : isRenewCurrent ? `ซื้อ / ต่ออายุ ${name}` : isSignedOut ? `สมัครเพื่อใช้ ${name}` : `อัปเกรดเป็น ${name}`} <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>)}
+              </button>
+            )
+          ) : isCurrentTier ? (
+            <div className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold" style={{ border: "1px solid hsl(258 90% 66% / .2)", background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}><ShieldCheck className="h-4 w-4" strokeWidth={2.5} /> แผนปัจจุบัน</div>
+          ) : isSignedOut ? (
+            <Link href="/register" className="ve-card ve-card-hover inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
+              ทดลอง PRO ฟรี 7 วัน
+            </Link>
+          ) : hasActiveSub ? (
+            // FREE card for an active subscriber — the real "downgrade" is cancel-in-portal.
+            <Link href="/settings?tab=billing" className="ve-card ve-card-hover inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
+              จัดการ / ยกเลิกแผน
+            </Link>
+          ) : (
+            // Logged-in trial / one-time / manual paid user: Free is their fallback, no action.
+            <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>รวมอยู่ในแผนของคุณ</div>
+          );
+
+          const renderFeatureRow = (f: string, idx: number) => {
+            const isCreditHighlight = isPaid && idx === 0 && f.startsWith("รับฟรี");
+            return (
+              <li
+                key={f}
+                className={cn("flex items-start gap-2", isCreditHighlight && "rounded-xl p-2 -mx-2")}
+                style={
+                  isCreditHighlight
+                    ? { background: "rgba(139,92,246,.12)", border: "1px solid rgba(139,92,246,.28)", color: "var(--ui-text-primary)" }
+                    : { color: "var(--ui-text-secondary)" }
+                }
+              >
+                {isCreditHighlight ? (
+                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "#FBBF24" }} strokeWidth={2.5} aria-hidden />
+                ) : (
+                  <Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: VIOLET_LIGHT }} strokeWidth={3} aria-hidden />
+                )}
+                <span className={cn("leading-5", isCreditHighlight && "font-semibold")}>{f}</span>
+              </li>
+            );
+          };
+
           const card = (
-            <div className={cn("ve-card relative flex h-full flex-col rounded-[18px] p-6")}
+            <div className={cn("ve-card relative flex h-full flex-col rounded-[18px] p-5 sm:p-6")}
               style={{
-                ...(highlight ? { borderColor: "hsl(258 90% 66% / .4)", boxShadow: "0 0 50px -18px rgba(139,92,246,.55)" } : {}),
+                ...(highlight ? { borderColor: "hsl(258 90% 66% / .45)", boxShadow: "0 0 50px -18px rgba(139,92,246,.55)" } : {}),
                 ...(isCurrentTier ? { boxShadow: "0 0 0 1px hsl(258 90% 66% / .5)" } : {}),
               }}>
               {badge && (
                 <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3.5 py-1 text-[12px] font-bold text-white" style={{ ...HEAD, background: VIOLET_GRAD }}>{badge}</span>
               )}
-              <div className="mb-4 flex items-center justify-between">
-                <div className="flex h-11 w-11 items-center justify-center rounded-[13px]" style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG }}>
-                  <Icon className="h-5 w-5" style={{ color: VIOLET }} strokeWidth={2.3} aria-hidden />
+              <div className="mb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-[12px]" style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG }}>
+                    <Icon className="h-5 w-5" style={{ color: VIOLET }} strokeWidth={2.3} aria-hidden />
+                  </div>
+                  <h3 className="text-xl font-bold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>{name}</h3>
                 </div>
                 {isCurrentTier && <span className="rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider" style={{ border: "1px solid hsl(258 90% 66% / .25)", background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}>แผนปัจจุบัน</span>}
                 {isTrialPlan && <span className="rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider" style={{ border: "1px solid rgba(251,191,36,.25)", background: "rgba(251,191,36,.10)", color: "#FBBF24" }}>ทดลองอยู่ · {daysLeft} วัน</span>}
               </div>
 
-              <h3 className="text-xl font-bold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>{name}</h3>
-              <p className="mt-1 min-h-[40px] text-[13px] leading-5" style={{ color: "var(--ui-text-secondary)" }}>{tagline}</p>
+              <p className="min-h-[20px] text-[13px] leading-5" style={{ color: "var(--ui-text-secondary)" }}>{tagline}</p>
 
-              <div className="mt-3 border-t pt-4" style={{ borderColor: "var(--ui-divider)" }}>
+              <div className="mt-3 border-t pt-3.5" style={{ borderColor: "var(--ui-divider)" }}>
                 {key === "FREE" ? (
-                  <div className="flex items-end gap-1.5"><span className="text-[40px] font-bold leading-none" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>฿0</span><span className="pb-1 text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>หลังทดลอง</span></div>
+                  <>
+                    <div className="flex items-end gap-1.5">
+                      <span className="text-[38px] font-bold leading-none" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>฿0</span>
+                      <span className="pb-1 text-[13px]" style={{ color: "var(--ui-text-secondary)" }}>หลังทดลอง</span>
+                    </div>
+                    <p className="mt-1.5 text-[12px]" style={{ color: "var(--ui-text-muted)" }}>สำหรับทดลองระบบเบื้องต้น</p>
+                  </>
                 ) : (
                   <>
                     <div className="flex items-end gap-1">
-                      <span className="text-[40px] font-bold leading-none" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>฿{pb!.amount}</span>
+                      <span className="text-[38px] font-bold leading-none" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>฿{pb!.amount}</span>
                       <span className="pb-1 text-[14px]" style={{ color: "var(--ui-text-secondary)" }}>/เดือน</span>
                       {pb!.was && <span className="ml-1.5 pb-1 text-[14px] line-through" style={{ color: "var(--ui-text-muted)" }}>฿{pb!.was}</span>}
                     </div>
-                    <p className="mt-1.5 text-[12px]" style={{ color: VIOLET_LIGHT }}>{pb!.sub}</p>
+                    <p className="mt-1.5 text-[12px] font-medium" style={{ color: VIOLET_LIGHT }}>{pb!.sub}</p>
                   </>
                 )}
               </div>
 
-              <ul className="my-5 flex-1 space-y-2 text-[14px]">
-                {features.map((f) => (
-                  <li key={f} className="flex items-start gap-2" style={{ color: "var(--ui-text-secondary)" }}>
-                    <Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: VIOLET_LIGHT }} strokeWidth={3} aria-hidden />
-                    <span className="leading-5">{f}</span>
-                  </li>
-                ))}
-              </ul>
+              {/* Primary CTA placed immediately below price so buyers never scroll 2 screens to click */}
+              <div className="mt-4">
+                {ctaElement}
+              </div>
 
-              {!userChecked ? (
-                // Pre-load placeholder — avoids a CTA flash that could mis-route a click before we
-                // know who the user is (the FREE card used to flash "ใช้แผน Free" → /dashboard).
-                <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                </div>
-              ) : isPaid ? (
-                isFoundingConversion ? (
-                  <button
-                    onClick={() => handleFoundingAnnual(key as "PRO" | "BUSINESS")}
-                    disabled={isLoading}
-                    className={cn("inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed", !highlight && "ve-card ve-card-hover")}
-                    style={highlight ? { background: VIOLET_GRAD, color: "#fff", boxShadow: GLOW } : { color: "var(--ui-text-primary)" }}
-                  >
-                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>เปลี่ยนเป็น Founding รายปี <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>}
-                  </button>
-                ) : isPromptPayOverlap ? (
-                  <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
-                    PromptPay รายปีเริ่มได้หลังสมาชิกรายเดือนสิ้นสุด
-                  </div>
-                ) : isTimedPlanCardWait ? (
-                  <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
-                    เริ่มบัตรได้หลังแพ็กเกจเดิมสิ้นสุด เพื่อรักษาวันคงเหลือ
-                  </div>
-                ) : isCurrent ? (
-                  <div className="ve-card inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-secondary)" }}><ShieldCheck className="h-4 w-4" strokeWidth={2.5} /> แผนปัจจุบัน</div>
-                ) : isManageViaPortal ? (
-                  <Link href="/settings?tab=billing" className="ve-card ve-card-hover inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
-                    จัดการแผนผ่านบิล <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
-                  </Link>
-                ) : isDowngradeLocked ? (
-                  <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>รวมอยู่ในแผนของคุณ</div>
-                ) : (
-                  <button
-                    onClick={() => handleUpgrade(key as "PRO" | "BUSINESS")}
-                    disabled={isLoading}
-                    className={cn("inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition disabled:cursor-not-allowed",
-                      !highlight && "ve-card ve-card-hover")}
-                    style={highlight ? { background: VIOLET_GRAD, color: "#fff", boxShadow: GLOW } : { color: "var(--ui-text-primary)" }}
-                  >
-                    {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (<>{isTrialPlan ? `สมัคร ${name} เลย` : isRenewCurrent ? `ซื้อ / ต่ออายุ ${name}` : isSignedOut ? `สมัครเพื่อใช้ ${name}` : `อัปเกรดเป็น ${name}`} <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>)}
-                  </button>
-                )
-              ) : isCurrentTier ? (
-                <div className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold" style={{ border: "1px solid hsl(258 90% 66% / .2)", background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}><ShieldCheck className="h-4 w-4" strokeWidth={2.5} /> แผนปัจจุบัน</div>
-              ) : isSignedOut ? (
-                <Link href="/register" className="ve-card ve-card-hover inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
-                  ทดลอง PRO ฟรี 7 วัน
-                </Link>
-              ) : hasActiveSub ? (
-                // FREE card for an active subscriber — the real "downgrade" is cancel-in-portal.
-                <Link href="/settings?tab=billing" className="ve-card ve-card-hover inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
-                  จัดการ / ยกเลิกแผน
-                </Link>
-              ) : (
-                // Logged-in trial / one-time / manual paid user: Free is their fallback, no action.
-                <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>รวมอยู่ในแผนของคุณ</div>
-              )}
+              <div className="mt-4 border-t pt-4 flex-1 flex flex-col" style={{ borderColor: "var(--ui-divider)" }}>
+                <ul className="space-y-2.5 text-[13.5px]">
+                  {visibleFeatures.map((f, idx) => renderFeatureRow(f, idx))}
+                </ul>
+
+                {moreFeatures.length > 0 && (
+                  <details className="group mt-3">
+                    <summary
+                      className="flex min-h-10 cursor-pointer list-none items-center justify-between rounded-xl px-3 py-2 text-[12.5px] font-semibold transition hover:bg-white/[0.04] [&::-webkit-details-marker]:hidden"
+                      style={{ border: "1px solid var(--ui-divider)", color: VIOLET_LIGHT }}
+                    >
+                      <span>ดูสิทธิ์ทั้งหมดอีก {moreFeatures.length} ข้อ</span>
+                      <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-open:rotate-180" aria-hidden />
+                    </summary>
+                    <ul className="mt-3 space-y-2.5 text-[13.5px]">
+                      {moreFeatures.map((f, idx) => renderFeatureRow(f, visibleLimit + idx))}
+                    </ul>
+                  </details>
+                )}
+              </div>
             </div>
           );
 
-          return <div key={key} id={`plan-${key.toLowerCase()}`} className="relative scroll-mt-6">{card}</div>;
+          return <div key={key} id={`plan-${key.toLowerCase()}`} className={cn("relative scroll-mt-6", orderClass)}>{card}</div>;
         })}
       </div>
 
-      {/* trust row */}
-      <div className="mt-7 flex flex-wrap justify-center gap-2.5">
-        {["💳 บัตร", "📱 PromptPay", "🔁 จ่ายครั้งเดียว ไม่ตัดอัตโนมัติ", "🎁 ทดลอง PRO ฟรี 7 วัน"].map((c) => (
-          <span key={c} className="rounded-full px-3.5 py-1.5 text-[13px]" style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}>{c}</span>
-        ))}
+      {/* subtle coupon redemption + trust strip below cards (prevents promo-code FOMO above the fold) */}
+      <div className="mt-6 flex flex-col items-center gap-3">
+        {!appliedCoupon && (
+          showCoupon ? (
+            <div className="w-full max-w-md">
+              <CouponBox variant="inline" onDiscountApplied={(c) => setAppliedCoupon({ code: c.code, percentOff: c.percentOff })} />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowCoupon(true)}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium underline-offset-4 hover:underline"
+              style={{ color: "var(--ui-text-secondary)" }}
+            >
+              <Tag className="h-3.5 w-3.5" style={{ color: VIOLET_LIGHT }} strokeWidth={2.2} aria-hidden />
+              มีโค้ดส่วนลด? แตะกรอกที่นี่
+            </button>
+          )
+        )}
+
+        <div className="flex flex-wrap justify-center gap-2">
+          {["💳 บัตรเครดิต/เดบิต", "📱 สแกน PromptPay QR", "🔁 PromptPay ไม่ตัดเงินอัตโนมัติ", "🎁 ทดลอง PRO ฟรี 7 วัน"].map((c) => (
+            <span key={c} className="rounded-full px-3.5 py-1.5 text-[12.5px]" style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}>{c}</span>
+          ))}
+        </div>
       </div>
 
-      {/* credit packs — flag-gated, compact */}
+      {/* credit packs — flag-gated, compact, with North Star PRO upgrade guardrail for FREE users */}
       {process.env.NEXT_PUBLIC_CREDITS_LIVE === "1" && (
         <div className="mx-auto mt-10 max-w-2xl">
-          <p className="mb-4 text-center text-[12px] font-semibold uppercase tracking-[.12em]" style={{ ...HEAD, color: VIOLET_LIGHT }}>แพ็กเติม Hero Credits (สแกน PromptPay QR / บัตร)</p>
+          <p className="mb-1.5 text-center text-[12px] font-semibold uppercase tracking-[.12em]" style={{ ...HEAD, color: VIOLET_LIGHT }}>แพ็กเติม Hero Credits เพิ่มเติม (สแกน PromptPay QR / บัตร)</p>
+          <p className="mb-4 text-center text-[12.5px]" style={{ color: "var(--ui-text-secondary)" }}>
+            สำหรับเติมเพิ่มเมื่อโควตาหรือเครดิตรายเดือนไม่พอ · เครดิตที่ซื้อเพิ่มไม่มีวันหมดอายุ
+          </p>
+
+          {currentPlan === "FREE" && !onTrial && (
+            <div
+              className="mb-4 flex flex-col gap-2.5 rounded-2xl p-4 sm:flex-row sm:items-center sm:justify-between"
+              style={{ background: "rgba(139,92,246,.10)", border: `1px solid ${VIOLET_TILE_BORDER}` }}
+            >
+              <p className="text-[12.5px] leading-relaxed" style={{ color: "var(--ui-text-primary)" }}>
+                💡 <b>ใช้แผน Free อยู่ใช่ไหม?</b> อัปเกรดเป็น <b>Pro</b> คุ้มกว่าซื้อเครดิตแยก — ได้ปลดล็อกฟีเจอร์ครบ ไม่มีลายน้ำ + <b>รับฟรี 50 เครดิตทุกเดือน</b>
+              </p>
+              <a
+                href="#plan-pro"
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold text-white"
+                style={{ background: VIOLET_GRAD }}
+              >
+                ดูแพ็ก Pro ด้านบน ↑
+              </a>
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-3">
             {CREDIT_PACK_LIST.map((pack) => {
               const bonusPct = pack.bonusPct > 0 ? pack.bonusPct : undefined;
@@ -920,14 +1114,14 @@ export function PricingClient({
           </div>
           <p className="mt-3 text-center text-[11px] leading-relaxed" style={{ color: "var(--ui-text-muted)" }}>
             ใช้สร้างรูป AI ประกอบคลิป (2 เครดิต/รูป สำหรับ PRO/BUSINESS) หรือเติมนาทีส่วนเกิน (2 เครดิต/นาที) · เครดิตที่ซื้อไม่หมดอายุ<br />
-            เครดิตไม่ปลดล็อก Hero AI Image, Avatar หรือเสียงพรีเมียม; สิทธิ์ฟีเจอร์เป็นไปตามแพ็กเกจของคุณ
+            เครดิตไม่ปลดล็อก Hero AI Image, พิธีกร AI หรือเสียงพากย์พรีเมียม; สิทธิ์ฟีเจอร์เป็นไปตามแพ็กเกจของคุณ
           </p>
         </div>
       )}
 
       {/* mini FAQ */}
       <div className="mx-auto mt-12 max-w-2xl">
-        <h2 className="mb-5 text-center text-2xl font-bold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>คำถามเรื่องการจ่ายเงิน</h2>
+        <h2 className="mb-5 text-center text-2xl font-bold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>คำถามที่พบบ่อยก่อนสมัคร</h2>
         <div className="space-y-3">
           {FAQS.map((item, i) => {
             const open = faqOpen === i;

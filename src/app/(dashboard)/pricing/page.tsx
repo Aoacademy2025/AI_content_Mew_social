@@ -70,16 +70,16 @@ export default async function PricingPage({
   return (
     <div className="ve-no-padding relative flex-1 overflow-y-auto isolate">
       <div className="relative z-10">
-        <div className="mx-auto max-w-6xl px-4 pt-6 md:px-6">
-          <div className="mb-6 text-center">
+        <div className="mx-auto max-w-6xl px-4 pt-4 md:px-6 md:pt-5">
+          <div className="mb-3 text-center md:mb-4">
             <p
-              className="text-[13px] font-semibold uppercase tracking-[.14em]"
+              className="text-[12px] font-semibold uppercase tracking-[.14em]"
               style={{ fontFamily: "var(--font-kanit), Kanit, sans-serif", color: "#B9A6FF" }}
             >
               อัปเกรดแผน
             </p>
             <h1
-              className="mt-2 text-3xl font-bold sm:text-4xl"
+              className="mt-1 text-2xl font-bold sm:text-3xl md:text-4xl"
               style={{ fontFamily: "var(--font-kanit), Kanit, sans-serif", color: "var(--ui-text-primary)" }}
             >
               เลือกแพ็กที่ใช่
