@@ -10,6 +10,7 @@ const isPublicRoute = createRouteMatcher([
   "/forgot-password(.*)",
   "/reset-password(.*)",
   "/pricing(.*)",
+  "/docs(.*)",
   "/api/clerk-webhook(.*)",
   "/api/payments/webhook(.*)",
   "/api/webhooks/sentry-line", // Sentry HMAC + hook GUID authenticated inside route

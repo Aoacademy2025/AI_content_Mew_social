@@ -1,66 +1,105 @@
-import { Film, Wand2, Layers, Upload, Lightbulb } from "lucide-react";
+import Link from "next/link";
+import { Film, Wand2, Layers, Upload, Lightbulb, ArrowRight, Share2 } from "lucide-react";
 import type { DocMeta } from "./types";
-import { Section, Step, Callout, Tips, Tip } from "../_components/ui";
+import { Section, Step, Callout, DocScreenshot, QuickGrid, FeatureCard, Tips, Tip } from "../_components/ui";
 
 export const meta: DocMeta = {
   slug: "create-video",
-  title: "สร้างวิดีโอ",
+  title: "สร้างวิดีโอ & AI Story Director",
   category: "สร้างวิดีโอ",
   order: 30,
-  keywords: ["video", "editor", "render", "เรนเดอร์เบื้องหลัง", "background", "burn", "ส่งออก", "สคริปต์", "สร้าง", "b-roll", "เสียง", "tts", "แต่งซับ", "timeline", "อัปคลิป", "cutaway"],
-  summary: "เอดิเตอร์โฉมใหม่: สคริปต์ → องค์ประกอบ → เรนเดอร์เบื้องหลัง → แต่งซับ → ส่งออกวิดีโอ",
+  keywords: [
+    "video", "editor", "render", "เรนเดอร์เบื้องหลัง", "burn", "ส่งออก", "สคริปต์",
+    "b-roll", "เสียง", "แต่งซับ", "อัปคลิป", "16:9", "แนวนอน", "story director", "โยนฟุตเทจ",
+  ],
+  summary: "ครบทั้ง 3 โหมดในหน้าเดียว: พิมพ์สคริปต์, อัปคลิปพูดตัวเอง (9:16 หรือ 16:9 ต่อได้ 5 คลิป) และโยนฟุตเทจให้ AI Story Director ตัดอัตโนมัติ",
 };
 
 export default function CreateVideoDoc() {
   return (
     <div className="space-y-5">
-      <Section title="Video Editor คืออะไร" icon={<Film className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
-        <p>เครื่องมือหลักในการประกอบวิดีโอจากสคริปต์ ใช้เลย์เอาต์แนวตั้ง <strong>9:16</strong> พอดีกับ TikTok และ Reels — โฉมใหม่รวมทุกขั้นตอนจบในหน้าเดียว ตั้งแต่เขียนสคริปต์ถึงส่งออกไฟล์จริง</p>
+      <Section title="3 โหมดเริ่มต้นใน Video Editor (เลือกตามงานของคุณ)" icon={<Upload className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+        <p>
+          หน้า <strong>Video Editor</strong> รองรับการทำคลิปสั้นแนวตั้ง <strong>9:16</strong> ครบทั้งสายไม่เปิดหน้าและสายถ่ายฟุตเทจเอง
+          โดยในขั้นที่ 01 คุณเลือกจุดเริ่มต้นได้ 3 รูปแบบ:
+        </p>
+
+        <QuickGrid>
+          <FeatureCard badge="ยอดนิยม · ไม่ต้องถ่ายเอง" title="1. พิมพ์สคริปต์">
+            วางบทพูด (1 บรรทัด = 1 ซีน) ระบบสร้างเสียงพากย์ไทย + คัดภาพ B-roll เปลี่ยนทุก 3–5 วินาที + ทำซับไทยตรงเสียงให้อัตโนมัติ
+          </FeatureCard>
+          <FeatureCard badge="รองรับทั้ง 9:16 & 16:9" title="2. ใช้คลิปพูดของตัวเอง">
+            อัปโหลดคลิปพูดหน้ากล้องของคุณ (นำมาต่อเรียงกันได้สูงสุด <strong>5 คลิป</strong> รองรับทั้งแนวตั้งและแนวนอน 16:9) ระบบช่วย<strong>ตัดช่วงเงียบกระชับจังหวะ 1.1x</strong> ซูมสลับจังหวะ ถอดซับไทย และแทรกภาพ B-roll ทับช่วงสำคัญโดยเสียงพูดต่อเนื่องไม่สะดุด
+          </FeatureCard>
+        </QuickGrid>
+
+        <FeatureCard badge="ใหม่! · AI กำกับภาพและจังหวะ" title="3. โยนฟุตเทจให้ AI ตัด (AI Story Director)">
+          เหมาะสำหรับคลิป Vlog, รีวิวอีเวนต์ หรือภาพบรรยากาศหลายไฟล์ — โยนคลิปและรูปเข้าไปให้ <strong>AI Story Director</strong> (เลือกความละเอียดระดับ Flash หรือ Neon ได้)
+          ช่วยดูภาพจริง คัดช็อตเด็ดให้ลงบีตเพลง ดึงเสียงบรรยากาศจริง และวางป้ายข้อความ/ซับไทยแบบ <strong>หลบใบหน้าอัตโนมัติ (Face-Safe)</strong> ไม่บังหน้าคนในคลิป!
+        </FeatureCard>
       </Section>
 
-      <Section title="ขั้นตอนสร้าง" icon={<Wand2 className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
-        <Step num={1} title="สคริปต์">
-          พิมพ์หรือวางสคริปต์ที่จะทำเป็นวิดีโอ — <strong>1 บรรทัด = 1 ท่อน</strong> ลากสลับลำดับท่อนได้ ระบบนับคำ/ท่อน/ความยาวคลิปโดยประมาณให้
+      <DocScreenshot
+        src="/docs/screenshots/video-editor-step1.webp"
+        alt="หน้าจอ Video Editor — เลือก 3 โหมดสร้างคลิป เทมเพลตสไตล์ และการแบ่งเซ็กเมนต์"
+        caption="แตะเลือกโหมดด้านบน เลือกเทมเพลตสไตล์วิดีโอ 1 คลิก และลากสลับลำดับท่อนสคริปต์ฝั่งขวาได้อิสระก่อนไปขั้นเลือกองค์ประกอบ"
+        highlights={[
+          "พิมพ์สคริปต์ · ใช้คลิปพูดตัวเอง · โยนฟุตเทจให้ AI ตัด",
+          "เทมเพลตวิดีโอสำเร็จรูป 0 เครดิต (เช่น Paper Cutout, Social Chat, Apple Bento)",
+          "นับจำนวนคำและประเมินความยาวคลิปให้แบบเรียลไทม์",
+        ]}
+      />
+
+      <Section title="ขั้นตอนทำงานตั้งแต่ต้นจนได้ไฟล์ MP4" icon={<Wand2 className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+        <Step num={1} title="ขั้นที่ 01 — สคริปต์ หรือ ฟุตเทจ">
+          เลือกโหมดด้านบน แตะเทมเพลตสไตล์วิดีโอที่ต้องการ (ระบบจะตั้งค่าซับ พาดหัว และเพลงที่เข้ากันให้อัตโนมัติ) แล้วตรวจสอบลำดับท่อนพูดฝั่งขวา
         </Step>
-        <Step num={2} title="องค์ประกอบ">
-          เลือก <strong>เสียงพากย์</strong> (ฟังตัวอย่างได้), <strong>เพลงประกอบ</strong>, <strong>พิธีกร AI</strong> (ถ้าต้องการ) และแหล่ง <strong>B-roll</strong> — ปรับละเอียดเพิ่มได้ที่ "ตั้งค่าขั้นสูง"
+        <Step num={2} title="ขั้นที่ 02 — เลือกองค์ประกอบ & กดเรนเดอร์เบื้องหลัง">
+          เลือก <strong>เสียงพากย์</strong> (ฟังเสียงตัวอย่างได้), <strong>แหล่งภาพ B-roll</strong> (คลังสต็อกฟรี / Motion B-Roll 60fps / ภาพ AI เฉพาะฉาก / เลือกใส่เอง), <strong>เพลงประกอบ</strong> และ <strong>พิธีกร AI</strong> (ถ้าต้องการ)
+          จากนั้นกดปุ่มเรนเดอร์ — <strong>ปิดแท็บหรือสลับหน้าไปทำอย่างอื่นได้เลย</strong> ระบบประมวลผลเบื้องหลังจนเสร็จ
         </Step>
-        <Step num={3} title="เรนเดอร์ (เบื้องหลัง)">
-          กดเรนเดอร์แล้ว <strong>ปิดแท็บไปทำอย่างอื่นได้เลย</strong> งานทำต่อเบื้องหลัง กลับมาเปิดใหม่งานเสร็จรออยู่ (มีป้ายเตือนที่หน้า Dashboard)
-        </Step>
-        <Step num={4} title="แต่งซับ">
-          สตูดิโอแต่งซับ — แก้ข้อความรายการ์ด เลือกสไตล์ ปรับสี/ฟอนต์/ขนาด/ตำแหน่ง และลากจังหวะบนไทม์ไลน์ โดยเห็นตัวอย่างสด ๆ ทันที
-        </Step>
-        <Step num={5} title="ส่งออกวิดีโอ">
-          เมื่อพอใจแล้วกดส่งออก เพื่อเบิร์นซับลงไฟล์จริง แล้วดาวน์โหลด (ไฟล์เข้า Gallery ให้ด้วย)
+        <Step num={3} title="ขั้นที่ 03 — แต่งซับ สลับภาพ & กดส่งออกวิดีโอ">
+          เมื่อเรนเดอร์เสร็จ คุณจะได้<strong>พรีวิวพร้อมแต่ง</strong> แก้คำผิดในซับ ปรับพาดหัว เปลี่ยนเพลง หรือกดเปลี่ยนภาพ B-roll เฉพาะฉากที่ยังไม่ถูกใจได้ทันที
+          เมื่อเป๊ะแล้วกด <strong>ส่งออกวิดีโอ</strong> เพื่อเบิร์นทุกเลเยอร์ลงไฟล์ MP4 คมชัดและบันทึกลง Gallery!
         </Step>
 
         <Callout kind="info">
-          <strong>เรนเดอร์เบื้องหลัง</strong> = ประมวลผลเสียง/B-roll/พิธีกร แล้วได้ตัวอย่างพร้อมแต่งซับ (ปิดแท็บได้) · <strong>ส่งออกวิดีโอ</strong> = ขั้นสุดท้ายที่ได้ไฟล์จริง
+          <strong>เข้าใจความต่าง:</strong> <em>เรนเดอร์เบื้องหลัง</em> = สร้างเสียง + ภาพ + ซับออกมาเป็นโปรเจกต์แก้ไขได้ · <em>ส่งออกวิดีโอ</em> = รวมไฟล์ขั้นสุดท้ายเป็น MP4 พร้อมดาวน์โหลด (ไม่คิดโควตานาทีซ้ำตอนส่งออก!)
         </Callout>
       </Section>
 
-      <Section title="2 โหมดเริ่มต้น" icon={<Upload className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
-        <Step num={1} title="จากสคริปต์ (ค่าเริ่มต้น)">
-          พิมพ์สคริปต์ → ระบบสร้างเสียงพากย์ + หา B-roll + ซับไทยให้อัตโนมัติ
-        </Step>
-        <Step num={2} title="อัปคลิปตัวเอง">
-          มีคลิปแนวตั้งของตัวเองอยู่แล้ว → อัปโหลดเข้ามา ระบบถอดเสียงทำ <strong>ซับไทยตรงเสียง</strong> + แทรก <strong>B-roll สลับ</strong> ให้ โดยเสียงต้นฉบับต่อเนื่อง
-        </Step>
+      <Section title="ตัวเลือกภาพประกอบ B-roll ทั้ง 4 แบบ" icon={<Layers className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+        <ul className="space-y-2">
+          <li><strong>คลังสต็อกอัตโนมัติ (ฟรี 0 เครดิต)</strong> — ระบบค้นหาวิดีโอและภาพจากคลังกลางให้เข้ากับประโยคพูดโดยไม่ต้องใส่คีย์ Pexels/Pixabay เอง</li>
+          <li><strong>Motion B-Roll 60fps (ฟรี 0 เครดิต)</strong> — ฉากแอนิเมชันกราฟิกเคลื่อนไหว 6 ธีม คุมโทนสีตามแบรนด์อัตโนมัติ เหมาะกับคลิปสรุปความรู้/ข่าว/ตัวเลข</li>
+          <li><strong>ภาพประกอบ Hero AI Image (2 เครดิต/รูป · แผน PRO/BUSINESS)</strong> — วาดภาพ AI ใหม่เฉพาะเนื้อหาแต่ละฉาก หรือใช้โหมด AutoMix ผสมสต็อกกับภาพ AI ให้คุ้มเครดิต</li>
+          <li><strong>ใส่ B-roll เอง / ไม่ใช้ B-roll</strong> — เว้นช่องว่างไว้เลือกอัปโหลดรูป/คลิปสินค้าของคุณใส่เองทีละช่วงในหน้าไทม์ไลน์</li>
+        </ul>
       </Section>
 
-      <Section title="B-roll & เสียง" icon={<Layers className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
-        <p>B-roll เปลี่ยนคลิปทุก <strong>3–5 วินาที</strong> จับคู่กับเนื้อหาแต่ละช่วงอัตโนมัติ มีทั้งคลังวิดีโอสต็อก (ระบบเตรียมไว้ให้แล้ว ไม่ต้องใส่คีย์เอง), ภาพประกอบ AI และฉากแอนิเมชัน Motion B-Roll</p>
-        <p>เลือกเสียงพากย์ได้ทั้ง <strong>เสียง AI ของระบบ</strong> (ค่าเริ่มต้น พร้อมใช้ทันที) หรือ <strong>ElevenLabs</strong> (ตัวเลือกเสริมสำหรับผู้ที่มีบัญชี ElevenLabs ของตัวเอง)</p>
+      <Section title="ส่งคลิปไปตั้งเวลาโพสต์โซเชียลใน 1 คลิก" icon={<Share2 className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+        <p>
+          หลังส่งออกวิดีโอเสร็จ นอกจากกดดาวน์โหลด MP4 ลงเครื่องและกดคิดสคริปต์คลิปถัดไปได้ทันทีแล้ว
+          คุณยังสามารถกดปุ่ม <strong>ส่งคลิปไปโพสต์ต่อ</strong> เพื่อส่งไฟล์วิดีโอพร้อมแคปชันและแฮชแท็กไปยังระบบจัดตารางโพสต์ของ Hero AI ได้ในคลิกเดียว
+        </p>
       </Section>
 
-      <Section title="เคล็ดลับ" icon={<Lightbulb className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+      <Section title="เคล็ดลับประหยัดเวลาและโควตา" icon={<Lightbulb className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
         <Tips>
-          <Tip>เรนเดอร์เบื้องหลังแล้วปิดแท็บได้ — งานไม่หาย กลับมาแต่งซับต่อได้ทีหลัง</Tip>
-          <Tip>แต่งซับให้ครบ (ข้อความ/สไตล์/จังหวะ) ก่อนค่อยกดส่งออกวิดีโอ เพราะไฟล์จริงจะเบิร์นตามที่แต่งไว้เป๊ะ</Tip>
-          <Tip>จะใช้ ElevenLabs ต้องมี voiceId ของเสียงที่เลือกก่อน ไม่งั้นระบบใช้ Gemini เป็นค่าเริ่มต้น</Tip>
+          <Tip>ตรวจแก้คำผิดของซับและตำแหน่งพาดหัวในขั้นที่ 03 ให้เรียบร้อยก่อนกดส่งออกวิดีโอ จะได้ไฟล์จริงที่สมบูรณ์ในรอบเดียว</Tip>
+          <Tip>หากภาพ B-roll ฉากไหนไม่ตรงใจ ไม่ต้องเรนเดอร์ใหม่ทั้งคลิป — คลิกที่ฉากนั้นบนไทม์ไลน์แล้วกดค้นหาสต็อกใหม่หรืออัปโหลดภาพทับเฉพาะฉากได้เลย</Tip>
         </Tips>
       </Section>
+
+      <div className="flex justify-end">
+        <Link
+          href="/video-editor"
+          className="inline-flex min-h-10 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white transition hover:brightness-110"
+          style={{ background: "linear-gradient(180deg,#8B66F8,#6C4CF4)" }}
+        >
+          ไปที่หน้า Video Editor <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </div>
     </div>
   );
 }
