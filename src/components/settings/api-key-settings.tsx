@@ -229,8 +229,7 @@ export function ApiKeySettings() {
             → กดปุ่ม <span className="font-mono text-amber-100">Enable</span> → รอ 1-2 นาที แล้วลอง Test ใหม่
           </div>
           <div className="rounded-lg bg-slate-500/10 border border-slate-500/20 px-3 py-2 text-[11px] text-slate-400 leading-relaxed">
-            <span className="font-semibold text-slate-300">หมายเหตุ:</span> Gemini TTS เป็น preview model ที่ Google ฝั่ง server ยังไม่ stable —
-            ถ้า Test ผ่าน text แต่ TTS fail ทุก model ให้สลับใช้ ElevenLabs สำหรับ voice generation ไปก่อน
+            <span className="font-semibold text-slate-300">เคล็ดลับเรื่องเสียงพากย์:</span> บัญชี PRO/BUSINESS สามารถใช้ Hero AI Voice พากย์ไทยในหน้าสร้างคลิปได้ทันที หรือเชื่อมคีย์ ElevenLabs เพิ่มเติมหากต้องการใช้เสียงโคลนเฉพาะตัว
           </div>
         </div>
       )}

@@ -27,28 +27,16 @@ import { MONTHLY_GRANT } from "@/lib/credit-costs";
 export { CREDIT_COST, creditCostFor, costKeyForKieModel } from "@/lib/credit-costs";
 
 // ── Credit packs (purchasable one-time) ──────────────────────────────────────
-
-/**
- * Available credit packs purchasable via Stripe one-time payment.
- * `baht` is the THB price; `credits` is the amount granted to `purchased` bucket.
- */
-export const CREDIT_PACKS: Record<
-  "starter" | "popular" | "pro",
-  { baht: number; credits: number }
-> = {
-  starter: { baht: 199, credits: 200 },
-  popular: { baht: 499, credits: 540 },
-  pro:     { baht: 999, credits: 1150 },
-};
-
-/**
- * Looks up a credit pack by id. Returns `null` if the id is not valid.
- */
-export function creditPack(
-  id: string
-): { baht: number; credits: number } | null {
-  return (CREDIT_PACKS as Record<string, { baht: number; credits: number }>)[id] ?? null;
-}
+// Single Prisma-free source of truth lives in `credit-packs.ts` so client surfaces
+// (`/settings`, `/pricing`) and server checkout/webhook routes never drift;
+// re-exported here so every existing `@/lib/credits` caller keeps working unchanged.
+export {
+  CREDIT_PACKS,
+  CREDIT_PACK_LIST,
+  creditPack,
+  type CreditPackId,
+  type CreditPackSpec,
+} from "@/lib/credit-packs";
 
 // ── Monthly grant amounts per plan ────────────────────────────────────────────
 // MONTHLY_GRANT lives in the prisma-free credit-costs module (imported at the

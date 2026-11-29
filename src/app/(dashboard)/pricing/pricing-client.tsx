@@ -31,14 +31,7 @@ import {
 // (ensureStripeConfig/Prisma) never reaches this client bundle.
 import type { CancelReturnParams } from "@/lib/promptpay-monthly";
 import { GrantExpiryBanner, type GrantExpiryBannerData } from "@/components/billing/grant-expiry-banner";
-
-// Credit pack display data — mirrors CREDIT_PACKS in src/lib/credits.ts (kept in sync manually).
-// Inlined here to avoid importing credits.ts which pulls in prisma (server-only).
-const CREDIT_PACKS_DISPLAY = [
-  { id: "starter", label: "Starter", baht: 199, credits: 200 },
-  { id: "popular", label: "Popular", baht: 499, credits: 540 },
-  { id: "pro",     label: "Pro",     baht: 999, credits: 1150 },
-] as const;
+import { CREDIT_PACK_LIST } from "@/lib/credit-packs";
 
 type PlanKey = "FREE" | "PRO" | "BUSINESS";
 type BillingPeriod = "monthly" | "annual";
@@ -898,34 +891,36 @@ export function PricingClient({
       {/* credit packs — flag-gated, compact */}
       {process.env.NEXT_PUBLIC_CREDITS_LIVE === "1" && (
         <div className="mx-auto mt-10 max-w-2xl">
-          <p className="mb-4 text-center text-[12px] font-semibold uppercase tracking-[.12em]" style={{ ...HEAD, color: VIOLET_LIGHT }}>เครดิตเติมนาที</p>
+          <p className="mb-4 text-center text-[12px] font-semibold uppercase tracking-[.12em]" style={{ ...HEAD, color: VIOLET_LIGHT }}>แพ็กเติม Hero Credits (สแกน PromptPay QR / บัตร)</p>
           <div className="grid gap-3 sm:grid-cols-3">
-            {CREDIT_PACKS_DISPLAY.map((pack) => {
-              const bonusPctRaw = pack.credits > pack.baht ? Math.round(((pack.credits - pack.baht) / pack.baht) * 100) : 0;
-              const bonusPct = bonusPctRaw >= 2 ? bonusPctRaw : undefined;
+            {CREDIT_PACK_LIST.map((pack) => {
+              const bonusPct = pack.bonusPct > 0 ? pack.bonusPct : undefined;
               return (
                 <div key={pack.id} className="ve-card relative rounded-[14px] p-4 text-left"
                   style={pack.id === "popular" ? { borderColor: "hsl(258 90% 66% / .4)", background: "rgba(139,92,246,.06)" } : undefined}>
                   {pack.id === "popular" && (
-                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-bold text-white" style={{ background: VIOLET_GRAD }}>ยอดนิยม</span>
+                    <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[10px] font-bold text-white" style={{ background: VIOLET_GRAD }}>ยอดนิยม · แถม +50 cr</span>
                   )}
                   <p className="text-[14px] font-bold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>{pack.label}</p>
                   <p className="mt-0.5 text-[20px] font-bold" style={{ ...HEAD, color: "var(--ui-text-primary)" }}>฿{pack.baht.toLocaleString()}</p>
                   <p className="mt-0.5 text-[12px]" style={{ color: "var(--ui-text-secondary)" }}>
-                    {pack.credits} เครดิต
-                    {bonusPct ? <span className="ml-1" style={{ color: VIOLET_LIGHT }}>+{bonusPct}%</span> : null}
+                    {pack.credits.toLocaleString()} เครดิต
+                    {bonusPct ? <span className="ml-1 font-semibold" style={{ color: VIOLET_LIGHT }}>+{bonusPct}%</span> : null}
                   </p>
-                  <Link href="/settings?tab=billing" className="mt-3 block rounded-full py-1.5 text-center text-[12px] font-semibold transition"
+                  <p className="mt-1 text-[11px]" style={{ color: "var(--ui-text-muted)" }}>
+                    ได้รูป AI {pack.aiImages.toLocaleString()} รูป (~{pack.estimatedClipsLabel})
+                  </p>
+                  <Link href="/settings?tab=billing#credits" className="mt-3 block rounded-full py-1.5 text-center text-[12px] font-semibold transition hover:bg-white/5"
                     style={{ border: `1px solid ${VIOLET_TILE_BORDER}`, color: VIOLET_LIGHT }}>
-                    ซื้อเครดิต →
+                    เติมเครดิต →
                   </Link>
                 </div>
               );
             })}
           </div>
           <p className="mt-3 text-center text-[11px] leading-relaxed" style={{ color: "var(--ui-text-muted)" }}>
-            1 เครดิต = ฿1 · 2 เครดิต = นาทีเรนเดอร์ส่วนเกิน 1 นาที · เครดิตที่ซื้อไม่หมดอายุ<br />
-            เครดิตไม่ปลดล็อก Hero AI Image, Avatar หรือเสียงพรีเมียม; ฟีเจอร์เป็นไปตามแพ็กเกจ
+            ใช้สร้างรูป AI ประกอบคลิป (2 เครดิต/รูป สำหรับ PRO/BUSINESS) หรือเติมนาทีส่วนเกิน (2 เครดิต/นาที) · เครดิตที่ซื้อไม่หมดอายุ<br />
+            เครดิตไม่ปลดล็อก Hero AI Image, Avatar หรือเสียงพรีเมียม; สิทธิ์ฟีเจอร์เป็นไปตามแพ็กเกจของคุณ
           </p>
         </div>
       )}

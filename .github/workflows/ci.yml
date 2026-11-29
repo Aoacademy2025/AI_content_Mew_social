@@ -479,6 +479,7 @@ jobs:
           npm run verify:production-video-quality
           npm run verify:story-director
           npm run verify:hero-ops-wave1
+          npm run verify:settings-credits-northstar
 
       - name: Build
         run: npm run build
