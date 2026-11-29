@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Camera, Loader2 } from "lucide-react";
+import { Camera, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 interface ProfileSettingsProps {
@@ -32,7 +32,7 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) { toast.error("File too large (max 2MB)"); return; }
+    if (file.size > 2 * 1024 * 1024) { toast.error("ไฟล์ใหญ่เกินไป (สูงสุด 2MB)"); return; }
     const reader = new FileReader();
     reader.onload = () => setPendingAvatar(reader.result as string);
     reader.readAsDataURL(file);
@@ -45,8 +45,8 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
       const res = await fetch("/api/user/avatar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ avatar: pendingAvatar }) });
       if (!res.ok) { const d = await res.json(); throw new Error(d.error); }
       setAvatar(pendingAvatar); setPendingAvatar(null);
-      toast.success("Profile picture updated");
-    } catch (err: any) { toast.error(err.message || "Error"); }
+      toast.success("อัปเดตรูปโปรไฟล์เรียบร้อยแล้ว");
+    } catch (err: any) { toast.error(err.message || "บันทึกรูปโปรไฟล์ไม่สำเร็จ"); }
     finally { setSavingAvatar(false); }
   }
 
@@ -55,16 +55,13 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
     try {
       const res = await fetch("/api/user/profile", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
       if (!res.ok) throw new Error();
-      // Persist a pending profile picture too — the prominent "Save Changes" button must save
-      // the uploaded photo as well, not just the name. Previously only the separate "Save Photo"
-      // button persisted it, so users who clicked the main button lost their upload on reload.
       if (pendingAvatar) {
         const ar = await fetch("/api/user/avatar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ avatar: pendingAvatar }) });
         if (!ar.ok) { const d = await ar.json().catch(() => ({})); throw new Error(d.error || "บันทึกรูปโปรไฟล์ไม่สำเร็จ"); }
         setAvatar(pendingAvatar); setPendingAvatar(null);
       }
-      toast.success("Profile updated");
-    } catch (err: any) { toast.error(err?.message || "Failed to update profile"); }
+      toast.success("บันทึกข้อมูลโปรไฟล์เรียบร้อยแล้ว");
+    } catch (err: any) { toast.error(err?.message || "บันทึกโปรไฟล์ไม่สำเร็จ กรุณาลองใหม่"); }
     finally { setLoading(false); }
   }
 
@@ -84,6 +81,7 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
+            aria-label="อัปโหลดรูปโปรไฟล์"
             className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full text-white shadow-md transition-opacity hover:opacity-90"
             style={{ background: "#8B5CF6" }}
           >
@@ -92,14 +90,14 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
         </div>
         <div>
-          <p className="text-sm font-medium" style={{ color: "var(--ui-text-secondary)" }}>Profile Picture</p>
-          <p className="text-xs mt-0.5" style={{ color: "var(--ui-text-muted)" }}>JPG, PNG or GIF · max 2MB</p>
+          <p className="text-sm font-medium" style={{ color: "var(--ui-text-secondary)" }}>รูปโปรไฟล์</p>
+          <p className="text-xs mt-0.5" style={{ color: "var(--ui-text-muted)" }}>รองรับ JPG, PNG หรือ GIF · ขนาดไม่เกิน 2MB</p>
           {pendingAvatar && (
             <button type="button" onClick={handleSaveAvatar} disabled={savingAvatar}
               className="mt-2 flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-violet-400 transition-colors hover:text-violet-300"
               style={{ background: "rgba(139,92,246,.10)", border: "1px solid hsl(258 90% 66% / .45)" }}>
               {savingAvatar && <Loader2 className="h-3 w-3 animate-spin" />}
-              Save Photo
+              บันทึกรูปทันที
             </button>
           )}
         </div>
@@ -108,26 +106,27 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
       {/* Fields */}
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-widest" style={{ color: "var(--ui-text-muted)" }}>Display Name</label>
-          <Input value={name} onChange={e => setName(e.target.value)} placeholder="Your name" className={INP}
+          <label className="text-xs font-semibold tracking-wide" style={{ color: "var(--ui-text-muted)" }}>ชื่อที่แสดง</label>
+          <Input value={name} onChange={e => setName(e.target.value)} placeholder="ชื่อของคุณ" className={INP}
             style={{ background: "var(--ui-input-bg)", padding: "0 12px", color: "var(--ui-text-secondary)" }} />
         </div>
         <div className="space-y-1.5">
-          <label className="text-xs font-semibold uppercase tracking-widest" style={{ color: "var(--ui-text-muted)" }}>Email Address</label>
+          <label className="text-xs font-semibold tracking-wide" style={{ color: "var(--ui-text-muted)" }}>อีเมลบัญชี</label>
           <Input value={user?.email || ""} disabled className={INP + " opacity-50"}
             style={{ background: "var(--ui-input-bg)", padding: "0 12px", color: "var(--ui-text-secondary)" }} />
         </div>
       </div>
 
-      <div className="flex items-center justify-between pt-1">
-        <button type="button" className="text-xs text-violet-400 hover:text-violet-300 transition-colors">
-          Reset Password
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+        <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: "var(--ui-text-muted)" }}>
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400/80" />
+          จัดการรหัสผ่านและการเข้าสู่ระบบอย่างปลอดภัยผ่าน Clerk Auth
+        </span>
         <button type="submit" disabled={loading}
           className="flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white transition-all hover:opacity-90 disabled:opacity-40"
           style={{ background: "linear-gradient(180deg,#8B66F8,#6C4CF4)" }}>
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          Save Changes
+          บันทึกการเปลี่ยนแปลง
         </button>
       </div>
     </form>

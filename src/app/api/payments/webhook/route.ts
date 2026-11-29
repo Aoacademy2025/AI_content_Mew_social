@@ -60,36 +60,56 @@ async function handleCheckoutSession(s: any, eventId: string) {
     await grantCreditsOnce(s.metadata.userId, credits, "purchase", "pack:" + s.id)
       .catch((e) => console.error("[webhook] credit grant:", e));
 
-    // MON-9: also log the cash as a Payment row so a credit-pack purchase shows up in
-    // จ่ายจริง/MRR — src/lib/revenue-cohorts.ts treats ANY Payment{status:"PAID"} row for a user
-    // as "has paid cash" (paidUserIds), independent of the Payment.plan/periodDays fields, which
-    // are purely informational here (a credit pack has no plan/term — periodDays:0, plan:<user's
-    // current plan> just for display). Deliberately OUTSIDE the plan-activation $transaction above
-    // (this branch returns before ever reaching it) — this is a separate, best-effort side effect
-    // and must never cause grantCreditsOnce (already committed above) to be retried. Idempotent
-    // via the unique `stripeSessionId`: a webhook retry (MON-1) hits the unique constraint and is
-    // swallowed as "already recorded", same pattern as the couponRedemption insert below.
-    // KNOWN GAP (left as-is, out of this task's scope): /api/payments/history doesn't special-case
-    // note==="credits", so this row will surface in the settings billing list as
-    // "{plan} Plan · 0 วัน" rather than something reading "Credits purchase".
+    // MON-9: settle the PENDING credit-pack Payment row (or create a PAID row for in-flight
+    // sessions created before PENDING rows existed) so credit purchases appear in revenue
+    // reporting and `/api/payments/history` (as `kind: "credits"`). Deliberately OUTSIDE the
+    // plan-activation $transaction below and guarded so a duplicate webhook retry never
+    // overwrites a later REFUNDED status or causes `grantCreditsOnce` to retry.
+    const settledAmount = typeof s.amount_total === "number" ? s.amount_total : 0;
+    const paymentIntentId = typeof s.payment_intent === "string" ? s.payment_intent : undefined;
     try {
-      await prisma.payment.create({
+      const updated = await prisma.payment.updateMany({
+        where: { stripeSessionId: s.id, status: "PENDING" },
         data: {
-          userId: s.metadata.userId,
-          stripeSessionId: s.id,
-          stripePaymentIntent: s.payment_intent ?? undefined,
-          plan: creditUser.plan,
-          amount: typeof s.amount_total === "number" ? s.amount_total : 0,
-          currency: "thb",
           status: "PAID",
-          periodDays: 0,
           paidAt: new Date(),
+          ...(paymentIntentId ? { stripePaymentIntent: paymentIntentId } : {}),
+          ...(settledAmount > 0 ? { amount: settledAmount } : {}),
           note: "credits",
         },
       });
+      if (updated.count === 0) {
+        await prisma.payment.create({
+          data: {
+            userId: s.metadata.userId,
+            stripeSessionId: s.id,
+            stripePaymentIntent: paymentIntentId,
+            plan: creditUser.plan,
+            amount: settledAmount,
+            currency: "thb",
+            status: "PAID",
+            periodDays: 0,
+            paidAt: new Date(),
+            note: "credits",
+          },
+        });
+      }
     } catch (e) {
       console.log("[webhook] credit-pack Payment already recorded (retry), skip", s.id, (e as any)?.code ?? e);
     }
+
+    await recordTelemetryEventOnce(s.metadata.userId, `credit_checkout_completed:${s.id}`, {
+      name: "checkout_completed",
+      source: "server",
+      status: "done",
+      properties: {
+        kind: "credits",
+        pack: s.metadata.pack ?? null,
+        credits,
+        method: s.metadata.method ?? null,
+        plan: creditUser.plan,
+      },
+    }).catch(() => {});
     return;
   }
 

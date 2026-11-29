@@ -131,7 +131,7 @@ export function QuotaStatus({ variant = "chip", refreshKey, compact = false, cla
           </div>
           {liveCredits && (
             <a
-              href="/settings#credits"
+              href="/settings?tab=billing#credits"
               className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/20 bg-emerald-400/8 px-2.5 py-1 text-[10px] font-medium text-emerald-200/80 transition-colors hover:border-emerald-400/35 hover:text-emerald-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300"
               title={`${creditLabel}คงเหลือ ${liveCredits.total.toLocaleString()} · ดูรายละเอียด`}
               aria-label={`${creditLabel}คงเหลือ ${liveCredits.total.toLocaleString()} ดูรายละเอียด`}

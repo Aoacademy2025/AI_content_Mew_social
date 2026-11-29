@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { prisma } from "@/lib/prisma";
 import { apiError } from "@/lib/api-error";
+import { classifyPaymentHistoryKind, inferCreditsFromBaht } from "@/lib/credit-packs";
 
 export async function GET() {
   try {
@@ -27,17 +28,62 @@ export async function GET() {
       take: 20,
       select: {
         id: true,
+        stripeSessionId: true,
         plan: true,
         amount: true,
         currency: true,
         status: true,
         periodDays: true,
+        note: true,
         createdAt: true,
         paidAt: true,
       },
     });
 
-    return NextResponse.json(payments);
+    // Resolve exact granted credit counts from CreditLedger for any credit-pack rows
+    // so historical 540-cr purchases and new 550-cr purchases both display exact receipts.
+    const creditActions = payments
+      .filter((p) => classifyPaymentHistoryKind(p) === "credits")
+      .map((p) => `pack:${p.stripeSessionId}`);
+
+    const ledgerByAction = new Map<string, number>();
+    if (creditActions.length > 0) {
+      const ledgerRows = await prisma.creditLedger.findMany({
+        where: {
+          userId: authUser.id,
+          kind: "purchase",
+          action: { in: creditActions },
+        },
+        select: { action: true, delta: true },
+      });
+      for (const l of ledgerRows) {
+        if (l.action) ledgerByAction.set(l.action, l.delta);
+      }
+    }
+
+    const sanitized = payments.map((p) => {
+      const kind = classifyPaymentHistoryKind(p);
+      const creditsGranted =
+        kind === "credits"
+          ? ledgerByAction.get(`pack:${p.stripeSessionId}`) ??
+            inferCreditsFromBaht(Math.round(p.amount / 100))
+          : null;
+
+      return {
+        id: p.id,
+        plan: p.plan,
+        amount: p.amount,
+        currency: p.currency,
+        status: p.status,
+        periodDays: p.periodDays,
+        createdAt: p.createdAt,
+        paidAt: p.paidAt,
+        kind,
+        creditsGranted,
+      };
+    });
+
+    return NextResponse.json(sanitized);
   } catch (error) {
     return apiError({ route: "GET /api/payments/history", error });
   }
