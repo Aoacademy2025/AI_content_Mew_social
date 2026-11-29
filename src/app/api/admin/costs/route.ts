@@ -8,8 +8,9 @@ import {
   computeMargins,
   computeBreakEvenTarget,
 } from "@/lib/cost-rates";
-import { getRevenueCohorts } from "@/lib/revenue-cohorts";
+import { getRevenueCohorts, summarizePlanCash } from "@/lib/revenue-cohorts";
 import { bangkokDate } from "@/lib/bangkok-day";
+import { isInternalAdminAccount } from "@/lib/admin-internal-accounts";
 import { getLifetimeCashCollected } from "@/lib/revenue-cash.server";
 import { getActiveRunpodImageCostSnapshot } from "@/lib/runpod-image-cost.server";
 import {
@@ -155,7 +156,7 @@ export async function GET(req: Request) {
       // ── Monthly (30-day) COGS inputs — for the P&L only (margin/profit stay monthly) ──
       prisma.chargedClip.findMany({
         where: { createdAt: { gte: monthFrom }, chargedMinutes: { not: null } },
-        select: { chargedMinutes: true },
+        select: { userId: true, chargedMinutes: true },
       }),
       prisma.creditLedger.findMany({
         where: { kind: "spend", ...aiImageLedgerActionWhere("spend"), createdAt: { gte: monthFrom } },
@@ -289,7 +290,92 @@ export async function GET(req: Request) {
         })
       : null;
 
-    // ── Top-cost users (top 10) ───────────────────────────────────────────────
+    // ── Top-cost users (top 10) + Cohort Unit Economics (Paid vs Trial/Free vs Internal) ─────
+    const allMonthUserIds = new Set<string>([
+      ...perUserMinutes.keys(),
+      ...perUserImages.keys(),
+      ...chargedClipsMonth.map((r) => r.userId).filter((id): id is string => Boolean(id)),
+      ...imageUsageMonth.perUserImages.keys(),
+    ]);
+
+    const [costUsers, allPaidPlanPayments] = await Promise.all([
+      allMonthUserIds.size > 0
+        ? prisma.user.findMany({
+            where: { id: { in: Array.from(allMonthUserIds) } },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: true,
+              plan: true,
+              subStatus: true,
+              planExpiresAt: true,
+              trialEndsAt: true,
+              bundleStatus: true,
+              bundleAccessExpiresAt: true,
+              bundleAmountThb: true,
+            },
+          })
+        : Promise.resolve([]),
+      allMonthUserIds.size > 0
+        ? prisma.payment.findMany({
+            where: { userId: { in: Array.from(allMonthUserIds) }, status: "PAID" },
+            select: { userId: true, amount: true, note: true, periodDays: true, createdAt: true },
+            orderBy: { createdAt: "asc" },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const userLookup = new Map(costUsers.map((u) => [u.id, u]));
+    const planCashLookup = summarizePlanCash(allPaidPlanPayments);
+
+    function classifyCostUserCohort(userId: string): "paid" | "trial" | "comped" | "free" | "internal" {
+      const u = userLookup.get(userId);
+      if (!u) return "free";
+      if (isInternalAdminAccount(u)) return "internal";
+      const hasBundle = u.bundleStatus === "ACTIVE"
+        && u.bundleAccessExpiresAt != null
+        && u.bundleAccessExpiresAt > now
+        && (u.bundleAmountThb ?? 0) > 0;
+      const hasPaidAccess = (u.plan === "PRO" || u.plan === "BUSINESS")
+        && (u.planExpiresAt == null || u.planExpiresAt > now || u.subStatus === "active");
+      if (hasBundle || (planCashLookup.paidUserIds.has(userId) && hasPaidAccess)) return "paid";
+      if (u.trialEndsAt && u.trialEndsAt > now) return "trial";
+      if (u.plan === "PRO" || u.plan === "BUSINESS") return "comped";
+      return "free";
+    }
+
+    // 30-day cohort COGS split (rate-based attribution across Paid vs Trial/Free vs Internal)
+    const monthMinutesByUser = new Map<string, number>();
+    for (const row of chargedClipsMonth) {
+      if (!row.userId) continue;
+      monthMinutesByUser.set(row.userId, (monthMinutesByUser.get(row.userId) ?? 0) + (row.chargedMinutes ?? 0));
+    }
+    let paidServingCogsBaht = 0;
+    let trialSubsidyCogsBaht = 0;
+    let internalTestingCogsBaht = 0;
+    for (const uid of new Set([...monthMinutesByUser.keys(), ...imageUsageMonth.perUserImages.keys()])) {
+      const mins = monthMinutesByUser.get(uid) ?? 0;
+      const imgs = imageUsageMonth.perUserImages.get(uid) ?? emptyAiImageCounts();
+      const c = computeCogs({ managedMinutes: mins, imageCounts: imgs, rates }).total;
+      const cohort = classifyCostUserCohort(uid);
+      if (cohort === "internal") internalTestingCogsBaht += c;
+      else if (cohort === "paid") paidServingCogsBaht += c;
+      else trialSubsidyCogsBaht += c;
+    }
+
+    const fallbackCustomerCogsBaht = paidServingCogsBaht + trialSubsidyCogsBaht;
+    const fallbackMargins = computeMargins({
+      revenue: mrr,
+      variableCogs: fallbackCustomerCogsBaht,
+      infraMonthly: rates.infraMonthly,
+      periodDays: 30,
+    });
+    const paidGrossMarginPct = mrr > 0 ? ((mrr - paidServingCogsBaht) / mrr) * 100 : null;
+    const contributionPerPayerBaht = cohorts.payingTotal > 0
+      ? (mrr - paidServingCogsBaht) / cohorts.payingTotal
+      : null;
+
     const allUserIds = new Set([...perUserMinutes.keys(), ...perUserImages.keys()]);
     const topUsers = Array.from(allUserIds)
       .map((userId) => {
@@ -297,7 +383,23 @@ export async function GET(req: Request) {
         const imgs = perUserImages.get(userId) ?? emptyAiImageCounts();
         const userCogs = computeCogs({ managedMinutes: mins, imageCounts: imgs, rates });
         const images = Object.values(imgs).reduce((sum, count) => sum + count, 0);
-        return { userId, cogs: userCogs.total, minutes: mins, images };
+        const u = userLookup.get(userId);
+        const cohort = classifyCostUserCohort(userId);
+        const bundleMonthly = u?.bundleStatus === "ACTIVE" && u.bundleAccessExpiresAt && u.bundleAccessExpiresAt > now
+          ? (u.bundleAmountThb ?? 0)
+          : 0;
+        const monthlyPaidBaht = (planCashLookup.monthlyRevenueByUser.get(userId) ?? 0) + bundleMonthly;
+        return {
+          userId,
+          name: u?.name ?? null,
+          email: u?.email ?? null,
+          cohort,
+          monthlyPaidBaht,
+          netContributionBaht: cohort === "paid" ? monthlyPaidBaht - userCogs.total : -userCogs.total,
+          cogs: userCogs.total,
+          minutes: mins,
+          images,
+        };
       })
       .sort((a, b) => b.cogs - a.cogs)
       .slice(0, 10);
@@ -407,6 +509,16 @@ export async function GET(req: Request) {
         activeCreators: activeCreatorsCount.length,
       },
       topUsers,
+      unitEconomics: {
+        paidServingCogsBaht,
+        paidGrossMarginPct,
+        contributionPerPayerBaht,
+        trialSubsidyCogsBaht,
+        internalTestingCogsBaht,
+        fallbackCustomerCogsBaht,
+        fallbackGrossMarginPct: fallbackMargins.grossMarginPct,
+        fallbackNetProfitBaht: fallbackMargins.netProfit,
+      },
       breakEven: {
         subs: cohorts.breakEvenSubs,
         target: breakEvenTarget,

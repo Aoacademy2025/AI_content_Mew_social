@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   BarChart3,
@@ -104,7 +105,27 @@ interface UsageMetrics {
   activeCreators: number;
 }
 
-interface TopUser { userId: string; cogs: number; minutes: number; images: number }
+interface TopUser {
+  userId: string;
+  name?: string | null;
+  email?: string | null;
+  cohort?: "paid" | "trial" | "comped" | "free" | "internal";
+  monthlyPaidBaht?: number;
+  netContributionBaht?: number;
+  cogs: number;
+  minutes: number;
+  images: number;
+}
+interface UnitEconomics {
+  paidServingCogsBaht: number;
+  paidGrossMarginPct: number | null;
+  contributionPerPayerBaht: number | null;
+  trialSubsidyCogsBaht: number;
+  internalTestingCogsBaht: number;
+  fallbackCustomerCogsBaht: number;
+  fallbackGrossMarginPct: number | null;
+  fallbackNetProfitBaht: number | null;
+}
 interface BreakEven { subs: number; target: number | null }
 interface TrendRow { date: string; revenue: number; cogs: number }
 interface RunpodImageCost {
@@ -145,6 +166,7 @@ interface CostsResponse {
   breakdown: Breakdown;
   usage: UsageMetrics;
   topUsers: TopUser[];
+  unitEconomics?: UnitEconomics;
   breakEven: BreakEven;
   imageCost: ImageCost;
   runpodImageCost: RunpodImageCost | null;
@@ -231,8 +253,9 @@ function BreakdownBar({ label, value, max, color }: { label: string; value: numb
 
 // ── Main Panel ────────────────────────────────────────────────────────────────
 // `days` is owned by the parent page's single global time control (no second selector here).
-export default function CostMarginPanel({ days }: { days: number }) {
+export default function CostMarginPanel({ days, embedded = false }: { days: number; embedded?: boolean }) {
   const [open, setOpen] = useState(true);
+  const [showLedgerDrawer, setShowLedgerDrawer] = useState(!embedded);
   const [data, setData] = useState<CostsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -258,6 +281,7 @@ export default function CostMarginPanel({ days }: { days: number }) {
   const cash = data?.cash;
   const bd = data?.breakdown;
   const u = data?.usage;
+  const ue = data?.unitEconomics;
   const be = data?.breakEven;
   const imageCost = data?.imageCost;
   const runpodCost = data?.runpodImageCost;
@@ -299,10 +323,10 @@ export default function CostMarginPanel({ days }: { days: number }) {
           <Wallet className="h-4 w-4 text-violet-400" />
         </div>
         <div>
-          <div className="text-sm font-semibold text-white">รายได้ &amp; ลูกค้า (Revenue &amp; Customers)</div>
-          <div className="text-xs text-slate-500">
+          <div className="text-sm font-semibold text-white">ต้นทุน AI, อัตรากำไร &amp; เศรษฐศาสตร์ต่อหัว (Unit Economics &amp; Margin)</div>
+          <div className="text-xs text-slate-400">
             {cu && h && cash
-              ? `ลูกค้าจ่ายเงินจริงทั้งหมดตอนนี้ ${fmtNum(cu.payingTotal)} · MRR ${fmtBaht(h.mrr)} · รายได้สะสม ${fmtBaht(cash.allTimeTotal)}`
+              ? `Paid Margin ${ue?.paidGrossMarginPct != null ? fmtPct(ue.paidGrossMarginPct) : fmtPct(h.grossMarginPct)} · COGS ลูกค้าจ่าย ${fmtBaht(ue?.paidServingCogsBaht ?? h.variableCogs)} · ต้นทุนให้ทดลองฟรี ${fmtBaht(ue?.trialSubsidyCogsBaht ?? 0)}`
               : "กำลังโหลด..."}
           </div>
         </div>
@@ -320,7 +344,69 @@ export default function CostMarginPanel({ days }: { days: number }) {
 
           {!loading && !error && h && cu && cash && bd && u && be && (
             <>
+              {/* ── Unit Economics Split: Paid Serving COGS vs Trial CAC Subsidy ─── */}
+              {ue && (
+                <div className="rounded-lg border border-violet-400/25 bg-violet-500/[0.06] p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-violet-200">
+                      แยกต้นทุน AI ตามกลุ่มผู้ใช้ (30 วันล่าสุด · ไม่เอาต้นทุนแจกฟรีมาฉุดกำไรแพ็กเกจ)
+                    </div>
+                    {ue.internalTestingCogsBaht > 0 && (
+                      <span className="text-[11px] text-slate-400">
+                        ตัดต้นทุนเทสต์ของทีม/แอดมินออกแล้ว {fmtBaht(ue.internalTestingCogsBaht)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                    <div className="rounded-md border border-emerald-400/25 bg-emerald-500/10 p-3">
+                      <div className="text-xs text-emerald-200/80">Paid Gross Margin (เฉพาะลูกค้าจ่าย)</div>
+                      <div className="mt-1 text-2xl font-bold text-emerald-200">{fmtPct(ue.paidGrossMarginPct)}</div>
+                      <div className="mt-1 text-[11px] text-emerald-200/70">
+                        ต้นทุนบริการลูกค้าจ่าย {fmtBaht(ue.paidServingCogsBaht)} / เดือน
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-violet-400/25 bg-violet-500/10 p-3">
+                      <div className="text-xs text-violet-200/80">กำไรขั้นต้นต่อลูกค้าจ่าย 1 คน</div>
+                      <div className="mt-1 text-2xl font-bold text-white">{fmtBaht(ue.contributionPerPayerBaht)}</div>
+                      <div className="mt-1 text-[11px] text-violet-200/70">
+                        (MRR − Paid COGS) ÷ {fmtNum(cu.payingTotal)} คน
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-amber-400/25 bg-amber-500/10 p-3">
+                      <div className="text-xs text-amber-200/80">ต้นทุนให้ทดลองฟรี (Trial/Free CAC)</div>
+                      <div className="mt-1 text-2xl font-bold text-amber-200">{fmtBaht(ue.trialSubsidyCogsBaht)}</div>
+                      <div className="mt-1 text-[11px] text-amber-200/70">
+                        งบการตลาดให้คนลองโปรดักต์ก่อนตัดสินใจซื้อ
+                      </div>
+                    </div>
+                    <div className="rounded-md border border-white/10 bg-black/25 p-3">
+                      <div className="text-xs text-slate-400">กำไรสุทธิตามเรตมาตรฐาน (ประมาณการ)</div>
+                      <div className={cn("mt-1 text-2xl font-bold", (ue.fallbackNetProfitBaht ?? 0) >= 0 ? "text-emerald-200" : "text-rose-200")}>
+                        {fmtBaht(ue.fallbackNetProfitBaht)}
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-400">
+                        Margin รวม {fmtPct(ue.fallbackGrossMarginPct)} (หัก Infra {fmtBaht(bd.infra)} แล้ว)
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {embedded && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setShowLedgerDrawer((v) => !v)}
+                    className="rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-300 transition hover:bg-white/[0.07]"
+                  >
+                    {showLedgerDrawer ? "ซ่อนตารางตรวจบัญชีภายใน (Ledger)" : "เปิดตรวจบัญชีภายใน (Ledger) & รายละเอียดสิทธิ์"}
+                  </button>
+                </div>
+              )}
+
               {/* ── CUSTOMERS: real payers vs trial (snapshot, not windowed) ───────── */}
+              {showLedgerDrawer && (
+                <>
               <div className="rounded-lg border border-violet-400/20 bg-violet-500/[0.06] p-4 sm:p-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                   <div>
@@ -474,6 +560,8 @@ export default function CostMarginPanel({ days }: { days: number }) {
                   “รายได้รวมสะสม” ด้านบน ซึ่งรวม Studio และ Bundle รวมรายการนอก Stripe ที่บันทึกไว้ และหักเงินคืนแล้ว
                 </p>
               </div>
+                </>
+              )}
 
               {/* ── Margin KPIs ───────────────────────────────────────────────────── */}
               {imageCost && (
@@ -616,19 +704,58 @@ export default function CostMarginPanel({ days }: { days: number }) {
               {/* ── Top-cost Users ────────────────────────────────────────────────── */}
               {data.topUsers.length > 0 && (
                 <div className="rounded-lg border border-white/10 bg-white/[0.03]">
-                  <div className="px-4 py-3 border-b border-white/10">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Top-cost Users (ประมาณการ) · ช่วง {windowLabel}</h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-white/10">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Top-cost Users (ผู้ใช้ที่กินต้นทุน AI สูงสุด) · ช่วง {windowLabel}</h3>
+                    <Link href="/admin/users" className="text-xs font-semibold text-violet-300 hover:underline">
+                      จัดการผู้ใช้ทั้งหมด →
+                    </Link>
                   </div>
                   <div className="divide-y divide-white/10">
-                    {data.topUsers.map((tu, i) => (
-                      <div key={tu.userId} className="grid grid-cols-[24px_1fr_80px_72px_72px] items-center gap-3 px-4 py-2.5 text-sm">
-                        <span className="text-xs font-mono text-slate-600">{i + 1}</span>
-                        <span className="min-w-0 truncate font-mono text-xs text-slate-400">{tu.userId.slice(0, 16)}…</span>
-                        <span className="text-right font-mono text-white">{fmtBaht(tu.cogs)}</span>
-                        <span className="text-right text-xs text-slate-500">{fmtNum(tu.minutes, 1)} นาที</span>
-                        <span className="text-right text-xs text-slate-500">{fmtNum(tu.images)} รูป</span>
-                      </div>
-                    ))}
+                    {data.topUsers.map((tu, i) => {
+                      const cohortLabel = tu.cohort === "paid"
+                        ? "จ่ายจริง"
+                        : tu.cohort === "trial"
+                          ? "Trial"
+                          : tu.cohort === "comped"
+                            ? "แจกสิทธิ์"
+                            : tu.cohort === "internal"
+                              ? "ทีม/แอดมิน"
+                              : "Free";
+                      const cohortClass = tu.cohort === "paid"
+                        ? "bg-emerald-500/15 text-emerald-200 border-emerald-400/25"
+                        : tu.cohort === "trial"
+                          ? "bg-amber-500/15 text-amber-200 border-amber-400/25"
+                          : tu.cohort === "internal"
+                            ? "bg-slate-500/20 text-slate-300 border-white/10"
+                            : "bg-violet-500/15 text-violet-200 border-violet-400/25";
+                      const identity = tu.email
+                        ? `${tu.name ? `${tu.name} · ` : ""}${tu.email}`
+                        : `${tu.userId.slice(0, 16)}…`;
+                      return (
+                        <div key={tu.userId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="w-5 text-xs font-mono text-slate-500">{i + 1}</span>
+                            <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold", cohortClass)}>
+                              {cohortLabel}
+                            </span>
+                            <Link
+                              href="/admin/users"
+                              className="min-w-0 truncate text-xs font-medium text-slate-200 hover:text-violet-300 hover:underline"
+                              title={identity}
+                            >
+                              {identity}
+                            </Link>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 text-xs">
+                            <span className="text-slate-400">{fmtNum(tu.minutes, 1)} นาที · {fmtNum(tu.images)} รูป</span>
+                            {typeof tu.monthlyPaidBaht === "number" && tu.monthlyPaidBaht > 0 && (
+                              <span className="text-emerald-300">จ่าย {fmtBaht(tu.monthlyPaidBaht)}/ด.</span>
+                            )}
+                            <span className="font-mono font-semibold text-rose-200">COGS {fmtBaht(tu.cogs)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

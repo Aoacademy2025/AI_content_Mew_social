@@ -3,9 +3,8 @@ import { getCurrentUser } from "@/lib/clerk-auth";
 import { prisma } from "@/lib/prisma";
 import { apiError } from "@/lib/api-error";
 import { getProcessingReconcilePlan, type ProcessingReconcileSummary } from "@/lib/video-reconcile";
-import { computeRevenueCohorts, summarizePlanCash } from "@/lib/revenue-cohorts";
-import { getPlanConfig } from "@/lib/plan-config";
-import { getSubscriptionNorthStar } from "@/lib/subscription-north-star.server";
+import { isInternalAdminAccount } from "@/lib/admin-internal-accounts";
+import { readInsightsProductHealth } from "@/lib/insights-product-health.server";
 import { isThirdPartyFrontendNoise } from "@/lib/frontend-error-noise";
 import { byokReasonFromText, classifyJobError, quotaReasonFromText } from "@/lib/job-failure-class";
 import { summarizeCreationJobs, type CreationJobRow } from "@/lib/insights-creation-jobs";
@@ -31,6 +30,7 @@ import {
 } from "@/lib/insights-mcp-usage.server";
 
 type RenderJobRow = {
+  userId?: string;
   type: string;
   status: string;
   parentJobId: string | null;
@@ -567,6 +567,7 @@ function summarize(
   processingSummary: ProcessingReconcileSummary = EMPTY_PROCESSING_SUMMARY,
   jobFunnel?: ReturnType<typeof summarizeJobFunnel>,
   windowTotals?: TelemetryWindowTotals,
+  authoritativeRenderP95Ms?: number | null,
 ) {
   // "Video completed" counts creation jobs (VideoJob type=create, status=done), not the `Video`
   // table — every Video row on prod is COMPLETED, so that tile was the constant 100 % and the
@@ -645,7 +646,7 @@ function summarize(
   const vitals = summarizeWebVitals(rows);
 
   const renderDurations = mainRenderDoneRows.map((row) => row.durationMs).filter((value): value is number => typeof value === "number");
-  const renderP95 = percentile(renderDurations, 95);
+  const renderP95 = percentile(renderDurations, 95) ?? authoritativeRenderP95Ms ?? null;
   const serverRenderDurations = serverRenderRows.map((row) => row.durationMs).filter((value): value is number => typeof value === "number");
   const freeMemValues = serverStartRows
     .map((row) => Number(parseProps(row).freeMemGb))
@@ -809,8 +810,8 @@ export async function GET(req: Request) {
     const [
       currentRead, previousRead, currentVideos, previousVideos, processingPlan,
       allUsers, openedUserRows, completedByUser, currentJobs,
-      planConfig, renderJobRows, paidRows, previousJobs, jobUserRows,
-      northStar, northStarHistory, managedStockMonthly,
+      renderJobRows, previousRenderJobRows, previousJobs, jobUserRows,
+      managedStockMonthly,
     ] = await Promise.all([
       // Both windows read the same way: the rows a summarizer inspects, newest-first, capped only by
       // a safety valve that reports itself. The previous window used to have NO orderBy at all, so
@@ -831,15 +832,15 @@ export async function GET(req: Request) {
         take: 5_000,
       }),
       getProcessingReconcilePlan({ staleAfterMinutes: 20, failAfterHours: 3, limit: 100 }),
-      // P1 Activation: lifecycle ทั้งหมด (ไม่ขึ้นกับ window) — สมัคร → ตั้งคีย์ → เปิด → เริ่ม → ได้วิดีโอ → ซ้ำ.
-      // Now also selects the billing fields so we classify real payers vs trial (classifyEntitlement).
+      // Lifecycle & cohort membership fields (counts only, zero baht exposed — ADR 0062).
       prisma.user.findMany({
         select: {
-          id: true, email: true, plan: true, role: true, geminiKey: true, pexelsKey: true, pixabayKey: true, createdAt: true,
+          id: true, email: true, plan: true, role: true, suspended: true,
+          geminiKey: true, pexelsKey: true, pixabayKey: true, createdAt: true,
           subStatus: true, billingPeriod: true, planExpiresAt: true,
           trialStartedAt: true, trialEndsAt: true, stripeSubscriptionId: true,
-          bundleAccessExpiresAt: true, bundleStatus: true, bundlePrimary: true,
-          bundleBillingPeriod: true, bundleAmountThb: true,
+          bundleSubscriptionId: true, bundleAccessExpiresAt: true, bundleStatus: true,
+          bundlePrimary: true, bundleBillingPeriod: true, bundleAmountThb: true,
         },
       }),
       prisma.telemetryEvent.findMany({ where: { name: "editor_opened", userId: { not: null } }, select: { userId: true }, distinct: ["userId"] }),
@@ -848,22 +849,20 @@ export async function GET(req: Request) {
       // Also drives the creation funnel (progress/status) — see summarizeJobFunnel.
       prisma.videoJob.findMany({
         where: { createdAt: { gte: since } },
-        select: { userId: true, status: true, type: true, outputJson: true, currentStep: true, errorMessage: true, progress: true, startedAt: true, finishedAt: true },
+        select: {
+          userId: true, status: true, type: true, outputJson: true, currentStep: true,
+          errorMessage: true, errorCode: true, errorProvider: true, progress: true,
+          startedAt: true, finishedAt: true,
+        },
       }),
-      getPlanConfig(),
       // Render throughput (window) from RenderJob — the source of truth for editor-v2/worker renders.
       prisma.renderJob.findMany({
         where: { createdAt: { gte: since } },
-        select: { type: true, status: true, parentJobId: true, startedAt: true, finishedAt: true },
+        select: { userId: true, type: true, status: true, parentJobId: true, startedAt: true, finishedAt: true },
       }),
-      // Cash ground truth. Rows carry `note: "credits"` for a credit-pack purchase, which is
-      // real revenue but NOT plan revenue — including them here made a credit top-up look like
-      // a subscription (a 199฿ pack priced the buyer into MRR at the full 599฿/month tier).
-      // Amounts come along so MRR can be built from what was actually charged.
-      prisma.payment.findMany({
-        where: { status: "PAID" },
-        select: { userId: true, amount: true, note: true, periodDays: true, createdAt: true },
-        orderBy: { createdAt: "asc" },
+      prisma.renderJob.findMany({
+        where: { createdAt: { gte: previousSince, lt: since } },
+        select: { userId: true, type: true, status: true, parentJobId: true, startedAt: true, finishedAt: true },
       }),
       // Previous-window VideoJobs — so previous.funnel is also job-derived (apples-to-apples).
       prisma.videoJob.findMany({
@@ -873,16 +872,6 @@ export async function GET(req: Request) {
       // Server-truth "started pipeline": distinct users who ever created a VideoJob (any time).
       // Replaces the v1-only editor_script_ready telemetry, which editor v2 never emits.
       prisma.videoJob.findMany({ select: { userId: true }, distinct: ["userId"] }),
-      getSubscriptionNorthStar(now),
-      prisma.northStarDailySnapshot.findMany({
-        orderBy: { snapshotDate: "desc" },
-        take: 31,
-        select: {
-          snapshotDate: true, asOf: true, activeRecurringPayers: true, activePayingCustomers: true, activeCreators: true,
-          monthlyCreators: true, annualCreators: true, videoCreators: true,
-          scriptCreators: true, imageCreators: true,
-        },
-      }),
       // Managed stock month-to-date counters (#297 Amendment). Own table, not
       // telemetry: the Pexels ceiling is a calendar-month budget that has to
       // survive both the rolling window and a PM2 restart.
@@ -893,39 +882,33 @@ export async function GET(req: Request) {
     const completedUsersIn = (videos: VideoRow[]) =>
       new Set(videos.filter((video) => video.status === "COMPLETED").map((video) => video.userId)).size;
 
-    // Real revenue cohorts (reuses the users we already fetched — no extra query). "Paying" is
-    // anchored on CASH (a PAID payment), so trials and comped/coupon access never count as paying.
-    // One definition of "plan cash vs credit-pack cash", shared with getRevenueCohorts.
-    const planCash = summarizePlanCash(paidRows);
-    const paidUserIds = planCash.paidUserIds;
-    const monthlyRevenueByUser = planCash.monthlyRevenueByUser;
-    const cohorts = computeRevenueCohorts(
-      allUsers,
-      paidUserIds,
-      { pro: planConfig.pro.price, business: planConfig.business.price },
-      now,
-      { monthlyRevenueByUser },
-    );
-
-    // Internal team = @aoacademy accounts. Excluded from ALL funnel/activation counts (they inflate
-    // signups/started/completed), but workshop students (คลังแสง) and every other account are KEPT —
-    // they are real prospects. Same rule as revenue-cohorts.ts.
+    // Unified internal/admin account exclusion across all customer KPIs while keeping workshop students.
     const internalUserIds = new Set(
-      allUsers.filter((u) => (u.email ?? "").toLowerCase().includes("@aoacademy")).map((u) => u.id),
+      allUsers.filter((u) => isInternalAdminAccount(u)).map((u) => u.id),
     );
     const currentRows = currentRead.rows;
     const previousRows = previousRead.rows;
     const customerCurrentRows = currentRows.filter((row) => !row.userId || !internalUserIds.has(row.userId));
     const customerPreviousRows = previousRows.filter((row) => !row.userId || !internalUserIds.has(row.userId));
+    const telemetryActiveUserIds = new Set(
+      customerCurrentRows.map((row) => row.userId).filter((id): id is string => Boolean(id)),
+    );
 
     // "ทั้งหมดในช่วงนี้" counts (events / sessions / users) are counted in SQL over the WHOLE window,
     // so no row cap can shrink them. They need the internal-team ids, hence a second round trip —
     // three cheap indexed aggregates per window, not another row scan.
     const excludedMcpUserIds = buildInternalOrAdminUserIds(allUsers);
-    const [currentTelemetryCounts, previousTelemetryCounts, mcpUsage] = await Promise.all([
+    const [currentTelemetryCounts, previousTelemetryCounts, mcpUsage, productHealth] = await Promise.all([
       countInsightsTelemetry({ gte: since }, Array.from(internalUserIds)),
       countInsightsTelemetry({ gte: previousSince, lt: since }, Array.from(internalUserIds)),
       readInsightsMcpUsage({ since, now, excludedUserIds: excludedMcpUserIds }),
+      readInsightsProductHealth({
+        now,
+        since,
+        days,
+        users: allUsers,
+        telemetryActiveUserIds,
+      }),
     ]);
     const currentTelemetryTotals: TelemetryWindowTotals = {
       ...currentTelemetryCounts,
@@ -941,18 +924,20 @@ export async function GET(req: Request) {
     const customerPreviousVideos = previousVideos.filter((video) => !internalUserIds.has(video.userId));
     const customerCurrentJobs = currentJobs.filter((job) => !internalUserIds.has(job.userId));
     const customerPreviousJobs = previousJobs.filter((job) => !internalUserIds.has(job.userId));
+    const customerRenderJobRows = renderJobRows.filter((row) => !row.userId || !internalUserIds.has(row.userId));
+    const customerPreviousRenderJobRows = previousRenderJobRows.filter((row) => !row.userId || !internalUserIds.has(row.userId));
 
     // Creation funnel input — VideoJob rows (server truth), internal team excluded.
-    const currentJobsForFunnel = currentJobs
-      .filter((j) => !internalUserIds.has(j.userId))
+    const currentJobsForFunnel = customerCurrentJobs
       .map((j) => ({ userId: j.userId, status: j.status, progress: j.progress }));
-    const previousJobsForFunnel = previousJobs
-      .filter((j) => !internalUserIds.has(j.userId))
+    const previousJobsForFunnel = customerPreviousJobs
       .map((j) => ({ userId: j.userId, status: j.status, progress: j.progress }));
 
-    // Activation counts (pure + testable) — @aoacademy internal accounts excluded, workshop students kept.
+    // Activation counts (pure + testable) — internal accounts excluded, workshop students kept.
     const activationFunnel = computeActivationFunnel({
-      users: allUsers.map((u) => ({ id: u.id, email: u.email, createdAt: u.createdAt })),
+      users: allUsers
+        .filter((u) => !internalUserIds.has(u.id) || (u.email ?? "").toLowerCase().includes("@aoacademy"))
+        .map((u) => ({ id: u.id, email: u.email, createdAt: u.createdAt })),
       openedUserIds: openedUserRows.map((r) => r.userId),
       jobUserIds: jobUserRows.map((r) => r.userId),
       completedByUser: completedByUser.map((g) => ({ userId: g.userId, count: g._count?._all ?? 0 })),
@@ -961,33 +946,11 @@ export async function GET(req: Request) {
 
     const activation = {
       managed: process.env.MANAGED_GEMINI === "1",
-      // These funnel/activation counts EXCLUDE @aoacademy internal accounts; workshop students are
-      // intentionally kept (real prospects). internalTeam is surfaced so the UI can show what was cut.
       signups: activationFunnel.signups,
-      internalTeam: cohorts.internalTeam,
-      hasGeminiKey: allUsers.filter((u) => nonEmpty(u.geminiKey)).length,
-      hasStockKey: allUsers.filter((u) => nonEmpty(u.pexelsKey) || nonEmpty(u.pixabayKey)).length,
-      // Real paying customers = cash + currently entitled (was: any plan=PRO/BUSINESS, which swept in trials + comps).
-      paidTotal: cohorts.payingTotal,
-      // Credit-pack cash, surfaced on its own because it is real revenue that never shows up
-      // in MRR (a pack is a one-off, not a plan term). It was previously invisible.
-      creditRevenue: planCash.creditRevenue,
-      creditBuyers: planCash.creditBuyers,
-      // Revenue shape: what recurs vs what was prepaid once, and the cash still owed as
-      // service. Blending these into one "MRR" read as a steadier business than this is.
-      recurringMrr: cohorts.recurringMrr,
-      prepaidMrr: cohorts.prepaidMrr,
-      arr: cohorts.arr,
-      arrStudio: cohorts.arrStudio,
-      arrBundle: cohorts.arrBundle,
-      deferredRevenue: cohorts.deferredRevenue,
-      prepaidExpiry: cohorts.prepaidExpiry,
-      payingCanceling: cohorts.payingCanceling,
-      mrrAtRisk: cohorts.mrrAtRisk,
-      trialActive: cohorts.trialActive,
-      compedPaid: cohorts.compedPaid,
+      internalTeam: internalUserIds.size,
+      hasGeminiKey: allUsers.filter((u) => !internalUserIds.has(u.id) && nonEmpty(u.geminiKey)).length,
+      hasStockKey: allUsers.filter((u) => !internalUserIds.has(u.id) && (nonEmpty(u.pexelsKey) || nonEmpty(u.pixabayKey))).length,
       openedEditor: activationFunnel.openedEditor,
-      // Server truth: distinct users who ever created a VideoJob (was v1-only editor_script_ready telemetry).
       startedPipeline: activationFunnel.startedPipeline,
       completedFirstVideo: activationFunnel.completedFirstVideo,
       repeatCreators: activationFunnel.repeatCreators,
@@ -995,7 +958,8 @@ export async function GET(req: Request) {
       windowCompletedUsers: completedUsersIn(customerCurrentVideos),
       prevWindowCompletedUsers: completedUsersIn(customerPreviousVideos),
     };
-    const renderStats = summarizeRenderJobs(renderJobRows);
+    const renderStats = summarizeRenderJobs(customerRenderJobRows);
+    const previousRenderStats = summarizeRenderJobs(customerPreviousRenderJobRows);
 
     // Under managed Gemini a 429/RESOURCE_EXHAUSTED is OUR key (capacity), not a customer key.
     const managedGemini = process.env.MANAGED_GEMINI === "1";
@@ -1009,6 +973,7 @@ export async function GET(req: Request) {
       if (!entry.sample && job.errorMessage) entry.sample = job.errorMessage.slice(0, 100);
       failedByStageMap.set(key, entry);
     }
+    const systemFailedJobs = failedJobs.filter((j) => classifyJobError(j.errorMessage, managedGemini) === "system");
     const jobOutcomes = {
       total: customerCurrentJobs.length,
       done: customerCurrentJobs.filter((j) => j.status === "done").length,
@@ -1016,10 +981,9 @@ export async function GET(req: Request) {
       processing: customerCurrentJobs.filter((j) => j.status === "processing" || j.status === "waiting_provider").length,
       waitingProvider: customerCurrentJobs.filter((j) => j.status === "waiting_provider").length,
       queued: customerCurrentJobs.filter((j) => j.status === "queued").length,
-      // Without this the tiles were short by every canceled job (55 in a 30-day window on prod)
-      // and a reader adding them up found jobs that were rendered nowhere.
       canceled: customerCurrentJobs.filter((j) => j.status === "canceled").length,
-      systemFailed: failedJobs.filter((j) => classifyJobError(j.errorMessage, managedGemini) === "system").length,
+      systemFailed: systemFailedJobs.length,
+      unclassifiedSystemFailed: systemFailedJobs.filter((j) => !j.errorCode).length,
       byokFailed: failedJobs.filter((j) => classifyJobError(j.errorMessage, managedGemini) === "byok").length,
       quotaFailed: failedJobs.filter((j) => classifyJobError(j.errorMessage, managedGemini) === "quota").length,
       noiseFailed: failedJobs.filter((j) => classifyJobError(j.errorMessage, managedGemini) === "noise").length,
@@ -1055,20 +1019,30 @@ export async function GET(req: Request) {
 
     return NextResponse.json({
       range: { days, since: since.toISOString(), until: now.toISOString() },
-      northStar: {
-        ...northStar,
-        history: northStarHistory.reverse().map((snapshot) => ({
-          ...snapshot,
-          asOf: snapshot.asOf.toISOString(),
-        })),
-      },
+      cohortFunnel: productHealth.cohortFunnel,
+      featureMatrix: productHealth.featureMatrix,
+      aiQuality: productHealth.aiQuality,
       activation,
       renderStats,
       jobOutcomes,
       managedStock,
       mcpUsage,
-      current: summarize(customerCurrentRows, customerCurrentJobs, processingPlan.summary, summarizeJobFunnel(currentJobsForFunnel), currentTelemetryTotals),
-      previous: summarize(customerPreviousRows, customerPreviousJobs, undefined, summarizeJobFunnel(previousJobsForFunnel), previousTelemetryTotals),
+      current: summarize(
+        customerCurrentRows,
+        customerCurrentJobs,
+        processingPlan.summary,
+        summarizeJobFunnel(currentJobsForFunnel),
+        currentTelemetryTotals,
+        renderStats.p95Ms,
+      ),
+      previous: summarize(
+        customerPreviousRows,
+        customerPreviousJobs,
+        undefined,
+        summarizeJobFunnel(previousJobsForFunnel),
+        previousTelemetryTotals,
+        previousRenderStats.p95Ms,
+      ),
       processingReconcile: { dryRun: true, ...processingPlan },
     });
   } catch (error) {

@@ -1,10 +1,6 @@
-// The /admin daily trend cards are only useful if every count lands on the right Asia/Bangkok day
-// and no job is counted twice. This script builds a throwaway SQLite database, plants rows on both
-// sides of a Bangkok midnight, and pins the numbers the cards render.
-//
-// Day boundary reference (Asia/Bangkok = UTC+7, no DST):
-//   2026-09-10T16:59:00Z → Bangkok 2026-09-10 23:59 → day "2026-09-10"
-//   2026-09-10T17:00:00Z → Bangkok 2026-09-11 00:00 → day "2026-09-11"
+// The /admin daily trend cards are only useful if every count lands on the right Asia/Bangkok day,
+// internal/Admin test jobs never pollute customer series, quota hits are separated from failures,
+// and no job is counted twice.
 import { execSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +8,6 @@ import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "admin-trends-"));
 process.env.DATABASE_URL = `file:${join(dir, "test.db")}`;
-// Classification must not depend on the machine that runs the test.
 process.env.MANAGED_GEMINI = "0";
 execSync("npx prisma db push --skip-generate", { stdio: "inherit", env: process.env });
 
@@ -28,15 +23,15 @@ const LATE_DAY_10 = new Date("2026-09-10T16:59:00Z"); // Bangkok 2026-09-10 23:5
 const EARLY_DAY_11 = new Date("2026-09-10T17:00:00Z"); // Bangkok 2026-09-11 00:00
 const MID_DAY_09 = new Date("2026-09-09T05:00:00Z");  // Bangkok 2026-09-09 12:00
 const PREVIOUS_WINDOW = new Date("2026-07-31T17:00:00Z"); // Bangkok 2026-08-01 00:00
+const OLD_SIGNUP = new Date("2026-06-01T00:00:00Z");
 
 async function main() {
   const { prisma } = await import("../src/lib/prisma");
   const { Prisma } = await import("@prisma/client");
   const { getAdminTrends, coerceTrendDays, defaultTrendDays } = await import("../src/lib/admin-trends.server");
 
-  // Every fixture row needs an owner. The owner is an @aoacademy account so it can never leak into
-  // the signup series — the same team exclusion /admin/insights applies to its funnel.
-  const OWNER = "owner-team";
+  const TEAM_USER = "owner-team";
+  const CUSTOMER = "customer-base";
   async function reset() {
     await prisma.renderJob.deleteMany();
     await prisma.videoJob.deleteMany();
@@ -45,58 +40,98 @@ async function main() {
     await prisma.telemetryEvent.deleteMany();
     await prisma.supportTicket.deleteMany();
     await prisma.northStarDailySnapshot.deleteMany();
+    await prisma.video.deleteMany();
     await prisma.user.deleteMany();
-    await prisma.user.create({
-      data: { id: OWNER, name: "Team", email: "team@aoacademy.co", createdAt: LATE_DAY_10 },
+    await prisma.user.createMany({
+      data: [
+        { id: TEAM_USER, name: "Team", email: "team@aoacademy.co", createdAt: LATE_DAY_10 },
+        { id: CUSTOMER, name: "Customer", email: "customer@example.com", createdAt: OLD_SIGNUP },
+      ],
     });
   }
 
-  const signup = (id: string, email: string, createdAt: Date) =>
-    prisma.user.create({ data: { id, name: id, email, createdAt } });
-  const renderJob = (id: string, type: "RENDER" | "BURN", status: string, at: Date | null, extra: { parentJobId?: string; error?: string } = {}) =>
+  const signup = (id: string, email: string, createdAt: Date, role: "USER" | "ADMIN" = "USER") =>
+    prisma.user.create({ data: { id, name: id, email, role, createdAt } });
+  const renderJob = (
+    id: string,
+    type: "RENDER" | "BURN",
+    status: string,
+    at: Date | null,
+    extra: { parentJobId?: string; error?: string; userId?: string } = {},
+  ) =>
     prisma.renderJob.create({
-      data: { id, userId: OWNER, type, status, payload: "{}", finishedAt: at, ...extra },
+      data: {
+        id,
+        userId: extra.userId ?? CUSTOMER,
+        type,
+        status,
+        payload: "{}",
+        finishedAt: at,
+        parentJobId: extra.parentJobId,
+        error: extra.error,
+      },
     });
-  const videoJob = (id: string, status: string, at: Date | null, errorMessage?: string) =>
+  const videoJob = (id: string, status: string, at: Date | null, errorMessage?: string, userId = CUSTOMER) =>
     prisma.videoJob.create({
-      data: { id, userId: OWNER, status, inputJson: "{}", finishedAt: at, errorMessage },
+      data: { id, userId, status, inputJson: "{}", finishedAt: at, errorMessage },
     });
-  const payment = (id: string, paidAt: Date, amount = 59_900) =>
+  const payment = (
+    id: string,
+    paidAt: Date,
+    amount = 59_900,
+    extra: { userId?: string; note?: string | null; periodDays?: number } = {},
+  ) =>
     prisma.payment.create({
-      data: { id, userId: OWNER, stripeSessionId: id, plan: "PRO", amount, status: "PAID", paidAt },
+      data: {
+        id,
+        userId: extra.userId ?? CUSTOMER,
+        stripeSessionId: id,
+        plan: "PRO",
+        amount,
+        status: "PAID",
+        paidAt,
+        createdAt: paidAt,
+        note: extra.note ?? null,
+        periodDays: extra.periodDays ?? 30,
+      },
     });
   const dayOf = (trends: Awaited<ReturnType<typeof getAdminTrends>>, date: string) =>
     trends.series.find((d) => d.date === date);
 
-  // ---- (a) Bangkok day boundary, every series ------------------------------------------------
+  // ---- (a) Bangkok day boundary + internal account exclusion ---------------------------------
   await reset();
   await Promise.all([
     signup("s-10", "ten@example.com", LATE_DAY_10),
     signup("s-11", "eleven@example.com", EARLY_DAY_11),
+    signup("s-admin", "admin@customdomain.com", EARLY_DAY_11, "ADMIN"),
     renderJob("r-10", "RENDER", "DONE", LATE_DAY_10),
     renderJob("r-11", "RENDER", "DONE", EARLY_DAY_11),
+    renderJob("r-team", "RENDER", "DONE", EARLY_DAY_11, { userId: TEAM_USER }),
     renderJob("b-10", "BURN", "DONE", LATE_DAY_10),
     renderJob("b-11", "BURN", "DONE", EARLY_DAY_11),
+    renderJob("b-team", "BURN", "DONE", EARLY_DAY_11, { userId: TEAM_USER }),
     payment("p-10", LATE_DAY_10),
     payment("p-11", EARLY_DAY_11),
+    payment("p-team", EARLY_DAY_11, 59_900, { userId: TEAM_USER }),
     videoJob("f-10", "failed", LATE_DAY_10, "ffmpeg exited with code 1"),
     videoJob("f-11", "failed", EARLY_DAY_11, "ffmpeg exited with code 1"),
+    videoJob("f-team", "failed", EARLY_DAY_11, "ffmpeg exited with code 1", TEAM_USER),
   ]);
 
   const a = await getAdminTrends(30, NOW);
   const d10 = dayOf(a, "2026-09-10");
   const d11 = dayOf(a, "2026-09-11");
-  check(d10?.signups === 1 && d11?.signups === 1, "(a) signups split across Bangkok midnight, team account excluded");
-  check(d10?.rendersDone === 1 && d11?.rendersDone === 1, "(a) rendersDone split across Bangkok midnight");
-  check(d10?.exportsDone === 1 && d11?.exportsDone === 1, "(a) exportsDone split across Bangkok midnight");
-  check(d10?.paidPayments === 1 && d11?.paidPayments === 1, "(a) paidPayments split across Bangkok midnight");
-  check(d10?.failedSystem === 1 && d11?.failedSystem === 1, "(a) failures split across Bangkok midnight");
+  check(d10?.signups === 1 && d11?.signups === 1, "(a) signups split across Bangkok midnight, ADMIN & @aoacademy excluded");
+  check(d10?.rendersDone === 1 && d11?.rendersDone === 1, "(a) rendersDone split across Bangkok midnight, team jobs excluded");
+  check(d10?.exportsDone === 1 && d11?.exportsDone === 1, "(a) exportsDone split across Bangkok midnight, team jobs excluded");
+  check(d10?.paidPayments === 1 && d11?.paidPayments === 1, "(a) paidPayments split across Bangkok midnight, team payments excluded");
+  check(d10?.failedSystem === 1 && d11?.failedSystem === 1, "(a) failures split across Bangkok midnight, team jobs excluded");
   check(a.timezone === "Asia/Bangkok" && a.days === 30, "(a) trends declare their day count and timezone");
 
-  // ---- (b) every RenderJob row counts once, children included ---------------------------------
+  // ---- (b) every customer RenderJob row counts once, children included -----------------------
   await reset();
-  await renderJob("edit-render", "RENDER", "DONE", MID_DAY_09);      // editor render, no parent
-  await videoJob("mcp-video", "done", MID_DAY_09);                    // orchestration parent
+  await renderJob("edit-render", "RENDER", "DONE", MID_DAY_09);
+  await videoJob("mcp-video", "done", MID_DAY_09);
   await renderJob("mcp-render", "RENDER", "DONE", MID_DAY_09, { parentJobId: "mcp-video" });
   await renderJob("mcp-burn", "BURN", "DONE", MID_DAY_09, { parentJobId: "mcp-video" });
 
@@ -104,7 +139,7 @@ async function main() {
   check(b.totals.current.rendersDone === 2, "(b) editor + orchestrated renders both count (2)");
   check(b.totals.current.exportsDone === 1, "(b) the orchestrated burn is the only export (1)");
 
-  // ---- (c) a failure is counted once and noise is dropped -------------------------------------
+  // ---- (c) a failure is counted once, noise is dropped, and quotaHits stay separate ----------
   await reset();
   await videoJob("orch-fail", "failed", MID_DAY_09, "ffmpeg exited with code 1");
   await renderJob("orch-fail-child", "RENDER", "FAILED", MID_DAY_09, {
@@ -113,6 +148,7 @@ async function main() {
   await renderJob("editor-fail", "RENDER", "FAILED", MID_DAY_09, {
     error: '{"message":"API_KEY_INVALID: api key not valid"}',
   });
+  await videoJob("quota-cap", "failed", MID_DAY_09, "QUOTA_MINUTES: เกินโควต้านาที");
   await renderJob("superseded", "RENDER", "FAILED", MID_DAY_09, {
     error: '{"message":"__SUPERSEDED__"}',
   });
@@ -120,6 +156,7 @@ async function main() {
   const c = await getAdminTrends(30, NOW);
   check(c.totals.current.failedSystem === 1, "(c) an orchestrated failure counts once, not once per table");
   check(c.totals.current.failedCustomer === 1, "(c) an editor BYOK failure is a customer-side failure");
+  check(c.totals.current.quotaHits === 1, "(c) a plan-cap quota hit is tracked in quotaHits and never inflates failures");
   check(dayOf(c, "2026-09-09")?.failedSystem === 1, "(c) failures land on the Bangkok day they finished");
 
   // ---- (d) finishedAt may be null; updatedAt still places the row -----------------------------
@@ -131,22 +168,22 @@ async function main() {
   check(d.totals.current.failedSystem === 1, "(d) a failed job with no finishedAt is still counted");
   check(dayOf(d, "2026-09-09")?.failedSystem === 1, "(d) it falls back to updatedAt for its Bangkok day");
 
-  // ---- (d2) จ่ายจริง means money actually changed hands (Task C7 fix 2) ------------------------
-  // C5a defined จ่ายจริง as a PAID plan payment ABOVE ฿0. The trend card counted every PAID row, so
-  // the ฿0 rows a trial conversion or a 100 % coupon writes were counted as people paying: 37 in
-  // 30 days on prod. The card is a COUNT of payments, never an amount (ADR 0062), so `amount` only
-  // ever appears in the WHERE clause.
+  // ---- (d2) จ่ายจริง means money > ฿0, split new vs repeat/credit + committed trials -----------
   await reset();
   await Promise.all([
-    payment("cash-09", MID_DAY_09, 59_900),   // a real charge
-    payment("cash-10", LATE_DAY_10, 1),       // ฿0.01 — still money
-    payment("free-09", MID_DAY_09, 0),        // trial conversion / 100 % coupon
+    payment("cash-09", MID_DAY_09, 59_900),
+    payment("cash-10", LATE_DAY_10, 1),
+    payment("free-09", MID_DAY_09, 0, { note: "trial_preserved" }),
     payment("free-10", LATE_DAY_10, 0),
   ]);
 
   const d2 = await getAdminTrends(30, NOW);
   check(d2.totals.current.paidPayments === 2,
     `(d2) จ่ายจริง counts only payments above ฿0 (${d2.totals.current.paidPayments} of 4 PAID rows)`);
+  check(d2.totals.current.newPaidPayments === 1 && d2.totals.current.repeatOrCreditPayments === 1,
+    "(d2) first-ever plan payment is separated from repeat/credit payments");
+  check(d2.totals.current.committedTrialsStarted === 1,
+    "(d2) trial_preserved ฿0 rows are tracked separately in committedTrialsStarted");
   check(dayOf(d2, "2026-09-09")?.paidPayments === 1 && dayOf(d2, "2026-09-10")?.paidPayments === 1,
     "(d2) the ฿0 rows are dropped on their own Bangkok day, not shifted to another one");
 
@@ -162,6 +199,8 @@ async function main() {
   const cardSource = readFileSync("src/app/(dashboard)/admin/_components/overview/TrendCards.tsx", "utf8");
   check(/ยอดมากกว่า 0/.test(cardSource),
     "(d2) the card's footnote says which payments it counts");
+  check(!/totals\.current\.rendersDone\s*\+\s*totals\.current\.exportsDone/.test(cardSource),
+    "(d2) สร้างคลิป/วัน never double-counts rendersDone + exportsDone into one sum");
 
   // ---- (e) shape: zero-fill, order, previous period, coercion ---------------------------------
   await reset();
@@ -187,13 +226,13 @@ async function main() {
   check(defaultTrendDays(639) === 14 && defaultTrendDays(640) === 30,
     "(e) narrow viewports default to 14 days, everything else to 30");
 
-  // ---- context strip: secondary errors, North Star, queue, tickets, disk ----------------------
+  // ---- context strip: secondary errors, North Star, queue, tickets, triage, disk --------------
   await reset();
   await prisma.notification.createMany({
     data: [
-      { userId: OWNER, type: "ERROR_SYSTEM", title: "t", body: "b", createdAt: MID_DAY_09 },
-      { userId: OWNER, type: "ERROR_SYSTEM", title: "เพิ่มคำตัดซับใหม่ 3 คำ (auto)", body: "b", createdAt: MID_DAY_09 },
-      { userId: OWNER, type: "ERROR_SYSTEM", title: "คำประสมรอตรวจ 5 คำ", body: "b", createdAt: MID_DAY_09 },
+      { userId: TEAM_USER, type: "ERROR_SYSTEM", title: "t", body: "b", createdAt: MID_DAY_09 },
+      { userId: TEAM_USER, type: "ERROR_SYSTEM", title: "เพิ่มคำตัดซับใหม่ 3 คำ (auto)", body: "b", createdAt: MID_DAY_09 },
+      { userId: TEAM_USER, type: "ERROR_SYSTEM", title: "คำประสมรอตรวจ 5 คำ", body: "b", createdAt: MID_DAY_09 },
     ],
   });
   await prisma.telemetryEvent.create({
@@ -201,7 +240,10 @@ async function main() {
   });
   await renderJob("queued-render", "RENDER", "QUEUED", null);
   await videoJob("queued-video", "queued", null);
-  await prisma.supportTicket.create({ data: { userId: OWNER, message: "m", status: "OPEN" } });
+  await prisma.supportTicket.create({ data: { userId: CUSTOMER, message: "m", status: "OPEN" } });
+  await prisma.user.create({
+    data: { id: "past-due-1", name: "PD", email: "pd@example.com", subStatus: "past_due", createdAt: OLD_SIGNUP },
+  });
   const snapshot = (snapshotDate: string, activeCreators: number, activePayingCustomers: number) =>
     prisma.northStarDailySnapshot.create({
       data: {
@@ -217,9 +259,10 @@ async function main() {
     "context: server-error notifications and frontend errors are counted for the window");
   check(ctx.queue.renderQueued === 1 && ctx.queue.videoJobsQueued === 1, "context: both queues are reported");
   check(ctx.openTickets === 1, "context: open support tickets are reported");
+  check(ctx.triage?.pastDueUsers === 1, "context: past_due accounts surface in triage");
   check(ctx.northStar?.snapshotDate === "2026-09-12" && ctx.northStar.activeCreators === 17
     && ctx.northStar.activePayingCustomers === 9 && ctx.northStar.deltaActiveCreatorsVs30d === 7,
-    "context: North Star reads the latest snapshot and its 30-day-earlier delta");
+    "context: North Star reads the latest snapshot and its 30-day-earlier delta when no live payers exist");
   check(ctx.diskUsedPercent === null || (typeof ctx.diskUsedPercent === "number" && ctx.diskUsedPercent >= 0),
     "context: disk usage comes from readDisk, never a du walk");
 
@@ -229,7 +272,144 @@ async function main() {
     "context: a missing 30-day-earlier snapshot reports no delta rather than a fake one");
   await prisma.northStarDailySnapshot.deleteMany();
   const noSnapshot = await getAdminTrends(30, NOW);
-  check(noSnapshot.northStar === null, "context: no snapshot at all means no North Star block");
+  check(noSnapshot.northStar === null, "context: no snapshot and no live payers means no North Star block");
+
+  // ── 9. Insights Product Health: Cohort Funnel, TTFV, Feature Matrix, and AI Quality (ADR 0062) ──
+  const DAY_MS = 24 * 60 * 60 * 1_000;
+  const { readInsightsProductHealth } = await import("../src/lib/insights-product-health.server");
+  await reset();
+  const signupAt = new Date(NOW.getTime() - 2 * DAY_MS);
+  const firstExportAt = new Date(signupAt.getTime() + 15 * 60_000); // 15 minutes TTFV
+  await prisma.user.createMany({
+    data: [
+      {
+        id: "payer-new",
+        name: "Payer",
+        email: "payer@example.com",
+        plan: "PRO",
+        stripeSubscriptionId: "sub_1",
+        subStatus: "active",
+        planExpiresAt: new Date(NOW.getTime() + 25 * DAY_MS),
+        createdAt: signupAt,
+      },
+      {
+        id: "trial-new",
+        name: "Trial",
+        email: "trial@example.com",
+        plan: "PRO",
+        trialStartedAt: signupAt,
+        trialEndsAt: new Date(NOW.getTime() + 5 * DAY_MS),
+        createdAt: signupAt,
+      },
+    ],
+  });
+  await prisma.payment.create({
+    data: {
+      id: "pay-payer-1",
+      userId: "payer-new",
+      stripeSessionId: "cs_payer_1",
+      plan: "PRO",
+      amount: 59_900,
+      periodDays: 30,
+      status: "PAID",
+      createdAt: signupAt,
+      paidAt: signupAt,
+    },
+  });
+  await prisma.renderJob.createMany({
+    data: [
+      {
+        id: "rj-p-render",
+        userId: "payer-new",
+        type: "RENDER",
+        status: "DONE",
+        payload: "{}",
+        createdAt: signupAt,
+        startedAt: signupAt,
+        finishedAt: new Date(signupAt.getTime() + 10 * 60_000),
+      },
+      {
+        id: "rj-p-burn",
+        userId: "payer-new",
+        type: "BURN",
+        status: "DONE",
+        payload: "{}",
+        createdAt: signupAt,
+        startedAt: new Date(signupAt.getTime() + 12 * 60_000),
+        finishedAt: firstExportAt,
+      },
+    ],
+  });
+  await prisma.script.create({
+    data: {
+      id: "scr-1",
+      userId: "payer-new",
+      topic: "AI",
+      hookText: "h",
+      bodyText: "b",
+      ctaText: "c",
+      status: "sent",
+      createdAt: signupAt,
+    },
+  });
+  await prisma.telemetryEvent.createMany({
+    data: [
+      {
+        userId: "payer-new",
+        name: "first_pass_visual_exported",
+        category: "product",
+        source: "server",
+        properties: JSON.stringify({ packId: "clean-modern" }),
+        createdAt: firstExportAt,
+      },
+      {
+        userId: "trial-new",
+        name: "editor_opened",
+        category: "product",
+        source: "client",
+        createdAt: signupAt,
+      },
+    ],
+  });
+  await prisma.sceneRerollDerivative.create({
+    data: {
+      id: "rr-1",
+      userId: "payer-new",
+      imageJobId: "img-1",
+      sourceVideoJobId: "vj-1",
+      sceneIndex: 0,
+      src: "/api/renders/rr-1.mp4",
+      status: "applied",
+      appliedAt: firstExportAt,
+      createdAt: signupAt,
+    },
+  });
+
+  const allPhUsers = await prisma.user.findMany({
+    select: {
+      id: true, email: true, plan: true, role: true, suspended: true, createdAt: true,
+      stripeSubscriptionId: true, subStatus: true, billingPeriod: true, planExpiresAt: true,
+      bundleSubscriptionId: true, bundleStatus: true, bundleBillingPeriod: true,
+      bundleAccessExpiresAt: true, bundleAmountThb: true,
+    },
+  });
+  const ph = await readInsightsProductHealth({
+    now: NOW,
+    since: new Date(NOW.getTime() - 7 * DAY_MS),
+    days: 7,
+    users: allPhUsers,
+    telemetryActiveUserIds: ["trial-new"],
+  });
+  check(ph.cohortFunnel.windowSignups === 2 && ph.cohortFunnel.windowActivated === 1 && ph.cohortFunnel.windowActivationPct === 50,
+    "insights product health: window cohort tracks signups -> first export activation excluding internal team");
+  check(ph.cohortFunnel.ttfv.window.p50Minutes === 15,
+    `insights product health: TTFV p50 equals 15 minutes (${ph.cohortFunnel.ttfv.window.p50Minutes})`);
+  check(ph.featureMatrix.denominators.activePayingUsers === 1 && ph.featureMatrix.denominators.activeFreeTrialUsers >= 1,
+    "insights product health: Feature Matrix separates active cash payers from free/trial users");
+  check(ph.aiQuality.firstPassVisual.acceptancePct === 100 && ph.aiQuality.sceneRerolls.applied === 1,
+    "insights product health: AI quality captures First-Pass Visual acceptance and applied Scene Rerolls");
+  check(!/฿|mrr|revenue/i.test(JSON.stringify(ph)),
+    "insights product health: serialized payload contains zero money/MRR fields (ADR 0062)");
 
   await prisma.$disconnect();
   console.log(`\n${failed === 0 ? "✅" : "❌"} ${passed} passed, ${failed} failed`);

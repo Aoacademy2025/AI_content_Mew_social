@@ -8,30 +8,27 @@ const costsRoute = readFileSync("src/app/api/admin/costs/route.ts", "utf8");
 
 assert.match(
   insights,
-  /fontFamily:\s*['"]Noto Sans Thai['"]|fontFamily:\s*['"]'Noto Sans Thai'/,
+  /fontFamily:.*Noto Sans Thai/,
   "Insights must use a Thai-capable UI font instead of the latin-only Inter fallback",
 );
 assert.ok(
   (insights.match(/leading-\[1\.35\]/g) ?? []).length >= 2,
-  "both large Thai headings need a 1.35 line-height so marks are not cropped",
-);
-const mapcSectionClass = insights.match(
-  /<section className="([^"]*)" aria-labelledby="mapc-heading">/,
-)?.[1];
-assert.ok(mapcSectionClass, "the MAPC section must remain directly identifiable");
-const mapcClasses = new Set(mapcSectionClass.split(/\s+/));
-assert.ok(
-  mapcClasses.has("overflow-visible") && mapcClasses.has("px-1") && mapcClasses.has("sm:px-2"),
-  "the MAPC section needs visible overflow and inline breathing room so Thai glyph edges are not clipped",
-);
-assert.ok(
-  mapcClasses.has("border") && !mapcClasses.has("border-y"),
-  "the MAPC section must draw a complete four-sided frame instead of looking cropped at the left and right edges",
+  "Thai headings on Insights need a 1.35 line-height so marks are not cropped",
 );
 assert.match(
   insights,
-  /ลูกค้าจ่ายจริงที่ยังมีสิทธิ์[\s\S]*northStar\.activePayingCustomers/,
-  "the MAPC denominator must include every active cash-backed customer, including prepaid terms",
+  /var\(--ui-card-bg\)/,
+  "Insights must use the shared house surface tokens (--ui-card-bg)",
+);
+assert.doesNotMatch(
+  insights,
+  /aria-labelledby="mapc-heading"/,
+  "ADR 0062: duplicate MAPC hero block must not appear on /admin/insights (lives on /admin and /admin/revenue)",
+);
+assert.match(
+  insights,
+  /Window Cohort Funnel[\s\S]*Feature Adoption Matrix[\s\S]*First-Pass Visual/,
+  "Insights must surface Cohort Activation Funnel, Feature Adoption Matrix, and First-Pass Visual quality",
 );
 assert.match(
   revenuePanel,

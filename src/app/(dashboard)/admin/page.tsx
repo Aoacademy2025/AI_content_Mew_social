@@ -5,8 +5,9 @@ import type { AdminTrends } from "@/lib/admin-trends.server";
 // Client-safe: no prisma/fs/child_process import chain (see admin-trends-shared.ts).
 import { defaultTrendDays } from "@/lib/admin-trends-shared";
 import { NorthStarHeadline } from "./_components/overview/NorthStarHeadline";
-import { TrendCards } from "./_components/overview/TrendCards";
+import { ActionTriageInbox } from "./_components/overview/ActionTriageInbox";
 import { TodayStrip } from "./_components/overview/TodayStrip";
+import { TrendCards } from "./_components/overview/TrendCards";
 import { HealthPills } from "./_components/overview/HealthPills";
 
 const VIOLET_LIGHT = "#B9A6FF";
@@ -53,17 +54,29 @@ export default function AdminOverviewPage() {
   return (
     <div className="ve-no-padding relative flex-1 overflow-y-auto isolate">
       <div className="relative z-10 mx-auto max-w-7xl px-4 md:px-6 pt-4 md:pt-6 pb-12 space-y-6">
-        <div>
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em]" style={{ color: VIOLET_LIGHT }}>
-            ผู้ดูแลระบบ · Admin Panel
-          </p>
-          <h1
-            className="text-[30px] font-bold leading-tight tracking-tight"
-            style={{ fontFamily: "var(--font-kanit), Kanit, sans-serif", color: "var(--ui-text-primary)" }}
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em]" style={{ color: VIOLET_LIGHT }}>
+              ผู้ดูแลระบบ · Morning Command
+            </p>
+            <h1
+              className="text-[30px] font-bold leading-tight tracking-tight"
+              style={{ fontFamily: "var(--font-kanit), Kanit, sans-serif", color: "var(--ui-text-primary)" }}
+            >
+              ภาพรวมวันนี้
+            </h1>
+            <p className="mt-1 text-[15px]" style={{ color: "var(--ui-text-secondary)" }}>
+              {bangkokTodayLabel()} · เช็กชีพจรธุรกิจและรายการที่ต้องลงมือจัดการใน 15 วินาที
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => load(days)}
+            className="rounded-lg px-3 py-1.5 text-xs font-medium transition hover:brightness-110"
+            style={{ ...cardStyle, color: "var(--ui-text-secondary)" }}
           >
-            ภาพรวมวันนี้
-          </h1>
-          <p className="mt-1 text-[15px]" style={{ color: "var(--ui-text-secondary)" }}>{bangkokTodayLabel()}</p>
+            รีเฟรชข้อมูล
+          </button>
         </div>
 
         {error ? (
@@ -86,14 +99,16 @@ export default function AdminOverviewPage() {
         ) : (
           <>
             <NorthStarHeadline northStar={trends.northStar} />
-            <TrendCards trends={trends} days={days} onDaysChange={setDays} />
+            <ActionTriageInbox triage={trends.triage} diskUsedPercent={trends.diskUsedPercent} />
             <TodayStrip series={trends.series} />
+            <TrendCards trends={trends} days={days} onDaysChange={setDays} />
             <HealthPills
               openTickets={trends.openTickets}
               diskUsedPercent={trends.diskUsedPercent}
               queue={trends.queue}
               secondary={trends.secondary}
               days={trends.days}
+              pexelsUsedPct={trends.triage?.pexelsUsedPct ?? null}
             />
           </>
         )}

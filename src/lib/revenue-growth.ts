@@ -1,5 +1,5 @@
-// One definition of the Asia/Bangkok day boundary, shared with the admin stats and cost routes.
-import { bangkokDate } from "@/lib/bangkok-day";
+// One definition of the Asia/Bangkok day boundary, shared with the admin stats, trends, and cost routes.
+import { bangkokDate, bangkokWindowStart, startOfBangkokDay } from "@/lib/bangkok-day";
 
 export const REVENUE_RANGE_DAYS = [7, 30, 90] as const;
 export type RevenueRangeDays = (typeof REVENUE_RANGE_DAYS)[number];
@@ -52,21 +52,26 @@ function finiteMoney(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-function inWindow(at: Date, from: Date, until: Date): boolean {
+function inHalfOpenWindow(at: Date, from: Date, untilInclusiveOrExclusive: Date, inclusiveEnd: boolean): boolean {
   const time = at.getTime();
-  return time >= from.getTime() && time < until.getTime();
+  return inclusiveEnd
+    ? time >= from.getTime() && time <= untilInclusiveOrExclusive.getTime()
+    : time >= from.getTime() && time < untilInclusiveOrExclusive.getTime();
 }
 
-function sumCash(events: readonly RevenueCashEvent[], from: Date, until: Date) {
+function sumCash(
+  events: readonly RevenueCashEvent[],
+  from: Date,
+  until: Date,
+  inclusiveEnd: boolean,
+) {
   let stripeGross = 0;
   let refunds = 0;
   let manual = 0;
   let transactions = 0;
   for (const event of events) {
-    if (!inWindow(event.at, from, until)) continue;
+    if (!inHalfOpenWindow(event.at, from, until, inclusiveEnd)) continue;
     const amount = finiteMoney(event.amountBaht);
-    // Refunds are dated when money leaves, not moved back to the original
-    // charge date. A refund-only event therefore has amount=0 and refund>0.
     const refunded = finiteMoney(event.refundedBaht);
     if (event.source === "manual") manual += amount;
     else {
@@ -85,24 +90,21 @@ function sumCash(events: readonly RevenueCashEvent[], from: Date, until: Date) {
   };
 }
 
-function shortBangkokDate(date: Date): string {
+function shortBangkokDateFromKey(dayKey: string): string {
   return new Intl.DateTimeFormat("th-TH", {
     timeZone: "Asia/Bangkok",
     day: "numeric",
     month: "short",
-  }).format(date);
-}
-
-function bucketIndex(at: Date, from: Date, days: number): number {
-  return Math.min(days - 1, Math.max(0, Math.floor((at.getTime() - from.getTime()) / DAY_MS)));
+  }).format(new Date(`${dayKey}T12:00:00+07:00`));
 }
 
 /**
  * Summarise real customer cash without ever reading Stripe fees.
  *
- * Stripe charges + audited manual receipts own the total. Product receipts only
- * explain the mix; a visible reconciliation figure catches missing/duplicate
- * ledger rows instead of silently changing the cash truth.
+ * Day buckets are strictly Asia/Bangkok calendar days (`00:00–23:59` UTC+7):
+ * `bangkokWindowStart(now, days)` opens at Bangkok midnight `days - 1` days before today,
+ * so today's bar starts at 00:00 Bangkok (matching /admin trends) rather than shifting
+ * every minute `Date.now()` advances.
  */
 export function summarizeRevenuePeriod(input: {
   now: Date;
@@ -111,10 +113,10 @@ export function summarizeRevenuePeriod(input: {
   receipts: readonly RevenueReceiptEvent[];
 }): RevenuePeriodSummary {
   const until = input.now;
-  const from = new Date(until.getTime() - input.days * DAY_MS);
+  const from = bangkokWindowStart(until, input.days);
   const previousFrom = new Date(from.getTime() - input.days * DAY_MS);
-  const current = sumCash(input.cashEvents, from, until);
-  const previous = sumCash(input.cashEvents, previousFrom, from);
+  const current = sumCash(input.cashEvents, from, until, true);
+  const previous = sumCash(input.cashEvents, previousFrom, from, false);
 
   const mix: RevenueMix = {
     studio: 0,
@@ -125,11 +127,7 @@ export function summarizeRevenuePeriod(input: {
     refunds: current.refunds,
     reconciliation: 0,
   };
-  // A ฿0 `Payment` row is a ledger artefact, not a customer paying. 15 of the 36 rows in the
-  // 30-day window were ฿0 on prod, so "ลูกค้าใหม่ 28" counted people who had paid nothing, one
-  // line under a Stripe-truth gross (audit A4 row #38). Dropping them from the *first-ever*
-  // index too is deliberate: a customer's first REAL payment is their Paid Conversion, so an
-  // earlier ฿0 row must not demote it to a repeat purchase.
+
   const cashReceipts = input.receipts.filter((receipt) => finiteMoney(receipt.amountBaht) > 0);
 
   const earliestByCustomer = new Map<string, number>();
@@ -143,7 +141,7 @@ export function summarizeRevenuePeriod(input: {
 
   const currentCustomers = new Map<string, number>();
   for (const receipt of cashReceipts) {
-    if (!inWindow(receipt.at, from, until)) continue;
+    if (!inHalfOpenWindow(receipt.at, from, until, true)) continue;
     const amount = finiteMoney(receipt.amountBaht);
     mix[receipt.source] += amount;
     const key = receipt.customerKey.trim().toLowerCase();
@@ -165,14 +163,34 @@ export function summarizeRevenuePeriod(input: {
     else repeatPayers += 1;
   }
 
+  const todayStartMs = startOfBangkokDay(until).getTime();
+  const currentDayKeys: string[] = [];
+  const currentIndexByKey = new Map<string, number>();
+  const previousIndexByKey = new Map<string, number>();
+
+  for (let i = 0; i < input.days; i += 1) {
+    const curInstant = new Date(todayStartMs - (input.days - 1 - i) * DAY_MS);
+    const curKey = bangkokDate(curInstant);
+    currentDayKeys.push(curKey);
+    currentIndexByKey.set(curKey, i);
+
+    const prevInstant = new Date(curInstant.getTime() - input.days * DAY_MS);
+    previousIndexByKey.set(bangkokDate(prevInstant), i);
+  }
+
   const currentBins = Array.from({ length: input.days }, () => 0);
   const previousBins = Array.from({ length: input.days }, () => 0);
   for (const event of input.cashEvents) {
     const net = event.source === "manual"
       ? finiteMoney(event.amountBaht)
       : finiteMoney(event.amountBaht) - finiteMoney(event.refundedBaht);
-    if (inWindow(event.at, from, until)) currentBins[bucketIndex(event.at, from, input.days)] += net;
-    else if (inWindow(event.at, previousFrom, from)) previousBins[bucketIndex(event.at, previousFrom, input.days)] += net;
+    if (inHalfOpenWindow(event.at, from, until, true)) {
+      const idx = currentIndexByKey.get(bangkokDate(event.at));
+      if (idx !== undefined) currentBins[idx] += net;
+    } else if (inHalfOpenWindow(event.at, previousFrom, from, false)) {
+      const idx = previousIndexByKey.get(bangkokDate(event.at));
+      if (idx !== undefined) previousBins[idx] += net;
+    }
   }
 
   return {
@@ -188,10 +206,10 @@ export function summarizeRevenuePeriod(input: {
     repeatPayers,
     mix,
     trend: currentBins.map((value, index) => {
-      const date = new Date(from.getTime() + index * DAY_MS);
+      const key = currentDayKeys[index];
       return {
-        date: bangkokDate(date),
-        label: shortBangkokDate(date),
+        date: key,
+        label: shortBangkokDateFromKey(key),
         current: value,
         previous: previousBins[index],
       };

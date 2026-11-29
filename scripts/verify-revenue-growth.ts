@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { summarizeRevenuePeriod, type RevenueCashEvent, type RevenueReceiptEvent } from "../src/lib/revenue-growth";
-import { buildRevenueGrowthOpportunityPlan } from "../src/lib/revenue-growth-opportunities";
+import {
+  buildDynamicRevenueSignals,
+  buildRevenueGrowthOpportunityPlan,
+} from "../src/lib/revenue-growth-opportunities";
 
 const date = (iso: string) => new Date(`${iso}T12:00:00.000Z`);
 const cashEvents: RevenueCashEvent[] = [
@@ -67,4 +70,41 @@ assert.doesNotMatch(page, /#0b0f0d|#75d69a|Bai Jamjuree/, "the detached green ed
 assert.match(server, /supportTicket\.findMany/, "feature recommendations must include support demand signals");
 assert.match(nav, /href: "\/admin\/revenue"/);
 
-console.log("verify-revenue-growth: PASS cash truth + system CI + evidence-ranked growth bets");
+// Bangkok midnight bucketing: 16:59:59Z is 23:59:59+07 (day 30), 17:00:00Z is 00:00:00+07 (day 31)
+const bkkBoundary = summarizeRevenuePeriod({
+  now: new Date("2026-08-31T08:00:00.000Z"),
+  days: 7,
+  cashEvents: [
+    { at: new Date("2026-08-30T16:59:59.000Z"), amountBaht: 599, refundedBaht: 0, source: "stripe" },
+    { at: new Date("2026-08-30T17:00:00.000Z"), amountBaht: 990, refundedBaht: 0, source: "stripe" },
+  ],
+  receipts: [],
+});
+const aug30Bar = bkkBoundary.trend.find((row) => row.date === "2026-08-30");
+const aug31Bar = bkkBoundary.trend.find((row) => row.date === "2026-08-31");
+assert.equal(aug30Bar?.current, 599, "23:59:59+07 stays on Aug 30 Bangkok calendar day");
+assert.equal(aug31Bar?.current, 990, "00:00:00+07 lands on Aug 31 Bangkok calendar day");
+
+// Dynamic signals prioritize live cash recovery and retention over static playbooks
+const signals = buildDynamicRevenueSignals({
+  pastDueUsers: 2,
+  pastDueExpectedMonthlyThb: 1_589,
+  dormantPayers: 4,
+  activePayingCustomers: 20,
+  committedTrialUsers: 3,
+  committedTrialExpectedMonthlyThb: 1_797,
+  abandonedUsersWindow: 5,
+  repeatAbandonersWindow: 2,
+  businessAbandonersWindow: 1,
+  prepaidExpiring90dUsers: 3,
+  prepaidExpiring90dMrr: 1_497,
+  cancelingPayers: 1,
+  mrrAtRisk: 599,
+  brollFeatureRequests: 1,
+});
+assert.equal(signals[0]?.id, "recover-past-due", "past_due involuntary churn leads dynamic signals");
+assert.equal(signals[0]?.severity, "urgent");
+assert.ok(signals.some((s) => s.id === "rescue-dormant-payers"), "dormant payers signal included");
+assert.ok(signals.some((s) => s.id === "checkout-abandonment"), "checkout abandonment signal included");
+
+console.log("verify-revenue-growth: PASS cash truth + Bangkok calendar bucketing + dynamic signals + system CI");
