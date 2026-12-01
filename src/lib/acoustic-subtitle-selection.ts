@@ -1,5 +1,6 @@
 import { tokenizeWords, type TimedWord } from "@/lib/tts-timing";
 import { buildCanonicalCaptionsFromAlignedWords } from "@/lib/mcp/subtitle-quality";
+import { buildSpokenSpansForAcousticAlignment } from "@/lib/acoustic-spoken-tokens";
 import { projectAcousticClock, type AcousticClock, type AcousticEvidence } from "@/lib/acoustic-subtitle-clock";
 import type { AcousticWorkerResult } from "@/lib/acoustic-subtitle-worker";
 
@@ -61,8 +62,9 @@ export function selectAcousticSubtitleClock(args: {
     baselineWords: tokenizeWords(args.text).map(word => ({ ...word, startMs: 0, endMs: 0 })),
     characters: clock.characters,
     audioDurationMs: clock.audioDurationMs,
+    spokenSpans: buildSpokenSpansForAcousticAlignment(args.text),
   });
-  if (!projected) return { evidence };
+  if (!projected) return { evidence: { ...evidence, status: "unavailable" } };
   Object.assign(evidence, {
     status: projected.uncertainRanges.length ? "partial" : "aligned",
     verifiedWordCount: projected.verifiedWordCount,

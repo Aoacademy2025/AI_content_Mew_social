@@ -3045,7 +3045,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       //    provider clock and is recorded. It never retries, never regenerates the narration.
       // Local acoustic work shares the existing verification wall-clock window.
       // Off is byte-for-byte legacy timing. Shadow never changes a rendered clock.
-      const acousticMode = provider === "gemini" ? acousticSubtitleMode(userId) : "off";
+      const acousticMode = (provider === "gemini" || provider === "omnivoice") ? acousticSubtitleMode(userId) : "off";
       const acousticAttempt = acousticMode !== "off"
         ? (deps.acousticWorker ?? runAcousticSubtitleWorker)({ audioUrl: tts.voiceUrl, text: narrationText,
             audioDurationMs, mode: acousticMode,

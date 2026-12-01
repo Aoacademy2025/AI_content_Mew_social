@@ -1,4 +1,9 @@
 import type { TimedWord } from "@/lib/tts-timing";
+import {
+  buildSpokenSpansForAcousticAlignment,
+  stripSilentThaiGaran,
+  type AcousticSpokenSpan,
+} from "@/lib/acoustic-spoken-tokens";
 
 export const ACOUSTIC_CLOCK_VERSION = "thai-ctc-v1";
 export const ACOUSTIC_MODEL_REVISION = "3155938c549b23eee16b1d4b55dcb161b7fe4bcf";
@@ -51,6 +56,7 @@ export function projectAcousticClock(args: {
   baselineWords: TimedWord[];
   characters: AcousticCharacter[];
   audioDurationMs: number;
+  spokenSpans?: AcousticSpokenSpan[];
 }): AcousticClock | null {
   const { text, baselineWords, characters, audioDurationMs } = args;
   if (!Number.isFinite(audioDurationMs) || audioDurationMs <= 0 || !baselineWords.length || !characters.length) return null;
@@ -60,11 +66,24 @@ export function projectAcousticClock(args: {
     || !Number.isFinite(c.startMs) || !Number.isFinite(c.endMs) || !Number.isFinite(c.confidence)
     || c.startMs < 0 || c.endMs <= c.startMs || c.endMs > audioDurationMs
     || c.confidence < 0 || c.confidence > 1
-    || (i > 0 && (c.startChar < characters[i - 1].endChar || c.startMs < characters[i - 1].endMs)))) return null;
+    || (i > 0 && (
+      !((c.startChar === characters[i - 1].startChar && c.endChar === characters[i - 1].endChar)
+        || c.startChar >= characters[i - 1].endChar)
+      || c.startMs < characters[i - 1].endMs
+    )))) return null;
   if (baselineWords.some((w, i) => !Number.isInteger(w.startChar) || !Number.isInteger(w.endChar)
     || w.startChar < 0 || w.endChar <= w.startChar || w.endChar > text.length
     || text.slice(w.startChar, w.endChar) !== w.word
     || (i > 0 && w.startChar < baselineWords[i - 1].endChar))) return null;
+
+  const resolvedSpokenSpans = args.spokenSpans ?? buildSpokenSpansForAcousticAlignment(text);
+  const spokenUnitsBySpan = new Map<string, number>();
+  for (const span of resolvedSpokenSpans) {
+    const count = [...stripSilentThaiGaran(span.spokenThai)]
+      .filter(c => /[\p{L}\p{M}\p{N}]/u.test(c) && c !== "ฯ" && c !== "ๆ")
+      .length;
+    if (count > 0) spokenUnitsBySpan.set(`${span.startChar}:${span.endChar}`, count);
+  }
 
   let characterIndex = 0;
   const words = baselineWords.map((word) => {
@@ -73,7 +92,10 @@ export function projectAcousticClock(args: {
     for (let i = characterIndex; i < characters.length && characters[i].startChar < word.endChar; i++) {
       if (characters[i].startChar >= word.startChar && characters[i].endChar <= word.endChar) inside.push(characters[i]);
     }
-    const spokenUnits = [...word.word].filter(c => /[\p{L}\p{M}\p{N}]/u.test(c)).length;
+    const directSpokenUnits = [...stripSilentThaiGaran(word.word)]
+      .filter(c => /[\p{L}\p{M}\p{N}]/u.test(c))
+      .length;
+    const spokenUnits = spokenUnitsBySpan.get(`${word.startChar}:${word.endChar}`) ?? directSpokenUnits;
     const meanConfidence = inside.reduce((sum, c) => sum + c.confidence, 0) / Math.max(1, inside.length);
     const weak = inside.filter(c => c.confidence < .2).length;
     // A confident character spike can attach to the previous phrase. A long

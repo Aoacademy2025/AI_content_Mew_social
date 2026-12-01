@@ -46,8 +46,40 @@ def audio_length_bucket(duration_ms: int) -> str:
     return "240_360s"
 
 
-def source_tokens(text: str, vocab: dict[str, int]):
+def utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def source_tokens(text: str, vocab: dict[str, int], spoken_spans: list[dict] | None = None):
     """Map acoustic labels back to exact JS UTF-16 offsets; never normalize display text."""
+    if spoken_spans is not None:
+        if not isinstance(spoken_spans, list):
+            raise ValueError("invalid_spoken_spans")
+        if spoken_spans:
+            tokens, spans = [], []
+            limit = utf16_len(text)
+            previous_end = 0
+            for item in spoken_spans:
+                if not isinstance(item, dict):
+                    raise ValueError("invalid_spoken_spans")
+                start_char = item.get("startChar")
+                end_char = item.get("endChar")
+                spoken_thai = item.get("spokenThai")
+                if (not isinstance(start_char, int) or isinstance(start_char, bool)
+                        or not isinstance(end_char, int) or isinstance(end_char, bool)
+                        or not isinstance(spoken_thai, str)
+                        or not (0 <= start_char < end_char <= limit)
+                        or start_char < previous_end):
+                    raise ValueError("invalid_spoken_spans")
+                previous_end = end_char
+                for char in spoken_thai:
+                    if (unicodedata.category(char)[0] in "LMN" and char in vocab
+                            and char not in "ฯๆ"):
+                        tokens.append(vocab[char])
+                        spans.append((start_char, end_char))
+            if len(tokens) > MAX_CHARACTERS:
+                raise ValueError("text_size_invalid")
+            return tokens, spans
     tokens, spans = [], []
     offset = 0
     for char in text:
@@ -130,12 +162,13 @@ class Aligner:
                 emissions.append(log[selected])
         return np.concatenate(clocks), np.concatenate(emissions)
 
-    def align(self, audio: np.ndarray, text: str, phase_timings: dict[str, int]):
+    def align(self, audio: np.ndarray, text: str, phase_timings: dict[str, int],
+              spoken_spans: list[dict] | None = None):
         if not 0.1 <= len(audio) / 16_000 <= MAX_DURATION or not np.isfinite(audio).all():
             raise ValueError("audio_duration_invalid")
         if not text or len(text) > MAX_CHARACTERS:
             raise ValueError("text_size_invalid")
-        tokens, spans = source_tokens(text, self.vocab)
+        tokens, spans = source_tokens(text, self.vocab, spoken_spans=spoken_spans)
         if not tokens:
             raise ValueError("unsupported_text")
         announce_phase("emissions")
@@ -158,6 +191,13 @@ class Aligner:
                 "audioDurationMs": round(len(audio) / 16), "characters": characters}
 
 
+def align_request(aligner, audio: np.ndarray, request: dict, phase_timings: dict[str, int]):
+    text = request["text"]
+    spoken_spans = (request.get("spoken_spans")
+                    if "spoken_spans" in request else request.get("spokenSpans"))
+    return aligner.align(audio, text, phase_timings, spoken_spans=spoken_spans)
+
+
 def read_audio(data: bytes):
     import soundfile as sf
     from scipy.signal import resample_poly
@@ -178,8 +218,8 @@ def main():
         print(json.dumps({"status": "ready", "modelRevision": REVISION}))
         return
     started = time.monotonic()
-    raw = sys.stdin.buffer.read(100_001)
-    if len(raw) > 100_000:
+    raw = sys.stdin.buffer.read(512_001)
+    if len(raw) > 512_000:
         raise ValueError("request_size_limit")
     request = json.loads(raw)
     audio_path = Path(request["audioPath"])
@@ -213,7 +253,7 @@ def main():
         phase_started = time.monotonic()
         audio = read_audio(data)
         phase_timings["audioDecode"] = elapsed_ms(phase_started)
-        result = aligner.align(audio, text, phase_timings)
+        result = align_request(aligner, audio, request, phase_timings)
     result.update(audioHash=digest, textHash=hashlib.sha256(text.encode()).hexdigest(),
                   durationMs=elapsed_ms(started), diagnostics={
                       "phaseTimingsMs": phase_timings,
