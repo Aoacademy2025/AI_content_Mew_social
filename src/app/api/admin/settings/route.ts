@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { apiError } from "@/lib/api-error";
 import { resetStripeClient } from "@/lib/stripe";
 import { getConfigs, resolveSettingValue } from "@/lib/site-config";
+import { invalidatePlanConfigCache } from "@/lib/plan-config";
 
 const KEYS = [
   "support_email",
@@ -118,10 +119,14 @@ export async function PATCH(req: Request) {
 
     const body = await req.json();
 
-    for (const key of KEYS) {
-      if (key in body && body[key] !== undefined) {
-        await setConfig(key, String(body[key]));
+    try {
+      for (const key of KEYS) {
+        if (key in body && body[key] !== undefined) {
+          await setConfig(key, String(body[key]));
+        }
       }
+    } finally {
+      invalidatePlanConfigCache();
     }
 
     // If Stripe keys were updated, reset the cached client so next call uses new key
