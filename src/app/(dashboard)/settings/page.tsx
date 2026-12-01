@@ -433,6 +433,13 @@ function SettingsContent() {
     }, 80);
   }, []);
 
+  const scrollToMcp = useCallback(() => {
+    window.setTimeout(() => {
+      const el = document.getElementById("mcp");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+  }, []);
+
   useEffect(() => {
     fetch("/api/user/me", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -452,6 +459,7 @@ function SettingsContent() {
     function syncRouteFromLocation() {
       const params = new URLSearchParams(window.location.search);
       const t = params.get("tab");
+      const section = params.get("section");
       const hash = window.location.hash;
       const hasCreditsParam = params.has("credits");
 
@@ -476,7 +484,12 @@ function SettingsContent() {
         if (hash === "#credits" || hasCreditsParam) {
           scrollToCredits();
         }
-      } else if (t === "profile" || t === "api-keys" || t === "mcp") {
+      } else if (hash === "#mcp" || section === "mcp" || t === "mcp") {
+        setTab("mcp");
+        if (hash === "#mcp" || section === "mcp") {
+          scrollToMcp();
+        }
+      } else if (t === "profile" || t === "api-keys") {
         setTab(t);
       }
     }
@@ -484,7 +497,7 @@ function SettingsContent() {
     syncRouteFromLocation();
     window.addEventListener("hashchange", syncRouteFromLocation);
     return () => window.removeEventListener("hashchange", syncRouteFromLocation);
-  }, [scrollToCredits]);
+  }, [scrollToCredits, scrollToMcp]);
 
   // Handle plan checkout result popup (?payment=success|cancelled)
   useEffect(() => {
@@ -990,7 +1003,7 @@ function SettingsContent() {
 
         {/* Agent / MCP Tab */}
         {tab === "mcp" && (
-          <div className="ve-card rounded-xl p-6 md:p-7">
+          <div id="mcp" className="ve-card scroll-mt-4 rounded-xl p-6 md:p-7">
             <div className="flex flex-wrap items-center justify-between gap-3 mb-6 pb-5 border-b border-white/5">
               <div className="flex items-center gap-3">
                 <div
