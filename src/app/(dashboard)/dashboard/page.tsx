@@ -14,6 +14,7 @@ import { DashboardFounderBanner } from "@/components/marketing/founder-banner";
 import { GrantExpiryBanner, type GrantExpiryBannerData } from "@/components/billing/grant-expiry-banner";
 import { FirstClipHero } from "@/components/dashboard/first-clip-hero";
 import { ReturnLoopCard } from "@/components/dashboard/return-loop-card";
+import { McpCoworkCard } from "@/components/dashboard/mcp-cowork-card";
 import { fetchMe } from "@/lib/use-me";
 import { deriveFirstClipState, shouldShowFirstClipHero } from "@/lib/first-clip-dashboard";
 
@@ -22,6 +23,9 @@ type Role = "ADMIN" | "USER";
 
 interface Stats {
   plan: PlanKey;
+  isPaidEquivalent?: boolean;
+  activeMcpTokensCount?: number;
+  hasActiveMcpToken?: boolean;
   proExpiresAt: string | null;
   expiringGrant?: GrantExpiryBannerData | null;
   styleCount: number;
@@ -280,6 +284,19 @@ export default function DashboardPage() {
         {/* Returning creators get one clear route back into real project state.
             First-Clip accounts keep their dedicated activation flow above. */}
         {!isAdmin && showLegacyBlocks && <ReturnLoopCard />}
+
+        {/* Paid-equivalent creators with 0 active MCP tokens get a 2-minute Claude / Codex
+            quick-connect card (14-day dismissible; stays out of FirstClipHero's way) (HERO-138). */}
+        {!isAdmin && showLegacyBlocks && stats && (
+          <McpCoworkCard
+            plan={stats.plan}
+            isPaidEquivalent={stats.isPaidEquivalent === true}
+            activeMcpTokensCount={stats.activeMcpTokensCount}
+            hasActiveMcpToken={stats.hasActiveMcpToken}
+            isAdmin={isAdmin}
+            onFirstClipPath={showFirstClip}
+          />
+        )}
 
         {/* Quick actions */}
         {isAdmin ? (

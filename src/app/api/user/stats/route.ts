@@ -15,11 +15,28 @@ export async function GET() {
     }
 
     const userId = authUser.id;
+    const now = new Date();
 
-    const [paidEquivalent, expiringGrant, styleCount, contentCount, videoCount, recentContents, recentVideos] =
+    const [
+      paidEquivalent,
+      expiringGrant,
+      activeMcpTokensCount,
+      styleCount,
+      contentCount,
+      videoCount,
+      recentContents,
+      recentVideos,
+    ] =
       await Promise.all([
-        resolvePaidEquivalentEntitlement(userId),
-        resolveUserExpiringGrantBanner(userId),
+        resolvePaidEquivalentEntitlement(userId, now),
+        resolveUserExpiringGrantBanner(userId, now),
+        prisma.mcpToken.count({
+          where: {
+            userId,
+            revokedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+        }),
         prisma.style.count({ where: { userId } }),
         prisma.content.count({ where: { userId } }),
         prisma.video.count({ where: { userId } }),
@@ -50,6 +67,9 @@ export async function GET() {
 
     return NextResponse.json({
       plan,
+      isPaidEquivalent: paidEquivalent.canUsePaidFeatures,
+      activeMcpTokensCount,
+      hasActiveMcpToken: activeMcpTokensCount > 0,
       proExpiresAt,
       expiringGrant,
       styleCount,
