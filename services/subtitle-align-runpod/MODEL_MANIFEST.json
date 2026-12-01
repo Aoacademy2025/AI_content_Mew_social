@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "purpose": "subtitle-forced-alignment",
+  "runtime_network": "forbidden",
+  "model_id": "airesearch/wav2vec2-large-xlsr-53-th",
+  "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+  "license": "CC-BY-SA-4.0",
+  "artifacts": [
+    {
+      "component": "wav2vec2-large-xlsr-53-th model configuration",
+      "path": "wav2vec2-large-xlsr-53-th/config.json",
+      "size": 1837,
+      "sha256": "a02e17b3052326e31a7519114b2ec969d7412559921191dcce9f304aef09c330",
+      "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "component": "wav2vec2-large-xlsr-53-th preprocessor configuration",
+      "path": "wav2vec2-large-xlsr-53-th/preprocessor_config.json",
+      "size": 215,
+      "sha256": "8cdfd65ff4115423185a1512bdae100e2e0cd744f5b322417429944aaafd0827",
+      "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "component": "wav2vec2-large-xlsr-53-th CTC checkpoint",
+      "path": "wav2vec2-large-xlsr-53-th/pytorch_model.bin",
+      "size": 1262210673,
+      "sha256": "54824f24eb41e1b095bcc1d1b735da40b344ed24e484abccfd0795d0036418b8",
+      "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "component": "wav2vec2-large-xlsr-53-th special tokens map",
+      "path": "wav2vec2-large-xlsr-53-th/special_tokens_map.json",
+      "size": 85,
+      "sha256": "50eb73d51191696209d30d42d6ede50e57e7a542ca1db12df714b2c0aa3da8e2",
+      "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "component": "wav2vec2-large-xlsr-53-th tokenizer configuration",
+      "path": "wav2vec2-large-xlsr-53-th/tokenizer_config.json",
+      "size": 181,
+      "sha256": "573f3d46704a5482552885e2ca828fdcb2df1fbe90059a4d18ac2ee15820ca31",
+      "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+      "license": "CC-BY-SA-4.0"
+    },
+    {
+      "component": "wav2vec2-large-xlsr-53-th CTC vocabulary",
+      "path": "wav2vec2-large-xlsr-53-th/vocab.json",
+      "size": 762,
+      "sha256": "34cb13014de24604e4fa30aa54424d1e0f9a380290e968f1279fe8e1fb67e9f6",
+      "source_revision": "3155938c549b23eee16b1d4b55dcb161b7fe4bcf",
+      "license": "CC-BY-SA-4.0"
+    }
+  ]
+}
