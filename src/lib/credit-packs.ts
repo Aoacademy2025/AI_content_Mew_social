@@ -190,7 +190,7 @@ export function buildCreditCheckoutSessionParams(
             name: `HERO Credits — ${pack.credits.toLocaleString()} เครดิต`,
             description:
               input.userPlan === "FREE"
-                ? "ใช้เติมนาทีเรนเดอร์ส่วนเกิน (2 credits/นาที); ไม่ปลดล็อก AI Image, Avatar หรือเสียงพรีเมียม"
+                ? "ใช้เติมนาทีเรนเดอร์ส่วนเกิน (2 credits/นาที); ไม่ปลดล็อก AI Image, Claude/Codex MCP, Avatar หรือฟีเจอร์แผน PRO"
                 : `สร้างรูป AI ได้ ~${Math.floor(pack.credits / 2).toLocaleString()} รูป หรือเติมนาทีส่วนเกิน · เครดิตที่ซื้อไม่หมดอายุ`,
           },
         },
@@ -258,4 +258,78 @@ export function formatCreditLedgerAction(kind: string, action: string | null | u
   if (act.includes("story-director")) return "วิเคราะห์คลิปด้วย AI Story Director";
   if (act.startsWith("render-overflow:")) return "ใช้เครดิตเรนเดอร์เกินโควต้านาที";
   return "ใช้งานเครดิตในสตูดิโอ";
+}
+
+export type CreditHubPlanTier = "FREE" | "PRO" | "BUSINESS";
+export type CreditHubMcpAccessState = "paid" | "starter_trial" | "locked_free";
+
+export type CreditBalanceEntitlementMetaInput = {
+  rawPlan: string;
+  effectivePlan: string;
+  entitlementSource: string;
+  trialEndsAt?: Date | null;
+  trialEndedAt?: Date | null;
+  planExpiresAt?: Date | null;
+  hasLapsedGrantOrCoupon?: boolean;
+  suspended?: boolean;
+  now?: Date;
+};
+
+export type CreditBalanceEntitlementMeta = {
+  plan: CreditHubPlanTier;
+  effectivePlan: CreditHubPlanTier;
+  canUsePaidFeatures: boolean;
+  onConversionTrial: boolean;
+  postTrialFree: boolean;
+  mcpAccessState: CreditHubMcpAccessState;
+};
+
+/**
+ * Pure entitlement metadata projection for `GET /api/credits/balance` (HERO-136).
+ * Distinguishes paid/paid-equivalent PRO & BUSINESS accounts, active 7-day
+ * Conversion Trial accounts, never-trialed FREE accounts, and post-trial /
+ * lapsed FREE accounts whose MCP token creation (`canCreateMcpTokenForUser`) is
+ * locked until they upgrade to PRO or BUSINESS.
+ */
+export function resolveCreditBalanceEntitlementMeta(
+  input: CreditBalanceEntitlementMetaInput,
+): CreditBalanceEntitlementMeta {
+  const now = input.now ?? new Date();
+  const normalizedPlan: CreditHubPlanTier =
+    !input.suspended && (input.effectivePlan === "PRO" || input.effectivePlan === "BUSINESS")
+      ? input.effectivePlan
+      : "FREE";
+
+  const onConversionTrial =
+    normalizedPlan !== "FREE" && input.entitlementSource === "TRIAL";
+
+  const canUsePaidFeatures = normalizedPlan !== "FREE" && !onConversionTrial;
+
+  const hadTrialThatEnded = Boolean(
+    input.trialEndedAt || (input.trialEndsAt && input.trialEndsAt <= now),
+  );
+  const postTrialFree = normalizedPlan === "FREE" && hadTrialThatEnded;
+
+  const hadLapsedPaidOrGrant = Boolean(
+    input.suspended ||
+      hadTrialThatEnded ||
+      input.hasLapsedGrantOrCoupon ||
+      (input.planExpiresAt && input.planExpiresAt <= now),
+  );
+
+  const mcpAccessState: CreditHubMcpAccessState =
+    normalizedPlan !== "FREE"
+      ? "paid"
+      : hadLapsedPaidOrGrant
+        ? "locked_free"
+        : "starter_trial";
+
+  return {
+    plan: normalizedPlan,
+    effectivePlan: normalizedPlan,
+    canUsePaidFeatures,
+    onConversionTrial,
+    postTrialFree,
+    mcpAccessState,
+  };
 }

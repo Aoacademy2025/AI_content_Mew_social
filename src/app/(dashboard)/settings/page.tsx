@@ -239,7 +239,7 @@ function BillingTab({ effectivePlan, hasStripeSubscription, returnTo }: BillingT
             อัปเกรดเป็น PRO หรือ BUSINESS (เริ่มต้นเฉลี่ย ฿249/เดือน)
           </p>
           <p className="text-sm mt-0.5" style={{ color: "var(--ui-text-muted)" }}>
-            ปลดล็อกรูป AI, AutoMix, Hero Script, ลบลายน้ำ + รับฟรี 50–150 เครดิตทุกเดือน
+            ปลดล็อกเชื่อมต่อ Claude/Codex MCP, รูป AI, AutoMix, Hero Script, ลบลายน้ำ + รับฟรี 50–150 เครดิตทุกเดือน
           </p>
         </div>
         <ArrowRight

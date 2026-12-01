@@ -17,6 +17,7 @@ import {
   creditPack,
   formatCreditLedgerAction,
   inferCreditsFromBaht,
+  resolveCreditBalanceEntitlementMeta,
   resolveCreditCheckoutMethod,
   returnWorkspaceLabel,
   sanitizeCreditReturnPath,
@@ -200,6 +201,181 @@ const profileSettings = read("src/components/settings/profile-settings.tsx");
 assert.ok(
   !profileSettings.includes("Reset Password"),
   "dead no-op Reset Password button is removed from Clerk-backed ProfileSettings",
+);
+
+// ── 5. HERO-136: Credit Pack vs PRO / MCP entitlement clarity for FREE accounts ──
+const fixedNow = new Date("2026-12-01T12:00:00.000Z");
+const futureDate = new Date("2026-12-08T12:00:00.000Z");
+const pastDate = new Date("2026-11-24T12:00:00.000Z");
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "PRO",
+    effectivePlan: "PRO",
+    entitlementSource: "SUBSCRIPTION",
+    now: fixedNow,
+  }),
+  {
+    plan: "PRO",
+    effectivePlan: "PRO",
+    canUsePaidFeatures: true,
+    onConversionTrial: false,
+    postTrialFree: false,
+    mcpAccessState: "paid",
+  },
+  "active paid PRO subscriber resolves paid features + full MCP",
+);
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "FREE",
+    effectivePlan: "PRO",
+    entitlementSource: "BUNDLE",
+    now: fixedNow,
+  }),
+  {
+    plan: "PRO",
+    effectivePlan: "PRO",
+    canUsePaidFeatures: true,
+    onConversionTrial: false,
+    postTrialFree: false,
+    mcpAccessState: "paid",
+  },
+  "paid-equivalent Bundle/Grant resolves effective PRO even before row materialization",
+);
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "PRO",
+    effectivePlan: "PRO",
+    entitlementSource: "TRIAL",
+    trialEndsAt: futureDate,
+    now: fixedNow,
+  }),
+  {
+    plan: "PRO",
+    effectivePlan: "PRO",
+    canUsePaidFeatures: false,
+    onConversionTrial: true,
+    postTrialFree: false,
+    mcpAccessState: "paid",
+  },
+  "active 7-day Conversion Trial is distinguishable from cash/grant paid-equivalent PRO",
+);
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "FREE",
+    effectivePlan: "FREE",
+    entitlementSource: "FREE",
+    trialEndedAt: pastDate,
+    now: fixedNow,
+  }),
+  {
+    plan: "FREE",
+    effectivePlan: "FREE",
+    canUsePaidFeatures: false,
+    onConversionTrial: false,
+    postTrialFree: true,
+    mcpAccessState: "locked_free",
+  },
+  "expired-trial FREE account resolves postTrialFree=true and mcpAccessState=locked_free",
+);
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "PRO",
+    effectivePlan: "FREE",
+    entitlementSource: "EXPIRED_TRIAL",
+    trialEndsAt: pastDate,
+    trialEndedAt: null,
+    now: fixedNow,
+  }),
+  {
+    plan: "FREE",
+    effectivePlan: "FREE",
+    canUsePaidFeatures: false,
+    onConversionTrial: false,
+    postTrialFree: true,
+    mcpAccessState: "locked_free",
+  },
+  "unsynced expired trial demotes balance plan to FREE with postTrialFree=true",
+);
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "FREE",
+    effectivePlan: "FREE",
+    entitlementSource: "FREE",
+    hasLapsedGrantOrCoupon: true,
+    now: fixedNow,
+  }),
+  {
+    plan: "FREE",
+    effectivePlan: "FREE",
+    canUsePaidFeatures: false,
+    onConversionTrial: false,
+    postTrialFree: false,
+    mcpAccessState: "locked_free",
+  },
+  "lapsed GRANT coupon FREE account marks MCP locked without misreporting trial history",
+);
+
+assert.deepEqual(
+  resolveCreditBalanceEntitlementMeta({
+    rawPlan: "FREE",
+    effectivePlan: "FREE",
+    entitlementSource: "FREE",
+    now: fixedNow,
+  }),
+  {
+    plan: "FREE",
+    effectivePlan: "FREE",
+    canUsePaidFeatures: false,
+    onConversionTrial: false,
+    postTrialFree: false,
+    mcpAccessState: "starter_trial",
+  },
+  "brand-new FREE account keeps starter_trial MCP state and canUsePaidFeatures=false",
+);
+
+assert.match(
+  cardSession.line_items?.[0]?.price_data?.product_data?.description ?? "",
+  /Claude\/Codex MCP/,
+  "FREE Stripe Checkout description explicitly excludes Claude/Codex MCP",
+);
+
+const balanceRoute = read("src/app/api/credits/balance/route.ts");
+assert.ok(
+  balanceRoute.includes("resolveEffectiveEntitlement") &&
+    balanceRoute.includes("resolveCreditBalanceEntitlementMeta"),
+  "GET /api/credits/balance?detail=1 resolves durable entitlement metadata",
+);
+
+assert.ok(
+  creditsSection.includes('data-testid="free-credit-pack-pro-clarity"'),
+  "FREE credit hub renders dedicated Credit Pack vs PRO/MCP clarity callout",
+);
+assert.ok(
+  creditsSection.includes("/pricing?source=settings_credits_free_guard"),
+  "FREE credit hub links 1-click PRO CTA to /pricing?source=settings_credits_free_guard",
+);
+assert.ok(
+  creditsSection.includes("แพ็กเครดิตใช้เติมสำหรับสร้างภาพ AI / เรนเดอร์เสริมเท่านั้น") &&
+    creditsSection.includes("ไม่ปลดล็อกฟีเจอร์แผน PRO") &&
+    creditsSection.includes("Claude / Codex MCP") &&
+    creditsSection.includes("อัปเกรดเป็น PRO ฿599/เดือน") &&
+    creditsSection.includes("80 นาที/เดือน"),
+  "FREE credit hub callout explicitly separates Credit Packs from PRO / Claude & Codex MCP entitlement",
+);
+assert.ok(
+  creditsSection.includes("เฉพาะเติมเครดิต (ไม่ปลดล็อกแผน PRO / MCP)"),
+  "FREE Popular ฿499 card overrides ambiguous PRO-month tagline",
+);
+assert.doesNotMatch(
+  creditsSection + balanceRoute,
+  /cmx4[a-z0-9]+/i,
+  "no customer support ticket IDs or PII leak into UI or route source",
 );
 
 console.log("✅ verify-settings-credits-northstar: ALL CHECKS PASSED");
