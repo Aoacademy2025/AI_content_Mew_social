@@ -54,6 +54,7 @@ export function SubtitleOverlayComposition({
   logoOverlay,
   tailHoldFrames = 0,
   awaitWebfonts = false,
+  omitBaseVideo = false,
   thaiWordBreaks,
 }: SubtitleOverlayConfig) {
   if (thaiWordBreaks) {
@@ -128,22 +129,25 @@ export function SubtitleOverlayComposition({
   });
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000", fontFamily: resolvedFont, overflow: "hidden" }}>
+    <AbsoluteFill style={{ backgroundColor: omitBaseVideo ? "transparent" : "#000", fontFamily: resolvedFont, overflow: "hidden" }}>
       <link rel="stylesheet" href={FONTS_CSS} {...webfontGate} />
 
       {/* Background video — plays WITH its original audio (TTS / voice), unless the music
           was changed (then its baked mix is replaced by `mix` below; the new music is outside
           the Freeze, so it keeps playing through the tail hold). Past baseDurationInFrames (the
-          tail hold), it freezes on the last frame instead of going black/ending early. */}
-      <Freeze frame={lastFrame} active={(f) => f >= baseDurationInFrames}>
-        <OffthreadVideo
-          src={videoUrl}
-          muted={mix ? true : undefined}
-          style={{ position: "absolute", top: 0, left: 0, width, height, objectFit: "cover" }}
-        />
-      </Freeze>
+          tail hold), it freezes on the last frame instead of going black/ending early.
+          Skipped when `omitBaseVideo === true` (fast burn composites RGBA PNGs over base MP4 via ffmpeg). */}
+      {!omitBaseVideo && (
+        <Freeze frame={lastFrame} active={(f) => f >= baseDurationInFrames}>
+          <OffthreadVideo
+            src={videoUrl}
+            muted={mix ? true : undefined}
+            style={{ position: "absolute", top: 0, left: 0, width, height, objectFit: "cover" }}
+          />
+        </Freeze>
+      )}
 
-      {mix ? (
+      {!omitBaseVideo && (mix ? (
         <>
           <Audio src={mix.voiceFile} volume={mix.voiceVolume} />
           {/* "extend": the volume callback gets the absolute frame across loops, so the duck
@@ -189,10 +193,10 @@ export function SubtitleOverlayComposition({
             />
           );
         })()
-      )}
+      ))}
 
       {/* EP5/S2 #3: Subtle transition sound effects (-18 dB) */}
-      {activeSfxCues.map((cue, idx) => {
+      {!omitBaseVideo && activeSfxCues.map((cue, idx) => {
         const fromFrame = Math.max(0, Math.round(cue.timeSec * fps));
         const durFrames = Math.max(1, Math.round(cue.durationSec * fps));
         return (

@@ -254,6 +254,10 @@ export type UsePostPhaseEditorOptions = {
   /** Re-fetch the draft after a `stale_revision` export refusal, or after the initial async
    *  load resolves late. Omitted = no pending-draft support (defaults to a no-op). */
   onReloadPendingEdit?: () => Promise<WebPendingEdit | null>;
+  /** HERO-137: opt-in client auto-export when a First-Clip / Express preview reaches `post` phase. */
+  autoExportOnReady?: boolean;
+  /** Disarms the opt-in auto-export flag once fired so "แก้ซับต่อ" never loops. */
+  onAutoExportTriggered?: () => void;
 };
 
 function subtitleConfigFromBrandDefault(
@@ -359,6 +363,8 @@ export function usePostPhaseEditor(
     brollEditAvailable = false,
     pendingEdit = null,
     onReloadPendingEdit = ignoreReloadPendingEdit,
+    autoExportOnReady = false,
+    onAutoExportTriggered,
   } = options;
   const preview = job.output?.preview ?? null;
   const editSnapshot = job.output?.editSnapshot;
@@ -2293,6 +2299,37 @@ export function usePostPhaseEditor(
       setExp({ phase: "error", message: e instanceof Error ? e.message : "ส่งออกไม่สำเร็จ" });
     }
   }
+
+  const autoExportFiredJobIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!autoExportOnReady) return;
+    if (!job.jobId || autoExportFiredJobIdRef.current === job.jobId) return;
+    // Never auto-export when resuming a previously exported clip via "แก้ซับต่อ" (`editSnapshot`)
+    // or when an MCP pending edit / unfilled external windows need manual review.
+    if (editSnapshot || pendingDraft) return;
+    if (!baseUrl || captions.length === 0 || exp.phase !== "idle" || applyingWindows) return;
+    const unfilledExternal = externalWindowStates(previewConfig, previewConfig).some(
+      (w) => w.required && w.state !== "ready",
+    );
+    if (unfilledExternal) return;
+    const narrationMasterText = effectiveFullText?.trim() || script.trim();
+    const preflight = captionExportPreflight(
+      captions,
+      effectiveLayerVisibility.subtitles,
+      narrationMasterText,
+      narrativeSourceKind,
+    );
+    if (!preflight.ok) return;
+
+    autoExportFiredJobIdRef.current = job.jobId;
+    onAutoExportTriggered?.();
+    trackEvent("editor_auto_export_triggered", {
+      status: "started",
+      properties: { surface, jobId: job.jobId },
+    });
+    void exportVideo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoExportOnReady, job.jobId, baseUrl, captions.length, exp.phase, applyingWindows]);
 
   function requestNewProject() {
     if (pendingApplyRef.current) {

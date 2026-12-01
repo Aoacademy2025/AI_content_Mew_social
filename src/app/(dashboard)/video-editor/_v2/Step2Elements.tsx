@@ -186,7 +186,15 @@ function imageFundingLine(p: V2Project, requested: number, approximate = false):
   return `${approximate ? "~" : ""}${admitted} ภาพจากสิทธิ์ทดลอง · เหลือ ${remaining}/${p.starterAiImageAllowance?.limitImages ?? 8}${density}`;
 }
 
-export function Step2Elements({ p, onRender }: { p: V2Project; onRender: () => Promise<void> }) {
+export function Step2Elements({
+  p,
+  onRender,
+  firstClipPath = false,
+}: {
+  p: V2Project;
+  onRender: () => Promise<void>;
+  firstClipPath?: boolean;
+}) {
   const stepTwoContentRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const content = stepTwoContentRef.current;
@@ -380,6 +388,28 @@ export function Step2Elements({ p, onRender }: { p: V2Project; onRender: () => P
   const selectedBrollTemplatePack = effectiveTemplatePackId
     ? stylePack(effectiveTemplatePackId)
     : null;
+
+  const autoExportToggle = (firstClipPath || Boolean(p.autoExportAfterPreview)) ? (
+    <label
+      data-testid="step2-auto-export-after-preview-toggle"
+      className="flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2"
+      style={{
+        fontSize: 11,
+        lineHeight: 1.5,
+        color: color.textSecondary,
+        background: "rgba(139,92,246,.06)",
+        border: `1px solid ${color.cardBorder}`,
+      }}
+    >
+      <input
+        type="checkbox"
+        checked={Boolean(p.autoExportAfterPreview)}
+        onChange={(e) => p.setAutoExportAfterPreview?.(e.target.checked)}
+        className="mt-0.5 accent-violet-500"
+      />
+      <span>ฝังซับและเตรียมไฟล์ดาวน์โหลดอัตโนมัติเมื่อพรีวิวเสร็จ (แก้ซับฟรีทีหลังได้)</span>
+    </label>
+  ) : null;
 
   // CTA เดียว — ใช้ทั้งใน rail (desktop) และ sticky footer (mobile), ไม่ให้ logic แยกกัน
   const primaryCta = (
@@ -1377,7 +1407,10 @@ export function Step2Elements({ p, onRender }: { p: V2Project; onRender: () => P
 
         {/* CTA เดียว — ปุ่มซ่อนบนมือถือ (ย้ายไป sticky footer), แต่ caption ยังโชว์เหนือ footer */}
         <div className="flex flex-col gap-2">
-          <div className="max-lg:hidden">{primaryCta}</div>
+          <div className="flex flex-col gap-2 max-lg:hidden">
+            {autoExportToggle}
+            {primaryCta}
+          </div>
           {brandPendingConfirmation ? (
             <div
               role="status"
@@ -1462,6 +1495,7 @@ export function Step2Elements({ p, onRender }: { p: V2Project; onRender: () => P
           </button>
         </div>
       )}
+      {autoExportToggle}
       {primaryCta}
     </div>
 

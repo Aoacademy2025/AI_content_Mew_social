@@ -479,22 +479,37 @@ export function StoryDirectorStep1Panel({
           )}
 
           {onExpressRender && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span style={{ fontSize: 11, color: color.textFaint }}>
-                ระบบตั้งเพลง เอฟเฟกต์เสียง และป้ายข้อความให้ครบแล้ว — กดสร้างแล้วไปแก้คำบนคลิปจริงได้ฟรี
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {onOpenStep2 && (
-                  <BtnSecondary onClick={onOpenStep2}>
-                    <span style={{ fontSize: 11.5 }}>ปรับเพลง/ตั้งค่าเพิ่มเอง</span>
-                  </BtnSecondary>
-                )}
-                <BtnPrimary
-                  data-testid="story-director-express-render-btn"
-                  onClick={onExpressRender}
-                >
-                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>🎬 สร้างวิดีโอพร้อมโพสต์เลย →</span>
-                </BtnPrimary>
+            <div className="flex flex-col gap-2.5 pt-1">
+              <label
+                data-testid="story-auto-export-after-preview-toggle"
+                className="flex cursor-pointer items-center gap-2"
+                style={{ fontSize: 11.5, color: color.textSecondary }}
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(p.autoExportAfterPreview)}
+                  onChange={(e) => p.setAutoExportAfterPreview?.(e.target.checked)}
+                  className="accent-violet-500"
+                />
+                <span>ฝังซับและเตรียมไฟล์ดาวน์โหลดอัตโนมัติเมื่อพรีวิวเสร็จ (แก้ซับฟรีทีหลังได้)</span>
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span style={{ fontSize: 11, color: color.textFaint }}>
+                  ระบบตั้งเพลง เอฟเฟกต์เสียง และป้ายข้อความให้ครบแล้ว — กดสร้างแล้วไปแก้คำบนคลิปจริงได้ฟรี
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {onOpenStep2 && (
+                    <BtnSecondary onClick={onOpenStep2}>
+                      <span style={{ fontSize: 11.5 }}>ปรับเพลง/ตั้งค่าเพิ่มเอง</span>
+                    </BtnSecondary>
+                  )}
+                  <BtnPrimary
+                    data-testid="story-director-express-render-btn"
+                    onClick={onExpressRender}
+                  >
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>🎬 สร้างวิดีโอพร้อมโพสต์เลย →</span>
+                  </BtnPrimary>
+                </div>
               </div>
             </div>
           )}

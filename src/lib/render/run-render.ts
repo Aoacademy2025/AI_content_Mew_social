@@ -4,6 +4,10 @@ import os from "os";
 import { randomBytes } from "crypto";
 import { resolveOffthreadCacheBytes } from "@/lib/offthread-cache";
 import { signalRemotionAacPriming } from "@/lib/render/aac-priming";
+import {
+  checkFastSubtitleBurnEligibility,
+  renderFastSubtitleBurn,
+} from "@/lib/render/burn-overlay-compositor";
 import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
 import { createDualTikTokSoundMp4 } from "@/lib/render/dual-social-export";
 import { readLoanwordStore } from "@/lib/thai-loanwords-runtime";
@@ -350,11 +354,19 @@ export async function runRender(
     NEXT_PUBLIC_SUBTITLE_FIT_V2: process.env.NEXT_PUBLIC_SUBTITLE_FIT_V2 ?? "1",
   };
 
+  const fastBurnPrecheck = isSubtitleOverlay
+    ? checkFastSubtitleBurnEligibility(inputProps)
+    : ({ eligible: false, reason: "not_subtitle_overlay" } as const);
+  const selectCompositionProps =
+    fastBurnPrecheck.eligible && Number(resolvedSubtitleConfig?.durationInFrames) > 0
+      ? { ...inputProps, omitBaseVideo: true }
+      : inputProps;
+
   const selectCurrentComposition = () =>
     selectComposition({
       serveUrl: bundleLocation,
       id: compositionId,
-      inputProps,
+      inputProps: selectCompositionProps,
       envVariables: remotionEnvVariables,
       timeoutInMilliseconds: 120000,
     });
@@ -363,6 +375,8 @@ export async function runRender(
   ) => {
     if (isSubtitleOverlay && resolvedSubtitleConfig?.durationInFrames > 0) {
       target.durationInFrames = resolvedSubtitleConfig.durationInFrames;
+      if (customWidth) target.width = customWidth;
+      if (customHeight) target.height = customHeight;
     } else if (isShortVideo && resolvedShortConfig?.durationInFrames > 0) {
       target.durationInFrames = resolvedShortConfig.durationInFrames;
     } else if (!isAvatarMode && !isSubtitleOverlay) {
@@ -478,62 +492,120 @@ export async function runRender(
 
     if (ctx.cancel) hooks.onCancelHandle?.(ctx.cancel);
 
-    let renderMediaRetriedForBundle = false;
-    while (true) {
-      try {
-        await renderMedia({
-          composition,
-          serveUrl: bundleLocation,
-          codec: "h264",
-          // Signal the AAC encoder priming in the MP4 edit list so the voice is not 42.7 ms late
-          // per render (85.3 ms after a burn). See aac-priming.ts.
-          ffmpegOverride: signalRemotionAacPriming,
-          outputLocation,
-          inputProps,
-          envVariables: remotionEnvVariables,
-          timeoutInMilliseconds: 7200000,
-          concurrency: renderConcurrency,
-          cancelSignal,
-          x264Preset: isLowResourceHost ? "faster" : "medium",
-          jpegQuality,
-          offthreadVideoCacheSizeInBytes,
-          chromiumOptions: {
-            disableWebSecurity: true,
-            ignoreCertificateErrors: true,
-            gl: "swiftshader",
-            args: chromiumArgs,
-          },
-          onProgress: ({
-            progress,
-            renderedFrames,
-          }: {
-            progress: number;
-            renderedFrames?: number;
-          }) => {
-            const p = Math.round(progress * 100);
-            if (p !== lastProgress) {
-              lastProgress = p;
-              onProgress(progress * 100, "rendering");
-            }
-            if (p % 5 === 0) {
-              console.log(`[Render] ${p}% (${renderedFrames ?? "?"} frames) job=${jobId}`);
-            }
-          },
-        });
-        break;
-      } catch (error) {
-        const reason = remotionBundleMissingReason(error);
-        if (renderMediaRetriedForBundle || !reason) throw error;
-        renderMediaRetriedForBundle = true;
-        console.log(`[Render] bundle missing during renderMedia for job=${jobId} — rebuilding once`);
-        await recordBundleRetry("render_media", reason);
+    const chromiumOptions = {
+      disableWebSecurity: true,
+      ignoreCertificateErrors: true,
+      gl: "swiftshader" as const,
+      args: chromiumArgs,
+    };
+
+    let completedViaFastBurn = false;
+    if (isSubtitleOverlay && fastBurnPrecheck.eligible) {
+      let fastBurnRetriedForBundle = false;
+      while (true) {
         try {
-          if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
-        } catch {}
-        useBundleLocation(await ensureBundle(true));
-        composition = applyCompositionOverrides(await selectCurrentComposition());
-        lastProgress = -1;
-        await checkSuperseded("render_bundle_retry");
+          const fastOutcome = await renderFastSubtitleBurn({
+            jobId,
+            composition,
+            serveUrl: bundleLocation,
+            inputProps,
+            envVariables: remotionEnvVariables,
+            rendersDir,
+            outputLocation,
+            concurrency: renderConcurrency,
+            chromiumOptions,
+            cancelSignal,
+            onProgress: (pct, phase) => {
+              const p = Math.round(pct);
+              if (p !== lastProgress) {
+                lastProgress = p;
+                onProgress(pct, phase ?? "rendering");
+              }
+            },
+          });
+          if (fastOutcome.status === "rendered") {
+            completedViaFastBurn = true;
+          } else {
+            console.log(
+              `[Render] fast subtitle burn skipped (${fastOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
+            );
+            lastProgress = -1;
+          }
+          break;
+        } catch (error) {
+          const reason = remotionBundleMissingReason(error);
+          if (fastBurnRetriedForBundle || !reason) throw error;
+          fastBurnRetriedForBundle = true;
+          console.log(`[Render] bundle missing during fast burn for job=${jobId} — rebuilding once`);
+          await recordBundleRetry("fast_burn", reason);
+          try {
+            if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
+          } catch {}
+          useBundleLocation(await ensureBundle(true));
+          composition = applyCompositionOverrides(await selectCurrentComposition());
+          lastProgress = -1;
+          await checkSuperseded("render_bundle_retry");
+        }
+      }
+    } else if (isSubtitleOverlay && !fastBurnPrecheck.eligible) {
+      console.log(
+        `[Render] fast subtitle burn disabled (${fastBurnPrecheck.reason}) for job=${jobId} — using renderMedia`,
+      );
+    }
+
+    if (!completedViaFastBurn) {
+      let renderMediaRetriedForBundle = false;
+      while (true) {
+        try {
+          await renderMedia({
+            composition,
+            serveUrl: bundleLocation,
+            codec: "h264",
+            // Signal the AAC encoder priming in the MP4 edit list so the voice is not 42.7 ms late
+            // per render (85.3 ms after a burn). See aac-priming.ts.
+            ffmpegOverride: signalRemotionAacPriming,
+            outputLocation,
+            inputProps,
+            envVariables: remotionEnvVariables,
+            timeoutInMilliseconds: 7200000,
+            concurrency: renderConcurrency,
+            cancelSignal,
+            x264Preset: isLowResourceHost ? "faster" : "medium",
+            jpegQuality,
+            offthreadVideoCacheSizeInBytes,
+            chromiumOptions,
+            onProgress: ({
+              progress,
+              renderedFrames,
+            }: {
+              progress: number;
+              renderedFrames?: number;
+            }) => {
+              const p = Math.round(progress * 100);
+              if (p !== lastProgress) {
+                lastProgress = p;
+                onProgress(progress * 100, "rendering");
+              }
+              if (p % 5 === 0) {
+                console.log(`[Render] ${p}% (${renderedFrames ?? "?"} frames) job=${jobId}`);
+              }
+            },
+          });
+          break;
+        } catch (error) {
+          const reason = remotionBundleMissingReason(error);
+          if (renderMediaRetriedForBundle || !reason) throw error;
+          renderMediaRetriedForBundle = true;
+          console.log(`[Render] bundle missing during renderMedia for job=${jobId} — rebuilding once`);
+          await recordBundleRetry("render_media", reason);
+          try {
+            if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
+          } catch {}
+          useBundleLocation(await ensureBundle(true));
+          composition = applyCompositionOverrides(await selectCurrentComposition());
+          lastProgress = -1;
+          await checkSuperseded("render_bundle_retry");
+        }
       }
     }
 
