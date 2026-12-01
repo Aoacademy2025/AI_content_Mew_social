@@ -136,6 +136,9 @@ interface V2Draft {
   storyModelTier?: StoryDirectorModelTier;
   storyMomentCaptions?: StoryMomentCaption[];
   dualTikTokExport?: boolean;
+  /** HERO-137: opt-in client-only toggle for First-Clip / Express create to auto-trigger
+   *  Post-Phase export once the preview job finishes (never sets server `mcpChainExport`). */
+  autoExportAfterPreview?: boolean;
   /** T9 (ADR 0063): set once by an MCP `create_video_job` at project creation
    *  (`src/lib/mcp/chain-export.ts`, `MCP_PROJECT_CREATED_VIA`). Read-only pass-through —
    *  no setter exists here, so it never becomes a user edit. Only the literal "mcp" is
@@ -979,6 +982,13 @@ export function useV2Project() {
     canAcceptUserMutation,
     markUserDraftMutation,
   );
+  const [autoExportAfterPreviewState, setAutoExportAfterPreviewFromUser, setAutoExportAfterPreviewRaw] = useUserDraftState<boolean | undefined>(
+    typeof d.autoExportAfterPreview === "boolean" ? d.autoExportAfterPreview : undefined,
+    "autoExportAfterPreview",
+    effectiveDraftRef,
+    canAcceptUserMutation,
+    markUserDraftMutation,
+  );
   const [storyVoiceModeState, setStoryVoiceModeFromUser, setStoryVoiceModeRaw] = useUserDraftState<StoryVoiceMode | undefined>(
     isStoryVoiceMode(d.storyVoiceMode) ? d.storyVoiceMode : undefined,
     "storyVoiceMode",
@@ -1137,6 +1147,7 @@ export function useV2Project() {
       ...(storyModelTierState ? { storyModelTier: storyModelTierState } : {}),
       ...(storyMomentCaptionsState && storyMomentCaptionsState.length > 0 ? { storyMomentCaptions: storyMomentCaptionsState } : {}),
       ...(typeof dualTikTokExportState === "boolean" ? { dualTikTokExport: dualTikTokExportState } : {}),
+      ...(typeof autoExportAfterPreviewState === "boolean" ? { autoExportAfterPreview: autoExportAfterPreviewState } : {}),
       // T9: pass through from effectiveDraftRef (never from React state — there is no
       // setter), so the field this hook never edits still rides every autosave/new-project
       // payload exactly as applyDraft() last hydrated it.
@@ -1249,6 +1260,7 @@ export function useV2Project() {
     setStoryModelTierRaw(next.storyModelTier === "flash" || next.storyModelTier === "neon" ? next.storyModelTier : undefined);
     setStoryMomentCaptionsRaw(Array.isArray(next.storyMomentCaptions) && next.storyMomentCaptions.length > 0 ? next.storyMomentCaptions : undefined);
     setDualTikTokExportRaw(typeof next.dualTikTokExport === "boolean" ? next.dualTikTokExport : undefined);
+    setAutoExportAfterPreviewRaw(typeof next.autoExportAfterPreview === "boolean" ? next.autoExportAfterPreview : undefined);
   }
 
   // ── Autosave status (topbar hint) — observes the debounced persist effect below;
@@ -2864,7 +2876,7 @@ export function useV2Project() {
     }, 1000);
     return () => { clearTimeout(t); };
   }, [mode, projectTitle, script, scriptTargetDurationSec, clipUrl, clipDurationSec, brollSource, voiceEngine, geminiVoiceName, geminiVoiceStyle, voiceId, omniVoiceId, musicTrack, musicTrackKind, bgmVolume, useAvatar, avatarId, avatarEngine,
-      targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, projectId, projectReady,
+      targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
       acknowledgeAutosaveCandidate, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
 
   // ข้อมูลอวตาร (ชื่อ + thumbnail) เมื่อมี avatarId — debounce กันยิง HeyGen ทุก keystroke
@@ -2924,6 +2936,7 @@ export function useV2Project() {
     storyModelTier: (storyModelTierState ?? "neon") as StoryDirectorModelTier, setStoryModelTier: setStoryModelTierFromUser,
     storyMomentCaptions: storyMomentCaptionsState, setStoryMomentCaptions: setStoryMomentCaptionsFromUser,
     dualTikTokExport: Boolean(dualTikTokExportState), setDualTikTokExport: setDualTikTokExportFromUser,
+    autoExportAfterPreview: Boolean(autoExportAfterPreviewState), setAutoExportAfterPreview: setAutoExportAfterPreviewFromUser,
     brollSource, setBrollSource,
     voiceEngine, setVoiceEngine,
     geminiVoiceName, setGeminiVoiceName,

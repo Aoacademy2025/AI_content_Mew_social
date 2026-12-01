@@ -66,6 +66,7 @@ import type { EditorNarrativeSourceKind } from "@/lib/editor-default-draft";
 import { SaveProjectLookPrompt } from "./SaveProjectLookPrompt";
 import { SubtitleDraftRestoreBanner } from "./SubtitleDraftRestoreBanner";
 import { SubtitleQaInlineBanner } from "./SubtitleQaInlineBanner";
+export { SubtitleQaInlineBanner } from "./SubtitleQaInlineBanner";
 import { FirstClipExportedViewSignal } from "@/components/convert/first-clip-exported-view-signal";
 import { GrantExpiryBanner } from "@/components/billing/grant-expiry-banner";
 import { emitFirstClipViewed } from "@/lib/first-clip-convert-events";
@@ -117,6 +118,8 @@ export function PostPhase({
   onTemplateSelect,
   pendingEdit,
   onReloadPendingEdit,
+  autoExportOnReady,
+  onAutoExportTriggered,
 }: {
   job: V2JobState; script: string;
   onExportJob: (input: SubmitExportInput) => Promise<{ ok: boolean; message?: string; staleRevision?: boolean }>;
@@ -158,6 +161,8 @@ export function PostPhase({
   onTemplateSelect?: (next: ActiveStylePackId | undefined) => void;
   pendingEdit?: WebPendingEdit | null;
   onReloadPendingEdit?: () => Promise<WebPendingEdit | null>;
+  autoExportOnReady?: boolean;
+  onAutoExportTriggered?: () => void;
 }) {
   const [rightTab, setRightTab] = useState<"hook" | "subtitle" | "logo" | "music">("hook");
   const [motionLaunch, setMotionLaunch] = useState<{ themeId: MotionThemeId; requestKey: number } | null>(null);
@@ -192,6 +197,8 @@ export function PostPhase({
     brollEditAvailable: brollEditEnabled,
     pendingEdit,
     onReloadPendingEdit,
+    autoExportOnReady,
+    onAutoExportTriggered,
   });
   const handleRightTabChange = (next: "hook" | "subtitle" | "logo" | "music") => {
     setRightTab(next);
@@ -240,6 +247,9 @@ export function PostPhase({
             <GrantExpiryBanner grant={expiringGrant} surface="post-export" compact />
           </div>
         ) : null}
+        <div className="w-full max-w-[560px]">
+          <SubtitleQaInlineBanner output={job.output} />
+        </div>
         <div className="flex items-center gap-2">
           <CheckCircle2 size={18} color={color.success} />
           <span style={{ font: `600 16px ${font.heading}`, color: color.success }}>ส่งออกสำเร็จ — อยู่ใน Gallery แล้ว</span>
@@ -1275,13 +1285,18 @@ export function PostPhase({
       {/* DOM order keeps export after editor controls; flex order preserves its top-bar position. */}
       <div
         data-desktop-export-bar="true"
-        className="order-first flex shrink-0 items-center justify-between px-5 py-2.5"
+        className="order-first flex shrink-0 items-center justify-between gap-4 px-5 py-2"
         style={{ borderBottom: `1px solid ${color.cardBorder}` }}
       >
-        <span className="flex items-center gap-2" style={{ fontSize: 12 }}>
-          <CheckCircle2 size={14} color={color.success} />
-          <span style={{ color: color.success }}>พรีวิวพร้อมแต่ง</span>
-          <span style={{ color: color.textFaintest }}>· แก้ซับเห็นผลทันที — แต่งเสร็จแล้วกด &ldquo;ส่งออกวิดีโอ&rdquo; เพื่อฝังซับความละเอียดเต็มและบันทึกเข้า Gallery</span>
+        <span className="flex min-w-0 flex-col gap-0.5" style={{ fontSize: 12 }}>
+          <span className="flex items-center gap-2">
+            <CheckCircle2 size={14} color={color.success} />
+            <span style={{ color: color.success }}>พรีวิวพร้อมแต่ง</span>
+            <span className="truncate" style={{ color: color.textFaintest }}>· แก้ซับเห็นผลทันที — แต่งเสร็จแล้วกด &ldquo;ส่งออกวิดีโอ&rdquo; เพื่อฝังซับความละเอียดเต็มและบันทึกเข้า Gallery</span>
+          </span>
+          <span style={{ fontSize: 11, color: color.primary300 }}>
+            ฝังซับไว ~20–30 วินาที · แก้และส่งออกซ้ำฟรีไม่เสียโควตา
+          </span>
         </span>
         {!ed.adjustingAvatar && (
           <div className="flex items-center gap-3">

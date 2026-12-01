@@ -122,6 +122,8 @@ export function PostPhaseMobile({
   onTemplateSelect,
   pendingEdit,
   onReloadPendingEdit,
+  autoExportOnReady,
+  onAutoExportTriggered,
 }: {
   job: V2JobState; script: string;
   onExportJob: (input: SubmitExportInput) => Promise<{ ok: boolean; message?: string; staleRevision?: boolean }>;
@@ -163,6 +165,8 @@ export function PostPhaseMobile({
   onTemplateSelect?: (next: ActiveStylePackId | undefined) => void;
   pendingEdit?: WebPendingEdit | null;
   onReloadPendingEdit?: () => Promise<WebPendingEdit | null>;
+  autoExportOnReady?: boolean;
+  onAutoExportTriggered?: () => void;
 }) {
   const fullBrollEditEnabled = BROLL_WINDOW_EDIT || internalAiTester;
   const brollEditEnabled = fullBrollEditEnabled || sceneRerollEnabled;
@@ -192,6 +196,8 @@ export function PostPhaseMobile({
     brollEditAvailable: brollEditEnabled,
     pendingEdit,
     onReloadPendingEdit,
+    autoExportOnReady,
+    onAutoExportTriggered,
   });
   const [styleOpen, setStyleOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -389,6 +395,9 @@ export function PostPhaseMobile({
             <GrantExpiryBanner grant={expiringGrant} surface="post-export" compact />
           </div>
         ) : null}
+        <div className="w-full max-w-[380px]">
+          <SubtitleQaInlineBanner output={job.output} />
+        </div>
         <div className="flex items-center gap-2">
           <CheckCircle2 size={18} color={color.success} />
           <span style={{ font: `600 15px ${font.heading}`, color: color.success, textAlign: "center" }}>ส่งออกสำเร็จ — อยู่ใน Gallery แล้ว</span>
@@ -989,25 +998,30 @@ export function PostPhaseMobile({
       {/* ── sticky footer ── */}
       {!ed.adjustingAvatar && (
         <div
-          className="flex shrink-0 items-stretch gap-2.5"
-          style={{ padding: "12px 14px calc(12px + env(safe-area-inset-bottom))", borderTop: `1px solid ${color.cardBorder}`, background: "rgba(10,10,16,.92)", backdropFilter: "blur(12px)" }}
+          className="flex shrink-0 flex-col gap-1.5"
+          style={{ padding: "10px 14px calc(12px + env(safe-area-inset-bottom))", borderTop: `1px solid ${color.cardBorder}`, background: "rgba(10,10,16,.92)", backdropFilter: "blur(12px)" }}
         >
-          <BtnSecondary onClick={openStyle} style={{ flex: 1, minHeight: 46, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-            <SlidersHorizontal size={16} /> สไตล์ซับ
-          </BtnSecondary>
-          <BtnPrimary
-            onClick={() => void ed.exportVideo()}
-            disabled={busy}
-            style={{ flex: 2, minHeight: 46, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, ...(busy ? { opacity: 0.7, cursor: "wait" } : {}) }}
-          >
-            {ed.applyingWindows
-              ? ed.applyingWindowsLabel
-              : ed.exp.phase === "burning"
-                ? `กำลังฝังซับ ${ed.exp.progress}%`
-                : ed.exp.phase === "saving"
-                  ? "กำลังบันทึก…"
-                  : (<><Download size={16} /> ส่งออกวิดีโอ</>)}
-          </BtnPrimary>
+          <span style={{ fontSize: 11, color: color.textSecondary, textAlign: "center" }}>
+            ฝังซับไว ~20–30 วินาที · แก้และส่งออกซ้ำฟรีไม่เสียโควตา
+          </span>
+          <div className="flex items-stretch gap-2.5">
+            <BtnSecondary onClick={openStyle} style={{ flex: 1, minHeight: 46, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+              <SlidersHorizontal size={16} /> สไตล์ซับ
+            </BtnSecondary>
+            <BtnPrimary
+              onClick={() => void ed.exportVideo()}
+              disabled={busy}
+              style={{ flex: 2, minHeight: 46, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, ...(busy ? { opacity: 0.7, cursor: "wait" } : {}) }}
+            >
+              {ed.applyingWindows
+                ? ed.applyingWindowsLabel
+                : ed.exp.phase === "burning"
+                  ? `กำลังฝังซับ ${ed.exp.progress}%`
+                  : ed.exp.phase === "saving"
+                    ? "กำลังบันทึก…"
+                    : (<><Download size={16} /> ส่งออกวิดีโอ</>)}
+            </BtnPrimary>
+          </div>
         </div>
       )}
 

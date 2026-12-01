@@ -133,6 +133,27 @@ export function Step1Script({
     : storyDirectorOpen
       ? !hasPlannedStoryFootage && !lines.length
       : !lines.length;
+  const autoExportToggle = (firstClipPath || isStoryExpressReady) ? (
+    <label
+      data-testid="step1-auto-export-after-preview-toggle"
+      className="flex cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2"
+      style={{
+        fontSize: 11,
+        lineHeight: 1.5,
+        color: color.textSecondary,
+        background: "rgba(139,92,246,.06)",
+        border: `1px solid ${color.cardBorder}`,
+      }}
+    >
+      <input
+        type="checkbox"
+        checked={Boolean(p.autoExportAfterPreview)}
+        onChange={(e) => p.setAutoExportAfterPreview?.(e.target.checked)}
+        className="mt-0.5 accent-violet-500"
+      />
+      <span>ฝังซับและเตรียมไฟล์ดาวน์โหลดอัตโนมัติเมื่อพรีวิวเสร็จ (แก้ซับฟรีทีหลังได้)</span>
+    </label>
+  ) : null;
   const primaryCta = (
     <BtnPrimary
       className="w-full"
@@ -869,7 +890,8 @@ export function Step1Script({
         </div>
 
         {/* CTA เดียว — ซ่อนบนมือถือ (ย้ายไป sticky footer ด้านล่างแทน) */}
-        <div className="px-5 pb-5 pt-2 max-lg:hidden">
+        <div className="flex flex-col gap-2 px-5 pb-5 pt-2 max-lg:hidden">
+          {autoExportToggle}
           {primaryCta}
         </div>
       </aside>
@@ -877,7 +899,7 @@ export function Step1Script({
 
     {/* Sticky bottom CTA — มือถือเท่านั้น, ใช้ handler/label เดียวกับปุ่มใน rail */}
     <div
-      className="lg:hidden sticky bottom-0 z-10"
+      className="lg:hidden sticky bottom-0 z-10 flex flex-col gap-2"
       style={{
         background: color.bg0,
         borderTop: `1px solid ${color.cardBorder}`,
@@ -886,6 +908,7 @@ export function Step1Script({
         WebkitBackdropFilter: "blur(12px)",
       }}
     >
+      {autoExportToggle}
       {primaryCta}
     </div>
     </>

@@ -52,7 +52,7 @@ import { RenderingScreen } from "./RenderingScreen";
 import { FirstClipExportedViewSignal } from "@/components/convert/first-clip-exported-view-signal";
 import { emitFirstClipViewed } from "@/lib/first-clip-convert-events";
 import { NarrationDurationReview } from "./NarrationDurationReview";
-import { PostPhase } from "./PostPhase";
+import { PostPhase, SubtitleQaInlineBanner } from "./PostPhase";
 import { PostPhaseMobile } from "./PostPhaseMobile";
 import { ExpiredPreviewView, prepareExpiredPreviewRerender, shouldShowUnavailablePreview } from "./ExpiredPreviewView";
 import { RenderReceiptDialog } from "./RenderReceiptDialog";
@@ -291,6 +291,46 @@ export function EditorV2Shell() {
   const firstClipScriptOnly = requiresFirstClipScript({ onPath: firstClipPath, reason: firstClipPathReason });
   const indicatorActive = job.phase === "done" ? 2 : isRendering ? 1 : step;
   const indicatorDone = job.phase === "done" ? [0, 1] : (isRendering || step === 1) ? [0] : [];
+
+  const prevJobPhaseRef = useRef(job.phase);
+  const savedDocumentTitleRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prevPhase = prevJobPhaseRef.current;
+    prevJobPhaseRef.current = job.phase;
+    if (typeof document === "undefined") return;
+    const READY_TAB_TITLE = "✅ พรีวิวพร้อมดาวน์โหลดแล้ว · HERO AI Studio";
+    const previewJustFinished =
+      (prevPhase === "rendering" || prevPhase === "submitting")
+      && job.phase === "done"
+      && Boolean(job.output?.preview);
+    if (previewJustFinished && document.visibilityState === "hidden") {
+      if (savedDocumentTitleRef.current === null && document.title !== READY_TAB_TITLE) {
+        savedDocumentTitleRef.current = document.title;
+      }
+      document.title = READY_TAB_TITLE;
+    }
+  }, [job.phase, job.output?.preview]);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    const READY_TAB_TITLE = "✅ พรีวิวพร้อมดาวน์โหลดแล้ว · HERO AI Studio";
+    const restoreTitleIfVisible = () => {
+      if (document.visibilityState === "visible" && savedDocumentTitleRef.current !== null) {
+        if (document.title === READY_TAB_TITLE) {
+          document.title = savedDocumentTitleRef.current;
+        }
+        savedDocumentTitleRef.current = null;
+      }
+    };
+    document.addEventListener("visibilitychange", restoreTitleIfVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", restoreTitleIfVisible);
+      if (savedDocumentTitleRef.current !== null && document.title === READY_TAB_TITLE) {
+        document.title = savedDocumentTitleRef.current;
+      }
+      savedDocumentTitleRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!projectMenuOpen) return;
@@ -574,6 +614,8 @@ export function EditorV2Shell() {
     // T8 (ADR 0064, G21): the agent's unexported draft for this project's current base job, if any.
     pendingEdit,
     onReloadPendingEdit: reloadPendingEdit,
+    autoExportOnReady: Boolean(p.autoExportAfterPreview),
+    onAutoExportTriggered: () => p.setAutoExportAfterPreview?.(false),
   };
   // jobs/route.ts sends the identical { error: "missing_voice_id" } shape for
   // ElevenLabs (no voiceId, :514) and OmniVoice/Hero Voice (no omniVoiceId, :493) —
@@ -991,7 +1033,7 @@ export function EditorV2Shell() {
           firstClipScriptOnly={firstClipScriptOnly}
         />
       ) : (
-        <Step2Elements p={p} onRender={handleRender} />
+        <Step2Elements p={p} onRender={handleRender} firstClipPath={firstClipPath} />
       )}
 
       {(CREDITS_LIVE_CLIENT || reviewingRegeneration) && (
@@ -1347,6 +1389,11 @@ function ExportedView({ job, script, headline, onNewProject, onEditPreview, expi
         {expiringGrant ? (
           <div className="w-full">
             <GrantExpiryBanner grant={expiringGrant} surface="post-export" compact />
+          </div>
+        ) : null}
+        {SubtitleQaInlineBanner ? (
+          <div className="w-full">
+            <SubtitleQaInlineBanner output={job.output} />
           </div>
         ) : null}
         <div className="flex items-center gap-2">

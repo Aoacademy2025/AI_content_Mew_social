@@ -150,6 +150,7 @@ async function runOne(job: ClaimedJob, admissionLease: HeavyMediaLease): Promise
     const result = await runRender(input, {
       jobId: job.id,
       cancelSignal,
+      cancel,
       onProgress: (pct, phase) => {
         lastProgressAt = Date.now();
         void updateRenderProgress(job.id, pct, phase).catch(() => {});
@@ -167,9 +168,8 @@ async function runOne(job: ClaimedJob, admissionLease: HeavyMediaLease): Promise
     console.log(`[render-worker] done ${job.id} → ${result.videoUrl}`);
   } catch (e) {
     // runRender's finally releases its bundle ref; Remotion tears down its own
-    // headless Chromium when cancelSignal fires. No ffmpeg/probe children are
-    // spawned inside runRender (those live in the route's pre-enqueue asset
-    // resolution), so there is no orphan-child surface to reap in the worker.
+    // headless Chromium and burn-overlay-compositor SIGKILLs any spawned ffmpeg/ffprobe
+    // children + cleans up its temp directory when cancelSignal fires or in finally.
     const cancelled = cancelledByWatchdog || isCancelError(e);
     // An explicit cancel (user / stall / wallclock) is TERMINAL — no retry, requeue:false.
     // This is intentional first-version policy: stalled renders would just re-stall.

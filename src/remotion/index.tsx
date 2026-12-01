@@ -83,7 +83,11 @@ const RemotionRoot: React.FC = () => {
         width={1080}
         height={1920}
         calculateMetadata={async ({ props }) => {
-          const url = (props as unknown as SubtitleOverlayConfig).videoUrl;
+          const cfg = props as unknown as SubtitleOverlayConfig;
+          if (cfg.omitBaseVideo && cfg.durationInFrames > 0) {
+            return { durationInFrames: Math.round(cfg.durationInFrames) };
+          }
+          const url = cfg.videoUrl;
           if (!url) return {};
           try {
             const meta = await getVideoMetadata(url);

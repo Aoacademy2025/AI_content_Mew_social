@@ -173,6 +173,10 @@ export interface SubtitleOverlayConfig {
   /** Preview stills only (get_preview_frame): hold the frame until the webfonts have loaded
    *  (src/remotion/webfont-gate.ts). Exports never set it, so they render exactly as before. */
   awaitWebfonts?: boolean;
+  /** Fast subtitle burn (`burn-overlay-compositor.ts`): render only transparent RGBA overlay
+   *  layers (logo, headlineHook, statCards, subtitles) without mounting `<OffthreadVideo>` or
+   *  `<Audio>`, so FFmpeg composites sparse PNG frames over the base MP4 in a single pass. */
+  omitBaseVideo?: boolean;
   fontFamily?: string;
   subtitleStylePreset?: SubtitleStylePreset;
   subtitleTextEffect?: SubtitleTextEffect;
