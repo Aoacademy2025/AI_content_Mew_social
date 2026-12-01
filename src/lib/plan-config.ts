@@ -36,23 +36,76 @@ export const PLAN_CONFIG_DEFAULTS: Record<string, string> = {
     "ทุกอย่างใน Pro — รวมการเขียนสคริปต์ คุมภาพตามแบรนด์ สร้างภาพ และเลือกภาพประกอบอัตโนมัติ|บันทึกข้อมูลแบรนด์ได้ไม่จำกัด สำหรับหลายแบรนด์หรือหลายลูกค้า|150 นาที/เดือน · สูงสุด 300 คลิป|คลิปยาวสุด 10 นาที|เก็บวิดีโอ 14 วัน|บริการช่วยเหลือแบบเร่งด่วน",
 };
 
-async function getCfg(key: string, fallback: string): Promise<string> {
-  try {
-    const row = await prisma.siteConfig.findUnique({ where: { key } });
-    return row?.value ?? fallback;
-  } catch {
-    return fallback;
-  }
+export const PLAN_CONFIG_DB_KEYS = [
+  "plan_free_price",
+  "plan_free_name",
+  "plan_free_badge",
+  "plan_free_tagline",
+  "plan_free_features",
+  "plan_pro_price",
+  "plan_pro_name",
+  "plan_pro_badge",
+  "plan_pro_tagline",
+  "plan_pro_features",
+  "plan_business_price",
+  "plan_business_name",
+  "plan_business_badge",
+  "plan_business_tagline",
+  "plan_business_features",
+] as const;
+
+export const PLAN_CONFIG_TTL_MS = 30_000;
+
+type TierKey = "free" | "pro" | "business";
+
+type PlanConfigCacheEntry = {
+  value: PlanConfig;
+  expiresAt: number;
+};
+
+type PlanConfigCacheState = {
+  cached: PlanConfigCacheEntry | null;
+  inFlight: Promise<PlanConfig> | null;
+  inFlightToken: object | null;
+  epoch: number;
+};
+
+// Store cache + in-flight deduplicator on globalThis so RSC page bundles and
+// API route bundles (e.g. PATCH /api/admin/settings) share one bounded slot.
+const PLAN_CONFIG_CACHE_KEY = Symbol.for("heroai.planConfig.cache");
+
+function getCacheState(): PlanConfigCacheState {
+  const holder = globalThis as unknown as Record<symbol, PlanConfigCacheState | undefined>;
+  return (holder[PLAN_CONFIG_CACHE_KEY] ??= {
+    cached: null,
+    inFlight: null,
+    inFlightToken: null,
+    epoch: 0,
+  });
 }
 
-async function tier(t: "free" | "pro" | "business"): Promise<TierData> {
-  const [price, name, badge, tagline, features] = await Promise.all([
-    getCfg(`plan_${t}_price`, PLAN_CONFIG_DEFAULTS[`${t}_price`]),
-    getCfg(`plan_${t}_name`, PLAN_CONFIG_DEFAULTS[`${t}_name`]),
-    getCfg(`plan_${t}_badge`, PLAN_CONFIG_DEFAULTS[`${t}_badge`]),
-    getCfg(`plan_${t}_tagline`, PLAN_CONFIG_DEFAULTS[`${t}_tagline`]),
-    getCfg(`plan_${t}_features`, PLAN_CONFIG_DEFAULTS[`${t}_features`]),
-  ]);
+function cloneTierData(tierData: TierData): TierData {
+  return {
+    ...tierData,
+    features: [...tierData.features],
+  };
+}
+
+function clonePlanConfig(config: PlanConfig): PlanConfig {
+  return {
+    free: cloneTierData(config.free),
+    pro: cloneTierData(config.pro),
+    business: cloneTierData(config.business),
+  };
+}
+
+function buildTierData(t: TierKey, byKey: ReadonlyMap<string, string>): TierData {
+  const price = byKey.get(`plan_${t}_price`) ?? PLAN_CONFIG_DEFAULTS[`${t}_price`];
+  const name = byKey.get(`plan_${t}_name`) ?? PLAN_CONFIG_DEFAULTS[`${t}_name`];
+  const badge = byKey.get(`plan_${t}_badge`) ?? PLAN_CONFIG_DEFAULTS[`${t}_badge`];
+  const tagline = byKey.get(`plan_${t}_tagline`) ?? PLAN_CONFIG_DEFAULTS[`${t}_tagline`];
+  const features = byKey.get(`plan_${t}_features`) ?? PLAN_CONFIG_DEFAULTS[`${t}_features`];
+
   return {
     price: parseInt(price, 10) || 0,
     name: name || PLAN_CONFIG_DEFAULTS[`${t}_name`],
@@ -62,7 +115,79 @@ async function tier(t: "free" | "pro" | "business"): Promise<TierData> {
   };
 }
 
-export async function getPlanConfig(): Promise<PlanConfig> {
-  const [free, pro, business] = await Promise.all([tier("free"), tier("pro"), tier("business")]);
-  return { free, pro, business };
+function buildPlanConfig(byKey: ReadonlyMap<string, string>): PlanConfig {
+  return {
+    free: buildTierData("free", byKey),
+    pro: buildTierData("pro", byKey),
+    business: buildTierData("business", byKey),
+  };
+}
+
+export function invalidatePlanConfigCache(): void {
+  const state = getCacheState();
+  state.epoch += 1;
+  state.cached = null;
+  state.inFlight = null;
+  state.inFlightToken = null;
+}
+
+export type GetPlanConfigOptions = {
+  /** Optional clock override (ms) for deterministic TTL verification. */
+  now?: number;
+};
+
+export async function getPlanConfig(options?: GetPlanConfigOptions): Promise<PlanConfig> {
+  const state = getCacheState();
+  const checkNow = options?.now ?? Date.now();
+
+  if (state.cached && checkNow < state.cached.expiresAt) {
+    return clonePlanConfig(state.cached.value);
+  }
+
+  if (state.inFlight) {
+    const shared = await state.inFlight;
+    return clonePlanConfig(shared);
+  }
+
+  const fetchEpoch = state.epoch;
+  const token = {};
+  let settledSynchronously = false;
+
+  const loadPromise = (async (): Promise<PlanConfig> => {
+    try {
+      const rows = await prisma.siteConfig.findMany({
+        where: { key: { in: [...PLAN_CONFIG_DB_KEYS] } },
+        select: { key: true, value: true },
+      });
+      const byKey = new Map<string, string>();
+      for (const row of rows) {
+        byKey.set(row.key, row.value);
+      }
+      const config = buildPlanConfig(byKey);
+      if (state.epoch === fetchEpoch) {
+        const settledNow = options?.now ?? Date.now();
+        state.cached = {
+          value: config,
+          expiresAt: settledNow + PLAN_CONFIG_TTL_MS,
+        };
+      }
+      return config;
+    } catch {
+      return buildPlanConfig(new Map());
+    } finally {
+      settledSynchronously = true;
+      if (state.inFlightToken === token) {
+        state.inFlight = null;
+        state.inFlightToken = null;
+      }
+    }
+  })();
+
+  if (!settledSynchronously && state.epoch === fetchEpoch) {
+    state.inFlight = loadPromise;
+    state.inFlightToken = token;
+  }
+
+  const loaded = await loadPromise;
+  return clonePlanConfig(loaded);
 }

@@ -296,7 +296,7 @@ module.exports = {
       name: "founding-sweep",
       cwd: "/var/www/ai-content",
       script: "scripts/founding-sweep.js",
-      cron_restart: "*/15 * * * *", // every 15 min — release abandoned Founding-100 seats (webhook-miss backstop)
+      cron_restart: "2,17,32,47 * * * *", // every 15 min (HERO-135 staggered off :00/:15/:30/:45) — release abandoned Founding-100 seats (webhook-miss backstop)
       autorestart: false,
       watch: false,
       env: {
@@ -309,7 +309,7 @@ module.exports = {
       name: "reconcile-processing",
       cwd: "/var/www/ai-content",
       script: "scripts/reconcile-processing.js",
-      cron_restart: "*/15 * * * *", // every 15 min — complete stale PROCESSING videos that already have output files
+      cron_restart: "6,21,36,51 * * * *", // every 15 min (HERO-135 staggered off :00/:15/:30/:45) — complete stale PROCESSING videos that already have output files
       autorestart: false,
       watch: false,
       env: {
@@ -322,7 +322,7 @@ module.exports = {
       name: "reconcile-ai-images",
       cwd: "/var/www/ai-content",
       script: "scripts/reconcile-ai-images.js",
-      cron_restart: "*/15 * * * *", // every 15 min — settle-or-refund AI image credit reservations stuck at chargeState="reserved"
+      cron_restart: "11,26,41,56 * * * *", // every 15 min (HERO-135 staggered off :00/:15/:30/:45) — settle-or-refund AI image credit reservations stuck at chargeState="reserved"
       autorestart: false,
       watch: false,
       env: {
