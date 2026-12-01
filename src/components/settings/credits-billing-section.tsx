@@ -16,6 +16,7 @@ import {
   ArrowLeft,
   ChevronDown,
   ShieldCheck,
+  AlertTriangle,
   Infinity as InfinityIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -25,6 +26,7 @@ import {
   isCreditPackId,
   returnWorkspaceLabel,
   type CreditCheckoutMethod,
+  type CreditHubMcpAccessState,
   type CreditPackId,
 } from "@/lib/credit-packs";
 
@@ -47,6 +49,11 @@ interface CreditBalance {
   recentLedger?: CreditLedgerItem[];
   live: boolean;
   plan: "FREE" | "PRO" | "BUSINESS";
+  effectivePlan?: "FREE" | "PRO" | "BUSINESS";
+  canUsePaidFeatures?: boolean;
+  onConversionTrial?: boolean;
+  postTrialFree?: boolean;
+  mcpAccessState?: CreditHubMcpAccessState;
 }
 
 interface CreditConfirmationResponse {
@@ -221,7 +228,11 @@ export function CreditsBillingSection({
   if (balanceLoading) return null;
   if (!balance || !balance.live) return null;
 
-  const isFree = balance.plan === "FREE";
+  const effectivePlan = balance.effectivePlan ?? balance.plan;
+  const isFree = effectivePlan === "FREE" && !balance.canUsePaidFeatures;
+  const isPostTrialFree = isFree && Boolean(balance.postTrialFree);
+  const isMcpLockedFree =
+    isFree && (isPostTrialFree || balance.mcpAccessState === "locked_free");
   const remainingImages = Math.floor(balance.total / 2);
   const remainingClips = Math.max(0, Math.floor(balance.total / 12));
   const remainingMinutes = Math.floor(balance.total / 2);
@@ -317,6 +328,18 @@ export function CreditsBillingSection({
               <p className="text-xs text-emerald-200/75">
                 ยอดพร้อมใช้ปัจจุบัน: {balance.total.toLocaleString()} เครดิต (เครดิตที่ซื้อไม่มีวันหมดอายุ)
               </p>
+              {isFree && (
+                <p className="mt-1 text-[11px] text-emerald-100/80">
+                  บัญชีปัจจุบันยังเป็นแผน FREE — หากต้องการเชื่อมต่อ Claude/Codex MCP หรือใช้ฟีเจอร์แผน PRO สามารถ{" "}
+                  <a
+                    href="/pricing?source=settings_credits_free_guard"
+                    className="font-bold underline hover:text-white"
+                  >
+                    อัปเกรดเป็น PRO
+                  </a>{" "}
+                  ได้ทันที (เครดิตที่ซื้อไว้จะตามไปใช้ต่อได้ครบ)
+                </p>
+              )}
             </div>
           </div>
           {returnTo && (
@@ -486,111 +509,183 @@ export function CreditsBillingSection({
         )}
       </div>
 
-      {/* Plan-Aware North Star Guardrail for FREE accounts */}
-      {isFree && (
-        <div
-          className="rounded-2xl p-4 space-y-2.5"
-          style={{
-            background:
-              "linear-gradient(135deg, rgba(139,92,246,0.14), rgba(108,76,244,0.06))",
-            border: "1px solid hsl(258 90% 66% / 0.35)",
-          }}
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="space-y-1 flex-1 min-w-[220px]">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-violet-200">
-                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
-                เทียบความคุ้มก่อนเติม: อัปเกรดเป็น PRO คุ้มกว่าซื้อเครดิตเดี่ยวบนแผนฟรี
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
-                แพ็ก <strong className="text-white">PRO</strong> (฿599/เดือน หรือโปร Founding รายปีเฉลี่ยเพียง{" "}
-                <strong className="text-emerald-300">฿249/เดือน</strong>) ได้โควต้าเรนเดอร์{" "}
-                <strong className="text-white">80 นาที + ฟรี 50 เครดิตทุกเดือน</strong> พร้อมปลดล็อกรูป AI,
-                AutoMix, Hero Script และลบลายน้ำทันที
-              </p>
-            </div>
-            <a
-              href="/pricing?source=settings_credits_guardrail"
-              className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white shrink-0 transition-all hover:brightness-110"
-              style={{
-                background: VIOLET_GRAD,
-                boxShadow: "0 6px 18px rgba(108,76,244,0.35)",
-              }}
-            >
-              ดูโปรอัปเกรด PRO
-              <ArrowRight className="h-3.5 w-3.5" />
-            </a>
+      {/* Credit Pack Selection Area */}
+      <div className="space-y-4 pt-1">
+        {/* Payment Method Selector Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold" style={{ color: "var(--ui-text-primary)" }}>
+              เลือกแพ็กเติมเครดิต (จ่ายครั้งเดียว ไม่ตัดอัตโนมัติ)
+            </p>
+            <p className="text-[11px]" style={{ color: "var(--ui-text-muted)" }}>
+              ระบบหักเครดิตแถม/โปรโมชันก่อนเสมอ และเก็บเครดิตที่ซื้อไว้ใช้ลำดับสุดท้าย
+            </p>
           </div>
+
           <div
-            className="rounded-lg px-3 py-2 text-[11px] leading-relaxed"
+            className="inline-flex items-center rounded-xl p-1 gap-1"
+            role="group"
+            aria-label="เลือกช่องทางชำระเงินเครดิต"
             style={{
-              background: "rgba(0,0,0,0.22)",
-              color: "var(--ui-text-muted)",
+              background: "hsl(0 0% 100% / 0.04)",
+              border: "1px solid hsl(0 0% 100% / 0.09)",
             }}
           >
-            <strong style={{ color: "var(--ui-text-secondary)" }}>ข้อจำกัดบัญชี FREE:</strong>{" "}
-            เครดิตไม่ปลดล็อก Hero AI Image, AutoMix, Avatar หรือเสียงพรีเมียม — บนแผน FREE เครดิตจะใช้เติมนาทีเรนเดอร์ส่วนเกินได้เท่านั้น (2 เครดิต = 1 นาที, คลิปยาวไม่เกิน 2 นาที และยังมีลายน้ำ)
+            <button
+              type="button"
+              onClick={() => setMethod("promptpay")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all",
+                method === "promptpay" ? "text-white shadow-sm" : "hover:bg-white/5",
+              )}
+              style={
+                method === "promptpay"
+                  ? { background: VIOLET_GRAD }
+                  : { color: "var(--ui-text-muted)" }
+              }
+            >
+              <QrCode className="h-3.5 w-3.5" />
+              PromptPay QR
+            </button>
+            <button
+              type="button"
+              onClick={() => setMethod("card")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all",
+                method === "card" ? "text-white shadow-sm" : "hover:bg-white/5",
+              )}
+              style={
+                method === "card"
+                  ? { background: VIOLET_GRAD }
+                  : { color: "var(--ui-text-muted)" }
+              }
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+              บัตรเครดิต/เดบิต
+            </button>
           </div>
         </div>
-      )}
 
-      {/* Payment Method Selector Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <div>
-          <p className="text-xs font-bold" style={{ color: "var(--ui-text-primary)" }}>
-            เลือกแพ็กเติมเครดิต (จ่ายครั้งเดียว ไม่ตัดอัตโนมัติ)
-          </p>
-          <p className="text-[11px]" style={{ color: "var(--ui-text-muted)" }}>
-            ระบบหักเครดิตแถม/โปรโมชันก่อนเสมอ และเก็บเครดิตที่ซื้อไว้ใช้ลำดับสุดท้าย
-          </p>
-        </div>
-
-        <div
-          className="inline-flex items-center rounded-xl p-1 gap-1"
-          role="group"
-          aria-label="เลือกช่องทางชำระเงินเครดิต"
-          style={{
-            background: "hsl(0 0% 100% / 0.04)",
-            border: "1px solid hsl(0 0% 100% / 0.09)",
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setMethod("promptpay")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all",
-              method === "promptpay" ? "text-white shadow-sm" : "hover:bg-white/5",
-            )}
-            style={
-              method === "promptpay"
-                ? { background: VIOLET_GRAD }
-                : { color: "var(--ui-text-muted)" }
-            }
+        {/* HERO-136: Plan-Aware Credit Pack vs PRO / MCP Clarity Callout for FREE accounts */}
+        {isFree && (
+          <div
+            data-testid="free-credit-pack-pro-clarity"
+            className="rounded-2xl p-4 md:p-5 space-y-3.5"
+            style={{
+              background:
+                "linear-gradient(135deg, rgba(139,92,246,0.14), rgba(108,76,244,0.06))",
+              border: "1px solid hsl(258 90% 66% / 0.38)",
+              boxShadow: "0 10px 28px rgba(108,76,244,0.12)",
+            }}
           >
-            <QrCode className="h-3.5 w-3.5" />
-            PromptPay QR
-          </button>
-          <button
-            type="button"
-            onClick={() => setMethod("card")}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all",
-              method === "card" ? "text-white shadow-sm" : "hover:bg-white/5",
-            )}
-            style={
-              method === "card"
-                ? { background: VIOLET_GRAD }
-                : { color: "var(--ui-text-muted)" }
-            }
-          >
-            <CreditCard className="h-3.5 w-3.5" />
-            บัตรเครดิต/เดบิต
-          </button>
-        </div>
-      </div>
+            <div className="flex flex-wrap items-start justify-between gap-3.5">
+              <div className="space-y-1.5 flex-1 min-w-[240px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                    style={
+                      isMcpLockedFree
+                        ? {
+                            background: "hsl(38 92% 50% / 0.14)",
+                            border: "1px solid hsl(38 92% 55% / 0.32)",
+                            color: "hsl(38 95% 78%)",
+                          }
+                        : {
+                            background: "hsl(var(--accent-primary) / 0.16)",
+                            border: "1px solid hsl(var(--accent-primary) / 0.32)",
+                            color: "#D8CCFF",
+                          }
+                    }
+                  >
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    {isPostTrialFree
+                      ? "สิทธิ์ทดลอง PRO สิ้นสุดแล้ว · บัญชี FREE"
+                      : isMcpLockedFree
+                        ? "แพ็กเกจเดิมหมดอายุ · บัญชี FREE"
+                        : "บัญชีแผน FREE · เช็กก่อนเติมเครดิต"}
+                  </span>
+                </div>
 
-      {/* 3 Credit Pack Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                <p className="text-sm font-bold leading-snug" style={{ color: "var(--ui-text-primary)" }}>
+                  แพ็กเครดิตใช้เติมสำหรับสร้างภาพ AI / เรนเดอร์เสริมเท่านั้น —{" "}
+                  <span style={{ color: "#D8CCFF" }}>ไม่ปลดล็อกฟีเจอร์แผน PRO</span>
+                </p>
+                <p className="text-xs leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
+                  การเติมแพ็กเครดิตด้านล่างไม่ปลดล็อกฟีเจอร์แผน <strong className="text-white">PRO</strong>{" "}
+                  (เช่น การเชื่อมต่อผู้ช่วย AI <strong className="text-white">Claude / Codex MCP</strong>,{" "}
+                  <strong className="text-white">Hero Script</strong> และโควตา{" "}
+                  <strong className="text-white">80 นาที/เดือน</strong>)
+                  {isMcpLockedFree && (
+                    <>
+                      {" "}— หากต้องการกลับมาเชื่อม Claude หรือ Codex MCP ต่อ ต้องอัปเกรดเป็นแผน{" "}
+                      <strong className="text-white">PRO</strong> หรือ <strong className="text-white">BUSINESS</strong>
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-col items-stretch sm:items-end gap-1.5 shrink-0 w-full sm:w-auto">
+                <a
+                  href="/pricing?source=settings_credits_free_guard"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold text-white transition-all hover:brightness-110"
+                  style={{
+                    background: VIOLET_GRAD,
+                    boxShadow: "0 6px 18px rgba(108,76,244,0.38), inset 0 1px 0 rgba(255,255,255,0.16)",
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>อัปเกรดเป็น PRO ฿599/เดือน</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </a>
+                <a
+                  href="/pricing?source=settings_credits_guardrail"
+                  className="inline-flex items-center justify-center sm:justify-end gap-1 text-[11px] font-semibold transition-colors hover:underline"
+                  style={{ color: "#B9A6FF" }}
+                >
+                  <span>หรือดูโปรรายปี Founding เฉลี่ย ฿249/เดือน</span>
+                  <ArrowRight className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+              <div
+                className="rounded-xl px-3.5 py-2.5 space-y-1"
+                style={{
+                  background: "rgba(0,0,0,0.24)",
+                  border: "1px solid hsl(0 0% 100% / 0.07)",
+                }}
+              >
+                <p className="font-bold" style={{ color: "var(--ui-text-secondary)" }}>
+                  ข้อจำกัดบัญชี FREE เมื่อเติมแพ็กเครดิตเดี่ยว
+                </p>
+                <p className="text-[11px] leading-relaxed" style={{ color: "var(--ui-text-muted)" }}>
+                  เครดิตไม่ปลดล็อก Hero AI Image, AutoMix, Avatar หรือเสียงพรีเมียม และไม่เปิดสิทธิ์ Claude/Codex MCP — บนแผน FREE เครดิตจะใช้เติมนาทีเรนเดอร์ส่วนเกินได้เท่านั้น (2 เครดิต = 1 นาที, คลิปยาวไม่เกิน 2 นาที และยังมีลายน้ำ)
+                </p>
+              </div>
+
+              <div
+                className="rounded-xl px-3.5 py-2.5 space-y-1"
+                style={{
+                  background: "hsl(var(--accent-primary) / 0.12)",
+                  border: "1px solid hsl(var(--accent-primary) / 0.28)",
+                }}
+              >
+                <p className="font-bold text-violet-200">
+                  เทียบความคุ้ม: อัปเกรดเป็น PRO ฿599/เดือน
+                </p>
+                <p className="text-[11px] leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
+                  ได้ครบทั้งเชื่อมต่อ <strong className="text-white">Claude/Codex MCP</strong>, เขียนสคริปต์ไม่จำกัด,{" "}
+                  <strong className="text-white">80 นาที/เดือน</strong> และเครดิตรายเดือนพร้อมใช้{" "}
+                  <strong className="text-emerald-300">(ฟรี 50 เครดิต/เดือน)</strong> พร้อมรูป AI และลบลายน้ำ
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 3 Credit Pack Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         {CREDIT_PACK_LIST.map((pack) => {
           const PackIcon = PACK_ICONS[pack.id];
           const isLoading = buying === pack.id;
@@ -726,7 +821,9 @@ export function CreditsBillingSection({
                 )}
                 {pack.bonusTagline && (
                   <p className="text-[11px]" style={{ color: isHighlight ? "#D8CCFF" : "var(--ui-text-muted)" }}>
-                    {pack.bonusTagline}
+                    {isFree && pack.id === "popular"
+                      ? "แถมฟรี +50 เครดิต · เฉพาะเติมเครดิต (ไม่ปลดล็อกแผน PRO / MCP)"
+                      : pack.bonusTagline}
                   </p>
                 )}
               </div>
@@ -772,6 +869,7 @@ export function CreditsBillingSection({
             </div>
           );
         })}
+        </div>
       </div>
 
       {/* Trust & Instant Top-up Note */}
