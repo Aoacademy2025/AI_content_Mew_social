@@ -4,6 +4,10 @@ import path from "node:path";
 import { resolveLocalMediaFile } from "@/lib/contained-path";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import {
+  LOUDNESS_TARGET_I,
+  normalizeFinalAudioLoudness,
+} from "@/lib/render/loudness-normalize";
+import {
   buildPresenterStitchFfmpegFilter,
   computeStitchedDurationMs,
   MAX_STITCH_CLIPS,
@@ -162,6 +166,43 @@ export async function stitchPresenterVideoFiles(input: {
         || input.presenterFit === "contain"
       );
     if (!needsSingleClipNormalization) {
+      if (
+        local.ok
+        && info.hasAudio
+        && info.durationSec >= 0.5
+        && process.env.PREVIEW_AUDIO_LOUDNORM !== "0"
+      ) {
+        const rendersDir = path.join(process.cwd(), "public", "renders");
+        const normName = `presenter-stitch-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`;
+        const normPath = path.join(rendersDir, normName);
+        try {
+          fs.mkdirSync(rendersDir, { recursive: true });
+          fs.copyFileSync(local.path, normPath);
+          const loudnorm = await normalizeFinalAudioLoudness(normPath).catch(() => ({
+            applied: false as const,
+            reason: "threw",
+          }));
+          if (loudnorm.applied && Math.abs(loudnorm.beforeLufs - LOUDNESS_TARGET_I) >= 1.5) {
+            try {
+              fs.chmodSync(normPath, 0o644);
+            } catch {}
+            return {
+              clipUrl: `/api/renders/${normName}`,
+              stitched: false,
+              clipCount: 1,
+              durationSec: info.durationSec,
+              stitchCutTimesSec: [],
+            };
+          }
+          try {
+            fs.rmSync(normPath, { force: true });
+          } catch {}
+        } catch {
+          try {
+            fs.rmSync(normPath, { force: true });
+          } catch {}
+        }
+      }
       return {
         clipUrl: singleUrl,
         stitched: false,
@@ -257,6 +298,12 @@ export async function stitchPresenterVideoFiles(input: {
     "+faststart",
     outPath,
   ], timeoutMs);
+  if (specs.some((s) => s.hasAudio) && process.env.PREVIEW_AUDIO_LOUDNORM !== "0") {
+    await normalizeFinalAudioLoudness(outPath).catch((err) => {
+      console.warn("[presenter-stitch] loudness normalization skipped:", err);
+      return { applied: false as const, reason: "threw" };
+    });
+  }
   try {
     fs.chmodSync(outPath, 0o644);
   } catch {}
