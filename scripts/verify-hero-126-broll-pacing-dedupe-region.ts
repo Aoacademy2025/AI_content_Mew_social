@@ -135,6 +135,21 @@ function verifyAutoBrollPacingCap() {
       && autoCapped.every((w) => w.endMs - w.startMs <= 4_500 && w.endMs - w.startMs > 0),
     JSON.stringify(autoCapped.map((w) => w.endMs - w.startMs)),
   );
+
+  // Hysteresis check: a natural 3-caption 5,400ms window (<= 5,500ms trigger) stays intact
+  // on sentence boundaries instead of being chopped into two 2,700ms mid-caption halves.
+  const naturalThreeCaps: BrollWindowCaption[] = [
+    { startMs: 0, endMs: 1_800, text: "หนึ่ง" },
+    { startMs: 1_800, endMs: 3_600, text: "สอง" },
+    { startMs: 3_600, endMs: 5_400, text: "สาม" },
+  ];
+  const naturalWindow = buildBrollWindows(naturalThreeCaps, 4, 5_400);
+  const naturalCapped = capAutoBrollWindows(naturalWindow, naturalThreeCaps);
+  check(
+    "capAutoBrollWindows keeps natural <=5500ms caption-aligned windows intact without mid-caption strobe cuts",
+    naturalCapped.length === 1 && naturalCapped[0]?.endMs === 5_400,
+    JSON.stringify(naturalCapped.map((w) => w.endMs - w.startMs)),
+  );
   check(
     "capAutoBrollWindows outputs whole-ms contiguous windows tiling [0, audioEnd]",
     autoCapped[0]?.startMs === 0

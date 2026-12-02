@@ -357,27 +357,48 @@ export function capFillYourselfBrollWindows(
 }
 
 export const AUTO_BROLL_MAX_WINDOW_MS = 4_500;
+export const AUTO_BROLL_SPLIT_THRESHOLD_MS = 5_500;
 
 /**
  * HERO-126 / HERO-67: cap automatic free Stock / AutoMix B-roll windows at `4,500ms`
- * (scaled up to `10,000ms` when a slower Style Pack `cadenceMultiplier > 1` is pinned,
- * e.g. `slow = 1.6 -> 7,200ms`). Reuses `capFillYourselfBrollWindows` so every split
- * piece is whole-ms, `<= effectiveMax`, snaps to caption boundaries within `±750ms` when
- * safe, tiles `[0, audioEnd]`, and carries its own overlapping `captionStartIdx`,
- * `captionEndIdx`, and `text`.
+ * whenever a window stagnates past `AUTO_BROLL_SPLIT_THRESHOLD_MS` (`5,500ms`, giving
+ * natural `4.5s–5.4s` sentence-aligned windows a 1s hysteresis band so they are never
+ * chopped into `<2.75s` mid-caption strobe cuts, while every stagnant `>5.5s` window is
+ * split into `<= 4,500ms` pieces). Scaled up when a slower Style Pack `cadenceMultiplier > 1`
+ * is pinned (`slow = 1.6 -> 7,200ms` target / `8,800ms` trigger).
  */
 export function capAutoBrollWindows(
   windows: BrollWindow[],
   captions: BrollWindowCaption[],
-  options?: { maxWindowMs?: number; cadenceMultiplier?: number },
+  options?: { maxWindowMs?: number; splitThresholdMs?: number; cadenceMultiplier?: number },
 ): BrollWindow[] {
+  if (!Array.isArray(windows) || windows.length === 0) return windows ?? [];
   const baseMax = options?.maxWindowMs && options.maxWindowMs > 0
     ? options.maxWindowMs
     : AUTO_BROLL_MAX_WINDOW_MS;
-  const effectiveMax = options?.cadenceMultiplier && options.cadenceMultiplier > 1
-    ? Math.min(10_000, Math.round(baseMax * options.cadenceMultiplier))
+  const baseThreshold = options?.splitThresholdMs && options.splitThresholdMs > 0
+    ? Math.max(baseMax, options.splitThresholdMs)
+    : Math.max(baseMax, AUTO_BROLL_SPLIT_THRESHOLD_MS);
+  const multiplier = options?.cadenceMultiplier && options.cadenceMultiplier > 1
+    ? options.cadenceMultiplier
+    : 1;
+  const effectiveMax = multiplier > 1
+    ? Math.min(10_000, Math.round(baseMax * multiplier))
     : baseMax;
-  return capFillYourselfBrollWindows(windows, captions, effectiveMax);
+  const effectiveThreshold = multiplier > 1
+    ? Math.min(11_000, Math.max(effectiveMax, Math.round(baseThreshold * multiplier)))
+    : baseThreshold;
+
+  const result: BrollWindow[] = [];
+  for (const window of windows) {
+    const span = window.endMs - window.startMs;
+    if (!Number.isFinite(span) || span <= effectiveThreshold) {
+      result.push(window);
+      continue;
+    }
+    result.push(...capFillYourselfBrollWindows([window], captions, effectiveMax));
+  }
+  return result;
 }
 
 type NarrativeAlignedBrollInput = {
