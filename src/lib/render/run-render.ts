@@ -218,6 +218,12 @@ export async function runRender(
   } = payload;
 
   let lastProgress = -1;
+  let cancelTriggered = false;
+  if (typeof cancelSignal === "function") {
+    cancelSignal(() => {
+      cancelTriggered = true;
+    });
+  }
 
   const checkSuperseded = async (stage: string) => {
     if (hooks.checkSuperseded && (await hooks.checkSuperseded(stage))) {
@@ -576,36 +582,54 @@ export async function runRender(
         `[Render] fast subtitle burn disabled (${fastBurnPrecheck.reason}) for job=${jobId} — using renderMedia`,
       );
     } else if (isShortVideo && fastBrollPrecheck.eligible && effectiveShortConfig) {
-      const fastBrollOutcome = await renderFastBrollComposition({
-        jobId,
-        cfg: effectiveShortConfig,
-        rendersDir,
-        outputLocation,
-        width: customWidth || 1080,
-        height: customHeight || 1920,
-        fps: fps || 30,
-        durationInFrames:
-          effectiveShortConfig.durationInFrames > 0
-            ? effectiveShortConfig.durationInFrames
-            : durationInFrames,
-        cancelSignal,
-        onProgress: (pct, phase) => {
-          const p = Math.round(pct);
-          if (p !== lastProgress) {
-            lastProgress = p;
-            onProgress(pct, phase ?? "rendering");
-          }
-        },
-      });
-      if (fastBrollOutcome.status === "rendered") {
-        completedViaFastBroll = true;
-        console.log(
-          `[Render] fast b-roll render completed for job=${jobId} ` +
-            `(cached=${fastBrollOutcome.cachedWindows}, encoded=${fastBrollOutcome.encodedWindows}, ${fastBrollOutcome.durationMs}ms)`,
-        );
-      } else {
-        console.log(
-          `[Render] fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
+      try {
+        const fastBrollOutcome = await renderFastBrollComposition({
+          jobId,
+          cfg: effectiveShortConfig,
+          rendersDir,
+          outputLocation,
+          width: customWidth || 1080,
+          height: customHeight || 1920,
+          fps: fps || 30,
+          durationInFrames:
+            effectiveShortConfig.durationInFrames > 0
+              ? effectiveShortConfig.durationInFrames
+              : durationInFrames,
+          cancelSignal,
+          onProgress: (pct, phase) => {
+            const p = Math.round(pct);
+            if (p !== lastProgress) {
+              lastProgress = p;
+              onProgress(pct, phase ?? "rendering");
+            }
+          },
+        });
+        if (fastBrollOutcome.status === "rendered") {
+          completedViaFastBroll = true;
+          console.log(
+            `[Render] fast b-roll render completed for job=${jobId} ` +
+              `(cached=${fastBrollOutcome.cachedWindows}, encoded=${fastBrollOutcome.encodedWindows}, ${fastBrollOutcome.durationMs}ms)`,
+          );
+        } else {
+          console.log(
+            `[Render] fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
+          );
+          lastProgress = -1;
+          await ensureRemotionComposition();
+        }
+      } catch (fastBrollErr) {
+        if (fastBrollErr instanceof SupersededError) throw fastBrollErr;
+        await checkSuperseded("fast_broll_fallback");
+        const errMessage =
+          fastBrollErr instanceof Error ? fastBrollErr.message : String(fastBrollErr);
+        if (cancelTriggered || /got cancelled|cancelSignal|Request closed/i.test(errMessage)) {
+          throw fastBrollErr;
+        }
+        try {
+          if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
+        } catch {}
+        console.warn(
+          `[Render] fast b-roll render threw for job=${jobId} (${errMessage}) — falling back to renderMedia`,
         );
         lastProgress = -1;
         await ensureRemotionComposition();

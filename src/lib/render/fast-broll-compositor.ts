@@ -930,6 +930,12 @@ function buildXfadeAndConcatFilter(
     const nextItem = items[i + 1]!;
     const isFinalStep = i === items.length - 2;
     const outLabel = isFinalStep && !postFilterSuffix ? "[vout]" : `[m${i}]`;
+    // FFmpeg's `concat` filter resets its output pad timebase to AV_TIME_BASE_Q (1/1000000),
+    // which fails downstream `xfade` when a `cut` window precedes a `dissolve` window unless
+    // every merge step normalizes its output timebase back to `1/${fps}` with monotonic 0-based PTS.
+    const stepNormalizeSuffix = `,settb=1/${fps},setpts=PTS-STARTPTS${
+      isFinalStep && !postFilterSuffix ? ",scale=out_range=tv,format=yuv420p" : ""
+    }`;
 
     if (ov > 0) {
       const safeOv = Math.min(ov, accumFrames - 1, nextItem.frames - 1);
@@ -937,18 +943,18 @@ function buildXfadeAndConcatFilter(
         const durSec = (safeOv / fps).toFixed(6);
         const offsetSec = ((accumFrames - safeOv) / fps).toFixed(6);
         parts.push(
-          `${currentLabel}[s${i + 1}]xfade=transition=fade:duration=${durSec}:offset=${offsetSec}${isFinalStep && !postFilterSuffix ? ",scale=out_range=tv,format=yuv420p" : ""}${outLabel}`,
+          `${currentLabel}[s${i + 1}]xfade=transition=fade:duration=${durSec}:offset=${offsetSec}${stepNormalizeSuffix}${outLabel}`,
         );
         accumFrames = accumFrames + nextItem.frames - safeOv;
       } else {
         parts.push(
-          `${currentLabel}[s${i + 1}]concat=n=2:v=1:a=0${isFinalStep && !postFilterSuffix ? ",scale=out_range=tv,format=yuv420p" : ""}${outLabel}`,
+          `${currentLabel}[s${i + 1}]concat=n=2:v=1:a=0${stepNormalizeSuffix}${outLabel}`,
         );
         accumFrames += nextItem.frames;
       }
     } else {
       parts.push(
-        `${currentLabel}[s${i + 1}]concat=n=2:v=1:a=0${isFinalStep && !postFilterSuffix ? ",scale=out_range=tv,format=yuv420p" : ""}${outLabel}`,
+        `${currentLabel}[s${i + 1}]concat=n=2:v=1:a=0${stepNormalizeSuffix}${outLabel}`,
       );
       accumFrames += nextItem.frames;
     }
