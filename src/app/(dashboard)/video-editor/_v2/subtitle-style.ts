@@ -12,7 +12,10 @@ import {
   type LogoOverlayConfig,
 } from "@/lib/logo-overlay";
 import type { SubPreset, SubTextEffect } from "../_components/types";
-import type { SubtitleCardLen } from "@/lib/editor-style-preset-contract";
+import type {
+  SubtitleCardLen,
+  SubtitleStylePresetConfig,
+} from "@/lib/editor-style-preset-contract";
 import {
   resolveSubtitleFontWeight,
   type SubtitleFontWeight,
@@ -93,6 +96,100 @@ export const DEFAULT_V2_SUB: V2SubConfig = {
   highlightKeywords: false,
   statCards: false,
 };
+
+export function isSmartViralDefaultsEnabled(
+  envValue: string | undefined = typeof process !== "undefined" && process.env
+    ? process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS
+    : undefined,
+): boolean {
+  return envValue !== "0";
+}
+
+export type ResolveSmartDefaultV2SubInput = {
+  /** Saved Post-Phase subtitle config (`pendingDraft.subtitleConfig` / `editSnapshot.subtitleConfig`). Always wins verbatim. */
+  savedSubtitleConfig?: V2SubConfig | null;
+  /** Brand Profile or Step 1 Style Pack subtitle preset (`initialSubtitleConfig`). */
+  brandSubtitleConfig?: SubtitleStylePresetConfig;
+  /** Active Style Pack recipe when selected on the project/job (`thai-history`, `health-simple`, `shop-review`, etc.). */
+  activeStylePack?: {
+    highlightKeywords: boolean;
+    statCards: boolean;
+    sfxMode: SfxMode;
+  } | null;
+  /** Base preview render config's `sfxMode` (if explicitly `"subtle"` or `"none"`). */
+  previewSfxMode?: unknown;
+  /** Override for `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"` (defaults to env). */
+  enabledByEnv?: boolean;
+};
+
+/**
+ * HERO-142: Enables Smart Viral Polish defaults (`highlightKeywords: true`, `statCards: true`,
+ * `sfxMode: "subtle"`) on fresh Editor v2 Post-Phase sessions when `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"`,
+ * while keeping `DEFAULT_V2_SUB` frozen for backward-compatible MCP/draft contracts and ensuring
+ * saved edits, Brand presets, calm Style Packs (`sfxMode: "none"`), and user overrides always win.
+ */
+export function resolveSmartDefaultV2Sub(
+  input: ResolveSmartDefaultV2SubInput = {},
+): V2SubConfig {
+  const smartEnabled = input.enabledByEnv ?? isSmartViralDefaultsEnabled();
+  const validPreviewSfx: SfxMode | undefined =
+    input.previewSfxMode === "subtle" || input.previewSfxMode === "none"
+      ? input.previewSfxMode
+      : undefined;
+
+  if (input.savedSubtitleConfig) {
+    const saved = input.savedSubtitleConfig;
+    if (saved.sfxMode === undefined && validPreviewSfx !== undefined) {
+      return { ...saved, sfxMode: validPreviewSfx };
+    }
+    return { ...saved };
+  }
+
+  const brand = input.brandSubtitleConfig;
+  let baseCfg: V2SubConfig;
+  if (brand) {
+    const { cardLen: _cardLen, ...config } = brand;
+    const matchedFont =
+      FONTS_LIST.find((f) => f.value.toLowerCase() === config.fontFamily.toLowerCase())?.value
+      ?? config.fontFamily;
+    baseCfg = { ...config, fontFamily: matchedFont };
+  } else {
+    baseCfg = { ...DEFAULT_V2_SUB };
+  }
+
+  const pack = input.activeStylePack ?? null;
+  const fallbackHighlight = smartEnabled ? true : Boolean(DEFAULT_V2_SUB.highlightKeywords);
+  const fallbackStatCards = smartEnabled ? true : Boolean(DEFAULT_V2_SUB.statCards);
+  const fallbackSfx: SfxMode | undefined = smartEnabled ? "subtle" : DEFAULT_V2_SUB.sfxMode;
+
+  const highlightKeywords = pack
+    ? pack.highlightKeywords
+    : typeof brand?.highlightKeywords === "boolean"
+      ? brand.highlightKeywords
+      : fallbackHighlight;
+
+  const statCards = pack
+    ? pack.statCards
+    : typeof brand?.statCards === "boolean"
+      ? brand.statCards
+      : fallbackStatCards;
+
+  const explicitBrandSfx: SfxMode | undefined =
+    brand?.sfxMode === "subtle" || brand?.sfxMode === "none" ? brand.sfxMode : undefined;
+
+  const sfxMode =
+    explicitBrandSfx
+    ?? validPreviewSfx
+    ?? (pack ? pack.sfxMode : undefined)
+    ?? fallbackSfx;
+
+  return {
+    ...baseCfg,
+    highlightKeywords,
+    statCards,
+    ...(sfxMode !== undefined ? { sfxMode } : {}),
+  };
+}
 
 export type V2FontWeight = SubtitleFontWeight;
 export const resolveV2FontWeight = resolveSubtitleFontWeight;
