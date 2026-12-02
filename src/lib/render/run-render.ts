@@ -8,6 +8,10 @@ import {
   checkFastSubtitleBurnEligibility,
   renderFastSubtitleBurn,
 } from "@/lib/render/burn-overlay-compositor";
+import {
+  checkFastBrollRenderEligibility,
+  renderFastBrollComposition,
+} from "@/lib/render/fast-broll-compositor";
 import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
 import { createDualTikTokSoundMp4 } from "@/lib/render/dual-social-export";
 import { readLoanwordStore } from "@/lib/thai-loanwords-runtime";
@@ -296,18 +300,6 @@ export async function runRender(
   };
 
   try {
-    useBundleLocation(await ensureBundle());
-    // TOCTOU guard: a concurrent render's tmp-cleanup (or the media-cleanup cron)
-    // can delete the shared bundle between ensureBundle() and selectComposition()
-    // below → "index.html could not be found" 404. If it vanished, drop the cache
-    // and rebuild once.
-    if (!fs.existsSync(path.join(bundleLocation, "index.html"))) {
-      console.log(`[Render] cached bundle ${bundleLocation} vanished before composition — rebuilding`);
-      await recordBundleRetry("pre_composition", "bundle index.html missing before selectComposition");
-      useBundleLocation(await ensureBundle(true));
-    }
-    await checkSuperseded("bundle");
-
   const compositionId = isSubtitleOverlay
     ? "SubtitleOverlayComposition"
     : isShortVideo
@@ -315,11 +307,22 @@ export async function runRender(
     : isAvatarMode
     ? "AvatarComposition"
     : "VideoComposition";
+
+  const effectiveShortConfig = isShortVideo
+    ? {
+        ...resolvedShortConfig,
+        watermark: Boolean(watermark ?? resolvedShortConfig?.watermark ?? false),
+      }
+    : null;
+  const fastBrollPrecheck = isShortVideo
+    ? checkFastBrollRenderEligibility(effectiveShortConfig)
+    : ({ eligible: false, reason: "not_short_video" } as const);
+
   // Hydrate DB-backed dynamic Thai loanwords + approved compounds into Remotion
   // inputProps so headless Chromium line-breaking matches MCP worker & Editor V2.
   // Fail-open: if the DB read fails, Remotion uses the bundled static seeds.
   let thaiWordBreaks: { loanwords: string[]; compounds: string[]; denylist: string[] } | undefined;
-  if (isSubtitleOverlay || isShortVideo) {
+  if (isSubtitleOverlay || (isShortVideo && !fastBrollPrecheck.eligible)) {
     try {
       const store = await readLoanwordStore();
       thaiWordBreaks = {
@@ -387,17 +390,36 @@ export async function runRender(
     return target;
   };
 
-  let composition: Awaited<ReturnType<typeof selectComposition>>;
-  try {
-    composition = applyCompositionOverrides(await selectCurrentComposition());
-  } catch (error) {
-    const reason = remotionBundleMissingReason(error);
-    if (!reason) throw error;
-    console.log(`[Render] bundle missing at selectComposition for job=${jobId} — rebuilding once`);
-    await recordBundleRetry("select_composition", reason);
-    useBundleLocation(await ensureBundle(true));
-    composition = applyCompositionOverrides(await selectCurrentComposition());
+  let composition: Awaited<ReturnType<typeof selectComposition>> | null = null;
+  const ensureRemotionComposition = async (): Promise<Awaited<ReturnType<typeof selectComposition>>> => {
+    if (composition) return composition;
+    useBundleLocation(await ensureBundle());
+    // TOCTOU guard: a concurrent render's tmp-cleanup (or the media-cleanup cron)
+    // can delete the shared bundle between ensureBundle() and selectComposition()
+    // below → "index.html could not be found" 404. If it vanished, drop the cache
+    // and rebuild once.
+    if (!fs.existsSync(path.join(bundleLocation, "index.html"))) {
+      console.log(`[Render] cached bundle ${bundleLocation} vanished before composition — rebuilding`);
+      await recordBundleRetry("pre_composition", "bundle index.html missing before selectComposition");
+      useBundleLocation(await ensureBundle(true));
+    }
+    try {
+      composition = applyCompositionOverrides(await selectCurrentComposition());
+    } catch (error) {
+      const reason = remotionBundleMissingReason(error);
+      if (!reason) throw error;
+      console.log(`[Render] bundle missing at selectComposition for job=${jobId} — rebuilding once`);
+      await recordBundleRetry("select_composition", reason);
+      useBundleLocation(await ensureBundle(true));
+      composition = applyCompositionOverrides(await selectCurrentComposition());
+    }
+    return composition;
+  };
+
+  if (!(isShortVideo && fastBrollPrecheck.eligible)) {
+    await ensureRemotionComposition();
   }
+  await checkSuperseded("bundle");
 
   // Render outputs are served world-readable by /api/renders, so the filename is the
   // only thing protecting a paid user's private video — use 128-bit crypto randomness
@@ -500,13 +522,15 @@ export async function runRender(
     };
 
     let completedViaFastBurn = false;
+    let completedViaFastBroll = false;
     if (isSubtitleOverlay && fastBurnPrecheck.eligible) {
       let fastBurnRetriedForBundle = false;
       while (true) {
         try {
+          const activeComposition = await ensureRemotionComposition();
           const fastOutcome = await renderFastSubtitleBurn({
             jobId,
-            composition,
+            composition: activeComposition,
             serveUrl: bundleLocation,
             inputProps,
             envVariables: remotionEnvVariables,
@@ -551,14 +575,54 @@ export async function runRender(
       console.log(
         `[Render] fast subtitle burn disabled (${fastBurnPrecheck.reason}) for job=${jobId} — using renderMedia`,
       );
+    } else if (isShortVideo && fastBrollPrecheck.eligible && effectiveShortConfig) {
+      const fastBrollOutcome = await renderFastBrollComposition({
+        jobId,
+        cfg: effectiveShortConfig,
+        rendersDir,
+        outputLocation,
+        width: customWidth || 1080,
+        height: customHeight || 1920,
+        fps: fps || 30,
+        durationInFrames:
+          effectiveShortConfig.durationInFrames > 0
+            ? effectiveShortConfig.durationInFrames
+            : durationInFrames,
+        cancelSignal,
+        onProgress: (pct, phase) => {
+          const p = Math.round(pct);
+          if (p !== lastProgress) {
+            lastProgress = p;
+            onProgress(pct, phase ?? "rendering");
+          }
+        },
+      });
+      if (fastBrollOutcome.status === "rendered") {
+        completedViaFastBroll = true;
+        console.log(
+          `[Render] fast b-roll render completed for job=${jobId} ` +
+            `(cached=${fastBrollOutcome.cachedWindows}, encoded=${fastBrollOutcome.encodedWindows}, ${fastBrollOutcome.durationMs}ms)`,
+        );
+      } else {
+        console.log(
+          `[Render] fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
+        );
+        lastProgress = -1;
+        await ensureRemotionComposition();
+      }
+    } else if (isShortVideo && !fastBrollPrecheck.eligible) {
+      console.log(
+        `[Render] fast b-roll render disabled (${fastBrollPrecheck.reason}) for job=${jobId} — using renderMedia`,
+      );
     }
 
-    if (!completedViaFastBurn) {
+    if (!completedViaFastBurn && !completedViaFastBroll) {
+      const activeComposition = await ensureRemotionComposition();
       let renderMediaRetriedForBundle = false;
       while (true) {
         try {
           await renderMedia({
-            composition,
+            composition: activeComposition,
             serveUrl: bundleLocation,
             codec: "h264",
             // Signal the AAC encoder priming in the MP4 edit list so the voice is not 42.7 ms late
@@ -616,11 +680,12 @@ export async function runRender(
       throw new SupersededError("render_complete");
     }
 
-    // EP5 backlog #8: final export audio loudness, always on, no knob (ADR 0066 §3). Only the
-    // burn/export composition (isSubtitleOverlay — both web "Burn & Download" and MCP
-    // export_video share this one path) is the FINAL deliverable; preview/avatar renders are
-    // left alone. Fails open: a skip or an error here never fails the render.
-    if (isSubtitleOverlay) {
+    // EP5 backlog #8 + HERO-141: final export audio loudness (isSubtitleOverlay) AND ShortVideo
+    // preview / broll-rerender parity (-14 LUFS, opt-out via PREVIEW_AUDIO_LOUDNORM=0).
+    // Fails open: a skip or an error here never fails the render.
+    const shouldNormalizeAudio =
+      isSubtitleOverlay || (isShortVideo && process.env.PREVIEW_AUDIO_LOUDNORM !== "0");
+    if (shouldNormalizeAudio) {
       // Review A1 (PR #593): renderMedia's own onProgress above is the render-worker's ONLY
       // source of `lastProgressAt` for its stall watchdog (STALL_MS, 120s default). This step
       // runs AFTER that last tick, so without a heartbeat here a slow loudnorm pass (contention,
@@ -672,10 +737,16 @@ export async function runRender(
           volume: typeof v.clipAudioVolume === "number" ? v.clipAudioVolume : 1,
           playbackRate: typeof v.playbackRate === "number" ? v.playbackRate : 1,
         }));
+      const effectiveDurationFrames = composition
+        ? composition.durationInFrames
+        : isShortVideo && resolvedShortConfig?.durationInFrames > 0
+          ? resolvedShortConfig.durationInFrames
+          : durationInFrames;
+      const effectiveFps = composition ? composition.fps || 30 : fps || 30;
       const dualResult = await createDualTikTokSoundMp4({
         masterMp4Path: outputLocation,
         outputMp4Path: candidateTikTokPath,
-        durationSec: Math.max(1, composition.durationInFrames / (composition.fps || 30)),
+        durationSec: Math.max(1, effectiveDurationFrames / effectiveFps),
         voiceSource: voiceSrc,
         voiceVolume: voiceVol,
         clipAudioSources,
