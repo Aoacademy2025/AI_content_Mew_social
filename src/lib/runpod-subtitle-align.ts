@@ -45,10 +45,12 @@ export type RunpodSubtitleAlignDeps = {
   env?: NodeJS.ProcessEnv;
   rootDir?: string;
   audioBytes?: Buffer;
+  pollIntervalMs?: number;
 };
 
 const RUNPOD_QUEUE_API = "https://api.runpod.ai/v2";
 const SAFE_RUNPOD_ID = /^[A-Za-z0-9_-]{1,160}$/;
+export const DEFAULT_ACOUSTIC_BUDGET_CEILING_MS = 170_000;
 export const DEFAULT_RUNPOD_SUBTITLE_ALIGN_QUEUE_WAIT_MS = 15_000;
 const DEFAULT_RUNPOD_POLL_INTERVAL_MS = 500;
 const SUBMIT_OR_CANCEL_MAX_BYTES = 64 * 1024;
@@ -65,6 +67,24 @@ export function resolveAcousticSubtitleBackend(
   return env.SUBTITLE_ACOUSTIC_BACKEND?.trim().toLowerCase() === "runpod"
     ? "runpod"
     : "local";
+}
+
+export function isRunpodLocalFallbackEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return env.SUBTITLE_ACOUSTIC_RUNPOD_FALLBACK_LOCAL?.trim() !== "0";
+}
+
+export function resolveAcousticCeilingMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.SUBTITLE_ACOUSTIC_CEILING_MS?.trim();
+  if (!raw) return DEFAULT_ACOUSTIC_BUDGET_CEILING_MS;
+  const configured = Number(raw);
+  if (!Number.isFinite(configured) || configured <= 0) {
+    return DEFAULT_ACOUSTIC_BUDGET_CEILING_MS;
+  }
+  return Math.min(DEFAULT_ACOUSTIC_BUDGET_CEILING_MS, Math.max(1, Math.round(configured)));
 }
 
 function clampInteger(
@@ -531,9 +551,10 @@ export async function runRunpodSubtitleAlign(
     const config = runpodSubtitleAlignConfig(env);
     if (!config) return finish();
 
+    const ceilingMs = resolveAcousticCeilingMs(env);
     const configuredBudget = Number(env.SUBTITLE_ACOUSTIC_BUDGET_MS ?? 45_000);
     const budgetMs = Math.min(
-      170_000,
+      ceilingMs,
       Math.max(
         1,
         args.budgetMs ?? (Number.isFinite(configuredBudget) ? configuredBudget : 45_000),
@@ -543,6 +564,7 @@ export async function runRunpodSubtitleAlign(
       budgetMs,
       Math.max(1, args.queueWaitBudgetMs ?? config.queueWaitBudgetMs),
     );
+    const pollIntervalMs = Math.max(1, deps.pollIntervalMs ?? config.pollIntervalMs);
 
     let canonicalBytes = deps.audioBytes ?? null;
     let resolvedFile: string | null = null;
@@ -670,7 +692,7 @@ export async function runRunpodSubtitleAlign(
         return finish();
       }
 
-      const waitMs = Math.min(config.pollIntervalMs, Math.max(1, deadline - now()));
+      const waitMs = Math.min(pollIntervalMs, Math.max(1, deadline - now()));
       await sleep(waitMs);
 
       const remainingPollMs = deadline - now();

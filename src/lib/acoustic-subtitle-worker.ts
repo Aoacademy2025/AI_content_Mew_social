@@ -13,10 +13,14 @@ import {
 import {
   type AcousticSubtitleBackend,
   type AcousticWorkerClock,
+  type RunpodSubtitleAlignDeps,
+  DEFAULT_ACOUSTIC_BUDGET_CEILING_MS,
   acousticCacheKey,
   audioLengthBucket,
+  isRunpodLocalFallbackEnabled,
   readCachedAcousticClock,
   resolveAcousticAudioFile,
+  resolveAcousticCeilingMs,
   resolveAcousticSubtitleBackend,
   runRunpodSubtitleAlign,
   sanitizePhaseTimings,
@@ -26,7 +30,12 @@ import {
   writeCachedAcousticClock,
 } from "@/lib/runpod-subtitle-align";
 
-export { resolveAcousticAudioFile, resolveAcousticSubtitleBackend };
+export {
+  isRunpodLocalFallbackEnabled,
+  resolveAcousticAudioFile,
+  resolveAcousticCeilingMs,
+  resolveAcousticSubtitleBackend,
+};
 export type { AcousticSubtitleBackend };
 
 export type AcousticMode = "off" | "shadow" | "apply";
@@ -42,9 +51,41 @@ export function acousticSubtitleMode(userId?: string): AcousticMode {
 
 export type AcousticWorkerResult = { evidence: AcousticEvidence; clock?: AcousticWorkerClock };
 
+export type AcousticSubtitleWorkerArgs = {
+  audioUrl: string;
+  text: string;
+  audioDurationMs: number;
+  mode: Exclude<AcousticMode, "off">;
+  budgetMs?: number;
+  queueWaitBudgetMs?: number;
+};
+
+export type AcousticSubtitleWorkerDeps = RunpodSubtitleAlignDeps & {
+  localFallbackRunner?: (
+    args: AcousticSubtitleWorkerArgs,
+    context: { remainingCeilingMs: number; ceilingMs: number },
+  ) => Promise<AcousticWorkerResult>;
+};
+
 /** Hard cap for one local CTC run. It runs alongside the remote verify inside the 180 s
  * subtitle verification window, so it stays below that window. */
-export const ACOUSTIC_BUDGET_CEILING_MS = 170_000;
+export const ACOUSTIC_BUDGET_CEILING_MS = DEFAULT_ACOUSTIC_BUDGET_CEILING_MS;
+
+/** Extra startup/model-load allowance granted on a cold daemon spawn within `ACOUSTIC_BUDGET_CEILING_MS`
+ * so heavy host CPU contention during `modelLoad` does not starve the forward pass. */
+export const COLD_MODEL_LOAD_ALLOWANCE_MS = 25_000;
+
+/** Default maximum time a burst sibling may wait in `WarmAcousticDaemonManager.waitQueue`
+ * behind an active CTC pass before receiving its own full `executionBudgetMs`. */
+export const DEFAULT_ACOUSTIC_QUEUE_BUDGET_MS = 90_000;
+
+const PROD_BUDGET_THRESHOLD_MS = 5_000;
+const MIN_RUNPOD_FALLBACK_CEILING_LEFT_MS = 5_000;
+const MIN_RUNPOD_FALLBACK_EXPLICIT_BUDGET_MS = 2_000;
+const PREPARED_FALLBACK_PYTHON_PATHS = [
+  "/opt/heroai-subtitle-venv/bin/python",
+  "/opt/hero-venv/bin/python",
+] as const;
 
 /** HERO-51: the CTC forward pass costs ~0.35–0.4 s per second of audio on prod (2 threads),
  * so a flat budget timed out every long narration. Give it 5 s + 0.45 x audio, never less
@@ -52,6 +93,24 @@ export const ACOUSTIC_BUDGET_CEILING_MS = 170_000;
 export function acousticBudgetMs(audioDurationMs: number, baseMs: number, ceilingMs: number): number {
   const audio = Number.isFinite(audioDurationMs) && audioDurationMs > 0 ? audioDurationMs : 0;
   return Math.round(Math.min(ceilingMs, Math.max(baseMs, 5_000 + 0.45 * audio)));
+}
+
+export async function resolvePythonExecutable(
+  env: NodeJS.ProcessEnv = process.env,
+  options: { allowPreparedFallback?: boolean } = {},
+): Promise<string | null> {
+  const configured = env.SUBTITLE_ACOUSTIC_PYTHON?.trim();
+  if (configured) {
+    if (!path.isAbsolute(configured)) return null;
+    const stat = await fs.stat(configured).catch(() => null);
+    return stat?.isFile() ? configured : null;
+  }
+  if (!options.allowPreparedFallback) return null;
+  for (const candidate of PREPARED_FALLBACK_PYTHON_PATHS) {
+    const stat = await fs.stat(candidate).catch(() => null);
+    if (stat?.isFile()) return candidate;
+  }
+  return null;
 }
 
 const DAEMON_MARKER = "HERO_ACOUSTIC_DAEMON_V1";
@@ -63,12 +122,16 @@ type RunnerExecutionResult = {
   raw: string | null;
   timedOut: boolean;
   timeoutPhase?: AcousticPhase | "startup";
+  queueWaitMs?: number;
 };
 
 const daemonMarkerCache = new Map<string, { mtimeMs: number; size: number; supported: boolean }>();
 
-async function detectDaemonRunner(runnerPath: string): Promise<{ supported: boolean; runnerRealpath: string }> {
-  if (process.env.SUBTITLE_ACOUSTIC_DAEMON === "0") {
+async function detectDaemonRunner(
+  runnerPath: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ supported: boolean; runnerRealpath: string }> {
+  if (env.SUBTITLE_ACOUSTIC_DAEMON === "0") {
     return { supported: false, runnerRealpath: runnerPath };
   }
   try {
@@ -97,14 +160,50 @@ function setChildEventLoopRef(child: ChildProcessWithoutNullStreams, referenced:
   }
 }
 
-function resolveDaemonIdleMs(): number {
-  const configured = Number(process.env.SUBTITLE_ACOUSTIC_DAEMON_IDLE_MS);
+function resolveDaemonIdleMs(env: NodeJS.ProcessEnv = process.env): number {
+  const configured = Number(env.SUBTITLE_ACOUSTIC_DAEMON_IDLE_MS);
   return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_DAEMON_IDLE_MS;
+}
+
+function resolveQueueWaitBudgetMs(
+  executionBudgetMs: number,
+  hardCeilingLeftMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.SUBTITLE_ACOUSTIC_QUEUE_BUDGET_MS?.trim();
+  if (raw !== undefined && raw !== "") {
+    const configured = Number(raw);
+    if (Number.isFinite(configured) && configured >= 0) {
+      return Math.max(1, Math.min(hardCeilingLeftMs, Math.round(configured)));
+    }
+  }
+  const desiredQueueWaitMs = executionBudgetMs >= PROD_BUDGET_THRESHOLD_MS
+    ? Math.max(executionBudgetMs, DEFAULT_ACOUSTIC_QUEUE_BUDGET_MS)
+    : executionBudgetMs;
+  return Math.max(1, Math.min(hardCeilingLeftMs, desiredQueueWaitMs));
+}
+
+function resolveColdModelLoadAllowanceMs(
+  executionBudgetMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.SUBTITLE_ACOUSTIC_COLD_ALLOWANCE_MS?.trim();
+  if (raw !== undefined && raw !== "") {
+    const configured = Number(raw);
+    if (Number.isFinite(configured) && configured >= 0) {
+      return Math.round(configured);
+    }
+  }
+  return executionBudgetMs >= PROD_BUDGET_THRESHOLD_MS ? COLD_MODEL_LOAD_ALLOWANCE_MS : 0;
 }
 
 type QueuedDaemonRequest = {
   payloadJson: string;
-  deadlineAt: number;
+  enqueuedAt: number;
+  queued: boolean;
+  executionBudgetMs: number;
+  hardCeilingAt: number;
+  env: NodeJS.ProcessEnv;
   settled: boolean;
   queueTimer: NodeJS.Timeout | null;
   resolve: (result: RunnerExecutionResult) => void;
@@ -112,6 +211,7 @@ type QueuedDaemonRequest = {
 
 type ActiveDaemonRequest = {
   phase: AcousticPhase | "startup";
+  queueWaitMs: number;
   timer: NodeJS.Timeout;
   resolve: (result: RunnerExecutionResult) => void;
 };
@@ -140,28 +240,54 @@ class WarmAcousticDaemonManager {
     return this.active === null && this.waitQueue.length === 0;
   }
 
-  enqueue(payloadJson: string, remainingMs: number): Promise<RunnerExecutionResult> {
-    const deadlineAt = Date.now() + remainingMs;
+  enqueue(
+    payloadJson: string,
+    executionBudgetMs: number,
+    hardCeilingAt: number,
+    env: NodeJS.ProcessEnv = process.env,
+  ): Promise<RunnerExecutionResult> {
+    const enqueuedAt = Date.now();
     return new Promise<RunnerExecutionResult>((resolve) => {
+      const isBusy = this.active !== null;
       const entry: QueuedDaemonRequest = {
         payloadJson,
-        deadlineAt,
+        enqueuedAt,
+        queued: isBusy,
+        executionBudgetMs: Math.max(1, executionBudgetMs),
+        hardCeilingAt,
+        env,
         settled: false,
         queueTimer: null,
         resolve,
       };
-      if (!this.active) {
+      if (!isBusy) {
         this.startActive(entry);
         return;
       }
+      const hardCeilingLeftMs = hardCeilingAt - enqueuedAt;
+      if (hardCeilingLeftMs <= 0) {
+        entry.settled = true;
+        entry.resolve({ raw: null, timedOut: true, timeoutPhase: "lockWait", queueWaitMs: 0 });
+        return;
+      }
+      const queueWaitBudgetMs = resolveQueueWaitBudgetMs(
+        entry.executionBudgetMs,
+        hardCeilingLeftMs,
+        env,
+      );
       entry.queueTimer = setTimeout(() => {
         if (entry.settled) return;
         entry.settled = true;
         entry.queueTimer = null;
         const idx = this.waitQueue.indexOf(entry);
         if (idx >= 0) this.waitQueue.splice(idx, 1);
-        entry.resolve({ raw: null, timedOut: true, timeoutPhase: "lockWait" });
-      }, Math.max(1, deadlineAt - Date.now()));
+        entry.resolve({
+          raw: null,
+          timedOut: true,
+          timeoutPhase: "lockWait",
+          queueWaitMs: Math.max(0, Date.now() - entry.enqueuedAt),
+        });
+      }, Math.max(1, queueWaitBudgetMs));
       this.waitQueue.push(entry);
     });
   }
@@ -215,7 +341,9 @@ class WarmAcousticDaemonManager {
     killFallback.unref();
   }
 
-  private ensureChild(): { child: ChildProcessWithoutNullStreams | null; coldSpawn: boolean } {
+  private ensureChild(
+    env: NodeJS.ProcessEnv = process.env,
+  ): { child: ChildProcessWithoutNullStreams | null; coldSpawn: boolean } {
     if (
       this.child
       && this.child.exitCode === null
@@ -228,15 +356,18 @@ class WarmAcousticDaemonManager {
     this.stderrTail = "";
     let child: ChildProcessWithoutNullStreams;
     try {
+      const childEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        ...env,
+        HF_HUB_OFFLINE: "1",
+        TRANSFORMERS_OFFLINE: "1",
+        HF_HUB_DISABLE_PROGRESS_BARS: "1",
+        SUBTITLE_ACOUSTIC_CACHE_DIR: this.cacheDir,
+      };
+      delete childEnv.NODE_OPTIONS;
       child = spawn(this.python, [this.runnerRealpath, "--daemon"], {
         stdio: ["pipe", "pipe", "pipe"],
-        env: {
-          ...process.env,
-          HF_HUB_OFFLINE: "1",
-          TRANSFORMERS_OFFLINE: "1",
-          HF_HUB_DISABLE_PROGRESS_BARS: "1",
-          SUBTITLE_ACOUSTIC_CACHE_DIR: this.cacheDir,
-        },
+        env: childEnv,
       });
     } catch {
       this.child = null;
@@ -304,7 +435,11 @@ class WarmAcousticDaemonManager {
       const active = this.active;
       this.active = null;
       clearTimeout(active.timer);
-      active.resolve({ raw: lineBuf.toString("utf8").trim(), timedOut: false });
+      active.resolve({
+        raw: lineBuf.toString("utf8").trim(),
+        timedOut: false,
+        ...(active.queueWaitMs > 0 ? { queueWaitMs: active.queueWaitMs } : {}),
+      });
       this.pumpQueue();
     });
 
@@ -317,39 +452,63 @@ class WarmAcousticDaemonManager {
       entry.queueTimer = null;
     }
     this.clearIdleTimer();
-    const budgetLeftMs = entry.deadlineAt - Date.now();
-    if (budgetLeftMs <= 0) {
+    const now = Date.now();
+    const queueWaitMs = entry.queued ? Math.max(0, now - entry.enqueuedAt) : 0;
+    const hardCeilingLeftMs = entry.hardCeilingAt - now;
+    if (hardCeilingLeftMs <= 0) {
       entry.settled = true;
-      entry.resolve({ raw: null, timedOut: true, timeoutPhase: "lockWait" });
+      entry.resolve({
+        raw: null,
+        timedOut: true,
+        timeoutPhase: "lockWait",
+        ...(queueWaitMs > 0 ? { queueWaitMs } : {}),
+      });
       this.pumpQueue();
       return;
     }
-    const { child, coldSpawn } = this.ensureChild();
+    const { child, coldSpawn } = this.ensureChild(entry.env);
     if (!child) {
       entry.settled = true;
-      entry.resolve({ raw: null, timedOut: false });
+      entry.resolve({
+        raw: null,
+        timedOut: false,
+        ...(queueWaitMs > 0 ? { queueWaitMs } : {}),
+      });
       this.pumpQueue();
       return;
     }
+    const coldAllowanceMs = coldSpawn
+      ? resolveColdModelLoadAllowanceMs(entry.executionBudgetMs, entry.env)
+      : 0;
+    const activeBudgetMs = Math.max(
+      1,
+      Math.min(hardCeilingLeftMs, entry.executionBudgetMs + coldAllowanceMs),
+    );
     entry.settled = true;
     setChildEventLoopRef(child, true);
     const activeReq: ActiveDaemonRequest = {
       phase: coldSpawn ? "startup" : "lockWait",
+      queueWaitMs,
       timer: setTimeout(() => {
         if (this.active !== activeReq) return;
         this.failActiveAndRecycle({
           raw: null,
           timedOut: true,
           timeoutPhase: activeReq.phase,
+          ...(activeReq.queueWaitMs > 0 ? { queueWaitMs: activeReq.queueWaitMs } : {}),
         });
-      }, budgetLeftMs),
+      }, activeBudgetMs),
       resolve: entry.resolve,
     };
     this.active = activeReq;
     try {
       child.stdin.write(`${entry.payloadJson}\n`);
     } catch {
-      this.failActiveAndRecycle({ raw: null, timedOut: false });
+      this.failActiveAndRecycle({
+        raw: null,
+        timedOut: false,
+        ...(queueWaitMs > 0 ? { queueWaitMs } : {}),
+      });
     }
   }
 
@@ -402,7 +561,11 @@ class WarmAcousticDaemonManager {
     this.active = null;
     if (active) {
       clearTimeout(active.timer);
-      active.resolve(result);
+      active.resolve(
+        active.queueWaitMs > 0 && result.queueWaitMs === undefined
+          ? { ...result, queueWaitMs: active.queueWaitMs }
+          : result,
+      );
     }
     if (this.waitQueue.length === 0) {
       if (daemonManagers.get(this.key) === this) daemonManagers.delete(this.key);
@@ -483,6 +646,7 @@ function runOneShotSubtitleEngine(args: {
   cacheDir: string;
   payloadJson: string;
   remainingMs: number;
+  env?: NodeJS.ProcessEnv;
 }): Promise<RunnerExecutionResult> {
   return new Promise<RunnerExecutionResult>((resolve) => {
     let completed = false;
@@ -490,15 +654,18 @@ function runOneShotSubtitleEngine(args: {
     const output: Buffer[] = [];
     let timeoutPhase: AcousticPhase | "startup" = "startup";
     let stderr = "";
+    const childEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...(args.env ?? {}),
+      HF_HUB_OFFLINE: "1",
+      TRANSFORMERS_OFFLINE: "1",
+      HF_HUB_DISABLE_PROGRESS_BARS: "1",
+      SUBTITLE_ACOUSTIC_CACHE_DIR: args.cacheDir,
+    };
+    delete childEnv.NODE_OPTIONS;
     const child = spawn(args.python, [args.runnerPath], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        HF_HUB_OFFLINE: "1",
-        TRANSFORMERS_OFFLINE: "1",
-        HF_HUB_DISABLE_PROGRESS_BARS: "1",
-        SUBTITLE_ACOUSTIC_CACHE_DIR: args.cacheDir,
-      },
+      env: childEnv,
     });
     const end = (result: RunnerExecutionResult) => {
       if (completed) return;
@@ -544,38 +711,94 @@ function runOneShotSubtitleEngine(args: {
   });
 }
 
-/** A single bounded acoustic alignment pass (`local` Python CTC worker by default,
- * or `runpod` GPU worker when `SUBTITLE_ACOUSTIC_BACKEND=runpod`).
- * Never retries, never downloads models at runtime, and fails open with fixed codes. */
-export async function runAcousticSubtitleWorker(args: {
-  audioUrl: string;
-  text: string;
-  audioDurationMs: number;
-  mode: Exclude<AcousticMode, "off">;
-  budgetMs?: number;
-}): Promise<AcousticWorkerResult> {
-  if (resolveAcousticSubtitleBackend() === "runpod") {
-    return runRunpodSubtitleAlign(args);
+function resolveRequestedBudgetMs(
+  argBudgetMs: number | undefined,
+  ceilingMs: number,
+  env: NodeJS.ProcessEnv,
+): number {
+  const configured = Number(env.SUBTITLE_ACOUSTIC_BUDGET_MS ?? 45_000);
+  const base = argBudgetMs ?? (Number.isFinite(configured) ? configured : 45_000);
+  return Math.min(ceilingMs, Math.max(1, Math.round(base)));
+}
+
+function hasExplicitSmallTestBudget(
+  argBudgetMs: number | undefined,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (argBudgetMs !== undefined && Number.isFinite(argBudgetMs) && argBudgetMs < MIN_RUNPOD_FALLBACK_EXPLICIT_BUDGET_MS) {
+    return true;
   }
-  const started = Date.now();
+  const rawEnvBudget = env.SUBTITLE_ACOUSTIC_BUDGET_MS?.trim();
+  if (rawEnvBudget) {
+    const parsed = Number(rawEnvBudget);
+    if (Number.isFinite(parsed) && parsed < MIN_RUNPOD_FALLBACK_EXPLICIT_BUDGET_MS) {
+      return true;
+    }
+  }
+  return false;
+}
+
+let localArrivalTail: Promise<void> = Promise.resolve();
+
+async function runLocalAcousticSubtitleWorker(
+  args: AcousticSubtitleWorkerArgs,
+  options: {
+    env?: NodeJS.ProcessEnv;
+    rootDir?: string;
+    pythonOverride?: string;
+    priorElapsedMs?: number;
+    ceilingMsOverride?: number;
+    budgetMsOverride?: number;
+    audioBytes?: Buffer;
+  } = {},
+): Promise<AcousticWorkerResult> {
+  const waitForPriorArrival = localArrivalTail;
+  let releaseArrival = () => {};
+  const currentArrival = new Promise<void>((resolve) => {
+    let released = false;
+    releaseArrival = () => {
+      if (released) return;
+      released = true;
+      resolve();
+    };
+  });
+  localArrivalTail = currentArrival;
+
+  const env = options.env ?? process.env;
+  const rootDir = options.rootDir ?? process.cwd();
+  const localPhaseStarted = Date.now();
+  const started = localPhaseStarted - Math.max(0, options.priorElapsedMs ?? 0);
   const evidence: AcousticEvidence = {
-    status: "unavailable", version: ACOUSTIC_CLOCK_VERSION, modelRevision: ACOUSTIC_MODEL_REVISION,
-    mode: args.mode, applied: false, durationMs: 0, audioLengthBucket: audioLengthBucket(args.audioDurationMs),
+    status: "unavailable",
+    version: ACOUSTIC_CLOCK_VERSION,
+    modelRevision: ACOUSTIC_MODEL_REVISION,
+    mode: args.mode,
+    applied: false,
+    durationMs: 0,
+    audioLengthBucket: audioLengthBucket(args.audioDurationMs),
   };
   const finish = (clock?: AcousticWorkerClock): AcousticWorkerResult => ({
-    evidence: { ...evidence, durationMs: Date.now() - started }, ...(clock ? { clock } : {}),
+    evidence: { ...evidence, durationMs: Math.max(0, Date.now() - started) },
+    ...(clock ? { clock } : {}),
   });
   try {
-    const python = process.env.SUBTITLE_ACOUSTIC_PYTHON;
-    if (!python || !path.isAbsolute(python) || !args.text.trim() || args.text.length > 12_000) return finish();
-    const configured = Number(process.env.SUBTITLE_ACOUSTIC_BUDGET_MS ?? 45_000);
-    const budgetMs = Math.min(ACOUSTIC_BUDGET_CEILING_MS, Math.max(1, args.budgetMs ?? (Number.isFinite(configured) ? configured : 45_000)));
-    const file = await resolveAcousticAudioFile(args.audioUrl);
+    const python = options.pythonOverride ?? env.SUBTITLE_ACOUSTIC_PYTHON?.trim();
+    if (!python || !path.isAbsolute(python) || !args.text.trim() || args.text.length > 12_000) {
+      return finish();
+    }
+
+    const ceilingMs = options.ceilingMsOverride ?? resolveAcousticCeilingMs(env);
+    const hardCeilingAt = started + ceilingMs;
+    const budgetMs = options.budgetMsOverride ?? resolveRequestedBudgetMs(args.budgetMs, ceilingMs, env);
+
+    const file = await resolveAcousticAudioFile(args.audioUrl, rootDir);
     if (!file) return finish();
-    const audioHash = sha256Hex(await fs.readFile(file));
+    const audioBytes = options.audioBytes ?? (await fs.readFile(file));
+    const audioHash = sha256Hex(audioBytes);
     const textHash = sha256Hex(args.text);
     Object.assign(evidence, { audioHash, textHash });
-    const cacheDir = process.env.SUBTITLE_ACOUSTIC_CACHE_DIR ?? path.join(os.tmpdir(), "heroai-subtitle-alignment");
+
+    const cacheDir = env.SUBTITLE_ACOUSTIC_CACHE_DIR ?? path.join(os.tmpdir(), "heroai-subtitle-alignment");
     await fs.mkdir(cacheDir, { recursive: true, mode: 0o700 });
     void sweepAcousticCache(cacheDir);
     const key = acousticCacheKey(audioHash, textHash);
@@ -588,13 +811,13 @@ export async function runAcousticSubtitleWorker(args: {
       expectedDurationMs: args.audioDurationMs,
     });
     if (cached) {
+      evidence.status = "aligned";
       evidence.cacheHit = true;
       return finish(cached);
     }
-    const runnerPath = path.join(process.cwd(), "scripts/subtitle-alignment/engine.py");
-    const daemonInfo = await detectDaemonRunner(runnerPath);
-    const remainingMs = budgetMs - (Date.now() - started);
-    if (remainingMs <= 0) { evidence.status = "timeout"; return finish(); }
+
+    const runnerPath = path.join(rootDir, "scripts/subtitle-alignment/engine.py");
+    const daemonInfo = await detectDaemonRunner(runnerPath, env);
     const spokenSpans = buildSpokenSpansForAcousticAlignment(args.text);
     const payloadJson = JSON.stringify({
       audioPath: file,
@@ -602,40 +825,174 @@ export async function runAcousticSubtitleWorker(args: {
       text: args.text,
       spoken_spans: spokenSpans,
     });
-    const execution = daemonInfo.supported
-      ? await getOrCreateDaemonManager(python, daemonInfo.runnerRealpath, cacheDir).enqueue(payloadJson, remainingMs)
-      : await runOneShotSubtitleEngine({
+
+    await waitForPriorArrival;
+    const executionBudgetMs = budgetMs - (Date.now() - localPhaseStarted);
+    const ceilingRemainingMs = hardCeilingAt - Date.now();
+    if (executionBudgetMs <= 0 || ceilingRemainingMs <= 0) {
+      evidence.status = "timeout";
+      return finish();
+    }
+
+    const executionPromise = daemonInfo.supported
+      ? getOrCreateDaemonManager(python, daemonInfo.runnerRealpath, cacheDir).enqueue(
+        payloadJson,
+        executionBudgetMs,
+        hardCeilingAt,
+        env,
+      )
+      : runOneShotSubtitleEngine({
         python,
         runnerPath,
         cacheDir,
         payloadJson,
-        remainingMs,
+        remainingMs: Math.max(1, Math.min(ceilingRemainingMs, executionBudgetMs)),
+        env,
       });
+    releaseArrival();
+    const execution = await executionPromise;
+
+    const queueWaitMs = execution.queueWaitMs ?? 0;
     if (execution.timedOut) {
       evidence.status = "timeout";
       if (execution.timeoutPhase) evidence.timeoutPhase = execution.timeoutPhase;
+      if (queueWaitMs > 0) {
+        evidence.phaseTimingsMs = { lockWait: Math.min(600_000, Math.round(queueWaitMs)) };
+      }
       return finish();
     }
     if (!execution.raw) return finish();
+
     const parsed: unknown = JSON.parse(execution.raw);
-    if (!validAcousticWorkerClock(parsed, audioHash, textHash, args.text.length)
-      || Math.abs(parsed.audioDurationMs - args.audioDurationMs) > 250) return finish();
-    const diagnostics = (parsed as AcousticWorkerClock & {
+    if (
+      !validAcousticWorkerClock(parsed, audioHash, textHash, args.text.length)
+      || Math.abs(parsed.audioDurationMs - args.audioDurationMs) > 250
+    ) {
+      return finish();
+    }
+    const diagnostics = parsed as AcousticWorkerClock & {
       diagnostics?: { phaseTimingsMs?: unknown };
       phaseTimingsMs?: unknown;
-    });
+    };
     const safePhaseTimings = sanitizePhaseTimings(
       diagnostics.phaseTimingsMs ?? diagnostics.diagnostics?.phaseTimingsMs,
     );
-    if (safePhaseTimings) evidence.phaseTimingsMs = safePhaseTimings;
+    if (safePhaseTimings) {
+      evidence.phaseTimingsMs = queueWaitMs > 0
+        ? {
+            ...safePhaseTimings,
+            lockWait: Math.min(600_000, Math.round((safePhaseTimings.lockWait ?? 0) + queueWaitMs)),
+          }
+        : safePhaseTimings;
+    } else if (queueWaitMs > 0) {
+      evidence.phaseTimingsMs = { lockWait: Math.min(600_000, Math.round(queueWaitMs)) };
+    }
+
     // Whitelist fields so a child's diagnostic additions cannot reach disk/telemetry.
-    const clock: AcousticWorkerClock = { version: parsed.version, modelRevision: parsed.modelRevision,
-      audioHash, textHash, audioDurationMs: parsed.audioDurationMs, characters: parsed.characters.map(c => ({
-        startChar: c.startChar, endChar: c.endChar, startMs: c.startMs,
-        endMs: c.endMs, confidence: c.confidence,
-      })) };
+    const clock: AcousticWorkerClock = {
+      version: parsed.version,
+      modelRevision: parsed.modelRevision,
+      audioHash,
+      textHash,
+      audioDurationMs: parsed.audioDurationMs,
+      characters: parsed.characters.map((c) => ({
+        startChar: c.startChar,
+        endChar: c.endChar,
+        startMs: c.startMs,
+        endMs: c.endMs,
+        confidence: c.confidence,
+      })),
+    };
     await writeCachedAcousticClock(cachePath, clock);
+    evidence.status = "aligned";
     evidence.cacheHit = false;
     return finish(clock);
-  } catch { return finish(); }
+  } catch {
+    return finish();
+  } finally {
+    releaseArrival();
+  }
+}
+
+/** A single bounded acoustic alignment pass (`local` Python CTC worker by default,
+ * or `runpod` GPU worker when `SUBTITLE_ACOUSTIC_BACKEND=runpod` with automatic
+ * failover to the warm local daemon on RunPod cold-start queue delay or HTTP error).
+ * Never retries RunPod, never downloads models at runtime, and fails open with fixed codes. */
+export async function runAcousticSubtitleWorker(
+  args: AcousticSubtitleWorkerArgs,
+  deps: AcousticSubtitleWorkerDeps = {},
+): Promise<AcousticWorkerResult> {
+  const env = deps.env ?? process.env;
+  const rootDir = deps.rootDir ?? process.cwd();
+  if (resolveAcousticSubtitleBackend(env) !== "runpod") {
+    return runLocalAcousticSubtitleWorker(args, {
+      env,
+      rootDir,
+      audioBytes: deps.audioBytes,
+    });
+  }
+
+  const now = deps.nowImpl ?? Date.now;
+  const runpodStartedAt = now();
+  const runpodResult = await runRunpodSubtitleAlign(args, deps);
+  if (runpodResult.evidence.status === "aligned" && runpodResult.clock) {
+    return runpodResult;
+  }
+
+  if (!isRunpodLocalFallbackEnabled(env) || hasExplicitSmallTestBudget(args.budgetMs, env)) {
+    return runpodResult;
+  }
+
+  const ceilingMs = resolveAcousticCeilingMs(env);
+  const runpodElapsedMs = Math.max(0, now() - runpodStartedAt);
+  const remainingCeilingMs = ceilingMs - runpodElapsedMs;
+  if (remainingCeilingMs < MIN_RUNPOD_FALLBACK_CEILING_LEFT_MS) {
+    return runpodResult;
+  }
+
+  if (deps.localFallbackRunner) {
+    try {
+      const injected = await deps.localFallbackRunner(args, { remainingCeilingMs, ceilingMs });
+      if (injected.evidence.status === "aligned" && injected.clock) {
+        return {
+          clock: injected.clock,
+          evidence: {
+            ...injected.evidence,
+            durationMs: Math.max(injected.evidence.durationMs, Math.max(0, now() - runpodStartedAt)),
+          },
+        };
+      }
+    } catch {
+      // Preserve primary RunPod failure telemetry when fallback cannot align.
+    }
+    return runpodResult;
+  }
+
+  const runnerPath = path.join(rootDir, "scripts/subtitle-alignment/engine.py");
+  const runnerStat = await fs.stat(runnerPath).catch(() => null);
+  if (!runnerStat?.isFile()) {
+    return runpodResult;
+  }
+
+  const python = await resolvePythonExecutable(env, { allowPreparedFallback: true });
+  if (!python) {
+    return runpodResult;
+  }
+
+  const requestedBudgetMs = resolveRequestedBudgetMs(args.budgetMs, ceilingMs, env);
+  const localBudgetMs = Math.min(remainingCeilingMs, requestedBudgetMs);
+  const localResult = await runLocalAcousticSubtitleWorker(args, {
+    env,
+    rootDir,
+    pythonOverride: python,
+    priorElapsedMs: runpodElapsedMs,
+    ceilingMsOverride: ceilingMs,
+    budgetMsOverride: localBudgetMs,
+    audioBytes: deps.audioBytes,
+  });
+
+  if (localResult.evidence.status === "aligned" && localResult.clock) {
+    return localResult;
+  }
+  return runpodResult;
 }
