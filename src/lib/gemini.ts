@@ -49,6 +49,24 @@ export interface GeminiTextOptions {
   responseJsonSchema?: unknown;
 }
 
+/**
+ * Ensure Gemini 3.x non-lite calls never starve on internal minimal thought
+ * tokens (`thoughtsTokenCount` counts toward `maxOutputTokens` even when
+ * `thinkingBudget: 0` is passed).
+ */
+export function effectiveGeminiMaxOutputTokens(
+  model: string,
+  requestedMaxOutputTokens: number,
+  thinkingBudget = 0,
+): number {
+  if (!model.startsWith("gemini-3") || model.includes("flash-lite")) {
+    return requestedMaxOutputTokens;
+  }
+  const safeThinking = Math.max(0, thinkingBudget);
+  const headroomBoost = Math.min(2048, requestedMaxOutputTokens + 1024);
+  return Math.max(requestedMaxOutputTokens, headroomBoost, 1024 + safeThinking);
+}
+
 export async function geminiGenerateText(
   apiKey: string,
   prompt: string,
@@ -62,6 +80,11 @@ export async function geminiGenerateText(
     responseMimeType,
     responseJsonSchema,
   } = options;
+  const effectiveMaxOutputTokens = effectiveGeminiMaxOutputTokens(
+    model,
+    maxOutputTokens,
+    thinkingBudget,
+  );
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TEXT_TIMEOUT_MS } });
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -70,7 +93,7 @@ export async function geminiGenerateText(
         model,
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         config: {
-          maxOutputTokens,
+          maxOutputTokens: effectiveMaxOutputTokens,
           temperature,
           ...(omitThinking ? {} : { thinkingConfig: { thinkingBudget } }),
           ...(responseMimeType ? { responseMimeType } : {}),
@@ -117,6 +140,11 @@ export async function geminiGenerateVision(
     responseMimeType,
     responseJsonSchema,
   } = options;
+  const effectiveMaxOutputTokens = effectiveGeminiMaxOutputTokens(
+    model,
+    maxOutputTokens,
+    thinkingBudget,
+  );
   const omitThinking = thinkingBudget === 0 && model.includes("flash-lite");
   const ai = new GoogleGenAI({ apiKey, httpOptions: { timeout: GEMINI_TEXT_TIMEOUT_MS } });
   const parts = [
@@ -129,7 +157,7 @@ export async function geminiGenerateVision(
         model,
         contents: [{ role: "user", parts }],
         config: {
-          maxOutputTokens,
+          maxOutputTokens: effectiveMaxOutputTokens,
           temperature: 0,
           ...(omitThinking ? {} : { thinkingConfig: { thinkingBudget } }),
           ...(responseMimeType ? { responseMimeType } : {}),

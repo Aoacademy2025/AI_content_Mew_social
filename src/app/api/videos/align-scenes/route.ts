@@ -65,7 +65,13 @@ Task: For each scene, find the word index where that scene begins in the whisper
 - Example for 3 scenes: [0, 45, 89]`;
 
   try {
-    const text = await geminiGenerateText(apiKey, prompt, 200);
+    const text = await geminiGenerateText(
+      apiKey,
+      prompt,
+      Math.max(1536, scenes.length * 16 + 512),
+      0,
+      { responseMimeType: "application/json" },
+    );
     const match = text.match(/\[[\d,\s]+\]/);
     const parsed: number[] = JSON.parse(match?.[0] ?? "[]");
 

@@ -37,6 +37,7 @@ import {
 } from "@/lib/broll-profile";
 import { clampedLongSide } from "@/lib/broll-source-quality";
 import { parseLlmRankResponse } from "@/lib/llm-rank-parse";
+import { parseVisionRerankResponse } from "@/lib/vision-rerank-parse";
 import {
   specToTerms,
   profileToTerms,
@@ -936,9 +937,14 @@ Output ONLY a JSON object mapping subtitle keys to a letter, e.g. {"S0":"B","S3"
 
 ${promptGroups.join("\n")}`;
 
-  const raw = await geminiGenerateVision(llmKey, prompt, images, Math.max(200, groupMap.length * 10 + 80));
-  const jsonText = raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1);
-  const parsed = JSON.parse(jsonText) as Record<string, string>;
+  const raw = await geminiGenerateVision(
+    llmKey,
+    prompt,
+    images,
+    Math.max(1536, groupMap.length * 24 + 512),
+    { responseMimeType: "application/json" },
+  );
+  const parsed = parseVisionRerankResponse(raw);
 
   const out = keywords.map(() => -1);
   for (const g of groupMap) {
@@ -988,9 +994,11 @@ ${lines.join("\n")}
 
 OUTPUT (JSON object with keys "0".."${lastIdx}" → candidate index; values may be -1):`;
 
-  // Keyed output is wordier than a bare array: each entry is ~6-8 tokens.
-  const maxTokens = Math.max(160, keywords.length * 8 + 64);
-  const text = await geminiGenerateText(llmKey, prompt, maxTokens, 0);
+  // Keyed output + Gemini 3.x thinking headroom.
+  const maxTokens = Math.max(1536, keywords.length * 20 + 512);
+  const text = await geminiGenerateText(llmKey, prompt, maxTokens, 0, {
+    responseMimeType: "application/json",
+  });
 
   // Robust parse: tolerant of off-by-count and truncation, no positional
   // mis-alignment, fail-open to -1 (deterministic fallback). See llm-rank-parse.

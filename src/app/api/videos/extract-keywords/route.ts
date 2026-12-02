@@ -375,7 +375,13 @@ export async function POST(req: Request) {
   }
 
   async function callLLM(prompt: string, maxTokens: number, jsonMode = true): Promise<string> {
-    return await geminiGenerateText(apiKey, prompt, maxTokens);
+    return await geminiGenerateText(
+      apiKey,
+      prompt,
+      Math.max(1536, maxTokens),
+      0,
+      jsonMode ? { responseMimeType: "application/json" } : {},
+    );
   }
 
   function geminiErrorResponse(error: unknown) {
