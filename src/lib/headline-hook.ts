@@ -1,3 +1,5 @@
+import { loanwordSpans } from "./thai-loanwords";
+
 export const HEADLINE_HOOK_PRESETS = [
   "viral",
   "news",
@@ -66,6 +68,10 @@ export type HeadlineHookSuggestion = {
 
 export const MIN_HEADLINE_HOOK_DURATION_MS = 3_000;
 export const MAX_HEADLINE_HOOK_DURATION_MS = 20_000;
+export const MIN_SMART_DEFAULT_HEADLINE_CLIP_MS = 8_000;
+export const SMART_DEFAULT_HEADLINE_DURATION_MS = 3_000;
+export const SMART_DEFAULT_HEADLINE_MAX_CLIP_SHARE = 0.35;
+export const MAX_SMART_DEFAULT_HEADLINE_CHARS = 36;
 export const MIN_HEADLINE_HOOK_TOP_PERCENT = 10;
 export const MAX_HEADLINE_HOOK_TOP_PERCENT = 42;
 export const MAX_HEADLINE_HOOK_CHARS = 64;
@@ -202,7 +208,10 @@ export function autoHeadlineHookDurationMs(totalDurationMs: number): number {
 export function clampHeadlineHookDurationMs(value: number, totalDurationMs: number): number {
   const total = Math.max(1_000, finiteOr(totalDurationMs, 60_000));
   const maximum = Math.min(MAX_HEADLINE_HOOK_DURATION_MS, total);
-  const minimum = Math.min(MIN_HEADLINE_HOOK_DURATION_MS, maximum);
+  const smartCapFloor = total >= MIN_SMART_DEFAULT_HEADLINE_CLIP_MS
+    ? Math.min(MIN_HEADLINE_HOOK_DURATION_MS, Math.floor(total * SMART_DEFAULT_HEADLINE_MAX_CLIP_SHARE))
+    : MIN_HEADLINE_HOOK_DURATION_MS;
+  const minimum = Math.min(smartCapFloor, maximum);
   return Math.round(clamp(finiteOr(value, autoHeadlineHookDurationMs(total)), minimum, maximum));
 }
 
@@ -578,5 +587,229 @@ export function resolveInitialHeadlineHookFromJobInput(
     totalDurationMs,
     subtitleVerticalPos,
   ) ?? undefined;
+}
+
+const THAI_COMBINING_OR_REPEAT_RE = /^[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E\u0E46]/u;
+const SMART_HEADLINE_DANGLING_TAIL_RE =
+  /(?:\s*[+·•,&/:\-–—]+|\s+(?:ให้|ที่|ใน|ด้วย|แบบ|จาก|ไป|มา|และ|หรือ|แต่|ว่า|ของ))$/u;
+const SMART_HEADLINE_QUESTION_RE =
+  /[?？]|(?:ทำไม|ยังไง|อย่างไร|ไหม|หรือไม่|จริงไหม|หรือเปล่า|รู้ไหม|เคยไหม)/u;
+
+function trimSmartHeadlineAtWordBoundary(raw: string, maxCodePoints: number): string {
+  const cleaned = raw
+    .replace(/[\u2060\u200B\uFEFF]/gu, "")
+    .replace(/[#*_`>"'“”‘’[\]()]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .replace(/^[!?:;,\-–—·•…ฯ\s]+/gu, "")
+    .replace(/([!?])\1+/gu, "$1")
+    .replace(/[,:;\-–—·•…\s]+$/gu, "")
+    .trim();
+  if (!cleaned) return "";
+
+  const firstClause = (cleaned.split(/(?<=[.!?…ฯ])\s+/u)[0] ?? cleaned)
+    .replace(/[,:;\-–—·•…\s]+$/gu, "")
+    .trim();
+  const source = Array.from(firstClause).length >= 4 ? firstClause : cleaned;
+  if (Array.from(source).length <= maxCodePoints) {
+    return source;
+  }
+
+  const protectedSpans = loanwordSpans(source);
+  const candidateBoundaries = new Set<number>();
+  try {
+    const wordSegmenter = new Intl.Segmenter("th", { granularity: "word" });
+    for (const seg of wordSegmenter.segment(source)) {
+      const end = seg.index + seg.segment.length;
+      if (end > 0 && end < source.length) {
+        candidateBoundaries.add(end);
+      }
+    }
+  } catch {
+    // Fallback to whitespace boundaries if Intl.Segmenter is unavailable
+  }
+  for (let i = 1; i < source.length; i += 1) {
+    if (source[i] === " ") candidateBoundaries.add(i);
+  }
+
+  const sortedEdges = [...candidateBoundaries]
+    .filter((pos) => {
+      if (THAI_COMBINING_OR_REPEAT_RE.test(source.slice(pos))) return false;
+      return !protectedSpans.some((sp) => pos > sp.start && pos < sp.end);
+    })
+    .sort((a, b) => a - b);
+
+  let best = "";
+  for (const edge of sortedEdges) {
+    const candidate = source
+      .slice(0, edge)
+      .replace(SMART_HEADLINE_DANGLING_TAIL_RE, "")
+      .replace(/[,:;\-–—·•…\s]+$/gu, "")
+      .trim();
+    if (!candidate) continue;
+    if (Array.from(candidate).length <= maxCodePoints) {
+      best = candidate;
+    } else {
+      break;
+    }
+  }
+  if (best && Array.from(best).length >= 4) {
+    return best;
+  }
+
+  // Fallback for an extreme single unspaced token (> maxCodePoints): step whole Thai/Unicode
+  // grapheme clusters so we NEVER slice mid-combining vowel/tone mark or surrogate pair.
+  let graphemeAcc = "";
+  try {
+    const graphemeSegmenter = new Intl.Segmenter("th", { granularity: "grapheme" });
+    for (const part of graphemeSegmenter.segment(source)) {
+      const next = graphemeAcc + part.segment;
+      if (Array.from(next).length > maxCodePoints) break;
+      graphemeAcc = next;
+    }
+  } catch {
+    const cps = Array.from(source);
+    let end = Math.min(cps.length, maxCodePoints);
+    while (end > 1 && THAI_COMBINING_OR_REPEAT_RE.test(cps[end] ?? "")) {
+      end -= 1;
+    }
+    graphemeAcc = cps.slice(0, end).join("");
+  }
+  return graphemeAcc.trim();
+}
+
+export type SmartDefaultHeadlineCaptionInput = {
+  text: string;
+  startMs: number;
+  endMs: number;
+  tag?: string;
+};
+
+export type DeriveSmartDefaultHeadlineHookInput = {
+  captions: ReadonlyArray<SmartDefaultHeadlineCaptionInput>;
+  totalDurationMs: number;
+  accentColor?: string;
+  subtitleVerticalPos?: number;
+  enabledByEnv?: boolean;
+};
+
+/**
+ * HERO-142: Auto-seeds a concise 3s opening `HeadlineHookConfig` from the opening `hook`
+ * caption (or `captions[0]`) for clips >= 8s when `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"`.
+ * Trims cleanly on Thai/English word boundaries to <= 36 code points / graphemes (never
+ * slicing mid-Thai combining mark) and clamps duration safely to <= 35% of clip duration.
+ */
+export function deriveSmartDefaultHeadlineHook(
+  input: DeriveSmartDefaultHeadlineHookInput,
+): HeadlineHookConfig | undefined {
+  const envFlag =
+    typeof process !== "undefined" && process.env
+      ? process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS
+      : undefined;
+  const smartEnabled = input.enabledByEnv ?? (envFlag !== "0");
+  if (!smartEnabled) return undefined;
+  if (!Array.isArray(input.captions) || input.captions.length === 0) return undefined;
+  if (!Number.isFinite(input.totalDurationMs) || input.totalDurationMs < MIN_SMART_DEFAULT_HEADLINE_CLIP_MS) {
+    return undefined;
+  }
+
+  const openingCaption =
+    input.captions.find(
+      (cap, idx) => idx <= 1 && cap?.tag === "hook" && typeof cap.text === "string" && cap.text.trim().length > 0,
+    ) ?? input.captions.find((cap) => typeof cap?.text === "string" && cap.text.trim().length > 0);
+  if (!openingCaption) return undefined;
+
+  const headline = trimSmartHeadlineAtWordBoundary(
+    openingCaption.text,
+    MAX_SMART_DEFAULT_HEADLINE_CHARS,
+  );
+  if (!headline) return undefined;
+
+  const durationMs = Math.min(
+    SMART_DEFAULT_HEADLINE_DURATION_MS,
+    Math.floor(input.totalDurationMs * SMART_DEFAULT_HEADLINE_MAX_CLIP_SHARE),
+  );
+  const preset: HeadlineHookPreset = SMART_HEADLINE_QUESTION_RE.test(headline)
+    ? "question-pill"
+    : "banner";
+
+  const normalized = normalizeHeadlineHook(
+    {
+      enabled: true,
+      headline,
+      durationMs,
+      preset,
+      topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
+    },
+    input.totalDurationMs,
+    input.subtitleVerticalPos,
+  );
+  return normalized && normalized.enabled ? normalized : undefined;
+}
+
+export type ResolveInitialPostPhaseHeadlineHookInput = {
+  headlineOverride?: HeadlineHookConfig;
+  initialHeadlineHook?: HeadlineHookConfig;
+  hasSavedSnapshot?: boolean;
+  activeTemplateHookPreset?: HeadlineHookPreset | null;
+  captions: ReadonlyArray<SmartDefaultHeadlineCaptionInput>;
+  headlineSourceText: string;
+  totalDurationMs: number;
+  subtitleVerticalPos?: number;
+  accentColor?: string;
+  enabledByEnv?: boolean;
+};
+
+/**
+ * Resolves the active `HeadlineHookConfig` for Editor v2 Post-Phase:
+ * 1. Explicit user/Step-1/pending-draft `headlineOverride ?? initialHeadlineHook` ALWAYS wins
+ *    (including explicit `enabled: false` user opt-out so reloading NEVER turns it back on).
+ * 2. Active Style Pack seeds its configured `headlineHookPreset`.
+ * 3. Saved `editSnapshot` without a `headlineHook` decision stays disabled (never retro-enables).
+ * 4. Fresh preview (>= 8s, smart defaults enabled) auto-seeds a 3s `deriveSmartDefaultHeadlineHook`,
+ *    falling back to a disabled draft shell when < 8s or `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS === "0"`.
+ */
+export function resolveInitialPostPhaseHeadlineHook(
+  input: ResolveInitialPostPhaseHeadlineHookInput,
+): HeadlineHookConfig {
+  const explicit = normalizeHeadlineHookDraft(
+    input.headlineOverride ?? input.initialHeadlineHook,
+    input.totalDurationMs,
+    input.subtitleVerticalPos,
+  );
+  if (explicit) return explicit;
+
+  const baseDefault = createDefaultHeadlineHook(input.headlineSourceText, input.totalDurationMs);
+  if (input.activeTemplateHookPreset && input.headlineSourceText.length > 0) {
+    const seeded = applyHeadlineHookPatchWithFallback(
+      baseDefault,
+      { preset: input.activeTemplateHookPreset, enabled: true },
+      input.headlineSourceText,
+      input.totalDurationMs,
+    );
+    return normalizeHeadlineHookDraft(
+      seeded,
+      input.totalDurationMs,
+      input.subtitleVerticalPos,
+    ) ?? baseDefault;
+  }
+
+  if (!input.hasSavedSnapshot) {
+    const smartSeeded = deriveSmartDefaultHeadlineHook({
+      captions: input.captions,
+      totalDurationMs: input.totalDurationMs,
+      accentColor: input.accentColor,
+      subtitleVerticalPos: input.subtitleVerticalPos,
+      enabledByEnv: input.enabledByEnv,
+    });
+    if (smartSeeded) {
+      return normalizeHeadlineHookDraft(
+        smartSeeded,
+        input.totalDurationMs,
+        input.subtitleVerticalPos,
+      ) ?? smartSeeded;
+    }
+  }
+
+  return { ...baseDefault, enabled: false };
 }
 

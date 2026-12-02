@@ -13,7 +13,7 @@ import { webPendingWindowEdits, refreshPendingWindowMedia } from "./pending-edit
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  DEFAULT_V2_SUB, FONTS_LIST, buildV2BurnConfig,
+  DEFAULT_V2_SUB, FONTS_LIST, buildV2BurnConfig, resolveSmartDefaultV2Sub,
   mergeCaptionWithNext, splitCaption, regroupCaptions,
   type V2CardLen, type V2SubConfig, type V2Caption, type V2CardOverrides,
 } from "./subtitle-style";
@@ -51,10 +51,10 @@ import {
 } from "@/lib/editor-layer-visibility";
 import {
   applyHeadlineHookPatchWithFallback,
-  createDefaultHeadlineHook,
   headlineHookEndMs,
   normalizeHeadlineHookDraft,
   normalizeHeadlineHookSuggestions,
+  resolveInitialPostPhaseHeadlineHook,
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
@@ -260,17 +260,6 @@ export type UsePostPhaseEditorOptions = {
   onAutoExportTriggered?: () => void;
 };
 
-function subtitleConfigFromBrandDefault(
-  value: SubtitleStylePresetConfig | undefined,
-): V2SubConfig {
-  if (!value) return DEFAULT_V2_SUB;
-  const { cardLen: _cardLen, ...config } = value;
-  const matchedFont = FONTS_LIST.find(
-    (f) => f.value.toLowerCase() === config.fontFamily.toLowerCase(),
-  )?.value ?? config.fontFamily;
-  return { ...config, fontFamily: matchedFont };
-}
-
 function computeInitialSubtitleState(input: {
   pendingDraft: WebPendingEditDraft | null;
   editSnapshot: ParsedVideoJobOutput["editSnapshot"];
@@ -295,26 +284,20 @@ function computeInitialSubtitleState(input: {
     return cloneCaptions(raw);
   })();
 
-  const cfg: V2SubConfig = ((): V2SubConfig => {
-    const hasSavedCfg = Boolean(pendingDraft?.subtitleConfig || editSnapshot?.subtitleConfig);
-    let baseCfg = pendingDraft?.subtitleConfig
-      ?? (editSnapshot?.subtitleConfig as V2SubConfig | undefined)
-      ?? subtitleConfigFromBrandDefault(initialSubtitleConfig);
-    if (!hasSavedCfg && activeTemplateId && isActiveStylePackId(activeTemplateId)) {
-      const pack = stylePack(activeTemplateId);
-      baseCfg = {
-        ...baseCfg,
-        highlightKeywords: pack.highlightKeywords,
-        statCards: pack.statCards,
-        sfxMode: baseCfg.sfxMode ?? pack.sfxMode,
-      };
-    }
-    const previewSfx = (preview?.config as { sfxMode?: unknown } | undefined)?.sfxMode;
-    if (baseCfg.sfxMode === undefined && (previewSfx === "subtle" || previewSfx === "none")) {
-      return { ...baseCfg, sfxMode: previewSfx };
-    }
-    return { ...baseCfg };
-  })();
+  const savedSubtitleConfig = pendingDraft?.subtitleConfig
+    ?? (editSnapshot?.subtitleConfig as V2SubConfig | undefined);
+  const activePack = activeTemplateId && isActiveStylePackId(activeTemplateId)
+    ? stylePack(activeTemplateId)
+    : null;
+  const previewSfx =
+    (pendingDraft as { sfxMode?: unknown } | null)?.sfxMode
+    ?? (preview?.config as { sfxMode?: unknown } | undefined)?.sfxMode;
+  const cfg: V2SubConfig = resolveSmartDefaultV2Sub({
+    savedSubtitleConfig,
+    brandSubtitleConfig: initialSubtitleConfig,
+    activeStylePack: activePack,
+    previewSfxMode: previewSfx,
+  });
 
   const cardLen: V2CardLen = pendingDraft?.cardLen
     ?? editSnapshot?.cardLen
@@ -480,22 +463,35 @@ export function usePostPhaseEditor(
   const [headlineOverride, setHeadlineOverrideState] = useState<HeadlineHookConfig | undefined>(
     () => pendingDraft?.headlineHook,
   );
-  const resolvedHeadlineHook = useMemo(() => {
-    const explicit = normalizeHeadlineHookDraft(headlineOverride ?? headlineHook, totalDurationMs, cfg.verticalPos);
-    if (explicit) return explicit;
-    const baseDefault = createDefaultHeadlineHook(headlineSourceText, totalDurationMs);
-    if (activeTemplateId && isActiveStylePackId(activeTemplateId) && headlineSourceText.length > 0) {
-      const pack = stylePack(activeTemplateId);
-      const seeded = applyHeadlineHookPatchWithFallback(
-        baseDefault,
-        { preset: pack.headlineHookPreset, enabled: true },
+  const resolvedHeadlineHook = useMemo(
+    () =>
+      resolveInitialPostPhaseHeadlineHook({
+        headlineOverride,
+        initialHeadlineHook: headlineHook,
+        hasSavedSnapshot: Boolean(editSnapshot || pendingDraft),
+        activeTemplateHookPreset:
+          activeTemplateId && isActiveStylePackId(activeTemplateId)
+            ? stylePack(activeTemplateId).headlineHookPreset
+            : null,
+        captions,
         headlineSourceText,
         totalDurationMs,
-      );
-      return normalizeHeadlineHookDraft(seeded, totalDurationMs, cfg.verticalPos) ?? baseDefault;
-    }
-    return baseDefault;
-  }, [headlineOverride, headlineHook, headlineSourceText, totalDurationMs, cfg.verticalPos, activeTemplateId]);
+        subtitleVerticalPos: cfg.verticalPos,
+        accentColor: cfg.accentColor,
+      }),
+    [
+      headlineOverride,
+      headlineHook,
+      editSnapshot,
+      pendingDraft,
+      activeTemplateId,
+      captions,
+      headlineSourceText,
+      totalDurationMs,
+      cfg.verticalPos,
+      cfg.accentColor,
+    ],
+  );
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
   const [headlineSuggestionState, setHeadlineSuggestionState] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [headlineSuggestionError, setHeadlineSuggestionError] = useState("");
@@ -2270,6 +2266,9 @@ export function usePostPhaseEditor(
       // The burned music is the project's music from now on (it may have come from the agent's
       // pending draft, which this export clears without writing the project draft).
       if (exportMusic) onBackgroundMusicChange(exportMusic);
+      if (headlineOverride === undefined && headlineHook === undefined && resolvedHeadlineHook.enabled) {
+        onHeadlineHookChange(resolvedHeadlineHook);
+      }
       const submittedBrollSummary = brollAppliedSummariesRef.current.get(exportSource.jobId);
       if (submittedBrollSummary) {
         trackEvent("editor_broll_export_submitted", {

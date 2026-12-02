@@ -8,6 +8,7 @@
 // share by default.
 
 export type AutoMixSource = "video" | "photo" | "ai";
+export type AutoMixExtendedSource = AutoMixSource | "motion";
 export type AutoMixWeights = { video: number; photo: number; ai: number };
 
 /** Parse the exact new-image ceiling approved in Render Receipt. Fail closed:
@@ -186,26 +187,151 @@ const AI_AFFINITY_RE =
 const VIDEO_AFFINITY_RE =
   /(?:เดิน|วิ่ง|พิมพ์|ขับ|เท|ชง|ถ่าย|เปิด|กด|เลื่อน|พูดคุย|ประชุม|ออกกำลังกาย|ทำอาหาร|typing|walking|running|pouring|cooking|driving|working|scrolling)/iu;
 
+const MOTION_SALIENT_STAT_RE =
+  /(?:[+$฿€¥]\s*[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?|[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?\s*(?:%|เปอร์เซ็นต์|percent\b|เท่าตัว|เท่า|x\b|บาท|ดอลลาร์|ล้าน|แสน|หมื่น|พัน|dB\b|LUFS\b))/iu;
+const MOTION_SALIENT_LIST_RE =
+  /(?:[\d\u0E50-\u0E59]+\s*(?:ข้อ|วิธี|ขั้นตอน|เทคนิค|สเต็ป|อันดับ)|(?:ข้อที่|ขั้นที่|ขั้นตอนที่|สเต็ปที่|อันดับที่|step)\s*[\d\u0E50-\u0E59]+|(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ขั้นตอน|ข้อสรุป|เทคนิค|สเต็ป)|เช็กลิสต์|\bchecklist\b)/iu;
+const MOTION_SALIENT_CONTRAST_RE =
+  /(?:\bvs\.?\b|เทียบกับ|เปรียบเทียบ.*(?:กับ|และ)|เปลี่ยนจาก\s+\S+.*(?:เป็น|เหลือ))/iu;
+
+export type PlanAutoMixMotionBeatOptions = {
+  /** Max zero-credit Motion B-Roll beats to pick (default 2, clamped >= 0). */
+  maxMotionBeats?: number;
+};
+
+export type SemanticAutoMixOptions = {
+  /** Opt-in: upgrade up to `maxMotionBeats` salient stat/checklist beats to `"motion"`. */
+  allowMotionBeats?: boolean;
+  /** Max motion beats when `allowMotionBeats: true` (default 2). */
+  maxMotionBeats?: number;
+};
+
+function scoreMotionBeatSalience(rawText: string, index: number, total: number): number {
+  const text = (rawText ?? "").replace(/\s+/gu, " ").trim();
+  if (!text) return 0;
+
+  let score = 0;
+  if (MOTION_SALIENT_STAT_RE.test(text)) score += 4;
+  if (MOTION_SALIENT_LIST_RE.test(text)) score += 3;
+  if (MOTION_SALIENT_CONTRAST_RE.test(text)) score += 2.5;
+  if (score === 0) return 0;
+
+  // Prefer interior beats over opening/closing frame when salience ties, while still
+  // allowing index 0 when it is the clip's genuine high-salience stat/checklist beat.
+  if (total >= 3 && index > 0 && index < total - 1) {
+    score += 0.5;
+  } else if (total >= 2 && index > 0) {
+    score += 0.25;
+  }
+  return score;
+}
+
+/**
+ * HERO-142: Identifies up to `1–2` high-salience numeric/percentage/currency/comparison/checklist
+ * caption windows suitable for zero-credit `MotionBrollScene` cards without over-triggering on
+ * plain narrative sentences. Returns selected window indices in ascending timeline order.
+ */
+export function planAutoMixMotionBeatIndices(
+  captions: ReadonlyArray<{ text: string }>,
+  options?: PlanAutoMixMotionBeatOptions,
+): number[] {
+  if (!Array.isArray(captions) || captions.length === 0) return [];
+  const rawMax = options?.maxMotionBeats;
+  const maxBeats =
+    rawMax === undefined
+      ? 2
+      : Number.isFinite(rawMax)
+        ? Math.max(0, Math.floor(rawMax))
+        : 2;
+  if (maxBeats === 0) return [];
+
+  const candidates = captions
+    .map((cap, idx) => ({
+      idx,
+      score: scoreMotionBeatSalience(cap?.text ?? "", idx, captions.length),
+    }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  if (candidates.length === 0) return [];
+
+  const picked: number[] = [];
+  for (const candidate of candidates) {
+    if (picked.length >= maxBeats) break;
+    // Keep motion cards visually spaced (avoid back-to-back motion windows).
+    if (picked.some((existing) => Math.abs(existing - candidate.idx) <= 1)) {
+      continue;
+    }
+    picked.push(candidate.idx);
+  }
+
+  return picked.sort((a, b) => a - b);
+}
+
 /**
  * Semantically route AutoMix slots across `sceneTexts` while preserving the EXACT
  * per-source budget (`video`, `photo`, `ai` counts) and `slot[0] !== "ai"` hook invariant
  * from `planAutoMixSources`. Culturally specific Thai / metaphorical / abstract beats
  * receive the paid `"ai"` budget instead of landing on generic stock, while concrete
  * physical motion beats prefer `"video"`.
+ *
+ * When `options.allowMotionBeats === true` (opt-in), upgrades up to 1–2 high-salience
+ * stat/currency/checklist windows to `"motion"` (`AutoMixExtendedSource`).
  */
 export function planSemanticAutoMixSources(
   n: number,
   weights: AutoMixWeights,
   sceneTexts?: readonly string[],
-): AutoMixSource[] {
+  options?: { allowMotionBeats?: false; maxMotionBeats?: number },
+): AutoMixSource[];
+export function planSemanticAutoMixSources(
+  n: number,
+  weights: AutoMixWeights,
+  sceneTexts: readonly string[] | undefined,
+  options: { allowMotionBeats: true; maxMotionBeats?: number },
+): AutoMixExtendedSource[];
+export function planSemanticAutoMixSources(
+  n: number,
+  weights: AutoMixWeights,
+  sceneTexts?: readonly string[],
+  options?: SemanticAutoMixOptions,
+): AutoMixExtendedSource[];
+export function planSemanticAutoMixSources(
+  n: number,
+  weights: AutoMixWeights,
+  sceneTexts?: readonly string[],
+  options?: SemanticAutoMixOptions,
+): AutoMixExtendedSource[] {
   const base = planAutoMixSources(n, weights);
-  if (!sceneTexts || sceneTexts.length === 0 || base.length <= 1) return base;
+  if (!sceneTexts || sceneTexts.length === 0 || base.length === 0) return base;
+
+  const applyMotionOverlay = (plan: AutoMixSource[]): AutoMixExtendedSource[] => {
+    if (!options?.allowMotionBeats) return plan;
+    const motionCap = Math.min(
+      options.maxMotionBeats ?? 2,
+      Math.max(1, Math.floor(plan.length / 2)),
+    );
+    const motionIndices = planAutoMixMotionBeatIndices(
+      Array.from({ length: plan.length }, (_, idx) => ({ text: sceneTexts[idx] ?? "" })),
+      { maxMotionBeats: motionCap },
+    );
+    if (motionIndices.length === 0) return plan;
+    const next: AutoMixExtendedSource[] = [...plan];
+    for (const idx of motionIndices) {
+      // Preserve paid AI slots when free video/photo slots exist unless all slots are AI.
+      if (next[idx] === "ai" && plan.some((s) => s !== "ai")) continue;
+      next[idx] = "motion";
+    }
+    return next;
+  };
+
+  if (base.length <= 1) return applyMotionOverlay(base);
 
   const aiCount = base.filter((s) => s === "ai").length;
   const photoCount = base.filter((s) => s === "photo").length;
   const videoCount = base.filter((s) => s === "video").length;
   const distinctTypes = Number(aiCount > 0) + Number(photoCount > 0) + Number(videoCount > 0);
-  if (distinctTypes <= 1) return base;
+  if (distinctTypes <= 1) return applyMotionOverlay(base);
 
   const scores = base.map((_, idx) => {
     const text = (sceneTexts[idx] ?? "").trim();
@@ -215,7 +341,7 @@ export function planSemanticAutoMixSources(
   });
 
   const hasSemanticSignal = scores.some((s) => s.aiScore !== 0 || s.vidScore !== 0);
-  if (!hasSemanticSignal) return base;
+  if (!hasSemanticSignal) return applyMotionOverlay(base);
 
   const keepFirstNonAi = base[0] !== "ai" && aiCount < base.length;
   const assigned = new Array<AutoMixSource | null>(base.length).fill(null);
@@ -264,7 +390,8 @@ export function planSemanticAutoMixSources(
   }
 
   // 3. Fill remaining `photoCount` slots.
-  return assigned.map((val, idx) => val ?? (photoCount > 0 ? "photo" : base[idx]!));
+  const semanticPlan = assigned.map((val, idx) => val ?? (photoCount > 0 ? "photo" : base[idx]!));
+  return applyMotionOverlay(semanticPlan);
 }
 
 /**
