@@ -385,9 +385,7 @@ export function capAutoBrollWindows(
   const effectiveMax = multiplier > 1
     ? Math.min(10_000, Math.round(baseMax * multiplier))
     : baseMax;
-  const effectiveThreshold = multiplier > 1
-    ? Math.min(11_000, Math.max(effectiveMax, Math.round(baseThreshold * multiplier)))
-    : baseThreshold;
+  const effectiveThreshold = Math.max(effectiveMax, baseThreshold);
 
   const result: BrollWindow[] = [];
   for (const window of windows) {
