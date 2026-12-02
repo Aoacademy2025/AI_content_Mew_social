@@ -10,8 +10,9 @@
  *     verifies `1080x1920 @ 30fps h264 yuv420p` output, exact duration within 1 frame,
  *     pixel geometry (`contain` darkened blurred bands + crossfade + end fade), and speedup vs cold encode.
  *  3. `broll-rerender` per-window disk cache reuse: render 4 windows (`encodedWindows === 4, cachedWindows === 0`),
- *     swap ONLY window #2 (`encodedWindows === 1, cachedWindows === 3`), plus hard-cut stream-copy concat,
- *     `> 20`-window chunked `xfade` batching, and `cancelSignal` cleanup.
+ *     swap ONLY window #2 (`encodedWindows === 1, cachedWindows === 3`), hard-cut stream-copy concat,
+ *     mixed `cut -> dissolve` / `dissolve -> cut` / `cut -> cut -> dissolve` FFmpeg filter-graph timebase
+ *     regressions, `> 20`-window chunked `xfade` batching, and `cancelSignal` cleanup.
  *  4. `-14 LUFS` preview loudness parity & idempotency:
  *     a) Quiet `-25 LUFS` canonical `1080x1920@30fps` single-clip upload via `stitchPresenterVideoFiles`
  *        -> normalized to `-14.0 ± 1.0 LUFS` while preserving `stitched: false`.
@@ -621,6 +622,162 @@ async function main() {
       `warm=${hc2.durationMs}ms, frame179=${JSON.stringify(hardCutTailPx)}`,
     );
 
+    // Mixed per-window transitions (`cut -> dissolve`, `dissolve -> cut`, `cut -> cut -> dissolve`)
+    // Regression for live E2E QA FFmpeg error:
+    // `[Parsed_xfade] First input link main timebase (1/1000000) do not match ... xfade timebase (1/30)`
+    const mixedCacheDir = path.join(workDir, "seg-cache-mixed");
+    fs.mkdirSync(mixedCacheDir, { recursive: true });
+    const mixedEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      FAST_BROLL_CACHE_DIR: mixedCacheDir,
+    };
+
+    const threeWinAllDissolveCfg: ShortVideoConfig = {
+      bgVideos: [
+        {
+          src: "/api/renders/win0-wide-red.mp4",
+          start: 0,
+          end: 1.5,
+          clipDuration: 2.5,
+          fit: "cover",
+          transition: "dissolve",
+          brollEnabled: true,
+        },
+        {
+          src: "/api/renders/win1-portrait-blue.mp4",
+          start: 1.5,
+          end: 3.0,
+          clipDuration: 2.5,
+          fit: "cover",
+          transition: "dissolve",
+          brollEnabled: true,
+        },
+        {
+          src: "/renders/win2-short-green.mp4",
+          start: 3.0,
+          end: 4.5,
+          clipDuration: 0.9,
+          fit: "cover",
+          transition: "dissolve",
+          brollEnabled: true,
+        },
+      ],
+      keywordPopups: [],
+      voiceFile: "/api/renders/voice-speech.wav",
+      voiceVolume: 1,
+      kenBurns: true,
+      durationInFrames: 135, // 4.5s @ 30fps
+    };
+
+    const allDissolve3Mp4 = path.join(rendersDir, "out-3win-all-dissolve.mp4");
+    const allDissolve3Res = await renderFastBrollComposition({
+      jobId: "hero141-3win-all-dissolve",
+      cfg: threeWinAllDissolveCfg,
+      rendersDir,
+      outputLocation: allDissolve3Mp4,
+      env: mixedEnv,
+    });
+    assert.equal(allDissolve3Res.status, "rendered");
+    check(
+      "3-window all-dissolve initial render encodes all 3 windows into clean cache",
+      allDissolve3Res.cachedWindows === 0 && allDissolve3Res.encodedWindows === 3,
+      `cached=${allDissolve3Res.cachedWindows}, encoded=${allDissolve3Res.encodedWindows}, ${allDissolve3Res.durationMs}ms`,
+    );
+
+    // 3a) Mutate ONLY window 0's transition to "cut" -> mixed `cut -> dissolve` filter graph
+    const cutThenDissolveCfg: ShortVideoConfig = {
+      ...threeWinAllDissolveCfg,
+      bgVideos: threeWinAllDissolveCfg.bgVideos.map((w, idx) =>
+        idx === 0 ? { ...w, transition: "cut" as const } : w,
+      ),
+    };
+    const cutThenDissolveMp4 = path.join(rendersDir, "out-3win-cut-then-dissolve.mp4");
+    const cutThenDissolveRes = await renderFastBrollComposition({
+      jobId: "hero141-3win-cut-then-dissolve",
+      cfg: cutThenDissolveCfg,
+      rendersDir,
+      outputLocation: cutThenDissolveMp4,
+      env: mixedEnv,
+    });
+    assert.equal(cutThenDissolveRes.status, "rendered");
+    const cutThenDissolveProbe = ffprobeJson(cutThenDissolveMp4);
+    const cutThenDissolveV = cutThenDissolveProbe.streams.find((s) => s.codec_type === "video");
+    const cutThenDissolveA = cutThenDissolveProbe.streams.find((s) => s.codec_type === "audio");
+    const cutThenDissolveFrames = Number(cutThenDissolveV?.nb_frames ?? 0);
+    const cutBeforeSeamPx = await extractFrameRgbAt(cutThenDissolveMp4, 44, 540, 960, workDir);
+    const cutAfterSeamPx = await extractFrameRgbAt(cutThenDissolveMp4, 45, 540, 960, workDir);
+    check(
+      "mixed cut -> dissolve 3-window rerender hits 2 cached windows, encodes 1 resized window, and outputs exact 135 frames",
+      cutThenDissolveRes.cachedWindows === 2 &&
+        cutThenDissolveRes.encodedWindows === 1 &&
+        cutThenDissolveFrames === 135 &&
+        cutThenDissolveV?.codec_name === "h264" &&
+        cutThenDissolveV?.pix_fmt === "yuv420p" &&
+        cutThenDissolveV?.width === 1080 &&
+        cutThenDissolveV?.height === 1920 &&
+        cutThenDissolveV?.r_frame_rate === "30/1" &&
+        cutThenDissolveA?.codec_name === "aac" &&
+        cutBeforeSeamPx.r > 150 &&
+        cutAfterSeamPx.r < cutBeforeSeamPx.r - 30,
+      `cached=${cutThenDissolveRes.cachedWindows}, encoded=${cutThenDissolveRes.encodedWindows}, frames=${cutThenDissolveFrames}, f44=${JSON.stringify(cutBeforeSeamPx)}, f45=${JSON.stringify(cutAfterSeamPx)}`,
+    );
+
+    // 3b) Mixed `dissolve -> cut` 3-window render (`xfade` output `[m0]` feeding `concat`)
+    const dissolveThenCutCfg: ShortVideoConfig = {
+      ...threeWinAllDissolveCfg,
+      bgVideos: threeWinAllDissolveCfg.bgVideos.map((w, idx) =>
+        idx === 0
+          ? { ...w, transition: "dissolve" as const }
+          : { ...w, transition: "cut" as const },
+      ),
+    };
+    const dissolveThenCutMp4 = path.join(rendersDir, "out-3win-dissolve-then-cut.mp4");
+    const dissolveThenCutRes = await renderFastBrollComposition({
+      jobId: "hero141-3win-dissolve-then-cut",
+      cfg: dissolveThenCutCfg,
+      rendersDir,
+      outputLocation: dissolveThenCutMp4,
+      env: mixedEnv,
+    });
+    assert.equal(dissolveThenCutRes.status, "rendered");
+    const dissolveThenCutProbe = ffprobeJson(dissolveThenCutMp4);
+    const dissolveThenCutV = dissolveThenCutProbe.streams.find((s) => s.codec_type === "video");
+    const dissolveThenCutFrames = Number(dissolveThenCutV?.nb_frames ?? 0);
+    check(
+      "mixed dissolve -> cut 3-window render succeeds with exact 135-frame output",
+      dissolveThenCutFrames === 135 &&
+        dissolveThenCutV?.codec_name === "h264" &&
+        dissolveThenCutV?.pix_fmt === "yuv420p" &&
+        dissolveThenCutRes.cachedWindows === 2 &&
+        dissolveThenCutRes.encodedWindows === 1,
+      `frames=${dissolveThenCutFrames}, cached=${dissolveThenCutRes.cachedWindows}, encoded=${dissolveThenCutRes.encodedWindows}`,
+    );
+
+    // 3c) Chained `cut -> cut -> dissolve` 4-window render (2 consecutive `concat` steps feeding `xfade`)
+    const cutCutDissolveMp4 = path.join(rendersDir, "out-4win-cut-cut-dissolve.mp4");
+    const cutCutDissolveRes = await renderFastBrollComposition({
+      jobId: "hero141-4win-cut-cut-dissolve",
+      cfg: {
+        ...multiWindowCfg,
+        bgVideos: multiWindowCfg.bgVideos.map((w, idx) => ({
+          ...w,
+          transition: idx < 2 ? ("cut" as const) : ("dissolve" as const),
+        })),
+      },
+      rendersDir,
+      outputLocation: cutCutDissolveMp4,
+      env: mixedEnv,
+    });
+    assert.equal(cutCutDissolveRes.status, "rendered");
+    const cutCutDissolveFrames = Number(
+      ffprobeJson(cutCutDissolveMp4).streams.find((s) => s.codec_type === "video")?.nb_frames ?? 0,
+    );
+    check(
+      "chained cut -> cut -> dissolve 4-window render succeeds with exact 180-frame output",
+      cutCutDissolveFrames === 180,
+      `frames=${cutCutDissolveFrames}, ${cutCutDissolveRes.durationMs}ms`,
+    );
+
     // >20 windows associative xfade batching (`22` windows -> chunks of <=16)
     const manyWindows = Array.from({ length: 22 }, (_, idx) => ({
       src: idx % 2 === 0 ? "/api/renders/win1-portrait-blue.mp4" : "/api/renders/win1-replacement-cyan.mp4",
@@ -875,6 +1032,32 @@ async function main() {
     check(
       "runRender executes eligible ShortVideo without building Remotion webpack bundle",
       fs.existsSync(previewMp4Path) && bundleCacheState.location === null,
+    );
+
+    const cancelRunCtrl = makeCancelSignal();
+    let runCancelFired = false;
+    let runCancelErr: unknown = null;
+    try {
+      await runRender(renderInput, {
+        jobId: "hero141-runrender-cancel-no-fallback",
+        cancelSignal: cancelRunCtrl.cancelSignal,
+        cancel: cancelRunCtrl.cancel,
+        onProgress: (pct) => {
+          if (!runCancelFired && pct >= 2) {
+            runCancelFired = true;
+            cancelRunCtrl.cancel();
+          }
+        },
+      });
+    } catch (err) {
+      runCancelErr = err;
+    }
+    check(
+      "runRender rethrows cancellation from fast B-roll without falling back to Remotion bundle",
+      runCancelFired &&
+        runCancelErr instanceof Error &&
+        /got cancelled/i.test(runCancelErr.message) &&
+        bundleCacheState.location === null,
     );
 
     const previewLoudness = measureLoudnormStats(previewMp4Path);
