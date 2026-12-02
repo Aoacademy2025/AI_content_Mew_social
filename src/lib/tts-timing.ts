@@ -155,8 +155,22 @@ export function wordBoundaries(fullText: string): number[] {
   const spans = loanwordSpans(fullText);
   const insideLoanword = (i: number) => spans.some((s) => i > s.start && i < s.end);
   const set = new Set<number>([0, fullText.length]);
+  const suppressed = new Set<number>();
   for (const tok of seg.segment(fullText)) {
-    if (tok.index > 0 && isValidThaiWordStart(fullText, tok.index) && !insideLoanword(tok.index)) set.add(tok.index);
+    if (tok.index > 0 && !suppressed.has(tok.index) && isValidThaiWordStart(fullText, tok.index) && !insideLoanword(tok.index)) {
+      set.add(tok.index);
+    }
+    // ICU's Thai dictionary mis-splits "เป็น" + "ก[รลว]..." clusters (เป็นกล่อง, เป็นกลุ่ม,
+    // เป็นกลาง, เป็นกรด, …) into "เป็นก" | "[รลว]...". Suppress the false boundary after
+    // "เป็นก" and restore the lexical boundary between "เป็น" and "ก[รลว]...".
+    const tokEnd = tok.index + tok.segment.length;
+    if (tok.segment.endsWith("เป็นก") && tokEnd < fullText.length && /^[รลว]/.test(fullText[tokEnd])) {
+      suppressed.add(tokEnd);
+      const splitAt = tokEnd - 1;
+      if (splitAt > 0 && isValidThaiWordStart(fullText, splitAt) && !insideLoanword(splitAt)) {
+        set.add(splitAt);
+      }
+    }
   }
   // Defense in depth: loanwordSpans already rejects unsafe substring
   // occurrences, but no catalog entry may force a token edge before a Thai

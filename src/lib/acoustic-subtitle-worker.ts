@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -54,6 +54,496 @@ export function acousticBudgetMs(audioDurationMs: number, baseMs: number, ceilin
   return Math.round(Math.min(ceilingMs, Math.max(baseMs, 5_000 + 0.45 * audio)));
 }
 
+const DAEMON_MARKER = "HERO_ACOUSTIC_DAEMON_V1";
+const MAX_STDOUT_BYTES = 2_000_000;
+const DEFAULT_DAEMON_IDLE_MS = 600_000;
+const PHASE_LINE_RE = /^HERO_ACOUSTIC_PHASE=(lockWait|modelLoad|audioDecode|emissions|alignment)$/;
+
+type RunnerExecutionResult = {
+  raw: string | null;
+  timedOut: boolean;
+  timeoutPhase?: AcousticPhase | "startup";
+};
+
+const daemonMarkerCache = new Map<string, { mtimeMs: number; size: number; supported: boolean }>();
+
+async function detectDaemonRunner(runnerPath: string): Promise<{ supported: boolean; runnerRealpath: string }> {
+  if (process.env.SUBTITLE_ACOUSTIC_DAEMON === "0") {
+    return { supported: false, runnerRealpath: runnerPath };
+  }
+  try {
+    const runnerRealpath = await fs.realpath(runnerPath);
+    const stat = await fs.stat(runnerRealpath);
+    const cached = daemonMarkerCache.get(runnerRealpath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return { supported: cached.supported, runnerRealpath };
+    }
+    const source = await fs.readFile(runnerRealpath, "utf8");
+    const supported = source.includes(DAEMON_MARKER);
+    daemonMarkerCache.set(runnerRealpath, { mtimeMs: stat.mtimeMs, size: stat.size, supported });
+    return { supported, runnerRealpath };
+  } catch {
+    return { supported: false, runnerRealpath: runnerPath };
+  }
+}
+
+function setChildEventLoopRef(child: ChildProcessWithoutNullStreams, referenced: boolean): void {
+  if (referenced) child.ref();
+  else child.unref();
+  for (const stream of [child.stdin, child.stdout, child.stderr]) {
+    const handle = stream as unknown as { ref?: () => void; unref?: () => void };
+    if (referenced) handle.ref?.();
+    else handle.unref?.();
+  }
+}
+
+function resolveDaemonIdleMs(): number {
+  const configured = Number(process.env.SUBTITLE_ACOUSTIC_DAEMON_IDLE_MS);
+  return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_DAEMON_IDLE_MS;
+}
+
+type QueuedDaemonRequest = {
+  payloadJson: string;
+  deadlineAt: number;
+  settled: boolean;
+  queueTimer: NodeJS.Timeout | null;
+  resolve: (result: RunnerExecutionResult) => void;
+};
+
+type ActiveDaemonRequest = {
+  phase: AcousticPhase | "startup";
+  timer: NodeJS.Timeout;
+  resolve: (result: RunnerExecutionResult) => void;
+};
+
+class WarmAcousticDaemonManager {
+  readonly key: string;
+  private readonly python: string;
+  private readonly runnerRealpath: string;
+  private readonly cacheDir: string;
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private childExitPromise: Promise<void> | null = null;
+  private stdoutBuffer: Buffer = Buffer.alloc(0);
+  private stderrTail = "";
+  private active: ActiveDaemonRequest | null = null;
+  private readonly waitQueue: QueuedDaemonRequest[] = [];
+  private idleTimer: NodeJS.Timeout | null = null;
+
+  constructor(key: string, python: string, runnerRealpath: string, cacheDir: string) {
+    this.key = key;
+    this.python = python;
+    this.runnerRealpath = runnerRealpath;
+    this.cacheDir = cacheDir;
+  }
+
+  isIdle(): boolean {
+    return this.active === null && this.waitQueue.length === 0;
+  }
+
+  enqueue(payloadJson: string, remainingMs: number): Promise<RunnerExecutionResult> {
+    const deadlineAt = Date.now() + remainingMs;
+    return new Promise<RunnerExecutionResult>((resolve) => {
+      const entry: QueuedDaemonRequest = {
+        payloadJson,
+        deadlineAt,
+        settled: false,
+        queueTimer: null,
+        resolve,
+      };
+      if (!this.active) {
+        this.startActive(entry);
+        return;
+      }
+      entry.queueTimer = setTimeout(() => {
+        if (entry.settled) return;
+        entry.settled = true;
+        entry.queueTimer = null;
+        const idx = this.waitQueue.indexOf(entry);
+        if (idx >= 0) this.waitQueue.splice(idx, 1);
+        entry.resolve({ raw: null, timedOut: true, timeoutPhase: "lockWait" });
+      }, Math.max(1, deadlineAt - Date.now()));
+      this.waitQueue.push(entry);
+    });
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private armIdleTimer(): void {
+    this.clearIdleTimer();
+    if (!this.child) {
+      if (daemonManagers.get(this.key) === this) daemonManagers.delete(this.key);
+      return;
+    }
+    setChildEventLoopRef(this.child, false);
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.isIdle()) {
+        this.closeIdleDaemon();
+      }
+    }, resolveDaemonIdleMs());
+    this.idleTimer.unref();
+  }
+
+  private closeIdleDaemon(): void {
+    if (daemonManagers.get(this.key) === this) daemonManagers.delete(this.key);
+    const child = this.child;
+    this.child = null;
+    this.childExitPromise = null;
+    this.stdoutBuffer = Buffer.alloc(0);
+    this.stderrTail = "";
+    if (!child) return;
+    setChildEventLoopRef(child, false);
+    try {
+      child.stdin.end();
+    } catch {
+      // Ignore already-closed pipe.
+    }
+    const killFallback = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Ignore exited child.
+        }
+      }
+    }, 250);
+    killFallback.unref();
+  }
+
+  private ensureChild(): { child: ChildProcessWithoutNullStreams | null; coldSpawn: boolean } {
+    if (
+      this.child
+      && this.child.exitCode === null
+      && this.child.signalCode === null
+      && !this.child.killed
+    ) {
+      return { child: this.child, coldSpawn: false };
+    }
+    this.stdoutBuffer = Buffer.alloc(0);
+    this.stderrTail = "";
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(this.python, [this.runnerRealpath, "--daemon"], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          HF_HUB_OFFLINE: "1",
+          TRANSFORMERS_OFFLINE: "1",
+          HF_HUB_DISABLE_PROGRESS_BARS: "1",
+          SUBTITLE_ACOUSTIC_CACHE_DIR: this.cacheDir,
+        },
+      });
+    } catch {
+      this.child = null;
+      this.childExitPromise = null;
+      return { child: null, coldSpawn: true };
+    }
+    this.child = child;
+    this.childExitPromise = new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        resolve();
+      };
+      child.once("close", finish);
+      child.once("error", finish);
+    });
+
+    child.on("error", () => {
+      if (this.child !== child) return;
+      this.failActiveAndRecycle({ raw: null, timedOut: false });
+    });
+    child.stdin.on("error", () => {
+      if (this.child !== child) return;
+      this.failActiveAndRecycle({ raw: null, timedOut: false });
+    });
+    child.on("close", () => {
+      if (this.child !== child) return;
+      this.failActiveAndRecycle({ raw: null, timedOut: false });
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (this.child !== child) return;
+      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-2_048);
+      const lines = this.stderrTail.split(/\r?\n/);
+      this.stderrTail = lines.pop() ?? "";
+      for (const line of lines) {
+        const match = PHASE_LINE_RE.exec(line);
+        if (match && this.active) {
+          this.active.phase = match[1] as AcousticPhase;
+        }
+      }
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (this.child !== child) return;
+      if (!this.active) {
+        this.failActiveAndRecycle({ raw: null, timedOut: false });
+        return;
+      }
+      this.stdoutBuffer = this.stdoutBuffer.length === 0
+        ? chunk
+        : Buffer.concat([this.stdoutBuffer, chunk]);
+      const newlineIdx = this.stdoutBuffer.indexOf(0x0a);
+      if (newlineIdx < 0) {
+        if (this.stdoutBuffer.length > MAX_STDOUT_BYTES) {
+          this.failActiveAndRecycle({ raw: null, timedOut: false });
+        }
+        return;
+      }
+      const lineBuf = this.stdoutBuffer.subarray(0, newlineIdx);
+      this.stdoutBuffer = this.stdoutBuffer.subarray(newlineIdx + 1);
+      if (lineBuf.length > MAX_STDOUT_BYTES || this.stdoutBuffer.length > 0) {
+        this.failActiveAndRecycle({ raw: null, timedOut: false });
+        return;
+      }
+      const active = this.active;
+      this.active = null;
+      clearTimeout(active.timer);
+      active.resolve({ raw: lineBuf.toString("utf8").trim(), timedOut: false });
+      this.pumpQueue();
+    });
+
+    return { child, coldSpawn: true };
+  }
+
+  private startActive(entry: QueuedDaemonRequest): void {
+    if (entry.queueTimer) {
+      clearTimeout(entry.queueTimer);
+      entry.queueTimer = null;
+    }
+    this.clearIdleTimer();
+    const budgetLeftMs = entry.deadlineAt - Date.now();
+    if (budgetLeftMs <= 0) {
+      entry.settled = true;
+      entry.resolve({ raw: null, timedOut: true, timeoutPhase: "lockWait" });
+      this.pumpQueue();
+      return;
+    }
+    const { child, coldSpawn } = this.ensureChild();
+    if (!child) {
+      entry.settled = true;
+      entry.resolve({ raw: null, timedOut: false });
+      this.pumpQueue();
+      return;
+    }
+    entry.settled = true;
+    setChildEventLoopRef(child, true);
+    const activeReq: ActiveDaemonRequest = {
+      phase: coldSpawn ? "startup" : "lockWait",
+      timer: setTimeout(() => {
+        if (this.active !== activeReq) return;
+        this.failActiveAndRecycle({
+          raw: null,
+          timedOut: true,
+          timeoutPhase: activeReq.phase,
+        });
+      }, budgetLeftMs),
+      resolve: entry.resolve,
+    };
+    this.active = activeReq;
+    try {
+      child.stdin.write(`${entry.payloadJson}\n`);
+    } catch {
+      this.failActiveAndRecycle({ raw: null, timedOut: false });
+    }
+  }
+
+  private killCurrentChild(waitForExit = false): Promise<void> {
+    const child = this.child;
+    const exitPromise = this.childExitPromise;
+    this.child = null;
+    this.childExitPromise = null;
+    this.stdoutBuffer = Buffer.alloc(0);
+    this.stderrTail = "";
+    if (!child) return Promise.resolve();
+    if (waitForExit) {
+      child.ref();
+    } else {
+      setChildEventLoopRef(child, false);
+    }
+    try {
+      child.stdin.end();
+    } catch {
+      // Ignore already-closed stdin.
+    }
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Ignore already-dead child.
+    }
+    if (!exitPromise) {
+      setChildEventLoopRef(child, false);
+      return Promise.resolve();
+    }
+    if (!waitForExit) return exitPromise;
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(fallback);
+        setChildEventLoopRef(child, false);
+        resolve();
+      };
+      const fallback = setTimeout(done, 500);
+      void exitPromise.then(done, done);
+    });
+  }
+
+  private failActiveAndRecycle(result: RunnerExecutionResult): void {
+    this.clearIdleTimer();
+    void this.killCurrentChild();
+    const active = this.active;
+    this.active = null;
+    if (active) {
+      clearTimeout(active.timer);
+      active.resolve(result);
+    }
+    if (this.waitQueue.length === 0) {
+      if (daemonManagers.get(this.key) === this) daemonManagers.delete(this.key);
+      return;
+    }
+    this.pumpQueue();
+  }
+
+  private pumpQueue(): void {
+    while (this.waitQueue.length > 0) {
+      const next = this.waitQueue.shift()!;
+      if (next.queueTimer) {
+        clearTimeout(next.queueTimer);
+        next.queueTimer = null;
+      }
+      if (next.settled) continue;
+      this.startActive(next);
+      return;
+    }
+    if (!this.active) {
+      this.armIdleTimer();
+    }
+  }
+
+  async shutdown(): Promise<void> {
+    this.clearIdleTimer();
+    while (this.waitQueue.length > 0) {
+      const queued = this.waitQueue.shift()!;
+      if (queued.queueTimer) clearTimeout(queued.queueTimer);
+      if (!queued.settled) {
+        queued.settled = true;
+        queued.resolve({ raw: null, timedOut: false });
+      }
+    }
+    const active = this.active;
+    this.active = null;
+    if (active) {
+      clearTimeout(active.timer);
+      active.resolve({ raw: null, timedOut: false });
+    }
+    await this.killCurrentChild(true);
+  }
+}
+
+const daemonManagers = new Map<string, WarmAcousticDaemonManager>();
+
+function getOrCreateDaemonManager(
+  python: string,
+  runnerRealpath: string,
+  cacheDir: string,
+): WarmAcousticDaemonManager {
+  const resolvedCacheDir = path.resolve(cacheDir);
+  const key = `${python}\0${runnerRealpath}\0${resolvedCacheDir}`;
+  const existing = daemonManagers.get(key);
+  if (existing) return existing;
+  // Evict any idle manager on an older key so RSS never accumulates across config switches.
+  for (const [otherKey, other] of daemonManagers) {
+    if (otherKey !== key && other.isIdle()) {
+      daemonManagers.delete(otherKey);
+      void other.shutdown();
+    }
+  }
+  const created = new WarmAcousticDaemonManager(key, python, runnerRealpath, resolvedCacheDir);
+  daemonManagers.set(key, created);
+  return created;
+}
+
+/** Tear down any warm Python CTC daemon immediately (used in tests and clean shutdowns). */
+export async function shutdownAcousticSubtitleDaemon(): Promise<void> {
+  const managers = [...daemonManagers.values()];
+  daemonManagers.clear();
+  await Promise.all(managers.map((manager) => manager.shutdown()));
+}
+
+function runOneShotSubtitleEngine(args: {
+  python: string;
+  runnerPath: string;
+  cacheDir: string;
+  payloadJson: string;
+  remainingMs: number;
+}): Promise<RunnerExecutionResult> {
+  return new Promise<RunnerExecutionResult>((resolve) => {
+    let completed = false;
+    let bytes = 0;
+    const output: Buffer[] = [];
+    let timeoutPhase: AcousticPhase | "startup" = "startup";
+    let stderr = "";
+    const child = spawn(args.python, [args.runnerPath], {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        HF_HUB_OFFLINE: "1",
+        TRANSFORMERS_OFFLINE: "1",
+        HF_HUB_DISABLE_PROGRESS_BARS: "1",
+        SUBTITLE_ACOUSTIC_CACHE_DIR: args.cacheDir,
+      },
+    });
+    const end = (result: RunnerExecutionResult) => {
+      if (completed) return;
+      completed = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      end({ raw: null, timedOut: true, timeoutPhase });
+    }, args.remainingMs);
+    child.on("error", () => end({ raw: null, timedOut: false }));
+    child.stdin.on("error", () => {
+      child.kill("SIGKILL");
+      end({ raw: null, timedOut: false });
+    });
+    child.stdout.on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > MAX_STDOUT_BYTES) {
+        child.kill("SIGKILL");
+        end({ raw: null, timedOut: false });
+      } else {
+        output.push(chunk);
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      // The child may write arbitrary library errors. Retain at most one partial line in
+      // memory and accept only our fixed marker; raw stderr never reaches logs/evidence.
+      stderr = (stderr + chunk.toString("utf8")).slice(-2_048);
+      const lines = stderr.split(/\r?\n/);
+      stderr = lines.pop() ?? "";
+      for (const line of lines) {
+        const match = PHASE_LINE_RE.exec(line);
+        if (match) timeoutPhase = match[1] as AcousticPhase;
+      }
+    });
+    child.on("close", (code) =>
+      end({
+        raw: code === 0 ? Buffer.concat(output).toString("utf8") : null,
+        timedOut: false,
+      }));
+    child.stdin.end(args.payloadJson);
+  });
+}
+
 /** A single bounded acoustic alignment pass (`local` Python CTC worker by default,
  * or `runpod` GPU worker when `SUBTITLE_ACOUSTIC_BACKEND=runpod`).
  * Never retries, never downloads models at runtime, and fails open with fixed codes. */
@@ -101,60 +591,33 @@ export async function runAcousticSubtitleWorker(args: {
       evidence.cacheHit = true;
       return finish(cached);
     }
+    const runnerPath = path.join(process.cwd(), "scripts/subtitle-alignment/engine.py");
+    const daemonInfo = await detectDaemonRunner(runnerPath);
     const remainingMs = budgetMs - (Date.now() - started);
     if (remainingMs <= 0) { evidence.status = "timeout"; return finish(); }
     const spokenSpans = buildSpokenSpansForAcousticAlignment(args.text);
-    const raw = await new Promise<string | null>((resolve) => {
-      let completed = false;
-      let bytes = 0;
-      const output: Buffer[] = [];
-      let timeoutPhase: AcousticPhase | "startup" = "startup";
-      let stderr = "";
-      const child = spawn(python, [path.join(process.cwd(), "scripts/subtitle-alignment/engine.py")], {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: { ...process.env, HF_HUB_OFFLINE: "1", TRANSFORMERS_OFFLINE: "1",
-          HF_HUB_DISABLE_PROGRESS_BARS: "1", SUBTITLE_ACOUSTIC_CACHE_DIR: cacheDir },
-      });
-      const end = (result: string | null) => {
-        if (completed) return;
-        completed = true;
-        clearTimeout(timer);
-        resolve(result);
-      };
-      const timer = setTimeout(() => {
-        evidence.status = "timeout";
-        evidence.timeoutPhase = timeoutPhase;
-        child.kill("SIGKILL");
-        end(null);
-      }, remainingMs);
-      child.on("error", () => end(null));
-      child.stdin.on("error", () => { child.kill("SIGKILL"); end(null); });
-      child.stdout.on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > 2_000_000) { child.kill("SIGKILL"); end(null); }
-        else output.push(chunk);
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        // The child may write arbitrary library errors. Retain at most one partial line in
-        // memory and accept only our fixed marker; raw stderr never reaches logs/evidence.
-        stderr = (stderr + chunk.toString("utf8")).slice(-2_048);
-        const lines = stderr.split(/\r?\n/);
-        stderr = lines.pop() ?? "";
-        for (const line of lines) {
-          const match = /^HERO_ACOUSTIC_PHASE=(lockWait|modelLoad|audioDecode|emissions|alignment)$/.exec(line);
-          if (match) timeoutPhase = match[1] as AcousticPhase;
-        }
-      });
-      child.on("close", (code) => end(code === 0 ? Buffer.concat(output).toString("utf8") : null));
-      child.stdin.end(JSON.stringify({
-        audioPath: file,
-        audioHash,
-        text: args.text,
-        spoken_spans: spokenSpans,
-      }));
+    const payloadJson = JSON.stringify({
+      audioPath: file,
+      audioHash,
+      text: args.text,
+      spoken_spans: spokenSpans,
     });
-    if (!raw) return finish();
-    const parsed: unknown = JSON.parse(raw);
+    const execution = daemonInfo.supported
+      ? await getOrCreateDaemonManager(python, daemonInfo.runnerRealpath, cacheDir).enqueue(payloadJson, remainingMs)
+      : await runOneShotSubtitleEngine({
+        python,
+        runnerPath,
+        cacheDir,
+        payloadJson,
+        remainingMs,
+      });
+    if (execution.timedOut) {
+      evidence.status = "timeout";
+      if (execution.timeoutPhase) evidence.timeoutPhase = execution.timeoutPhase;
+      return finish();
+    }
+    if (!execution.raw) return finish();
+    const parsed: unknown = JSON.parse(execution.raw);
     if (!validAcousticWorkerClock(parsed, audioHash, textHash, args.text.length)
       || Math.abs(parsed.audioDurationMs - args.audioDurationMs) > 250) return finish();
     const diagnostics = (parsed as AcousticWorkerClock & {
