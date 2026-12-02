@@ -363,6 +363,11 @@ export function EditorV2Shell() {
       if (result.warning) toast.warning(result.warning);
       return;
     }
+    if (result.code === "render_receipt_changed") {
+      if (!editorBlocked) setReceiptOpen(true);
+      toast.info(result.message ?? "ประมาณการคลิปเปลี่ยนแล้ว กรุณาตรวจและยืนยันอีกครั้ง");
+      return;
+    }
     if (result.code === "quota" && result.provider === "heygen") {
       setHeygenQuotaAlert(result.message ?? "เครดิต HeyGen ไม่เพียงพอสำหรับสร้าง Avatar");
       return;
@@ -423,14 +428,20 @@ export function EditorV2Shell() {
     if (confirmingRef.current) return;
     confirmingRef.current = true;
     setConfirmSubmitting(true);
+    let reopenReceipt = false;
     try {
       const r = await submit(CREDITS_LIVE_CLIENT ? confirmedMeteredMinutes : undefined);
       if (r.ok) setRegenerationProjectId(null);
+      reopenReceipt = !r.ok && r.code === "render_receipt_changed";
       handleSubmitResult(r, { kind: "confirm", minutes: confirmedMeteredMinutes });
     } finally {
       confirmingRef.current = false;
       setConfirmSubmitting(false);
-      setReceiptOpen(false); // ok → shell already swapped to RenderingScreen; fail → back to Step2
+      if (reopenReceipt && !editorBlocked) {
+        setReceiptOpen(true);
+      } else {
+        setReceiptOpen(false); // ok → shell already swapped to RenderingScreen; fail → back to Step2
+      }
     }
   }
 

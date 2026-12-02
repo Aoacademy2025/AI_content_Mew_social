@@ -19,7 +19,7 @@ import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { color, font } from "./tokens";
 import { GlassPanel, BtnPrimary, BtnSecondary, GroupLabel } from "./ui";
 import { buildReceipt } from "./receipt";
-import { estimateClipSecV2 } from "./estimate";
+import { estimateScriptPacedDurationSec } from "./estimate";
 import { PRESET_WEIGHTS, presetUsesAi } from "./mix-presets";
 import { creditCostFor, HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { CREDITS_LIVE_CLIENT } from "../_hooks/useCreditsQuota";
@@ -125,7 +125,7 @@ export function RenderReceiptDialog({ p, open, submitting, onConfirm, onCancel, 
         ? p.clipDurationSec
         : isStoryRealMoments
           ? storyPlannedSec
-          : estimateClipSecV2(p.mode === "upload" ? "" : p.script, p.ttsSpeed),
+          : estimateScriptPacedDurationSec(p.mode === "upload" ? "" : p.script, { ttsSpeed: p.ttsSpeed }),
     [p.mode, p.script, p.clipDurationSec, p.ttsSpeed, isStoryRealMoments, storyPlannedSec],
   );
   const exactDuration = (p.mode === "upload" && p.clipDurationSec > 0) || isStoryRealMoments;
