@@ -19,6 +19,7 @@ import * as exportEditStateModule from "../src/app/(dashboard)/video-editor/_v2/
 // React or server dependency, so the harness exercises the actual source mapping.
 import * as brollSourceModule from "../src/app/(dashboard)/video-editor/_v2/broll-source";
 import * as brollFillYourselfModule from "../src/lib/broll-fill-yourself";
+import * as minuteRoundModule from "../src/lib/minute-round";
 import * as ttsPaceModule from "../src/lib/tts-pace";
 import * as presenterTightenModule from "../src/lib/presenter-tighten";
 import * as brollWindowStyleModule from "../src/lib/broll-window-style";
@@ -310,6 +311,8 @@ const estimateModule = loadPlainModule(
     if (specifier === "../_lib/preprocess-script") return preprocessScriptModule;
     if (specifier === "@/lib/automix-plan") return automixPlanModule;
     if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
+    if (specifier === "@/lib/minute-round") return minuteRoundModule;
+    if (specifier === "@/lib/tts-pace") return ttsPaceModule;
     throw new Error(`unhandled estimate module import: ${specifier}`);
   },
 );
@@ -525,7 +528,14 @@ function mountEditorShell(input: {
     }
     if (specifier === "./failure-view") return failureViewModule;
     if (specifier === "sonner") {
-      return { toast: { error: () => undefined, success: () => undefined } };
+      return {
+        toast: {
+          error: () => undefined,
+          success: () => undefined,
+          info: () => undefined,
+          warning: () => undefined,
+        },
+      };
     }
     if (specifier === "lucide-react") {
       return new Proxy({}, { get: (_target, key) => marker(String(key)) });
@@ -2392,7 +2402,11 @@ async function runExactReplayRouteScenario(input: {
       return { minutesFromSeconds: () => 1 };
     }
     if (specifier === "@/app/(dashboard)/video-editor/_v2/estimate") {
-      return { estimateClipSecV2: () => 60 };
+      return {
+        estimateClipSecV2: () => 60,
+        estimateScriptPacedDurationSec: () => 60,
+        estimateScriptMeteredMinutes: () => 1,
+      };
     }
     if (specifier === "@/lib/usage-limits") {
       return {

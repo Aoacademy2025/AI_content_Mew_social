@@ -17,6 +17,7 @@ import { PRESET_WEIGHTS } from "./mix-presets";
 import {
   disclosedAutoMixAiSlotIndices,
   estimateClipSecV2,
+  estimateScriptPacedDurationSec,
   reusableAutoMixAiSlotCount,
 } from "./estimate";
 import { mediaStateFromJobPoll, previewMediaStateAfterVideoError } from "./ExpiredPreviewView";
@@ -128,7 +129,7 @@ export type SubmitResult = {
   ok: boolean;
   message?: string;
   warning?: string;
-  code?: ProviderErrorCode;
+  code?: ProviderErrorCode | "render_receipt_changed";
   provider?: string;
   actions?: HeygenProviderAction[];
   missingKey?: RequiredKeyType;
@@ -429,7 +430,7 @@ export function useV2Job(p: V2Project) {
       ? p.clipDurationSec
       : isStoryRealMoments
         ? storyPlannedSec
-        : estimateClipSecV2(p.mode === "upload" ? "" : p.script, p.ttsSpeed);
+        : estimateScriptPacedDurationSec(p.mode === "upload" ? "" : p.script, { ttsSpeed: p.ttsSpeed });
     const quotedTargetClipCount = p.mode === "upload" && p.clipDurationSec > 0
       ? estimatedCutawayPieceCount(p.targetClipCount, p.clipDurationSec * 1_000)
       : p.targetClipCount;
@@ -611,7 +612,11 @@ export function useV2Job(p: V2Project) {
             message: quota
               ? quotaExceededText(quota, fallback)
               : apiErrorMessage(d, fallback),
-            code: isProviderErrorCode(d?.code) ? d.code : undefined,
+            code: isProviderErrorCode(d?.code)
+              ? d.code
+              : errorCode === "render_receipt_changed"
+                ? "render_receipt_changed"
+                : undefined,
             provider: typeof d?.provider === "string" ? d.provider : undefined,
             actions: Array.isArray(d?.actions) ? d.actions.filter(isHeygenProviderAction) : undefined,
             missingKey: mapMissingKey(d?.missingKey),

@@ -1,6 +1,8 @@
 import { cleanScriptLine } from "../_lib/preprocess-script";
 import { planAutoMixSources } from "@/lib/automix-plan";
 import { estimatedCutawayPieceCount } from "@/lib/cutaway-plan";
+import { minutesFromSeconds } from "@/lib/minute-round";
+import { estimatePacedDurationSeconds } from "@/lib/tts-pace";
 
 /** b-roll window length (วิ/ช่วง) — SAME knob the real window planner reads
  *  (video-editor/page.tsx:56, mcp/orchestrator.ts). Default 4. Keeping the estimator on
@@ -36,6 +38,33 @@ export function estimateClipSecV2(text: string, ttsSpeed?: number): number {
     return baseSec / (Math.round(ttsSpeed * 1000) / 1000);
   }
   return baseSec;
+}
+
+/**
+ * Canonical paced script duration (seconds) shared by RenderReceiptDialog, useV2Job,
+ * and POST /api/videos/jobs so client disclosures and server metering agree to 0.01s.
+ */
+export function estimateScriptPacedDurationSec(
+  script: string,
+  options?: { ttsSpeed?: number | null; targetDurationSec?: number | null },
+): number {
+  const rawSec = estimateClipSecV2(typeof script === "string" ? script.trim() : "");
+  if (!(rawSec > 0)) return 0;
+  return estimatePacedDurationSeconds(rawSec, {
+    ttsSpeed: options?.ttsSpeed,
+    targetDurationSec: options?.targetDurationSec,
+  }).durationSeconds;
+}
+
+/**
+ * Canonical metered minutes for script mode — converts paced float seconds directly via
+ * minutesFromSeconds (nearest minute, min 1) without premature whole-second rounding.
+ */
+export function estimateScriptMeteredMinutes(
+  script: string,
+  options?: { ttsSpeed?: number | null; targetDurationSec?: number | null },
+): number {
+  return minutesFromSeconds(estimateScriptPacedDurationSec(script, options));
 }
 
 /** จำนวน "คำ" โดยประมาณ (ไทย ≈ 4 ตัวอักษร/คำ) จากข้อความที่ clean แล้ว */

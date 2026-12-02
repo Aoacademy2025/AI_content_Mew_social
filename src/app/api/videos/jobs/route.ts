@@ -8,7 +8,7 @@ import {
   VIDEO_JOB_INFLIGHT_STATUSES,
 } from "@/lib/mcp/video-job";
 import { minutesFromSeconds } from "@/lib/minute-limits";
-import { estimateClipSecV2 } from "@/app/(dashboard)/video-editor/_v2/estimate";
+import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_v2/estimate";
 import { avatarFullDurationViolation } from "@/lib/avatar-duration";
 import { checkClipQuota } from "@/lib/usage-limits";
 import { resolveGeminiKey, KeyRequiredError } from "@/lib/gemini-key";
@@ -103,7 +103,6 @@ import { requiresFirstClipScript } from "@/lib/first-clip-path";
 import { resolveManagedStockAccess } from "@/lib/managed-stock.server";
 import { isReservedMcpChainIdempotencyKey } from "@/lib/mcp/chain-key";
 import {
-  estimatePacedDurationSeconds,
   TARGET_DURATION_SEC_MAX,
   TTS_SPEED_MAX,
   TARGET_DURATION_SEC_MIN,
@@ -486,24 +485,16 @@ export async function POST(req: Request) {
           ),
         )
       : 0;
-    const rawEstimatedScriptDurationSec = uploadMode
+    const pacedScriptDurationSec = uploadMode
       ? 0
       : storyRealMomentsMode
         ? storyPlannedDurationSec
-        : estimateClipSecV2(script);
+        : estimateScriptPacedDurationSec(script, { ttsSpeed, targetDurationSec });
     const estimatedScriptDurationSec = uploadMode
       ? 0
       : storyRealMomentsMode
         ? storyPlannedDurationSec
-        : Math.max(
-            1,
-            Math.round(
-              estimatePacedDurationSeconds(rawEstimatedScriptDurationSec, {
-                ttsSpeed,
-                targetDurationSec,
-              }).durationSeconds,
-            ),
-          );
+        : Math.max(1, Math.round(pacedScriptDurationSec));
     const avatarModeRaw = !uploadMode && typeof body.avatarMode === "string" && AVATAR_MODES.has(body.avatarMode)
       ? body.avatarMode
       : undefined;
@@ -546,7 +537,9 @@ export async function POST(req: Request) {
     }
     const serverEstimatedMinutes = uploadMode
       ? (hasConfirmedReceipt ? receiptMinutes : 1)
-      : minutesFromSeconds(estimatedScriptDurationSec);
+      : storyRealMomentsMode
+        ? minutesFromSeconds(storyPlannedDurationSec)
+        : minutesFromSeconds(pacedScriptDurationSec);
     if (!uploadMode && hasConfirmedReceipt && receiptMinutes !== serverEstimatedMinutes) {
       return NextResponse.json(
         { error: "render_receipt_changed", message: "ประมาณการคลิปเปลี่ยนแล้ว กรุณาตรวจและยืนยันอีกครั้ง" },
