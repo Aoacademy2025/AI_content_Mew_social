@@ -10,7 +10,13 @@ import {
   isSupportedBrollFps,
 } from "@/lib/broll-coverage";
 import { buildPlaceholderBgVideos, withAssetMetadata } from "@/lib/broll-placeholders";
+import { dedupeBrollBgVideos } from "@/lib/broll-windows";
 import { buildKeywordPopups } from "@/lib/keyword-popups";
+import {
+  buildMotionBrollUri,
+  planMotionSceneForWindow,
+  resolveMotionBrandCiFromPalette,
+} from "@/lib/motion-broll-catalog";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 
 export const maxDuration = 120; // 2 min â€” 100+ captions config generation
@@ -725,9 +731,40 @@ export async function POST(req: Request) {
   }
   // HERO-44: with auto B-roll off the planned windows survive as empty slots the customer
   // fills in the editor. No windows (legacy callers) still means an empty timeline.
-  bgVideos = brollDisabled
+  const rawCoveredSegments = brollDisabled
     ? buildPlaceholderBgVideos(brollWindows, audioDurationSec)
     : coverage.segments;
+  bgVideos = !brollDisabled && process.env.DEDUPE_CLIP_BROLL !== "0"
+    ? dedupeBrollBgVideos(rawCoveredSegments, validStocks, {
+        fps,
+        allowMotionFallback: process.env.BROLL_DEDUPE_MOTION_FALLBACK === "1",
+        synthesizeMotionFallback: (seg, idx, total) => {
+          const midMs = ((seg.start + seg.end) / 2) * 1000;
+          const overlappingCap = popupCaptions.find((c) => c.endMs > seg.start * 1000 && c.startMs < seg.end * 1000)
+            ?? popupCaptions.find((c) => Math.abs((c.startMs + c.endMs) / 2 - midMs) < 3000);
+          const brandCi = resolveMotionBrandCiFromPalette({
+            themeId: "hyperframe-kinetic",
+            palette: backgroundColors,
+            fontFamily,
+            accentColor,
+          });
+          const planned = planMotionSceneForWindow({
+            themeId: "hyperframe-kinetic",
+            windowIndex: idx,
+            totalWindows: total,
+            spokenText: overlappingCap?.text || seg.keyword || scenes[0] || "",
+            brandCi,
+          });
+          return {
+            ...seg,
+            src: buildMotionBrollUri(planned.templateId),
+            provider: "motion" as const,
+            brollEnabled: true,
+            motionTemplate: planned,
+          };
+        },
+      })
+    : rawCoveredSegments;
   await recordTelemetryEvent(authUser.id, {
     name: "broll_config_coverage",
     category: "performance",

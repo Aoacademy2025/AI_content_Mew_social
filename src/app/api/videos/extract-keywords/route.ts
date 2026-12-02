@@ -20,7 +20,9 @@ import {
   applyBrollPreferenceToSearchQueries,
   appendBrollPreferenceToDirection,
   augmentRelevanceSpecWithBrollPreference,
+  augmentRelevanceSpecWithCulturalContext,
   brollPreferencePromptBlock,
+  inferCulturalBrollContext,
   normalizeBrollRegionPreference,
   normalizeBrollVisualStyle,
   type ApplyQueryOptions,
@@ -281,10 +283,13 @@ export async function POST(req: Request) {
   };
   const preferenceBlock = brollPreferencePromptBlock(brollPreference);
   const preferenceRegion = normalizeBrollRegionPreference(brollRegionPreference);
-  const rawScriptAndScenes = `${typeof script === "string" ? script : ""} ${Array.isArray(scenes) ? scenes.join(" ") : ""}`;
-  const autoThaiContextHint = !preferenceRegion && /[\u0E00-\u0E7F]{4,}/.test(rawScriptAndScenes)
-    ? "THAI NARRATION CONTEXT: The spoken script is in Thai. Unless the script explicitly names a Western/foreign country, prefer Asian, Southeast Asian, or culturally neutral environments when people, homes, markets, money, or city streets appear; avoid defaulting to US dollar bills or Western-only street scenes."
-    : "";
+  const culturalContext = inferCulturalBrollContext({
+    script: typeof script === "string" ? script : null,
+    scenes: Array.isArray(scenes) ? scenes : undefined,
+    explicitRegion: brollRegionPreference,
+    stockMood,
+  });
+  const autoThaiContextHint = culturalContext.active ? culturalContext.promptInstruction : "";
   // A pinned Stock Mood replaces the legacy style outright, so the no-op log
   // must not keep naming a style that had no effect on a single query.
   const preferenceStyle = stockMood ? undefined : normalizeBrollVisualStyle(brollVisualStyle);
@@ -461,7 +466,10 @@ Script: ${fullScript.slice(0, 1500)}`;
       }
     }
     visualDirection = appendBrollPreferenceToDirection(visualDirection, brollPreference);
-    relevanceSpec = augmentRelevanceSpecWithBrollPreference(relevanceSpec, brollPreference);
+    relevanceSpec = augmentRelevanceSpecWithCulturalContext(
+      augmentRelevanceSpecWithBrollPreference(relevanceSpec, brollPreference),
+      culturalContext,
+    );
 
     const BATCH_SIZE = 15;
     const batches: string[][] = [];
@@ -480,8 +488,8 @@ Script: ${fullScript.slice(0, 1500)}`;
       if (b > 0) await new Promise(r => setTimeout(r, 5000));
 
       const directionBlock = visualDirection
-        ? `\n═══ VISUAL DIRECTION (apply to ALL queries) ═══\n${visualDirection}\n${contentProfilePromptBlock(contentProfile)}\n═══ END DIRECTION ═══\n`
-        : `\n═══ CONTENT PROFILE (apply to ALL queries) ═══\n${contentProfilePromptBlock(contentProfile)}\n═══ END CONTENT PROFILE ═══\n`;
+        ? `\n═══ VISUAL DIRECTION (apply to ALL queries) ═══\n${visualDirection}\n${contentProfilePromptBlock(contentProfile)}${autoThaiContextHint ? `\n${autoThaiContextHint}` : ""}\n═══ END DIRECTION ═══\n`
+        : `\n═══ CONTENT PROFILE (apply to ALL queries) ═══\n${contentProfilePromptBlock(contentProfile)}${autoThaiContextHint ? `\n${autoThaiContextHint}` : ""}\n═══ END CONTENT PROFILE ═══\n`;
 
       const prompt = `You are a Visual Director and B-roll Editor for short-form video (TikTok/Reels).
 
@@ -672,7 +680,7 @@ ${batch.map((s, i) => `${b * BATCH_SIZE + i + 1}. ${s}`).join("\n")}`;
   "safeFallbackQueries": ["<6-10 English Pexels search phrases, 2-5 words each, on-topic, filmable, no names/brands>"]
 }
 Ground the topic literally (a script about drones → drone/quadcopter/aerial, NOT generic tech). avoidConcepts come from THIS script's topic, not a fixed category.
-${preferenceBlock ? `\n${preferenceBlock}` : ""}
+${preferenceBlock ? `\n${preferenceBlock}` : ""}${autoThaiContextHint ? `\n${autoThaiContextHint}` : ""}
 
 Script: ${cleanScript.slice(0, 1500)}`;
     const raw = (await callLLM(analysisPrompt, 400, false)).trim();
@@ -686,11 +694,14 @@ Script: ${cleanScript.slice(0, 1500)}`;
     useHeuristicFallback = Boolean(heuristicFallbackReason);
   }
   visualDirection = appendBrollPreferenceToDirection(visualDirection, brollPreference);
-  relevanceSpec = augmentRelevanceSpecWithBrollPreference(relevanceSpec, brollPreference);
+  relevanceSpec = augmentRelevanceSpecWithCulturalContext(
+    augmentRelevanceSpecWithBrollPreference(relevanceSpec, brollPreference),
+    culturalContext,
+  );
 
   const directionBlock = visualDirection
-    ? `\n═══ VISUAL DIRECTION ═══\n${visualDirection}\n${contentProfilePromptBlock(contentProfile)}\n═══ END DIRECTION ═══\n`
-    : `\n═══ CONTENT PROFILE ═══\n${contentProfilePromptBlock(contentProfile)}\n═══ END CONTENT PROFILE ═══\n`;
+    ? `\n═══ VISUAL DIRECTION ═══\n${visualDirection}\n${contentProfilePromptBlock(contentProfile)}${autoThaiContextHint ? `\n${autoThaiContextHint}` : ""}\n═══ END DIRECTION ═══\n`
+    : `\n═══ CONTENT PROFILE ═══\n${contentProfilePromptBlock(contentProfile)}${autoThaiContextHint ? `\n${autoThaiContextHint}` : ""}\n═══ END CONTENT PROFILE ═══\n`;
 
   // ── โหมดกำหนดจำนวนคลิปเอง: ให้ LLM สร้าง keyword หลากหลายไม่ซ้ำตามจำนวนที่ตั้ง ──
   // ไม่ผูกกับ scenes — แตกหัวข้อจาก script เป็น N มุมที่ต่างกัน (เช่น script เรื่องเดียว
@@ -704,7 +715,7 @@ Script: ${cleanScript.slice(0, 1500)}`;
 ═══ FULL SCRIPT ═══
 ${cleanScript}
 ═══ END SCRIPT ═══
-${alignedWindowsBlock}${directionBlock}${autoThaiContextHint ? `${autoThaiContextHint}\n` : ""}
+${alignedWindowsBlock}${directionBlock}
 Generate EXACTLY ${manualClips} Pexels stock search queries that together illustrate this script.${sceneList.length === manualClips ? ` Match query i (1..${manualClips}) directly to [Window i]'s spoken meaning in exact chronological order.` : ""}
 Even if the script focuses on one topic, break it into ${manualClips} DISTINCT visual angles
 (wide shot, close-up detail, people, environment, action, result, metaphor…).

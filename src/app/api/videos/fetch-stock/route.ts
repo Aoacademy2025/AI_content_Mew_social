@@ -12,6 +12,7 @@ import { geminiGenerateText, geminiGenerateVision } from "@/lib/gemini";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 import {
   capManagedQueriesForKeyword,
+  MANAGED_STOCK_MAX_QUERIES_PER_JOB,
   ManagedStockJobBudget,
   shouldQueryPexelsAfterPixabay,
   type ManagedStockProvider,
@@ -65,6 +66,7 @@ import {
 } from "@/lib/kie-image-guards";
 import { aiGenPieceCount } from "@/lib/broll-even-split";
 import { selectRepresentativeItems } from "@/lib/broll-coverage";
+import { canonicalStockMediaKeys } from "@/lib/broll-windows";
 import { planHeroAiWindowGeneration } from "@/lib/hero-ai-broll";
 import {
   buildHeroImagePrompt,
@@ -81,8 +83,11 @@ import {
 import { parseAutoMixWeights } from "@/lib/automix-weights";
 import {
   applyBrollPreferenceToSearchQueries,
+  augmentRelevanceTermsWithCulturalContext,
   brollPreferenceCacheVariant,
   brollPreferenceInstruction,
+  expandQueriesWithCulturalContext,
+  inferCulturalBrollContext,
   type ApplyQueryOptions,
   type BrollPreferenceInput,
 } from "@/lib/broll-preferences";
@@ -192,6 +197,7 @@ const HERO_IMAGE_SCENE_RETRY_MAX = readIntEnv(
   8,
 );
 const PER_SUBTITLE_DOWNLOAD_LIMIT = readIntEnv("STOCK_PER_SUBTITLE_DOWNLOAD_LIMIT", 36, 6, 120);
+const WINDOW_MODE_DOWNLOAD_LIMIT = readIntEnv("STOCK_WINDOW_DOWNLOAD_LIMIT", 90, 36, 160);
 
 type StockProvider = "pexels" | "pixabay";
 
@@ -1150,9 +1156,18 @@ async function handleFetchStock(req: Request) {
   );
 
   const RANK_DISTRUST_PCT = readIntEnv("MCP_RANK_DISTRUST_PCT", 80, 50, 100);
+  const culturalContext = inferCulturalBrollContext({
+    script: typeof fullScript === "string" ? fullScript : null,
+    scenes: Array.isArray(subtitleTexts) ? subtitleTexts : undefined,
+    explicitRegion: brollRegionPreference,
+    stockMood,
+  });
   const relSpec: RelevanceSpec | null = relevanceSpec ?? null;
-  const relTerms: RelevanceTerms = relSpec ? specToTerms(relSpec) : profileToTerms(resolvedContentProfile);
-  console.log(`[fetch-stock] relevance source=${relSpec ? "spec" : "profile"} domain="${relTerms.domainLabel}" +${relTerms.positive.length}/-${relTerms.avoid.length}`);
+  const baseRelTerms: RelevanceTerms = relSpec ? specToTerms(relSpec) : profileToTerms(resolvedContentProfile);
+  const relTerms: RelevanceTerms = augmentRelevanceTermsWithCulturalContext(baseRelTerms, culturalContext);
+  const effectivePreferenceInstruction = preferenceInstruction
+    || (culturalContext.active ? culturalContext.rankerInstruction : "");
+  console.log(`[fetch-stock] relevance source=${relSpec ? "spec" : "profile"} domain="${relTerms.domainLabel}" locale="${culturalContext.active ? culturalContext.locale : "none"}" +${relTerms.positive.length}/-${relTerms.avoid.length}`);
 
   const resolvedKieModel: KieImageModel = isKieImageModel(kieModel) ? kieModel : DEFAULT_KIE_IMAGE_MODEL;
 
@@ -1592,11 +1607,14 @@ async function handleFetchStock(req: Request) {
   const isPerSubtitleMode = perSubtitleFlag ||
     subtitleCountMatchesKeywords ||
     (overrideClipCount > 0 && overrideClipCount === keywords.length);
+  const effectivePerItemDownloadLimit = brollWindowMode
+    ? Math.max(PER_SUBTITLE_DOWNLOAD_LIMIT, WINDOW_MODE_DOWNLOAD_LIMIT)
+    : PER_SUBTITLE_DOWNLOAD_LIMIT;
   const downloadClipLimit = isPerSubtitleMode
     ? Math.max(1, Math.min(
         keywords.length,
         overrideClipCount > 0 ? overrideClipCount : subtitleCount || keywords.length,
-        PER_SUBTITLE_DOWNLOAD_LIMIT,
+        effectivePerItemDownloadLimit,
       ))
     : cappedClipsNeeded;
   const clipsPerKeyword = keywords.length > 0
@@ -3147,6 +3165,41 @@ async function handleFetchStock(req: Request) {
   }
 
   const usedIds = new Set<number>();
+  const usedCanonicalStockKeys = new Set<string>();
+  const inRequestSearchMemo = new Map<
+    string,
+    Promise<{ pexelsVideos: PexelsVideo[]; pixabayVideos: PixabayVideo[] }>
+  >();
+
+  function isCandidateAlreadyUsed(candidate: {
+    provider?: string;
+    id: number;
+    link: string;
+  }): boolean {
+    if (usedIds.has(candidate.id)) return true;
+    const keys = canonicalStockMediaKeys({
+      provider: candidate.provider,
+      id: candidate.id,
+      url: candidate.link,
+    });
+    return keys.some((key) => usedCanonicalStockKeys.has(key));
+  }
+
+  function markCandidateUsed(candidate: {
+    provider?: string;
+    id: number;
+    link: string;
+  }): void {
+    usedIds.add(candidate.id);
+    for (const key of canonicalStockMediaKeys({
+      provider: candidate.provider,
+      id: candidate.id,
+      url: candidate.link,
+    })) {
+      usedCanonicalStockKeys.add(key);
+    }
+  }
+
   // eslint-disable-next-line prefer-const
   let stockProviderError = null as ProviderError | null; // จับ invalid_key ไว้รายงานตอนท้าย — เดิมถูกกลืนเงียบ
 
@@ -3163,58 +3216,76 @@ async function handleFetchStock(req: Request) {
    * Managed (#297) — Pixabay FIRST (100 req/min, no monthly cap, 24h-cache
    * mandated by its ToS); Pexels is only asked when Pixabay came back with fewer
    * than 3 candidates, because Pexels is the scarce quota (200/h, 20k/month).
+   *
+   * Memoized within one request so shared/representative queries never spend a
+   * second Pexels/Pixabay search call while still handing every window the full
+   * ranked candidate list to pick distinct runner-up clips from.
    */
   async function searchStockProvidersForQuery(
     query: string,
     perPage: number,
   ): Promise<{ pexelsVideos: PexelsVideo[]; pixabayVideos: PixabayVideo[] }> {
-    if (!usesManagedStock) {
-      const [pexelsRaw, pixabayRaw] = await Promise.allSettled([
-        canUsePexels
-          ? searchPexels(query, pexelsKey!, 3, perPage)
-          : Promise.resolve([] as PexelsVideo[]),
-        canUsePixabay
-          ? searchPixabay(query, pixabayKey!, 5, perPage)
-          : Promise.resolve([] as PixabayVideo[]),
-      ]);
-      for (const settled of [pexelsRaw, pixabayRaw]) {
-        if (settled.status === "rejected") noteStockProviderError(settled.reason);
-      }
-      return {
-        pexelsVideos: pexelsRaw.status === "fulfilled" ? pexelsRaw.value : [],
-        pixabayVideos: pixabayRaw.status === "fulfilled" ? pixabayRaw.value : [],
-      };
-    }
+    const memoKey = `${query.trim().toLowerCase().replace(/\s+/g, " ")}|${perPage}`;
+    const existing = inRequestSearchMemo.get(memoKey);
+    if (existing) return existing;
 
-    let pixabayVideos: PixabayVideo[] = [];
-    if (canUsePixabay) {
-      try {
-        pixabayVideos = await managedProviderSearch<PixabayVideo>(
-          "pixabay",
-          { query, perPage, minDuration: 5 },
-          () => searchPixabay(query, pixabayKey!, 5, perPage),
-        );
-      } catch (err) {
-        if (err instanceof VideoBudgetHoldError) throw err;
-        noteStockProviderError(err);
+    const promise = (async () => {
+      if (!usesManagedStock) {
+        const [pexelsRaw, pixabayRaw] = await Promise.allSettled([
+          canUsePexels
+            ? searchPexels(query, pexelsKey!, 3, perPage)
+            : Promise.resolve([] as PexelsVideo[]),
+          canUsePixabay
+            ? searchPixabay(query, pixabayKey!, 5, perPage)
+            : Promise.resolve([] as PixabayVideo[]),
+        ]);
+        for (const settled of [pexelsRaw, pixabayRaw]) {
+          if (settled.status === "rejected") noteStockProviderError(settled.reason);
+        }
+        return {
+          pexelsVideos: pexelsRaw.status === "fulfilled" ? pexelsRaw.value : [],
+          pixabayVideos: pixabayRaw.status === "fulfilled" ? pixabayRaw.value : [],
+        };
       }
-    }
 
-    let pexelsVideos: PexelsVideo[] = [];
-    if (canUsePexels && shouldQueryPexelsAfterPixabay(pixabayVideos.length)) {
-      try {
-        pexelsVideos = await managedProviderSearch<PexelsVideo>(
-          "pexels",
-          { query, perPage, minDuration: 3 },
-          () => searchPexels(query, pexelsKey!, 3, perPage),
-        );
-      } catch (err) {
-        if (err instanceof VideoBudgetHoldError) throw err;
-        noteStockProviderError(err);
+      let pixabayVideos: PixabayVideo[] = [];
+      if (canUsePixabay) {
+        try {
+          pixabayVideos = await managedProviderSearch<PixabayVideo>(
+            "pixabay",
+            { query, perPage, minDuration: 5 },
+            () => searchPixabay(query, pixabayKey!, 5, perPage),
+          );
+        } catch (err) {
+          if (err instanceof VideoBudgetHoldError) throw err;
+          noteStockProviderError(err);
+        }
       }
-    }
 
-    return { pexelsVideos, pixabayVideos };
+      let pexelsVideos: PexelsVideo[] = [];
+      if (canUsePexels && shouldQueryPexelsAfterPixabay(pixabayVideos.length)) {
+        try {
+          pexelsVideos = await managedProviderSearch<PexelsVideo>(
+            "pexels",
+            { query, perPage, minDuration: 3 },
+            () => searchPexels(query, pexelsKey!, 3, perPage),
+          );
+        } catch (err) {
+          if (err instanceof VideoBudgetHoldError) throw err;
+          noteStockProviderError(err);
+        }
+      }
+
+      return { pexelsVideos, pixabayVideos };
+    })();
+
+    inRequestSearchMemo.set(memoKey, promise);
+    try {
+      return await promise;
+    } catch (err) {
+      inRequestSearchMemo.delete(memoKey);
+      throw err;
+    }
   }
 
   async function searchCandidatesForQuery(
@@ -3268,7 +3339,7 @@ async function handleFetchStock(req: Request) {
   }
 
   function addFoundClip(candidate: CandidateVideo, selectionReason: string, relevanceScore = 0): FoundVideo {
-    usedIds.add(candidate.id);
+    markCandidateUsed(candidate);
     return {
       keyword: candidate.keyword,
       sourceIndex: candidate.sourceIndex,
@@ -3309,7 +3380,7 @@ async function handleFetchStock(req: Request) {
         stockTelemetry.candidateRejectedCount += fallbackCandidates.length - ordered.length;
         for (const fit of ordered) {
           const candidate = fallbackCandidates[fit.index];
-          if (!candidate || usedIds.has(candidate.id)) continue;
+          if (!candidate || isCandidateAlreadyUsed(candidate)) continue;
           stockTelemetry.profileFallbackUsedCount++;
           return addFoundClip(candidate, `${reason}:profile-fallback:${query}`, fit.score);
         }
@@ -3349,90 +3420,154 @@ async function handleFetchStock(req: Request) {
 
   // ── Search phase — try keyword alternatives in order until candidates found ──
   const searchPhaseStartedAt = Date.now();
-  const candidatesByKeyword: CandidateVideo[][] = await mapWithConcurrency(
-    keywords,
-    SEARCH_CONCURRENCY,
-    async (keyword, ki): Promise<CandidateVideo[]> => {
-      // Build list of queries to try: alternatives first, then broad fallbacks
-      const alts = keywordAlternatives?.[ki] ?? [];
-      const allQueriesToTry = [
-        // primary: the scene's own query and its alternatives carry the style
-        ...withBrollPreference([...alts.filter(Boolean), keyword], { role: "primary" }),
-        // fallback: the widened 2-word / 1-word retries exist to BROADEN the
-        // search when the primaries found nothing — keep them style-free.
-        ...withBrollPreference([
-          keyword.split(" ").slice(0, 2).join(" "),
-          keyword.split(" ")[0],
-        ], { role: "fallback" }),
-      ].filter((q, idx, arr) => q && arr.indexOf(q) === idx); // deduplicate
-      // Managed key: primary + at most 2 alternates per keyword (ADR 0025 caps).
-      // BYOK keeps the full alternative ladder unchanged.
-      const queriesToTry = usesManagedStock ? capManagedQueriesForKeyword(allQueriesToTry) : allQueriesToTry;
+  const activeVideoWindowIndices = keywords
+    .map((_, idx) => idx)
+    .filter((idx) => !useAutoMix || autoMixActiveVideo.has(idx));
+  // When `N > K` windows exceed `MANAGED_STOCK_MAX_QUERIES_PER_JOB`, search `K` evenly-spaced
+  // representative windows FIRST (`selectRepresentativeItems`) so the whole timeline is covered,
+  // then search remaining windows only while budget remains; any unsearched window borrows
+  // distinct runner-up candidates (#2, #3, ...) from its nearest representative window below!
+  const representativeWindowSet = usesManagedStock && activeVideoWindowIndices.length > MANAGED_STOCK_MAX_QUERIES_PER_JOB
+    ? new Set(selectRepresentativeItems(activeVideoWindowIndices, MANAGED_STOCK_MAX_QUERIES_PER_JOB))
+    : null;
 
-      try {
-        for (const query of queriesToTry) {
-          console.log(`[fetch-stock] searching "${query}" (perPage=${basePerPage}) from ${srcLabel}`);
-          stockTelemetry.searchQueries++;
+  const searchSingleKeyword = async (keyword: string, ki: number): Promise<CandidateVideo[]> => {
+    if (useAutoMix && !autoMixActiveVideo.has(ki)) return [];
+    const alts = keywordAlternatives?.[ki] ?? [];
+    const baseQueries = [
+      // primary: the scene's own query and its alternatives carry the style
+      ...withBrollPreference([...alts.filter(Boolean), keyword], { role: "primary" }),
+      // fallback: the widened 2-word / 1-word retries exist to BROADEN the
+      // search when the primaries found nothing — keep them style-free.
+      ...withBrollPreference([
+        keyword.split(" ").slice(0, 2).join(" "),
+        keyword.split(" ")[0],
+      ], { role: "fallback" }),
+    ].filter((q, idx, arr) => q && arr.indexOf(q) === idx);
+    // HERO-126: when region is "auto" and cultural locale context is inferred,
+    // prepend 1 localized query variant while ALWAYS retaining the unmodified
+    // <baseQuery> immediately behind it at index 1 (inside capManagedQueriesForKeyword).
+    const allQueriesToTry = culturalContext.active
+      ? expandQueriesWithCulturalContext(baseQueries, culturalContext, {
+          sceneText: Array.isArray(subtitleTexts) ? subtitleTexts[ki] : undefined,
+        })
+      : baseQueries;
+    // Managed key: primary + at most 2 alternates per keyword (ADR 0025 caps).
+    // BYOK keeps the full alternative ladder unchanged.
+    const queriesToTry = usesManagedStock ? capManagedQueriesForKeyword(allQueriesToTry) : allQueriesToTry;
 
-          const { pexelsVideos, pixabayVideos } = await searchStockProvidersForQuery(query, basePerPage);
-          stockTelemetry.pexelsCandidates += pexelsVideos.length;
-          stockTelemetry.pixabayCandidates += pixabayVideos.length;
+    try {
+      for (const query of queriesToTry) {
+        console.log(`[fetch-stock] searching "${query}" (perPage=${basePerPage}) from ${srcLabel}`);
+        stockTelemetry.searchQueries++;
 
+        const { pexelsVideos, pixabayVideos } = await searchStockProvidersForQuery(query, basePerPage);
+        stockTelemetry.pexelsCandidates += pexelsVideos.length;
+        stockTelemetry.pixabayCandidates += pixabayVideos.length;
+
+        const candidates: CandidateVideo[] = [];
+        for (const v of pexelsVideos) {
+          const file = pickBestFile(v);
+          if (!file) continue;
+          const title = slugToTitle(v.url ?? "");
+          candidates.push({ keyword, sourceIndex: ki, id: v.id, duration: v.duration, link: file.link, width: file.width, height: file.height, title, query, provider: "pexels", ...(v.image ? { thumb: v.image } : {}) });
+        }
+        for (const pv of pixabayVideos) {
+          // Use Pixabay tags as title for LLM ranking — much more descriptive than query alone
+          const pbTitle = pv.tags ? pv.tags.split(",").slice(0, 6).map((t: string) => t.trim()).join(" ") : query;
+          candidates.push({ keyword, sourceIndex: ki, id: pv.id + 9_000_000, duration: pv.duration, link: pv.videoUrl, width: pv.width, height: pv.height, title: pbTitle, query, provider: "pixabay", ...(pv.thumb ? { thumb: pv.thumb } : {}) });
+        }
+
+        if (candidates.length > 0) {
+          stockTelemetry.searchCandidatesTotal += candidates.length;
+          stockTelemetry.keywordsWithCandidates++;
+          console.log(`[fetch-stock] "${query}": ${candidates.length} candidates (used alt ${queriesToTry.indexOf(query) + 1}/${queriesToTry.length})`);
+          return candidates;
+        }
+      }
+
+      // Last resort: try page 2 of the first query for fresh IDs.
+      // Never on the managed key — page 2 is an extra call against the scarcest
+      // quota for the least likely win (ADR 0025 caps).
+      if (!usesManagedStock && canUsePexels && queriesToTry[0]) {
+        try {
+          const page2 = await searchPexels(queriesToTry[0], pexelsKey!, 3, basePerPage, 2);
           const candidates: CandidateVideo[] = [];
-          for (const v of pexelsVideos) {
+          stockTelemetry.searchQueries++;
+          stockTelemetry.pexelsCandidates += page2.length;
+          for (const v of page2) {
             const file = pickBestFile(v);
             if (!file) continue;
-            const title = slugToTitle(v.url ?? "");
-            candidates.push({ keyword, sourceIndex: ki, id: v.id, duration: v.duration, link: file.link, width: file.width, height: file.height, title, query, provider: "pexels", ...(v.image ? { thumb: v.image } : {}) });
+            candidates.push({ keyword, sourceIndex: ki, id: v.id, duration: v.duration, link: file.link, width: file.width, height: file.height, title: slugToTitle(v.url ?? ""), query: queriesToTry[0], provider: "pexels", ...(v.image ? { thumb: v.image } : {}) });
           }
-          for (const pv of pixabayVideos) {
-            // Use Pixabay tags as title for LLM ranking — much more descriptive than query alone
-            const pbTitle = pv.tags ? pv.tags.split(",").slice(0, 6).map((t: string) => t.trim()).join(" ") : query;
-            candidates.push({ keyword, sourceIndex: ki, id: pv.id + 9_000_000, duration: pv.duration, link: pv.videoUrl, width: pv.width, height: pv.height, title: pbTitle, query, provider: "pixabay", ...(pv.thumb ? { thumb: pv.thumb } : {}) });
-          }
-
           if (candidates.length > 0) {
             stockTelemetry.searchCandidatesTotal += candidates.length;
             stockTelemetry.keywordsWithCandidates++;
-            console.log(`[fetch-stock] "${query}": ${candidates.length} candidates (used alt ${queriesToTry.indexOf(query) + 1}/${queriesToTry.length})`);
+            stockTelemetry.page2CandidateHits += candidates.length;
+            console.log(`[fetch-stock] "${keyword}": ${candidates.length} candidates from page 2`);
             return candidates;
           }
-        }
+        } catch {}
+      }
+      console.warn(`[fetch-stock] "${keyword}": no candidates found after ${queriesToTry.length} queries + page2`);
+      stockTelemetry.noCandidateKeywords++;
+      return [];
+    } catch (err) {
+      if (err instanceof VideoBudgetHoldError) throw err;
+      console.error(`[fetch-stock] error for "${keyword}":`, err);
+      stockTelemetry.noCandidateKeywords++;
+      return [];
+    }
+  };
 
-        // Last resort: try page 2 of the first query for fresh IDs.
-        // Never on the managed key — page 2 is an extra call against the scarcest
-        // quota for the least likely win (ADR 0025 caps).
-        if (!usesManagedStock && canUsePexels && queriesToTry[0]) {
-          try {
-            const page2 = await searchPexels(queriesToTry[0], pexelsKey!, 3, basePerPage, 2);
-            const candidates: CandidateVideo[] = [];
-            stockTelemetry.searchQueries++;
-            stockTelemetry.pexelsCandidates += page2.length;
-            for (const v of page2) {
-              const file = pickBestFile(v);
-              if (!file) continue;
-              candidates.push({ keyword, sourceIndex: ki, id: v.id, duration: v.duration, link: file.link, width: file.width, height: file.height, title: slugToTitle(v.url ?? ""), query: queriesToTry[0], provider: "pexels", ...(v.image ? { thumb: v.image } : {}) });
-            }
-            if (candidates.length > 0) {
-              stockTelemetry.searchCandidatesTotal += candidates.length;
-              stockTelemetry.keywordsWithCandidates++;
-              stockTelemetry.page2CandidateHits += candidates.length;
-              console.log(`[fetch-stock] "${keyword}": ${candidates.length} candidates from page 2`);
-              return candidates;
-            }
-          } catch {}
-        }
-        console.warn(`[fetch-stock] "${keyword}": no candidates found after ${queriesToTry.length} queries + page2`);
-        stockTelemetry.noCandidateKeywords++;
-        return [];
-      } catch (err) {
-        if (err instanceof VideoBudgetHoldError) throw err;
-        console.error(`[fetch-stock] error for "${keyword}":`, err);
-        stockTelemetry.noCandidateKeywords++;
-        return [];
+  const candidatesByKeyword: CandidateVideo[][] = Array.from({ length: keywords.length }, () => []);
+  if (representativeWindowSet) {
+    const repList = activeVideoWindowIndices.filter((ki) => representativeWindowSet.has(ki));
+    const nonRepList = activeVideoWindowIndices.filter((ki) => !representativeWindowSet.has(ki));
+    await mapWithConcurrency(repList, SEARCH_CONCURRENCY, async (ki) => {
+      candidatesByKeyword[ki] = await searchSingleKeyword(keywords[ki] ?? "", ki);
+    });
+    if (!managedBudget?.exhausted && nonRepList.length > 0) {
+      await mapWithConcurrency(nonRepList, SEARCH_CONCURRENCY, async (ki) => {
+        if (managedBudget?.exhausted) return;
+        candidatesByKeyword[ki] = await searchSingleKeyword(keywords[ki] ?? "", ki);
+      });
+    }
+  } else {
+    const fetchedAll = await mapWithConcurrency(
+      keywords,
+      SEARCH_CONCURRENCY,
+      (keyword, ki) => searchSingleKeyword(keyword, ki),
+    );
+    for (let ki = 0; ki < fetchedAll.length; ki++) {
+      candidatesByKeyword[ki] = fetchedAll[ki] ?? [];
+    }
+  }
+
+  // HERO-126: When `selectRepresentativeItems` mapped `K < N` representative queries across
+  // `N` windows (or a window's query returned 0 hits while neighboring representative windows
+  // have deep 15–25 candidate pools), share the nearest representative window's ALREADY-FETCHED
+  // candidate list (re-tagged with `sourceIndex: ki`) at ZERO extra search API cost! Combined
+  // with `usedCanonicalStockKeys` below, each window receives a distinct runner-up clip (#2, #3).
+  const sharedCandidatePoolIndices = new Set<number>();
+  const populatedIndices = activeVideoWindowIndices.filter((ki) => (candidatesByKeyword[ki]?.length ?? 0) > 0);
+  if (populatedIndices.length > 0) {
+    for (const ki of activeVideoWindowIndices) {
+      if ((candidatesByKeyword[ki]?.length ?? 0) > 0) continue;
+      const nearestRepIdx = populatedIndices.reduce((best, candIdx) =>
+        Math.abs(candIdx - ki) < Math.abs(best - ki) ? candIdx : best,
+      );
+      const donorPool = candidatesByKeyword[nearestRepIdx] ?? [];
+      if (donorPool.length > 0) {
+        candidatesByKeyword[ki] = donorPool.map((cand) => ({
+          ...cand,
+          keyword: keywords[ki] ?? cand.keyword,
+          sourceIndex: ki,
+        }));
+        sharedCandidatePoolIndices.add(ki);
       }
     }
-  );
+  }
   stockTelemetry.searchPhaseMs = Date.now() - searchPhaseStartedAt;
 
   // ── LLM ranking phase (per-subtitle mode only, 1 batched call) ──
@@ -3465,7 +3600,7 @@ async function handleFetchStock(req: Request) {
       let visionDone = false;
       if (VISION_RERANK_ON) {
         try {
-          const v = await visionRerankCandidates(keywords, subtitleTexts, candidatesByKeyword, llmKey, relTerms, preferenceInstruction);
+          const v = await visionRerankCandidates(keywords, subtitleTexts, candidatesByKeyword, llmKey, relTerms, effectivePreferenceInstruction);
           const judged = v.filter((idx) => idx >= 0).length;
           if (judged > 0) {
             bestIdxByKeyword = v.map((idx, i) =>
@@ -3485,7 +3620,7 @@ async function handleFetchStock(req: Request) {
       stockTelemetry.llmRankingUsed = true;
       console.log(`[fetch-stock] LLM ranking ${keywords.length} keywords in 1 call`);
       try {
-        bestIdxByKeyword = await llmRankCandidates(keywords, subtitleTexts, candidateTitles, llmKey, visualDirection, relTerms, preferenceInstruction);
+        bestIdxByKeyword = await llmRankCandidates(keywords, subtitleTexts, candidateTitles, llmKey, visualDirection, relTerms, effectivePreferenceInstruction);
         console.log(`[fetch-stock] LLM picked indices:`, bestIdxByKeyword);
         stockTelemetry.llmRejectedCount = bestIdxByKeyword.filter((idx) => idx < 0).length;
         if (shouldDistrustRanker(bestIdxByKeyword, RANK_DISTRUST_PCT)) {
@@ -3557,13 +3692,13 @@ async function handleFetchStock(req: Request) {
 
         for (const fit of strictOrder) {
           const c = candidates[fit.index];
-          if (!c || usedIds.has(c.id)) continue;
-          found.push(addFoundClip(c, fit.index === preferred ? "llm-profile-match" : "profile-match", fit.score));
+          if (!c || isCandidateAlreadyUsed(c)) continue;
+          found.push(addFoundClip(c, sharedCandidatePoolIndices.has(ki) ? "rep-runner-up" : fit.index === preferred ? "llm-profile-match" : "profile-match", fit.score));
           picked = true;
           break; // 1 clip per subtitle
         }
 
-        if (!picked) {
+        if (!picked && !sharedCandidatePoolIndices.has(ki)) {
           const fallback = await findProfileFallbackClip(
             keyword,
             ki,
@@ -3578,7 +3713,7 @@ async function handleFetchStock(req: Request) {
         if (!picked) {
           for (const fit of neutralOrder) {
             const c = candidates[fit.index];
-            if (!c || usedIds.has(c.id)) continue;
+            if (!c || isCandidateAlreadyUsed(c)) continue;
             found.push(addFoundClip(c, "neutral-after-profile-fallback", fit.score));
             picked = true;
             break;
@@ -3587,7 +3722,7 @@ async function handleFetchStock(req: Request) {
 
         if (!picked) {
           const remaining = [...candidates]
-            .filter((candidate) => !usedIds.has(candidate.id))
+            .filter((candidate) => !isCandidateAlreadyUsed(candidate))
             .sort((a, b) => b.duration - a.duration);
           const forced = remaining[0];
           if (forced) {
@@ -3602,6 +3737,40 @@ async function handleFetchStock(req: Request) {
           found.push(fallback);
           picked = true;
         }
+      }
+
+      // Cross-window already-fetched runner-up fallback: if all candidates in `ki`'s own pool
+      // were exhausted, borrow an unused candidate from the nearest window's fetched pool at
+      // zero extra Pexels/Pixabay search API cost before ever allowing a missing/repeated slot.
+      if (!picked && populatedIndices.length > 0) {
+        const sortedDonors = [...populatedIndices].sort(
+          (left, right) => Math.abs(left - ki) - Math.abs(right - ki),
+        );
+        for (const donorIdx of sortedDonors) {
+          const donorPool = (candidatesByKeyword[donorIdx] ?? []).filter(
+            (cand) => !isCandidateAlreadyUsed(cand),
+          );
+          if (donorPool.length === 0) continue;
+          const orderedDonor = orderCandidateIndices(donorPool, -1, keyword, subtitleText, relTerms, true);
+          const bestDonor = donorPool[orderedDonor[0]?.index ?? 0];
+          if (bestDonor) {
+            found.push(
+              addFoundClip(
+                { ...bestDonor, keyword, sourceIndex: ki },
+                "cross-window-runner-up",
+                orderedDonor[0]?.score ?? 0,
+              ),
+            );
+            picked = true;
+            break;
+          }
+        }
+      }
+
+      // Absolute last resort: zero unused candidates exist anywhere in the fetched pools.
+      if (!picked && candidates[0]) {
+        found.push(addFoundClip({ ...candidates[0], keyword, sourceIndex: ki }, "exhausted-pool-reuse", 0));
+        picked = true;
       }
 
       if (!picked) console.warn(`[fetch-stock] "${keyword}": no unique clip found after profile-safe fallbacks`);
@@ -3622,7 +3791,7 @@ async function handleFetchStock(req: Request) {
         if (picked >= clipsPerKeyword) break;
         const c = candidates[fit.index];
         if (!c) continue;
-        if (usedIds.has(c.id)) continue;
+        if (isCandidateAlreadyUsed(c)) continue;
         found.push(addFoundClip(c, "normal-profile-match", fit.score));
         picked++;
       }
@@ -3641,7 +3810,7 @@ async function handleFetchStock(req: Request) {
 
       if (picked < clipsPerKeyword) {
         const remaining = [...candidates]
-          .filter((candidate) => !usedIds.has(candidate.id))
+          .filter((candidate) => !isCandidateAlreadyUsed(candidate))
           .sort((a, b) => b.duration - a.duration);
         for (const c of remaining) {
           if (picked >= clipsPerKeyword) break;
@@ -4204,7 +4373,7 @@ async function handleFetchStock(req: Request) {
   // after (downloaded later), so without sorting the timeline shows all photos/AI then all
   // video — grouped, not mixed. Re-order by the keyword's position in the script so the
   // planned video/photo/ai sequence is interleaved across the clip. Scoped to auto-mix.
-  if (useAutoMix) {
+  if (useAutoMix || brollWindowMode) {
     const kwIdx = new Map<string, number>();
     keywords.forEach((kw, i) => { if (!kwIdx.has(kw)) kwIdx.set(kw, i); });
     const kwOrder = (kw: string) => kwIdx.get(kw) ?? Number.MAX_SAFE_INTEGER;

@@ -1,4 +1,5 @@
 import type { TimedWord } from "@/lib/tts-timing";
+import type { BrollVideo } from "@/remotion/types";
 
 export type BrollWindowCaption = { startMs: number; endMs: number; text: string };
 export type BrollWindow = {
@@ -355,6 +356,30 @@ export function capFillYourselfBrollWindows(
   return result;
 }
 
+export const AUTO_BROLL_MAX_WINDOW_MS = 4_500;
+
+/**
+ * HERO-126 / HERO-67: cap automatic free Stock / AutoMix B-roll windows at `4,500ms`
+ * (scaled up to `10,000ms` when a slower Style Pack `cadenceMultiplier > 1` is pinned,
+ * e.g. `slow = 1.6 -> 7,200ms`). Reuses `capFillYourselfBrollWindows` so every split
+ * piece is whole-ms, `<= effectiveMax`, snaps to caption boundaries within `±750ms` when
+ * safe, tiles `[0, audioEnd]`, and carries its own overlapping `captionStartIdx`,
+ * `captionEndIdx`, and `text`.
+ */
+export function capAutoBrollWindows(
+  windows: BrollWindow[],
+  captions: BrollWindowCaption[],
+  options?: { maxWindowMs?: number; cadenceMultiplier?: number },
+): BrollWindow[] {
+  const baseMax = options?.maxWindowMs && options.maxWindowMs > 0
+    ? options.maxWindowMs
+    : AUTO_BROLL_MAX_WINDOW_MS;
+  const effectiveMax = options?.cadenceMultiplier && options.cadenceMultiplier > 1
+    ? Math.min(10_000, Math.round(baseMax * options.cadenceMultiplier))
+    : baseMax;
+  return capFillYourselfBrollWindows(windows, captions, effectiveMax);
+}
+
 type NarrativeAlignedBrollInput = {
   captions: BrollWindowCaption[];
   words: TimedWord[];
@@ -503,4 +528,210 @@ export function buildNarrativeAlignedBrollWindows(
       text,
     };
   });
+}
+
+// ── HERO-126: Within-clip canonical stock identity & deduplication helpers ──
+
+export function normalizeStockUrlForDedupe(rawUrl: string | undefined | null): string {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.origin.toLowerCase()}${parsed.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return (trimmed.split("?")[0]?.split("#")[0] ?? "").trim().replace(/\/+$/, "");
+  }
+}
+
+export function canonicalStockMediaKeys(input: {
+  provider?: string | null;
+  id?: number | string | null;
+  url?: string | null;
+}): string[] {
+  const keys: string[] = [];
+  const provider = typeof input.provider === "string" ? input.provider.trim().toLowerCase() : "";
+  if (provider && input.id !== undefined && input.id !== null && String(input.id).trim() !== "") {
+    let normalizedId = String(input.id).trim();
+    if (
+      provider === "pixabay"
+      && typeof input.id === "number"
+      && Number.isFinite(input.id)
+      && input.id >= 9_000_000
+      && input.id < 1_000_000_000
+    ) {
+      normalizedId = String(input.id - 9_000_000);
+    }
+    keys.push(`${provider}:${normalizedId}`);
+  }
+  const urlKey = normalizeStockUrlForDedupe(input.url);
+  if (urlKey) keys.push(`url:${urlKey}`);
+  return keys;
+}
+
+export function canonicalStockMediaKey(input: {
+  provider?: string | null;
+  id?: number | string | null;
+  url?: string | null;
+}): string {
+  return canonicalStockMediaKeys(input)[0] ?? "";
+}
+
+export type DedupeStockPoolItem = {
+  keyword: string;
+  sourceIndex?: number;
+  clipOffset?: number;
+  timelineAligned?: boolean;
+  localUrl?: string;
+  videoUrl: string;
+  duration: number;
+  title?: string;
+  query?: string;
+  provider?: BrollVideo["provider"];
+  assetMeta?: { provider?: BrollVideo["provider"] };
+  contentProfile?: string;
+  selectionReason?: string;
+  relevanceScore?: number;
+};
+
+/**
+ * HERO-126: Deduplicate repeated stock `src` occurrences across `bgVideos` windows while
+ * preserving exact timeline coverage (`[start, end]` untouched) and Fast FFmpeg eligibility:
+ * 1. Ignores hidden placeholders (`brollEnabled === false`), `timelineAligned` presenter
+ *    cutaways, `stillImage` AI/photo frames, `motion://` procedural scenes, and intentional
+ *    contiguous extends of the same source clip.
+ * 2. First swaps any duplicate occurrence to an unused playable item in `stockPool`.
+ * 3. When zero unused `stockPool` items remain (`stockPool.length > 0`), assigns a distinct
+ *    non-overlapping `clipOffset` slice whenever `clipDuration >= windowDur * 2 + 1` (and
+ *    `clipDuration >= usedEnd + windowDur + 1` so probe/sequence guards stay intact).
+ * 4. Optional `synthesizeMotionFallback` runs ONLY when `allowMotionFallback === true`
+ *    (`process.env.BROLL_DEDUPE_MOTION_FALLBACK === "1"`).
+ */
+export function dedupeBrollBgVideos(
+  segments: readonly BrollVideo[],
+  stockPool: readonly DedupeStockPoolItem[],
+  options?: {
+    fps?: number;
+    allowMotionFallback?: boolean;
+    synthesizeMotionFallback?: (segment: BrollVideo, index: number, total: number) => BrollVideo | null;
+  },
+): BrollVideo[] {
+  if (!Array.isArray(segments) || segments.length <= 1) return [...(segments ?? [])];
+  const safeFps = options?.fps && Number.isFinite(options.fps) && options.fps > 0 ? options.fps : 30;
+  const frameToleranceSec = 1 / safeFps + 0.002;
+  const guardSec = 10 / safeFps;
+
+  const usablePool = (stockPool ?? []).filter((sv) => {
+    if (!sv || sv.timelineAligned === true) return false;
+    const src = (sv.localUrl ?? sv.videoUrl ?? "").trim();
+    return Boolean(src) && !src.startsWith("motion://");
+  });
+
+  const seenKeys = new Set<string>();
+  const usedEndByKey = new Map<string, number>();
+  const out: BrollVideo[] = [];
+
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    const rawSrc = (seg.src ?? "").trim();
+    if (
+      !rawSrc
+      || seg.brollEnabled === false
+      || seg.timelineAligned === true
+      || seg.stillImage === true
+      || rawSrc.startsWith("motion://")
+    ) {
+      out.push(seg);
+      continue;
+    }
+
+    const origPrev = i > 0 ? segments[i - 1] : undefined;
+    const emittedPrev = out.length > 0 ? out[out.length - 1] : undefined;
+    const origPrevOffset = origPrev && Number.isFinite(origPrev.clipOffset) ? Number(origPrev.clipOffset) : 0;
+    const segOffset = Number.isFinite(seg.clipOffset) ? Number(seg.clipOffset) : 0;
+    const isContiguousExtend = Boolean(
+      origPrev
+      && emittedPrev
+      && origPrev.src === seg.src
+      && emittedPrev.src === seg.src
+      && Math.abs(origPrev.end - seg.start) <= frameToleranceSec
+      && Math.abs((origPrevOffset + (origPrev.end - origPrev.start)) - segOffset) <= 0.05,
+    );
+
+    const key = canonicalStockMediaKey({ url: rawSrc });
+    const windowDur = Math.max(1 / safeFps, seg.end - seg.start);
+
+    if (isContiguousExtend || !seenKeys.has(key)) {
+      seenKeys.add(key);
+      const consumedEnd = Math.max(usedEndByKey.get(key) ?? 0, segOffset + windowDur);
+      usedEndByKey.set(key, consumedEnd);
+      out.push(seg);
+      continue;
+    }
+
+    // 1. Swap to an unused stockVideos item whose playable duration covers `windowDur`.
+    const findUnusedCandidate = (minSpareSec: number): DedupeStockPoolItem | undefined =>
+      usablePool.find((sv) => {
+        const candSrc = (sv.localUrl ?? sv.videoUrl ?? "").trim();
+        const candKey = canonicalStockMediaKey({ url: candSrc });
+        if (!candKey || seenKeys.has(candKey)) return false;
+        const candDur = sv.duration > 0 ? sv.duration : 10;
+        return candDur - minSpareSec >= windowDur - 1e-6;
+      });
+
+    const replacement = findUnusedCandidate(1.0) ?? findUnusedCandidate(guardSec);
+    if (replacement) {
+      const candSrc = (replacement.localUrl ?? replacement.videoUrl).trim();
+      const candKey = canonicalStockMediaKey({ url: candSrc });
+      const candDur = replacement.duration > 0 ? replacement.duration : 10;
+      const candProvider = replacement.assetMeta?.provider ?? replacement.provider;
+      seenKeys.add(candKey);
+      usedEndByKey.set(candKey, windowDur);
+      out.push({
+        ...seg,
+        src: candSrc,
+        clipOffset: 0,
+        clipDuration: candDur,
+        keyword: replacement.keyword,
+        ...(replacement.title !== undefined ? { title: replacement.title } : {}),
+        ...(replacement.query !== undefined ? { query: replacement.query } : {}),
+        ...(candProvider !== undefined ? { provider: candProvider } : {}),
+        ...(replacement.contentProfile !== undefined ? { contentProfile: replacement.contentProfile } : {}),
+        selectionReason: replacement.selectionReason
+          ? `${replacement.selectionReason}:dedupe-swap`
+          : "dedupe-swap",
+        ...(replacement.relevanceScore !== undefined ? { relevanceScore: replacement.relevanceScore } : {}),
+      });
+      continue;
+    }
+
+    // 2. Zero unused stockVideos remain — assign a distinct non-overlapping clipOffset slice
+    //    when the source clip is long enough (`clipDuration >= windowDur * 2 + 1`).
+    if (usablePool.length > 0) {
+      const clipDuration = seg.clipDuration && seg.clipDuration > 0 ? Number(seg.clipDuration) : 10;
+      const priorUsedEnd = usedEndByKey.get(key) ?? windowDur;
+      const distinctOffset = Math.max(priorUsedEnd, windowDur);
+      if (clipDuration >= windowDur * 2 + 1 && clipDuration >= distinctOffset + windowDur + 1) {
+        const roundedOffset = Number(distinctOffset.toFixed(3));
+        usedEndByKey.set(key, roundedOffset + windowDur);
+        out.push({
+          ...seg,
+          clipOffset: roundedOffset,
+          clipDuration,
+        });
+        continue;
+      }
+
+      if (options?.allowMotionFallback && options.synthesizeMotionFallback) {
+        const motionSeg = options.synthesizeMotionFallback(seg, i, segments.length);
+        if (motionSeg) {
+          out.push(motionSeg);
+          continue;
+        }
+      }
+    }
+
+    out.push(seg);
+  }
+
+  return out;
 }

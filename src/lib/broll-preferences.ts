@@ -1,4 +1,4 @@
-import type { RelevanceSpec } from "@/lib/relevance-spec";
+import type { RelevanceSpec, RelevanceTerms } from "@/lib/relevance-spec";
 import {
   stylePackSnapshotFromJson,
   type ResolvedStockMood,
@@ -472,4 +472,324 @@ export function pacingForProject(input: {
   brandRevisionRecipeJson: string | null;
 }): PacingLevel | null {
   return resolvedStylePackSnapshot(input)?.pacing ?? null;
+}
+
+// ── HERO-126: Deterministic place & cultural locale inference ("auto" region only) ──
+
+export type CulturalBrollLocale =
+  | "japan"
+  | "korea"
+  | "east-asia"
+  | "thailand"
+  | "western"
+  | "asian-default";
+
+export type InferredCulturalBrollContext =
+  | {
+      active: false;
+      locale?: undefined;
+      queryQualifier?: undefined;
+      secondaryQualifier?: undefined;
+      aliases?: undefined;
+      positive?: undefined;
+      avoid?: undefined;
+      fallbackQueries?: undefined;
+      promptInstruction?: undefined;
+      rankerInstruction?: undefined;
+    }
+  | {
+      active: true;
+      locale: CulturalBrollLocale;
+      queryQualifier: string;
+      secondaryQualifier?: string;
+      aliases: string[];
+      positive: string[];
+      avoid: string[];
+      fallbackQueries: string[];
+      promptInstruction: string;
+      rankerInstruction: string;
+    };
+
+const JAPAN_CUE_RE =
+  /ญี่ปุ่น|โตเกียว|โอซาก้า|เกียวโต|ฮอกไกโด|โอกินาว่า|ฟูจิ|ชินคันเซ็น|ซามูไร|เยน|ซูชิ|ราเม็ง|ซากุระ|\b(japan|japanese|tokyo|osaka|kyoto|hokkaido|shibuya|shinjuku)\b/gi;
+const KOREA_CUE_RE =
+  /เกาหลี|โซล|ปูซาน|เคป๊อป|วอน|กิมจิ|\b(korea|korean|seoul|busan)\b/gi;
+const EAST_ASIA_CUE_RE =
+  /จีน|ปักกิ่ง|เซี่ยงไฮ้|เสิ่นเจิ้น|กว่างโจว|ไต้หวัน|ไทเป|ฮ่องกง|หยวน|\b(china|chinese|beijing|shanghai|shenzhen|taiwan|taipei|hong kong)\b/gi;
+const THAILAND_CUE_RE =
+  /ประเทศไทย|เมืองไทย|กรุงเทพ|เชียงใหม่|ภูเก็ต|พัทยา|ขอนแก่น|โคราช|อยุธยา|เยาวราช|สุขุมวิท|สยาม|รถไฟฟ้า|ตุ๊กตุ๊ก|วัดไทย|\b(thailand|bangkok|chiang mai|phuket)\b/gi;
+const WESTERN_CUE_RE =
+  /ยุโรป|อังกฤษ|ลอนดอน|ปารีส|ฝรั่งเศส|เยอรมัน|อิตาลี|โรม|สวิส|นิวยอร์ก|อเมริกา|สหรัฐ|\b(europe|london|paris|france|germany|italy|rome|switzerland|new york|america|usa)\b/gi;
+
+const SPECIFIC_LOCALE_SCENE_NOUN_RE =
+  /\b(food|ramen|sushi|noodle|noodles|dish|meal|cooking|train|subway|metro|railway|traffic|commute|temple|shrine|palace|bridge|tower|nightlife|festival|convenience|crosswalk|alley|neon|landmark)\b/i;
+const ABSTRACT_OBJECT_QUERY_RE =
+  /\b(chart|graph|diagram|circuit|code|interface|abstract|particles|network|planet|galaxy|calculator|battery)\b/i;
+
+function countRegexMatches(text: string, pattern: RegExp): number {
+  const re = new RegExp(pattern.source, "gi");
+  return (text.match(re) ?? []).length;
+}
+
+function resolveWesternPlaceQualifier(text: string): string {
+  if (/นิวยอร์ก|\bnew york\b/i.test(text)) return "new york";
+  if (/ลอนดอน|อังกฤษ|\blondon\b/i.test(text)) return "london";
+  if (/ปารีส|\bparis\b/i.test(text)) return "paris";
+  if (/ฝรั่งเศส|\bfrance\b/i.test(text)) return "france";
+  if (/เยอรมัน|\bgermany\b/i.test(text)) return "germany";
+  if (/โรม|\brome\b/i.test(text)) return "rome";
+  if (/อิตาลี|\bitaly\b/i.test(text)) return "italy";
+  if (/สวิส|\bswitzerland\b/i.test(text)) return "switzerland";
+  if (/อเมริกา|สหรัฐ|\b(america|usa)\b/i.test(text)) return "america";
+  return "europe";
+}
+
+/**
+ * Pure, deterministic cultural/regional context inference for B-roll search & ranking.
+ * Never overrides an explicit user `brollRegionPreference` (anything other than
+ * `"auto"` / empty / null / undefined returns `{ active: false }`).
+ */
+export function inferCulturalBrollContext(input: {
+  script?: string | null;
+  scenes?: readonly string[];
+  explicitRegion?: BrollRegionPreference | string | null;
+  stockMood?: ResolvedStockMood | null;
+}): InferredCulturalBrollContext {
+  if (typeof input.explicitRegion === "string") {
+    const rawExplicit = input.explicitRegion.trim().toLowerCase();
+    if (rawExplicit !== "" && rawExplicit !== "auto") {
+      return { active: false };
+    }
+  }
+
+  const combined = [
+    typeof input.script === "string" ? input.script : "",
+    ...(Array.isArray(input.scenes)
+      ? input.scenes.filter((scene): scene is string => typeof scene === "string")
+      : []),
+  ]
+    .join(" ")
+    .trim();
+  if (!combined) return { active: false };
+
+  const moodPresent = Boolean(input.stockMood);
+  const specificCounts: Array<{ locale: Exclude<CulturalBrollLocale, "asian-default">; hits: number }> = [
+    { locale: "japan", hits: countRegexMatches(combined, JAPAN_CUE_RE) },
+    { locale: "korea", hits: countRegexMatches(combined, KOREA_CUE_RE) },
+    { locale: "east-asia", hits: countRegexMatches(combined, EAST_ASIA_CUE_RE) },
+    { locale: "thailand", hits: countRegexMatches(combined, THAILAND_CUE_RE) },
+    { locale: "western", hits: countRegexMatches(combined, WESTERN_CUE_RE) },
+  ];
+  const topSpecific = specificCounts.reduce((best, candidate) =>
+    candidate.hits > best.hits ? candidate : best,
+  );
+
+  if (topSpecific.hits > 0) {
+    switch (topSpecific.locale) {
+      case "japan":
+        return {
+          active: true,
+          locale: "japan",
+          queryQualifier: "japan",
+          secondaryQualifier: "asian",
+          aliases: ["japan", "japanese", "tokyo", "osaka", "kyoto", "hokkaido", "shibuya", "shinjuku"],
+          positive: ["japan", "tokyo street", "japanese city", "east asian", "japanese culture"],
+          avoid: ["western street", "european city", "caucasian people", "american suburb", "caucasian", "western", "blonde"],
+          fallbackQueries: ["tokyo city street", "japanese street scene", "japan urban life"],
+          promptInstruction: moodPresent
+            ? "PLACE CONTEXT: Preserve the Japanese setting mentioned in the script (e.g. 'tokyo street', 'japanese convenience store') on location/people shots while keeping object/abstract shots plain universal English."
+            : "CULTURAL & PLACE CONTEXT (JAPAN): This script is set in or about Japan. Preserve specific Japanese settings and cultural cues in place/people/food queries (e.g. 'japanese convenience store', 'tokyo street crosswalk', 'east asian commuter'), while keeping pure object/nature/tech/abstract shots plain universal English so stock search never starves.",
+          rankerInstruction: "Prefer authentic Japanese or East Asian settings, streets, and people; down-rank Western/European streets and Caucasian-only people shots unless literally described.",
+        };
+      case "korea":
+        return {
+          active: true,
+          locale: "korea",
+          queryQualifier: "korea",
+          secondaryQualifier: "asian",
+          aliases: ["korea", "korean", "seoul", "busan"],
+          positive: ["seoul street", "korean city", "east asian", "korea"],
+          avoid: ["western people", "european street", "caucasian people", "caucasian", "western", "blonde"],
+          fallbackQueries: ["seoul city street", "korean street scene", "asian city street"],
+          promptInstruction: moodPresent
+            ? "PLACE CONTEXT: Preserve the Korean setting mentioned in the script (e.g. 'seoul street', 'korean cafe') on location/people shots while keeping object/abstract shots plain universal English."
+            : "CULTURAL & PLACE CONTEXT (KOREA): This script is set in or about Korea. Preserve Korean/East Asian settings in place/people/food queries (e.g. 'seoul city street', 'korean cafe', 'east asian office worker'), while keeping pure object/nature/tech/abstract shots plain universal English.",
+          rankerInstruction: "Prefer Korean or East Asian urban settings and people; down-rank Western/European streets and Caucasian people shots.",
+        };
+      case "east-asia":
+        return {
+          active: true,
+          locale: "east-asia",
+          queryQualifier: "asian",
+          aliases: ["china", "chinese", "beijing", "shanghai", "shenzhen", "taiwan", "taipei", "hong kong", "asian", "east asian"],
+          positive: ["chinese city", "asian metropolis", "east asian", "asian"],
+          avoid: ["western people", "european street", "caucasian people", "caucasian", "western", "blonde"],
+          fallbackQueries: ["asian metropolis street", "chinese city street", "east asian city"],
+          promptInstruction: moodPresent
+            ? "PLACE CONTEXT: Preserve the East Asian (China/Taiwan/Hong Kong) setting mentioned in the script on location/people shots while keeping object/abstract shots plain universal English."
+            : "CULTURAL & PLACE CONTEXT (EAST ASIA): Preserve the specific Chinese/Taiwanese/Hong Kong setting in place/people queries (e.g. 'shanghai skyline', 'asian night market', 'east asian business team'), while keeping pure object/nature/tech/abstract shots plain universal English.",
+          rankerInstruction: "Prefer East Asian cities, streets, and people; down-rank Western/European streets and Caucasian people shots.",
+        };
+      case "thailand":
+        return {
+          active: true,
+          locale: "thailand",
+          queryQualifier: "thailand",
+          secondaryQualifier: "asian",
+          aliases: ["thailand", "thai", "bangkok", "chiang mai", "phuket", "southeast asian"],
+          positive: ["thailand", "bangkok", "thai street", "southeast asian", "thai"],
+          avoid: ["caucasian people", "western people", "european street", "blonde hair", "caucasian", "western", "blonde"],
+          fallbackQueries: ["bangkok street scene", "thai market stall", "asian city street"],
+          promptInstruction: moodPresent
+            ? "PLACE CONTEXT: Preserve the Thailand/Bangkok setting mentioned in the script (e.g. 'bangkok street', 'thai market') on location/people shots while keeping object/abstract shots plain universal English."
+            : "CULTURAL & PLACE CONTEXT (THAILAND): This script explicitly references Thailand. Preserve Thai/Bangkok settings in place/people/lifestyle queries (e.g. 'bangkok street market', 'thai skytrain city', 'asian office workers'), while keeping pure object/nature/tech/abstract shots plain universal English so stock search never starves.",
+          rankerInstruction: "Prefer Thailand, Bangkok, or Southeast/East Asian settings and people; down-rank Caucasian/Western people and European street scenes.",
+        };
+      case "western": {
+        const placeQualifier = resolveWesternPlaceQualifier(combined);
+        return {
+          active: true,
+          locale: "western",
+          queryQualifier: placeQualifier,
+          aliases: [
+            "europe", "european", "london", "paris", "france", "germany", "italy",
+            "rome", "switzerland", "new york", "america", "american", "usa", "western",
+          ],
+          positive: ["european city", "western architecture", placeQualifier],
+          avoid: [],
+          fallbackQueries: [`${placeQualifier} city street`, "european city street", "western architecture"],
+          promptInstruction: moodPresent
+            ? `PLACE CONTEXT: Preserve the Western/European/US setting (${placeQualifier}) mentioned in the script on location/street shots while keeping object/abstract shots plain universal English.`
+            : `CULTURAL & PLACE CONTEXT (${placeQualifier.toUpperCase()}): Even though the narration may be in Thai, this script is about ${placeQualifier} / Western locations. Preserve the exact Western city/country setting in location and street queries (e.g. '${placeQualifier} city street', 'european architecture'), while keeping object/abstract shots plain universal English.`,
+          rankerInstruction: `Prefer authentic ${placeQualifier} / European / Western locations and architecture matching the script's setting.`,
+        };
+      }
+    }
+  }
+
+  // Default Thai-script regional bias (when Thai characters >= 8, no foreign cue, and no pinned Stock Mood).
+  if (!moodPresent && /[ก-๙]{8,}/.test(combined)) {
+    return {
+      active: true,
+      locale: "asian-default",
+      queryQualifier: "asian",
+      aliases: ["asian", "east asian", "southeast asian", "thai", "thailand", "bangkok", "japanese", "korean", "chinese"],
+      positive: ["asian city", "asian street", "asian office", "southeast asian", "asian"],
+      avoid: ["caucasian", "western", "blonde", "caucasian people", "western people", "european street", "blonde hair"],
+      fallbackQueries: ["asian city street", "bangkok street scene", "asian office workers"],
+      promptInstruction:
+        "THAI NARRATION REGIONAL CONTEXT: Preserve any specific country, city, or cultural setting mentioned in the script. When a shot depicts people, office life, family, markets, or city streets without a foreign setting, prefer 'asian ...' people/lifestyle phrasing (e.g. 'asian office workers', 'asian family home', 'asian city street'), while keeping object, nature, tech, and abstract shots plain universal English so stock search never starves.",
+      rankerInstruction:
+        "When people or everyday streets appear, prefer Asian / Southeast Asian people and settings over Western/Caucasian stock footage; keep object/tech/nature shots judged purely on literal topic fit.",
+    };
+  }
+
+  return { active: false };
+}
+
+export function augmentRelevanceSpecWithCulturalContext(
+  spec: RelevanceSpec | null,
+  context: InferredCulturalBrollContext,
+): RelevanceSpec | null {
+  if (!context.active || !spec) return spec;
+  return {
+    visualDomain: spec.visualDomain,
+    positiveConcepts: mergeUnique(context.positive.slice(0, 4), spec.positiveConcepts, context.positive).slice(0, 24),
+    avoidConcepts: mergeUnique(context.avoid, spec.avoidConcepts).slice(0, 24),
+    safeFallbackQueries: mergeUnique(spec.safeFallbackQueries, context.fallbackQueries).slice(0, 14),
+  };
+}
+
+export function augmentRelevanceTermsWithCulturalContext(
+  terms: RelevanceTerms,
+  context: InferredCulturalBrollContext,
+): RelevanceTerms {
+  if (!context.active) return terms;
+  return {
+    domainLabel: terms.domainLabel,
+    positive: mergeUnique(context.positive.slice(0, 4), terms.positive, context.positive).slice(0, 24),
+    avoid: mergeUnique(context.avoid, terms.avoid).slice(0, 24),
+    fallbackQueries: mergeUnique(terms.fallbackQueries, context.fallbackQueries).slice(0, 14),
+  };
+}
+
+function sceneMatchesSpecificLocale(sceneText: string | undefined, locale: CulturalBrollLocale): boolean {
+  if (!sceneText) return false;
+  switch (locale) {
+    case "japan":
+      return new RegExp(JAPAN_CUE_RE.source, "i").test(sceneText);
+    case "korea":
+      return new RegExp(KOREA_CUE_RE.source, "i").test(sceneText);
+    case "east-asia":
+      return new RegExp(EAST_ASIA_CUE_RE.source, "i").test(sceneText);
+    case "thailand":
+      return new RegExp(THAILAND_CUE_RE.source, "i").test(sceneText);
+    case "western":
+      return new RegExp(WESTERN_CUE_RE.source, "i").test(sceneText);
+    default:
+      return false;
+  }
+}
+
+function stripLeadingLocaleAlias(query: string, aliases: readonly string[]): string {
+  const sorted = [...aliases]
+    .map((a) => a.trim().toLowerCase())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  for (const alias of sorted) {
+    const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const stripped = query.replace(new RegExp(`^${escaped}\\s+`, "i"), "").trim();
+    if (stripped && stripped !== query && stripped.split(/\s+/).length >= 2) {
+      return stripped;
+    }
+  }
+  return "";
+}
+
+/**
+ * Non-starving cultural query expander for `fetch-stock`:
+ * - Prepends 1 localized query variant (e.g. `"japan <baseQuery>"`, `"thailand <baseQuery>"`,
+ *   `"london <baseQuery>"`, or `"asian <baseQuery>"` on people/place shots)
+ * - ALWAYS retains the unmodified universal `<baseQuery>` immediately behind it at index 1
+ *   (within `capManagedQueriesForKeyword`'s 3-query cap!) so localized footage wins when
+ *   available on Pexels/Pixabay while universal footage cleanly fills in without ever starving.
+ */
+export function expandQueriesWithCulturalContext(
+  queries: readonly string[],
+  context: InferredCulturalBrollContext,
+  options?: { sceneText?: string },
+): string[] {
+  const cleaned: string[] = [];
+  for (const raw of queries) {
+    const q = (raw ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    if (q && !cleaned.includes(q)) cleaned.push(q);
+  }
+  if (!context.active || cleaned.length === 0) return cleaned;
+
+  const baseQuery = cleaned[0]!;
+  if (hasConstraintAlias(baseQuery, context.aliases)) {
+    const strippedBase = stripLeadingLocaleAlias(baseQuery, context.aliases);
+    if (strippedBase) {
+      return mergeUnique([baseQuery, strippedBase], cleaned.slice(1));
+    }
+    return cleaned;
+  }
+
+  const isPureAbstractOrTechObject = ABSTRACT_OBJECT_QUERY_RE.test(baseQuery) && !mentionsPeopleOrPlace(baseQuery);
+  if (isPureAbstractOrTechObject) {
+    return cleaned;
+  }
+
+  const shouldQualify = context.locale === "asian-default"
+    ? mentionsPeopleOrPlace(baseQuery)
+    : mentionsPeopleOrPlace(baseQuery)
+      || SPECIFIC_LOCALE_SCENE_NOUN_RE.test(baseQuery)
+      || sceneMatchesSpecificLocale(options?.sceneText, context.locale);
+
+  if (!shouldQualify) {
+    return cleaned;
+  }
+
+  const localizedVariant = `${context.queryQualifier} ${baseQuery}`.replace(/\s+/g, " ").trim();
+  return mergeUnique([localizedVariant, baseQuery], cleaned.slice(1));
 }

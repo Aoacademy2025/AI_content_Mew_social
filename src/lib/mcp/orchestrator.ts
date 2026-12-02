@@ -172,6 +172,7 @@ import {
   buildBrollWindows,
   buildFixedCountBrollWindows,
   buildNarrativeAlignedBrollWindows,
+  capAutoBrollWindows,
   capFillYourselfBrollWindows,
   type BrollWindow,
 } from "@/lib/broll-windows";
@@ -594,6 +595,45 @@ function brollWindowCaptions(windows: BrollWindow[]): OrchCaption[] {
     endMs: w.endMs,
     tag: i === 0 ? "hook" : "body",
   }));
+}
+
+function shouldCapAutoBrollWindows(params: {
+  brollDisabled: boolean;
+  brollSource?: string;
+  stockSource?: string;
+  forceStockBroll: boolean;
+  hasManualCount: boolean;
+  hasNarrativePreflightWindows: boolean;
+  maxAiImages?: number;
+  autoMixWeights?: { video: number; photo: number; ai: number };
+  autoMixProviders?: string[];
+}): boolean {
+  if (process.env.AUTO_BROLL_WINDOW_CAP === "0") return false;
+  if (params.brollDisabled) return false;
+  if (params.brollSource === "external") return false;
+  if (params.hasManualCount) return false;
+  if (params.hasNarrativePreflightWindows) return false;
+
+  const resolvedSource = params.forceStockBroll
+    ? DEFAULT_STOCK_SOURCE
+    : (params.stockSource ?? DEFAULT_STOCK_SOURCE);
+
+  if (
+    resolvedSource === "both"
+    || resolvedSource === "stock"
+    || resolvedSource === "pexels"
+    || resolvedSource === "pixabay"
+  ) {
+    return true;
+  }
+
+  if (resolvedSource === "auto-mix" || resolvedSource === "automix") {
+    const autoMixUsesAi = (params.autoMixWeights?.ai ?? 1) > 0
+      && (!Array.isArray(params.autoMixProviders) || params.autoMixProviders.includes("kie-ai"));
+    return !autoMixUsesAi || typeof params.maxAiImages === "number";
+  }
+
+  return false;
 }
 
 function durationFromTtsTiming(timing: unknown): number {
@@ -2388,13 +2428,26 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           );
       // HERO-62: on the fill-yourself path a window the customer has to hold one picture
       // over for 12-15s is the bug being fixed here — cap every planned window at 5s.
-      // Every other stockSource keeps upWindowsRaw untouched.
+      // HERO-126: automatic free Stock / Receipt-bounded AutoMix windows cap at 4.5s.
+      const upCaptionWindowsInput = upCaps.map((c) => ({ startMs: c.startMs, endMs: c.endMs, text: c.text }));
       const upWindows = brollDisabled
         ? capFillYourselfBrollWindows(
             upWindowsRaw,
-            upCaps.map((c) => ({ startMs: c.startMs, endMs: c.endMs, text: c.text })),
+            upCaptionWindowsInput,
           )
-        : upWindowsRaw;
+        : shouldCapAutoBrollWindows({
+            brollDisabled,
+            brollSource: input.brollSource,
+            stockSource: input.stockSource,
+            forceStockBroll,
+            hasManualCount: cutawayPieceLimit(upDurMs) === 0 || upManualWindowCount > 0,
+            hasNarrativePreflightWindows: false,
+            maxAiImages: input.maxAiImages,
+            autoMixWeights: input.autoMixWeights,
+            autoMixProviders: input.autoMixProviders,
+          })
+          ? capAutoBrollWindows(upWindowsRaw, upCaptionWindowsInput)
+          : upWindowsRaw;
       // Plan the final composite before any provider request. The uploaded presenter
       // covers every `person` range, so media generated for those ranges can never be
       // seen and must not consume image credits.
@@ -3375,10 +3428,27 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : []));
     // HERO-62: same cap as the upload path — a fill-yourself window must never ask the
-    // customer to hold one picture for 12-15s. Every other stockSource keeps the raw plan.
+    // customer to hold one picture for 12-15s.
+    // HERO-126: automatic free Stock / Receipt-bounded AutoMix windows cap at 4.5s
+    // (scaled by slow Style Pack pacing), leaving manual, pure-AI, and narrative-aligned
+    // Brand Visual preflight windows untouched.
     const brollWindows = brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
-      : brollWindowsRaw;
+      : shouldCapAutoBrollWindows({
+          brollDisabled,
+          brollSource: input.brollSource,
+          stockSource: input.stockSource,
+          forceStockBroll,
+          hasManualCount: manualBrollCount > 0,
+          hasNarrativePreflightWindows: Boolean(narrativeAlignedWindows) || pinnedBrandVisualWindowCount > 0,
+          maxAiImages: input.maxAiImages,
+          autoMixWeights: input.autoMixWeights,
+          autoMixProviders: input.autoMixProviders,
+        })
+        ? capAutoBrollWindows(brollWindowsRaw, timedCaptionInput, {
+            cadenceMultiplier: pacing ? PACING_CADENCE_MULTIPLIER[pacing] : 1,
+          })
+        : brollWindowsRaw;
     const brollUnits = brollWindows.length > 0 ? brollWindowCaptions(brollWindows) : captions;
 
     // 3. Keywords
