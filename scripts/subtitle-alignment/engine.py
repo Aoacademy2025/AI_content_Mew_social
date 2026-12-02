@@ -4,6 +4,7 @@ Model attribution: VISTEC/AIResearch, airesearch/wav2vec2-large-xlsr-53-th,
 CC-BY-SA-4.0, https://huggingface.co/airesearch/wav2vec2-large-xlsr-53-th.
 Weights are not redistributed here. See README.md for qualification limits.
 """
+# HERO_ACOUSTIC_DAEMON_V1
 from __future__ import annotations
 
 import hashlib
@@ -212,16 +213,14 @@ def read_audio(data: bytes):
     return audio
 
 
-def main():
-    if sys.argv[1:] == ["--download-model"]:
-        Aligner(download=True)
-        print(json.dumps({"status": "ready", "modelRevision": REVISION}))
-        return
-    started = time.monotonic()
-    raw = sys.stdin.buffer.read(512_001)
-    if len(raw) > 512_000:
-        raise ValueError("request_size_limit")
+class _AlignerInitError(RuntimeError):
+    """Fatal daemon error when local CTC weights cannot be initialized."""
+
+
+def _validate_and_read_request(raw: bytes) -> tuple[dict, bytes, str, str]:
     request = json.loads(raw)
+    if not isinstance(request, dict):
+        raise ValueError("invalid_request")
     audio_path = Path(request["audioPath"])
     if audio_path.suffix.lower() != ".wav" or audio_path.stat().st_size > 40_000_000:
         raise ValueError("audio_format_invalid")
@@ -230,6 +229,94 @@ def main():
     if digest != request["audioHash"]:
         raise ValueError("audio_changed")
     text = request["text"]
+    if not isinstance(text, str):
+        raise ValueError("text_size_invalid")
+    return request, data, digest, text
+
+
+def run_daemon(stdin_buffer=None, stdout_stream=None):
+    import fcntl
+
+    in_buf = stdin_buffer if stdin_buffer is not None else sys.stdin.buffer
+    out = stdout_stream if stdout_stream is not None else sys.stdout
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
+
+    aligner = None
+    unavailable_line = json.dumps({"error": "acoustic_alignment_unavailable"}, separators=(",", ":"))
+    while True:
+        raw = in_buf.readline(512_001)
+        if not raw:
+            return
+        started = time.monotonic()
+        payload = raw.rstrip(b"\r\n")
+        if len(payload) > 512_000 or (len(raw) > 512_000 and not raw.endswith(b"\n")):
+            if not raw.endswith(b"\n"):
+                while True:
+                    chunk = in_buf.readline(65_536)
+                    if not chunk or chunk.endswith(b"\n"):
+                        break
+            print(unavailable_line, file=out, flush=True)
+            continue
+        try:
+            request, data, digest, text = _validate_and_read_request(payload)
+            phase_timings: dict[str, int] = {}
+            lock_root = Path(os.environ.get("SUBTITLE_ACOUSTIC_CACHE_DIR", "/tmp/heroai-subtitle-alignment"))
+            lock_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with (lock_root / "worker.lock").open("a") as lock:
+                announce_phase("lockWait")
+                phase_started = time.monotonic()
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    phase_timings["lockWait"] = elapsed_ms(phase_started)
+                    if aligner is None:
+                        announce_phase("modelLoad")
+                        phase_started = time.monotonic()
+                        try:
+                            aligner = Aligner(threads=int(os.environ.get("SUBTITLE_ACOUSTIC_THREADS", "2")))
+                        except Exception as exc:
+                            raise _AlignerInitError() from exc
+                        phase_timings["modelLoad"] = elapsed_ms(phase_started)
+                    else:
+                        phase_timings["modelLoad"] = 0
+                    announce_phase("audioDecode")
+                    phase_started = time.monotonic()
+                    audio = read_audio(data)
+                    phase_timings["audioDecode"] = elapsed_ms(phase_started)
+                    result = align_request(aligner, audio, request, phase_timings)
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+            result.update(
+                audioHash=digest,
+                textHash=hashlib.sha256(text.encode()).hexdigest(),
+                durationMs=elapsed_ms(started),
+                diagnostics={
+                    "phaseTimingsMs": phase_timings,
+                    "audioLengthBucket": audio_length_bucket(result["audioDurationMs"]),
+                },
+            )
+            print(json.dumps(result, separators=(",", ":")), file=out, flush=True)
+        except _AlignerInitError:
+            raise
+        except Exception:
+            print(unavailable_line, file=out, flush=True)
+
+
+def main():
+    if sys.argv[1:] == ["--download-model"]:
+        Aligner(download=True)
+        print(json.dumps({"status": "ready", "modelRevision": REVISION}))
+        return
+    if sys.argv[1:] == ["--daemon"]:
+        run_daemon()
+        return
+    started = time.monotonic()
+    raw = sys.stdin.buffer.read(512_001)
+    if len(raw) > 512_000:
+        raise ValueError("request_size_limit")
+    request, data, digest, text = _validate_and_read_request(raw)
     phase_timings = {}
     # Cross-process lock BEFORE loading weights bounds RSS and CPU when several
     # orchestrations arrive together. Parent wall-clock timeout also covers wait.
@@ -268,5 +355,5 @@ if __name__ == "__main__":
     except Exception:
         # Neither input, filename, provider output nor library exception is safe
         # for telemetry. The parent records a fixed failure code and completes.
-        print(json.dumps({"error": "acoustic_alignment_unavailable"}))
+        print(json.dumps({"error": "acoustic_alignment_unavailable"}), flush=True)
         sys.exit(1)

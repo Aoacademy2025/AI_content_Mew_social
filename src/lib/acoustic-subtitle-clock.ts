@@ -39,8 +39,8 @@ export type AcousticEvidence = {
   totalWordCount?: number;
   uncertainRanges?: AcousticRange[];
   /** How far the clock that was already rendering disagreed with the acoustic one,
-   * over verified words only. Recorded for every projection — shadow included — so
-   * a clock is measured before it is trusted, never used as a gate. */
+   * over verified words only. Recorded for every projection — shadow included — and
+   * used in `apply` mode on `forced_alignment` to replace demonstrably drifted clocks. */
   disagreementMaxMs?: number;
   disagreementMedianMs?: number;
   /** Content-free worker diagnostics. Keys and values are whitelisted at the process boundary. */

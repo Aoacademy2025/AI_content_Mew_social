@@ -1,3 +1,4 @@
+import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
@@ -282,13 +283,15 @@ export function buildV2BurnConfig(
     const start = Math.min(Math.max(frameCursor, popup.start), durationInFrames - 1);
     const end = Math.min(Math.max(popup.end, start + 1), durationInFrames);
     frameCursor = end;
-    const matchedWords = timedWords
-      .filter((w) => w && typeof w.word === "string" && w.word.trim() && w.endMs > c.startMs + 20 && w.startMs < c.endMs - 20)
-      .map((w) => ({
-        word: w.word,
-        startFrame: Math.max(start, Math.round((w.startMs / 1000) * fps)),
-        endFrame: Math.min(end, Math.max(start + 1, Math.round((w.endMs / 1000) * fps))),
-      }));
+    const matchedWords = matchCaptionTimedWords({
+      captionText: c.text,
+      startMs: c.startMs,
+      endMs: c.endMs,
+      startFrame: start,
+      endFrame: end,
+      fps,
+      timedWords,
+    });
     return [{
       ...popup,
       start,

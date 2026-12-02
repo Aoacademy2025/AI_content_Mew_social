@@ -1,6 +1,22 @@
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 import numpy as np
-from engine import align_request, audio_length_bucket, source_tokens, utf16_len, viterbi
+import engine
+from engine import (
+    _AlignerInitError,
+    align_request,
+    audio_length_bucket,
+    run_daemon,
+    source_tokens,
+    utf16_len,
+    viterbi,
+)
 
 
 class _FakeModelConfig:
@@ -134,6 +150,106 @@ class CtcPathTests(unittest.TestCase):
             (5, 7), (5, 7), (5, 7), (5, 7),
         ])
         self.assertTrue(all(c["confidence"] > 0.99 for c in result["characters"]))
+
+    def test_daemon_marker_present(self):
+        source = Path(engine.__file__).read_text(encoding="utf-8")
+        self.assertIn("# HERO_ACOUSTIC_DAEMON_V1", source)
+
+    def test_daemon_reuses_warm_aligner_and_recovers_from_bad_inputs(self):
+        vocab = {"แ": 0, "ม": 1, "ว": 2, "ป": 3, "ล": 4, "า": 5, "|": 11}
+        init_calls = 0
+        real_align = engine.Aligner.align
+
+        class CountingStubAligner(_StubAligner):
+            def __init__(self, threads: int = 2, download: bool = False):
+                nonlocal init_calls
+                init_calls += 1
+                super().__init__(vocab)
+
+            def emissions(self, _audio: np.ndarray):
+                probs = np.full((24, 13), 1e-4, dtype=np.float32)
+                probs[:, 12] = 0.995
+                for idx, tok in enumerate([0, 1, 2, 3, 4, 5]):
+                    probs[2 + idx * 3] = 1e-4
+                    probs[2 + idx * 3, tok] = 0.995
+                times = (np.arange(24, dtype=np.float64) * 320 + 160) / 16_000
+                return times, np.log(probs)
+
+            def align(self, audio: np.ndarray, text: str, phase_timings: dict[str, int],
+                      spoken_spans: list[dict] | None = None):
+                return real_align(self, audio, text, phase_timings, spoken_spans=spoken_spans)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav_path = tmp_path / "sample.wav"
+            wav_bytes = b"RIFF_SYNTHETIC_WAV_BYTES"
+            wav_path.write_bytes(wav_bytes)
+            wav_hash = hashlib.sha256(wav_bytes).hexdigest()
+
+            req1 = json.dumps({
+                "audioPath": str(wav_path),
+                "audioHash": wav_hash,
+                "text": "แมว",
+            }).encode("utf-8") + b"\n"
+            bad_json = b"{not-valid-json\n"
+            oversized = b'{"padding":"' + (b"x" * 520_000) + b'"}\n'
+            bad_hash = json.dumps({
+                "audioPath": str(wav_path),
+                "audioHash": "0" * 64,
+                "text": "แมว",
+            }).encode("utf-8") + b"\n"
+            unsupported_text = json.dumps({
+                "audioPath": str(wav_path),
+                "audioHash": wav_hash,
+                "text": "???",
+            }).encode("utf-8") + b"\n"
+            req2 = json.dumps({
+                "audioPath": str(wav_path),
+                "audioHash": wav_hash,
+                "text": "ปลา",
+            }).encode("utf-8") + b"\n"
+
+            stdin_buf = io.BytesIO(req1 + bad_json + oversized + bad_hash + unsupported_text + req2)
+            stdout_stream = io.StringIO()
+            fake_audio = np.zeros(16_000, dtype=np.float32)
+
+            with mock.patch.dict(os.environ, {"SUBTITLE_ACOUSTIC_CACHE_DIR": str(tmp_path / "cache")}), \
+                    mock.patch.object(engine, "Aligner", CountingStubAligner), \
+                    mock.patch.object(engine, "read_audio", return_value=fake_audio):
+                run_daemon(stdin_buffer=stdin_buf, stdout_stream=stdout_stream)
+
+            self.assertEqual(init_calls, 1, "warm Aligner must initialize only once across daemon requests")
+            lines = [json.loads(line) for line in stdout_stream.getvalue().splitlines() if line.strip()]
+            self.assertEqual(len(lines), 6)
+            self.assertEqual(len(lines[0]["characters"]), 3)
+            self.assertIn("modelLoad", lines[0]["diagnostics"]["phaseTimingsMs"])
+            self.assertEqual(lines[1], {"error": "acoustic_alignment_unavailable"})
+            self.assertEqual(lines[2], {"error": "acoustic_alignment_unavailable"})
+            self.assertEqual(lines[3], {"error": "acoustic_alignment_unavailable"})
+            self.assertEqual(lines[4], {"error": "acoustic_alignment_unavailable"})
+            self.assertEqual(len(lines[5]["characters"]), 3)
+            self.assertEqual(lines[5]["diagnostics"]["phaseTimingsMs"]["modelLoad"], 0)
+
+    def test_daemon_exits_if_aligner_initialization_fails(self):
+        class BrokenAligner:
+            def __init__(self, **_kwargs):
+                raise RuntimeError("missing_weights")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav_path = tmp_path / "sample.wav"
+            wav_bytes = b"RIFF_SYNTHETIC_WAV_BYTES"
+            wav_path.write_bytes(wav_bytes)
+            wav_hash = hashlib.sha256(wav_bytes).hexdigest()
+            req = json.dumps({
+                "audioPath": str(wav_path),
+                "audioHash": wav_hash,
+                "text": "แมว",
+            }).encode("utf-8") + b"\n"
+            with mock.patch.dict(os.environ, {"SUBTITLE_ACOUSTIC_CACHE_DIR": str(tmp_path / "cache")}), \
+                    mock.patch.object(engine, "Aligner", BrokenAligner):
+                with self.assertRaises(_AlignerInitError):
+                    run_daemon(stdin_buffer=io.BytesIO(req), stdout_stream=io.StringIO())
 
 
 if __name__ == '__main__':

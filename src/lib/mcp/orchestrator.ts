@@ -3095,8 +3095,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         const selection = selectAcousticSubtitleClock({ text: narrationText,
           maxCardChars: maxCardCharsFor(cardBudgetSize), existingTimingSource: subtitleTimingSource,
           result: await acousticAttempt,
-          // Measure the remote alignment against the acoustic clock before either
-          // renders. Report only — the selection above does not read it.
+          // Measure the remote alignment against the acoustic clock; telemetry-only in
+          // shadow mode, and gates disagreement-proven partial overrides in apply mode.
           ...(subtitleTimingSource === "forced_alignment" ? { existingWords: capRes.words } : {}) });
         const persistedAcousticEvidence = { ...selection.evidence };
         delete persistedAcousticEvidence.phaseTimingsMs;

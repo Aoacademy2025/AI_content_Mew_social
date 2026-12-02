@@ -1,3 +1,4 @@
+import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import { effectiveSfxMode, type SfxMode, type TransitionSfxCue } from "@/lib/transition-sfx";
 import type {
@@ -64,13 +65,15 @@ export function buildHeroSubtitleOverlayConfig(input: {
       Math.max(start + 1, Math.round((caption.endMs / 1_000) * fps)),
     );
     if (!caption.text.trim() || end <= start) return [];
-    const matchedWords = timedWords
-      .filter((w) => w && typeof w.word === "string" && w.word.trim() && w.endMs > caption.startMs + 20 && w.startMs < caption.endMs - 20)
-      .map((w) => ({
-        word: w.word,
-        startFrame: Math.max(start, Math.round((w.startMs / 1_000) * fps)),
-        endFrame: Math.min(end, Math.max(start + 1, Math.round((w.endMs / 1_000) * fps))),
-      }));
+    const matchedWords = matchCaptionTimedWords({
+      captionText: caption.text,
+      startMs: caption.startMs,
+      endMs: caption.endMs,
+      startFrame: start,
+      endFrame: end,
+      fps,
+      timedWords,
+    });
     return [{
       text: caption.text.trim(),
       start,
@@ -115,3 +118,5 @@ export function buildHeroSubtitleOverlayConfig(input: {
     ...(resolvedSfxMode === "subtle" && input.sfxCues?.length ? { sfxCues: input.sfxCues } : {}),
   };
 }
+
+export const buildEditorialSubtitleOverlay = buildHeroSubtitleOverlayConfig;
