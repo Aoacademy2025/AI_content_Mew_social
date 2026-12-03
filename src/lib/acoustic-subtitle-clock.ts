@@ -7,6 +7,12 @@ import {
 
 export const ACOUSTIC_CLOCK_VERSION = "thai-ctc-v1";
 export const ACOUSTIC_MODEL_REVISION = "3155938c549b23eee16b1d4b55dcb161b7fe4bcf";
+export const MAX_ACOUSTIC_AUDIO_DURATION_SEC = 480;
+export const MAX_ACOUSTIC_AUDIO_DURATION_MS = MAX_ACOUSTIC_AUDIO_DURATION_SEC * 1_000;
+
+export function isSupportedAcousticAudioDurationMs(durationMs: number): boolean {
+  return Number.isFinite(durationMs) && durationMs > 0 && durationMs <= MAX_ACOUSTIC_AUDIO_DURATION_MS;
+}
 
 export type AcousticCharacter = {
   startChar: number;
@@ -24,7 +30,7 @@ export type AcousticClock = {
 };
 export const ACOUSTIC_PHASES = ["lockWait", "modelLoad", "audioDecode", "emissions", "alignment"] as const;
 export type AcousticPhase = (typeof ACOUSTIC_PHASES)[number];
-export type AcousticAudioLengthBucket = "lt_30s" | "30_119s" | "120_239s" | "240_360s";
+export type AcousticAudioLengthBucket = "lt_30s" | "30_119s" | "120_239s" | "240_360s" | "gt_360s";
 export type AcousticEvidence = {
   status: "aligned" | "partial" | "unavailable" | "timeout" | "skipped";
   version: string;

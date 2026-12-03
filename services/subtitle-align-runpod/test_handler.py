@@ -5,7 +5,6 @@ import hashlib
 import io
 import json
 import logging
-import struct
 import tempfile
 import unittest
 import wave
@@ -15,9 +14,12 @@ import numpy as np
 
 from handler import (
     EXPECTED_MODEL_MANIFEST_SHA256,
+    MAX_CELLS,
+    MAX_DURATION_SEC,
     REVISION,
     VERSION,
     assert_release_env,
+    audio_length_bucket,
     batched_window_bounds,
     conv_output_frames,
     handle_job,
@@ -32,7 +34,7 @@ def _pcm16_wav_bytes(duration_sec: float = 1.0, sample_rate: int = 16_000) -> by
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(sample_rate)
-        wav.writeframes(struct.pack(f"<{frames}h", *([0] * frames)))
+        wav.writeframes(bytes(frames * 2))
     return buf.getvalue()
 
 
@@ -163,6 +165,44 @@ class RunpodHandlerTests(unittest.TestCase):
         self.assertNotIn("SECRET_SCRIPT", json.dumps(response))
         self.assertNotIn("SECRET_SCRIPT", json.dumps(bad_response))
         self.assertNotIn("job-123", combined_logs)
+
+    def test_duration_cap_supports_398s_and_rejects_above_480s(self):
+        self.assertEqual(MAX_DURATION_SEC, 480)
+        self.assertGreaterEqual(MAX_CELLS, 400_000_000)
+        self.assertEqual(audio_length_bucket(360_000), "240_360s")
+        self.assertEqual(audio_length_bucket(398_000), "gt_360s")
+        self.assertEqual(audio_length_bucket(480_000), "gt_360s")
+
+        # 398s at 16kHz mono PCM16 = ~12.7 MB WAV (avoids scipy dependency in offline CI)
+        wav_398s = _pcm16_wav_bytes(398.0, sample_rate=16_000)
+        response_398s = handle_job(
+            {
+                "id": "job-398s",
+                "input": {
+                    "audio_base64": base64.b64encode(wav_398s).decode("ascii"),
+                    "audio_sha256": hashlib.sha256(wav_398s).hexdigest(),
+                    "text": "ปี",
+                },
+            },
+            aligner=_StubGpuAligner(),
+        )
+        self.assertEqual(response_398s["audioDurationMs"], 398_000)
+        self.assertEqual(response_398s["diagnostics"]["audioLengthBucket"], "gt_360s")
+        self.assertEqual(len(response_398s["characters"]), 2)
+
+        wav_481s = _pcm16_wav_bytes(481.0, sample_rate=16_000)
+        response_481s = handle_job(
+            {
+                "id": "job-481s",
+                "input": {
+                    "audio_base64": base64.b64encode(wav_481s).decode("ascii"),
+                    "audio_sha256": hashlib.sha256(wav_481s).hexdigest(),
+                    "text": "ปี",
+                },
+            },
+            aligner=_StubGpuAligner(),
+        )
+        self.assertEqual(response_481s, {"error": "audio_format_invalid"})
 
 
 if __name__ == "__main__":

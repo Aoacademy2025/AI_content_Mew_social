@@ -11,7 +11,7 @@ Stateless RunPod Serverless GPU worker for HERO-139 Thai subtitle forced alignme
 ## Security & Container Hygiene
 
 - **Offline runtime:** Weights are baked into `/opt/models/wav2vec2-large-xlsr-53-th` at build time and verified by exact byte size + SHA-256 against `MODEL_MANIFEST.json` (`5fd4ecd7b56734832e19d5e44c0ab200935b10dfcc9952f57c5b2418ef01fe0e`). Runtime enforces `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`.
-- **Log hygiene:** `RUNPOD_LOG_LEVEL=INFO` is asserted **before** importing `runpod` so SDK `DEBUG` logging can never echo request payloads or responses. Application logs emit only a 12-character SHA-256 job fingerprint, coarse audio-length bucket (`lt_30s`, `30_119s`, `120_239s`, `240_360s`), integer elapsed ms, or fixed error codes — **zero** script text, `spoken_spans`, or stack traces.
+- **Log hygiene:** `RUNPOD_LOG_LEVEL=INFO` is asserted **before** importing `runpod` so SDK `DEBUG` logging can never echo request payloads or responses. Application logs emit only a 12-character SHA-256 job fingerprint, coarse audio-length bucket (`lt_30s`, `30_119s`, `120_239s`, `240_360s`, `gt_360s`), integer elapsed ms, or fixed error codes — **zero** script text, `spoken_spans`, or stack traces.
 - **Least privilege:** Runs as non-root `USER worker` (`uid=10001`, `/usr/sbin/nologin`) on a digest-pinned PyTorch 2.6 CUDA 12.4 runtime base image.
 
 ## Request / Response Contract

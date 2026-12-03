@@ -30,11 +30,11 @@ EXPECTED_MODEL_MANIFEST_SHA256 = (
     "5fd4ecd7b56734832e19d5e44c0ab200935b10dfcc9952f57c5b2418ef01fe0e"
 )
 
-MAX_DURATION_SEC = 360
+MAX_DURATION_SEC = 480
 MAX_AUDIO_BYTES = 40_000_000
 MAX_AUDIO_BASE64_CHARS = 54_000_000
 MAX_CHARACTERS = 12_000
-MAX_CELLS = 250_000_000
+MAX_CELLS = 400_000_000
 DEFAULT_BATCH_WINDOWS = 8
 
 LOGGER = logging.getLogger("subtitle_align_runpod")
@@ -65,7 +65,9 @@ def audio_length_bucket(duration_ms: int) -> str:
         return "30_119s"
     if duration_ms < 240_000:
         return "120_239s"
-    return "240_360s"
+    if duration_ms <= 360_000:
+        return "240_360s"
+    return "gt_360s"
 
 
 def utf16_len(text: str) -> int:
