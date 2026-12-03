@@ -788,6 +788,7 @@ async function main() {
       brollEnabled: true,
     }));
     const batch22Mp4 = path.join(rendersDir, "out-22win-batched.mp4");
+    const batch22ProgressEvents: number[] = [];
     const batch22Res = await renderFastBrollComposition({
       jobId: "hero141-22win-batch",
       cfg: {
@@ -800,18 +801,28 @@ async function main() {
       },
       rendersDir,
       outputLocation: batch22Mp4,
+      onProgress: (pct) => {
+        batch22ProgressEvents.push(pct);
+      },
     });
     assert.equal(batch22Res.status, "rendered");
     const batch22Probe = ffprobeJson(batch22Mp4);
     const batch22Frames = Number(
       batch22Probe.streams.find((s) => s.codec_type === "video")?.nb_frames ?? 0,
     );
+    const batch22IntermediateStage3 = batch22ProgressEvents.filter((p) => p > 75 && p < 95);
     check(
       "22-window crossfade render chunks xfade in batches <= 16 with exact 330-frame output",
       Math.abs(batch22Frames - 330) <= 1 &&
         batch22Res.cachedWindows === 17 &&
         batch22Res.encodedWindows === 5,
       `frames=${batch22Frames}, cached=${batch22Res.cachedWindows}, encoded=${batch22Res.encodedWindows}`,
+    );
+    check(
+      "HERO-145: multi-batch Stage 3 xfade emits monotonic intermediate progress between 75% and 95%",
+      batch22IntermediateStage3.length >= 2 &&
+        batch22IntermediateStage3.every((p, idx) => idx === 0 || p >= batch22IntermediateStage3[idx - 1]!),
+      `stage3Events=${JSON.stringify(batch22IntermediateStage3)}`,
     );
 
     // Cache eviction sweep check (age > 24h)

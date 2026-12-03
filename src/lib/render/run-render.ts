@@ -12,6 +12,7 @@ import {
   checkFastBrollRenderEligibility,
   renderFastBrollComposition,
 } from "@/lib/render/fast-broll-compositor";
+import { createRenderProgressForwarder } from "@/lib/render/progress-forwarder";
 import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
 import { createDualTikTokSoundMp4 } from "@/lib/render/dual-social-export";
 import { readLoanwordStore } from "@/lib/thai-loanwords-runtime";
@@ -217,7 +218,12 @@ export async function runRender(
     watermark,
   } = payload;
 
-  let lastProgress = -1;
+  // HERO-145: forward integer % / phase changes AND periodic same-percentage liveness
+  // heartbeats so long FFmpeg stages (fast-broll Stage 3 xfade / fast-burn) keep
+  // `render-worker.ts`'s 120s stall watchdog refreshed.
+  const progressForwarder = createRenderProgressForwarder((pct, phase) => {
+    onProgress(pct, phase);
+  });
   let cancelTriggered = false;
   if (typeof cancelSignal === "function") {
     cancelSignal(() => {
@@ -546,11 +552,7 @@ export async function runRender(
             chromiumOptions,
             cancelSignal,
             onProgress: (pct, phase) => {
-              const p = Math.round(pct);
-              if (p !== lastProgress) {
-                lastProgress = p;
-                onProgress(pct, phase ?? "rendering");
-              }
+              progressForwarder.report(pct, phase ?? "rendering");
             },
           });
           if (fastOutcome.status === "rendered") {
@@ -559,7 +561,7 @@ export async function runRender(
             console.log(
               `[Render] fast subtitle burn skipped (${fastOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
             );
-            lastProgress = -1;
+            progressForwarder.reset();
           }
           break;
         } catch (error) {
@@ -573,7 +575,7 @@ export async function runRender(
           } catch {}
           useBundleLocation(await ensureBundle(true));
           composition = applyCompositionOverrides(await selectCurrentComposition());
-          lastProgress = -1;
+          progressForwarder.reset();
           await checkSuperseded("render_bundle_retry");
         }
       }
@@ -597,11 +599,7 @@ export async function runRender(
               : durationInFrames,
           cancelSignal,
           onProgress: (pct, phase) => {
-            const p = Math.round(pct);
-            if (p !== lastProgress) {
-              lastProgress = p;
-              onProgress(pct, phase ?? "rendering");
-            }
+            progressForwarder.report(pct, phase ?? "rendering");
           },
         });
         if (fastBrollOutcome.status === "rendered") {
@@ -614,7 +612,7 @@ export async function runRender(
           console.log(
             `[Render] fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
           );
-          lastProgress = -1;
+          progressForwarder.reset();
           await ensureRemotionComposition();
         }
       } catch (fastBrollErr) {
@@ -631,7 +629,7 @@ export async function runRender(
         console.warn(
           `[Render] fast b-roll render threw for job=${jobId} (${errMessage}) — falling back to renderMedia`,
         );
-        lastProgress = -1;
+        progressForwarder.reset();
         await ensureRemotionComposition();
       }
     } else if (isShortVideo && !fastBrollPrecheck.eligible) {
@@ -669,11 +667,9 @@ export async function runRender(
               progress: number;
               renderedFrames?: number;
             }) => {
-              const p = Math.round(progress * 100);
-              if (p !== lastProgress) {
-                lastProgress = p;
-                onProgress(progress * 100, "rendering");
-              }
+              const pct = progress * 100;
+              const p = Math.round(pct);
+              progressForwarder.report(pct, "rendering");
               if (p % 5 === 0) {
                 console.log(`[Render] ${p}% (${renderedFrames ?? "?"} frames) job=${jobId}`);
               }
@@ -691,7 +687,7 @@ export async function runRender(
           } catch {}
           useBundleLocation(await ensureBundle(true));
           composition = applyCompositionOverrides(await selectCurrentComposition());
-          lastProgress = -1;
+          progressForwarder.reset();
           await checkSuperseded("render_bundle_retry");
         }
       }
