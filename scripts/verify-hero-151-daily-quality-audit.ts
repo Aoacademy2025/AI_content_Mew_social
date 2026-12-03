@@ -1,0 +1,888 @@
+/**
+ * Comprehensive verification harness for HERO-151:
+ * Read-Only, Zero-PII Daily Production-Grade Clip Quality Audit.
+ *
+ * Tests:
+ *  1. Thai typography linter (orphan tone/vowel marks, widow bottom line, spacing anomalies,
+ *     card_exceeds_line_budget via src/lib/card-line-budget.ts, Markdown/raw ellipsis leakage)
+ *  2. Card pacing linter (flash <400ms, stale >4500ms, overlapping timestamps)
+ *  3. Subtitle-to-audio drift (>1.5s) & missing bgmDuckSegments when bgmFile is set
+ *  4. HeadlineHook layout linter (>2 wrapped lines, >44 chars, safe-zone top/subtitle overlap)
+ *  5. B-Roll metadata linter (low relevanceScore, repeated assets vs timelineAligned cutaways,
+ *     shot pacing outside 2.5–4.5s)
+ *  6. Clean studio-grade clip produces zero defects
+ *  7. PII redaction in /admin/loanwords generic candidate extractor (rejects names, emails,
+ *     URLs, phones, @handles, file paths, long phrases, and existing LoanwordStore entries)
+ *  8. Weighted Quality Scorecard math (25/25/25/15/10 = 100, clamped 0..100, degrades on defects)
+ *  9. 30-day anonymized trend log persistence, same-day upsert, >30-day pruning, DoD delta, Zero-PII
+ * 10. Ephemeral keyframe Vision runner temp-dir cleanup in `finally` on BOTH success AND error
+ * 11. End-to-end CLI execution against real temporary SQLite DB (`--source=sqlite`) AND `--source=json`,
+ *     plus SQL contract checks (zero `json_each`, zero PII column reads, zero PII in stdout)
+ */
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  AUDIT_SCORE_WEIGHTS,
+  aggregatePipelineJobMetrics,
+  aggregateTelemetryMetrics,
+  anonymizeId,
+  buildTrendEntry,
+  computeDayOverDayDelta,
+  computeQualityScorecard,
+  containsPiiOrSensitivePattern,
+  deriveTopOptimizations,
+  extractSanitizedLoanwordCandidates,
+  lintClipSample,
+  lintClipSamples,
+  parseTrendLog,
+  parseVisionRubricJson,
+  renderMarkdownReport,
+  runEphemeralVisionClipAudit,
+  serializeTrendLog,
+  summarizeVisionScores,
+  upsertAndPruneTrendLog,
+  type ClipAuditSample,
+  type DailyQualityTrendEntry,
+  type Layer1QuantitativeMetrics,
+} from "../src/lib/ops-clip-quality-audit";
+import {
+  buildReadOnlyAuditSql,
+  parseCliArgs,
+  runDailyClipQualityAudit,
+} from "./ops-daily-clip-quality-audit";
+
+let passed = 0;
+function check(label: string, cond: boolean, detail = ""): void {
+  if (!cond) {
+    throw new Error(`FAIL: ${label}${detail ? ` — ${detail}` : ""}`);
+  }
+  passed += 1;
+  console.log(`✓ ${label}`);
+}
+
+function makeCleanSample(rawId = "job_clean_001"): ClipAuditSample {
+  return {
+    rawId,
+    fps: 30,
+    subtitleCardMode: "sentence",
+    subtitleSize: 80,
+    subtitleVerticalPos: 82,
+    audioDurationMs: 12_000,
+    renderConfig: {
+      durationInFrames: 360,
+      bgmFile: "/music/lofi-upbeat.mp3",
+      bgmVolume: 0.18,
+      bgmDuckSegments: [
+        { startMs: 0, endMs: 5500 },
+        { startMs: 6000, endMs: 11_600 },
+      ],
+      subtitleHighlightKeywords: true,
+      subtitleStatCards: true,
+      sfxMode: "subtle",
+      headlineHook: {
+        enabled: true,
+        headline: "3 เทคนิคทำคลิปให้คนดูจบ",
+        durationMs: 3000,
+        preset: "banner",
+        topPercent: 20,
+      },
+      keywordPopups: [
+        { text: "เริ่มคลิปให้ดึงดูดใจทันที", start: 0, end: 90, size: 80, color: "#FFFFFF", isHighlight: true },
+        { text: "จัดจังหวะภาพเปลี่ยนทุกสามวิ", start: 90, end: 180, size: 80, color: "#FFFFFF", isHighlight: false },
+        { text: "ใส่ซับไทยชัดอ่านง่ายมาก", start: 180, end: 270, size: 80, color: "#FFFFFF", isHighlight: false },
+        { text: "ลองนำไปปรับใช้กับคลิปคุณ", start: 270, end: 355, size: 80, color: "#FFD700", isHighlight: true },
+      ],
+      bgVideos: [
+        { src: "https://cdn.pexels.com/video/1001.mp4", start: 0, end: 3.5, relevanceScore: 4, provider: "pexels" },
+        { src: "motion://stat-spotlight", start: 3.5, end: 7.0, relevanceScore: 5, provider: "motion" },
+        { src: "https://cdn.pexels.com/video/1002.mp4", start: 7.0, end: 11.0, relevanceScore: 3, provider: "pexels" },
+      ],
+    },
+  };
+}
+
+function makeHealthyLayer1(): Layer1QuantitativeMetrics {
+  return {
+    northStarLatest: {
+      snapshotDate: "2026-12-03",
+      activeRecurringPayers: 120,
+      activePayingCustomers: 165,
+      activeCreators: 210,
+      monthlyCreators: 140,
+      annualCreators: 70,
+      videoCreators: 180,
+      scriptCreators: 90,
+      imageCreators: 75,
+    },
+    northStarPrior: {
+      snapshotDate: "2026-12-02",
+      activeRecurringPayers: 118,
+      activePayingCustomers: 160,
+      activeCreators: 202,
+      monthlyCreators: 136,
+      annualCreators: 66,
+      videoCreators: 175,
+      scriptCreators: 88,
+      imageCreators: 70,
+    },
+    supportTickets: {
+      openCount: 1,
+      openLast24hCount: 0,
+      bySeverity: { low: 1 },
+      byCategory: { billing: 1 },
+    },
+    pipeline: {
+      totalJobs: 100,
+      doneJobs: 99,
+      failedJobs: 0,
+      canceledJobs: 1,
+      inFlightJobs: 0,
+      exportTotal: 99,
+      exportDone: 99,
+      exportFailed: 0,
+      exportCompletionRatePct: 100,
+      exportFailureRatePct: 0,
+      renderLatencyP50Ms: 28_000,
+      renderLatencyP95Ms: 62_000,
+      renderLatencySampleCount: 99,
+    },
+    subtitleSync: {
+      acousticTotal: 80,
+      acousticApplied: 78,
+      acousticAligned: 78,
+      acousticFailed: 0,
+      acousticTimeout: 0,
+      acousticDisagreementMedianMs: 42,
+      acousticDisagreementMaxMs: 180,
+      verificationTotal: 80,
+      verificationAligned: 79,
+      verificationTimeout: 0,
+      verificationFailed: 0,
+      verificationMedianDeltaMs: 55,
+      verificationMaxDeltaMs: 240,
+      qualityReportTotal: 0,
+      qualityReportCounts: {
+        text_mismatch: 0,
+        unverified_alignment: 0,
+        card_exceeds_line_budget: 0,
+        other: 0,
+      },
+    },
+    brollTelemetry: {
+      fetchStockRuns: 60,
+      fetchStockErrors: 0,
+      visionRerankUsedCount: 54,
+      visionRerankFailedCount: 0,
+      visionRerankRatePct: 90,
+      availableAssetTotal: 300,
+      distinctAssetTotal: 294,
+      dedupeRatio: 0.98,
+      noCandidateKeywordsTotal: 2,
+      forcedFallbackTotal: 0,
+      normalizeP50Ms: 2_800,
+      normalizeP95Ms: 6_400,
+      normalizeAvgMs: 3_100,
+      normalizeRanCount: 40,
+      normalizeSkippedCount: 180,
+      normalizeFailedCount: 0,
+    },
+    viralPolish: {
+      sampledClips: 1,
+      headlineHookCount: 1,
+      keywordHighlightCount: 1,
+      statCardsCount: 1,
+      motionBrollCount: 1,
+      subtleSfxCount: 1,
+      headlineHookRatePct: 100,
+      keywordHighlightRatePct: 100,
+      statCardsRatePct: 100,
+      motionBrollRatePct: 100,
+      subtleSfxRatePct: 100,
+    },
+  };
+}
+
+async function main(): Promise<void> {
+  console.log("\n[1] Clean Clip Reference Baseline");
+  {
+    const clean = lintClipSample(makeCleanSample());
+    check("clean clip has zero defects", clean.defects.length === 0, JSON.stringify(clean.defects));
+    check("clean clip rawId is anonymized (never leaks raw ID)", !clean.clipAnonId.includes("job_clean_001") && clean.clipAnonId.startsWith("clip_"));
+    check(
+      "clean clip detects all 5 Viral Polish features",
+      clean.hasHeadlineHook && clean.hasKeywordHighlight && clean.hasStatCards && clean.hasMotionBroll && clean.hasSubtleSfx,
+    );
+  }
+
+  console.log("\n[2] Thai Typography, Line-Budget & Markdown Linter Rules");
+  {
+    // 2a. Orphan leading tone mark & trailing preposed vowel
+    const orphanLead = lintClipSample({
+      rawId: "clip_orphan_lead",
+      renderConfig: {
+        keywordPopups: [
+          { text: "\u0E49เริ่มประโยคผิดพลาด", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects leading orphan Thai tone mark", orphanLead.defects.some((d) => d.code === "thai_orphan_mark"));
+
+    const orphanTrail = lintClipSample({
+      rawId: "clip_orphan_trail",
+      renderConfig: {
+        keywordPopups: [
+          { text: "ตัวอย่างสระหลุดท้ายบรรทัดเ", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects trailing orphan Thai preposed vowel (เ)", orphanTrail.defects.some((d) => d.code === "thai_orphan_mark"));
+
+    // 2b. Single-syllable widow bottom line
+    const widow = lintClipSample({
+      rawId: "clip_widow",
+      renderConfig: {
+        keywordPopups: [
+          { text: "เทคนิคการวางซับไตเติลให้คนอ่านง่าย\nนะ", start: 0, end: 75, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects single-syllable Thai widow bottom line", widow.defects.some((d) => d.code === "thai_widow_line"));
+
+    // 2c. Spacing anomalies (double space + stray space before Thai combining vowel/tone)
+    const spacingDouble = lintClipSample({
+      rawId: "clip_spacing_1",
+      renderConfig: {
+        keywordPopups: [
+          { text: "ข้อความมี  เว้นวรรคซ้อน", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects double spaces", spacingDouble.defects.some((d) => d.code === "thai_spacing_anomaly"));
+
+    const spacingBeforeMark = lintClipSample({
+      rawId: "clip_spacing_2",
+      renderConfig: {
+        keywordPopups: [
+          { text: "คำที \u0E48เว้นวรรคก่อนวรรณยุกต์", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects stray space before Thai tone mark", spacingBeforeMark.defects.some((d) => d.code === "thai_spacing_anomaly"));
+
+    // 2d. Card exceeds line budget (reusing src/lib/card-line-budget.ts)
+    const budgetOverflow = lintClipSample({
+      rawId: "clip_overflow",
+      subtitleCardMode: "sentence",
+      subtitleSize: 80,
+      renderConfig: {
+        keywordPopups: [
+          {
+            text: "ประโยคนี้ยาวมากเกินงบประมาณสองบรรทัดของระบบการ์ดซับไตเติลในหน้าจอแนวตั้งสำหรับวิดีโอสั้นอย่างแน่นอน",
+            start: 0,
+            end: 90,
+            size: 80,
+            color: "#FFF",
+            isHighlight: false,
+          },
+        ],
+      },
+    });
+    check("detects card_exceeds_line_budget overflow", budgetOverflow.defects.some((d) => d.code === "card_exceeds_line_budget"));
+
+    // 2e. Stray Markdown & raw ellipsis leakage
+    const mdCards = lintClipSample({
+      rawId: "clip_md",
+      renderConfig: {
+        keywordPopups: [
+          { text: "**หัวข้อสำคัญ** ที่หลุดมาร์กดาวน์", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+          { text: "__ขีดเส้นใต้__ และ ### หัวข้อย่อย", start: 60, end: 120, size: 80, color: "#FFF", isHighlight: false },
+          { text: "ข้อความที่จบด้วยจุดสามจุด...", start: 120, end: 180, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    const mdCount = mdCards.defects.filter((d) => d.code === "markdown_leakage").length;
+    check("detects **, __, ###, and raw ... markdown leakage", mdCount === 3, `got ${mdCount}`);
+  }
+
+  console.log("\n[3] Card Pacing, Subtitle-Audio Sync & BGM Ducking Rules");
+  {
+    const pacingClip = lintClipSample({
+      rawId: "clip_pacing",
+      fps: 30,
+      audioDurationMs: 12_000,
+      renderConfig: {
+        bgmFile: "/music/track.mp3",
+        bgmVolume: 0.2,
+        bgmDuckSegments: [],
+        keywordPopups: [
+          { text: "สั้นเกินไป", start: 0, end: 9, size: 80, color: "#FFF", isHighlight: false }, // 300ms (<400ms)
+          { text: "ซ้อนทับและค้างนานเกินกำหนด", start: 6, end: 165, size: 80, color: "#FFF", isHighlight: false }, // starts at 200ms < 300ms (overlap) & lasts 5300ms (>4500ms)
+        ],
+      },
+    });
+    check("detects flash card (<400ms)", pacingClip.defects.some((d) => d.code === "card_flash"));
+    check("detects stale hold (>4500ms)", pacingClip.defects.some((d) => d.code === "card_stale_hold"));
+    check("detects overlapping timestamps", pacingClip.defects.some((d) => d.code === "card_overlap"));
+    check("detects subtitle-audio drift (>1.5s before audioDurationMs)", pacingClip.defects.some((d) => d.code === "subtitle_audio_drift"));
+    check("detects missing bgmDuckSegments when bgmFile is set", pacingClip.defects.some((d) => d.code === "missing_bgm_duck_segments"));
+  }
+
+  console.log("\n[4] HeadlineHook Layout & Safe-Zone Rules");
+  {
+    const badHeadline = lintClipSample({
+      rawId: "clip_headline",
+      subtitleVerticalPos: 82,
+      renderConfig: {
+        headlineHook: {
+          enabled: true,
+          headline: "บรรทัดหนึ่งยาวมากเกินไป\nบรรทัดสองก็ยังยาวเกินไป\nบรรทัดสามเกินสองบรรทัดชัดเจนมากเลยครับ",
+          durationMs: 3000,
+          preset: "viral",
+          topPercent: 8, // < 13% safe top margin!
+        },
+        keywordPopups: [
+          { text: "ซับปกติ", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects headline_too_long (>44 chars)", badHeadline.defects.some((d) => d.code === "headline_too_long"));
+    check("detects headline_exceeds_two_lines (>2 wrapped lines)", badHeadline.defects.some((d) => d.code === "headline_exceeds_two_lines"));
+    check("detects headline_safe_zone_overlap (topPercent=8%)", badHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"));
+
+    const overlapSubHeadline = lintClipSample({
+      rawId: "clip_headline_sub_overlap",
+      subtitleVerticalPos: 32,
+      renderConfig: {
+        headlineHook: {
+          enabled: true,
+          headline: "หัวข้อสั้นแต่ชนซับ",
+          durationMs: 3000,
+          preset: "banner",
+          topPercent: 25, // |25 - 32| = 7 < 19% separation!
+        },
+        keywordPopups: [
+          { text: "ซับอยู่สูงเกิน", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+        ],
+      },
+    });
+    check("detects headline overlapping subtitle band", overlapSubHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"));
+  }
+
+  console.log("\n[5] B-Roll Metadata & Pacing Rules");
+  {
+    const badBroll = lintClipSample({
+      rawId: "clip_broll",
+      renderConfig: {
+        bgVideos: [
+          { src: "https://cdn.pexels.com/video/dup-1.mp4", start: 0, end: 1.5, relevanceScore: 0, provider: "pexels" }, // low rel + <2.5s
+          { src: "https://cdn.pexels.com/video/dup-1.mp4?v=2", start: 1.5, end: 7.5, relevanceScore: 0.3, provider: "pexels" }, // repeated + low rel + >4.5s
+          // Presenter cutaway repeats with timelineAligned=true should NOT trigger repeated asset!
+          { src: "/renders/presenter.mp4", start: 7.5, end: 10.5, timelineAligned: true, provider: "upload" },
+          { src: "/renders/presenter.mp4", start: 10.5, end: 13.5, timelineAligned: true, provider: "upload" },
+        ],
+      },
+    });
+    check("detects broll_low_relevance (<0.5)", badBroll.defects.filter((d) => d.code === "broll_low_relevance").length === 2);
+    check("detects broll_repeated_asset (ignores timelineAligned presenter)", badBroll.defects.filter((d) => d.code === "broll_repeated_asset").length === 1);
+    check("detects broll_pacing_out_of_range (<2.5s and >4.5s)", badBroll.defects.filter((d) => d.code === "broll_pacing_out_of_range").length === 2);
+  }
+
+  console.log("\n[6] Zero-PII Loanword / Compound Candidate Extraction");
+  {
+    const piiSamples: ClipAuditSample[] = [
+      {
+        rawId: "clip_pii_1",
+        renderConfig: {
+          keywordPopups: [
+            {
+              text: "ติดต่อ คุณสมชาย อีเมล somchai.vip@gmail.com โทร 089-123-4567 แอด @somchai_shop เว็บ https://shop.example.com/promo",
+              start: 0,
+              end: 90,
+              size: 80,
+              color: "#FFF",
+              isHighlight: false,
+            },
+            {
+              // Generic broken Thai-English compound & generic ICU-split loanword not in seed list
+              text: "ใช้ AIช่วยขาย พร้อมทำ รีทาร์เก็ตติ้ง และ ออโต้โพสต์ ให้งานไวขึ้น",
+              start: 90,
+              end: 180,
+              size: 80,
+              color: "#FFF",
+              isHighlight: false,
+            },
+            {
+              // Known seed loanword "แพลตฟอร์ม" + denied store word should NOT be re-suggested
+              text: "บนแพลตฟอร์มที่มี สปอยเลอร์ แบบอัตโนมัติ",
+              start: 180,
+              end: 270,
+              size: 80,
+              color: "#FFF",
+              isHighlight: false,
+            },
+          ],
+        },
+      },
+    ];
+    const candidates = extractSanitizedLoanwordCandidates(piiSamples, {
+      words: [],
+      denylist: ["สปอยเลอร์"],
+      compounds: [],
+      pendingCompounds: [],
+    });
+    const words = candidates.map((c) => c.candidate);
+    check("surfaces generic broken Thai/English compound (AIช่วยขาย)", words.includes("AIช่วยขาย"), JSON.stringify(words));
+    check(
+      "never leaks email, phone, URL, @handle, or Thai personal name",
+      words.every(
+        (w) =>
+          !containsPiiOrSensitivePattern(w)
+          && !w.includes("สมชาย")
+          && !w.includes("gmail")
+          && !w.includes("089")
+          && !w.includes("example")
+          && !w.includes("@"),
+      ),
+      JSON.stringify(words),
+    );
+    check("filters out already-known seed loanwords and denylisted LoanwordStore words", !words.includes("แพลตฟอร์ม") && !words.includes("สปอยเลอร์"), JSON.stringify(words));
+    check("never emits multi-word long phrases", words.every((w) => !/\s/.test(w) && Array.from(w).length <= 20));
+  }
+
+  console.log("\n[7] Quality Scorecard Math (25/25/25/15/10 = 100)");
+  {
+    const weightSum =
+      AUDIT_SCORE_WEIGHTS.audioBgmSubSync
+      + AUDIT_SCORE_WEIGHTS.thaiTypography
+      + AUDIT_SCORE_WEIGHTS.brollQuality
+      + AUDIT_SCORE_WEIGHTS.speedReliability
+      + AUDIT_SCORE_WEIGHTS.viralPolishNorthStar;
+    check("scorecard weights sum to exactly 1.0", Math.abs(weightSum - 1.0) < 1e-9);
+
+    const healthyL1 = makeHealthyLayer1();
+    const cleanL2 = lintClipSamples([makeCleanSample()]);
+    const healthyCard = computeQualityScorecard(healthyL1, cleanL2, summarizeVisionScores(false, [], "disabled"));
+    check("healthy production baseline scores >= 95 (Grade A)", healthyCard.overallScore >= 95 && healthyCard.grade === "A", JSON.stringify(healthyCard));
+
+    // Verify exact weighted average identity
+    const expectedWeighted = Math.round(
+      (healthyCard.pillars.audioBgmSubSync * 0.25
+        + healthyCard.pillars.thaiTypography * 0.25
+        + healthyCard.pillars.brollQuality * 0.25
+        + healthyCard.pillars.speedReliability * 0.15
+        + healthyCard.pillars.viralPolishNorthStar * 0.10) * 10,
+    ) / 10;
+    check("overallScore matches exact weighted sum of 5 pillars", healthyCard.overallScore === expectedWeighted, `${healthyCard.overallScore} vs ${expectedWeighted}`);
+
+    // Degraded day must drop meaningfully and stay within [0, 100]
+    const degradedL1: Layer1QuantitativeMetrics = {
+      ...healthyL1,
+      pipeline: {
+        ...healthyL1.pipeline,
+        exportFailed: 12,
+        exportDone: 88,
+        exportTotal: 100,
+        exportFailureRatePct: 12,
+        exportCompletionRatePct: 88,
+        renderLatencyP95Ms: 185_000,
+      },
+      subtitleSync: {
+        ...healthyL1.subtitleSync,
+        verificationMedianDeltaMs: 420,
+        verificationMaxDeltaMs: 1400,
+        qualityReportCounts: {
+          text_mismatch: 5,
+          unverified_alignment: 6,
+          card_exceeds_line_budget: 8,
+          other: 0,
+        },
+      },
+      brollTelemetry: {
+        ...healthyL1.brollTelemetry,
+        visionRerankRatePct: 10,
+        dedupeRatio: 0.45,
+        noCandidateKeywordsTotal: 90,
+        normalizeP95Ms: 42_000,
+      },
+    };
+    const defectiveL2 = lintClipSamples([
+      {
+        rawId: "clip_broken_all",
+        audioDurationMs: 15_000,
+        renderConfig: {
+          bgmFile: "/music/bgm.mp3",
+          bgmDuckSegments: [],
+          headlineHook: {
+            enabled: true,
+            headline: "**พาดหัวที่ยาวเกินสี่สิบสี่ตัวอักษรและยังมีหลายบรรทัด**\nบรรทัดสอง\nบรรทัดสาม",
+            durationMs: 3000,
+            preset: "viral",
+            topPercent: 5,
+          },
+          keywordPopups: [
+            { text: "\u0E49ซับมีมาร์กหลุด  และยาวเกินงบประมาณสองบรรทัดของระบบการ์ดซับไตเติลในหน้าจอแนวตั้งมากเกินไปจริงๆ...", start: 0, end: 9, size: 80, color: "#FFF", isHighlight: false },
+            { text: "ซ้อนทับกัน", start: 3, end: 180, size: 80, color: "#FFF", isHighlight: false },
+          ],
+          bgVideos: [
+            { src: "https://cdn.pexels.com/video/x.mp4", start: 0, end: 1.0, relevanceScore: 0 },
+            { src: "https://cdn.pexels.com/video/x.mp4", start: 1.0, end: 9.0, relevanceScore: 0 },
+          ],
+        },
+      },
+    ]);
+    const degradedCard = computeQualityScorecard(degradedL1, defectiveL2);
+    check(
+      "degraded day drops sharply and stays clamped in [0, 100]",
+      degradedCard.overallScore >= 0 && degradedCard.overallScore < 55,
+      JSON.stringify(degradedCard),
+    );
+    const opts = deriveTopOptimizations(degradedL1, defectiveL2, degradedCard);
+    check("derives exactly 3 prioritized optimizations with P0 at top", opts.length === 3 && opts[0].priority === "P0", JSON.stringify(opts));
+
+    // Direct unit check on Layer 1 aggregators & trend builder
+    const pipeAgg = aggregatePipelineJobMetrics([
+      { id: "a", type: "export", status: "done", createdAt: 1000, startedAt: 2000, finishedAt: 22_000 },
+      { id: "b", type: "export", status: "failed", createdAt: 1000, startedAt: 2000, finishedAt: 10_000 },
+    ]);
+    check("aggregatePipelineJobMetrics computes completion/failure rate and p50/p95 latency", pipeAgg.exportCompletionRatePct === 50 && pipeAgg.exportFailureRatePct === 50 && pipeAgg.renderLatencyP50Ms === 20_000);
+
+    const telAgg = aggregateTelemetryMetrics([
+      { name: "subtitle_verification_done", status: "aligned", medianAbsStartDeltaMs: 60, maxAbsStartDeltaMs: 210 },
+      { name: "subtitle_quality_report", status: "text_mismatch" },
+      { name: "fetch_stock_server_done", status: "done", visionRankingUsed: true, availableAssetCount: 8, distinctAssetCount: 6, noCandidateKeywords: 1, normalizeMsTotal: 3000, normalizeRanCount: 2, normalizeSkippedCount: 4, normalizeFailedCount: 0 },
+    ]);
+    check("aggregateTelemetryMetrics computes sync deltas, quality counts, and B-roll dedupe ratio", telAgg.subtitleSync.verificationMedianDeltaMs === 60 && telAgg.subtitleSync.qualityReportCounts.text_mismatch === 1 && telAgg.brollTelemetry.dedupeRatio === 0.75);
+
+    const builtEntry = buildTrendEntry({
+      date: "2026-12-03",
+      generatedAt: "2026-12-03T15:00:00.000Z",
+      scorecard: healthyCard,
+      layer1: healthyL1,
+      layer2: cleanL2,
+      layer3Vision: summarizeVisionScores(false, [], "disabled"),
+    });
+    check("buildTrendEntry emits anonymized aggregate metrics only", builtEntry.overallScore === healthyCard.overallScore && builtEntry.metrics.sampledClips === 1);
+  }
+
+  console.log("\n[8] 30-Day Anonymized Trend Log Persistence, Pruning & DoD Delta");
+  {
+    const baseEntries: DailyQualityTrendEntry[] = [];
+    for (let day = 1; day <= 35; day += 1) {
+      const dt = new Date(Date.UTC(2026, 9, day)); // Oct 1 .. Nov 4
+      const dateStr = dt.toISOString().slice(0, 10);
+      baseEntries.push({
+        date: dateStr,
+        generatedAt: dt.toISOString(),
+        overallScore: 75 + (day % 10),
+        pillars: {
+          audioBgmSubSync: 80,
+          thaiTypography: 78,
+          brollQuality: 74,
+          speedReliability: 90,
+          viralPolishNorthStar: 70,
+        },
+        metrics: {
+          exportCompletionRatePct: 99.5,
+          exportFailureRatePct: 0.5,
+          renderLatencyP95Ms: 55_000,
+          openSupportTickets: 2,
+          sampledClips: 20,
+          totalLintDefects: 5,
+          visionSampledClips: 0,
+          activeCreators: 180 + day,
+          activePayingCustomers: 140 + day,
+        },
+      });
+    }
+
+    const latest: DailyQualityTrendEntry = {
+      date: "2026-11-05",
+      generatedAt: "2026-11-05T00:10:00.000Z",
+      overallScore: 91.5,
+      pillars: {
+        audioBgmSubSync: 95,
+        thaiTypography: 92,
+        brollQuality: 88,
+        speedReliability: 96,
+        viralPolishNorthStar: 84,
+      },
+      metrics: {
+        exportCompletionRatePct: 100,
+        exportFailureRatePct: 0,
+        renderLatencyP95Ms: 48_000,
+        openSupportTickets: 1,
+        sampledClips: 25,
+        totalLintDefects: 1,
+        visionSampledClips: 0,
+        activeCreators: 220,
+        activePayingCustomers: 175,
+      },
+    };
+
+    const pruned = upsertAndPruneTrendLog(baseEntries, latest, 30);
+    check("prunes trend log to <= 30 days", pruned.length === 30 && pruned[0].date === "2026-10-07" && pruned[pruned.length - 1].date === "2026-11-05", `len=${pruned.length} first=${pruned[0]?.date} last=${pruned[pruned.length - 1]?.date}`);
+
+    // Idempotent same-day upsert replaces rather than duplicating
+    const updatedSameDay = upsertAndPruneTrendLog(pruned, { ...latest, overallScore: 93.0 }, 30);
+    check("same-day upsert is idempotent (no duplicate dates)", updatedSameDay.length === 30 && updatedSameDay[updatedSameDay.length - 1].overallScore === 93.0);
+
+    const serialized = serializeTrendLog(updatedSameDay);
+    const roundTripped = parseTrendLog(serialized);
+    check("JSONL trend log round-trips cleanly", roundTripped.length === 30 && roundTripped[29].overallScore === 93.0);
+
+    const dod = computeDayOverDayDelta(pruned, latest);
+    const prevScore = baseEntries[baseEntries.length - 1].overallScore; // 2026-11-04 (day=35 => 75+5=80)
+    check(
+      "computes exact day-over-day delta against previous date",
+      dod !== null && dod.previousDate === "2026-11-04" && dod.overallDelta === Math.round((91.5 - prevScore) * 10) / 10,
+      JSON.stringify(dod),
+    );
+    check("serialized trend log contains zero PII or raw IDs", !containsPiiOrSensitivePattern(serialized) && !serialized.includes("job_") && !serialized.includes("userId"));
+  }
+
+  console.log("\n[9] Ephemeral Keyframe Vision Temp-Dir Cleanup (Success + Error Paths)");
+  {
+    let successTmpDir = "";
+    const okOutcome = await runEphemeralVisionClipAudit({
+      clipAnonId: anonymizeId("clip_vision_ok"),
+      localVideoPath: "/nonexistent/mock.mp4",
+      frameCount: 5,
+      extractFrames: async (_videoPath, tmpDir, count) => {
+        successTmpDir = tmpDir;
+        assert.equal(count, 5);
+        assert.ok(fs.existsSync(tmpDir), "temp dir must exist during extraction");
+        const files: string[] = [];
+        for (let i = 0; i < count; i += 1) {
+          const fp = path.join(tmpDir, `frame_${i}.jpg`);
+          fs.writeFileSync(fp, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+          files.push(fp);
+        }
+        return files;
+      },
+      evaluateFrames: async (frames) => {
+        assert.equal(frames.length, 5);
+        return parseVisionRubricJson(
+          `{"thaiCulturalRelevance":4.5,"framingSharpness":4.0,"captionFaceSafeLegibility":5.0,"notes":"Clean framing; contact john@example.com ignored"}`,
+        );
+      },
+    });
+    check("vision success path returns 1..5 rubric scores and redacts any PII in notes", okOutcome.score.overallVisionAvg === 4.5 && !okOutcome.score.notes.includes("john@example.com"), JSON.stringify(okOutcome.score));
+    check("vision success path removes temp dir immediately in finally", successTmpDir.length > 0 && !fs.existsSync(successTmpDir), successTmpDir);
+
+    let errorTmpDir = "";
+    let threw = false;
+    try {
+      await runEphemeralVisionClipAudit({
+        clipAnonId: anonymizeId("clip_vision_err"),
+        localVideoPath: "/nonexistent/mock.mp4",
+        frameCount: 4,
+        extractFrames: async (_videoPath, tmpDir) => {
+          errorTmpDir = tmpDir;
+          const fp = path.join(tmpDir, "frame_0.jpg");
+          fs.writeFileSync(fp, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+          return [fp];
+        },
+        evaluateFrames: async () => {
+          throw new Error("simulated_vision_api_timeout");
+        },
+      });
+    } catch (err) {
+      threw = err instanceof Error && err.message === "simulated_vision_api_timeout";
+    }
+    check("vision error path propagates error cleanly", threw);
+    check("vision error path still deletes temp dir in finally (zero retention)", errorTmpDir.length > 0 && !fs.existsSync(errorTmpDir), errorTmpDir);
+  }
+
+  console.log("\n[10] SQL Contract & End-to-End CLI Tests (JSON + Real Read-Only SQLite)");
+  {
+    const sqlSet = buildReadOnlyAuditSql(Date.now() - 86_400_000, 25);
+    const allSql = Object.values(sqlSet).join("\n");
+    check("SQL queries never use json_each (blocked in heroai-audit-ro sql-ro)", !/\bjson_each\b/i.test(allSql));
+    check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql));
+    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(allSql));
+
+    const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), "hero-151-e2e-"));
+    try {
+      // 10a. Real temporary SQLite DB test (`--source=sqlite` via `sqlite3 -readonly`)
+      const dbPath = path.join(sandboxDir, "audit-fixture.db");
+      const nowMs = Date.now();
+      const seedSql = `
+CREATE TABLE NorthStarDailySnapshot (
+  id TEXT PRIMARY KEY,
+  snapshotDate TEXT UNIQUE,
+  asOf INTEGER,
+  activeRecurringPayers INTEGER,
+  activePayingCustomers INTEGER,
+  activeCreators INTEGER,
+  monthlyCreators INTEGER,
+  annualCreators INTEGER,
+  videoCreators INTEGER,
+  scriptCreators INTEGER,
+  imageCreators INTEGER,
+  createdAt INTEGER
+);
+CREATE TABLE SupportTicket (
+  id TEXT PRIMARY KEY,
+  userId TEXT,
+  message TEXT,
+  status TEXT,
+  severity TEXT,
+  category TEXT,
+  createdAt INTEGER
+);
+CREATE TABLE VideoJob (
+  id TEXT PRIMARY KEY,
+  userId TEXT,
+  type TEXT,
+  status TEXT,
+  inputJson TEXT,
+  outputJson TEXT,
+  createdAt INTEGER,
+  startedAt INTEGER,
+  finishedAt INTEGER
+);
+CREATE TABLE Video (
+  id TEXT PRIMARY KEY,
+  userId TEXT,
+  script TEXT,
+  renderConfig TEXT,
+  videoUrl TEXT,
+  status TEXT,
+  createdAt INTEGER
+);
+CREATE TABLE TelemetryEvent (
+  id TEXT PRIMARY KEY,
+  name TEXT,
+  status TEXT,
+  durationMs INTEGER,
+  value REAL,
+  properties TEXT,
+  createdAt INTEGER
+);
+CREATE TABLE SiteConfig (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+
+INSERT INTO NorthStarDailySnapshot VALUES
+  ('ns2', '2026-12-03', ${nowMs}, 105, 140, 190, 120, 70, 160, 80, 60, ${nowMs}),
+  ('ns1', '2026-12-02', ${nowMs - 86400000}, 100, 135, 182, 115, 67, 155, 76, 58, ${nowMs - 86400000});
+
+INSERT INTO SupportTicket VALUES
+  ('t1', 'user_secret_999', 'Customer secret email alice@secret.co.th complaint', 'OPEN', 'medium', 'render', ${nowMs - 3600000}),
+  ('t2', 'user_secret_888', 'Closed ticket', 'CLOSED', 'low', 'billing', ${nowMs - 7200000});
+
+INSERT INTO VideoJob VALUES
+  ('job_secret_raw_1', 'user_secret_999', 'export', 'done',
+   '{"subtitleCardLen":"sentence","subtitleSize":80,"script":"Full secret script by alice@secret.co.th"}',
+   '{"videoUrl":"/renders/clip1.mp4","preview":{"audioDurationMs":10000,"config":{"durationInFrames":300,"bgmFile":"/music/bg.mp3","bgmDuckSegments":[{"startMs":0,"endMs":9000}],"subtitleHighlightKeywords":true,"headlineHook":{"enabled":true,"headline":"วิธีเพิ่มยอดวิวใน 3 ขั้นตอน","durationMs":3000,"preset":"banner","topPercent":20},"keywordPopups":[{"text":"ซับปกติที่อ่านง่ายและชัดมาก","start":0,"end":140,"size":80,"color":"#FFF","isHighlight":true},{"text":"ใช้ AIช่วยขาย ให้ยอดพุ่งขึ้น","start":140,"end":290,"size":80,"color":"#FFF","isHighlight":false}],"bgVideos":[{"src":"https://cdn.pexels.com/video/901.mp4","start":0,"end":3.5,"relevanceScore":4,"provider":"pexels"},{"src":"motion://kinetic-1","start":3.5,"end":7.0,"relevanceScore":5,"provider":"motion"},{"src":"https://cdn.pexels.com/video/902.mp4","start":7.0,"end":10.0,"relevanceScore":4,"provider":"pexels"}]}}}',
+   ${nowMs - 100000}, ${nowMs - 95000}, ${nowMs - 60000});
+
+INSERT INTO TelemetryEvent VALUES
+  ('te1', 'subtitle_acoustic_done', 'aligned', 1200, 1200, '{"applied":true,"disagreementMedianMs":45,"disagreementMaxMs":160}', ${nowMs - 50000}),
+  ('te2', 'subtitle_verification_done', 'aligned', 900, 900, '{"medianAbsStartDeltaMs":50,"maxAbsStartDeltaMs":190}', ${nowMs - 50000}),
+  ('te3', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":true,"visionRankingFailed":false,"availableAssetCount":10,"distinctAssetCount":10,"noCandidateKeywords":0,"forcedFallbackCount":0,"normalizeMsTotal":2200,"normalizeRanCount":2,"normalizeSkippedCount":8,"normalizeFailedCount":0}', ${nowMs - 50000});
+
+INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"denylist":[]}');
+`;
+      execFileSync("sqlite3", [dbPath], { input: seedSql, encoding: "utf8" });
+
+      const trendFile = path.join(sandboxDir, "trend.jsonl");
+      const sqliteOpts = parseCliArgs([
+        "--source=sqlite",
+        `--db=${dbPath}`,
+        `--trend-file=${trendFile}`,
+        "--date=2026-12-03",
+        "--format=markdown",
+      ]);
+      const sqliteReport = await runDailyClipQualityAudit(sqliteOpts);
+      const mdOutput = renderMarkdownReport(sqliteReport);
+      const jsonOutput = JSON.stringify(sqliteReport);
+
+      check("SQLite read-only audit runs cleanly and collects NorthStar + SupportTicket + Telemetry + ClipSample", sqliteReport.layer1.northStarLatest?.activeCreators === 190 && sqliteReport.layer1.supportTickets.openCount === 1 && sqliteReport.layer2.sampledClips === 1 && sqliteReport.layer1.brollTelemetry.visionRerankRatePct === 100);
+      check("SQLite audit writes 30-day trend log file", fs.existsSync(trendFile) && parseTrendLog(fs.readFileSync(trendFile, "utf8")).length === 1);
+      check("Markdown & JSON reports contain ZERO PII (no email, no raw userId, no raw jobId, no raw script, no media path)",
+        !mdOutput.includes("alice@secret.co.th")
+        && !mdOutput.includes("user_secret_999")
+        && !mdOutput.includes("job_secret_raw_1")
+        && !mdOutput.includes("Full secret script")
+        && !mdOutput.includes("/renders/clip1.mp4")
+        && !jsonOutput.includes("alice@secret.co.th")
+        && !jsonOutput.includes("user_secret_999")
+        && !jsonOutput.includes("job_secret_raw_1")
+        && !jsonOutput.includes("Full secret script")
+        && !jsonOutput.includes("/renders/clip1.mp4"),
+      );
+      check("Markdown report includes Scorecard table, /admin/loanwords section, and Top 3 optimizations",
+        mdOutput.includes("Production-Grade Quality Scorecard")
+        && mdOutput.includes("/admin/loanwords")
+        && mdOutput.includes("Top 3 Prioritized Optimizations"),
+      );
+
+      // 10b. JSON input mode + second day DoD delta + --vision disabled cleanly without API keys
+      const jsonInputPath = path.join(sandboxDir, "input.json");
+      fs.writeFileSync(
+        jsonInputPath,
+        JSON.stringify({
+          northStarSnapshots: [makeHealthyLayer1().northStarLatest, makeHealthyLayer1().northStarPrior],
+          supportTickets: { openCount: 0, openLast24hCount: 0, bySeverity: {}, byCategory: {} },
+          videoJobs: [
+            { id: "j1", type: "export", status: "done", createdAt: nowMs - 60000, startedAt: nowMs - 55000, finishedAt: nowMs - 30000 },
+          ],
+          telemetryEvents: [
+            { name: "fetch_stock_server_done", status: "done", visionRankingUsed: true, availableAssetCount: 6, distinctAssetCount: 6, noCandidateKeywords: 0, normalizeMsTotal: 1500, normalizeRanCount: 1, normalizeSkippedCount: 5, normalizeFailedCount: 0 },
+          ],
+          clipSamples: [makeCleanSample("json_raw_clip_secret")],
+        }),
+        "utf8",
+      );
+
+      const jsonDay2Report = await runDailyClipQualityAudit(
+        parseCliArgs([
+          "--source=json",
+          `--input=${jsonInputPath}`,
+          `--trend-file=${trendFile}`,
+          "--date=2026-12-04",
+          "--format=json",
+        ]),
+      );
+      check("JSON mode computes DoD delta against 2026-12-03 trend entry", jsonDay2Report.dayOverDayDelta !== null && jsonDay2Report.dayOverDayDelta.previousDate === "2026-12-03");
+      check("Vision is disabled by default without needing API keys", jsonDay2Report.layer3Vision.enabled === false && jsonDay2Report.layer3Vision.status === "disabled");
+
+      // Also verify --vision with no API key skips gracefully without crashing
+      const prevGemini = process.env.GEMINI_API_KEY;
+      const prevManaged = process.env.MANAGED_GEMINI_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.MANAGED_GEMINI_API_KEY;
+      try {
+        const visionNoKeyReport = await runDailyClipQualityAudit(
+          parseCliArgs([
+            "--source=json",
+            `--input=${jsonInputPath}`,
+            `--trend-file=${trendFile}`,
+            "--no-trend-write",
+            "--vision",
+            "--date=2026-12-04",
+          ]),
+        );
+        check("--vision without API key degrades gracefully (skipped_no_api_key)", visionNoKeyReport.layer3Vision.enabled === true && visionNoKeyReport.layer3Vision.status === "skipped_no_api_key");
+      } finally {
+        if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+        if (prevManaged !== undefined) process.env.MANAGED_GEMINI_API_KEY = prevManaged;
+      }
+    } finally {
+      fs.rmSync(sandboxDir, { recursive: true, force: true });
+    }
+  }
+
+  console.log(`\nALL ${passed} HERO-151 VERIFICATION CHECKS PASSED!`);
+}
+
+main().catch((error) => {
+  console.error("\nVERIFICATION FAILED:", error);
+  process.exitCode = 1;
+});

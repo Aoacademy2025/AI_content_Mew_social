@@ -137,3 +137,6 @@ artifacts/brand-visual-quality-gate/
 __pycache__/
 artifacts/
 /.tmp/hero-voice-clone-canary-reference.json
+
+# local daily clip quality audit trend logs (HERO-151)
+/.ops-metrics/

@@ -72,6 +72,8 @@
     "ops:render-drain": "tsx scripts/set-render-deploy-drain.ts",
     "ops:check-render-queues": "tsx scripts/check-empty-render-queues.ts",
     "ops:audit-subtitle-releases": "node --import ./scripts/register-server-only-node.mjs --import tsx scripts/audit-subtitle-releases.ts",
+    "ops:daily-clip-quality-audit": "tsx scripts/ops-daily-clip-quality-audit.ts",
+    "verify:hero-151": "tsx scripts/verify-hero-151-daily-quality-audit.ts",
     "verify:legacy-avatar-recovery": "tsx scripts/verify-legacy-avatar-recovery.ts",
     "ops:recover-heygen-timeout": "tsx scripts/recover-heygen-timeout.ts",
     "verify:clip-charge": "tsx scripts/verify-clip-charge.ts",

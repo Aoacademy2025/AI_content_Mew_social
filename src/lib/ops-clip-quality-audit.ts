@@ -1,0 +1,2187 @@
+/**
+ * HERO-151: Phase 2 Read-Only, Zero-PII Daily Production-Grade Clip Quality Audit Library
+ *
+ * Pure, side-effect-free analysis modules shared by the daily audit CLI
+ * (`scripts/ops-daily-clip-quality-audit.ts`) and verification harness
+ * (`scripts/verify-hero-151-daily-quality-audit.ts`).
+ *
+ * Guarantees:
+ * - Zero database writes or media mutations.
+ * - Zero PII in outputs: never emits customer emails, names, raw user/clip/ticket IDs,
+ *   raw full scripts, prompts, secrets, or uploaded media paths/images.
+ * - Reuses `src/lib/card-line-budget.ts`, `src/lib/thai-loanwords.ts`,
+ *   `src/lib/thai-compounds.ts`, `src/lib/headline-hook.ts`, and `LoanwordStore`
+ *   from `src/lib/thai-loanwords-runtime.ts`.
+ */
+
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  DEFAULT_CARD_SUBTITLE_SIZE,
+  baseGraphemeCount,
+  cardLineCount,
+  fitsCardLineBudget,
+  maxCardCharsFor,
+} from "./card-line-budget";
+import {
+  HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
+  HEADLINE_HOOK_SAFE_AREA_PERCENT,
+  SUBTITLE_BAND_HALF_HEIGHT_PERCENT,
+  headlineHookFontSizes,
+} from "./headline-hook";
+import { THAI_COMPOUNDS, getActiveCompounds } from "./thai-compounds";
+import { THAI_LOANWORDS, getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
+import type { LoanwordStore } from "./thai-loanwords-runtime";
+
+// ── Constants & Thresholds ───────────────────────────────────────────────────
+
+export const AUDIT_SCORE_WEIGHTS = {
+  audioBgmSubSync: 0.25,
+  thaiTypography: 0.25,
+  brollQuality: 0.25,
+  speedReliability: 0.15,
+  viralPolishNorthStar: 0.10,
+} as const;
+
+export const CARD_FLASH_MIN_MS = 400;
+export const CARD_STALE_HOLD_MAX_MS = 4500;
+export const SUBTITLE_AUDIO_DRIFT_MAX_MS = 1500;
+export const HEADLINE_MAX_CHARS_LINT = 44;
+export const HEADLINE_MAX_WRAPPED_LINES = 2;
+export const BROLL_PACING_MIN_SEC = 2.5;
+export const BROLL_PACING_MAX_SEC = 4.5;
+export const BROLL_LOW_RELEVANCE_THRESHOLD = 0.5;
+export const EXPORT_FAILURE_TARGET_PCT = 1.0;
+export const TREND_RETENTION_DAYS = 30;
+export const LOANWORD_SITE_CONFIG_KEY = "thaiLoanwordsAuto";
+
+// ── Layer 1 Types: Quantitative Telemetry & North Star ───────────────────────
+
+export interface NorthStarSnapshot {
+  snapshotDate: string; // YYYY-MM-DD (Asia/Bangkok)
+  activeRecurringPayers: number;
+  activePayingCustomers: number;
+  activeCreators: number;
+  monthlyCreators: number;
+  annualCreators: number;
+  videoCreators: number;
+  scriptCreators: number;
+  imageCreators: number;
+}
+
+export interface SupportTicketSummary {
+  openCount: number;
+  openLast24hCount: number;
+  bySeverity: Record<string, number>;
+  byCategory: Record<string, number>;
+}
+
+export interface PipelineJobMetrics {
+  totalJobs: number;
+  doneJobs: number;
+  failedJobs: number;
+  canceledJobs: number;
+  inFlightJobs: number;
+  exportTotal: number;
+  exportDone: number;
+  exportFailed: number;
+  exportCompletionRatePct: number;
+  exportFailureRatePct: number;
+  renderLatencyP50Ms: number | null;
+  renderLatencyP95Ms: number | null;
+  renderLatencySampleCount: number;
+}
+
+export interface SubtitleSyncTelemetry {
+  acousticTotal: number;
+  acousticApplied: number;
+  acousticAligned: number;
+  acousticFailed: number;
+  acousticTimeout: number;
+  acousticDisagreementMedianMs: number | null;
+  acousticDisagreementMaxMs: number | null;
+  verificationTotal: number;
+  verificationAligned: number;
+  verificationTimeout: number;
+  verificationFailed: number;
+  verificationMedianDeltaMs: number | null;
+  verificationMaxDeltaMs: number | null;
+  qualityReportTotal: number;
+  qualityReportCounts: {
+    text_mismatch: number;
+    unverified_alignment: number;
+    card_exceeds_line_budget: number;
+    other: number;
+  };
+}
+
+export interface BrollTelemetryMetrics {
+  fetchStockRuns: number;
+  fetchStockErrors: number;
+  visionRerankUsedCount: number;
+  visionRerankFailedCount: number;
+  visionRerankRatePct: number;
+  availableAssetTotal: number;
+  distinctAssetTotal: number;
+  dedupeRatio: number | null;
+  noCandidateKeywordsTotal: number;
+  forcedFallbackTotal: number;
+  normalizeP50Ms: number | null;
+  normalizeP95Ms: number | null;
+  normalizeAvgMs: number | null;
+  normalizeRanCount: number;
+  normalizeSkippedCount: number;
+  normalizeFailedCount: number;
+}
+
+export interface ViralPolishAdoption {
+  sampledClips: number;
+  headlineHookCount: number;
+  keywordHighlightCount: number;
+  statCardsCount: number;
+  motionBrollCount: number;
+  subtleSfxCount: number;
+  headlineHookRatePct: number;
+  keywordHighlightRatePct: number;
+  statCardsRatePct: number;
+  motionBrollRatePct: number;
+  subtleSfxRatePct: number;
+}
+
+export interface Layer1QuantitativeMetrics {
+  northStarLatest: NorthStarSnapshot | null;
+  northStarPrior: NorthStarSnapshot | null;
+  supportTickets: SupportTicketSummary;
+  pipeline: PipelineJobMetrics;
+  subtitleSync: SubtitleSyncTelemetry;
+  brollTelemetry: BrollTelemetryMetrics;
+  viralPolish: ViralPolishAdoption;
+}
+
+// ── Layer 2 Types: Deterministic Linter ──────────────────────────────────────
+
+export type ClipLintDefectCode =
+  | "thai_orphan_mark"
+  | "thai_widow_line"
+  | "thai_spacing_anomaly"
+  | "card_exceeds_line_budget"
+  | "markdown_leakage"
+  | "card_flash"
+  | "card_stale_hold"
+  | "card_overlap"
+  | "subtitle_audio_drift"
+  | "missing_bgm_duck_segments"
+  | "headline_too_long"
+  | "headline_exceeds_two_lines"
+  | "headline_safe_zone_overlap"
+  | "broll_low_relevance"
+  | "broll_repeated_asset"
+  | "broll_pacing_out_of_range";
+
+export type ClipLintSeverity = "high" | "medium" | "low";
+
+export interface ClipLintDefect {
+  code: ClipLintDefectCode;
+  severity: ClipLintSeverity;
+  pillar: "audioBgmSubSync" | "thaiTypography" | "brollQuality";
+  /** Zero-based card/segment index if applicable. */
+  index?: number;
+  /** Strictly numeric/structural measurement only (never raw customer text). */
+  metric?: number;
+  /** Short non-PII diagnostic code detail (never customer content). */
+  detail: string;
+}
+
+export interface ClipAuditSample {
+  /** Raw job/video ID — immediately anonymized via SHA-256 hash; never emitted raw. */
+  rawId: string;
+  fps?: number;
+  subtitleCardMode?: string | null;
+  subtitleSize?: number | null;
+  subtitleVerticalPos?: number | null;
+  audioDurationMs?: number | null;
+  renderConfig?: Record<string, unknown> | null;
+  /** Optional local MP4 path for ephemeral `--vision` sampling only; never emitted. */
+  localVideoPath?: string | null;
+}
+
+export interface ClipLintResult {
+  clipAnonId: string;
+  cardCount: number;
+  brollSegmentCount: number;
+  hasHeadlineHook: boolean;
+  hasKeywordHighlight: boolean;
+  hasStatCards: boolean;
+  hasMotionBroll: boolean;
+  hasSubtleSfx: boolean;
+  avgBrollShotSec: number | null;
+  defects: ClipLintDefect[];
+}
+
+export interface LoanwordCandidateSuggestion {
+  candidate: string;
+  fragments: string[];
+  occurrences: number;
+  kind: "thai_loanword_or_compound" | "thai_english_compound";
+}
+
+export interface Layer2LintSummary {
+  sampledClips: number;
+  cleanClips: number;
+  clipsWithDefects: number;
+  totalDefects: number;
+  defectCounts: Record<ClipLintDefectCode, number>;
+  affectedClipsByCode: Record<ClipLintDefectCode, number>;
+  clipResults: ClipLintResult[];
+  loanwordCandidates: LoanwordCandidateSuggestion[];
+  viralPolish: ViralPolishAdoption;
+}
+
+// ── Layer 3 Types: Optional Ephemeral Vision Rubric ──────────────────────────
+
+export interface VisionClipRubricScore {
+  clipAnonId: string;
+  framesAnalyzed: number;
+  thaiCulturalRelevance: number; // 1..5
+  framingSharpness: number; // 1..5
+  captionFaceSafeLegibility: number; // 1..5
+  overallVisionAvg: number; // 1..5
+  notes: string; // sanitized short rubric summary, zero PII
+}
+
+export interface Layer3VisionSummary {
+  enabled: boolean;
+  status: "disabled" | "completed" | "skipped_no_api_key" | "skipped_no_local_media" | "partial_error";
+  ephemeralZeroRetentionVerified: boolean;
+  sampledClips: number;
+  avgThaiCulturalRelevance: number | null;
+  avgFramingSharpness: number | null;
+  avgCaptionFaceSafeLegibility: number | null;
+  avgOverallScore: number | null;
+  clips: VisionClipRubricScore[];
+  skipReason?: string;
+}
+
+// ── Scorecard, Trend & Report Types ──────────────────────────────────────────
+
+export interface PillarScores {
+  audioBgmSubSync: number;
+  thaiTypography: number;
+  brollQuality: number;
+  speedReliability: number;
+  viralPolishNorthStar: number;
+}
+
+export interface QualityScorecard {
+  overallScore: number; // 0..100
+  grade: "A" | "B" | "C" | "D" | "F";
+  pillars: PillarScores;
+}
+
+export interface DailyQualityTrendEntry {
+  date: string; // YYYY-MM-DD
+  generatedAt: string; // ISO
+  overallScore: number;
+  pillars: PillarScores;
+  metrics: {
+    exportCompletionRatePct: number;
+    exportFailureRatePct: number;
+    renderLatencyP95Ms: number | null;
+    openSupportTickets: number;
+    sampledClips: number;
+    totalLintDefects: number;
+    visionSampledClips: number;
+    activeCreators: number | null;
+    activePayingCustomers: number | null;
+  };
+}
+
+export interface DayOverDayDelta {
+  previousDate: string;
+  overallDelta: number;
+  pillars: PillarScores;
+}
+
+export interface PrioritizedOptimization {
+  priority: "P0" | "P1" | "P2";
+  pillar: string;
+  title: string;
+  evidence: string;
+  action: string;
+}
+
+export interface DailyClipQualityAuditReport {
+  schemaVersion: "hero-151-v1";
+  date: string;
+  generatedAt: string;
+  windowHours: number;
+  source: "sqlite" | "ssh" | "json";
+  readOnly: true;
+  zeroPii: true;
+  scorecard: QualityScorecard;
+  dayOverDayDelta: DayOverDayDelta | null;
+  layer1: Layer1QuantitativeMetrics;
+  layer2: Layer2LintSummary;
+  layer3Vision: Layer3VisionSummary;
+  topOptimizations: PrioritizedOptimization[];
+}
+
+// ── Pure Utility Helpers ─────────────────────────────────────────────────────
+
+const ALL_DEFECT_CODES: readonly ClipLintDefectCode[] = [
+  "thai_orphan_mark",
+  "thai_widow_line",
+  "thai_spacing_anomaly",
+  "card_exceeds_line_budget",
+  "markdown_leakage",
+  "card_flash",
+  "card_stale_hold",
+  "card_overlap",
+  "subtitle_audio_drift",
+  "missing_bgm_duck_segments",
+  "headline_too_long",
+  "headline_exceeds_two_lines",
+  "headline_safe_zone_overlap",
+  "broll_low_relevance",
+  "broll_repeated_asset",
+  "broll_pacing_out_of_range",
+] as const;
+
+export function emptyDefectCounts(): Record<ClipLintDefectCode, number> {
+  return ALL_DEFECT_CODES.reduce<Record<ClipLintDefectCode, number>>((acc, code) => {
+    acc[code] = 0;
+    return acc;
+  }, {} as Record<ClipLintDefectCode, number>);
+}
+
+export function clampScore(value: number, min = 0, max = 100): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, Math.round(value * 10) / 10));
+}
+
+export function round1(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(value * 10) / 10;
+}
+
+export function percentile(values: number[], p: number): number | null {
+  const clean = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (clean.length === 0) return null;
+  const idx = Math.min(clean.length - 1, Math.max(0, Math.ceil((p / 100) * clean.length) - 1));
+  return Math.round(clean[idx]);
+}
+
+export function median(values: number[]): number | null {
+  const clean = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (clean.length === 0) return null;
+  const mid = Math.floor(clean.length / 2);
+  if (clean.length % 2 === 1) return Math.round(clean[mid]);
+  return Math.round((clean[mid - 1] + clean[mid]) / 2);
+}
+
+export function bangkokDateString(date: Date = new Date()): string {
+  const shifted = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  return shifted.toISOString().slice(0, 10);
+}
+
+export function anonymizeId(rawId: string, prefix = "clip", salt = "hero-151-audit-v1"): string {
+  const normalized = String(rawId || "unknown").trim();
+  const digest = createHash("sha256").update(`${salt}:${normalized}`).digest("hex").slice(0, 10);
+  return `${prefix}_${digest}`;
+}
+
+export function parseLoanwordStoreSafe(rawJson: string | null | undefined): LoanwordStore {
+  if (!rawJson) return { words: [], denylist: [] };
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    const strArr = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
+    return {
+      words: strArr(parsed.words),
+      denylist: strArr(parsed.denylist),
+      compounds: strArr(parsed.compounds),
+      pendingCompounds: strArr(parsed.pendingCompounds),
+      autoApprovedCompounds: strArr(parsed.autoApprovedCompounds),
+    };
+  } catch {
+    return { words: [], denylist: [] };
+  }
+}
+
+// ── Zero-PII & Sanitization Guards ───────────────────────────────────────────
+
+const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const URL_RE = /(?:https?:\/\/\S+|www\.\S+|\b[a-z0-9-]+\.(?:com|net|org|io|co\.th|th|app|me|dev|ai|line\.me)\b(?:\/\S*)?)/gi;
+const HANDLE_RE = /(?:^|[\s(])@[A-Za-z0-9._-]{2,}/g;
+const PHONE_RE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(?0\d{1,2}\)?[\s.-]?\d{3,4}[\s.-]?\d{3,4}|\b\d{8,15}\b)/g;
+const SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{10,}|rk_(?:live|test)_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|Bearer\s+[A-Za-z0-9._-]{12,})\b/gi;
+const FILE_PATH_RE = /(?:\/(?:Users|var|tmp|home|root|etc|uploads|renders)\/[^\s"'`]+|[A-Za-z]:\\[^\s"'`]+)/g;
+const THAI_HONORIFIC_PREFIX_RE = /^(?:คุณ|นาย|นางสาว|นาง|น\.ส\.|ดร\.|ผศ\.|รศ\.|ศ\.|นพ\.|พญ\.|ทพ\.|อ\.|ครู|หมอ|พี่|น้อง|บอส|โค้ช|อาจารย์)/u;
+const THAI_HONORIFIC_BEFORE_RE = /(?:คุณ|นาย|นางสาว|นาง|น\.ส\.|ดร\.|ผศ\.|รศ\.|ศ\.|นพ\.|พญ\.|ทพ\.|อ\.|ครู|หมอ|พี่|น้อง|บอส|โค้ช|อาจารย์|ชื่อ|ผมชื่อ|หนูชื่อ|ดิฉันชื่อ|ติดต่อ|โทร|แอดไลน์|ไลน์)\s*$/u;
+const LINE_ID_RE = /(?:line\s*id|ไอดีไลน์|แอดไลน์)/i;
+const PROPER_LATIN_PAIR_RE = /\b[A-Z][a-z]{2,}\s+[A-Z][a-z]{2,}\b/;
+const TITLECASE_PERSONAL_NAME_RE = /^[A-Z][a-z]{2,}$/;
+
+export function containsPiiOrSensitivePattern(text: string): boolean {
+  if (!text) return false;
+  EMAIL_RE.lastIndex = 0;
+  URL_RE.lastIndex = 0;
+  HANDLE_RE.lastIndex = 0;
+  PHONE_RE.lastIndex = 0;
+  SECRET_RE.lastIndex = 0;
+  FILE_PATH_RE.lastIndex = 0;
+  return (
+    EMAIL_RE.test(text)
+    || URL_RE.test(text)
+    || HANDLE_RE.test(text)
+    || PHONE_RE.test(text)
+    || SECRET_RE.test(text)
+    || FILE_PATH_RE.test(text)
+    || LINE_ID_RE.test(text)
+    || THAI_HONORIFIC_PREFIX_RE.test(text.trim())
+    || PROPER_LATIN_PAIR_RE.test(text)
+  );
+}
+
+export function redactSensitiveStrings(text: string): string {
+  return text
+    .replace(EMAIL_RE, "[redacted-email]")
+    .replace(URL_RE, "[redacted-url]")
+    .replace(HANDLE_RE, " [redacted-handle]")
+    .replace(SECRET_RE, "[redacted-secret]")
+    .replace(FILE_PATH_RE, "[redacted-path]")
+    .replace(PHONE_RE, "[redacted-phone]")
+    .trim();
+}
+
+// ── Layer 1 Aggregation Helpers (from raw DB/SSH rows) ───────────────────────
+
+export interface RawVideoJobRow {
+  id: string;
+  type: string | null;
+  status: string;
+  createdAt: number | string | Date;
+  startedAt?: number | string | Date | null;
+  finishedAt?: number | string | Date | null;
+}
+
+export interface RawTelemetryRow {
+  name: string;
+  status?: string | null;
+  durationMs?: number | null;
+  value?: number | null;
+  applied?: unknown;
+  disagreementMedianMs?: unknown;
+  disagreementMaxMs?: unknown;
+  medianAbsStartDeltaMs?: unknown;
+  maxAbsStartDeltaMs?: unknown;
+  visionRankingUsed?: unknown;
+  visionRankingFailed?: unknown;
+  availableAssetCount?: unknown;
+  distinctAssetCount?: unknown;
+  noCandidateKeywords?: unknown;
+  forcedFallbackCount?: unknown;
+  normalizeMsTotal?: unknown;
+  normalizeMsAvg?: unknown;
+  normalizeRanCount?: unknown;
+  normalizeSkippedCount?: unknown;
+  normalizeFailedCount?: unknown;
+}
+
+function toEpochMs(value: number | string | Date | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function toBool(value: unknown): boolean {
+  if (value === true || value === 1 || value === "1" || value === "true") return true;
+  return false;
+}
+
+export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJobMetrics {
+  let doneJobs = 0;
+  let failedJobs = 0;
+  let canceledJobs = 0;
+  let inFlightJobs = 0;
+  let exportTotal = 0;
+  let exportDone = 0;
+  let exportFailed = 0;
+  const latencies: number[] = [];
+
+  for (const job of jobs) {
+    const st = String(job.status || "").toLowerCase();
+    const jobType = String(job.type || "create").toLowerCase();
+    const isExportLike = jobType === "export" || jobType === "create" || jobType === "burn" || jobType === "render";
+
+    if (st === "done") doneJobs += 1;
+    else if (st === "failed") failedJobs += 1;
+    else if (st === "canceled" || st === "cancelled") canceledJobs += 1;
+    else inFlightJobs += 1;
+
+    if (isExportLike && st !== "canceled" && st !== "cancelled") {
+      if (st === "done" || st === "failed") {
+        exportTotal += 1;
+        if (st === "done") exportDone += 1;
+        if (st === "failed") exportFailed += 1;
+      }
+    }
+
+    if (st === "done") {
+      const startMs = toEpochMs(job.startedAt) ?? toEpochMs(job.createdAt);
+      const endMs = toEpochMs(job.finishedAt);
+      if (startMs !== null && endMs !== null && endMs >= startMs && endMs - startMs <= 3_600_000) {
+        latencies.push(endMs - startMs);
+      }
+    }
+  }
+
+  const exportCompletionRatePct = exportTotal > 0 ? round1((exportDone / exportTotal) * 100) : 100;
+  const exportFailureRatePct = exportTotal > 0 ? round1((exportFailed / exportTotal) * 100) : 0;
+
+  return {
+    totalJobs: jobs.length,
+    doneJobs,
+    failedJobs,
+    canceledJobs,
+    inFlightJobs,
+    exportTotal,
+    exportDone,
+    exportFailed,
+    exportCompletionRatePct,
+    exportFailureRatePct,
+    renderLatencyP50Ms: percentile(latencies, 50),
+    renderLatencyP95Ms: percentile(latencies, 95),
+    renderLatencySampleCount: latencies.length,
+  };
+}
+
+export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
+  subtitleSync: SubtitleSyncTelemetry;
+  brollTelemetry: BrollTelemetryMetrics;
+} {
+  let acousticTotal = 0;
+  let acousticApplied = 0;
+  let acousticAligned = 0;
+  let acousticFailed = 0;
+  let acousticTimeout = 0;
+  const acousticMedians: number[] = [];
+  const acousticMaxes: number[] = [];
+
+  let verificationTotal = 0;
+  let verificationAligned = 0;
+  let verificationTimeout = 0;
+  let verificationFailed = 0;
+  const verifyMedians: number[] = [];
+  const verifyMaxes: number[] = [];
+
+  let qualityReportTotal = 0;
+  const qualityReportCounts = {
+    text_mismatch: 0,
+    unverified_alignment: 0,
+    card_exceeds_line_budget: 0,
+    other: 0,
+  };
+
+  let fetchStockRuns = 0;
+  let fetchStockErrors = 0;
+  let visionRerankUsedCount = 0;
+  let visionRerankFailedCount = 0;
+  let availableAssetTotal = 0;
+  let distinctAssetTotal = 0;
+  let noCandidateKeywordsTotal = 0;
+  let forcedFallbackTotal = 0;
+  let normalizeRanCount = 0;
+  let normalizeSkippedCount = 0;
+  let normalizeFailedCount = 0;
+  let normalizeMsSum = 0;
+  const normalizeTotals: number[] = [];
+
+  for (const row of rows) {
+    if (row.name === "subtitle_acoustic_done") {
+      acousticTotal += 1;
+      const st = String(row.status || "").toLowerCase();
+      if (toBool(row.applied)) acousticApplied += 1;
+      if (st === "aligned" || st === "partial") acousticAligned += 1;
+      else if (st === "timeout") acousticTimeout += 1;
+      else if (st === "failed" || st === "error") acousticFailed += 1;
+      const med = toFiniteNumber(row.disagreementMedianMs);
+      const max = toFiniteNumber(row.disagreementMaxMs);
+      if (med !== null) acousticMedians.push(med);
+      if (max !== null) acousticMaxes.push(max);
+    } else if (row.name === "subtitle_verification_done") {
+      verificationTotal += 1;
+      const st = String(row.status || "").toLowerCase();
+      if (st === "aligned") verificationAligned += 1;
+      else if (st === "timeout") verificationTimeout += 1;
+      else if (st === "failed" || st === "error") verificationFailed += 1;
+      const med = toFiniteNumber(row.medianAbsStartDeltaMs);
+      const max = toFiniteNumber(row.maxAbsStartDeltaMs);
+      if (med !== null) verifyMedians.push(med);
+      if (max !== null) verifyMaxes.push(max);
+    } else if (row.name === "subtitle_quality_report") {
+      qualityReportTotal += 1;
+      const code = String(row.status || "").trim();
+      if (code === "text_mismatch") qualityReportCounts.text_mismatch += 1;
+      else if (code === "unverified_alignment") qualityReportCounts.unverified_alignment += 1;
+      else if (code === "card_exceeds_line_budget") qualityReportCounts.card_exceeds_line_budget += 1;
+      else qualityReportCounts.other += 1;
+    } else if (row.name === "fetch_stock_server_done") {
+      fetchStockRuns += 1;
+      if (toBool(row.visionRankingUsed)) visionRerankUsedCount += 1;
+      if (toBool(row.visionRankingFailed)) visionRerankFailedCount += 1;
+      availableAssetTotal += Math.max(0, toFiniteNumber(row.availableAssetCount) ?? 0);
+      distinctAssetTotal += Math.max(0, toFiniteNumber(row.distinctAssetCount) ?? 0);
+      noCandidateKeywordsTotal += Math.max(0, toFiniteNumber(row.noCandidateKeywords) ?? 0);
+      forcedFallbackTotal += Math.max(0, toFiniteNumber(row.forcedFallbackCount) ?? 0);
+      const normRan = Math.max(0, toFiniteNumber(row.normalizeRanCount) ?? 0);
+      const normSkip = Math.max(0, toFiniteNumber(row.normalizeSkippedCount) ?? 0);
+      const normFail = Math.max(0, toFiniteNumber(row.normalizeFailedCount) ?? 0);
+      const normTotalMs = toFiniteNumber(row.normalizeMsTotal);
+      normalizeRanCount += normRan;
+      normalizeSkippedCount += normSkip;
+      normalizeFailedCount += normFail;
+      if (normTotalMs !== null && normTotalMs >= 0) {
+        normalizeMsSum += normTotalMs;
+        if (normRan + normFail > 0 || normTotalMs > 0) {
+          normalizeTotals.push(normTotalMs);
+        }
+      }
+    } else if (row.name === "fetch_stock_server_error") {
+      fetchStockErrors += 1;
+    }
+  }
+
+  const visionRerankRatePct = fetchStockRuns > 0 ? round1((visionRerankUsedCount / fetchStockRuns) * 100) : 0;
+  const dedupeRatio = availableAssetTotal > 0 ? Math.round((distinctAssetTotal / availableAssetTotal) * 1000) / 1000 : null;
+  const normalizeAttempts = normalizeRanCount + normalizeFailedCount;
+
+  return {
+    subtitleSync: {
+      acousticTotal,
+      acousticApplied,
+      acousticAligned,
+      acousticFailed,
+      acousticTimeout,
+      acousticDisagreementMedianMs: median(acousticMedians),
+      acousticDisagreementMaxMs: acousticMaxes.length > 0 ? Math.round(Math.max(...acousticMaxes)) : null,
+      verificationTotal,
+      verificationAligned,
+      verificationTimeout,
+      verificationFailed,
+      verificationMedianDeltaMs: median(verifyMedians),
+      verificationMaxDeltaMs: verifyMaxes.length > 0 ? Math.round(Math.max(...verifyMaxes)) : null,
+      qualityReportTotal,
+      qualityReportCounts,
+    },
+    brollTelemetry: {
+      fetchStockRuns,
+      fetchStockErrors,
+      visionRerankUsedCount,
+      visionRerankFailedCount,
+      visionRerankRatePct,
+      availableAssetTotal,
+      distinctAssetTotal,
+      dedupeRatio,
+      noCandidateKeywordsTotal,
+      forcedFallbackTotal,
+      normalizeP50Ms: percentile(normalizeTotals, 50),
+      normalizeP95Ms: percentile(normalizeTotals, 95),
+      normalizeAvgMs: normalizeAttempts > 0 ? Math.round(normalizeMsSum / normalizeAttempts) : null,
+      normalizeRanCount,
+      normalizeSkippedCount,
+      normalizeFailedCount,
+    },
+  };
+}
+
+// ── Layer 2: Deterministic Thai Typography, Headline, Sync & B-Roll Linter ───
+
+const THAI_CHAR_RE = /[\u0E00-\u0E7F]/u;
+// Combining marks / above-below vowels / tone marks / sara am / thanthakhat
+const LEADING_ORPHAN_THAI_MARK_RE = /(?:^|[\n\r\t ])[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E]/u;
+// Thai preposed leading vowels (เ แ โ ใ ไ) stranded at the end of a line/card or before space
+const TRAILING_ORPHAN_THAI_LEADING_VOWEL_RE = /[\u0E40-\u0E44](?=$|[\n\r\t ])/u;
+// Spacing anomalies: double spaces, stray space before Thai combining mark, space right after preposed vowel
+const DOUBLE_SPACE_RE = /[ \t\u00A0]{2,}/;
+const SPACE_BEFORE_THAI_MARK_RE = /[ \t\u00A0]+[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E]/u;
+const SPACE_AFTER_LEADING_VOWEL_RE = /[\u0E40-\u0E44][ \t\u00A0]+/u;
+// Stray Markdown / raw formatting artifacts
+const MARKDOWN_BOLD_UNDERLINE_RE = /\*\*|__/;
+const MARKDOWN_HEADING_RE = /(?:^|\n)\s*#{1,6}(?:\s|$)|(?:^|\s)#{2,6}\S/;
+const MARKDOWN_BACKTICK_RE = /`/;
+const RAW_ELLIPSIS_ARTIFACT_RE = /\.{3,}/;
+
+const THAI_WORD_SEGMENTER = new Intl.Segmenter("th", { granularity: "word" });
+
+interface NormalizedCard {
+  text: string;
+  startMs: number;
+  endMs: number;
+  size: number;
+  topPercent?: number;
+  isHighlight: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function extractCardsFromConfig(
+  config: Record<string, unknown>,
+  fps: number,
+  defaultSize: number,
+): NormalizedCard[] {
+  const rawList = Array.isArray(config.keywordPopups)
+    ? config.keywordPopups
+    : Array.isArray(config.captions)
+      ? config.captions
+      : [];
+
+  const cards: NormalizedCard[] = [];
+  for (const item of rawList) {
+    const rec = asRecord(item);
+    if (!rec || typeof rec.text !== "string") continue;
+
+    let startMs: number | null = null;
+    let endMs: number | null = null;
+
+    const rawStartMs = toFiniteNumber(rec.startMs);
+    const rawEndMs = toFiniteNumber(rec.endMs);
+    if (rawStartMs !== null && rawEndMs !== null) {
+      startMs = Math.round(rawStartMs);
+      endMs = Math.round(rawEndMs);
+    } else {
+      const startFrame = toFiniteNumber(rec.start);
+      const endFrame = toFiniteNumber(rec.end);
+      if (startFrame !== null && endFrame !== null) {
+        startMs = Math.round((startFrame / fps) * 1000);
+        endMs = Math.round((endFrame / fps) * 1000);
+      }
+    }
+
+    if (startMs === null || endMs === null) continue;
+    const size = toFiniteNumber(rec.size) ?? defaultSize;
+    const topPercent = toFiniteNumber(rec.topPercent) ?? undefined;
+    cards.push({
+      text: rec.text,
+      startMs,
+      endMs,
+      size: size > 0 ? size : defaultSize,
+      topPercent,
+      isHighlight: rec.isHighlight === true,
+    });
+  }
+  return cards;
+}
+
+function segmentThaiAwareTokens(line: string): string[] {
+  const spans = loanwordSpans(line);
+  const rawSegments = [...THAI_WORD_SEGMENTER.segment(line)];
+  if (spans.length === 0) {
+    return rawSegments.map((s) => s.segment);
+  }
+  const merged: string[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (span.start > cursor) {
+      for (const s of THAI_WORD_SEGMENTER.segment(line.slice(cursor, span.start))) {
+        merged.push(s.segment);
+      }
+    }
+    merged.push(line.slice(span.start, span.end));
+    cursor = span.end;
+  }
+  if (cursor < line.length) {
+    for (const s of THAI_WORD_SEGMENTER.segment(line.slice(cursor))) {
+      merged.push(s.segment);
+    }
+  }
+  return merged;
+}
+
+function simulateWrappedLines(text: string, maxCharsPerLine: number): string[] {
+  const explicitLines = text.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+
+  for (const rawLine of explicitLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (baseGraphemeCount(trimmed) <= maxCharsPerLine) {
+      out.push(trimmed);
+      continue;
+    }
+    const tokens = segmentThaiAwareTokens(trimmed);
+    let current = "";
+    for (const token of tokens) {
+      if (!current) {
+        current = token.trimStart();
+        continue;
+      }
+      const next = current + token;
+      if (baseGraphemeCount(next.trim()) <= maxCharsPerLine) {
+        current = next;
+      } else {
+        if (current.trim()) out.push(current.trim());
+        current = token.trimStart();
+      }
+    }
+    if (current.trim()) out.push(current.trim());
+  }
+
+  return out;
+}
+
+function hasThaiWidowBottomLine(text: string, maxCharsPerLine: number): boolean {
+  if (!THAI_CHAR_RE.test(text)) return false;
+  const wrapped = simulateWrappedLines(text, maxCharsPerLine);
+  if (wrapped.length < 2) return false;
+  const lastLine = wrapped[wrapped.length - 1].trim();
+  const prevLine = wrapped[wrapped.length - 2].trim();
+  if (!lastLine || !THAI_CHAR_RE.test(lastLine)) return false;
+
+  const lastBase = baseGraphemeCount(lastLine);
+  const prevBase = baseGraphemeCount(prevLine);
+  const wordLikeSegments = [...THAI_WORD_SEGMENTER.segment(lastLine)].filter(
+    (s) => (s as { isWordLike?: boolean }).isWordLike,
+  );
+  // Single-syllable / tiny widow bottom line (<= 3 base graphemes, or 1 short Thai token <= 4 base graphemes)
+  // dangling under a substantially longer preceding line.
+  return prevBase >= 6 && (lastBase <= 3 || (wordLikeSegments.length <= 1 && lastBase <= 4));
+}
+
+function hasMarkdownLeakage(text: string): boolean {
+  return (
+    MARKDOWN_BOLD_UNDERLINE_RE.test(text)
+    || MARKDOWN_HEADING_RE.test(text)
+    || MARKDOWN_BACKTICK_RE.test(text)
+    || RAW_ELLIPSIS_ARTIFACT_RE.test(text)
+  );
+}
+
+function normalizeBrollAssetKey(src: string): string {
+  const trimmed = src.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed, "https://hero.local");
+    return `${parsed.hostname}${parsed.pathname}`.toLowerCase();
+  } catch {
+    return trimmed.split("?")[0].toLowerCase();
+  }
+}
+
+export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
+  const clipAnonId = anonymizeId(sample.rawId, "clip");
+  const config = sample.renderConfig ?? {};
+  const fps = typeof sample.fps === "number" && Number.isFinite(sample.fps) && sample.fps > 0 ? sample.fps : 30;
+  const defaultSize =
+    typeof sample.subtitleSize === "number" && Number.isFinite(sample.subtitleSize) && sample.subtitleSize > 0
+      ? sample.subtitleSize
+      : DEFAULT_CARD_SUBTITLE_SIZE;
+  const cardMode = sample.subtitleCardMode ?? "sentence";
+  const defects: ClipLintDefect[] = [];
+
+  const cards = extractCardsFromConfig(config, fps, defaultSize);
+
+  // ── 1. Subtitle Typography, Markdown & Pacing Checks ───────────────────────
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i];
+    const text = card.text;
+    const maxLineChars = maxCardCharsFor(card.size);
+    const allowedLines = cardLineCount(cardMode);
+
+    // 1a. Orphan leading/trailing Thai tone marks or vowels
+    if (LEADING_ORPHAN_THAI_MARK_RE.test(text) || TRAILING_ORPHAN_THAI_LEADING_VOWEL_RE.test(text)) {
+      defects.push({
+        code: "thai_orphan_mark",
+        severity: "high",
+        pillar: "thaiTypography",
+        index: i,
+        detail: "orphan Thai tone mark or vowel at card/line boundary",
+      });
+    }
+
+    // 1b. Spacing anomalies
+    if (
+      DOUBLE_SPACE_RE.test(text)
+      || SPACE_BEFORE_THAI_MARK_RE.test(text)
+      || SPACE_AFTER_LEADING_VOWEL_RE.test(text)
+    ) {
+      defects.push({
+        code: "thai_spacing_anomaly",
+        severity: "low",
+        pillar: "thaiTypography",
+        index: i,
+        detail: "double space or stray space adjacent to Thai vowel/tone mark",
+      });
+    }
+
+    // 1c. Card line budget overflow (using src/lib/card-line-budget.ts)
+    const explicitLines = text
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!fitsCardLineBudget(text, cardMode, card.size) || explicitLines.length > allowedLines) {
+      defects.push({
+        code: "card_exceeds_line_budget",
+        severity: "medium",
+        pillar: "thaiTypography",
+        index: i,
+        metric: baseGraphemeCount(text.replace(/\s+/gu, " ").trim()),
+        detail: `card exceeds ${allowedLines}-line budget (max ${allowedLines * maxLineChars} base graphemes)`,
+      });
+    }
+
+    // 1d. Single-syllable widow bottom line
+    if (hasThaiWidowBottomLine(text, maxLineChars)) {
+      defects.push({
+        code: "thai_widow_line",
+        severity: "low",
+        pillar: "thaiTypography",
+        index: i,
+        detail: "single-syllable Thai widow on bottom line",
+      });
+    }
+
+    // 1e. Stray Markdown / formatting leakage
+    if (hasMarkdownLeakage(text)) {
+      defects.push({
+        code: "markdown_leakage",
+        severity: "medium",
+        pillar: "thaiTypography",
+        index: i,
+        detail: "stray markdown or raw ellipsis artifact in subtitle card",
+      });
+    }
+
+    // 1f. Card pacing (flash / stale hold / overlap)
+    const durationMs = card.endMs - card.startMs;
+    if (durationMs < CARD_FLASH_MIN_MS) {
+      defects.push({
+        code: "card_flash",
+        severity: "medium",
+        pillar: "thaiTypography",
+        index: i,
+        metric: durationMs,
+        detail: `flash card duration ${durationMs}ms (<${CARD_FLASH_MIN_MS}ms)`,
+      });
+    } else if (durationMs > CARD_STALE_HOLD_MAX_MS) {
+      defects.push({
+        code: "card_stale_hold",
+        severity: "low",
+        pillar: "thaiTypography",
+        index: i,
+        metric: durationMs,
+        detail: `stale card hold ${durationMs}ms (>${CARD_STALE_HOLD_MAX_MS}ms)`,
+      });
+    }
+
+    if (i > 0) {
+      const prev = cards[i - 1];
+      if (card.startMs < prev.endMs) {
+        defects.push({
+          code: "card_overlap",
+          severity: "high",
+          pillar: "audioBgmSubSync",
+          index: i,
+          metric: prev.endMs - card.startMs,
+          detail: `card overlaps previous card by ${prev.endMs - card.startMs}ms`,
+        });
+      }
+    }
+  }
+
+  // ── 2. Subtitle-to-Audio & BGM Sync Checks ─────────────────────────────────
+  const durationInFrames = toFiniteNumber(config.durationInFrames);
+  const derivedAudioMs =
+    typeof sample.audioDurationMs === "number" && Number.isFinite(sample.audioDurationMs) && sample.audioDurationMs > 0
+      ? sample.audioDurationMs
+      : durationInFrames && durationInFrames > 0
+        ? Math.round((durationInFrames / fps) * 1000)
+        : null;
+
+  if (derivedAudioMs !== null && cards.length > 0) {
+    const lastCardEndMs = Math.max(...cards.map((c) => c.endMs));
+    const earlyGapMs = Math.round(derivedAudioMs - lastCardEndMs);
+    if (earlyGapMs > SUBTITLE_AUDIO_DRIFT_MAX_MS) {
+      defects.push({
+        code: "subtitle_audio_drift",
+        severity: "high",
+        pillar: "audioBgmSubSync",
+        metric: earlyGapMs,
+        detail: `subtitles end ${earlyGapMs}ms before audio end (>${SUBTITLE_AUDIO_DRIFT_MAX_MS}ms)`,
+      });
+    }
+  }
+
+  const bgmFile = typeof config.bgmFile === "string" ? config.bgmFile.trim() : "";
+  const bgmVolume = toFiniteNumber(config.bgmVolume);
+  const bgmActive = bgmFile.length > 0 && bgmVolume !== 0;
+  const bgmDuckSegments = Array.isArray(config.bgmDuckSegments) ? config.bgmDuckSegments : [];
+  if (bgmActive && bgmDuckSegments.length === 0) {
+    defects.push({
+      code: "missing_bgm_duck_segments",
+      severity: "medium",
+      pillar: "audioBgmSubSync",
+      detail: "bgmFile is configured without bgmDuckSegments",
+    });
+  }
+
+  // ── 3. HeadlineHook Layout & Safety Checks ─────────────────────────────────
+  const headlineHook = asRecord(config.headlineHook);
+  const headlineText = typeof headlineHook?.headline === "string" ? headlineHook.headline.trim() : "";
+  const subheadlineText = typeof headlineHook?.subheadline === "string" ? headlineHook.subheadline.trim() : "";
+  const hasHeadlineHook = headlineHook?.enabled === true && headlineText.length > 0;
+
+  if (hasHeadlineHook) {
+    const headlineFlatChars = Array.from(headlineText.replace(/\r?\n/g, "")).length;
+    if (headlineFlatChars > HEADLINE_MAX_CHARS_LINT) {
+      defects.push({
+        code: "headline_too_long",
+        severity: "medium",
+        pillar: "thaiTypography",
+        metric: headlineFlatChars,
+        detail: `headlineHook has ${headlineFlatChars} chars (>${HEADLINE_MAX_CHARS_LINT})`,
+      });
+    }
+
+    const hookSizes = headlineHookFontSizes(
+      headlineText,
+      toFiniteNumber(headlineHook?.fontSize) ?? undefined,
+      toFiniteNumber(headlineHook?.subheadlineFontSize) ?? undefined,
+    );
+    // Usable width on 1080px canvas with left/right: 6% (~950px); bold Kanit ~0.52em per base glyph.
+    const headlineMaxLineChars = Math.max(8, Math.floor(950 / (hookSizes.headline * 0.52)));
+    const wrappedHeadlineLines = simulateWrappedLines(headlineText, headlineMaxLineChars);
+    if (wrappedHeadlineLines.length > HEADLINE_MAX_WRAPPED_LINES) {
+      defects.push({
+        code: "headline_exceeds_two_lines",
+        severity: "medium",
+        pillar: "thaiTypography",
+        metric: wrappedHeadlineLines.length,
+        detail: `headlineHook wraps to ${wrappedHeadlineLines.length} lines (>${HEADLINE_MAX_WRAPPED_LINES})`,
+      });
+    }
+
+    if (hasMarkdownLeakage(headlineText) || (subheadlineText && hasMarkdownLeakage(subheadlineText))) {
+      defects.push({
+        code: "markdown_leakage",
+        severity: "medium",
+        pillar: "thaiTypography",
+        detail: "stray markdown or raw ellipsis artifact in headlineHook",
+      });
+    }
+
+    const topPercent = toFiniteNumber(headlineHook?.topPercent) ?? 20;
+    const minSafeCenter = HEADLINE_HOOK_SAFE_AREA_PERCENT + HEADLINE_HOOK_HALF_HEIGHT_PERCENT; // 13%
+    const maxSafeCenter = 100 - minSafeCenter; // 87%
+    const subPos = sample.subtitleVerticalPos ?? cards[0]?.topPercent ?? 82;
+    const minSubSeparation = HEADLINE_HOOK_HALF_HEIGHT_PERCENT + SUBTITLE_BAND_HALF_HEIGHT_PERCENT; // 19%
+
+    if (topPercent < minSafeCenter || topPercent > maxSafeCenter) {
+      defects.push({
+        code: "headline_safe_zone_overlap",
+        severity: "medium",
+        pillar: "thaiTypography",
+        metric: topPercent,
+        detail: `headlineHook topPercent=${topPercent}% enters unsafe edge zone (<${minSafeCenter}% or >${maxSafeCenter}%)`,
+      });
+    } else if (Math.abs(topPercent - subPos) < minSubSeparation) {
+      defects.push({
+        code: "headline_safe_zone_overlap",
+        severity: "medium",
+        pillar: "thaiTypography",
+        metric: Math.round(Math.abs(topPercent - subPos)),
+        detail: `headlineHook (top=${topPercent}%) overlaps subtitle band (pos=${subPos}%)`,
+      });
+    }
+  }
+
+  // ── 4. B-Roll Metadata & Pacing Checks ─────────────────────────────────────
+  const rawBgVideos = Array.isArray(config.bgVideos) ? config.bgVideos : [];
+  const visibleBroll = rawBgVideos
+    .map(asRecord)
+    .filter((seg): seg is Record<string, unknown> => seg !== null && seg.brollEnabled !== false);
+
+  const seenAssets = new Set<string>();
+  const duplicateAssets = new Set<string>();
+  const brollDurationsSec: number[] = [];
+  let hasMotionBroll = false;
+
+  for (let i = 0; i < visibleBroll.length; i += 1) {
+    const seg = visibleBroll[i];
+    const src = typeof seg.src === "string" ? seg.src : "";
+    const provider = typeof seg.provider === "string" ? seg.provider : "";
+    const isTimelineAligned = seg.timelineAligned === true;
+
+    if (provider === "motion" || src.startsWith("motion://") || asRecord(seg.motionTemplate) !== null) {
+      hasMotionBroll = true;
+    }
+
+    // 4a. Low relevanceScore
+    const relevanceScore = toFiniteNumber(seg.relevanceScore);
+    if (relevanceScore !== null && relevanceScore < BROLL_LOW_RELEVANCE_THRESHOLD) {
+      defects.push({
+        code: "broll_low_relevance",
+        severity: "medium",
+        pillar: "brollQuality",
+        index: i,
+        metric: relevanceScore,
+        detail: `B-roll segment relevanceScore=${relevanceScore} (<${BROLL_LOW_RELEVANCE_THRESHOLD})`,
+      });
+    }
+
+    // 4b. Repeated asset URLs/IDs (skip timelineAligned presenter cutaways)
+    if (!isTimelineAligned && src) {
+      const assetKey = normalizeBrollAssetKey(src);
+      if (assetKey) {
+        if (seenAssets.has(assetKey)) {
+          if (!duplicateAssets.has(assetKey)) {
+            duplicateAssets.add(assetKey);
+            defects.push({
+              code: "broll_repeated_asset",
+              severity: "medium",
+              pillar: "brollQuality",
+              index: i,
+              detail: "repeated B-roll asset detected across segments",
+            });
+          }
+        } else {
+          seenAssets.add(assetKey);
+        }
+      }
+    }
+
+    // 4c. Pacing outside 2.5–4.5s/shot target
+    const startSec = toFiniteNumber(seg.start);
+    const endSec = toFiniteNumber(seg.end);
+    if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned) {
+      const durSec = Math.round((endSec - startSec) * 100) / 100;
+      brollDurationsSec.push(durSec);
+      if (durSec < BROLL_PACING_MIN_SEC || durSec > BROLL_PACING_MAX_SEC) {
+        defects.push({
+          code: "broll_pacing_out_of_range",
+          severity: "low",
+          pillar: "brollQuality",
+          index: i,
+          metric: durSec,
+          detail: `B-roll shot duration ${durSec}s outside ${BROLL_PACING_MIN_SEC}-${BROLL_PACING_MAX_SEC}s target`,
+        });
+      }
+    }
+  }
+
+  // ── 5. Smart Viral Polish Adoption Flags ───────────────────────────────────
+  const hasKeywordHighlight =
+    config.subtitleHighlightKeywords === true || cards.some((c) => c.isHighlight);
+  const hasStatCards = config.subtitleStatCards === true;
+  const sfxMode = typeof config.sfxMode === "string" ? config.sfxMode.toLowerCase() : "";
+  const sfxCues = Array.isArray(config.sfxCues) ? config.sfxCues : [];
+  const hasSubtleSfx = (sfxMode !== "" && sfxMode !== "off" && sfxMode !== "none") || sfxCues.length > 0;
+
+  const avgBrollShotSec =
+    brollDurationsSec.length > 0
+      ? Math.round((brollDurationsSec.reduce((a, b) => a + b, 0) / brollDurationsSec.length) * 100) / 100
+      : null;
+
+  return {
+    clipAnonId,
+    cardCount: cards.length,
+    brollSegmentCount: visibleBroll.length,
+    hasHeadlineHook,
+    hasKeywordHighlight,
+    hasStatCards,
+    hasMotionBroll,
+    hasSubtleSfx,
+    avgBrollShotSec,
+    defects,
+  };
+}
+
+// ── Sanitized Generic Loanword / Compound Candidate Extraction ───────────────
+
+const THAI_FRAGMENT_SIGNALS_RE = /[\u0E4C]|^[\u0E01-\u0E2E][\u0E30-\u0E4E]?$/u;
+const COMMON_THAI_STOPWORDS = new Set([
+  "ที่", "ไม่", "ได้", "ใน", "ของ", "จะ", "และ", "การ", "ความ", "มี", "ให้",
+  "เป็น", "กับ", "ก็", "ว่า", "แต่", "นี้", "นั้น", "ต้อง", "กัน", "อยู่",
+  "แล้ว", "ยัง", "ครับ", "ค่ะ", "คะ", "นะ", "เลย", "ด้วย", "จาก", "ถึง",
+  "เพื่อ", "เพราะ", "ถ้า", "หรือ", "คือ", "ซึ่ง", "โดย", "ตาม", "ทั้ง",
+  "แค่", "เพียง", "กว่า", "อย่าง", "เมื่อ", "จน", "จึง", "สำหรับ", "เกี่ยวกับ",
+]);
+
+function buildKnownLoanwordSet(store?: LoanwordStore | null): Set<string> {
+  const known = new Set<string>([
+    ...THAI_LOANWORDS,
+    ...THAI_COMPOUNDS,
+    ...getActiveLoanwords(),
+    ...getActiveCompounds(),
+  ]);
+  if (store) {
+    for (const w of store.words ?? []) known.add(w);
+    for (const w of store.compounds ?? []) known.add(w);
+    for (const w of store.pendingCompounds ?? []) known.add(w);
+    for (const w of store.denylist ?? []) known.add(w);
+  }
+  return known;
+}
+
+function isSafeGenericCandidate(
+  candidate: string,
+  precedingContext: string,
+  known: Set<string>,
+): boolean {
+  const trimmed = candidate.trim();
+  if (!trimmed) return false;
+  if (/\s/.test(trimmed)) return false; // never emit multi-word phrases
+  const cpLen = Array.from(trimmed).length;
+  if (cpLen < 3 || cpLen > 20) return false;
+  if (known.has(trimmed)) return false;
+  if (/\d{3,}/.test(trimmed) || /^\d+$/.test(trimmed)) return false;
+  if (containsPiiOrSensitivePattern(trimmed)) return false;
+  if (THAI_HONORIFIC_BEFORE_RE.test(precedingContext)) return false;
+  if (TITLECASE_PERSONAL_NAME_RE.test(trimmed)) return false;
+  // Reject non-word symbols (only Thai + ASCII letters + hyphen allowed)
+  if (!/^[ก-๙A-Za-z-]+$/u.test(trimmed)) return false;
+  return true;
+}
+
+export function extractSanitizedLoanwordCandidates(
+  samples: ClipAuditSample[],
+  loanwordStore?: LoanwordStore | null,
+  maxCandidates = 15,
+): LoanwordCandidateSuggestion[] {
+  const known = buildKnownLoanwordSet(loanwordStore);
+  const hits = new Map<
+    string,
+    { fragments: string[]; occurrences: number; kind: "thai_loanword_or_compound" | "thai_english_compound" }
+  >();
+
+  for (const sample of samples) {
+    const config = sample.renderConfig ?? {};
+    const fps = sample.fps ?? 30;
+    const cards = extractCardsFromConfig(config, fps, sample.subtitleSize ?? DEFAULT_CARD_SUBTITLE_SIZE);
+    const texts: string[] = cards.map((c) => c.text);
+    const hook = asRecord(config.headlineHook);
+    if (hook?.enabled === true && typeof hook.headline === "string") {
+      texts.push(hook.headline);
+    }
+
+    const seenInClip = new Set<string>();
+    for (const rawText of texts) {
+      // Strip URLs, emails, handles, phones, paths first so they can never be tokenized as candidates
+      const scrubbed = redactSensitiveStrings(rawText);
+
+      // Pattern 1: Thai/English mixed compounds (e.g., AIช่วยขาย / โบนัสVIP / คอนเทนต์AI / โปรโมชั่น2026 -> letters only)
+      const mixedRe = /(?:[A-Za-z]{2,10}[ก-๙]{2,12}|[ก-๙]{2,12}[A-Za-z]{2,10})/gu;
+      let mixedMatch: RegExpExecArray | null;
+      while ((mixedMatch = mixedRe.exec(scrubbed)) !== null) {
+        const word = mixedMatch[0];
+        const before = scrubbed.slice(Math.max(0, mixedMatch.index - 16), mixedMatch.index);
+        if (!isSafeGenericCandidate(word, before, known)) continue;
+        // Skip English personal name glued to Thai (e.g. "Johnสมชาย" or TitleCase English prefix > 3 chars)
+        const latinPart = word.match(/[A-Za-z]+/)?.[0] ?? "";
+        if (TITLECASE_PERSONAL_NAME_RE.test(latinPart) && latinPart.length > 3) continue;
+        const frags = [...THAI_WORD_SEGMENTER.segment(word)].map((s) => s.segment).filter(Boolean);
+        if (frags.length < 2) continue;
+        if (seenInClip.has(word)) continue;
+        seenInClip.add(word);
+        const existing = hits.get(word);
+        if (existing) existing.occurrences += 1;
+        else hits.set(word, { fragments: frags, occurrences: 1, kind: "thai_english_compound" });
+      }
+
+      // Pattern 2: Pure Thai spans that ICU splits with short/broken/thanthakhat fragments
+      const thaiSpanRe = /[ก-๙]{4,18}/gu;
+      let thaiMatch: RegExpExecArray | null;
+      while ((thaiMatch = thaiSpanRe.exec(scrubbed)) !== null) {
+        const span = thaiMatch[0];
+        const before = scrubbed.slice(Math.max(0, thaiMatch.index - 16), thaiMatch.index);
+        if (THAI_HONORIFIC_BEFORE_RE.test(before)) continue;
+
+        const frags = [...THAI_WORD_SEGMENTER.segment(span)].map((s) => s.segment).filter(Boolean);
+        if (frags.length < 2) continue;
+
+        // Look for adjacent 2-3 fragment windows that have broken transliteration/loanword signatures
+        // (e.g. detached thanthakhat "ต์"/"ก์"/"ซ์", 1-2 char non-stopword fragment, or broken English loanword).
+        for (let i = 0; i < frags.length - 1; i += 1) {
+          for (const winLen of [2, 3]) {
+            if (i + winLen > frags.length) continue;
+            const slice = frags.slice(i, i + winLen);
+            const joined = slice.join("");
+            if (joined.length < 4 || joined.length > 18) continue;
+            if (COMMON_THAI_STOPWORDS.has(slice[0]) || COMMON_THAI_STOPWORDS.has(slice[slice.length - 1])) {
+              continue;
+            }
+            const hasBrokenSignal =
+              slice.some((f) => THAI_FRAGMENT_SIGNALS_RE.test(f) && !COMMON_THAI_STOPWORDS.has(f))
+              || slice.some((f) => /[\u0E4C]/u.test(f) && Array.from(f).length <= 3);
+            if (!hasBrokenSignal) continue;
+            if (!isSafeGenericCandidate(joined, before, known)) continue;
+            // Skip if already protected by active loanwordSpans
+            const alreadyProtected = loanwordSpans(joined).some(
+              (sp) => sp.start === 0 && sp.end === joined.length,
+            );
+            if (alreadyProtected) continue;
+            if (seenInClip.has(joined)) continue;
+            seenInClip.add(joined);
+            const existing = hits.get(joined);
+            if (existing) existing.occurrences += 1;
+            else hits.set(joined, { fragments: slice, occurrences: 1, kind: "thai_loanword_or_compound" });
+          }
+        }
+      }
+    }
+  }
+
+  return [...hits.entries()]
+    .sort((a, b) => b[1].occurrences - a[1].occurrences || a[0].localeCompare(b[0]))
+    .slice(0, maxCandidates)
+    .map(([candidate, info]) => ({
+      candidate,
+      fragments: info.fragments,
+      occurrences: info.occurrences,
+      kind: info.kind,
+    }));
+}
+
+export function lintClipSamples(
+  samples: ClipAuditSample[],
+  loanwordStore?: LoanwordStore | null,
+): Layer2LintSummary {
+  const defectCounts = emptyDefectCounts();
+  const affectedClipsByCode = emptyDefectCounts();
+  const clipResults: ClipLintResult[] = [];
+
+  let cleanClips = 0;
+  let totalDefects = 0;
+  let headlineHookCount = 0;
+  let keywordHighlightCount = 0;
+  let statCardsCount = 0;
+  let motionBrollCount = 0;
+  let subtleSfxCount = 0;
+
+  for (const sample of samples) {
+    const res = lintClipSample(sample);
+    clipResults.push(res);
+
+    if (res.hasHeadlineHook) headlineHookCount += 1;
+    if (res.hasKeywordHighlight) keywordHighlightCount += 1;
+    if (res.hasStatCards) statCardsCount += 1;
+    if (res.hasMotionBroll) motionBrollCount += 1;
+    if (res.hasSubtleSfx) subtleSfxCount += 1;
+
+    if (res.defects.length === 0) {
+      cleanClips += 1;
+    } else {
+      const seenCodes = new Set<ClipLintDefectCode>();
+      for (const defect of res.defects) {
+        defectCounts[defect.code] += 1;
+        totalDefects += 1;
+        if (!seenCodes.has(defect.code)) {
+          seenCodes.add(defect.code);
+          affectedClipsByCode[defect.code] += 1;
+        }
+      }
+    }
+  }
+
+  const sampledClips = samples.length;
+  const pct = (n: number) => (sampledClips > 0 ? round1((n / sampledClips) * 100) : 0);
+
+  return {
+    sampledClips,
+    cleanClips,
+    clipsWithDefects: sampledClips - cleanClips,
+    totalDefects,
+    defectCounts,
+    affectedClipsByCode,
+    clipResults,
+    loanwordCandidates: extractSanitizedLoanwordCandidates(samples, loanwordStore),
+    viralPolish: {
+      sampledClips,
+      headlineHookCount,
+      keywordHighlightCount,
+      statCardsCount,
+      motionBrollCount,
+      subtleSfxCount,
+      headlineHookRatePct: pct(headlineHookCount),
+      keywordHighlightRatePct: pct(keywordHighlightCount),
+      statCardsRatePct: pct(statCardsCount),
+      motionBrollRatePct: pct(motionBrollCount),
+      subtleSfxRatePct: pct(subtleSfxCount),
+    },
+  };
+}
+
+// ── Layer 3: Ephemeral Zero-Retention Keyframe Vision Rubric Runner ──────────
+
+export interface EphemeralVisionClipRunnerInput {
+  clipAnonId: string;
+  localVideoPath: string;
+  frameCount?: number; // clamped to 4..6
+  /** Injectable temp-dir root (defaults to os.tmpdir()). */
+  tmpBaseDir?: string;
+  /** Injectable keyframe extractor: writes JPEGs inside tmpDir and returns their paths. */
+  extractFrames: (videoPath: string, tmpDir: string, frameCount: number) => Promise<string[]>;
+  /** Injectable Vision evaluator: takes base64 JPEG frames and returns rubric scores (1..5). */
+  evaluateFrames: (
+    frames: Array<{ mimeType: string; dataBase64: string }>,
+  ) => Promise<{
+    thaiCulturalRelevance: number;
+    framingSharpness: number;
+    captionFaceSafeLegibility: number;
+    notes?: string;
+  }>;
+}
+
+export interface EphemeralVisionRunOutcome {
+  score: VisionClipRubricScore;
+  tmpDirPath: string;
+}
+
+function clampRubric1to5(value: number): number {
+  if (!Number.isFinite(value)) return 3;
+  return Math.max(1, Math.min(5, Math.round(value * 10) / 10));
+}
+
+export function parseVisionRubricJson(raw: string): {
+  thaiCulturalRelevance: number;
+  framingSharpness: number;
+  captionFaceSafeLegibility: number;
+  notes: string;
+} {
+  const fallback = {
+    thaiCulturalRelevance: 3,
+    framingSharpness: 3,
+    captionFaceSafeLegibility: 3,
+    notes: "fallback_unparseable_response",
+  };
+  if (!raw || typeof raw !== "string") return fallback;
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end <= start) return fallback;
+  try {
+    const parsed = JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
+    const cultural = toFiniteNumber(parsed.thaiCulturalRelevance ?? parsed.thai_cultural_relevance) ?? 3;
+    const framing = toFiniteNumber(parsed.framingSharpness ?? parsed.framing_sharpness) ?? 3;
+    const legibility =
+      toFiniteNumber(parsed.captionFaceSafeLegibility ?? parsed.caption_face_safe_legibility) ?? 3;
+    const rawNotes = typeof parsed.notes === "string" ? parsed.notes.slice(0, 180) : "";
+    return {
+      thaiCulturalRelevance: clampRubric1to5(cultural),
+      framingSharpness: clampRubric1to5(framing),
+      captionFaceSafeLegibility: clampRubric1to5(legibility),
+      notes: redactSensitiveStrings(rawNotes),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export const VISION_RUBRIC_PROMPT = `You are a strict short-form vertical video (9:16) production quality auditor for Thai social media clips.
+Evaluate the attached keyframes (sampled chronologically from one anonymized clip) on a 1 to 5 integer/half-step scale (5 = broadcast/viral studio grade, 1 = broken/unusable):
+1. thaiCulturalRelevance: Visuals match Thai audience expectations, natural setting/context, no jarring off-culture stock mismatches.
+2. framingSharpness: Clean 9:16 vertical composition, crisp resolution, no awkward cropping/blur/black bars.
+3. captionFaceSafeLegibility: Subtitles and opening HeadlineHook are legible, high-contrast, properly wrapped, and never collide with presenter faces or platform UI edges.
+
+PRIVACY RULE: Never transcribe personal names, emails, handles, or full customer text in "notes". Keep "notes" under 120 chars describing only visual/layout quality.
+Return ONLY valid JSON:
+{"thaiCulturalRelevance":4.5,"framingSharpness":4.0,"captionFaceSafeLegibility":4.5,"notes":"Crisp framing; headline stays clear of face."}`;
+
+/**
+ * Runs keyframe extraction + Vision rubric evaluation inside a private temporary directory
+ * and GUARANTEES `fs.rmSync(tmpDir, { recursive: true, force: true })` in `finally` on
+ * both success and error paths so keyframes never persist on disk.
+ */
+export async function runEphemeralVisionClipAudit(
+  input: EphemeralVisionClipRunnerInput,
+): Promise<EphemeralVisionRunOutcome> {
+  const clampedFrames = Math.max(4, Math.min(6, Math.round(input.frameCount ?? 5)));
+  const baseDir = input.tmpBaseDir ?? os.tmpdir();
+  const tmpDir = fs.mkdtempSync(path.join(baseDir, "hero-151-vision-"));
+  try {
+    fs.chmodSync(tmpDir, 0o700);
+  } catch {
+    // Best-effort permission tightening on platforms that support chmod
+  }
+
+  try {
+    const framePaths = await input.extractFrames(input.localVideoPath, tmpDir, clampedFrames);
+    if (!framePaths.length) {
+      throw new Error("no_keyframes_extracted");
+    }
+    const encodedFrames = framePaths.slice(0, clampedFrames).map((fp) => ({
+      mimeType: "image/jpeg",
+      dataBase64: fs.readFileSync(fp).toString("base64"),
+    }));
+    const rawEval = await input.evaluateFrames(encodedFrames);
+    const thaiCulturalRelevance = clampRubric1to5(rawEval.thaiCulturalRelevance);
+    const framingSharpness = clampRubric1to5(rawEval.framingSharpness);
+    const captionFaceSafeLegibility = clampRubric1to5(rawEval.captionFaceSafeLegibility);
+    const overallVisionAvg = round1(
+      (thaiCulturalRelevance + framingSharpness + captionFaceSafeLegibility) / 3,
+    );
+    return {
+      tmpDirPath: tmpDir,
+      score: {
+        clipAnonId: input.clipAnonId,
+        framesAnalyzed: encodedFrames.length,
+        thaiCulturalRelevance,
+        framingSharpness,
+        captionFaceSafeLegibility,
+        overallVisionAvg,
+        notes: redactSensitiveStrings(rawEval.notes ?? ""),
+      },
+    };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+export function summarizeVisionScores(
+  enabled: boolean,
+  clips: VisionClipRubricScore[],
+  status: Layer3VisionSummary["status"],
+  skipReason?: string,
+): Layer3VisionSummary {
+  if (!enabled) {
+    return {
+      enabled: false,
+      status: "disabled",
+      ephemeralZeroRetentionVerified: true,
+      sampledClips: 0,
+      avgThaiCulturalRelevance: null,
+      avgFramingSharpness: null,
+      avgCaptionFaceSafeLegibility: null,
+      avgOverallScore: null,
+      clips: [],
+    };
+  }
+  const avg = (nums: number[]) =>
+    nums.length > 0 ? round1(nums.reduce((a, b) => a + b, 0) / nums.length) : null;
+  return {
+    enabled: true,
+    status,
+    ephemeralZeroRetentionVerified: true,
+    sampledClips: clips.length,
+    avgThaiCulturalRelevance: avg(clips.map((c) => c.thaiCulturalRelevance)),
+    avgFramingSharpness: avg(clips.map((c) => c.framingSharpness)),
+    avgCaptionFaceSafeLegibility: avg(clips.map((c) => c.captionFaceSafeLegibility)),
+    avgOverallScore: avg(clips.map((c) => c.overallVisionAvg)),
+    clips,
+    ...(skipReason ? { skipReason } : {}),
+  };
+}
+
+// ── Production-Grade Quality Scorecard (0–100) ───────────────────────────────
+
+function gradeForScore(score: number): QualityScorecard["grade"] {
+  if (score >= 90) return "A";
+  if (score >= 80) return "B";
+  if (score >= 70) return "C";
+  if (score >= 60) return "D";
+  return "F";
+}
+
+export function computeQualityScorecard(
+  layer1: Layer1QuantitativeMetrics,
+  layer2: Layer2LintSummary,
+  layer3Vision?: Layer3VisionSummary | null,
+): QualityScorecard {
+  const nClips = Math.max(1, layer2.sampledClips);
+  const clipRate = (code: ClipLintDefectCode) =>
+    layer2.sampledClips > 0 ? layer2.affectedClipsByCode[code] / nClips : 0;
+
+  // 1. Audio / BGM / Subtitle Sync (25%)
+  let sync = 100;
+  const sub = layer1.subtitleSync;
+  if (sub.verificationMedianDeltaMs !== null && sub.verificationMedianDeltaMs > 120) {
+    sync -= Math.min(20, (sub.verificationMedianDeltaMs - 120) / 15);
+  }
+  if (sub.verificationMaxDeltaMs !== null && sub.verificationMaxDeltaMs > 500) {
+    sync -= Math.min(10, (sub.verificationMaxDeltaMs - 500) / 100);
+  }
+  if (sub.acousticDisagreementMedianMs !== null && sub.acousticDisagreementMedianMs > 150) {
+    sync -= Math.min(15, (sub.acousticDisagreementMedianMs - 150) / 20);
+  }
+  if (sub.acousticTotal > 0) {
+    const acousticFailRate = (sub.acousticFailed + sub.acousticTimeout) / sub.acousticTotal;
+    sync -= Math.min(15, acousticFailRate * 30);
+  }
+  sync -= Math.min(
+    20,
+    sub.qualityReportCounts.text_mismatch * 4 + sub.qualityReportCounts.unverified_alignment * 2,
+  );
+  sync -= Math.min(25, clipRate("subtitle_audio_drift") * 45);
+  sync -= Math.min(15, clipRate("missing_bgm_duck_segments") * 25);
+  sync -= Math.min(15, clipRate("card_overlap") * 35);
+  const audioBgmSubSync = clampScore(sync);
+
+  // 2. Thai Sub & Headline Typography (25%)
+  let typo = 100;
+  typo -= Math.min(15, sub.qualityReportCounts.card_exceeds_line_budget * 3);
+  typo -= Math.min(25, clipRate("thai_orphan_mark") * 50);
+  typo -= Math.min(15, clipRate("thai_widow_line") * 25);
+  typo -= Math.min(10, clipRate("thai_spacing_anomaly") * 20);
+  typo -= Math.min(20, clipRate("card_exceeds_line_budget") * 35);
+  typo -= Math.min(15, clipRate("markdown_leakage") * 35);
+  const pacingDefectRate = Math.min(1, clipRate("card_flash") + clipRate("card_stale_hold"));
+  typo -= Math.min(12, pacingDefectRate * 20);
+  const headlineDefectRate = Math.min(
+    1,
+    clipRate("headline_too_long")
+      + clipRate("headline_exceeds_two_lines")
+      + clipRate("headline_safe_zone_overlap"),
+  );
+  typo -= Math.min(18, headlineDefectRate * 30);
+  if (layer3Vision?.enabled && layer3Vision.avgCaptionFaceSafeLegibility !== null && layer3Vision.avgCaptionFaceSafeLegibility < 4) {
+    typo -= Math.min(15, (4 - layer3Vision.avgCaptionFaceSafeLegibility) * 6);
+  }
+  const thaiTypography = clampScore(typo);
+
+  // 3. B-Roll Quality & Relevance (25%)
+  let broll = 100;
+  const bt = layer1.brollTelemetry;
+  if (bt.fetchStockRuns > 0) {
+    if (bt.visionRerankRatePct < 50) {
+      broll -= Math.min(15, (50 - bt.visionRerankRatePct) * 0.3);
+    }
+    const visionFailRate = bt.visionRerankFailedCount / bt.fetchStockRuns;
+    broll -= Math.min(10, visionFailRate * 25);
+    const noCandPerRun = bt.noCandidateKeywordsTotal / bt.fetchStockRuns;
+    if (noCandPerRun > 0.5) {
+      broll -= Math.min(15, (noCandPerRun - 0.5) * 10);
+    }
+  }
+  if (bt.fetchStockRuns + bt.fetchStockErrors > 0) {
+    const fetchErrRate = bt.fetchStockErrors / (bt.fetchStockRuns + bt.fetchStockErrors);
+    broll -= Math.min(12, fetchErrRate * 40);
+  }
+  if (bt.dedupeRatio !== null && bt.dedupeRatio < 0.85) {
+    broll -= Math.min(18, (0.85 - bt.dedupeRatio) * 60);
+  }
+  broll -= Math.min(22, clipRate("broll_low_relevance") * 35);
+  broll -= Math.min(18, clipRate("broll_repeated_asset") * 30);
+  broll -= Math.min(15, clipRate("broll_pacing_out_of_range") * 25);
+  if (
+    layer3Vision?.enabled
+    && layer3Vision.avgThaiCulturalRelevance !== null
+    && layer3Vision.avgFramingSharpness !== null
+  ) {
+    const visualAvg = (layer3Vision.avgThaiCulturalRelevance + layer3Vision.avgFramingSharpness) / 2;
+    if (visualAvg < 4) {
+      broll -= Math.min(15, (4 - visualAvg) * 6);
+    }
+  }
+  const brollQuality = clampScore(broll);
+
+  // 4. Speed & Reliability (15%)
+  let speed = 100;
+  const pipe = layer1.pipeline;
+  if (pipe.exportFailureRatePct > EXPORT_FAILURE_TARGET_PCT) {
+    speed -= Math.min(45, (pipe.exportFailureRatePct - EXPORT_FAILURE_TARGET_PCT) * 5);
+  }
+  const overallFailPct = pipe.totalJobs > 0 ? (pipe.failedJobs / pipe.totalJobs) * 100 : 0;
+  if (overallFailPct > 3) {
+    speed -= Math.min(20, (overallFailPct - 3) * 2);
+  }
+  if (pipe.renderLatencyP95Ms !== null && pipe.renderLatencyP95Ms > 90_000) {
+    speed -= Math.min(20, ((pipe.renderLatencyP95Ms - 90_000) / 30_000) * 6);
+  }
+  if (bt.normalizeP95Ms !== null && bt.normalizeP95Ms > 15_000) {
+    speed -= Math.min(15, ((bt.normalizeP95Ms - 15_000) / 10_000) * 5);
+  }
+  if (layer1.supportTickets.openCount >= 5) {
+    speed -= Math.min(10, (layer1.supportTickets.openCount - 4) * 2);
+  }
+  const speedReliability = clampScore(speed);
+
+  // 5. Viral Polish & North Star (10%)
+  const vp = layer2.viralPolish;
+  let viral = 60;
+  if (vp.sampledClips > 0) {
+    const hookPts = Math.min(25, (vp.headlineHookRatePct / 60) * 25);
+    const hlPts = Math.min(25, (vp.keywordHighlightRatePct / 70) * 25);
+    const richnessAvg = (vp.statCardsRatePct + vp.motionBrollRatePct + vp.subtleSfxRatePct) / 3;
+    const richnessPts = Math.min(30, (richnessAvg / 50) * 30);
+    viral = hookPts + hlPts + richnessPts;
+  }
+  // North Star daily momentum (up to +20)
+  let nsPts = 15;
+  if (layer1.northStarLatest && layer1.northStarPrior) {
+    const curCreators = layer1.northStarLatest.activeCreators;
+    const prevCreators = layer1.northStarPrior.activeCreators;
+    const curPayers = layer1.northStarLatest.activePayingCustomers;
+    const prevPayers = layer1.northStarPrior.activePayingCustomers;
+    if (curCreators > prevCreators || curPayers > prevPayers) {
+      nsPts = 20;
+    } else if (prevCreators > 0 && (prevCreators - curCreators) / prevCreators > 0.1) {
+      nsPts = 5;
+    }
+  }
+  const viralPolishNorthStar = clampScore(viral + nsPts);
+
+  const overallScore = clampScore(
+    audioBgmSubSync * AUDIT_SCORE_WEIGHTS.audioBgmSubSync
+      + thaiTypography * AUDIT_SCORE_WEIGHTS.thaiTypography
+      + brollQuality * AUDIT_SCORE_WEIGHTS.brollQuality
+      + speedReliability * AUDIT_SCORE_WEIGHTS.speedReliability
+      + viralPolishNorthStar * AUDIT_SCORE_WEIGHTS.viralPolishNorthStar,
+  );
+
+  return {
+    overallScore,
+    grade: gradeForScore(overallScore),
+    pillars: {
+      audioBgmSubSync,
+      thaiTypography,
+      brollQuality,
+      speedReliability,
+      viralPolishNorthStar,
+    },
+  };
+}
+
+// ── 30-Day Anonymized Trend Log Helpers ──────────────────────────────────────
+
+export function parseTrendLog(raw: string): DailyQualityTrendEntry[] {
+  if (!raw || !raw.trim()) return [];
+  const entries: DailyQualityTrendEntry[] = [];
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as Partial<DailyQualityTrendEntry>;
+      if (
+        typeof parsed.date === "string"
+        && /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
+        && typeof parsed.overallScore === "number"
+        && parsed.pillars
+      ) {
+        entries.push(parsed as DailyQualityTrendEntry);
+      }
+    } catch {
+      // Skip malformed line without crashing
+    }
+  }
+  return entries.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function upsertAndPruneTrendLog(
+  existing: DailyQualityTrendEntry[],
+  current: DailyQualityTrendEntry,
+  maxDays = TREND_RETENTION_DAYS,
+): DailyQualityTrendEntry[] {
+  const byDate = new Map<string, DailyQualityTrendEntry>();
+  for (const item of existing) {
+    byDate.set(item.date, item);
+  }
+  byDate.set(current.date, current);
+
+  const anchorMs = Date.parse(`${current.date}T00:00:00Z`);
+  const cutoffMs = Number.isFinite(anchorMs)
+    ? anchorMs - (Math.max(1, maxDays) - 1) * 24 * 60 * 60 * 1000
+    : 0;
+
+  return [...byDate.values()]
+    .filter((entry) => {
+      const entryMs = Date.parse(`${entry.date}T00:00:00Z`);
+      if (!Number.isFinite(entryMs) || !Number.isFinite(anchorMs)) return true;
+      return entryMs >= cutoffMs;
+    })
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-Math.max(1, maxDays));
+}
+
+export function serializeTrendLog(entries: DailyQualityTrendEntry[]): string {
+  if (entries.length === 0) return "";
+  return `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`;
+}
+
+export function computeDayOverDayDelta(
+  existing: DailyQualityTrendEntry[],
+  current: DailyQualityTrendEntry,
+): DayOverDayDelta | null {
+  const priors = existing
+    .filter((e) => e.date < current.date)
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const prev = priors[0];
+  if (!prev) return null;
+  return {
+    previousDate: prev.date,
+    overallDelta: round1(current.overallScore - prev.overallScore),
+    pillars: {
+      audioBgmSubSync: round1(current.pillars.audioBgmSubSync - prev.pillars.audioBgmSubSync),
+      thaiTypography: round1(current.pillars.thaiTypography - prev.pillars.thaiTypography),
+      brollQuality: round1(current.pillars.brollQuality - prev.pillars.brollQuality),
+      speedReliability: round1(current.pillars.speedReliability - prev.pillars.speedReliability),
+      viralPolishNorthStar: round1(
+        current.pillars.viralPolishNorthStar - prev.pillars.viralPolishNorthStar,
+      ),
+    },
+  };
+}
+
+export function buildTrendEntry(
+  report: Pick<DailyClipQualityAuditReport, "date" | "generatedAt" | "scorecard" | "layer1" | "layer2" | "layer3Vision">,
+): DailyQualityTrendEntry {
+  return {
+    date: report.date,
+    generatedAt: report.generatedAt,
+    overallScore: report.scorecard.overallScore,
+    pillars: { ...report.scorecard.pillars },
+    metrics: {
+      exportCompletionRatePct: report.layer1.pipeline.exportCompletionRatePct,
+      exportFailureRatePct: report.layer1.pipeline.exportFailureRatePct,
+      renderLatencyP95Ms: report.layer1.pipeline.renderLatencyP95Ms,
+      openSupportTickets: report.layer1.supportTickets.openCount,
+      sampledClips: report.layer2.sampledClips,
+      totalLintDefects: report.layer2.totalDefects,
+      visionSampledClips: report.layer3Vision.sampledClips,
+      activeCreators: report.layer1.northStarLatest?.activeCreators ?? null,
+      activePayingCustomers: report.layer1.northStarLatest?.activePayingCustomers ?? null,
+    },
+  };
+}
+
+// ── Top 3 Prioritized Optimizations ──────────────────────────────────────────
+
+export function deriveTopOptimizations(
+  layer1: Layer1QuantitativeMetrics,
+  layer2: Layer2LintSummary,
+  scorecard: QualityScorecard,
+): PrioritizedOptimization[] {
+  const candidates: Array<PrioritizedOptimization & { weight: number }> = [];
+
+  if (layer1.pipeline.exportFailureRatePct > EXPORT_FAILURE_TARGET_PCT) {
+    candidates.push({
+      priority: "P0",
+      pillar: "Speed & Reliability",
+      title: "Reduce export failure rate back below 1.0%",
+      evidence: `Export failure rate is ${layer1.pipeline.exportFailureRatePct}% (${layer1.pipeline.exportFailed}/${layer1.pipeline.exportTotal} exports).`,
+      action: "Inspect failed VideoJob errorCodes in the last 24h and harden retry/fallback paths.",
+      weight: 100 + layer1.pipeline.exportFailureRatePct * 5,
+    });
+  }
+
+  if (layer2.defectCounts.thai_orphan_mark > 0) {
+    candidates.push({
+      priority: "P0",
+      pillar: "Thai Typography",
+      title: "Eliminate orphan Thai tone marks and preposed vowels at line breaks",
+      evidence: `${layer2.defectCounts.thai_orphan_mark} orphan mark defect(s) across ${layer2.affectedClipsByCode.thai_orphan_mark} sampled clip(s).`,
+      action: "Audit wordBoundaries/grapheme guards and promote recurring broken tokens via /admin/loanwords.",
+      weight: 95 + layer2.defectCounts.thai_orphan_mark * 4,
+    });
+  }
+
+  if (layer2.defectCounts.subtitle_audio_drift > 0 || layer2.defectCounts.card_overlap > 0) {
+    candidates.push({
+      priority: "P0",
+      pillar: "Audio / BGM / Subtitle Sync",
+      title: "Fix subtitle-to-audio drift (>1.5s) and overlapping card timestamps",
+      evidence: `drift=${layer2.defectCounts.subtitle_audio_drift}, overlaps=${layer2.defectCounts.card_overlap}, verifyMedian=${layer1.subtitleSync.verificationMedianDeltaMs ?? "n/a"}ms.`,
+      action: "Review acoustic CTC fallback and repairCaptionTiming monotonicity on affected provider clocks.",
+      weight: 92 + (layer2.defectCounts.subtitle_audio_drift + layer2.defectCounts.card_overlap) * 4,
+    });
+  }
+
+  if (layer2.defectCounts.missing_bgm_duck_segments > 0) {
+    candidates.push({
+      priority: "P1",
+      pillar: "Audio / BGM / Subtitle Sync",
+      title: "Always populate bgmDuckSegments whenever BGM is enabled",
+      evidence: `${layer2.defectCounts.missing_bgm_duck_segments} clip(s) had bgmFile set with empty bgmDuckSegments.`,
+      action: "Ensure generate-config and editor v2 export paths derive speech spans for automatic BGM ducking.",
+      weight: 80 + layer2.defectCounts.missing_bgm_duck_segments * 3,
+    });
+  }
+
+  if (
+    layer2.defectCounts.broll_low_relevance > 0
+    || layer2.defectCounts.broll_repeated_asset > 0
+    || (layer1.brollTelemetry.dedupeRatio !== null && layer1.brollTelemetry.dedupeRatio < 0.85)
+  ) {
+    candidates.push({
+      priority: "P1",
+      pillar: "B-Roll Quality & Relevance",
+      title: "Improve B-roll semantic relevance and asset deduplication",
+      evidence: `lowRelevance=${layer2.defectCounts.broll_low_relevance}, repeatedAssets=${layer2.defectCounts.broll_repeated_asset}, dedupeRatio=${layer1.brollTelemetry.dedupeRatio ?? "n/a"}, visionRerank=${layer1.brollTelemetry.visionRerankRatePct}%.`,
+      action: "Raise Vision rerank coverage and broaden fallback queries for noCandidateKeywords.",
+      weight: 78 + layer2.defectCounts.broll_low_relevance * 3 + layer2.defectCounts.broll_repeated_asset * 3,
+    });
+  }
+
+  if (
+    layer2.defectCounts.card_exceeds_line_budget > 0
+    || layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget > 0
+  ) {
+    candidates.push({
+      priority: "P1",
+      pillar: "Thai Typography",
+      title: "Tighten Thai card line-budget splitting before render",
+      evidence: `lintOverflows=${layer2.defectCounts.card_exceeds_line_budget}, telemetryReports=${layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget}.`,
+      action: "Verify enforceCardLineBudget receives active subtitleSize on both web editor and MCP worker paths.",
+      weight: 75 + layer2.defectCounts.card_exceeds_line_budget * 3,
+    });
+  }
+
+  if (
+    layer2.defectCounts.headline_too_long > 0
+    || layer2.defectCounts.headline_exceeds_two_lines > 0
+    || layer2.defectCounts.headline_safe_zone_overlap > 0
+  ) {
+    candidates.push({
+      priority: "P1",
+      pillar: "Thai Typography",
+      title: "Enforce 2-line / 44-char / safe-zone guardrails on HeadlineHook",
+      evidence: `tooLong=${layer2.defectCounts.headline_too_long}, >2lines=${layer2.defectCounts.headline_exceeds_two_lines}, safeZone=${layer2.defectCounts.headline_safe_zone_overlap}.`,
+      action: "Apply normalizeHeadlineHook and clampHeadlineHookCenterPercent consistently on all save/export boundaries.",
+      weight: 72 + layer2.defectCounts.headline_safe_zone_overlap * 4,
+    });
+  }
+
+  if (layer2.defectCounts.markdown_leakage > 0 || layer2.defectCounts.thai_widow_line > 0) {
+    candidates.push({
+      priority: "P2",
+      pillar: "Thai Typography",
+      title: "Strip stray Markdown artifacts and rebalance widow bottom lines",
+      evidence: `markdownLeakage=${layer2.defectCounts.markdown_leakage}, widowLines=${layer2.defectCounts.thai_widow_line}.`,
+      action: "Sanitize ** / __ / # / ... before caption segmentation and balance 2-line wraps.",
+      weight: 64 + layer2.defectCounts.markdown_leakage * 3,
+    });
+  }
+
+  if (
+    (layer1.pipeline.renderLatencyP95Ms !== null && layer1.pipeline.renderLatencyP95Ms > 90_000)
+    || (layer1.brollTelemetry.normalizeP95Ms !== null && layer1.brollTelemetry.normalizeP95Ms > 15_000)
+  ) {
+    candidates.push({
+      priority: "P1",
+      pillar: "Speed & Reliability",
+      title: "Trim p95 render and stock-normalize latency",
+      evidence: `renderP95=${layer1.pipeline.renderLatencyP95Ms ?? "n/a"}ms, normalizeP95=${layer1.brollTelemetry.normalizeP95Ms ?? "n/a"}ms.`,
+      action: "Verify compatible-stock normalize skip hit rate and HERO-150 fast-burn animation synthesis.",
+      weight: 70,
+    });
+  }
+
+  if (layer2.loanwordCandidates.length > 0) {
+    candidates.push({
+      priority: "P2",
+      pillar: "Thai Typography",
+      title: "Review new Thai/English compound candidates in /admin/loanwords",
+      evidence: `${layer2.loanwordCandidates.length} sanitized candidate(s) surfaced by ICU split audit.`,
+      action: "Approve generic domain loanwords in /admin/loanwords to prevent future mid-word breaks.",
+      weight: 55,
+    });
+  }
+
+  if (layer2.sampledClips > 0 && layer2.viralPolish.headlineHookRatePct < 50) {
+    candidates.push({
+      priority: "P2",
+      pillar: "Viral Polish & North Star",
+      title: "Lift Smart Viral Polish default adoption (HeadlineHook / Motion B-Roll / SFX)",
+      evidence: `HeadlineHook=${layer2.viralPolish.headlineHookRatePct}%, Motion=${layer2.viralPolish.motionBrollRatePct}%, SFX=${layer2.viralPolish.subtleSfxRatePct}%.`,
+      action: "Keep HERO-142 smart defaults active on eligible >=8s clips and surface presets in Step 1.",
+      weight: 50,
+    });
+  }
+
+  // Always guarantee up to 3 useful items even on a spotless 100/100 day
+  if (candidates.length < 3) {
+    candidates.push({
+      priority: "P2",
+      pillar: "Continuous Quality",
+      title: "Maintain daily baseline and run periodic --vision keyframe spot checks",
+      evidence: `Current composite scorecard is ${scorecard.overallScore}/100 (${scorecard.grade}).`,
+      action: "Keep monitoring 30-day trend deltas and spot-check 3-5 local clips with --vision weekly.",
+      weight: 10,
+    });
+  }
+
+  return candidates
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 3)
+    .map((item) => ({
+      priority: item.priority,
+      pillar: item.pillar,
+      title: item.title,
+      evidence: item.evidence,
+      action: item.action,
+    }));
+}
+
+// ── Bilingual Thai/English Markdown Report Renderer ──────────────────────────
+
+function fmtDelta(delta: number | null | undefined): string {
+  if (delta === null || delta === undefined || !Number.isFinite(delta)) return "—";
+  if (delta === 0) return "0.0";
+  return `${delta > 0 ? "+" : ""}${delta.toFixed(1)}`;
+}
+
+function fmtMs(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return "n/a";
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s (${Math.round(ms)}ms)`;
+  return `${Math.round(ms)}ms`;
+}
+
+function scoreStatusBadge(score: number): string {
+  if (score >= 90) return "PASS";
+  if (score >= 75) return "WATCH";
+  return "ACTION";
+}
+
+export function renderMarkdownReport(report: DailyClipQualityAuditReport): string {
+  const { scorecard, dayOverDayDelta: dod, layer1, layer2, layer3Vision } = report;
+  const lines: string[] = [];
+
+  lines.push(`# Daily Production Clip Quality Audit — ${report.date}`);
+  lines.push("");
+  lines.push(
+    `> **HERO-151 Read-Only & Zero-PII Audit** · Window: last **${report.windowHours}h** · Source: \`${report.source}\` · Generated: \`${report.generatedAt}\``,
+  );
+  lines.push("");
+  lines.push(
+    `**Overall Production Quality Score: ${scorecard.overallScore.toFixed(1)} / 100 (Grade ${scorecard.grade})**`
+      + (dod ? ` · DoD vs ${dod.previousDate}: **${fmtDelta(dod.overallDelta)}**` : " · DoD: _baseline day_"),
+  );
+  lines.push("");
+
+  // Scorecard table
+  lines.push("## 1. Production-Grade Quality Scorecard (0–100)");
+  lines.push("");
+  lines.push("| Pillar (หมวดคุณภาพ) | Weight | Score | DoD Delta | Status |");
+  lines.push("| --- | ---: | ---: | ---: | :---: |");
+  lines.push(
+    `| Audio / BGM / Subtitle Sync (เสียง-ซับ-ดักกิ้ง) | 25% | ${scorecard.pillars.audioBgmSubSync.toFixed(1)} | ${fmtDelta(dod?.pillars.audioBgmSubSync)} | ${scoreStatusBadge(scorecard.pillars.audioBgmSubSync)} |`,
+  );
+  lines.push(
+    `| Thai Sub & Headline Typography (ตัดคำไทย-พาดหัว) | 25% | ${scorecard.pillars.thaiTypography.toFixed(1)} | ${fmtDelta(dod?.pillars.thaiTypography)} | ${scoreStatusBadge(scorecard.pillars.thaiTypography)} |`,
+  );
+  lines.push(
+    `| B-Roll Quality & Relevance (ความตรงบริบท-จังหวะภาพ) | 25% | ${scorecard.pillars.brollQuality.toFixed(1)} | ${fmtDelta(dod?.pillars.brollQuality)} | ${scoreStatusBadge(scorecard.pillars.brollQuality)} |`,
+  );
+  lines.push(
+    `| Speed & Reliability (ความเร็ว-เสถียรภาพส่งออก) | 15% | ${scorecard.pillars.speedReliability.toFixed(1)} | ${fmtDelta(dod?.pillars.speedReliability)} | ${scoreStatusBadge(scorecard.pillars.speedReliability)} |`,
+  );
+  lines.push(
+    `| Viral Polish & North Star (ฟีเจอร์ไวรัล-การเติบโต) | 10% | ${scorecard.pillars.viralPolishNorthStar.toFixed(1)} | ${fmtDelta(dod?.pillars.viralPolishNorthStar)} | ${scoreStatusBadge(scorecard.pillars.viralPolishNorthStar)} |`,
+  );
+  lines.push(
+    `| **Composite Overall** | **100%** | **${scorecard.overallScore.toFixed(1)}** | **${fmtDelta(dod?.overallDelta)}** | **${scorecard.grade}** |`,
+  );
+  lines.push("");
+
+  // Layer 1 Summary
+  lines.push("## 2. Layer 1 — 24h Pipeline, Sync, B-Roll & North Star");
+  lines.push("");
+  if (layer1.northStarLatest) {
+    const cur = layer1.northStarLatest;
+    const prev = layer1.northStarPrior;
+    const creatorDelta = prev ? cur.activeCreators - prev.activeCreators : null;
+    const payerDelta = prev ? cur.activePayingCustomers - prev.activePayingCustomers : null;
+    lines.push(
+      `- **North Star (${cur.snapshotDate}${prev ? ` vs ${prev.snapshotDate}` : ""})**: Active Creators=${cur.activeCreators}${creatorDelta !== null ? ` (${creatorDelta >= 0 ? "+" : ""}${creatorDelta})` : ""}, Paying Customers=${cur.activePayingCustomers}${payerDelta !== null ? ` (${payerDelta >= 0 ? "+" : ""}${payerDelta})` : ""}, Recurring Payers=${cur.activeRecurringPayers}, Video Creators=${cur.videoCreators}`,
+    );
+  } else {
+    lines.push("- **North Star**: _no snapshot available in source_");
+  }
+  lines.push(
+    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount} (last 24h: ${layer1.supportTickets.openLast24hCount}) · Export Completion=${layer1.pipeline.exportCompletionRatePct}% · Export Failure=${layer1.pipeline.exportFailureRatePct}% (target <${EXPORT_FAILURE_TARGET_PCT}%) · Render Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
+  );
+  lines.push(
+    `- **Subtitle / Audio Sync Telemetry**: Acoustic=${layer1.subtitleSync.acousticApplied}/${layer1.subtitleSync.acousticTotal} applied (median disagree=${fmtMs(layer1.subtitleSync.acousticDisagreementMedianMs)}, max=${fmtMs(layer1.subtitleSync.acousticDisagreementMaxMs)}) · Verification=${layer1.subtitleSync.verificationAligned}/${layer1.subtitleSync.verificationTotal} aligned (median delta=${fmtMs(layer1.subtitleSync.verificationMedianDeltaMs)}, max=${fmtMs(layer1.subtitleSync.verificationMaxDeltaMs)}) · Quality Reports: text_mismatch=${layer1.subtitleSync.qualityReportCounts.text_mismatch}, unverified_alignment=${layer1.subtitleSync.qualityReportCounts.unverified_alignment}, card_exceeds_line_budget=${layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget}`,
+  );
+  lines.push(
+    `- **B-Roll Telemetry**: Runs=${layer1.brollTelemetry.fetchStockRuns} (errors=${layer1.brollTelemetry.fetchStockErrors}) · Vision Rerank=${layer1.brollTelemetry.visionRerankRatePct}% · Dedupe Ratio=${layer1.brollTelemetry.dedupeRatio ?? "n/a"} (${layer1.brollTelemetry.distinctAssetTotal}/${layer1.brollTelemetry.availableAssetTotal}) · noCandidateKeywords=${layer1.brollTelemetry.noCandidateKeywordsTotal} · Normalize p50=${fmtMs(layer1.brollTelemetry.normalizeP50Ms)}, p95=${fmtMs(layer1.brollTelemetry.normalizeP95Ms)}`,
+  );
+  lines.push(
+    `- **Smart Viral Polish Adoption (${layer2.viralPolish.sampledClips} sampled clips)**: HeadlineHook=${layer2.viralPolish.headlineHookRatePct}%, Keyword HL=${layer2.viralPolish.keywordHighlightRatePct}%, Stat Cards=${layer2.viralPolish.statCardsRatePct}%, Motion B-Roll=${layer2.viralPolish.motionBrollRatePct}%, Subtle SFX=${layer2.viralPolish.subtleSfxRatePct}%`,
+  );
+  lines.push("");
+
+  // Layer 2 Deterministic Linter
+  lines.push("## 3. Layer 2 — Deterministic Typography, Sync & B-Roll Linter");
+  lines.push("");
+  lines.push(
+    `Sampled **${layer2.sampledClips}** anonymized clip(s): **${layer2.cleanClips}** clean, **${layer2.clipsWithDefects}** with defects (**${layer2.totalDefects}** total findings).`,
+  );
+  lines.push("");
+  const nonZeroDefects = ALL_DEFECT_CODES.filter((code) => layer2.defectCounts[code] > 0);
+  if (nonZeroDefects.length === 0) {
+    lines.push("- No deterministic linter defects detected across sampled clips.");
+  } else {
+    lines.push("| Defect Code | Occurrences | Affected Clips |");
+    lines.push("| --- | ---: | ---: |");
+    for (const code of nonZeroDefects) {
+      lines.push(`| \`${code}\` | ${layer2.defectCounts[code]} | ${layer2.affectedClipsByCode[code]} |`);
+    }
+  }
+  lines.push("");
+
+  // Layer 3 Optional Vision Rubric
+  lines.push("## 4. Sampled Keyframe Vision Rubric (Ephemeral Zero-Retention)");
+  lines.push("");
+  if (!layer3Vision.enabled) {
+    lines.push("- Disabled (pass `--vision` with local MP4s + Gemini API key to enable ephemeral 4–6 frame evaluation).");
+  } else if (layer3Vision.sampledClips === 0) {
+    lines.push(`- Enabled but skipped (\`${layer3Vision.status}\`${layer3Vision.skipReason ? `: ${layer3Vision.skipReason}` : ""}). Ephemeral cleanup verified.`);
+  } else {
+    lines.push(
+      `- Sampled **${layer3Vision.sampledClips}** clip(s) · Thai Cultural Relevance=${layer3Vision.avgThaiCulturalRelevance}/5 · Framing/Sharpness=${layer3Vision.avgFramingSharpness}/5 · Caption/Face-Safe Legibility=${layer3Vision.avgCaptionFaceSafeLegibility}/5 · Overall=${layer3Vision.avgOverallScore}/5 (temp keyframes deleted immediately in \`finally\`).`,
+    );
+  }
+  lines.push("");
+
+  // /admin/loanwords generic candidates
+  lines.push("## 5. `/admin/loanwords` Generic Candidates (Zero-PII Filtered)");
+  lines.push("");
+  if (layer2.loanwordCandidates.length === 0) {
+    lines.push("- No new generic Thai/English compound candidates detected.");
+  } else {
+    lines.push("| Candidate | ICU Split | Clips | Kind |");
+    lines.push("| --- | --- | ---: | --- |");
+    for (const item of layer2.loanwordCandidates) {
+      lines.push(`| \`${item.candidate}\` | \`${item.fragments.join(" | ")}\` | ${item.occurrences} | ${item.kind} |`);
+    }
+  }
+  lines.push("");
+
+  // Top 3 Prioritized Optimizations
+  lines.push("## 6. Top 3 Prioritized Optimizations (แนวทางปรับปรุงลำดับแรก)");
+  lines.push("");
+  report.topOptimizations.forEach((opt, idx) => {
+    lines.push(`${idx + 1}. **[${opt.priority}] ${opt.title}** _(${opt.pillar})_`);
+    lines.push(`   - **Evidence**: ${opt.evidence}`);
+    lines.push(`   - **Action**: ${opt.action}`);
+  });
+  lines.push("");
+
+  return lines.join("\n");
+}
