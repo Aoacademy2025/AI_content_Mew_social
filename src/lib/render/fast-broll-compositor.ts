@@ -1568,9 +1568,25 @@ export async function renderFastBrollComposition(opts: {
       let currentItems = [...stitchItems];
       let batchRound = 0;
 
+      // HERO-145: precompute Stage 3 FFmpeg invocations (intermediate xfade batches + 1 final pass)
+      // so progress advances monotonically across 75% -> 92% on long multi-batch clips (e.g. 60 windows).
+      let plannedStage3Passes = 1;
+      let simulatedCount = currentItems.length;
+      while (simulatedCount > MAX_XFADE_BATCH) {
+        let nextCount = 0;
+        for (let offset = 0; offset < simulatedCount; offset += MAX_XFADE_BATCH) {
+          const chunkLen = Math.min(MAX_XFADE_BATCH, simulatedCount - offset);
+          if (chunkLen > 1) plannedStage3Passes += 1;
+          nextCount += 1;
+        }
+        simulatedCount = nextCount;
+      }
+      let completedStage3Passes = 0;
+
       while (currentItems.length > MAX_XFADE_BATCH) {
         const nextItems: StitchSegmentItem[] = [];
         for (let offset = 0; offset < currentItems.length; offset += MAX_XFADE_BATCH) {
+          if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
           const chunk = currentItems.slice(offset, offset + MAX_XFADE_BATCH);
           if (chunk.length === 1) {
             nextItems.push(chunk[0]!);
@@ -1611,6 +1627,8 @@ export async function renderFastBrollComposition(opts: {
             frames: totalFrames,
             overlapWithNext: chunk[chunk.length - 1]!.overlapWithNext,
           });
+          completedStage3Passes += 1;
+          emitProgress(75 + (completedStage3Passes / plannedStage3Passes) * 17);
         }
         currentItems = nextItems;
         batchRound += 1;
