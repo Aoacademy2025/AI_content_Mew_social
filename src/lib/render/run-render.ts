@@ -12,6 +12,7 @@ import {
   checkFastBrollRenderEligibility,
   renderFastBrollComposition,
 } from "@/lib/render/fast-broll-compositor";
+import { ensureRemotionNormalizedBgVideos } from "@/lib/render/ensure-remotion-broll";
 import { createRenderProgressForwarder } from "@/lib/render/progress-forwarder";
 import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
 import { createDualTikTokSoundMp4 } from "@/lib/render/dual-social-export";
@@ -643,6 +644,14 @@ export async function runRender(
     }
 
     if (!completedViaFastBurn && !completedViaFastBroll) {
+      if (isShortVideo && effectiveShortConfig && Array.isArray(effectiveShortConfig.bgVideos)) {
+        await ensureRemotionNormalizedBgVideos({
+          bgVideos: effectiveShortConfig.bgVideos,
+          rendersDir,
+          jobId,
+          isCancelled: () => cancelTriggered,
+        });
+      }
       const activeComposition = await ensureRemotionComposition();
       let renderMediaRetriedForBundle = false;
       while (true) {

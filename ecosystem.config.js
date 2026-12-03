@@ -50,8 +50,12 @@ const renderRuntimeEnv = Object.freeze({
 
 // Stock normalization runs in the ai-content fetch-stock route, not render-worker.
 // Explicit defaults prevent a stale .env or caller shell from silently changing it.
+// HERO-149: KVM8 has 8 vCPUs and ~27–29 GiB free RAM; concurrency=2 with -threads 2
+// caps normalize CPU at <=4 threads (leaving headroom for render-worker/web), while
+// download concurrency=4 speeds up Pexels/Pixabay CDN fetches within courtesy bounds.
 const stockRuntimeEnv = Object.freeze({
-  STOCK_NORMALIZE_CONCURRENCY: "1",
+  STOCK_NORMALIZE_CONCURRENCY: "2",
+  STOCK_DOWNLOAD_CONCURRENCY: "4",
   STOCK_NORMALIZE_PRESET: "ultrafast",
 });
 

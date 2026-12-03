@@ -107,6 +107,7 @@ function verifyRenderConfigContract(): void {
     process.env.RENDER_OFFTHREAD_CACHE_MB = "999";
     process.env.RENDER_JPEG_QUALITY = "12";
     process.env.STOCK_NORMALIZE_CONCURRENCY = "4";
+    process.env.STOCK_DOWNLOAD_CONCURRENCY = "6";
     process.env.STOCK_NORMALIZE_PRESET = "slow";
     const config = require("./ecosystem.config.js");
     const pick = (env = {}) => Object.fromEntries([
@@ -115,6 +116,7 @@ function verifyRenderConfigContract(): void {
       "RENDER_OFFTHREAD_CACHE_MB",
       "RENDER_JPEG_QUALITY",
       "STOCK_NORMALIZE_CONCURRENCY",
+      "STOCK_DOWNLOAD_CONCURRENCY",
       "STOCK_NORMALIZE_PRESET",
     ].map((key) => [key, env[key] ?? null]));
     const app = config.apps.find((entry) => entry.name === "ai-content");
@@ -132,7 +134,8 @@ function verifyRenderConfigContract(): void {
     RENDER_LOW_RESOURCE: "0",
     RENDER_OFFTHREAD_CACHE_MB: "128",
     RENDER_JPEG_QUALITY: "90",
-    STOCK_NORMALIZE_CONCURRENCY: "1",
+    STOCK_NORMALIZE_CONCURRENCY: "2",
+    STOCK_DOWNLOAD_CONCURRENCY: "4",
     STOCK_NORMALIZE_PRESET: "ultrafast",
   };
   assert.deepEqual(actual.app, renderRuntime,
@@ -142,6 +145,7 @@ function verifyRenderConfigContract(): void {
   assert.deepEqual(actual.worker, {
     ...renderRuntime,
     STOCK_NORMALIZE_CONCURRENCY: null,
+    STOCK_DOWNLOAD_CONCURRENCY: null,
     STOCK_NORMALIZE_PRESET: null,
   }, "render workers receive the same render profile regardless of caller shell env");
 }
