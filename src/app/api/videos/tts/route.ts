@@ -23,6 +23,7 @@ import {
   splitScriptForTts,
   mergeSegmentTiming,
   mergeCharAlignments,
+  reconcileCharAlignment,
   type TtsCharAlignment,
 } from "@/lib/tts-timing";
 import { elevenLabsSpeechModel } from "@/lib/elevenlabs-model";
@@ -194,19 +195,44 @@ async function handleTts(req: Request) {
   const probedTotalSec = ffprobeDurationSec(outPath);
   const audioDurationMs = Math.round((probedTotalSec > 0 ? probedTotalSec : durationsSec.reduce((a, b) => a + b, 0)) * 1000);
 
-  // timing.chars only when EVERY chunk has alignment AND the merged text is
-  // exactly fullText — anything less degrades to segments-only (editor then
-  // interpolates within segments instead of silently mis-timing).
+  // timing.chars only when EVERY chunk has alignment AND reconciles cleanly to
+  // fullText — exact match or tiny whitespace/punctuation discrepancy (e.g. the
+  // trailing space/newline trimmed per chunk by synthesizeElevenLabsV3). Large
+  // or real text mismatches still fail open to segments-only timing.
   let chars: TtsCharAlignment | null = null;
+  let charTimingMode: "exact" | "reconciled" | "none" = "none";
   const haveProbes = durationsSec.every((d) => d > 0);
   const completeAlignments = alignments.filter((a): a is ElevenLabsAlignment => a !== null);
   if (completeAlignments.length === alignments.length && haveProbes) {
     try {
-      const merged = mergeCharAlignments(completeAlignments.map(normalizeAlignment), durationsSec);
-      if (merged.characters.join("") === fullText) {
-        chars = merged;
+      const reconciledParts: TtsCharAlignment[] = [];
+      let totalEdits = 0;
+      let mismatchDetail: string | null = null;
+      for (let i = 0; i < completeAlignments.length; i++) {
+        const normalized = normalizeAlignment(completeAlignments[i]);
+        const rec = reconcileCharAlignment(normalized, chunks[i].text, {
+          chunkDurationSec: durationsSec[i],
+        });
+        if (!rec) {
+          mismatchDetail = `chunk ${i + 1}/${chunks.length} (${normalized.characters.length} vs ${chunks[i].text.length} chars)`;
+          break;
+        }
+        reconciledParts.push(rec.alignment);
+        totalEdits += rec.edits;
+      }
+      if (reconciledParts.length === completeAlignments.length) {
+        const merged = mergeCharAlignments(reconciledParts, durationsSec);
+        if (merged.characters.join("") === fullText) {
+          chars = merged;
+          charTimingMode = totalEdits > 0 ? "reconciled" : "exact";
+          if (totalEdits > 0) {
+            console.log(`[tts] reconciled ElevenLabs char alignment (${totalEdits} edit(s) across ${chunks.length} chunk(s))`);
+          }
+        } else {
+          console.warn(`[tts] alignment text != script (${merged.characters.length} vs ${fullText.length} chars) — dropping char timing`);
+        }
       } else {
-        console.warn(`[tts] alignment text != script (${merged.characters.length} vs ${fullText.length} chars) — dropping char timing`);
+        console.warn(`[tts] alignment text != script at ${mismatchDetail} — dropping char timing`);
       }
     } catch (e) {
       console.warn(`[tts] alignment merge failed — dropping char timing: ${e instanceof Error ? e.message : e}`);
@@ -220,7 +246,7 @@ async function handleTts(req: Request) {
   for (let i = 0; i < chunks.length; i++) {
     console.log(`[tts] chunk ${i + 1}/${chunks.length}: ${Math.round((durationsSec[i] ?? 0) * 1000)}ms, ${chunks[i].text.replace(/\s+/g, "").length} chars, aligned=${alignments[i] ? "yes" : "no"}`);
   }
-  console.log(`[tts] done: ${chunks.length} chunk(s), ${audioDurationMs}ms total, charTiming=${chars ? "exact" : "none"}`);
+  console.log(`[tts] done: ${chunks.length} chunk(s), ${audioDurationMs}ms total, charTiming=${charTimingMode}`);
 
   return NextResponse.json({
     voiceUrl: `/api/renders/${filename}`,

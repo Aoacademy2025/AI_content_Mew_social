@@ -272,6 +272,292 @@ export function mergeCharAlignments(
   return merged;
 }
 
+export interface ReconcileCharAlignmentResult {
+  alignment: TtsCharAlignment;
+  edits: number;
+  whitespaceEdits: number;
+  punctuationEdits: number;
+  letterEdits: number;
+}
+
+const ALIGN_WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
+
+function alignCharClass(ch: string): "ws" | "punct" | "word" {
+  if (/\s/.test(ch)) return "ws";
+  return ALIGN_WORD_CHAR.test(ch) ? "word" : "punct";
+}
+
+function alignSingleCost(ch: string): number {
+  const cls = alignCharClass(ch);
+  return cls === "ws" ? 1 : cls === "punct" ? 2 : 4;
+}
+
+function alignSubCost(a: string, b: string): number {
+  const ca = alignCharClass(a);
+  const cb = alignCharClass(b);
+  if (ca === "ws" && cb === "ws") return 1;
+  if (ca === "punct" && cb === "punct") return 2;
+  return 4;
+}
+
+// Reconcile an ElevenLabs character alignment back onto `expectedText` when
+// there are tiny discrepancies — most commonly a 1-char trailing space/newline
+// trimmed at a multi-chunk boundary (`synthesizeElevenLabsV3` trims each chunk
+// before sending, or ElevenLabs itself normalizes whitespace/punctuation).
+//
+// Preserves the EXACT ElevenLabs timestamps for every matched character and
+// linearly interpolates any inserted/missing gap between its immediate
+// neighbors. Fails open (returns null) on real/large text mismatches so the
+// caller drops char timing and falls back to segments-only timing.
+export function reconcileCharAlignment(
+  alignment: TtsCharAlignment,
+  expectedText: string,
+  options: { chunkDurationSec?: number } = {},
+): ReconcileCharAlignmentResult | null {
+  if (
+    !alignment
+    || !Array.isArray(alignment.characters)
+    || !Array.isArray(alignment.startSec)
+    || !Array.isArray(alignment.endSec)
+    || alignment.characters.length !== alignment.startSec.length
+    || alignment.characters.length !== alignment.endSec.length
+  ) {
+    return null;
+  }
+
+  // Flatten alignment entries to UTF-16 code units so buildCharClock's
+  // code-unit index lookup (`startSec[i]`) always lines up 1:1 with expectedText.
+  const srcChars: string[] = [];
+  const srcStart: number[] = [];
+  const srcEnd: number[] = [];
+  for (let i = 0; i < alignment.characters.length; i++) {
+    const entry = alignment.characters[i];
+    const s = alignment.startSec[i];
+    const e = alignment.endSec[i];
+    if (typeof entry !== "string" || !Number.isFinite(s) || !Number.isFinite(e)) return null;
+    if (entry.length === 0) continue;
+    for (let u = 0; u < entry.length; u++) {
+      srcChars.push(entry[u]);
+      srcStart.push(s);
+      srcEnd.push(e);
+    }
+  }
+
+  const N = srcChars.length;
+  const M = expectedText.length;
+  if (M === 0) {
+    return N === 0
+      ? { alignment: { characters: [], startSec: [], endSec: [] }, edits: 0, whitespaceEdits: 0, punctuationEdits: 0, letterEdits: 0 }
+      : null;
+  }
+  if (N === 0) return null;
+
+  // Exact fast path
+  if (N === M) {
+    let exact = true;
+    for (let i = 0; i < M; i++) {
+      if (srcChars[i] !== expectedText[i]) { exact = false; break; }
+    }
+    if (exact) {
+      return {
+        alignment: { characters: srcChars, startSec: srcStart, endSec: srcEnd },
+        edits: 0,
+        whitespaceEdits: 0,
+        punctuationEdits: 0,
+        letterEdits: 0,
+      };
+    }
+  }
+
+  let nonWsExpected = 0;
+  for (let j = 0; j < M; j++) {
+    if (!/\s/.test(expectedText[j])) nonWsExpected++;
+  }
+  const maxWsEdits = Math.min(64, Math.max(16, Math.ceil(M * 0.05)));
+  const maxPunctEdits = Math.min(8, Math.max(2, Math.floor(M * 0.01)));
+  const maxLetterEdits = nonWsExpected < 30 ? 0 : Math.min(2, Math.floor(nonWsExpected * 0.005));
+  const maxTotalDelta = Math.min(64, maxWsEdits + maxPunctEdits + maxLetterEdits);
+  if (Math.abs(N - M) > maxTotalDelta) return null;
+
+  const band = Math.min(64, Math.max(16, Math.abs(N - M) + 16));
+  const width = 2 * band + 1;
+  const INF = 0x3fffffff;
+
+  let prevRow = new Int32Array(width);
+  let curRow = new Int32Array(width);
+  const ops = new Uint8Array((N + 1) * width);
+  const OP_MATCH = 1;
+  const OP_SUB = 2;
+  const OP_DEL = 3;
+  const OP_INS = 4;
+
+  prevRow.fill(INF);
+  prevRow[band] = 0;
+  for (let j = 1; j <= Math.min(M, band); j++) {
+    const col = j + band;
+    prevRow[col] = prevRow[col - 1] + alignSingleCost(expectedText[j - 1]);
+    ops[col] = OP_INS;
+  }
+
+  for (let i = 1; i <= N; i++) {
+    curRow.fill(INF);
+    const jLo = Math.max(0, i - band);
+    const jHi = Math.min(M, i + band);
+    const srcCh = srcChars[i - 1];
+    const delPenalty = alignSingleCost(srcCh);
+    const rowBase = i * width;
+
+    for (let j = jLo; j <= jHi; j++) {
+      const col = j - i + band;
+      let best = INF;
+      let bestOp = 0;
+
+      if (j > 0) {
+        const diagPrev = prevRow[col];
+        if (diagPrev < INF) {
+          const dstCh = expectedText[j - 1];
+          const isMatch = srcCh === dstCh;
+          const cost = diagPrev + (isMatch ? 0 : alignSubCost(srcCh, dstCh));
+          if (cost < best) {
+            best = cost;
+            bestOp = isMatch ? OP_MATCH : OP_SUB;
+          }
+        }
+      }
+
+      if (col + 1 < width) {
+        const delPrev = prevRow[col + 1];
+        if (delPrev < INF) {
+          const cost = delPrev + delPenalty;
+          if (cost < best) {
+            best = cost;
+            bestOp = OP_DEL;
+          }
+        }
+      }
+
+      if (j > jLo && col - 1 >= 0) {
+        const insPrev = curRow[col - 1];
+        if (insPrev < INF) {
+          const cost = insPrev + alignSingleCost(expectedText[j - 1]);
+          if (cost < best) {
+            best = cost;
+            bestOp = OP_INS;
+          }
+        }
+      }
+
+      curRow[col] = best;
+      ops[rowBase + col] = bestOp;
+    }
+
+    const tmp = prevRow;
+    prevRow = curRow;
+    curRow = tmp;
+  }
+
+  const endCol = M - N + band;
+  if (endCol < 0 || endCol >= width || prevRow[endCol] >= INF) return null;
+
+  const srcIndexForDst = new Int32Array(M);
+  srcIndexForDst.fill(-1);
+  let matched = 0;
+  let whitespaceEdits = 0;
+  let punctuationEdits = 0;
+  let letterEdits = 0;
+
+  let i = N;
+  let j = M;
+  while (i > 0 || j > 0) {
+    const col = j - i + band;
+    if (col < 0 || col >= width) return null;
+    const op = ops[i * width + col];
+    if (op === OP_MATCH) {
+      srcIndexForDst[j - 1] = i - 1;
+      matched++;
+      i--;
+      j--;
+    } else if (op === OP_SUB) {
+      srcIndexForDst[j - 1] = i - 1;
+      const ca = alignCharClass(srcChars[i - 1]);
+      const cb = alignCharClass(expectedText[j - 1]);
+      if (ca === "ws" && cb === "ws") whitespaceEdits++;
+      else if (ca === "punct" && cb === "punct") punctuationEdits++;
+      else letterEdits++;
+      i--;
+      j--;
+    } else if (op === OP_DEL) {
+      const cls = alignCharClass(srcChars[i - 1]);
+      if (cls === "ws") whitespaceEdits++;
+      else if (cls === "punct") punctuationEdits++;
+      else letterEdits++;
+      i--;
+    } else if (op === OP_INS) {
+      srcIndexForDst[j - 1] = -1;
+      const cls = alignCharClass(expectedText[j - 1]);
+      if (cls === "ws") whitespaceEdits++;
+      else if (cls === "punct") punctuationEdits++;
+      else letterEdits++;
+      j--;
+    } else {
+      return null;
+    }
+  }
+
+  if (
+    matched === 0
+    || whitespaceEdits > maxWsEdits
+    || punctuationEdits > maxPunctEdits
+    || letterEdits > maxLetterEdits
+  ) {
+    return null;
+  }
+
+  const outChars = new Array<string>(M);
+  const outStart = new Array<number>(M);
+  const outEnd = new Array<number>(M);
+  for (let idx = 0; idx < M; idx++) {
+    outChars[idx] = expectedText[idx];
+    const si = srcIndexForDst[idx];
+    if (si >= 0) {
+      outStart[idx] = srcStart[si];
+      outEnd[idx] = srcEnd[si];
+    }
+  }
+
+  // Linearly interpolate any contiguous run of inserted (unmatched) chars
+  // strictly between the previous matched char's endSec and the next matched
+  // char's startSec (or chunkDurationSec at the tail).
+  let idx = 0;
+  while (idx < M) {
+    if (srcIndexForDst[idx] >= 0) { idx++; continue; }
+    const runStart = idx;
+    while (idx < M && srcIndexForDst[idx] < 0) idx++;
+    const runEnd = idx - 1;
+    const prevEnd = runStart > 0 ? outEnd[runStart - 1] : 0;
+    const rawNextStart = idx < M
+      ? outStart[idx]
+      : (typeof options.chunkDurationSec === "number" && Number.isFinite(options.chunkDurationSec)
+        ? Math.max(prevEnd, options.chunkDurationSec)
+        : prevEnd);
+    const lo = prevEnd;
+    const hi = Math.max(lo, rawNextStart);
+    const count = runEnd - runStart + 1;
+    for (let k = 0; k < count; k++) {
+      outStart[runStart + k] = lo + ((hi - lo) * k) / count;
+      outEnd[runStart + k] = lo + ((hi - lo) * (k + 1)) / count;
+    }
+  }
+
+  return {
+    alignment: { characters: outChars, startSec: outStart, endSec: outEnd },
+    edits: whitespaceEdits + punctuationEdits + letterEdits,
+    whitespaceEdits,
+    punctuationEdits,
+    letterEdits,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Per-segment sanity guard (deterministic, no LLM)
 // ---------------------------------------------------------------------------
@@ -763,21 +1049,139 @@ export function mapCardTextsToRanges(fullText: string, pieces: CardPiece[]): Scr
   return cards.length > 0 ? cards : null;
 }
 
-// Whitespace-insensitive match of one piece's visible chars at fullText[pos…].
-// Returns the end position (exclusive) on full match, or -1 with mismatch info.
+// Formatting punctuation that LLMs routinely strip or normalize when cutting
+// viral cards (Markdown bold/italic `*`/`**`, straight/curly quotes, and
+// ellipsis `...`/`…`). Spoken Thai/Latin words, digits, single periods (e.g.
+// "1.5", "08.30"), em-dashes, and other punctuation stay strictly verbatim.
+type IgnorableFormattingKind = "quote" | "star" | "ellipsis";
+
+function ignorableFormattingTokenAt(
+  s: string,
+  idx: number,
+): { kind: IgnorableFormattingKind; len: number } | null {
+  if (idx >= s.length) return null;
+  const ch = s[idx];
+  if (ch === "\"" || ch === "'" || ch === "“" || ch === "”" || ch === "‘" || ch === "’") {
+    return { kind: "quote", len: 1 };
+  }
+  if (ch === "*") {
+    return { kind: "star", len: 1 };
+  }
+  if (ch === "…") {
+    return { kind: "ellipsis", len: 1 };
+  }
+  if (ch === ".") {
+    let end = idx;
+    while (end < s.length && s[end] === ".") end++;
+    if (end - idx >= 2) {
+      return { kind: "ellipsis", len: end - idx };
+    }
+  }
+  return null;
+}
+
+function firstCoreCharOf(pieceText: string): string | null {
+  let i = 0;
+  while (i < pieceText.length) {
+    if (/\s/.test(pieceText[i])) { i++; continue; }
+    const tok = ignorableFormattingTokenAt(pieceText, i);
+    if (tok) { i += tok.len; continue; }
+    return pieceText[i];
+  }
+  return Array.from(pieceText).find((c) => !/\s/.test(c)) ?? null;
+}
+
+function isOnlyWhitespaceAndIgnorableFormatting(s: string, from: number, to: number): boolean {
+  let i = from;
+  while (i < to) {
+    if (/\s/.test(s[i])) { i++; continue; }
+    const tok = ignorableFormattingTokenAt(s, i);
+    if (tok && i + tok.len <= to) { i += tok.len; continue; }
+    return false;
+  }
+  return true;
+}
+
+// Whitespace- and formatting-tolerant match of one piece's spoken chars at
+// fullText[pos…]. Every non-formatting character (Thai/Latin letters, tone
+// marks, digits, numbers, single periods, em-dashes, etc.) must match
+// fullText verbatim in exact order; only ignorable formatting markers (`*`,
+// quotes, `...`/`…`) may be normalized or skipped so cards map to exact spans
+// of the original script without rejecting half the clip into sentence-fill.
 function matchPieceAt(
   fullText: string,
   pos: number,
   pieceText: string,
+  nextPieceText?: string,
 ): { ok: true; end: number } | { ok: false; expected: string; got: string; at: number } {
   let p = pos;
-  for (const ch of Array.from(pieceText).filter((c) => !/\s/.test(c))) {
+  let q = 0;
+  let matchedAny = false;
+  let lastConsumedEnd = pos;
+
+  while (q < pieceText.length) {
+    while (q < pieceText.length && /\s/.test(pieceText[q])) q++;
+    if (q >= pieceText.length) break;
     while (p < fullText.length && /\s/.test(fullText[p])) p++;
-    if (p >= fullText.length || fullText[p] !== ch) {
-      return { ok: false, expected: fullText[p] ?? "<EOF>", got: ch, at: p };
+
+    if (p < fullText.length && fullText[p] === pieceText[q]) {
+      p++;
+      q++;
+      matchedAny = true;
+      lastConsumedEnd = p;
+      continue;
     }
-    p++;
+
+    const fTok = p < fullText.length ? ignorableFormattingTokenAt(fullText, p) : null;
+    const qTok = ignorableFormattingTokenAt(pieceText, q);
+
+    if (fTok && qTok && fTok.kind === qTok.kind) {
+      p += fTok.len;
+      q += qTok.len;
+      matchedAny = true;
+      lastConsumedEnd = p;
+      continue;
+    }
+    if (fTok) {
+      p += fTok.len;
+      lastConsumedEnd = p;
+      continue;
+    }
+    if (qTok) {
+      q += qTok.len;
+      continue;
+    }
+
+    return { ok: false, expected: fullText[p] ?? "<EOF>", got: pieceText[q], at: p };
   }
+
+  p = lastConsumedEnd;
+  if (!matchedAny || p <= pos) {
+    return {
+      ok: false,
+      expected: fullText[pos] ?? "<EOF>",
+      got: pieceText.trim()[0] ?? "",
+      at: pos,
+    };
+  }
+
+  // Keep immediately-attached closing formatting markers (e.g. closing `**`,
+  // closing `"`, closing `”`, or attached trailing `...`/`…` before whitespace
+  // or EOF) on this card rather than leaking them onto the start of the next
+  // card — unless the next piece explicitly opens with that same character.
+  let runEnd = p;
+  while (runEnd < fullText.length) {
+    const tok = ignorableFormattingTokenAt(fullText, runEnd);
+    if (!tok) break;
+    runEnd += tok.len;
+  }
+  if (runEnd > p && (runEnd === fullText.length || /\s/.test(fullText[runEnd]))) {
+    const nextFirst = nextPieceText?.trimStart()[0];
+    if (!nextFirst || nextFirst !== fullText[p]) {
+      p = runEnd;
+    }
+  }
+
   return { ok: true, end: p };
 }
 
@@ -789,11 +1193,12 @@ export interface TolerantCardsResult {
 }
 
 // Partial-acceptance variant of mapCardTextsToRanges: pieces that reproduce
-// the script verbatim become viral cards; a piece that deviates (LLMs love to
-// normalize curly quotes, em dashes, list numbering, ๆ spacing) is dropped and
-// only ITS span falls back to sentence cards — instead of one bad card
+// the script's spoken text verbatim become viral cards (tolerating Markdown
+// `*`/`**`, smart/straight quotes, and `...`/`…` formatting); a piece that
+// deviates on real text (em dashes, list numbering, edited words) is dropped
+// and only ITS span falls back to sentence cards — instead of one bad card
 // rejecting the whole clip. The iron rule is unchanged: every accepted card is
-// still a verbatim slice, and gaps are covered so no text is ever lost.
+// still a verbatim slice of fullText, and gaps are covered so no text is lost.
 export function mapCardTextsToRangesTolerant(
   fullText: string,
   pieces: CardPiece[],
@@ -813,14 +1218,40 @@ export function mapCardTextsToRangesTolerant(
     return p;
   };
 
+  // Step backwards over immediately-attached leading ignorable formatting
+  // (e.g. `**` before `อายุ` or `“` before `ช่วย`) without crossing whitespace.
+  const attachLeadingFormatting = (p: number, floor: number): number => {
+    let start = p;
+    while (start > floor) {
+      const prev = start - 1;
+      if (/\s/.test(fullText[prev])) break;
+      const ch = fullText[prev];
+      if (ch === "*" || ch === "\"" || ch === "'" || ch === "“" || ch === "”" || ch === "‘" || ch === "’" || ch === "…") {
+        start = prev;
+        continue;
+      }
+      if (ch === ".") {
+        let dotStart = prev;
+        while (dotStart > floor && fullText[dotStart - 1] === ".") dotStart--;
+        if (start - dotStart >= 2) {
+          start = dotStart;
+          continue;
+        }
+      }
+      break;
+    }
+    return start;
+  };
+
   // Search ahead (bounded) for a position where this piece matches in full.
-  const findAhead = (fromPos: number, pieceText: string): number => {
-    const firstVisible = Array.from(pieceText).find((c) => !/\s/.test(c));
-    if (!firstVisible) return -1;
+  const findAhead = (fromPos: number, pieceText: string, nextPieceText?: string): number => {
+    const firstCore = firstCoreCharOf(pieceText);
+    if (!firstCore) return -1;
     let scanned = 0;
     for (let p = skipWs(fromPos); p < fullText.length && scanned < 800; p = skipWs(p + 1), scanned++) {
-      if (fullText[p] !== firstVisible) continue;
-      if (matchPieceAt(fullText, p, pieceText).ok) return p;
+      if (fullText[p] !== firstCore) continue;
+      const candidateStart = attachLeadingFormatting(p, fromPos);
+      if (matchPieceAt(fullText, candidateStart, pieceText, nextPieceText).ok) return candidateStart;
     }
     return -1;
   };
@@ -836,7 +1267,8 @@ export function mapCardTextsToRangesTolerant(
   let i = 0;
   while (i < clean.length) {
     const start = skipWs(pos);
-    const m = matchPieceAt(fullText, start, clean[i].text);
+    const nextPieceText = i + 1 < clean.length ? clean[i + 1].text : undefined;
+    const m = matchPieceAt(fullText, start, clean[i].text, nextPieceText);
     if (m.ok) {
       const card: ScriptCard = { startChar: start, endChar: m.end };
       const tag = clean[i].tag;
@@ -858,7 +1290,7 @@ export function mapCardTextsToRangesTolerant(
     let resyncPiece = -1;
     let resyncPos = -1;
     for (let j = i + 1; j < Math.min(i + 5, clean.length); j++) {
-      const q = findAhead(start, clean[j].text);
+      const q = findAhead(start, clean[j].text, j + 1 < clean.length ? clean[j + 1].text : undefined);
       if (q >= 0) { resyncPiece = j; resyncPos = q; break; }
     }
     if (resyncPiece === -1) {
@@ -874,7 +1306,14 @@ export function mapCardTextsToRangesTolerant(
   }
 
   // leftover tail the pieces never covered (e.g. LLM stopped early)
-  if (skipWs(pos) < fullText.length) fillGapWithSentences(skipWs(pos), fullText.length);
+  const tailStart = skipWs(pos);
+  if (tailStart < fullText.length) {
+    if (cards.length > 0 && isOnlyWhitespaceAndIgnorableFormatting(fullText, tailStart, fullText.length)) {
+      cards[cards.length - 1].endChar = fullText.length;
+    } else {
+      fillGapWithSentences(tailStart, fullText.length);
+    }
+  }
 
   if (accepted === 0) return null;
   return { cards, accepted, rejected, firstMismatch };

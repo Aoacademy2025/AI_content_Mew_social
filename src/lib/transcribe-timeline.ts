@@ -621,3 +621,348 @@ export function boundWordsForSplit(
   const coverageOk = kept.length > 0 && maxEndMs >= audioDurationMs * MIN_COVERAGE;
   return { words: kept, coverageOk };
 }
+
+// ---------------------------------------------------------------------------
+// Gemini transcribe JSON extraction + truncated-JSON repair (HERO-147)
+// ---------------------------------------------------------------------------
+
+export type RawGeminiCaption = {
+  text?: unknown;
+  startMs?: unknown;
+  endMs?: unknown;
+  tag?: unknown;
+};
+
+export type RawGeminiSegment = {
+  text?: unknown;
+  start?: unknown;
+  end?: unknown;
+  words?: RawGeminiWord[];
+};
+
+export type ParsedGeminiTranscribePayload = {
+  fullText?: string;
+  captions?: RawGeminiCaption[];
+  segments?: RawGeminiSegment[];
+  words?: RawGeminiWord[];
+};
+
+export type ParseGeminiTranscribeResult = {
+  parsed: ParsedGeminiTranscribePayload | null;
+  repaired: boolean;
+  strippedText: string;
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidRawCaption(value: unknown): value is RawGeminiCaption {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.text === "string"
+    && typeof value.startMs === "number"
+    && Number.isFinite(value.startMs)
+    && typeof value.endMs === "number"
+    && Number.isFinite(value.endMs)
+  );
+}
+
+function isValidRawWord(value: unknown): value is RawGeminiWord {
+  if (!isPlainObject(value) || typeof value.word !== "string") return false;
+  const hasMs = typeof value.startMs === "number" && Number.isFinite(value.startMs)
+    && typeof value.endMs === "number" && Number.isFinite(value.endMs);
+  const hasSec = typeof value.start === "number" && Number.isFinite(value.start)
+    && typeof value.end === "number" && Number.isFinite(value.end);
+  return hasMs || hasSec;
+}
+
+function isValidRawSegment(value: unknown): value is RawGeminiSegment {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.text === "string"
+    && typeof value.start === "number"
+    && Number.isFinite(value.start)
+    && typeof value.end === "number"
+    && Number.isFinite(value.end)
+  );
+}
+
+// Single-pass string-aware cleanup: escapes raw control chars inside JSON
+// string literals and strips trailing commas before `]` or `}`.
+function sanitizeGeminiJsonText(input: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        out += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === "\"") {
+        out += ch;
+        inString = false;
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code < 0x20) {
+        if (ch === "\n") out += "\\n";
+        else if (ch === "\r") out += "\\r";
+        else if (ch === "\t") out += "\\t";
+        continue;
+      }
+      out += ch;
+      continue;
+    }
+    if (ch === "\"") {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let next = i + 1;
+      while (next < input.length && /\s/.test(input[next])) next++;
+      if (next < input.length && (input[next] === "]" || input[next] === "}")) {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function countValidPayloadItems(payload: ParsedGeminiTranscribePayload | null): number {
+  if (!payload) return 0;
+  const caps = Array.isArray(payload.captions) ? payload.captions.filter(isValidRawCaption).length : 0;
+  const segs = Array.isArray(payload.segments) ? payload.segments.filter(isValidRawSegment).length : 0;
+  return caps + segs;
+}
+
+// Find the closing `}` matching the `{` at `startIdx`, respecting JSON string
+// literals and escapes. Returns the inclusive index of `}`, or -1 if unclosed.
+function findMatchingBraceEnd(text: string, startIdx: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = startIdx; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === "\\") { escaped = true; continue; }
+      if (ch === "\"") inString = false;
+      continue;
+    }
+    if (ch === "\"") { inString = true; continue; }
+    if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function extractValidObjectsFromSection<T>(
+  section: string,
+  predicate: (value: unknown) => value is T,
+): T[] {
+  const out: T[] = [];
+  let i = 0;
+  while (i < section.length) {
+    const open = section.indexOf("{", i);
+    if (open < 0) break;
+    const close = findMatchingBraceEnd(section, open);
+    if (close < 0) {
+      i = open + 1;
+      continue;
+    }
+    try {
+      const candidate = JSON.parse(section.slice(open, close + 1));
+      if (predicate(candidate)) {
+        out.push(candidate);
+        i = close + 1;
+        continue;
+      }
+    } catch {
+      // Malformed object (e.g., unescaped quote inside text) — advance past
+      // this `{` and keep scanning so subsequent valid objects are salvaged.
+    }
+    i = open + 1;
+  }
+  return out;
+}
+
+function sliceNamedArraySection(text: string, key: "captions" | "words" | "segments"): string | null {
+  const match = new RegExp(`"${key}"\\s*:\\s*\\[`).exec(text);
+  if (!match) return null;
+  const start = match.index + match[0].length;
+  // Bound the section before the next top-level sibling array/field if present
+  const otherKeys = ["captions", "words", "segments", "fullText"].filter((k) => k !== key);
+  let end = text.length;
+  for (const other of otherKeys) {
+    const nextMatch = new RegExp(`"${other}"\\s*:`).exec(text.slice(start));
+    if (nextMatch) {
+      end = Math.min(end, start + nextMatch.index);
+    }
+  }
+  return text.slice(start, end);
+}
+
+function salvageArraysSurgically(cleaned: string): ParsedGeminiTranscribePayload | null {
+  const capSection = sliceNamedArraySection(cleaned, "captions");
+  const wordSection = sliceNamedArraySection(cleaned, "words");
+  const segSection = sliceNamedArraySection(cleaned, "segments");
+
+  const captions = capSection ? extractValidObjectsFromSection(capSection, isValidRawCaption) : [];
+  const words = wordSection ? extractValidObjectsFromSection(wordSection, isValidRawWord) : [];
+  const segments = segSection ? extractValidObjectsFromSection(segSection, isValidRawSegment) : [];
+
+  if (captions.length === 0 && segments.length === 0 && words.length === 0) return null;
+  return {
+    ...(captions.length > 0 ? { captions } : {}),
+    ...(words.length > 0 ? { words } : {}),
+    ...(segments.length > 0 ? { segments } : {}),
+  };
+}
+
+function tryStackAwareRepair(cleaned: string): { parsed: ParsedGeminiTranscribePayload; cutPos: number } | null {
+  const stack: ("{" | "[")[] = [];
+  const cutPoints: { pos: number; closing: string }[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inString) {
+      if (escaped) { escaped = false; continue; }
+      if (ch === "\\") { escaped = true; continue; }
+      if (ch === "\"") inString = false;
+      continue;
+    }
+    if (ch === "\"") { inString = true; continue; }
+    if (ch === "{" || ch === "[") {
+      stack.push(ch);
+    } else if (ch === "}" || ch === "]") {
+      const expected = ch === "}" ? "{" : "[";
+      if (stack.length === 0 || stack[stack.length - 1] !== expected) break;
+      stack.pop();
+      const closing = stack.slice().reverse().map((open) => (open === "{" ? "}" : "]")).join("");
+      cutPoints.push({ pos: i + 1, closing });
+      if (stack.length === 0) break;
+    }
+  }
+
+  // Try from the latest complete container boundary backwards (bounded).
+  const maxAttempts = 32;
+  for (let idx = cutPoints.length - 1, tried = 0; idx >= 0 && tried < maxAttempts; idx--, tried++) {
+    const { pos, closing } = cutPoints[idx];
+    const prefix = cleaned.slice(0, pos).replace(/,\s*$/, "");
+    try {
+      const candidate = JSON.parse(prefix + closing);
+      if (isPlainObject(candidate)) {
+        return { parsed: candidate as ParsedGeminiTranscribePayload, cutPos: pos };
+      }
+    } catch {
+      // Keep walking back to the previous complete boundary.
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse Gemini transcribe output into its structured `{ captions, words, segments, fullText }`
+ * payload, salvaging all complete caption/word objects when output is wrapped in
+ * prose/fences or truncated mid-object/mid-array.
+ *
+ * Returns `parsed: null` (fail-open) when no valid JSON structure can be recovered.
+ */
+export function parseGeminiTranscribeJson(rawText: string): ParseGeminiTranscribeResult {
+  const stripped = (rawText ?? "")
+    .replace(/```json\s*/gi, "")
+    .replace(/```\s*/g, "")
+    .trim();
+
+  if (!stripped) {
+    return { parsed: null, repaired: false, strippedText: stripped };
+  }
+
+  // Stage 1: Direct parse of full stripped string or outermost `{...}` slice
+  try {
+    const direct = JSON.parse(stripped);
+    if (isPlainObject(direct)) {
+      return { parsed: direct as ParsedGeminiTranscribePayload, repaired: false, strippedText: stripped };
+    }
+    if (Array.isArray(direct) && direct.some(isValidRawCaption)) {
+      return { parsed: { captions: direct as RawGeminiCaption[] }, repaired: true, strippedText: stripped };
+    }
+  } catch { /* proceed to extraction / repair */ }
+
+  const firstBrace = stripped.indexOf("{");
+  if (firstBrace < 0) {
+    return { parsed: null, repaired: false, strippedText: stripped };
+  }
+  const lastBrace = stripped.lastIndexOf("}");
+  if (lastBrace > firstBrace) {
+    try {
+      const directSlice = JSON.parse(stripped.slice(firstBrace, lastBrace + 1));
+      if (isPlainObject(directSlice)) {
+        return { parsed: directSlice as ParsedGeminiTranscribePayload, repaired: false, strippedText: stripped };
+      }
+    } catch { /* proceed to repair */ }
+  }
+
+  // Stage 2: String-aware cleanup (trailing commas + raw control chars)
+  const candidate = stripped.slice(firstBrace);
+  const cleaned = sanitizeGeminiJsonText(candidate);
+  try {
+    const parsedClean = JSON.parse(cleaned);
+    if (isPlainObject(parsedClean)) {
+      return { parsed: parsedClean as ParsedGeminiTranscribePayload, repaired: true, strippedText: stripped };
+    }
+  } catch { /* proceed */ }
+
+  const cleanedLastBrace = cleaned.lastIndexOf("}");
+  if (cleanedLastBrace > 0) {
+    try {
+      const parsedCleanSlice = JSON.parse(cleaned.slice(0, cleanedLastBrace + 1));
+      if (isPlainObject(parsedCleanSlice)) {
+        return { parsed: parsedCleanSlice as ParsedGeminiTranscribePayload, repaired: true, strippedText: stripped };
+      }
+    } catch { /* proceed */ }
+  }
+
+  // Stage 3: Stack-aware truncated-JSON closure
+  const stackResult = tryStackAwareRepair(cleaned);
+  const stackCount = countValidPayloadItems(stackResult?.parsed ?? null);
+
+  // Stage 4: Surgical per-array object salvage — runs if Stage 3 failed, yielded
+  // 0 captions/segments, or stopped before additional `}` objects still present
+  // later in the payload (e.g. an unescaped quote corrupted one interior object
+  // while later objects remained valid).
+  const hasTrailingObjects = !stackResult || cleaned.indexOf("}", stackResult.cutPos) >= 0;
+  let surgical: ParsedGeminiTranscribePayload | null = null;
+  if (!stackResult || stackCount === 0 || hasTrailingObjects) {
+    surgical = salvageArraysSurgically(cleaned);
+  }
+  const surgicalCount = countValidPayloadItems(surgical);
+
+  if (surgical && surgicalCount > stackCount) {
+    return { parsed: surgical, repaired: true, strippedText: stripped };
+  }
+  if (stackResult && (stackCount > 0 || (Array.isArray(stackResult.parsed.words) && stackResult.parsed.words.length > 0) || typeof stackResult.parsed.fullText === "string")) {
+    return { parsed: stackResult.parsed, repaired: true, strippedText: stripped };
+  }
+  if (surgical) {
+    return { parsed: surgical, repaired: true, strippedText: stripped };
+  }
+
+  return { parsed: null, repaired: false, strippedText: stripped };
+}
