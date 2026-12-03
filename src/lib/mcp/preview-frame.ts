@@ -29,6 +29,8 @@ import { resolveEffectiveEntitlement } from "@/lib/entitlements";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview-still";
+import { ensureRemotionNormalizedBgVideos } from "@/lib/render/ensure-remotion-broll";
+import path from "node:path";
 
 /**
  * W4 (EP5 backlog U6): `get_preview_frame` — ONE still JPEG of what `export_video` would produce
@@ -453,6 +455,17 @@ export async function getPreviewFrameTool(user: User, args: PreviewFrameArgs) {
       };
     }
     return editToolFailure("preview_failed", "สร้างภาพตัวอย่างไม่สำเร็จ", NEXT_RETRY_LATER);
+  }
+
+  if (
+    plan.compositionId === "ShortVideoComposition" &&
+    Array.isArray((plan.inputProps as { bgVideos?: unknown }).bgVideos)
+  ) {
+    await ensureRemotionNormalizedBgVideos({
+      bgVideos: (plan.inputProps as { bgVideos: Array<{ src?: unknown; brollEnabled?: unknown }> }).bgVideos,
+      rendersDir: path.join(process.cwd(), "public", "renders"),
+      jobId: held.root.id,
+    });
   }
 
   const still = await renderPreviewStill({

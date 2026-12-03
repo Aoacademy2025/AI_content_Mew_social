@@ -105,6 +105,8 @@ import {
   normalizeForRemotion,
   type NormalizeResult,
   normalizedMarkerPath,
+  compatibleMarkerPath,
+  isCompatibleStockNormalizeSkipEnabled,
   safeUnlink,
   isValidMp4Path,
   downloadAndCrop,
@@ -117,6 +119,7 @@ import {
   generateKieImageKenBurns,
   KEN_BURNS_DURATION_SEC,
   NORMALIZE_CONCURRENCY,
+  DOWNLOAD_CONCURRENCY,
   NORMALIZE_TIMEOUT_MS,
   NORMALIZE_PRESET,
 } from "@/lib/broll-asset-lib";
@@ -130,7 +133,12 @@ import {
   refundSettledVideoImageBatch,
   refundSettledVideoImageJob,
 } from "@/lib/ai-generation-jobs.server";
-import { checkHeroImageRate, heroImageRateLimitResponse } from "@/lib/hero-image-rate-limit";
+import {
+  checkHeroImageRate,
+  HERO_IMAGE_DAILY_CAP,
+  HERO_IMAGE_HOURLY_CAP,
+  heroImageRateLimitResponse,
+} from "@/lib/hero-image-rate-limit";
 import {
   authorizeHeroVideoMint,
   HERO_VIDEO_MINT_DENIAL_RESPONSES,
@@ -185,7 +193,6 @@ function readIntEnv(name: string, fallback: number, min: number, max: number): n
 }
 
 const SEARCH_CONCURRENCY = readConcurrencyEnv("STOCK_SEARCH_CONCURRENCY", 8, 20);
-const DOWNLOAD_CONCURRENCY = readConcurrencyEnv("STOCK_DOWNLOAD_CONCURRENCY", 2, 6);
 const HERO_RUNPOD_CONCURRENCY = readConcurrencyEnv("HERO_RUNPOD_CONCURRENCY", 2, 2);
 // How many isolated, retryable Hero AI Image scenes may be re-run once inside a
 // single batch before the whole batch is refunded. Small on purpose: it rescues
@@ -273,7 +280,7 @@ function cleanupStaleTempFiles(dir: string, prefix: string, maxAgeMs: number): n
     const now = Date.now();
     for (const name of fs.readdirSync(dir)) {
       if (!name.startsWith(prefix)) continue;
-      if (!name.endsWith(".part") && !name.endsWith(".norm.mp4")) continue;
+      if (!name.endsWith(".part") && !name.endsWith(".norm.mp4") && !name.endsWith(".kb.mp4")) continue;
       const filePath = path.join(dir, name);
       const stat = fs.statSync(filePath);
       if (now - stat.mtimeMs <= maxAgeMs) continue;
@@ -1877,7 +1884,11 @@ async function handleFetchStock(req: Request) {
         );
         heroAutoMixTelemetry.heroAutoMixDegradedSlotCount = demoted.length;
         heroAutoMixTelemetry.heroAutoMixDegradeReason = degradeReason;
-        console.warn(`[fetch-stock] Auto Mix hero AI degraded ${demoted.length} slot(s) → ${densityReduction ? "lower image density" : "free photo"} (${degradeReason})`);
+        const rateDetail =
+          degradeReason === "rate_limited" && heroRate && !heroRate.ok
+            ? ` scope=${heroRate.scope} usedHour=${heroRate.usedHour}/${HERO_IMAGE_HOURLY_CAP} usedDay=${heroRate.usedDay}/${HERO_IMAGE_DAILY_CAP} retryAfter=${heroRate.retryAfterSec}s`
+            : "";
+        console.warn(`[fetch-stock] Auto Mix hero AI degraded ${demoted.length} slot(s) → ${densityReduction ? "lower image density" : "free photo"} (${degradeReason}${rateDetail})`);
       }
       heroAutoMixTelemetry.heroAutoMixRequiredCredits = aiSlotsNeedingGeneration().length * heroAutoMixCreditCost;
     }
@@ -1931,6 +1942,7 @@ async function handleFetchStock(req: Request) {
     servedClipCount: 0,
     normalizeRanCount: 0,
     normalizeSkippedCount: 0,
+    normalizeCompatibleSkipCount: 0,
     normalizeFailedCount: 0,
     normalizeMsTotal: 0,
     searchPhaseMs: 0,
@@ -2014,10 +2026,20 @@ async function handleFetchStock(req: Request) {
     return results;
   }
 
+  const allowCompatibleStockSkip = isCompatibleStockNormalizeSkipEnabled();
+
   function applyNormalizeTelemetry(result: NormalizeResult) {
     stockTelemetry.normalizeMsTotal += result.durationMs;
     if (result.status === "normalized") stockTelemetry.normalizeRanCount++;
-    if (result.status === "skipped") stockTelemetry.normalizeSkippedCount++;
+    if (result.status === "skipped") {
+      stockTelemetry.normalizeSkippedCount++;
+      if (
+        result.skipReason === "compatible_fast_broll" ||
+        result.skipReason === "compatible_remotion"
+      ) {
+        stockTelemetry.normalizeCompatibleSkipCount++;
+      }
+    }
     if (result.status === "failed") stockTelemetry.normalizeFailedCount++;
   }
 
@@ -2139,6 +2161,7 @@ async function handleFetchStock(req: Request) {
         normalizeConcurrency: NORMALIZE_CONCURRENCY,
         normalizePreset: NORMALIZE_PRESET,
         normalizeTimeoutMs: NORMALIZE_TIMEOUT_MS,
+        allowCompatibleStockSkip,
         perSubtitleDownloadLimit: PER_SUBTITLE_DOWNLOAD_LIMIT,
         staleTempDeleted,
         ...aiTelemetry,
@@ -4324,8 +4347,11 @@ async function handleFetchStock(req: Request) {
         console.log(`[fetch-stock] cache hit: ${outFile}`);
         stockTelemetry.cacheHitCount++;
         // Older cached clips may predate normalization (or were left B-frame'd) —
-        // normalizeForRemotion no-ops if already clean, re-encodes otherwise.
-        const cachedNormalize = await normalizeForRemotion(outPath);
+        // normalizeForRemotion skips clips already compatible with Editor V2 + fast-broll
+        // (and falls back to strict libx264 normalize for oversized/HEVC/rotated/VFR clips).
+        const cachedNormalize = await normalizeForRemotion(outPath, {
+          allowCompatibleSkip: allowCompatibleStockSkip,
+        });
         applyNormalizeTelemetry(cachedNormalize);
         if (cachedNormalize.status === "failed") {
           // Un-normalized clips crash Remotion later ("Invalid data"). Drop the
@@ -4333,6 +4359,7 @@ async function handleFetchStock(req: Request) {
           // neighboring clips, and the next fetch re-downloads it fresh.
           safeUnlink(outPath);
           safeUnlink(normalizedMarkerPath(outPath));
+          safeUnlink(compatibleMarkerPath(outPath));
           console.warn(`[fetch-stock] dropped broken cached clip after normalize failure: ${outFile}`);
           return;
         }
@@ -4347,9 +4374,12 @@ async function handleFetchStock(req: Request) {
           return;
         }
         stockTelemetry.downloadedCount++;
-        // Re-encode to Remotion-safe CFR/no-B-frame so the compositor can seek
-        // every frame (fixes "No frame found at position X" render crashes).
-        const freshNormalize = await normalizeForRemotion(outPath);
+        // Verify browser + fast-broll compatibility via metadata probe before re-encoding
+        // (avoids double-encoding ahead of fast-broll-compositor; incompatible clips still
+        // normalize through bounded parallel libx264).
+        const freshNormalize = await normalizeForRemotion(outPath, {
+          allowCompatibleSkip: allowCompatibleStockSkip,
+        });
         applyNormalizeTelemetry(freshNormalize);
         if (freshNormalize.status === "failed") {
           // Un-normalized clips crash Remotion later ("Invalid data"). Drop the
@@ -4357,6 +4387,7 @@ async function handleFetchStock(req: Request) {
           // neighboring clips instead of rendering a corrupt one.
           safeUnlink(outPath);
           safeUnlink(normalizedMarkerPath(outPath));
+          safeUnlink(compatibleMarkerPath(outPath));
           stockTelemetry.downloadFailCount++;
           console.warn(`[fetch-stock] dropped ${outFile} after normalize failure`);
           return;
