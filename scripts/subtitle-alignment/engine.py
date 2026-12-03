@@ -21,9 +21,9 @@ import numpy as np
 MODEL = "airesearch/wav2vec2-large-xlsr-53-th"
 REVISION = "3155938c549b23eee16b1d4b55dcb161b7fe4bcf"
 VERSION = "thai-ctc-v1"
-MAX_DURATION = 360
+MAX_DURATION = 480
 MAX_CHARACTERS = 12_000
-MAX_CELLS = 250_000_000
+MAX_CELLS = 400_000_000
 PHASES = {"lockWait", "modelLoad", "audioDecode", "emissions", "alignment"}
 
 
@@ -44,7 +44,9 @@ def audio_length_bucket(duration_ms: int) -> str:
         return "30_119s"
     if duration_ms < 240_000:
         return "120_239s"
-    return "240_360s"
+    if duration_ms <= 360_000:
+        return "240_360s"
+    return "gt_360s"
 
 
 def utf16_len(text: str) -> int:

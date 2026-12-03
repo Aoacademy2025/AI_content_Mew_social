@@ -13,11 +13,15 @@ import {
   ACOUSTIC_CLOCK_VERSION,
   ACOUSTIC_MODEL_REVISION,
   ACOUSTIC_PHASES,
+  MAX_ACOUSTIC_AUDIO_DURATION_MS,
+  isSupportedAcousticAudioDurationMs,
   type AcousticAudioLengthBucket,
   type AcousticCharacter,
   type AcousticEvidence,
   type AcousticPhase,
 } from "@/lib/acoustic-subtitle-clock";
+
+export { MAX_ACOUSTIC_AUDIO_DURATION_MS };
 
 export type AcousticSubtitleBackend = "local" | "runpod";
 
@@ -122,7 +126,8 @@ export function audioLengthBucket(durationMs: number): AcousticAudioLengthBucket
   if (durationMs < 30_000) return "lt_30s";
   if (durationMs < 120_000) return "30_119s";
   if (durationMs < 240_000) return "120_239s";
-  return "240_360s";
+  if (durationMs <= 360_000) return "240_360s";
+  return "gt_360s";
 }
 
 export function sanitizePhaseTimings(
@@ -168,9 +173,7 @@ export function validAcousticCharacters(
   textLength: number,
 ): characters is AcousticCharacter[] {
   if (
-    !Number.isFinite(audioDurationMs)
-    || audioDurationMs <= 0
-    || audioDurationMs > 360_000
+    !isSupportedAcousticAudioDurationMs(audioDurationMs)
     || !Array.isArray(characters)
     || characters.length === 0
     || characters.length > 12_000
@@ -547,7 +550,13 @@ export async function runRunpodSubtitleAlign(
   });
 
   try {
-    if (!args.text.trim() || args.text.length > 12_000) return finish();
+    if (
+      !isSupportedAcousticAudioDurationMs(args.audioDurationMs)
+      || !args.text.trim()
+      || args.text.length > 12_000
+    ) {
+      return finish();
+    }
     const config = runpodSubtitleAlignConfig(env);
     if (!config) return finish();
 
@@ -682,18 +691,12 @@ export async function runRunpodSubtitleAlign(
     let lastStatus: string = typeof submittedBody?.status === "string" ? submittedBody.status : "IN_QUEUE";
 
     while (now() < deadline) {
-      if (
-        lastStatus === "IN_QUEUE"
-        && now() >= queueDeadline
-      ) {
-        await cancelRunpodSubtitleAlignJob({ config, providerJobId, fetchImpl });
-        evidence.status = "timeout";
-        evidence.timeoutPhase = "lockWait";
-        return finish();
+      const targetDeadline =
+        lastStatus === "IN_QUEUE" ? Math.min(deadline, queueDeadline) : deadline;
+      const waitMs = Math.min(pollIntervalMs, Math.max(0, targetDeadline - now()));
+      if (waitMs > 0) {
+        await sleep(waitMs);
       }
-
-      const waitMs = Math.min(pollIntervalMs, Math.max(1, deadline - now()));
-      await sleep(waitMs);
 
       const remainingPollMs = deadline - now();
       if (remainingPollMs <= 0) break;
@@ -711,6 +714,12 @@ export async function runRunpodSubtitleAlign(
         );
       } catch {
         transientPollErrors += 1;
+        if (lastStatus === "IN_QUEUE" && now() >= queueDeadline) {
+          await cancelRunpodSubtitleAlignJob({ config, providerJobId, fetchImpl });
+          evidence.status = "timeout";
+          evidence.timeoutPhase = "lockWait";
+          return finish();
+        }
         if (transientPollErrors >= 3) {
           await cancelRunpodSubtitleAlignJob({ config, providerJobId, fetchImpl });
           return finish();
@@ -720,6 +729,12 @@ export async function runRunpodSubtitleAlign(
 
       if (!statusResponse.ok) {
         transientPollErrors += 1;
+        if (lastStatus === "IN_QUEUE" && now() >= queueDeadline) {
+          await cancelRunpodSubtitleAlignJob({ config, providerJobId, fetchImpl });
+          evidence.status = "timeout";
+          evidence.timeoutPhase = "lockWait";
+          return finish();
+        }
         if (transientPollErrors < 3 && (statusResponse.status >= 500 || statusResponse.status === 429)) {
           continue;
         }

@@ -3,12 +3,20 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
 import numpy as np
+
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
 import engine
 from engine import (
+    MAX_CELLS,
+    MAX_DURATION,
     _AlignerInitError,
     align_request,
     audio_length_bucket,
@@ -73,6 +81,48 @@ class CtcPathTests(unittest.TestCase):
         self.assertEqual(audio_length_bucket(30_000), "30_119s")
         self.assertEqual(audio_length_bucket(120_000), "120_239s")
         self.assertEqual(audio_length_bucket(240_000), "240_360s")
+        self.assertEqual(audio_length_bucket(360_000), "240_360s")
+        self.assertEqual(audio_length_bucket(360_001), "gt_360s")
+        self.assertEqual(audio_length_bucket(398_000), "gt_360s")
+        self.assertEqual(audio_length_bucket(480_000), "gt_360s")
+
+    def test_duration_cap_supports_398s_and_480s_and_rejects_above_480s(self):
+        self.assertEqual(MAX_DURATION, 480)
+        self.assertGreaterEqual(MAX_CELLS, 400_000_000)
+
+        vocab = {"แ": 0, "ม": 1, "ว": 2, "|": 11}
+        aligner = _StubAligner(vocab)
+
+        def long_spiked_emissions(audio: np.ndarray):
+            frame_count = max(12, len(audio) // 320)
+            probs = np.full((frame_count, 13), 1e-4, dtype=np.float32)
+            probs[:, 12] = 0.995
+            for frame, token in ((2, 0), (frame_count // 2, 1), (frame_count - 2, 2)):
+                probs[frame] = 1e-4
+                probs[frame, token] = 0.995
+            times = (np.arange(frame_count, dtype=np.float64) * 320 + 160) / 16_000
+            return times, np.log(probs)
+
+        aligner.emissions = long_spiked_emissions
+
+        # 398s clip (exact production failure window 397-399s) succeeds
+        audio_398s = np.zeros(398 * 16_000, dtype=np.float32)
+        timings: dict[str, int] = {}
+        result_398s = align_request(aligner, audio_398s, {"text": "แมว"}, timings)
+        self.assertEqual(result_398s["audioDurationMs"], 398_000)
+        self.assertEqual(len(result_398s["characters"]), 3)
+        self.assertEqual(audio_length_bucket(result_398s["audioDurationMs"]), "gt_360s")
+
+        # 480s exact boundary succeeds
+        audio_480s = np.zeros(480 * 16_000, dtype=np.float32)
+        result_480s = align_request(aligner, audio_480s, {"text": "แมว"}, {})
+        self.assertEqual(result_480s["audioDurationMs"], 480_000)
+        self.assertEqual(len(result_480s["characters"]), 3)
+
+        # 481s exceeds MAX_DURATION and raises audio_duration_invalid
+        audio_481s = np.zeros(481 * 16_000, dtype=np.float32)
+        with self.assertRaisesRegex(ValueError, "audio_duration_invalid"):
+            align_request(aligner, audio_481s, {"text": "แมว"}, {})
 
     def test_spoken_spans_numbers_percents_english_and_maiyamok(self):
         text = "🐈ปี 2026 ลด 30% ดี ๆ AI"
