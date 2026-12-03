@@ -4,6 +4,13 @@ import { stripe } from "@/lib/stripe";
 import { activeRemotionBundleNames } from "@/app/api/videos/render/cancel-registry";
 import { timingSafeStrEqual } from "@/lib/timing-safe-equal";
 import { writeCronHeartbeat } from "@/lib/cron-heartbeat";
+import {
+  DEFAULT_TELEMETRY_RETENTION_BATCH_SIZE,
+  DEFAULT_TELEMETRY_RETENTION_MAX_BATCHES,
+  DEFAULT_TELEMETRY_RETENTION_MAX_DURATION_MS,
+  DEFAULT_TELEMETRY_RETENTION_YIELD_MS,
+  runChunkedIdSweep,
+} from "@/lib/telemetry-retention";
 import fs from "fs";
 import path from "path";
 
@@ -90,49 +97,99 @@ export async function GET(req: Request) {
     activeRemotionBundleNames(),
   );
 
-  // ── 3. TelemetryEvent retention: keep last 90 days (DB-1) ─────────────────
-  // Additive sweep for the largest, previously-unbounded table (~123k rows in prod,
-  // no prior sweeper). Server-owned dedupe rows are durable exactly-once markers,
-  // so retain only a hashed, payload-free marker after its 90-day measurement
-  // window closes. Ordinary event rows keep the original deletion policy.
+  // ── 3. TelemetryEvent retention: keep last 90 days (DB-1 / HERO-150) ──────
+  // Additive sweep for the largest table (~123k+ rows in prod). Server-owned dedupe
+  // rows are durable exactly-once markers, so retain only a hashed, payload-free
+  // marker after its 90-day measurement window closes. Ordinary event rows keep the
+  // original deletion policy, executed in bounded 500-row batches with a brief yield
+  // between batches so SQLite's writer lock never stalls concurrent web requests.
   // Fail-open — a retention error must not break the cleanup response.
   try {
     const cutoff = new Date(now.getTime() - TELEMETRY_RETENTION_MS);
-    const { count: scrubbed } = await prisma.telemetryEvent.updateMany({
-      where: {
-        createdAt: { lt: cutoff },
-        dedupeKey: { not: null },
-        OR: [
-          { userId: { not: null } },
-          { sessionId: { not: null } },
-          { path: { not: null } },
-          { step: { not: null } },
-          { status: { not: null } },
-          { durationMs: { not: null } },
-          { value: { not: null } },
-          { properties: { not: null } },
-        ],
+    const sweepOpts = {
+      batchSize: DEFAULT_TELEMETRY_RETENTION_BATCH_SIZE,
+      yieldMs: DEFAULT_TELEMETRY_RETENTION_YIELD_MS,
+      maxBatches: DEFAULT_TELEMETRY_RETENTION_MAX_BATCHES,
+      maxDurationMs: DEFAULT_TELEMETRY_RETENTION_MAX_DURATION_MS,
+    };
+
+    const scrubSummary = await runChunkedIdSweep(
+      async (limit) => {
+        const rows = await prisma.telemetryEvent.findMany({
+          where: {
+            createdAt: { lt: cutoff },
+            dedupeKey: { not: null },
+            OR: [
+              { userId: { not: null } },
+              { sessionId: { not: null } },
+              { path: { not: null } },
+              { step: { not: null } },
+              { status: { not: null } },
+              { durationMs: { not: null } },
+              { value: { not: null } },
+              { properties: { not: null } },
+            ],
+          },
+          select: { id: true },
+          orderBy: { createdAt: "asc" },
+          take: limit,
+        });
+        return rows.map((row) => row.id);
       },
-      data: {
-        userId: null,
-        sessionId: null,
-        path: null,
-        step: null,
-        status: null,
-        durationMs: null,
-        value: null,
-        properties: null,
+      async (ids) => {
+        const { count } = await prisma.telemetryEvent.updateMany({
+          where: {
+            id: { in: ids },
+            dedupeKey: { not: null },
+          },
+          data: {
+            userId: null,
+            sessionId: null,
+            path: null,
+            step: null,
+            status: null,
+            durationMs: null,
+            value: null,
+            properties: null,
+          },
+        });
+        return count;
       },
-    });
-    result.telemetryDedupeMarkersScrubbed = scrubbed;
-    const { count } = await prisma.telemetryEvent.deleteMany({
-      where: {
-        createdAt: { lt: cutoff },
-        dedupeKey: null,
+      sweepOpts,
+    );
+    result.telemetryDedupeMarkersScrubbed = scrubSummary.totalAffected;
+
+    const deleteSummary = await runChunkedIdSweep(
+      async (limit) => {
+        const rows = await prisma.telemetryEvent.findMany({
+          where: {
+            createdAt: { lt: cutoff },
+            dedupeKey: null,
+          },
+          select: { id: true },
+          orderBy: { createdAt: "asc" },
+          take: limit,
+        });
+        return rows.map((row) => row.id);
       },
-    });
-    result.telemetryEventsDeleted = count;
-    if (count > 0) console.log(`[cron] Deleted ${count} TelemetryEvent rows older than 90 days`);
+      async (ids) => {
+        const { count } = await prisma.telemetryEvent.deleteMany({
+          where: {
+            id: { in: ids },
+            dedupeKey: null,
+          },
+        });
+        return count;
+      },
+      sweepOpts,
+    );
+    result.telemetryEventsDeleted = deleteSummary.totalAffected;
+    if (deleteSummary.totalAffected > 0 || deleteSummary.hasMore) {
+      console.log(
+        `[cron] Deleted ${deleteSummary.totalAffected} TelemetryEvent rows older than 90 days ` +
+          `(batches=${deleteSummary.batchesRun}, maxBatchMs=${deleteSummary.maxBatchMs}, stopped=${deleteSummary.stoppedReason})`,
+      );
+    }
   } catch (e) {
     console.error("[cron] TelemetryEvent retention sweep failed:", e);
   }

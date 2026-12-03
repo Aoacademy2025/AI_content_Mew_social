@@ -177,6 +177,12 @@ export interface SubtitleOverlayConfig {
    *  layers (logo, headlineHook, statCards, subtitles) without mounting `<OffthreadVideo>` or
    *  `<Audio>`, so FFmpeg composites sparse PNG frames over the base MP4 in a single pass. */
   omitBaseVideo?: boolean;
+  /** Internal fast-burn optimization (`burn-overlay-compositor.ts`, HERO-150): maps a
+   *  timeline frame number (stringified key) to a `coordinatedSubtitles` index to render in
+   *  its static resting state (scale=1, translateY=-50%, opacity=1, without logo/hook/stat
+   *  layers) so 2D affine+opacity animation frames are synthesized in Node from 1 Chromium
+   *  render per card instead of 14–17. Never set by legacy `renderMedia` or preview stills. */
+  fastBurnStaticCardFrames?: Record<string, number>;
   fontFamily?: string;
   subtitleStylePreset?: SubtitleStylePreset;
   subtitleTextEffect?: SubtitleTextEffect;
