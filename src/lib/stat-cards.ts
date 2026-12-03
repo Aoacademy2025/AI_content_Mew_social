@@ -37,50 +37,135 @@ export type PlanStatCardsOptions = {
   accentColor?: string;
 };
 
-const STAT_MATCH_RE = /([+$฿€¥]?\s*[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*\s*(?:%|x|X|เท่า|บาท|ล้าน|แสน|หมื่น|พัน|วิ|วินาที|นาที|ชั่วโมง|วัน|เดือน|ปี|ข้อ|เทคนิค|วิธี|คน|เท่าตัว)?)/u;
+const RATING_FRACTION_RE = /^(?:100|[1-9]\d?(?:\.\d)?)\/(?:100|10|5)$/u;
 
-const MEANINGFUL_UNIT_RE = /(?:%|x|X|เท่า|บาท|ล้าน|แสน|หมื่น|พัน|วิ|วินาที|นาที|ชั่วโมง|วัน|เดือน|ปี|ข้อ|เทคนิค|วิธี|คน|[+$฿€¥])/u;
+const STAT_CANDIDATE_RE =
+  /(?:(?<!\d[/.])(?:100|[1-9]\d?(?:\.\d)?)\s*\/\s*(?:100|10|5)(?![\d/])|(?:[+$฿€¥]\s*)?[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*(?:\s*(?:ล้าน|แสน|หมื่น|พัน))?\s*(?:%|เปอร์เซ็นต์|percent(?![A-Za-z])|เท่าตัว|เท่า|[xX](?![A-Za-z])|บาท|ดอลลาร์|ล้าน|แสน|หมื่น|พัน|[KMkm](?![A-Za-z])|วินาที|วิ(?![\u0E00-\u0E7F])|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|อาทิตย์|เดือน|ปี|ยอดวิว|วิว|คน|ฟอล|ผู้ติดตาม|ไลก์|แชร์|คลิก|ออเดอร์|ชิ้น|เล่ม|กล่อง|ขวด|คะแนน|แต้ม|ดาว|ข้อผิดพลาด|ขั้นตอน|สเต็ป|ข้อ|เทคนิค|วิธี|สิ่ง|อย่าง|เคล็ดลับ|กฎ|สูตร|อันดับ|กิโลกรัม|กิโล|กก\.?|กรัม|แคลอรี่|แคล|kcal(?![A-Za-z])|dB(?![A-Za-z])|LUFS(?![A-Za-z]))?)/giu;
+
+const MEANINGFUL_UNIT_RE =
+  /(?:%|เปอร์เซ็นต์|percent|เท่าตัว|เท่า|[xX]|บาท|ดอลลาร์|ล้าน|แสน|หมื่น|พัน|[KMkm]|วินาที|วิ|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|อาทิตย์|เดือน|ปี|ยอดวิว|วิว|คน|ฟอล|ผู้ติดตาม|ไลก์|แชร์|คลิก|ออเดอร์|ชิ้น|เล่ม|กล่อง|ขวด|คะแนน|แต้ม|ดาว|ข้อผิดพลาด|ขั้นตอน|สเต็ป|ข้อ|เทคนิค|วิธี|สิ่ง|อย่าง|เคล็ดลับ|กฎ|สูตร|อันดับ|กิโลกรัม|กิโล|กก\.?|กรัม|แคลอรี่|แคล|kcal|dB|LUFS|[+$฿€¥]|\/(?:100|10|5)$)/iu;
+
+const PRECEDING_NON_STAT_PREFIX_RE =
+  /(?:พ\.ศ\.|ค\.ศ\.|ปี|วันที่|ตอนที่|ตอน|EP\.?|ภาค|ครั้งที่|รอบที่|ลำดับที่|หน้า|สาย|เลขที่|ซอย|หมู่ที่?|ตึก|ชั้น|ห้อง|ตี|เวลา|บ่าย)\s*$/iu;
+
+const FOLLOWING_NON_STAT_SUFFIX_RE =
+  /^\s*(?:โมง|ทุ่ม|น\.|ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)/u;
+
+const PEOPLE_ONLY_UNIT_RE = /^[\d\u0E50-\u0E59.,]+คน$/u;
+const TIER4_UNIT_RE = /(?:%|เปอร์เซ็นต์|percent|เท่าตัว|เท่า|[xX]|[+$฿€¥]|บาท|ดอลลาร์|ดาว|คะแนน|แต้ม|\/(?:5|10|100)$)/iu;
+const TIER3_UNIT_RE = /(?:ล้าน|แสน|หมื่น|พัน|[KMkm]|ยอดวิว|วิว|คน|ฟอล|ผู้ติดตาม|ไลก์|แชร์|คลิก|ออเดอร์|dB|LUFS)/iu;
+const TIER2_UNIT_RE = /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|อาทิตย์|เดือน|ปี|ชิ้น|เล่ม|กล่อง|ขวด|กิโลกรัม|กิโล|กก\.?|กรัม|แคลอรี่|แคล|kcal)/iu;
+
+function toAsciiDigits(raw: string): string {
+  return raw.replace(/[\u0E50-\u0E59]/gu, (ch) => String(ch.charCodeAt(0) - 0x0e50));
+}
+
+function parseLeadingNumber(valueText: string): number {
+  const ascii = toAsciiDigits(valueText);
+  const numMatch = ascii.match(/[\d,]+(?:\.\d+)?/);
+  if (!numMatch) return Number.NaN;
+  return Number(numMatch[0].replace(/,/g, ""));
+}
+
+function scoreStatMatchTier(valueText: string): number {
+  if (TIER4_UNIT_RE.test(valueText)) return 4;
+  if (TIER3_UNIT_RE.test(valueText)) return 3;
+  if (TIER2_UNIT_RE.test(valueText)) return 2;
+  return 1;
+}
 
 /**
  * Extracts a `{ valueText, labelText }` callout from a caption string when it contains a salient
  * number/statistic and enough surrounding context for a concise label.
+ *
+ * Scans all numeric candidates in the caption (skipping stray calendar dates, Buddhist/Gregorian
+ * years, clock times, episode/chapter ordinals, and bare single digits) and picks the highest-signal
+ * creator metric (percentage, multiplier, currency, rating, views, people scale, duration, or list count).
  */
 export function extractStatCalloutFromText(rawText: string): { valueText: string; labelText: string } | null {
   const text = (rawText || "").replace(/\s+/g, " ").trim();
   if (!text) return null;
 
-  const match = text.match(STAT_MATCH_RE);
-  if (!match || match.index === undefined) return null;
+  let best: { valueText: string; labelText: string; tier: number; index: number } | null = null;
 
-  const valueText = match[1].replace(/\s+/g, "").trim();
-  if (!valueText) return null;
+  for (const match of text.matchAll(STAT_CANDIDATE_RE)) {
+    const rawMatched = match[0];
+    const matchIndex = match.index;
+    if (!rawMatched || matchIndex === undefined) continue;
 
-  const numericDigits = valueText.replace(/[^\d\u0E50-\u0E59]/gu, "");
-  const hasUnitOrSymbol = MEANINGFUL_UNIT_RE.test(valueText);
-  // Ignore bare single-digit numbers unless accompanied by a unit/symbol or multi-digit figure.
-  if (!hasUnitOrSymbol && numericDigits.length < 2) {
-    return null;
+    const compactRaw = rawMatched.replace(/\s+/g, "").trim();
+    if (!compactRaw) continue;
+
+    const before = text.slice(0, matchIndex).trim();
+    const after = text.slice(matchIndex + rawMatched.length).trim();
+
+    // Reject numbers embedded in clock times (14:30) or ISO/slash dates (2026-12-03, 15/03/2026)
+    const isRatingFraction = RATING_FRACTION_RE.test(toAsciiDigits(compactRaw));
+    if (!isRatingFraction) {
+      if (/[:/-]\s*$/u.test(before) || /^\s*[:/-]\d/u.test(after)) continue;
+    } else {
+      const [numPart, denPart] = toAsciiDigits(compactRaw).split("/");
+      const numVal = Number(numPart);
+      const denVal = Number(denPart);
+      if (!Number.isFinite(numVal) || !Number.isFinite(denVal) || numVal <= 0 || numVal > denVal) {
+        continue;
+      }
+    }
+
+    // Reject stray dates, years, clock times, and episode/chapter ordinals
+    if (FOLLOWING_NON_STAT_SUFFIX_RE.test(after)) continue;
+    const hasHardMetricSymbol = /(?:%|เปอร์เซ็นต์|percent|[+$฿€¥]|บาท|ดอลลาร์|เท่า|[xX])/iu.test(compactRaw);
+    if (!hasHardMetricSymbol && PRECEDING_NON_STAT_PREFIX_RE.test(before)) continue;
+
+    const asciiCompact = toAsciiDigits(compactRaw);
+    const numericDigits = asciiCompact.replace(/[^\d]/g, "");
+    if (!numericDigits) continue;
+
+    const hasUnitOrSymbol = MEANINGFUL_UNIT_RE.test(compactRaw);
+    const numValue = parseLeadingNumber(compactRaw);
+
+    if (!hasUnitOrSymbol) {
+      // Bare unitless numbers: reject single digits, bare 2-3 digit ordinals/house numbers,
+      // and 4-digit Gregorian/Buddhist years (1900..2150, 2400..2650). Only accept comma-formatted
+      // large figures (e.g. "10,000").
+      const hasComma = compactRaw.includes(",");
+      const isYearLike =
+        !hasComma
+        && numericDigits.length === 4
+        && ((numValue >= 1900 && numValue <= 2150) || (numValue >= 2400 && numValue <= 2650));
+      if (isYearLike || !hasComma || numericDigits.length < 4) {
+        continue;
+      }
+    }
+
+    // Avoid triggering on everyday small people counts in storytelling ("เพื่อน 2 คน", "เรา 2 คน")
+    if (PEOPLE_ONLY_UNIT_RE.test(compactRaw) && Number.isFinite(numValue) && numValue < 10) {
+      continue;
+    }
+
+    // Normalize spelled-out Thai/English percent into compact "%" for crisp badge layout
+    const valueText = compactRaw.replace(/(?:เปอร์เซ็นต์|percent)$/iu, "%");
+
+    const combinedLabel = [before, after]
+      .filter((part) => part.length > 0)
+      .join(" ")
+      .replace(/^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu, "")
+      .trim();
+
+    if (combinedLabel.length < 2) continue;
+
+    const maxLabelChars = 28;
+    const labelText = combinedLabel.length > maxLabelChars
+      ? `${combinedLabel.slice(0, maxLabelChars - 1).trim()}…`
+      : combinedLabel;
+
+    const tier = scoreStatMatchTier(valueText);
+    if (!best || tier > best.tier) {
+      best = { valueText, labelText, tier, index: matchIndex };
+    }
   }
 
-  const before = text.slice(0, match.index).trim();
-  const after = text.slice(match.index + match[1].length).trim();
-  const combinedLabel = [before, after]
-    .filter((part) => part.length > 0)
-    .join(" ")
-    .replace(/^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu, "")
-    .trim();
-
-  if (combinedLabel.length < 2) return null;
-
-  const maxLabelChars = 28;
-  const labelText = combinedLabel.length > maxLabelChars
-    ? `${combinedLabel.slice(0, maxLabelChars - 1).trim()}…`
-    : combinedLabel;
-
-  return {
-    valueText,
-    labelText,
-  };
+  return best ? { valueText: best.valueText, labelText: best.labelText } : null;
 }
 
 /**

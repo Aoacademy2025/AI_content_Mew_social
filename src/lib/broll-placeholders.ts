@@ -69,13 +69,24 @@ export async function prepareFilledWindowRenderAssets(
  * identity and must win; letting the table overwrite it gives all of them the last
  * window's index, and the coverage pass then fuses the clip into a single window.
  */
-export function withAssetMetadata<T extends { src: string; sourceIndex?: number }>(
+export function withAssetMetadata<
+  T extends { src: string; sourceIndex?: number; motionTemplate?: BrollVideo["motionTemplate"] },
+>(
   segments: T[],
   metadataBySrc: Map<string, Partial<BrollVideo>>,
 ): T[] {
-  return segments.map((segment) => ({
-    ...segment,
-    ...(metadataBySrc.get(segment.src) ?? {}),
-    ...(segment.sourceIndex !== undefined ? { sourceIndex: segment.sourceIndex } : {}),
-  }));
+  return segments.map((segment) => {
+    const meta = metadataBySrc.get(segment.src) ?? {};
+    const { motionTemplate: metaMotionTemplate, ...restMeta } = meta;
+    return {
+      ...segment,
+      ...restMeta,
+      ...(segment.motionTemplate !== undefined
+        ? { motionTemplate: segment.motionTemplate }
+        : metaMotionTemplate !== undefined
+          ? { motionTemplate: metaMotionTemplate }
+          : {}),
+      ...(segment.sourceIndex !== undefined ? { sourceIndex: segment.sourceIndex } : {}),
+    };
+  });
 }

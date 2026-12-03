@@ -139,7 +139,7 @@ type Body = {
   avatarMode?: unknown; avatarId?: unknown; avatarEngine?: unknown; avatarIntroSecs?: unknown; avatarTailSecs?: unknown;
   bgmFile?: unknown; bgmVolume?: unknown; stockSource?: unknown;
   targetClipCount?: unknown; kieModel?: unknown; autoMixProviders?: unknown; autoMixWeights?: unknown;
-  maxAiImages?: unknown;
+  maxAiImages?: unknown; allowMotionBeats?: unknown;
   contentPreflightId?: unknown; narrativeSourceKind?: unknown;
   imageEngine?: unknown; imageModel?: unknown;
   brollRegionPreference?: unknown; brollVisualStyle?: unknown; sceneContentPolicy?: unknown;
@@ -1158,6 +1158,7 @@ export async function POST(req: Request) {
           ...(autoMixProviders?.length ? { autoMixProviders } : {}),
           ...(autoMixWeights ? { autoMixWeights } : {}),
           ...(maxAiImages !== null ? { maxAiImages } : {}),
+          ...(typeof body.allowMotionBeats === "boolean" ? { allowMotionBeats: body.allowMotionBeats } : {}),
           ...(stockProviders?.length ? { stockProviders } : {}),
           ...(subtitleMode ? { subtitleMode } : {}),
           ...(subtitlePosition ? { subtitlePosition } : {}),

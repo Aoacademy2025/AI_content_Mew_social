@@ -19,6 +19,7 @@ import { getAvatarPreset, resolveAvatarLayout } from "@/lib/avatar-preset";
 import { resolveMcpBrandSubtitleStyle, listActiveBrandProfilesForMcp, type McpBrandSubtitleLookup } from "@/lib/brand-profile-library.server";
 import { isPaid } from "@/lib/plan-limits";
 import { TEMPLATE_TTS_SPEED_BY_PACING, TEMPLATE_VOICE_STYLE_BY_ID } from "@/lib/video-template-apply";
+import { isSmartViralDefaultsEnabled } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { resolveMcpSubtitleDesign } from "./orchestrator-steps";
 import { createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
@@ -330,12 +331,21 @@ async function resolveQuoteExecution(
   const baseSubtitleStyle = input.templateId && templatePack
     ? stylePackSubtitlePreset(templatePack)
     : (brandStyle ?? (templatePack ? stylePackSubtitlePreset(templatePack) : null));
+  const smartStatCardDefault =
+    isSmartViralDefaultsEnabled() && !resolvedMotionThemeId && input.brollSource !== "external"
+      ? true
+      : undefined;
   const subtitle = resolveMcpSubtitleDesign(
     {
       ...input,
       ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
       highlightKeywords: input.highlightKeywords ?? brandVd?.highlightKeywords ?? templatePack?.highlightKeywords,
-      statCards: input.statCards ?? brandVd?.statCards ?? templatePack?.statCards,
+      statCards:
+        input.statCards
+        ?? brandVd?.statCards
+        ?? templatePack?.statCards
+        ?? baseSubtitleStyle?.statCards
+        ?? smartStatCardDefault,
     },
     baseSubtitleStyle,
   );
@@ -464,6 +474,7 @@ async function resolveQuoteExecution(
     ...(resolvedPunchZoom !== undefined ? { punchZoom: resolvedPunchZoom } : {}),
     ...(resolvedSfxMode !== undefined ? { sfxMode: resolvedSfxMode } : {}),
     ...(resolvedHeadlineHookStyle ? { headlineHookStyle: resolvedHeadlineHookStyle } : {}),
+    ...(typeof input.allowMotionBeats === "boolean" ? { allowMotionBeats: input.allowMotionBeats } : {}),
     ...(source === "external" ? { brollSource: "external" } : {}),
     avatarMode: "none",
     ...(avatar.kind === "ok" && layout ? { avatarMode: avatar.avatarMode, avatarId: avatar.avatarId, avatarEngine: avatar.avatarEngine, avatarIntroSecs: avatar.introSecs, avatarTailSecs: avatar.tailSecs, avatarScale: layout.scale, avatarOffsetX: layout.offsetX, avatarOffsetY: layout.offsetY } : {}),

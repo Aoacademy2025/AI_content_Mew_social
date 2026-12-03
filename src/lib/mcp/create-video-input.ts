@@ -97,6 +97,8 @@ export const createVideoJobInputShape = {
     .describe("true = ไฮไลต์คำสำคัญหรือตัวเลขเด่น 1–2 คำต่อการ์ดซับอัตโนมัติด้วยสีเน้น (accentColor)"),
   statCards: z.boolean().optional()
     .describe("true = แสดงการ์ดอินโฟกราฟิก/สถิติตัวเลขเด่น (เช่น 300%, 10x, ฿990) อัตโนมัติบนซีนที่มีข้อมูลตัวเลข"),
+  allowMotionBeats: z.boolean().optional()
+    .describe("ควบคุมการแทรกฉาก Motion B-Roll อัตโนมัติ (0 เครดิต) ในโหมด automix บนจังหวะตัวเลข/สถิติ/เปรียบเทียบ/เช็กลิสต์ (ส่ง false เพื่อปิด)"),
   sfxMode: z.enum(SFX_MODES).optional()
     .describe("เอฟเฟกต์เสียงเปลี่ยนฉาก: none (ปิด ค่าเริ่มต้น) | subtle (เสียง whoosh/pop เบา ๆ -18 dB ตอนตัดสลับภาพโดยไม่กลบเสียงพากย์)"),
   headlineHook: z.string().min(1).max(200).optional()
