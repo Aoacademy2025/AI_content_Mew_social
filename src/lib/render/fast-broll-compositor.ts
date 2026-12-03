@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CancelSignal } from "@remotion/renderer";
+import sharp from "sharp";
 import { bgmEnvelopeGainAt, speechSegments } from "@/lib/background-music";
 import { resolveBrollPlaybackPlan } from "@/lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, type BrollFit } from "@/lib/broll-window-style";
@@ -16,6 +17,7 @@ import {
   type SafeInputDemuxer,
 } from "@/lib/media-probe-args";
 import { isMotionBrollUri } from "@/lib/motion-broll-catalog";
+import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
   planTransitionSfxCues,
@@ -117,8 +119,9 @@ export function getFastBrollCacheDir(env: NodeJS.ProcessEnv = process.env): stri
  * Checks whether a `ShortVideoComposition` render (preview or `broll-rerender`) can run on the
  * segment-cached FFmpeg compositor (`FAST_BROLL_RENDER !== "0"` by default).
  *
- * Requires zero active React DOM text/motion/story/watermark layers and unit-speed, non-frozen,
- * non-`motion://` B-roll windows.
+ * Requires zero active React DOM text/motion/story/watermark layers. Supports both unit-speed,
+ * non-frozen, non-`motion://` B-roll windows and 0-B-roll placeholder renders (`brollSource="external"`,
+ * solid black or `backgroundColors` gradient backdrop + local voice/BGM audio).
  */
 export function checkFastBrollRenderEligibility(
   cfg: ShortVideoConfig | null | undefined,
@@ -130,15 +133,8 @@ export function checkFastBrollRenderEligibility(
   if (!cfg || typeof cfg !== "object") {
     return { eligible: false, reason: "missing_config" };
   }
-  if (!Array.isArray(cfg.bgVideos) || cfg.bgVideos.length === 0) {
-    return { eligible: false, reason: "no_broll_windows" };
-  }
-
-  const enabledWindows = cfg.bgVideos.filter(
-    (v) => v && v.brollEnabled !== false && typeof v.src === "string" && v.src.trim().length > 0,
-  );
-  if (enabledWindows.length === 0) {
-    return { eligible: false, reason: "no_enabled_broll_windows" };
+  if (!Array.isArray(cfg.bgVideos)) {
+    return { eligible: false, reason: "invalid_bg_videos" };
   }
 
   if (Array.isArray(cfg.keywordPopups) && cfg.keywordPopups.length > 0) {
@@ -153,12 +149,25 @@ export function checkFastBrollRenderEligibility(
   if (Array.isArray(cfg.storyOverlays) && cfg.storyOverlays.length > 0) {
     return { eligible: false, reason: "story_overlays_present" };
   }
-  if (
-    Array.isArray(cfg.backgroundColors) &&
-    cfg.backgroundColors.length > 0 &&
-    cfg.bgVideos.some((v) => !v || v.brollEnabled === false || typeof v.src !== "string" || !v.src.trim())
-  ) {
-    return { eligible: false, reason: "background_colors_present" };
+
+  const enabledWindows = cfg.bgVideos.filter(
+    (v) => v && v.brollEnabled !== false && typeof v.src === "string" && v.src.trim().length > 0,
+  );
+
+  if (enabledWindows.length === 0) {
+    if (
+      typeof cfg.durationInFrames !== "number" ||
+      !Number.isFinite(cfg.durationInFrames) ||
+      Math.round(cfg.durationInFrames) <= 0
+    ) {
+      return { eligible: false, reason: "invalid_duration" };
+    }
+    const hasVoice = typeof cfg.voiceFile === "string" && cfg.voiceFile.trim().length > 0;
+    const hasBgm = typeof cfg.bgmFile === "string" && cfg.bgmFile.trim().length > 0;
+    if (!hasVoice && !hasBgm) {
+      return { eligible: false, reason: "no_media_sources" };
+    }
+    return { eligible: true };
   }
 
   for (const v of enabledWindows) {
@@ -862,40 +871,165 @@ async function encodeWindowSegmentToCache(opts: {
   }
 }
 
-async function encodeBlackSegment(opts: {
+function parseHexRgb(hex: string): [number, number, number] {
+  return [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+/**
+ * Renders the exact CSS `linear-gradient(160deg, ...)` backdrop used by `ShortVideoComposition`
+ * (`src/lib/render-background.ts`) to a PNG file via `sharp`.
+ */
+async function writeBackdropGradientPng(opts: {
+  destPath: string;
+  width: number;
+  height: number;
+  backgroundColors: readonly string[];
+}): Promise<void> {
+  const { destPath, width, height, backgroundColors } = opts;
+  const stops = sanitizeBackgroundColors([...backgroundColors]).map(parseHexRgb);
+  const rgb = Buffer.allocUnsafe(width * height * 3);
+
+  const isFlat = stops.every(
+    (s) => s[0] === stops[0]![0] && s[1] === stops[0]![1] && s[2] === stops[0]![2],
+  );
+  if (isFlat) {
+    const [r, g, b] = stops[0]!;
+    for (let i = 0; i < rgb.length; i += 3) {
+      rgb[i] = r;
+      rgb[i + 1] = g;
+      rgb[i + 2] = b;
+    }
+  } else {
+    // W3C CSS Images Level 3 `linear-gradient(160deg, ...)` in screen coords (+x right, +y down):
+    // 0deg points up (0, -1), 90deg right (1, 0), 180deg down (0, 1).
+    const theta = (160 * Math.PI) / 180;
+    const ux = Math.sin(theta);
+    const uy = -Math.cos(theta);
+    const gradLen = Math.abs(width * ux) + Math.abs(height * uy);
+    const invGradLen = gradLen > 0 ? 1 / gradLen : 0;
+    const halfW = width / 2;
+    const halfH = height / 2;
+    const lastStop = stops.length - 1;
+
+    let off = 0;
+    for (let y = 0; y < height; y += 1) {
+      const yProj = (y + 0.5 - halfH) * uy;
+      for (let x = 0; x < width; x += 1) {
+        const rawT = ((x + 0.5 - halfW) * ux + yProj) * invGradLen + 0.5;
+        const t = rawT <= 0 ? 0 : rawT >= 1 ? 1 : rawT;
+        const pos = t * lastStop;
+        const idx = pos >= lastStop ? lastStop - 1 : pos | 0;
+        const frac = pos - idx;
+        const c0 = stops[idx]!;
+        const c1 = stops[idx + 1]!;
+        rgb[off] = Math.round(c0[0] + (c1[0] - c0[0]) * frac);
+        rgb[off + 1] = Math.round(c0[1] + (c1[1] - c0[1]) * frac);
+        rgb[off + 2] = Math.round(c0[2] + (c1[2] - c0[2]) * frac);
+        off += 3;
+      }
+    }
+  }
+
+  await sharp(rgb, { raw: { width, height, channels: 3 } })
+    .png({ compressionLevel: 1 })
+    .toFile(destPath);
+}
+
+async function encodeBackdropSegment(opts: {
   destPath: string;
   width: number;
   height: number;
   fps: number;
   frames: number;
+  backdropPngPath?: string | null;
+  fadeOutFrames?: number;
+  wavPath?: string | null;
+  faststart?: boolean;
   signal: AbortSignal;
   liveChildren: Set<ChildProcess>;
 }): Promise<void> {
   const N = Math.max(1, opts.frames);
-  const durSec = (N / opts.fps + 0.1).toFixed(6);
-  await runTrackedExecFile(
-    getFfmpegPath(),
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-y",
+  const fadeFrames = Math.min(N, Math.max(0, Math.round(opts.fadeOutFrames ?? 0)));
+  const fadeSuffix =
+    fadeFrames > 0
+      ? `,fade=t=out:st=${(Math.max(0, N - fadeFrames) / opts.fps).toFixed(6)}:d=${(fadeFrames / opts.fps).toFixed(6)},format=yuv420p`
+      : "";
+
+  const args: string[] = [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-y",
+  ];
+
+  if (opts.backdropPngPath) {
+    args.push(...safeInputArgs("png_pipe"), "-i", opts.backdropPngPath);
+  } else {
+    const durSec = (N / opts.fps + 0.1).toFixed(6);
+    args.push(
       "-f",
       "lavfi",
       "-i",
       `color=c=black:s=${opts.width}x${opts.height}:r=${opts.fps}:d=${durSec}`,
-      "-frames:v",
-      String(N),
-      "-r",
-      String(opts.fps),
-      "-an",
-      ...SEGMENT_X264_ARGS,
-      "-f",
-      "mp4",
-      opts.destPath,
-    ],
-    { signal: opts.signal, liveChildren: opts.liveChildren },
+    );
+  }
+
+  if (opts.wavPath) {
+    args.push(...safeInputArgs("wav"), "-i", opts.wavPath);
+  }
+
+  if (opts.backdropPngPath) {
+    // Decode PNG and convert RGB -> BT.709 limited-range YUV420p ONCE, then clone in memory.
+    args.push(
+      "-vf",
+      `scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,` +
+        `loop=loop=${Math.max(0, N - 1)}:size=1:start=0,fps=${opts.fps},` +
+        `trim=end_frame=${N},setpts=PTS-STARTPTS${fadeSuffix}`,
+    );
+  } else if (fadeSuffix) {
+    args.push("-vf", `format=yuv420p${fadeSuffix}`);
+  }
+
+  args.push(
+    "-map",
+    "0:v:0",
+    "-frames:v",
+    String(N),
+    "-r",
+    String(opts.fps),
+    ...SEGMENT_X264_ARGS,
   );
+
+  if (opts.wavPath) {
+    args.push(
+      "-map",
+      "1:a:0",
+      "-af",
+      `aresample=${SAMPLE_RATE}:async=1:first_pts=0`,
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-ar",
+      String(SAMPLE_RATE),
+    );
+  } else {
+    args.push("-an");
+  }
+
+  if (opts.faststart) {
+    args.push("-movflags", "+faststart");
+  }
+  args.push("-f", "mp4", opts.destPath);
+
+  await runTrackedExecFile(getFfmpegPath(), args, {
+    signal: opts.signal,
+    liveChildren: opts.liveChildren,
+  });
 }
 
 type StitchSegmentItem = {
@@ -1017,6 +1151,13 @@ export async function renderFastBrollComposition(opts: {
     return { status: "skipped", reason: "bgm_file_unresolved" };
   }
 
+  const hasEnabledBroll = cfg.bgVideos.some(
+    (v) => v && v.brollEnabled !== false && typeof v.src === "string" && v.src.trim().length > 0,
+  );
+  if (!hasEnabledBroll && !resolvedVoice && !resolvedBgm) {
+    return { status: "skipped", reason: "no_media_sources" };
+  }
+
   type PreparedSeg = {
     clipIndex: number;
     src: string;
@@ -1036,43 +1177,45 @@ export async function renderFastBrollComposition(opts: {
   };
 
   const segs: PreparedSeg[] = [];
-  for (let i = 0; i < cfg.bgVideos.length; i += 1) {
-    const v = cfg.bgVideos[i]!;
-    const brollEnabled = v.brollEnabled !== false && Boolean(v.src && v.src.trim().length > 0);
-    let media: ResolvedLocalFastBrollMedia | null = null;
-    if (brollEnabled) {
-      media = resolveContainedFastBrollMedia(v.src, opts.rendersDir, ["video", "image"], env);
-      if (!media) {
-        return { status: "skipped", reason: `broll_window_${i}_unresolved` };
+  if (hasEnabledBroll) {
+    for (let i = 0; i < cfg.bgVideos.length; i += 1) {
+      const v = cfg.bgVideos[i]!;
+      const brollEnabled = v.brollEnabled !== false && Boolean(v.src && v.src.trim().length > 0);
+      let media: ResolvedLocalFastBrollMedia | null = null;
+      if (brollEnabled) {
+        media = resolveContainedFastBrollMedia(v.src, opts.rendersDir, ["video", "image"], env);
+        if (!media) {
+          return { status: "skipped", reason: `broll_window_${i}_unresolved` };
+        }
       }
+      const startFrame = Math.max(0, Math.round(v.start * fps));
+      const endFrame = Math.max(startFrame + 1, Math.round(v.end * fps));
+      if (i > 0 && startFrame < segs[i - 1]!.endFrame) {
+        return { status: "skipped", reason: "overlapping_broll_windows" };
+      }
+      const alreadyAnimatedStill =
+        v.stillImage === true || Boolean(v.provider && STILL_PROVIDERS.has(v.provider));
+      segs.push({
+        clipIndex: i,
+        src: v.src,
+        media,
+        startFrame,
+        endFrame,
+        clipOffset: v.clipOffset ?? 0,
+        clipDuration: v.clipDuration && v.clipDuration > 0 ? v.clipDuration : null,
+        brollEnabled,
+        transition: v.transition,
+        fit: effectiveBrollFit(v.fit),
+        timelineAligned: v.timelineAligned === true,
+        alreadyAnimatedStill,
+        isUploadedMovingVideo: v.provider === "upload" && !alreadyAnimatedStill,
+        keepClipAudio: v.keepClipAudio === true,
+        clipAudioVolume:
+          typeof v.clipAudioVolume === "number" && Number.isFinite(v.clipAudioVolume)
+            ? v.clipAudioVolume
+            : 1,
+      });
     }
-    const startFrame = Math.max(0, Math.round(v.start * fps));
-    const endFrame = Math.max(startFrame + 1, Math.round(v.end * fps));
-    if (i > 0 && startFrame < segs[i - 1]!.endFrame) {
-      return { status: "skipped", reason: "overlapping_broll_windows" };
-    }
-    const alreadyAnimatedStill =
-      v.stillImage === true || Boolean(v.provider && STILL_PROVIDERS.has(v.provider));
-    segs.push({
-      clipIndex: i,
-      src: v.src,
-      media,
-      startFrame,
-      endFrame,
-      clipOffset: v.clipOffset ?? 0,
-      clipDuration: v.clipDuration && v.clipDuration > 0 ? v.clipDuration : null,
-      brollEnabled,
-      transition: v.transition,
-      fit: effectiveBrollFit(v.fit),
-      timelineAligned: v.timelineAligned === true,
-      alreadyAnimatedStill,
-      isUploadedMovingVideo: v.provider === "upload" && !alreadyAnimatedStill,
-      keepClipAudio: v.keepClipAudio === true,
-      clipAudioVolume:
-        typeof v.clipAudioVolume === "number" && Number.isFinite(v.clipAudioVolume)
-          ? v.clipAudioVolume
-          : 1,
-    });
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fast-broll-render-"));
@@ -1112,6 +1255,23 @@ export async function renderFastBrollComposition(opts: {
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.mkdirSync(path.dirname(opts.outputLocation), { recursive: true });
 
+    const hasBackdropColors = Array.isArray(cfg.backgroundColors) && cfg.backgroundColors.length > 0;
+    let backdropPngPath: string | null = null;
+    const ensureBackdropPng = async (): Promise<string | null> => {
+      if (!hasBackdropColors) return null;
+      if (backdropPngPath) return backdropPngPath;
+      if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+      const pngPath = path.join(tmpDir, "backdrop-gradient.png");
+      await writeBackdropGradientPng({
+        destPath: pngPath,
+        width,
+        height,
+        backgroundColors: cfg.backgroundColors!,
+      });
+      backdropPngPath = pngPath;
+      return backdropPngPath;
+    };
+
     const cutAfter = brollCutAfter(segs, cfg.brollTransition);
     const endsOnCut =
       cfg.bgVideos.length > 0 &&
@@ -1136,177 +1296,184 @@ export async function renderFastBrollComposition(opts: {
     };
     const clipAudioJobs: ClipAudioJob[] = [];
 
-    for (let i = 0; i < segs.length; i += 1) {
-      if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
-      const v = segs[i]!;
+    if (hasEnabledBroll) {
+      for (let i = 0; i < segs.length; i += 1) {
+        if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+        const v = segs[i]!;
 
-      if (v.startFrame > cursorFrame) {
-        const gapFrames = v.startFrame - cursorFrame;
-        const gapPath = path.join(tmpDir, `black-gap-${blackIdx++}.mp4`);
-        await encodeBlackSegment({
-          destPath: gapPath,
-          width,
-          height,
-          fps,
-          frames: gapFrames,
-          signal: abortController.signal,
-          liveChildren,
-        });
-        stitchItems.push({ path: gapPath, frames: gapFrames, overlapWithNext: 0 });
-      }
-
-      const isLast = i === segs.length - 1;
-      const segDurFrames = v.endFrame - v.startFrame;
-      const nextSeg = isLast ? null : segs[i + 1]!;
-      const nextDur = nextSeg ? nextSeg.endFrame - nextSeg.startFrame : 0;
-      const hasGapAfter = Boolean(nextSeg && nextSeg.startFrame > v.endFrame);
-
-      const tailFrames =
-        isLast ||
-        cutAfter[i] ||
-        !v.brollEnabled ||
-        !nextSeg ||
-        !nextSeg.brollEnabled ||
-        hasGapAfter
-          ? 0
-          : cfAt(segDurFrames, nextDur);
-
-      const totalWindowFrames = segDurFrames + tailFrames;
-
-      if (!v.brollEnabled || !v.media) {
-        const blackPath = path.join(tmpDir, `black-win-${blackIdx++}.mp4`);
-        await encodeBlackSegment({
-          destPath: blackPath,
-          width,
-          height,
-          fps,
-          frames: totalWindowFrames,
-          signal: abortController.signal,
-          liveChildren,
-        });
-        stitchItems.push({ path: blackPath, frames: totalWindowFrames, overlapWithNext: 0 });
-        cursorFrame = v.endFrame;
-        continue;
-      }
-
-      const clipDurFrames = v.clipDuration ? Math.max(1, Math.round(v.clipDuration * fps)) : null;
-      const clipOffsetFrames = Math.round(v.clipOffset * fps);
-      const startFromFrame = clipDurFrames
-        ? ((clipOffsetFrames % clipDurFrames) + clipDurFrames) % clipDurFrames
-        : Math.max(0, clipOffsetFrames);
-
-      const isStillFile = isImageDemuxer(v.media.demuxer);
-      const activeKb = Boolean(
-        ((cfg.kenBurns && !v.alreadyAnimatedStill && !v.isUploadedMovingVideo) || isStillFile) &&
-          !v.timelineAligned &&
-          v.fit !== "contain",
-      );
-      const kbDir = v.clipIndex % 4;
-
-      const hash = computeSegmentCacheKey({
-        realpath: v.media.realpath,
-        size: v.media.size,
-        mtimeMs: v.media.mtimeMs,
-        width,
-        height,
-        fps,
-        startFromFrame,
-        totalWindowFrames,
-        fit: v.fit,
-        activeKb,
-        kbDir,
-        timelineAligned: v.timelineAligned,
-      });
-      const cachedSegPath = path.join(cacheDir, `seg-${hash}.mp4`);
-      activeCachedPaths.add(cachedSegPath);
-
-      let isHit = false;
-      try {
-        const st = fs.statSync(cachedSegPath);
-        if (st.isFile() && st.size >= 256) {
-          isHit = true;
-          const nowDate = new Date();
-          try {
-            fs.utimesSync(cachedSegPath, nowDate, nowDate);
-          } catch {}
+        if (v.startFrame > cursorFrame) {
+          const gapFrames = v.startFrame - cursorFrame;
+          const gapPath = path.join(tmpDir, `black-gap-${blackIdx++}.mp4`);
+          await encodeBackdropSegment({
+            destPath: gapPath,
+            width,
+            height,
+            fps,
+            frames: gapFrames,
+            backdropPngPath: await ensureBackdropPng(),
+            signal: abortController.signal,
+            liveChildren,
+          });
+          stitchItems.push({ path: gapPath, frames: gapFrames, overlapWithNext: 0 });
         }
-      } catch {
-        isHit = false;
-      }
 
-      if (isHit) {
-        cachedWindows += 1;
-      } else {
-        await encodeWindowSegmentToCache({
-          media: v.media,
-          destCachePath: cachedSegPath,
-          cacheDir,
+        const isLast = i === segs.length - 1;
+        const segDurFrames = v.endFrame - v.startFrame;
+        const nextSeg = isLast ? null : segs[i + 1]!;
+        const nextDur = nextSeg ? nextSeg.endFrame - nextSeg.startFrame : 0;
+        const hasGapAfter = Boolean(nextSeg && nextSeg.startFrame > v.endFrame);
+
+        const tailFrames =
+          isLast ||
+          cutAfter[i] ||
+          !v.brollEnabled ||
+          !nextSeg ||
+          !nextSeg.brollEnabled ||
+          hasGapAfter
+            ? 0
+            : cfAt(segDurFrames, nextDur);
+
+        const totalWindowFrames = segDurFrames + tailFrames;
+
+        if (!v.brollEnabled || !v.media) {
+          const blackPath = path.join(tmpDir, `black-win-${blackIdx++}.mp4`);
+          await encodeBackdropSegment({
+            destPath: blackPath,
+            width,
+            height,
+            fps,
+            frames: totalWindowFrames,
+            backdropPngPath: await ensureBackdropPng(),
+            signal: abortController.signal,
+            liveChildren,
+          });
+          stitchItems.push({ path: blackPath, frames: totalWindowFrames, overlapWithNext: 0 });
+          cursorFrame = v.endFrame;
+          continue;
+        }
+
+        const clipDurFrames = v.clipDuration ? Math.max(1, Math.round(v.clipDuration * fps)) : null;
+        const clipOffsetFrames = Math.round(v.clipOffset * fps);
+        const startFromFrame = clipDurFrames
+          ? ((clipOffsetFrames % clipDurFrames) + clipDurFrames) % clipDurFrames
+          : Math.max(0, clipOffsetFrames);
+
+        const isStillFile = isImageDemuxer(v.media.demuxer);
+        const activeKb = Boolean(
+          ((cfg.kenBurns && !v.alreadyAnimatedStill && !v.isUploadedMovingVideo) || isStillFile) &&
+            !v.timelineAligned &&
+            v.fit !== "contain",
+        );
+        const kbDir = v.clipIndex % 4;
+
+        const hash = computeSegmentCacheKey({
+          realpath: v.media.realpath,
+          size: v.media.size,
+          mtimeMs: v.media.mtimeMs,
           width,
           height,
           fps,
           startFromFrame,
           totalWindowFrames,
-          clipDurFrames,
           fit: v.fit,
           activeKb,
           kbDir,
           timelineAligned: v.timelineAligned,
+        });
+        const cachedSegPath = path.join(cacheDir, `seg-${hash}.mp4`);
+        activeCachedPaths.add(cachedSegPath);
+
+        let isHit = false;
+        try {
+          const st = fs.statSync(cachedSegPath);
+          if (st.isFile() && st.size >= 256) {
+            isHit = true;
+            const nowDate = new Date();
+            try {
+              fs.utimesSync(cachedSegPath, nowDate, nowDate);
+            } catch {}
+          }
+        } catch {
+          isHit = false;
+        }
+
+        if (isHit) {
+          cachedWindows += 1;
+        } else {
+          await encodeWindowSegmentToCache({
+            media: v.media,
+            destCachePath: cachedSegPath,
+            cacheDir,
+            width,
+            height,
+            fps,
+            startFromFrame,
+            totalWindowFrames,
+            clipDurFrames,
+            fit: v.fit,
+            activeKb,
+            kbDir,
+            timelineAligned: v.timelineAligned,
+            signal: abortController.signal,
+            liveChildren,
+          });
+          encodedWindows += 1;
+        }
+
+        if (v.keepClipAudio && !isStillFile) {
+          const playback = resolveBrollPlaybackPlan({
+            startFrom: startFromFrame,
+            totalFrames: totalWindowFrames,
+            clipDurFrames,
+          });
+          if (!playback.loopDurationInFrames) {
+            clipAudioJobs.push({
+              media: v.media,
+              timelineStartFrame: v.startFrame,
+              safeStartFrame: playback.safeStart,
+              totalWindowFrames,
+              volume: v.clipAudioVolume,
+            });
+          }
+        }
+
+        stitchItems.push({
+          path: cachedSegPath,
+          frames: totalWindowFrames,
+          overlapWithNext: tailFrames,
+        });
+        cursorFrame = v.endFrame;
+
+        emitProgress(5 + ((i + 1) / segs.length) * 60);
+      }
+
+      const stitchedRawFrames = stitchItems.reduce(
+        (sum, it) => sum + it.frames - it.overlapWithNext,
+        0,
+      );
+      if (stitchedRawFrames < durationInFrames) {
+        const tailPadFrames = durationInFrames - stitchedRawFrames;
+        if (stitchItems.length > 0) {
+          stitchItems[stitchItems.length - 1]!.overlapWithNext = 0;
+        }
+        const tailPadPath = path.join(tmpDir, `black-tail-${blackIdx++}.mp4`);
+        await encodeBackdropSegment({
+          destPath: tailPadPath,
+          width,
+          height,
+          fps,
+          frames: tailPadFrames,
+          backdropPngPath: await ensureBackdropPng(),
           signal: abortController.signal,
           liveChildren,
         });
-        encodedWindows += 1;
+        stitchItems.push({ path: tailPadPath, frames: tailPadFrames, overlapWithNext: 0 });
       }
 
-      if (v.keepClipAudio && !isStillFile) {
-        const playback = resolveBrollPlaybackPlan({
-          startFrom: startFromFrame,
-          totalFrames: totalWindowFrames,
-          clipDurFrames,
-        });
-        if (!playback.loopDurationInFrames) {
-          clipAudioJobs.push({
-            media: v.media,
-            timelineStartFrame: v.startFrame,
-            safeStartFrame: playback.safeStart,
-            totalWindowFrames,
-            volume: v.clipAudioVolume,
-          });
-        }
-      }
-
-      stitchItems.push({
-        path: cachedSegPath,
-        frames: totalWindowFrames,
-        overlapWithNext: tailFrames,
-      });
-      cursorFrame = v.endFrame;
-
-      emitProgress(5 + ((i + 1) / segs.length) * 60);
+      sweepFastBrollSegmentCache(cacheDir, activeCachedPaths);
+    } else {
+      emitProgress(25);
     }
-
-    const stitchedRawFrames = stitchItems.reduce(
-      (sum, it) => sum + it.frames - it.overlapWithNext,
-      0,
-    );
-    if (stitchedRawFrames < durationInFrames) {
-      const tailPadFrames = durationInFrames - stitchedRawFrames;
-      if (stitchItems.length > 0) {
-        stitchItems[stitchItems.length - 1]!.overlapWithNext = 0;
-      }
-      const tailPadPath = path.join(tmpDir, `black-tail-${blackIdx++}.mp4`);
-      await encodeBlackSegment({
-        destPath: tailPadPath,
-        width,
-        height,
-        fps,
-        frames: tailPadFrames,
-        signal: abortController.signal,
-        liveChildren,
-      });
-      stitchItems.push({ path: tailPadPath, frames: tailPadFrames, overlapWithNext: 0 });
-    }
-
-    sweepFastBrollSegmentCache(cacheDir, activeCachedPaths);
 
     // 2. Mix 48kHz stereo PCM audio in Node (voice + keepClipAudio + ducked BGM + subtle SFX)
     const totalSamples = Math.max(1, Math.round((durationInFrames / fps) * SAMPLE_RATE));
@@ -1478,6 +1645,113 @@ export async function renderFastBrollComposition(opts: {
     if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
 
     // 3. Final Stitch + Audio Mux
+    if (!hasEnabledBroll) {
+      // HERO-148: 0-B-roll placeholder fast-path (`brollSource="external"`).
+      // Encode at most one 1-second GOP tile + optional remainder/fade tail and stream-copy
+      // concat so even a 2.5-minute 1080x1920 placeholder renders in <2s instead of 200-249s.
+      const resolvedBackdropPng = await ensureBackdropPng();
+      const fadeTailFrames =
+        !endsOnCut && hasBackdropColors ? Math.min(durationInFrames, FADE_OUT_FRAMES) : 0;
+      const staticFrames = durationInFrames - fadeTailFrames;
+      const tileFrames = Math.max(1, fps);
+
+      if (staticFrames >= tileFrames * 2) {
+        const tilePath = path.join(tmpDir, "backdrop-tile.mp4");
+        await encodeBackdropSegment({
+          destPath: tilePath,
+          width,
+          height,
+          fps,
+          frames: tileFrames,
+          backdropPngPath: resolvedBackdropPng,
+          signal: abortController.signal,
+          liveChildren,
+        });
+        emitProgress(82);
+        if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+
+        const fullTiles = Math.floor(staticFrames / tileFrames);
+        const remStatic = staticFrames % tileFrames;
+        const concatPaths: string[] = Array.from({ length: fullTiles }, () => tilePath);
+
+        if (remStatic > 0 || fadeTailFrames > 0) {
+          const tailPath = path.join(tmpDir, "backdrop-tail.mp4");
+          await encodeBackdropSegment({
+            destPath: tailPath,
+            width,
+            height,
+            fps,
+            frames: remStatic + fadeTailFrames,
+            backdropPngPath: resolvedBackdropPng,
+            fadeOutFrames: fadeTailFrames,
+            signal: abortController.signal,
+            liveChildren,
+          });
+          concatPaths.push(tailPath);
+        }
+        emitProgress(88);
+        if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+
+        const concatListPath = path.join(tmpDir, "backdrop-segments.txt");
+        fs.writeFileSync(
+          concatListPath,
+          `${concatPaths.map((p) => `file '${p.replace(/'/gu, "'\\''")}'`).join("\n")}\n`,
+          "utf8",
+        );
+
+        const muxArgs: string[] = [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-y",
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          concatListPath,
+        ];
+        if (wavPath) {
+          muxArgs.push(...safeInputArgs("wav"), "-i", wavPath);
+        }
+        muxArgs.push("-map", "0:v:0", "-c:v", "copy");
+        if (wavPath) {
+          muxArgs.push(
+            "-map",
+            "1:a:0",
+            "-af",
+            `aresample=${SAMPLE_RATE}:async=1:first_pts=0`,
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            String(SAMPLE_RATE),
+          );
+        } else {
+          muxArgs.push("-an");
+        }
+        muxArgs.push("-movflags", "+faststart", "-f", "mp4", tmpOutputMp4);
+        await runTrackedExecFile(getFfmpegPath(), muxArgs, {
+          signal: abortController.signal,
+          liveChildren,
+        });
+      } else {
+        await encodeBackdropSegment({
+          destPath: tmpOutputMp4,
+          width,
+          height,
+          fps,
+          frames: durationInFrames,
+          backdropPngPath: resolvedBackdropPng,
+          fadeOutFrames: fadeTailFrames,
+          wavPath,
+          faststart: true,
+          signal: abortController.signal,
+          liveChildren,
+        });
+      }
+    } else {
     const allHardCuts = stitchItems.every((it) => it.overlapWithNext === 0);
     const exactConcatFrames = stitchItems.reduce((sum, it) => sum + it.frames, 0) === durationInFrames;
     const lastSeg = stitchItems[stitchItems.length - 1];
@@ -1688,6 +1962,7 @@ export async function renderFastBrollComposition(opts: {
         signal: abortController.signal,
         liveChildren,
       });
+    }
     }
 
     if (!fs.existsSync(tmpOutputMp4) || fs.statSync(tmpOutputMp4).size < 1024) {
