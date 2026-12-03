@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import {
   collectCanonicalMediaRefs,
+  isStockSidecarMarkerFilename,
   mediaRootPaths,
   parseCanonicalMediaRef,
+  STOCK_SIDECAR_MARKER_SUFFIXES,
   type CanonicalMediaRef,
   type MediaKey,
 } from "@/lib/media-cleanup";
@@ -58,8 +60,10 @@ function derivedKeys(ref: CanonicalMediaRef): MediaKey[] {
       (filename): MediaKey => `renders/${filename}`,
     );
   }
-  if (!ref.filename.endsWith(".normalized")) {
-    return [`stocks/${ref.filename}.normalized`];
+  if (!isStockSidecarMarkerFilename(ref.filename)) {
+    return STOCK_SIDECAR_MARKER_SUFFIXES.map(
+      (suffix): MediaKey => `stocks/${ref.filename}${suffix}`,
+    );
   }
   return [];
 }
