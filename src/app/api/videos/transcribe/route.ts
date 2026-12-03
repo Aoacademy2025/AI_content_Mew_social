@@ -14,6 +14,7 @@ import {
   chunkTailGapMs,
   normalizeGeminiWords,
   offsetChunkWordsToSourceTimeline,
+  parseGeminiTranscribeJson,
   parseTranscriptionSilenceAnalysis,
   planFineTranscriptionRecoveryBoundaries,
   planTranscriptionChunkBoundaries,
@@ -738,6 +739,9 @@ ${script.trim().slice(0, 2000)}` : ""}
     generationConfig: {
       temperature: 0,
       maxOutputTokens: 131072,
+      // Enforce valid JSON output on Gemini 2.5 models (compatible with
+      // thinkingConfig on 2.5-flash / 2.5-pro / 2.5-flash-lite).
+      responseMimeType: "application/json",
       // Small thinking budget (not 0): lets the model sanity-check its own
       // timestamps — e.g. that captions stay in order and the last one ends
       // near the real audio length — which improves "ซับตรงเสียง". The JSON
@@ -838,110 +842,96 @@ ${script.trim().slice(0, 2000)}` : ""}
   }
   void usedTranscribeModel; // for future telemetry
   const geminiData = await geminiRes.json() as Record<string, unknown>;
-  const candidates = geminiData?.candidates as Array<{content:{parts:Array<{text:string}>}}> | undefined;
-  const rawGeminiText = candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? "";
+  const candidates = geminiData?.candidates as Array<{
+    content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+  }> | undefined;
+  const responseParts = candidates?.[0]?.content?.parts ?? [];
+  const nonThoughtParts = responseParts.filter((p) => !p.thought && typeof p.text === "string");
+  const rawGeminiText = (nonThoughtParts.length > 0 ? nonThoughtParts : responseParts)
+    .map((p) => (typeof p.text === "string" ? p.text : ""))
+    .join("")
+    .trim();
   console.log(`[transcribe] Gemini raw: ${rawGeminiText.slice(0, 300)}`);
 
   // Try to parse structured JSON response with timestamps
   try {
-    // Strip markdown fences and find outermost JSON object
-    const stripped = rawGeminiText
-      .replace(/```json\s*/gi, "")
-      .replace(/```\s*/g, "")
-      .trim();
+    const { parsed, repaired, strippedText } = parseGeminiTranscribeJson(rawGeminiText);
 
-    // Try longest JSON match first (greedy), then fallback to first match
-    const allMatches = [...stripped.matchAll(/\{[\s\S]*?\}/g)];
-    const match = stripped.match(/\{[\s\S]*\}/) ?? (allMatches.length > 0 ? allMatches[allMatches.length - 1] : null);
-
-    if (match) {
+    if (parsed) {
+      if (repaired) {
+        console.warn(`[transcribe] Gemini JSON repaired (${Array.isArray(parsed.captions) ? parsed.captions.length : 0} captions, ${Array.isArray(parsed.words) ? parsed.words.length : 0} words)`);
+      }
+      // Extract word timestamps (top-level or nested in segments)
       type GeminiWord = { word?: string; start?: number; end?: number; startMs?: number; endMs?: number };
-      type GeminiCap = { text?: string; startMs?: number; endMs?: number; tag?: string };
-      type GeminiSeg = { text?: string; start?: number; end?: number; words?: GeminiWord[] };
-      let parsed: { fullText?: string; captions?: GeminiCap[]; segments?: GeminiSeg[]; words?: GeminiWord[] } | null = null;
-      try {
-        parsed = JSON.parse(match[0]);
-      } catch {
-        // Step 1: close incomplete last object in array, then close arrays/object
-        let repaired = match[0]
-          .replace(/,\s*\{[^}]*$/, "")   // drop incomplete trailing object
-          .replace(/,\s*$/, "")            // drop trailing comma
-          .trimEnd();
-        // Step 2: count unclosed brackets and close them
-        let open = 0;
-        for (const ch of repaired) { if (ch === "[" || ch === "{") open++; else if (ch === "]" || ch === "}") open--; }
-        // close with matching brackets (best-effort order: arrays before objects)
-        const closing = repaired.endsWith("}") ? "" : (repaired.includes('"captions"') ? "]}" : "}");
-        repaired = repaired + closing;
-        try { parsed = JSON.parse(repaired); } catch { /* give up */ }
+      const rawGeminiWords: GeminiWord[] = [];
+      if (Array.isArray(parsed.words)) {
+        for (const w of parsed.words) {
+          if (typeof w.word === "string") rawGeminiWords.push(w as GeminiWord);
+        }
+      }
+      if (rawGeminiWords.length === 0 && Array.isArray(parsed.segments)) {
+        for (const s of parsed.segments) {
+          for (const w of (s.words ?? [])) {
+            if (typeof w.word === "string") rawGeminiWords.push(w as GeminiWord);
+          }
+        }
+      }
+      if (rawGeminiWords.length > 0) {
+        const normalized = normalizeGeminiWords(rawGeminiWords, chunkDurationMs);
+        words = normalized.words;
+        if (normalized.detectedUnit === "milliseconds" && rawGeminiWords.some((word) => word.startMs == null)) {
+          console.warn("[transcribe] normalized legacy Gemini word timestamps from milliseconds");
+        } else if (normalized.detectedUnit === "invalid") {
+          console.warn("[transcribe] dropped Gemini words with unrecoverable timestamp units");
+        }
       }
 
-      if (parsed) {
-        // Extract word timestamps (top-level or nested in segments)
-        const rawGeminiWords: GeminiWord[] = [];
-        if (Array.isArray(parsed.words)) {
-          for (const w of parsed.words) {
-            if (typeof w.word === "string") rawGeminiWords.push(w);
-          }
+      // Try new combined captions format first
+      if (Array.isArray(parsed.captions) && parsed.captions.length > 0) {
+        const validCaps = parsed.captions.filter((c): c is { text: string; startMs: number; endMs: number; tag?: string } =>
+          typeof c.text === "string" && typeof c.startMs === "number" && Number.isFinite(c.startMs) && typeof c.endMs === "number" && Number.isFinite(c.endMs)
+        );
+        if (validCaps.length > 0) {
+          geminiDirectCaptions = validCaps.map((c, i) => ({
+            text: sanitizePhraseText(c.text),
+            startMs: c.startMs,
+            endMs: c.endMs,
+            timestampMs: c.startMs,
+            confidence: 1 as number,
+            tag: (c.tag === "hook" || c.tag === "cta" ? c.tag : i === 0 ? "hook" : "body") as "hook" | "body" | "cta",
+          })).filter(c => c.text.length > 0);
+          fullText = typeof parsed.fullText === "string" && parsed.fullText.trim()
+            ? parsed.fullText.trim()
+            : geminiDirectCaptions.map(c => c.text).join(" ");
+          segments = geminiDirectCaptions.map(c => ({ text: c.text, start: c.startMs / 1000, end: c.endMs / 1000 }));
+          console.log(`[transcribe] Gemini OK (combined) — ${geminiDirectCaptions.length} captions, ${words.length} words`);
         }
-        if (rawGeminiWords.length === 0 && Array.isArray(parsed.segments)) {
-          for (const s of parsed.segments) {
-            for (const w of (s.words ?? [])) {
-              if (typeof w.word === "string") rawGeminiWords.push(w);
-            }
-          }
-        }
-        if (rawGeminiWords.length > 0) {
-          const normalized = normalizeGeminiWords(rawGeminiWords, chunkDurationMs);
-          words = normalized.words;
-          if (normalized.detectedUnit === "milliseconds" && rawGeminiWords.some((word) => word.startMs == null)) {
-            console.warn("[transcribe] normalized legacy Gemini word timestamps from milliseconds");
-          } else if (normalized.detectedUnit === "invalid") {
-            console.warn("[transcribe] dropped Gemini words with unrecoverable timestamp units");
-          }
-        }
-
-        // Try new combined captions format first
-        if (Array.isArray(parsed.captions) && parsed.captions.length > 0) {
-          const validCaps = parsed.captions.filter(c =>
-            typeof c.text === "string" && typeof c.startMs === "number" && typeof c.endMs === "number"
-          );
-          if (validCaps.length > 0) {
-            geminiDirectCaptions = validCaps.map((c, i) => ({
-              text: sanitizePhraseText(c.text!),
-              startMs: c.startMs!,
-              endMs: c.endMs!,
-              timestampMs: c.startMs!,
-              confidence: 1 as number,
-              tag: (c.tag === "hook" || c.tag === "cta" ? c.tag : i === 0 ? "hook" : "body") as "hook" | "body" | "cta",
-            })).filter(c => c.text.length > 0);
-            fullText = parsed.fullText?.trim() || geminiDirectCaptions.map(c => c.text).join(" ");
-            segments = geminiDirectCaptions.map(c => ({ text: c.text, start: c.startMs / 1000, end: c.endMs / 1000 }));
-            console.log(`[transcribe] Gemini OK (combined) — ${geminiDirectCaptions.length} captions, ${words.length} words`);
-          }
-        }
-
-        // Fallback: old segments-only format
-        if (geminiDirectCaptions.length === 0 && Array.isArray(parsed.segments) && parsed.segments.length > 0) {
-          segments = parsed.segments
-            .filter(s => typeof s.text === "string" && typeof s.start === "number" && typeof s.end === "number")
-            .map(s => ({ text: (s.text as string).trim(), start: s.start as number, end: s.end as number }));
-          fullText = parsed.fullText?.trim() || segments.map(s => s.text).join(" ").trim();
-          console.log(`[transcribe] Gemini OK (segments) — ${segments.length} segments, ${words.length} words`);
-        }
-
-        if (geminiDirectCaptions.length === 0 && segments.length === 0) {
-          console.warn("[transcribe] Gemini returned no captions/segments");
-          fullText = parsed.fullText?.trim() || stripped;
-        }
-      } else {
-        console.warn("[transcribe] Gemini JSON repair failed, raw:", rawGeminiText.slice(0, 200));
-        fullText = stripped;
       }
+
+      // Fallback: old segments-only format
+      if (geminiDirectCaptions.length === 0 && Array.isArray(parsed.segments) && parsed.segments.length > 0) {
+        segments = parsed.segments
+          .filter((s): s is { text: string; start: number; end: number } =>
+            typeof s.text === "string" && typeof s.start === "number" && Number.isFinite(s.start) && typeof s.end === "number" && Number.isFinite(s.end)
+          )
+          .map(s => ({ text: s.text.trim(), start: s.start, end: s.end }));
+        fullText = typeof parsed.fullText === "string" && parsed.fullText.trim()
+          ? parsed.fullText.trim()
+          : segments.map(s => s.text).join(" ").trim();
+        console.log(`[transcribe] Gemini OK (segments) — ${segments.length} segments, ${words.length} words`);
+      }
+
+      if (geminiDirectCaptions.length === 0 && segments.length === 0) {
+        console.warn("[transcribe] Gemini returned no captions/segments");
+        fullText = (typeof parsed.fullText === "string" ? parsed.fullText.trim() : "") || strippedText;
+      }
+    } else if (strippedText.includes("{")) {
+      console.warn("[transcribe] Gemini JSON repair failed, raw:", rawGeminiText.slice(0, 200));
+      fullText = strippedText;
     } else {
       // No JSON object found — Gemini returned plain text
       console.warn("[transcribe] Gemini no JSON found, raw:", rawGeminiText.slice(0, 200));
-      fullText = stripped;
+      fullText = strippedText;
     }
   } catch {
     // JSON parse failed → log raw for debugging
