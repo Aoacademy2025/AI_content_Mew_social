@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useVideoConfig } from "remotion";
+import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
 import { logoOverlayFrame } from "../lib/logo-overlay";
 import { headlineHookEndFrame, headlineHookFontCssFamily } from "../lib/headline-hook";
 import { bgmEnvelopeGainAt, normalizeAudioMix, speechSegments } from "../lib/background-music";
@@ -55,12 +55,14 @@ export function SubtitleOverlayComposition({
   tailHoldFrames = 0,
   awaitWebfonts = false,
   omitBaseVideo = false,
+  fastBurnStaticCardFrames,
   thaiWordBreaks,
 }: SubtitleOverlayConfig) {
   if (thaiWordBreaks) {
     setDynamicLoanwords(thaiWordBreaks.loanwords, thaiWordBreaks.denylist);
     setDynamicCompounds(thaiWordBreaks.compounds, thaiWordBreaks.denylist);
   }
+  const currentFrame = useCurrentFrame();
   const { width, height, fps, durationInFrames } = useVideoConfig();
   const resolvedStoryOverlays = normalizeStoryOverlays(storyOverlays, (durationInFrames / fps) * 1000);
   const resolveFaceBoxesAtMs = (ms: number): readonly FaceBox[] | undefined => {
@@ -69,11 +71,15 @@ export function SubtitleOverlayComposition({
     return hit?.faceBoxes?.length ? normalizeFaceBoxes(hit.faceBoxes) : undefined;
   };
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
-  // Preview stills only; exports never set awaitWebfonts (no delayRender, no extra link props).
-  const webfontGate = useWebfontGate(awaitWebfonts, [
-    resolvedFont,
-    headlineHook?.enabled ? headlineHookFontCssFamily(headlineHook.fontFamily) : null,
-  ]);
+  // Preview stills wait via `awaitWebfonts`; fast-burn static card masters also wait once per
+  // Chromium tab so the very first card is never captured before Google Fonts finishes loading.
+  const webfontGate = useWebfontGate(
+    awaitWebfonts || Boolean(omitBaseVideo && fastBurnStaticCardFrames),
+    [
+      resolvedFont,
+      headlineHook?.enabled ? headlineHookFontCssFamily(headlineHook.fontFamily) : null,
+    ],
+  );
   const preset: SubtitleStylePreset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
@@ -127,6 +133,38 @@ export function SubtitleOverlayComposition({
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
   });
+
+  // HERO-150 fast-burn static master mode: render ONLY the requested resting subtitle card
+  // (without logo/hook/stat layers) so Node can synthesize its 2D entrance/exit animation frames.
+  const staticCardIndex =
+    omitBaseVideo && fastBurnStaticCardFrames
+      ? fastBurnStaticCardFrames[String(currentFrame)]
+      : undefined;
+  if (typeof staticCardIndex === "number") {
+    const entry = coordinatedSubtitles[staticCardIndex];
+    const capPreset = entry?.popup.stylePreset ?? preset;
+    return (
+      <AbsoluteFill style={{ backgroundColor: "transparent", fontFamily: resolvedFont, overflow: "hidden" }}>
+        <link rel="stylesheet" href={FONTS_CSS} {...webfontGate} />
+        {entry && (
+          <AnimatedSubtitle
+            popup={entry.popup}
+            preset={capPreset}
+            resolvedFont={resolvedFont}
+            captionDurFrames={entry.dur}
+            textEffect={textEffect}
+            accentColor={accentColor}
+            shadow={subtitleShadow}
+            outline={subtitleOutline}
+            outlineSize={subtitleOutlineSize}
+            highlightKeywords={subtitleHighlightKeywords}
+            sequenceStartFrame={entry.visibleStart}
+            staticResting
+          />
+        )}
+      </AbsoluteFill>
+    );
+  }
 
   return (
     <AbsoluteFill style={{ backgroundColor: omitBaseVideo ? "transparent" : "#000", fontFamily: resolvedFont, overflow: "hidden" }}>

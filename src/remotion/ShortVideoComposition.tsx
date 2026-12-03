@@ -716,6 +716,7 @@ export function AnimatedSubtitle({
   outlineSize = 2,
   highlightKeywords = false,
   sequenceStartFrame,
+  staticResting = false,
 }: {
   popup: NonNullable<ShortVideoConfig["keywordPopups"]>[number];
   preset: SubtitleStylePreset;
@@ -728,77 +729,84 @@ export function AnimatedSubtitle({
   outlineSize?: number;
   highlightKeywords?: boolean;
   sequenceStartFrame?: number;
+  /** Fast-burn static master render (HERO-150): draw the settled resting frame (scale=1,
+   *  translateY=-50%, opacity=1) so Node can synthesize 2D entrance/exit animation frames. */
+  staticResting?: boolean;
 }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  // ── per-effect container animation ──────────────────────────────────────────
-
-  // "pop" — default: scale bounce + slight slide up
-  const popSpring = spring({ frame, fps, config: { mass: 0.6, damping: 10, stiffness: 180 }, durationInFrames: 12 });
-
-  // "bounce" — overshoot spring (bouncier)
-  const bounceSpring = spring({ frame, fps, config: { mass: 0.5, damping: 6, stiffness: 220 }, durationInFrames: 18 });
-
-  // "quick" — ultra-fast snap, 4-frame spring
-  const quickSpring = spring({ frame, fps, config: { mass: 0.4, damping: 18, stiffness: 400 }, durationInFrames: 6 });
-
-  // "slide" — slide up from below (no scale)
-  const slideSpring = spring({ frame, fps, config: { mass: 0.7, damping: 14, stiffness: 140 }, durationInFrames: 16 });
-
-  // "flip" — perspective flip from 90deg
-  const flipSpring = spring({ frame, fps, config: { mass: 0.6, damping: 12, stiffness: 160 }, durationInFrames: 14 });
-
-  const fadeIn = popup.contiguousPrev
-    ? 1
-    : interpolate(frame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
-  const fadeOut = popup.contiguousNext
-    ? 1
-    : interpolate(frame, [captionDurFrames - 4, captionDurFrames], [1, 0], { extrapolateLeft: "clamp" });
-  const baseFade = Math.min(fadeIn, fadeOut);
-
   let transform = "translateY(-50%)";
-  let opacity = baseFade;
+  let opacity = 1;
   let extra: React.CSSProperties = {};
 
-  if (textEffect === "pop") {
-    const sc = interpolate(popSpring, [0, 1], [0.76, 1.0]);
-    const sy = interpolate(popSpring, [0, 1], [6, 0]);
-    transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-  } else if (textEffect === "bounce") {
-    const sc = interpolate(bounceSpring, [0, 1], [0.5, 1.0]);
-    const sy = interpolate(bounceSpring, [0, 1], [14, 0]);
-    transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-  } else if (textEffect === "quick") {
-    const sc = interpolate(quickSpring, [0, 1], [0.6, 1.0]);
-    const sy = interpolate(quickSpring, [0, 1], [8, 0]);
-    transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
-  } else if (textEffect === "fade") {
-    opacity = Math.min(interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
-    transform = "translateY(-50%)";
-  } else if (textEffect === "slide") {
-    const sy = interpolate(slideSpring, [0, 1], [40, 0]);
-    opacity = Math.min(interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
-    transform = `translateY(calc(-50% + ${sy}px))`;
-  } else if (textEffect === "flip") {
-    const angle = interpolate(flipSpring, [0, 1], [90, 0]);
-    opacity = Math.min(interpolate(frame, [0, 6], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
-    transform = `translateY(-50%) perspective(600px) rotateX(${angle}deg)`;
-    extra = { transformOrigin: "center top" };
-  } else if (textEffect === "glow-pulse") {
-    // No entry animation — glow pulses via CSS animation approximated with sine via frame
-    const pulse = 0.7 + 0.3 * Math.sin((frame / fps) * Math.PI * 2 * 1.5);
-    extra = { filter: `brightness(${pulse + 0.3})` };
-    transform = "translateY(-50%)";
-  } else if (textEffect === "highlight") {
-    // Slide-in for container, highlight bar handled in renderSubtitle
-    const sc = interpolate(popSpring, [0, 1], [0.92, 1.0]);
-    transform = `translateY(-50%) scale(${sc})`;
-  } else {
-    // karaoke / typewriter — pop container
-    const sc = interpolate(popSpring, [0, 1], [0.92, 1.0]);
-    const sy = interpolate(popSpring, [0, 1], [4, 0]);
-    transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
+  if (!staticResting) {
+    // ── per-effect container animation ──────────────────────────────────────────
+
+    // "pop" — default: scale bounce + slight slide up
+    const popSpring = spring({ frame, fps, config: { mass: 0.6, damping: 10, stiffness: 180 }, durationInFrames: 12 });
+
+    // "bounce" — overshoot spring (bouncier)
+    const bounceSpring = spring({ frame, fps, config: { mass: 0.5, damping: 6, stiffness: 220 }, durationInFrames: 18 });
+
+    // "quick" — ultra-fast snap, 4-frame spring
+    const quickSpring = spring({ frame, fps, config: { mass: 0.4, damping: 18, stiffness: 400 }, durationInFrames: 6 });
+
+    // "slide" — slide up from below (no scale)
+    const slideSpring = spring({ frame, fps, config: { mass: 0.7, damping: 14, stiffness: 140 }, durationInFrames: 16 });
+
+    // "flip" — perspective flip from 90deg
+    const flipSpring = spring({ frame, fps, config: { mass: 0.6, damping: 12, stiffness: 160 }, durationInFrames: 14 });
+
+    const fadeIn = popup.contiguousPrev
+      ? 1
+      : interpolate(frame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
+    const fadeOut = popup.contiguousNext
+      ? 1
+      : interpolate(frame, [captionDurFrames - 4, captionDurFrames], [1, 0], { extrapolateLeft: "clamp" });
+    const baseFade = Math.min(fadeIn, fadeOut);
+
+    opacity = baseFade;
+
+    if (textEffect === "pop") {
+      const sc = interpolate(popSpring, [0, 1], [0.76, 1.0]);
+      const sy = interpolate(popSpring, [0, 1], [6, 0]);
+      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
+    } else if (textEffect === "bounce") {
+      const sc = interpolate(bounceSpring, [0, 1], [0.5, 1.0]);
+      const sy = interpolate(bounceSpring, [0, 1], [14, 0]);
+      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
+    } else if (textEffect === "quick") {
+      const sc = interpolate(quickSpring, [0, 1], [0.6, 1.0]);
+      const sy = interpolate(quickSpring, [0, 1], [8, 0]);
+      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
+    } else if (textEffect === "fade") {
+      opacity = Math.min(interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
+      transform = "translateY(-50%)";
+    } else if (textEffect === "slide") {
+      const sy = interpolate(slideSpring, [0, 1], [40, 0]);
+      opacity = Math.min(interpolate(frame, [0, 8], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
+      transform = `translateY(calc(-50% + ${sy}px))`;
+    } else if (textEffect === "flip") {
+      const angle = interpolate(flipSpring, [0, 1], [90, 0]);
+      opacity = Math.min(interpolate(frame, [0, 6], [0, 1], { extrapolateRight: "clamp" }), fadeOut);
+      transform = `translateY(-50%) perspective(600px) rotateX(${angle}deg)`;
+      extra = { transformOrigin: "center top" };
+    } else if (textEffect === "glow-pulse") {
+      // No entry animation — glow pulses via CSS animation approximated with sine via frame
+      const pulse = 0.7 + 0.3 * Math.sin((frame / fps) * Math.PI * 2 * 1.5);
+      extra = { filter: `brightness(${pulse + 0.3})` };
+      transform = "translateY(-50%)";
+    } else if (textEffect === "highlight") {
+      // Slide-in for container, highlight bar handled in renderSubtitle
+      const sc = interpolate(popSpring, [0, 1], [0.92, 1.0]);
+      transform = `translateY(-50%) scale(${sc})`;
+    } else {
+      // karaoke / typewriter — pop container
+      const sc = interpolate(popSpring, [0, 1], [0.92, 1.0]);
+      const sy = interpolate(popSpring, [0, 1], [4, 0]);
+      transform = `translateY(calc(-50% + ${sy}px)) scale(${sc})`;
+    }
   }
 
   return (
