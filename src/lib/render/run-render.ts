@@ -323,6 +323,10 @@ export async function runRender(
   const effectiveShortConfig = isShortVideo
     ? {
         ...resolvedShortConfig,
+        durationInFrames:
+          resolvedShortConfig?.durationInFrames > 0
+            ? resolvedShortConfig.durationInFrames
+            : durationInFrames,
         watermark: Boolean(watermark ?? resolvedShortConfig?.watermark ?? false),
       }
     : null;
