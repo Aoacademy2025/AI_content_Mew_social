@@ -1296,6 +1296,7 @@ async function loadRenderRoute(): Promise<RenderReplay> {
     "@/lib/broll-coverage": await import("../src/lib/broll-coverage"),
     "@/lib/broll-placeholders": await import("../src/lib/broll-placeholders"),
     "@/lib/headline-hook": await import("../src/lib/headline-hook"),
+    "@/lib/subtitle-text-sanitization": await import("../src/lib/subtitle-text-sanitization"),
     "@/lib/render/media-base-url": await import("../src/lib/render/media-base-url"),
     // PR-A T5: the free re-render budget is a leaf module (no imports), so the real one.
     "@/lib/rerender-skip-budget": await import("../src/lib/rerender-skip-budget"),

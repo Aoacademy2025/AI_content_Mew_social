@@ -97,7 +97,13 @@ function canonicalVisibleText(value: string): string {
 }
 
 function canonicalCardSpacing(value: string): string {
-  return value.normalize("NFC").trim().replace(/\s+/gu, " ");
+  return value
+    .normalize("NFC")
+    .trim()
+    .replace(/([^\s])[ \t\u00A0]+([\u0E31\u0E33-\u0E3A\u0E47-\u0E4E])/gu, "$1$2")
+    .replace(/([\u0E40-\u0E44])[ \t\u00A0]+([\u0E01-\u0E2E])/gu, "$1$2")
+    .replace(/(?<=[\u0E00-\u0E7F])\r?\n(?=[\u0E00-\u0E7F])/gu, "")
+    .replace(/\s+/gu, " ");
 }
 
 /**

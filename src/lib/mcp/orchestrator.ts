@@ -188,6 +188,11 @@ import {
 } from "@/lib/cutaway-plan";
 import { normalizeTrustedLogoRenderInput } from "@/lib/logo-export.server";
 import { enforceCardLineBudget, type ScriptCard, type TtsTiming } from "@/lib/tts-timing";
+import {
+  formatSubtitleCardDisplayText,
+  sanitizeSubtitleDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 import type { StockProvider } from "@/lib/key-preflight";
 import { audioDurationLimitViolation } from "@/lib/plan-limits";
 import { avatarBookendDurationViolation, avatarFullDurationViolation } from "@/lib/avatar-duration";
@@ -670,24 +675,31 @@ function retimeSubtitleOverlayConfig(
     ? Math.round(configuredDuration)
     : captionDuration;
   let frameCursor = 0;
-  const keywordPopups: Record<string, unknown>[] = [];
+  const rawPopups: Array<Record<string, unknown> & { start: number; end: number }> = [];
   for (let index = 0; index < captions.length; index += 1) {
     const candidate = candidates[index];
     if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return null;
     const caption = captions[index];
+    const candidateRec = candidate as Record<string, unknown>;
+    const popupSize = typeof candidateRec.size === "number" && Number.isFinite(candidateRec.size) && candidateRec.size > 0
+      ? candidateRec.size
+      : undefined;
+    const displayText = formatSubtitleCardDisplayText(caption.text, popupSize);
+    if (!displayText) continue;
     const rawStart = Math.round((caption.startMs / 1_000) * fps);
     const rawEnd = Math.round((caption.endMs / 1_000) * fps);
     const start = Math.min(Math.max(frameCursor, rawStart), durationInFrames - 1);
     const end = Math.min(Math.max(rawEnd, start + 1), durationInFrames);
     frameCursor = end;
-    keywordPopups.push({
-      ...(candidate as Record<string, unknown>),
-      text: caption.text,
+    rawPopups.push({
+      ...candidateRec,
+      text: displayText,
       start,
       end,
       tag: caption.tag ?? (index === 0 ? "hook" : "body"),
     });
   }
+  const keywordPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
   return { ...subtitleOverlayConfig, durationInFrames, keywordPopups };
 }
 
@@ -2374,7 +2386,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         resolvedSubtitleCardLen,
         cardBudgetSize,
       );
-      const upRepaired = repairCaptionTiming(upBudgetedCaps, upDurMs);
+      const upSanitizedCaps = upBudgetedCaps.map((c) => ({
+        ...c,
+        text: sanitizeSubtitleDisplayText(c.text),
+      }));
+      const upRepaired = repairCaptionTiming(upSanitizedCaps, upDurMs);
       const upCaps = upRepaired.captions.length > 0 ? upRepaired.captions : upRawCaps;
       // Advisory A (T3 fix round 1): this upload job's own resolved design — the web
       // upload route (jobs/route.ts, mode "upload") never resolves/persists
@@ -3243,9 +3259,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       //     over-budget card splits at Thai word boundaries; everything else is untouched.
       const budgetedCaptions = enforceCardLineBudget(wordModeCaptions, capRes.words, capRes.fullText,
         resolvedSubtitleCardLen, cardBudgetSize);
+      // 2c. Strip stray Markdown, raw ellipsis, and Thai spacing anomalies without altering
+      //     spoken lexical tokens (preserving acoustic words[] alignment & Narration Master).
+      const sanitizedCaptions = budgetedCaptions.map((c) => ({
+        ...c,
+        text: sanitizeSubtitleDisplayText(c.text),
+      }));
       // 3. Deterministic timing repair: blank cards dropped, cards clamped inside the audio,
       //    monotonic, never shorter than the render floor.
-      const repairedTiming = repairCaptionTiming(budgetedCaptions, durMs);
+      const repairedTiming = repairCaptionTiming(sanitizedCaptions, durMs);
       captions = repairedTiming.captions;
       subtitleQa = validateSubtitleQuality({
         script: capRes.fullText,

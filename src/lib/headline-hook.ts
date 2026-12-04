@@ -1,4 +1,5 @@
 import { loanwordSpans } from "./thai-loanwords";
+import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
 
 export const HEADLINE_HOOK_PRESETS = [
   "viral",
@@ -122,8 +123,9 @@ export function sanitizeHeadlineHookText(
   opts: { maxChars: number; maxLines: number },
 ): string {
   if (typeof value !== "string") return "";
-  const lines = value
-    .replace(/\r\n?/g, "\n")
+  const cleaned = sanitizeSubtitleDisplayText(value);
+  if (!cleaned) return "";
+  const lines = cleaned
     .split("\n")
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean)

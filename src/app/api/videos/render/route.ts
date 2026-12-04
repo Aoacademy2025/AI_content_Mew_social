@@ -46,6 +46,7 @@ import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { enqueueRenderJob, supersedeScope } from "@/lib/render/job-store";
 import { normalizeTrustedLogoRenderInput } from "@/lib/logo-export.server";
 import { normalizeHeadlineHook } from "@/lib/headline-hook";
+import { sanitizeSubtitleOverlayPopups } from "@/lib/subtitle-text-sanitization";
 import { assertRenderEnqueueOpen, RenderDeployDrainError, RENDER_MAINTENANCE_CUSTOMER_MESSAGE } from "@/lib/render-deploy-drain";
 import {
   activeRenderCancel,
@@ -1029,8 +1030,12 @@ export async function POST(req: Request) {
         }).catch(() => {});
       }
 
+      const shortTotalFrames = Math.max(1, Number(shortVideoConfig.durationInFrames) || Math.round(fps));
       resolvedShortConfig = {
         ...shortVideoConfig,
+        ...(Array.isArray(shortVideoConfig.keywordPopups)
+          ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps) }
+          : {}),
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
         bgmFile: await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile))),
         bgVideos: coverage.segments,
@@ -1096,8 +1101,16 @@ export async function POST(req: Request) {
         };
         console.log(`[render] subtitle-overlay audioMix: bgm=${mixBgm ?? "(none)"} ducking=${rawAudioMix.ducking === true}`);
       }
+      const overlayTotalFrames = Math.max(
+        1,
+        (Number(subtitleOverlayConfig.durationInFrames) || Math.round(fps))
+          - (Number(subtitleOverlayConfig.tailHoldFrames) || 0),
+      );
       resolvedSubtitleConfig = {
         ...subtitleOverlayConfig,
+        ...(Array.isArray(subtitleOverlayConfig.keywordPopups)
+          ? { keywordPopups: sanitizeSubtitleOverlayPopups(subtitleOverlayConfig.keywordPopups, overlayTotalFrames, fps) }
+          : {}),
         videoUrl: resolvedUrl,
         bgmFile: resolvedBgm,
         audioMix: resolvedAudioMix,

@@ -121,6 +121,7 @@ async function main() {
   const brollCoverage = await import("../src/lib/broll-coverage");
   const brollPlaceholders = await import("../src/lib/broll-placeholders");
   const headlineHook = await import("../src/lib/headline-hook");
+  const subtitleTextSanitization = await import("../src/lib/subtitle-text-sanitization");
   const { resolveMediaBaseUrl } = await import("../src/lib/render/media-base-url");
 
   // ── render route harness ──
@@ -229,6 +230,7 @@ async function main() {
     if (specifier === "@/lib/broll-coverage") return brollCoverage;
     if (specifier === "@/lib/broll-placeholders") return brollPlaceholders;
     if (specifier === "@/lib/headline-hook") return headlineHook;
+    if (specifier === "@/lib/subtitle-text-sanitization") return subtitleTextSanitization;
     if (specifier === "@/lib/render/run-render") return { runRender: async () => { throw new Error("must not render"); }, SupersededError };
     if (specifier === "@/lib/render/remotion-public-dir") return { prepareRemotionBundlePublicDir: () => "/tmp/public" };
     if (specifier === "@/lib/render/media-base-url") return { resolveMediaBaseUrl };

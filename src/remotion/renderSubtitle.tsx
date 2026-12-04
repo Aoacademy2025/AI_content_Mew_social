@@ -1,9 +1,15 @@
 import React from "react";
 import type { SubtitleStylePreset, SubtitleTextEffect } from "./types";
-import { baseGraphemeCount, maxCardCharsFor } from "../lib/card-line-budget";
+import { baseGraphemeCount } from "../lib/card-line-budget";
 import { cardCutBoundaries } from "../lib/tts-timing";
-import { getActiveLoanwords, loanwordSpans } from "../lib/thai-loanwords";
+import { getActiveLoanwords } from "../lib/thai-loanwords";
 import { getActiveCompounds } from "../lib/thai-compounds";
+import {
+  balanceThaiTwoLineWrap,
+  chooseBalancedLineBreak,
+  computeProtectedSubtitleSpans,
+  sanitizeSubtitleDisplayText,
+} from "../lib/subtitle-text-sanitization";
 import {
   expandUnitCompanionIndices,
   mergeNumericAffixTokens,
@@ -65,10 +71,6 @@ function getSegmenter(locale: string, granularity: "word" | "grapheme" | "senten
 
 const WORD_JOINER = "\u2060";
 const ZERO_WIDTH_SPACE = "\u200B";
-// At 80–96px, a longer no-break run can exceed the 92% subtitle frame. Eight
-// graphemes is enough for short names such as อัลลัน while keeping long Thai
-// phrases available to ICU wrapping.
-const MAX_PROTECTED_TOKEN_GRAPHEMES = 8;
 // Every real Thai word, loanword (longest curated entry is ~12 graphemes),
 // compound, or bound-prefix unit fits comfortably within 20 graphemes. Longer
 // unsegmented runs (e.g. gibberish "กกกก..." > 20 graphemes) stay open to
@@ -78,106 +80,7 @@ const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
 const NONSPACING_MARK = /\p{Mn}/u;
 const WIDE_LATIN_CHAR = /[A-Z@#%&+=~_]/;
 
-// ICU/Chromium splits these common Thai compounds into fragments that are not
-// acceptable visual line boundaries (for example ผลก|ระ|ทบ). This list is
-// intentionally render-only: unlike the tokenizer compound list, a false
-// positive here can only move a line break and can never change transcript
-// timing, card text, or word offsets.
-const THAI_DISPLAY_NO_BREAK_TERMS = [
-  "บรูกส์",
-  "ผลกระทบ",
-  "ต่อเนื่อง",
-  "ทุกเรื่อง",
-  "มองไม่เห็น",
-  "หลงทาง",
-  "ครีเอเตอร์",
-  "เทมเพลต",
-  "อัตโนมัติ",
-  "รายละเอียด",
-  "คำอธิบาย",
-  "ภาพคำตอบ",
-  "คอมเมนต์",
-  "ทีละซีน",
-  "ทีละเฟรม",
-  "ไม่เสร็จ",
-  "สักที",
-  "คลิกเดียว",
-  "คำต่อคำ",
-  "พร้อมใช้",
-  "สามชั่วโมง",
-  "สิบนาที",
-  "ห้าแอป",
-  "หนึ่งหัวข้อ",
-  "หนึ่งไอเดีย",
-  "เสียงพากย์",
-  "ภาพประกอบ",
-  "ตั้งเวลาโพสต์",
-  "มือถือ",
-  "หน้ากล้อง",
-  "หน้าร้าน",
-  "การทำงาน",
-] as const;
-
-type ProtectedSpan = { start: number; end: number };
-
-// The spans `protectSubtitleWordBreaks` guards (ICU-fragile short proper names, plus
-// THAI_DISPLAY_NO_BREAK_TERMS compounds), merged and sorted. Factored out so the
-// display-only line-break chooser (T2, further below) can refuse to land inside one
-// too — a forced break must never split what this function protects from a natural one.
-function computeProtectedSpans(value: string): ProtectedSpan[] {
-  const graphemeSegmenter = getSegmenter("th", "grapheme");
-  const wordSegmenter = getSegmenter("th", "word");
-  if (!graphemeSegmenter || !wordSegmenter || !/[\u0E00-\u0E7F]/u.test(value)) return [];
-
-  const spans: ProtectedSpan[] = [];
-  const addSpan = (start: number, end: number) => {
-    if (end > start) spans.push({ start, end });
-  };
-
-  // ICU can split a short author-delimited name into multiple word-like pieces
-  // (อัล|ลัน). The author token is the stronger boundary signal in this case.
-  for (const match of value.matchAll(/[^\s]+/gu)) {
-    const token = match[0];
-    const start = match.index;
-    if (!/[\u0E00-\u0E7F]/u.test(token)) continue;
-    const graphemeCount = Array.from(graphemeSegmenter.segment(token)).length;
-    const wordLikeCount = Array.from(wordSegmenter.segment(token)).filter((part) => part.isWordLike).length;
-    if (graphemeCount > 1 && graphemeCount <= MAX_PROTECTED_TOKEN_GRAPHEMES && wordLikeCount >= 2) {
-      addSpan(start, start + token.length);
-    }
-  }
-
-  // Merge ICU fragments for common compounds whose internal boundaries are
-  // known to be wrong for subtitle display.
-  for (const term of THAI_DISPLAY_NO_BREAK_TERMS) {
-    let from = 0;
-    let index: number;
-    while ((index = value.indexOf(term, from)) !== -1) {
-      addSpan(index, index + term.length);
-      from = index + term.length;
-    }
-  }
-
-  // Keep active Thai loanwords and curated native compounds intact against
-  // Chromium's ICU line-breaker (e.g. แอดมิน, แชตบอต, แพลตฟอร์ม, อัลกอริทึม,
-  // ขี้เกียจ, เวลางาน). Touching spans remain distinct so adjacent loanwords
-  // can still wrap cleanly between each other.
-  for (const span of loanwordSpans(value)) {
-    addSpan(span.start, span.end);
-  }
-
-  spans.sort((a, b) => a.start - b.start || b.end - a.end);
-  const merged: ProtectedSpan[] = [];
-  for (const span of spans) {
-    const previous = merged.at(-1);
-    if (previous && span.start < previous.end) {
-      previous.end = Math.max(previous.end, span.end);
-    } else {
-      merged.push({ ...span });
-    }
-  }
-  return merged;
-}
+const computeProtectedSpans = computeProtectedSubtitleSpans;
 
 /**
  * Chromium's Thai dictionary may consider a transliterated proper name such as
@@ -215,7 +118,6 @@ function ensureSegmentedCacheFresh() {
   const activeCompounds = getActiveCompounds();
   if (cachedLoanwordsRef !== activeLoanwords || cachedCompoundsRef !== activeCompounds) {
     segmentedThaiDisplayCache.clear();
-    displayLineBreakCache.clear();
     tokenLinesCache.clear();
     cachedLoanwordsRef = activeLoanwords;
     cachedCompoundsRef = activeCompounds;
@@ -359,94 +261,14 @@ export function hasExtremeUnbreakableToken(value: string, oneLineBudget: number)
   return false;
 }
 
-// ── Display-time balanced line break (T2, the reported defect) ─────────────────────
-// renderSubtitle draws one Caption's text with `whiteSpace: "pre-line"`, so Chromium's
-// own line-breaking algorithm decides where a too-wide Caption wraps (renderSubtitle.tsx
-// base style, `wordBreak: "keep-all"`). That algorithm is not Thai-balance-aware, so a
-// card like "กระจุกอยู่ที่เด็กซึ่งทำการบ้านเสร็จเร็วผิดปกติ" can wrap into one long line and
-// one near-empty one (ตัดคำ/เว้นวรรคผิด). Insert ONE display-only `\n` instead, at the
-// Card Line Budget's own cut-boundary filter (`cardCutBoundaries`, tts-timing.ts — the
-// same set T1 uses, never a second boundary definition), chosen to balance the two
-// resulting lines. The inserted `\n` is never written back into caption text or QA; it
-// only changes what Chromium draws, via the same `pre-line` CSS this file already uses
-// for a caption's own manual newlines.
+// ── Display-time balanced line break (T2 + HERO-154 Thai widow elimination) ─────────
+// Shared with `src/lib/subtitle-text-sanitization.ts` so live preview, Remotion burn,
+// and persisted `keywordPopups` use the exact same balanced, widow-free line breaks.
+export { chooseBalancedLineBreak };
 
-const displayLineBreakCache = new Map<string, string>();
-const DISPLAY_LINE_BREAK_CACHE_MAX = 256;
-
-function widthOf(value: string): number {
-  return baseGraphemeCount(value.replace(/\s+/gu, " ").trim());
-}
-
-/**
- * The Thai word-boundary index in `text` (display-only) that most evenly balances the
- * two resulting lines, each within `oneLineBudget` base graphemes when a boundary makes
- * that possible. Reuses `cardCutBoundaries` directly on the Caption's own text — that
- * function depends only on the string it is given, so a Caption's text is as valid an
- * input as a fullText span — and never returns an index inside a `protectSubtitleWordBreaks`
- * span. Returns null when `text` already fits one line, or has no usable boundary at all
- * (e.g. a single unbreakable word/loanword token).
- */
-export function chooseBalancedLineBreak(text: string, oneLineBudget: number): number | null {
-  if (widthOf(text) <= oneLineBudget) return null;
-  const boundaries = cardCutBoundaries(text);
-  if (boundaries.length === 0) return null;
-  const protectedSpans = computeProtectedSpans(text);
-  const candidates = boundaries.filter((b) => !protectedSpans.some((s) => b > s.start && b < s.end));
-  if (candidates.length === 0) return null;
-
-  const diffAt = (b: number) => Math.abs(widthOf(text.slice(0, b)) - widthOf(text.slice(b)));
-  // Prefer a cut where both resulting lines fit the one-line budget (the normal, two-line
-  // case). When none exists (an old job or user-typed card that cannot fit two lines), fall
-  // back to the most balanced cut overall — natural wrap handles whichever side still
-  // overflows, and only this one break is ever forced.
-  const fitsBoth = candidates.filter((b) => (
-    widthOf(text.slice(0, b)) <= oneLineBudget && widthOf(text.slice(b)) <= oneLineBudget
-  ));
-  const pool = fitsBoth.length > 0 ? fitsBoth : candidates;
-
-  // Fix round 1 tie-break: among candidates within one base grapheme of the best balance,
-  // prefer a boundary that sits at a space (closer to how the sentence already visually
-  // chunks — e.g. "Rocket Media" vs. "Lab"), then the LATER boundary, closer to Chromium's
-  // own natural greedy wrap, so the forced break surprises the reader as little as possible.
-  const minDiff = Math.min(...pool.map(diffAt));
-  const nearBest = pool.filter((b) => diffAt(b) - minDiff <= 1);
-  const atSpace = (b: number) => /\s/u.test(text[b] ?? "") || /\s/u.test(text[b - 1] ?? "");
-  const spaceCandidates = nearBest.filter(atSpace);
-  const finalPool = spaceCandidates.length > 0 ? spaceCandidates : nearBest;
-  return Math.max(...finalPool);
-}
-
-/**
- * Insert the balanced display break chosen above, or return `text` unchanged. A Caption
- * that already carries a manual `\n` (old jobs, user-typed multi-line cards) is left
- * alone, matching `enforceCardLineBudget`'s own fail-open rule (T1) for the same case —
- * the author's own line break is kept, never a second one added on top of it. Results
- * are cached by text + size: this runs on every subtitle render, including 60x/sec
- * during karaoke/highlight preview playback (see the `tokenLinesCache` comment above).
- */
 export function applyDisplayLineBreak(text: string, size: number): string {
-  if (text.includes("\n")) return text;
   ensureSegmentedCacheFresh();
-  const cacheKey = `${size}\u0000${text}`;
-  const cached = displayLineBreakCache.get(cacheKey);
-  if (cached !== undefined) return cached;
-
-  const budget = maxCardCharsFor(size);
-  const cut = chooseBalancedLineBreak(text, budget);
-  let result = text;
-  if (cut !== null) {
-    const before = text.slice(0, cut).replace(/\s+$/u, "");
-    const after = text.slice(cut).replace(/^\s+/u, "");
-    if (before && after) result = `${before}\n${after}`;
-  }
-
-  if (displayLineBreakCache.size >= DISPLAY_LINE_BREAK_CACHE_MAX) {
-    const oldest = displayLineBreakCache.keys().next().value; // Map preserves insertion order
-    if (oldest !== undefined) displayLineBreakCache.delete(oldest);
-  }
-  displayLineBreakCache.set(cacheKey, result);
-  return result;
+  return balanceThaiTwoLineWrap(text, size);
 }
 
 // Tokenize for per-word effects (highlight / karaoke) without losing any source
@@ -792,6 +614,9 @@ export function renderSubtitle(
   // (V2CaptionOverlay → renderSubEl) and the Remotion burn pass (ShortVideoComposition),
   // so guarding here — not at the burn call site — keeps preview and export WYSIWYG.
   if (!text.trim()) return null;
+  const cleanedText = sanitizeSubtitleDisplayText(text);
+  if (!cleanedText) return null;
+  text = cleanedText;
 
   const scaledSize = resolveSubtitleFontSize(text, size);
   // T2: a display-only balanced break, inserted before protection so karaoke/highlight's
