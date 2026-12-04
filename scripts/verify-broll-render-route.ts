@@ -8,6 +8,7 @@ import ts from "typescript";
 import * as brollCoverage from "../src/lib/broll-coverage";
 import * as brollPlaceholders from "../src/lib/broll-placeholders";
 import * as headlineHook from "../src/lib/headline-hook";
+import * as subtitleTextSanitization from "../src/lib/subtitle-text-sanitization";
 import { resolveMediaBaseUrl } from "../src/lib/render/media-base-url";
 import * as rerenderSkipBudget from "../src/lib/rerender-skip-budget";
 
@@ -174,6 +175,7 @@ async function main(): Promise<void> {
     if (specifier === "@/lib/broll-coverage") return brollCoverage;
     if (specifier === "@/lib/broll-placeholders") return brollPlaceholders;
     if (specifier === "@/lib/headline-hook") return headlineHook;
+    if (specifier === "@/lib/subtitle-text-sanitization") return subtitleTextSanitization;
     if (specifier === "@/lib/render/run-render") return { runRender: async () => { throw new Error("must not render"); }, SupersededError };
     if (specifier === "@/lib/render/remotion-public-dir") return { prepareRemotionBundlePublicDir: () => "/tmp/public" };
     if (specifier === "@/lib/render/media-base-url") return { resolveMediaBaseUrl };
