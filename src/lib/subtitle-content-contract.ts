@@ -4,20 +4,29 @@ export type SubtitleContentComparison =
   | { status: "equivalent"; presentationChanged: boolean }
   | { status: "content_mismatch"; captionIndex: number };
 
+const THAI_DIGITS = "๐๑๒๓๔๕๖๗๘๙";
+
+function normalizeThaiCanonicalUnicode(value: string): string {
+  return value
+    .normalize("NFC")
+    .replace(/\u0E4D\u0E32/gu, "\u0E33")
+    .replace(/\u0E40\u0E40/gu, "\u0E41")
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/gu, "");
+}
+
 function canonicalVisibleText(value: string): string {
-  return value.normalize("NFC").replace(/\s+/gu, "");
+  return normalizeThaiCanonicalUnicode(value).replace(/\s+/gu, "");
 }
 
 function canonicalSpokenContent(value: string): string {
-  return prepareHeroVoiceSpeechText(value)
-    .normalize("NFC")
+  return normalizeThaiCanonicalUnicode(prepareHeroVoiceSpeechText(value))
     .toLocaleLowerCase("th")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 }
 
 function canonicalAuthoredContent(value: string): string {
-  return value
-    .normalize("NFC")
+  return normalizeThaiCanonicalUnicode(value)
+    .replace(/[๐-๙]/gu, (digit) => String(THAI_DIGITS.indexOf(digit)))
     .toLocaleLowerCase("th")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 }

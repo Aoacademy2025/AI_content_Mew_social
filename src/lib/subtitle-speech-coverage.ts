@@ -1,7 +1,7 @@
 export const SUBTITLE_SPEECH_TAIL_TOLERANCE_MS = 5_000;
 
 export type SubtitleSpeechCoverage = {
-  source: "silence_analysis" | "upload_transcription";
+  source: "silence_analysis" | "upload_transcription" | "ctc_alignment";
   /** Last millisecond that the acoustic analysis still requires subtitles to cover. */
   spokenEndMs: number;
 };
@@ -15,7 +15,11 @@ export type SubtitleSpeechCoverageAssessment =
 export function parseSubtitleSpeechCoverage(value: unknown): SubtitleSpeechCoverage | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const candidate = value as Record<string, unknown>;
-  return (candidate.source === "silence_analysis" || candidate.source === "upload_transcription")
+  return (
+    candidate.source === "silence_analysis"
+    || candidate.source === "upload_transcription"
+    || candidate.source === "ctc_alignment"
+  )
     && typeof candidate.spokenEndMs === "number"
     && Number.isFinite(candidate.spokenEndMs)
     && candidate.spokenEndMs >= 0

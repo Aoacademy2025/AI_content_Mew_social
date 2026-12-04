@@ -64,16 +64,25 @@ export function buildHeroSubtitleOverlayConfig(input: {
   const resolvedSfxMode = effectiveSfxMode(input.sfxMode);
   const timedWords = Array.isArray(input.words) ? input.words : [];
   const durationInFrames = Math.max(1, Math.round((durationMs / 1_000) * fps));
-  const rawPopups = input.captions.flatMap((caption) => {
-    const start = Math.max(0, Math.round((caption.startMs / 1_000) * fps));
-    const end = Math.min(
-      durationInFrames,
-      Math.max(start + 1, Math.round((caption.endMs / 1_000) * fps)),
-    );
-    const trimmedRaw = caption.text.trim();
-    if (!trimmedRaw || end <= start) return [];
-    const displayText = formatSubtitleCardDisplayText(trimmedRaw, design.fontSize);
-    if (!displayText) return [];
+  const visibleCaptions = input.captions
+    .map((caption) => ({
+      caption,
+      displayText: formatSubtitleCardDisplayText(caption.text.trim(), design.fontSize),
+    }))
+    .filter(({ displayText }) => displayText.length > 0);
+  const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
+  let frameCursor = 0;
+  const rawPopups = visibleCaptions.flatMap(({ caption, displayText }, visibleIdx) => {
+    if (frameCursor >= durationInFrames) return [];
+    const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
+    const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
+    const maxStart = Math.max(frameCursor, maxEnd - 1);
+    const rawStart = Math.max(0, Math.round((caption.startMs / 1_000) * fps));
+    const rawEnd = Math.round((caption.endMs / 1_000) * fps);
+    const start = Math.min(Math.max(frameCursor, rawStart), maxStart);
+    const end = Math.min(maxEnd, Math.max(start + 1, rawEnd));
+    if (end <= start) return [];
+    frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
       captionText: displayText,
       startMs: caption.startMs,

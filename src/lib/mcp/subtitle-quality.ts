@@ -208,6 +208,9 @@ function canonicalSpeechText(value: string): string {
   // untouched source ranges below.
   return prepareHeroVoiceSpeechText(value)
     .normalize("NFC")
+    .replace(/\u0E4D\u0E32/gu, "\u0E33")
+    .replace(/\u0E40\u0E40/gu, "\u0E41")
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/gu, "")
     .toLocaleLowerCase("th")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 }
@@ -810,19 +813,31 @@ function alignTranscriptWordsFuzzily(
     };
   }
 
-  const words = sourceWords.map((source, wordIndex): TimedWord => {
+  const words: TimedWord[] = [];
+  let prevRawEndMs = -1;
+  let prevEndMs = -1;
+  for (let wordIndex = 0; wordIndex < sourceWords.length; wordIndex += 1) {
+    const source = sourceWords[wordIndex];
     const mapped = mappedCharsByWord[wordIndex];
     const first = transcriptCharTimes[mapped[0]];
     const last = transcriptCharTimes[mapped[mapped.length - 1]];
-    const startMs = Math.round(first.startMs);
-    return {
+    let startMs = Math.round(first.startMs);
+    // Avoid failing an otherwise valid fuzzy alignment over a 1ms rounding bump
+    // from `Math.max(startMs + 1, Math.round(last.endMs))` on the previous word.
+    if (prevEndMs >= 0 && startMs < prevEndMs && first.startMs >= prevRawEndMs - 1) {
+      startMs = prevEndMs;
+    }
+    const endMs = Math.max(startMs + 1, Math.round(last.endMs));
+    prevRawEndMs = last.endMs;
+    prevEndMs = endMs;
+    words.push({
       word: source.word,
       startMs,
-      endMs: Math.max(startMs + 1, Math.round(last.endMs)),
+      endMs,
       startChar: source.startChar,
       endChar: source.endChar,
-    };
-  });
+    });
+  }
   if (words.some((word, index) => index > 0 && word.startMs < words[index - 1].endMs)) {
     return { status: "failed", code: "overlapping_timing" };
   }

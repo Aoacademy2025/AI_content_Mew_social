@@ -867,7 +867,9 @@ export async function POST(req: Request) {
       const localPath = toLocalFilePathIfInternal(url);
       if (!localPath) return;
       if (!fs.existsSync(localPath) || fs.statSync(localPath).size <= 1_500) {
-        throw new Error(`Missing ${label} asset: ${url}`);
+        const err = new Error(`Missing ${label} asset: ${url}`) as Error & { code?: string };
+        err.code = "render_missing_asset";
+        throw err;
       }
     }
 
@@ -1607,6 +1609,15 @@ export async function POST(req: Request) {
     }
     console.error("Render setup error:", error);
     const detail = error instanceof Error ? error.message : String(error);
+    const explicitSetupCode =
+      error instanceof Error && typeof (error as Error & { code?: unknown }).code === "string"
+        ? (error as Error & { code: string }).code
+        : undefined;
+    const setupErrorCode =
+      explicitSetupCode === "render_missing_asset"
+      || /Missing\s+[\w\s-]{1,24}\s+asset|Stock\s+file\s+missing|\bENOENT\b/i.test(detail)
+        ? "render_missing_asset"
+        : undefined;
     if (reservedUserId) {
       await recordTelemetryEvent(reservedUserId, {
         name: "render_server_setup_error",
@@ -1615,9 +1626,16 @@ export async function POST(req: Request) {
         step: "render",
         status: "error",
         durationMs: Date.now() - requestStartedAt,
-        properties: { message: detail.slice(0, 220) },
+        properties: { message: detail.slice(0, 220), ...(setupErrorCode ? { code: setupErrorCode } : {}) },
       }).catch(() => {});
     }
-    return NextResponse.json({ error: "เกิดข้อผิดพลาดในการสร้างวิดีโอ กรุณาลองใหม่", detail }, { status: 500 });
+    return NextResponse.json(
+      {
+        error: "เกิดข้อผิดพลาดในการสร้างวิดีโอ กรุณาลองใหม่",
+        ...(setupErrorCode ? { code: setupErrorCode } : {}),
+        detail,
+      },
+      { status: setupErrorCode === "render_missing_asset" ? 422 : 500 },
+    );
   }
 }

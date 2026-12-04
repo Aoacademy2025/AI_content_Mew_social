@@ -364,10 +364,21 @@ export function buildV2BurnConfig(
   let frameCursor = 0;
   const layers = normalizeEditorLayerVisibility(layerVisibility);
   const timedWords = Array.isArray(words) ? words : [];
-  const rawPopups = layers.subtitles ? captions.flatMap((c, idx) => {
+  const visibleCaptions = layers.subtitles
+    ? captions
+        .map((c, idx) => ({
+          c,
+          idx,
+          displayText: typeof c.text === "string" ? formatSubtitleCardDisplayText(c.text, cfg.fontSize) : "",
+        }))
+        .filter(({ displayText }) => displayText.length > 0)
+    : [];
+  const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
+  const rawPopups = visibleCaptions.flatMap(({ c, idx, displayText }, visibleIdx) => {
     if (frameCursor >= durationInFrames) return [];
-    const displayText = formatSubtitleCardDisplayText(c.text, cfg.fontSize);
-    if (!displayText) return [];
+    const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
+    const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
+    const maxStart = Math.max(frameCursor, maxEnd - 1);
     const ov = overrides[idx] ?? {};
     const textColor = ov.textColor ?? cfg.textColor;
     const accentColor = ov.accentColor ?? cfg.accentColor;
@@ -384,8 +395,8 @@ export function buildV2BurnConfig(
       size: cfg.fontSize,
       stylePreset: cfg.preset,
     };
-    const start = Math.min(Math.max(frameCursor, popup.start), durationInFrames - 1);
-    const end = Math.min(Math.max(popup.end, start + 1), durationInFrames);
+    const start = Math.min(Math.max(frameCursor, popup.start), maxStart);
+    const end = Math.min(Math.max(popup.end, start + 1), maxEnd);
     frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
       captionText: displayText,
@@ -405,7 +416,7 @@ export function buildV2BurnConfig(
       end,
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
     }];
-  }) : [];
+  });
   const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
   const keywordPopups = smoothedPopups.map((popup, idx) => {
     const prev = idx > 0 ? smoothedPopups[idx - 1] : undefined;
