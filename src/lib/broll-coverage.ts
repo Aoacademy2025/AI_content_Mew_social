@@ -5,12 +5,25 @@ import { isMotionBrollUri } from "./motion-broll-catalog";
 export const BROLL_SEQUENCE_GUARD_FRAMES = 10;
 export const BROLL_PROBE_SAFETY_MARGIN_SEC = 0.5;
 export const BROLL_MIN_REPAIR_HOLD_SEC = 1;
+export const BROLL_PACING_MIN_SEC = 2.5;
+export const BROLL_PACING_MAX_SEC = 4.5;
 export const BROLL_SUPPORTED_FPS = [24, 30, 50, 60] as const;
 export const MAX_BROLL_DURATION_SEC = 600;
 export const MAX_BROLL_SEGMENTS = MAX_BROLL_DURATION_SEC * 60;
 
 export type BrollCoverageAsset = BrollVideo & { sourceIndex?: number };
 export type BrollCoverageWindow = { startMs: number; endMs: number };
+export type BrollPacingWindowOptions = {
+  /** Minimum target shot duration in seconds (default 2.5). */
+  minSec?: number;
+  /** Maximum target shot duration in seconds (default 4.5). */
+  maxSec?: number;
+};
+export type BrollCoverageOptions = {
+  /** HERO-156: Enforce target shot pacing (`2.5–4.5s/shot`) on non-protected B-roll spans
+   *  and gap repairs while preserving presenter cutaways, MotionBrollScene beats, and user edits. */
+  pacingWindow?: BrollPacingWindowOptions | false;
+};
 
 export type BrollCoverageMetrics = {
   requestedSpanCount: number;
@@ -155,10 +168,306 @@ function invalidCoverageResult(
   };
 }
 
+/**
+ * HERO-156: Returns `true` for intentional non-standard segments that AutoMix/Stock
+ * shot-pacing must NEVER split, merge, or re-time:
+ * - `timelineAligned` presenter / talking-head cutaways
+ * - hidden fill-yourself placeholders (`brollEnabled === false`)
+ * - intentional `MotionBrollScene` beats (`provider === "motion"`, `motion://`, `motionTemplate`)
+ * - explicit uploaded stills/clips (`stillImage`, `provider === "upload"`, `broll-upload-`)
+ * - paid Hero AI image beats (`provider === "kie-ai" | "runpod"`)
+ * - Story Director real-moment clips (`keepClipAudio`, non-1 `playbackRate`, `freezeAtEndFrames`)
+ */
+export function isProtectedBrollSegment(asset: BrollCoverageAsset | undefined): boolean {
+  if (!asset) return false;
+  if (asset.timelineAligned === true) return true;
+  if (asset.brollEnabled === false) return true;
+  if (asset.stillImage === true) return true;
+  if (
+    asset.provider === "motion"
+    || (typeof asset.src === "string" && isMotionBrollUri(asset.src))
+    || Boolean(asset.motionTemplate)
+  ) {
+    return true;
+  }
+  if (asset.provider === "upload" || asset.provider === "kie-ai" || asset.provider === "runpod") {
+    return true;
+  }
+  if (
+    asset.keepClipAudio === true
+    || (typeof asset.playbackRate === "number" && Number.isFinite(asset.playbackRate) && asset.playbackRate !== 1)
+    || (typeof asset.freezeAtEndFrames === "number" && Number.isFinite(asset.freezeAtEndFrames) && asset.freezeAtEndFrames > 0)
+  ) {
+    return true;
+  }
+  if (typeof asset.src === "string" && asset.src.includes("broll-upload-")) {
+    return true;
+  }
+  return false;
+}
+
+type ResolvedPacingWindow = { minSec: number; maxSec: number };
+
+function resolvePacingWindow(
+  raw: BrollPacingWindowOptions | false | undefined,
+): ResolvedPacingWindow | null {
+  if (!raw) return null;
+  const maxSec = typeof raw.maxSec === "number" && Number.isFinite(raw.maxSec) && raw.maxSec > 0
+    ? raw.maxSec
+    : BROLL_PACING_MAX_SEC;
+  const minSec = typeof raw.minSec === "number" && Number.isFinite(raw.minSec) && raw.minSec > 0
+    ? Math.min(raw.minSec, maxSec)
+    : Math.min(BROLL_PACING_MIN_SEC, maxSec);
+  return { minSec, maxSec };
+}
+
+function chooseBalancedFrameSplitCount(
+  spanFrames: number,
+  minFrames: number,
+  maxFrames: number,
+): number {
+  if (spanFrames <= maxFrames) return 1;
+  const minPieces = Math.max(2, Math.ceil(spanFrames / maxFrames));
+  const maxPieces = Math.max(minPieces, Math.floor(spanFrames / minFrames));
+  let bestK = minPieces;
+  let bestMargin = -Infinity;
+  for (let k = minPieces; k <= maxPieces; k += 1) {
+    const piece = spanFrames / k;
+    const margin = Math.min(piece - minFrames, maxFrames - piece);
+    if (margin > bestMargin + 1e-6 || (Math.abs(margin - bestMargin) <= 1e-6 && k > bestK)) {
+      bestMargin = margin;
+      bestK = k;
+    }
+  }
+  return bestK;
+}
+
+/**
+ * HERO-156: Rebalance contiguous runs of standard (non-protected) coverage targets
+ * into `[minSec, maxSec]` (`2.5–4.5s`) using exact integer frames so frame rounding never
+ * pushes a shot out of range. Fixed anchors (`isProtectedBrollSegment(target.preferred)`)
+ * are preserved untouched.
+ */
+function rebalanceTargetsForPacing(
+  targets: TargetSpan[],
+  fps: number,
+  pacing: ResolvedPacingWindow,
+): TargetSpan[] {
+  if (targets.length === 0) return targets;
+  const minFrames = Math.max(1, Math.ceil(pacing.minSec * fps - EPSILON_SEC));
+  const maxFrames = Math.max(minFrames, Math.floor(pacing.maxSec * fps + EPSILON_SEC));
+
+  type FrameTarget = { startF: number; endF: number; preferred?: BrollCoverageAsset };
+
+  const splitFrameRange = (
+    startF: number,
+    endF: number,
+    preferredPool: Array<BrollCoverageAsset | undefined>,
+  ): FrameTarget[] => {
+    const spanF = endF - startF;
+    if (spanF <= maxFrames || spanF < minFrames * 2) {
+      const primary = preferredPool.find((p): p is BrollCoverageAsset => Boolean(p));
+      return [{ startF, endF, preferred: primary }];
+    }
+    const pieceCount = chooseBalancedFrameSplitCount(spanF, minFrames, maxFrames);
+    const distinctPreferred: BrollCoverageAsset[] = [];
+    const seenSrc = new Set<string>();
+    for (const p of preferredPool) {
+      if (p?.src && !seenSrc.has(p.src)) {
+        seenSrc.add(p.src);
+        distinctPreferred.push(p);
+      }
+    }
+    const basePiece = Math.floor(spanF / pieceCount);
+    const remainder = spanF - basePiece * pieceCount;
+    const pieces: FrameTarget[] = [];
+    let cursorF = startF;
+    for (let idx = 0; idx < pieceCount; idx += 1) {
+      const durF = basePiece + (idx < remainder ? 1 : 0);
+      const nextF = idx === pieceCount - 1 ? endF : cursorF + durF;
+      pieces.push({
+        startF: cursorF,
+        endF: nextF,
+        preferred: distinctPreferred[idx],
+      });
+      cursorF = nextF;
+    }
+    return pieces;
+  };
+
+  const out: TargetSpan[] = [];
+  let idx = 0;
+  while (idx < targets.length) {
+    const current = targets[idx]!;
+    if (isProtectedBrollSegment(current.preferred)) {
+      out.push(current);
+      idx += 1;
+      continue;
+    }
+
+    // Collect contiguous run of non-protected targets.
+    const runStartIdx = idx;
+    while (idx < targets.length && !isProtectedBrollSegment(targets[idx]!.preferred)) {
+      idx += 1;
+    }
+    const run = targets.slice(runStartIdx, idx);
+    const runStartSec = run[0]!.start;
+    const runEndSec = run[run.length - 1]!.end;
+    const runStartF = Math.round(runStartSec * fps);
+    const runEndF = Math.round(runEndSec * fps);
+    const totalF = runEndF - runStartF;
+
+    if (totalF <= 0) {
+      out.push(...run);
+      continue;
+    }
+    if (totalF <= maxFrames || totalF < minFrames * 2) {
+      // Single target covers the entire run — pick the preferred asset with the longest span.
+      const bestPreferred = run.reduce<TargetSpan | undefined>((best, cand) => {
+        if (!cand.preferred) return best;
+        if (!best || (cand.end - cand.start) > (best.end - best.start)) return cand;
+        return best;
+      }, undefined)?.preferred;
+      out.push({ start: runStartSec, end: runEndSec, preferred: bestPreferred });
+      continue;
+    }
+
+    const spans: FrameTarget[] = [];
+    let cursorF = runStartF;
+    for (let r = 0; r < run.length; r += 1) {
+      const item = run[r]!;
+      const endF = r === run.length - 1
+        ? runEndF
+        : Math.max(cursorF + 1, Math.min(runEndF, Math.round(item.end * fps)));
+      if (endF > cursorF) {
+        spans.push({ startF: cursorF, endF, preferred: item.preferred });
+        cursorF = endF;
+      }
+    }
+    if (spans.length === 0) {
+      out.push({ start: runStartSec, end: runEndSec });
+      continue;
+    }
+    spans[spans.length - 1]!.endF = runEndF;
+
+    // Pass 1: Eliminate short targets (< minFrames).
+    let guard = 0;
+    const maxGuard = spans.length * 4 + 16;
+    while (spans.length > 1 && guard < maxGuard) {
+      guard += 1;
+      const shortIdx = spans.findIndex((s) => s.endF - s.startF < minFrames);
+      if (shortIdx === -1) break;
+
+      const curr = spans[shortIdx]!;
+      const currF = curr.endF - curr.startF;
+      const hasLeft = shortIdx > 0;
+      const hasRight = shortIdx < spans.length - 1;
+      const leftF = hasLeft ? spans[shortIdx - 1]!.endF - spans[shortIdx - 1]!.startF : Infinity;
+      const rightF = hasRight ? spans[shortIdx + 1]!.endF - spans[shortIdx + 1]!.startF : Infinity;
+
+      const canMergeLeft = hasLeft && leftF + currF <= maxFrames;
+      const canMergeRight = hasRight && currF + rightF <= maxFrames;
+      if (canMergeLeft || canMergeRight) {
+        const mergeLeft = canMergeLeft && (!canMergeRight || leftF <= rightF);
+        if (mergeLeft) {
+          const left = spans[shortIdx - 1]!;
+          spans[shortIdx - 1] = {
+            startF: left.startF,
+            endF: curr.endF,
+            preferred: left.preferred ?? curr.preferred,
+          };
+          spans.splice(shortIdx, 1);
+        } else {
+          const right = spans[shortIdx + 1]!;
+          spans[shortIdx + 1] = {
+            startF: curr.startF,
+            endF: right.endF,
+            preferred: right.preferred ?? curr.preferred,
+          };
+          spans.splice(shortIdx, 1);
+        }
+        continue;
+      }
+
+      let lo = shortIdx;
+      let hi = shortIdx;
+      while (lo > 0 || hi < spans.length - 1) {
+        const preferLeft = lo > 0 && (
+          hi === spans.length - 1
+          || (spans[lo - 1]!.endF - spans[lo - 1]!.startF) <= (spans[hi + 1]!.endF - spans[hi + 1]!.startF)
+        );
+        if (preferLeft) lo -= 1;
+        else hi += 1;
+        const combinedF = spans[hi]!.endF - spans[lo]!.startF;
+        if (combinedF <= maxFrames || combinedF >= minFrames * 2) break;
+      }
+      const slice = spans.slice(lo, hi + 1);
+      const replacement = splitFrameRange(
+        slice[0]!.startF,
+        slice[slice.length - 1]!.endF,
+        slice.map((s) => s.preferred),
+      );
+      spans.splice(lo, hi - lo + 1, ...replacement);
+    }
+
+    // Pass 2: Eliminate over-long targets (> maxFrames).
+    let sIdx = 0;
+    let splitGuard = 0;
+    const maxSplitGuard = spans.length * 4 + 32;
+    while (sIdx < spans.length && splitGuard < maxSplitGuard) {
+      splitGuard += 1;
+      const curr = spans[sIdx]!;
+      const durF = curr.endF - curr.startF;
+      if (durF <= maxFrames) {
+        sIdx += 1;
+        continue;
+      }
+      if (durF >= minFrames * 2) {
+        const replacement = splitFrameRange(curr.startF, curr.endF, [curr.preferred]);
+        spans.splice(sIdx, 1, ...replacement);
+        sIdx += replacement.length;
+        continue;
+      }
+      if (spans.length === 1) {
+        sIdx += 1;
+        continue;
+      }
+      const hasLeft = sIdx > 0;
+      const hasRight = sIdx < spans.length - 1;
+      const leftF = hasLeft ? spans[sIdx - 1]!.endF - spans[sIdx - 1]!.startF : Infinity;
+      const rightF = hasRight ? spans[sIdx + 1]!.endF - spans[sIdx + 1]!.startF : Infinity;
+      const useLeft = hasLeft && (!hasRight || leftF <= rightF);
+      const lo = useLeft ? sIdx - 1 : sIdx;
+      const hi = useLeft ? sIdx : sIdx + 1;
+      const slice = spans.slice(lo, hi + 1);
+      const replacement = splitFrameRange(
+        slice[0]!.startF,
+        slice[slice.length - 1]!.endF,
+        slice.map((s) => s.preferred),
+      );
+      spans.splice(lo, hi - lo + 1, ...replacement);
+      sIdx = lo + replacement.length;
+    }
+
+    // Convert frame spans back to seconds, pinning exact run endpoints to preserve zero-gap tiling.
+    for (let s = 0; s < spans.length; s += 1) {
+      const span = spans[s]!;
+      const startSec = s === 0 ? runStartSec : span.startF / fps;
+      const endSec = s === spans.length - 1 ? runEndSec : span.endF / fps;
+      if (endSec > startSec + EPSILON_SEC) {
+        out.push({ start: startSec, end: endSec, preferred: span.preferred });
+      }
+    }
+  }
+
+  return out;
+}
+
 function makeTargets(
   desired: BrollCoverageAsset[],
   durationSec: number,
   toleranceSec: number,
+  pacing: ResolvedPacingWindow | null = null,
 ): TargetSpan[] {
   const normalized = desired
     .filter((span) => span?.src && Number.isFinite(span.start) && Number.isFinite(span.end))
@@ -193,7 +502,12 @@ function makeTargets(
     const start = cursor;
     if (span.end > start + EPSILON_SEC) {
       const previous = targets[targets.length - 1];
-      const sameContinuousSource = previous?.preferred?.src === span.src
+      const pacingAllowsMerge = !pacing
+        || isProtectedBrollSegment(previous?.preferred)
+        || isProtectedBrollSegment(span)
+        || (previous ? span.end - previous.start <= pacing.maxSec + EPSILON_SEC : false);
+      const sameContinuousSource = pacingAllowsMerge
+        && previous?.preferred?.src === span.src
         && previous.preferred.sourceIndex === span.sourceIndex
         && previous.preferred.brollEnabled === span.brollEnabled
         && previous.preferred.transition === span.transition
@@ -307,6 +621,7 @@ function compactContinuousPlayback(
   segments: BrollCoverageAsset[],
   toleranceSec: number,
   guardSec: number,
+  pacing: ResolvedPacingWindow | null = null,
 ): BrollCoverageAsset[] {
   const compacted: BrollCoverageAsset[] = [];
   for (const segment of segments) {
@@ -315,7 +630,12 @@ function compactContinuousPlayback(
     const expectedOffset = previousOffset + (previous ? previous.end - previous.start : 0);
     const sameSourceIndex = previous?.sourceIndex === segment.sourceIndex
       || (previous?.sourceIndex === undefined && segment.sourceIndex === undefined);
-    const canMerge = previous?.src === segment.src
+    const pacingAllowsMerge = !pacing
+      || isProtectedBrollSegment(previous)
+      || isProtectedBrollSegment(segment)
+      || (previous ? segment.end - previous.start <= pacing.maxSec + EPSILON_SEC : false);
+    const canMerge = pacingAllowsMerge
+      && previous?.src === segment.src
       && sameSourceIndex
       && previous.brollEnabled === segment.brollEnabled
       && previous.transition === segment.transition
@@ -338,6 +658,7 @@ export function coverBrollTimeline(
   pool: BrollCoverageAsset[],
   durationSec: number,
   fps: number,
+  options?: BrollCoverageOptions,
 ): BrollCoverageResult {
   const maxSegmentCount = timelineSegmentCapacity(durationSec, fps);
   if (maxSegmentCount === 0 || desired.length > maxSegmentCount) {
@@ -349,6 +670,7 @@ export function coverBrollTimeline(
   const toleranceSec = 1 / safeFps;
   const guardSec = BROLL_SEQUENCE_GUARD_FRAMES / safeFps;
   const minPlayableSec = 1 / safeFps;
+  const pacing = resolvePacingWindow(options?.pacingWindow);
   const boundedPool = pool.length > maxSegmentCount
     ? selectRepresentativeItems(pool, maxSegmentCount)
     : pool;
@@ -358,18 +680,126 @@ export function coverBrollTimeline(
   // fallback and produce a complete neutral-background render.
   const visibleAssets = assets.filter((asset) => asset.brollEnabled !== false);
   const fallbackAssets = visibleAssets.length > 0 ? visibleAssets : assets;
+  const standardFallbackCandidates = fallbackAssets.filter((asset) => !isProtectedBrollSegment(asset));
+  const pacingFallbackPool = standardFallbackCandidates.length > 0 ? standardFallbackCandidates : fallbackAssets;
   const assetIndexBySrc = new Map<string, number>();
   fallbackAssets.forEach((asset, index) => {
     if (!assetIndexBySrc.has(asset.src)) assetIndexBySrc.set(asset.src, index);
   });
-  const targets = makeTargets(desired, safeDurationSec, toleranceSec);
+  const rawTargets = makeTargets(desired, safeDurationSec, toleranceSec, pacing);
+  const targets = pacing
+    ? rebalanceTargetsForPacing(rawTargets, safeFps, pacing)
+    : rawTargets;
   const segments: BrollCoverageAsset[] = [];
   let poolCursor = 0;
   let segmentLimitExceeded = false;
 
-  targetLoop: for (const target of targets) {
+  // Track usage across emitted standard segments & future preferred targets so gap/split
+  // repairs pick unused, non-adjacent assets first (`broll_repeated_asset = 0`).
+  const usedSrcCount = new Map<string, number>();
+  const reservedPreferredSrcCount = new Map<string, number>();
+  if (pacing) {
+    for (const target of targets) {
+      if (target.preferred?.src && !isProtectedBrollSegment(target.preferred)) {
+        reservedPreferredSrcCount.set(
+          target.preferred.src,
+          (reservedPreferredSrcCount.get(target.preferred.src) ?? 0) + 1,
+        );
+      }
+    }
+  }
+
+  const pickPacedFallback = (
+    minNeededSec: number,
+    prevSrc: string | undefined,
+    nextPreferredSrc: string | undefined,
+  ): BrollCoverageAsset | undefined => {
+    const eligible = pacingFallbackPool.filter(
+      (candidate) => playableDuration(candidate, 0, guardSec) >= minNeededSec - EPSILON_SEC,
+    );
+    if (eligible.length === 0) return undefined;
+
+    // Tier 1: completely unused AND not reserved by a future target AND non-adjacent
+    const unusedUnreserved = eligible.find(
+      (cand) =>
+        (usedSrcCount.get(cand.src) ?? 0) === 0
+        && (reservedPreferredSrcCount.get(cand.src) ?? 0) === 0
+        && cand.src !== prevSrc
+        && cand.src !== nextPreferredSrc,
+    );
+    if (unusedUnreserved) return unusedUnreserved;
+
+    // Tier 2: completely unused AND non-adjacent
+    const unusedNonAdjacent = eligible.find(
+      (cand) =>
+        (usedSrcCount.get(cand.src) ?? 0) === 0
+        && cand.src !== prevSrc
+        && cand.src !== nextPreferredSrc,
+    );
+    if (unusedNonAdjacent) return unusedNonAdjacent;
+
+    // Tier 3: least-used AND non-adjacent to both previous and next
+    const nonAdjacentBoth = eligible
+      .filter((cand) => cand.src !== prevSrc && cand.src !== nextPreferredSrc)
+      .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
+    if (nonAdjacentBoth.length > 0) return nonAdjacentBoth[0];
+
+    // Tier 4: least-used AND not repeating previous shot
+    const nonAdjacentPrev = eligible
+      .filter((cand) => cand.src !== prevSrc)
+      .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
+    if (nonAdjacentPrev.length > 0) return nonAdjacentPrev[0];
+
+    // Tier 5: least-used (1-clip pool fallback)
+    return eligible.sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0))[0];
+  };
+
+  targetLoop: for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
+    const target = targets[targetIdx]!;
+    if (pacing && target.preferred?.src && !isProtectedBrollSegment(target.preferred)) {
+      const remaining = (reservedPreferredSrcCount.get(target.preferred.src) ?? 1) - 1;
+      if (remaining <= 0) reservedPreferredSrcCount.delete(target.preferred.src);
+      else reservedPreferredSrcCount.set(target.preferred.src, remaining);
+    }
+
     let cursor = target.start;
     let preferred = target.preferred;
+    const isProtectedTarget = isProtectedBrollSegment(target.preferred);
+
+    if (pacing && !isProtectedTarget) {
+      const prevEmitted = segments[segments.length - 1];
+      const prevSrc = prevEmitted && !isProtectedBrollSegment(prevEmitted) ? prevEmitted.src : undefined;
+      const nextTarget = targetIdx + 1 < targets.length ? targets[targetIdx + 1] : undefined;
+      const nextPreferredSrc = nextTarget?.preferred && !isProtectedBrollSegment(nextTarget.preferred)
+        ? nextTarget.preferred.src
+        : undefined;
+      const targetSpanSec = target.end - cursor;
+
+      if (!preferred) {
+        const picked = pickPacedFallback(targetSpanSec, prevSrc, nextPreferredSrc);
+        if (picked) {
+          preferred = { ...picked, clipOffset: 0 };
+        }
+      } else {
+        const prefOffset = Math.max(0, finiteOr(preferred.clipOffset, 0));
+        const prefCanCover = playableDuration(preferred, prefOffset, guardSec) >= targetSpanSec - EPSILON_SEC;
+        const repeatsPrev = Boolean(prevSrc && preferred.src === prevSrc);
+        const alreadyUsed = (usedSrcCount.get(preferred.src) ?? 0) > 0;
+        if (!prefCanCover || repeatsPrev || alreadyUsed) {
+          const picked = pickPacedFallback(targetSpanSec, prevSrc, nextPreferredSrc);
+          if (picked) {
+            const shouldSwap =
+              !prefCanCover
+              || (repeatsPrev && picked.src !== prevSrc)
+              || (alreadyUsed && (usedSrcCount.get(picked.src) ?? 0) === 0);
+            if (shouldSwap) {
+              preferred = { ...picked, clipOffset: 0 };
+            }
+          }
+        }
+      }
+    }
+
     // A still-derived motion clip can repeat safely. Keep its selected identity
     // for the whole window; only ordinary finite footage uses the fallback pool.
     const selectedImage = target.preferred?.stillImage === true ? target.preferred : undefined;
@@ -381,7 +811,21 @@ export function coverBrollTimeline(
 
     while (cursor < target.end - EPSILON_SEC) {
       const isPreferredAttempt = preferred !== undefined;
-      const asset = preferred ?? selectedImage ?? fallbackAssets[poolCursor % Math.max(fallbackAssets.length, 1)];
+      const prevSegForLoop = segments[segments.length - 1];
+      const prevSrcForLoop = prevSegForLoop && !isProtectedBrollSegment(prevSegForLoop)
+        ? prevSegForLoop.src
+        : undefined;
+      const nextTargetForLoop = targetIdx + 1 < targets.length ? targets[targetIdx + 1] : undefined;
+      const nextSrcForLoop = nextTargetForLoop?.preferred && !isProtectedBrollSegment(nextTargetForLoop.preferred)
+        ? nextTargetForLoop.preferred.src
+        : undefined;
+      const asset = preferred
+        ?? selectedImage
+        ?? (pacing && !isProtectedTarget
+          ? (pickPacedFallback(target.end - cursor, prevSrcForLoop, nextSrcForLoop)
+            ?? pickPacedFallback(minPlayableSec, prevSrcForLoop, nextSrcForLoop)
+            ?? pacingFallbackPool[poolCursor % Math.max(pacingFallbackPool.length, 1)])
+          : fallbackAssets[poolCursor % Math.max(fallbackAssets.length, 1)]);
       let offset = asset?.timelineAligned === true
         ? cursor
         : preferred
@@ -422,9 +866,12 @@ export function coverBrollTimeline(
       if (spanSec <= EPSILON_SEC) break;
 
       const remainderSec = target.end - (cursor + spanSec);
-      if (remainderSec > EPSILON_SEC && remainderSec < BROLL_MIN_REPAIR_HOLD_SEC) {
-        const shiftSec = BROLL_MIN_REPAIR_HOLD_SEC - remainderSec;
-        if (spanSec - shiftSec >= BROLL_MIN_REPAIR_HOLD_SEC) {
+      const minHoldForRepair = pacing && !isProtectedTarget
+        ? Math.min(pacing.minSec, (target.end - cursor) / 2)
+        : BROLL_MIN_REPAIR_HOLD_SEC;
+      if (remainderSec > EPSILON_SEC && remainderSec < minHoldForRepair) {
+        const shiftSec = minHoldForRepair - remainderSec;
+        if (spanSec - shiftSec >= minHoldForRepair) {
           spanSec -= shiftSec;
         }
       }
@@ -445,6 +892,9 @@ export function coverBrollTimeline(
         clipOffset: offset,
         clipDuration: sourceDuration(asset),
       });
+      if (!isProtectedBrollSegment(asset)) {
+        usedSrcCount.set(asset.src, (usedSrcCount.get(asset.src) ?? 0) + 1);
+      }
       cursor += spanSec;
       attemptsWithoutProgress = 0;
 
@@ -455,7 +905,7 @@ export function coverBrollTimeline(
     }
   }
 
-  const compactedSegments = compactContinuousPlayback(segments, toleranceSec, guardSec);
+  const compactedSegments = compactContinuousPlayback(segments, toleranceSec, guardSec, pacing);
   const result = summarizeCoverage(
     compactedSegments,
     desired.length,
@@ -470,6 +920,7 @@ export function coverProbedBrollTimeline(
   probedAssets: ProbedBrollAsset[],
   durationSec: number,
   fps: number,
+  options?: BrollCoverageOptions,
 ): ProbedBrollCoverageResult {
   if (!Number.isFinite(durationSec) || durationSec <= 0 || !Number.isFinite(fps) || fps <= 0) {
     return {
@@ -539,7 +990,7 @@ export function coverProbedBrollTimeline(
     });
   }
 
-  const coverage = coverBrollTimeline(usable, usable, durationSec, fps);
+  const coverage = coverBrollTimeline(usable, usable, durationSec, fps, options);
   return {
     ...coverage,
     droppedAssetCount,
@@ -554,12 +1005,15 @@ export function buildBrollRenderCoverage(
   options: {
     requestedWindowCount?: unknown;
     resolutionDroppedAssetCount?: number;
+    pacingWindow?: BrollPacingWindowOptions | false;
   } = {},
 ): {
   coverage: ProbedBrollCoverageResult;
   telemetry: BrollRenderCoverageTelemetry;
 } {
-  const coverage = coverProbedBrollTimeline(probedAssets, durationSec, fps);
+  const coverage = coverProbedBrollTimeline(probedAssets, durationSec, fps, {
+    pacingWindow: options.pacingWindow,
+  });
   const capacity = timelineSegmentCapacity(durationSec, fps) || MAX_BROLL_SEGMENTS;
   const rawRequestedWindowCount = options.requestedWindowCount;
   const normalizedRequestedWindowCount =
@@ -617,6 +1071,7 @@ export async function prepareBrollRenderAssets(
   fps: number,
   options: {
     requestedWindowCount?: unknown;
+    pacingWindow?: BrollPacingWindowOptions | false;
     resolveAsset: (src: string) => { src: string; localPath: string | null };
     isUsableLocalFile: (localPath: string) => boolean;
     probeDurationSec: (localPath: string) => Promise<number | null>;
@@ -735,6 +1190,7 @@ export async function prepareBrollRenderAssets(
   const result = buildBrollRenderCoverage(probedAssets, durationSec, fps, {
     requestedWindowCount: options.requestedWindowCount,
     resolutionDroppedAssetCount,
+    pacingWindow: options.pacingWindow,
   });
   if (!result.coverage.complete) {
     throw new BrollCoverageError(
@@ -751,32 +1207,77 @@ export function assignBrollWindows(
   pool: BrollCoverageAsset[],
   durationSec: number,
   fps: number,
+  options?: BrollCoverageOptions,
 ): BrollCoverageResult {
   const usable = pool.filter((asset) => asset?.src);
   const indexed = usable.filter((asset) => Number.isFinite(asset.sourceIndex));
 
+  const exactByWindow = new Map<number, BrollCoverageAsset>();
+  const exactSrcs = new Set<string>();
+  for (let windowIndex = 0; windowIndex < windows.length; windowIndex += 1) {
+    const match = indexed.find((candidate) => candidate.sourceIndex === windowIndex);
+    if (match) {
+      exactByWindow.set(windowIndex, match);
+      exactSrcs.add(match.src);
+    }
+  }
+  const unusedSpares = usable.filter(
+    (asset) => !exactSrcs.has(asset.src) && !isProtectedBrollSegment(asset),
+  );
+  const usedFallbackSrcs = new Set<string>();
+  let prevAssignedSrc: string | undefined;
+
   const desired = windows
     .map((window, windowIndex) => {
-      let asset = indexed.find((candidate) => candidate.sourceIndex === windowIndex);
-      if (!asset && indexed.length > 0) {
-        asset = indexed.reduce((nearest, candidate) => {
-          const nearestDistance = Math.abs((nearest.sourceIndex ?? 0) - windowIndex);
-          const candidateDistance = Math.abs((candidate.sourceIndex ?? 0) - windowIndex);
-          return candidateDistance < nearestDistance ? candidate : nearest;
-        });
+      const exact = exactByWindow.get(windowIndex);
+      let asset = exact;
+      if (!asset) {
+        const nextExactSrc = exactByWindow.get(windowIndex + 1)?.src;
+        // 1. Prefer an unused spare asset from the fetched pool first (`broll_repeated_asset = 0`).
+        const spare = unusedSpares.find(
+          (cand) => !usedFallbackSrcs.has(cand.src) && cand.src !== prevAssignedSrc && cand.src !== nextExactSrc,
+        ) ?? unusedSpares.find(
+          (cand) => !usedFallbackSrcs.has(cand.src),
+        );
+        if (spare) {
+          asset = spare;
+          usedFallbackSrcs.add(spare.src);
+        } else if (indexed.length > 0) {
+          // 2. Avoid picking an adjacent window's clip (prevents both adjacent repeats and
+          //    accidental `sameContinuousSource` mega-merges when `noCandidateKeywords >= 1`).
+          const nonAdjacent = indexed.filter(
+            (cand) =>
+              !isProtectedBrollSegment(cand)
+              && cand.src !== prevAssignedSrc
+              && cand.src !== nextExactSrc,
+          );
+          const candidates = nonAdjacent.length > 0
+            ? nonAdjacent
+            : indexed.filter((cand) => !isProtectedBrollSegment(cand) && cand.src !== prevAssignedSrc);
+          const searchPool = candidates.length > 0 ? candidates : indexed;
+          asset = searchPool.reduce((nearest, candidate) => {
+            const nearestDistance = Math.abs((nearest.sourceIndex ?? 0) - windowIndex);
+            const candidateDistance = Math.abs((candidate.sourceIndex ?? 0) - windowIndex);
+            return candidateDistance < nearestDistance ? candidate : nearest;
+          });
+        }
       }
       asset ??= usable[windowIndex % Math.max(usable.length, 1)];
       if (!asset) return null;
 
+      prevAssignedSrc = asset.src;
       return {
         ...asset,
+        // Keep exact window identity on fallback-assigned entries so adjacent windows never
+        // collapse into one over-long segment during target normalization.
+        ...(!exact ? { sourceIndex: windowIndex } : {}),
         start: window.startMs / 1000,
         end: window.endMs / 1000,
       };
     })
     .filter((segment): segment is BrollCoverageAsset => segment !== null);
 
-  return coverBrollTimeline(desired, usable, durationSec, fps);
+  return coverBrollTimeline(desired, usable, durationSec, fps, options);
 }
 
 export type RenderedWindowSpan = { startMs: number; endMs: number };

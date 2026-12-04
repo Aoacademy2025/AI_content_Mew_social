@@ -4,10 +4,13 @@ import { sanitizeBackgroundColors } from "@/lib/render-background";
 import type { BrollVideo, KeywordPopupItem, ShortVideoConfig, SubtitleStylePreset, SubtitleTextEffect } from "@/remotion/types";
 import { evenSplitBgVideos, cyclePoolIndices, buildMinHoldSegments } from "@/lib/broll-even-split";
 import {
+  BROLL_PACING_MAX_SEC,
+  BROLL_PACING_MIN_SEC,
   MAX_BROLL_DURATION_SEC,
   assignBrollWindows,
   coverBrollTimeline,
   isSupportedBrollFps,
+  type BrollPacingWindowOptions,
 } from "@/lib/broll-coverage";
 import { buildPlaceholderBgVideos, withAssetMetadata } from "@/lib/broll-placeholders";
 import { dedupeBrollBgVideos } from "@/lib/broll-windows";
@@ -179,6 +182,7 @@ export async function POST(req: Request) {
     sceneDurations = [] as number[],
     minHoldSec: minHoldSecParam,
     brollWindows = [] as { startMs: number; endMs: number }[],
+    brollPacingWindow,
     brollDisabled = false,
     backgroundColors = [] as string[],
   }: {
@@ -204,6 +208,9 @@ export async function POST(req: Request) {
     sceneDurations?: number[];
     minHoldSec?: number;
     brollWindows?: { startMs: number; endMs: number }[];
+    /** HERO-156: Explicit AutoMix/Stock shot pacing window (`2.5–4.5s/shot`), or `false` to opt out
+     *  (manual `targetClipCount`, slow Style Pack, narrative preflight, `brollSource="external"`, `hero-ai`). */
+    brollPacingWindow?: BrollPacingWindowOptions | false;
     /** HERO-42: the customer asked for a video with no B-roll. An empty
      *  `stockVideos` is then the intended result, not a caller mistake. */
     brollDisabled?: boolean;
@@ -318,32 +325,55 @@ export async function POST(req: Request) {
     });
   }
 
+  const effectiveBrollPacingWindow: { minSec: number; maxSec: number } | undefined =
+    brollDisabled
+    || brollPacingWindow === false
+    || process.env.AUTO_BROLL_WINDOW_CAP === "0"
+      ? undefined
+      : brollPacingWindow && typeof brollPacingWindow === "object"
+        ? {
+            minSec:
+              typeof brollPacingWindow.minSec === "number" && Number.isFinite(brollPacingWindow.minSec) && brollPacingWindow.minSec > 0
+                ? brollPacingWindow.minSec
+                : BROLL_PACING_MIN_SEC,
+            maxSec:
+              typeof brollPacingWindow.maxSec === "number" && Number.isFinite(brollPacingWindow.maxSec) && brollPacingWindow.maxSec > 0
+                ? brollPacingWindow.maxSec
+                : BROLL_PACING_MAX_SEC,
+          }
+        : Array.isArray(brollWindows) && brollWindows.length > 0
+          ? { minSec: BROLL_PACING_MIN_SEC, maxSec: BROLL_PACING_MAX_SEC }
+          : undefined;
+
+  const mappedStockPool = validStocks.map((sv) => ({
+    src: (sv.localUrl ?? sv.videoUrl) as string,
+    start: 0,
+    end: 0,
+    sourceIndex: sv.sourceIndex,
+    clipOffset: Number.isFinite(sv.clipOffset) && (sv.clipOffset ?? 0) > 0
+      ? Number(sv.clipOffset)
+      : 0,
+    clipDuration: sv.duration > 0 ? sv.duration : 10,
+    timelineAligned: sv.timelineAligned === true,
+    keyword: sv.keyword,
+    title: sv.title,
+    query: sv.query,
+    provider: sv.assetMeta?.provider ?? sv.provider,
+    contentProfile: sv.contentProfile,
+    selectionReason: sv.selectionReason,
+    relevanceScore: sv.relevanceScore,
+    ...(sv.motionTemplate ? { motionTemplate: sv.motionTemplate } : {}),
+  }));
+
   if (validStocks.length > 0 && Array.isArray(brollWindows) && brollWindows.length > 0) {
     // WINDOW MODE: all semantic windows must remain represented even when the distinct
     // asset pool is capped. The coverage helper reuses/splits playable media as needed.
     const assigned = assignBrollWindows(
       brollWindows,
-      validStocks.map((sv) => ({
-        src: (sv.localUrl ?? sv.videoUrl) as string,
-        start: 0,
-        end: 0,
-        sourceIndex: sv.sourceIndex,
-        clipOffset: Number.isFinite(sv.clipOffset) && (sv.clipOffset ?? 0) > 0
-          ? Number(sv.clipOffset)
-          : 0,
-        clipDuration: sv.duration > 0 ? sv.duration : 10,
-        timelineAligned: sv.timelineAligned === true,
-        keyword: sv.keyword,
-        title: sv.title,
-        query: sv.query,
-        provider: sv.assetMeta?.provider ?? sv.provider,
-        contentProfile: sv.contentProfile,
-        selectionReason: sv.selectionReason,
-        relevanceScore: sv.relevanceScore,
-        ...(sv.motionTemplate ? { motionTemplate: sv.motionTemplate } : {}),
-      })),
+      mappedStockPool,
       audioDurationSec,
       fps,
+      effectiveBrollPacingWindow ? { pacingWindow: effectiveBrollPacingWindow } : undefined,
     );
     bgVideos.push(...assigned.segments);
     mappingRepairCount = assigned.metrics.repairedSegmentCount;
@@ -694,7 +724,14 @@ export async function POST(req: Request) {
 
   bgVideos = withAssetMetadata(bgVideos, brollMetadataBySrc);
 
-  const coverage = coverBrollTimeline(bgVideos, bgVideos, audioDurationSec, fps);
+  const coveragePool = mappedStockPool.length > 0 ? [...bgVideos, ...mappedStockPool] : bgVideos;
+  const coverage = coverBrollTimeline(
+    bgVideos,
+    coveragePool,
+    audioDurationSec,
+    fps,
+    effectiveBrollPacingWindow ? { pacingWindow: effectiveBrollPacingWindow } : undefined,
+  );
   const coverageTelemetryProperties = {
     requestedWindowCount: Array.isArray(brollWindows) ? brollWindows.length : 0,
     availableAssetCount: validStocks.length,
@@ -782,6 +819,7 @@ export async function POST(req: Request) {
   const config: ShortVideoConfig = {
     bgVideos,
     requestedBrollWindowCount: Array.isArray(brollWindows) ? brollWindows.length : undefined,
+    ...(effectiveBrollPacingWindow ? { brollPacingWindow: effectiveBrollPacingWindow } : {}),
     keywordPopups,
     voiceFile,
     voiceVolume: 1.0,

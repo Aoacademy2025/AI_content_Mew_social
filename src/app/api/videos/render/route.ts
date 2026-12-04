@@ -988,6 +988,9 @@ export async function POST(req: Request) {
         fps,
         {
           requestedWindowCount: shortVideoConfig.requestedBrollWindowCount,
+          ...(shortVideoConfig.brollPacingWindow
+            ? { pacingWindow: shortVideoConfig.brollPacingWindow }
+            : {}),
           resolveAsset: (src) => {
             const resolvedSrc = toAbsolute(resolveStockUrl(src));
             return {
