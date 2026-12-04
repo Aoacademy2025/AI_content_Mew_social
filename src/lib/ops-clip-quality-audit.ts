@@ -1017,13 +1017,28 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
   }
 
   // ── 2. Subtitle-to-Audio & BGM Sync Checks ─────────────────────────────────
+  // HERO-155: `buildV2BurnConfig` folds `tailHoldFrames` (up to 90f = 3.0s intentional
+  // outro hold where subtitles never show; see `src/remotion/types.ts`) into
+  // `durationInFrames`. Subtract `tailHoldFrames` when deriving speech duration so
+  // intentional outro holds do not false-positive as `subtitle_audio_drift`, while
+  // genuine >1.5s early subtitle truncation against speech duration is still caught.
   const durationInFrames = toFiniteNumber(config.durationInFrames);
+  const rawTailHoldFrames = toFiniteNumber(config.tailHoldFrames);
+  const tailHoldFrames = rawTailHoldFrames !== null && rawTailHoldFrames > 0
+    ? Math.round(rawTailHoldFrames)
+    : 0;
+  const speechDurationFrames =
+    durationInFrames !== null && durationInFrames > 0
+      ? Math.max(1, durationInFrames - tailHoldFrames)
+      : null;
+  const speechFramesMs =
+    speechDurationFrames !== null ? Math.round((speechDurationFrames / fps) * 1000) : null;
   const derivedAudioMs =
     typeof sample.audioDurationMs === "number" && Number.isFinite(sample.audioDurationMs) && sample.audioDurationMs > 0
-      ? sample.audioDurationMs
-      : durationInFrames && durationInFrames > 0
-        ? Math.round((durationInFrames / fps) * 1000)
-        : null;
+      ? tailHoldFrames > 0 && speechFramesMs !== null
+        ? Math.min(sample.audioDurationMs, speechFramesMs)
+        : sample.audioDurationMs
+      : speechFramesMs;
 
   if (derivedAudioMs !== null && cards.length > 0) {
     const lastCardEndMs = Math.max(...cards.map((c) => c.endMs));

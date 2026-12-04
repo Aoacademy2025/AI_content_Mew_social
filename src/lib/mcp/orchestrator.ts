@@ -77,7 +77,10 @@ import { VideoBudgetHoldError } from "./video-budget-admission";
 import type { User } from "@prisma/client";
 import { ACOUSTIC_BUDGET_CEILING_MS, acousticBudgetMs, acousticSubtitleMode, runAcousticSubtitleWorker } from "@/lib/acoustic-subtitle-worker";
 import { SUBTITLE_MIN_CARD_MS } from "@/lib/mcp/subtitle-quality";
-import { selectAcousticSubtitleClock } from "@/lib/acoustic-subtitle-selection";
+import {
+  ACOUSTIC_PARTIAL_APPLY_MIN_VERIFIED_SHARE,
+  selectAcousticSubtitleClock,
+} from "@/lib/acoustic-subtitle-selection";
 import { mergeUncertainCaptionCards, mergeShortAcousticCards } from "@/lib/acoustic-subtitle-clock";
 import { buildPartialAlignmentClock } from "@/lib/mcp/partial-alignment";
 import { isOmniVoiceUserAllowed } from "@/lib/omnivoice-policy";
@@ -122,6 +125,7 @@ import {
   pipelineFailureDetails,
   pollRender,
   PipelineApiError,
+  PipelineHttpError,
   type PipelineCaller,
 } from "@/lib/mcp/pipeline-client";
 import { scrubSecrets } from "@/lib/scrub-secrets";
@@ -798,6 +802,88 @@ const DIAGNOSTIC_TEXT_RE = /Prisma|ECONN|HTTP \d{3}|stack trace|\bat .+\(.+:\d+:
  * fallback it carries no information at all, so the message is just "<step prefix> (<code>)".
  * Exported and pure so it can be unit-tested directly as well as end-to-end.
  */
+const ACOUSTIC_PROMOTE_MAX_UNCERTAIN_SPAN_MS = 1_500;
+
+/**
+ * HERO-155: Promote an applied partial CTC clock to verified `forced_alignment`
+ * ONLY when it verified at least `ACOUSTIC_PARTIAL_APPLY_MIN_VERIFIED_SHARE` (90%)
+ * of the script's words AND every unverified span is strictly interior and tightly
+ * bracketed (<= 1.5s) between verified CTC anchors. Lower-coverage or edge-unbounded
+ * partial clocks retain `partial_forced_alignment` warning provenance.
+ */
+export function shouldPromoteAppliedAcousticPartial(
+  evidence: {
+    status: string;
+    applied: boolean;
+    verifiedWordCount?: number;
+    totalWordCount?: number;
+    uncertainRanges?: Array<{ startMs: number; endMs: number }>;
+  },
+  audioDurationMs: number,
+): boolean {
+  if (!evidence.applied || evidence.status !== "partial") return false;
+  const verified = evidence.verifiedWordCount ?? 0;
+  const total = evidence.totalWordCount ?? 0;
+  if (total <= 0 || verified / total < ACOUSTIC_PARTIAL_APPLY_MIN_VERIFIED_SHARE) return false;
+  const ranges = evidence.uncertainRanges ?? [];
+  if (ranges.length === 0) return true;
+  if (!Number.isFinite(audioDurationMs) || audioDurationMs <= 0) return false;
+  return ranges.every(
+    (range) =>
+      range.startMs > 0
+      && range.endMs < audioDurationMs
+      && range.endMs > range.startMs
+      && range.endMs - range.startMs <= ACOUSTIC_PROMOTE_MAX_UNCERTAIN_SPAN_MS,
+  );
+}
+
+/**
+ * HERO-155: Refine generic `<phase>_unknown` codes on burn/render failures when
+ * the underlying cause carries a concrete infrastructure failure signature
+ * (cancelled render, FFmpeg exit, missing base file/asset, timeout, disk/OOM,
+ * poll failure, unsettled billing) instead of collapsing into `burn_unknown`.
+ */
+export function classifyStepFailureCode(input: {
+  phaseName: string;
+  code: string;
+  cause: string;
+  detail?: string;
+}): string {
+  const { phaseName, code, cause, detail } = input;
+  if (code !== `${phaseName || "unknown"}_unknown`) return code;
+  if (phaseName !== "burn" && phaseName !== "render") return code;
+
+  const combined = `${cause}\n${detail ?? ""}`;
+  if (/\b(?:render\s+cancelled|got\s+cancelled|cancelSignal|superseded|cancelled\s+by\s+user|aborted)\b/i.test(combined)) {
+    return `${phaseName}_cancelled`;
+  }
+  if (/stale\s+heartbeat|timed?\s*out|timeout|ETIMEDOUT|HeadersTimeoutError|BodyTimeoutError|AbortError|wallclock\s+cap/i.test(combined)) {
+    return `${phaseName}_timeout`;
+  }
+  if (/Missing\s+[\w\s-]{1,24}\s+asset|Stock\s+file\s+missing|\bENOENT\b|No\s+such\s+file\s+or\s+directory|base\s+(?:video|file)\s+missing/i.test(combined)) {
+    return phaseName === "burn" ? "burn_missing_base_file" : "render_missing_asset";
+  }
+  if (/\bffmpeg\b|\bffprobe\b|fast-burn\s+produced\s+empty\s+MP4|exited\s+with\s+(?:code|status|signal)/i.test(combined)) {
+    return `${phaseName}_ffmpeg_failed`;
+  }
+  if (/\bENOSPC\b|no\s+space\s+left/i.test(combined)) {
+    return `${phaseName}_disk_full`;
+  }
+  if (/\bENOMEM\b|out\s+of\s+memory|Allocation\s+failed/i.test(combined)) {
+    return `${phaseName}_oom`;
+  }
+  if (/render\s+poll\s+failed/i.test(combined)) {
+    return `${phaseName}_poll_failed`;
+  }
+  if (phaseName === "burn" && /ตรวจสอบการคิดนาที\/เครดิตไม่ผ่าน/.test(combined)) {
+    return "burn_billing_unsettled";
+  }
+  if (phaseName === "burn" && /\b(?:ECONNREFUSED|ECONNRESET|EPIPE)\b|socket\s+hang\s+up|(?:HTTP|→)\s*5\d\d/i.test(combined)) {
+    return "burn_upstream_unavailable";
+  }
+  return code;
+}
+
 export function classifyUnknownStepFailure(input: {
   phaseName: string;
   code: string;
@@ -3186,13 +3272,28 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         verification.acoustic = persistedAcousticEvidence;
         if (selection.replacement) {
           capRes = selection.replacement;
-          // Interpolated spans must retain warning provenance through checkpoints
-          // and export, even when the previous remote clock was fully aligned.
-          subtitleTimingSource = "partial_forced_alignment";
-          if (selection.evidence.status === "aligned") {
+          // HERO-155: A high-coverage applied CTC clock (>=90% verified words with only
+          // short, strictly interior spans bracketed between verified CTC anchors) is
+          // acoustically verified and must not emit false `unverified_alignment` warnings.
+          // Lower-coverage or edge-unbounded partial clocks keep `partial_forced_alignment`.
+          const promotedPartialCtc = shouldPromoteAppliedAcousticPartial(
+            selection.evidence,
+            selection.replacement.audioDurationMs,
+          );
+          if (selection.evidence.status === "aligned" || promotedPartialCtc) {
             subtitleTimingSource = "forced_alignment";
             verification = { status: "aligned", method: "ctc", ttsCaptions,
               durationMs: selection.evidence.durationMs, acoustic: persistedAcousticEvidence };
+            if (!subtitleSpeechCoverage && selection.replacement.words.length > 0) {
+              const lastWordEndMs = selection.replacement.words[selection.replacement.words.length - 1].endMs;
+              if (Number.isFinite(lastWordEndMs) && lastWordEndMs > 0) {
+                subtitleSpeechCoverage = { source: "ctc_alignment", spokenEndMs: lastWordEndMs };
+              }
+            }
+          } else {
+            // Interpolated spans must retain warning provenance through checkpoints
+            // and export, even when the previous remote clock was fully aligned.
+            subtitleTimingSource = "partial_forced_alignment";
           }
         }
         try {
@@ -3948,9 +4049,23 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // CAUSE's content — a route envelope is no proof that a message is customer copy.
     const isPipelineApiCause = e instanceof PipelineApiError;
     const unknownFailureCause = isPipelineApiCause ? e.message : (pipelineFailure?.message ?? message);
-    const unknownFailureCode = isPipelineApiCause
+    const httpErrorDetail =
+      e instanceof PipelineHttpError
+      && e.body
+      && typeof e.body === "object"
+      && !Array.isArray(e.body)
+      && typeof (e.body as Record<string, unknown>).detail === "string"
+        ? ((e.body as Record<string, unknown>).detail as string)
+        : undefined;
+    const rawUnknownFailureCode = isPipelineApiCause
       ? e.code
       : (pipelineFailure?.code ?? `${phaseName || "unknown"}_unknown`);
+    const unknownFailureCode = classifyStepFailureCode({
+      phaseName,
+      code: rawUnknownFailureCode,
+      cause: unknownFailureCause,
+      detail: httpErrorDetail,
+    });
     const { message: unknownFailureMessage } = classifyUnknownStepFailure({
       phaseName,
       code: unknownFailureCode,

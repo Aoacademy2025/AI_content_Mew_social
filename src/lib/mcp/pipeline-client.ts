@@ -279,6 +279,49 @@ export function pipelineCaller(userId: string, videoJobId?: string): PipelineCal
   };
 }
 
+/**
+ * Classify a terminal RenderJob error message into a diagnostic machine code
+ * instead of collapsing every failure into generic `render_worker_failed` or
+ * `burn_unknown`. Unmatched worker errors still return `render_worker_failed`.
+ */
+export function classifyRenderErrorCode(rawError: string | null | undefined): string {
+  if (!rawError) return "render_worker_failed";
+  let text = rawError;
+  const trimmed = rawError.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(trimmed) as { message?: unknown; code?: unknown };
+      if (typeof parsed.code === "string" && /^[a-z0-9_:-]{2,64}$/i.test(parsed.code)) {
+        return parsed.code;
+      }
+      if (typeof parsed.message === "string" && parsed.message.trim()) {
+        text = parsed.message;
+      }
+    } catch {
+      // Keep raw string when not valid JSON.
+    }
+  }
+  if (/\b(?:render\s+cancelled|got\s+cancelled|cancelSignal|superseded|cancelled\s+by\s+user|aborted)\b/i.test(text)) {
+    return "render_cancelled";
+  }
+  if (/stale\s+heartbeat|timed?\s*out|timeout|ETIMEDOUT|wallclock\s+cap/i.test(text)) {
+    return "render_timeout";
+  }
+  if (/Missing\s+[\w\s-]{1,24}\s+asset|Stock\s+file\s+missing|\bENOENT\b|No\s+such\s+file\s+or\s+directory|base\s+(?:video|file)\s+missing/i.test(text)) {
+    return "render_missing_asset";
+  }
+  if (/\bffmpeg\b|\bffprobe\b|fast-burn\s+produced\s+empty\s+MP4|exited\s+with\s+(?:code|status|signal)/i.test(text)) {
+    return "render_ffmpeg_failed";
+  }
+  if (/\bENOSPC\b|no\s+space\s+left/i.test(text)) {
+    return "render_disk_full";
+  }
+  if (/\bENOMEM\b|out\s+of\s+memory|Allocation\s+failed/i.test(text)) {
+    return "render_oom";
+  }
+  return "render_worker_failed";
+}
+
 /** Poll /api/videos/render-progress until done/error or timeout. Returns the final videoUrl. */
 export async function pollRender(
   caller: PipelineCaller,
@@ -307,7 +350,8 @@ export async function pollRender(
       onProgress?.(Number.isFinite(p.progress) ? p.progress : 0, p.stage);
       if (p.stage === "done" && p.videoUrl) return p.videoUrl;
       if (p.stage === "error" || (p.error && p.progress < 0)) {
-        throw new PipelineApiError("render_worker_failed", `render failed: ${p.error ?? "unknown"}`, {
+        const renderCode = classifyRenderErrorCode(p.error);
+        throw new PipelineApiError(renderCode, `render failed: ${p.error ?? "unknown"}`, {
           method: "GET", path: progressPath, status: 200, body: p,
         });
       }
@@ -315,7 +359,13 @@ export async function pollRender(
       // A genuine "render failed" must propagate; transient poll blips (server restart, one
       // 5xx) are tolerated for a few rounds so a 90%-done render isn't killed by a hiccup.
       if (e instanceof Error && e.message.startsWith("render failed")) throw e;
-      if (++consecutiveErrors > 5) throw new Error(`render poll failed repeatedly: ${e instanceof Error ? e.message : "unknown"}`);
+      if (++consecutiveErrors > 5) {
+        throw new PipelineApiError(
+          "render_poll_failed",
+          `render poll failed repeatedly: ${e instanceof Error ? e.message : "unknown"}`,
+          { method: "GET", path: progressPath, status: 0 },
+        );
+      }
     }
     await sleep(interval);
   }

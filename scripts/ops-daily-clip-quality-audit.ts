@@ -583,9 +583,14 @@ function collectFromSqlRunner(
 
     const fps = Number(r.fps);
     const durFrames = Number(r.durationInFrames);
+    const rawTailHold = Number(subCfg?.tailHoldFrames ?? 0);
+    const tailHoldFrames = Number.isFinite(rawTailHold) && rawTailHold > 0 ? Math.round(rawTailHold) : 0;
+    const speechFrames = Number.isFinite(durFrames) && durFrames > 0
+      ? Math.max(1, durFrames - tailHoldFrames)
+      : NaN;
     const computedAudioMs =
-      Number.isFinite(fps) && fps > 0 && Number.isFinite(durFrames) && durFrames > 0
-        ? Math.round((durFrames / fps) * 1000)
+      Number.isFinite(fps) && fps > 0 && Number.isFinite(speechFrames) && speechFrames > 0
+        ? Math.round((speechFrames / fps) * 1000)
         : null;
     const fontSize = Number(r.fontSizeOverride);
     const posY = Number(r.positionY);

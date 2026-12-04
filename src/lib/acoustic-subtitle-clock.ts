@@ -2,8 +2,12 @@ import type { TimedWord } from "@/lib/tts-timing";
 import {
   buildSpokenSpansForAcousticAlignment,
   stripSilentThaiGaran,
+  toThaiCtcCharacters,
   type AcousticSpokenSpan,
 } from "@/lib/acoustic-spoken-tokens";
+
+const THAI_TONE_OR_SHORT_DIACRITIC_RE = /^[\u0E47-\u0E4B]$/u;
+const MAX_TIGHT_BOUNDARY_BORROW_WORDS = 6;
 
 export const ACOUSTIC_CLOCK_VERSION = "thai-ctc-v1";
 export const ACOUSTIC_MODEL_REVISION = "3155938c549b23eee16b1d4b55dcb161b7fe4bcf";
@@ -83,12 +87,15 @@ export function projectAcousticClock(args: {
     || (i > 0 && w.startChar < baselineWords[i - 1].endChar))) return null;
 
   const resolvedSpokenSpans = args.spokenSpans ?? buildSpokenSpansForAcousticAlignment(text);
-  const spokenUnitsBySpan = new Map<string, number>();
+  const spokenCharsBySpan = new Map<string, string[]>();
+  const spokenWeightByStartChar = new Map<number, number>();
   for (const span of resolvedSpokenSpans) {
-    const count = [...stripSilentThaiGaran(span.spokenThai)]
-      .filter(c => /[\p{L}\p{M}\p{N}]/u.test(c) && c !== "ฯ" && c !== "ๆ")
-      .length;
-    if (count > 0) spokenUnitsBySpan.set(`${span.startChar}:${span.endChar}`, count);
+    const chars = [...stripSilentThaiGaran(span.spokenThai)]
+      .filter(c => /[\p{L}\p{M}\p{N}]/u.test(c) && c !== "ฯ" && c !== "ๆ");
+    if (chars.length > 0) {
+      spokenCharsBySpan.set(`${span.startChar}:${span.endChar}`, chars);
+      spokenWeightByStartChar.set(span.startChar, chars.length);
+    }
   }
 
   let characterIndex = 0;
@@ -98,18 +105,36 @@ export function projectAcousticClock(args: {
     for (let i = characterIndex; i < characters.length && characters[i].startChar < word.endChar; i++) {
       if (characters[i].startChar >= word.startChar && characters[i].endChar <= word.endChar) inside.push(characters[i]);
     }
-    const directSpokenUnits = [...stripSilentThaiGaran(word.word)]
-      .filter(c => /[\p{L}\p{M}\p{N}]/u.test(c))
-      .length;
-    const spokenUnits = spokenUnitsBySpan.get(`${word.startChar}:${word.endChar}`) ?? directSpokenUnits;
+    const directSpokenChars = [...stripSilentThaiGaran(word.word)]
+      .filter(c => /[\p{L}\p{M}\p{N}]/u.test(c) && c !== "ฯ" && c !== "ๆ");
+    const spokenChars = spokenCharsBySpan.get(`${word.startChar}:${word.endChar}`) ?? directSpokenChars;
+    const spokenUnits = spokenChars.length;
     const meanConfidence = inside.reduce((sum, c) => sum + c.confidence, 0) / Math.max(1, inside.length);
     const weak = inside.filter(c => c.confidence < .2).length;
     // A confident character spike can attach to the previous phrase. A long
     // blank run inside one lexical word is not evidence of its spoken onset.
     // Keep that span approximate instead of promoting the isolated early spike.
     const separatedCharacters = inside.some((c, i) => i > 0 && c.startMs - inside[i - 1].endMs > 500);
+    const strictVerified = meanConfidence >= .8 && weak / Math.max(1, inside.length) <= .15;
+    // HERO-155: On fast Thai Gemini TTS prosody, wav2vec2 CTC frequently assigns
+    // lower peak probability to tone/short-diacritic marks (็ ่ ้ ๊ ๋) even when the
+    // word's base consonants/vowels are strongly anchored (>=0.80 mean, <=15% weak).
+    let toneTolerantVerified = false;
+    if (!strictVerified && inside.length > 0 && meanConfidence >= .65) {
+      const alignedChars = inside.length === spokenChars.length
+        ? spokenChars
+        : [...toThaiCtcCharacters(word.word)];
+      if (alignedChars.length === inside.length) {
+        const baseChars = inside.filter((_, idx) => !THAI_TONE_OR_SHORT_DIACRITIC_RE.test(alignedChars[idx]));
+        if (baseChars.length > 0 && baseChars.length < inside.length) {
+          const baseMean = baseChars.reduce((sum, c) => sum + c.confidence, 0) / baseChars.length;
+          const baseWeak = baseChars.filter(c => c.confidence < .2).length;
+          toneTolerantVerified = baseMean >= .8 && baseWeak / baseChars.length <= .15;
+        }
+      }
+    }
     const verified = !separatedCharacters && inside.length >= spokenUnits && spokenUnits > 0
-      && meanConfidence >= .8 && weak / inside.length <= .15
+      && (strictVerified || toneTolerantVerified)
       && inside[0].confidence >= .35;
     return {
       ...word,
@@ -117,7 +142,7 @@ export function projectAcousticClock(args: {
       verified,
     };
   });
-  return fillUnverifiedSpans(words, audioDurationMs);
+  return fillUnverifiedSpans(words, audioDurationMs, spokenWeightByStartChar);
 }
 
 /**
@@ -126,14 +151,16 @@ export function projectAcousticClock(args: {
  * alignment clock fills its gaps by exactly the same rule the acoustic clock
  * uses — one definition, per the repairer/validator lesson in CLAUDE.md.
  *
- * Every unverified run is stretched proportionally to word length between its
- * verified neighbours (or the clip edges), and recorded in `uncertainRanges` so
- * callers can group those cards instead of flashing them. Returns null when no
- * word is verified, or when a run is too tight to give each word a millisecond.
+ * Every unverified run is stretched proportionally to spoken/base word weight
+ * between its verified neighbours (or the clip edges), and recorded in
+ * `uncertainRanges` so callers can group those cards instead of flashing them.
+ * Returns null when no word is verified, or when a run is too tight to give
+ * each word a millisecond even after bounded 1-ms boundary borrowing.
  */
 export function fillUnverifiedSpans(
   words: Array<TimedWord & { verified: boolean }>,
   audioDurationMs: number,
+  spokenWeights?: ReadonlyMap<number, number>,
 ): AcousticClock | null {
   const verifiedWordCount = words.filter(w => w.verified).length;
   if (!verifiedWordCount) return null;
@@ -142,10 +169,45 @@ export function fillUnverifiedSpans(
     if (words[i].verified) { i++; continue; }
     const startIndex = i;
     while (i < words.length && !words[i].verified) i++;
-    const startMs = startIndex > 0 ? words[startIndex - 1].endMs : 0;
-    const endMs = i < words.length ? words[i].startMs : audioDurationMs;
-    if (endMs - startMs < i - startIndex) return null;
-    const weights = words.slice(startIndex, i).map(w => Math.max(1, [...w.word].length));
+    const runCount = i - startIndex;
+    let startMs = startIndex > 0 ? words[startIndex - 1].endMs : 0;
+    let endMs = i < words.length ? words[i].startMs : audioDurationMs;
+    // HERO-155: When CTC frames for adjacent verified words touch (endMs === startMs)
+    // across a short unverified interior span (e.g. an unlisted English word), borrow
+    // the minimal needed milliseconds from the immediate verified neighbours instead
+    // of aborting the entire clip's acoustic clock to `unavailable`.
+    if (endMs - startMs < runCount && runCount <= MAX_TIGHT_BOUNDARY_BORROW_WORDS) {
+      let deficit = runCount - (endMs - startMs);
+      if (startIndex > 0 && deficit > 0) {
+        const prev = words[startIndex - 1];
+        const prevDur = prev.endMs - prev.startMs;
+        const maxBorrowLeft = Math.max(0, Math.min(deficit, Math.floor((prevDur - 1) / 2)));
+        if (maxBorrowLeft > 0) {
+          prev.endMs -= maxBorrowLeft;
+          startMs = prev.endMs;
+          deficit -= maxBorrowLeft;
+        }
+      }
+      if (i < words.length && deficit > 0) {
+        const next = words[i];
+        const nextDur = next.endMs - next.startMs;
+        const maxBorrowRight = Math.max(0, Math.min(deficit, Math.floor((nextDur - 1) / 2)));
+        if (maxBorrowRight > 0) {
+          next.startMs += maxBorrowRight;
+          endMs = next.startMs;
+          deficit -= maxBorrowRight;
+        }
+      }
+    }
+    if (endMs - startMs < runCount) return null;
+    const weights = words.slice(startIndex, i).map(w => {
+      const explicit = spokenWeights?.get(w.startChar);
+      if (explicit !== undefined && explicit > 0) return explicit;
+      const baseCount = [...stripSilentThaiGaran(w.word)]
+        .filter(c => !/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E\s]/u.test(c))
+        .length;
+      return Math.max(1, baseCount || [...w.word].length);
+    });
     const totalWeight = weights.reduce((sum, n) => sum + n, 0);
     let cursor = startMs;
     let weightCursor = 0;

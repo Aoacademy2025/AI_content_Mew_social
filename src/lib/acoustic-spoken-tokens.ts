@@ -6,7 +6,7 @@ import {
 import { tokenizeWords } from "@/lib/tts-timing";
 
 export const ACOUSTIC_SPOKEN_NORMALIZER_VERSION =
-  `hero-139-spoken-v1:${HERO_VOICE_SPEECH_NORMALIZER_VERSION}`;
+  `hero-155-spoken-v2:${HERO_VOICE_SPEECH_NORMALIZER_VERSION}`;
 
 export type AcousticSpokenSpan = {
   startChar: number;
@@ -74,6 +74,7 @@ const COMMON_ENGLISH_LOANWORD_READINGS: Record<string, string> = {
   app: "แอป",
   apps: "แอป",
   online: "ออนไลน์",
+  offline: "ออฟไลน์",
   free: "ฟรี",
   sale: "เซล",
   brand: "แบรนด์",
@@ -87,6 +88,217 @@ const COMMON_ENGLISH_LOANWORD_READINGS: Record<string, string> = {
   reels: "รีลส์",
   shorts: "ช็อตส์",
   podcast: "พอดแคสต์",
+  // HERO-155: high-frequency Thai creator, marketing, AI, and social loanwords
+  // observed dropping acoustic CTC coverage to `partial` on Gemini TTS scripts.
+  content: "คอนเทนต์",
+  video: "วิดีโอ",
+  marketing: "มาร์เก็ตติ้ง",
+  hook: "ฮุก",
+  script: "สคริปต์",
+  story: "สตอรี่",
+  prompt: "พรอมพ์",
+  engineering: "เอ็นจิเนียริ่ง",
+  workflow: "เวิร์กโฟลว์",
+  agent: "เอเจนต์",
+  model: "โมเดล",
+  claude: "คลอด",
+  gemini: "เจมิไน",
+  chatgpt: "แชตจีพีที",
+  openai: "โอเพนเอไอ",
+  youtube: "ยูทูบ",
+  google: "กูเกิล",
+  tiktok: "ติ๊กต็อก",
+  vlog: "วล็อก",
+  beta: "เบต้า",
+  alpha: "อัลฟ่า",
+  roll: "โรล",
+  broll: "บีโรล",
+  shop: "ช็อป",
+  shopping: "ช้อปปิ้ง",
+  coach: "โค้ช",
+  review: "รีวิว",
+  update: "อัปเดต",
+  course: "คอร์ส",
+  design: "ดีไซน์",
+  style: "สไตล์",
+  business: "บิสซิเนส",
+  digital: "ดิจิทัล",
+  social: "โซเชียล",
+  media: "มีเดีย",
+  click: "คลิก",
+  share: "แชร์",
+  follow: "ฟอลโลว์",
+  comment: "คอมเมนต์",
+  subscribe: "ซับสไครบ์",
+  channel: "แชนแนล",
+  upload: "อัปโหลด",
+  download: "ดาวน์โหลด",
+  export: "เอ็กซ์พอร์ต",
+  import: "อิมพอร์ต",
+  edit: "อีดิต",
+  editor: "อีดิเตอร์",
+  template: "เทมเพลต",
+  tool: "ทูล",
+  tools: "ทูลส์",
+  data: "ดาต้า",
+  plan: "แพลน",
+  team: "ทีม",
+  bonus: "โบนัส",
+  promo: "โปรโม",
+  promotion: "โปรโมชัน",
+  viral: "ไวรัล",
+  trend: "เทรนด์",
+  algorithm: "อัลกอริทึม",
+  product: "โปรดักต์",
+  service: "เซอร์วิส",
+  customer: "คัสโตเมอร์",
+  client: "ไคลเอนต์",
+  market: "มาร์เก็ต",
+  budget: "บัดเจ็ต",
+  smart: "สมาร์ท",
+  auto: "ออโต้",
+  automation: "ออโตเมชัน",
+  magic: "เมจิก",
+  tip: "ทิป",
+  tips: "ทิปส์",
+  hack: "แฮ็ก",
+  hacks: "แฮ็กส์",
+  step: "สเต็ป",
+  guide: "ไกด์",
+  check: "เช็ก",
+  start: "สตาร์ต",
+  stop: "สต็อป",
+  page: "เพจ",
+  post: "โพสต์",
+  feed: "ฟีด",
+  ads: "แอดส์",
+  boost: "บูสต์",
+  reach: "รีช",
+  view: "วิว",
+  views: "วิว",
+  like: "ไลก์",
+  inbox: "อินบ็อกซ์",
+  chat: "แชต",
+  bot: "บอต",
+  chatbot: "แชตบอต",
+  cloud: "คลาวด์",
+  server: "เซิร์ฟเวอร์",
+  system: "ซิสเต็ม",
+  platform: "แพลตฟอร์ม",
+  feature: "ฟีเจอร์",
+  version: "เวอร์ชัน",
+  premium: "พรีเมียม",
+  starter: "สตาร์ตเตอร์",
+  basic: "เบสิก",
+  standard: "สแตนดาร์ด",
+  package: "แพ็กเกจ",
+  member: "เมมเบอร์",
+  point: "พอยต์",
+  voucher: "เวาเชอร์",
+  coupon: "คูปอง",
+  discount: "ดิสเคานต์",
+  cashback: "แคชแบ็ก",
+  delivery: "เดลิเวอรี",
+  express: "เอ็กซ์เพรส",
+  coffee: "คอฟฟี่",
+  cafe: "คาเฟ่",
+  hotel: "โฮเทล",
+  resort: "รีสอร์ต",
+  clinic: "คลินิก",
+  spa: "สปา",
+  salon: "ซาลอน",
+  fitness: "ฟิตเนส",
+  yoga: "โยคะ",
+  diet: "ไดเอต",
+  detox: "ดีท็อกซ์",
+  vitamin: "วิตามิน",
+  collagen: "คอลลาเจน",
+  serum: "เซรั่ม",
+  cream: "ครีม",
+  lotion: "โลชัน",
+  skincare: "สกินแคร์",
+  makeup: "เมกอัป",
+  fashion: "แฟชัน",
+  luxury: "ลักชัวรี",
+  minimal: "มินิมอล",
+  modern: "โมเดิร์น",
+  classic: "คลาสสิก",
+  vintage: "วินเทจ",
+  gaming: "เกมมิ่ง",
+  gamer: "เกมเมอร์",
+  stream: "สตรีม",
+  streamer: "สตรีมเมอร์",
+  influencer: "อินฟลูเอนเซอร์",
+  affiliate: "แอฟฟิลิเอต",
+  dropship: "ดรอปชิป",
+  ecommerce: "อีคอมเมิร์ซ",
+  marketplace: "มาร์เก็ตเพลส",
+  freelance: "ฟรีแลนซ์",
+  startup: "สตาร์ตอัป",
+  investor: "อินเวสเตอร์",
+  crypto: "คริปโต",
+  bitcoin: "บิตคอยน์",
+  condo: "คอนโด",
+  solar: "โซลาร์",
+  organic: "ออร์แกนิก",
+  healthy: "เฮลตี้",
+  clean: "คลีน",
+  fresh: "เฟรช",
+  super: "ซูเปอร์",
+  mega: "เมกะ",
+  mindset: "มายด์เซ็ต",
+  skill: "สกิล",
+  habit: "แฮบิต",
+  focus: "โฟกัส",
+  energy: "เอนเนอร์จี",
+  balance: "บาลานซ์",
+  passive: "แพสซีฟ",
+  income: "อินคัม",
+  remote: "รีโมต",
+  hybrid: "ไฮบริด",
+  meeting: "มีตติ้ง",
+  project: "โปรเจกต์",
+  report: "รีพอร์ต",
+  slide: "สไลด์",
+  notion: "โนชัน",
+  canva: "แคนวา",
+  capcut: "แคปคัต",
+  figma: "ฟิกมา",
+  zoom: "ซูม",
+  slack: "สแล็ก",
+  iphone: "ไอโฟน",
+  ipad: "ไอแพด",
+  macbook: "แม็กบุ๊ก",
+  android: "แอนดรอยด์",
+  apple: "แอปเปิล",
+  samsung: "ซัมซุง",
+  tesla: "เทสลา",
+  netflix: "เน็ตฟลิกซ์",
+  spotify: "สปอติฟาย",
+  grab: "แกร็บ",
+  promptpay: "พร้อมเพย์",
+  dashboard: "แดชบอร์ด",
+  analytics: "อนาไลติกส์",
+  conversion: "คอนเวอร์ชัน",
+  retention: "รีเทนชัน",
+  engagement: "เอนเกจเมนต์",
+  funnel: "ฟันเนล",
+  traffic: "ทราฟฟิก",
+  lead: "ลีด",
+  audience: "ออดิเอนซ์",
+  target: "ทาร์เก็ต",
+  growth: "โกรท",
+  scale: "สเกล",
+  profit: "พรอฟิต",
+  email: "อีเมล",
+  website: "เว็บไซต์",
+  web: "เว็บ",
+  audio: "ออดิโอ",
+  voice: "วอยซ์",
+  avatar: "อวาตาร์",
+  subtitle: "ซับไตเติล",
+  caption: "แคปชัน",
+  render: "เรนเดอร์",
 };
 
 type MultiWordPronunciation = {
@@ -176,9 +388,13 @@ export function stripSilentThaiGaran(text: string): string {
 
 /** Filter normalized spoken text down to exact `wav2vec2-large-xlsr-53-th` CTC characters. */
 export function toThaiCtcCharacters(spoken: string): string {
-  const withoutGaran = stripSilentThaiGaran(spoken);
+  const canonical = stripSilentThaiGaran(spoken)
+    .replace(/\u0E4D\u0E32/gu, "\u0E33")
+    .replace(/\u0E40\u0E40/gu, "\u0E41")
+    .replace(/\u0E05/gu, "\u0E04")
+    .replace(/\u0E26/gu, "\u0E25");
   let out = "";
-  for (const ch of withoutGaran) {
+  for (const ch of canonical) {
     if (THAI_CTC_VOCAB_CHARS.has(ch)) out += ch;
   }
   return out;
@@ -190,7 +406,7 @@ function finalizeSpokenThai(candidate: string): string {
   return toThaiCtcCharacters(normalized);
 }
 
-function expandSingleLatinOrMixedWord(word: string): string {
+function expandAtomicLatinWord(word: string): string {
   const lower = word.toLocaleLowerCase("en");
   const dictHit = SINGLE_WORD_PRONUNCIATIONS.get(lower);
   if (dictHit) return finalizeSpokenThai(dictHit);
@@ -202,6 +418,11 @@ function expandSingleLatinOrMixedWord(word: string): string {
     return finalizeSpokenThai(
       [...word].map((ch) => THAI_ENGLISH_LETTER_NAMES[ch] ?? "").join(""),
     );
+  }
+
+  const versionMatch = /^v(\d+(?:\.\d+)?)$/iu.exec(toAsciiDigits(word));
+  if (versionMatch) {
+    return finalizeSpokenThai(`วี${prepareHeroVoiceSpeechText(versionMatch[1])}`);
   }
 
   const prepared = prepareHeroVoiceSpeechText(word);
@@ -227,7 +448,38 @@ function expandSingleLatinOrMixedWord(word: string): string {
   const loanword = COMMON_ENGLISH_LOANWORD_READINGS[lower];
   if (loanword) return finalizeSpokenThai(loanword);
 
+  if (lower.endsWith("s") && lower.length >= 4) {
+    const singular = lower.slice(0, -1);
+    const singularHit =
+      SINGLE_WORD_PRONUNCIATIONS.get(singular) ?? COMMON_ENGLISH_LOANWORD_READINGS[singular];
+    if (singularHit) return finalizeSpokenThai(singularHit);
+  }
+
   return "";
+}
+
+function expandSingleLatinOrMixedWord(word: string): string {
+  const direct = expandAtomicLatinWord(word);
+  if (direct) return direct;
+
+  // Mixed Thai/Latin/digit compound (e.g. `ขายOnline`, `ทำContent`, `3xเร็วขึ้น`, `GenZ`):
+  // split on script boundaries and join only if every piece resolves cleanly.
+  const runs = toAsciiDigits(word).match(/[\u0E00-\u0E7F]+|[A-Za-z]+|\d[\d,]*(?:\.\d+)?/gu);
+  if (!runs || runs.length < 2) return "";
+  const parts: string[] = [];
+  for (const run of runs) {
+    let spoken = "";
+    if (/^[\u0E00-\u0E7F]+$/u.test(run)) {
+      spoken = finalizeSpokenThai(run);
+    } else if (/^\d/u.test(run)) {
+      spoken = finalizeSpokenThai(prepareHeroVoiceSpeechText(run));
+    } else {
+      spoken = expandAtomicLatinWord(run);
+    }
+    if (!spoken) return "";
+    parts.push(spoken);
+  }
+  return parts.join("");
 }
 
 /**
@@ -360,7 +612,7 @@ export function buildSpokenSpansForAcousticAlignment(
             } else {
               const isRangeSecondNumber = prev !== undefined
                 && isNumericToken(prev.word)
-                && /^(?:\s*[–—]\s*|\s+-\s+)$/u.test(gapBefore);
+                && /^(?:\s*[–—]\s*|\s*-\s*)$/u.test(gapBefore);
               const currencyMatch = /([+-]?)\s*([฿$€£])\s*$/u.exec(gapBefore);
               const signedMatch = !isRangeSecondNumber && !currencyMatch
                 ? /(?:^|[\s([{"'])([+-])$/u.exec(gapBefore)
