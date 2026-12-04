@@ -1210,7 +1210,7 @@ async function main(): Promise<void> {
     "utf8",
   );
   const adminPageSource = readFileSync(
-    join(REPO_ROOT, "src", "app", "(dashboard)", "admin", "page.tsx"),
+    join(REPO_ROOT, "src", "app", "(dashboard)", "admin", "storage", "page.tsx"),
     "utf8",
   );
   assert.equal(

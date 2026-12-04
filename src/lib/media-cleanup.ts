@@ -152,6 +152,38 @@ export class MediaCleanupPlanningError extends Error {
 
 const RENDER_PREFIXES = ["/api/renders/", "/renders/"];
 const STOCK_PREFIXES = ["/api/stocks/", "/stocks/"];
+
+/**
+ * Maximum recursive object/array/JSON nesting depth traversed when extracting
+ * canonical media references from persisted JSON payloads.
+ *
+ * Motion B-Roll snapshots reach depth 10–12
+ * (`outputJson.editSnapshot.preview.config.bgVideos[].motionTemplate.props.items[].<field>`,
+ * plus +1 when a nested stringified JSON field is parsed recursively in `collectRefs`).
+ * A ceiling of 20 preserves fail-closed DoS/runaway-nesting protection while leaving
+ * comfortable headroom for nested editor/template configs.
+ */
+export const MAX_MEDIA_REFERENCE_DEPTH = 20;
+
+/**
+ * Zero-byte compatibility/normalization sidecar marker suffixes written next to
+ * stock clips under `stocks/`.
+ */
+export const STOCK_SIDECAR_MARKER_SUFFIXES = [".normalized", ".fast-compat"] as const;
+
+export function isStockSidecarMarkerFilename(filename: string): boolean {
+  return STOCK_SIDECAR_MARKER_SUFFIXES.some((suffix) => filename.endsWith(suffix));
+}
+
+export function stripStockSidecarMarkerSuffix(filename: string): string | null {
+  for (const suffix of STOCK_SIDECAR_MARKER_SUFFIXES) {
+    if (filename.endsWith(suffix) && filename.length > suffix.length) {
+      return filename.slice(0, -suffix.length);
+    }
+  }
+  return null;
+}
+
 const TMP_PATTERNS = [
   "remotion-webpack-bundle-",
   "react-motion-render",
@@ -380,7 +412,7 @@ export function collectCanonicalMediaRefs(
   roots: MediaRootPaths = mediaRootPaths(),
   depth = 0,
 ): CanonicalMediaRefCollection {
-  if (depth > 8) return { refs: [], errors: ["media_reference_depth_exceeded"] };
+  if (depth > MAX_MEDIA_REFERENCE_DEPTH) return { refs: [], errors: ["media_reference_depth_exceeded"] };
   if (value == null) return { refs: [], errors: [] };
 
   if (typeof value === "string") {
@@ -408,7 +440,11 @@ export function collectCanonicalMediaRefs(
 function addProtected(refs: Record<MediaArea, Set<string>>, area: MediaArea, filename: string) {
   if (!filename || filename === "." || filename === "..") return;
   refs[area].add(filename);
-  if (area === "stocks") refs[area].add(`${filename}.normalized`);
+  if (area === "stocks" && !isStockSidecarMarkerFilename(filename)) {
+    for (const suffix of STOCK_SIDECAR_MARKER_SUFFIXES) {
+      refs[area].add(`${filename}${suffix}`);
+    }
+  }
   if (area === "renders") {
     for (const previewFilename of lowResPreviewFilenamesForRender(filename)) refs[area].add(previewFilename);
   }
@@ -420,7 +456,7 @@ function collectRefs(
   roots: MediaRootPaths,
   depth = 0,
 ): number {
-  if (depth > 8) return 1;
+  if (depth > MAX_MEDIA_REFERENCE_DEPTH) return 1;
   if (value == null) return 0;
 
   if (typeof value === "string") {
@@ -484,8 +520,9 @@ async function buildProtectedRefs(
 
 function isProtected(filename: string, protectedSet: Set<string>): boolean {
   if (protectedSet.has(filename)) return true;
-  if (filename.endsWith(".normalized")) {
-    return protectedSet.has(filename.slice(0, -".normalized".length));
+  const sourceFilename = stripStockSidecarMarkerSuffix(filename);
+  if (sourceFilename) {
+    return protectedSet.has(sourceFilename);
   }
   return false;
 }
@@ -741,9 +778,13 @@ function totalBucket(files: ScannedMediaFile[]): CleanupBucket {
 }
 
 function derivedSourceKey(key: MediaKey, graph: MediaGraph): MediaKey | undefined {
-  if (key.startsWith("stocks/") && key.endsWith(".normalized")) {
-    const sourceKey = key.slice(0, -".normalized".length) as MediaKey;
-    return graph.refs.has(sourceKey) ? sourceKey : undefined;
+  if (key.startsWith("stocks/")) {
+    const filename = key.slice("stocks/".length);
+    const sourceFilename = stripStockSidecarMarkerSuffix(filename);
+    if (sourceFilename) {
+      const sourceKey = `stocks/${sourceFilename}` as MediaKey;
+      return graph.refs.has(sourceKey) ? sourceKey : undefined;
+    }
   }
   if (key.startsWith("renders/")) {
     const filename = key.slice("renders/".length);
