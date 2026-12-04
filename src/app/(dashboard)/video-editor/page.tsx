@@ -43,6 +43,10 @@ import { ActiveCaptionOverlay } from "./_components/ActiveCaptionOverlay";
 import { playbackTime } from "./_lib/playback-time";
 import { findActiveCaptionIdx } from "./_lib/find-active-caption";
 import { trackEvent } from "@/lib/client-telemetry";
+import {
+  formatSubtitleCardDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 import { startPlayback } from "@/lib/media-playback";
 import { useVideoPlaybackTelemetry } from "@/lib/use-video-playback-telemetry";
 import { boundWordsForSplit } from "@/lib/transcribe-timeline";
@@ -3240,10 +3244,12 @@ function LegacyVideoEditorPage() {
       const durMs = Math.max(audioDurMs, lastCapMs, 1000);
       const durationInFrames = Math.max(Math.round(durMs / 1000 * fps), fps);
       let frameCursor = 0;
-      const keywordPopups = currentCaps.flatMap(c => {
+      const rawKeywordPopups = currentCaps.flatMap(c => {
         if (frameCursor >= durationInFrames) return [];
+        const displayText = formatSubtitleCardDisplayText(c.text, subFontSize);
+        if (!displayText) return [];
         const popup = {
-          text: c.text,
+          text: displayText,
           start: Math.round(c.startMs / 1000 * fps),
           end: Math.round(c.endMs / 1000 * fps),
           tag: c.tag ?? "body",
@@ -3260,6 +3266,7 @@ function LegacyVideoEditorPage() {
         frameCursor = end;
         return [{ ...popup, start, end }];
       });
+      const keywordPopups = smoothFlashPopupTimings(rawKeywordPopups, durationInFrames, fps);
       const subtitleOverlayConfig = {
         videoUrl: baseVideo,
         keywordPopups,

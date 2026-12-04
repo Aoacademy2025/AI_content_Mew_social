@@ -1,4 +1,9 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
+import {
+  formatSubtitleCardDisplayText,
+  sanitizeSubtitleDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
@@ -361,11 +366,13 @@ export function buildV2BurnConfig(
   const timedWords = Array.isArray(words) ? words : [];
   const rawPopups = layers.subtitles ? captions.flatMap((c, idx) => {
     if (frameCursor >= durationInFrames) return [];
+    const displayText = formatSubtitleCardDisplayText(c.text, cfg.fontSize);
+    if (!displayText) return [];
     const ov = overrides[idx] ?? {};
     const textColor = ov.textColor ?? cfg.textColor;
     const accentColor = ov.accentColor ?? cfg.accentColor;
     const popup = {
-      text: c.text,
+      text: displayText,
       start: Math.round((c.startMs / 1000) * fps),
       end: Math.round((c.endMs / 1000) * fps),
       tag: c.tag ?? "body",
@@ -381,14 +388,17 @@ export function buildV2BurnConfig(
     const end = Math.min(Math.max(popup.end, start + 1), durationInFrames);
     frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
-      captionText: c.text,
+      captionText: displayText,
       startMs: c.startMs,
       endMs: c.endMs,
       startFrame: start,
       endFrame: end,
       fps,
       timedWords,
-    });
+    }).map((w) => ({
+      ...w,
+      word: sanitizeSubtitleDisplayText(w.word) || w.word,
+    }));
     return [{
       ...popup,
       start,
@@ -396,9 +406,10 @@ export function buildV2BurnConfig(
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
     }];
   }) : [];
-  const keywordPopups = rawPopups.map((popup, idx) => {
-    const prev = idx > 0 ? rawPopups[idx - 1] : undefined;
-    const next = idx + 1 < rawPopups.length ? rawPopups[idx + 1] : undefined;
+  const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
+  const keywordPopups = smoothedPopups.map((popup, idx) => {
+    const prev = idx > 0 ? smoothedPopups[idx - 1] : undefined;
+    const next = idx + 1 < smoothedPopups.length ? smoothedPopups[idx + 1] : undefined;
     const contiguousPrev = prev ? popup.start - prev.end <= 2 : false;
     const contiguousNext = next ? next.start - popup.end <= 2 : false;
     return {
