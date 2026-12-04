@@ -43,6 +43,10 @@ import { ActiveCaptionOverlay } from "./_components/ActiveCaptionOverlay";
 import { playbackTime } from "./_lib/playback-time";
 import { findActiveCaptionIdx } from "./_lib/find-active-caption";
 import { trackEvent } from "@/lib/client-telemetry";
+import {
+  formatSubtitleCardDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 import { startPlayback } from "@/lib/media-playback";
 import { useVideoPlaybackTelemetry } from "@/lib/use-video-playback-telemetry";
 import { boundWordsForSplit } from "@/lib/transcribe-timeline";
@@ -50,7 +54,7 @@ import { captionsFromSpokenScript, captionsFromTtsTiming } from "./_components/t
 import { setDynamicLoanwords } from "@/lib/thai-loanwords";
 import { setDynamicCompounds } from "@/lib/thai-compounds";
 import { targetCadenceSec } from "@/lib/broll-even-split";
-import { buildBrollWindows } from "@/lib/broll-windows";
+import { buildBrollWindows, buildPacedAutoBrollWindows } from "@/lib/broll-windows";
 import { planCutaway } from "@/lib/cutaway-plan";
 import { HEYGEN_GEN_FRAMING } from "@/lib/avatar-gen-framing";
 import { shouldApplyLoadedPreset, avatarGenSignature, nextAvatarAction } from "@/lib/avatar-flow";
@@ -1451,14 +1455,26 @@ function LegacyVideoEditorPage() {
       // caption gets its own visual moment — otherwise the LLM-split script ignores audio pacing.
       // Falls back to line-split for first run before transcribe.
       const existingCaps = captionsRef.current ?? [];
-      // WINDOW MODE: group captions into ~3–4s windows; extract ONE keyword per window
-      // (from the window's combined text) so each window's b-roll relates to its content.
+      // WINDOW MODE: group captions into ~2.5–4.5s paced windows for automatic stock/AutoMix
+      // (and preserve raw cadence for explicit manual counts or paid AI-only runs); extract ONE
+      // keyword per window so each window's b-roll relates to its content.
+      const windowCapsInput = existingCaps.map(c => ({ startMs: c.startMs, endMs: c.endMs, text: c.text }));
+      const useAutoPacedWindows =
+        targetClipCount === 0
+        && stockSource !== "kie-image"
+        && stockSource !== "none";
       const windows = BROLL_WINDOW_MODE && existingCaps.length > 0
-        ? buildBrollWindows(
-            existingCaps.map(c => ({ startMs: c.startMs, endMs: c.endMs, text: c.text })),
-            BROLL_WINDOW_SEC,
-            pipe.current.audioDurationMs,
-          )
+        ? (useAutoPacedWindows
+            ? buildPacedAutoBrollWindows(
+                windowCapsInput,
+                BROLL_WINDOW_SEC,
+                pipe.current.audioDurationMs,
+              )
+            : buildBrollWindows(
+                windowCapsInput,
+                BROLL_WINDOW_SEC,
+                pipe.current.audioDurationMs,
+              ))
         : [];
       pipe.current.brollWindows = windows.length > 0 ? windows : undefined;
       const sc = windows.length > 0
@@ -1497,13 +1513,18 @@ function LegacyVideoEditorPage() {
       if (kws.length === 0) {
         throw new Error("ไม่สามารถดึง keywords ได้ กรุณาตรวจสอบ Gemini API Key หรือโควต้า Google");
       }
-      // WINDOW MODE: keep keywords and windows strictly 1:1 (extract-keywords returns
-      // ~1/scene; guard so fetch count and window placement stay aligned).
+      // WINDOW MODE: keep keywords and windows strictly 1:1 without truncating windows
+      // (truncating brollWindows left an uncovered tail at the end of the timeline).
       if (windows.length > 0 && kws.length !== windows.length) {
-        const m = Math.min(kws.length, windows.length);
-        pipe.current.brollWindows = windows.slice(0, m);
-        kws.length = m;
-        console.log(`[runKeywords] window-mode: aligned keywords↔windows to ${m}`);
+        if (kws.length > windows.length) {
+          kws.length = windows.length;
+        } else {
+          const baseLen = kws.length;
+          for (let i = baseLen; i < windows.length; i += 1) {
+            kws.push(kws[i % baseLen]!);
+          }
+        }
+        console.log(`[runKeywords] window-mode: aligned keywords↔windows to ${windows.length}`);
       }
       pipe.current.keywords = kws;
       pipe.current.keywordAlternatives = data.keywordAlternatives ?? [];
@@ -3240,10 +3261,12 @@ function LegacyVideoEditorPage() {
       const durMs = Math.max(audioDurMs, lastCapMs, 1000);
       const durationInFrames = Math.max(Math.round(durMs / 1000 * fps), fps);
       let frameCursor = 0;
-      const keywordPopups = currentCaps.flatMap(c => {
+      const rawKeywordPopups = currentCaps.flatMap(c => {
         if (frameCursor >= durationInFrames) return [];
+        const displayText = formatSubtitleCardDisplayText(c.text, subFontSize);
+        if (!displayText) return [];
         const popup = {
-          text: c.text,
+          text: displayText,
           start: Math.round(c.startMs / 1000 * fps),
           end: Math.round(c.endMs / 1000 * fps),
           tag: c.tag ?? "body",
@@ -3260,6 +3283,7 @@ function LegacyVideoEditorPage() {
         frameCursor = end;
         return [{ ...popup, start, end }];
       });
+      const keywordPopups = smoothFlashPopupTimings(rawKeywordPopups, durationInFrames, fps);
       const subtitleOverlayConfig = {
         videoUrl: baseVideo,
         keywordPopups,

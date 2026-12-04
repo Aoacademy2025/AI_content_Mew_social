@@ -1,4 +1,9 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
+import {
+  formatSubtitleCardDisplayText,
+  sanitizeSubtitleDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
@@ -361,11 +366,15 @@ export function buildV2BurnConfig(
   const timedWords = Array.isArray(words) ? words : [];
   const visibleCaptions = layers.subtitles
     ? captions
-        .map((c, idx) => ({ c, idx }))
-        .filter(({ c }) => typeof c.text === "string" && c.text.trim().length > 0)
+        .map((c, idx) => ({
+          c,
+          idx,
+          displayText: typeof c.text === "string" ? formatSubtitleCardDisplayText(c.text, cfg.fontSize) : "",
+        }))
+        .filter(({ displayText }) => displayText.length > 0)
     : [];
   const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
-  const rawPopups = visibleCaptions.flatMap(({ c, idx }, visibleIdx) => {
+  const rawPopups = visibleCaptions.flatMap(({ c, idx, displayText }, visibleIdx) => {
     if (frameCursor >= durationInFrames) return [];
     const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
     const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
@@ -374,7 +383,7 @@ export function buildV2BurnConfig(
     const textColor = ov.textColor ?? cfg.textColor;
     const accentColor = ov.accentColor ?? cfg.accentColor;
     const popup = {
-      text: c.text,
+      text: displayText,
       start: Math.round((c.startMs / 1000) * fps),
       end: Math.round((c.endMs / 1000) * fps),
       tag: c.tag ?? "body",
@@ -390,14 +399,17 @@ export function buildV2BurnConfig(
     const end = Math.min(Math.max(popup.end, start + 1), maxEnd);
     frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
-      captionText: c.text,
+      captionText: displayText,
       startMs: c.startMs,
       endMs: c.endMs,
       startFrame: start,
       endFrame: end,
       fps,
       timedWords,
-    });
+    }).map((w) => ({
+      ...w,
+      word: sanitizeSubtitleDisplayText(w.word) || w.word,
+    }));
     return [{
       ...popup,
       start,
@@ -405,9 +417,10 @@ export function buildV2BurnConfig(
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
     }];
   });
-  const keywordPopups = rawPopups.map((popup, idx) => {
-    const prev = idx > 0 ? rawPopups[idx - 1] : undefined;
-    const next = idx + 1 < rawPopups.length ? rawPopups[idx + 1] : undefined;
+  const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
+  const keywordPopups = smoothedPopups.map((popup, idx) => {
+    const prev = idx > 0 ? smoothedPopups[idx - 1] : undefined;
+    const next = idx + 1 < smoothedPopups.length ? smoothedPopups[idx + 1] : undefined;
     const contiguousPrev = prev ? popup.start - prev.end <= 2 : false;
     const contiguousNext = next ? next.start - popup.end <= 2 : false;
     return {

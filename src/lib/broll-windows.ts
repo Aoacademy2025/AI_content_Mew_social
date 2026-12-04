@@ -356,23 +356,450 @@ export function capFillYourselfBrollWindows(
   return result;
 }
 
+export const AUTO_BROLL_MIN_WINDOW_MS = 2_500;
 export const AUTO_BROLL_MAX_WINDOW_MS = 4_500;
 export const AUTO_BROLL_SPLIT_THRESHOLD_MS = 5_500;
 
 /**
- * HERO-126 / HERO-67: cap automatic free Stock / AutoMix B-roll windows at `4,500ms`
- * whenever a window stagnates past `AUTO_BROLL_SPLIT_THRESHOLD_MS` (`5,500ms`, giving
- * natural `4.5s–5.4s` sentence-aligned windows a 1s hysteresis band so they are never
- * chopped into `<2.75s` mid-caption strobe cuts, while every stagnant `>5.5s` window is
- * split into `<= 4,500ms` pieces). Scaled up when a slower Style Pack `cadenceMultiplier > 1`
- * is pinned (`slow = 1.6 -> 7,200ms` target / `8,800ms` trigger).
+ * Choose piece count `k` inside `[ceil(span / maxMs), floor(span / minMs)]` that maximizes
+ * the safety margin from `[minMs, maxMs]` (centered around `(minMs + maxMs) / 2`, breaking
+ * ties toward the higher cut count so e.g. `8.4s` splits into `2.8s + 2.8s + 2.8s` rather
+ * than `4.2s + 4.2s`, while `7.5s` splits into `3.75s + 3.75s` instead of razor-thin `2.5s`).
+ */
+export function chooseBalancedBrollSplitCount(
+  spanMs: number,
+  minMs: number = AUTO_BROLL_MIN_WINDOW_MS,
+  maxMs: number = AUTO_BROLL_MAX_WINDOW_MS,
+): number {
+  if (!Number.isFinite(spanMs) || spanMs <= maxMs) return 1;
+  const safeMax = Number.isFinite(maxMs) && maxMs > 0 ? maxMs : AUTO_BROLL_MAX_WINDOW_MS;
+  const safeMin = Number.isFinite(minMs) && minMs > 0 ? Math.min(minMs, safeMax) : AUTO_BROLL_MIN_WINDOW_MS;
+  const minPieces = Math.max(2, Math.ceil(spanMs / safeMax));
+  const maxPieces = Math.max(minPieces, Math.floor(spanMs / safeMin));
+  let bestK = minPieces;
+  let bestMargin = -Infinity;
+  for (let k = minPieces; k <= maxPieces; k += 1) {
+    const piece = spanMs / k;
+    const margin = Math.min(piece - safeMin, safeMax - piece);
+    if (margin > bestMargin + 1e-6 || (Math.abs(margin - bestMargin) <= 1e-6 && k > bestK)) {
+      bestMargin = margin;
+      bestK = k;
+    }
+  }
+  return bestK;
+}
+
+/**
+ * Whole-ms interior cut boundaries for one span `[startMs, endMs]` split into `pieceCount`
+ * pieces where EVERY resulting piece strictly satisfies `minMs <= dur <= maxMs`.
+ * Interior cuts snap to a nearby caption boundary within `snapToleranceMs` ONLY when the snap
+ * preserves `[minMs, maxMs]` for both the closed piece and the remaining pieces.
+ */
+function splitBalancedWindowBoundaries(
+  startMs: number,
+  endMs: number,
+  pieceCount: number,
+  boundaryCandidates: number[],
+  minMs: number,
+  maxMs: number,
+  snapToleranceMs: number,
+): number[] {
+  const span = endMs - startMs;
+  if (pieceCount <= 1) return [startMs, endMs];
+  const avgPiece = span / pieceCount;
+  // Leave a small 50ms cushion against 30fps frame-quantization drift whenever there is room.
+  const snapMin = avgPiece >= minMs + 100 ? minMs + 50 : minMs;
+  const snapMax = avgPiece <= maxMs - 100 ? maxMs - 50 : maxMs;
+
+  const nominals: number[] = [];
+  for (let k = 1; k < pieceCount; k += 1) {
+    nominals.push(Math.round(startMs + (span * k) / pieceCount));
+  }
+
+  const boundaries = [startMs];
+  for (let k = 0; k < nominals.length; k += 1) {
+    const nominal = nominals[k]!;
+    const previous = boundaries[boundaries.length - 1]!;
+    const remainingPieces = pieceCount - 1 - k;
+    const minCut = Math.max(previous + minMs, endMs - remainingPieces * maxMs);
+    const maxCut = Math.min(previous + maxMs, endMs - remainingPieces * minMs);
+    const clampedNominal = Math.max(minCut, Math.min(maxCut, nominal));
+
+    const nextNominalOrEnd = k + 1 < nominals.length ? nominals[k + 1]! : endMs;
+    const snapped = snapToleranceMs > 0
+      ? nearestBoundaryWithin(boundaryCandidates, clampedNominal, snapToleranceMs)
+      : null;
+    const canSnap = snapped !== null
+      && snapped >= Math.max(minCut, previous + snapMin)
+      && snapped <= Math.min(maxCut, previous + snapMax)
+      && endMs - snapped >= remainingPieces * snapMin
+      && endMs - snapped <= remainingPieces * snapMax
+      && nextNominalOrEnd - snapped >= snapMin
+      && nextNominalOrEnd - snapped <= snapMax;
+
+    const chosen = canSnap ? Math.round(snapped as number) : Math.round(clampedNominal);
+    boundaries.push(Math.max(previous + 1, Math.min(endMs - 1, chosen)));
+  }
+  boundaries.push(endMs);
+  return boundaries;
+}
+
+function windowCaptionFieldsForSpan(
+  filteredCaptions: BrollWindowCaption[],
+  fallbackWindows: BrollWindow[],
+  startMs: number,
+  endMs: number,
+): Pick<BrollWindow, "captionStartIdx" | "captionEndIdx" | "text"> {
+  let firstIdx: number | null = null;
+  let lastIdx: number | null = null;
+  for (let idx = 0; idx < filteredCaptions.length; idx += 1) {
+    const caption = filteredCaptions[idx]!;
+    if (caption.endMs > startMs && caption.startMs < endMs) {
+      if (firstIdx === null) firstIdx = idx;
+      lastIdx = idx;
+    }
+  }
+  if (firstIdx !== null && lastIdx !== null) {
+    return {
+      captionStartIdx: firstIdx,
+      captionEndIdx: lastIdx,
+      text: joinCaptionText(filteredCaptions.slice(firstIdx, lastIdx + 1)),
+    };
+  }
+
+  // Pure pause / silence span: inherit from the overlapping or nearest parent window.
+  const midpoint = (startMs + endMs) / 2;
+  const overlapping = fallbackWindows.filter((w) => w.endMs > startMs && w.startMs < endMs);
+  if (overlapping.length > 0) {
+    return {
+      captionStartIdx: overlapping[0]!.captionStartIdx,
+      captionEndIdx: overlapping[overlapping.length - 1]!.captionEndIdx,
+      text: overlapping.map((w) => w.text.trim()).filter(Boolean).join(" ") || overlapping[0]!.text,
+    };
+  }
+  if (fallbackWindows.length > 0) {
+    const nearest = fallbackWindows.reduce((best, candidate) => {
+      const bestDist = Math.abs((best.startMs + best.endMs) / 2 - midpoint);
+      const candDist = Math.abs((candidate.startMs + candidate.endMs) / 2 - midpoint);
+      return candDist < bestDist ? candidate : best;
+    });
+    return {
+      captionStartIdx: nearest.captionStartIdx,
+      captionEndIdx: nearest.captionEndIdx,
+      text: nearest.text,
+    };
+  }
+  return { captionStartIdx: 0, captionEndIdx: 0, text: "" };
+}
+
+/**
+ * HERO-156: Rebalance automatic Stock / AutoMix B-roll windows into the target pacing
+ * band (`2.5–4.5s/shot` by default, scaled by `cadenceMultiplier > 1` for slower Style Packs):
+ *
+ * 1. Short tail / orphan windows (`< minMs`): merges into a neighboring window when the
+ *    merged span stays `<= maxMs`, or rebalances the pair/group evenly into `[minMs, maxMs]`
+ *    (e.g., `4.0s + 1.4s` -> `2.7s + 2.7s`, `4.0s + 1.2s` -> `2.6s + 2.6s`).
+ * 2. Over-long single-shot windows (`> maxMs`): splits `>= 2 * minMs` spans evenly into
+ *    `[minMs, maxMs]` pieces (e.g., `6.0s` -> `3.0s + 3.0s`, `8.4s` -> `2.8s + 2.8s + 2.8s`),
+ *    and combines `(maxMs, 2 * minMs)` spans (e.g. `4.8s`) with a neighbor before splitting
+ *    so EVERY emitted window lands strictly inside `[minMs, maxMs]` whenever `totalSpan >= 2 * minMs`.
+ * 3. Preserves exact whole-ms contiguous tiling `[timelineStart, timelineEnd]` and scopes each
+ *    window's `captionStartIdx`, `captionEndIdx`, and `text` to its overlapping captions.
+ */
+export function rebalanceAutoBrollWindows(
+  windows: BrollWindow[],
+  captions: BrollWindowCaption[],
+  options?: {
+    minWindowMs?: number;
+    maxWindowMs?: number;
+    cadenceMultiplier?: number;
+    snapToleranceMs?: number;
+  },
+): BrollWindow[] {
+  if (!Array.isArray(windows) || windows.length === 0) return windows ?? [];
+  const validWindows = windows
+    .filter((w) => w && Number.isFinite(w.startMs) && Number.isFinite(w.endMs) && w.endMs > w.startMs)
+    .map((w) => ({
+      ...w,
+      startMs: Math.round(w.startMs),
+      endMs: Math.round(w.endMs),
+    }));
+  if (validWindows.length === 0) return [];
+
+  const baseMax = options?.maxWindowMs && options.maxWindowMs > 0
+    ? Math.round(options.maxWindowMs)
+    : AUTO_BROLL_MAX_WINDOW_MS;
+  const multiplier = options?.cadenceMultiplier && options.cadenceMultiplier > 1
+    ? options.cadenceMultiplier
+    : 1;
+  const maxMs = multiplier > 1
+    ? Math.min(10_000, Math.round(baseMax * multiplier))
+    : baseMax;
+  const baseMin = options?.minWindowMs && options.minWindowMs > 0
+    ? Math.round(options.minWindowMs)
+    : AUTO_BROLL_MIN_WINDOW_MS;
+  const minMs = Math.min(baseMin, maxMs);
+  const snapToleranceMs = options?.snapToleranceMs !== undefined && Number.isFinite(options.snapToleranceMs)
+    ? Math.max(0, Math.round(options.snapToleranceMs))
+    : FILL_YOURSELF_SNAP_TOLERANCE_MS;
+
+  const filteredCaptions = validFillYourselfCaptions(captions);
+  const boundaryCandidates = filteredCaptions.flatMap((c) => [Math.round(c.startMs), Math.round(c.endMs)]);
+
+  // Ensure exact contiguous whole-ms spans from timelineStart to timelineEnd.
+  const timelineStart = validWindows[0]!.startMs;
+  const timelineEnd = validWindows.reduce((latest, w) => Math.max(latest, w.endMs), timelineStart);
+  const totalSpan = timelineEnd - timelineStart;
+  if (totalSpan <= 0) return [];
+
+  const toWindows = (spans: Array<{ startMs: number; endMs: number }>): BrollWindow[] =>
+    spans.map((span) => ({
+      startMs: span.startMs,
+      endMs: span.endMs,
+      ...windowCaptionFieldsForSpan(filteredCaptions, validWindows, span.startMs, span.endMs),
+    }));
+
+  // Total clip shorter than 2 * minMs cannot be split into >= 2 pieces >= minMs.
+  if (totalSpan <= maxMs || totalSpan < minMs * 2) {
+    return toWindows([{ startMs: timelineStart, endMs: timelineEnd }]);
+  }
+
+  let spans: Array<{ startMs: number; endMs: number }> = [];
+  let cursor = timelineStart;
+  for (let idx = 0; idx < validWindows.length; idx += 1) {
+    const win = validWindows[idx]!;
+    const endMs = idx === validWindows.length - 1
+      ? timelineEnd
+      : Math.max(cursor + 1, Math.min(timelineEnd, win.endMs));
+    if (endMs > cursor) {
+      spans.push({ startMs: cursor, endMs });
+      cursor = endMs;
+    }
+  }
+  if (spans.length === 0) {
+    return toWindows([{ startMs: timelineStart, endMs: timelineEnd }]);
+  }
+  spans[spans.length - 1]!.endMs = timelineEnd;
+
+  const splitRange = (startMs: number, endMs: number): Array<{ startMs: number; endMs: number }> => {
+    const span = endMs - startMs;
+    if (span <= maxMs || span < minMs * 2) {
+      return [{ startMs, endMs }];
+    }
+    const pieceCount = chooseBalancedBrollSplitCount(span, minMs, maxMs);
+    const boundaries = splitBalancedWindowBoundaries(
+      startMs,
+      endMs,
+      pieceCount,
+      boundaryCandidates,
+      minMs,
+      maxMs,
+      snapToleranceMs,
+    );
+    const out: Array<{ startMs: number; endMs: number }> = [];
+    for (let p = 0; p < boundaries.length - 1; p += 1) {
+      out.push({ startMs: boundaries[p]!, endMs: boundaries[p + 1]! });
+    }
+    return out;
+  };
+
+  // Pass 1: Eliminate every short window (< minMs) by merging into a neighbor when <= maxMs,
+  // or rebalancing the combined pair/group evenly into [minMs, maxMs].
+  let guard = 0;
+  const maxPasses = spans.length * 4 + 16;
+  while (spans.length > 1 && guard < maxPasses) {
+    guard += 1;
+    const shortIdx = spans.findIndex((s) => s.endMs - s.startMs < minMs);
+    if (shortIdx === -1) break;
+
+    const curr = spans[shortIdx]!;
+    const currDur = curr.endMs - curr.startMs;
+    const hasLeft = shortIdx > 0;
+    const hasRight = shortIdx < spans.length - 1;
+    const leftDur = hasLeft ? spans[shortIdx - 1]!.endMs - spans[shortIdx - 1]!.startMs : Infinity;
+    const rightDur = hasRight ? spans[shortIdx + 1]!.endMs - spans[shortIdx + 1]!.startMs : Infinity;
+
+    const canMergeLeft = hasLeft && leftDur + currDur <= maxMs;
+    const canMergeRight = hasRight && currDur + rightDur <= maxMs;
+    if (canMergeLeft || canMergeRight) {
+      const mergeWithLeft = canMergeLeft && (!canMergeRight || leftDur <= rightDur);
+      if (mergeWithLeft) {
+        spans[shortIdx - 1] = { startMs: spans[shortIdx - 1]!.startMs, endMs: curr.endMs };
+        spans.splice(shortIdx, 1);
+      } else {
+        spans[shortIdx + 1] = { startMs: curr.startMs, endMs: spans[shortIdx + 1]!.endMs };
+        spans.splice(shortIdx, 1);
+      }
+      continue;
+    }
+
+    // Cannot simply merge <= maxMs — expand around shortIdx until combined span is
+    // either <= maxMs or >= 2 * minMs (always reachable since totalSpan >= 2 * minMs).
+    let lo = shortIdx;
+    let hi = shortIdx;
+    while (lo > 0 || hi < spans.length - 1) {
+      const preferLeft = lo > 0 && (
+        hi === spans.length - 1
+        || (spans[lo - 1]!.endMs - spans[lo - 1]!.startMs) <= (spans[hi + 1]!.endMs - spans[hi + 1]!.startMs)
+      );
+      if (preferLeft) lo -= 1;
+      else hi += 1;
+      const combined = spans[hi]!.endMs - spans[lo]!.startMs;
+      if (combined <= maxMs || combined >= minMs * 2) break;
+    }
+    const replacement = splitRange(spans[lo]!.startMs, spans[hi]!.endMs);
+    spans.splice(lo, hi - lo + 1, ...replacement);
+  }
+
+  // Pass 2: Eliminate every over-long window (> maxMs).
+  let i = 0;
+  let splitGuard = 0;
+  const maxSplitGuard = spans.length * 4 + 32;
+  while (i < spans.length && splitGuard < maxSplitGuard) {
+    splitGuard += 1;
+    const curr = spans[i]!;
+    const dur = curr.endMs - curr.startMs;
+    if (dur <= maxMs) {
+      i += 1;
+      continue;
+    }
+    if (dur >= minMs * 2) {
+      const replacement = splitRange(curr.startMs, curr.endMs);
+      spans.splice(i, 1, ...replacement);
+      i += replacement.length;
+      continue;
+    }
+    // dur is in (maxMs, 2 * minMs), e.g. 4.6s–4.99s: combine with adjacent neighbor
+    // (combined is guaranteed >= 4.5s + 2.5s = 7.0s >= 2 * minMs) and split evenly.
+    if (spans.length === 1) {
+      i += 1;
+      continue;
+    }
+    const hasLeft = i > 0;
+    const hasRight = i < spans.length - 1;
+    const leftDur = hasLeft ? spans[i - 1]!.endMs - spans[i - 1]!.startMs : Infinity;
+    const rightDur = hasRight ? spans[i + 1]!.endMs - spans[i + 1]!.startMs : Infinity;
+    const useLeft = hasLeft && (!hasRight || leftDur <= rightDur);
+    const lo = useLeft ? i - 1 : i;
+    const hi = useLeft ? i : i + 1;
+    const replacement = splitRange(spans[lo]!.startMs, spans[hi]!.endMs);
+    spans.splice(lo, hi - lo + 1, ...replacement);
+    i = lo + replacement.length;
+  }
+
+  return toWindows(spans);
+}
+
+/**
+ * HERO-156: Build caption-aligned automatic B-roll windows directly targeting the
+ * `[minWindowMs, maxWindowMs]` pacing window (`2.5–4.5s/shot`), stopping on a caption
+ * boundary BEFORE overshooting `maxWindowMs` whenever the accumulated window already meets
+ * `minWindowMs`, then finalizing with `rebalanceAutoBrollWindows` to eliminate any short
+ * tails/orphans or single long captions/pauses.
+ */
+export function buildPacedAutoBrollWindows(
+  captions: BrollWindowCaption[],
+  cadenceSec: number,
+  audioEndMs?: number,
+  options?: {
+    minWindowMs?: number;
+    maxWindowMs?: number;
+    cadenceMultiplier?: number;
+    snapToleranceMs?: number;
+  },
+): BrollWindow[] {
+  const caps = validFillYourselfCaptions(captions);
+  if (caps.length === 0) return [];
+
+  const baseCadenceSec = cadenceSec > 0 ? cadenceSec : 4;
+  const multiplier = options?.cadenceMultiplier;
+  const effectiveCadenceSec = multiplier && multiplier > 0
+    ? Math.min(10, Math.max(2, baseCadenceSec * multiplier))
+    : baseCadenceSec;
+  const baseMax = options?.maxWindowMs && options.maxWindowMs > 0
+    ? Math.round(options.maxWindowMs)
+    : AUTO_BROLL_MAX_WINDOW_MS;
+  const slowScale = multiplier && multiplier > 1 ? multiplier : 1;
+  const maxMs = slowScale > 1 ? Math.min(10_000, Math.round(baseMax * slowScale)) : baseMax;
+  const baseMin = options?.minWindowMs && options.minWindowMs > 0
+    ? Math.round(options.minWindowMs)
+    : AUTO_BROLL_MIN_WINDOW_MS;
+  const minMs = Math.min(baseMin, maxMs);
+  const targetMs = Math.min(maxMs, Math.max(minMs, Math.round(effectiveCadenceSec * 1000)));
+
+  const windows: BrollWindow[] = [];
+  let i = 0;
+  while (i < caps.length) {
+    const start = i === 0 ? 0 : caps[i]!.startMs;
+    let j = i;
+    while (j < caps.length - 1) {
+      const currentSpan = caps[j]!.endMs - start;
+      if (currentSpan >= targetMs) break;
+      const nextSpan = caps[j + 1]!.endMs - start;
+      // Avoid overshooting maxMs when we already reached minMs: close cleanly on the
+      // caption boundary rather than forcing a mid-caption split later.
+      if (currentSpan >= minMs && nextSpan > maxMs) break;
+      j += 1;
+    }
+    windows.push({
+      startMs: caps[i]!.startMs,
+      endMs: caps[j]!.endMs,
+      captionStartIdx: i,
+      captionEndIdx: j,
+      text: joinCaptionText(caps.slice(i, j + 1)),
+    });
+    i = j + 1;
+  }
+
+  let cursor = 0;
+  for (let index = 0; index < windows.length; index += 1) {
+    const win = windows[index]!;
+    win.startMs = cursor;
+    if (index < windows.length - 1) {
+      win.endMs = Math.max(win.endMs, windows[index + 1]!.startMs);
+    } else if (Number.isFinite(audioEndMs) && (audioEndMs ?? 0) > 0) {
+      win.endMs = Math.max(win.endMs, audioEndMs as number);
+    }
+    cursor = win.endMs;
+  }
+
+  return rebalanceAutoBrollWindows(windows, caps, {
+    minWindowMs: minMs,
+    maxWindowMs: maxMs,
+    cadenceMultiplier: slowScale,
+    snapToleranceMs: options?.snapToleranceMs,
+  });
+}
+
+/**
+ * HERO-126 / HERO-67 / HERO-156: cap automatic free Stock / AutoMix B-roll windows.
+ *
+ * - When `options.enforcePacingWindow === true` (or `options.minWindowMs` is supplied),
+ *   enforces the strict HERO-156 pacing band (`2.5–4.5s/shot`, scaled by slow Style Pack
+ *   `cadenceMultiplier > 1`) via `rebalanceAutoBrollWindows`, eliminating both `<2.5s` short
+ *   tails/orphans and `>4.5s` over-long holds.
+ * - Legacy callers without `enforcePacingWindow` / `minWindowMs` preserve the HERO-126
+ *   `5,500ms` hysteresis split threshold into `<= 4,500ms` pieces.
  */
 export function capAutoBrollWindows(
   windows: BrollWindow[],
   captions: BrollWindowCaption[],
-  options?: { maxWindowMs?: number; splitThresholdMs?: number; cadenceMultiplier?: number },
+  options?: {
+    minWindowMs?: number;
+    maxWindowMs?: number;
+    splitThresholdMs?: number;
+    cadenceMultiplier?: number;
+    enforcePacingWindow?: boolean;
+  },
 ): BrollWindow[] {
   if (!Array.isArray(windows) || windows.length === 0) return windows ?? [];
+  if (options?.enforcePacingWindow || (options?.minWindowMs && options.minWindowMs > 0)) {
+    return rebalanceAutoBrollWindows(windows, captions, {
+      minWindowMs: options.minWindowMs ?? AUTO_BROLL_MIN_WINDOW_MS,
+      maxWindowMs: options.maxWindowMs ?? AUTO_BROLL_MAX_WINDOW_MS,
+      cadenceMultiplier: options.cadenceMultiplier,
+    });
+  }
   const baseMax = options?.maxWindowMs && options.maxWindowMs > 0
     ? options.maxWindowMs
     : AUTO_BROLL_MAX_WINDOW_MS;
@@ -687,17 +1114,38 @@ export function dedupeBrollBgVideos(
       continue;
     }
 
+    const prevKey = emittedPrev && emittedPrev.src ? canonicalStockMediaKey({ url: emittedPrev.src }) : "";
+    const nextSeg = i + 1 < segments.length ? segments[i + 1] : undefined;
+    const nextKey = nextSeg && nextSeg.src ? canonicalStockMediaKey({ url: nextSeg.src }) : "";
+    const futureClaimedKeys = new Set<string>();
+    for (let j = i + 1; j < segments.length; j += 1) {
+      const futureSrc = (segments[j]?.src ?? "").trim();
+      if (!futureSrc) continue;
+      const fKey = canonicalStockMediaKey({ url: futureSrc });
+      if (fKey) futureClaimedKeys.add(fKey);
+    }
+
     // 1. Swap to an unused stockVideos item whose playable duration covers `windowDur`.
-    const findUnusedCandidate = (minSpareSec: number): DedupeStockPoolItem | undefined =>
+    //    Prefer truly spare items not claimed by later windows before borrowing one.
+    const findUnusedCandidate = (
+      minSpareSec: number,
+      avoidFutureClaimed: boolean,
+    ): DedupeStockPoolItem | undefined =>
       usablePool.find((sv) => {
         const candSrc = (sv.localUrl ?? sv.videoUrl ?? "").trim();
         const candKey = canonicalStockMediaKey({ url: candSrc });
         if (!candKey || seenKeys.has(candKey)) return false;
+        if (candKey === prevKey) return false;
+        if (avoidFutureClaimed && futureClaimedKeys.has(candKey)) return false;
         const candDur = sv.duration > 0 ? sv.duration : 10;
         return candDur - minSpareSec >= windowDur - 1e-6;
       });
 
-    const replacement = findUnusedCandidate(1.0) ?? findUnusedCandidate(guardSec);
+    const replacement =
+      findUnusedCandidate(1.0, true)
+      ?? findUnusedCandidate(guardSec, true)
+      ?? findUnusedCandidate(1.0, false)
+      ?? findUnusedCandidate(guardSec, false);
     if (replacement) {
       const candSrc = (replacement.localUrl ?? replacement.videoUrl).trim();
       const candKey = canonicalStockMediaKey({ url: candSrc });
@@ -723,9 +1171,56 @@ export function dedupeBrollBgVideos(
       continue;
     }
 
-    // 2. Zero unused stockVideos remain — assign a distinct non-overlapping clipOffset slice
-    //    when the source clip is long enough (`clipDuration >= windowDur * 2 + 1`).
+    // 2. Zero unused stockVideos remain.
+    //    2a. If this duplicate is ADJACENT to the emitted previous shot (prevKey === key),
+    //        swap to a non-adjacent playable clip from `usablePool` (with a fresh clipOffset
+    //        when possible) so adjacent shots never repeat the same asset.
     if (usablePool.length > 0) {
+      if (prevKey && prevKey === key) {
+        const nonAdjacent =
+          usablePool.find((sv) => {
+            const candSrc = (sv.localUrl ?? sv.videoUrl ?? "").trim();
+            const candKey = canonicalStockMediaKey({ url: candSrc });
+            if (!candKey || candKey === prevKey || candKey === nextKey) return false;
+            const candDur = sv.duration > 0 ? sv.duration : 10;
+            return candDur - guardSec >= windowDur - 1e-6;
+          })
+          ?? usablePool.find((sv) => {
+            const candSrc = (sv.localUrl ?? sv.videoUrl ?? "").trim();
+            const candKey = canonicalStockMediaKey({ url: candSrc });
+            if (!candKey || candKey === prevKey) return false;
+            const candDur = sv.duration > 0 ? sv.duration : 10;
+            return candDur - guardSec >= windowDur - 1e-6;
+          });
+        if (nonAdjacent) {
+          const candSrc = (nonAdjacent.localUrl ?? nonAdjacent.videoUrl).trim();
+          const candKey = canonicalStockMediaKey({ url: candSrc });
+          const candDur = nonAdjacent.duration > 0 ? nonAdjacent.duration : 10;
+          const candProvider = nonAdjacent.assetMeta?.provider ?? nonAdjacent.provider;
+          const priorUsedEnd = usedEndByKey.get(candKey) ?? windowDur;
+          const canOffset = candDur >= priorUsedEnd + windowDur + 1;
+          const nextOffset = canOffset ? Number(priorUsedEnd.toFixed(3)) : 0;
+          usedEndByKey.set(candKey, nextOffset + windowDur);
+          out.push({
+            ...seg,
+            src: candSrc,
+            clipOffset: nextOffset,
+            clipDuration: candDur,
+            keyword: nonAdjacent.keyword,
+            ...(nonAdjacent.title !== undefined ? { title: nonAdjacent.title } : {}),
+            ...(nonAdjacent.query !== undefined ? { query: nonAdjacent.query } : {}),
+            ...(candProvider !== undefined ? { provider: candProvider } : {}),
+            ...(nonAdjacent.contentProfile !== undefined ? { contentProfile: nonAdjacent.contentProfile } : {}),
+            selectionReason: nonAdjacent.selectionReason
+              ? `${nonAdjacent.selectionReason}:dedupe-anti-adjacent`
+              : "dedupe-anti-adjacent",
+            ...(nonAdjacent.relevanceScore !== undefined ? { relevanceScore: nonAdjacent.relevanceScore } : {}),
+          });
+          continue;
+        }
+      }
+
+      // 2b. Assign a distinct non-overlapping clipOffset slice when the source clip is long enough.
       const clipDuration = seg.clipDuration && seg.clipDuration > 0 ? Number(seg.clipDuration) : 10;
       const priorUsedEnd = usedEndByKey.get(key) ?? windowDur;
       const distinctOffset = Math.max(priorUsedEnd, windowDur);

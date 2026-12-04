@@ -1,5 +1,10 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
+import {
+  formatSubtitleCardDisplayText,
+  sanitizeSubtitleDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 import { effectiveSfxMode, type SfxMode, type TransitionSfxCue } from "@/lib/transition-sfx";
 import type {
   SubtitleOverlayConfig,
@@ -58,14 +63,19 @@ export function buildHeroSubtitleOverlayConfig(input: {
   const design = input.design;
   const resolvedSfxMode = effectiveSfxMode(input.sfxMode);
   const timedWords = Array.isArray(input.words) ? input.words : [];
-  const totalFrames = Math.max(1, Math.round((durationMs / 1_000) * fps));
-  const visibleCaptions = input.captions.filter((caption) => caption.text.trim().length > 0);
-  const canReserveTailFrames = totalFrames >= visibleCaptions.length;
+  const durationInFrames = Math.max(1, Math.round((durationMs / 1_000) * fps));
+  const visibleCaptions = input.captions
+    .map((caption) => ({
+      caption,
+      displayText: formatSubtitleCardDisplayText(caption.text.trim(), design.fontSize),
+    }))
+    .filter(({ displayText }) => displayText.length > 0);
+  const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
   let frameCursor = 0;
-  const rawPopups = visibleCaptions.flatMap((caption, visibleIdx) => {
-    if (frameCursor >= totalFrames) return [];
+  const rawPopups = visibleCaptions.flatMap(({ caption, displayText }, visibleIdx) => {
+    if (frameCursor >= durationInFrames) return [];
     const remainingAfter = visibleCaptions.length - 1 - visibleIdx;
-    const maxEnd = canReserveTailFrames ? totalFrames - remainingAfter : totalFrames;
+    const maxEnd = canReserveTailFrames ? durationInFrames - remainingAfter : durationInFrames;
     const maxStart = Math.max(frameCursor, maxEnd - 1);
     const rawStart = Math.max(0, Math.round((caption.startMs / 1_000) * fps));
     const rawEnd = Math.round((caption.endMs / 1_000) * fps);
@@ -74,16 +84,19 @@ export function buildHeroSubtitleOverlayConfig(input: {
     if (end <= start) return [];
     frameCursor = end;
     const matchedWords = matchCaptionTimedWords({
-      captionText: caption.text,
+      captionText: displayText,
       startMs: caption.startMs,
       endMs: caption.endMs,
       startFrame: start,
       endFrame: end,
       fps,
       timedWords,
-    });
+    }).map((w) => ({
+      ...w,
+      word: sanitizeSubtitleDisplayText(w.word) || w.word,
+    }));
     return [{
-      text: caption.text.trim(),
+      text: displayText,
       start,
       end,
       tag: caption.tag,
@@ -97,9 +110,10 @@ export function buildHeroSubtitleOverlayConfig(input: {
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
     }];
   });
-  const keywordPopups = rawPopups.map((popup, idx) => {
-    const prev = idx > 0 ? rawPopups[idx - 1] : undefined;
-    const next = idx + 1 < rawPopups.length ? rawPopups[idx + 1] : undefined;
+  const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);
+  const keywordPopups = smoothedPopups.map((popup, idx) => {
+    const prev = idx > 0 ? smoothedPopups[idx - 1] : undefined;
+    const next = idx + 1 < smoothedPopups.length ? smoothedPopups[idx + 1] : undefined;
     const contiguousPrev = prev ? popup.start - prev.end <= 2 : false;
     const contiguousNext = next ? next.start - popup.end <= 2 : false;
     return {
@@ -111,7 +125,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
   return {
     videoUrl: input.baseVideoUrl,
     keywordPopups,
-    durationInFrames: Math.max(1, Math.round((durationMs / 1_000) * fps)),
+    durationInFrames,
     ...(input.headlineHook?.enabled ? { headlineHook: input.headlineHook } : {}),
     fontFamily: design.fontFamily,
     subtitleStylePreset: design.stylePreset,

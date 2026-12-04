@@ -1050,10 +1050,10 @@ export function mapCardTextsToRanges(fullText: string, pieces: CardPiece[]): Scr
 }
 
 // Formatting punctuation that LLMs routinely strip or normalize when cutting
-// viral cards (Markdown bold/italic `*`/`**`, straight/curly quotes, and
-// ellipsis `...`/`…`). Spoken Thai/Latin words, digits, single periods (e.g.
-// "1.5", "08.30"), em-dashes, and other punctuation stay strictly verbatim.
-type IgnorableFormattingKind = "quote" | "star" | "ellipsis";
+// viral cards (Markdown bold/italic/underline `*`/`**`/`__`, backticks, heading `#`,
+// straight/curly quotes, and ellipsis `...`/`…`). Spoken Thai/Latin words, digits,
+// single periods (e.g. "1.5", "08.30"), em-dashes, and other punctuation stay strictly verbatim.
+type IgnorableFormattingKind = "quote" | "star" | "underline" | "backtick" | "heading" | "ellipsis";
 
 function ignorableFormattingTokenAt(
   s: string,
@@ -1066,6 +1066,22 @@ function ignorableFormattingTokenAt(
   }
   if (ch === "*") {
     return { kind: "star", len: 1 };
+  }
+  if (ch === "_" && s[idx + 1] === "_") {
+    return { kind: "underline", len: 2 };
+  }
+  if (ch === "`") {
+    return { kind: "backtick", len: 1 };
+  }
+  if (ch === "#") {
+    let end = idx;
+    while (end < s.length && s[end] === "#" && end - idx < 6) end++;
+    const runLen = end - idx;
+    const atBoundary = idx === 0 || /\s/.test(s[idx - 1]);
+    const isHeading = atBoundary && (runLen >= 2 || end === s.length || /\s/.test(s[end]));
+    if (isHeading) {
+      return { kind: "heading", len: runLen };
+    }
   }
   if (ch === "…") {
     return { kind: "ellipsis", len: 1 };
@@ -1226,9 +1242,22 @@ export function mapCardTextsToRangesTolerant(
       const prev = start - 1;
       if (/\s/.test(fullText[prev])) break;
       const ch = fullText[prev];
-      if (ch === "*" || ch === "\"" || ch === "'" || ch === "“" || ch === "”" || ch === "‘" || ch === "’" || ch === "…") {
+      if (ch === "*" || ch === "`" || ch === "\"" || ch === "'" || ch === "“" || ch === "”" || ch === "‘" || ch === "’" || ch === "…") {
         start = prev;
         continue;
+      }
+      if (ch === "_" && prev > floor && fullText[prev - 1] === "_") {
+        start = prev - 1;
+        continue;
+      }
+      if (ch === "#") {
+        let hashStart = prev;
+        while (hashStart > floor && fullText[hashStart - 1] === "#") hashStart--;
+        const runLen = start - hashStart;
+        if (runLen >= 2 && (hashStart === floor || /\s/.test(fullText[hashStart - 1]))) {
+          start = hashStart;
+          continue;
+        }
       }
       if (ch === ".") {
         let dotStart = prev;

@@ -226,6 +226,10 @@ export interface ShortVideoConfig {
   backgroundColors?: string[];
   /** Number of semantic B-roll windows requested before asset-pool reuse/splitting. */
   requestedBrollWindowCount?: number;
+  /** HERO-156: Explicit AutoMix/Stock shot pacing target window (`2.5–4.5s/shot`) carried from
+   *  generate-config into render preflight so gap repairs and fallback splits stay inside the
+   *  target window while leaving presenter cutaways, MotionBrollScene beats, and user edits untouched. */
+  brollPacingWindow?: { minSec: number; maxSec: number };
   /** EP5 #11 project default for every window without its own `transition`. Absent = "dissolve". */
   brollTransition?: BrollTransition;
   keywordPopups: KeywordPopupItem[];

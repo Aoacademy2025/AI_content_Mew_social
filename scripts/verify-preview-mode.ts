@@ -419,11 +419,19 @@ async function main() {
         brollWindows?: { startMs: number; endMs: number }[];
         stockVideos?: unknown[];
       } | undefined;
+      const longWindowCount = configBody?.brollWindows?.length ?? 0;
+      const longWindowDurationsSec = (configBody?.brollWindows ?? []).map((w) => (w.endMs - w.startMs) / 1000);
       ok(LONG_SEGMENTS.length === 141, `I: fixture has 141 captions (got ${LONG_SEGMENTS.length})`);
-      ok((stockBody?.keywords?.length ?? 0) === 53, `I: long preview requests all 53 semantic windows (got ${stockBody?.keywords?.length ?? 0})`);
+      ok(
+        (stockBody?.keywords?.length ?? 0) === longWindowCount && longWindowCount >= 62,
+        `I: long preview paces 278.4s into >=62 semantic windows within 2.5–4.5s (got ${stockBody?.keywords?.length ?? 0})`,
+      );
       ok(stockBody?.brollWindowMode === true, "I: fetch-stock receives explicit b-roll window mode");
       ok(new Set(stockBody?.keywords ?? []).size === 36, `I: missing keyword units are deterministically cycled (got ${new Set(stockBody?.keywords ?? []).size} unique)`);
-      ok((configBody?.brollWindows?.length ?? 0) === 53, `I: config retains all 53 target windows (got ${configBody?.brollWindows?.length ?? 0})`);
+      ok(
+        longWindowDurationsSec.every((dur) => dur >= 2.5 - 1e-6 && dur <= 4.5 + 1e-6),
+        `I: every paced target window stays within 2.5–4.5s (min=${Math.min(...longWindowDurationsSec).toFixed(2)}s max=${Math.max(...longWindowDurationsSec).toFixed(2)}s)`,
+      );
       ok((configBody?.stockVideos?.length ?? 0) === 36, `I: config accepts the capped 36-asset pool (got ${configBody?.stockVideos?.length ?? 0})`);
     } finally {
       if (prevMode === undefined) delete process.env.NEXT_PUBLIC_BROLL_WINDOW_MODE;

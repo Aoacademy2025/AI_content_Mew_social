@@ -1,4 +1,8 @@
 import type { KeywordPopupItem, SubtitleStylePreset } from "@/remotion/types";
+import {
+  formatSubtitleCardDisplayText,
+  smoothFlashPopupTimings,
+} from "@/lib/subtitle-text-sanitization";
 
 export type Cap = { text: string; startMs: number; endMs: number; tag?: "hook" | "body" | "cta" };
 export type KeywordPopupOpts = {
@@ -28,13 +32,14 @@ function detectStyle(text: string, baseSize: number, primaryColor: string): { co
   return { color: primaryColor, size: scaled, isHighlight: false };
 }
 
-function normalizeKeywordPopups(popups: KeywordPopupItem[], durationInFrames: number): KeywordPopupItem[] {
+function normalizeKeywordPopups(popups: KeywordPopupItem[], durationInFrames: number, fps = 30): KeywordPopupItem[] {
   const totalFrames = Math.max(1, Math.round(Number(durationInFrames) || 1));
   const out: KeywordPopupItem[] = [];
   let cursor = 0;
 
   for (const popup of popups) {
     if (cursor >= totalFrames) break;
+    if (!popup.text.trim()) continue;
     let start = Number.isFinite(Number(popup.start)) ? Math.round(Number(popup.start)) : cursor;
     let end = Number.isFinite(Number(popup.end)) ? Math.round(Number(popup.end)) : start + 1;
     start = Math.min(Math.max(0, start, cursor), totalFrames - 1);
@@ -44,7 +49,7 @@ function normalizeKeywordPopups(popups: KeywordPopupItem[], durationInFrames: nu
     cursor = end;
   }
 
-  return out;
+  return smoothFlashPopupTimings(out, totalFrames, fps);
 }
 
 /**
@@ -54,14 +59,16 @@ function normalizeKeywordPopups(popups: KeywordPopupItem[], durationInFrames: nu
 export function buildKeywordPopups(popupCaptions: Cap[], opts: KeywordPopupOpts): KeywordPopupItem[] {
   const { fps, durationInFrames, subtitleSize, primaryColor, accentColor, subtitleStylePreset, subtitlePosition, subtitleFontWeight } = opts;
   return normalizeKeywordPopups(
-    popupCaptions.map((c) => {
-      const text = c.text.trim();
-      const { color, size } = detectStyle(text, subtitleSize, primaryColor);
+    popupCaptions.flatMap((c) => {
+      const prelim = c.text.trim();
+      const { color, size } = detectStyle(prelim, subtitleSize, primaryColor);
+      const text = formatSubtitleCardDisplayText(prelim, size);
+      if (!text) return [];
       const isHighlight = c.tag === "hook";
       const singleColor = subtitleStylePreset === "karaoke-box";
       const startFrame = Math.floor((c.startMs / 1000) * fps);
       const endFrame = Math.max(startFrame + 1, Math.ceil((c.endMs / 1000) * fps));
-      return {
+      return [{
         text,
         start: startFrame,
         end: endFrame,
@@ -72,8 +79,9 @@ export function buildKeywordPopups(popupCaptions: Cap[], opts: KeywordPopupOpts)
         fontWeight: subtitleFontWeight,
         tag: c.tag,
         stylePreset: subtitleStylePreset,
-      };
+      }];
     }),
     durationInFrames,
+    fps,
   );
 }
