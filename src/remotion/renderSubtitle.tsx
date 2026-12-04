@@ -613,6 +613,7 @@ export function renderSubtitle(
   // This function is the single source of truth for BOTH the live preview overlay
   // (V2CaptionOverlay → renderSubEl) and the Remotion burn pass (ShortVideoComposition),
   // so guarding here — not at the burn call site — keeps preview and export WYSIWYG.
+  if (!text.trim()) return null;
   const cleanedText = sanitizeSubtitleDisplayText(text);
   if (!cleanedText) return null;
   text = cleanedText;
