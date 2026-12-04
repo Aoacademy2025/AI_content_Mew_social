@@ -1315,8 +1315,10 @@ export function extractSanitizedLoanwordCandidates(
         else hits.set(word, { fragments: frags, occurrences: 1, kind: "thai_english_compound" });
       }
 
-      // Pattern 2: Pure Thai spans that ICU splits with short/broken/thanthakhat fragments
-      const thaiSpanRe = /[ก-๙]{4,18}/gu;
+      // Pattern 2: Pure Thai spans that ICU splits with short/broken/thanthakhat fragments.
+      // Match the entire continuous Thai run (no upper bound) so long Thai phrases are never
+      // sliced arbitrarily mid-word before Intl.Segmenter runs.
+      const thaiSpanRe = /[ก-๙]{4,}/gu;
       let thaiMatch: RegExpExecArray | null;
       while ((thaiMatch = thaiSpanRe.exec(scrubbed)) !== null) {
         const span = thaiMatch[0];

@@ -52,6 +52,7 @@ import {
 import {
   buildReadOnlyAuditSql,
   parseCliArgs,
+  parseJsonObjectLines,
   runDailyClipQualityAudit,
 } from "./ops-daily-clip-quality-audit";
 
@@ -877,6 +878,53 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
     } finally {
       fs.rmSync(sandboxDir, { recursive: true, force: true });
     }
+  }
+
+  // 11. SSH envelope parser + full Thai run regression checks
+  {
+    const sshEnvelope = JSON.stringify(
+      {
+        ok: true,
+        columns: ["row_json"],
+        row_count: 2,
+        truncated: false,
+        rows: [
+          { row_json: JSON.stringify({ snapshotDate: "2026-12-04", activeCreators: 16 }) },
+          { row_json: JSON.stringify({ snapshotDate: "2026-12-03", activeCreators: 15 }) },
+        ],
+      },
+      null,
+      2,
+    );
+    const parsedRows = parseJsonObjectLines<{ snapshotDate: string; activeCreators: number }>(sshEnvelope);
+    check(
+      "parseJsonObjectLines unwraps heroai-audit-ro sql-ro JSON envelope",
+      parsedRows.length === 2 && parsedRows[0].snapshotDate === "2026-12-04" && parsedRows[1].activeCreators === 15,
+    );
+
+    let failedClosed = false;
+    try {
+      parseJsonObjectLines(JSON.stringify({ ok: false, error: "OperationalError: mock failure" }));
+    } catch (err) {
+      failedClosed = err instanceof Error && err.message.includes("mock failure");
+    }
+    check("parseJsonObjectLines fails closed on { ok: false } SSH error envelope", failedClosed);
+
+    const longThaiCandidates = extractSanitizedLoanwordCandidates([
+      {
+        rawId: "long_thai_run_test",
+        renderConfig: {
+          keywordPopups: [
+            { text: "ทุกเย็นหลังจากเลิกงานฉันเดินกลับบ้านอย่างสบายใจ", start: 0, end: 60 },
+          ],
+        },
+      },
+    ]);
+    check(
+      "extractSanitizedLoanwordCandidates does not slice long Thai runs mid-word at char 18",
+      !longThaiCandidates.some((c) => c.candidate.includes("กลับบ") || c.candidate.endsWith("บ")),
+      JSON.stringify(longThaiCandidates),
+    );
   }
 
   console.log(`\nALL ${passed} HERO-151 VERIFICATION CHECKS PASSED!`);
