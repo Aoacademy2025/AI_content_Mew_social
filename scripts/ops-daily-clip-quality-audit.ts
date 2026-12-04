@@ -185,6 +185,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
   supportByCategory: string;
   videoJobs: string;
   telemetryEvents: string;
+  clipSamplesRenderJobs: string;
   clipSamplesJobs: string;
   clipSamplesVideos: string;
   loanwordStore: string;
@@ -274,14 +275,34 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
     )
     AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs};`,
 
+    clipSamplesRenderJobs: `SELECT json_object(
+      'id', id,
+      'videoId', videoId,
+      'type', type,
+      'fps', json_extract(payload, '$.fps'),
+      'durationInFrames', json_extract(payload, '$.durationInFrames'),
+      'positionY', json_extract(payload, '$.positionY'),
+      'fontSizeOverride', json_extract(payload, '$.fontSizeOverride'),
+      'subtitleConfigJson', json_extract(payload, '$.resolvedSubtitleConfig'),
+      'shortConfigJson', json_extract(payload, '$.resolvedShortConfig'),
+      'videoUrl', json_extract(payload, '$.resolvedSubtitleConfig.videoUrl')
+    ) AS row_json
+    FROM RenderJob
+    WHERE status = 'DONE'
+      AND type IN ('BURN', 'RENDER')
+      AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND payload IS NOT NULL
+    ORDER BY createdAt DESC
+    LIMIT ${Math.min(100, safeLimit * 3)};`,
+
     clipSamplesJobs: `SELECT json_object(
       'id', id,
       'subtitleCardLen', json_extract(inputJson, '$.subtitleCardLen'),
       'subtitleSize', json_extract(inputJson, '$.subtitleSize'),
       'subtitleVerticalPos', json_extract(inputJson, '$.subtitleVerticalPos'),
-      'previewAudioDurationMs', json_extract(outputJson, '$.preview.audioDurationMs'),
+      'previewAudioDurationMs', COALESCE(json_extract(outputJson, '$.preview.audioDurationMs'), json_extract(outputJson, '$.editSnapshot.preview.audioDurationMs')),
       'evidenceAudioDurationMs', json_extract(outputJson, '$.subtitleEvidence.audioDurationMs'),
-      'previewConfigJson', json_extract(outputJson, '$.preview.config'),
+      'previewConfigJson', COALESCE(json_extract(outputJson, '$.preview.config'), json_extract(outputJson, '$.editSnapshot.preview.config')),
       'evidenceConfigJson', json_extract(outputJson, '$.subtitleEvidence.config'),
       'videoUrl', json_extract(outputJson, '$.videoUrl')
     ) AS row_json
@@ -313,25 +334,51 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
 
 // ── SQLite & SSH Read-Only Query Runners ─────────────────────────────────────
 
-function parseJsonObjectLines<T = Record<string, unknown>>(stdout: string): T[] {
+export function parseJsonObjectLines<T = Record<string, unknown>>(stdout: string): T[] {
   const trimmed = stdout.trim();
   if (!trimmed) return [];
 
-  // Handle sqlite3 -json array output if present
-  if (trimmed.startsWith("[")) {
-    try {
-      const arr = JSON.parse(trimmed) as Array<Record<string, unknown>>;
-      const out: T[] = [];
-      for (const row of arr) {
-        if (typeof row.row_json === "string") {
-          out.push(JSON.parse(row.row_json) as T);
-        } else {
-          out.push(row as T);
-        }
+  const unwrapRows = (items: unknown[]): T[] => {
+    const out: T[] = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      if (typeof row.row_json === "string") {
+        out.push(JSON.parse(row.row_json) as T);
+      } else {
+        out.push(row as T);
       }
-      return out;
-    } catch {
-      // Fall through to line-by-line parsing
+    }
+    return out;
+  };
+
+  // Handle full JSON document output: either sqlite3 -json array OR heroai-audit-ro sql-ro envelope
+  if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed)) {
+        return unwrapRows(parsed);
+      }
+      if (parsed && typeof parsed === "object") {
+        const envelope = parsed as Record<string, unknown>;
+        if (envelope.ok === false) {
+          throw new Error(
+            `audit sql query failed: ${typeof envelope.error === "string" ? envelope.error : "unknown error"}`,
+          );
+        }
+        if (Array.isArray(envelope.rows)) {
+          return unwrapRows(envelope.rows);
+        }
+        if (typeof envelope.row_json === "string") {
+          return [JSON.parse(envelope.row_json) as T];
+        }
+        return [envelope as T];
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("audit sql query failed:")) {
+        throw err;
+      }
+      // Fall through to line-by-line NDJSON parsing
     }
   }
 
@@ -340,7 +387,12 @@ function parseJsonObjectLines<T = Record<string, unknown>>(stdout: string): T[] 
     const line = rawLine.trim();
     if (!line || !line.startsWith("{")) continue;
     try {
-      rows.push(JSON.parse(line) as T);
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      if (typeof parsed.row_json === "string") {
+        rows.push(JSON.parse(parsed.row_json) as T);
+      } else {
+        rows.push(parsed as T);
+      }
     } catch {
       // Skip headers / non-JSON noise lines
     }
@@ -505,7 +557,84 @@ function collectFromSqlRunner(
   const clipSamples: ClipAuditSample[] = [];
   const seenIds = new Set<string>();
 
+  // Prefer final RenderJob payloads (BURN + RENDER merged by videoId when available)
+  // because BURN holds the actual rendered Thai subtitles / HeadlineHook / StatCards / KeywordHL
+  // while RENDER holds the actual B-roll / BGM / SFX config.
+  const renderMergedByKey = new Map<
+    string,
+    {
+      rawId: string;
+      shortConfig: Record<string, unknown> | null;
+      subtitleConfig: Record<string, unknown> | null;
+      audioDurationMs: number | null;
+      subtitleSize: number | null;
+      subtitleVerticalPos: number | null;
+      localVideoPath: string | null;
+    }
+  >();
+  for (const r of safeRun(queries.clipSamplesRenderJobs)) {
+    const rowId = String(r.id ?? "");
+    const videoId = typeof r.videoId === "string" && r.videoId.trim() ? r.videoId.trim() : null;
+    const key = videoId ?? rowId;
+    if (!key) continue;
+    const subCfg = parseMaybeJsonObject(r.subtitleConfigJson);
+    const shortCfg = parseMaybeJsonObject(r.shortConfigJson);
+    if (!subCfg && !shortCfg) continue;
+
+    const fps = Number(r.fps);
+    const durFrames = Number(r.durationInFrames);
+    const computedAudioMs =
+      Number.isFinite(fps) && fps > 0 && Number.isFinite(durFrames) && durFrames > 0
+        ? Math.round((durFrames / fps) * 1000)
+        : null;
+    const fontSize = Number(r.fontSizeOverride);
+    const posY = Number(r.positionY);
+
+    const existing = renderMergedByKey.get(key) ?? {
+      rawId: key,
+      shortConfig: null,
+      subtitleConfig: null,
+      audioDurationMs: null,
+      subtitleSize: null,
+      subtitleVerticalPos: null,
+      localVideoPath: null,
+    };
+    if (shortCfg && !existing.shortConfig) existing.shortConfig = shortCfg;
+    if (subCfg && !existing.subtitleConfig) existing.subtitleConfig = subCfg;
+    if (computedAudioMs && !existing.audioDurationMs) existing.audioDurationMs = computedAudioMs;
+    if (Number.isFinite(fontSize) && fontSize > 0 && !existing.subtitleSize) {
+      existing.subtitleSize = fontSize;
+    }
+    if (Number.isFinite(posY) && existing.subtitleVerticalPos == null) {
+      existing.subtitleVerticalPos = posY;
+    }
+    if (!existing.localVideoPath) {
+      existing.localVideoPath = resolveLocalMediaPath(r.videoUrl);
+    }
+    renderMergedByKey.set(key, existing);
+  }
+
+  for (const entry of renderMergedByKey.values()) {
+    if (clipSamples.length >= sampleLimit) break;
+    // Merge shortConfig (bgVideos, bgmFile, bgmDuckSegments, sfxMode) underneath
+    // subtitleConfig (final burned keywordPopups, headlineHook, subtitleHighlightKeywords, subtitleStatCards)
+    const mergedConfig: Record<string, unknown> = {
+      ...(entry.shortConfig ?? {}),
+      ...(entry.subtitleConfig ?? {}),
+    };
+    seenIds.add(entry.rawId);
+    clipSamples.push({
+      rawId: entry.rawId,
+      subtitleSize: entry.subtitleSize,
+      subtitleVerticalPos: entry.subtitleVerticalPos,
+      audioDurationMs: entry.audioDurationMs,
+      renderConfig: mergedConfig,
+      localVideoPath: entry.localVideoPath,
+    });
+  }
+
   for (const r of safeRun(queries.clipSamplesJobs)) {
+    if (clipSamples.length >= sampleLimit) break;
     const id = String(r.id ?? "");
     const config = parseMaybeJsonObject(r.previewConfigJson) ?? parseMaybeJsonObject(r.evidenceConfigJson);
     if (!id || !config || seenIds.has(id)) continue;
