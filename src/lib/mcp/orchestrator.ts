@@ -843,15 +843,30 @@ export function shouldPromoteAppliedAcousticPartial(
  * (cancelled render, FFmpeg exit, missing base file/asset, timeout, disk/OOM,
  * poll failure, unsettled billing) instead of collapsing into `burn_unknown`.
  */
+const MACHINE_ERROR_CODE_RE = /^[a-z][a-z0-9_]{2,63}$/;
+
 export function classifyStepFailureCode(input: {
   phaseName: string;
   code: string;
   cause: string;
   detail?: string;
+  bodyError?: string;
 }): string {
-  const { phaseName, code, cause, detail } = input;
+  const { phaseName, code, cause, detail, bodyError } = input;
   if (code !== `${phaseName || "unknown"}_unknown`) return code;
   if (phaseName !== "burn" && phaseName !== "render") return code;
+
+  // Preserve explicit snake_case machine codes placed in `body.error` by routes
+  // whose HTTP contract uses `{ error: "broll_coverage_incomplete", ... }` without a
+  // separate `code` field (e.g. BrollCoverageError, render_maintenance, invalid_logo_overlay).
+  const candidateBodyCode = bodyError?.trim() ?? "";
+  if (MACHINE_ERROR_CODE_RE.test(candidateBodyCode)) {
+    return candidateBodyCode;
+  }
+  const candidateCauseCode = cause.trim();
+  if (MACHINE_ERROR_CODE_RE.test(candidateCauseCode)) {
+    return candidateCauseCode;
+  }
 
   const combined = `${cause}\n${detail ?? ""}`;
   if (/\b(?:render\s+cancelled|got\s+cancelled|cancelSignal|superseded|cancelled\s+by\s+user|aborted)\b/i.test(combined)) {
@@ -4049,14 +4064,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // CAUSE's content — a route envelope is no proof that a message is customer copy.
     const isPipelineApiCause = e instanceof PipelineApiError;
     const unknownFailureCause = isPipelineApiCause ? e.message : (pipelineFailure?.message ?? message);
-    const httpErrorDetail =
-      e instanceof PipelineHttpError
-      && e.body
-      && typeof e.body === "object"
-      && !Array.isArray(e.body)
-      && typeof (e.body as Record<string, unknown>).detail === "string"
-        ? ((e.body as Record<string, unknown>).detail as string)
-        : undefined;
+    const httpErrorBody =
+      e instanceof PipelineHttpError && e.body && typeof e.body === "object" && !Array.isArray(e.body)
+        ? (e.body as Record<string, unknown>)
+        : null;
+    const httpErrorDetail = typeof httpErrorBody?.detail === "string" ? httpErrorBody.detail : undefined;
+    const httpBodyError = typeof httpErrorBody?.error === "string" ? httpErrorBody.error : undefined;
     const rawUnknownFailureCode = isPipelineApiCause
       ? e.code
       : (pipelineFailure?.code ?? `${phaseName || "unknown"}_unknown`);
@@ -4065,6 +4078,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       code: rawUnknownFailureCode,
       cause: unknownFailureCause,
       detail: httpErrorDetail,
+      bodyError: httpBodyError,
     });
     const { message: unknownFailureMessage } = classifyUnknownStepFailure({
       phaseName,

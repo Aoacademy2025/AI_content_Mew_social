@@ -769,7 +769,7 @@ async function verifyProvenanceAndBurnErrorClassification() {
   check("3h. pollRender repeated poll failures surface PipelineApiError(render_poll_failed)", pollRepeatedCode === "render_poll_failed", pollRepeatedCode);
 
   // 3i. classifyStepFailureCode refines burn_unknown into concrete diagnostic codes
-  const burnCases: Array<{ cause: string; detail?: string; expected: string }> = [
+  const burnCases: Array<{ cause: string; detail?: string; bodyError?: string; expected: string }> = [
     { cause: "renderFrames() got cancelled", expected: "burn_cancelled" },
     { cause: "ffmpeg exited with code 1", expected: "burn_ffmpeg_failed" },
     { cause: "เกิดข้อผิดพลาดในการสร้างวิดีโอ กรุณาลองใหม่", detail: "Missing base video asset: /api/renders/x.mp4", expected: "burn_missing_base_file" },
@@ -777,6 +777,8 @@ async function verifyProvenanceAndBurnErrorClassification() {
     { cause: "ENOSPC: no space left on device", expected: "burn_disk_full" },
     { cause: "ตรวจสอบการคิดนาที/เครดิตไม่ผ่าน (unsettled)", expected: "burn_billing_unsettled" },
     { cause: "ECONNREFUSED 127.0.0.1:3000", expected: "burn_upstream_unavailable" },
+    { cause: "invalid_logo_overlay", bodyError: "invalid_logo_overlay", expected: "invalid_logo_overlay" },
+    { cause: "render_maintenance", bodyError: "render_maintenance", expected: "render_maintenance" },
     { cause: "completely mysterious opaque bug", expected: "burn_unknown" },
   ];
   for (const tc of burnCases) {
@@ -785,6 +787,7 @@ async function verifyProvenanceAndBurnErrorClassification() {
       code: "burn_unknown",
       cause: tc.cause,
       detail: tc.detail,
+      bodyError: tc.bodyError,
     });
     check(
       `3i. classifyStepFailureCode(burn, "${tc.cause.slice(0, 32)}") -> ${tc.expected}`,
@@ -792,6 +795,15 @@ async function verifyProvenanceAndBurnErrorClassification() {
       `got ${got}`,
     );
   }
+  check(
+    "3i-b. classifyStepFailureCode preserves body.error machine code (broll_coverage_incomplete) without altering HTTP contract",
+    classifyStepFailureCode({
+      phaseName: "render",
+      code: "render_unknown",
+      cause: "broll_coverage_incomplete",
+      bodyError: "broll_coverage_incomplete",
+    }) === "broll_coverage_incomplete",
+  );
 
   // Generic render failure keeps render_unknown (verify-pipeline-error-specificity case 4 contract)
   check(

@@ -358,25 +358,25 @@ export async function POST(req: Request) {
       ? null
       : normalizeHeadlineHook(rawHeadlineHook, headlineDurationMs);
     if (rawHeadlineHook !== undefined && !normalizedHeadlineHook) {
-      return NextResponse.json({ error: "invalid_headline_hook", code: "invalid_headline_hook" }, { status: 400 });
+      return NextResponse.json({ error: "invalid_headline_hook" }, { status: 400 });
     }
     const normalizedLogoOverlay = normalizeTrustedLogoRenderInput(rawLogoOverlay);
     if (rawLogoOverlay !== undefined && !normalizedLogoOverlay) {
-      return NextResponse.json({ error: "invalid_logo_overlay", code: "invalid_logo_overlay" }, { status: 400 });
+      return NextResponse.json({ error: "invalid_logo_overlay" }, { status: 400 });
     }
     if (normalizedLogoOverlay) {
       const logoFilename = normalizedLogoOverlay.src.slice("/api/renders/".length);
       const logoOverlayPath = path.join(process.cwd(), "public", "renders", logoFilename);
       try {
         if (!fs.existsSync(logoOverlayPath)) {
-          return NextResponse.json({ error: "invalid_logo_overlay", code: "invalid_logo_overlay" }, { status: 400 });
+          return NextResponse.json({ error: "invalid_logo_overlay" }, { status: 400 });
         }
         const logoStat = fs.statSync(logoOverlayPath);
         if (!logoStat.isFile() || logoStat.size <= 0) {
-          return NextResponse.json({ error: "invalid_logo_overlay", code: "invalid_logo_overlay" }, { status: 400 });
+          return NextResponse.json({ error: "invalid_logo_overlay" }, { status: 400 });
         }
       } catch {
-        return NextResponse.json({ error: "invalid_logo_overlay", code: "invalid_logo_overlay" }, { status: 400 });
+        return NextResponse.json({ error: "invalid_logo_overlay" }, { status: 400 });
       }
     }
 
@@ -1550,7 +1550,7 @@ export async function POST(req: Request) {
     }
     if (error instanceof RenderDeployDrainError) {
       return NextResponse.json(
-        { error: "render_maintenance", code: "render_maintenance", retryable: true, message: RENDER_MAINTENANCE_CUSTOMER_MESSAGE },
+        { error: "render_maintenance", retryable: true, message: RENDER_MAINTENANCE_CUSTOMER_MESSAGE },
         { status: 503 },
       );
     }
@@ -1558,7 +1558,6 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: error.code,
-          code: error.code,
           message: error.message,
           confirmedMinutes: error.confirmedMinutes,
           actualMinutes: error.actualMinutes,
@@ -1580,7 +1579,6 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error: error.code,
-          code: error.code,
           retryable: true,
           metrics: {
             requestedSpanCount: error.metrics.requestedSpanCount,
