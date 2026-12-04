@@ -169,9 +169,12 @@ import {
   type TelemetryInput,
 } from "@/lib/telemetry";
 import {
+  AUTO_BROLL_MAX_WINDOW_MS,
+  AUTO_BROLL_MIN_WINDOW_MS,
   buildBrollWindows,
   buildFixedCountBrollWindows,
   buildNarrativeAlignedBrollWindows,
+  buildPacedAutoBrollWindows,
   capAutoBrollWindows,
   capFillYourselfBrollWindows,
   type BrollWindow,
@@ -1728,6 +1731,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       if ("error" in mergeRes) { await failJob(jobId, mergeRes.error); return; }
 
       // New base config: source preview config with merged b-roll, no keyword popups (base render).
+      // HERO-156: Clear inherited AutoMix pacing bounds on explicit user B-roll edits so
+      // customer-adjusted cut points and uploaded clips are never split or rebalanced.
       const rrBaseConfig: Record<string, unknown> = {
         ...(preview.config as Record<string, unknown>),
         bgVideos: mergeRes.bgVideos,
@@ -1737,6 +1742,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(requestRes.brollTransition ? { brollTransition: requestRes.brollTransition } : {}),
         ...(typeof requestRes.punchZoom === "boolean" ? { punchZoom: requestRes.punchZoom } : {}),
       };
+      delete rrBaseConfig.brollPacingWindow;
 
       await step("render", 40);
       const rr = await caller.post<{ jobId: string }>("/api/videos/render", {
@@ -2446,25 +2452,31 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           );
       // HERO-62: on the fill-yourself path a window the customer has to hold one picture
       // over for 12-15s is the bug being fixed here — cap every planned window at 5s.
-      // HERO-126: automatic free Stock / Receipt-bounded AutoMix windows cap at 4.5s.
+      // HERO-126 / HERO-156: automatic free Stock / Receipt-bounded AutoMix windows enforce
+      // the 2.5–4.5s/shot pacing window so neither short tail slivers nor over-long holds survive.
       const upCaptionWindowsInput = upCaps.map((c) => ({ startMs: c.startMs, endMs: c.endMs, text: c.text }));
+      const upShouldCapAuto = !brollDisabled && shouldCapAutoBrollWindows({
+        brollDisabled,
+        brollSource: input.brollSource,
+        stockSource: input.stockSource,
+        forceStockBroll,
+        hasManualCount: cutawayPieceLimit(upDurMs) === 0 || upManualWindowCount > 0,
+        hasNarrativePreflightWindows: false,
+        maxAiImages: input.maxAiImages,
+        autoMixWeights: input.autoMixWeights,
+        autoMixProviders: input.autoMixProviders,
+      });
       const upWindows = brollDisabled
         ? capFillYourselfBrollWindows(
             upWindowsRaw,
             upCaptionWindowsInput,
           )
-        : shouldCapAutoBrollWindows({
-            brollDisabled,
-            brollSource: input.brollSource,
-            stockSource: input.stockSource,
-            forceStockBroll,
-            hasManualCount: cutawayPieceLimit(upDurMs) === 0 || upManualWindowCount > 0,
-            hasNarrativePreflightWindows: false,
-            maxAiImages: input.maxAiImages,
-            autoMixWeights: input.autoMixWeights,
-            autoMixProviders: input.autoMixProviders,
-          })
-          ? capAutoBrollWindows(upWindowsRaw, upCaptionWindowsInput)
+        : upShouldCapAuto
+          ? capAutoBrollWindows(
+              buildPacedAutoBrollWindows(upCaptionWindowsInput, upWindowSec, upDurMs),
+              upCaptionWindowsInput,
+              { enforcePacingWindow: true },
+            )
           : upWindowsRaw;
       // Plan the final composite before any provider request. The uploaded presenter
       // covers every `person` range, so media generated for those ranges can never be
@@ -2690,6 +2702,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           upCaps, upBackgroundTimeline.assets, input.clipUrl, upDurMs, upCaps.map((c) => c.text),
           upKw.keywordsPerScene ?? 5, upScc, upKw.sceneDurations ?? [],
           upBackgroundTimeline.windows,
+          undefined,
+          upShouldCapAuto
+            ? { minSec: AUTO_BROLL_MIN_WINDOW_MS / 1000, maxSec: AUTO_BROLL_MAX_WINDOW_MS / 1000 }
+            : false,
         ),
       );
 
@@ -3479,25 +3495,37 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : []));
     // HERO-62: same cap as the upload path — a fill-yourself window must never ask the
     // customer to hold one picture for 12-15s.
-    // HERO-126: automatic free Stock / Receipt-bounded AutoMix windows cap at 4.5s
-    // (scaled by slow Style Pack pacing), leaving manual, pure-AI, and narrative-aligned
-    // Brand Visual preflight windows untouched.
+    // HERO-126 / HERO-156: automatic free Stock / Receipt-bounded AutoMix windows enforce
+    // the 2.5–4.5s/shot pacing band (scaled by slow Style Pack pacing), leaving manual,
+    // pure-AI, external, and narrative-aligned Brand Visual preflight windows untouched.
+    const scriptCadenceMultiplier = pacing ? PACING_CADENCE_MULTIPLIER[pacing] : 1;
+    const scriptShouldCapAuto = !brollDisabled && shouldCapAutoBrollWindows({
+      brollDisabled,
+      brollSource: input.brollSource,
+      stockSource: input.stockSource,
+      forceStockBroll,
+      hasManualCount: manualBrollCount > 0,
+      hasNarrativePreflightWindows: Boolean(narrativeAlignedWindows) || pinnedBrandVisualWindowCount > 0,
+      maxAiImages: input.maxAiImages,
+      autoMixWeights: input.autoMixWeights,
+      autoMixProviders: input.autoMixProviders,
+    });
     const brollWindows = brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
-      : shouldCapAutoBrollWindows({
-          brollDisabled,
-          brollSource: input.brollSource,
-          stockSource: input.stockSource,
-          forceStockBroll,
-          hasManualCount: manualBrollCount > 0,
-          hasNarrativePreflightWindows: Boolean(narrativeAlignedWindows) || pinnedBrandVisualWindowCount > 0,
-          maxAiImages: input.maxAiImages,
-          autoMixWeights: input.autoMixWeights,
-          autoMixProviders: input.autoMixProviders,
-        })
-        ? capAutoBrollWindows(brollWindowsRaw, timedCaptionInput, {
-            cadenceMultiplier: pacing ? PACING_CADENCE_MULTIPLIER[pacing] : 1,
-          })
+      : scriptShouldCapAuto && brollWindowsRaw.length > 0
+        ? capAutoBrollWindows(
+            buildPacedAutoBrollWindows(
+              timedCaptionInput,
+              motionThemeId ? brollWindowSec * 0.68 : brollWindowSec,
+              durMs,
+              { cadenceMultiplier: scriptCadenceMultiplier },
+            ),
+            timedCaptionInput,
+            {
+              cadenceMultiplier: scriptCadenceMultiplier,
+              enforcePacingWindow: true,
+            },
+          )
         : brollWindowsRaw;
     const brollUnits = brollWindows.length > 0 ? brollWindowCaptions(brollWindows) : captions;
 
@@ -3630,6 +3658,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         // No pack pinned (pacing === null) → omit minHoldSec entirely so the route's own
         // STOCK_MIN_HOLD_SEC / legacy default applies, exactly as before this task.
         aiGenSource && pacing ? PACING_MIN_HOLD_SEC[pacing] : undefined,
+        scriptShouldCapAuto
+          ? {
+              minSec: AUTO_BROLL_MIN_WINDOW_MS / 1000,
+              maxSec: scriptCadenceMultiplier > 1
+                ? Math.min(10, Number(((AUTO_BROLL_MAX_WINDOW_MS * scriptCadenceMultiplier) / 1000).toFixed(2)))
+                : AUTO_BROLL_MAX_WINDOW_MS / 1000,
+            }
+          : false,
       ),
       },
     );

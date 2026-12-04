@@ -233,6 +233,7 @@ export function buildConfigPayload(
   sceneDurations: number[],
   brollWindows: { startMs: number; endMs: number }[] = [],
   minHoldSec?: number,
+  brollPacingWindow?: { minSec?: number; maxSec?: number } | false,
 ) {
   return {
     sceneCaptions: captions,
@@ -255,6 +256,9 @@ export function buildConfigPayload(
     // Window-mode b-roll cadence (parity with the web editor): one clip per ~4s window instead
     // of one per caption — generate-config takes its window branch when brollWindows is present.
     ...(brollWindows.length > 0 ? { brollWindows } : {}),
+    // HERO-156: forward explicit AutoMix/Stock pacing policy (or false to opt out on manual /
+    // external / hero-ai / slow-pack jobs) so generate-config and render preflight stay aligned.
+    ...(brollPacingWindow !== undefined ? { brollPacingWindow } : {}),
     // AI-gen / auto-mix min-hold cadence (Task 5): generate-config's per-subtitle-top branch
     // only reads minHoldSec when brollWindows is EMPTY (window mode above already governs
     // cadence when present) — most MCP jobs run in window mode, so this is usually a no-op,
