@@ -34,6 +34,7 @@ import {
   computeDayOverDayDelta,
   computeQualityScorecard,
   deriveTopOptimizations,
+  isSyntheticAuditJobId,
   lintClipSamples,
   parseLoanwordStoreSafe,
   parseTrendLog,
@@ -236,12 +237,14 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
       'id', id,
       'type', type,
       'status', status,
+      'errorCode', errorCode,
       'createdAt', createdAt,
       'startedAt', startedAt,
       'finishedAt', finishedAt
     ) AS row_json
     FROM VideoJob
-    WHERE ${createdAtMsExpr("createdAt")} >= ${safeSinceMs};`,
+    WHERE ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND id NOT LIKE 'hero%-%';`,
 
     telemetryEvents: `SELECT json_object(
       'name', name,
@@ -291,6 +294,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
     WHERE status = 'DONE'
       AND type IN ('BURN', 'RENDER')
       AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND id NOT LIKE 'hero%-%'
       AND payload IS NOT NULL
     ORDER BY createdAt DESC
     LIMIT ${Math.min(100, safeLimit * 3)};`,
@@ -309,6 +313,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
     FROM VideoJob
     WHERE status = 'done'
       AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND id NOT LIKE 'hero%-%'
       AND outputJson IS NOT NULL
     ORDER BY createdAt DESC
     LIMIT ${safeLimit};`,
@@ -322,6 +327,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
     WHERE status = 'COMPLETED'
       AND renderConfig IS NOT NULL
       AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND id NOT LIKE 'hero%-%'
     ORDER BY createdAt DESC
     LIMIT ${safeLimit};`,
 
@@ -522,14 +528,17 @@ function collectFromSqlRunner(
     byCategory,
   };
 
-  const videoJobs: RawVideoJobRow[] = safeRun(queries.videoJobs).map((r) => ({
-    id: String(r.id ?? ""),
-    type: r.type === null || r.type === undefined ? null : String(r.type),
-    status: String(r.status ?? ""),
-    createdAt: (r.createdAt as number | string) ?? 0,
-    startedAt: (r.startedAt as number | string | null) ?? null,
-    finishedAt: (r.finishedAt as number | string | null) ?? null,
-  }));
+  const videoJobs: RawVideoJobRow[] = safeRun(queries.videoJobs)
+    .filter((r) => !isSyntheticAuditJobId(String(r.id ?? "")))
+    .map((r) => ({
+      id: String(r.id ?? ""),
+      type: r.type === null || r.type === undefined ? null : String(r.type),
+      status: String(r.status ?? ""),
+      errorCode: r.errorCode === null || r.errorCode === undefined ? null : String(r.errorCode),
+      createdAt: (r.createdAt as number | string) ?? 0,
+      startedAt: (r.startedAt as number | string | null) ?? null,
+      finishedAt: (r.finishedAt as number | string | null) ?? null,
+    }));
 
   const telemetryEvents: RawTelemetryRow[] = safeRun(queries.telemetryEvents).map((r) => ({
     name: String(r.name ?? ""),
@@ -576,7 +585,7 @@ function collectFromSqlRunner(
     const rowId = String(r.id ?? "");
     const videoId = typeof r.videoId === "string" && r.videoId.trim() ? r.videoId.trim() : null;
     const key = videoId ?? rowId;
-    if (!key) continue;
+    if (!key || isSyntheticAuditJobId(rowId) || isSyntheticAuditJobId(videoId)) continue;
     const subCfg = parseMaybeJsonObject(r.subtitleConfigJson);
     const shortCfg = parseMaybeJsonObject(r.shortConfigJson);
     if (!subCfg && !shortCfg) continue;
@@ -642,7 +651,7 @@ function collectFromSqlRunner(
     if (clipSamples.length >= sampleLimit) break;
     const id = String(r.id ?? "");
     const config = parseMaybeJsonObject(r.previewConfigJson) ?? parseMaybeJsonObject(r.evidenceConfigJson);
-    if (!id || !config || seenIds.has(id)) continue;
+    if (!id || !config || seenIds.has(id) || isSyntheticAuditJobId(id)) continue;
     seenIds.add(id);
     const audioMs = Number(r.previewAudioDurationMs ?? r.evidenceAudioDurationMs);
     const subSize = Number(r.subtitleSize);
@@ -663,7 +672,7 @@ function collectFromSqlRunner(
       if (clipSamples.length >= sampleLimit) break;
       const id = String(r.id ?? "");
       const config = parseMaybeJsonObject(r.renderConfig);
-      if (!id || !config || seenIds.has(id)) continue;
+      if (!id || !config || seenIds.has(id) || isSyntheticAuditJobId(id)) continue;
       seenIds.add(id);
       clipSamples.push({
         rawId: id,
