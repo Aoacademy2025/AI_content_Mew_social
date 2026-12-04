@@ -98,6 +98,7 @@ type StockVideo = {
   contentProfile?: string;
   selectionReason?: string;
   relevanceScore?: number;
+  motionTemplate?: BrollVideo["motionTemplate"];
 };
 
 function normalizeCaptionTimeline(raw: Cap[], audioDurationMs: number, minFrameMs: number): Cap[] {
@@ -313,6 +314,7 @@ export async function POST(req: Request) {
       selectionReason: sv.selectionReason,
       relevanceScore: sv.relevanceScore,
       sourceIndex: sv.sourceIndex,
+      ...(sv.motionTemplate ? { motionTemplate: sv.motionTemplate } : {}),
     });
   }
 
@@ -338,6 +340,7 @@ export async function POST(req: Request) {
         contentProfile: sv.contentProfile,
         selectionReason: sv.selectionReason,
         relevanceScore: sv.relevanceScore,
+        ...(sv.motionTemplate ? { motionTemplate: sv.motionTemplate } : {}),
       })),
       audioDurationSec,
       fps,

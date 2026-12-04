@@ -80,7 +80,14 @@ import {
   parseAutoMixReceiptImageCeiling,
   planSemanticAutoMixSources,
   pickEvenIndices,
+  shouldEnableAutoMixMotionBeats,
 } from "@/lib/automix-plan";
+import {
+  buildMotionBrollUri,
+  planMotionSceneForWindow,
+  resolveMotionBrandCiFromPalette,
+  type MotionTemplateConfig,
+} from "@/lib/motion-broll-catalog";
 import { parseAutoMixWeights } from "@/lib/automix-weights";
 import {
   applyBrollPreferenceToSearchQueries,
@@ -607,11 +614,12 @@ const HERO_RUNPOD_ID_OFFSET = 2_100_000_000;
 // AutoMix indexes by image-job slot, so a shared offset would let two concurrent
 // renders of one user collide on the same `stock-<userId>-<id>.mp4` output file.
 const AUTOMIX_RUNPOD_ID_OFFSET = 2_200_000_000;
+const AUTOMIX_MOTION_ID_OFFSET = 2_300_000_000;
 
 // Metadata สำหรับ license/attribution ของ asset — ดู StockVideo["assetMeta"] ใน
 // video-editor/_components/types.ts (shape เดียวกัน)
 type AssetMeta = {
-  provider: "pexels" | "pixabay" | "unsplash" | "kie-ai" | "runpod" | "wikimedia" | "flickr" | "nasa" | "met";
+  provider: "pexels" | "pixabay" | "unsplash" | "kie-ai" | "runpod" | "wikimedia" | "flickr" | "nasa" | "met" | "motion";
   assetId: string;
   downloadUrl?: string;
   creator?: string;
@@ -1088,6 +1096,14 @@ async function handleFetchStock(req: Request) {
     perSubtitleMode: perSubtitleFlag = false,
     brollWindowMode = false,
     brollWindowDurationsSec,
+    brollWindowStartsMs,
+    allowMotionBeats,
+    headlineHookEndMs,
+    avoidOpeningHook,
+    clipTitle,
+    motionBrandPalette,
+    motionAccentColor,
+    motionFontFamily,
     fullScript,
     visualDirection,
     contentProfile,
@@ -1117,6 +1133,14 @@ async function handleFetchStock(req: Request) {
     perSubtitleMode?: boolean;
     brollWindowMode?: boolean;
     brollWindowDurationsSec?: number[];
+    brollWindowStartsMs?: number[];
+    allowMotionBeats?: boolean;
+    headlineHookEndMs?: number;
+    avoidOpeningHook?: boolean;
+    clipTitle?: string;
+    motionBrandPalette?: string[];
+    motionAccentColor?: string;
+    motionFontFamily?: string;
     fullScript?: string;
     visualDirection?: string;
     contentProfile?: string;
@@ -1649,6 +1673,7 @@ async function handleFetchStock(req: Request) {
     const autoMixActiveVideo = new Set<number>();   // ki → fetch a real video clip
     const autoMixPhotoSlots = new Set<number>();    // ki → free-photo provider (Ken Burns)
     const autoMixAiSlots = new Set<number>();       // ki → generated AI image (paid)
+    const autoMixMotionSlots = new Set<number>();   // ki → zero-credit procedural MotionBrollScene
     const usedAutoMixPhotoIds = new Set<string>();  // deduplicate photo IDs across AutoMix photo slots
   const autoMixReusableByScene = new Map<number, {
     beatId: string;
@@ -1698,14 +1723,48 @@ async function handleFetchStock(req: Request) {
     const activeSceneTexts = activeIdx.map((ki) =>
       (Array.isArray(subtitleTexts) ? subtitleTexts[ki] : undefined) ?? keywords[ki] ?? "",
     );
-    const plan = planSemanticAutoMixSources(activeIdx.length, weights, activeSceneTexts);
+    const activeWindowStartsMs = Array.isArray(brollWindowStartsMs)
+      ? activeIdx.map((ki) => {
+          const v = brollWindowStartsMs[ki];
+          return typeof v === "number" && Number.isFinite(v) ? v : Number.NaN;
+        })
+      : undefined;
+    const hasValidWindowStarts = Boolean(
+      activeWindowStartsMs && activeWindowStartsMs.some((v) => Number.isFinite(v)),
+    );
+    const enableAutoMixMotionBeats =
+      Boolean(download)
+      && (weights.video > 0 || weights.photo > 0)
+      && shouldEnableAutoMixMotionBeats({
+        stockSource,
+        allowMotionBeats: typeof allowMotionBeats === "boolean" ? allowMotionBeats : undefined,
+      });
+    const effectiveHeadlineHookEndMs =
+      typeof headlineHookEndMs === "number" && Number.isFinite(headlineHookEndMs) && headlineHookEndMs > 0
+        ? headlineHookEndMs
+        : avoidOpeningHook === false || headlineHookEndMs === 0
+          ? 0
+          : avoidOpeningHook === true || totalDurationSec >= 8
+            ? 2_000
+            : 0;
+    const plan = enableAutoMixMotionBeats
+      ? planSemanticAutoMixSources(activeIdx.length, weights, activeSceneTexts, {
+          allowMotionBeats: true,
+          maxMotionBeats: 2,
+          ...(hasValidWindowStarts ? { windowStartsMs: activeWindowStartsMs } : {}),
+          ...(effectiveHeadlineHookEndMs > 0
+            ? { headlineHookEndMs: effectiveHeadlineHookEndMs, avoidOpeningHook: true }
+            : {}),
+        })
+      : planSemanticAutoMixSources(activeIdx.length, weights, activeSceneTexts);
     activeIdx.forEach((ki, j) => {
       const src = plan[j] ?? "video";
       if (src === "ai") autoMixAiSlots.add(ki);
       else if (src === "photo") autoMixPhotoSlots.add(ki);
+      else if (src === "motion") autoMixMotionSlots.add(ki);
       else autoMixActiveVideo.add(ki);
     });
-    console.log(`[fetch-stock] Auto Mix plan: ${pieceCount} pieces over ${keywords.length} kw → ${autoMixActiveVideo.size} video / ${autoMixPhotoSlots.size} photo / ${autoMixAiSlots.size} ai (weights v${weights.video}:p${weights.photo}:a${weights.ai})`);
+    console.log(`[fetch-stock] Auto Mix plan: ${pieceCount} pieces over ${keywords.length} kw → ${autoMixActiveVideo.size} video / ${autoMixPhotoSlots.size} photo / ${autoMixAiSlots.size} ai / ${autoMixMotionSlots.size} motion (weights v${weights.video}:p${weights.photo}:a${weights.ai})`);
 
     // A current Visual Beat already owns a delivered image. Keep its AI slot in
     // the visual-coverage plan, but exclude it from rate, provider and funding
@@ -2187,10 +2246,11 @@ async function handleFetchStock(req: Request) {
     assetMeta?: AssetMeta;
     title?: string;
     query?: string;
-    provider?: StockProvider;
+    provider?: StockProvider | "motion";
     contentProfile?: ContentProfile;
     selectionReason?: string;
     relevanceScore?: number;
+    motionTemplate?: MotionTemplateConfig;
   }[] = [];
 
   const retainResult = async (asset: (typeof results)[number]) => {
@@ -3891,6 +3951,73 @@ async function handleFetchStock(req: Request) {
     return capped;
   }
 
+  // ── Auto Mix: zero-credit procedural Motion B-Roll beats (HERO-142 / HERO-152) ──
+  // Materialize up to 1–2 salient stat/duration/scale/checklist/contrast/takeaway slots
+  // as procedural `motion://` scenes without spending AI credits or external stock calls.
+  if (download && useAutoMix && autoMixMotionSlots.size > 0) {
+    const motionPalette = Array.isArray(motionBrandPalette)
+      ? motionBrandPalette.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+      : undefined;
+    const motionAccent =
+      typeof motionAccentColor === "string" && motionAccentColor.trim()
+        ? motionAccentColor.trim()
+        : undefined;
+    const motionFont =
+      typeof motionFontFamily === "string" && motionFontFamily.trim()
+        ? motionFontFamily.trim()
+        : undefined;
+    const motionClipTitle =
+      typeof clipTitle === "string" && clipTitle.trim()
+        ? clipTitle.trim()
+        : undefined;
+
+    for (const ki of autoMixMotionSlots) {
+      const spokenText = (Array.isArray(subtitleTexts) ? subtitleTexts[ki] : undefined) ?? keywords[ki] ?? "";
+      const slotWindowDurSec = Array.isArray(brollWindowDurationsSec) ? brollWindowDurationsSec[ki] : undefined;
+      const motionDurationSec = Math.max(
+        KEN_BURNS_DURATION_SEC,
+        Math.min(
+          30,
+          Math.ceil(
+            (typeof slotWindowDurSec === "number" && slotWindowDurSec > 0
+              ? slotWindowDurSec
+              : KEN_BURNS_DURATION_SEC) + 1,
+          ),
+        ),
+      );
+      const motionThemeId = "hyperframe-kinetic" as const;
+      const brandCi = resolveMotionBrandCiFromPalette({
+        themeId: motionThemeId,
+        palette: motionPalette,
+        fontFamily: motionFont,
+        accentColor: motionAccent,
+      });
+      const planned = planMotionSceneForWindow({
+        themeId: motionThemeId,
+        windowIndex: ki,
+        totalWindows: Math.max(1, keywords.length),
+        spokenText,
+        clipTitle: motionClipTitle,
+        keyword: keywords[ki],
+        brandCi,
+      });
+      const motionUri = buildMotionBrollUri(planned.templateId);
+      await retainResult({
+        keyword: keywords[ki] ?? "",
+        sourceIndex: ki,
+        pexelsId: AUTOMIX_MOTION_ID_OFFSET + ki,
+        duration: motionDurationSec,
+        videoUrl: motionUri,
+        localUrl: motionUri,
+        provider: "motion",
+        assetMeta: { provider: "motion", assetId: planned.templateId },
+        selectionReason: "smart_viral_motion_beat",
+        motionTemplate: planned,
+      });
+    }
+    console.log(`[fetch-stock] Auto Mix synthesized ${autoMixMotionSlots.size} zero-credit Motion B-Roll beat(s)`);
+  }
+
   // ── Auto Mix: image fallback (keyword-aware: Unsplash/Pexels/Pixabay photo/Wikimedia/Flickr/NASA/Met -> kie.ai) for keywords with zero video clips ──
   // ไม่กระทบ keyword ที่หา video clip ได้แล้ว — เติมเฉพาะ keyword ที่ found ว่างเปล่าเท่านั้น
   // ทำเฉพาะตอน download=true (Ken Burns ต้อง render ไฟล์จริง — ไม่เหมาะกับ preview/search-only call)
@@ -4321,8 +4448,16 @@ async function handleFetchStock(req: Request) {
         code: "quota",
       }, { status: 402 });
     }
-    // ไม่มี video clip — แต่ Auto Mix image fallback อาจ push ภาพเข้า results แล้ว
-    // (เช่นข้าม video ใช้ kie.ai ล้วน) → คืน results ที่มีจริง ไม่ใช่ [] เปล่าๆ
+    // ไม่มี video clip — แต่ Auto Mix image/motion slots อาจ push ผลลัพธ์เข้า results แล้ว
+    // (เช่นข้าม video ใช้ kie.ai ล้วน หรือมี Motion B-Roll) → เรียงตามลำดับฉากแล้วคืน results ที่มีจริง
+    if ((useAutoMix || brollWindowMode) && results.length > 1) {
+      const kwIdx = new Map<string, number>();
+      keywords.forEach((kw, i) => { if (!kwIdx.has(kw)) kwIdx.set(kw, i); });
+      const kwOrder = (kw: string) => kwIdx.get(kw) ?? Number.MAX_SAFE_INTEGER;
+      results.sort((a, b) =>
+        (a.sourceIndex ?? kwOrder(a.keyword)) - (b.sourceIndex ?? kwOrder(b.keyword)),
+      );
+    }
     await recordFetchStockTelemetry("done", { emptyResult: results.length === 0 });
     return NextResponse.json({ results, ...(aiSkippedReason ? { aiSkippedReason } : {}) });
   }

@@ -189,35 +189,136 @@ const VIDEO_AFFINITY_RE =
 
 const MOTION_SALIENT_STAT_RE =
   /(?:[+$฿€¥]\s*[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?|[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?\s*(?:%|เปอร์เซ็นต์|percent\b|เท่าตัว|เท่า|x\b|บาท|ดอลลาร์|ล้าน|แสน|หมื่น|พัน|dB\b|LUFS\b))/iu;
+const MOTION_SALIENT_DURATION_SCALE_RE =
+  /(?:(?:ภายใน|แค่|เพียง|ใช้เวลา|ไม่ถึง|ไม่เกิน|ลดเหลือ|จบใน|เสร็จใน|เห็นผลใน|ทำได้ใน|ตลอด|นาน|ทุกๆ?|วันละ|เดือนละ|ปีละ|ชั่วโมงละ|กว่า)\s*[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?\s*(?:วิ|วินาที|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|อาทิตย์|เดือน|ปี)|[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?\s*(?:วินาที|นาที|ชั่วโมง|ชม\.?|สัปดาห์|อาทิตย์|เดือน|ปี)|(?:[2-9\u0E52-\u0E59]|[1-9\u0E51-\u0E59][\d\u0E50-\u0E59,]+)\s*วัน|(?:[1-9\u0E51-\u0E59][\d\u0E50-\u0E59,]+(?:\.[\d\u0E50-\u0E59]+)?|[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?\s*(?:ร้อย|พัน|หมื่น|แสน|ล้าน))\s*คน|[\d\u0E50-\u0E59][\d\u0E50-\u0E59,]*(?:\.[\d\u0E50-\u0E59]+)?\s*(?:[KMkm]\b|วิว|ยอดวิว|ฟอล|ผู้ติดตาม|ไลก์|แชร์|คลิก|ออเดอร์|ชิ้น|เล่ม|กล่อง|ขวด|คะแนน|แต้ม|ดาว)|(?<!\d\/)(?:100|[1-9]\d?(?:\.\d)?)\s*\/\s*(?:100|10|5)(?!\s*\/\s*\d))/iu;
 const MOTION_SALIENT_LIST_RE =
-  /(?:[\d\u0E50-\u0E59]+\s*(?:ข้อ|วิธี|ขั้นตอน|เทคนิค|สเต็ป|อันดับ)|(?:ข้อที่|ขั้นที่|ขั้นตอนที่|สเต็ปที่|อันดับที่|step)\s*[\d\u0E50-\u0E59]+|(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ขั้นตอน|ข้อสรุป|เทคนิค|สเต็ป)|เช็กลิสต์|\bchecklist\b)/iu;
+  /(?:[\d\u0E50-\u0E59]+\s*(?:ข้อผิดพลาด|ขั้นตอน|เทคนิค|สเต็ป|อันดับ|สิ่งที่|สิ่ง|อย่างที่|อย่าง|เคล็ดลับ|ข้อ|วิธี|กฎ|สูตร|เหตุผล|สาเหตุ|สัญญาณ|ความลับ|ทริค|ทริก)|(?:ข้อที่|ขั้นที่|ขั้นตอนที่|สเต็ปที่|อันดับที่|step)\s*[\d\u0E50-\u0E59]+|(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ขั้นตอน|ข้อสรุป|เทคนิค|สเต็ป|สิ่ง|อย่าง|เคล็ดลับ|ข้อผิดพลาด|กฎ|สูตร|เหตุผล|สัญญาณ)|เช็กลิสต์|\bchecklist\b)/iu;
 const MOTION_SALIENT_CONTRAST_RE =
-  /(?:\bvs\.?\b|เทียบกับ|เปรียบเทียบ.*(?:กับ|และ)|เปลี่ยนจาก\s+\S+.*(?:เป็น|เหลือ))/iu;
+  /(?:\bvs\.?\b|เทียบกับ|เปรียบเทียบ.*(?:กับ|และ)|เปลี่ยนจาก\s+\S+.*(?:เป็น|เหลือ)|ก่อนหน้านี้.*(?:ตอนนี้|ปัจจุบัน|เดี๋ยวนี้)|(?:เมื่อก่อน|แต่ก่อน).*(?:ตอนนี้|เดี๋ยวนี้|วันนี้)|จาก\s*\S+.*(?:กลายเป็น|เปลี่ยนเป็น|พุ่งเป็น|เหลือแค่)|ต่างจาก.*(?:ตรงที่|ยังไง|อย่างไร)|แทนที่จะ\s+\S+.*(?:ลอง|ควร|ให้|เปลี่ยนมา))/iu;
+const MOTION_SALIENT_TAKEAWAY_RE =
+  /(?:ความจริงคือ|ความจริงแล้ว|ความจริงที่(?:หลายคน|คนส่วนใหญ่)?ไม่รู้|ข้อผิดพลาดที่(?:เจอบ่อย|คนส่วนใหญ่|หลายคน|มักเจอ)|กฎเหล็ก|กฎทอง|สูตรลับ|สูตรสำเร็จ|คีย์สำคัญ|หัวใจสำคัญ|จุดเปลี่ยนสำคัญ|คนส่วนใหญ่(?:เข้าใจผิด|มักพลาด|ไม่รู้ว่า)|ความเข้าใจผิด|เรื่องเข้าใจผิด|มายาคติ)/iu;
+
+const NON_METRIC_DATE_CLOCK_STRIP_RE =
+  /(?:(?:พ\.ศ\.|ค\.ศ\.|ปี)\s*[\d\u0E50-\u0E59]{4}|วันที่\s*[\d\u0E50-\u0E59]{1,2}(?:\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม))?|[\d\u0E50-\u0E59]{1,2}\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)|(?:ตอน|เวลา|บ่าย|ตี)\s*[\d\u0E50-\u0E59]{1,2}(?:[:.][\d\u0E50-\u0E59]{2})?\s*(?:โมง(?:เช้า|เย็น)?|ทุ่ม|น\.)?|[\d\u0E50-\u0E59]{1,2}\s*(?:โมง(?:เช้า|เย็น)?|ทุ่ม|น\.)|[\d\u0E50-\u0E59]{1,2}[:.][\d\u0E50-\u0E59]{2}\s*(?:น\.|am\b|pm\b))/giu;
+
+const DEFAULT_HEADLINE_HOOK_AVOID_MS = 2_000;
+
+export function isAutoMixMotionDefaultsEnabled(
+  env: Record<string, string | undefined> | undefined =
+    typeof process !== "undefined" ? process.env : undefined,
+): boolean {
+  return env?.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"
+    && env?.SMART_VIRAL_MOTION_BEATS !== "0";
+}
+
+export type AutoMixMotionEligibilityInput = {
+  /** Raw broll/stock source (`"auto-mix"`, `"automix"`, `"stock"`, `"both"`, `"external"`, `"none"`, `"kie-image"`, etc.). */
+  stockSource?: string | null;
+  /** Explicit `brollSource` when known (`"external"` / `"none"` always disables). */
+  brollSource?: string | null;
+  /** Explicit user/caller override (`false` always opts out; `true` opts in on eligible AutoMix). */
+  allowMotionBeats?: boolean | null;
+  /** Explicit full-clip motion theme already active (`motionThemeId` owns every window). */
+  hasExplicitMotionTheme?: boolean;
+  /** True for user-uploaded-only / presenter-only clips with no AutoMix B-roll (e.g. `storyBgVideos` or `brollDisabled`). */
+  userUploadedOnly?: boolean;
+  /** Override for Smart Viral Defaults env flag (`NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"`). */
+  smartDefaultsEnabled?: boolean;
+};
+
+/**
+ * HERO-152: Single source of truth for whether AutoMix should enable zero-credit
+ * `MotionBrollScene` beats on salient Thai creator windows.
+ *
+ * - Default ON for eligible AutoMix (`stockSource="auto-mix"` / `brollSource="automix"`)
+ *   when Smart Viral Defaults are enabled (`NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"` and
+ *   `SMART_VIRAL_MOTION_BEATS !== "0"`).
+ * - Always respects explicit opt-out (`allowMotionBeats: false`).
+ * - Never forces Motion B-Roll on `brollSource="external"`, `stockSource="none"`,
+ *   user-uploaded-only clips, non-AutoMix sources, or clips with an explicit `motionThemeId`.
+ */
+export function shouldEnableAutoMixMotionBeats(
+  input: AutoMixMotionEligibilityInput,
+): boolean {
+  if (input.allowMotionBeats === false) return false;
+  if (input.brollSource === "external" || input.brollSource === "none") return false;
+  if (input.stockSource === "external" || input.stockSource === "none") return false;
+  if (input.userUploadedOnly) return false;
+  if (input.hasExplicitMotionTheme) return false;
+  const isAutoMix =
+    input.stockSource === "auto-mix"
+    || input.stockSource === "automix"
+    || input.brollSource === "automix";
+  if (!isAutoMix) return false;
+  if (input.allowMotionBeats === true) return true;
+  return input.smartDefaultsEnabled ?? isAutoMixMotionDefaultsEnabled();
+}
+
+export type MotionBeatCaptionInput = {
+  text: string;
+  startMs?: number;
+  endMs?: number;
+};
 
 export type PlanAutoMixMotionBeatOptions = {
   /** Max zero-credit Motion B-Roll beats to pick (default 2, clamped >= 0). */
   maxMotionBeats?: number;
+  /**
+   * End timestamp (ms) of an active opening `HeadlineHook` window. Any beat whose
+   * `startMs < headlineHookEndMs` (or index 0 when `startMs` is omitted and
+   * `headlineHookEndMs > 0` or `avoidOpeningHook === true`) is excluded so
+   * `MotionBrollScene` never collides visually with `HeadlineHook`.
+   */
+  headlineHookEndMs?: number;
+  /**
+   * When true, excludes the opening HeadlineHook window (`headlineHookEndMs ?? 2000ms`,
+   * or index 0 when `startMs` is omitted) from Motion B-Roll selection.
+   */
+  avoidOpeningHook?: boolean;
+  /** Minimum timestamp spacing (ms) between picked motion beats when `startMs`/`endMs` are present. */
+  minGapMs?: number;
+  /** Optional indices that must not be upgraded to `"motion"` (e.g. reserved paid `"ai"` slots). */
+  excludedIndices?: ReadonlySet<number>;
 };
 
 export type SemanticAutoMixOptions = {
-  /** Opt-in: upgrade up to `maxMotionBeats` salient stat/checklist beats to `"motion"`. */
+  /** Enable zero-credit Motion B-Roll upgrades on up to `maxMotionBeats` salient windows. */
   allowMotionBeats?: boolean;
   /** Max motion beats when `allowMotionBeats: true` (default 2). */
   maxMotionBeats?: number;
+  /** Optional per-slot start timestamps (ms) aligned with `sceneTexts` for HeadlineHook / gap checks. */
+  windowStartsMs?: readonly number[];
+  /** Optional per-slot end timestamps (ms) aligned with `sceneTexts`. */
+  windowEndsMs?: readonly number[];
+  /** End timestamp (ms) of an active opening `HeadlineHook` window so Motion B-Roll never overlaps it. */
+  headlineHookEndMs?: number;
+  /** Exclude opening 0–2s (or slot 0 when timestamps omitted) when HeadlineHook is enabled. */
+  avoidOpeningHook?: boolean;
+  /** Minimum timestamp spacing (ms) between motion beats when window timestamps are provided. */
+  minGapMs?: number;
 };
+
+function stripNonMetricDatesAndClockTimes(text: string): string {
+  return text.replace(NON_METRIC_DATE_CLOCK_STRIP_RE, " ").replace(/\s+/gu, " ").trim();
+}
 
 function scoreMotionBeatSalience(rawText: string, index: number, total: number): number {
   const text = (rawText ?? "").replace(/\s+/gu, " ").trim();
   if (!text) return 0;
 
+  const metricText = stripNonMetricDatesAndClockTimes(text);
+
   let score = 0;
-  if (MOTION_SALIENT_STAT_RE.test(text)) score += 4;
+  if (MOTION_SALIENT_STAT_RE.test(metricText)) score += 4;
+  if (MOTION_SALIENT_DURATION_SCALE_RE.test(metricText)) score += 3.5;
   if (MOTION_SALIENT_LIST_RE.test(text)) score += 3;
   if (MOTION_SALIENT_CONTRAST_RE.test(text)) score += 2.5;
+  if (MOTION_SALIENT_TAKEAWAY_RE.test(text)) score += 2.5;
   if (score === 0) return 0;
 
   // Prefer interior beats over opening/closing frame when salience ties, while still
-  // allowing index 0 when it is the clip's genuine high-salience stat/checklist beat.
+  // allowing index 0 when it is the clip's genuine high-salience stat/checklist beat
+  // and HeadlineHook avoidance is not active.
   if (total >= 3 && index > 0 && index < total - 1) {
     score += 0.5;
   } else if (total >= 2 && index > 0) {
@@ -227,12 +328,14 @@ function scoreMotionBeatSalience(rawText: string, index: number, total: number):
 }
 
 /**
- * HERO-142: Identifies up to `1–2` high-salience numeric/percentage/currency/comparison/checklist
- * caption windows suitable for zero-credit `MotionBrollScene` cards without over-triggering on
- * plain narrative sentences. Returns selected window indices in ascending timeline order.
+ * HERO-142 / HERO-152: Identifies up to `1–2` high-salience numeric/percentage/currency/
+ * duration/scale/checklist/contrast/takeaway caption windows suitable for zero-credit
+ * `MotionBrollScene` cards without over-triggering on plain narrative sentences or
+ * colliding with the opening `HeadlineHook` window. Returns selected window indices
+ * in ascending timeline order.
  */
 export function planAutoMixMotionBeatIndices(
-  captions: ReadonlyArray<{ text: string }>,
+  captions: ReadonlyArray<MotionBeatCaptionInput>,
   options?: PlanAutoMixMotionBeatOptions,
 ): number[] {
   if (!Array.isArray(captions) || captions.length === 0) return [];
@@ -245,27 +348,73 @@ export function planAutoMixMotionBeatIndices(
         : 2;
   if (maxBeats === 0) return [];
 
+  const explicitHookEndMs =
+    typeof options?.headlineHookEndMs === "number"
+    && Number.isFinite(options.headlineHookEndMs)
+    && options.headlineHookEndMs > 0
+      ? options.headlineHookEndMs
+      : 0;
+  const effectiveHookEndMs = explicitHookEndMs > 0
+    ? explicitHookEndMs
+    : options?.avoidOpeningHook
+      ? DEFAULT_HEADLINE_HOOK_AVOID_MS
+      : 0;
+  const minGapMs =
+    typeof options?.minGapMs === "number" && Number.isFinite(options.minGapMs) && options.minGapMs > 0
+      ? options.minGapMs
+      : 0;
+  const excluded = options?.excludedIndices;
+
   const candidates = captions
-    .map((cap, idx) => ({
-      idx,
-      score: scoreMotionBeatSalience(cap?.text ?? "", idx, captions.length),
-    }))
+    .map((cap, idx) => {
+      if (excluded?.has(idx)) return { idx, score: 0, startMs: undefined, endMs: undefined };
+      const startMs = typeof cap?.startMs === "number" && Number.isFinite(cap.startMs) ? cap.startMs : undefined;
+      const endMs = typeof cap?.endMs === "number" && Number.isFinite(cap.endMs) ? cap.endMs : undefined;
+      if (effectiveHookEndMs > 0) {
+        if (startMs !== undefined) {
+          if (startMs < effectiveHookEndMs) {
+            return { idx, score: 0, startMs, endMs };
+          }
+        } else if (idx === 0) {
+          return { idx, score: 0, startMs, endMs };
+        }
+      }
+      return {
+        idx,
+        score: scoreMotionBeatSalience(cap?.text ?? "", idx, captions.length),
+        startMs,
+        endMs,
+      };
+    })
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score || a.idx - b.idx);
 
   if (candidates.length === 0) return [];
 
-  const picked: number[] = [];
+  const picked: Array<{ idx: number; startMs?: number; endMs?: number }> = [];
   for (const candidate of candidates) {
     if (picked.length >= maxBeats) break;
-    // Keep motion cards visually spaced (avoid back-to-back motion windows).
-    if (picked.some((existing) => Math.abs(existing - candidate.idx) <= 1)) {
+    // Keep motion cards visually spaced (never back-to-back motion windows).
+    if (picked.some((existing) => Math.abs(existing.idx - candidate.idx) <= 1)) {
       continue;
     }
-    picked.push(candidate.idx);
+    if (
+      minGapMs > 0
+      && candidate.startMs !== undefined
+      && picked.some((existing) => {
+        if (existing.startMs === undefined) return false;
+        const earlier = existing.startMs <= candidate.startMs! ? existing : candidate;
+        const later = existing.startMs <= candidate.startMs! ? candidate : existing;
+        const earlierRefEnd = earlier.endMs ?? earlier.startMs!;
+        return later.startMs! - earlierRefEnd < minGapMs;
+      })
+    ) {
+      continue;
+    }
+    picked.push(candidate);
   }
 
-  return picked.sort((a, b) => a - b);
+  return picked.map((p) => p.idx).sort((a, b) => a - b);
 }
 
 /**
@@ -275,20 +424,22 @@ export function planAutoMixMotionBeatIndices(
  * receive the paid `"ai"` budget instead of landing on generic stock, while concrete
  * physical motion beats prefer `"video"`.
  *
- * When `options.allowMotionBeats === true` (opt-in), upgrades up to 1–2 high-salience
- * stat/currency/checklist windows to `"motion"` (`AutoMixExtendedSource`).
+ * When `options.allowMotionBeats === true`, upgrades up to 1–2 high-salience
+ * stat/duration/scale/checklist/contrast/takeaway free slots to `"motion"`
+ * (`AutoMixExtendedSource`), while preserving paid `"ai"` slots and avoiding
+ * overlap with the opening `HeadlineHook` window.
  */
 export function planSemanticAutoMixSources(
   n: number,
   weights: AutoMixWeights,
   sceneTexts?: readonly string[],
-  options?: { allowMotionBeats?: false; maxMotionBeats?: number },
+  options?: Omit<SemanticAutoMixOptions, "allowMotionBeats"> & { allowMotionBeats?: false },
 ): AutoMixSource[];
 export function planSemanticAutoMixSources(
   n: number,
   weights: AutoMixWeights,
   sceneTexts: readonly string[] | undefined,
-  options: { allowMotionBeats: true; maxMotionBeats?: number },
+  options: Omit<SemanticAutoMixOptions, "allowMotionBeats"> & { allowMotionBeats: true },
 ): AutoMixExtendedSource[];
 export function planSemanticAutoMixSources(
   n: number,
@@ -307,19 +458,39 @@ export function planSemanticAutoMixSources(
 
   const applyMotionOverlay = (plan: AutoMixSource[]): AutoMixExtendedSource[] => {
     if (!options?.allowMotionBeats) return plan;
+    const hasFreeSlots = plan.some((s) => s !== "ai");
+    // Never cannibalize paid AI slots when all slots are intentionally paid AI (0:0:1).
+    if (!hasFreeSlots) return plan;
     const motionCap = Math.min(
       options.maxMotionBeats ?? 2,
       Math.max(1, Math.floor(plan.length / 2)),
     );
+    const aiIndices = new Set<number>();
+    plan.forEach((src, idx) => {
+      if (src === "ai") aiIndices.add(idx);
+    });
     const motionIndices = planAutoMixMotionBeatIndices(
-      Array.from({ length: plan.length }, (_, idx) => ({ text: sceneTexts[idx] ?? "" })),
-      { maxMotionBeats: motionCap },
+      Array.from({ length: plan.length }, (_, idx) => ({
+        text: sceneTexts[idx] ?? "",
+        ...(typeof options.windowStartsMs?.[idx] === "number" && Number.isFinite(options.windowStartsMs[idx])
+          ? { startMs: options.windowStartsMs[idx] }
+          : {}),
+        ...(typeof options.windowEndsMs?.[idx] === "number" && Number.isFinite(options.windowEndsMs[idx])
+          ? { endMs: options.windowEndsMs[idx] }
+          : {}),
+      })),
+      {
+        maxMotionBeats: motionCap,
+        headlineHookEndMs: options.headlineHookEndMs,
+        avoidOpeningHook: options.avoidOpeningHook,
+        minGapMs: options.minGapMs,
+        excludedIndices: aiIndices,
+      },
     );
     if (motionIndices.length === 0) return plan;
     const next: AutoMixExtendedSource[] = [...plan];
     for (const idx of motionIndices) {
-      // Preserve paid AI slots when free video/photo slots exist unless all slots are AI.
-      if (next[idx] === "ai" && plan.some((s) => s !== "ai")) continue;
+      if (next[idx] === "ai") continue;
       next[idx] = "motion";
     }
     return next;

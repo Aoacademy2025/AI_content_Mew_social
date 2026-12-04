@@ -208,6 +208,7 @@ export function buildStockPayload(
     ...(brollWindowMode && brollWindows.length > 0 ? {
       brollWindowDurationsSec: brollWindows.map((window) =>
         Math.max(0, window.endMs - window.startMs) / 1000),
+      brollWindowStartsMs: brollWindows.map((window) => Math.max(0, Math.round(window.startMs))),
     } : {}),
     preferredLLM: null as string | null,
     ...(perSubtitle ? { perSubtitleMode: true, overrideClipCount: captions.length, subtitleTexts: captions.map((c) => c.text) } : {}),

@@ -372,6 +372,8 @@ interface CreateInput {
    *  disclosed. Validated at the web route; fetch-stock clamps its plan to it so the
    *  charge can never exceed the approved quote. */
   maxAiImages?: number;
+  /** HERO-152: Explicit opt-in/opt-out override for Smart Viral AutoMix Motion B-Roll beats. */
+  allowMotionBeats?: boolean;
   /**
    * Editor v2 "ใช้คลิปที่ถ่ายเอง" (cutaway, launch-coupled): clip แนวตั้งของผู้ใช้
    * → transcribe เสียงในคลิป → b-roll windows → base reel → composite mode:cutaway.
@@ -2593,6 +2595,20 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upTotalDur = upAligned.windows.length > 0
         ? Math.round(upDurMs / 1000)
         : (upKw.sceneDurations ?? []).reduce((a, b) => a + b, 0) || Math.round(upDurMs / 1000);
+      const upHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+        input as unknown as Record<string, unknown>,
+        upDurMs,
+        resolvedSubtitleDesign.verticalPos,
+      );
+      const upExplicitHookDisabled =
+        typeof input.headlineHook === "object"
+        && input.headlineHook !== null
+        && input.headlineHook.enabled === false;
+      const upHeadlineHookEndMs = upHeadlineHook?.enabled
+        ? upHeadlineHook.durationMs
+        : !upExplicitHookDisabled && input.previewMode && upDurMs >= 8_000
+          ? 3_000
+          : 0;
       const upStock = (!motionThemeId && upAligned.windows.length > 0)
         ? await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
             {
@@ -2610,6 +2626,18 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
               ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
               ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
+              ...(typeof input.allowMotionBeats === "boolean"
+                ? { allowMotionBeats: input.allowMotionBeats }
+                : externalOwnershipPlan
+                  ? { allowMotionBeats: false }
+                  : {}),
+              ...(upHeadlineHookEndMs > 0
+                ? { headlineHookEndMs: upHeadlineHookEndMs, avoidOpeningHook: true }
+                : { headlineHookEndMs: 0, avoidOpeningHook: false }),
+              ...(input.title ? { clipTitle: input.title } : {}),
+              ...(input.brandPalette?.length ? { motionBrandPalette: input.brandPalette } : {}),
+              ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
+              ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
               ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
             },
             !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
@@ -3479,6 +3507,20 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     if (job.budgetQuoteId && forceStockBroll && input.stockSource === "kie-image") throw new VideoBudgetHoldError("unapproved_stock_fallback");
     const aiGenSource = !forceStockBroll && (input.stockSource === "kie-image" || input.stockSource === "auto-mix");
     const effectiveStockSource = forceStockBroll ? DEFAULT_STOCK_SOURCE : (input.stockSource ?? DEFAULT_STOCK_SOURCE);
+    const scriptInitialHook = resolveInitialHeadlineHookFromJobInput(
+      input as unknown as Record<string, unknown>,
+      durMs,
+      resolvedSubtitleDesign.verticalPos,
+    );
+    const scriptExplicitHookDisabled =
+      typeof input.headlineHook === "object"
+      && input.headlineHook !== null
+      && input.headlineHook.enabled === false;
+    const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
+      ? scriptInitialHook.durationMs
+      : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
+        ? 3_000
+        : 0;
     const stock = brollDisabled ? { results: [] as unknown[] } : await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
       {
         ...buildStockPayload(aligned.keywords, totalDur, effectiveStockSource, aligned.units, kw.visualDirection, aligned.alternatives, kw.relevanceSpec, {
@@ -3496,6 +3538,18 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
         ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
         ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
+        ...(typeof input.allowMotionBeats === "boolean"
+          ? { allowMotionBeats: input.allowMotionBeats }
+          : input.brollSource === "external"
+            ? { allowMotionBeats: false }
+            : {}),
+        ...(scriptHeadlineHookEndMs > 0
+          ? { headlineHookEndMs: scriptHeadlineHookEndMs, avoidOpeningHook: true }
+          : { headlineHookEndMs: 0, avoidOpeningHook: false }),
+        ...(input.title ? { clipTitle: input.title } : {}),
+        ...(input.brandPalette?.length ? { motionBrandPalette: input.brandPalette } : {}),
+        ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
+        ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
         ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
       },
       !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
