@@ -87,6 +87,8 @@ export interface PipelineJobMetrics {
   exportTotal: number;
   exportDone: number;
   exportFailed: number;
+  /** Export-like jobs failed due to user BYOK/billing/config errors (excluded from platform failure rate). */
+  exportUserConfigFailed?: number;
   exportCompletionRatePct: number;
   exportFailureRatePct: number;
   renderLatencyP50Ms: number | null;
@@ -458,10 +460,32 @@ export function redactSensitiveStrings(text: string): string {
 
 // ── Layer 1 Aggregation Helpers (from raw DB/SSH rows) ───────────────────────
 
+export const USER_CONFIG_FAILURE_ERROR_CODES = new Set<string>([
+  "invalid_key",
+  "missing_key",
+  "insufficient_credits",
+  "insufficient_funding",
+  "insufficient_render_funding",
+  "quota_exceeded",
+]);
+
+/** Returns true when a failed job's errorCode reflects customer BYOK/quota/config rather than platform reliability. */
+export function isUserConfigFailureErrorCode(errorCode: string | null | undefined): boolean {
+  if (!errorCode) return false;
+  return USER_CONFIG_FAILURE_ERROR_CODES.has(String(errorCode).trim().toLowerCase());
+}
+
+/** Returns true for synthetic smoke-test IDs (e.g. `hero155-ctc-job`, `hero155-rj-1`) rather than real Prisma cuid() rows. */
+export function isSyntheticAuditJobId(id: string | null | undefined): boolean {
+  if (!id) return false;
+  return /^hero\d+-/i.test(String(id).trim());
+}
+
 export interface RawVideoJobRow {
   id: string;
   type: string | null;
   status: string;
+  errorCode?: string | null;
   createdAt: number | string | Date;
   startedAt?: number | string | Date | null;
   finishedAt?: number | string | Date | null;
@@ -522,6 +546,7 @@ function toBool(value: unknown): boolean {
 }
 
 export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJobMetrics {
+  let totalJobs = 0;
   let doneJobs = 0;
   let failedJobs = 0;
   let canceledJobs = 0;
@@ -529,12 +554,17 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
   let exportTotal = 0;
   let exportDone = 0;
   let exportFailed = 0;
+  let exportUserConfigFailed = 0;
   const latencies: number[] = [];
 
   for (const job of jobs) {
+    if (isSyntheticAuditJobId(job.id)) continue;
+    totalJobs += 1;
+
     const st = String(job.status || "").toLowerCase();
     const jobType = String(job.type || "create").toLowerCase();
     const isExportLike = jobType === "export" || jobType === "create" || jobType === "burn" || jobType === "render";
+    const isUserConfigFailure = st === "failed" && isUserConfigFailureErrorCode(job.errorCode);
 
     if (st === "done") doneJobs += 1;
     else if (st === "failed") failedJobs += 1;
@@ -542,7 +572,9 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
     else inFlightJobs += 1;
 
     if (isExportLike && st !== "canceled" && st !== "cancelled") {
-      if (st === "done" || st === "failed") {
+      if (isUserConfigFailure) {
+        exportUserConfigFailed += 1;
+      } else if (st === "done" || st === "failed") {
         exportTotal += 1;
         if (st === "done") exportDone += 1;
         if (st === "failed") exportFailed += 1;
@@ -562,7 +594,7 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
   const exportFailureRatePct = exportTotal > 0 ? round1((exportFailed / exportTotal) * 100) : 0;
 
   return {
-    totalJobs: jobs.length,
+    totalJobs,
     doneJobs,
     failedJobs,
     canceledJobs,
@@ -570,6 +602,7 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
     exportTotal,
     exportDone,
     exportFailed,
+    exportUserConfigFailed,
     exportCompletionRatePct,
     exportFailureRatePct,
     renderLatencyP50Ms: percentile(latencies, 50),
@@ -2129,8 +2162,12 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   } else {
     lines.push("- **North Star**: _no snapshot available in source_");
   }
+  const userConfigExcludedNote =
+    (layer1.pipeline.exportUserConfigFailed ?? 0) > 0
+      ? `, ${layer1.pipeline.exportUserConfigFailed} BYOK/user-config excluded`
+      : "";
   lines.push(
-    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount} (last 24h: ${layer1.supportTickets.openLast24hCount}) · Export Completion=${layer1.pipeline.exportCompletionRatePct}% · Export Failure=${layer1.pipeline.exportFailureRatePct}% (target <${EXPORT_FAILURE_TARGET_PCT}%) · Render Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
+    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount} (last 24h: ${layer1.supportTickets.openLast24hCount}) · Export Completion=${layer1.pipeline.exportCompletionRatePct}% · Export Failure=${layer1.pipeline.exportFailureRatePct}% (target <${EXPORT_FAILURE_TARGET_PCT}%${userConfigExcludedNote}) · Render Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
   );
   lines.push(
     `- **Subtitle / Audio Sync Telemetry**: Acoustic=${layer1.subtitleSync.acousticApplied}/${layer1.subtitleSync.acousticTotal} applied (median disagree=${fmtMs(layer1.subtitleSync.acousticDisagreementMedianMs)}, max=${fmtMs(layer1.subtitleSync.acousticDisagreementMaxMs)}) · Verification=${layer1.subtitleSync.verificationAligned}/${layer1.subtitleSync.verificationTotal} aligned (median delta=${fmtMs(layer1.subtitleSync.verificationMedianDeltaMs)}, max=${fmtMs(layer1.subtitleSync.verificationMaxDeltaMs)}) · Quality Reports: text_mismatch=${layer1.subtitleSync.qualityReportCounts.text_mismatch}, unverified_alignment=${layer1.subtitleSync.qualityReportCounts.unverified_alignment}, card_exceeds_line_budget=${layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget}`,

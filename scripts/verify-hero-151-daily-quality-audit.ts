@@ -36,6 +36,8 @@ import {
   containsPiiOrSensitivePattern,
   deriveTopOptimizations,
   extractSanitizedLoanwordCandidates,
+  isSyntheticAuditJobId,
+  isUserConfigFailureErrorCode,
   lintClipSample,
   lintClipSamples,
   parseTrendLog,
@@ -551,6 +553,47 @@ async function main(): Promise<void> {
     ]);
     check("aggregatePipelineJobMetrics computes completion/failure rate and p50/p95 latency", pipeAgg.exportCompletionRatePct === 50 && pipeAgg.exportFailureRatePct === 50 && pipeAgg.renderLatencyP50Ms === 20_000);
 
+    // BYOK/user-config failure exclusion + synthetic smoke-test row filtering
+    check("isUserConfigFailureErrorCode identifies BYOK/quota errors and preserves platform errors",
+      isUserConfigFailureErrorCode("invalid_key")
+      && isUserConfigFailureErrorCode("missing_key")
+      && isUserConfigFailureErrorCode("insufficient_credits")
+      && !isUserConfigFailureErrorCode("render_worker_failed")
+      && !isUserConfigFailureErrorCode("burn_unknown")
+      && !isUserConfigFailureErrorCode(null),
+    );
+    check("isSyntheticAuditJobId identifies hero<N>- smoke-test rows and preserves real cuid IDs",
+      isSyntheticAuditJobId("hero155-ctc-job")
+      && isSyntheticAuditJobId("hero155-rj-1")
+      && !isSyntheticAuditJobId("cmx8nugkb000blc1zoxd3mdyz"),
+    );
+    const filteredAgg = aggregatePipelineJobMetrics([
+      { id: "cmx_real_1", type: "create", status: "done", errorCode: null, createdAt: 1000, startedAt: 2000, finishedAt: 12_000 },
+      { id: "cmx_byok_1", type: "create", status: "failed", errorCode: "invalid_key", createdAt: 1000, startedAt: 2000, finishedAt: 3_000 },
+      { id: "hero155-ctc-job", type: "create", status: "done", errorCode: null, createdAt: 1000, startedAt: 2000, finishedAt: 2_500 },
+      { id: "hero155-rj-1", type: "render", status: "failed", errorCode: "burn_unknown", createdAt: 1000, startedAt: 2000, finishedAt: 2_500 },
+    ]);
+    check(
+      "aggregatePipelineJobMetrics excludes BYOK invalid_key from platform export failure rate and skips hero155-* smoke rows",
+      filteredAgg.totalJobs === 2
+      && filteredAgg.exportTotal === 1
+      && filteredAgg.exportDone === 1
+      && filteredAgg.exportFailed === 0
+      && filteredAgg.exportUserConfigFailed === 1
+      && filteredAgg.exportCompletionRatePct === 100
+      && filteredAgg.exportFailureRatePct === 0,
+      JSON.stringify(filteredAgg),
+    );
+    const compoundCandidates = extractSanitizedLoanwordCandidates([
+      "รอรถที่ป้ายรถเมล์หน้าปากซอยทุกเช้า",
+      "ไฟที่ป้ายรถเมล์สว่างมากตอนกลางคืน",
+    ]);
+    check(
+      "curated THAI_COMPOUNDS seed keeps ป้ายรถเมล์ whole so audit does not resurface it",
+      !compoundCandidates.some((c) => c.candidate === "ป้ายรถเมล์"),
+      JSON.stringify(compoundCandidates),
+    );
+
     const telAgg = aggregateTelemetryMetrics([
       { name: "subtitle_verification_done", status: "aligned", medianAbsStartDeltaMs: 60, maxAbsStartDeltaMs: 210 },
       { name: "subtitle_quality_report", status: "text_mismatch" },
@@ -705,6 +748,7 @@ async function main(): Promise<void> {
     check("SQL queries never use json_each (blocked in heroai-audit-ro sql-ro)", !/\bjson_each\b/i.test(allSql));
     check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql));
     check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(allSql));
+    check("SQL VideoJob query selects errorCode and excludes synthetic hero*-* smoke rows", sqlSet.videoJobs.includes("'errorCode', errorCode") && sqlSet.videoJobs.includes("id NOT LIKE 'hero%-%'") && sqlSet.clipSamplesRenderJobs.includes("id NOT LIKE 'hero%-%'"));
 
     const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), "hero-151-e2e-"));
     try {
@@ -740,6 +784,7 @@ CREATE TABLE VideoJob (
   userId TEXT,
   type TEXT,
   status TEXT,
+  errorCode TEXT,
   inputJson TEXT,
   outputJson TEXT,
   createdAt INTEGER,
@@ -778,10 +823,17 @@ INSERT INTO SupportTicket VALUES
   ('t2', 'user_secret_888', 'Closed ticket', 'CLOSED', 'low', 'billing', ${nowMs - 7200000});
 
 INSERT INTO VideoJob VALUES
-  ('job_secret_raw_1', 'user_secret_999', 'export', 'done',
+  ('job_secret_raw_1', 'user_secret_999', 'export', 'done', NULL,
    '{"subtitleCardLen":"sentence","subtitleSize":80,"script":"Full secret script by alice@secret.co.th"}',
    '{"videoUrl":"/renders/clip1.mp4","preview":{"audioDurationMs":10000,"config":{"durationInFrames":300,"bgmFile":"/music/bg.mp3","bgmDuckSegments":[{"startMs":0,"endMs":9000}],"subtitleHighlightKeywords":true,"headlineHook":{"enabled":true,"headline":"วิธีเพิ่มยอดวิวใน 3 ขั้นตอน","durationMs":3000,"preset":"banner","topPercent":20},"keywordPopups":[{"text":"ซับปกติที่อ่านง่ายและชัดมาก","start":0,"end":140,"size":80,"color":"#FFF","isHighlight":true},{"text":"ใช้ AIช่วยขาย ให้ยอดพุ่งขึ้น","start":140,"end":290,"size":80,"color":"#FFF","isHighlight":false}],"bgVideos":[{"src":"https://cdn.pexels.com/video/901.mp4","start":0,"end":3.5,"relevanceScore":4,"provider":"pexels"},{"src":"motion://kinetic-1","start":3.5,"end":7.0,"relevanceScore":5,"provider":"motion"},{"src":"https://cdn.pexels.com/video/902.mp4","start":7.0,"end":10.0,"relevanceScore":4,"provider":"pexels"}]}}}',
-   ${nowMs - 100000}, ${nowMs - 95000}, ${nowMs - 60000});
+   ${nowMs - 100000}, ${nowMs - 95000}, ${nowMs - 60000}),
+  ('job_byok_invalid_key', 'user_secret_999', 'create', 'failed', 'invalid_key',
+   '{"subtitleCardLen":"sentence"}', NULL,
+   ${nowMs - 90000}, ${nowMs - 89000}, ${nowMs - 88000}),
+  ('hero155-ctc-job', 'hero155-user-1', 'create', 'done', NULL,
+   '{"subtitleCardLen":"sentence"}',
+   '{"preview":{"audioDurationMs":3815,"config":{"durationInFrames":120}}}',
+   ${nowMs - 80000}, ${nowMs - 79000}, ${nowMs - 78000});
 
 INSERT INTO TelemetryEvent VALUES
   ('te1', 'subtitle_acoustic_done', 'aligned', 1200, 1200, '{"applied":true,"disagreementMedianMs":45,"disagreementMaxMs":160}', ${nowMs - 50000}),
@@ -805,6 +857,13 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       const jsonOutput = JSON.stringify(sqliteReport);
 
       check("SQLite read-only audit runs cleanly and collects NorthStar + SupportTicket + Telemetry + ClipSample", sqliteReport.layer1.northStarLatest?.activeCreators === 190 && sqliteReport.layer1.supportTickets.openCount === 1 && sqliteReport.layer2.sampledClips === 1 && sqliteReport.layer1.brollTelemetry.visionRerankRatePct === 100);
+      check("SQLite read-only audit excludes BYOK invalid_key from platform failure rate and skips hero155-* smoke rows",
+        sqliteReport.layer1.pipeline.exportFailureRatePct === 0
+        && sqliteReport.layer1.pipeline.exportUserConfigFailed === 1
+        && sqliteReport.layer1.pipeline.exportTotal === 1
+        && mdOutput.includes("1 BYOK/user-config excluded"),
+        JSON.stringify(sqliteReport.layer1.pipeline),
+      );
       check("SQLite audit writes 30-day trend log file", fs.existsSync(trendFile) && parseTrendLog(fs.readFileSync(trendFile, "utf8")).length === 1);
       check("Markdown & JSON reports contain ZERO PII (no email, no raw userId, no raw jobId, no raw script, no media path)",
         !mdOutput.includes("alice@secret.co.th")
