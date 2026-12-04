@@ -1,0 +1,835 @@
+#!/usr/bin/env tsx
+/**
+ * HERO-151: Read-Only, Zero-PII Daily Production Clip Quality Audit CLI
+ *
+ * Usage:
+ *   npx tsx scripts/ops-daily-clip-quality-audit.ts --source=sqlite --db=./prisma/dev.db
+ *   npx tsx scripts/ops-daily-clip-quality-audit.ts --source=ssh --ssh-host=heroai-audit-ro
+ *   npx tsx scripts/ops-daily-clip-quality-audit.ts --source=json --input=./snapshot.json --format=markdown
+ *   npx tsx scripts/ops-daily-clip-quality-audit.ts --source=sqlite --vision --vision-frames=5
+ *
+ * Guarantees:
+ * - Strictly read-only against SQLite (`sqlite3 -readonly`) and SSH (`ssh heroai-audit-ro sql-ro`).
+ * - Never uses `json_each` (blocked in `heroai-audit-ro sql-ro`); uses `json_extract` / `json_object`.
+ * - Strictly Zero-PII: never selects or emits emails, names, userIds, raw full scripts,
+ *   prompts, secrets, or uploaded media paths/images.
+ * - Optional `--vision` rubric extracts 4-6 keyframes into a private temp dir and guarantees
+ *   `fs.rmSync(tmpDir, { recursive: true, force: true })` in `finally` on success and error.
+ */
+
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { geminiGenerateVision } from "../src/lib/gemini";
+import type { LoanwordStore } from "../src/lib/thai-loanwords-runtime";
+import {
+  LOANWORD_SITE_CONFIG_KEY,
+  TREND_RETENTION_DAYS,
+  VISION_RUBRIC_PROMPT,
+  aggregatePipelineJobMetrics,
+  aggregateTelemetryMetrics,
+  anonymizeId,
+  bangkokDateString,
+  buildTrendEntry,
+  computeDayOverDayDelta,
+  computeQualityScorecard,
+  deriveTopOptimizations,
+  lintClipSamples,
+  parseLoanwordStoreSafe,
+  parseTrendLog,
+  parseVisionRubricJson,
+  renderMarkdownReport,
+  runEphemeralVisionClipAudit,
+  serializeTrendLog,
+  summarizeVisionScores,
+  upsertAndPruneTrendLog,
+  type ClipAuditSample,
+  type DailyClipQualityAuditReport,
+  type Layer1QuantitativeMetrics,
+  type Layer3VisionSummary,
+  type NorthStarSnapshot,
+  type RawTelemetryRow,
+  type RawVideoJobRow,
+  type SupportTicketSummary,
+  type VisionClipRubricScore,
+} from "../src/lib/ops-clip-quality-audit";
+
+// ── CLI Argument Parsing ─────────────────────────────────────────────────────
+
+export interface CliOptions {
+  source: "sqlite" | "ssh" | "json";
+  dbPath: string;
+  sshHost: string;
+  inputPath: string | null;
+  hours: number;
+  sampleLimit: number;
+  format: "markdown" | "json";
+  trendFile: string;
+  writeTrend: boolean;
+  vision: boolean;
+  visionMaxClips: number;
+  visionFrames: number;
+  dateOverride: string | null;
+  help: boolean;
+}
+
+function getArgValue(argv: string[], name: string): string | null {
+  const prefix = `--${name}=`;
+  const hit = argv.find((arg) => arg.startsWith(prefix));
+  return hit ? hit.slice(prefix.length) : null;
+}
+
+function resolveDefaultDbPath(): string {
+  const envUrl = process.env.DATABASE_URL ?? "";
+  if (envUrl.startsWith("file:")) {
+    const withoutScheme = envUrl.slice("file:".length).split("?")[0];
+    if (withoutScheme) {
+      return path.isAbsolute(withoutScheme)
+        ? withoutScheme
+        : path.resolve(process.cwd(), "prisma", withoutScheme.replace(/^\.\//, ""));
+    }
+  }
+  return path.resolve(process.cwd(), "prisma/dev.db");
+}
+
+export function parseCliArgs(argv: string[]): CliOptions {
+  const help = argv.includes("--help") || argv.includes("-h");
+  const inputPath = getArgValue(argv, "input");
+  const rawSource = getArgValue(argv, "source");
+  const source: "sqlite" | "ssh" | "json" =
+    rawSource === "ssh" || rawSource === "json" || rawSource === "sqlite"
+      ? rawSource
+      : inputPath
+        ? "json"
+        : "sqlite";
+
+  const rawFormat = getArgValue(argv, "format");
+  const format: "markdown" | "json" = rawFormat === "json" ? "json" : "markdown";
+
+  const hoursNum = Number(getArgValue(argv, "hours") ?? "24");
+  const hours = Number.isFinite(hoursNum) && hoursNum > 0 ? Math.min(168, Math.round(hoursNum)) : 24;
+
+  const sampleNum = Number(getArgValue(argv, "sample-limit") ?? "25");
+  const sampleLimit =
+    Number.isFinite(sampleNum) && sampleNum > 0 ? Math.min(100, Math.round(sampleNum)) : 25;
+
+  const visionMaxNum = Number(getArgValue(argv, "vision-max-clips") ?? "3");
+  const visionMaxClips =
+    Number.isFinite(visionMaxNum) && visionMaxNum > 0 ? Math.min(10, Math.round(visionMaxNum)) : 3;
+
+  const visionFramesNum = Number(getArgValue(argv, "vision-frames") ?? "5");
+  const visionFrames = Number.isFinite(visionFramesNum)
+    ? Math.max(4, Math.min(6, Math.round(visionFramesNum)))
+    : 5;
+
+  const dbArg = getArgValue(argv, "db");
+  const dbPath = dbArg ? path.resolve(process.cwd(), dbArg) : resolveDefaultDbPath();
+  const sshHost = getArgValue(argv, "ssh-host") ?? "heroai-audit-ro";
+  const trendFile = path.resolve(
+    process.cwd(),
+    getArgValue(argv, "trend-file") ?? ".ops-metrics/daily-clip-quality-trend.jsonl",
+  );
+  const writeTrend = !argv.includes("--no-trend-write");
+  const vision = argv.includes("--vision");
+  const dateArg = getArgValue(argv, "date");
+  const dateOverride = dateArg && /^\d{4}-\d{2}-\d{2}$/.test(dateArg) ? dateArg : null;
+
+  return {
+    source,
+    dbPath,
+    sshHost,
+    inputPath: inputPath ? path.resolve(process.cwd(), inputPath) : null,
+    hours,
+    sampleLimit,
+    format,
+    trendFile,
+    writeTrend,
+    vision,
+    visionMaxClips,
+    visionFrames,
+    dateOverride,
+    help,
+  };
+}
+
+function printHelp(): void {
+  console.log(`HERO-151 Daily Production Clip Quality Audit (Read-Only, Zero-PII)
+
+Options:
+  --source=sqlite|ssh|json      Data source (default: sqlite, or json if --input is set)
+  --db=<path>                   SQLite DB file for --source=sqlite (default: prisma/dev.db)
+  --ssh-host=<host>             Read-only SSH host for --source=ssh (default: heroai-audit-ro)
+  --input=<path>                JSON snapshot file for --source=json
+  --hours=<n>                   Lookback window in hours (default: 24)
+  --sample-limit=<n>            Max clips sampled for deterministic lint (default: 25)
+  --format=markdown|json        Output format (default: markdown)
+  --trend-file=<path>           30-day JSONL trend log path (default: .ops-metrics/daily-clip-quality-trend.jsonl)
+  --no-trend-write              Compute DoD delta from trend file without writing
+  --vision                      Enable optional ephemeral 4-6 keyframe Vision rubric (off by default)
+  --vision-max-clips=<n>        Max local MP4 clips for --vision (default: 3)
+  --vision-frames=<4..6>        Keyframes per clip for --vision (default: 5)
+  --date=YYYY-MM-DD             Override report date (Asia/Bangkok)
+`);
+}
+
+// ── Read-Only SQL Builders (Zero `json_each`, Zero PII columns) ──────────────
+
+function createdAtMsExpr(col = "createdAt"): string {
+  return `(CASE WHEN typeof(${col})='integer' THEN ${col} ELSE CAST(strftime('%s', ${col}) AS INTEGER) * 1000 END)`;
+}
+
+export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
+  northStar: string;
+  supportOpen: string;
+  supportBySeverity: string;
+  supportByCategory: string;
+  videoJobs: string;
+  telemetryEvents: string;
+  clipSamplesJobs: string;
+  clipSamplesVideos: string;
+  loanwordStore: string;
+} {
+  const safeSinceMs = Math.max(0, Math.floor(sinceMs));
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(sampleLimit)));
+
+  return {
+    northStar: `SELECT json_object(
+      'snapshotDate', snapshotDate,
+      'activeRecurringPayers', activeRecurringPayers,
+      'activePayingCustomers', activePayingCustomers,
+      'activeCreators', activeCreators,
+      'monthlyCreators', monthlyCreators,
+      'annualCreators', annualCreators,
+      'videoCreators', videoCreators,
+      'scriptCreators', scriptCreators,
+      'imageCreators', imageCreators
+    ) AS row_json
+    FROM NorthStarDailySnapshot
+    ORDER BY snapshotDate DESC
+    LIMIT 2;`,
+
+    supportOpen: `SELECT json_object(
+      'openCount', COUNT(*),
+      'openLast24hCount', COALESCE(SUM(CASE WHEN ${createdAtMsExpr("createdAt")} >= ${safeSinceMs} THEN 1 ELSE 0 END), 0)
+    ) AS row_json
+    FROM SupportTicket
+    WHERE status = 'OPEN';`,
+
+    supportBySeverity: `SELECT json_object(
+      'key', COALESCE(severity, 'unspecified'),
+      'count', COUNT(*)
+    ) AS row_json
+    FROM SupportTicket
+    WHERE status = 'OPEN'
+    GROUP BY COALESCE(severity, 'unspecified');`,
+
+    supportByCategory: `SELECT json_object(
+      'key', COALESCE(category, 'unspecified'),
+      'count', COUNT(*)
+    ) AS row_json
+    FROM SupportTicket
+    WHERE status = 'OPEN'
+    GROUP BY COALESCE(category, 'unspecified');`,
+
+    videoJobs: `SELECT json_object(
+      'id', id,
+      'type', type,
+      'status', status,
+      'createdAt', createdAt,
+      'startedAt', startedAt,
+      'finishedAt', finishedAt
+    ) AS row_json
+    FROM VideoJob
+    WHERE ${createdAtMsExpr("createdAt")} >= ${safeSinceMs};`,
+
+    telemetryEvents: `SELECT json_object(
+      'name', name,
+      'status', status,
+      'durationMs', durationMs,
+      'value', value,
+      'applied', json_extract(properties, '$.applied'),
+      'disagreementMedianMs', json_extract(properties, '$.disagreementMedianMs'),
+      'disagreementMaxMs', json_extract(properties, '$.disagreementMaxMs'),
+      'medianAbsStartDeltaMs', json_extract(properties, '$.medianAbsStartDeltaMs'),
+      'maxAbsStartDeltaMs', json_extract(properties, '$.maxAbsStartDeltaMs'),
+      'visionRankingUsed', json_extract(properties, '$.visionRankingUsed'),
+      'visionRankingFailed', json_extract(properties, '$.visionRankingFailed'),
+      'availableAssetCount', json_extract(properties, '$.availableAssetCount'),
+      'distinctAssetCount', json_extract(properties, '$.distinctAssetCount'),
+      'noCandidateKeywords', json_extract(properties, '$.noCandidateKeywords'),
+      'forcedFallbackCount', json_extract(properties, '$.forcedFallbackCount'),
+      'normalizeMsTotal', json_extract(properties, '$.normalizeMsTotal'),
+      'normalizeMsAvg', json_extract(properties, '$.normalizeMsAvg'),
+      'normalizeRanCount', json_extract(properties, '$.normalizeRanCount'),
+      'normalizeSkippedCount', json_extract(properties, '$.normalizeSkippedCount'),
+      'normalizeFailedCount', json_extract(properties, '$.normalizeFailedCount')
+    ) AS row_json
+    FROM TelemetryEvent
+    WHERE name IN (
+      'subtitle_acoustic_done',
+      'subtitle_verification_done',
+      'subtitle_quality_report',
+      'fetch_stock_server_done',
+      'fetch_stock_server_error'
+    )
+    AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs};`,
+
+    clipSamplesJobs: `SELECT json_object(
+      'id', id,
+      'subtitleCardLen', json_extract(inputJson, '$.subtitleCardLen'),
+      'subtitleSize', json_extract(inputJson, '$.subtitleSize'),
+      'subtitleVerticalPos', json_extract(inputJson, '$.subtitleVerticalPos'),
+      'previewAudioDurationMs', json_extract(outputJson, '$.preview.audioDurationMs'),
+      'evidenceAudioDurationMs', json_extract(outputJson, '$.subtitleEvidence.audioDurationMs'),
+      'previewConfigJson', json_extract(outputJson, '$.preview.config'),
+      'evidenceConfigJson', json_extract(outputJson, '$.subtitleEvidence.config'),
+      'videoUrl', json_extract(outputJson, '$.videoUrl')
+    ) AS row_json
+    FROM VideoJob
+    WHERE status = 'done'
+      AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND outputJson IS NOT NULL
+    ORDER BY createdAt DESC
+    LIMIT ${safeLimit};`,
+
+    clipSamplesVideos: `SELECT json_object(
+      'id', id,
+      'renderConfig', renderConfig,
+      'videoUrl', videoUrl
+    ) AS row_json
+    FROM Video
+    WHERE status = 'COMPLETED'
+      AND renderConfig IS NOT NULL
+      AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+    ORDER BY createdAt DESC
+    LIMIT ${safeLimit};`,
+
+    loanwordStore: `SELECT json_object('value', value) AS row_json
+    FROM SiteConfig
+    WHERE key = '${LOANWORD_SITE_CONFIG_KEY}'
+    LIMIT 1;`,
+  };
+}
+
+// ── SQLite & SSH Read-Only Query Runners ─────────────────────────────────────
+
+function parseJsonObjectLines<T = Record<string, unknown>>(stdout: string): T[] {
+  const trimmed = stdout.trim();
+  if (!trimmed) return [];
+
+  // Handle sqlite3 -json array output if present
+  if (trimmed.startsWith("[")) {
+    try {
+      const arr = JSON.parse(trimmed) as Array<Record<string, unknown>>;
+      const out: T[] = [];
+      for (const row of arr) {
+        if (typeof row.row_json === "string") {
+          out.push(JSON.parse(row.row_json) as T);
+        } else {
+          out.push(row as T);
+        }
+      }
+      return out;
+    } catch {
+      // Fall through to line-by-line parsing
+    }
+  }
+
+  const rows: T[] = [];
+  for (const rawLine of trimmed.split("\n")) {
+    const line = rawLine.trim();
+    if (!line || !line.startsWith("{")) continue;
+    try {
+      rows.push(JSON.parse(line) as T);
+    } catch {
+      // Skip headers / non-JSON noise lines
+    }
+  }
+  return rows;
+}
+
+function queryLocalSqliteReadOnly(dbPath: string, sql: string): Record<string, unknown>[] {
+  if (!fs.existsSync(dbPath)) {
+    throw new Error(`SQLite database not found at ${dbPath}`);
+  }
+  const fullSql = `PRAGMA query_only = ON;\n${sql}\n`;
+  const result = spawnSync("sqlite3", ["-readonly", dbPath], {
+    input: fullSql,
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`sqlite3 -readonly exited with ${result.status}: ${result.stderr.trim()}`);
+  }
+  return parseJsonObjectLines(result.stdout);
+}
+
+function querySshAuditReadOnly(sshHost: string, sql: string): Record<string, unknown>[] {
+  // Uses stdin heredoc equivalent (`ssh heroai-audit-ro sql-ro`) with zero shell interpolation.
+  const result = spawnSync("ssh", [sshHost, "sql-ro"], {
+    input: `${sql}\n`,
+    encoding: "utf8",
+    timeout: 45_000,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`ssh ${sshHost} sql-ro exited with ${result.status}: ${result.stderr.trim()}`);
+  }
+  return parseJsonObjectLines(result.stdout);
+}
+
+// ── Collected Snapshot Assembly ──────────────────────────────────────────────
+
+interface CollectedAuditData {
+  northStarSnapshots: NorthStarSnapshot[];
+  supportTickets: SupportTicketSummary;
+  videoJobs: RawVideoJobRow[];
+  telemetryEvents: RawTelemetryRow[];
+  clipSamples: ClipAuditSample[];
+  loanwordStore: LoanwordStore | null;
+}
+
+function parseMaybeJsonObject(value: unknown): Record<string, unknown> | null {
+  if (!value) return null;
+  if (typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function resolveLocalMediaPath(videoUrl: unknown): string | null {
+  if (typeof videoUrl !== "string" || !videoUrl.trim()) return null;
+  const trimmed = videoUrl.trim();
+  // Local absolute path (only if file exists)
+  if (path.isAbsolute(trimmed) && trimmed.endsWith(".mp4") && fs.existsSync(trimmed)) {
+    return trimmed;
+  }
+  // Map /renders/<file> or /api/renders/<file> to local public/renders/<file>
+  const relMatch = trimmed.match(/^\/(?:api\/)?renders\/([A-Za-z0-9._-]+\.mp4)$/);
+  if (relMatch) {
+    const candidate = path.resolve(process.cwd(), "public/renders", relMatch[1]);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function collectFromSqlRunner(
+  runSql: (sql: string) => Record<string, unknown>[],
+  sinceMs: number,
+  sampleLimit: number,
+): CollectedAuditData {
+  const queries = buildReadOnlyAuditSql(sinceMs, sampleLimit);
+
+  const safeRun = (sql: string): Record<string, unknown>[] => {
+    try {
+      return runSql(sql);
+    } catch {
+      return [];
+    }
+  };
+
+  const nsRows = safeRun(queries.northStar);
+  const northStarSnapshots: NorthStarSnapshot[] = nsRows.map((r) => ({
+    snapshotDate: String(r.snapshotDate ?? ""),
+    activeRecurringPayers: Number(r.activeRecurringPayers ?? 0),
+    activePayingCustomers: Number(r.activePayingCustomers ?? 0),
+    activeCreators: Number(r.activeCreators ?? 0),
+    monthlyCreators: Number(r.monthlyCreators ?? 0),
+    annualCreators: Number(r.annualCreators ?? 0),
+    videoCreators: Number(r.videoCreators ?? 0),
+    scriptCreators: Number(r.scriptCreators ?? 0),
+    imageCreators: Number(r.imageCreators ?? 0),
+  }));
+
+  const openRow = safeRun(queries.supportOpen)[0] ?? {};
+  const bySeverity: Record<string, number> = {};
+  for (const r of safeRun(queries.supportBySeverity)) {
+    bySeverity[String(r.key ?? "unspecified")] = Number(r.count ?? 0);
+  }
+  const byCategory: Record<string, number> = {};
+  for (const r of safeRun(queries.supportByCategory)) {
+    byCategory[String(r.key ?? "unspecified")] = Number(r.count ?? 0);
+  }
+  const supportTickets: SupportTicketSummary = {
+    openCount: Number(openRow.openCount ?? 0),
+    openLast24hCount: Number(openRow.openLast24hCount ?? 0),
+    bySeverity,
+    byCategory,
+  };
+
+  const videoJobs: RawVideoJobRow[] = safeRun(queries.videoJobs).map((r) => ({
+    id: String(r.id ?? ""),
+    type: r.type === null || r.type === undefined ? null : String(r.type),
+    status: String(r.status ?? ""),
+    createdAt: (r.createdAt as number | string) ?? 0,
+    startedAt: (r.startedAt as number | string | null) ?? null,
+    finishedAt: (r.finishedAt as number | string | null) ?? null,
+  }));
+
+  const telemetryEvents: RawTelemetryRow[] = safeRun(queries.telemetryEvents).map((r) => ({
+    name: String(r.name ?? ""),
+    status: r.status === null || r.status === undefined ? null : String(r.status),
+    durationMs: typeof r.durationMs === "number" ? r.durationMs : null,
+    value: typeof r.value === "number" ? r.value : null,
+    applied: r.applied,
+    disagreementMedianMs: r.disagreementMedianMs,
+    disagreementMaxMs: r.disagreementMaxMs,
+    medianAbsStartDeltaMs: r.medianAbsStartDeltaMs,
+    maxAbsStartDeltaMs: r.maxAbsStartDeltaMs,
+    visionRankingUsed: r.visionRankingUsed,
+    visionRankingFailed: r.visionRankingFailed,
+    availableAssetCount: r.availableAssetCount,
+    distinctAssetCount: r.distinctAssetCount,
+    noCandidateKeywords: r.noCandidateKeywords,
+    forcedFallbackCount: r.forcedFallbackCount,
+    normalizeMsTotal: r.normalizeMsTotal,
+    normalizeMsAvg: r.normalizeMsAvg,
+    normalizeRanCount: r.normalizeRanCount,
+    normalizeSkippedCount: r.normalizeSkippedCount,
+    normalizeFailedCount: r.normalizeFailedCount,
+  }));
+
+  const clipSamples: ClipAuditSample[] = [];
+  const seenIds = new Set<string>();
+
+  for (const r of safeRun(queries.clipSamplesJobs)) {
+    const id = String(r.id ?? "");
+    const config = parseMaybeJsonObject(r.previewConfigJson) ?? parseMaybeJsonObject(r.evidenceConfigJson);
+    if (!id || !config || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const audioMs = Number(r.previewAudioDurationMs ?? r.evidenceAudioDurationMs);
+    const subSize = Number(r.subtitleSize);
+    const subPos = Number(r.subtitleVerticalPos);
+    clipSamples.push({
+      rawId: id,
+      subtitleCardMode: typeof r.subtitleCardLen === "string" ? r.subtitleCardLen : null,
+      subtitleSize: Number.isFinite(subSize) && subSize > 0 ? subSize : null,
+      subtitleVerticalPos: Number.isFinite(subPos) ? subPos : null,
+      audioDurationMs: Number.isFinite(audioMs) && audioMs > 0 ? audioMs : null,
+      renderConfig: config,
+      localVideoPath: resolveLocalMediaPath(r.videoUrl),
+    });
+  }
+
+  if (clipSamples.length < sampleLimit) {
+    for (const r of safeRun(queries.clipSamplesVideos)) {
+      if (clipSamples.length >= sampleLimit) break;
+      const id = String(r.id ?? "");
+      const config = parseMaybeJsonObject(r.renderConfig);
+      if (!id || !config || seenIds.has(id)) continue;
+      seenIds.add(id);
+      clipSamples.push({
+        rawId: id,
+        renderConfig: config,
+        localVideoPath: resolveLocalMediaPath(r.videoUrl),
+      });
+    }
+  }
+
+  const loanwordRow = safeRun(queries.loanwordStore)[0];
+  const loanwordStore =
+    typeof loanwordRow?.value === "string" ? parseLoanwordStoreSafe(loanwordRow.value) : null;
+
+  return {
+    northStarSnapshots,
+    supportTickets,
+    videoJobs,
+    telemetryEvents,
+    clipSamples,
+    loanwordStore,
+  };
+}
+
+function collectFromJsonFile(inputPath: string): CollectedAuditData {
+  const raw = JSON.parse(fs.readFileSync(inputPath, "utf8")) as Record<string, unknown>;
+  const northStarSnapshots = Array.isArray(raw.northStarSnapshots)
+    ? (raw.northStarSnapshots as NorthStarSnapshot[])
+    : [];
+  const rawTickets = (raw.supportTickets as Partial<SupportTicketSummary> | undefined) ?? {};
+  const supportTickets: SupportTicketSummary = {
+    openCount: Number(rawTickets.openCount ?? 0),
+    openLast24hCount: Number(rawTickets.openLast24hCount ?? 0),
+    bySeverity: rawTickets.bySeverity ?? {},
+    byCategory: rawTickets.byCategory ?? {},
+  };
+  const videoJobs = Array.isArray(raw.videoJobs) ? (raw.videoJobs as RawVideoJobRow[]) : [];
+  const telemetryEvents = Array.isArray(raw.telemetryEvents)
+    ? (raw.telemetryEvents as RawTelemetryRow[])
+    : [];
+  const clipSamples = Array.isArray(raw.clipSamples)
+    ? (raw.clipSamples as ClipAuditSample[])
+    : [];
+  const loanwordStore = raw.loanwordStore
+    ? typeof raw.loanwordStore === "string"
+      ? parseLoanwordStoreSafe(raw.loanwordStore)
+      : (raw.loanwordStore as LoanwordStore)
+    : null;
+
+  return {
+    northStarSnapshots,
+    supportTickets,
+    videoJobs,
+    telemetryEvents,
+    clipSamples,
+    loanwordStore,
+  };
+}
+
+// ── Optional Ephemeral Keyframe Vision Evaluator (`--vision`) ────────────────
+
+function probeDurationSeconds(videoPath: string): number {
+  try {
+    const out = execFileSync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        videoPath,
+      ],
+      { encoding: "utf8", timeout: 10_000 },
+    ).trim();
+    const sec = Number(out);
+    return Number.isFinite(sec) && sec > 0 ? sec : 15;
+  } catch {
+    return 15;
+  }
+}
+
+async function extractKeyframesWithFfmpeg(
+  videoPath: string,
+  tmpDir: string,
+  frameCount: number,
+): Promise<string[]> {
+  const durationSec = probeDurationSeconds(videoPath);
+  const count = Math.max(4, Math.min(6, frameCount));
+  const paths: string[] = [];
+
+  for (let i = 0; i < count; i += 1) {
+    // Spread across 8%..92% of the clip to capture hook, mid body, and ending captions
+    const ratio = 0.08 + (0.84 * i) / Math.max(1, count - 1);
+    const ts = Math.max(0.1, durationSec * ratio).toFixed(2);
+    const outFile = path.join(tmpDir, `frame_${i + 1}.jpg`);
+    execFileSync(
+      "ffmpeg",
+      [
+        "-y",
+        "-v",
+        "error",
+        "-ss",
+        ts,
+        "-i",
+        videoPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=540:-2",
+        "-q:v",
+        "4",
+        outFile,
+      ],
+      { timeout: 15_000, stdio: "ignore" },
+    );
+    if (fs.existsSync(outFile)) {
+      paths.push(outFile);
+    }
+  }
+  return paths;
+}
+
+async function runOptionalVisionPass(
+  samples: ClipAuditSample[],
+  options: CliOptions,
+): Promise<Layer3VisionSummary> {
+  if (!options.vision) {
+    return summarizeVisionScores(false, [], "disabled");
+  }
+
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.MANAGED_GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    return summarizeVisionScores(
+      true,
+      [],
+      "skipped_no_api_key",
+      "GEMINI_API_KEY / MANAGED_GEMINI_API_KEY not set",
+    );
+  }
+
+  const eligible = samples
+    .filter((s) => typeof s.localVideoPath === "string" && s.localVideoPath.length > 0 && fs.existsSync(s.localVideoPath))
+    .slice(0, options.visionMaxClips);
+
+  if (eligible.length === 0) {
+    return summarizeVisionScores(
+      true,
+      [],
+      "skipped_no_local_media",
+      "no readable local MP4 paths found among sampled clips",
+    );
+  }
+
+  const results: VisionClipRubricScore[] = [];
+  let hadError = false;
+
+  for (const sample of eligible) {
+    const clipAnonId = anonymizeId(sample.rawId, "clip");
+    try {
+      const outcome = await runEphemeralVisionClipAudit({
+        clipAnonId,
+        localVideoPath: sample.localVideoPath!,
+        frameCount: options.visionFrames,
+        extractFrames: extractKeyframesWithFfmpeg,
+        evaluateFrames: async (frames) => {
+          const rawText = await geminiGenerateVision(
+            apiKey,
+            VISION_RUBRIC_PROMPT,
+            frames,
+            512,
+            { responseMimeType: "application/json" },
+          );
+          return parseVisionRubricJson(rawText);
+        },
+      });
+      results.push(outcome.score);
+    } catch {
+      hadError = true;
+    }
+  }
+
+  return summarizeVisionScores(
+    true,
+    results,
+    hadError && results.length < eligible.length ? "partial_error" : "completed",
+  );
+}
+
+// ── Main Audit Orchestration ─────────────────────────────────────────────────
+
+export async function runDailyClipQualityAudit(options: CliOptions): Promise<DailyClipQualityAuditReport> {
+  const now = new Date();
+  const sinceMs = now.getTime() - options.hours * 60 * 60 * 1000;
+  const dateStr = options.dateOverride ?? bangkokDateString(now);
+
+  let collected: CollectedAuditData;
+  if (options.source === "json") {
+    if (!options.inputPath) {
+      throw new Error("--source=json requires --input=<path>");
+    }
+    collected = collectFromJsonFile(options.inputPath);
+  } else if (options.source === "ssh") {
+    collected = collectFromSqlRunner(
+      (sql) => querySshAuditReadOnly(options.sshHost, sql),
+      sinceMs,
+      options.sampleLimit,
+    );
+  } else {
+    collected = collectFromSqlRunner(
+      (sql) => queryLocalSqliteReadOnly(options.dbPath, sql),
+      sinceMs,
+      options.sampleLimit,
+    );
+  }
+
+  const pipeline = aggregatePipelineJobMetrics(collected.videoJobs);
+  const { subtitleSync, brollTelemetry } = aggregateTelemetryMetrics(collected.telemetryEvents);
+  const layer2 = lintClipSamples(collected.clipSamples, collected.loanwordStore);
+
+  const layer1: Layer1QuantitativeMetrics = {
+    northStarLatest: collected.northStarSnapshots[0] ?? null,
+    northStarPrior: collected.northStarSnapshots[1] ?? null,
+    supportTickets: collected.supportTickets,
+    pipeline,
+    subtitleSync,
+    brollTelemetry,
+    viralPolish: layer2.viralPolish,
+  };
+
+  const layer3Vision = await runOptionalVisionPass(collected.clipSamples, options);
+  const scorecard = computeQualityScorecard(layer1, layer2, layer3Vision);
+
+  const generatedAt = now.toISOString();
+  const currentTrendEntry = buildTrendEntry({
+    date: dateStr,
+    generatedAt,
+    scorecard,
+    layer1,
+    layer2,
+    layer3Vision,
+  });
+
+  const existingTrend = fs.existsSync(options.trendFile)
+    ? parseTrendLog(fs.readFileSync(options.trendFile, "utf8"))
+    : [];
+  const dayOverDayDelta = computeDayOverDayDelta(existingTrend, currentTrendEntry);
+
+  if (options.writeTrend) {
+    const updatedTrend = upsertAndPruneTrendLog(
+      existingTrend,
+      currentTrendEntry,
+      TREND_RETENTION_DAYS,
+    );
+    fs.mkdirSync(path.dirname(options.trendFile), { recursive: true });
+    fs.writeFileSync(options.trendFile, serializeTrendLog(updatedTrend), "utf8");
+  }
+
+  const topOptimizations = deriveTopOptimizations(layer1, layer2, scorecard);
+
+  return {
+    schemaVersion: "hero-151-v1",
+    date: dateStr,
+    generatedAt,
+    windowHours: options.hours,
+    source: options.source,
+    readOnly: true,
+    zeroPii: true,
+    scorecard,
+    dayOverDayDelta,
+    layer1,
+    layer2,
+    layer3Vision,
+    topOptimizations,
+  };
+}
+
+async function main(): Promise<void> {
+  const options = parseCliArgs(process.argv.slice(2));
+  if (options.help) {
+    printHelp();
+    return;
+  }
+  const report = await runDailyClipQualityAudit(options);
+  if (options.format === "json") {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(renderMarkdownReport(report));
+  }
+}
+
+const isDirectExecution =
+  typeof process !== "undefined"
+  && Array.isArray(process.argv)
+  && process.argv[1]
+  && path.resolve(process.argv[1]) === path.resolve(__filename);
+
+if (isDirectExecution) {
+  main().catch((error) => {
+    console.error("[hero-151-audit] fatal:", error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  });
+}
