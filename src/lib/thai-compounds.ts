@@ -29,7 +29,7 @@ export const THAI_COMPOUNDS: string[] = [
   // เวลางาน is the second origin QA case. (เงินเดือน/ค่าจ้าง/รายได้/ที่ทำงาน were
   // deliberately OMITTED — their edge is a hyper-common word => running-text merge risk.)
   "เวลางาน", "เวลาว่าง", "ชั่วโมงทำงาน", "เพื่อนร่วมงาน", "เพื่อนบ้าน", "เพื่อนสนิท",
-  "โรงพยาบาล", "มืออาชีพ", "โทรศัพท์มือถือ", "ป้ายรถเมล์",
+  "โรงพยาบาล", "มืออาชีพ", "โทรศัพท์มือถือ", "ป้ายรถเมล์", "รูพรุน",
 ];
 // NOTE: the section-5 safety oracle (scripts/verify-thai-compounds.ts) only checks
 // DICTIONARY-superstring collisions — it does NOT catch cross-word-boundary coincidences

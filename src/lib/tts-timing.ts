@@ -1793,11 +1793,11 @@ export function enforceCardLineBudget<T extends { text: string; startMs: number;
   mode: string | null | undefined,
   subtitleSize: number,
 ): T[] {
-  if (captions.length === 0 || !fullText) return captions;
+  if (captions.length === 0) return captions;
   const oneLine = maxCardCharsFor(subtitleSize);
   if (captions.every((caption) => baseGraphemeCount(displayedCardText(caption.text)) <= oneLine)) return captions;
   const lines = cardLineCount(mode);
-  const allowed = cardCutBoundaries(fullText);
+  const allowed = fullText ? cardCutBoundaries(fullText) : [];
   const timedWords = words ?? [];
   const wordStarts = timedWords.map((word) => word.startChar);
 
@@ -1805,62 +1805,112 @@ export function enforceCardLineBudget<T extends { text: string; startMs: number;
   let changed = false;
   let cursor = 0;
   for (const caption of captions) {
-    const span = captionSourceSpan(fullText, caption.text, cursor);
-    if (!span) {
-      out.push(caption);
+    const displayed = displayedCardText(caption.text);
+    const span = fullText ? captionSourceSpan(fullText, displayed, cursor) : null;
+    if (span) cursor = span.end;
+    const sourceExact = Boolean(span && displayedCardText(fullText.slice(span.start, span.end)) === displayed);
+    const overOneLine = baseGraphemeCount(displayed) > oneLine;
+
+    if (span && sourceExact) {
+      const cuts = overOneLine
+        ? cardLineBudgetCuts(fullText, span.start, span.end, allowed, oneLine, lines)
+        : [];
+      const startMs = Number(caption.startMs);
+      const endMs = Number(caption.endMs);
+      // Split times: the next word's onset when it lies inside the caption, else proportional.
+      const totalWidth = baseGraphemeCount(displayed);
+      const times: number[] = [];
+      for (const cut of cuts) {
+        const previous = times.length ? times[times.length - 1] : startMs;
+        const wordIndex = firstIndexAbove(wordStarts, cut - 1);
+        const word = timedWords[wordIndex];
+        let at = word && word.startChar < span.end ? Math.round(word.startMs) : NaN;
+        if (!(at > previous && at < endMs)) {
+          const before = baseGraphemeCount(displayedCardText(fullText.slice(span.start, cut)));
+          at = Math.round(startMs + (endMs - startMs) * (before / totalWidth));
+        }
+        if (!(at > previous && at < endMs)) break;
+        times.push(at);
+      }
+      if (cuts.length === 0 || times.length !== cuts.length) {
+        out.push(caption);
+        continue;
+      }
+      const edges = [span.start, ...cuts, span.end];
+      const hasCharSpan = typeof (caption as { startChar?: unknown }).startChar === "number"
+        && typeof (caption as { endChar?: unknown }).endChar === "number";
+      const tag = (caption as { tag?: unknown }).tag;
+      const lastPiece = edges.length - 2;
+      for (let i = 0; i <= lastPiece; i++) {
+        const piece: T = {
+          ...caption,
+          text: displayedCardText(fullText.slice(edges[i], edges[i + 1])),
+          startMs: i === 0 ? caption.startMs : times[i - 1],
+          endMs: i === lastPiece ? caption.endMs : times[i],
+        };
+        // A hook is the track's first card and a cta its last: only the matching piece keeps it.
+        if ((tag === "hook" && i > 0) || (tag === "cta" && i < lastPiece)) Object.assign(piece, { tag: "body" });
+        if (hasCharSpan) {
+          // Keep the TimedCaption contract: the exact visible span on fullText.
+          let first = edges[i];
+          let last = edges[i + 1];
+          while (first < last && /\s/u.test(fullText[first])) first++;
+          while (last > first && /\s/u.test(fullText[last - 1])) last--;
+          Object.assign(piece, { startChar: first, endChar: last });
+        }
+        out.push(piece);
+      }
+      changed = true;
       continue;
     }
-    cursor = span.end;
-    const sourceExact = displayedCardText(fullText.slice(span.start, span.end)) === caption.text;
-    const cuts = sourceExact && baseGraphemeCount(caption.text) > oneLine
-      ? cardLineBudgetCuts(fullText, span.start, span.end, allowed, oneLine, lines)
-      : [];
-    const startMs = Number(caption.startMs);
-    const endMs = Number(caption.endMs);
-    // Split times: the next word's onset when it lies inside the caption, else proportional.
-    const totalWidth = baseGraphemeCount(caption.text);
-    const times: number[] = [];
-    for (const cut of cuts) {
-      const previous = times.length ? times[times.length - 1] : startMs;
-      const wordIndex = firstIndexAbove(wordStarts, cut - 1);
-      const word = timedWords[wordIndex];
-      let at = word && word.startChar < span.end ? Math.round(word.startMs) : NaN;
-      if (!(at > previous && at < endMs)) {
-        const before = baseGraphemeCount(displayedCardText(fullText.slice(span.start, cut)));
-        at = Math.round(startMs + (endMs - startMs) * (before / totalWidth));
+
+    // HERO-158: Fallback for over-budget captions whose text cannot map verbatim onto
+    // `fullText` (e.g. ASR upload_transcription cards whose spacing/punctuation differs
+    // from `tx.fullText`): split `displayed` directly at Thai word boundaries with
+    // proportional monotonic timestamps so no over-budget card escapes unsplit.
+    if (overOneLine) {
+      const localAllowed = cardCutBoundaries(displayed);
+      const localCuts = cardLineBudgetCuts(displayed, 0, displayed.length, localAllowed, oneLine, lines);
+      const startMs = Number(caption.startMs);
+      const endMs = Number(caption.endMs);
+      const totalWidth = Math.max(1, baseGraphemeCount(displayed));
+      if (localCuts.length > 0 && Number.isFinite(startMs) && Number.isFinite(endMs) && endMs - startMs > localCuts.length) {
+        const times: number[] = [];
+        for (let idx = 0; idx < localCuts.length; idx++) {
+          const cut = localCuts[idx]!;
+          const previous = times.length ? times[times.length - 1]! : startMs;
+          const remaining = localCuts.length - idx;
+          const maxAt = endMs - remaining;
+          const before = baseGraphemeCount(displayedCardText(displayed.slice(0, cut)));
+          const proportional = Math.round(startMs + (endMs - startMs) * (before / totalWidth));
+          const clamped = Math.max(previous + 1, Math.min(maxAt, proportional));
+          if (!(clamped > previous && clamped < endMs)) break;
+          times.push(clamped);
+        }
+        if (times.length === localCuts.length) {
+          const edges = [0, ...localCuts, displayed.length];
+          const tag = (caption as { tag?: unknown }).tag;
+          const lastPiece = edges.length - 2;
+          for (let i = 0; i <= lastPiece; i++) {
+            const pieceBase = { ...caption } as Record<string, unknown>;
+            delete pieceBase.startChar;
+            delete pieceBase.endChar;
+            const piece = {
+              ...pieceBase,
+              text: displayedCardText(displayed.slice(edges[i], edges[i + 1])),
+              startMs: i === 0 ? caption.startMs : times[i - 1]!,
+              endMs: i === lastPiece ? caption.endMs : times[i]!,
+            } as T;
+            if ((tag === "hook" && i > 0) || (tag === "cta" && i < lastPiece)) Object.assign(piece, { tag: "body" });
+            out.push(piece);
+          }
+          changed = true;
+          continue;
+        }
       }
-      if (!(at > previous && at < endMs)) break;
-      times.push(at);
     }
-    if (cuts.length === 0 || times.length !== cuts.length) {
-      out.push(caption);
-      continue;
-    }
-    const edges = [span.start, ...cuts, span.end];
-    const hasCharSpan = typeof (caption as { startChar?: unknown }).startChar === "number"
-      && typeof (caption as { endChar?: unknown }).endChar === "number";
-    const tag = (caption as { tag?: unknown }).tag;
-    const lastPiece = edges.length - 2;
-    for (let i = 0; i <= lastPiece; i++) {
-      const piece: T = {
-        ...caption,
-        text: displayedCardText(fullText.slice(edges[i], edges[i + 1])),
-        startMs: i === 0 ? caption.startMs : times[i - 1],
-        endMs: i === lastPiece ? caption.endMs : times[i],
-      };
-      // A hook is the track's first card and a cta its last: only the matching piece keeps it.
-      if ((tag === "hook" && i > 0) || (tag === "cta" && i < lastPiece)) Object.assign(piece, { tag: "body" });
-      if (hasCharSpan) {
-        // Keep the TimedCaption contract: the exact visible span on fullText.
-        let first = edges[i];
-        let last = edges[i + 1];
-        while (first < last && /\s/u.test(fullText[first])) first++;
-        while (last > first && /\s/u.test(fullText[last - 1])) last--;
-        Object.assign(piece, { startChar: first, endChar: last });
-      }
-      out.push(piece);
-    }
-    changed = true;
+
+    out.push(caption);
   }
   return changed ? out : captions;
 }

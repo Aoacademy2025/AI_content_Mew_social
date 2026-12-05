@@ -147,6 +147,38 @@ export function capManagedQueriesForKeyword<T>(queries: readonly T[]): T[] {
   return queries.slice(0, MANAGED_STOCK_MAX_QUERIES_PER_KEYWORD);
 }
 
+/**
+ * HERO-159: Reserve the final slot inside `MANAGED_STOCK_MAX_QUERIES_PER_KEYWORD` (3)
+ * for a distinct broadened style-free fallback query whenever `primaryQueries` has 3+
+ * specific/localized variants, so ADR 0025's 3-query cap never starves fallback search
+ * and inflates `noCandidateKeywords`.
+ */
+export function selectManagedKeywordQueries(
+  primaryQueries: readonly string[],
+  fallbackQueries: readonly string[],
+): string[] {
+  const dedupe = (items: readonly string[]): string[] => {
+    const out: string[] = [];
+    for (const raw of items) {
+      const q = raw.trim();
+      if (q && !out.includes(q)) out.push(q);
+    }
+    return out;
+  };
+  const primaries = dedupe(primaryQueries);
+  const fallbacks = dedupe(fallbackQueries);
+  const limit = MANAGED_STOCK_MAX_QUERIES_PER_KEYWORD;
+  if (primaries.length < limit || fallbacks.length === 0) {
+    return capManagedQueriesForKeyword(dedupe([...primaries, ...fallbacks]));
+  }
+  const head = primaries.slice(0, limit - 1);
+  const distinctFallback = fallbacks.find((q) => !head.includes(q));
+  if (!distinctFallback) {
+    return capManagedQueriesForKeyword(primaries);
+  }
+  return [...head, distinctFallback];
+}
+
 /** Whole-job ceiling on managed searches. One instance per fetch-stock request. */
 export class ManagedStockJobBudget {
   private used = 0;

@@ -226,21 +226,89 @@ export function fillUnverifiedSpans(
     verifiedWordCount, totalWordCount: words.length };
 }
 
+const LEXICAL_CHAR_RE = /[\p{L}\p{N}]/u;
+
+function canonicalLexicalSequence(captions: ReadonlyArray<{ text: string }>): string {
+  return captions
+    .map((c) => c.text)
+    .join("")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+}
+
+function resolveContiguousSourceSpans<T extends { text: string; startChar?: number; endChar?: number }>(
+  cards: readonly T[],
+  rawSource: string,
+  normalizedSource: string,
+): { text: string; spans: Array<{ start: number; end: number }> } | null {
+  // 1. Prefer explicit startChar/endChar spans on rawSource when every card carries them
+  //    monotonically and no lexical characters are skipped between adjacent cards.
+  let hasAllExplicitSpans = cards.length > 0;
+  const explicitSpans: Array<{ start: number; end: number }> = [];
+  let prevEnd = 0;
+  for (const c of cards) {
+    if (
+      typeof c.startChar !== "number"
+      || typeof c.endChar !== "number"
+      || !Number.isInteger(c.startChar)
+      || !Number.isInteger(c.endChar)
+      || c.startChar < prevEnd
+      || c.endChar <= c.startChar
+      || c.endChar > rawSource.length
+    ) {
+      hasAllExplicitSpans = false;
+      break;
+    }
+    const gap = rawSource.slice(prevEnd, c.startChar);
+    if (LEXICAL_CHAR_RE.test(gap)) {
+      hasAllExplicitSpans = false;
+      break;
+    }
+    const rawSliceNorm = rawSource.slice(c.startChar, c.endChar).replace(/\s+/gu, " ").trim();
+    const cardNorm = c.text.replace(/\s+/gu, " ").trim();
+    if (!cardNorm || rawSliceNorm !== cardNorm) {
+      hasAllExplicitSpans = false;
+      break;
+    }
+    explicitSpans.push({ start: c.startChar, end: c.endChar });
+    prevEnd = c.endChar;
+  }
+  if (hasAllExplicitSpans && explicitSpans.length === cards.length) {
+    return { text: rawSource, spans: explicitSpans };
+  }
+
+  // 2. Sequential scan on whitespace-normalized source with strict lexical-gap guard:
+  //    HERO-158: never let indexOf jump past real words to a later duplicate substring.
+  let cursor = 0;
+  const spans: Array<{ start: number; end: number }> = [];
+  for (const c of cards) {
+    const needle = c.text.replace(/\s+/gu, " ").trim();
+    if (!needle) return null;
+    const start = normalizedSource.indexOf(needle, cursor);
+    if (start < 0) return null;
+    if (LEXICAL_CHAR_RE.test(normalizedSource.slice(cursor, start))) return null;
+    cursor = start + needle.length;
+    spans.push({ start, end: cursor });
+  }
+  return { text: normalizedSource, spans };
+}
+
 /** Group uncertain word flashes into a phrase. Caption text is concatenated
  * exactly: callers already obtained each slice from the canonical narration. */
 export function mergeUncertainCaptionCards<T extends { text: string; startMs: number; endMs: number }>(
   captions: T[], ranges: Array<{ startMs: number; endMs: number }>, sourceText: string, maxChars = 40,
 ): T[] {
   const source = sourceText.replace(/\s+/gu, " ").trim();
+  const baselineLexical = canonicalLexicalSequence(captions);
   let result = captions;
   for (const range of ranges) {
-    let cursor = 0;
-    const spans = result.map(c => {
-      const start = source.indexOf(c.text, cursor);
-      if (start >= 0) cursor = start + c.text.length;
-      return { start, end: cursor };
-    });
-    if (spans.some(s => s.start < 0)) return captions;
+    const resolved = resolveContiguousSourceSpans(
+      result as Array<T & { startChar?: number; endChar?: number }>,
+      sourceText,
+      source,
+    );
+    if (!resolved) return result;
+    const { text: sliceSource, spans } = resolved;
     const start = result.findIndex(c => c.endMs > range.startMs && c.startMs < range.endMs);
     if (start < 0) continue;
     const grouped: T[] = result.slice(0, start);
@@ -250,12 +318,20 @@ export function mergeUncertainCaptionCards<T extends { text: string; startMs: nu
       while (end < result.length && result[end].startMs < range.endMs
         && spans[end].end - spans[cursorIndex].start <= maxChars) end++;
       const last = result[end - 1] as T & { endChar?: number };
-      grouped.push({ ...result[cursorIndex], text: source.slice(spans[cursorIndex].start, spans[end - 1].end),
+      const mergedText = sliceSource
+        .slice(spans[cursorIndex].start, spans[end - 1].end)
+        .replace(/\s+/gu, " ")
+        .trim();
+      grouped.push({ ...result[cursorIndex], text: mergedText,
         ...(typeof last.endChar === "number" ? { endChar: last.endChar } : {}),
         endMs: last.endMs });
       cursorIndex = end;
     }
-    result = [...grouped, ...result.slice(cursorIndex)];
+    const candidate = [...grouped, ...result.slice(cursorIndex)];
+    if (canonicalLexicalSequence(candidate) !== baselineLexical) {
+      continue;
+    }
+    result = candidate;
   }
   return result;
 }

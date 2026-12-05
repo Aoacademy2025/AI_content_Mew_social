@@ -9,7 +9,10 @@ import {
   renderFastSubtitleBurn,
 } from "@/lib/render/burn-overlay-compositor";
 import {
+  applyPrerenderedMotionWindows,
   checkFastBrollRenderEligibility,
+  getFastBrollCacheDir,
+  planFastBrollMotionHybrid,
   renderFastBrollComposition,
 } from "@/lib/render/fast-broll-compositor";
 import { ensureRemotionNormalizedBgVideos } from "@/lib/render/ensure-remotion-broll";
@@ -351,6 +354,19 @@ export async function runRender(
       console.warn("[Render] failed to load dynamic Thai word breaks (using static seeds):", e instanceof Error ? e.message : e);
     }
   }
+  const hybridMotionPlan =
+    isShortVideo && !fastBrollPrecheck.eligible && fastBrollPrecheck.reason === "motion_broll_present"
+      ? planFastBrollMotionHybrid(effectiveShortConfig, {
+          width: customWidth || 1080,
+          height: customHeight || 1920,
+          fps: fps || 30,
+          durationInFrames:
+            effectiveShortConfig && effectiveShortConfig.durationInFrames > 0
+              ? effectiveShortConfig.durationInFrames
+              : durationInFrames,
+          thaiWordBreaks: thaiWordBreaks ?? resolvedShortConfig?.thaiWordBreaks,
+        })
+      : ({ eligible: false, reason: fastBrollPrecheck.eligible ? "pure_fast_broll" : fastBrollPrecheck.reason } as const);
   const inputProps = isSubtitleOverlay
     ? { ...resolvedSubtitleConfig, ...(thaiWordBreaks && !resolvedSubtitleConfig?.thaiWordBreaks ? { thaiWordBreaks } : {}) }
     : isShortVideo
@@ -433,7 +449,7 @@ export async function runRender(
     return composition;
   };
 
-  if (!(isShortVideo && fastBrollPrecheck.eligible)) {
+  if (!(isShortVideo && (fastBrollPrecheck.eligible || hybridMotionPlan.eligible))) {
     await ensureRemotionComposition();
   }
   await checkSuperseded("bundle");
@@ -637,9 +653,186 @@ export async function runRender(
         progressForwarder.reset();
         await ensureRemotionComposition();
       }
+    } else if (isShortVideo && !fastBrollPrecheck.eligible && hybridMotionPlan.eligible && effectiveShortConfig) {
+      // HERO-157: Pre-render ONLY the `motion://` windows via Remotion into the fast-broll
+      // segment cache, then composite the full multi-segment clip on FFmpeg instead of
+      // falling back to 20-minute headless Chromium software rendering for the entire video.
+      const hybridStartedAt = Date.now();
+      try {
+        const motionCacheDir = getFastBrollCacheDir();
+        fs.mkdirSync(motionCacheDir, { recursive: true });
+        const uniqueMotionByKey = new Map<string, (typeof hybridMotionPlan.windows)[number]>();
+        for (const win of hybridMotionPlan.windows) {
+          if (!uniqueMotionByKey.has(win.cacheKey)) {
+            uniqueMotionByKey.set(win.cacheKey, win);
+          }
+        }
+        const uniqueMotionWindows = Array.from(uniqueMotionByKey.values());
+        let motionCached = 0;
+        let motionRendered = 0;
+        let bundleReadyForMotion = false;
+        const hybridWidth = customWidth || 1080;
+        const hybridHeight = customHeight || 1920;
+        const hybridFps = fps || 30;
+
+        for (let idx = 0; idx < uniqueMotionWindows.length; idx += 1) {
+          if (cancelTriggered) throw new Error("hybrid motion pre-render got cancelled");
+          await checkSuperseded("hybrid_motion_prerender");
+          const win = uniqueMotionWindows[idx]!;
+          let hit = false;
+          try {
+            const st = fs.statSync(win.cachePath);
+            if (st.isFile() && st.size >= 256) {
+              hit = true;
+              const nowDate = new Date();
+              try {
+                fs.utimesSync(win.cachePath, nowDate, nowDate);
+              } catch {}
+            }
+          } catch {}
+
+          if (hit) {
+            motionCached += 1;
+            progressForwarder.report(
+              Math.round(((idx + 1) / Math.max(1, uniqueMotionWindows.length)) * 24),
+              "rendering",
+            );
+            continue;
+          }
+
+          if (!bundleReadyForMotion) {
+            useBundleLocation(await ensureBundle());
+            if (!fs.existsSync(path.join(bundleLocation, "index.html"))) {
+              await recordBundleRetry("hybrid_motion_pre", "bundle index.html missing before motion pre-render");
+              useBundleLocation(await ensureBundle(true));
+            }
+            bundleReadyForMotion = true;
+          }
+
+          const tmpMotionMp4 = `${win.cachePath}.tmp-${process.pid}-${Date.now()}-${idx}.mp4`;
+          let motionBundleRetried = false;
+          try {
+            while (true) {
+              try {
+                const motionComp = await selectComposition({
+                  serveUrl: bundleLocation,
+                  id: "ShortVideoComposition",
+                  inputProps: win.singleWindowShortConfig as unknown as Record<string, unknown>,
+                  envVariables: remotionEnvVariables,
+                  timeoutInMilliseconds: 120000,
+                });
+                motionComp.width = hybridWidth;
+                motionComp.height = hybridHeight;
+                motionComp.fps = hybridFps;
+                motionComp.durationInFrames = win.totalWindowFrames;
+
+                await renderMedia({
+                  composition: motionComp,
+                  serveUrl: bundleLocation,
+                  codec: "h264",
+                  muted: true,
+                  outputLocation: tmpMotionMp4,
+                  inputProps: win.singleWindowShortConfig as unknown as Record<string, unknown>,
+                  envVariables: remotionEnvVariables,
+                  timeoutInMilliseconds: 600000,
+                  concurrency: renderConcurrency,
+                  cancelSignal,
+                  x264Preset: "superfast",
+                  crf: 18,
+                  jpegQuality,
+                  offthreadVideoCacheSizeInBytes,
+                  chromiumOptions,
+                  onProgress: ({ progress }: { progress: number }) => {
+                    const base = (idx / Math.max(1, uniqueMotionWindows.length)) * 24;
+                    const slice = (1 / Math.max(1, uniqueMotionWindows.length)) * 24;
+                    progressForwarder.report(Math.round(base + progress * slice), "rendering");
+                  },
+                });
+                break;
+              } catch (motionErr) {
+                const reason = remotionBundleMissingReason(motionErr);
+                if (motionBundleRetried || !reason) throw motionErr;
+                motionBundleRetried = true;
+                console.log(`[Render] bundle missing during hybrid motion pre-render for job=${jobId} — rebuilding once`);
+                await recordBundleRetry("hybrid_motion", reason);
+                try {
+                  if (fs.existsSync(tmpMotionMp4)) fs.rmSync(tmpMotionMp4, { force: true });
+                } catch {}
+                useBundleLocation(await ensureBundle(true));
+                await checkSuperseded("hybrid_motion_bundle_retry");
+              }
+            }
+            const renderedStat = fs.statSync(tmpMotionMp4);
+            if (!renderedStat.isFile() || renderedStat.size < 256) {
+              throw new Error(`hybrid motion pre-render produced empty MP4 for window=${win.bgVideoIndex}`);
+            }
+            fs.renameSync(tmpMotionMp4, win.cachePath);
+            motionRendered += 1;
+          } finally {
+            try {
+              if (fs.existsSync(tmpMotionMp4)) fs.rmSync(tmpMotionMp4, { force: true });
+            } catch {}
+          }
+        }
+
+        const resolvedMotionMap = new Map<number, { mp4Path: string; durationSec: number }>();
+        for (const win of hybridMotionPlan.windows) {
+          resolvedMotionMap.set(win.bgVideoIndex, {
+            mp4Path: win.cachePath,
+            durationSec: win.durationSec,
+          });
+        }
+        const hybridConfig = applyPrerenderedMotionWindows(effectiveShortConfig, resolvedMotionMap);
+        const fastBrollOutcome = await renderFastBrollComposition({
+          jobId,
+          cfg: hybridConfig,
+          rendersDir,
+          outputLocation,
+          width: hybridWidth,
+          height: hybridHeight,
+          fps: hybridFps,
+          durationInFrames:
+            hybridConfig.durationInFrames > 0 ? hybridConfig.durationInFrames : durationInFrames,
+          cancelSignal,
+          onProgress: (pct, phase) => {
+            const scaledPct = Math.min(95, Math.round(25 + (pct / 100) * 70));
+            progressForwarder.report(scaledPct, phase ?? "rendering");
+          },
+        });
+        if (fastBrollOutcome.status === "rendered") {
+          completedViaFastBroll = true;
+          console.log(
+            `[Render] hybrid fast b-roll render completed for job=${jobId} ` +
+              `(motionCached=${motionCached}, motionRendered=${motionRendered}, ` +
+              `cached=${fastBrollOutcome.cachedWindows}, encoded=${fastBrollOutcome.encodedWindows}, ` +
+              `totalMs=${Date.now() - hybridStartedAt})`,
+          );
+        } else {
+          console.log(
+            `[Render] hybrid fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
+          );
+          progressForwarder.reset();
+          await ensureRemotionComposition();
+        }
+      } catch (hybridErr) {
+        if (hybridErr instanceof SupersededError) throw hybridErr;
+        await checkSuperseded("hybrid_fast_broll_fallback");
+        const errMessage = hybridErr instanceof Error ? hybridErr.message : String(hybridErr);
+        if (cancelTriggered || /got cancelled|cancelSignal|Request closed/i.test(errMessage)) {
+          throw hybridErr;
+        }
+        try {
+          if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
+        } catch {}
+        console.warn(
+          `[Render] hybrid fast b-roll render threw for job=${jobId} (${errMessage}) — falling back to renderMedia`,
+        );
+        progressForwarder.reset();
+        await ensureRemotionComposition();
+      }
     } else if (isShortVideo && !fastBrollPrecheck.eligible) {
       console.log(
-        `[Render] fast b-roll render disabled (${fastBrollPrecheck.reason}) for job=${jobId} — using renderMedia`,
+        `[Render] fast b-roll render disabled (${fastBrollPrecheck.reason}; hybrid=${hybridMotionPlan.eligible ? "yes" : hybridMotionPlan.reason}) for job=${jobId} — using renderMedia`,
       );
     }
 

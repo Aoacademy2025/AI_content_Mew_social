@@ -16,7 +16,7 @@ import {
   type MediaKind,
   type SafeInputDemuxer,
 } from "@/lib/media-probe-args";
-import { isMotionBrollUri } from "@/lib/motion-broll-catalog";
+import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
@@ -36,6 +36,9 @@ const MAX_CACHE_BYTES = Math.round(1.5 * 1024 * 1024 * 1024); // 1.5 GB
 const MAX_CACHE_AGE_MS = 24 * 60 * 60 * 1_000; // 24 hours
 const STALE_TMP_AGE_MS = 15 * 60 * 1_000; // 15 minutes
 const MAX_XFADE_BATCH = 16;
+export const MAX_HYBRID_MOTION_WINDOWS = 16;
+export const MAX_HYBRID_MOTION_FRAME_SHARE = 0.65;
+const MOTION_CACHE_BASENAME_RE = /^motion-[a-f0-9]{16,64}\.mp4$/;
 
 const STILL_PROVIDERS = new Set([
   "kie-ai",
@@ -185,6 +188,279 @@ export function checkFastBrollRenderEligibility(
   return { eligible: true };
 }
 
+export type HybridMotionWindowPlan = {
+  bgVideoIndex: number;
+  segDurFrames: number;
+  tailFrames: number;
+  totalWindowFrames: number;
+  durationSec: number;
+  cacheKey: string;
+  cachePath: string;
+  singleWindowShortConfig: ShortVideoConfig;
+};
+
+export type FastBrollMotionHybridPlan =
+  | {
+      eligible: true;
+      windows: HybridMotionWindowPlan[];
+      totalMotionFrames: number;
+      nonMotionWindowCount: number;
+    }
+  | {
+      eligible: false;
+      reason: string;
+    };
+
+function canonicalJsonForHash(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJsonForHash(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJsonForHash(v)}`).join(",")}}`;
+}
+
+export function computeMotionWindowCacheKey(args: {
+  width: number;
+  height: number;
+  fps: number;
+  totalWindowFrames: number;
+  src: string;
+  fallbackTemplateId: string;
+  motionTemplate: unknown;
+  thaiWordBreaks?: unknown;
+}): string {
+  return createHash("sha256")
+    .update(
+      canonicalJsonForHash({
+        version: "motion-hybrid-v1",
+        width: args.width,
+        height: args.height,
+        fps: args.fps,
+        totalWindowFrames: args.totalWindowFrames,
+        src: args.src,
+        fallbackTemplateId: args.fallbackTemplateId,
+        motionTemplate: args.motionTemplate ?? null,
+        thaiWordBreaks: args.thaiWordBreaks ?? null,
+      }),
+    )
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * HERO-157: When a `ShortVideoComposition` render is rejected from `fast-broll` ONLY because
+ * one or more B-roll windows are `motion://` / `motionTemplate` scenes (and has no DOM text/
+ * watermark/story overlays, no freeze frames, and no non-unit playbackRate), plan a hybrid pass
+ * that pre-renders ONLY the motion windows via Remotion into content-addressed cached MP4s and
+ * then runs the full multi-segment composition through `renderFastBrollComposition`.
+ */
+export function planFastBrollMotionHybrid(
+  cfg: ShortVideoConfig | null | undefined,
+  opts: {
+    width: number;
+    height: number;
+    fps: number;
+    durationInFrames: number;
+    thaiWordBreaks?: ShortVideoConfig["thaiWordBreaks"];
+    env?: NodeJS.ProcessEnv;
+  },
+): FastBrollMotionHybridPlan {
+  const env = opts.env ?? process.env;
+  if (env.FAST_BROLL_RENDER === "0") {
+    return { eligible: false, reason: "disabled_by_env" };
+  }
+  if (env.FAST_BROLL_MOTION_HYBRID === "0") {
+    return { eligible: false, reason: "hybrid_disabled_by_env" };
+  }
+  if (!cfg || typeof cfg !== "object") {
+    return { eligible: false, reason: "missing_config" };
+  }
+  if (!Array.isArray(cfg.bgVideos) || cfg.bgVideos.length === 0) {
+    return { eligible: false, reason: "no_bg_videos" };
+  }
+  if (Array.isArray(cfg.keywordPopups) && cfg.keywordPopups.length > 0) {
+    return { eligible: false, reason: "keyword_popups_present" };
+  }
+  if (cfg.headlineHook?.enabled) {
+    return { eligible: false, reason: "headline_hook_enabled" };
+  }
+  if (cfg.watermark) {
+    return { eligible: false, reason: "watermark_enabled" };
+  }
+  if (Array.isArray(cfg.storyOverlays) && cfg.storyOverlays.length > 0) {
+    return { eligible: false, reason: "story_overlays_present" };
+  }
+
+  const fps = Math.max(1, Math.round(opts.fps || 30));
+  const width = Math.max(2, Math.round(opts.width || 1080));
+  const height = Math.max(2, Math.round(opts.height || 1920));
+  const durationInFrames = Math.max(1, Math.round(opts.durationInFrames || cfg.durationInFrames || 0));
+
+  type IndexedSeg = {
+    bgVideoIndex: number;
+    seg: ShortVideoConfig["bgVideos"][number];
+    startFrame: number;
+    endFrame: number;
+    brollEnabled: boolean;
+    isMotion: boolean;
+  };
+  const indexedSegs: IndexedSeg[] = [];
+  for (let idx = 0; idx < cfg.bgVideos.length; idx += 1) {
+    const v = cfg.bgVideos[idx];
+    if (!v || !Number.isFinite(v.start) || !Number.isFinite(v.end) || v.end <= v.start) {
+      continue;
+    }
+    const startFrame = Math.max(0, Math.round(v.start * fps));
+    const endFrame = Math.min(durationInFrames, Math.round(v.end * fps));
+    if (endFrame <= startFrame) continue;
+    const brollEnabled = v.brollEnabled !== false && typeof v.src === "string" && v.src.trim().length > 0;
+    if (brollEnabled) {
+      if (typeof v.freezeAtEndFrames === "number" && v.freezeAtEndFrames > 0) {
+        return { eligible: false, reason: "freeze_frames_present" };
+      }
+      if (v.playbackRate !== undefined && Math.abs(v.playbackRate - 1) > 0.001) {
+        return { eligible: false, reason: "non_unit_playback_rate" };
+      }
+    }
+    const isMotion = brollEnabled && Boolean(v.motionTemplate || isMotionBrollUri(v.src));
+    indexedSegs.push({ bgVideoIndex: idx, seg: v, startFrame, endFrame, brollEnabled, isMotion });
+  }
+
+  const cutAfter = brollCutAfter(
+    indexedSegs.map((item) => item.seg),
+    cfg.brollTransition,
+  );
+  const cfAt = (a: number, b: number) =>
+    Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
+
+  const cacheDir = getFastBrollCacheDir(env);
+  const windows: HybridMotionWindowPlan[] = [];
+  let nonMotionWindowCount = 0;
+  let totalMotionFrames = 0;
+
+  for (let i = 0; i < indexedSegs.length; i += 1) {
+    const item = indexedSegs[i]!;
+    if (!item.brollEnabled) continue;
+    if (!item.isMotion) {
+      nonMotionWindowCount += 1;
+      continue;
+    }
+    const isLast = i === indexedSegs.length - 1;
+    const segDurFrames = item.endFrame - item.startFrame;
+    const nextItem = isLast ? null : indexedSegs[i + 1]!;
+    const nextDur = nextItem ? nextItem.endFrame - nextItem.startFrame : 0;
+    const hasGapAfter = Boolean(nextItem && nextItem.startFrame > item.endFrame);
+    const tailFrames =
+      isLast ||
+      cutAfter[i] ||
+      !nextItem ||
+      !nextItem.brollEnabled ||
+      hasGapAfter
+        ? 0
+        : cfAt(segDurFrames, nextDur);
+    const totalWindowFrames = segDurFrames + tailFrames;
+    const durationSec = totalWindowFrames / fps;
+    const fallbackTemplateId = parseMotionTemplateIdFromUri(item.seg.src) ?? "doodle.hook-character";
+    const resolvedWordBreaks = opts.thaiWordBreaks ?? cfg.thaiWordBreaks;
+    const cacheKey = computeMotionWindowCacheKey({
+      width,
+      height,
+      fps,
+      totalWindowFrames,
+      src: item.seg.src,
+      fallbackTemplateId,
+      motionTemplate: item.seg.motionTemplate,
+      thaiWordBreaks: resolvedWordBreaks,
+    });
+    const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
+    const singleWindowShortConfig: ShortVideoConfig = {
+      bgVideos: [
+        {
+          ...item.seg,
+          start: 0,
+          end: durationSec,
+          brollEnabled: true,
+          keepClipAudio: false,
+        },
+      ],
+      keywordPopups: [],
+      voiceFile: "",
+      voiceVolume: 0,
+      durationInFrames: totalWindowFrames,
+      brollTransition: "cut",
+      kenBurns: false,
+      watermark: false,
+      ...(resolvedWordBreaks ? { thaiWordBreaks: resolvedWordBreaks } : {}),
+    };
+    windows.push({
+      bgVideoIndex: item.bgVideoIndex,
+      segDurFrames,
+      tailFrames,
+      totalWindowFrames,
+      durationSec,
+      cacheKey,
+      cachePath,
+      singleWindowShortConfig,
+    });
+    totalMotionFrames += totalWindowFrames;
+  }
+
+  if (windows.length === 0) {
+    return { eligible: false, reason: "no_motion_windows" };
+  }
+  if (nonMotionWindowCount === 0) {
+    return { eligible: false, reason: "all_motion_windows" };
+  }
+  if (windows.length > MAX_HYBRID_MOTION_WINDOWS) {
+    return { eligible: false, reason: "too_many_motion_windows" };
+  }
+  if (totalMotionFrames > Math.ceil(durationInFrames * MAX_HYBRID_MOTION_FRAME_SHARE)) {
+    return { eligible: false, reason: "motion_frame_share_too_high" };
+  }
+
+  return {
+    eligible: true,
+    windows,
+    totalMotionFrames,
+    nonMotionWindowCount,
+  };
+}
+
+/**
+ * Rewrite pre-rendered motion windows on a cloned `ShortVideoConfig` so `renderFastBrollComposition`
+ * consumes their cached MP4 segments directly without applying extra Ken Burns pan/zoom.
+ */
+export function applyPrerenderedMotionWindows(
+  cfg: ShortVideoConfig,
+  resolvedByBgVideoIndex: ReadonlyMap<number, { mp4Path: string; durationSec: number }>,
+): ShortVideoConfig {
+  return {
+    ...cfg,
+    bgVideos: cfg.bgVideos.map((seg, idx) => {
+      const resolved = resolvedByBgVideoIndex.get(idx);
+      if (!resolved) return seg;
+      const { motionTemplate: _removedMotion, ...rest } = seg;
+      void _removedMotion;
+      return {
+        ...rest,
+        src: resolved.mp4Path,
+        provider: "pexels" as const,
+        stillImage: false,
+        alreadyAnimatedStill: false,
+        isUploadedMovingVideo: true,
+        clipOffset: 0,
+        clipDuration: resolved.durationSec,
+        fit: "cover" as const,
+      };
+    }),
+  };
+}
+
 function decodeRelativeSegment(raw: string): string | null {
   try {
     const decoded = decodeURIComponent(raw);
@@ -309,6 +585,18 @@ export function resolveContainedFastBrollMedia(
           if (hit.ok) {
             candidateRealPath = hit.path;
             break;
+          }
+        }
+      }
+      // HERO-157: Allow pre-rendered hybrid motion segment MP4s strictly inside the
+      // fast-broll segment cache directory (single-level `motion-<hex>.mp4` only).
+      if (!candidateRealPath) {
+        const motionCacheRoot = path.resolve(getFastBrollCacheDir(env));
+        const rel = path.relative(motionCacheRoot, trimmed);
+        if (rel && !rel.includes("/") && !rel.includes("\\") && MOTION_CACHE_BASENAME_RE.test(rel)) {
+          const hit = resolveContainedFile(motionCacheRoot, rel);
+          if (hit.ok) {
+            candidateRealPath = hit.path;
           }
         }
       }
