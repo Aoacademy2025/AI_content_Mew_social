@@ -73,6 +73,7 @@ export const MIN_SMART_DEFAULT_HEADLINE_CLIP_MS = 8_000;
 export const SMART_DEFAULT_HEADLINE_DURATION_MS = 3_000;
 export const SMART_DEFAULT_HEADLINE_MAX_CLIP_SHARE = 0.35;
 export const MAX_SMART_DEFAULT_HEADLINE_CHARS = 36;
+export const MAX_AUTO_HEADLINE_HOOK_CHARS = 44;
 export const MIN_HEADLINE_HOOK_TOP_PERCENT = 10;
 export const MAX_HEADLINE_HOOK_TOP_PERCENT = 42;
 export const MAX_HEADLINE_HOOK_CHARS = 64;
@@ -388,6 +389,45 @@ export function normalizeHeadlineHookDraft(
   };
 }
 
+function truncateAtWordBoundary(value: string, maxChars: number): string {
+  const chars = Array.from(value);
+  if (chars.length <= maxChars) return value;
+  const clipped = chars.slice(0, maxChars).join("");
+  const minKeepChars = Math.floor(maxChars * 0.55);
+
+  const lastSpace = clipped.lastIndexOf(" ");
+  if (lastSpace > 0 && Array.from(clipped.slice(0, lastSpace)).length >= minKeepChars) {
+    return clipped.slice(0, lastSpace).trimEnd();
+  }
+
+  // Thai scripts often lack spaces: prefer an Intl.Segmenter word boundary that does not
+  // slice through a protected loanword/compound span.
+  const Seg = (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
+  if (Seg) {
+    try {
+      const protectedSpans = loanwordSpans(value);
+      const insideProtected = (idx: number) =>
+        protectedSpans.some((span) => idx > span.start && idx < span.end);
+      const seg = new Seg("th", { granularity: "word" });
+      let bestCut = "";
+      for (const part of seg.segment(value)) {
+        const end = part.index + part.segment.length;
+        const prefix = value.slice(0, end).trimEnd();
+        const len = Array.from(prefix).length;
+        if (len > maxChars) break;
+        if (len >= minKeepChars && !insideProtected(end)) {
+          bestCut = prefix;
+        }
+      }
+      if (bestCut) return bestCut;
+    } catch {
+      // fall through to code-point truncation
+    }
+  }
+
+  return clipped.trimEnd();
+}
+
 function firstMeaningfulExcerpt(text: string): string {
   const normalized = text
     .replace(/[#*_`>]+/g, " ")
@@ -396,13 +436,7 @@ function firstMeaningfulExcerpt(text: string): string {
   if (!normalized) return "";
 
   const sentence = normalized.split(/(?<=[.!?…ฯ])\s+/u)[0] ?? normalized;
-  const clipped = truncateCodePoints(sentence, MAX_HEADLINE_HOOK_CHARS);
-  if (Array.from(sentence).length <= MAX_HEADLINE_HOOK_CHARS) return clipped;
-
-  const lastSpace = clipped.lastIndexOf(" ");
-  return lastSpace >= Math.floor(MAX_HEADLINE_HOOK_CHARS * 0.55)
-    ? clipped.slice(0, lastSpace).trimEnd()
-    : clipped;
+  return truncateAtWordBoundary(sentence, MAX_AUTO_HEADLINE_HOOK_CHARS);
 }
 
 export function createDefaultHeadlineHook(
@@ -496,19 +530,31 @@ export function normalizeHeadlineHookSuggestions(value: unknown): HeadlineHookSu
   for (const item of items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const candidate = item as Record<string, unknown>;
-    const headline = sanitizeHeadlineHookText(candidate.headline, {
+    const rawHeadline = sanitizeHeadlineHookText(candidate.headline, {
       maxChars: MAX_HEADLINE_HOOK_CHARS,
       maxLines: 2,
     });
-    if (!headline) continue;
-    const key = headline.toLocaleLowerCase("th-TH");
+    const headline = rawHeadline
+      ? rawHeadline
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .join("\n")
+      : "";
+    const flatHeadlineLen = Array.from(headline.replace(/\r?\n/g, "")).length;
+    const boundedHeadline =
+      flatHeadlineLen > MAX_AUTO_HEADLINE_HOOK_CHARS
+        ? truncateAtWordBoundary(headline.replace(/\r?\n/g, " "), MAX_AUTO_HEADLINE_HOOK_CHARS)
+        : headline;
+    if (!boundedHeadline) continue;
+    const key = boundedHeadline.toLocaleLowerCase("th-TH");
     if (unique.has(key)) continue;
     unique.add(key);
     const subheadline = sanitizeHeadlineHookText(candidate.subheadline, {
       maxChars: MAX_HEADLINE_HOOK_SUBHEAD_CHARS,
       maxLines: 1,
     });
-    out.push({ headline, ...(subheadline ? { subheadline } : {}) });
+    out.push({ headline: boundedHeadline, ...(subheadline ? { subheadline } : {}) });
     if (out.length === 3) break;
   }
   return out;

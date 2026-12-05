@@ -11,9 +11,9 @@ import { walletFundingForCurrentRequest } from "@/lib/mcp/video-job-funding";
 import { geminiGenerateText, geminiGenerateVision } from "@/lib/gemini";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 import {
-  capManagedQueriesForKeyword,
   MANAGED_STOCK_MAX_QUERIES_PER_JOB,
   ManagedStockJobBudget,
+  selectManagedKeywordQueries,
   shouldQueryPexelsAfterPixabay,
   type ManagedStockProvider,
   type ManagedStockThrottleScope,
@@ -3525,27 +3525,37 @@ async function handleFetchStock(req: Request) {
   const searchSingleKeyword = async (keyword: string, ki: number): Promise<CandidateVideo[]> => {
     if (useAutoMix && !autoMixActiveVideo.has(ki)) return [];
     const alts = keywordAlternatives?.[ki] ?? [];
+    const primaryQueries = withBrollPreference([...alts.filter(Boolean), keyword], { role: "primary" });
+    const fallbackQueries = withBrollPreference([
+      keyword.split(" ").slice(0, 2).join(" "),
+      keyword.split(" ")[0],
+    ], { role: "fallback" });
     const baseQueries = [
       // primary: the scene's own query and its alternatives carry the style
-      ...withBrollPreference([...alts.filter(Boolean), keyword], { role: "primary" }),
+      ...primaryQueries,
       // fallback: the widened 2-word / 1-word retries exist to BROADEN the
       // search when the primaries found nothing — keep them style-free.
-      ...withBrollPreference([
-        keyword.split(" ").slice(0, 2).join(" "),
-        keyword.split(" ")[0],
-      ], { role: "fallback" }),
+      ...fallbackQueries,
     ].filter((q, idx, arr) => q && arr.indexOf(q) === idx);
     // HERO-126: when region is "auto" and cultural locale context is inferred,
     // prepend 1 localized query variant while ALWAYS retaining the unmodified
     // <baseQuery> immediately behind it at index 1 (inside capManagedQueriesForKeyword).
+    const localizedPrimaries = culturalContext.active
+      ? expandQueriesWithCulturalContext(primaryQueries, culturalContext, {
+          sceneText: Array.isArray(subtitleTexts) ? subtitleTexts[ki] : undefined,
+        })
+      : primaryQueries;
     const allQueriesToTry = culturalContext.active
       ? expandQueriesWithCulturalContext(baseQueries, culturalContext, {
           sceneText: Array.isArray(subtitleTexts) ? subtitleTexts[ki] : undefined,
         })
       : baseQueries;
-    // Managed key: primary + at most 2 alternates per keyword (ADR 0025 caps).
+    // Managed key: primary + at most 2 alternates per keyword (ADR 0025 caps), reserving
+    // slot 3 for a distinct broadened fallback when 3+ specific/localized queries precede it.
     // BYOK keeps the full alternative ladder unchanged.
-    const queriesToTry = usesManagedStock ? capManagedQueriesForKeyword(allQueriesToTry) : allQueriesToTry;
+    const queriesToTry = usesManagedStock
+      ? selectManagedKeywordQueries(localizedPrimaries, fallbackQueries)
+      : allQueriesToTry;
 
     try {
       for (const query of queriesToTry) {
