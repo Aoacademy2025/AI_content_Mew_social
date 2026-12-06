@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { VISUAL_FORMAT_IDS, type ActiveVisualFormatId } from "@/lib/brand-visual-system";
+import {
+  CATALOG_VISUAL_FORMAT_IDS,
+  type CatalogVisualFormatId,
+} from "@/lib/brand-visual-system";
 import { TREATMENT_PRESET_IDS } from "@/lib/brand-treatment-catalog";
 import { BROLL_TRANSITIONS } from "@/lib/broll-window-style";
 import {
@@ -201,7 +204,7 @@ export const clipStyleRecipeSchema = z.object({
   presentationMode: z.enum(["faceless", "real_person", "avatar"]),
   brollStrategy: z.enum(CLIP_STYLE_BROLL_STRATEGIES),
   stylePackId: z.enum(ACTIVE_STYLE_PACK_IDS).optional(),
-  visualFormatId: z.enum(VISUAL_FORMAT_IDS),
+  visualFormatId: z.enum(CATALOG_VISUAL_FORMAT_IDS),
   treatmentPresetId: z.enum(STYLE_PACK_TREATMENT_IDS),
   palette: z.tuple([hexColorSchema, hexColorSchema, hexColorSchema]),
   personality: z.string().trim().min(1).max(160),
@@ -224,7 +227,7 @@ export type ClipStyleRecipe = {
   presentationMode: "faceless" | "real_person" | "avatar";
   brollStrategy: ClipStyleBrollStrategy;
   stylePackId?: ActiveStylePackId;
-  visualFormatId: ActiveVisualFormatId;
+  visualFormatId: CatalogVisualFormatId;
   treatmentPresetId: StylePackTreatmentId;
   palette: [string, string, string];
   personality: string;

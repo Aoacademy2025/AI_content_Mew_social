@@ -43,6 +43,8 @@ import * as brollWindowStyleModule from "../src/lib/broll-window-style";
 import * as transitionSfxModule from "../src/lib/transition-sfx";
 import * as videoTemplateApplyModule from "../src/lib/video-template-apply";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
+import * as styleCommunityContractModule from "../src/lib/style-community-contract";
+import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
 import {
   createEditorProjectSaveQueue,
   type EditorProjectSaveInput,
@@ -406,6 +408,8 @@ function createHarness(options: {
     if (specifier === "@/lib/client-request-cache") return { fetchClientJson: async () => ({ ok: true, status: 200, data: null }) };
     if (specifier === "@/lib/authenticated-fetch") return { authenticatedFetch: fetchMock.fetch };
     if (specifier === "../_hooks/useOmniVoiceAvailability") return { useOmniVoiceAvailability: () => false };
+    if (specifier === "@/lib/style-community-contract") return styleCommunityContractModule;
+    if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled hook import: ${specifier}`);
   };
   const factory = new Function(

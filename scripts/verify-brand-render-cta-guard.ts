@@ -1055,6 +1055,9 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
         buildWeeklySeriesHref: () => "/hero-script",
       };
     }
+    if (specifier === "@/components/style-community/StyleCommunityDrawer") {
+      return { StyleCommunityDrawer: marker("StyleCommunityDrawer") };
+    }
     throw new Error(`Unexpected EditorV2Shell import: ${specifier}`);
   };
 

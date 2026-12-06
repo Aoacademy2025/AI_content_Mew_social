@@ -94,6 +94,9 @@ jobs:
       - name: Verify Style Community Wave 4 admin publish, bookmarks & requests
         run: npm run verify:style-community-wave4
 
+      - name: Verify Style Community Wave 5 creative engine expansion & Batch 1
+        run: npm run verify:style-community-wave5
+
       - name: Verify concurrent AI image materialization
         run: node --conditions=react-server --import tsx scripts/verify-stock-image-isolation.ts
 

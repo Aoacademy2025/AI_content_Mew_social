@@ -6,6 +6,7 @@ import {
   brandVisualIdentityKey,
   compileBrandVisualPrompt,
   resolveProjectVisualIdentity,
+  STYLE_COMMUNITY_VISUAL_FORMAT_IDS,
   SUPPORTED_VISUAL_FORMATS,
   VISUAL_FORMATS,
 } from "../src/lib/brand-visual-system";
@@ -793,7 +794,9 @@ function splitBrandFragment(positive: string): { head: string; fragment: string;
  * byte outside the Brand fragment must be identical to the unbranded compile
  * and the fragment itself must be pure compiler vocabulary. */
 const V3_VISUAL_FORMATS = SUPPORTED_VISUAL_FORMATS.filter(
-  (format) => format.id !== "simple-editorial-story",
+  (format) =>
+    format.id !== "simple-editorial-story"
+    && !(STYLE_COMMUNITY_VISUAL_FORMAT_IDS as readonly string[]).includes(format.id),
 );
 for (let index = 0; index < 4000; index += 1) {
   const format = V3_VISUAL_FORMATS[index % V3_VISUAL_FORMATS.length];
@@ -1276,7 +1279,11 @@ assert.equal(
   "the retro v2 pin keeps its extra print-artifact negatives",
 );
 
-for (const format of SUPPORTED_VISUAL_FORMATS.filter((candidate) => candidate.id !== "simple-editorial-story")) {
+for (const format of SUPPORTED_VISUAL_FORMATS.filter(
+  (candidate) =>
+    candidate.id !== "simple-editorial-story"
+    && !(STYLE_COMMUNITY_VISUAL_FORMAT_IDS as readonly string[]).includes(candidate.id),
+)) {
   const pinnedRecipeVersion = `${format.id}-v2`;
   const compiled = compileBrandVisualPrompt({
     ...pinnedV2BaseInput,
@@ -1334,7 +1341,11 @@ assert.equal(
   "a persisted v1 pin must retain the exact pre-v2 provider negative prompt",
 );
 
-for (const format of SUPPORTED_VISUAL_FORMATS.filter((candidate) => candidate.id !== "simple-editorial-story")) {
+for (const format of SUPPORTED_VISUAL_FORMATS.filter(
+  (candidate) =>
+    candidate.id !== "simple-editorial-story"
+    && !(STYLE_COMMUNITY_VISUAL_FORMAT_IDS as readonly string[]).includes(candidate.id),
+)) {
   const legacyRecipeVersion = `${format.id}-v1`;
   const compiled = compileBrandVisualPrompt({
     ...legacyPinnedInput,
