@@ -109,4 +109,45 @@ for (const n of [1, 2, 3, 4]) {
   assert(tokenizeWords(t).length >= 4, "compounds don't cause over-merge of short words");
 }
 
+// ── T8: Showcase 1 (n=3) & Showcase 2 (n=2) abbreviation/prefix/polite/clause boundaries ──
+{
+  const s1 =
+    "ภายในไม่ถึง 100 ปี อยุธยากลายเป็นศูนย์กลางการค้าที่พ่อค้าจากทั่วเอเชียต้องแวะมา\n" +
+    "ค.ศ. 1351 การสถาปนาอาณาจักรอยุธยาบนเกาะล้อมแม่น้ำสามสาย เปลี่ยนทำเลน้ำให้เป็นป้อมปราการและท่าเรือธรรมชาติ\n" +
+    "จุดเปลี่ยนแรกคือการควบคุมลุ่มเจ้าพระยา จุดที่สองคือการรวมสุโขทัยใน ค.ศ. 1438 ทำให้เส้นทางบกและทรัพยากรถูกเชื่อมเป็นระบบเดียว\n" +
+    "จุดเปลี่ยนที่สาม ค.ศ. 1511 โปรตุเกสเข้ามาเปิดประตูการค้าทางทะเล เชื่อมอยุธยากับอินเดีย จีน ญี่ปุ่น และโลกอิสลาม\n" +
+    "ข้าว ของป่า เครื่องเทศ และสินค้าหรูไหลผ่านคลังหลวง โดยมีแม่น้ำเป็นถนนหลัก และท่าเรือเป็นตลาดโลก\n" +
+    "บทเรียนจากอยุธยาคือ เมืองที่มั่งคั่งไม่ได้เกิดจากทองคำเพียงอย่างเดียว แต่เกิดจากทำเล เครือข่าย และการเปิดรับผู้คน";
+  const s1Words = tokenizeWords(s1).map((t) => ({ word: t.word, startMs: 0, endMs: 1, startChar: t.startChar, endChar: t.endChar }));
+  const s1Cards = cardsByWordCount(s1Words, 3, s1);
+  for (let i = 0; i < s1Cards.length - 1; i++) {
+    const a = s1Cards[i].text, b = s1Cards[i + 1].text;
+    assert(!(a.endsWith("การ") && b.startsWith("ค้า")), `S1 n=3 must not split การ|ค้า`);
+    assert(!(a.endsWith("เครื่อง") && b.startsWith("เทศ")), `S1 n=3 must not split เครื่อง|เทศ`);
+    assert(!a.endsWith("ค.ศ.") && !a.endsWith("ค.ศ"), `S1 n=3 must not dangle ค.ศ. at end of card "${a}"`);
+    assert(!a.endsWith("จุดเปลี่ยน"), `S1 n=3 must not dangle จุดเปลี่ยน at end of card "${a}"`);
+  }
+  assert(s1Cards.some((c) => c.text.includes("ค.ศ. 1351")), "S1 n=3 keeps ค.ศ. 1351 on one card");
+  assert(s1Cards.some((c) => c.text.includes("ค.ศ. 1438")), "S1 n=3 keeps ค.ศ. 1438 on one card");
+  assert(s1Cards.some((c) => c.text.includes("ค.ศ. 1511")), "S1 n=3 keeps ค.ศ. 1511 on one card");
+
+  const s2 =
+    "รู้ไหมครับ แค่ปรับวิธีแพ็กสินค้าให้ดูเป็นมืออาชีพ ธุรกิจขายของออนไลน์ไทยสามารถเพิ่มยอดขายและลูกค้ากลับมาซื้อซ้ำได้ถึง 45% " +
+    "ข้อแรก เลือกกล่องพัสดุที่แข็งแรงพอดีตัวสินค้าและห่อกันกระแทกให้เรียบร้อยตั้งแต่มุมกล่อง " +
+    "ข้อสอง แนบการ์ดขอบคุณดีไซน์สะอาดตาพร้อมคิวอาร์โค้ดรับส่วนลด 10% ในออเดอร์ถัดไป " +
+    "และข้อสาม จัดส่งพัสดุไวภายใน 24 ชั่วโมงพร้อมแจ้งเลขติดตามทันที แค่นี้ลูกค้าก็ประทับใจและบอกต่อแบรนด์ของเราเองแบบยั่งยืนครับ";
+  const s2Words = tokenizeWords(s2).map((t) => ({ word: t.word, startMs: 0, endMs: 1, startChar: t.startChar, endChar: t.endChar }));
+  const s2Cards = cardsByWordCount(s2Words, 2, s2);
+  for (let i = 0; i < s2Cards.length - 1; i++) {
+    const a = s2Cards[i].text, b = s2Cards[i + 1].text;
+    assert(!b.startsWith("ครับ"), `S2 n=2 must not strand ครับ on next card ("${a}" | "${b}")`);
+    assert(!a.endsWith("ข้อ"), `S2 n=2 must not dangle ข้อ at end of previous card ("${a}" | "${b}")`);
+    assert(!(a.endsWith("สะอาด") && b.startsWith("ตา")), `S2 n=2 must not split สะอาด|ตา`);
+    assert(!(a.endsWith("คิวอาร์") && b.startsWith("โค้ด")), `S2 n=2 must not split คิวอาร์|โค้ด`);
+    assert(!(a.endsWith("ออ") && b.startsWith("เดอร์")), `S2 n=2 must not split ออ|เดอร์`);
+  }
+  assert(s2Cards.some((c) => c.text.includes("24 ชั่วโมง")), "S2 n=2 keeps 24 ชั่วโมง on one card");
+  assert(s2Cards[0]?.text === "รู้ไหมครับ", `S2 n=2 card 0 keeps รู้ไหมครับ together (got "${s2Cards[0]?.text}")`);
+}
+
 console.log(`\n${passed} checks passed`);

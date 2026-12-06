@@ -92,6 +92,7 @@ import {
   resolveMotionBrandCiFromPalette,
   type MotionTemplateConfig,
 } from "@/lib/motion-broll-catalog";
+import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
 import { parseAutoMixWeights } from "@/lib/automix-weights";
 import {
   applyBrollPreferenceToSearchQueries,
@@ -1151,6 +1152,7 @@ async function handleFetchStock(req: Request) {
     stockMood: stockMoodRaw,
     pipelineRunId,
     draftId,
+    styleCommunityWindowOverrides,
   }: {
     keywords: string[];
     keywordAlternatives?: string[][];
@@ -1188,7 +1190,9 @@ async function handleFetchStock(req: Request) {
     stockMood?: unknown;
     pipelineRunId?: string;
     draftId?: string;
+    styleCommunityWindowOverrides?: unknown;
   } = body ?? {};
+  const windowOverrides = normalizeStyleCommunityWindowOverrides(styleCommunityWindowOverrides);
   // Hard ceiling on NEW paid AutoMix AI images for this request — current Visual
   // Beat assets are reused outside this count. Ignored unless it is a sane int 0–60.
   const maxAiImages = parseAutoMixReceiptImageCeiling(maxAiImagesRaw);
@@ -2319,7 +2323,7 @@ async function handleFetchStock(req: Request) {
         ? value
         : fallbackWindowDurationSec;
     });
-    const requestedDirectJobs = brollWindowMode
+    const allPlannedDirectJobs = brollWindowMode
       ? planHeroAiWindowGeneration(keywords, heroWindowDurationsSec)
       : selectRepresentativeItems(
           keywords.map((keyword, sourceIndex) => ({
@@ -2329,6 +2333,33 @@ async function handleFetchStock(req: Request) {
           })),
           clipsToGenerateRaw,
         );
+    // Style Community `motion_broll` window overrides replace that slot with a
+    // procedural Motion scene — emit the motion asset immediately and skip AI image generation.
+    const requestedDirectJobs: typeof allPlannedDirectJobs = [];
+    for (const plannedJob of allPlannedDirectJobs) {
+      const overrideEntry = windowOverrides?.[String(plannedJob.sourceIndex)];
+      if (overrideEntry) {
+        const motionUri = buildMotionBrollUri(overrideEntry.motionTemplate.templateId);
+        const motionDurSec = Math.max(
+          KEN_BURNS_DURATION_SEC,
+          Math.ceil((plannedJob.kenBurnsDurationSec || KEN_BURNS_DURATION_SEC) + 1),
+        );
+        await retainResult({
+          keyword: plannedJob.keyword,
+          sourceIndex: plannedJob.sourceIndex,
+          pexelsId: AUTOMIX_MOTION_ID_OFFSET + plannedJob.sourceIndex,
+          duration: motionDurSec,
+          videoUrl: motionUri,
+          localUrl: motionUri,
+          provider: "motion",
+          assetMeta: { provider: "motion", assetId: overrideEntry.motionTemplate.templateId },
+          selectionReason: "style_community_motion_override",
+          motionTemplate: overrideEntry.motionTemplate,
+        });
+      } else {
+        requestedDirectJobs.push(plannedJob);
+      }
+    }
     let reusableAssets;
     if (brandVisualAcceptance) {
       const validated = await validateBrandVisualAcceptedReuse({
@@ -4186,7 +4217,7 @@ async function handleFetchStock(req: Request) {
         ? clipTitle.trim()
         : undefined;
 
-    for (const ki of autoMixMotionSlots) {
+    for (const [beatOrdinal, ki] of [...autoMixMotionSlots].sort((a, b) => a - b).entries()) {
       const spokenText = (Array.isArray(subtitleTexts) ? subtitleTexts[ki] : undefined) ?? keywords[ki] ?? "";
       const slotWindowDurSec = Array.isArray(brollWindowDurationsSec) ? brollWindowDurationsSec[ki] : undefined;
       const motionDurationSec = Math.max(
@@ -4210,6 +4241,7 @@ async function handleFetchStock(req: Request) {
       const planned = planMotionSceneForWindow({
         themeId: motionThemeId,
         windowIndex: ki,
+        beatOrdinal,
         totalWindows: Math.max(1, keywords.length),
         spokenText,
         clipTitle: motionClipTitle,

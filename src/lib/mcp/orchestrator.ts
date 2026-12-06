@@ -4,6 +4,7 @@ import { materializeSmoothSlowMoSegments } from "@/lib/story-director-analyzer.s
 import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-planner";
 import {
   applyStyleCommunityWindowOverridesToBgVideos,
+  enforceMotionOverrideWindowMinHoldMs,
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
 import type { BrollVideo } from "@/remotion/types";
@@ -3642,7 +3643,21 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       autoMixWeights: input.autoMixWeights,
       autoMixProviders: input.autoMixProviders,
     });
-    const brollWindows = brollDisabled
+    const scriptInitialHook = resolveInitialHeadlineHookFromJobInput(
+      input as unknown as Record<string, unknown>,
+      durMs,
+      resolvedSubtitleDesign.verticalPos,
+    );
+    const scriptExplicitHookDisabled =
+      typeof input.headlineHook === "object"
+      && input.headlineHook !== null
+      && input.headlineHook.enabled === false;
+    const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
+      ? scriptInitialHook.durationMs
+      : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
+        ? 3_000
+        : 0;
+    const rawBrollWindows = brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -3659,6 +3674,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             },
           )
         : brollWindowsRaw;
+    const brollWindows = input.styleCommunityWindowOverrides
+      ? enforceMotionOverrideWindowMinHoldMs(
+          rawBrollWindows,
+          input.styleCommunityWindowOverrides,
+          durMs,
+          { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_200 },
+        )
+      : rawBrollWindows;
     const brollUnits = brollWindows.length > 0 ? brollWindowCaptions(brollWindows) : captions;
 
     // 3. Keywords
@@ -3673,8 +3696,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           brollVisualStyle: input.brollVisualStyle,
           stockMood: await resolveStockMood(),
         }),
-        // v2 ขั้นสูง: จำนวนคลิปกำหนดเอง (extract-keywords รองรับ field นี้จาก web เดิมอยู่แล้ว)
-        ...(input.targetClipCount && input.targetClipCount > 0 ? { targetClipCount: input.targetClipCount } : {}),
+        // v2 ขั้นสูง: จำนวนคลิปกำหนดเอง + ล็อก 1 window = 1 query ตามลำดับเวลาเมื่ออยู่ใน Window Mode
+        ...(input.targetClipCount && input.targetClipCount > 0
+          ? { targetClipCount: input.targetClipCount }
+          : brollWindows.length > 0
+            ? { targetClipCount: brollWindows.length }
+            : {}),
       },
     );
 
@@ -3689,20 +3716,6 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     if (job.budgetQuoteId && forceStockBroll && input.stockSource === "kie-image") throw new VideoBudgetHoldError("unapproved_stock_fallback");
     const aiGenSource = !forceStockBroll && (input.stockSource === "kie-image" || input.stockSource === "auto-mix");
     const effectiveStockSource = forceStockBroll ? DEFAULT_STOCK_SOURCE : (input.stockSource ?? DEFAULT_STOCK_SOURCE);
-    const scriptInitialHook = resolveInitialHeadlineHookFromJobInput(
-      input as unknown as Record<string, unknown>,
-      durMs,
-      resolvedSubtitleDesign.verticalPos,
-    );
-    const scriptExplicitHookDisabled =
-      typeof input.headlineHook === "object"
-      && input.headlineHook !== null
-      && input.headlineHook.enabled === false;
-    const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
-      ? scriptInitialHook.durationMs
-      : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
-        ? 3_000
-        : 0;
     const stock = brollDisabled ? { results: [] as unknown[] } : await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
       {
         ...buildStockPayload(aligned.keywords, totalDur, effectiveStockSource, aligned.units, kw.visualDirection, aligned.alternatives, kw.relevanceSpec, {
@@ -3733,6 +3746,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
         ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
         ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
+        ...(input.styleCommunityWindowOverrides ? { styleCommunityWindowOverrides: input.styleCommunityWindowOverrides } : {}),
       },
       !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
       aiGenSource,

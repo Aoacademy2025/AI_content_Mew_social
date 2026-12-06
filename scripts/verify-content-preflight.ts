@@ -1703,6 +1703,55 @@ async function main() {
     "render acceptance waits only for an unfinished creator selection; Content Preflight may finish in the worker",
   );
 
+  // Abbreviation regression: Thai era markers (ค.ศ., พ.ศ., ดร., 08.30 น.) must
+  // never fragment on `.` into tiny unreadable windows (e.g. `"ค."` / `"ศ."`).
+  const ayutthayaAbbrevScript = [
+    "ภายในไม่ถึง 100 ปี อยุธยากลายเป็นศูนย์กลางการค้าที่พ่อค้าจากทั่วเอเชียต้องแวะมา",
+    "ค.ศ. 1351 การสถาปนาอาณาจักรอยุธยาบนเกาะล้อมแม่น้ำสามสาย เปลี่ยนทำเลน้ำให้เป็นป้อมปราการและท่าเรือธรรมชาติ",
+    "จุดเปลี่ยนแรกคือการควบคุมลุ่มเจ้าพระยา จุดที่สองคือการรวมสุโขทัยใน ค.ศ. 1438 ทำให้เส้นทางบกและทรัพยากรถูกเชื่อมเป็นระบบเดียว",
+    "จุดเปลี่ยนที่สาม ค.ศ. 1511 โปรตุเกสเข้ามาเปิดประตูการค้าทางทะเล เชื่อมอยุธยากับอินเดีย จีน ญี่ปุ่น และโลกอิสลาม",
+    "ข้าว ของป่า เครื่องเทศ และสินค้าหรูไหลผ่านคลังหลวง โดยมีแม่น้ำเป็นถนนหลัก และท่าเรือเป็นตลาดโลก",
+    "บทเรียนจากอยุธยาคือ เมืองที่มั่งคั่งไม่ได้เกิดจากทองคำเพียงอย่างเดียว แต่เกิดจากทำเล เครือข่าย และการเปิดรับผู้คน",
+    "ดร. สมชาย ตรวจเอกสาร พ.ศ. 2569 เวลา 08.30 น. ครบถ้วนแล้ว",
+  ].join("\n");
+  const abbrevWindows = planNarrativeVisualWindows(ayutthayaAbbrevScript, 7).map((w) => w.text);
+  assert.ok(
+    abbrevWindows.every((w) => w !== "ค." && w !== "ศ." && w.trim().length >= 8),
+    `planNarrativeVisualWindows must keep abbreviations intact without micro-shards: ${JSON.stringify(abbrevWindows)}`,
+  );
+  assert.ok(
+    abbrevWindows.some((w) => w.includes("ค.ศ. 1351"))
+      && abbrevWindows.some((w) => w.includes("ค.ศ. 1438"))
+      && abbrevWindows.some((w) => w.includes("ค.ศ. 1511"))
+      && abbrevWindows.some((w) => w.includes("พ.ศ. 2569") && w.includes("08.30 น.") && w.includes("ดร. สมชาย")),
+    "Thai era/time/title abbreviations stay together with their surrounding sentence",
+  );
+  const abbrevSpoken = ayutthayaAbbrevScript;
+  const abbrevDurationMs = 28_000;
+  const abbrevWords = tokenizeWords(abbrevSpoken).map((word) => ({
+    ...word,
+    startMs: Math.round((word.startChar / abbrevSpoken.length) * abbrevDurationMs),
+    endMs: Math.max(
+      Math.round((word.startChar / abbrevSpoken.length) * abbrevDurationMs) + 1,
+      Math.round((word.endChar / abbrevSpoken.length) * abbrevDurationMs),
+    ),
+  }));
+  const alignedAbbrevWindows = buildNarrativeAlignedBrollWindows({
+    captions: abbrevWindows.map((text, idx) => ({
+      text,
+      startMs: idx * 4_000,
+      endMs: (idx + 1) * 4_000,
+    })),
+    words: abbrevWords,
+    spokenText: abbrevSpoken,
+    narrativeWindows: abbrevWindows,
+    audioEndMs: abbrevDurationMs,
+  });
+  assert.ok(
+    alignedAbbrevWindows && alignedAbbrevWindows.length === abbrevWindows.length,
+    "abbreviation-preserving narrative windows align cleanly onto TTS timing",
+  );
+
   await prisma.$disconnect();
   console.log("verify-content-preflight: PASS lazy cache + selective staleness + upload transcript integration");
 }

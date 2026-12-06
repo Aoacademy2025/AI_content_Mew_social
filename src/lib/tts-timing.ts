@@ -1645,6 +1645,9 @@ export function cardCutBoundaries(fullText: string): number[] {
       && CARD_NUMERIC_TAIL.test(fullText.slice(Math.max(0, boundary - 2), boundary))) continue;
     // "08:30 น." is one value (the same rule groupTimedCaptionWords applies).
     if (fullText.startsWith("น.", next) && CARD_CLOCK_TAIL.test(fullText.slice(Math.max(0, boundary - 6), next))) continue;
+    // Thai era/title abbreviations ("ค.ศ. 1351", "พ.ศ. 2569", "ดร.") bind to what follows.
+    const prefixBeforeBoundary = fullText.slice(Math.max(0, boundary - 10), boundary).trimEnd();
+    if (/(?:^|[\s([{"'“‘ก-ฮ])(?:ค\.ศ|พ\.ศ|จ\.ศ|ร\.ศ|ดร|นพ|พญ|รศ|ผศ)\.$/u.test(prefixBeforeBoundary)) continue;
     // Never cut right after a bound Thai nominalizing/compound prefix when the next segment
     // is itself Thai script with no space in between — rules (a)/(b) in the constant's doc
     // comment above (ความ|สัมพันธ์, ทำการ|บ้าน, ทำความ|สะอาด refused; ต้องการ|ให้, หนัก|มาก

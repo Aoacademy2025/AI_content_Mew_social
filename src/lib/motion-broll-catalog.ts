@@ -1058,6 +1058,7 @@ export function planMotionSceneForWindow(input: {
   themeId: MotionThemeId;
   windowIndex: number;
   totalWindows: number;
+  beatOrdinal?: number;
   spokenText?: string;
   captionText?: string;
   clipTitle?: string;
@@ -1067,6 +1068,7 @@ export function planMotionSceneForWindow(input: {
   propsOverride?: Partial<MotionSceneProps>;
 }): MotionTemplateConfig {
   const { themeId, windowIndex, totalWindows } = input;
+  const rotationIndex = typeof input.beatOrdinal === "number" ? input.beatOrdinal : windowIndex;
   const text = (input.spokenText ?? input.captionText ?? "").trim();
   const headerSource = (input.clipTitle ?? input.keyword ?? "").trim();
   const isFirst = windowIndex === 0;
@@ -1104,7 +1106,7 @@ export function planMotionSceneForWindow(input: {
         "doodle.screen-showcase",
         "doodle.three-cards-progression",
       ];
-      templateId = rotation[windowIndex % rotation.length];
+      templateId = rotation[rotationIndex % rotation.length];
     }
   } else if (themeId === "cue-step-board") {
     if (isLast || hasPriceOrCta) {
@@ -1127,7 +1129,7 @@ export function planMotionSceneForWindow(input: {
         "paper.headline-highlighter",
         "paper.quote-stamp",
       ];
-      templateId = rotation[windowIndex % rotation.length];
+      templateId = rotation[rotationIndex % rotation.length];
     }
   } else if (themeId === "social-chat-sim") {
     if (isFirst) {
@@ -1140,7 +1142,7 @@ export function planMotionSceneForWindow(input: {
         "chat.dm-conversation",
         "chat.viral-comment-reply",
       ];
-      templateId = rotation[windowIndex % rotation.length];
+      templateId = rotation[rotationIndex % rotation.length];
     }
   } else if (themeId === "apple-bento-glass") {
     if (isLast || hasPriceOrCta || hasComparison) {
@@ -1153,10 +1155,10 @@ export function planMotionSceneForWindow(input: {
         "bento.glass-metrics",
         "bento.pricing-verdict",
       ];
-      templateId = rotation[windowIndex % rotation.length];
+      templateId = rotation[rotationIndex % rotation.length];
     }
   } else {
-    templateId = windowIndex % 2 === 0 ? "hyperframe.kinetic-stat" : "hyperframe.flow-diagram";
+    templateId = rotationIndex % 2 === 0 ? "hyperframe.kinetic-stat" : "hyperframe.flow-diagram";
   }
 
   const entry = motionTemplateEntry(templateId);

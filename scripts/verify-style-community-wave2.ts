@@ -88,6 +88,7 @@ async function main() {
   } = fromSrc("lib/style-community-script-adapter") as typeof import("../src/lib/style-community-script-adapter");
   const {
     applyStyleCommunityWindowOverridesToBgVideos,
+    enforceMotionOverrideWindowMinHoldMs,
     normalizeStyleCommunityWindowOverrides,
   } = fromSrc("lib/style-community-window-overrides") as typeof import("../src/lib/style-community-window-overrides");
   const { finishJobWithTransition } =
@@ -643,6 +644,41 @@ async function main() {
       overlaid[0]?.src === "/api/stocks/a.mp4"
         && overlaid[1]?.src === "motion://bento.glass-metrics"
         && overlaid[1]?.provider === "motion",
+    );
+
+    const heldWindows = enforceMotionOverrideWindowMinHoldMs(
+      [
+        { startMs: 0, endMs: 3200 },
+        { startMs: 3200, endMs: 4200 },
+        { startMs: 4200, endMs: 9800 },
+      ],
+      normalized,
+      9800,
+    );
+    check(
+      "enforceMotionOverrideWindowMinHoldMs expands short overridden window to >= 4.2s while preserving hook and total endMs",
+      heldWindows[0]?.startMs === 0
+        && heldWindows[0]?.endMs === 3200
+        && (heldWindows[1]!.endMs - heldWindows[1]!.startMs) >= 4200
+        && heldWindows[1]?.endMs === heldWindows[2]?.startMs
+        && heldWindows[2]?.endMs === 9800,
+      JSON.stringify(heldWindows),
+    );
+
+    const heldBgVideos = applyStyleCommunityWindowOverridesToBgVideos(
+      [
+        { src: "/api/stocks/a.mp4", start: 0, end: 3.2 },
+        { src: "/api/stocks/b.mp4", start: 3.2, end: 4.2 },
+        { src: "/api/stocks/c.mp4", start: 4.2, end: 9.8 },
+      ],
+      normalized,
+    );
+    check(
+      "applyStyleCommunityWindowOverridesToBgVideos expands short overridden segment to >= 4.0s with clipDuration >= 6",
+      Number(heldBgVideos[1]?.end) - Number(heldBgVideos[1]?.start) >= 4.0
+        && Number(heldBgVideos[1]?.clipDuration) >= 6
+        && heldBgVideos[1]?.src === "motion://bento.glass-metrics",
+      JSON.stringify(heldBgVideos),
     );
   });
 
