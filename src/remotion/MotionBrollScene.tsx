@@ -1179,6 +1179,104 @@ export function paintMotionBrollCanvas(
         drawFittedText(ctx, props.badgeText ?? "นำไปใช้ได้ทันที", 0, 8, 246, 22, 15, 700, font, "center", "#DC2626");
         ctx.restore();
       }
+    } else if (config.templateId === "paper.chronicle-timeline") {
+      // paper.chronicle-timeline: Warm Archival Chronicle Paper + Progressive Vertical Spine + 3 Milestones
+      const clipEnter = easeOutBack(clamp01(p / 0.16));
+      ctx.save();
+      ctx.translate(bw / 2, 355 + topShift);
+      ctx.scale(clipEnter, clipEnter);
+      drawPaperClipping(0, 0, 464, 410, -0.012, "#FAF6EE", true);
+
+      drawFittedText(
+        ctx,
+        props.title ?? "3 จุดเปลี่ยนสำคัญ",
+        0,
+        -150,
+        400,
+        24,
+        16,
+        700,
+        font,
+        "center",
+        "#1C1917",
+      );
+
+      // Vertical crimson & gold timeline spine animated from top to bottom
+      const spineSweep = easeOutCubic(clamp01((p - 0.08) / 0.45));
+      const spineX = -168;
+      const spineTopY = -102;
+      const spineBottomY = 104;
+      ctx.strokeStyle = "rgba(180, 83, 9, 0.25)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(spineX, spineTopY);
+      ctx.lineTo(spineX, spineBottomY);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#B45309";
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(spineX, spineTopY);
+      ctx.lineTo(spineX, spineTopY + (spineBottomY - spineTopY) * spineSweep);
+      ctx.stroke();
+
+      items.slice(0, 3).forEach((milestone, idx) => {
+        const at = 0.14 + idx * 0.16;
+        if (p < at) return;
+        const rowP = easeOutCubic(clamp01((p - at) / 0.2));
+        const rowY = spineTopY + idx * 96;
+
+        // Circular era marker on spine (gold rim + crimson core)
+        ctx.fillStyle = "#FEF3C7";
+        ctx.strokeStyle = idx === 1 ? "#DC2626" : "#B45309";
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(spineX, rowY, 15 * rowP, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = idx === 1 ? "#DC2626" : "#B45309";
+        ctx.beginPath();
+        ctx.arc(spineX, rowY, 6 * rowP, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Warm parchment milestone strip with highlight wash
+        ctx.fillStyle = idx === 1 ? "rgba(254, 226, 226, 0.78)" : "rgba(254, 243, 199, 0.78)";
+        ctx.beginPath();
+        ctx.roundRect(-138, rowY - 26, 344 * rowP, 52, 10);
+        ctx.fill();
+
+        drawFittedText(
+          ctx,
+          `${idx + 1}.  ${milestone}`,
+          -124,
+          rowY + 6,
+          318,
+          19,
+          13.5,
+          600,
+          font,
+          "left",
+          "#1C1917",
+        );
+      });
+      ctx.restore();
+
+      if (p > 0.42 && props.badgeText) {
+        const bp = easeOutBack(clamp01((p - 0.42) / 0.16));
+        ctx.save();
+        ctx.translate(bw / 2, 598 + topShift * 0.5);
+        ctx.scale(bp, bp);
+        ctx.fillStyle = "#FAF6EE";
+        ctx.strokeStyle = "#B45309";
+        ctx.lineWidth = 2.8;
+        ctx.beginPath();
+        ctx.roundRect(-118, -22, 236, 44, 22);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, props.badgeText, 0, 6, 208, 16, 12, 700, monoFont, "center", "#92400E");
+        ctx.restore();
+      }
     } else {
       // paper.headline-highlighter: Clean Editorial Cutout Strips + Marker Sweep (zero fake English newspaper boilerplate)
       const clipEnter = easeOutBack(clamp01(p / 0.16));
@@ -1730,6 +1828,59 @@ export function paintMotionBrollCanvas(
         });
         ctx.restore();
       }
+    } else if (config.templateId === "bento.era-versus-card") {
+      // bento.era-versus-card: Dual Frosted Columns + Glowing VS Core + Staggered Comparison Capsules
+      const colsEnter = easeOutBack(clamp01(p / 0.2));
+      const leftLabel = props.leftText ?? "อดีต";
+      const rightLabel = props.rightText ?? "ปัจจุบัน";
+
+      if (props.title) {
+        drawFittedText(ctx, props.title, bw / 2, 174 + topShift, 444, 24, 17, 700, font, "center", "#F8FAFC");
+      }
+
+      // Left column card
+      ctx.save();
+      ctx.translate(148, 290 + topShift);
+      ctx.scale(colsEnter, colsEnter);
+      drawGlassCapsule(-106, -68, 212, 136, false, 24);
+      drawFittedText(ctx, "ERA A", 0, -34, 180, 12.5, 10, 700, monoFont, "center", "#94A3B8");
+      drawFittedText(ctx, leftLabel, 0, 12, 184, 24, 16, 700, font, "center", "#E2E8F0");
+      ctx.restore();
+
+      // Right column card
+      ctx.save();
+      ctx.translate(bw - 148, 290 + topShift);
+      ctx.scale(colsEnter, colsEnter);
+      drawGlassCapsule(-106, -68, 212, 136, true, 24);
+      drawFittedText(ctx, "ERA B", 0, -34, 180, 12.5, 10, 700, monoFont, "center", brand.accentColor || "#FDE047");
+      drawFittedText(ctx, rightLabel, 0, 12, 184, 24, 16, 700, font, "center", "#FFFFFF");
+      ctx.restore();
+
+      // Central glowing VS badge
+      const vsPulse = easeOutBack(clamp01((p - 0.1) / 0.16));
+      ctx.save();
+      ctx.translate(bw / 2, 290 + topShift);
+      ctx.scale(vsPulse, vsPulse);
+      ctx.fillStyle = brand.primaryColor;
+      ctx.beginPath();
+      ctx.arc(0, 0, 26, 0, Math.PI * 2);
+      ctx.fill();
+      drawFittedText(ctx, "VS", 0, 6, 40, 16, 12, 700, monoFont, "center", "#090D16");
+      ctx.restore();
+
+      // Up to 3 staggered comparison capsules below columns
+      items.slice(0, 3).forEach((item, idx) => {
+        const at = 0.22 + idx * 0.12;
+        if (p < at) return;
+        const cp = easeOutBack(clamp01((p - at) / 0.16));
+        const y = 418 + topShift * 0.6 + idx * 58;
+        ctx.save();
+        ctx.translate(bw / 2, y);
+        ctx.scale(cp, cp);
+        drawGlassCapsule(-212, -22, 424, 44, idx === 1, 22);
+        drawFittedText(ctx, `◆  ${item}`, 0, 6, 386, 17.5, 13, 600, font, "center", "#F1F5F9");
+        ctx.restore();
+      });
     } else {
       // bento.glass-metrics: Open Keynote Radial Arc Gauge + Floating Capsules
       const ringCenterY = 290 + topShift;

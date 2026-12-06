@@ -272,10 +272,10 @@ async function main() {
     }
 
     const firstSeed = await ensureFoundingStyleCommunitySeeded(prisma, now);
-    check("First seed inserts batch + 42 rows", firstSeed.insertedCount === 42);
+    check("First seed inserts Founding (42) + Batch #1 (8) = 50 rows", firstSeed.insertedCount === 50);
 
     const dbCount = await prisma.styleCommunityItem.count();
-    check("DB holds 42 StyleCommunityItem rows", dbCount === 42, `got ${dbCount}`);
+    check("DB holds 50 StyleCommunityItem rows", dbCount === 50, `got ${dbCount}`);
 
     // Simulate admin edit on live DB, then verify re-seeding preserves edits
     await prisma.styleCommunityItem.update({

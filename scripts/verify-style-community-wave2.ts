@@ -249,9 +249,9 @@ async function main() {
       viewer: Record<string, unknown>;
     };
     check(
-      "Anonymous GET /api/style-community returns 200 with all 42 Founding items and zero internal secrets",
+      "Anonymous GET /api/style-community returns 200 with all 50 seeded items and zero internal secrets",
       anonListRes.status === 200
-        && anonListJson.items.length === 42
+        && anonListJson.items.length === 50
         && anonListJson.viewer.authenticated === false
         && !JSON.stringify(anonListJson).includes("internalRefUrl"),
     );

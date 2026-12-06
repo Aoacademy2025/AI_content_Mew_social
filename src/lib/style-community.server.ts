@@ -7,7 +7,7 @@ import {
   isTreatmentPresetId,
   treatmentPresetThaiLabel,
 } from "@/lib/brand-treatment-catalog";
-import { VISUAL_FORMATS } from "@/lib/brand-visual-system";
+import { CATALOG_VISUAL_FORMATS } from "@/lib/brand-visual-system";
 import {
   brandVisualPinAdmissionFields,
   renderTimePinAdmissionFields,
@@ -490,7 +490,7 @@ export function buildProjectLookSnapshotForClipStyle(
   }
 
   if (!isTreatmentPresetId(recipe.treatmentPresetId)) return null;
-  const format = VISUAL_FORMATS.find((candidate) => candidate.id === recipe.visualFormatId);
+  const format = CATALOG_VISUAL_FORMATS.find((candidate) => candidate.id === recipe.visualFormatId);
   if (!format) return null;
   const treatmentPin = createCatalogTreatmentPin(recipe.treatmentPresetId, "creator");
   return {

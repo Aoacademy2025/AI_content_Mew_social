@@ -18,13 +18,26 @@ export const VISUAL_FORMAT_IDS = [
   "retro-story",
 ] as const;
 
+export const STYLE_COMMUNITY_VISUAL_FORMAT_IDS = [
+  "3d-historical-diorama",
+  "2d-illustrated-chronicle",
+] as const;
+
+export const CATALOG_VISUAL_FORMAT_IDS = [
+  ...VISUAL_FORMAT_IDS,
+  ...STYLE_COMMUNITY_VISUAL_FORMAT_IDS,
+] as const;
+
 export const LEGACY_VISUAL_FORMAT_IDS = ["stick-figure-story"] as const;
 export const SUPPORTED_VISUAL_FORMAT_IDS = [
   ...VISUAL_FORMAT_IDS,
+  ...STYLE_COMMUNITY_VISUAL_FORMAT_IDS,
   ...LEGACY_VISUAL_FORMAT_IDS,
 ] as const;
 
 export type ActiveVisualFormatId = (typeof VISUAL_FORMAT_IDS)[number];
+export type StyleCommunityVisualFormatId = (typeof STYLE_COMMUNITY_VISUAL_FORMAT_IDS)[number];
+export type CatalogVisualFormatId = (typeof CATALOG_VISUAL_FORMAT_IDS)[number];
 export type VisualFormatId = (typeof SUPPORTED_VISUAL_FORMAT_IDS)[number];
 
 export function isActiveVisualFormatId(value: string): value is ActiveVisualFormatId {
@@ -71,6 +84,29 @@ export const VISUAL_FORMATS: readonly VisualFormat[] = [
   },
 ] as const;
 
+/** Style Community expansion formats (ADR 0067 / Wave 5 Batch #1).
+ * Kept separate from `VISUAL_FORMATS` so `/brands` preserves its 5 qualified V1 cards
+ * while Clip Styles in `/styles` can pin 2D & 3D historical storytelling recipes. */
+export const STYLE_COMMUNITY_VISUAL_FORMATS: readonly VisualFormat[] = [
+  {
+    id: "3d-historical-diorama",
+    label: "3D ไดโอรามาประวัติศาสตร์",
+    recipeVersion: "3d-historical-diorama-v11",
+    description: "ฉากโมเดล 3D มินิเอเจอร์มีมิติ แสงเงาสมจริง เล่าเรื่องยุคสมัยและเหตุการณ์ชัดเจน",
+  },
+  {
+    id: "2d-illustrated-chronicle",
+    label: "2D ภาพวาดพงศาวดารเล่าเรื่อง",
+    recipeVersion: "2d-illustrated-chronicle-v11",
+    description: "ภาพวาด 2D เลเยอร์ลึก แสงบรรยากาศเข้มข้น เล่าเรื่องประวัติศาสตร์และตำนาน",
+  },
+] as const;
+
+export const CATALOG_VISUAL_FORMATS: readonly VisualFormat[] = [
+  ...VISUAL_FORMATS,
+  ...STYLE_COMMUNITY_VISUAL_FORMATS,
+] as const;
+
 /** Historical formats remain executable only for immutable Brand/Profile and
  * project pins. They are deliberately absent from creator-facing catalogs and
  * all new-selection schemas. */
@@ -85,6 +121,7 @@ export const LEGACY_VISUAL_FORMATS: readonly VisualFormat[] = [
 
 export const SUPPORTED_VISUAL_FORMATS: readonly VisualFormat[] = [
   ...VISUAL_FORMATS,
+  ...STYLE_COMMUNITY_VISUAL_FORMATS,
   ...LEGACY_VISUAL_FORMATS,
 ] as const;
 
@@ -579,6 +616,24 @@ const V11_FORMAT_RECIPE_DIRECTION: Readonly<Record<string, V3Recipe>> = {
   "dramatic-comic-v9": V9_FORMAT_RECIPE_DIRECTION["dramatic-comic-v8"],
   "clear-infographic-v9": V9_FORMAT_RECIPE_DIRECTION["clear-infographic-v8"],
   "retro-story-v9": V9_FORMAT_RECIPE_DIRECTION["retro-story-v8"],
+  "3d-historical-diorama-v11": { formatId: "3d-historical-diorama", direction: [
+    "full-frame handcrafted 3D historical miniature diorama",
+    "sculpted matte clay, carved wood, weathered stone and warm brass miniature figures and period architecture",
+    "dramatic museum spotlighting with soft volumetric rim light and shallow tilt-shift miniature depth",
+    "expressive period-accurate miniature characters captured mid-action on one continuous diorama base",
+    "tactile physical miniature craft textures fill foreground, subject and background coherently",
+    "scene action, physical props, posture, scale and lighting carry the story",
+    FLAT_SURFACE_DIRECTION,
+  ] },
+  "2d-illustrated-chronicle-v11": { formatId: "2d-illustrated-chronicle", direction: [
+    "full-frame layered 2D historical chronicle illustration",
+    "expressive gouache and ink brushwork with atmospheric depth planes and dramatic rim lighting",
+    "period-accurate illustrated figures, authentic garments and architectural silhouettes in one continuous scene",
+    "foreground, midground and background share cohesive hand-painted chronicle rendering",
+    "warm torchlight glow and atmospheric mist separate depth planes cleanly",
+    "scene action, silhouette and spatial composition carry the historical narrative",
+    FLAT_SURFACE_DIRECTION,
+  ] },
 };
 
 /** Cinematic v10 is intentionally narrow: the rendering medium stays byte-for-
@@ -2376,4 +2431,26 @@ export function buildBrandVisualBenchmarkCases(): BrandVisualBenchmarkCase[] {
   ));
 
   return [...visualFormats, ...brandDifferentiation];
+}
+
+/** Style Community Wave 5 Visual Format Qualification Matrix:
+ * compiles each expanded Style Community visual format across the fixed
+ * hook/explain/close benchmark scenes before any recipe ships in Batch #1. */
+export function buildStyleCommunityVisualQualificationCases(): BrandVisualBenchmarkCase[] {
+  return STYLE_COMMUNITY_VISUAL_FORMATS.flatMap((format) => (
+    BRAND_VISUAL_BENCHMARK_SCENES.map((scene) => ({
+      id: `style-community__${format.id}__${scene.id}`,
+      benchmark: "visual-format" as const,
+      sceneId: scene.id,
+      variant: "neutral" as const,
+      visualFormatId: format.id,
+      seed: scene.seed,
+      compiled: compileBrandVisualPrompt({
+        visualFormatId: format.id,
+        contentDomain: scene.contentDomain,
+        treatment: scene.treatment,
+        visualBeat: scene.visualBeat,
+      }),
+    }))
+  ));
 }
