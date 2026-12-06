@@ -435,7 +435,43 @@ async function resolveBrandChannelInheritance(input: {
   };
 }
 
-function buildProjectLookSnapshotForClipStyle(
+export async function resolveUserBrandPaletteForStyle(
+  userId: string,
+): Promise<[string, string, string] | null> {
+  const brandProfiles = await prisma.brandProfile.findMany({
+    where: { userId, archivedAt: null, frozenAt: null },
+    orderBy: [
+      { activeRevisionNumber: "desc" },
+      { lastUsedAt: "desc" },
+      { updatedAt: "desc" },
+    ],
+    take: 1,
+    include: {
+      revisions: { orderBy: { version: "desc" }, take: 1 },
+      draft: true,
+    },
+  });
+  const profile = brandProfiles[0];
+  const rawPayload = profile?.revisions[0]?.payloadJson ?? profile?.draft?.payloadJson ?? null;
+  if (!rawPayload) return null;
+  const payload = parseJsonObject(rawPayload);
+  const visual = payload.visual && typeof payload.visual === "object"
+    ? (payload.visual as Record<string, unknown>)
+    : null;
+  const rawPalette = Array.isArray(visual?.palette) ? visual.palette : null;
+  if (
+    rawPalette
+    && rawPalette.length >= 3
+    && typeof rawPalette[0] === "string"
+    && typeof rawPalette[1] === "string"
+    && typeof rawPalette[2] === "string"
+  ) {
+    return [rawPalette[0], rawPalette[1], rawPalette[2]];
+  }
+  return null;
+}
+
+export function buildProjectLookSnapshotForClipStyle(
   recipe: ClipStyleRecipe,
   effectivePalette: [string, string, string],
 ): ProjectLookSnapshot | null {

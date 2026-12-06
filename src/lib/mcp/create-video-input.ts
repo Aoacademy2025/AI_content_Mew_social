@@ -64,6 +64,16 @@ export const createVideoJobInputShape = {
   title: z.string().max(200).optional(),
   templateId: z.enum(TEMPLATE_IDS).optional()
     .describe("สไตล์เทมเพลตวิดีโอและภาพ B-roll สำเร็จรูป (ดูรายการจาก get_video_options.templates) — ตั้งค่าโทนและสไตล์ภาพ B-roll ทุกโหมด (โทนฟุตเทจและจังหวะตัดของ stock, รูปแบบศิลปะ แนวเล่าเรื่อง และชุดสีของ hero-ai-image / automix) พร้อมซับไตเติล พาดหัวฮุค ไฮไลต์คำ การ์ดสถิติ โทนเสียงพากย์ SFX ซูมจังหวะผู้พูด และเพลงประกอบให้อัตโนมัติ (อาร์กิวเมนต์อื่นที่ระบุมาจะทับค่าเริ่มต้นของเทมเพลตเสมอ)"),
+  styleSlug: z.string().min(2).max(96).optional()
+    .describe("รหัสสไตล์คลิป (clip_style) จาก search_styles — สวมสูตรตัดต่อทั้งคลิป (โทน B-roll, ซับ, พาดหัว, SFX, จังหวะ, เพลง) พร้อมคงเสียงพากย์และโลโก้จากแบรนด์ของคุณโดยอัตโนมัติ (อาร์กิวเมนต์อื่นที่ระบุมาจะทับค่าเริ่มต้นของสไตล์เสมอ)"),
+  autoMatchStyle: z.boolean().optional()
+    .describe("true = ให้ระบบ Smart Match เลือกสไตล์คลิป (clip_style) ที่เข้ากับ script / title / storyBrief และแผนของคุณโดยอัตโนมัติ (เมื่อไม่ได้ส่ง styleSlug) พร้อมแนะนำตัวเลือก PRO ใน warnings ถ้ามีตัวเลือกที่เข้ากว่า"),
+  useBrandColorsOverride: z.boolean().optional()
+    .describe("true = คงสูตรตัดต่อของ styleSlug / autoMatchStyle แต่ปรับชุดสีและสีเน้นซับให้ตรงกับสีแบรนด์ใน แบรนด์ของฉัน"),
+  insertSlug: z.string().min(2).max(96).optional()
+    .describe("รหัสโมชัน & อินเสิร์ตแยกชิ้น (motion_insert) จาก search_styles เพื่อใส่เพิ่มเฉพาะจุดในคลิปใหม่นี้ (เช่น การ์ดสถิติ, พาดหัวฮุค, สไตล์ซับ หรือฉาก motion_broll)"),
+  insertWindowIndex: z.number().int().min(0).max(119).optional()
+    .describe("ลำดับช่วง B-roll (เริ่มที่ 0; ค่าเริ่มต้น 0) สำหรับวาง insertSlug ชนิด motion_broll"),
   motionThemeId: z.enum(MOTION_THEME_IDS).optional()
     .describe("ธีมฉาก Motion B-Roll / HyperFrames วาดด้วยโค้ดทั้งคลิป (doodle-explainer | cue-step-board | hyperframe-kinetic) — เมื่อระบุ ระบบจะสร้างฉากแอนิเมชันจากบทพูดและซิงค์สี/ฟอนต์ Brand CI อัตโนมัติตั้งแต่รอบแรกโดยไม่ใช้เครดิตสร้างภาพและไม่ต้องใช้คีย์สต็อก"),
   motionMascot: z.enum(MOTION_MASCOT_IDS).optional()

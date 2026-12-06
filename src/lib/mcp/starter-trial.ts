@@ -7,6 +7,7 @@ import {
 import { durationCapSecFor, isPaid } from "@/lib/plan-limits";
 import { syncSharedUsageCycle } from "@/lib/usage-limits";
 import { mcpAccessAllowed } from "@/lib/mcp/auth";
+import { isHeroAiBetaUser } from "@/lib/internal-ai-access";
 import { quoteFailure, type QuoteFailure } from "@/lib/mcp/video-quote";
 import {
   buildMcpPlanRequiredUpgradeUrl,
@@ -33,10 +34,17 @@ export const MCP_STARTER_TRIAL_FEATURE_LOCKED_MESSAGE =
 export const MCP_UPGRADE_NEXT =
   `อัปเกรดเป็นแผน PRO หรือ BUSINESS ที่ ${MCP_UPGRADE_URL} แล้วลองใหม่`;
 
+export const MCP_ALL_PLANS_DISCOVERY_TOOLS = new Set<string>([
+  "search_styles",
+  "get_style_detail",
+]);
+
 export const MCP_STARTER_TRIAL_ALLOWED_TOOLS = new Set<string>([
   "get_current_user",
   "get_video_options",
   "list_brand_profiles",
+  "search_styles",
+  "get_style_detail",
   "prepare_video_job",
   "get_video_quote",
   "create_video_job",
@@ -101,6 +109,7 @@ export async function canCreateMcpTokenForUser(
   user: User,
   now: Date = new Date(),
 ): Promise<boolean> {
+  if (!user.suspended && isHeroAiBetaUser(user)) return true;
   const entitlement = await resolveEffectiveEntitlement(user, now);
   if (isPaid(entitlement.effectivePlan)) return true;
   return isStarterTrialEligibleWithResolution(user, entitlement, now);
@@ -112,8 +121,10 @@ export async function canInvokeMcpTool(
   toolName: string,
   now: Date = new Date(),
 ): Promise<boolean> {
-  if (!user || !effectivePlan) return false;
+  if (!user || !effectivePlan || user.suspended) return false;
+  if (isHeroAiBetaUser(user)) return true;
   if (mcpAccessAllowed(effectivePlan)) return true;
+  if (isVerifiedMcpUser(user) && MCP_ALL_PLANS_DISCOVERY_TOOLS.has(toolName)) return true;
   if (!(await isMcpStarterTrialEligibleUser(user, now))) return false;
   return MCP_STARTER_TRIAL_ALLOWED_TOOLS.has(toolName);
 }

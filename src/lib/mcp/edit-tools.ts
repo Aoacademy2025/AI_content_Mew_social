@@ -60,6 +60,8 @@ import type { SubPreset, SubTextEffect } from "@/app/(dashboard)/video-editor/_c
 import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { shiftCaptionOverrides } from "@/lib/caption-card-editing";
 import {
+  applyHeadlineHookPatchWithFallback,
+  createDefaultHeadlineHook,
   HEADLINE_HOOK_ANCHORS,
   HEADLINE_HOOK_CANVAS_HEIGHT_PX,
   HEADLINE_HOOK_FONTS,
@@ -127,6 +129,26 @@ import {
   type MotionThemeId,
 } from "@/lib/motion-broll-catalog";
 import { isNoneInput, moodMenu, resolveBgm, resolveMusicMoodTrack } from "@/lib/mcp/bgm-resolve";
+import {
+  buildMcpPlanRequiredUpgradeUrl,
+  buildMcpUpgradeNext,
+  MCP_PRO_UPGRADE_OFFER,
+} from "@/lib/mcp/plan-upgrade-cta";
+import { brandSubtitleStyleToV2SubConfig } from "@/lib/mcp/orchestrator-steps";
+import { evaluateStyleCommunityItemAccess } from "@/lib/style-community-access";
+import { resolveStyleCommunityViewerContext } from "@/lib/style-community-access.server";
+import {
+  resolveAppliedClipStyleProjectDefaults,
+  styleCommunityRecipeSchema,
+  toPublicStyleCommunityDetail,
+  type AppliedStyleSnapshot,
+  type RawStyleCommunityRow,
+} from "@/lib/style-community-contract";
+import {
+  buildProjectLookSnapshotForClipStyle,
+  ensureFoundingStyleCommunitySeeded,
+  resolveUserBrandPaletteForStyle,
+} from "@/lib/style-community.server";
 
 /**
  * T6 (ADR 0064): the tracer-bullet MCP edit tools — `get_edit_state`, `set_caption_text`,
@@ -149,6 +171,7 @@ export const MCP_EDIT_TOOL_NAMES = [
   "replace_broll_window",
   "set_broll_style",
   "apply_video_template",
+  "apply_style_community_item",
   "batch_edit_video",
   "export_video",
 ] as const;
@@ -289,6 +312,17 @@ export const applyVideoTemplateInputShape = {
     .describe("ล็อกธีมฉากเคลื่อนไหว Motion / HyperFrames ทั้งคลิป (\"doodle-explainer\" | \"cue-step-board\" | \"hyperframe-kinetic\") พร้อมดึงสีและฟอนต์ Brand CI ของเทมเพลตเข้าทุกฉากอัตโนมัติ (ฟรี 0 เครดิต)"),
   motionMascot: z.enum(MOTION_MASCOT_IDS).optional()
     .describe("รูปแบบตัวละครประกอบฉากโมชันเมื่อใช้คู่กับ motionThemeId (\"stickman-scarf\" | \"stickman-glasses\" | \"stickman-cap\" | \"ai-bot\")"),
+} satisfies z.ZodRawShape;
+
+export const applyStyleCommunityItemInputShape = {
+  jobId: z.string().describe("jobId ที่ได้จาก create_video_job (exportMode \"hold\")"),
+  slug: z.string().describe("รหัส slug ของสไตล์คลิป (clip_style) หรือโมชัน & อินเสิร์ต (motion_insert) จาก search_styles"),
+  windowIndex: z.number().int().optional()
+    .describe("ช่วง B-roll เป้าหมาย (windows[].index จาก get_edit_state) เมื่อสวม motion_insert ชนิด motion_broll — ไม่ระบุ = เลือกช่วงที่ปลดล็อกช่วงแรกให้อัตโนมัติ"),
+  useBrandColorsOverride: z.boolean().optional()
+    .describe("true = คงสูตรตัดต่อของ clip_style แต่ปรับสีเน้นซับและชุดสีให้ตรงกับแบรนด์ของคุณใน แบรนด์ของฉัน"),
+  includeMusic: z.boolean().optional()
+    .describe("true = เลือกเพลงประกอบตามอารมณ์เพลงของ clip_style (musicMood) พร้อมเปิด ducking อัตโนมัติ"),
 } satisfies z.ZodRawShape;
 
 export const batchEditVideoInputShape = {
@@ -1989,6 +2023,389 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
   };
 }
 
+// ── apply_style_community_item (Style Community Wave 3) ───────────────────────────────────
+
+export async function applyStyleCommunityItemTool(
+  user: User,
+  args: ShapeArgs<typeof applyStyleCommunityItemInputShape>,
+) {
+  if (invalidJobId(args.jobId)) return UNKNOWN_JOB;
+  const slug = typeof args.slug === "string" ? args.slug.trim() : "";
+  if (!slug || slug.length > 96) {
+    return editToolFailure(
+      "invalid_input",
+      "ต้องระบุ slug ของสไตล์หรืออินเสิร์ตจากคลังสไตล์ตัดต่อ (1–96 ตัวอักษร)",
+      "เรียก search_styles เพื่อดูรหัส slug แล้วลองใหม่",
+    );
+  }
+  if (args.includeMusic !== undefined && typeof args.includeMusic !== "boolean") return BAD_INCLUDE_MUSIC;
+  if (args.useBrandColorsOverride !== undefined && typeof args.useBrandColorsOverride !== "boolean") {
+    return editToolFailure(
+      "invalid_input",
+      "useBrandColorsOverride ต้องเป็น true หรือ false",
+      "ส่ง useBrandColorsOverride เป็น true หรือ false",
+    );
+  }
+  if (args.windowIndex !== undefined && (!Number.isInteger(args.windowIndex) || args.windowIndex < 0)) {
+    return NO_WINDOW;
+  }
+
+  const held = await resolveHeldRoot(user.id, args.jobId);
+  if (!held.ok) return held.failure;
+  const { root } = held;
+  const loaded = await loadState(user.id, root);
+  if (!loaded.ok) return loaded.failure;
+  const { base } = loaded.state;
+  if (await linkedRerenderInFlight(user.id, root, loaded.state.projectId)) return STYLE_DURING_RERENDER;
+
+  const now = new Date();
+  await ensureFoundingStyleCommunitySeeded(prisma, now);
+  const [viewer, row, baseRow] = await Promise.all([
+    resolveStyleCommunityViewerContext(user.id, now),
+    prisma.styleCommunityItem.findUnique({
+      where: { slug },
+      include: { batch: { select: { slug: true, title: true } } },
+    }),
+    prisma.videoJob.findFirst({
+      where: { id: base.id, userId: user.id },
+      select: { projectId: true, contentPreflightId: true, projectVisualContextJson: true },
+    }),
+  ]);
+
+  if (!row) {
+    return editToolFailure(
+      "style_not_found",
+      `ไม่พบสไตล์ "${slug}" ในคลังสไตล์ตัดต่อ`,
+      "เรียก search_styles เพื่อดูรหัส slug ที่มีอยู่",
+    );
+  }
+
+  const access = evaluateStyleCommunityItemAccess({
+    item: {
+      status: row.status,
+      accessTier: row.accessTier === "FREE" ? "FREE" : "PRO",
+      hasExternalProviderCost: row.hasExternalProviderCost,
+    },
+    viewer,
+  });
+  if (!access.canBrowse) {
+    return editToolFailure(
+      "style_not_found",
+      `ไม่พบสไตล์ "${slug}" ในคลังสไตล์ตัดต่อสาธารณะ`,
+      "เรียก search_styles เพื่อดูรายการสไตล์ที่เปิดใช้งาน",
+    );
+  }
+  if (!access.canApply) {
+    const upgradeUrl = buildMcpPlanRequiredUpgradeUrl("apply_style_community_item");
+    const message = access.reason === "locked_trial_external_cost"
+      ? `สไตล์ "${row.thaiTitle}" (${row.slug}) ใช้การสร้างภาพ AI หรือ Avatar ภายนอก — อัปเกรดเป็น PRO ที่ ${upgradeUrl}`
+      : `สไตล์ "${row.thaiTitle}" (${row.slug}) อยู่ในระดับ PRO ซึ่งแผนปัจจุบันยังใช้งานไม่ได้ — อัปเกรดที่ ${upgradeUrl}`;
+    return {
+      error: "style_plan_required",
+      code: "style_plan_required",
+      message,
+      next: buildMcpUpgradeNext(upgradeUrl),
+      upgradeUrl,
+      upgradeOffer: MCP_PRO_UPGRADE_OFFER,
+    };
+  }
+
+  const detail = toPublicStyleCommunityDetail(row as RawStyleCommunityRow, {
+    includeInternalMeta: Boolean(viewer?.isInternalTeam),
+    access,
+  });
+  const parsedRecipe = detail ? styleCommunityRecipeSchema.safeParse(detail.recipe) : null;
+  if (!detail || !parsedRecipe?.success) {
+    return editToolFailure(
+      "invalid_input",
+      `ข้อมูลสูตรสไตล์ "${slug}" ไม่ถูกต้องหรือยังไม่สมบูรณ์`,
+      "เลือกสไตล์อื่นจาก search_styles แล้วลองใหม่",
+    );
+  }
+
+  const canRerenderBroll = Boolean(baseRow && brollWindowEditEnabled(user, baseRow));
+  const recipe = parsedRecipe.data;
+
+  if (recipe.kind === "motion_insert") {
+    let targetWindowIndex: number | undefined;
+    if (recipe.insertKind === "motion_broll") {
+      if (!canRerenderBroll) return WINDOW_EDIT_NOT_ENABLED;
+      const spans = previewWindowSpans(base.preview);
+      if (args.windowIndex !== undefined) {
+        if (!spans.some((span) => span.index === args.windowIndex)) return NO_WINDOW;
+        if (presenterHookLocked(root, base.preview, args.windowIndex)) {
+          return windowLockedFailure(root, base.preview);
+        }
+        targetWindowIndex = args.windowIndex;
+      } else {
+        const autoIdx = spans.find((span) => !presenterHookLocked(root, base.preview, span.index))?.index;
+        if (autoIdx === undefined) return windowLockedFailure(root, base.preview);
+        targetWindowIndex = autoIdx;
+      }
+    }
+
+    const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
+      const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+      if (recipe.insertKind === "motion_broll" && targetWindowIndex !== undefined) {
+        const previous = draft.windowEdits.find((candidate) => candidate.index === targetWindowIndex);
+        const style = previous ? windowEditStyle(previous) : {};
+        const edit: PendingEditWindowEdit = {
+          index: targetWindowIndex,
+          src: buildMotionBrollUri(recipe.motionTemplate.templateId),
+          replacementKind: "motion",
+          motionTemplate: recipe.motionTemplate,
+          ...style,
+        };
+        const others = draft.windowEdits.filter((candidate) => candidate.index !== targetWindowIndex);
+        draft.windowEdits = [...others, edit].sort((a, b) => a.index - b.index);
+      } else if (recipe.insertKind === "stat_card") {
+        draft.subtitleConfig = {
+          ...draft.subtitleConfig,
+          statCards: true,
+          accentColor: recipe.accentColor,
+          fontFamily: canonicalizeFontFamily(recipe.fontFamily) ?? draft.subtitleConfig.fontFamily,
+        };
+      } else if (recipe.insertKind === "headline_hook") {
+        const candidateHook: HeadlineHookConfig = {
+          enabled: true,
+          headline: draft.headlineHook?.headline?.trim() || detail.thaiTitle,
+          ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
+          ...recipe.headline,
+        };
+        draft.headlineHook =
+          normalizeHeadlineHook(candidateHook, totalDurationMs, draft.subtitleConfig.verticalPos)
+          ?? candidateHook;
+      } else if (recipe.insertKind === "subtitle_style") {
+        const converted = brandSubtitleStyleToV2SubConfig(recipe.subtitle);
+        const canonicalFont = canonicalizeFontFamily(converted.fontFamily) ?? converted.fontFamily;
+        draft.subtitleConfig = {
+          ...converted,
+          fontFamily: canonicalFont,
+        };
+        if (draft.cardLen !== recipe.subtitle.cardLen) {
+          draft.captions = regroupCaptions(
+            draft.originalCaptions,
+            recipe.subtitle.cardLen,
+            draft.words,
+            draft.fullText,
+            draft.subtitleConfig.fontSize,
+          );
+          draft.cardLen = recipe.subtitle.cardLen;
+          draft.captionOverrides = {};
+        }
+      }
+      return { ok: true, draft };
+    });
+    if (!updated.ok) return mapUpdateFailure(updated.code, updated.message, NEXT_RELOAD);
+
+    const { draft: nextDraft } = updated.state;
+    return {
+      ok: true,
+      jobId: root.id,
+      slug: detail.slug,
+      kind: detail.kind,
+      subKind: detail.subKind,
+      thaiTitle: detail.thaiTitle,
+      ...(targetWindowIndex !== undefined ? { windowIndex: targetWindowIndex } : {}),
+      cardLen: nextDraft.cardLen,
+      cardCount: nextDraft.captions.length,
+      subtitleStyle: subtitleStyleView(nextDraft.subtitleConfig),
+      headlineHook: nextDraft.headlineHook ?? null,
+      pending: draftHasBrollChanges(nextDraft),
+      draftRevision: updated.state.revision,
+      next: "ใส่อินเสิร์ต/โมชันลงในดราฟต์แล้ว (ยังไม่เรนเดอร์) — แก้ส่วนอื่นต่อได้ หรือเรียก export_video(jobId) เมื่อพร้อมส่งออก (ไม่ตัดโควต้าเพิ่ม)",
+    };
+  }
+
+  // Whole-clip Clip Style application on Held Preview
+  const useBrandColors = Boolean(args.useBrandColorsOverride);
+  const brandPalette = useBrandColors ? await resolveUserBrandPaletteForStyle(user.id) : null;
+  const snapshot: AppliedStyleSnapshot = {
+    schemaVersion: 1,
+    itemSlug: detail.slug,
+    itemKind: detail.kind,
+    version: detail.version,
+    accessTier: detail.accessTier,
+    useBrandColorsOverride: useBrandColors,
+    recipe,
+    appliedAt: now.toISOString(),
+  };
+  const resolvedDefaults = resolveAppliedClipStyleProjectDefaults({
+    snapshot,
+    brandChannelDefaults: brandPalette ? { brandPalette } : undefined,
+  });
+
+  if (resolvedDefaults.motionThemeId && !canRerenderBroll) {
+    return WINDOW_EDIT_NOT_ENABLED;
+  }
+
+  let matchedMusicTrack: { track: string; title: string; trackId: string } | null = null;
+  if (args.includeMusic === true) {
+    const tracks = await listBackgroundMusicTracks(user.id);
+    const resolved = resolveMusicMoodTrack(
+      resolvedDefaults.musicMood,
+      tracks.map((t) => ({ title: t.title, bgmFile: t.track, mood: t.mood })),
+    );
+    const matched = resolved ? tracks.find((t) => t.track === resolved.bgmFile) ?? null : null;
+    if (matched) matchedMusicTrack = { track: matched.track, title: matched.title, trackId: matched.trackId };
+  }
+
+  let motionWindowsPlanned = 0;
+  const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
+    const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
+    const sourceText = draft.fullText?.trim()
+      || draft.captions.map((c) => c.text).join(" ").trim()
+      || detail.thaiTitle;
+
+    const convertedSub = brandSubtitleStyleToV2SubConfig(resolvedDefaults.subtitle);
+    const canonicalFont = canonicalizeFontFamily(convertedSub.fontFamily) ?? convertedSub.fontFamily;
+    draft.subtitleConfig = {
+      ...convertedSub,
+      fontFamily: canonicalFont,
+      highlightKeywords: resolvedDefaults.highlightKeywords,
+      statCards: resolvedDefaults.statCards,
+    };
+
+    if (draft.cardLen !== resolvedDefaults.subtitle.cardLen) {
+      draft.captions = regroupCaptions(
+        draft.originalCaptions,
+        resolvedDefaults.subtitle.cardLen,
+        draft.words,
+        draft.fullText,
+        draft.subtitleConfig.fontSize,
+      );
+      draft.cardLen = resolvedDefaults.subtitle.cardLen;
+      draft.captionOverrides = {};
+    }
+
+    if (draft.headlineHook && draft.headlineHook.headline?.trim()) {
+      const patched = normalizeHeadlineHook(
+        {
+          ...draft.headlineHook,
+          preset: resolvedDefaults.headlineHookPreset,
+          enabled: true,
+        },
+        totalDurationMs,
+        draft.subtitleConfig.verticalPos,
+      );
+      if (patched) draft.headlineHook = patched;
+    } else {
+      const seededHook = applyHeadlineHookPatchWithFallback(
+        createDefaultHeadlineHook(sourceText, totalDurationMs),
+        { preset: resolvedDefaults.headlineHookPreset, enabled: true },
+        sourceText,
+        totalDurationMs,
+      );
+      const normalized = normalizeHeadlineHook(seededHook, totalDurationMs, draft.subtitleConfig.verticalPos);
+      if (normalized) draft.headlineHook = normalized;
+    }
+
+    const baseConfig = state.base.preview.config as {
+      brollTransition?: unknown;
+      punchZoom?: unknown;
+      sfxMode?: unknown;
+    };
+    if (resolvedDefaults.sfxMode === effectiveSfxMode(baseConfig.sfxMode)) delete draft.sfxMode;
+    else draft.sfxMode = resolvedDefaults.sfxMode;
+
+    if (canRerenderBroll) {
+      if (resolvedDefaults.brollTransition === effectiveBrollTransition(undefined, baseConfig.brollTransition)) {
+        delete draft.brollTransition;
+      } else {
+        draft.brollTransition = resolvedDefaults.brollTransition;
+      }
+      if (resolvedDefaults.punchZoom === effectivePunchZoom(baseConfig.punchZoom)) {
+        delete draft.punchZoom;
+      } else {
+        draft.punchZoom = resolvedDefaults.punchZoom;
+      }
+      draft.windowEdits = draft.windowEdits.flatMap((edit) => {
+        const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
+        const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
+        const nextEdit: PendingEditWindowEdit = { ...edit };
+        if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
+        else delete nextEdit.transition;
+        if (
+          nextEdit.replacementKind === STYLE_ONLY_REPLACEMENT_KIND
+          && nextEdit.transition === undefined
+          && nextEdit.fit === undefined
+        ) {
+          return [];
+        }
+        return [nextEdit];
+      });
+      if (resolvedDefaults.motionThemeId) {
+        motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(
+          root,
+          draft,
+          state.base.preview,
+          resolvedDefaults.motionThemeId,
+        );
+      }
+    }
+
+    if (args.includeMusic === true && matchedMusicTrack) {
+      const currentMusic = effectiveBackgroundMusic(draft, state.base.preview);
+      const nextMusic = normalizeBackgroundMusicEdit({
+        track: matchedMusicTrack.track,
+        volume: currentMusic.volume || DEFAULT_BGM_VOLUME,
+        ducking: true,
+      });
+      if (nextMusic) draft.backgroundMusic = nextMusic;
+    }
+
+    return { ok: true, draft };
+  });
+  if (!updated.ok) return mapUpdateFailure(updated.code, updated.message, NEXT_RELOAD);
+
+  const projectLookSnapshot = buildProjectLookSnapshotForClipStyle(recipe, resolvedDefaults.palette);
+  await prisma.editorProject.updateMany({
+    where: { id: updated.state.projectId, userId: user.id },
+    data: {
+      appliedStyleSlug: detail.slug,
+      appliedStyleVersion: detail.version,
+      appliedStyleSnapshotJson: JSON.stringify(snapshot),
+      appliedStyleAt: now,
+      ...(projectLookSnapshot && projectLookSnapshot.schemaVersion === 2
+        ? {
+            projectLookJson: JSON.stringify(projectLookSnapshot),
+            projectLookUpdatedAt: now,
+            treatmentPresetId: projectLookSnapshot.treatmentPin.presetId,
+            treatmentPresetVersion: projectLookSnapshot.treatmentPin.version,
+            treatmentPinSource: "creator",
+            treatmentPinnedAt: now,
+          }
+        : {}),
+    },
+  });
+
+  const { draft: nextDraft, base: updatedBase } = updated.state;
+  return {
+    ok: true,
+    jobId: root.id,
+    slug: detail.slug,
+    kind: detail.kind,
+    subKind: detail.subKind,
+    thaiTitle: detail.thaiTitle,
+    appliedUseBrandColorsOverride: resolvedDefaults.useBrandColorsOverride,
+    ...(resolvedDefaults.motionThemeId
+      ? { motionThemeId: resolvedDefaults.motionThemeId, motionWindowsPlanned }
+      : {}),
+    cardLen: nextDraft.cardLen,
+    cardCount: nextDraft.captions.length,
+    subtitleStyle: subtitleStyleView(nextDraft.subtitleConfig),
+    headlineHook: nextDraft.headlineHook ?? null,
+    sfxMode: draftProjectSfxMode(nextDraft, updatedBase),
+    brollTransition: draftProjectTransition(nextDraft, updatedBase),
+    punchZoom: draftProjectPunchZoom(nextDraft, updatedBase),
+    backgroundMusic: await backgroundMusicView(user.id, nextDraft, updatedBase.preview),
+    musicApplied: Boolean(args.includeMusic === true && matchedMusicTrack),
+    pending: draftHasBrollChanges(nextDraft),
+    draftRevision: updated.state.revision,
+    next: "สวมสไตล์ตัดต่อจากคลังสไตล์ลงบนดราฟต์แล้ว (ยังไม่เรนเดอร์) — แก้ข้อความซับหรือพาดหัวต่อได้ หรือเรียก export_video(jobId) เมื่อพร้อมส่งออก (ไม่ตัดโควต้าเพิ่ม)",
+  };
+}
+
 // ── batch_edit_video (HERO-96) ────────────────────────────────────────────────────────────
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -3327,6 +3744,19 @@ export function registerEditTools(server: McpServer, principal: GatingPrincipal,
     },
     async (args, extra) =>
       runTool("apply_video_template", extra, (p) => applyVideoTemplateTool(p.user, args), args, { next: RUN_NEXT }),
+    { next: GATE_NEXT },
+  );
+  registerGatedTool(
+    server,
+    principal,
+    "apply_style_community_item",
+    {
+      title: "Apply style community item",
+      description: "สวมสไตล์คลิป (clip_style) หรือโมชัน & อินเสิร์ตแยกชิ้น (motion_insert) จาก search_styles ลงบนดราฟต์ของวิดีโอ exportMode \"hold\" โดยไม่ต้องสร้างคลิปใหม่: รองรับทั้งซับ, พาดหัว, SFX, จังหวะเปลี่ยนฉาก, การ์ดสถิติ, ฉาก motion_broll (ระบุ windowIndex ได้), ปรับสีตามแบรนด์ (useBrandColorsOverride) และเลือกเพลงประกอบตามอารมณ์สไตล์ (includeMusic). ยังไม่เรนเดอร์ — เรียก export_video เมื่อแก้ครบ (ไม่ตัดโควต้าเพิ่ม).",
+      inputSchema: applyStyleCommunityItemInputShape,
+    },
+    async (args, extra) =>
+      runTool("apply_style_community_item", extra, (p) => applyStyleCommunityItemTool(p.user, args), args, { next: RUN_NEXT }),
     { next: GATE_NEXT },
   );
   registerGatedTool(

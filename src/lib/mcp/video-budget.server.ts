@@ -29,6 +29,7 @@ import {
 import { buildFreshProjectBrandVisualJobAcceptance } from "@/lib/brand-visual-job-acceptance.server";
 import { getStarterAiImageAllowanceStatus } from "@/lib/starter-ai-image-allowance.server";
 import { isActiveStylePackId } from "@/lib/style-pack-catalog";
+import { buildProjectVisualPinFromLookSnapshot } from "./style-community-job.server";
 
 function confirmationRequiredReply<T extends { quoteId: string; confirmationUrl: string }>(quote: T) {
   return {
@@ -162,9 +163,10 @@ export async function consumeVideoQuote(userId: string, quoteId: string, changed
         ? execution.jobInput.templateId
         : undefined;
       const canApplyTemplateLook = Boolean(templateId && brandLibraryAccess?.canUse);
-      const lookSnapshot = canApplyTemplateLook && templateId
-        ? buildStylePackProjectLookSnapshot(templateId)
-        : null;
+      const styleLookSnapshot = execution.appliedStyle?.projectLookSnapshot ?? null;
+      const lookSnapshot =
+        styleLookSnapshot
+        ?? (canApplyTemplateLook && templateId ? buildStylePackProjectLookSnapshot(templateId) : null);
       const admission = brandVisualAccess
         ? pinAdmissionFromDecision(brandVisualAccess, nowForPin)
         : null;
@@ -179,7 +181,19 @@ export async function consumeVideoQuote(userId: string, quoteId: string, changed
             ...(execution.jobInput.templateId ? { templateId: execution.jobInput.templateId } : {}),
             ...(execution.jobInput.sfxMode ? { sfxMode: execution.jobInput.sfxMode } : {}),
             ...(execution.jobInput.brollTransition ? { brollTransition: execution.jobInput.brollTransition } : {}),
+            ...(execution.jobInput.styleCommunityWindowOverrides
+              ? { styleCommunityWindowOverrides: execution.jobInput.styleCommunityWindowOverrides }
+              : {}),
+            ...(execution.appliedStyle ? { appliedStyleSlug: execution.appliedStyle.slug } : {}),
           }),
+          ...(execution.appliedStyle
+            ? {
+                appliedStyleSlug: execution.appliedStyle.slug,
+                appliedStyleVersion: execution.appliedStyle.version,
+                appliedStyleSnapshotJson: JSON.stringify(execution.appliedStyle.snapshot),
+                appliedStyleAt: nowForPin,
+              }
+            : {}),
           ...(lookSnapshot && lookSnapshot.schemaVersion === 2
             ? {
                 projectLookJson: JSON.stringify(lookSnapshot),
@@ -195,11 +209,16 @@ export async function consumeVideoQuote(userId: string, quoteId: string, changed
       });
       const isManagedAiImageSource = quote.source === "hero-ai-image" || quote.source === "automix";
       const narrativeSourceKind = execution.jobInput.mode === "upload" ? "upload-transcript" : "creator-script";
-      const projectVisualPin = canApplyTemplateLook && templateId
-        ? buildStylePackProjectVisualPin(templateId)
-        : isManagedAiImageSource && brandVisualAccess?.canUse
-          ? buildSuggestedAwaitingContentPreflightPin(narrativeSourceKind)
-          : null;
+      const appliedStyleVisualPin = styleLookSnapshot
+        ? buildProjectVisualPinFromLookSnapshot(styleLookSnapshot)
+        : null;
+      const projectVisualPin =
+        appliedStyleVisualPin
+        ?? (canApplyTemplateLook && templateId
+          ? buildStylePackProjectVisualPin(templateId)
+          : isManagedAiImageSource && brandVisualAccess?.canUse
+            ? buildSuggestedAwaitingContentPreflightPin(narrativeSourceKind)
+            : null);
       const brandVisualAcceptanceJson = projectVisualPin
         && isManagedAiImageSource
         && brandVisualAccess?.canUse
