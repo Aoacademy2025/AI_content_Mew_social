@@ -14,6 +14,7 @@ import {
 } from "@/lib/brand-visual-pin-admission";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
 import { sanitizeEditorProjectTitle } from "@/lib/editor-project-title";
+import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
 
 export {
   DEFAULT_EDITOR_PROJECT_TITLE,
@@ -151,6 +152,9 @@ export function editorProjectResponse(project: NonNullable<ProjectRow>) {
     lastOpenedAt: project.lastOpenedAt?.toISOString() ?? null,
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),
+    appliedStyleSlug: project.appliedStyleSlug ?? null,
+    appliedStyleVersion: project.appliedStyleVersion ?? null,
+    appliedStyleSnapshot: parseAppliedStyleSnapshot(project.appliedStyleSnapshotJson),
   };
 }
 

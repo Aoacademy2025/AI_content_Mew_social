@@ -80,6 +80,14 @@ import {
   normalizeBackgroundMusicEdit,
   type BackgroundMusicEdit,
 } from "@/lib/background-music";
+import {
+  parseAppliedStyleSnapshot,
+  type AppliedStyleSnapshot,
+} from "@/lib/style-community-contract";
+import {
+  normalizeStyleCommunityWindowOverrides,
+  type StyleCommunityWindowOverrideMap,
+} from "@/lib/style-community-window-overrides";
 
 const DRAFT_KEY = "editor-v2-project";
 const PROJECT_ID_KEY = "editor-v2-project-id";
@@ -128,6 +136,8 @@ interface V2Draft {
   /** Brand Kit / Step 2 Motion B-Roll defaults (0 credits, rendered live in Remotion). */
   motionThemeId?: MotionThemeId | null;
   motionMascot?: MotionMascotId | null;
+  /** Wave 2 Style Community: modular per-window motion_broll overrides queued before render. */
+  styleCommunityWindowOverrides?: StyleCommunityWindowOverrideMap;
   /** Story Director Step 1 pre-planned footage, overlays, brief, voice/model toggles, and Dual TikTok export toggle. */
   storyDirectorBrief?: string;
   storyBgVideos?: unknown[];
@@ -574,11 +584,17 @@ export function useV2Project() {
   const [projectStatus, setProjectStatus] = useState<ProjectStatus>("draft");
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeExportJobId, setActiveExportJobId] = useState<string | null>(null);
+  const [appliedStyleSlug, setAppliedStyleSlug] = useState<string | null>(null);
+  const [appliedStyleVersion, setAppliedStyleVersion] = useState<string | null>(null);
+  const [appliedStyleSnapshot, setAppliedStyleSnapshot] = useState<AppliedStyleSnapshot | null>(null);
 
   useEffect(() => {
     setBrandContentPreflightId(null);
     setHasPersistedVisualPin(false);
     setHasAdmittedVisualPin(false);
+    setAppliedStyleSlug(null);
+    setAppliedStyleVersion(null);
+    setAppliedStyleSnapshot(null);
   }, [projectId]);
   const [latestVideoId, setLatestVideoId] = useState<string | null>(null);
   const [previewMediaState, setPreviewMediaState] = useState<ProjectMediaState | null>(null);
@@ -954,6 +970,14 @@ export function useV2Project() {
     canAcceptUserMutation,
     markUserDraftMutation,
   );
+  const [styleCommunityWindowOverridesState, setStyleCommunityWindowOverridesFromUser, setStyleCommunityWindowOverridesRaw] =
+    useUserDraftState<StyleCommunityWindowOverrideMap | undefined>(
+      normalizeStyleCommunityWindowOverrides(d.styleCommunityWindowOverrides),
+      "styleCommunityWindowOverrides",
+      effectiveDraftRef,
+      canAcceptUserMutation,
+      markUserDraftMutation,
+    );
   const [storyDirectorBriefState, setStoryDirectorBriefFromUser, setStoryDirectorBriefRaw] = useUserDraftState<string | undefined>(
     typeof d.storyDirectorBrief === "string" ? d.storyDirectorBrief : undefined,
     "storyDirectorBrief",
@@ -1140,6 +1164,9 @@ export function useV2Project() {
       ...(brollTransitionState ? { brollTransition: brollTransitionState } : {}),
       ...(motionThemeIdState ? { motionThemeId: motionThemeIdState } : {}),
       ...(motionMascotState ? { motionMascot: motionMascotState } : {}),
+      ...(styleCommunityWindowOverridesState
+        ? { styleCommunityWindowOverrides: styleCommunityWindowOverridesState }
+        : {}),
       ...(storyDirectorBriefState ? { storyDirectorBrief: storyDirectorBriefState } : {}),
       ...(storyBgVideosState && storyBgVideosState.length > 0 ? { storyBgVideos: storyBgVideosState } : {}),
       ...(storyOverlaysState && storyOverlaysState.length > 0 ? { storyOverlays: storyOverlaysState } : {}),
@@ -1253,6 +1280,9 @@ export function useV2Project() {
     setBrollTransitionRaw(isBrollTransition(next.brollTransition) ? next.brollTransition : undefined);
     setMotionThemeIdRaw(isMotionThemeId(next.motionThemeId) ? next.motionThemeId : null);
     setMotionMascotRaw(isMotionMascotId(next.motionMascot) ? next.motionMascot : null);
+    setStyleCommunityWindowOverridesRaw(
+      normalizeStyleCommunityWindowOverrides(next.styleCommunityWindowOverrides),
+    );
     setStoryDirectorBriefRaw(typeof next.storyDirectorBrief === "string" ? next.storyDirectorBrief : undefined);
     setStoryBgVideosRaw(Array.isArray(next.storyBgVideos) && next.storyBgVideos.length > 0 ? next.storyBgVideos : undefined);
     setStoryOverlaysRaw(Array.isArray(next.storyOverlays) && next.storyOverlays.length > 0 ? next.storyOverlays : undefined);
@@ -1433,6 +1463,23 @@ export function useV2Project() {
     setPreviewMediaState((prev) => JSON.stringify(prev) === JSON.stringify(nextMedia) ? prev : nextMedia);
     setHasPersistedVisualPin(project.hasPersistedVisualPin === true);
     setHasAdmittedVisualPin(project.hasAdmittedVisualPin === true);
+    const nextAppliedSlug =
+      typeof project.appliedStyleSlug === "string" ? project.appliedStyleSlug : null;
+    const nextAppliedVersion =
+      typeof project.appliedStyleVersion === "string" ? project.appliedStyleVersion : null;
+    const nextAppliedSnapshot =
+      parseAppliedStyleSnapshot(
+        typeof project.appliedStyleSnapshotJson === "string"
+          ? project.appliedStyleSnapshotJson
+          : project.appliedStyleSnapshot && typeof project.appliedStyleSnapshot === "object"
+            ? JSON.stringify(project.appliedStyleSnapshot)
+            : null,
+      );
+    setAppliedStyleSlug((prev) => (prev === nextAppliedSlug ? prev : nextAppliedSlug));
+    setAppliedStyleVersion((prev) => (prev === nextAppliedVersion ? prev : nextAppliedVersion));
+    setAppliedStyleSnapshot((prev) =>
+      JSON.stringify(prev) === JSON.stringify(nextAppliedSnapshot) ? prev : nextAppliedSnapshot,
+    );
   }
 
   function serverCandidateForProject(
@@ -1583,6 +1630,17 @@ export function useV2Project() {
     if (rebasedLocal) setSaveRevision((revision) => revision + 1);
     return true;
   }
+  const acceptAuthoritativeProjectSnapshotRef = useRef(acceptAuthoritativeProjectSnapshot);
+  acceptAuthoritativeProjectSnapshotRef.current = acceptAuthoritativeProjectSnapshot;
+  const reloadProjectFromServer = useCallback(async (): Promise<boolean> => {
+    const targetId = currentProjectIdRef.current;
+    if (!targetId) return false;
+    await editorProjectSaveQueue.whenIdle(targetId);
+    const controller = new AbortController();
+    const loaded = await loadAuthoritativeEditorProjectDraft(targetId, controller.signal);
+    if (!loaded || currentProjectIdRef.current !== targetId) return false;
+    return acceptAuthoritativeProjectSnapshotRef.current(loaded.project);
+  }, []);
 
   const ownsAutosaveLineage = useCallback((
     tracker: AutosaveLineageTracker,
@@ -1870,6 +1928,10 @@ export function useV2Project() {
     setBrollTransitionRaw(undefined);
     setMotionThemeIdRaw(null);
     setMotionMascotRaw(null);
+    setStyleCommunityWindowOverridesRaw(undefined);
+    setAppliedStyleSlug(null);
+    setAppliedStyleVersion(null);
+    setAppliedStyleSnapshot(null);
     templatePickedMusicRef.current = null;
     // Fix round 1 (PR-B whole-branch review, B3): createdVia has no setXRaw of its own
     // (T9 — it is never a user edit), so it is not touched by any of the setXRaw calls
@@ -2876,7 +2938,7 @@ export function useV2Project() {
     }, 1000);
     return () => { clearTimeout(t); };
   }, [mode, projectTitle, script, scriptTargetDurationSec, clipUrl, clipDurationSec, brollSource, voiceEngine, geminiVoiceName, geminiVoiceStyle, voiceId, omniVoiceId, musicTrack, musicTrackKind, bgmVolume, useAvatar, avatarId, avatarEngine,
-      targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
+      targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs, kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle, logoOverlay, brandSubtitleDefault, layerVisibility, headlineHook, backgroundMusic, ttsSpeedState, tightenState, punchZoomState, clipUrlsState, clipNamesState, presenterFitState, templateIdState, sfxModeState, brollTransitionState, motionThemeIdState, motionMascotState, styleCommunityWindowOverridesState, storyDirectorBriefState, storyBgVideosState, storyOverlaysState, storyVoiceModeState, storyModelTierState, storyMomentCaptionsState, dualTikTokExportState, autoExportAfterPreviewState, projectId, projectReady,
       acknowledgeAutosaveCandidate, materializeAutosaveConflict, ownsAutosaveLineage, setRecoveryState, saveRevision]);
 
   // ข้อมูลอวตาร (ชื่อ + thumbnail) เมื่อมี avatarId — debounce กันยิง HeyGen ทุก keystroke
@@ -2976,6 +3038,12 @@ export function useV2Project() {
     recovery, retryProjectBootstrap, chooseLocalProjectDraft, chooseServerProjectDraft, retryConflictServerRefresh,
     canRunProjectOperation, saveAccountVideoDefaults,
     acceptAuthoritativeProjectSnapshot,
+    appliedStyleSlug,
+    appliedStyleVersion,
+    appliedStyleSnapshot,
+    styleCommunityWindowOverrides: styleCommunityWindowOverridesState,
+    setStyleCommunityWindowOverrides: setStyleCommunityWindowOverridesFromUser,
+    reloadProjectFromServer,
   };
 }
 

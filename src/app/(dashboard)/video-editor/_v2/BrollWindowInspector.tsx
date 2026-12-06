@@ -34,6 +34,7 @@ import {
   Undo2,
   Wand2,
   X,
+  Layers,
 } from "lucide-react";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, BtnSecondary, Chip, GroupLabel, Segmented, Toggle } from "./ui";
@@ -80,6 +81,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { StyleCommunityDrawer } from "@/components/style-community/StyleCommunityDrawer";
+import type { PublicStyleCommunityDetail } from "@/lib/style-community-contract";
 
 function transitionLabel(transition: "dissolve" | "cut") {
   return transition === "cut" ? "ตัดชน" : "ละลาย";
@@ -419,6 +422,7 @@ export function BrollWindowInspector({
   const [motionBadge, setMotionBadge] = useState("");
   const [motionLeft, setMotionLeft] = useState("");
   const [motionRight, setMotionRight] = useState("");
+  const [styleCommunityMotionOpen, setStyleCommunityMotionOpen] = useState(false);
 
   const rawEntry = index != null ? rawBgVideoAt(ed.previewConfig, index) : null;
 
@@ -1349,7 +1353,22 @@ export function BrollWindowInspector({
                   เลือกธีม Paper Cutout, Social Chat, Apple Bento, Doodle หรือ Cue Step Board แล้วล็อกสไตล์ทั้งคลิป หรือปรับเฉพาะฉากนี้
                 </span>
               </div>
-              <Chip selected>{ed.cfg.fontFamily}</Chip>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setStyleCommunityMotionOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10.5px] font-semibold transition-colors hover:bg-white/10"
+                  style={{
+                    borderColor: color.selectedBorder,
+                    background: "rgba(139,92,246,.16)",
+                    color: color.primary300,
+                  }}
+                >
+                  <Layers size={11} />
+                  คลังสไตล์
+                </button>
+                <Chip selected>{ed.cfg.fontFamily}</Chip>
+              </div>
             </div>
 
             <GroupLabel>1. เลือกธีมหลัก (Motion Theme)</GroupLabel>
@@ -1883,6 +1902,45 @@ export function BrollWindowInspector({
     </div>
   );
 
+  const styleCommunityDrawer = (
+    <StyleCommunityDrawer
+      open={styleCommunityMotionOpen}
+      onClose={() => setStyleCommunityMotionOpen(false)}
+      windowSwapMode
+      targetWindowLabel={String(positionLabel)}
+      onSelectMotionInsert={(detail: PublicStyleCommunityDetail) => {
+        if (detail.recipe.kind !== "motion_insert" || detail.recipe.insertKind !== "motion_broll") {
+          toast.error("รายการนี้ไม่ใช่ฉาก Motion B-Roll");
+          return;
+        }
+        const tplCfg = detail.recipe.motionTemplate;
+        const normalizedCfg: MotionTemplateConfig = {
+          ...tplCfg,
+          brandCi: currentBrandCi(),
+        };
+        setMotionThemeFilter(normalizedCfg.themeId);
+        setSelectedMotionTemplateId(normalizedCfg.templateId);
+        setMotionHeader(normalizedCfg.headerText ?? "");
+        setMotionTitle(normalizedCfg.title ?? "");
+        setMotionSubtitle(normalizedCfg.subtitle ?? "");
+        setMotionBadge(normalizedCfg.badgeText ?? "");
+        setMotionLeft(normalizedCfg.leftText ?? "");
+        setMotionRight(normalizedCfg.rightText ?? "");
+        markEdited(
+          "motion",
+          buildMotionBrollUri(normalizedCfg.templateId),
+          normalizedCfg.templateId,
+          detail.thaiTitle,
+          undefined,
+          undefined,
+          false,
+          normalizedCfg,
+        );
+        toast.success(`เปลี่ยนช่วงที่ ${positionLabel} เป็น "${detail.thaiTitle}" แล้ว`);
+      }}
+    />
+  );
+
   if (isMobile) {
     return (
       <>
@@ -1914,22 +1972,26 @@ export function BrollWindowInspector({
             </div>
           </div>
         </div>
+        {styleCommunityDrawer}
       </>
     );
   }
 
   return (
-    <aside
-      className="flex w-[340px] shrink-0 flex-col"
-      style={{ borderLeft: `1px solid ${color.cardBorder}`, background: color.bg1 }}
-    >
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="flex flex-col gap-3">
-          {header}
-          {tabContent}
-          {footerSummary}
+    <>
+      <aside
+        className="flex w-[340px] shrink-0 flex-col"
+        style={{ borderLeft: `1px solid ${color.cardBorder}`, background: color.bg1 }}
+      >
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="flex flex-col gap-3">
+            {header}
+            {tabContent}
+            {footerSummary}
+          </div>
         </div>
-      </div>
-    </aside>
+      </aside>
+      {styleCommunityDrawer}
+    </>
   );
 }

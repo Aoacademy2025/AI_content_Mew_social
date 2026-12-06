@@ -85,6 +85,9 @@ jobs:
       - name: Verify Style Community Wave 1 schema, seed, entitlements & matcher
         run: npm run verify:style-community-wave1
 
+      - name: Verify Style Community Wave 2 routes, UI shell, topic swap & usage hook
+        run: npm run verify:style-community-wave2
+
       - name: Verify concurrent AI image materialization
         run: node --conditions=react-server --import tsx scripts/verify-stock-image-isolation.ts
 

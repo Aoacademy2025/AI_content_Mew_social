@@ -11,7 +11,7 @@ import { deriveFirstClipState, shouldShowFirstClipHero } from "@/lib/first-clip-
 import {
   Settings, Users, Lock, Terminal,
   LayoutDashboard, Video, HelpCircle, ChevronLeft, ChevronRight, ChevronDown, LogOut, Ticket, Clapperboard, CreditCard, Activity, TrendingUp, Megaphone, BookOpen, Handshake, WandSparkles, NotebookPen, SwatchBook,
-  BarChart3, Tag, Languages, HardDrive, Music,
+  BarChart3, Tag, Languages, HardDrive, Music, Layers,
 } from "lucide-react";
 import { SupportModal } from "@/components/ui/support-modal";
 import { FadeSwap } from "@/components/ui/fade-swap";
@@ -59,6 +59,7 @@ type SidebarNavItem = {
 const userNavItems: SidebarNavItem[] = [
   { title: "Dashboard",          href: "/dashboard",     icon: LayoutDashboard, group: "create" },
   { title: "Video Editor",       href: "/video-editor",  icon: Clapperboard,    group: "create" },
+  { title: "คลังสไตล์ตัดต่อ",    href: "/styles",        icon: Layers,          group: "create" },
   { title: "เขียนสคริปต์ AI",    href: "/hero-script",   icon: NotebookPen,     group: "create" },
   { title: "แบรนด์ของฉัน",       href: "/brands",        icon: SwatchBook,      group: "create" },
   { title: "AI Studio",          href: "/ai-studio",     icon: WandSparkles,    group: "create" },
@@ -74,6 +75,7 @@ const userNavItems: SidebarNavItem[] = [
 const adminStudioItems: SidebarNavItem[] = [
   { title: "Dashboard",          href: "/dashboard",     icon: LayoutDashboard },
   { title: "Video Editor",       href: "/video-editor",  icon: Clapperboard },
+  { title: "คลังสไตล์ตัดต่อ",    href: "/styles",        icon: Layers },
   { title: "เขียนสคริปต์ AI",    href: "/hero-script",   icon: NotebookPen },
   { title: "แบรนด์ของฉัน",       href: "/brands",        icon: SwatchBook },
   { title: "AI Studio",          href: "/ai-studio",     icon: WandSparkles },

@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { PenLine, Clapperboard, GripVertical, Crown, Sparkles, NotebookPen, Wand2 } from "lucide-react";
 import { DirectAvatarUpload } from "../_components/DirectAvatarUpload";
 import { StoryDirectorStep1Panel } from "./StoryDirectorStep1Panel";
+import { AppliedStyleStep1Banner } from "./AppliedStyleStep1Banner";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, Card, IconTile } from "./ui";
 import { estimateClipSecV2, countWordsV2 } from "./estimate";
@@ -54,12 +55,14 @@ export function Step1Script({
   p,
   onNext,
   onExpressRender,
+  onOpenStyleDrawer,
   firstClipPath = false,
   firstClipScriptOnly = false,
 }: {
   p: V2Project;
   onNext: () => void;
   onExpressRender?: () => void;
+  onOpenStyleDrawer?: (mode?: "all_new" | "clip_style" | "motion_insert") => void;
   firstClipPath?: boolean;
   firstClipScriptOnly?: boolean;
 }) {
@@ -245,6 +248,11 @@ export function Step1Script({
         )}
 
         {/* เทมเพลตสไตล์วิดีโอ (1 คลิก — ตั้งซับ พาดหัว เสียง เพลง และจังหวะครบชุด) */}
+        <AppliedStyleStep1Banner
+          p={p}
+          onOpenStyleDrawer={onOpenStyleDrawer ? () => onOpenStyleDrawer("clip_style") : undefined}
+        />
+
         <section
           aria-label="เลือกสไตล์เทมเพลตวิดีโอ"
           className="flex flex-col gap-2"
@@ -265,26 +273,46 @@ export function Step1Script({
                 · แตะ 1 คลิกเพื่อตั้งซับ พาดหัว โทนเสียง และเพลงให้อัตโนมัติ
               </span>
             </div>
-            {(p.templateId || p.motionThemeId) ? (
-              <button
-                type="button"
-                onClick={() => {
-                  p.selectVideoTemplate(null);
-                  p.setMotionThemeId(null);
-                  toast("เปลี่ยนกลับเป็นกำหนดเองแล้ว");
-                }}
-                style={{
-                  fontSize: 10.5,
-                  color: color.primary300,
-                  background: "transparent",
-                  border: "none",
-                  cursor: "pointer",
-                  padding: "2px 4px",
-                }}
-              >
-                ล้างเทมเพลต (กำหนดเอง)
-              </button>
-            ) : null}
+            <div className="flex items-center gap-2">
+              {onOpenStyleDrawer ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenStyleDrawer("all_new")}
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 600,
+                    color: color.primary300,
+                    background: "rgba(139,92,246,.12)",
+                    border: `1px solid ${color.selectedBorder}`,
+                    borderRadius: 8,
+                    cursor: "pointer",
+                    padding: "3px 9px",
+                  }}
+                >
+                  เปิดคลังสไตล์ตัดต่อ
+                </button>
+              ) : null}
+              {(p.templateId || p.motionThemeId) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    p.selectVideoTemplate(null);
+                    p.setMotionThemeId(null);
+                    toast("เปลี่ยนกลับเป็นกำหนดเองแล้ว");
+                  }}
+                  style={{
+                    fontSize: 10.5,
+                    color: color.primary300,
+                    background: "transparent",
+                    border: "none",
+                    cursor: "pointer",
+                    padding: "2px 4px",
+                  }}
+                >
+                  ล้างเทมเพลต (กำหนดเอง)
+                </button>
+              ) : null}
+            </div>
           </div>
           <div className="flex gap-2 overflow-x-auto pb-1">
             {FLAGSHIP_MOTION_STEP1_PRESETS.map((preset: FlagshipMotionStep1Preset) => {
