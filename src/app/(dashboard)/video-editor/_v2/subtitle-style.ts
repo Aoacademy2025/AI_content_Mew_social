@@ -388,7 +388,11 @@ export function buildV2BurnConfig(
       end: Math.round((c.endMs / 1000) * fps),
       tag: c.tag ?? "body",
       isHighlight: c.tag === "hook",
-      color: cfg.preset === "karaoke-box" ? textColor : c.tag === "hook" ? accentColor : textColor,
+      color: cfg.preset === "karaoke-box" || cfg.highlightKeywords
+        ? textColor
+        : c.tag === "hook"
+          ? accentColor
+          : textColor,
       accentColor,
       fontWeight,
       topPercent: cfg.verticalPos,

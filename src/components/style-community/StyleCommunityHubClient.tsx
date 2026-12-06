@@ -27,6 +27,11 @@ import {
 import { StyleCommunityCard } from "@/components/style-community/StyleCommunityCard";
 import { StyleLockedPreviewModal } from "@/components/style-community/StyleLockedPreviewModal";
 import { StyleRequestsBoard } from "@/components/style-community/StyleRequestsBoard";
+import {
+  itemMatchesMotionTheme,
+  MotionThemesShowcaseStrip,
+} from "@/components/style-community/MotionThemesShowcaseStrip";
+import type { MotionThemeId } from "@/lib/motion-broll-catalog";
 import { cn } from "@/lib/utils";
 
 type ModeTabValue = "all_new" | "clip_style" | "motion_insert";
@@ -64,6 +69,7 @@ export function StyleCommunityHubClient({
     initialFilters?.accessTier ?? "all",
   );
   const [searchQuery, setSearchQuery] = useState(initialFilters?.search ?? "");
+  const [selectedMotionTheme, setSelectedMotionTheme] = useState<MotionThemeId | null>(null);
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [bookmarkedSlugs, setBookmarkedSlugs] = useState<string[]>(() =>
     initialItems.filter((item) => item.bookmarked).map((item) => item.slug),
@@ -115,6 +121,7 @@ export function StyleCommunityHubClient({
         }
         if (technique !== "all" && !item.techniques.includes(technique)) return false;
         if (category !== "all" && !item.contentCategories.includes(category)) return false;
+        if (selectedMotionTheme && !itemMatchesMotionTheme(item, selectedMotionTheme)) return false;
         if (q) {
           const haystack = [
             item.slug,
@@ -135,13 +142,14 @@ export function StyleCommunityHubClient({
         }
         return a.sortOrder - b.sortOrder;
       });
-  }, [accessTier, bookmarkedOnly, bookmarkedSet, category, initialItems, modeTab, presentationMode, searchQuery, technique]);
+  }, [accessTier, bookmarkedOnly, bookmarkedSet, category, initialItems, modeTab, presentationMode, searchQuery, selectedMotionTheme, technique]);
 
   const activeFilterCount =
     (presentationMode !== "all" ? 1 : 0)
     + (technique !== "all" ? 1 : 0)
     + (category !== "all" ? 1 : 0)
     + (accessTier !== "all" ? 1 : 0)
+    + (selectedMotionTheme ? 1 : 0)
     + (bookmarkedOnly ? 1 : 0)
     + (searchQuery.trim() ? 1 : 0);
 
@@ -151,6 +159,7 @@ export function StyleCommunityHubClient({
     setTechnique("all");
     setCategory("all");
     setAccessTier("all");
+    setSelectedMotionTheme(null);
     setBookmarkedOnly(false);
     setSearchQuery("");
   }
@@ -274,7 +283,7 @@ export function StyleCommunityHubClient({
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 rounded-full border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 px-3 py-1 text-[11px] font-semibold text-[#C4B5FD]">
             <Layers className="h-3.5 w-3.5" />
-            Founding Style Batch · {initialItems.length} สไตล์คัดสรร ({clipCount} ทั้งคลิป · {insertCount} โมชัน & อินเสิร์ต)
+            Showcase · {initialItems.length} สไตล์คัดสรร ({clipCount} ทั้งคลิป · {insertCount} โมชัน & อินเสิร์ต)
           </div>
           <h1
             className="text-2xl font-bold tracking-tight sm:text-3xl"
@@ -586,6 +595,19 @@ export function StyleCommunityHubClient({
           </span>
         </div>
       </section>
+
+      {/* Brand Studio Live Motion B-Roll Showcase */}
+      {(modeTab === "all_new" || modeTab === "motion_insert") && !searchQuery.trim() && !bookmarkedOnly ? (
+        <MotionThemesShowcaseStrip
+          items={initialItems}
+          selectedTheme={selectedMotionTheme}
+          onSelectTheme={(themeId) => setSelectedMotionTheme(themeId)}
+          onOpenAllMotions={() => {
+            setSelectedMotionTheme(null);
+            setModeTab("motion_insert");
+          }}
+        />
+      ) : null}
 
       {/* Mobbin-style 9:16 Grid */}
       {filteredItems.length === 0 ? (
