@@ -109,6 +109,7 @@ const ALLOWED_RETURN_PREFIXES = [
   "/dashboard",
   "/content",
   "/style",
+  "/styles",
   "/brand",
   "/mcp",
 ] as const;
@@ -146,6 +147,7 @@ export function returnWorkspaceLabel(returnPath: string | null): string {
   if (returnPath.startsWith("/video-creator")) return "กลับไปสร้างคลิปต่อ";
   if (returnPath.startsWith("/hero-script")) return "กลับไปเขียนสคริปต์ต่อ";
   if (returnPath.startsWith("/ai-studio")) return "กลับไปหน้า AI Studio";
+  if (returnPath.startsWith("/styles")) return "กลับไปคลังสไตล์ตัดต่อ";
   if (returnPath.startsWith("/brand")) return "กลับไปหน้า Brand";
   if (returnPath.startsWith("/mcp")) return "กลับไปหน้า AI Agent";
   return "กลับไปหน้าแดชบอร์ด";

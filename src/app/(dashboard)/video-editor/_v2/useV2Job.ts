@@ -492,6 +492,9 @@ export function useV2Job(p: V2Project) {
       stockSource: hasMotionTheme ? "none" : apiStockSource(p.brollSource),
       ...(hasMotionTheme && p.motionThemeId ? { motionThemeId: p.motionThemeId } : {}),
       ...(hasMotionTheme && p.motionMascot ? { motionMascot: p.motionMascot } : {}),
+      ...(p.styleCommunityWindowOverrides && Object.keys(p.styleCommunityWindowOverrides).length > 0
+        ? { styleCommunityWindowOverrides: p.styleCommunityWindowOverrides }
+        : {}),
       ...(submittedTargetClipCount > 0 ? { targetClipCount: submittedTargetClipCount } : {}),
       ...(p.brollRegionPreference !== "auto" ? { brollRegionPreference: p.brollRegionPreference } : {}),
       // ADR 0057: the footage style now comes from the project's pinned Style
@@ -552,6 +555,9 @@ export function useV2Job(p: V2Project) {
       ...(p.dualTikTokExport ? { dualTikTokExport: true } : {}),
       ...(hasMotionTheme && p.motionThemeId ? { motionThemeId: p.motionThemeId } : {}),
       ...(hasMotionTheme && p.motionMascot ? { motionMascot: p.motionMascot } : {}),
+      ...(p.styleCommunityWindowOverrides && Object.keys(p.styleCommunityWindowOverrides).length > 0
+        ? { styleCommunityWindowOverrides: p.styleCommunityWindowOverrides }
+        : {}),
       // อวตาร: โหมด/วินาทีจากขั้นสูง (default bookend 5 วิ — ประหยัด HeyGen)
       ...(p.useAvatar && p.avatarId
         ? { avatarMode: p.avatarMode, avatarId: p.avatarId, avatarEngine: p.avatarEngine, avatarIntroSecs: p.avatarIntroSecs, avatarTailSecs: p.avatarTailSecs }

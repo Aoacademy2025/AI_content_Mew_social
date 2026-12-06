@@ -418,6 +418,14 @@ export type PublicStyleCommunitySummary = {
   access?: StyleCommunityAccessDecision;
 };
 
+export type PublicStyleCommunityViewerInfo = {
+  authenticated: boolean;
+  effectivePlan: string;
+  isPaidEquivalent: boolean;
+  isActiveConversionTrial: boolean;
+  isInternalTeam: boolean;
+};
+
 export type TeamStyleAuthoringMeta = {
   internalRefUrl: string | null;
   internalRefNotes: string | null;

@@ -36,6 +36,7 @@ import { normalizeBrollRegionPreference, normalizeBrollVisualStyle } from "@/lib
 import { assertEditorProjectOwner } from "@/lib/editor-projects";
 import { BrandAssetError } from "@/lib/brand-assets.server";
 import { BrandProfileLibraryError } from "@/lib/brand-profile-library.server";
+import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
 import {
   enqueueBrollRerender,
   enqueueEditorExport,
@@ -157,8 +158,8 @@ type Body = {
   punchZoom?: unknown;
   // HERO-94: Styled Video Template & SFX mode
   templateId?: unknown; sfxMode?: unknown;
-  // Motion B-Roll & HyperFrames theme + mascot
-  motionThemeId?: unknown; motionMascot?: unknown;
+  // Motion B-Roll & HyperFrames theme + mascot + Style Community window overrides
+  motionThemeId?: unknown; motionMascot?: unknown; styleCommunityWindowOverrides?: unknown;
   // Story Director pre-planned multi-clip EDL, transparent overlays, Real-Moments voice mode, and Dual TikTok export
   storyBgVideos?: unknown; storyOverlays?: unknown; storyVoiceMode?: unknown; storyMomentCaptions?: unknown; dualTikTokExport?: unknown;
   // Editor v2 durable export (mode: "export")
@@ -1065,6 +1066,9 @@ export async function POST(req: Request) {
     const templateSnapshot = templateId ? stylePackSnapshotOf(stylePack(templateId)) : undefined;
     const motionThemeId = isMotionThemeId(body.motionThemeId) ? body.motionThemeId : undefined;
     const motionMascot = isMotionMascotId(body.motionMascot) ? body.motionMascot : undefined;
+    const styleCommunityWindowOverrides = normalizeStyleCommunityWindowOverrides(
+      body.styleCommunityWindowOverrides,
+    );
     const dualTikTokExport = body.dualTikTokExport === true ? true : undefined;
     // Validate ownership of any Story Director pre-planned footage (`storyBgVideos`)
     let verifiedStoryBgVideos: Record<string, unknown>[] | undefined;
@@ -1152,6 +1156,7 @@ export async function POST(req: Request) {
           ...(rawStoryOverlays ? { storyOverlays: rawStoryOverlays } : {}),
           ...(dualTikTokExport ? { dualTikTokExport: true } : {}),
           ...(motionMascot ? { motionMascot } : {}),
+          ...(styleCommunityWindowOverrides ? { styleCommunityWindowOverrides } : {}),
           ...(targetClipCount ? { targetClipCount: Math.round(targetClipCount) } : {}),
           ...(brollRegionPreference ? { brollRegionPreference } : {}),
           ...(brollVisualStyle ? { brollVisualStyle } : {}),

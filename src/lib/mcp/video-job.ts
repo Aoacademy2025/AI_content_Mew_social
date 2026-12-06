@@ -28,6 +28,7 @@ import type { TranscribeWarning } from "@/lib/transcribe-partial-coverage";
 // Zero-import leaf (same precedent as orchestrator.ts's GENERIC_ERROR_COPY import) — reused
 // here, not duplicated, for the create-path failure message/userAction copy (T6).
 import { GENERIC_ERROR_COPY } from "@/lib/error-copy";
+import { incrementStyleCommunityUsageForCompletedJob } from "@/lib/style-community-usage";
 import {
   classifyFailure,
   failureViewCopy,
@@ -324,7 +325,7 @@ export async function finishJobWithTransition(
 
   const mediaExpiresAt = videoExpiryFor(owner.user.plan, now);
 
-  return withVideoJobSqliteRetry("finish job", () => prisma.$transaction(async (tx) => {
+  const result = await withVideoJobSqliteRetry("finish job", () => prisma.$transaction(async (tx) => {
     const transitioned = await tx.videoJob.updateMany({
       where: { id, status: "processing" },
       data: {
@@ -377,6 +378,18 @@ export async function finishJobWithTransition(
 
     return { job, transitioned: true };
   }));
+
+  if (result.transitioned && result.job.projectId && result.job.type !== "export") {
+    await incrementStyleCommunityUsageForCompletedJob({
+      projectId: result.job.projectId,
+      userId: result.job.userId,
+      jobType: result.job.type,
+    }).catch((err) => {
+      console.error("[video-job] style community usage increment failed:", err);
+    });
+  }
+
+  return result;
 }
 
 /**

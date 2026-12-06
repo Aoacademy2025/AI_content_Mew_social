@@ -2,6 +2,10 @@ import { rebaseWebPendingMedia, StaleWebApplyError } from "@/lib/mcp/pending-edi
 import { normalizeStoryOverlays, type StoryOverlayItem } from "@/lib/story-overlays";
 import { materializeSmoothSlowMoSegments } from "@/lib/story-director-analyzer.server";
 import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-planner";
+import {
+  applyStyleCommunityWindowOverridesToBgVideos,
+  type StyleCommunityWindowOverrideMap,
+} from "@/lib/style-community-window-overrides";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -413,6 +417,7 @@ interface CreateInput {
   /** Motion B-Roll & HyperFrames theme + mascot + resolved Brand Profile palette. */
   motionThemeId?: MotionThemeId;
   motionMascot?: MotionMascotId;
+  styleCommunityWindowOverrides?: StyleCommunityWindowOverrideMap;
   brandPalette?: string[];
   /** Story Director pre-planned multi-clip EDL, transparent story overlays, Real-Moments voice mode, and Dual TikTok export flag. */
   storyBgVideos?: BrollVideo[];
@@ -2858,12 +2863,23 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             };
           })
         : undefined;
+      const upBaseBgVideos = upConfiguredBgVideos
+        ?? (Array.isArray((rawUpConfig as { bgVideos?: unknown }).bgVideos)
+          ? ((rawUpConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos)
+          : undefined);
+      const effectiveUpConfiguredBgVideos =
+        upBaseBgVideos && input.styleCommunityWindowOverrides
+          ? applyStyleCommunityWindowOverridesToBgVideos(
+              upBaseBgVideos,
+              input.styleCommunityWindowOverrides,
+            )
+          : upConfiguredBgVideos;
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
       const upBaseConfig = {
         ...rawUpConfig,
-        ...(upConfiguredBgVideos ? { bgVideos: upConfiguredBgVideos } : {}),
+        ...(effectiveUpConfiguredBgVideos ? { bgVideos: effectiveUpConfiguredBgVideos } : {}),
         keywordPopups: [] as unknown[],
         ...(input.bgmFile
           ? {
@@ -3827,6 +3843,17 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const storyScaled = Array.isArray(input.storyBgVideos) && input.storyBgVideos.length > 0
       ? scaleStoryPlanToDuration(input.storyBgVideos, input.storyOverlays, durMs)
       : null;
+    const scriptBaseBgVideos = scriptConfiguredBgVideos
+      ?? (Array.isArray((rawScriptConfig as { bgVideos?: unknown }).bgVideos)
+        ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos)
+        : undefined);
+    const effectiveScriptConfiguredBgVideos =
+      !storyScaled && scriptBaseBgVideos && input.styleCommunityWindowOverrides
+        ? applyStyleCommunityWindowOverridesToBgVideos(
+            scriptBaseBgVideos,
+            input.styleCommunityWindowOverrides,
+          )
+        : scriptConfiguredBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)
       : [];
@@ -3844,8 +3871,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             ...(storyScaled.storyOverlays.length > 0 ? { storyOverlays: storyScaled.storyOverlays } : {}),
             ...(storyScaled.shotFaceZones.length > 0 ? { shotFaceZones: storyScaled.shotFaceZones } : {}),
           }
-        : scriptConfiguredBgVideos
-          ? { bgVideos: scriptConfiguredBgVideos }
+        : effectiveScriptConfiguredBgVideos
+          ? { bgVideos: effectiveScriptConfiguredBgVideos }
           : standaloneStoryOverlays.length > 0
             ? { storyOverlays: standaloneStoryOverlays }
             : {}),

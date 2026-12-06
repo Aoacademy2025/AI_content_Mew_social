@@ -189,10 +189,12 @@ function imageFundingLine(p: V2Project, requested: number, approximate = false):
 export function Step2Elements({
   p,
   onRender,
+  onOpenStyleDrawer,
   firstClipPath = false,
 }: {
   p: V2Project;
   onRender: () => Promise<void>;
+  onOpenStyleDrawer?: (mode?: "all_new" | "clip_style" | "motion_insert") => void;
   firstClipPath?: boolean;
 }) {
   const stepTwoContentRef = useRef<HTMLDivElement>(null);
@@ -459,25 +461,45 @@ export function Step2Elements({
                   ปรับโทนฟุตเทจ แนวภาพ AI ซับไตเติล พาดหัว จังหวะตัดภาพ และเพลงประกอบให้เข้าชุดกันอัตโนมัติ
                 </span>
               </div>
-              {effectiveTemplatePackId ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    p.selectVideoTemplate(null);
-                    toast("ล้างสไตล์แล้ว — ระบบจะเลือกตามเนื้อหาให้อัตโนมัติ");
-                  }}
-                  style={{
-                    fontSize: 11,
-                    color: color.link,
-                    background: "none",
-                    border: "none",
-                    cursor: "pointer",
-                    padding: 0,
-                  }}
-                >
-                  ล้างสไตล์ (ให้อัตโนมัติตามเนื้อหา)
-                </button>
-              ) : null}
+              <div className="flex items-center gap-2">
+                {onOpenStyleDrawer ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenStyleDrawer("motion_insert")}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: color.primary300,
+                      background: "rgba(139,92,246,.12)",
+                      border: `1px solid ${color.selectedBorder}`,
+                      borderRadius: 8,
+                      cursor: "pointer",
+                      padding: "3px 9px",
+                    }}
+                  >
+                    เปิดคลังสไตล์ & โมชัน
+                  </button>
+                ) : null}
+                {effectiveTemplatePackId ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      p.selectVideoTemplate(null);
+                      toast("ล้างสไตล์แล้ว — ระบบจะเลือกตามเนื้อหาให้อัตโนมัติ");
+                    }}
+                    style={{
+                      fontSize: 11,
+                      color: color.link,
+                      background: "none",
+                      border: "none",
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    ล้างสไตล์ (ให้อัตโนมัติตามเนื้อหา)
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className="flex gap-2 overflow-x-auto pb-1">
               {activeStylePacks().map((pack) => {

@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { XCircle, ChevronLeft, BookOpen, FolderOpen, Plus, Check, CheckCircle2, Download, Loader2, Trash2 } from "lucide-react";
+import { XCircle, ChevronLeft, BookOpen, FolderOpen, Plus, Check, CheckCircle2, Download, Loader2, Trash2, Layers } from "lucide-react";
 import { color, font } from "./tokens";
 import { v2FontClass } from "./fonts";
 import { StepIndicator, BtnPrimary, BtnSecondary, BtnGhost } from "./ui";
@@ -57,6 +57,7 @@ import { PostPhaseMobile } from "./PostPhaseMobile";
 import { ExpiredPreviewView, prepareExpiredPreviewRerender, shouldShowUnavailablePreview } from "./ExpiredPreviewView";
 import { RenderReceiptDialog } from "./RenderReceiptDialog";
 import { EditorProjectRecoveryDialog } from "./EditorProjectRecoveryDialog";
+import { StyleCommunityDrawer } from "@/components/style-community/StyleCommunityDrawer";
 import { useIsMobile } from "./useIsMobile";
 import { CREDITS_LIVE_CLIENT } from "../_hooks/useCreditsQuota";
 import {
@@ -159,6 +160,8 @@ export function EditorV2Shell() {
   const [projectFilter, setProjectFilter] = useState<ProjectStatusFilter>("all");
   const [deleteProject, setDeleteProject] = useState<ProjectMenuItem | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
+  const [styleDrawerOpen, setStyleDrawerOpen] = useState(false);
+  const [styleDrawerModeTab, setStyleDrawerModeTab] = useState<"all_new" | "clip_style" | "motion_insert">("all_new");
   const emptyProjectState = p.projectInitialization === "empty";
   const editorBlocked = (p.projectInitialization !== "ready" && !emptyProjectState)
     || p.recovery.status !== "none";
@@ -223,6 +226,13 @@ export function EditorV2Shell() {
     const motionParam = params.get("motionThemeId");
     const sampleParam = params.get("sample");
     const sourceParam = params.get("source");
+    const appliedStyleParam = params.get("appliedStyle");
+    if (appliedStyleParam) {
+      toast.success(`พร้อมใช้งานสไตล์ "${appliedStyleParam}" แล้ว — แก้บทหรือลอง AI สลับหัวข้อด้านบนได้เลย`);
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("appliedStyle");
+      window.history.replaceState({}, "", `${cleanUrl.pathname}${cleanUrl.search}`);
+    }
     const isDormantSource =
       sourceParam === "lapsed_payer_d21"
       || sourceParam === "lapsed_payer_d35"
@@ -895,6 +905,24 @@ export function EditorV2Shell() {
             <QuotaStatus variant="chip" refreshKey={job.phase === "done" ? 1 : 0} />
           </div>
           <div className="hidden items-center gap-3 lg:flex">
+            {!firstClipPath && !emptyProjectState && !isRendering && job.phase !== "done" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setStyleDrawerModeTab(step === 1 ? "motion_insert" : "clip_style");
+                  setStyleDrawerOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors hover:bg-white/10"
+                style={{
+                  borderColor: color.cardBorder,
+                  color: color.primary300,
+                  fontFamily: font.body,
+                }}
+              >
+                <Layers size={13} />
+                คลังสไตล์
+              </button>
+            ) : null}
             <NotificationBell />
             {!firstClipPath ? (
               <Link
@@ -1040,11 +1068,23 @@ export function EditorV2Shell() {
           p={p}
           onNext={() => setStep(1)}
           onExpressRender={() => void handleRender()}
+          onOpenStyleDrawer={(mode = "clip_style") => {
+            setStyleDrawerModeTab(mode);
+            setStyleDrawerOpen(true);
+          }}
           firstClipPath={firstClipPath}
           firstClipScriptOnly={firstClipScriptOnly}
         />
       ) : (
-        <Step2Elements p={p} onRender={handleRender} firstClipPath={firstClipPath} />
+        <Step2Elements
+          p={p}
+          onRender={handleRender}
+          onOpenStyleDrawer={(mode = "clip_style") => {
+            setStyleDrawerModeTab(mode);
+            setStyleDrawerOpen(true);
+          }}
+          firstClipPath={firstClipPath}
+        />
       )}
 
       {(CREDITS_LIVE_CLIENT || reviewingRegeneration) && (
@@ -1197,6 +1237,14 @@ export function EditorV2Shell() {
         onRetryConflictRefresh={p.retryConflictServerRefresh}
         onChooseLocal={p.chooseLocalProjectDraft}
         onChooseServer={p.chooseServerProjectDraft}
+      />
+      <StyleCommunityDrawer
+        open={styleDrawerOpen}
+        onClose={() => setStyleDrawerOpen(false)}
+        initialModeTab={styleDrawerModeTab}
+        projectId={p.projectId}
+        onBeforeProjectApply={p.flushPendingProjectDraft}
+        onProjectApplied={p.reloadProjectFromServer}
       />
     </div>
   );

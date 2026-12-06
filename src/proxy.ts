@@ -11,6 +11,8 @@ const isPublicRoute = createRouteMatcher([
   "/reset-password(.*)",
   "/pricing(.*)",
   "/docs(.*)",
+  "/styles(.*)",
+  "/api/style-community(.*)",
   "/api/clerk-webhook(.*)",
   "/api/payments/webhook(.*)",
   "/api/webhooks/sentry-line", // Sentry HMAC + hook GUID authenticated inside route
@@ -35,7 +37,6 @@ const isPublicRoute = createRouteMatcher([
 
 const isAdminRoute = createRouteMatcher([
   "/admin(.*)",
-  "/style(.*)",
   "/content(.*)",
 ]);
 
