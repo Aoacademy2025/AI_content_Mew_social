@@ -157,15 +157,14 @@ function installFeatureGateCallInterceptor(server: McpServer, lowServer: LowLeve
 }
 
 /**
- * Registers `name` on `server` only when `principal` passes
- * `mcpEditorProjectEnabledFor` — the same beta/flag gate as Agent-created
- * Projects (ADR 0063/0064, flag `MCP_EDITOR_PROJECT_PUBLIC`). For an unentitled
- * principal the tool is never added to the server at all: absent from
- * `tools/list` with no extra filtering, and a direct `tools/call` of that exact
- * name gets the G14 envelope `{error, code, message, next}` — audited through
- * `recordToolCall` with status `denied` — instead of the SDK's generic
- * "tool not found". Safe to call before or after any
- * `server.registerTool()`.
+ * Registers `name` on `server` only when `principal` passes `opts.isAllowed`
+ * (defaults to `mcpEditorProjectEnabledFor` — the Agent-created Projects
+ * beta/flag gate, ADR 0063/0064). For an unentitled principal the tool is never
+ * added to the server at all: absent from `tools/list` with no extra
+ * filtering, and a direct `tools/call` of that exact name gets the G14 envelope
+ * `{error, code, message, next}` — audited through `recordToolCall` with
+ * status `denied` — instead of the SDK's generic "tool not found". Safe to
+ * call before or after any `server.registerTool()`.
  */
 export function registerGatedTool<InputArgs extends ZodRawShape>(
   server: McpServer,
@@ -173,9 +172,13 @@ export function registerGatedTool<InputArgs extends ZodRawShape>(
   name: string,
   def: GatedToolConfig<InputArgs>,
   handler: ToolCallback<InputArgs>,
-  opts: { next: string },
+  opts: {
+    next: string;
+    isAllowed?: (user: NonNullable<GatingPrincipal>["user"]) => boolean;
+  },
 ): void {
-  if (principal?.user && mcpEditorProjectEnabledFor(principal.user)) {
+  const allowPrincipal = opts.isAllowed ?? mcpEditorProjectEnabledFor;
+  if (principal?.user && allowPrincipal(principal.user)) {
     server.registerTool(name, def, handler);
     return;
   }

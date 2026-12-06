@@ -21,6 +21,8 @@ import { registerBrandScriptTools } from "@/lib/mcp/brand-script-tools";
 import { registerEditTools } from "@/lib/mcp/edit-tools";
 import { registerMediaImportTools } from "@/lib/mcp/media-import-tools";
 import { registerPreviewFrameTool } from "@/lib/mcp/preview-frame";
+import { registerStyleCommunityTools } from "@/lib/mcp/style-community-tools";
+import { registerStyleAuthoringTools } from "@/lib/mcp/style-authoring-tools";
 import { isMcpImageReply, mcpImageReplyContent } from "@/lib/mcp/tool-reply";
 import { cancelMcpVideoJob } from "@/lib/mcp/video-job-cancel";
 import { withClientDisconnectGuard } from "@/lib/mcp/transport-disconnect";
@@ -154,10 +156,10 @@ const handler = createMcpHandler(
       "prepare_video_job",
       {
         title: "Prepare video spending quote",
-        description: "ประเมินวงเงินล่วงหน้าสำหรับ stock, hero-ai-image, automix หรือ external โดยยังไม่สร้างงานหรือหักเครดิต (ไม่บังคับเรียกก่อนหากต้องการสั่ง create_video_job ทันที). คลิปพิธีกรต้องนำเข้าสำเร็จผ่าน create_upload_url(kind: presenter) และ PUT ก่อนส่ง clipUploadId",
+        description: "ประเมินวงเงินล่วงหน้าสำหรับ stock, hero-ai-image, automix หรือ external (รองรับ styleSlug / autoMatchStyle / useBrandColorsOverride / insertSlug จาก search_styles) โดยยังไม่สร้างงานหรือหักเครดิต (ไม่บังคับเรียกก่อนหากต้องการสั่ง create_video_job ทันที). คลิปพิธีกรต้องนำเข้าสำเร็จผ่าน create_upload_url(kind: presenter) และ PUT ก่อนส่ง clipUploadId",
         inputSchema: prepareVideoJobInputShape,
       },
-      async (args, extra) => runTool("prepare_video_job", extra, async (p) => prepareVideoQuote(p.user, args), { brollSource: args.brollSource, hasScript: Boolean(args.script), hasPresenter: Boolean(args.clipUrl || args.clipUploadId) }, { next: "ตรวจข้อมูลแล้วเรียก prepare_video_job ใหม่" }),
+      async (args, extra) => runTool("prepare_video_job", extra, async (p) => prepareVideoQuote(p.user, args), { brollSource: args.brollSource, styleSlug: args.styleSlug ?? null, autoMatchStyle: args.autoMatchStyle ?? false, insertSlug: args.insertSlug ?? null, hasScript: Boolean(args.script), hasPresenter: Boolean(args.clipUrl || args.clipUploadId) }, { next: "ตรวจข้อมูลแล้วเรียก prepare_video_job ใหม่" }),
     );
     server.registerTool(
       "get_video_quote",
@@ -169,7 +171,7 @@ const handler = createMcpHandler(
       "create_video_job",
       {
         title: "Create video job",
-        description: "สร้างวิดีโอและเริ่มเรนเดอร์ทันทีโดยไม่ต้องเปิดลิงก์ confirmationUrl บนเว็บเพื่อกดยืนยัน: ส่งพารามิเตอร์งานพร้อม brollSource = stock | hero-ai-image | automix | external ได้โดยตรง หรือเรียกหลังจาก prepare_video_job ด้วย quoteId เดิมเพื่อเริ่มงานทันที จากนั้น poll get_video_status. คลิปพิธีกรต้องนำเข้าด้วย create_upload_url kind presenter และตรวจให้พร้อมก่อนส่ง clipUploadId; clipUrl ต้องผ่านการนำเข้าและตรวจสอบก่อนเสนอวงเงิน. external ไม่ใช้เครดิตสร้างภาพ แต่ต้องนำเข้าสื่อให้ครบช่วงที่กำหนดก่อน export_video. แจ้ง warnings และเพดานค่าใช้จ่ายให้ผู้ใช้ทราบ.",
+        description: "สร้างวิดีโอและเริ่มเรนเดอร์ทันทีโดยไม่ต้องเปิดลิงก์ confirmationUrl บนเว็บเพื่อกดยืนยัน: ส่งพารามิเตอร์งานพร้อม brollSource = stock | hero-ai-image | automix | external และ/หรือสวมสูตรจากคลังสไตล์ตัดต่อ (styleSlug / autoMatchStyle / useBrandColorsOverride / insertSlug จาก search_styles) ได้โดยตรง หรือเรียกหลังจาก prepare_video_job ด้วย quoteId เดิมเพื่อเริ่มงานทันที จากนั้น poll get_video_status. คลิปพิธีกรต้องนำเข้าด้วย create_upload_url kind presenter และตรวจให้พร้อมก่อนส่ง clipUploadId; clipUrl ต้องผ่านการนำเข้าและตรวจสอบก่อนเสนอวงเงิน. external ไม่ใช้เครดิตสร้างภาพ แต่ต้องนำเข้าสื่อให้ครบช่วงที่กำหนดก่อน export_video. แจ้ง warnings และเพดานค่าใช้จ่ายให้ผู้ใช้ทราบ.",
         inputSchema: createVideoJobInputShape,
       },
       async (args, extra) =>
@@ -209,6 +211,9 @@ const handler = createMcpHandler(
     // HERO-96: upstream Brand Library + Hero Script MCP tools.
     registerBrandScriptTools(server, runTool);
 
+    // Style Community Wave 3 (ADR 0070): public all-plan style discovery tools.
+    registerStyleCommunityTools(server, runTool);
+
     // T6 (ADR 0064): the MCP edit-before-export tools, registered per request for the
     // principal verifyToken resolved (beta-gated: absent from tools/list otherwise).
     // T11 (ADR 0065): create_upload_url, same gate.
@@ -216,6 +221,8 @@ const handler = createMcpHandler(
     registerMediaImportTools(server, getRequestPrincipal(), runTool);
     // W4: get_preview_frame (observation only, ADR 0066), same gate.
     registerPreviewFrameTool(server, getRequestPrincipal(), runTool);
+    // Style Community Wave 3 (ADR 0070): AO Academy team-gated draft authoring tools.
+    registerStyleAuthoringTools(server, getRequestPrincipal(), runTool);
   },
   { serverInfo: { name: "heroai", version: "0.2.0" }, capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   { basePath: "/api", maxDuration: 60, verboseLogs: process.env.NODE_ENV === "development" },

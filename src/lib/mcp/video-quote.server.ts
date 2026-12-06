@@ -21,7 +21,13 @@ import { isPaid } from "@/lib/plan-limits";
 import { TEMPLATE_TTS_SPEED_BY_PACING, TEMPLATE_VOICE_STYLE_BY_ID } from "@/lib/video-template-apply";
 import { isSmartViralDefaultsEnabled } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { resolveMcpSubtitleDesign } from "./orchestrator-steps";
-import { createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import {
+  buildProjectVisualPinFromLookSnapshot,
+  resolveMcpStyleForQuote,
+  type ResolvedMcpAppliedStyleMeta,
+  type ResolvedMcpStyleForQuote,
+} from "./style-community-job.server";
+import { normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveBgm, resolveMusicMoodTrack, isNoneInput } from "./bgm-resolve";
@@ -46,10 +52,17 @@ type VideoJobInput = Parameters<typeof createMcpVideoJob>[1];
 import {
   QUOTE_TTL_MS, buildQuoteReceipt, currentQuotePricing, normalizeQuoteInput, quoteFailure,
   quoteHash, quoteStatus, stableQuoteJson, quoteAccountDefaultsRefusal, type VideoQuoteReply, type VideoQuoteView,
-  type QuoteReceipt, type QuoteFailure,
+  type QuoteReceipt, type QuoteFailure, type QuoteSource,
 } from "./video-quote";
 
-export type QuoteExecution = { jobInput: VideoJobInput; exportMode: "auto" | "hold"; presenterImportId: string | null; presenterImportIds?: string[]; musicTitle?: string | null };
+export type QuoteExecution = {
+  jobInput: VideoJobInput;
+  exportMode: "auto" | "hold";
+  presenterImportId: string | null;
+  presenterImportIds?: string[];
+  musicTitle?: string | null;
+  appliedStyle?: ResolvedMcpAppliedStyleMeta;
+};
 function publicOrigin() {
   return process.env.MCP_PUBLIC_ORIGIN?.trim() || process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://studio.heroaiengine.com";
 }
@@ -228,23 +241,47 @@ export async function prepareVideoQuote(
   }
   if (!(durationSeconds > 0) || !Number.isFinite(durationSeconds)) return quoteFailure("invalid_input", "ไม่พบเนื้อหาที่ใช้สร้างวิดีโอ", "ส่ง script ที่มีคำพูด หรือคลิปพิธีกรที่นำเข้าสำเร็จแล้ว");
   const quoteNow = new Date();
+  const effectivePlan = (await resolveEffectiveEntitlement(user, quoteNow)).effectivePlan;
+  const styleResolution = await resolveMcpStyleForQuote({
+    user,
+    effectivePlan,
+    input,
+    explicitBrollSource: parsed.data.brollSource !== undefined,
+    hasPresenter: Boolean(presenter),
+    hasStoryFootage: Boolean(storyPlan),
+    now: quoteNow,
+    toolName: opts?.toolName ?? "prepare_video_job",
+  });
+  if ("error" in styleResolution) return styleResolution;
+  if (styleResolution.warnings.length > 0) {
+    quoteWarnings = [...quoteWarnings, ...styleResolution.warnings];
+  }
+  const effectiveBrollSource = styleResolution.derivedBrollSource ?? (input.brollSource ?? "stock");
   const starterTrialRefusal = await validateMcpStarterTrialQuoteInput(
     user,
-    input,
+    { ...input, brollSource: effectiveBrollSource },
     durationSeconds,
     quoteNow,
     opts?.toolName ?? "prepare_video_job",
   );
   if (starterTrialRefusal) return starterTrialRefusal;
-  const effectivePlan = (await resolveEffectiveEntitlement(user, quoteNow)).effectivePlan;
   // Advisory only: the exact post-TTS gate decides. Presenter clips are exact and gated at import.
   const planLengthWarning = presenter ? null : estimatedDurationPlanWarning(durationSeconds, effectivePlan);
   if (planLengthWarning) quoteWarnings = [...quoteWarnings, `${planLengthWarning.message} — ${planLengthWarning.userAction}`];
-  const execution = await resolveQuoteExecution(user, effectivePlan, input, presenters, parsed.data.brollSource !== undefined, storyPlan);
+  const execution = await resolveQuoteExecution(
+    user,
+    effectivePlan,
+    input,
+    presenters,
+    parsed.data.brollSource !== undefined,
+    storyPlan,
+    styleResolution,
+    effectiveBrollSource,
+  );
   if ("error" in execution) return execution;
   const hasMotionTheme = Boolean(execution.jobInput.motionThemeId);
   const hasStoryFootage = Boolean(storyPlan);
-  const source = input.brollSource ?? "stock";
+  const source = effectiveBrollSource;
   const noAutomaticBroll = hasMotionTheme || hasStoryFootage || source === "external" || clip.clip?.cutawayLayout === "fillYourself";
   const usesImages = !noAutomaticBroll && (source === "hero-ai-image" || source === "automix");
   const access = usesImages ? await resolveHeroAiImageAccess(user) : null;
@@ -292,6 +329,8 @@ async function resolveQuoteExecution(
   presenters: Array<{ id: string; resultSrc: string | null }>,
   explicitBrollSource = false,
   storyPlan: StoryDirectorPlan | null = null,
+  styleResolution: ResolvedMcpStyleForQuote = { warnings: [] },
+  resolvedBrollSource?: QuoteSource,
 ): Promise<QuoteExecution | QuoteFailure> {
   const presenter = presenters[0] ?? null;
   const avatar = resolveAvatarRequest(input, user);
@@ -315,33 +354,50 @@ async function resolveQuoteExecution(
     if (isMotionMascotId(lookup.motionMascot)) brandMotionMascot = lookup.motionMascot;
     if (Array.isArray(lookup.palette) && lookup.palette.length > 0) brandPalette = lookup.palette;
   }
+  const clipDefaults = styleResolution.clipStyleDefaults;
   const effectiveTemplateId = input.templateId && isActiveStylePackId(input.templateId)
     ? input.templateId
-    : (brandLookup?.stylePackId && isActiveStylePackId(brandLookup.stylePackId) ? brandLookup.stylePackId : null);
+    : (clipDefaults?.stylePackId && isActiveStylePackId(clipDefaults.stylePackId)
+      ? clipDefaults.stylePackId
+      : (brandLookup?.stylePackId && isActiveStylePackId(brandLookup.stylePackId) ? brandLookup.stylePackId : null));
   const templatePack = effectiveTemplateId ? stylePack(effectiveTemplateId) : null;
   const templateSnapshot = templatePack ? stylePackSnapshotOf(templatePack) : null;
   const brandVd = brandLookup?.videoDefaults;
-  // Explicit brollSource (other than external) overrides a brand's default Motion theme unless motionThemeId was explicitly requested.
+  // Explicit brollSource overrides default Motion themes unless motionThemeId was explicitly requested.
   const resolvedMotionThemeId = isMotionThemeId(input.motionThemeId)
     ? input.motionThemeId
-    : (explicitBrollSource && input.brollSource !== "external" ? undefined : brandMotionThemeId);
+    : (explicitBrollSource && resolvedBrollSource !== "external"
+      ? undefined
+      : (clipDefaults?.motionThemeId ?? brandMotionThemeId));
   const resolvedMotionMascot = isMotionMascotId(input.motionMascot)
     ? input.motionMascot
     : brandMotionMascot;
-  const baseSubtitleStyle = input.templateId && templatePack
-    ? stylePackSubtitlePreset(templatePack)
-    : (brandStyle ?? (templatePack ? stylePackSubtitlePreset(templatePack) : null));
+  const baseSubtitleStyle = styleResolution.subtitleInsertPreset
+    ?? (input.templateId && templatePack
+      ? stylePackSubtitlePreset(templatePack)
+      : (clipDefaults?.subtitle
+        ?? (brandStyle ?? (templatePack ? stylePackSubtitlePreset(templatePack) : null))));
+  const resolvedBrandPalette = clipDefaults?.palette ?? brandPalette;
   const smartStatCardDefault =
-    isSmartViralDefaultsEnabled() && !resolvedMotionThemeId && input.brollSource !== "external"
+    isSmartViralDefaultsEnabled() && !resolvedMotionThemeId && resolvedBrollSource !== "external"
       ? true
       : undefined;
   const subtitle = resolveMcpSubtitleDesign(
     {
       ...input,
       ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
-      highlightKeywords: input.highlightKeywords ?? brandVd?.highlightKeywords ?? templatePack?.highlightKeywords,
+      ...(!input.subtitleAccentColor && styleResolution.statCardInsert
+        ? { subtitleAccentColor: styleResolution.statCardInsert.accentColor }
+        : {}),
+      highlightKeywords:
+        input.highlightKeywords
+        ?? clipDefaults?.highlightKeywords
+        ?? brandVd?.highlightKeywords
+        ?? templatePack?.highlightKeywords,
       statCards:
         input.statCards
+        ?? (styleResolution.statCardInsert ? true : undefined)
+        ?? clipDefaults?.statCards
         ?? brandVd?.statCards
         ?? templatePack?.statCards
         ?? baseSubtitleStyle?.statCards
@@ -349,12 +405,29 @@ async function resolveQuoteExecution(
     },
     baseSubtitleStyle,
   );
-  const brandHookDisabled = brandVd?.headlineHookEnabled === false && !input.headlineHook && !input.visualHook && !input.headlineHookStyle && !input.visualHookStyle && !input.templateId;
-  const resolvedHeadlineHookStyle = input.headlineHookStyle ?? input.visualHookStyle ?? (!brandHookDisabled ? (brandVd?.headlineHookPreset ?? templatePack?.headlineHookPreset ?? undefined) : undefined);
-  const fallbackHookSeed = !input.headlineHook && !input.visualHook && !brandHookDisabled && (templatePack || brandVd?.headlineHookEnabled)
-    ? createDefaultHeadlineHook(input.title?.trim() || input.script?.trim() || "", 60_000).headline.trim()
-    : "";
-  const initialHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+  const brandHookDisabled =
+    brandVd?.headlineHookEnabled === false
+    && !input.headlineHook
+    && !input.visualHook
+    && !input.headlineHookStyle
+    && !input.visualHookStyle
+    && !input.templateId
+    && !clipDefaults
+    && !styleResolution.headlineInsertConfig;
+  const resolvedHeadlineHookStyle =
+    input.headlineHookStyle
+    ?? input.visualHookStyle
+    ?? styleResolution.headlineInsertConfig?.preset
+    ?? clipDefaults?.headlineHookPreset
+    ?? (!brandHookDisabled ? (brandVd?.headlineHookPreset ?? templatePack?.headlineHookPreset ?? undefined) : undefined);
+  const fallbackHookSeed =
+    !input.headlineHook
+    && !input.visualHook
+    && !brandHookDisabled
+    && (templatePack || clipDefaults || styleResolution.headlineInsertConfig || brandVd?.headlineHookEnabled)
+      ? createDefaultHeadlineHook(input.title?.trim() || input.script?.trim() || styleResolution.headlineInsertConfig?.headline || "", 60_000).headline.trim()
+      : "";
+  const baseHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     {
       ...input,
       ...(fallbackHookSeed ? { headlineHook: fallbackHookSeed } : {}),
@@ -363,12 +436,46 @@ async function resolveQuoteExecution(
     60_000,
     subtitle.design.verticalPos,
   );
-  const resolvedPunchZoom = input.punchZoom ?? brandVd?.punchZoom ?? templatePack?.punchZoom;
+  const initialHeadlineHook = styleResolution.headlineInsertConfig
+    ? (normalizeHeadlineHook(
+        {
+          ...styleResolution.headlineInsertConfig,
+          headline:
+            input.headlineHook?.trim()
+            || input.visualHook?.trim()
+            || baseHeadlineHook?.headline
+            || styleResolution.headlineInsertConfig.headline,
+          ...(input.headlineHookSubtext !== undefined
+            ? { subheadline: input.headlineHookSubtext.trim() || undefined }
+            : {}),
+          ...(input.headlineHookDurationMs !== undefined
+            ? { durationMs: input.headlineHookDurationMs }
+            : {}),
+          preset:
+            input.headlineHookStyle
+            ?? input.visualHookStyle
+            ?? styleResolution.headlineInsertConfig.preset,
+          enabled: true,
+        },
+        60_000,
+        subtitle.design.verticalPos,
+      ) ?? baseHeadlineHook)
+    : baseHeadlineHook;
+  const resolvedPunchZoom = input.punchZoom ?? clipDefaults?.punchZoom ?? brandVd?.punchZoom ?? templatePack?.punchZoom;
   // Motion themes default to subtle pop/whoosh SFX unless the caller explicitly asked for "none".
-  const resolvedSfxMode = input.sfxMode ?? brandVd?.sfxMode ?? templatePack?.sfxMode ?? (resolvedMotionThemeId ? "subtle" : undefined);
-  const resolvedBrollTransition = brandVd?.brollTransition ?? templatePack?.brollTransition ?? undefined;
+  const resolvedSfxMode =
+    input.sfxMode
+    ?? clipDefaults?.sfxMode
+    ?? brandVd?.sfxMode
+    ?? templatePack?.sfxMode
+    ?? (resolvedMotionThemeId ? "subtle" : undefined);
+  const resolvedBrollTransition =
+    clipDefaults?.brollTransition
+    ?? brandVd?.brollTransition
+    ?? templatePack?.brollTransition
+    ?? undefined;
   const layout = avatar.kind === "ok" ? resolveAvatarLayout(input, await getAvatarPreset(user.id, avatar.avatarId)) : null;
-  const source = input.brollSource ?? "stock";
+  const source = resolvedBrollSource ?? (input.brollSource ?? "stock");
   const brandVoice = brandLookup?.voice;
   const canUseBrandElevenLabs = brandVoice?.provider === "elevenlabs"
     && isPaid(effectivePlan)
@@ -396,6 +503,7 @@ async function resolveQuoteExecution(
     ?? brandVoice?.geminiVoiceStyle
     ?? (templatePack && isActiveStylePackId(templatePack.id) ? TEMPLATE_VOICE_STYLE_BY_ID[templatePack.id] : undefined);
   const resolvedTtsSpeed = input.ttsSpeed
+    ?? styleResolution.clipStyleTtsSpeed
     ?? brandVoice?.ttsSpeed
     ?? (templatePack && TEMPLATE_TTS_SPEED_BY_PACING[templatePack.pacing] !== 1
       ? TEMPLATE_TTS_SPEED_BY_PACING[templatePack.pacing]
@@ -404,7 +512,9 @@ async function resolveQuoteExecution(
   if (!presenter && !isStoryRealMoments && voiceProvider === "elevenlabs" && !voiceId) {
     return quoteFailure("voice_setup_required", "ยังไม่ได้เลือกเสียง ElevenLabs สำหรับงานนี้", "เลือกเสียงใน Studio หรือส่ง voiceId ที่ต้องการ แล้วเรียก prepare_video_job ใหม่");
   }
-  const resolvedMusicMood = brandVd?.musicMood !== undefined ? brandVd.musicMood : (templatePack?.musicMood ?? null);
+  const resolvedMusicMood =
+    styleResolution.clipStyleMusicMood
+    ?? (brandVd?.musicMood !== undefined ? brandVd.musicMood : (templatePack?.musicMood ?? null));
   // Same catalog ordering/ownership and pure selector used by /api/music + the worker.
   // Resolve locally now: a later catalog insert must not pick a different approved track.
   let music: { bgmFile: string; title: string } | null = null;
@@ -444,7 +554,10 @@ async function resolveQuoteExecution(
     ...(templatePack && templateSnapshot ? { templateId: templatePack.id, templateSnapshot } : {}),
     ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
     ...(resolvedMotionMascot ? { motionMascot: resolvedMotionMascot } : {}),
-    ...(brandPalette && brandPalette.length > 0 ? { brandPalette } : {}),
+    ...(styleResolution.insertWindowOverrides
+      ? { styleCommunityWindowOverrides: styleResolution.insertWindowOverrides }
+      : {}),
+    ...(resolvedBrandPalette && resolvedBrandPalette.length > 0 ? { brandPalette: resolvedBrandPalette } : {}),
     ...(resolvedBrollTransition ? { brollTransition: resolvedBrollTransition } : {}),
     ...(inheritedLogoOverlay ? { logoOverlay: inheritedLogoOverlay } : {}),
     ...(presenter
@@ -505,6 +618,7 @@ async function resolveQuoteExecution(
     presenterImportId: presenter?.id ?? null,
     ...(presenters.length > 1 ? { presenterImportIds: presenters.map((p) => p.id) } : {}),
     musicTitle: music?.title ?? null,
+    ...(styleResolution.appliedStyle ? { appliedStyle: styleResolution.appliedStyle } : {}),
   };
 }
 
