@@ -2773,7 +2773,7 @@ async function handleFetchStock(req: Request) {
             videoJobId,
             sceneIndex: sourceIndex,
             aiProvider: "runpod",
-            aiModel: activeHeroImageModelId,
+            aiModel: (process.env.HERO_IMAGE_MODEL_ID ?? "").trim() || "qwen-image-2512",
             errorCode: code,
             providerErrorCode: providerFailure?.code,
             systemicProviderFailure: providerFailure?.systemic ?? false,
