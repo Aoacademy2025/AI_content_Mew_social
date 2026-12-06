@@ -7,7 +7,10 @@ import {
   resolveHeroImageModelId,
 } from "../src/lib/ai-image-policy";
 import { isAiImageQuoteCostSafe, quoteAiImageModel } from "../src/lib/ai-image-cost-policy";
-import { publicQwenImageProviderInput } from "../src/lib/runpod-image-contract";
+import {
+  isTrustedRunpodTemporaryUrl,
+  publicQwenImageProviderInput,
+} from "../src/lib/runpod-image-contract";
 import { aiImageCostBucket } from "../src/lib/ai-image-ledger-report";
 
 // 1. Default Hero AI Image model is qwen-image-2512, with instant env rollback to z-image-turbo.
@@ -60,5 +63,27 @@ assert.equal(aiImageCostBucket({ model: "z-image-turbo", delta: -2 }), "hero1k")
 
 // 5. Z-Image Turbo stays in catalog for instant rollback.
 assert.ok(AI_IMAGE_MODELS.some((m) => m.id === "z-image-turbo"));
+
+// 6. Trusted RunPod temporary URLs cover both Z-Image (image.runpod.ai) and Qwen-Image T2I CDN (cloudfront.net/output/*).
+assert.equal(
+  isTrustedRunpodTemporaryUrl(new URL("https://image.runpod.ai/job/output.png")),
+  true,
+);
+assert.equal(
+  isTrustedRunpodTemporaryUrl(new URL("https://d2h7xmz5gqybh9.cloudfront.net/output/6305ebc5-f074-44fc-ad03-b7e32a446d99.jpeg")),
+  true,
+);
+assert.equal(
+  isTrustedRunpodTemporaryUrl(new URL("https://evil.example.com/output/a.jpeg")),
+  false,
+);
+assert.equal(
+  isTrustedRunpodTemporaryUrl(new URL("http://image.runpod.ai/job/output.png")),
+  false,
+);
+assert.equal(
+  isTrustedRunpodTemporaryUrl(new URL("https://abc123.cloudfront.net/not-output/evil.png")),
+  false,
+);
 
 console.log("verify-qwen-hero-image: ALL PASS");

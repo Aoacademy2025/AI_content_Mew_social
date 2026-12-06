@@ -4,6 +4,28 @@ export type RunpodImageOutput = {
   data: string;
 };
 
+export const TRUSTED_RUNPOD_TEMPORARY_HOSTS = new Set([
+  "image.runpod.ai",
+  "d2h7xmz5gqybh9.cloudfront.net",
+]);
+
+/**
+ * Verifies that a RunPod `temporary_url` image output originates from a
+ * trusted RunPod distribution host over HTTPS. Public Z-Image uses
+ * `image.runpod.ai`, while Qwen-Image T2I returns `d2h7xmz5gqybh9.cloudfront.net/output/<id>.jpeg`.
+ */
+export function isTrustedRunpodTemporaryUrl(url: URL): boolean {
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  if (TRUSTED_RUNPOD_TEMPORARY_HOSTS.has(host) || host.endsWith(".runpod.ai")) {
+    return true;
+  }
+  return (
+    /^[a-z0-9]+\.cloudfront\.net$/.test(host)
+    && /^\/output\/[a-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(url.pathname)
+  );
+}
+
 export class RunpodImageOutputError extends Error {
   readonly code = "RUNPOD_OUTPUT_INVALID" as const;
 

@@ -331,6 +331,57 @@ async function main() {
     console.log("PASS actual HTTP no-ID submission uncertainty retains exposure and cannot resume through approval");
     console.log("PASS ordinary image cap HTTP response creates exact linked incremental approval without terminal refund");
     console.log(`PASS ordinary USER approved ${SOURCE} through real orchestrator to held preview; numeric cap propagated; authoritative funding transferred once (media/render providers stubbed)`);
+
+    // Verify admitBudgetImage accepts every active HERO_IMAGE_MODEL_ID (both qwen-image-2512 and z-image-turbo)
+    // and still rejects non-Hero models with VideoBudgetHoldError("unapproved_provider").
+    const { admitBudgetImage, VideoBudgetHoldError } = await import("../src/lib/mcp/video-budget-admission");
+    const admitOwner = await prisma.user.create({
+      data: {
+        name: "Admit owner",
+        email: "budget-admit@example.test",
+        role: "USER",
+        plan: "PRO",
+        minutesLimit: 100,
+        usagePeriodStartedAt: new Date(),
+        planExpiresAt: new Date(Date.now() + 86400000),
+        geminiKey: "fixture",
+        pexelsKey: "fixture",
+      },
+    });
+    await prisma.payment.create({
+      data: { userId: admitOwner.id, stripeSessionId: "admit-paid", plan: "PRO", amount: 100, status: "PAID", paidAt: new Date() },
+    });
+    await prisma.creditBalance.create({ data: { userId: admitOwner.id, purchased: 100 } });
+    const admitQuote = await prepareVideoQuote(admitOwner, { script: SCRIPT + " admit", brollSource: SOURCE, exportMode: "hold" });
+    assert.ok("quoteId" in admitQuote, JSON.stringify(admitQuote));
+    await decideVideoQuote(admitOwner.id, admitQuote.quoteId, "approve");
+    const admitRoot = await consumeVideoQuote(admitOwner.id, admitQuote.quoteId);
+    assert.ok(admitRoot.jobId, JSON.stringify(admitRoot));
+    await prisma.$transaction(async (tx) => {
+      for (const model of ["qwen-image-2512", "z-image-turbo"] as const) {
+        const qid = await admitBudgetImage(tx, {
+          userId: admitOwner.id,
+          idempotencyKey: `video:${admitRoot.jobId}:scene:${model}`,
+          inputJson: JSON.stringify({ videoJobId: admitRoot.jobId }),
+          creditCost: currentQuotePricing().perImageCredits,
+          provider: "runpod",
+          model,
+        }, "credits");
+        assert.equal(qid, admitQuote.quoteId, `admitBudgetImage must admit ${model}`);
+      }
+      await assert.rejects(
+        () => admitBudgetImage(tx, {
+          userId: admitOwner.id,
+          idempotencyKey: `video:${admitRoot.jobId}:scene:disallowed`,
+          inputJson: JSON.stringify({ videoJobId: admitRoot.jobId }),
+          creditCost: currentQuotePricing().perImageCredits,
+          provider: "kie",
+          model: "gpt-image-2",
+        }, "credits"),
+        (err) => err instanceof VideoBudgetHoldError && err.reason === "unapproved_provider",
+      );
+    });
+    console.log("PASS admitBudgetImage accepts qwen-image-2512 & z-image-turbo and rejects unapproved_provider");
   } finally { await prisma.$disconnect(); rmSync(dir, { recursive: true, force: true }); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

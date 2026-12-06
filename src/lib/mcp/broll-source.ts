@@ -1,4 +1,5 @@
 import { PRESET_PROVIDERS, PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
+import { resolveHeroImageModelId, type HeroImageModelId } from "@/lib/ai-image-policy";
 import {
   HERO_AI_IMAGE_ALLOWANCE_EXHAUSTED_RESPONSE,
   HERO_AI_IMAGE_PLAN_REQUIRED_RESPONSE,
@@ -27,13 +28,13 @@ export function mcpBrollUsesHeroImages(source: McpBrollSource): boolean {
 export function mcpBrollJobFields(source: McpBrollSource): {
   stockSource?: "kie-image" | "auto-mix" | "none";
   imageEngine?: "runpod";
-  imageModel?: "z-image-turbo";
+  imageModel?: HeroImageModelId;
   autoMixProviders?: string[];
   autoMixWeights?: { video: number; photo: number; ai: number };
 } {
   if (source === "external") return { stockSource: "none" };
   if (source === "hero-ai-image") {
-    return { stockSource: "kie-image", imageEngine: "runpod", imageModel: "z-image-turbo" };
+    return { stockSource: "kie-image", imageEngine: "runpod", imageModel: resolveHeroImageModelId() };
   }
   if (source === "automix") {
     return {

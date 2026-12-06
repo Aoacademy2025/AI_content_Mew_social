@@ -1,7 +1,7 @@
 import "server-only";
 
 import type { User } from "@prisma/client";
-import { AI_IMAGE_MODELS } from "@/lib/ai-image-policy";
+import { resolveHeroImageModelDefinition } from "@/lib/ai-image-policy";
 import { describeImageOffer } from "@/lib/image-generation-provider.server";
 import { isHeroRunpodRoute, usesCustomRunpodEndpoint } from "@/lib/hero-image-route-policy";
 import { resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
@@ -15,7 +15,7 @@ export async function mcpBrollCreateRefusal(user: User, source: McpBrollSource) 
   const denied = mcpHeroVisualRefusal(access, source);
   if (denied) return denied;
 
-  const model = AI_IMAGE_MODELS.find((item) => item.id === "z-image-turbo");
+  const model = resolveHeroImageModelDefinition();
   if (!model) {
     return { error: "hero_image_unavailable", message: "Hero AI Image ยังไม่พร้อมใช้งานในขณะนี้" };
   }

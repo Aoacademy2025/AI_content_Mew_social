@@ -1,4 +1,5 @@
 import { createVideoJobInputSchema } from "../src/lib/mcp/create-video-input";
+import { DEFAULT_HERO_IMAGE_MODEL_ID, isHeroImageModelId } from "../src/lib/ai-image-policy";
 import { mcpBrollJobFields, mcpHeroVisualRefusal } from "../src/lib/mcp/broll-source";
 import {
   buildMcpPlanRequiredPayload,
@@ -52,8 +53,11 @@ const hero = createVideoJobInputSchema.parse({ script: "สวัสดีคร
 check(hero.brollSource === "hero-ai-image", "create_video_job accepts Hero AI Image");
 const heroFields = mcpBrollJobFields("hero-ai-image");
 check(
-  heroFields.stockSource === "kie-image" && heroFields.imageEngine === "runpod" && heroFields.imageModel === "z-image-turbo",
-  "Hero AI Image maps to the RunPod image job the worker already runs",
+  heroFields.stockSource === "kie-image"
+    && heroFields.imageEngine === "runpod"
+    && heroFields.imageModel === DEFAULT_HERO_IMAGE_MODEL_ID
+    && isHeroImageModelId(heroFields.imageModel),
+  "Hero AI Image maps to the active Hero RunPod image model the worker runs",
 );
 check(
   stockVideoProvidersMayBeUsed({ stockSource: heroFields.stockSource }) === false,

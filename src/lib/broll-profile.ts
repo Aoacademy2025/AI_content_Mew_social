@@ -42,7 +42,9 @@ const PROFILE_DETECTION_TERMS: Record<ContentProfile, string[]> = {
   ],
   business_finance: [
     "ธุรกิจ", "การตลาด", "ยอดขาย", "รายได้", "ลงทุน", "ตลาด", "กำไร", "ลูกค้า", "หุ้น",
-    "บัญชี", "ภาษี", "business", "sales", "profit", "market", "invest", "finance", "customer",
+    "บัญชี", "ภาษี", "ร้านค้า", "ขายของ", "ออนไลน์", "แพ็กของ", "แพ็กสินค้า", "พัสดุ",
+    "ออเดอร์", "สต็อกสินค้า", "business", "sales", "profit", "market", "invest",
+    "finance", "customer", "ecommerce", "unboxing", "parcel", "shipping",
   ],
   health_medical: [
     "สุขภาพ", "หมอ", "แพทย์", "โรงพยาบาล", "ยา", "ผู้ป่วย", "ออกกำลัง", "อาหารเสริม",
@@ -57,8 +59,8 @@ const PROFILE_DETECTION_TERMS: Record<ContentProfile, string[]> = {
     "education", "student", "learn", "classroom", "teacher", "course",
   ],
   travel_food: [
-    "เดินทาง", "เที่ยว", "โรงแรม", "รถ", "ถนน", "เมือง", "อาหาร", "กิน", "ร้าน", "ครัว",
-    "กาแฟ", "travel", "hotel", "restaurant", "food", "coffee", "kitchen", "city",
+    "เดินทาง", "เที่ยว", "โรงแรม", "รถ", "ถนน", "เมือง", "อาหาร", "กิน", "ร้านอาหาร", "ร้านกาแฟ",
+    "คาเฟ่", "ครัว", "กาแฟ", "travel", "hotel", "restaurant", "food", "coffee", "kitchen", "city",
   ],
   motivation_abstract: [
     "สำเร็จ", "เติบโต", "เป้าหมาย", "แรงบันดาลใจ", "ความหวัง", "ชีวิตดี", "mindset",
