@@ -62,7 +62,7 @@ import { shouldApplyLoadedPreset, avatarGenSignature, nextAvatarAction } from "@
 // Window-based b-roll (flag-gated rollout). OFF → legacy per-caption + min-hold path.
 const BROLL_WINDOW_MODE = process.env.NEXT_PUBLIC_BROLL_WINDOW_MODE === "1";
 const BROLL_WINDOW_SEC = Number(process.env.NEXT_PUBLIC_BROLL_WINDOW_SEC) || 4;
-import type { TtsTiming, ScriptCard } from "@/lib/tts-timing";
+import { enforceCardLineBudget, type TtsTiming, type ScriptCard } from "@/lib/tts-timing";
 import { pollJob, PollStaleError, PollTransientLimitError } from "./_lib/poll-job";
 import { preprocessScript } from "./_lib/preprocess-script";
 import { estimateScriptDurationSec } from "./_lib/estimate-duration";
@@ -1729,7 +1729,8 @@ function LegacyVideoEditorPage() {
     const res = captionsFromTtsTiming(ttsTimingRef.current, pipe.current.audioDurationMs ?? 0, maxCardChars, viralCards);
     if (!res) return null;
 
-    const sceneCaptions = normalizeCaptionsForTimeline(res.captions, res.audioDurationMs);
+    const budgetedCaptions = enforceCardLineBudget(res.captions, res.words, res.fullText, "sentence", subFontSize);
+    const sceneCaptions = normalizeCaptionsForTimeline(budgetedCaptions, res.audioDurationMs);
     pipe.current.captions = sceneCaptions;
     pipe.current.sceneCaptions = sceneCaptions;
     pipe.current.audioDurationMs = res.audioDurationMs;
@@ -1772,7 +1773,8 @@ function LegacyVideoEditorPage() {
         maxCardChars,
       );
       if (fallback) {
-        const sceneCaptions = normalizeCaptionsForTimeline(fallback.captions, fallback.audioDurationMs);
+        const budgetedFallback = enforceCardLineBudget(fallback.captions, fallback.words, fallback.fullText, "sentence", subFontSize);
+        const sceneCaptions = normalizeCaptionsForTimeline(budgetedFallback, fallback.audioDurationMs);
         pipe.current.captions = sceneCaptions;
         pipe.current.sceneCaptions = sceneCaptions;
         pipe.current.audioDurationMs = fallback.audioDurationMs;

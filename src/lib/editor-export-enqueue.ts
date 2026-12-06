@@ -186,9 +186,24 @@ export async function enqueueEditorExport(input: {
     const overlayDurationMs = Number.isFinite(overlayDurationFrames) && overlayDurationFrames > 0
       ? (overlayDurationFrames / 30) * 1_000
       : 0;
+    const firstOverlayPopupTopPercent = Array.isArray(subtitleOverlayConfig.keywordPopups)
+      ? Number((subtitleOverlayConfig.keywordPopups[0] as { topPercent?: unknown } | undefined)?.topPercent)
+      : NaN;
+    const exportSubtitleVerticalPos =
+      typeof editSnapshot?.subtitleConfig?.verticalPos === "number"
+      && Number.isFinite(editSnapshot.subtitleConfig.verticalPos)
+      && editSnapshot.subtitleConfig.verticalPos >= 0
+      && editSnapshot.subtitleConfig.verticalPos <= 100
+        ? editSnapshot.subtitleConfig.verticalPos
+        : Number.isFinite(firstOverlayPopupTopPercent)
+          && firstOverlayPopupTopPercent >= 0
+          && firstOverlayPopupTopPercent <= 100
+          ? firstOverlayPopupTopPercent
+          : undefined;
     const headlineHook = normalizeHeadlineHook(
       rawHeadlineHook,
       Math.max(parsed.preview.audioDurationMs, overlayDurationMs),
+      exportSubtitleVerticalPos,
     );
     if (!headlineHook) {
       return refuse(400, "invalid_headline_hook", "ข้อมูลพาดหัวเปิดคลิปไม่ถูกต้อง");
