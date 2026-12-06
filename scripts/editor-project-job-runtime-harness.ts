@@ -25,6 +25,7 @@ import * as presenterTightenModule from "../src/lib/presenter-tighten";
 import * as brollWindowStyleModule from "../src/lib/broll-window-style";
 import * as stylePackCatalogModule from "../src/lib/style-pack-catalog";
 import * as stylePackSnapshotModule from "../src/lib/style-pack-snapshot";
+import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
 import * as transitionSfxModule from "../src/lib/transition-sfx";
 import * as motionBrollCatalogModule from "../src/lib/motion-broll-catalog";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
@@ -678,6 +679,9 @@ function mountEditorShell(input: {
     }
     if (specifier === "@/lib/use-dynamic-thai-loanwords") {
       return { useDynamicThaiLoanwords: () => 0 };
+    }
+    if (specifier === "@/components/style-community/StyleCommunityDrawer") {
+      return { StyleCommunityDrawer: marker("StyleCommunityDrawer") };
     }
     throw new Error(`unhandled editor shell import: ${specifier}`);
   };
@@ -2224,6 +2228,7 @@ async function jobsRouteReplaysSameUserIdempotentJob(source: string): Promise<vo
     if (specifier === "@/lib/transition-sfx") return transitionSfxModule;
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
+    if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled jobs route import: ${specifier}`);
   };
   const factory = new Function("require", "module", "exports", compileJobsRoute(source));
@@ -2644,6 +2649,7 @@ async function runExactReplayRouteScenario(input: {
     if (specifier === "@/lib/transition-sfx") return transitionSfxModule;
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
+    if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled exact-replay route import: ${specifier}`);
   };
   const factory = new Function("require", "module", "exports", compileJobsRoute(jobsRouteSource));

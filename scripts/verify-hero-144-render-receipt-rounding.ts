@@ -45,6 +45,7 @@ import * as sceneContentPolicyModule from "../src/lib/scene-content-policy";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
 import * as stylePackCatalogModule from "../src/lib/style-pack-catalog";
 import * as stylePackSnapshotModule from "../src/lib/style-pack-snapshot";
+import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
 import * as transitionSfxModule from "../src/lib/transition-sfx";
 import { estimatePacedDurationSeconds } from "../src/lib/tts-pace";
 import * as ttsPaceModule from "../src/lib/tts-pace";
@@ -366,6 +367,7 @@ async function invokeRealJobsPostRoute(body: Record<string, unknown>) {
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
     if (specifier === "@/lib/headline-hook") return headlineHookModule;
     if (specifier === "@/lib/broll-fill-yourself") return brollFillYourselfModule;
+    if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled jobs route import in HERO-144 test: ${specifier}`);
   };
 
@@ -911,6 +913,9 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         return { findFirstClipStarter: () => undefined, shouldApplyFirstClipStarterScript: () => false };
       }
       if (specifier === "@/lib/use-dynamic-thai-loanwords") return { useDynamicThaiLoanwords: () => 0 };
+      if (specifier === "@/components/style-community/StyleCommunityDrawer") {
+        return { StyleCommunityDrawer: marker("StyleCommunityDrawer") };
+      }
       throw new Error(`unhandled EditorV2Shell import in HERO-144 test: ${specifier}`);
     },
     shellExports,
