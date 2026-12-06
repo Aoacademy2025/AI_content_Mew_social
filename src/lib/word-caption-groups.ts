@@ -14,10 +14,24 @@ const THAI_BINDS_NEXT = new Set([
   "ไม่", "ได้", "จะ", "กำลัง", "ต้อง", "ควร", "อยาก", "ให้", "ใน", "จาก",
   "ของ", "กับ", "เพื่อ", "โดย", "เพราะ", "ถ้า", "เมื่อ", "คือ", "เป็น", "อย่าง", "ทุก",
   "ช่วง", "ซับ", "นำ", "งาน",
+  // Thai nominalizing & compound-forming prefixes (parity with tts-timing cardCutBoundaries)
+  "การ", "ความ", "เครื่อง", "ผู้", "นัก", "ชาว", "ช่าง", "ทำความ",
+  // Prepositions, conjunctions, enumerators, and era/title prefixes that must not dangle
+  "บน", "ใต้", "และ", "หรือ", "แต่", "พร้อม", "ถึง", "แห่ง", "ทาง", "ข้อ", "จุด",
+  "ค.ศ", "พ.ศ", "จ.ศ", "ร.ศ", "ดร", "นพ", "พญ", "ผศ", "รศ",
 ]);
 const THAI_BINDS_PREVIOUS = new Set([
   "เดียว", "แล้ว", "อยู่", "ไว้", "มาก", "ขึ้น", "ลง", "ก่อน", "หลัง", "ทันที", "เสมอ", "จริง", "ได้",
+  "ครับ", "ค่ะ", "คะ", "นะ", "นะครับ", "นะคะ",
 ]);
+const THAI_ABBREV_TOKEN_RE = /^(?:[ก-ฮ]{1,4}(?:\.[ก-ฮ]{1,3})*|มี\.ค|เม\.ย|มิ\.ย)\.?$/u;
+const THAI_ERA_OR_TITLE_PREFIX_RE = /^(?:ค\.?ศ|พ\.?ศ|จ\.?ศ|ร\.?ศ|ดร|นพ|พญ|ผศ|รศ)\.?$/u;
+const THAI_NUMBER_UNITS = new Set([
+  "ปี", "วัน", "เดือน", "ชั่วโมง", "นาที", "วินาที", "บาท", "ล้าน", "แสน", "หมื่น", "พัน", "ร้อย", "ข้อ", "ครั้ง", "ชิ้น", "กล่อง", "คน",
+]);
+const CLAUSE_POLITE_PARTICLE_RE = /^(?:ครับ|ค่ะ|คะ|นะ|นะครับ|นะคะ)$/u;
+const CLAUSE_STARTER_RE = /^(?:ข้อ|จุด|ค\.?ศ|พ\.?ศ|บทเรียน|สรุป|ดังนั้น|แค่นี้)/u;
+const CLAUSE_BINDING_NEXT_RE = /^(?:ที่|ซึ่ง|ของ|ใน|บน|กับ|ให้|เพื่อ|จาก|ถึง|โดย|แบบ|อย่าง|ได้|ไป|มา|กว่า|ที่สุด|และ|หรือ|ว่า|แต่|เพราะ|ถ้า|เมื่อ|เป็น|คือ|การ|ความ)$/u;
 
 export function groupTimedCaptionWords(
   words: readonly CaptionTimedWord[],
@@ -46,19 +60,44 @@ export function groupTimedCaptionWords(
       // Times, decimals, dates and grouped numbers are one readable value.
       const timeAbbreviation = /^[^\S\r\n]*$/.test(gap) && /^น\.?$/.test(word.word)
         && fullText.slice(word.startChar, word.endChar + 1).startsWith("น.")
-        && /[0-9๐-๙]{1,2}:[0-9๐-๙]{2}\s*$/.test(fullText.slice(textCursor, word.startChar));
+        && /[0-9๐-๙]{1,2}[:.][0-9๐-๙]{2}\s*$/.test(fullText.slice(textCursor, word.startChar));
       const numericJoin = timeAbbreviation || (/^[.,:/-]$/.test(gap)
         && /[0-9๐-๙]$/.test(previous.word) && /^[0-9๐-๙]/.test(word.word));
+      // Thai era / title abbreviations ("ค.ศ. 1351", "พ.ศ. 2569", "ดร.") must not break at `.`.
+      const abbrevDotGap = THAI_ABBREV_TOKEN_RE.test(previous.word) && /^\.\s*$/u.test(gap);
+      const abbrevJoin = abbrevDotGap
+        && (/^[0-9๐-๙]/u.test(word.word) || THAI_ERA_OR_TITLE_PREFIX_RE.test(previous.word));
       const repetition = word.word.trim() === "ๆ" && !/[\n.!?]/.test(gap);
-      const hardBoundary = !numericJoin && SENTENCE_BOUNDARY_RE.test(gap);
+      const hardBoundary = !numericJoin && !abbrevDotGap && SENTENCE_BOUNDARY_RE.test(gap);
       const natural = n <= 3 && group.length === n
-        && (THAI_BINDS_NEXT.has(previous.word) || THAI_BINDS_PREVIOUS.has(word.word));
+        && (
+          THAI_BINDS_NEXT.has(previous.word)
+          || THAI_BINDS_PREVIOUS.has(word.word)
+          || (/[0-9๐-๙]$/u.test(previous.word) && THAI_NUMBER_UNITS.has(word.word))
+        );
       const closing = n <= 2 && group.length === n + 1 && word.word === "ได้";
+      const clauseSpaceBreak =
+        /\s/u.test(gap)
+        && !numericJoin
+        && !abbrevJoin
+        && !repetition
+        && !THAI_BINDS_NEXT.has(previous.word)
+        && !THAI_BINDS_PREVIOUS.has(word.word)
+        && (
+          CLAUSE_POLITE_PARTICLE_RE.test(previous.word)
+          || CLAUSE_STARTER_RE.test(word.word)
+          || (
+            group.length >= Math.max(2, n - 1)
+            && /[ก-๙]$/u.test(previous.word)
+            && /^[ก-๙]/u.test(word.word)
+            && !CLAUSE_BINDING_NEXT_RE.test(word.word)
+          )
+        );
       // Adding this word would push the group past one line: start a new Caption here,
       // unless the word cannot stand first (ๆ, the rest of a numeric value).
-      const overBudget = !numericJoin && !repetition
+      const overBudget = !numericJoin && !abbrevJoin && !repetition
         && baseGraphemeCount(fullText.slice(textCursor, word.endChar).replace(/\s+/g, " ").trim()) > oneLine;
-      if (hardBoundary || overBudget || (group.length >= n && !numericJoin && !repetition && !natural && !closing)) {
+      if (hardBoundary || overBudget || clauseSpaceBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing)) {
         // Opening delimiters belong to the following word; a straight quote
         // alternates between opening and closing in the authoritative text.
         const opening = /["“‘«(\[{]\s*$/u.exec(gap);
@@ -69,7 +108,36 @@ export function groupTimedCaptionWords(
             || fullText.slice(0, candidate).split('"').length % 2 === 1;
           if (opens) edge = candidate;
         }
-        flush(edge);
+        // When a non-punctuated flush leaves a trailing bound prefix (การ/บน/ใน/ค.ศ./และ)
+        // at the end of `group`, pull up to 2 bound tail words onto the next card if it fits `oneLine`.
+        let backtracked = false;
+        if (!hardBoundary && !opening && group.length >= 2) {
+          const popped: CaptionTimedWord[] = [];
+          while (popped.length < 2 && group.length >= 2) {
+            const tail = group[group.length - 1];
+            if (!THAI_BINDS_NEXT.has(tail.word) && !THAI_ERA_OR_TITLE_PREFIX_RE.test(tail.word)) break;
+            const prevRemaining = group[group.length - 2];
+            const innerGap = fullText.slice(prevRemaining.endChar, tail.startChar);
+            if (SENTENCE_BOUNDARY_RE.test(innerGap)) break;
+            const carriedText = fullText.slice(tail.startChar, word.endChar).replace(/\s+/g, " ").trim();
+            if (baseGraphemeCount(carriedText) > oneLine) break;
+            popped.unshift(group.pop()!);
+          }
+          if (popped.length > 0) {
+            const flushedText = fullText.slice(textCursor, popped[0].startChar).replace(/\s+/g, " ").trim();
+            if (flushedText) {
+              out.push({ text: flushedText, startMs: group[0].startMs, endMs: group[group.length - 1].endMs });
+              textCursor = popped[0].startChar;
+              group = popped;
+              backtracked = true;
+            } else {
+              group.push(...popped);
+            }
+          }
+        }
+        if (!backtracked) {
+          flush(edge);
+        }
       }
     }
     group.push(word);

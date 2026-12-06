@@ -52,9 +52,89 @@ export function normalizeStyleCommunityWindowOverrides(
   return count > 0 ? out : undefined;
 }
 
+export const MIN_MOTION_INSERT_HOLD_SEC = 4.2;
+export const MIN_MOTION_NEIGHBOR_HOLD_SEC = 2.0;
+
+/**
+ * Ensures any window carrying a `motion_broll` override has enough screen time
+ * for its animated card/timeline to be read comfortably (`>= 4.2s` by default),
+ * borrowing surplus time from adjacent non-overridden windows without changing
+ * window count, total timeline duration, or leaving gaps/overlaps.
+ */
+export function enforceMotionOverrideWindowMinHoldMs<
+  T extends { startMs: number; endMs: number },
+>(
+  windows: readonly T[],
+  rawOverrides: unknown,
+  audioEndMs?: number,
+  options?: {
+    minHoldMs?: number;
+    minNeighborMs?: number;
+    minOpeningWindowMs?: number;
+  },
+): T[] {
+  const normalized = normalizeStyleCommunityWindowOverrides(rawOverrides);
+  if (!normalized || !Array.isArray(windows) || windows.length < 2) {
+    return [...windows];
+  }
+
+  const out = windows.map((w) => ({ ...w }));
+  const totalMs =
+    typeof audioEndMs === "number" && Number.isFinite(audioEndMs) && audioEndMs > 0
+      ? Math.round(audioEndMs)
+      : Math.round(out[out.length - 1]!.endMs);
+  const requestedMinMs = Math.round(
+    options?.minHoldMs ?? MIN_MOTION_INSERT_HOLD_SEC * 1_000,
+  );
+  const targetMinMs = Math.min(requestedMinMs, Math.floor(totalMs * 0.45));
+  const minNeighborMs = Math.max(
+    1_000,
+    Math.round(options?.minNeighborMs ?? MIN_MOTION_NEIGHBOR_HOLD_SEC * 1_000),
+  );
+  const minOpeningMs = Math.max(
+    minNeighborMs,
+    Math.round(options?.minOpeningWindowMs ?? 3_000),
+  );
+
+  for (let idx = 0; idx < out.length; idx += 1) {
+    if (!normalized[String(idx)]) continue;
+    const curDur = out[idx]!.endMs - out[idx]!.startMs;
+    if (curDur >= targetMinMs) continue;
+
+    let needMs = targetMinMs - curDur;
+
+    // 1. Borrow from the following window first (keeps opening rhythm untouched when possible).
+    if (needMs > 0 && idx + 1 < out.length && !normalized[String(idx + 1)]) {
+      const nextFloor = idx + 1 === 0 ? minOpeningMs : minNeighborMs;
+      const availAfter = Math.max(0, (out[idx + 1]!.endMs - out[idx + 1]!.startMs) - nextFloor);
+      const takeAfter = Math.min(needMs, availAfter);
+      if (takeAfter > 0) {
+        out[idx]!.endMs += takeAfter;
+        out[idx + 1]!.startMs += takeAfter;
+        needMs -= takeAfter;
+      }
+    }
+
+    // 2. Borrow remaining deficit from the preceding window while respecting hook safety floor.
+    if (needMs > 0 && idx - 1 >= 0 && !normalized[String(idx - 1)]) {
+      const prevFloor = idx - 1 === 0 ? minOpeningMs : minNeighborMs;
+      const availBefore = Math.max(0, (out[idx - 1]!.endMs - out[idx - 1]!.startMs) - prevFloor);
+      const takeBefore = Math.min(needMs, availBefore);
+      if (takeBefore > 0) {
+        out[idx - 1]!.endMs -= takeBefore;
+        out[idx]!.startMs -= takeBefore;
+        needMs -= takeBefore;
+      }
+    }
+  }
+
+  return out;
+}
+
 /**
  * Overlays modular per-window `motion_broll` inserts applied before base render
- * onto constructed `bgVideos[]` without disturbing non-overridden windows.
+ * onto constructed `bgVideos[]` without disturbing non-overridden windows,
+ * while guaranteeing sufficient hold time & procedural `clipDuration`.
  */
 export function applyStyleCommunityWindowOverridesToBgVideos<
   T extends Record<string, unknown>,
@@ -67,15 +147,79 @@ export function applyStyleCommunityWindowOverridesToBgVideos<
     return [...bgVideos];
   }
 
-  return bgVideos.map((seg, idx) => {
+  const out = bgVideos.map((seg, idx) => {
     const entry = normalized[String(idx)];
-    if (!entry) return seg;
+    if (!entry) return { ...seg };
+    const startSec = Number(seg.start);
+    const endSec = Number(seg.end);
+    const segDurSec =
+      Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec
+        ? endSec - startSec
+        : MIN_MOTION_INSERT_HOLD_SEC;
     return {
       ...seg,
       src: buildMotionBrollUri(entry.motionTemplate.templateId),
       provider: "motion",
       brollEnabled: true,
       motionTemplate: entry.motionTemplate,
+      clipDuration: Math.max(Number(seg.clipDuration) || 0, Math.ceil(segDurSec + 1), 6),
     } as T;
   });
+
+  // Defense in depth (e.g. upload or post-config paths that bypassed brollWindows min-hold):
+  // expand short overridden segments up to 4.0s using surplus neighbor budget when safe.
+  const fallbackMinSec = 4.0;
+  for (let idx = 0; idx < out.length; idx += 1) {
+    if (!normalized[String(idx)]) continue;
+    const seg = out[idx] as Record<string, unknown>;
+    const startSec = Number(seg.start);
+    const endSec = Number(seg.end);
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) continue;
+    let needSec = fallbackMinSec - (endSec - startSec);
+    if (needSec <= 0.05) continue;
+
+    if (needSec > 0 && idx + 1 < out.length && !normalized[String(idx + 1)]) {
+      const nextSeg = out[idx + 1] as Record<string, unknown>;
+      const nStart = Number(nextSeg.start);
+      const nEnd = Number(nextSeg.end);
+      if (
+        nextSeg.timelineAligned !== true
+        && Number.isFinite(nStart)
+        && Number.isFinite(nEnd)
+      ) {
+        const avail = Math.max(0, (nEnd - nStart) - MIN_MOTION_NEIGHBOR_HOLD_SEC);
+        const take = Math.min(needSec, avail);
+        if (take > 0) {
+          seg.end = Number((Number(seg.end) + take).toFixed(3));
+          nextSeg.start = seg.end;
+          needSec -= take;
+        }
+      }
+    }
+
+    if (needSec > 0 && idx - 1 >= 0 && !normalized[String(idx - 1)]) {
+      const prevSeg = out[idx - 1] as Record<string, unknown>;
+      const pStart = Number(prevSeg.start);
+      const pEnd = Number(prevSeg.end);
+      if (
+        prevSeg.timelineAligned !== true
+        && Number.isFinite(pStart)
+        && Number.isFinite(pEnd)
+      ) {
+        const prevFloor = idx - 1 === 0 ? 3.0 : MIN_MOTION_NEIGHBOR_HOLD_SEC;
+        const avail = Math.max(0, (pEnd - pStart) - prevFloor);
+        const take = Math.min(needSec, avail);
+        if (take > 0) {
+          prevSeg.end = Number((pEnd - take).toFixed(3));
+          seg.start = prevSeg.end;
+          needSec -= take;
+        }
+      }
+    }
+
+    const finalDur = Number(seg.end) - Number(seg.start);
+    seg.clipDuration = Math.max(Number(seg.clipDuration) || 0, Math.ceil(finalDur + 1), 6);
+  }
+
+  return out;
 }

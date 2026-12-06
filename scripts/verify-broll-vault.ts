@@ -17,6 +17,8 @@ import {
   parseVisionRerankResponse,
 } from "../src/lib/vision-rerank-parse";
 import { detectContentProfile } from "../src/lib/broll-profile";
+import { assignBrollWindows } from "../src/lib/broll-coverage";
+import { planMotionSceneForWindow } from "../src/lib/motion-broll-catalog";
 
 // 1. Vault R2 key layout
 assert.deepEqual(
@@ -233,5 +235,96 @@ assert.equal(
   detectContentProfile("พาเที่ยวคาเฟ่ ร้านกาแฟ และร้านอาหารบรรยากาศดีในเมือง"),
   "travel_food",
 );
+
+// 8. Broad setting/domain terms (e.g. "parcel") never match without focal English subject overlap
+const courierAsset: VaultAssetRecord = {
+  id: "v-courier",
+  slug: "thai-biz-12",
+  kind: "still",
+  category: "thai-business",
+  titleEn: "Friendly Thai delivery courier on scooter handing parcel box to customer",
+  titleTh: "พนักงานส่งพัสดุไทยส่งกล่องพัสดุถึงมือลูกค้า",
+  tags: "ขนส่ง,ไรเดอร์,ส่งของ,พัสดุ,delivery,courier,parcel,thailand",
+  mood: "bright",
+  r2Key: "broll-vault/stills/thai-business/thai-biz-12.jpg",
+  thumbR2Key: "broll-vault/thumbs/thai-business/thai-biz-12.webp",
+  width: 1080,
+  height: 1920,
+  durationSec: null,
+  sourceModel: "chatgpt-gpt-image",
+  embeddingJson: null,
+  usageCount: 0,
+};
+assert.deepEqual(
+  scoreVaultAssets({
+    assets: [courierAsset],
+    query: "thank you card parcel unboxing",
+    kind: "still",
+  }),
+  [],
+  "thank you card parcel unboxing must not false-match courier rider asset on broad parcel overlap alone",
+);
+assert.equal(
+  scoreVaultAssets({
+    assets: [courierAsset],
+    query: "delivery courier handing parcel",
+    kind: "still",
+  })[0]?.asset.slug,
+  "thai-biz-12",
+  "focal courier/delivery match still resolves thai-biz-12",
+);
+
+// 9. Paced B-roll assignment leaves a missing window empty rather than stealing a future window's reserved clip
+const pacedWindows = [
+  { startMs: 0, endMs: 3_500 },
+  { startMs: 3_500, endMs: 7_000 },
+  { startMs: 7_000, endMs: 10_500 },
+  { startMs: 10_500, endMs: 14_000 },
+];
+const pacedPool = [
+  { src: "/api/stocks/w0.mp4", start: 0, end: 3.5, sourceIndex: 0, clipDuration: 10 },
+  // window 1 has no asset
+  { src: "/api/stocks/w2.mp4", start: 7.0, end: 10.5, sourceIndex: 2, clipDuration: 10 },
+  { src: "/api/stocks/w3.mp4", start: 10.5, end: 14.0, sourceIndex: 3, clipDuration: 10 },
+];
+const assignedPaced = assignBrollWindows(pacedWindows, pacedPool, 14, 30, {
+  pacingWindow: { minSec: 2.5, maxSec: 4.5 },
+});
+assert.equal(assignedPaced.complete, true);
+assert.equal(assignedPaced.segments[0]?.src, "/api/stocks/w0.mp4");
+assert.equal(
+  assignedPaced.segments[2]?.src,
+  "/api/stocks/w2.mp4",
+  "window 2 keeps its own exact clip instead of being stolen to patch window 1",
+);
+assert.equal(
+  assignedPaced.segments[3]?.src,
+  "/api/stocks/w3.mp4",
+  "window 3 keeps its own exact clip",
+);
+assert.notEqual(
+  assignedPaced.segments[1]?.src,
+  "/api/stocks/w2.mp4",
+  "missing window 1 falls back to an unreserved clip without stealing window 2",
+);
+
+// 10. Multiple AutoMix hyperframe motion beats alternate templates via beatOrdinal even on even window indices
+const beatA = planMotionSceneForWindow({
+  themeId: "hyperframe-kinetic",
+  windowIndex: 2,
+  totalWindows: 10,
+  beatOrdinal: 0,
+  spokenText: "ยอดขายพุ่งขึ้น 45%",
+});
+const beatB = planMotionSceneForWindow({
+  themeId: "hyperframe-kinetic",
+  windowIndex: 6,
+  totalWindows: 10,
+  beatOrdinal: 1,
+  spokenText: "ลดเวลาทำงาน 50%",
+});
+assert.equal(beatA.templateId, "hyperframe.kinetic-stat");
+assert.equal(beatB.templateId, "hyperframe.flow-diagram");
+assert.notEqual(beatA.templateId, beatB.templateId, "sequential AutoMix beats diversify templates");
 
 console.log("verify-broll-vault: ALL PASS");

@@ -1108,6 +1108,77 @@ function normalizedNarrative(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim();
 }
 
+const THAI_DOTTED_MONTH_ABBREV_RE = /(?:มี\.ค|เม\.ย|มิ\.ย|ก\.พ)$/u;
+const THAI_DOTTED_CHAIN_ABBREV_RE = /(?:^|[\s([{"'“‘ก-ฮ])(?:[ก-ฮ]{1,3}\.)+[ก-ฮ]{1,3}$/u;
+const THAI_HONORIFIC_OR_UNIT_ABBREV_RE = /(?:^|[\s([{"'“‘])(?:ดร|นพ|พญ|รศ|ผศ|ศ|อ|จ|ต|ถ|ซ|ม|น|ชม|กก|กม|กทม|บจก|หจก)$/u;
+const EN_INITIAL_OR_ABBREV_RE = /(?:^|[\s([{"'“‘.])(?:[A-Za-z]|Mr|Mrs|Ms|Dr|Prof|Jr|Sr|vs|etc|No|Vol|Fig|Inc|Ltd|Co)$/i;
+
+/**
+ * Split one line of narration into sentence/clause units while keeping Thai/English
+ * abbreviations (`ค.ศ. 1351`, `พ.ศ. 2569`, `08.30 น.`, `ดร.`) and decimals intact so
+ * B-roll visual windows never collapse into fractional-second "ค." / "ศ." shards.
+ */
+export function splitNarrativeUnitsPreservingAbbreviations(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+
+  const rawUnits: string[] = [];
+  const punctRe = /[.!?。！？]+/gu;
+  let start = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = punctRe.exec(trimmed)) !== null) {
+    const punct = match[0];
+    const end = match.index + punct.length;
+    if (punct === ".") {
+      const before = trimmed.slice(0, match.index);
+      const after = trimmed.slice(end);
+      const isDecimal = /[0-9๐-๙]$/u.test(before) && /^[0-9๐-๙]/u.test(after);
+      const isAdjacentThaiAbbrev = /^[ก-ฮเแโใไ.]/u.test(after);
+      const isThaiAbbrev =
+        THAI_DOTTED_CHAIN_ABBREV_RE.test(before)
+        || THAI_DOTTED_MONTH_ABBREV_RE.test(before)
+        || THAI_HONORIFIC_OR_UNIT_ABBREV_RE.test(before);
+      const isEnglishAbbrev = EN_INITIAL_OR_ABBREV_RE.test(before);
+      if (isDecimal || isAdjacentThaiAbbrev || isThaiAbbrev || isEnglishAbbrev) {
+        continue;
+      }
+    }
+    const piece = trimmed.slice(start, end).trim();
+    if (piece) rawUnits.push(piece);
+    start = end;
+  }
+
+  const tail = trimmed.slice(start).trim();
+  if (tail) rawUnits.push(tail);
+
+  if (rawUnits.length <= 1) return rawUnits.length > 0 ? rawUnits : [trimmed];
+
+  // Fold tiny same-line trailing fragments (e.g. "ข้อ 1.") forward into their clause
+  // without crossing caller newline boundaries.
+  const folded: string[] = [];
+  let pendingPrefix = "";
+  for (const unit of rawUnits) {
+    const combined = pendingPrefix ? `${pendingPrefix} ${unit}` : unit;
+    pendingPrefix = "";
+    const visibleLength = combined.replace(/\s+/gu, "").length;
+    if (visibleLength < 8) {
+      pendingPrefix = combined;
+    } else {
+      folded.push(combined);
+    }
+  }
+  if (pendingPrefix) {
+    if (folded.length > 0) {
+      folded[folded.length - 1] = `${folded[folded.length - 1]} ${pendingPrefix}`;
+    } else {
+      folded.push(pendingPrefix);
+    }
+  }
+
+  return folded.length > 0 ? folded : [trimmed];
+}
+
 export function planNarrativeVisualWindows(
   text: string,
   requestedCount?: number,
@@ -1123,7 +1194,7 @@ export function planNarrativeVisualWindows(
   const count = manualCount || Math.min(60, Math.max(1, Math.ceil(estimatedSeconds / 4)));
   const units = normalized
     .split(/\n+/u)
-    .flatMap((line) => line.match(/[^.!?。！？]+(?:[.!?。！？]+|$)/gu) ?? [])
+    .flatMap((line) => splitNarrativeUnitsPreservingAbbreviations(line))
     .map((unit) => unit.trim())
     .filter(Boolean);
   const windows = units.length > 0 ? units : [normalized];

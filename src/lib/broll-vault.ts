@@ -64,7 +64,7 @@ export function vaultNumericId(slug: string): number {
 const EN_STOPWORDS = new Set([
   "a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "and", "or",
   "by", "from", "is", "are", "was", "were", "be", "into", "over", "under", "shot",
-  "close", "up", "video", "photo", "image", "vertical", "portrait",
+  "close", "up", "closeup", "video", "photo", "image", "vertical", "portrait",
 ]);
 
 /** Extract normalized English words and Thai substrings/tags for bilingual matching. */
@@ -118,6 +118,12 @@ const GENERIC_VAULT_MODIFIERS = new Set([
   "คนไทย", "ผู้หญิง", "ผู้ชาย",
 ]);
 
+const BROAD_CONTEXT_VAULT_TERMS = new Set([
+  "unboxing", "parcel", "parcels", "package", "packages", "packaging", "box", "boxes",
+  "online", "customer", "customers", "business", "shop", "store", "product", "products",
+  "order", "orders", "delivery", "shipping", "ecommerce", "recommend", "recommending", "satisfied",
+]);
+
 const PET_EN_RE = /\b(?:dog|dogs|corgi|puppy|cat|cats|kitten|pet|pets)\b/i;
 const PET_TH_RE = /หมา|สุนัข|คอร์กี้|แมว|สัตว์เลี้ยง/;
 const FOOD_EN_RE = /\b(?:food|drink|coffee|cafe|tea|latte|barista|bakery|pastry|dessert|cake|pancake|honey|meal|dish|cooking|chef|kitchen|restaurant)\b/i;
@@ -142,6 +148,8 @@ export function scoreVaultAssets(input: {
   const desiredMood = (input.mood ?? "").trim().toLowerCase();
   const queryWantsPets = PET_EN_RE.test(queryLower) || PET_TH_RE.test(queryLower);
   const queryWantsFood = FOOD_EN_RE.test(queryLower) || FOOD_TH_RE.test(queryLower);
+  const specificEnTerms = queryTerms.en.filter((t) => !GENERIC_VAULT_MODIFIERS.has(t));
+  const focalEnTerms = specificEnTerms.filter((t) => !BROAD_CONTEXT_VAULT_TERMS.has(t));
 
   const scored: ScoredVaultMatch[] = [];
   for (const asset of input.assets) {
@@ -168,10 +176,14 @@ export function scoreVaultAssets(input: {
       }
     }
     let enHits = 0;
+    let focalEnHits = 0;
     for (const tok of queryTerms.en) {
       if (haystack.includes(tok)) {
         enHits += 1;
-        if (!GENERIC_VAULT_MODIFIERS.has(tok)) specificHits += 1;
+        if (!GENERIC_VAULT_MODIFIERS.has(tok)) {
+          specificHits += 1;
+          if (!BROAD_CONTEXT_VAULT_TERMS.has(tok)) focalEnHits += 1;
+        }
       }
     }
     let thHits = 0;
@@ -196,6 +208,9 @@ export function scoreVaultAssets(input: {
 
     // Never match purely on generic adjectives/nouns ("happy", "home", "light") without domain specificity.
     if (semanticScore === 0 && specificHits === 0) continue;
+    // When focal English subject terms exist (e.g. "thank", "you", "card" in "thank you card parcel"),
+    // refuse a lexical-only hit that only matched broad setting words like "parcel".
+    if (semanticScore === 0 && thHits === 0 && focalEnTerms.length > 0 && focalEnHits === 0) continue;
 
     let score = semanticScore > 0
       ? semanticScore * 0.65 + lexicalCoverage * 0.35
@@ -207,6 +222,8 @@ export function scoreVaultAssets(input: {
     }
     const lruBonus = 0.03 / (1 + Math.max(0, asset.usageCount) * 0.15);
     score = Math.min(1, score + lruBonus);
+
+    if (semanticScore === 0 && thHits === 0 && enHits === 1 && score < Math.max(minScore, 0.30)) continue;
 
     if (score >= minScore) {
       scored.push({

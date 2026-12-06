@@ -729,7 +729,19 @@ export function coverBrollTimeline(
     );
     if (unusedUnreserved) return unusedUnreserved;
 
-    // Tier 2: completely unused AND non-adjacent
+    // Tier 2: unreserved by future targets (already played elsewhere, non-adjacent) — prefer
+    // reusing an already-shown unreserved clip over stealing a future spoken window's clip.
+    const unreservedNonAdjacent = eligible
+      .filter(
+        (cand) =>
+          (reservedPreferredSrcCount.get(cand.src) ?? 0) === 0
+          && cand.src !== prevSrc
+          && cand.src !== nextPreferredSrc,
+      )
+      .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
+    if (unreservedNonAdjacent.length > 0) return unreservedNonAdjacent[0];
+
+    // Tier 3: completely unused AND non-adjacent (fallback when no unreserved past clip exists, e.g. missing window 0)
     const unusedNonAdjacent = eligible.find(
       (cand) =>
         (usedSrcCount.get(cand.src) ?? 0) === 0
@@ -738,19 +750,19 @@ export function coverBrollTimeline(
     );
     if (unusedNonAdjacent) return unusedNonAdjacent;
 
-    // Tier 3: least-used AND non-adjacent to both previous and next
+    // Tier 4: least-used AND non-adjacent to both previous and next
     const nonAdjacentBoth = eligible
       .filter((cand) => cand.src !== prevSrc && cand.src !== nextPreferredSrc)
       .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
     if (nonAdjacentBoth.length > 0) return nonAdjacentBoth[0];
 
-    // Tier 4: least-used AND not repeating previous shot
+    // Tier 5: least-used AND not repeating previous shot
     const nonAdjacentPrev = eligible
       .filter((cand) => cand.src !== prevSrc)
       .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
     if (nonAdjacentPrev.length > 0) return nonAdjacentPrev[0];
 
-    // Tier 5: least-used (1-clip pool fallback)
+    // Tier 6: least-used (1-clip pool fallback)
     return eligible.sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0))[0];
   };
 
@@ -1224,6 +1236,7 @@ export function assignBrollWindows(
   const unusedSpares = usable.filter(
     (asset) => !exactSrcs.has(asset.src) && !isProtectedBrollSegment(asset),
   );
+  const pacingActive = Boolean(resolvePacingWindow(options?.pacingWindow));
   const usedFallbackSrcs = new Set<string>();
   let prevAssignedSrc: string | undefined;
 
@@ -1242,6 +1255,12 @@ export function assignBrollWindows(
         if (spare) {
           asset = spare;
           usedFallbackSrcs.add(spare.src);
+        } else if (pacingActive) {
+          // Leave missing paced windows unassigned so `makeTargets` emits a gap target and
+          // `coverBrollTimeline`'s reserved-aware fallback fills it from an unreserved past
+          // clip without stealing future windows' spoken B-roll.
+          prevAssignedSrc = undefined;
+          return null;
         } else if (indexed.length > 0) {
           // 2. Avoid picking an adjacent window's clip (prevents both adjacent repeats and
           //    accidental `sameContinuousSource` mega-merges when `noCandidateKeywords >= 1`).
