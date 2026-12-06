@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { ArrowRight, Flame, Lock, Play, Sparkles, Users } from "lucide-react";
+import { ArrowRight, Bookmark, Flame, Lock, Play, Sparkles, Users } from "lucide-react";
 import type { PublicStyleCommunitySummary } from "@/lib/style-community-contract";
 import {
   accessTierBadgeLabel,
@@ -16,14 +16,19 @@ export function StyleCommunityCard({
   reasonBadges,
   busy = false,
   compact = false,
+  bookmarked,
+  onToggleBookmark,
   onQuickApply,
 }: {
   item: PublicStyleCommunitySummary;
   reasonBadges?: string[];
   busy?: boolean;
   compact?: boolean;
+  bookmarked?: boolean;
+  onToggleBookmark?: (item: PublicStyleCommunitySummary) => void;
   onQuickApply?: (item: PublicStyleCommunitySummary) => void;
 }) {
+  const isBookmarked = bookmarked ?? Boolean(item.bookmarked);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hoverPlaying, setHoverPlaying] = useState(false);
 
@@ -116,9 +121,29 @@ export function StyleCommunityCard({
             ) : null}
           </div>
 
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white/80 opacity-90 transition-opacity group-hover:opacity-0">
-            <Play className="h-3 w-3 translate-x-[0.5px]" />
-          </span>
+          {onToggleBookmark ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggleBookmark(item);
+              }}
+              aria-label={isBookmarked ? "นำออกจากสไตล์ที่เซฟไว้" : "บันทึกสไตล์ไว้"}
+              className={cn(
+                "pointer-events-auto flex h-7 w-7 items-center justify-center rounded-full border backdrop-blur-sm transition-colors",
+                isBookmarked
+                  ? "border-[#8B5CF6] bg-[#8B5CF6] text-white"
+                  : "border-white/20 bg-black/55 text-white/85 hover:bg-black/80",
+              )}
+            >
+              <Bookmark className={cn("h-3.5 w-3.5", isBookmarked && "fill-current")} />
+            </button>
+          ) : (
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white/80 opacity-90 transition-opacity group-hover:opacity-0">
+              <Play className="h-3 w-3 translate-x-[0.5px]" />
+            </span>
+          )}
         </div>
 
         {/* Bottom gradient + real usage counter & mode pill */}

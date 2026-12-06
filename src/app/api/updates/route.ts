@@ -82,6 +82,13 @@ export async function GET(req: Request) {
       return bt - at;
     })[0] ?? null;
     const unreadCount = updates.filter((update) => update.reads.length === 0).length;
+    const unreadStyleDropCount = updates.filter((update) => (
+      update.reads.length === 0
+      && (
+        update.targetPath?.startsWith("/styles")
+        || update.ctaHref?.startsWith("/styles")
+      )
+    )).length;
     const attentionUpdate = updates.find((update) => (
       update.reads.length === 0
       && update.isPinned
@@ -97,6 +104,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       currentVersion: latestByDate?.version ?? APP_VERSION_FALLBACK,
       unreadCount,
+      unreadStyleDropCount,
       total: updates.length,
       attentionUpdate: attentionUpdate ? serializeUpdate(attentionUpdate) : null,
       updates: summaryOnly ? [] : updates.map(serializeUpdate),
@@ -113,6 +121,7 @@ export async function PATCH(req: Request) {
 
     const body = await req.json().catch(() => ({}));
     const updateId = typeof body.updateId === "string" ? body.updateId : null;
+    const scope = typeof body.scope === "string" ? body.scope : null;
     const now = new Date();
 
     const updates = updateId
@@ -121,11 +130,23 @@ export async function PATCH(req: Request) {
         select: { id: true },
         take: 1,
       })
-      : await prisma.productUpdate.findMany({
-        where: publishedWhere(now),
-        select: { id: true },
-        take: 100,
-      });
+      : scope === "styles"
+        ? await prisma.productUpdate.findMany({
+          where: {
+            ...publishedWhere(now),
+            OR: [
+              { targetPath: { startsWith: "/styles" } },
+              { ctaHref: { startsWith: "/styles" } },
+            ],
+          },
+          select: { id: true },
+          take: 100,
+        })
+        : await prisma.productUpdate.findMany({
+          where: publishedWhere(now),
+          select: { id: true },
+          take: 100,
+        });
 
     await prisma.$transaction(
       updates.map((update) => prisma.productUpdateRead.upsert({

@@ -96,6 +96,7 @@ const adminGroups: Array<{ label: string; items: SidebarNavItem[] }> = [
   { label: "ตั้งค่า & ระบบ",   items: [{ title: "ตั้งค่าระบบ",        href: "/admin/settings",  icon: Settings },
                                       { title: "พื้นที่ดิสก์",        href: "/admin/storage",   icon: HardDrive },
                                       { title: "คลังเพลง",           href: "/admin/music",     icon: Music },
+                                      { title: "คลังสไตล์ตัดต่อ",    href: "/admin/styles",    icon: Layers },
                                       { title: "ประกาศอัปเดต",       href: "/admin/updates",   icon: Megaphone }] },
 ];
 
@@ -154,6 +155,7 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
   const [minutesUsed, setMinutesUsed] = useState<number>(0);
   const [minutesLimit, setMinutesLimit] = useState<number>(0);
   const [updatesUnread, setUpdatesUnread] = useState(0);
+  const [styleDropsUnread, setStyleDropsUnread] = useState(0);
   const [currentVersion, setCurrentVersion] = useState("v0.1.0");
   const [internalAiTester, setInternalAiTester] = useState(false);
   const [heroScriptAllowed, setHeroScriptAllowed] = useState(false);
@@ -211,6 +213,7 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
           if (cancelled) return;
           if (typeof data.currentVersion === "string") setCurrentVersion(data.currentVersion);
           if (typeof data.unreadCount === "number") setUpdatesUnread(data.unreadCount);
+          if (typeof data.unreadStyleDropCount === "number") setStyleDropsUnread(data.unreadStyleDropCount);
         })
         .catch(() => {});
     }
@@ -244,9 +247,15 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
   // Attach the unread-updates badge to the user "/updates" item (admins use /admin/updates,
   // which has no unread badge — the helper is a no-op there).
   const withUpdatesBadge = (items: SidebarNavItem[]): SidebarNavItem[] =>
-    items.map((item) => item.href === "/updates"
-      ? { ...item, title: updatesUnread > 0 ? "อัปเดตใหม่" : "อัปเดต", badge: updatesUnread }
-      : item);
+    items.map((item) => {
+      if (item.href === "/updates") {
+        return { ...item, title: updatesUnread > 0 ? "อัปเดตใหม่" : "อัปเดต", badge: updatesUnread };
+      }
+      if (item.href === "/styles" && styleDropsUnread > 0) {
+        return { ...item, badge: styleDropsUnread };
+      }
+      return item;
+    });
 
   const internalItemsOnly = (items: SidebarNavItem[]) =>
     items

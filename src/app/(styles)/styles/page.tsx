@@ -6,6 +6,7 @@ import {
   STYLE_TECHNIQUE_TAGS,
 } from "@/lib/style-community-contract";
 import { listStyleCommunityCatalog } from "@/lib/style-community.server";
+import { listPublicStyleRequests } from "@/lib/style-community-retention.server";
 import {
   pickWhitelistedEnum,
   resolveOptionalStyleViewerUserId,
@@ -54,14 +55,18 @@ export default async function StylesCommunityPage({
   const accessTier = pickWhitelistedEnum(singleParam("accessTier"), STYLE_ACCESS_TIERS);
   const search = singleParam("q") ?? "";
 
-  const { items, viewer } = await listStyleCommunityCatalog({
-    userId,
-    modeTab: "all_new",
-  });
+  const [{ items, viewer }, initialRequests] = await Promise.all([
+    listStyleCommunityCatalog({
+      userId,
+      modeTab: "all_new",
+    }),
+    listPublicStyleRequests({ userId }),
+  ]);
 
   return (
     <StyleCommunityHubClient
       initialItems={items}
+      initialRequests={initialRequests}
       viewer={toPublicStyleViewerInfo(viewer)}
       initialFilters={{
         modeTab,
