@@ -1176,7 +1176,7 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     .map(asRecord)
     .filter((seg): seg is Record<string, unknown> => seg !== null && seg.brollEnabled !== false);
 
-  const seenAssets = new Set<string>();
+  const seenAssetSlices = new Map<string, Array<{ start: number; end: number }>>();
   const duplicateAssets = new Set<string>();
   const brollDurationsSec: number[] = [];
   let hasMotionBroll = false;
@@ -1186,8 +1186,10 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     const src = typeof seg.src === "string" ? seg.src : "";
     const provider = typeof seg.provider === "string" ? seg.provider : "";
     const isTimelineAligned = seg.timelineAligned === true;
+    const isMotionSegment =
+      provider === "motion" || src.startsWith("motion://") || asRecord(seg.motionTemplate) !== null;
 
-    if (provider === "motion" || src.startsWith("motion://") || asRecord(seg.motionTemplate) !== null) {
+    if (isMotionSegment) {
       hasMotionBroll = true;
     }
 
@@ -1204,12 +1206,24 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
       });
     }
 
-    // 4b. Repeated asset URLs/IDs (skip timelineAligned presenter cutaways)
-    if (!isTimelineAligned && src) {
+    // 4b. Repeated asset URLs/IDs (skip timelineAligned presenter cutaways, procedural
+    //     motion:// beats which render unique per-beat content, and non-overlapping clipOffset
+    //     slices of the same multi-second footage).
+    const startSec = toFiniteNumber(seg.start);
+    const endSec = toFiniteNumber(seg.end);
+    const segDurSec = startSec !== null && endSec !== null && endSec > startSec ? endSec - startSec : 0;
+    if (!isTimelineAligned && !isMotionSegment && src) {
       const assetKey = normalizeBrollAssetKey(src);
       if (assetKey) {
-        if (seenAssets.has(assetKey)) {
-          if (!duplicateAssets.has(assetKey)) {
+        const clipOffset = Math.max(0, toFiniteNumber(seg.clipOffset) ?? 0);
+        const sliceStart = clipOffset;
+        const sliceEnd = clipOffset + Math.max(0.05, segDurSec);
+        const priorSlices = seenAssetSlices.get(assetKey);
+        if (priorSlices) {
+          const overlapsPriorSlice = priorSlices.some(
+            (prior) => sliceStart < prior.end - 0.05 && sliceEnd > prior.start + 0.05,
+          );
+          if (overlapsPriorSlice && !duplicateAssets.has(assetKey)) {
             duplicateAssets.add(assetKey);
             defects.push({
               code: "broll_repeated_asset",
@@ -1219,15 +1233,14 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
               detail: "repeated B-roll asset detected across segments",
             });
           }
+          priorSlices.push({ start: sliceStart, end: sliceEnd });
         } else {
-          seenAssets.add(assetKey);
+          seenAssetSlices.set(assetKey, [{ start: sliceStart, end: sliceEnd }]);
         }
       }
     }
 
     // 4c. Pacing outside 2.5–4.5s/shot target
-    const startSec = toFiniteNumber(seg.start);
-    const endSec = toFiniteNumber(seg.end);
     if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned) {
       const durSec = Math.round((endSec - startSec) * 100) / 100;
       brollDurationsSec.push(durSec);

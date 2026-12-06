@@ -450,6 +450,12 @@ interface CollectedAuditData {
   loanwordStore: LoanwordStore | null;
 }
 
+function toOptionalFiniteNumber(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
 function parseMaybeJsonObject(value: unknown): Record<string, unknown> | null {
   if (!value) return null;
   if (typeof value === "object" && !Array.isArray(value)) {
@@ -601,8 +607,8 @@ function collectFromSqlRunner(
       Number.isFinite(fps) && fps > 0 && Number.isFinite(speechFrames) && speechFrames > 0
         ? Math.round((speechFrames / fps) * 1000)
         : null;
-    const fontSize = Number(r.fontSizeOverride);
-    const posY = Number(r.positionY);
+    const fontSize = toOptionalFiniteNumber(r.fontSizeOverride);
+    const posY = toOptionalFiniteNumber(r.positionY);
 
     const existing = renderMergedByKey.get(key) ?? {
       rawId: key,
@@ -616,10 +622,10 @@ function collectFromSqlRunner(
     if (shortCfg && !existing.shortConfig) existing.shortConfig = shortCfg;
     if (subCfg && !existing.subtitleConfig) existing.subtitleConfig = subCfg;
     if (computedAudioMs && !existing.audioDurationMs) existing.audioDurationMs = computedAudioMs;
-    if (Number.isFinite(fontSize) && fontSize > 0 && !existing.subtitleSize) {
+    if (fontSize !== null && fontSize > 0 && !existing.subtitleSize) {
       existing.subtitleSize = fontSize;
     }
-    if (Number.isFinite(posY) && existing.subtitleVerticalPos == null) {
+    if (posY !== null && posY >= 0 && posY <= 100 && existing.subtitleVerticalPos == null) {
       existing.subtitleVerticalPos = posY;
     }
     if (!existing.localVideoPath) {
@@ -653,15 +659,15 @@ function collectFromSqlRunner(
     const config = parseMaybeJsonObject(r.previewConfigJson) ?? parseMaybeJsonObject(r.evidenceConfigJson);
     if (!id || !config || seenIds.has(id) || isSyntheticAuditJobId(id)) continue;
     seenIds.add(id);
-    const audioMs = Number(r.previewAudioDurationMs ?? r.evidenceAudioDurationMs);
-    const subSize = Number(r.subtitleSize);
-    const subPos = Number(r.subtitleVerticalPos);
+    const audioMs = toOptionalFiniteNumber(r.previewAudioDurationMs ?? r.evidenceAudioDurationMs);
+    const subSize = toOptionalFiniteNumber(r.subtitleSize);
+    const subPos = toOptionalFiniteNumber(r.subtitleVerticalPos);
     clipSamples.push({
       rawId: id,
       subtitleCardMode: typeof r.subtitleCardLen === "string" ? r.subtitleCardLen : null,
-      subtitleSize: Number.isFinite(subSize) && subSize > 0 ? subSize : null,
-      subtitleVerticalPos: Number.isFinite(subPos) ? subPos : null,
-      audioDurationMs: Number.isFinite(audioMs) && audioMs > 0 ? audioMs : null,
+      subtitleSize: subSize !== null && subSize > 0 ? subSize : null,
+      subtitleVerticalPos: subPos !== null && subPos >= 0 && subPos <= 100 ? subPos : null,
+      audioDurationMs: audioMs !== null && audioMs > 0 ? audioMs : null,
       renderConfig: config,
       localVideoPath: resolveLocalMediaPath(r.videoUrl),
     });

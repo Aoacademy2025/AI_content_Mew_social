@@ -355,9 +355,18 @@ export async function POST(req: Request) {
     const headlineDurationMs = Number.isFinite(headlineDurationFrames) && headlineDurationFrames > 0
       ? (headlineDurationFrames / headlineFps) * 1_000
       : 60_000;
+    const firstPopupTopPercent = Array.isArray(headlineSourceConfig?.keywordPopups)
+      ? Number((headlineSourceConfig.keywordPopups[0] as { topPercent?: unknown } | undefined)?.topPercent)
+      : NaN;
+    const headlineSubtitleVerticalPos =
+      Number.isFinite(firstPopupTopPercent) && firstPopupTopPercent >= 0 && firstPopupTopPercent <= 100
+        ? firstPopupTopPercent
+        : typeof positionY === "number" && Number.isFinite(positionY) && positionY >= 0 && positionY <= 100
+          ? positionY
+          : undefined;
     const normalizedHeadlineHook = rawHeadlineHook === undefined
       ? null
-      : normalizeHeadlineHook(rawHeadlineHook, headlineDurationMs);
+      : normalizeHeadlineHook(rawHeadlineHook, headlineDurationMs, headlineSubtitleVerticalPos);
     if (rawHeadlineHook !== undefined && !normalizedHeadlineHook) {
       return NextResponse.json({ error: "invalid_headline_hook" }, { status: 400 });
     }

@@ -174,7 +174,12 @@ export function parseStoryFilmEditorialConfig(
     : legacyStyle === "bold"
       ? "classic-yellow"
       : undefined;
-  const parsedHeadlineHook = normalizeHeadlineHook(input.headlineHook, durationMs)
+  const subtitlePosition = oneOf(STORY_FILM_SUBTITLE_POSITIONS, input.subtitlePosition, "bottom");
+  const parsedHeadlineHook = normalizeHeadlineHook(
+    input.headlineHook,
+    durationMs,
+    POSITION_TOP_PERCENT[subtitlePosition],
+  )
     ?? { ...DEFAULT_STORY_FILM_EDITORIAL_CONFIG.headlineHook };
   const headlineHook = {
     ...parsedHeadlineHook,
@@ -189,7 +194,7 @@ export function parseStoryFilmEditorialConfig(
       "stroke",
     ),
     subtitleTextEffect: oneOf(STORY_FILM_SUBTITLE_EFFECTS, input.subtitleTextEffect, "pop"),
-    subtitlePosition: oneOf(STORY_FILM_SUBTITLE_POSITIONS, input.subtitlePosition, "bottom"),
+    subtitlePosition,
     subtitleFontFamily: oneOf(STORY_FILM_SUBTITLE_FONTS, input.subtitleFontFamily, "Kanit"),
     subtitleFontSize: subtitleFontSize(input.subtitleFontSize),
     subtitleFontWeight: subtitleFontWeight(input.subtitleFontWeight),
@@ -222,7 +227,11 @@ export function validateStoryFilmEditorialConfig(
   if (!input.headlineHook || typeof input.headlineHook !== "object" || Array.isArray(input.headlineHook)) throw new Error("headlineHook ไม่ถูกต้อง");
   const rawHeadline = input.headlineHook as Record<string, unknown>;
   if (typeof rawHeadline.enabled !== "boolean") throw new Error("กรุณาระบุว่าจะใส่ Headline หรือไม่");
-  const normalizedHeadline = normalizeHeadlineHook(rawHeadline, durationMs);
+  const normalizedHeadline = normalizeHeadlineHook(
+    rawHeadline,
+    durationMs,
+    POSITION_TOP_PERCENT[input.subtitlePosition as StoryFilmSubtitlePosition],
+  );
   if (!normalizedHeadline || (rawHeadline.enabled === true && !normalizedHeadline.headline)) throw new Error("Headline ที่เปิดใช้ต้องมีข้อความ");
   if (!Array.isArray(input.textOverlays) || input.textOverlays.length > 60) throw new Error("textOverlays ต้องเป็นรายการไม่เกิน 60 ฉาก");
   const normalized = parseStoryFilmEditorialConfig(value, durationMs);
