@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { seedFoundingStyleCommunity } from "../src/lib/style-community-seed";
 
 const prisma = new PrismaClient();
 
@@ -167,6 +168,7 @@ async function main() {
     }),
   ]);
 
+  const styleSeed = await seedFoundingStyleCommunity(prisma);
   console.log("Seeding finished.");
   console.log(`Created users:`);
   console.log(`  - Admin: ${admin.email} (password: admin123)`);
@@ -174,6 +176,7 @@ async function main() {
   console.log(`  - PRO User: ${proUser.email} (password: password123)`);
   console.log(`Created ${styles.length} styles`);
   console.log(`Created ${contents.length} contents`);
+  console.log(`Seeded Style Community Founding Batch (${styleSeed.batchId}): +${styleSeed.insertedCount} items`);
 }
 
 main()

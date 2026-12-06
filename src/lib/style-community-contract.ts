@@ -1,0 +1,706 @@
+import { z } from "zod";
+import { VISUAL_FORMAT_IDS, type ActiveVisualFormatId } from "@/lib/brand-visual-system";
+import { TREATMENT_PRESET_IDS } from "@/lib/brand-treatment-catalog";
+import { BROLL_TRANSITIONS } from "@/lib/broll-window-style";
+import {
+  normalizeHeadlineStylePresetConfig,
+  normalizeSubtitleStylePresetConfig,
+  type HeadlineStylePresetConfig,
+  type SubtitleStylePresetConfig,
+} from "@/lib/editor-style-preset-contract";
+import { HEADLINE_HOOK_PRESETS, type HeadlineHookPreset } from "@/lib/headline-hook";
+import { normalizeHexColor } from "@/lib/hex-color";
+import type { LogoOverlayConfig } from "@/lib/logo-overlay";
+import {
+  MOTION_TEMPLATE_IDS,
+  normalizeMotionTemplateConfig,
+  type MotionTemplateConfig,
+  type MotionTemplateId,
+} from "@/lib/motion-broll-catalog";
+import {
+  ACTIVE_STYLE_PACK_IDS,
+  MUSIC_MOODS,
+  type ActiveStylePackId,
+  type MusicMood,
+  type PacingLevel,
+  type StockMood,
+  type StoryDirectorPackRecipe,
+  type StylePackTreatmentId,
+} from "@/lib/style-pack-catalog";
+import { SFX_MODES, type SfxMode } from "@/lib/transition-sfx";
+
+/**
+ * Pure domain contract for คลังสไตล์ตัดต่อ (Style Community) — zero I/O.
+ * Shared across Web UI, Editor V2, Server DB repository, and Public/Team MCP.
+ */
+
+export const STYLE_COMMUNITY_KINDS = ["clip_style", "motion_insert"] as const;
+export type StyleCommunityKind = (typeof STYLE_COMMUNITY_KINDS)[number];
+
+export const STYLE_COMMUNITY_SUBKINDS = [
+  "faceless",
+  "real_person",
+  "avatar",
+  "motion_broll",
+  "stat_card",
+  "headline_hook",
+  "subtitle_style",
+] as const;
+export type StyleCommunitySubKind = (typeof STYLE_COMMUNITY_SUBKINDS)[number];
+
+export const STYLE_COMMUNITY_STATUSES = ["draft", "published", "archived"] as const;
+export type StyleCommunityStatus = (typeof STYLE_COMMUNITY_STATUSES)[number];
+
+export const STYLE_ACCESS_TIERS = ["FREE", "PRO"] as const;
+export type StyleAccessTier = (typeof STYLE_ACCESS_TIERS)[number];
+
+export const STYLE_RESOURCE_BADGES = [
+  "zero_extra_credit",
+  "uses_ai_image_credits",
+  "uses_uploaded_talking_clip",
+  "uses_heygen_avatar",
+] as const;
+export type StyleResourceBadge = (typeof STYLE_RESOURCE_BADGES)[number];
+
+export const STYLE_RESOURCE_BADGE_LABELS: Record<StyleResourceBadge, string> = {
+  zero_extra_credit: "ไม่เสียเครดิตเพิ่ม",
+  uses_ai_image_credits: "ใช้เครดิตภาพ AI",
+  uses_uploaded_talking_clip: "ใช้คลิปพูดตัวเอง",
+  uses_heygen_avatar: "ใช้ HeyGen Avatar",
+};
+
+export const STYLE_PRESENTATION_MODES = ["faceless", "real_person", "avatar", "any"] as const;
+export type StylePresentationMode = (typeof STYLE_PRESENTATION_MODES)[number];
+
+export const STYLE_TECHNIQUE_TAGS = [
+  "motion_broll",
+  "ai_2d_3d",
+  "stock_video",
+  "insert_overlay",
+] as const;
+export type StyleTechniqueTag = (typeof STYLE_TECHNIQUE_TAGS)[number];
+
+export const STYLE_CONTENT_CATEGORIES = [
+  "history_story",
+  "knowledge_business",
+  "news_trend",
+  "review_commerce",
+  "horror_crime",
+  "vlog_lifestyle",
+] as const;
+export type StyleContentCategory = (typeof STYLE_CONTENT_CATEGORIES)[number];
+
+export const STYLE_NARRATIVE_STRUCTURES = [
+  "comparison",
+  "numbered_list",
+  "chronological_story",
+  "stat_heavy",
+  "problem_solution",
+  "news_brief",
+  "showcase_montage",
+] as const;
+export type StyleNarrativeStructure = (typeof STYLE_NARRATIVE_STRUCTURES)[number];
+
+export const CLIP_STYLE_BROLL_STRATEGIES = [
+  "stock",
+  "auto_mix",
+  "ai_image",
+  "motion_heavy",
+  "cutaway",
+] as const;
+export type ClipStyleBrollStrategy = (typeof CLIP_STYLE_BROLL_STRATEGIES)[number];
+
+const STYLE_PACK_TREATMENT_IDS = [
+  ...TREATMENT_PRESET_IDS,
+  "dark-story-true-crime",
+  "political-commentary",
+  "mystery-unexplained",
+  "dharma-storytelling",
+  "stoic-motivation",
+] as const;
+
+const hexColorSchema = z.string().transform((value, ctx) => {
+  const normalized = normalizeHexColor(value);
+  if (!normalized) {
+    ctx.addIssue({ code: "custom", message: "Expected 6-digit HEX color" });
+    return z.NEVER;
+  }
+  return normalized;
+});
+
+const slugSchema = z.string().trim().min(2).max(96).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+
+export const styleFitTagsSchema = z.object({
+  topics: z.array(z.string().trim().min(1).max(60)).min(1).max(20),
+  narrativeStructures: z.array(z.enum(STYLE_NARRATIVE_STRUCTURES)).min(1).max(6),
+  moods: z.array(z.string().trim().min(1).max(40)).min(1).max(10),
+  recommendedDurationSec: z.tuple([
+    z.number().int().min(1).max(600),
+    z.number().int().min(1).max(600),
+  ]).refine(([min, max]) => min <= max, { message: "min duration must be <= max duration" }),
+  hasNumbersOrStats: z.boolean(),
+});
+export type StyleFitTags = z.infer<typeof styleFitTagsSchema>;
+
+export const styleAnatomyBeatSchema = z.object({
+  atSec: z.number().min(0).max(600),
+  label: z.string().trim().min(1).max(120),
+  whyItWorks: z.string().trim().min(1).max(280),
+  linkedInsertSlug: slugSchema.optional(),
+});
+export type StyleAnatomyBeat = z.infer<typeof styleAnatomyBeatSchema>;
+
+export const starterScriptBlueprintSchema = z.object({
+  sampleTopic: z.string().trim().min(1).max(140),
+  sampleScript: z.string().trim().min(1).max(5000).refine(
+    (text) => !text.split("\n").some((line) => line.trim().length === 0),
+    { message: "Starter sampleScript must not contain blank lines (1 line = 1 Segment)" },
+  ),
+  structureGuide: z.string().trim().min(1).max(500),
+  cueNotes: z.array(z.string().trim().min(1).max(160)).min(1).max(8),
+});
+export type StarterScriptBlueprint = z.infer<typeof starterScriptBlueprintSchema>;
+
+export const stockMoodSchema = z.object({
+  queryToken: z.string().trim().min(1).max(40),
+  positive: z.array(z.string().trim().min(1).max(80)).min(1).max(20),
+  avoid: z.array(z.string().trim().min(1).max(80)).max(20),
+  direction: z.string().trim().min(1).max(240),
+  fallbackQueries: z.array(z.string().trim().min(1).max(80)).min(1).max(12),
+});
+
+const storyDirectorRecipeSchema = z.object({
+  beatSync: z.boolean(),
+  defaultBpm: z.number().int().min(60).max(200),
+  keepColdOpenAudio: z.boolean(),
+  heroFreezeIntro: z.boolean(),
+  chapterPills: z.boolean(),
+  checklistPop: z.boolean(),
+  slowMoPeakShot: z.boolean(),
+  blooperTail: z.boolean(),
+  dualTikTokExportDefault: z.boolean(),
+});
+
+const subtitleConfigSchema = z.custom<SubtitleStylePresetConfig>(
+  (value) => normalizeSubtitleStylePresetConfig(value) !== null,
+  { message: "Invalid subtitle preset configuration" },
+).transform((value) => normalizeSubtitleStylePresetConfig(value)!);
+
+const headlineConfigSchema = z.custom<HeadlineStylePresetConfig>(
+  (value) => normalizeHeadlineStylePresetConfig(value) !== null,
+  { message: "Invalid headline hook configuration" },
+).transform((value) => normalizeHeadlineStylePresetConfig(value)!);
+
+const motionTemplateConfigSchema = z.custom<MotionTemplateConfig>(
+  (value) => normalizeMotionTemplateConfig(value) !== null,
+  { message: "Invalid MotionTemplateConfig" },
+).transform((value) => normalizeMotionTemplateConfig(value)!);
+
+export const clipStyleRecipeSchema = z.object({
+  kind: z.literal("clip_style"),
+  presentationMode: z.enum(["faceless", "real_person", "avatar"]),
+  brollStrategy: z.enum(CLIP_STYLE_BROLL_STRATEGIES),
+  stylePackId: z.enum(ACTIVE_STYLE_PACK_IDS).optional(),
+  visualFormatId: z.enum(VISUAL_FORMAT_IDS),
+  treatmentPresetId: z.enum(STYLE_PACK_TREATMENT_IDS),
+  palette: z.tuple([hexColorSchema, hexColorSchema, hexColorSchema]),
+  personality: z.string().trim().min(1).max(160),
+  stockMood: stockMoodSchema,
+  pacing: z.enum(["slow", "normal", "fast"]),
+  musicMood: z.enum(MUSIC_MOODS),
+  subtitle: subtitleConfigSchema,
+  headlineHookPreset: z.enum(HEADLINE_HOOK_PRESETS),
+  highlightKeywords: z.boolean(),
+  statCards: z.boolean(),
+  sfxMode: z.enum(SFX_MODES),
+  punchZoom: z.boolean(),
+  brollTransition: z.enum(BROLL_TRANSITIONS),
+  scriptTone: z.string().trim().min(1).max(300),
+  featuredMotionTemplateIds: z.array(z.enum(MOTION_TEMPLATE_IDS)).max(12),
+  storyDirector: storyDirectorRecipeSchema.optional(),
+});
+export type ClipStyleRecipe = {
+  kind: "clip_style";
+  presentationMode: "faceless" | "real_person" | "avatar";
+  brollStrategy: ClipStyleBrollStrategy;
+  stylePackId?: ActiveStylePackId;
+  visualFormatId: ActiveVisualFormatId;
+  treatmentPresetId: StylePackTreatmentId;
+  palette: [string, string, string];
+  personality: string;
+  stockMood: StockMood;
+  pacing: PacingLevel;
+  musicMood: MusicMood;
+  subtitle: SubtitleStylePresetConfig;
+  headlineHookPreset: HeadlineHookPreset;
+  highlightKeywords: boolean;
+  statCards: boolean;
+  sfxMode: SfxMode;
+  punchZoom: boolean;
+  brollTransition: (typeof BROLL_TRANSITIONS)[number];
+  scriptTone: string;
+  featuredMotionTemplateIds: MotionTemplateId[];
+  storyDirector?: StoryDirectorPackRecipe;
+};
+
+export const motionInsertRecipeSchema = z.discriminatedUnion("insertKind", [
+  z.object({
+    kind: z.literal("motion_insert"),
+    insertKind: z.literal("motion_broll"),
+    motionTemplate: motionTemplateConfigSchema,
+  }),
+  z.object({
+    kind: z.literal("motion_insert"),
+    insertKind: z.literal("stat_card"),
+    enabled: z.literal(true),
+    accentColor: hexColorSchema,
+    fontFamily: z.string().trim().min(1).max(60),
+  }),
+  z.object({
+    kind: z.literal("motion_insert"),
+    insertKind: z.literal("headline_hook"),
+    headline: headlineConfigSchema,
+  }),
+  z.object({
+    kind: z.literal("motion_insert"),
+    insertKind: z.literal("subtitle_style"),
+    subtitle: subtitleConfigSchema,
+  }),
+]);
+export type MotionInsertRecipe = z.infer<typeof motionInsertRecipeSchema>;
+
+export const styleCommunityRecipeSchema = z.union([
+  clipStyleRecipeSchema,
+  motionInsertRecipeSchema,
+]);
+export type StyleCommunityRecipe = ClipStyleRecipe | MotionInsertRecipe;
+
+export const appliedStyleSnapshotSchema = z.object({
+  schemaVersion: z.literal(1),
+  itemSlug: slugSchema,
+  itemKind: z.enum(STYLE_COMMUNITY_KINDS),
+  version: z.string().trim().min(1).max(32),
+  accessTier: z.enum(STYLE_ACCESS_TIERS),
+  useBrandColorsOverride: z.boolean(),
+  recipe: styleCommunityRecipeSchema,
+  appliedAt: z.string().datetime(),
+});
+export type AppliedStyleSnapshot = {
+  schemaVersion: 1;
+  itemSlug: string;
+  itemKind: StyleCommunityKind;
+  version: string;
+  accessTier: StyleAccessTier;
+  useBrandColorsOverride: boolean;
+  recipe: StyleCommunityRecipe;
+  appliedAt: string;
+};
+
+export function parseAppliedStyleSnapshot(
+  json: string | null | undefined,
+): AppliedStyleSnapshot | null {
+  if (!json) return null;
+  try {
+    const parsed = appliedStyleSnapshotSchema.safeParse(JSON.parse(json));
+    return parsed.success ? (parsed.data as AppliedStyleSnapshot) : null;
+  } catch {
+    return null;
+  }
+}
+
+export const styleCommunitySeedItemSchema = z.object({
+  slug: slugSchema,
+  kind: z.enum(STYLE_COMMUNITY_KINDS),
+  subKind: z.enum(STYLE_COMMUNITY_SUBKINDS),
+  status: z.enum(STYLE_COMMUNITY_STATUSES),
+  version: z.string().trim().min(1).max(32),
+  thaiTitle: z.string().trim().min(1).max(120),
+  tagline: z.string().trim().min(1).max(160),
+  accessTier: z.enum(STYLE_ACCESS_TIERS),
+  resourceBadge: z.enum(STYLE_RESOURCE_BADGES),
+  hasExternalProviderCost: z.boolean(),
+  presentationMode: z.enum(STYLE_PRESENTATION_MODES),
+  techniques: z.array(z.enum(STYLE_TECHNIQUE_TAGS)).min(1).max(4),
+  contentCategories: z.array(z.enum(STYLE_CONTENT_CATEGORIES)).min(1).max(6),
+  fitTags: styleFitTagsSchema,
+  recipe: styleCommunityRecipeSchema,
+  anatomy: z.array(styleAnatomyBeatSchema).min(1).max(12),
+  starterScriptBlueprint: starterScriptBlueprintSchema.nullable(),
+  constituentSlugs: z.array(slugSchema).max(12),
+  previewVideoUrl: z.string().trim().max(500).nullable(),
+  previewPosterUrl: z.string().trim().max(500).nullable(),
+  featured: z.boolean(),
+  sortOrder: z.number().int().min(0).max(100_000),
+}).superRefine((item, ctx) => {
+  if (item.kind !== item.recipe.kind) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["recipe", "kind"],
+      message: `Recipe kind (${item.recipe.kind}) must match item kind (${item.kind})`,
+    });
+  }
+  if (item.accessTier === "FREE" && item.hasExternalProviderCost) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["hasExternalProviderCost"],
+      message: "FREE Style Community items cannot require paid external provider spend",
+    });
+  }
+});
+
+export type StyleCommunitySeedItem = {
+  slug: string;
+  kind: StyleCommunityKind;
+  subKind: StyleCommunitySubKind;
+  status: StyleCommunityStatus;
+  version: string;
+  thaiTitle: string;
+  tagline: string;
+  accessTier: StyleAccessTier;
+  resourceBadge: StyleResourceBadge;
+  hasExternalProviderCost: boolean;
+  presentationMode: StylePresentationMode;
+  techniques: StyleTechniqueTag[];
+  contentCategories: StyleContentCategory[];
+  fitTags: StyleFitTags;
+  recipe: StyleCommunityRecipe;
+  anatomy: StyleAnatomyBeat[];
+  starterScriptBlueprint: StarterScriptBlueprint | null;
+  constituentSlugs: string[];
+  previewVideoUrl: string | null;
+  previewPosterUrl: string | null;
+  featured: boolean;
+  sortOrder: number;
+};
+
+export type StyleCommunityAccessDecision = {
+  canBrowse: boolean;
+  canApply: boolean;
+  reason:
+    | "allowed_free"
+    | "allowed_paid_equivalent"
+    | "allowed_trial_zero_external_cost"
+    | "allowed_internal_team"
+    | "login_required"
+    | "account_suspended"
+    | "locked_pro_preview"
+    | "locked_trial_external_cost"
+    | "item_unavailable";
+  admitsFreeUserToEditor: boolean;
+};
+
+export type PublicStyleCommunitySummary = {
+  id: string;
+  slug: string;
+  kind: StyleCommunityKind;
+  subKind: StyleCommunitySubKind;
+  status: StyleCommunityStatus;
+  version: string;
+  thaiTitle: string;
+  tagline: string;
+  accessTier: StyleAccessTier;
+  resourceBadge: StyleResourceBadge;
+  resourceBadgeLabel: string;
+  hasExternalProviderCost: boolean;
+  presentationMode: StylePresentationMode;
+  techniques: StyleTechniqueTag[];
+  contentCategories: StyleContentCategory[];
+  fitTags: StyleFitTags;
+  previewVideoUrl: string | null;
+  previewPosterUrl: string | null;
+  featured: boolean;
+  sortOrder: number;
+  usageCount: number;
+  batchSlug: string | null;
+  batchTitle: string | null;
+  publishedAt: string | null;
+  bookmarked?: boolean;
+  access?: StyleCommunityAccessDecision;
+};
+
+export type TeamStyleAuthoringMeta = {
+  internalRefUrl: string | null;
+  internalRefNotes: string | null;
+  authorUserId: string | null;
+  publishedByUserId: string | null;
+};
+
+export type PublicStyleCommunityDetail = PublicStyleCommunitySummary & {
+  recipe: StyleCommunityRecipe;
+  anatomy: StyleAnatomyBeat[];
+  starterScriptBlueprint: StarterScriptBlueprint | null;
+  constituentSlugs: string[];
+  teamAuthoringMeta?: TeamStyleAuthoringMeta;
+};
+
+export type RawStyleCommunityRow = {
+  id: string;
+  slug: string;
+  kind: string;
+  subKind: string;
+  status: string;
+  version: string;
+  thaiTitle: string;
+  tagline: string;
+  accessTier: string;
+  resourceBadge: string;
+  hasExternalProviderCost: boolean;
+  presentationMode: string;
+  techniquesJson: string;
+  contentCategoriesJson: string;
+  fitTagsJson: string;
+  recipeJson: string;
+  anatomyJson: string;
+  starterScriptBlueprintJson: string | null;
+  constituentSlugsJson: string;
+  previewVideoUrl: string | null;
+  previewPosterUrl: string | null;
+  internalRefUrl: string | null;
+  internalRefNotes: string | null;
+  featured: boolean;
+  sortOrder: number;
+  usageCount: number;
+  authorUserId: string | null;
+  publishedByUserId: string | null;
+  publishedAt: Date | null;
+  batch?: { slug: string; title: string } | null;
+};
+
+function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function asEnumValue<T extends string>(value: string, allowed: readonly T[], fallback: T): T {
+  return (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
+}
+
+/**
+ * Explicit public summary projection — never spreads raw DB columns, guaranteeing
+ * internalRefUrl / internalRefNotes / internal user ids can never leak publicly.
+ */
+export function toPublicStyleCommunitySummary(
+  row: RawStyleCommunityRow,
+  extra?: { bookmarked?: boolean; access?: StyleCommunityAccessDecision },
+): PublicStyleCommunitySummary {
+  const resourceBadge = asEnumValue(
+    row.resourceBadge,
+    STYLE_RESOURCE_BADGES,
+    "zero_extra_credit",
+  );
+  const parsedFitTags = styleFitTagsSchema.safeParse(safeJsonParse(row.fitTagsJson, null));
+  const fitTags: StyleFitTags = parsedFitTags.success
+    ? parsedFitTags.data
+    : {
+        topics: ["general"],
+        narrativeStructures: ["showcase_montage"],
+        moods: ["clear"],
+        recommendedDurationSec: [30, 60],
+        hasNumbersOrStats: false,
+      };
+  return {
+    id: row.id,
+    slug: row.slug,
+    kind: asEnumValue(row.kind, STYLE_COMMUNITY_KINDS, "clip_style"),
+    subKind: asEnumValue(row.subKind, STYLE_COMMUNITY_SUBKINDS, "faceless"),
+    status: asEnumValue(row.status, STYLE_COMMUNITY_STATUSES, "draft"),
+    version: row.version,
+    thaiTitle: row.thaiTitle,
+    tagline: row.tagline,
+    accessTier: asEnumValue(row.accessTier, STYLE_ACCESS_TIERS, "PRO"),
+    resourceBadge,
+    resourceBadgeLabel: STYLE_RESOURCE_BADGE_LABELS[resourceBadge],
+    hasExternalProviderCost: row.hasExternalProviderCost,
+    presentationMode: asEnumValue(row.presentationMode, STYLE_PRESENTATION_MODES, "faceless"),
+    techniques: safeJsonParse<StyleTechniqueTag[]>(row.techniquesJson, ["stock_video"]),
+    contentCategories: safeJsonParse<StyleContentCategory[]>(
+      row.contentCategoriesJson,
+      ["knowledge_business"],
+    ),
+    fitTags,
+    previewVideoUrl: row.previewVideoUrl ?? null,
+    previewPosterUrl: row.previewPosterUrl ?? null,
+    featured: row.featured,
+    sortOrder: row.sortOrder,
+    usageCount: row.usageCount,
+    batchSlug: row.batch?.slug ?? null,
+    batchTitle: row.batch?.title ?? null,
+    publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+    ...(extra?.bookmarked !== undefined ? { bookmarked: extra.bookmarked } : {}),
+    ...(extra?.access !== undefined ? { access: extra.access } : {}),
+  };
+}
+
+/**
+ * Detail projection. Includes `teamAuthoringMeta` ONLY when `includeInternalMeta === true`.
+ */
+export function toPublicStyleCommunityDetail(
+  row: RawStyleCommunityRow,
+  options?: {
+    includeInternalMeta?: boolean;
+    bookmarked?: boolean;
+    access?: StyleCommunityAccessDecision;
+  },
+): PublicStyleCommunityDetail | null {
+  const recipeParsed = styleCommunityRecipeSchema.safeParse(safeJsonParse(row.recipeJson, null));
+  if (!recipeParsed.success) return null;
+  const anatomyParsed = z
+    .array(styleAnatomyBeatSchema)
+    .safeParse(safeJsonParse(row.anatomyJson, []));
+  const starterParsed = row.starterScriptBlueprintJson
+    ? starterScriptBlueprintSchema.safeParse(safeJsonParse(row.starterScriptBlueprintJson, null))
+    : null;
+
+  const summary = toPublicStyleCommunitySummary(row, {
+    bookmarked: options?.bookmarked,
+    access: options?.access,
+  });
+
+  return {
+    ...summary,
+    recipe: recipeParsed.data as StyleCommunityRecipe,
+    anatomy: anatomyParsed.success ? anatomyParsed.data : [],
+    starterScriptBlueprint: starterParsed?.success ? starterParsed.data : null,
+    constituentSlugs: safeJsonParse<string[]>(row.constituentSlugsJson, []),
+    ...(options?.includeInternalMeta === true
+      ? {
+          teamAuthoringMeta: {
+            internalRefUrl: row.internalRefUrl ?? null,
+            internalRefNotes: row.internalRefNotes ?? null,
+            authorUserId: row.authorUserId ?? null,
+            publishedByUserId: row.publishedByUserId ?? null,
+          },
+        }
+      : {}),
+  };
+}
+
+export type BrandChannelInheritanceInput = {
+  voiceProvider?: string | null;
+  voiceId?: string | null;
+  geminiVoiceStyle?: string | null;
+  logoOverlay?: LogoOverlayConfig | null;
+  brandPalette?: [string, string, string] | null;
+  allowLogoOverlay?: boolean;
+};
+
+export type ResolvedClipStyleProjectDefaults = {
+  presentationMode: "faceless" | "real_person" | "avatar";
+  editorMode: "script" | "upload";
+  useAvatar: boolean;
+  brollSource: "stock" | "automix" | "kie-image";
+  mixPreset: "free" | "recommended" | "full_ai";
+  palette: [string, string, string];
+  subtitle: SubtitleStylePresetConfig;
+  headlineHookPreset: HeadlineHookPreset;
+  highlightKeywords: boolean;
+  statCards: boolean;
+  sfxMode: SfxMode;
+  punchZoom: boolean;
+  brollTransition: (typeof BROLL_TRANSITIONS)[number];
+  pacing: PacingLevel;
+  musicMood: MusicMood;
+  stylePackId?: ActiveStylePackId;
+  motionThemeId?: MotionTemplateConfig["themeId"];
+  voiceProvider?: "gemini" | "elevenlabs" | "omnivoice";
+  voiceId?: string;
+  logoOverlay?: LogoOverlayConfig;
+  useBrandColorsOverride: boolean;
+};
+
+function normalizeValidBrandPalette(
+  palette: [string, string, string] | null | undefined,
+): [string, string, string] | null {
+  if (!palette) return null;
+  const c0 = normalizeHexColor(palette[0]);
+  const c1 = normalizeHexColor(palette[1]);
+  const c2 = normalizeHexColor(palette[2]);
+  return c0 && c1 && c2 ? [c0, c1, c2] : null;
+}
+
+/**
+ * ADR 0069: Preview visual/editorial layers follow the applied Clip Style 100%
+ * unless `snapshot.useBrandColorsOverride === true`. Voice and corner brand mark
+ * inherit from แบรนด์ของฉัน without ever mutating the saved Brand Profile.
+ */
+export function resolveAppliedClipStyleProjectDefaults(input: {
+  snapshot: AppliedStyleSnapshot;
+  brandChannelDefaults?: BrandChannelInheritanceInput | null;
+}): ResolvedClipStyleProjectDefaults {
+  const { snapshot, brandChannelDefaults } = input;
+  if (snapshot.recipe.kind !== "clip_style") {
+    throw new Error("resolveAppliedClipStyleProjectDefaults requires a clip_style recipe");
+  }
+  const recipe = snapshot.recipe;
+  const overrideBrandPalette = snapshot.useBrandColorsOverride
+    ? normalizeValidBrandPalette(brandChannelDefaults?.brandPalette)
+    : null;
+  const effectivePalette: [string, string, string] = overrideBrandPalette ?? [...recipe.palette];
+  const effectiveSubtitle: SubtitleStylePresetConfig = overrideBrandPalette
+    ? { ...recipe.subtitle, accentColor: overrideBrandPalette[1] }
+    : { ...recipe.subtitle };
+
+  const brollSource: "stock" | "automix" | "kie-image" =
+    recipe.brollStrategy === "ai_image"
+      ? "kie-image"
+      : recipe.brollStrategy === "auto_mix"
+        ? "automix"
+        : "stock";
+  const mixPreset: "free" | "recommended" | "full_ai" =
+    recipe.brollStrategy === "ai_image"
+      ? "full_ai"
+      : recipe.brollStrategy === "auto_mix"
+        ? "recommended"
+        : "free";
+
+  const rawProvider = brandChannelDefaults?.voiceProvider?.trim();
+  const voiceProvider =
+    recipe.presentationMode === "faceless"
+    && (rawProvider === "gemini" || rawProvider === "elevenlabs" || rawProvider === "omnivoice")
+      ? rawProvider
+      : undefined;
+  const voiceId =
+    recipe.presentationMode === "faceless"
+    && brandChannelDefaults?.voiceId?.trim()
+      ? brandChannelDefaults.voiceId.trim()
+      : undefined;
+
+  const logoOverlay =
+    brandChannelDefaults?.allowLogoOverlay === true && brandChannelDefaults.logoOverlay
+      ? { ...brandChannelDefaults.logoOverlay }
+      : undefined;
+
+  const firstMotionTheme = recipe.featuredMotionTemplateIds[0]
+    ? normalizeMotionTemplateConfig(undefined, recipe.featuredMotionTemplateIds[0])?.themeId
+    : undefined;
+
+  return {
+    presentationMode: recipe.presentationMode,
+    editorMode: recipe.presentationMode === "real_person" ? "upload" : "script",
+    useAvatar: recipe.presentationMode === "avatar",
+    brollSource,
+    mixPreset,
+    palette: effectivePalette,
+    subtitle: effectiveSubtitle,
+    headlineHookPreset: recipe.headlineHookPreset,
+    highlightKeywords: recipe.highlightKeywords,
+    statCards: recipe.statCards,
+    sfxMode: recipe.sfxMode,
+    punchZoom: recipe.punchZoom,
+    brollTransition: recipe.brollTransition,
+    pacing: recipe.pacing,
+    musicMood: recipe.musicMood,
+    ...(recipe.stylePackId ? { stylePackId: recipe.stylePackId } : {}),
+    ...(firstMotionTheme && recipe.brollStrategy === "motion_heavy"
+      ? { motionThemeId: firstMotionTheme }
+      : {}),
+    ...(voiceProvider ? { voiceProvider } : {}),
+    ...(voiceId ? { voiceId } : {}),
+    ...(logoOverlay ? { logoOverlay } : {}),
+    useBrandColorsOverride: Boolean(overrideBrandPalette),
+  };
+}

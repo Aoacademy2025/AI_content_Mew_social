@@ -124,6 +124,9 @@ model User {
   grantExpiryReminderLogs         GrantExpiryReminderLog[]
   pastDueReminderLogs             PastDueReminderLog[]
   paidActivationReminderLog       PaidActivationReminderLog?
+  styleBookmarks                  StyleBookmark[]
+  styleRequests                   StyleRequest[]
+  styleRequestVotes               StyleRequestVote[]
 }
 
 // Private voice-clone references. The normalized WAV bytes live outside
@@ -543,6 +546,10 @@ model EditorProject {
   // only. Every pin write re-stamps these; clearing a pin clears them.
   brandVisualPinAdmittedCohort String?
   brandVisualPinAdmittedAt     DateTime?
+  appliedStyleSlug             String?
+  appliedStyleVersion          String?
+  appliedStyleSnapshotJson     String?
+  appliedStyleAt               DateTime?
   lastOpenedAt            DateTime?
   createdAt               DateTime                @default(now())
   updatedAt               DateTime                @updatedAt
@@ -561,6 +568,7 @@ model EditorProject {
   @@index([latestVideoId])
   @@index([brandProfileRevisionId])
   @@index([treatmentPresetId, treatmentPresetVersion])
+  @@index([appliedStyleSlug])
 }
 
 // Provider-neutral control plane for one gated Hero Story Film. Generation
@@ -2051,4 +2059,111 @@ model BrollVaultAsset {
 
   @@index([kind, category, active])
   @@index([active, usageCount])
+}
+
+// Thematic release wave grouping Hero-curated Style Community items (ADR 0067).
+model StyleBatch {
+  id              String               @id @default(cuid())
+  slug            String               @unique
+  title           String
+  tagline         String?
+  status          String               @default("draft") // draft | published | archived
+  publishedAt     DateTime?
+  announcedAt     DateTime?
+  createdByUserId String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  items           StyleCommunityItem[]
+
+  @@index([status, publishedAt])
+}
+
+// Public showcase entry in คลังสไตล์ตัดต่อ: whole-clip Clip Style or modular Motion & Insert.
+model StyleCommunityItem {
+  id                         String          @id @default(cuid())
+  slug                       String          @unique
+  kind                       String // clip_style | motion_insert
+  subKind                    String // faceless | real_person | avatar | motion_broll | stat_card | headline_hook | subtitle_style
+  status                     String          @default("draft") // draft | published | archived
+  version                    String          @default("v1.0.0")
+  thaiTitle                  String
+  tagline                    String
+  accessTier                 String          @default("PRO") // FREE | PRO
+  resourceBadge              String // zero_extra_credit | uses_ai_image_credits | uses_uploaded_talking_clip | uses_heygen_avatar
+  hasExternalProviderCost    Boolean         @default(false)
+  presentationMode           String // faceless | real_person | avatar | any
+  techniquesJson             String
+  contentCategoriesJson      String
+  fitTagsJson                String
+  recipeJson                 String
+  anatomyJson                String
+  starterScriptBlueprintJson String?
+  constituentSlugsJson       String          @default("[]")
+  previewVideoUrl            String?
+  previewPosterUrl           String?
+  internalRefUrl             String?
+  internalRefNotes           String?
+  featured                   Boolean         @default(false)
+  sortOrder                  Int             @default(0)
+  usageCount                 Int             @default(0)
+  batchId                    String?
+  batch                      StyleBatch?     @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  authorUserId               String?
+  publishedByUserId          String?
+  publishedAt                DateTime?
+  createdAt                  DateTime        @default(now())
+  updatedAt                  DateTime        @updatedAt
+  bookmarks                  StyleBookmark[]
+  fulfilledRequests          StyleRequest[]
+
+  @@index([status, kind, sortOrder])
+  @@index([status, accessTier, sortOrder])
+  @@index([batchId, sortOrder])
+  @@index([status, usageCount])
+}
+
+model StyleBookmark {
+  id        String             @id @default(cuid())
+  userId    String
+  itemId    String
+  createdAt DateTime           @default(now())
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  item      StyleCommunityItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, itemId])
+  @@index([userId, createdAt])
+}
+
+model StyleRequest {
+  id               String              @id @default(cuid())
+  userId           String
+  title            String
+  description      String?
+  referenceUrl     String?
+  desiredKind      String              @default("clip_style")
+  status           String              @default("pending") // pending | in_progress | published | declined
+  voteCount        Int                 @default(1)
+  fulfilledItemId  String?
+  fulfilledAt      DateTime?
+  votersNotifiedAt DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fulfilledItem    StyleCommunityItem? @relation(fields: [fulfilledItemId], references: [id], onDelete: SetNull)
+  votes            StyleRequestVote[]
+
+  @@index([status, voteCount, createdAt])
+  @@index([userId, createdAt])
+}
+
+model StyleRequestVote {
+  id        String       @id @default(cuid())
+  requestId String
+  userId    String
+  createdAt DateTime     @default(now())
+  request   StyleRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, userId])
+  @@index([userId])
 }
