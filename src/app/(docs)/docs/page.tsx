@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, Sparkles, Film, NotebookPen, Coins } from "lucide-react";
+import { ArrowRight, Sparkles, Film, NotebookPen, Coins, Layers } from "lucide-react";
 import { docsByCategory } from "./_content/registry";
 
 export default function DocsHome() {
@@ -34,14 +34,22 @@ export default function DocsHome() {
           </p>
         </div>
 
-        {/* 3 Quick Jump Shortcuts */}
-        <div className="grid gap-2.5 sm:grid-cols-3 pt-1">
+        {/* 4 Quick Jump Shortcuts */}
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4 pt-1">
           <Link
             href="/docs/getting-started"
             className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-white/10"
             style={{ background: "hsl(0 0% 100% / 0.05)", border: "1px solid hsl(0 0% 100% / 0.10)", color: "var(--ui-text-primary)" }}
           >
             <span className="inline-flex items-center gap-2"><Film className="h-4 w-4 text-violet-300" /> มือใหม่เริ่มใน 3 นาที</span>
+            <ArrowRight className="h-3.5 w-3.5 text-violet-300" />
+          </Link>
+          <Link
+            href="/docs/style-community"
+            className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-white/10"
+            style={{ background: "hsl(0 0% 100% / 0.05)", border: "1px solid hsl(0 0% 100% / 0.10)", color: "var(--ui-text-primary)" }}
+          >
+            <span className="inline-flex items-center gap-2"><Layers className="h-4 w-4 text-violet-300" /> คลังสไตล์พร้อมใช้ (/styles)</span>
             <ArrowRight className="h-3.5 w-3.5 text-violet-300" />
           </Link>
           <Link
@@ -57,7 +65,7 @@ export default function DocsHome() {
             className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-white/10"
             style={{ background: "hsl(0 0% 100% / 0.05)", border: "1px solid hsl(0 0% 100% / 0.10)", color: "var(--ui-text-primary)" }}
           >
-            <span className="inline-flex items-center gap-2"><Coins className="h-4 w-4 text-violet-300" /> โควตานาที & เติมเครดิต</span>
+            <span className="inline-flex items-center gap-2"><Coins className="h-4 w-4 text-violet-300" /> โควตานาที &amp; เติมเครดิต</span>
             <ArrowRight className="h-3.5 w-3.5 text-violet-300" />
           </Link>
         </div>

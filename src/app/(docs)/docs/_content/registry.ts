@@ -2,6 +2,7 @@ import type { DocEntry, DocMeta } from "./types";
 import * as gettingStarted from "./getting-started";
 import * as brandKit from "./brand-kit";
 import * as heroScript from "./hero-script";
+import * as styleCommunity from "./style-community";
 import * as createVideo from "./create-video";
 import * as subtitles from "./subtitles";
 import * as avatar from "./avatar";
@@ -15,6 +16,7 @@ const modules = [
   gettingStarted,
   brandKit,
   heroScript,
+  styleCommunity,
   createVideo,
   subtitles,
   avatar,
