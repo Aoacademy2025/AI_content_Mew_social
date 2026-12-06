@@ -12,6 +12,7 @@ import {
 } from "../lib/subtitle-text-sanitization";
 import {
   expandUnitCompanionIndices,
+  isStandaloneSubtitleFunctionWord,
   mergeNumericAffixTokens,
   selectHighlightedTokenIndices,
 } from "../lib/subtitle-keyword-highlight";
@@ -289,6 +290,7 @@ const UNSPACED_THAI_PREFIX_PARTICLES = new Set([
   "ใน",
   "แต่",
   "และ",
+  "หรือ",
   "ของ",
   "ได้",
   "ไม่",
@@ -370,7 +372,7 @@ function mergeUnspacedThaiParticles(parts: TokenPart[]): TokenPart[] {
   return pass2;
 }
 
-function segmentParts(s: string): TokenPart[] {
+function segmentParts(s: string, mergeParticles = true): TokenPart[] {
   const seg = getSegmenter("th", "word");
   if (seg) {
     const protectedSpans = computeProtectedSpans(s);
@@ -394,7 +396,10 @@ function segmentParts(s: string): TokenPart[] {
         });
       }
     }
-    if (out.length > 0) return mergeUnspacedThaiParticles(mergeNumericAffixTokens(out));
+    if (out.length > 0) {
+      const numericMerged = mergeNumericAffixTokens(out);
+      return mergeParticles ? mergeUnspacedThaiParticles(numericMerged) : numericMerged;
+    }
   }
 
   const pieces = s.match(/\s+|[\p{L}\p{M}\p{N}]+|[^\s\p{L}\p{M}\p{N}]+/gu) ?? [];
@@ -447,18 +452,19 @@ export function resolveSubtitleFontSize(
 const tokenLinesCache = new Map<string, TokenLine[]>();
 const TOKEN_LINES_CACHE_MAX = 256;
 
-function tokenLines(text: string): TokenLine[] {
+function tokenLines(text: string, mergeParticles = true): TokenLine[] {
   ensureSegmentedCacheFresh();
-  const cached = tokenLinesCache.get(text);
+  const cacheKey = `${mergeParticles ? "m" : "h"}:${text}`;
+  const cached = tokenLinesCache.get(cacheKey);
   if (cached) return cached;
   const result = splitManualLines(text).map((line) => ({
-    parts: segmentParts(line),
+    parts: segmentParts(line, mergeParticles),
   }));
   if (tokenLinesCache.size >= TOKEN_LINES_CACHE_MAX) {
     const oldest = tokenLinesCache.keys().next().value; // Map preserves insertion order
     if (oldest !== undefined) tokenLinesCache.delete(oldest);
   }
-  tokenLinesCache.set(text, result);
+  tokenLinesCache.set(cacheKey, result);
   return result;
 }
 
@@ -471,14 +477,13 @@ export interface RelativeWordTiming {
   endFrame: number;
 }
 
-function activeTokenIndex(
-  lines: TokenLine[],
+function computeRawActiveTokenIndex(
+  tokens: TokenPart[],
   frame: number,
   captionDurFrames: number,
   numericMinActiveFrames = 0,
   wordTimings?: readonly RelativeWordTiming[],
 ): number {
-  const tokens = lines.flatMap((line) => line.parts).filter((part) => part.isWordLike);
   if (tokens.length === 0) return -1;
 
   // Frame-accurate word sync when ASR / TTS word timestamps are available.
@@ -565,6 +570,35 @@ function activeTokenIndex(
   const progress = captionDurFrames > 0 ? frame / captionDurFrames : 1;
   const activeIdx = cumulative.findIndex(c => progress < c);
   return activeIdx === -1 ? tokens.length - 1 : activeIdx;
+}
+
+function activeTokenIndex(
+  lines: TokenLine[],
+  frame: number,
+  captionDurFrames: number,
+  numericMinActiveFrames = 0,
+  wordTimings?: readonly RelativeWordTiming[],
+): number {
+  const tokens = lines.flatMap((line) => line.parts).filter((part) => part.isWordLike);
+  const rawIdx = computeRawActiveTokenIndex(
+    tokens,
+    frame,
+    captionDurFrames,
+    numericMinActiveFrames,
+    wordTimings,
+  );
+  if (rawIdx < 0) return rawIdx;
+  if (tokens.length > 1 && isStandaloneSubtitleFunctionWord(tokens[rawIdx]?.text ?? "")) {
+    const nextIdx = rawIdx + 1;
+    if (nextIdx < tokens.length && !isStandaloneSubtitleFunctionWord(tokens[nextIdx]!.text)) {
+      return nextIdx;
+    }
+    const prevIdx = rawIdx - 1;
+    if (prevIdx >= 0 && !isStandaloneSubtitleFunctionWord(tokens[prevIdx]!.text)) {
+      return prevIdx;
+    }
+  }
+  return rawIdx;
 }
 
 export interface SubtitleDecorationOptions {
@@ -887,7 +921,8 @@ export function renderSubtitle(
   // EP5 #2: Auto-highlight 1–2 salient keywords/numbers per card with accentColor.
   const renderContent = (cardTextColor = color): React.ReactNode => {
     if (!decorations.highlightKeywords) return text;
-    const lines = tokenLines(text);
+    // Keep conjunctions/particles separate so keyword highlighting never colors adjacent "และ"/"หรือ"/"ที่".
+    const lines = tokenLines(text, false);
     const allParts = lines.flatMap((line) => line.parts);
     const baseHighlighted = selectHighlightedTokenIndices(allParts, 2);
     const highlighted = expandUnitCompanionIndices(allParts, baseHighlighted);

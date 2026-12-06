@@ -149,9 +149,16 @@ export function StyleCommunityCard({
         {/* Bottom gradient + real usage counter & mode pill */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-2.5 pb-2.5 pt-8">
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-white/90">
-            <span className="rounded-md bg-white/15 px-1.5 py-0.5 font-medium backdrop-blur-sm">
-              {PRESENTATION_MODE_LABELS[item.presentationMode]}
-            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="rounded-md bg-white/15 px-1.5 py-0.5 font-medium backdrop-blur-sm">
+                {PRESENTATION_MODE_LABELS[item.presentationMode]}
+              </span>
+              {item.subKind === "motion_broll" ? (
+                <span className="rounded-md bg-emerald-500/25 px-1.5 py-0.5 font-semibold text-emerald-200 backdrop-blur-sm">
+                  Motion 60fps
+                </span>
+              ) : null}
+            </div>
             {item.usageCount > 0 ? (
               <span className="inline-flex items-center gap-1 rounded-md bg-black/60 px-1.5 py-0.5 text-white/85">
                 <Users className="h-2.5 w-2.5 text-[#C4B5FD]" />

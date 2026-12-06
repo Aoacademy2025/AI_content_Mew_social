@@ -29,8 +29,10 @@ const THAI_STOP_WORDS = new Set([
   "นะครับ",
   "นะคะ",
   "ที่",
+  "ซึ่ง",
   "และ",
   "หรือ",
+  "หรือไม่",
   "ของ",
   "ใน",
   "การ",
@@ -46,9 +48,19 @@ const THAI_STOP_WORDS = new Set([
   "กัน",
   "ว่า",
   "กับ",
+  "แก่",
+  "ต่อ",
+  "เพื่อ",
+  "โดย",
+  "ตาม",
   "แต่",
   "จาก",
   "ถึง",
+  "ยัง",
+  "เคย",
+  "เพิ่ง",
+  "กำลัง",
+  "เพียง",
   "แล้ว",
   "อยู่",
   "คือ",
@@ -119,6 +131,51 @@ const THAI_STOP_WORDS = new Set([
   "were",
 ]);
 
+const STANDALONE_FUNCTION_WORDS = new Set([
+  "และ",
+  "หรือ",
+  "หรือไม่",
+  "ที่",
+  "ใน",
+  "ของ",
+  "กับ",
+  "แต่",
+  "ว่า",
+  "ให้",
+  "จะ",
+  "ก็",
+  "จาก",
+  "ถึง",
+  "เพื่อ",
+  "โดย",
+  "ตาม",
+  "คือ",
+  "เป็น",
+  "มี",
+  "ได้",
+  "ครับ",
+  "ค่ะ",
+  "คะ",
+  "นะ",
+  "เลย",
+  "ด้วย",
+  "กัน",
+  "การ",
+  "ความ",
+  "the",
+  "and",
+  "or",
+  "to",
+  "of",
+  "in",
+  "for",
+  "with",
+  "a",
+  "an",
+  "is",
+  "are",
+]);
+
 const POWER_WORDS = new Set([
   "ฟรี",
   "ลับ",
@@ -153,9 +210,40 @@ const POWER_WORDS = new Set([
   "มืออาชีพ",
   "สรุป",
   "คุ้ม",
+  "คุ้มค่า",
+  "ประหยัด",
   "ฟรีๆ",
   "สำเร็จ",
+  "ความสำเร็จ",
   "พลาด",
+  "ผิดพลาด",
+  "เปิดโปง",
+  "ความจริง",
+  "เบื้องหลัง",
+  "จุดเปลี่ยน",
+  "หักมุม",
+  "คำสาป",
+  "ปริศนา",
+  "ตำนาน",
+  "อันตราย",
+  "ถูกหลอก",
+  "โกง",
+  "เจ๊ง",
+  "รอด",
+  "ตัวท็อป",
+  "แกะกล่อง",
+  "ป้ายยา",
+  "ซื้อซ้ำ",
+  "ขายดี",
+  "ปิดการขาย",
+  "เงินแสน",
+  "เงินล้าน",
+  "ดอกเบี้ย",
+  "ทบต้น",
+  "ภาษี",
+  "โบนัส",
+  "หลับลึก",
+  "วินัย",
 ]);
 
 const COMPOUND_POWER_ROOTS = [
@@ -171,6 +259,20 @@ const COMPOUND_POWER_ROOTS = [
   "ความลับ",
   "ไวรัล",
   "ประหยัดเวลา",
+  "เบื้องหลัง",
+  "จุดเปลี่ยน",
+  "หักมุม",
+  "แกะกล่อง",
+  "ป้ายยา",
+  "ซื้อซ้ำ",
+  "ปิดการขาย",
+  "ประหยัด",
+  "เงินแสน",
+  "เงินล้าน",
+  "ดอกเบี้ย",
+  "ทบต้น",
+  "หลับลึก",
+  "ความสำเร็จ",
 ] as const;
 
 const NUMERIC_TOKEN_RE = /[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*(?:%|x|X|เท่า|บาท|วิ|วินาที|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|เดือน|ปี|คน|ข้อ|ขั้นตอน|แอป|คลิก|ซีน|เฟรม|แบบ|ล้าน|แสน|หมื่น|พัน)?|[฿$€¥]\s*[\d\u0E50-\u0E59]+/u;
@@ -184,6 +286,13 @@ function cleanToken(raw: string): string {
     .replace(/[\u2060\u200B\uFEFF]/gu, "")
     .replace(/^[^\p{L}\p{M}\p{N}฿$€¥%]+|[^\p{L}\p{M}\p{N}%]+$/gu, "")
     .trim();
+}
+
+/** True when `rawToken` is a standalone Thai/English conjunction or function particle. */
+export function isStandaloneSubtitleFunctionWord(rawToken: string): boolean {
+  const token = cleanToken(rawToken);
+  if (!token) return false;
+  return STANDALONE_FUNCTION_WORDS.has(token) || STANDALONE_FUNCTION_WORDS.has(token.toLowerCase());
 }
 
 export function scoreSubtitleTokenForHighlight(rawToken: string): number {

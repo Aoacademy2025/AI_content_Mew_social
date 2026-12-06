@@ -101,7 +101,11 @@ export function buildHeroSubtitleOverlayConfig(input: {
       end,
       tag: caption.tag,
       isHighlight: caption.tag === "hook",
-      color: caption.tag === "hook" ? design.accentColor : design.color,
+      color: design.stylePreset === "karaoke-box" || design.highlightKeywords
+        ? design.color
+        : caption.tag === "hook"
+          ? design.accentColor
+          : design.color,
       accentColor: design.accentColor,
       fontWeight: design.fontWeight,
       topPercent: design.positionTopPercent,

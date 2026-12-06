@@ -34,9 +34,11 @@ import { HeadlineHookView } from "../src/remotion/HeadlineHookView";
 import { normalizeHeadlineHook } from "../src/lib/headline-hook";
 import {
   expandUnitCompanionIndices,
+  isStandaloneSubtitleFunctionWord,
   scoreSubtitleTokenForHighlight,
   selectHighlightedTokenIndices,
 } from "../src/lib/subtitle-keyword-highlight";
+import { renderSubEl } from "../src/app/(dashboard)/video-editor/_components/subtitle-renderer";
 import { bgmEnvelopeGainAt, speechSegments } from "../src/lib/background-music";
 import { synthesizeTransitionSfxWavBytes } from "../src/lib/transition-sfx";
 import { getFfmpegPath } from "../src/lib/ffmpeg-path";
@@ -571,6 +573,115 @@ async function main() {
     shortCompSrc.includes("easing: Easing.linear")
       && shortCompSrc.includes("MAX_LOOP_CROSSFADE_FRAMES")
       && !shortCompSrc.includes("Easing.inOut(Easing.sin)"),
+  );
+
+  // Hook cards with highlightKeywords enabled keep base textColor so keywords pop cleanly
+  const hookOverlayWithHighlight = buildHeroSubtitleOverlayConfig({
+    baseVideoUrl: "/api/renders/test.mp4",
+    captions: [{ text: "แกะกล่องและป้ายยาใน 2 นาที", startMs: 0, endMs: 2500, tag: "hook" }],
+    durationMs: 2500,
+    fps: 30,
+    design: {
+      fontFamily: "Kanit",
+      positionTopPercent: 78,
+      fontSize: 64,
+      fontWeight: 900,
+      color: "#FFFFFF",
+      accentColor: "#F43F5E",
+      stylePreset: "box-rounded",
+      textEffect: "pop",
+      highlightKeywords: true,
+    },
+  });
+  check(
+    "buildHeroSubtitleOverlayConfig keeps base textColor on hook cards when highlightKeywords=true",
+    hookOverlayWithHighlight.keywordPopups[0]?.color === "#FFFFFF",
+    hookOverlayWithHighlight.keywordPopups[0]?.color,
+  );
+
+  const v2HookWithHighlight = buildV2BurnConfig(
+    "/renders/base.mp4",
+    [{ text: "แกะกล่องและป้ายยาใน 2 นาที", startMs: 0, endMs: 2500, tag: "hook" }],
+    2500,
+    { ...DEFAULT_V2_SUB, textColor: "#FFFFFF", accentColor: "#FFE500", highlightKeywords: true },
+    30,
+    {},
+  );
+  check(
+    "buildV2BurnConfig keeps base textColor on hook cards when highlightKeywords=true",
+    v2HookWithHighlight.keywordPopups[0]?.color === "#FFFFFF",
+    v2HookWithHighlight.keywordPopups[0]?.color,
+  );
+
+  const hookSubPreviewHtml = renderToStaticMarkup(
+    React.createElement(
+      React.Fragment,
+      null,
+      renderSubEl(
+        "แกะกล่องและป้ายยาใน 2 นาที",
+        "#FFFFFF",
+        "#F43F5E",
+        true,
+        "box-rounded",
+        "Kanit",
+        64,
+        900,
+        1,
+        "pop",
+        -1,
+        60,
+        true,
+        false,
+        2,
+        true,
+      ),
+    ),
+  );
+  const highlightedMatches = Array.from(
+    hookSubPreviewHtml.matchAll(/data-keyword-highlight="true"[^>]*>([^<]+)</g),
+  ).map((m) => m[1].replace(/[\u2060\u200B\uFEFF]/gu, "").trim());
+  check(
+    "renderSubEl on hook card keeps filler particles out of highlighted spans and uses accentColor on salient keywords",
+    highlightedMatches.length >= 1
+      && !highlightedMatches.some((w) => w === "และ" || w === "ใน" || w.startsWith("และ"))
+      && (hookSubPreviewHtml.includes("#F43F5E") || hookSubPreviewHtml.includes("rgb(244, 63, 94)")),
+    JSON.stringify(highlightedMatches),
+  );
+
+  const ungluedHtml = renderToStaticMarkup(
+    React.createElement(
+      React.Fragment,
+      null,
+      renderSubtitle(
+        "ลดต้นทุนและเทคนิคใหม่",
+        "#FFFFFF",
+        64,
+        false,
+        "box-rounded",
+        "Kanit",
+        900,
+        0,
+        60,
+        "pop",
+        "#FFE500",
+        { highlightKeywords: true },
+      ),
+    ),
+  );
+  const ungluedMatches = Array.from(
+    ungluedHtml.matchAll(/data-keyword-highlight="true"[^>]*>([^<]+)</g),
+  ).map((m) => m[1].replace(/[\u2060\u200B\uFEFF]/gu, "").trim());
+  check(
+    "keyword highlight separates 'และ' from adjacent 'เทคนิค'",
+    ungluedMatches.includes("เทคนิค") && !ungluedMatches.some((w) => w.includes("และ")),
+    JSON.stringify(ungluedMatches),
+  );
+  check(
+    "isStandaloneSubtitleFunctionWord catches common Thai/English function words",
+    isStandaloneSubtitleFunctionWord("และ")
+      && isStandaloneSubtitleFunctionWord("หรือ")
+      && isStandaloneSubtitleFunctionWord("and")
+      && !isStandaloneSubtitleFunctionWord("เทคนิค"),
   );
 
   console.log(`\n✅ ALL ${passed} PRODUCTION VIDEO QUALITY UPGRADE CHECKS PASSED`);

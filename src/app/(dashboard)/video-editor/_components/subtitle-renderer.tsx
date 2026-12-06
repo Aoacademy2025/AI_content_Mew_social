@@ -40,7 +40,7 @@ export function renderSubEl(
   // must be budgeted from the 1080-frame size the burn uses, or the preview never breaks
   // where the export does (PR-A review B1).
   const scaledSize = Math.max(1, Math.round(fontSizePx * scale));
-  const effectiveColor = isAccent ? accentColor : color;
+  const effectiveColor = isAccent && !highlightKeywords ? accentColor : color;
   return renderSubtitle(
     text,
     effectiveColor,
