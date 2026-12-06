@@ -86,7 +86,7 @@ check(
 
 check("negative prompt bans logos and watermarks", guarded.negative.includes("logo") && guarded.negative.includes("watermark"));
 check("negative prompt bans multi-panel compositions", guarded.negative.includes("triptych") && guarded.negative.includes("panel borders"));
-check("model registry exposes exactly the allowlisted models", AI_IMAGE_MODELS.length === 4 && AI_IMAGE_MODELS.every((model) => isAiImageModelId(model.id)));
+check("model registry exposes exactly the allowlisted models", AI_IMAGE_MODELS.length === 5 && AI_IMAGE_MODELS.every((model) => isAiImageModelId(model.id)));
 check(
   "Z-Image keeps the official public contract and an explicit isolated custom route",
   AI_IMAGE_MODELS.some((model) => model.id === "z-image-turbo"
@@ -236,8 +236,8 @@ check(
 );
 check(
   "Video Editor submits Hero AI Image as an explicit RunPod product",
-  editorJob.includes('imageEngine: "runpod", imageModel: "z-image-turbo"')
-    && videoJobsRoute.includes('useHeroRunpodImage ? { imageEngine: "runpod", imageModel: "z-image-turbo" }'),
+  editorJob.includes('imageEngine: "runpod", imageModel: "qwen-image-2512"')
+    && videoJobsRoute.includes('useHeroRunpodImage ? { imageEngine: "runpod", imageModel: resolveHeroImageModelId() }'),
 );
 check(
   "Hero video images are durable and idempotent per scene",

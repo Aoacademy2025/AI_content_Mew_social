@@ -4,11 +4,11 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { AiGenerationJob } from "@prisma/client";
 import {
-  AI_IMAGE_MODELS,
   buildArtworkOnlyPrompt,
   dimensionsForAspectRatio,
   isAiImageAspectRatio,
   previewGenerationInput,
+  resolveHeroImageModelDefinition,
   type AiImageAspectRatio,
   type AiImageStyle,
 } from "@/lib/ai-image-policy";
@@ -63,8 +63,11 @@ import { resolveBrandVisualAccessByUserId } from "@/lib/brand-visual-rollout.ser
 import { HERO_IMAGE_DAILY_CAP } from "@/lib/hero-image-rate-limit";
 import { resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
 
-const MODEL = AI_IMAGE_MODELS.find((item) => item.id === "z-image-turbo")!;
 const TERMINAL_PROVIDER = new Set(["FAILED", "TIMED_OUT", "CANCELLED"]);
+
+function activeHeroModel() {
+  return resolveHeroImageModelDefinition();
+}
 
 export class HeroImageGenerationError extends Error {
   constructor(
@@ -89,7 +92,7 @@ export class HeroImageGenerationError extends Error {
 }
 
 export function describeHeroImageOffer() {
-  return describeImageOffer(MODEL);
+  return describeImageOffer(activeHeroModel());
 }
 
 export type HeroImageGenerationResult = {
@@ -102,7 +105,7 @@ export type HeroImageGenerationResult = {
   creditsFromPromotional: number;
   creditsFromPurchased: number;
   provider: "runpod";
-  providerModel: "z-image-turbo";
+  providerModel: string;
   providerRoute: string | null;
   providerJobId: string | null;
   delayTimeMs: number | null;
@@ -127,7 +130,7 @@ function completedResult(job: AiGenerationJob): HeroImageGenerationResult {
     creditsFromPromotional: job.creditsFromPromotional,
     creditsFromPurchased: job.creditsFromPurchased,
     provider: "runpod",
-    providerModel: "z-image-turbo",
+    providerModel: job.providerModel || activeHeroModel().providerModel,
     providerRoute: job.providerRoute,
     providerJobId: job.providerJobId,
     delayTimeMs: job.delayTimeMs,
@@ -318,14 +321,14 @@ async function prepareHeroImageReservation(input: HeroImageGenerationInput) {
     : buildArtworkOnlyPrompt(input.prompt, style);
   const providerSeed = deterministicSeed(input.idempotencyKey);
   const providerPromptHash = createHash("sha256").update(artworkPrompt.positive).digest("hex");
+  const activeModel = activeHeroModel();
   let prepared;
   try {
-    prepared = prepareImageGeneration(MODEL, {
+    prepared = prepareImageGeneration(activeModel, {
       prompt: artworkPrompt.positive,
-      // `MODEL` is `z-image-turbo`, whose `negativePromptDelivery` is `ignored`:
-      // this value is carried as the protocol field and never reaches the model
-      // on either of its routes. Nothing about this frame's content may be
-      // assumed from it — the positive prompt is the only channel in play.
+      // Both `qwen-image-2512` (RunPod public) and `z-image-turbo` declare
+      // `negativePromptDelivery: "ignored"`: this value is carried as the
+      // protocol field and never reaches the model on the public route.
       negativePrompt: artworkPrompt.negative,
       width,
       height,
@@ -348,7 +351,7 @@ async function prepareHeroImageReservation(input: HeroImageGenerationInput) {
   await ensureMonthlyGrant(input.userId);
   const reserved = await createReservedImageJob({
     userId: input.userId,
-    model: MODEL.id,
+    model: activeModel.id,
     inputPreview: previewGenerationInput(artworkPrompt.positive),
     inputJson: JSON.stringify({
       engine: "runpod",

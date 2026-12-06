@@ -20,24 +20,28 @@ import {
 } from "@/lib/managed-stock";
 import {
   hasManagedStockMonthlyBudget,
+  managedCoverrApiKey,
   pruneExpiredStockSearchCache,
   readStockSearchCache,
   recordManagedStockCall,
   recordManagedStockThrottled,
   recordManagedStockUsed,
   resolveManagedStockAccess,
+  takeManagedCoverrToken,
   takeManagedStockToken,
   writeStockSearchCache,
 } from "@/lib/managed-stock.server";
+import { materializeVaultAsset, searchBrollVault } from "@/lib/broll-vault.server";
+import { isHeroImageModelId, resolveHeroImageModelId } from "@/lib/ai-image-policy";
 import { isProviderError, toErrorResponse, type ProviderError } from "@/lib/provider-errors";
 import {
   detectContentProfile,
   normalizeContentProfile,
   type ContentProfile,
 } from "@/lib/broll-profile";
-import { clampedLongSide } from "@/lib/broll-source-quality";
+import { clampedLongSide, parseVisionFocusX, providerQualityRank } from "@/lib/broll-source-quality";
 import { parseLlmRankResponse } from "@/lib/llm-rank-parse";
-import { parseVisionRerankResponse } from "@/lib/vision-rerank-parse";
+import { parseVisionFocusMap, parseVisionRerankResponse } from "@/lib/vision-rerank-parse";
 import {
   specToTerms,
   profileToTerms,
@@ -122,6 +126,9 @@ import {
   type PexelsVideoFile,
   searchPixabay,
   type PixabayVideo,
+  searchCoverr,
+  searchWikimediaVideos,
+  searchNasaVideos,
   applyKenBurns,
   generateKieImageKenBurns,
   KEN_BURNS_DURATION_SEC,
@@ -214,7 +221,7 @@ const HERO_IMAGE_SCENE_RETRY_MAX = readIntEnv(
 const PER_SUBTITLE_DOWNLOAD_LIMIT = readIntEnv("STOCK_PER_SUBTITLE_DOWNLOAD_LIMIT", 36, 6, 120);
 const WINDOW_MODE_DOWNLOAD_LIMIT = readIntEnv("STOCK_WINDOW_DOWNLOAD_LIMIT", 90, 36, 160);
 
-type StockProvider = "pexels" | "pixabay";
+type StockProvider = "pexels" | "pixabay" | "coverr" | "vault" | "wikimedia-video" | "nasa-video";
 
 type FoundVideo = {
   keyword: string;
@@ -230,6 +237,9 @@ type FoundVideo = {
   contentProfile?: ContentProfile;
   selectionReason?: string;
   relevanceScore?: number;
+  isLandscape?: boolean;
+  focusX?: number;
+  vaultAsset?: { id: string; slug: string; kind: "video" | "still"; r2Key: string };
 };
 
 type CandidateVideo = FoundVideo & {
@@ -269,15 +279,20 @@ function slugToTitle(url: string): string {
 // the subject (เหรียญหลุดเฟรมเหลือแต่กำแพงขาว). Pools are deep (up to 80 hits/keyword), so
 // skipping rogue landscape hits beats shipping a broken crop. Resolution caps unchanged
 // (#63 no-4K + HD preference stay — that's the download/normalize-speed protection).
-function pickBestFile(video: PexelsVideo): PexelsVideoFile | null {
+function pickBestFile(video: PexelsVideo, allowLandscape = false): (PexelsVideoFile & { isLandscape?: boolean }) | null {
   const files = video.video_files.filter(f => f.file_type === "video/mp4");
   const under1080 = (f: PexelsVideoFile) => Math.max(f.width, f.height) <= 1920;
   const portrait = files.filter(f => f.height > f.width);
   const hdPortrait = portrait.filter(under1080).find(f => f.quality === "hd")
     ?? portrait.filter(under1080)[0];
-  if (hdPortrait) return hdPortrait;
-  if (portrait[0]) return portrait[0]; // fallback: any portrait even if large
-  return null; // no portrait file → skip this hit (never crop landscape into 9:16)
+  if (hdPortrait) return { ...hdPortrait, isLandscape: false };
+  if (portrait[0]) return { ...portrait[0], isLandscape: false }; // fallback: any portrait even if large
+  if (allowLandscape) {
+    const landscape = files.filter(f => f.width > f.height && under1080(f) && Math.min(f.width, f.height) >= 720);
+    const hdLandscape = landscape.find(f => f.quality === "hd") ?? landscape[0];
+    if (hdLandscape) return { ...hdLandscape, isLandscape: true };
+  }
+  return null;
 }
 
 function cleanupStaleTempFiles(dir: string, prefix: string, maxAgeMs: number): number {
@@ -336,6 +351,13 @@ function orderCandidateIndices(
       const resA = clampedLongSide(candidates[a.index]?.width, candidates[a.index]?.height);
       const resB = clampedLongSide(candidates[b.index]?.width, candidates[b.index]?.height);
       if (resB !== resA) return resB - resA;
+      // Prefer native portrait over landscape smart-crop on equal score/resolution.
+      const landA = candidates[a.index]?.isLandscape ? 1 : 0;
+      const landB = candidates[b.index]?.isLandscape ? 1 : 0;
+      if (landA !== landB) return landA - landB;
+      const provA = providerQualityRank(candidates[a.index]?.provider);
+      const provB = providerQualityRank(candidates[b.index]?.provider);
+      if (provB !== provA) return provB - provA;
       return (candidates[b.index]?.duration ?? 0) - (candidates[a.index]?.duration ?? 0);
     });
 
@@ -945,10 +967,17 @@ async function visionRerankCandidates(
     ? `\nSTRICT VISUAL PREFERENCE: ${preferenceInstruction} Reject options whose people clearly violate this preference.`
     : "";
 
+  const hasAnyLandscapeOption = groupMap.some((g) =>
+    g.candIdxs.some((ci) => candidatesByKeyword[g.ki]?.[ci]?.isLandscape),
+  );
+  const formatLine = hasAnyLandscapeOption
+    ? `Output ONLY a JSON object mapping subtitle keys to either a letter OR {"pick":"B","focusX":0.35} (where focusX is 0.0 left..1.0 right of the main subject when the chosen option is wide/landscape). Use "NONE" only if every option is truly unrelated.`
+    : `Output ONLY a JSON object mapping subtitle keys to a letter, e.g. {"S0":"B","S3":"A"}. Use "NONE" only if every option is truly unrelated.`;
+
   const prompt = `You are a B-roll editor. Images are numbered in the order attached (image#1, image#2, …).
 For EACH subtitle below, look at its option images and pick the letter whose footage VISUALLY matches the subtitle's content best.
 Down-rank footage of: ${terms.avoid.slice(0, 8).join(", ") || "unrelated subjects"}. Visual domain: ${terms.domainLabel}.${preferenceLine}
-Output ONLY a JSON object mapping subtitle keys to a letter, e.g. {"S0":"B","S3":"A"}. Use "NONE" only if every option is truly unrelated.
+${formatLine}
 
 ${promptGroups.join("\n")}`;
 
@@ -956,16 +985,25 @@ ${promptGroups.join("\n")}`;
     llmKey,
     prompt,
     images,
-    Math.max(1536, groupMap.length * 24 + 512),
+    Math.max(1536, groupMap.length * 36 + 512),
     { responseMimeType: "application/json" },
   );
   const parsed = parseVisionRerankResponse(raw);
+  const focusMap = parseVisionFocusMap(raw);
 
   const out = keywords.map(() => -1);
   for (const g of groupMap) {
-    const pick = String(parsed[`S${g.ki}`] ?? "").trim().toUpperCase();
+    const key = `S${g.ki}`;
+    const pick = String(parsed[key] ?? "").trim().toUpperCase();
     const li = pick.charCodeAt(0) - 65;
-    if (pick.length === 1 && li >= 0 && li < g.candIdxs.length) out[g.ki] = g.candIdxs[li];
+    if (pick.length === 1 && li >= 0 && li < g.candIdxs.length) {
+      const chosenIdx = g.candIdxs[li];
+      out[g.ki] = chosenIdx;
+      const chosenCand = candidatesByKeyword[g.ki]?.[chosenIdx];
+      if (chosenCand && focusMap[key] !== undefined) {
+        chosenCand.focusX = parseVisionFocusX(focusMap[key]);
+      }
+    }
   }
   return out;
 }
@@ -1285,8 +1323,9 @@ async function handleFetchStock(req: Request) {
     ? Number(heroProviderAttemptRaw)
     : 0;
 
+  const activeHeroImageModelId = resolveHeroImageModelId();
   // AI Image-to-Video (kie.ai) — private team beta only.
-  if (useHeroRunpodImage && imageModel !== "z-image-turbo") {
+  if (useHeroRunpodImage && !isHeroImageModelId(imageModel)) {
     return NextResponse.json({ error: "Hero AI Image ยังไม่เปิดใช้งานสำหรับบัญชีนี้" }, { status: 403 });
   }
   if (useHeroRunpodImage && !heroVideoJobIdOk) {
@@ -2354,14 +2393,14 @@ async function handleFetchStock(req: Request) {
       ? "image-open-custom-1k"
       : "image-open-fast-1k";
     const heroAiTelemetry = {
-      aiModel: "z-image-turbo",
+      aiModel: activeHeroImageModelId,
       aiCreditCostKey: heroCreditCostKey,
       aiCreditCostPerImage: heroCreditCost,
       aiBillingMode: imageFunding.eligible ? "starter-allowance" : "durable-credits",
       aiChargeImages: true,
       aiUsesManagedKey: true,
       heroImageProvider: "runpod",
-      heroImageModel: "z-image-turbo",
+      heroImageModel: activeHeroImageModelId,
       heroImageRoute: heroOffer.providerRoute,
     } as const;
     const runpodCost = clipsToGenerate > 0 && usesCustomRunpodEndpoint(heroOffer.providerRoute)
@@ -2734,7 +2773,7 @@ async function handleFetchStock(req: Request) {
             videoJobId,
             sceneIndex: sourceIndex,
             aiProvider: "runpod",
-            aiModel: "z-image-turbo",
+            aiModel: activeHeroImageModelId,
             errorCode: code,
             providerErrorCode: providerFailure?.code,
             systemicProviderFailure: providerFailure?.systemic ?? false,
@@ -3379,6 +3418,9 @@ async function handleFetchStock(req: Request) {
     }
   }
 
+  const usedVaultAssetIds = new Set<string>();
+  const coverrApiKey = managedCoverrApiKey();
+
   async function searchCandidatesForQuery(
     query: string,
     keyword: string,
@@ -3386,13 +3428,52 @@ async function handleFetchStock(req: Request) {
     sourceIndex?: number,
   ): Promise<CandidateVideo[]> {
     stockTelemetry.searchQueries++;
+    const subtitleHint = typeof sourceIndex === "number" && Array.isArray(subtitleTexts)
+      ? subtitleTexts[sourceIndex] ?? ""
+      : "";
+
+    const candidates: CandidateVideo[] = [];
+
+    // 1. Hero AI Curated R2 Video Vault (zero external API cost, native 9:16 Thai context)
+    try {
+      const vaultMatches = await searchBrollVault({
+        query,
+        subtitleText: subtitleHint,
+        kind: "video",
+        excludeIds: usedVaultAssetIds,
+        limit: 3,
+      });
+      for (const m of vaultMatches) {
+        candidates.push({
+          keyword,
+          sourceIndex,
+          id: m.numericId,
+          duration: m.asset.durationSec ?? 5,
+          link: `vault://${m.asset.slug}`,
+          width: m.asset.width,
+          height: m.asset.height,
+          title: `${m.asset.titleEn} ${m.asset.tags}`,
+          query,
+          provider: "vault",
+          isLandscape: false,
+          vaultAsset: {
+            id: m.asset.id,
+            slug: m.asset.slug,
+            kind: m.asset.kind,
+            r2Key: m.asset.r2Key,
+          },
+        });
+      }
+    } catch {
+      // Fail open on Vault DB/cache errors
+    }
+
     const { pexelsVideos, pixabayVideos } = await searchStockProvidersForQuery(query, perPage);
     stockTelemetry.pexelsCandidates += pexelsVideos.length;
     stockTelemetry.pixabayCandidates += pixabayVideos.length;
 
-    const candidates: CandidateVideo[] = [];
     for (const v of pexelsVideos) {
-      const file = pickBestFile(v);
+      const file = pickBestFile(v, false);
       if (!file) continue;
       candidates.push({
         keyword,
@@ -3405,6 +3486,7 @@ async function handleFetchStock(req: Request) {
         title: slugToTitle(v.url ?? ""),
         query,
         provider: "pexels",
+        isLandscape: false,
         ...(v.image ? { thumb: v.image } : {}),
       });
     }
@@ -3421,8 +3503,125 @@ async function handleFetchStock(req: Request) {
         title,
         query,
         provider: "pixabay",
+        isLandscape: false,
         ...(pv.thumb ? { thumb: pv.thumb } : {}),
       });
+    }
+
+    // 2. Thin native-portrait pool (< 4 hits) → supplement with Coverr API, Wikimedia/NASA Video,
+    // and Subject-Aware Landscape Smart-Crop HD fallback (unlocks 70-80% of Pexels/Pixabay).
+    if (candidates.length < 4) {
+      if (coverrApiKey && takeManagedCoverrToken()) {
+        try {
+          const coverrHits = await searchCoverr(query, coverrApiKey, 3, 12);
+          for (const cv of coverrHits) {
+            candidates.push({
+              keyword,
+              sourceIndex,
+              id: cv.numericId,
+              duration: cv.duration,
+              link: cv.videoUrl,
+              width: cv.width,
+              height: cv.height,
+              title: cv.tags ? `${cv.title} ${cv.tags}` : cv.title,
+              query,
+              provider: "coverr",
+              isLandscape: !cv.isVertical,
+              ...(cv.thumb ? { thumb: cv.thumb } : {}),
+            });
+          }
+        } catch (err) {
+          console.warn(`[fetch-stock] Coverr search skipped for "${query}":`, err instanceof Error ? err.message : err);
+        }
+      }
+
+      if (NASA_KEYWORDS.test(query)) {
+        try {
+          const nasaHits = await searchNasaVideos(query, 4);
+          for (const nv of nasaHits) {
+            candidates.push({
+              keyword,
+              sourceIndex,
+              id: nv.numericId,
+              duration: nv.duration,
+              link: nv.videoUrl,
+              width: nv.width,
+              height: nv.height,
+              title: nv.title,
+              query,
+              provider: "nasa-video",
+              isLandscape: true,
+              ...(nv.thumb ? { thumb: nv.thumb } : {}),
+            });
+          }
+        } catch {}
+      } else if (WIKIMEDIA_KEYWORDS.test(query)) {
+        try {
+          const wikiHits = await searchWikimediaVideos(query, 3, 6);
+          for (const wv of wikiHits) {
+            candidates.push({
+              keyword,
+              sourceIndex,
+              id: wv.numericId,
+              duration: wv.duration,
+              link: wv.videoUrl,
+              width: wv.width,
+              height: wv.height,
+              title: wv.title,
+              query,
+              provider: "wikimedia-video",
+              isLandscape: Boolean(wv.width && wv.height && wv.width > wv.height),
+              ...(wv.thumb ? { thumb: wv.thumb } : {}),
+            });
+          }
+        } catch {}
+      }
+
+      if (candidates.length < 4 && canUsePexels && (!usesManagedStock || takeManagedStockToken("pexels"))) {
+        try {
+          const pexelsLandscape = await searchPexels(query, pexelsKey!, 3, Math.min(12, perPage), 1, "landscape");
+          for (const v of pexelsLandscape) {
+            const file = pickBestFile(v, true);
+            if (!file) continue;
+            candidates.push({
+              keyword,
+              sourceIndex,
+              id: v.id,
+              duration: v.duration,
+              link: file.link,
+              width: file.width,
+              height: file.height,
+              title: slugToTitle(v.url ?? ""),
+              query,
+              provider: "pexels",
+              isLandscape: Boolean(file.isLandscape),
+              ...(v.image ? { thumb: v.image } : {}),
+            });
+          }
+        } catch {}
+      }
+      if (candidates.length < 4 && canUsePixabay && (!usesManagedStock || takeManagedStockToken("pixabay"))) {
+        try {
+          const pixabayLandscape = await searchPixabay(query, pixabayKey!, 5, Math.min(12, perPage), "horizontal");
+          for (const pv of pixabayLandscape) {
+            const title = pv.tags ? pv.tags.split(",").slice(0, 6).map((t) => t.trim()).join(" ") : query;
+            candidates.push({
+              keyword,
+              sourceIndex,
+              id: pv.id + 9_000_000,
+              duration: pv.duration,
+              link: pv.videoUrl,
+              width: pv.width,
+              height: pv.height,
+              title,
+              query,
+              provider: "pixabay",
+              isLandscape: true,
+              ...(pv.thumb ? { thumb: pv.thumb } : {}),
+            });
+          }
+        } catch {}
+      }
     }
 
     stockTelemetry.searchCandidatesTotal += candidates.length;
@@ -3431,18 +3630,24 @@ async function handleFetchStock(req: Request) {
 
   function addFoundClip(candidate: CandidateVideo, selectionReason: string, relevanceScore = 0): FoundVideo {
     markCandidateUsed(candidate);
+    if (candidate.vaultAsset) usedVaultAssetIds.add(candidate.vaultAsset.id);
     return {
       keyword: candidate.keyword,
       sourceIndex: candidate.sourceIndex,
       id: candidate.id,
       duration: candidate.duration,
       link: candidate.link,
+      width: candidate.width,
+      height: candidate.height,
       title: candidate.title,
       query: candidate.query,
       provider: candidate.provider,
       contentProfile: resolvedContentProfile,
       selectionReason,
       relevanceScore,
+      isLandscape: candidate.isLandscape,
+      focusX: candidate.focusX,
+      vaultAsset: candidate.vaultAsset,
     };
   }
 
@@ -4084,6 +4289,56 @@ async function handleFetchStock(req: Request) {
               ...baseProviderOrder.filter((p) => p !== "pixabay-photo"),
             ]
           : baseProviderOrder;
+        // 0. Hero AI Curated R2 Vault Stills FIRST for Auto Mix photo slots (zero external API cost, Thai-context 9:16)
+        if (kind === "photo") {
+          try {
+            const vaultStillHits = await searchBrollVault({
+              query,
+              subtitleText: subtitleTexts?.[ki] ?? "",
+              kind: "still",
+              excludeIds: usedVaultAssetIds,
+              limit: 1,
+            });
+            const topStill = vaultStillHits[0];
+            if (topStill) {
+              usedVaultAssetIds.add(topStill.asset.id);
+              const id = topStill.numericId;
+              const imageFile = `${imagePrefix}${id}.src.jpg`;
+              const imagePath = path.join(rendersDir, imageFile);
+              const outFile = `${imagePrefix}${id}.mp4`;
+              const outPath = path.join(rendersDir, outFile);
+              const materialized = await materializeVaultAsset(topStill.asset, imagePath);
+              if (materialized) {
+                await applyKenBurns(imagePath, outPath, slotKbDurationSec);
+                if (isValidMp4Path(outPath)) {
+                  stockTelemetry.downloadedCount++;
+                  stockTelemetry.normalizeSkippedCount++;
+                  try { fs.writeFileSync(normalizedMarkerPath(outPath), ""); } catch {}
+                  await retainResult({
+                    keyword: kw,
+                    sourceIndex: ki,
+                    pexelsId: id,
+                    duration: slotKbDurationSec,
+                    videoUrl: `vault://${topStill.asset.slug}`,
+                    localPath: outPath,
+                    localUrl: `/api/stocks/${outFile}`,
+                    imageUrl: `vault://${topStill.asset.slug}`,
+                    imageLocalUrl: `/api/stocks/${imageFile}`,
+                    provider: "vault",
+                    title: topStill.asset.titleTh || topStill.asset.titleEn,
+                    query,
+                    selectionReason: "vault-still",
+                    relevanceScore: topStill.score,
+                  });
+                  return;
+                }
+              }
+            }
+          } catch (err) {
+            console.warn(`[fetch-stock] Auto Mix vault still skipped for "${query}":`, err instanceof Error ? err.message : err);
+          }
+        }
+
         if (kind === "photo") for (const provider of orderedPhotoProviders) {
           if (provider === "unsplash" && !canUseUnsplashFallback) continue;
           if (provider === "pexels-photo" && !canUsePexelsPhotoFallback) continue;
@@ -4317,7 +4572,7 @@ async function handleFetchStock(req: Request) {
               status: success ? "done" : "error",
               mode: "auto-mix-hero",
               provider: "runpod",
-              model: "z-image-turbo",
+              model: activeHeroImageModelId,
               creditCostKey: HERO_AI_IMAGE_CREDIT_COST_KEY,
               creditCostPerImage: heroAutoMixCreditCost,
               aiGenerationJobId: generated?.jobId ?? null,
@@ -4513,17 +4768,33 @@ async function handleFetchStock(req: Request) {
       }
       console.log(`[fetch-stock] downloading: ${outFile}`);
       try {
-        await downloadAndCrop(link, outPath);
+        if (clip.provider === "vault" && clip.vaultAsset) {
+          const ok = await materializeVaultAsset(clip.vaultAsset, outPath);
+          if (!ok) {
+            stockTelemetry.downloadFailCount++;
+            return;
+          }
+        } else {
+          await downloadAndCrop(link, outPath);
+        }
         if (!isValidMp4Path(outPath)) {
           stockTelemetry.downloadFailCount++;
           return;
         }
         stockTelemetry.downloadedCount++;
-        // Verify browser + fast-broll compatibility via metadata probe before re-encoding
-        // (avoids double-encoding ahead of fast-broll-compositor; incompatible clips still
-        // normalize through bounded parallel libx264).
+        // Verify browser + fast-broll compatibility via metadata probe before re-encoding.
+        // Landscape fallback clips skip compatible-skip and run Subject-Aware focal crop into 9:16.
         const freshNormalize = await normalizeForRemotion(outPath, {
-          allowCompatibleSkip: allowCompatibleStockSkip,
+          allowCompatibleSkip: allowCompatibleStockSkip && !clip.isLandscape,
+          ...(clip.isLandscape
+            ? {
+                focusX: clip.focusX ?? 0.5,
+                sourceWidth: clip.width,
+                sourceHeight: clip.height,
+                aspectRatio: "9:16" as const,
+              }
+            : {}),
+          ...(clip.duration > 14 ? { maxDurationSec: 12 } : {}),
         });
         applyNormalizeTelemetry(freshNormalize);
         if (freshNormalize.status === "failed") {

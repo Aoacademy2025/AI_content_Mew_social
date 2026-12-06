@@ -46,6 +46,7 @@ async function main() {
   process.env.AI_STUDIO_IMAGE_ENABLED = "1";
   process.env.CREDITS_LIVE = "1";
   process.env.RUNPOD_API_KEY = "verify-hero-image-price-test-key";
+  process.env.HERO_IMAGE_MODEL_ID = "z-image-turbo";
   process.env.AI_STUDIO_Z_IMAGE_ROUTE = "custom";
   process.env.RUNPOD_IMAGE_Z_IMAGE_ENDPOINT_ID = "verify-hero-image-price-endpoint";
   process.env.RUNPOD_IMAGE_Z_IMAGE_WORKFLOW_PATH = workflowPath;

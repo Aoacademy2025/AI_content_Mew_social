@@ -87,6 +87,26 @@ export function publicZImageProviderInput(input: RunpodImageInput): Record<strin
   };
 }
 
+/**
+ * RunPod Public Qwen-Image T2I (`qwen-image-t2i`, $0.02/image) request builder.
+ * Live-verified on 2026-12-06: accepts `size: "width*height"` (e.g. `"768*1344"`),
+ * returns `output.result` URL and `output.cost: 0.02`.
+ */
+export function publicQwenImageProviderInput(input: RunpodImageInput): Record<string, unknown> {
+  const size = input.width === input.height
+    ? "1024*1024"
+    : input.height > input.width
+      ? input.height / input.width >= 1.6 ? "768*1344" : "1024*1280"
+      : input.width / input.height >= 1.6 ? "1344*768" : "1280*1024";
+  return {
+    prompt: input.prompt,
+    size,
+    seed: input.seed,
+    output_format: "jpeg",
+    enable_safety_checker: true,
+  };
+}
+
 export function firstRunpodImage(result: RunpodJobResponse): RunpodImageOutput {
   if (result.output && result.output.ok === false) {
     const providerError = result.output?.errors?.join("; ") || result.error;

@@ -174,7 +174,7 @@ export default function AiStudioPage() {
   const [submitting, setSubmitting] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [imageEngine, setImageEngine] = useState<ImageEngine>("runpod");
-  const [model, setModel] = useState("z-image-turbo");
+  const [model, setModel] = useState("qwen-image-2512");
   const [style, setStyle] = useState<(typeof IMAGE_STYLES)[number][0]>("photoreal");
   const [aspectRatio, setAspectRatio] = useState<(typeof ASPECTS)[number]>("4:5");
 

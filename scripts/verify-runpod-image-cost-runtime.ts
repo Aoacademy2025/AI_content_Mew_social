@@ -19,6 +19,7 @@ async function main() {
   process.env.HERO_RUNPOD_COST_HARD_LIMIT_BAHT = "1.08";
   process.env.AI_STUDIO_IMAGE_ENABLED = "1";
   process.env.CREDITS_LIVE = "1";
+  process.env.HERO_IMAGE_MODEL_ID = "z-image-turbo";
   process.env.AI_STUDIO_Z_IMAGE_PUBLIC_ENABLED = "1";
   process.env.AI_STUDIO_Z_IMAGE_ROUTE = "public";
 

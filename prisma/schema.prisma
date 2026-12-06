@@ -2023,3 +2023,32 @@ model McpVideoQuote {
   @@index([rootJobId])
   @@index([parentQuoteId, status])
 }
+
+/// Hero AI Curated B-roll Vault stored on Cloudflare R2 (`broll-vault/...`).
+/// Shared, 100%-owned 9:16 Thai-context vertical stills & video clips used by
+/// Auto Mix ahead of external stock APIs (zero per-render egress cost).
+/// Purely additive — safe through `prisma db push`.
+model BrollVaultAsset {
+  id            String   @id @default(cuid())
+  slug          String   @unique
+  kind          String   // "video" | "still"
+  category      String   // "thai-business" | "finance-tech" | "health-clinic" | "skincare-product" | "thai-lifestyle" | "food-cafe" | "thai-drama" | "history-horror-mood"
+  titleEn       String
+  titleTh       String
+  tags          String   // comma-separated bilingual search tags
+  mood          String   @default("neutral") // "bright" | "warm" | "cinematic" | "dark" | "minimal" | "neutral"
+  r2Key         String   @unique
+  thumbR2Key    String
+  width         Int      @default(1080)
+  height        Int      @default(1920)
+  durationSec   Float?   // null for stills; 4.0-10.0 for video
+  sourceModel   String   // e.g. "chatgpt-gpt-image" | "qwen-image-2512" | "ltx-2.5-i2v" | "wan-2.5-i2v"
+  embeddingJson String?  // JSON float[] for optional semantic cosine similarity
+  usageCount    Int      @default(0)
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([kind, category, active])
+  @@index([active, usageCount])
+}

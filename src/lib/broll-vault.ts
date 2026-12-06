@@ -1,0 +1,194 @@
+/**
+ * Pure matching, scoring, and R2 key helpers for Hero AI's Curated B-roll Vault.
+ * Zero I/O — unit-tested directly by `scripts/verify-broll-vault.ts`.
+ */
+
+export type VaultAssetKind = "video" | "still";
+
+export type VaultAssetRecord = {
+  id: string;
+  slug: string;
+  kind: VaultAssetKind;
+  category: string;
+  titleEn: string;
+  titleTh: string;
+  tags: string;
+  mood: string;
+  r2Key: string;
+  thumbR2Key: string;
+  width: number;
+  height: number;
+  durationSec: number | null;
+  sourceModel: string;
+  embeddingJson: string | null;
+  usageCount: number;
+};
+
+export type ScoredVaultMatch = {
+  asset: VaultAssetRecord;
+  score: number;
+  numericId: number;
+};
+
+export const BROLL_VAULT_R2_PREFIX = "broll-vault";
+export const BROLL_VAULT_MIN_SCORE = 0.22;
+
+const SAFE_SLUG = /^[a-z0-9][a-z0-9_-]{1,80}$/;
+
+export function buildVaultR2Keys(input: {
+  kind: VaultAssetKind;
+  category: string;
+  slug: string;
+}): { r2Key: string; thumbR2Key: string } {
+  const cat = input.category.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "general";
+  const slug = input.slug.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "");
+  if (!SAFE_SLUG.test(slug)) {
+    throw new Error(`Invalid vault slug: "${input.slug}"`);
+  }
+  const folder = input.kind === "video" ? "videos" : "stills";
+  const ext = input.kind === "video" ? "mp4" : "jpg";
+  return {
+    r2Key: `${BROLL_VAULT_R2_PREFIX}/${folder}/${cat}/${slug}.${ext}`,
+    thumbR2Key: `${BROLL_VAULT_R2_PREFIX}/thumbs/${cat}/${slug}.webp`,
+  };
+}
+
+export function vaultNumericId(slug: string): number {
+  let hash = 0;
+  for (let i = 0; i < slug.length; i++) {
+    hash = ((hash << 5) - hash + slug.charCodeAt(i)) | 0;
+  }
+  return 70_000_000 + (Math.abs(hash) % 9_000_000);
+}
+
+const EN_STOPWORDS = new Set([
+  "a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "and", "or",
+  "by", "from", "is", "are", "was", "were", "be", "into", "over", "under", "shot",
+  "close", "up", "video", "photo", "image", "vertical", "portrait",
+]);
+
+/** Extract normalized English words and Thai substrings/tags for bilingual matching. */
+export function extractBilingualTerms(text: string): { en: string[]; th: string[] } {
+  const lower = text.toLowerCase();
+  const enMatches = lower.match(/[a-z0-9]{2,}/g) ?? [];
+  const en = Array.from(new Set(enMatches.filter((t) => !EN_STOPWORDS.has(t))));
+
+  // Split Thai chunks by punctuation/spaces so compound tags & phrases match cleanly.
+  const thChunks = lower
+    .split(/[\s,;|/•·()\[\]"'?!.:-]+/)
+    .map((s) => s.trim())
+    .filter((s) => /[\u0E00-\u0E7F]{2,}/.test(s));
+  const th = Array.from(new Set(thChunks));
+  return { en, th };
+}
+
+export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
+}
+
+export function parseEmbedding(raw: string | null | undefined): number[] | null {
+  if (!raw) return null;
+  try {
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    if (!arr.every((v) => typeof v === "number" && Number.isFinite(v))) return null;
+    return arr as number[];
+  } catch {
+    return null;
+  }
+}
+
+export function scoreVaultAssets(input: {
+  assets: readonly VaultAssetRecord[];
+  query: string;
+  subtitleText?: string;
+  kind?: VaultAssetKind;
+  mood?: string;
+  queryEmbedding?: readonly number[] | null;
+  excludeIds?: ReadonlySet<string>;
+  minScore?: number;
+  limit?: number;
+}): ScoredVaultMatch[] {
+  const minScore = input.minScore ?? BROLL_VAULT_MIN_SCORE;
+  const limit = Math.max(1, Math.min(20, input.limit ?? 5));
+  const combinedQuery = `${input.query} ${input.subtitleText ?? ""}`.trim();
+  const queryTerms = extractBilingualTerms(combinedQuery);
+  const queryLower = combinedQuery.toLowerCase();
+  const desiredMood = (input.mood ?? "").trim().toLowerCase();
+
+  const scored: ScoredVaultMatch[] = [];
+  for (const asset of input.assets) {
+    if (input.kind && asset.kind !== input.kind) continue;
+    if (input.excludeIds?.has(asset.id) || input.excludeIds?.has(asset.slug)) continue;
+
+    const tagList = asset.tags
+      .split(",")
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const haystack = `${asset.titleEn} ${asset.titleTh} ${asset.tags} ${asset.category}`.toLowerCase();
+
+    // 1. Lexical & bilingual tag overlap (works with zero external embedding call)
+    let tagHits = 0;
+    for (const tag of tagList) {
+      if (tag.length >= 2 && queryLower.includes(tag)) {
+        tagHits += 1;
+      }
+    }
+    let enHits = 0;
+    for (const tok of queryTerms.en) {
+      if (haystack.includes(tok)) enHits += 1;
+    }
+    let thHits = 0;
+    for (const chunk of queryTerms.th) {
+      if (haystack.includes(chunk)) thHits += 1;
+    }
+
+    const totalQueryUnits = Math.max(1, queryTerms.en.length + queryTerms.th.length);
+    const lexicalCoverage = Math.min(1, (enHits + thHits * 1.4 + tagHits * 1.6) / (totalQueryUnits + 1.5));
+
+    // 2. Optional semantic embedding similarity
+    let semanticScore = 0;
+    if (input.queryEmbedding && input.queryEmbedding.length > 0) {
+      const assetEmbedding = parseEmbedding(asset.embeddingJson);
+      if (assetEmbedding && assetEmbedding.length === input.queryEmbedding.length) {
+        semanticScore = Math.max(0, cosineSimilarity(input.queryEmbedding, assetEmbedding));
+      }
+    }
+
+    let score = semanticScore > 0
+      ? semanticScore * 0.65 + lexicalCoverage * 0.35
+      : lexicalCoverage;
+
+    // 3. Mild mood bonus & LRU diversity penalty so fresh clips rotate naturally
+    if (desiredMood && asset.mood.toLowerCase() === desiredMood) {
+      score += 0.05;
+    }
+    const lruBonus = 0.03 / (1 + Math.max(0, asset.usageCount) * 0.15);
+    score = Math.min(1, score + lruBonus);
+
+    if (score >= minScore) {
+      scored.push({
+        asset,
+        score: Math.round(score * 1000) / 1000,
+        numericId: vaultNumericId(asset.slug),
+      });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.asset.usageCount - b.asset.usageCount;
+  });
+
+  return scored.slice(0, limit);
+}

@@ -498,7 +498,7 @@ export function useV2Job(p: V2Project) {
       // Pack, resolved server-side inside the worker. The client no longer has
       // a style menu, so it submits no legacy style field at all. (The API
       // still accepts that field for drafts saved before wave 1.)
-      ...(!hasMotionTheme && p.brollSource === "kie-image" ? { imageEngine: "runpod", imageModel: "z-image-turbo" } : {}),
+      ...(!hasMotionTheme && p.brollSource === "kie-image" ? { imageEngine: "runpod", imageModel: "qwen-image-2512" } : {}),
       ...(!hasMotionTheme && p.kieModel && p.brollSource === "automix" ? { kieModel: p.kieModel } : {}),
       ...(!hasMotionTheme && p.brollSource === "automix" ? { autoMixProviders: p.autoMixProviders } : {}),
       // Mix preset weights (D5.1) — non-admins only; admins keep env weights. Server
@@ -562,7 +562,7 @@ export function useV2Job(p: V2Project) {
       // Pack, resolved server-side inside the worker. The client no longer has
       // a style menu, so it submits no legacy style field at all. (The API
       // still accepts that field for drafts saved before wave 1.)
-      ...(!hasMotionTheme && p.brollSource === "kie-image" ? { imageEngine: "runpod", imageModel: "z-image-turbo" } : {}),
+      ...(!hasMotionTheme && p.brollSource === "kie-image" ? { imageEngine: "runpod", imageModel: "qwen-image-2512" } : {}),
       ...(!hasMotionTheme && p.kieModel && p.brollSource === "automix" ? { kieModel: p.kieModel } : {}),
       ...(!hasMotionTheme && p.brollSource === "automix" ? { autoMixProviders: p.autoMixProviders } : {}),
       ...(!hasMotionTheme && !p.isAdmin && p.brollSource === "automix" ? { autoMixWeights: PRESET_WEIGHTS[p.mixPreset] } : {}),
