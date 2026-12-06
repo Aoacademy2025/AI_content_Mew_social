@@ -351,12 +351,20 @@ check(
 );
 check(
   "temporary and Cloud API outputs are downloaded into owned storage",
-  fs.readFileSync("src/lib/runpod-image-contract.ts", "utf8").includes('type: "temporary_url"') &&
-    mediaStorage.includes('type: "external_url"')
-    && mediaStorage.includes('url.hostname !== "image.runpod.ai"')
-    && mediaStorage.includes("assertSafeFetchUrl")
-    && mediaStorage.includes("fetchImageResponseWithRetry")
-    && imageDownload.includes('redirect: "error"'),
+  (() => {
+    const runpodContract = fs.readFileSync("src/lib/runpod-image-contract.ts", "utf8");
+    return (
+      runpodContract.includes('type: "temporary_url"')
+      && runpodContract.includes('"image.runpod.ai"')
+      && runpodContract.includes('"d2h7xmz5gqybh9.cloudfront.net"')
+      && runpodContract.includes("function isTrustedRunpodTemporaryUrl")
+      && mediaStorage.includes('type: "external_url"')
+      && mediaStorage.includes("isTrustedRunpodTemporaryUrl(url)")
+      && mediaStorage.includes("assertSafeFetchUrl")
+      && mediaStorage.includes("fetchImageResponseWithRetry")
+      && imageDownload.includes('redirect: "error"')
+    );
+  })(),
 );
 check(
   "provider attempts are durable and uniquely sequenced per job",

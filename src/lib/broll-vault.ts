@@ -108,6 +108,21 @@ export function parseEmbedding(raw: string | null | undefined): number[] | null 
   }
 }
 
+const GENERIC_VAULT_MODIFIERS = new Set([
+  "happy", "smile", "smiling", "joyful", "joyfully", "warm", "bright", "light",
+  "sunlit", "morning", "evening", "daylight", "night", "clean", "modern", "minimal",
+  "natural", "aesthetic", "cinematic", "soft", "home", "house", "room", "indoor",
+  "outdoor", "table", "desk", "counter", "hand", "hands", "holding", "person",
+  "people", "woman", "man", "young", "thai", "thailand", "bangkok", "asian",
+  "ความสุข", "น่ารัก", "อบอุ่น", "สว่าง", "แสงเช้า", "แสงเย็น", "บ้าน", "โต๊ะ",
+  "คนไทย", "ผู้หญิง", "ผู้ชาย",
+]);
+
+const PET_EN_RE = /\b(?:dog|dogs|corgi|puppy|cat|cats|kitten|pet|pets)\b/i;
+const PET_TH_RE = /หมา|สุนัข|คอร์กี้|แมว|สัตว์เลี้ยง/;
+const FOOD_EN_RE = /\b(?:food|drink|coffee|cafe|tea|latte|barista|bakery|pastry|dessert|cake|pancake|honey|meal|dish|cooking|chef|kitchen|restaurant)\b/i;
+const FOOD_TH_RE = /อาหาร|กิน|กาแฟ|คาเฟ่|ชา|เบเกอรี่|ขนม|เค้ก|แพนเค้ก|น้ำผึ้ง|ครัว|เชฟ|ร้านอาหาร/;
+
 export function scoreVaultAssets(input: {
   assets: readonly VaultAssetRecord[];
   query: string;
@@ -125,6 +140,8 @@ export function scoreVaultAssets(input: {
   const queryTerms = extractBilingualTerms(combinedQuery);
   const queryLower = combinedQuery.toLowerCase();
   const desiredMood = (input.mood ?? "").trim().toLowerCase();
+  const queryWantsPets = PET_EN_RE.test(queryLower) || PET_TH_RE.test(queryLower);
+  const queryWantsFood = FOOD_EN_RE.test(queryLower) || FOOD_TH_RE.test(queryLower);
 
   const scored: ScoredVaultMatch[] = [];
   for (const asset of input.assets) {
@@ -137,20 +154,32 @@ export function scoreVaultAssets(input: {
       .filter(Boolean);
     const haystack = `${asset.titleEn} ${asset.titleTh} ${asset.tags} ${asset.category}`.toLowerCase();
 
+    const assetIsPet = PET_EN_RE.test(haystack) || PET_TH_RE.test(haystack);
+    if (assetIsPet && !queryWantsPets) continue;
+    if (asset.category === "food-cafe" && !queryWantsFood) continue;
+
     // 1. Lexical & bilingual tag overlap (works with zero external embedding call)
     let tagHits = 0;
+    let specificHits = 0;
     for (const tag of tagList) {
       if (tag.length >= 2 && queryLower.includes(tag)) {
         tagHits += 1;
+        if (!GENERIC_VAULT_MODIFIERS.has(tag)) specificHits += 1;
       }
     }
     let enHits = 0;
     for (const tok of queryTerms.en) {
-      if (haystack.includes(tok)) enHits += 1;
+      if (haystack.includes(tok)) {
+        enHits += 1;
+        if (!GENERIC_VAULT_MODIFIERS.has(tok)) specificHits += 1;
+      }
     }
     let thHits = 0;
     for (const chunk of queryTerms.th) {
-      if (haystack.includes(chunk)) thHits += 1;
+      if (haystack.includes(chunk)) {
+        thHits += 1;
+        if (!GENERIC_VAULT_MODIFIERS.has(chunk)) specificHits += 1;
+      }
     }
 
     const totalQueryUnits = Math.max(1, queryTerms.en.length + queryTerms.th.length);
@@ -164,6 +193,9 @@ export function scoreVaultAssets(input: {
         semanticScore = Math.max(0, cosineSimilarity(input.queryEmbedding, assetEmbedding));
       }
     }
+
+    // Never match purely on generic adjectives/nouns ("happy", "home", "light") without domain specificity.
+    if (semanticScore === 0 && specificHits === 0) continue;
 
     let score = semanticScore > 0
       ? semanticScore * 0.65 + lexicalCoverage * 0.35

@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { isHeroImageModelId } from "@/lib/ai-image-policy";
 import { currentQuotePricing, quoteHash, type QuoteReceipt } from "./video-quote";
 
 export class VideoBudgetHoldError extends Error {
@@ -51,7 +52,7 @@ export async function admitBudgetImage(tx: Prisma.TransactionClient, input: { us
   if (!linked || (budget.quote.source !== "automix" && budget.quote.source !== "hero-ai-image")) throw new VideoBudgetHoldError("unapproved_image_work", { images: 1, imageCredits: cost });
   const used = await budgetExposure(tx, input.userId, budget.quote.id);
   const additional = { images: Math.max(0, used.images + 1 - budget.imageCount), imageCredits: Math.max(0, used.imageCredits + cost - budget.imageCredits, used.imageCredits + used.renderCredits + cost - budget.totalCredits) };
-  if (input.provider !== "runpod" || input.model !== "z-image-turbo") throw new VideoBudgetHoldError("unapproved_provider");
+  if (input.provider !== "runpod" || !isHeroImageModelId(input.model)) throw new VideoBudgetHoldError("unapproved_provider");
   if (quoteHash(currentQuotePricing()) !== budget.priceApproval.pricingHash || input.creditCost !== (JSON.parse(budget.priceApproval.pricingJson) as ReturnType<typeof currentQuotePricing>).perImageCredits) throw new VideoBudgetHoldError("image_price_changed", additional);
   if (used.images + 1 > budget.imageCount || used.imageCredits + cost > budget.imageCredits || used.imageCredits + used.renderCredits + cost > budget.totalCredits) throw new VideoBudgetHoldError("image_ceiling", additional);
   return budget.quote.id;

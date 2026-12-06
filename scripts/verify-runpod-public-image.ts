@@ -111,6 +111,20 @@ assert.deepEqual(
   { filename: "result.png", type: "temporary_url", data: "https://image.runpod.ai/z-image-turbo/job/result.png" },
 );
 assert.deepEqual(
+  firstRunpodImage({
+    status: "COMPLETED",
+    output: {
+      result: "https://d2h7xmz5gqybh9.cloudfront.net/output/6305ebc5-f074-44fc-ad03-b7e32a446d99.jpeg",
+      cost: 0.02,
+    },
+  }),
+  {
+    filename: "6305ebc5-f074-44fc-ad03-b7e32a446d99.jpeg",
+    type: "temporary_url",
+    data: "https://d2h7xmz5gqybh9.cloudfront.net/output/6305ebc5-f074-44fc-ad03-b7e32a446d99.jpeg",
+  },
+);
+assert.deepEqual(
   firstRunpodImage({ status: "COMPLETED", output: { images: [{ filename: "owned.webp", type: "s3_url", data: "https://assets.example.com/owned.webp" }] } }),
   { filename: "owned.webp", type: "s3_url", data: "https://assets.example.com/owned.webp" },
 );

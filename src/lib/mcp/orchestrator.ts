@@ -376,7 +376,7 @@ interface CreateInput {
   kieModel?: string;
   /** Hero AI Image is a separate RunPod-only product seam, not a KIE model. */
   imageEngine?: "runpod";
-  imageModel?: "z-image-turbo";
+  imageModel?: import("@/lib/ai-image-policy").HeroImageModelId;
   /** แหล่งภาพ Auto Mix (Beta, admin-gated at the web route) */
   autoMixProviders?: string[];
   /** Providers whose keys passed submit-time preflight (unknown remains fail-open). */

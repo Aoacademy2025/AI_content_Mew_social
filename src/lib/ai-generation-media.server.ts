@@ -5,8 +5,11 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { put } from "@vercel/blob";
 import type { RunpodImageOutput } from "@/lib/runpod-serverless";
+import { isTrustedRunpodTemporaryUrl } from "@/lib/runpod-image-contract";
 import { assertSafeFetchUrl } from "@/lib/safe-fetch";
 import { fetchImageResponseWithRetry } from "@/lib/ai-generation-image-download";
+
+export { isTrustedRunpodTemporaryUrl, TRUSTED_RUNPOD_TEMPORARY_HOSTS } from "@/lib/runpod-image-contract";
 
 export type AiGenerationImageOutput = RunpodImageOutput | {
   filename: string;
@@ -62,7 +65,7 @@ export async function persistAiGenerationImage(image: AiGenerationImageOutput): 
   if (image.type === "temporary_url" || image.type === "external_url") {
     const url = new URL(image.data);
     if (url.protocol !== "https:") throw new Error("Image provider returned a non-HTTPS image URL");
-    if (image.type === "temporary_url" && url.hostname !== "image.runpod.ai") {
+    if (image.type === "temporary_url" && !isTrustedRunpodTemporaryUrl(url)) {
       throw new Error("Runpod returned an untrusted temporary image URL");
     }
     await assertSafeFetchUrl(url.toString());

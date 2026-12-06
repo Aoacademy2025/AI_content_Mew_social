@@ -16,6 +16,7 @@ import {
   parseVisionFocusMap,
   parseVisionRerankResponse,
 } from "../src/lib/vision-rerank-parse";
+import { detectContentProfile } from "../src/lib/broll-profile";
 
 // 1. Vault R2 key layout
 assert.deepEqual(
@@ -129,5 +130,108 @@ assert.ok(providerQualityRank("coverr") > providerQualityRank("pixabay"));
 const mixedJson = '{"S0":"B","S1":{"pick":"A","focusX":0.25},"S2":"NONE"}';
 assert.deepEqual(parseVisionRerankResponse(mixedJson), { S0: "B", S1: "A", S2: "NONE" });
 assert.deepEqual(parseVisionFocusMap(mixedJson), { S1: 0.25 });
+
+// 6. Vault generic-modifier & subject-domain guards prevent cross-domain mismatches (e.g. corgi/pancakes on ecommerce queries)
+const noisyAssets: VaultAssetRecord[] = [
+  {
+    id: "v-corgi",
+    slug: "lifestyle-16",
+    kind: "still",
+    category: "thai-lifestyle",
+    titleEn: "Happy corgi dog running joyfully across sunlit green park lawn",
+    titleTh: "สุนัขคอร์กี้น่ารักวิ่งเล่นบนสนามหญ้าแสงเย็น",
+    tags: "หมา,สัตว์เลี้ยง,น่ารัก,ความสุข,สวนสาธารณะ,dog,corgi,pet,happy,park",
+    mood: "bright",
+    r2Key: "broll-vault/stills/thai-lifestyle/lifestyle-16.jpg",
+    thumbR2Key: "broll-vault/thumbs/thai-lifestyle/lifestyle-16.webp",
+    width: 1080,
+    height: 1920,
+    durationSec: null,
+    sourceModel: "chatgpt-gpt-image",
+    embeddingJson: null,
+    usageCount: 0,
+  },
+  {
+    id: "v-pancake",
+    slug: "food-25",
+    kind: "still",
+    category: "food-cafe",
+    titleEn: "Golden honey pouring over fluffy pancake breakfast stack in cafe",
+    titleTh: "เทน้ำผึ้งสีทองเหนียวข้นลงบนแพนเค้กนุ่มฟู",
+    tags: "อาหารเช้า,แพนเค้ก,น้ำผึ้ง,คาเฟ่,pancake,breakfast,cafe,honey",
+    mood: "warm",
+    r2Key: "broll-vault/stills/food-cafe/food-25.jpg",
+    thumbR2Key: "broll-vault/thumbs/food-cafe/food-25.webp",
+    width: 1080,
+    height: 1920,
+    durationSec: null,
+    sourceModel: "chatgpt-gpt-image",
+    embeddingJson: null,
+    usageCount: 0,
+  },
+  {
+    id: "v-office",
+    slug: "biz-office-01",
+    kind: "still",
+    category: "thai-business",
+    titleEn: "Modern Bangkok startup office warm daylight",
+    titleTh: "ออฟฟิศธุรกิจไทยบรรยากาศอบอุ่นแสงเช้า",
+    tags: "ออฟฟิศ,ธุรกิจ,office,business,warm,home",
+    mood: "warm",
+    r2Key: "broll-vault/stills/thai-business/biz-office-01.jpg",
+    thumbR2Key: "broll-vault/thumbs/thai-business/biz-office-01.webp",
+    width: 1080,
+    height: 1920,
+    durationSec: null,
+    sourceModel: "chatgpt-gpt-image",
+    embeddingJson: null,
+    usageCount: 0,
+  },
+];
+
+assert.deepEqual(
+  scoreVaultAssets({
+    assets: noisyAssets,
+    query: "happy customer opening package home unboxing",
+    kind: "still",
+  }),
+  [],
+  "ecommerce unboxing query must never match corgi, pancake, or pure-modifier overlap",
+);
+assert.deepEqual(
+  scoreVaultAssets({
+    assets: noisyAssets,
+    query: "happy warm home",
+    kind: "still",
+  }),
+  [],
+  "purely generic modifier words alone must not trigger a Vault hit",
+);
+assert.equal(
+  scoreVaultAssets({
+    assets: noisyAssets,
+    query: "corgi dog playing in park",
+    kind: "still",
+  })[0]?.asset.slug,
+  "lifestyle-16",
+);
+assert.equal(
+  scoreVaultAssets({
+    assets: noisyAssets,
+    query: "cafe pancake honey breakfast",
+    kind: "still",
+  })[0]?.asset.slug,
+  "food-25",
+);
+
+// 7. E-commerce Thai words ("ร้านค้า", "แพ็กของ", "พัสดุ") route to business_finance rather than travel_food
+assert.equal(
+  detectContentProfile("ร้านค้าออนไลน์ไทย แพ็กของใส่กล่องพัสดุจัดส่งไว เพิ่มลูกค้าซื้อซ้ำ"),
+  "business_finance",
+);
+assert.equal(
+  detectContentProfile("พาเที่ยวคาเฟ่ ร้านกาแฟ และร้านอาหารบรรยากาศดีในเมือง"),
+  "travel_food",
+);
 
 console.log("verify-broll-vault: ALL PASS");
