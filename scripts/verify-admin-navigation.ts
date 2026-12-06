@@ -40,6 +40,7 @@ const EXPECTED_ITEMS: Array<{ title: string; href: string }> = [
   { title: "ตั้งค่าระบบ", href: "/admin/settings" },
   { title: "พื้นที่ดิสก์", href: "/admin/storage" },
   { title: "คลังเพลง", href: "/admin/music" },
+  { title: "คลังสไตล์ตัดต่อ", href: "/admin/styles" },
   { title: "ประกาศอัปเดต", href: "/admin/updates" },
 ];
 const itemMatches = Array.from(
@@ -71,7 +72,7 @@ assert.doesNotMatch(
 );
 
 // ── 5. The four extracted admin sub-pages exist and are client components ──
-for (const route of ["support", "storage", "music", "settings"]) {
+for (const route of ["support", "storage", "music", "styles", "settings"]) {
   const pagePath = `src/app/(dashboard)/admin/${route}/page.tsx`;
   const source = readFileSync(path.join(REPO_ROOT, pagePath), "utf8");
   assert.match(source, /^"use client";/, `${pagePath} is a client component`);

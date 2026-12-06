@@ -426,6 +426,75 @@ export type PublicStyleCommunityViewerInfo = {
   isInternalTeam: boolean;
 };
 
+export const STYLE_REQUEST_STATUSES = [
+  "pending",
+  "in_progress",
+  "published",
+  "declined",
+] as const;
+export type StyleRequestStatus = (typeof STYLE_REQUEST_STATUSES)[number];
+
+export type PublicStyleRequestSummary = {
+  id: string;
+  title: string;
+  description: string | null;
+  desiredKind: StyleCommunityKind;
+  status: StyleRequestStatus;
+  voteCount: number;
+  votedByMe: boolean;
+  authorDisplayName: string;
+  fulfilledStyle: {
+    slug: string;
+    thaiTitle: string;
+    accessTier: StyleAccessTier;
+  } | null;
+  fulfilledAt: string | null;
+  createdAt: string;
+};
+
+export type AdminStyleBatchSummary = {
+  id: string;
+  slug: string;
+  title: string;
+  tagline: string | null;
+  status: StyleCommunityStatus;
+  itemCount: number;
+  draftItemCount: number;
+  publishedItemCount: number;
+  publishedAt: string | null;
+  announcedAt: string | null;
+  createdAt: string;
+};
+
+export type AdminStyleRequestSummary = {
+  id: string;
+  title: string;
+  description: string | null;
+  referenceUrl: string | null;
+  desiredKind: StyleCommunityKind;
+  status: StyleRequestStatus;
+  voteCount: number;
+  authorName: string | null;
+  authorEmail: string | null;
+  fulfilledItemId: string | null;
+  fulfilledStyle: {
+    id: string;
+    slug: string;
+    thaiTitle: string;
+    status: StyleCommunityStatus;
+  } | null;
+  fulfilledAt: string | null;
+  votersNotifiedAt: string | null;
+  createdAt: string;
+};
+
+export type AdminStyleCommunityItemRow = PublicStyleCommunityDetail & {
+  batchId: string | null;
+  bookmarkCount: number;
+  hasPreviewVideo: boolean;
+  hasPreviewPoster: boolean;
+};
+
 export type TeamStyleAuthoringMeta = {
   internalRefUrl: string | null;
   internalRefNotes: string | null;

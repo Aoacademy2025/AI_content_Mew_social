@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   Clock,
   Copy,
   Layers,
@@ -55,6 +56,8 @@ export function StyleCommunityDetailClient({
   const [useBrandColorsOverride, setUseBrandColorsOverride] = useState(false);
   const [applying, setApplying] = useState(false);
   const [lockedOpen, setLockedOpen] = useState(false);
+  const [bookmarked, setBookmarked] = useState(Boolean(item.bookmarked));
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
 
   const [existingProjects, setExistingProjects] = useState<ExistingProjectChoice[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
@@ -171,6 +174,34 @@ export function StyleCommunityDetailClient({
 
   const palette = item.recipe.kind === "clip_style" ? item.recipe.palette : [];
 
+  const handleToggleBookmark = async () => {
+    if (!viewer.authenticated) {
+      router.push(`/login?redirect_url=${encodeURIComponent(`/styles/${item.slug}`)}`);
+      return;
+    }
+    if (bookmarkBusy) return;
+    setBookmarkBusy(true);
+    try {
+      const res = await fetch("/api/style-community/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: item.slug, bookmarked: !bookmarked }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.message || "ไม่สามารถบันทึกสไตล์ได้");
+        return;
+      }
+      const nextState = Boolean(data.bookmarked);
+      setBookmarked(nextState);
+      toast.success(nextState ? "บันทึกลงสไตล์ที่เซฟไว้แล้ว" : "นำออกจากสไตล์ที่เซฟไว้แล้ว");
+    } catch {
+      toast.error("เชื่อมต่อระบบไม่สำเร็จ");
+    } finally {
+      setBookmarkBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto w-full max-w-[1320px] space-y-8 px-4 py-6 sm:px-6 lg:px-8">
       {/* Breadcrumb */}
@@ -182,9 +213,26 @@ export function StyleCommunityDetailClient({
           <ArrowLeft className="h-4 w-4" />
           กลับไปคลังสไตล์ตัดต่อ
         </Link>
-        <span className="text-xs" style={{ color: "var(--ui-text-muted)" }}>
-          {item.batchTitle} · เวอร์ชัน {item.version}
-        </span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            disabled={bookmarkBusy}
+            onClick={() => void handleToggleBookmark()}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors",
+              bookmarked
+                ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]"
+                : "hover:bg-white/5",
+            )}
+            style={!bookmarked ? { borderColor: "var(--ui-card-border)", color: "var(--ui-text-secondary)" } : undefined}
+          >
+            <Bookmark className={cn("h-3.5 w-3.5", bookmarked && "fill-current")} />
+            {bookmarked ? "เซฟไว้แล้ว" : "บันทึกสไตล์นี้"}
+          </button>
+          <span className="text-xs" style={{ color: "var(--ui-text-muted)" }}>
+            {item.batchTitle} · เวอร์ชัน {item.version}
+          </span>
+        </div>
       </div>
 
       {/* Main 2-column showcase + anatomy */}

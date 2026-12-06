@@ -1,9 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Layers, Loader2, Search, Sparkles, Wand2, X } from "lucide-react";
+import { Bookmark, Layers, Loader2, MessageSquarePlus, Search, Sparkles, Wand2, X } from "lucide-react";
 import {
   STYLE_ACCESS_TIERS,
   STYLE_CONTENT_CATEGORIES,
@@ -11,6 +11,7 @@ import {
   STYLE_TECHNIQUE_TAGS,
   type PublicStyleCommunitySummary,
   type PublicStyleCommunityViewerInfo,
+  type PublicStyleRequestSummary,
   type StyleAccessTier,
   type StyleContentCategory,
   type StylePresentationMode,
@@ -25,16 +26,19 @@ import {
 } from "@/components/style-community/style-community-labels";
 import { StyleCommunityCard } from "@/components/style-community/StyleCommunityCard";
 import { StyleLockedPreviewModal } from "@/components/style-community/StyleLockedPreviewModal";
+import { StyleRequestsBoard } from "@/components/style-community/StyleRequestsBoard";
 import { cn } from "@/lib/utils";
 
 type ModeTabValue = "all_new" | "clip_style" | "motion_insert";
 
 export function StyleCommunityHubClient({
   initialItems,
+  initialRequests = [],
   viewer,
   initialFilters,
 }: {
   initialItems: PublicStyleCommunitySummary[];
+  initialRequests?: PublicStyleRequestSummary[];
   viewer: PublicStyleCommunityViewerInfo;
   initialFilters?: {
     modeTab?: ModeTabValue;
@@ -60,6 +64,11 @@ export function StyleCommunityHubClient({
     initialFilters?.accessTier ?? "all",
   );
   const [searchQuery, setSearchQuery] = useState(initialFilters?.search ?? "");
+  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+  const [bookmarkedSlugs, setBookmarkedSlugs] = useState<string[]>(() =>
+    initialItems.filter((item) => item.bookmarked).map((item) => item.slug),
+  );
+  const bookmarkedSet = useMemo(() => new Set(bookmarkedSlugs), [bookmarkedSlugs]);
 
   const [matchInput, setMatchInput] = useState("");
   const [matching, setMatching] = useState(false);
@@ -68,6 +77,20 @@ export function StyleCommunityHubClient({
 
   const [applyingSlug, setApplyingSlug] = useState<string | null>(null);
   const [lockedItem, setLockedItem] = useState<PublicStyleCommunitySummary | null>(null);
+
+  // Mark style-drop announcements as read once a signed-in creator lands on /styles
+  useEffect(() => {
+    if (!viewer.authenticated) return;
+    fetch("/api/updates", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: "styles" }),
+    })
+      .then((res) => {
+        if (res.ok) window.dispatchEvent(new Event("product-updates-read"));
+      })
+      .catch(() => {});
+  }, [viewer.authenticated]);
 
   const itemBySlug = useMemo(
     () => new Map(initialItems.map((item) => [item.slug, item])),
@@ -80,6 +103,7 @@ export function StyleCommunityHubClient({
       .filter((item) => {
         if (modeTab === "clip_style" && item.kind !== "clip_style") return false;
         if (modeTab === "motion_insert" && item.kind !== "motion_insert") return false;
+        if (bookmarkedOnly && !bookmarkedSet.has(item.slug)) return false;
         if (accessTier !== "all" && item.accessTier !== accessTier) return false;
         if (
           presentationMode !== "all"
@@ -111,13 +135,14 @@ export function StyleCommunityHubClient({
         }
         return a.sortOrder - b.sortOrder;
       });
-  }, [accessTier, category, initialItems, modeTab, presentationMode, searchQuery, technique]);
+  }, [accessTier, bookmarkedOnly, bookmarkedSet, category, initialItems, modeTab, presentationMode, searchQuery, technique]);
 
   const activeFilterCount =
     (presentationMode !== "all" ? 1 : 0)
     + (technique !== "all" ? 1 : 0)
     + (category !== "all" ? 1 : 0)
     + (accessTier !== "all" ? 1 : 0)
+    + (bookmarkedOnly ? 1 : 0)
     + (searchQuery.trim() ? 1 : 0);
 
   function resetAllFilters() {
@@ -126,7 +151,39 @@ export function StyleCommunityHubClient({
     setTechnique("all");
     setCategory("all");
     setAccessTier("all");
+    setBookmarkedOnly(false);
     setSearchQuery("");
+  }
+
+  async function handleToggleBookmark(item: PublicStyleCommunitySummary) {
+    if (!viewer.authenticated) {
+      router.push(`/login?redirect_url=${encodeURIComponent("/styles")}`);
+      return;
+    }
+    const nextState = !bookmarkedSet.has(item.slug);
+    setBookmarkedSlugs((prev) =>
+      nextState ? Array.from(new Set([...prev, item.slug])) : prev.filter((s) => s !== item.slug),
+    );
+    try {
+      const res = await fetch("/api/style-community/bookmarks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: item.slug, bookmarked: nextState }),
+      });
+      if (!res.ok) {
+        setBookmarkedSlugs((prev) =>
+          !nextState ? Array.from(new Set([...prev, item.slug])) : prev.filter((s) => s !== item.slug),
+        );
+        toast.error("บันทึกสไตล์ไม่สำเร็จ");
+        return;
+      }
+      toast.success(nextState ? `บันทึก "${item.thaiTitle}" แล้ว` : "นำออกจากสไตล์ที่เซฟไว้แล้ว");
+    } catch {
+      setBookmarkedSlugs((prev) =>
+        !nextState ? Array.from(new Set([...prev, item.slug])) : prev.filter((s) => s !== item.slug),
+      );
+      toast.error("เชื่อมต่อระบบไม่สำเร็จ");
+    }
   }
 
   async function handleSmartMatch(e: React.FormEvent) {
@@ -338,6 +395,8 @@ export function StyleCommunityHubClient({
                     item={matchedItem}
                     compact
                     reasonBadges={candidate.reasonsThai}
+                    bookmarked={bookmarkedSet.has(matchedItem.slug)}
+                    onToggleBookmark={handleToggleBookmark}
                     busy={applyingSlug === candidate.slug}
                     onQuickApply={handleQuickApply}
                   />
@@ -383,7 +442,7 @@ export function StyleCommunityHubClient({
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {(["all", ...STYLE_ACCESS_TIERS] as const).map((tier) => {
               const active = accessTier === tier;
               return (
@@ -410,6 +469,44 @@ export function StyleCommunityHubClient({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => {
+                if (!viewer.authenticated) {
+                  router.push(`/login?redirect_url=${encodeURIComponent("/styles")}`);
+                  return;
+                }
+                setBookmarkedOnly((v) => !v);
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
+                bookmarkedOnly
+                  ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]"
+                  : "hover:bg-white/5",
+              )}
+              style={
+                !bookmarkedOnly
+                  ? {
+                      borderColor: "var(--ui-card-border)",
+                      color: "var(--ui-text-secondary)",
+                    }
+                  : undefined
+              }
+            >
+              <Bookmark className={cn("h-3.5 w-3.5", bookmarkedOnly && "fill-current")} />
+              สไตล์ที่เซฟไว้{bookmarkedSlugs.length > 0 ? ` (${bookmarkedSlugs.length})` : ""}
+            </button>
+            <a
+              href="#style-requests"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-white/5"
+              style={{
+                borderColor: "var(--ui-card-border)",
+                color: "#C4B5FD",
+              }}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              ขอสไตล์ / โหวต
+            </a>
           </div>
         </div>
 
@@ -519,12 +616,19 @@ export function StyleCommunityHubClient({
             <StyleCommunityCard
               key={item.slug}
               item={item}
+              bookmarked={bookmarkedSet.has(item.slug)}
+              onToggleBookmark={handleToggleBookmark}
               busy={applyingSlug === item.slug}
               onQuickApply={handleQuickApply}
             />
           ))}
         </div>
       )}
+
+      <StyleRequestsBoard
+        initialRequests={initialRequests}
+        authenticated={viewer.authenticated}
+      />
 
       <StyleLockedPreviewModal
         item={lockedItem}

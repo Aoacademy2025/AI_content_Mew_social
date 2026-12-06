@@ -91,6 +91,9 @@ jobs:
       - name: Style Community Wave 3 MCP discovery, apply & team authoring
         run: npm run verify:style-community-wave3
 
+      - name: Verify Style Community Wave 4 admin publish, bookmarks & requests
+        run: npm run verify:style-community-wave4
+
       - name: Verify concurrent AI image materialization
         run: node --conditions=react-server --import tsx scripts/verify-stock-image-isolation.ts
 
