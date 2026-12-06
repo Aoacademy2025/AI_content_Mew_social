@@ -82,6 +82,9 @@ jobs:
       - name: Verify styled video templates across MCP & Web Editor (HERO-94)
         run: npm run verify:video-templates-mcp-web
 
+      - name: Verify Style Community Wave 1 schema, seed, entitlements & matcher
+        run: npm run verify:style-community-wave1
+
       - name: Verify concurrent AI image materialization
         run: node --conditions=react-server --import tsx scripts/verify-stock-image-isolation.ts
 
