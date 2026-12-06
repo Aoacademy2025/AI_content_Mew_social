@@ -2,7 +2,7 @@ import "server-only";
 
 import { prisma } from "@/lib/prisma";
 import { getCostRates } from "@/lib/cost-rates";
-import { AI_IMAGE_MODELS } from "@/lib/ai-image-policy";
+import { HERO_IMAGE_MODEL_IDS, resolveHeroImageModelDefinition } from "@/lib/ai-image-policy";
 import { runpodImageModelConfig, type RunpodImageModelConfig } from "@/lib/runpod-serverless";
 import {
   assessReportedRunpodImageCost,
@@ -364,7 +364,7 @@ async function hasUncoveredRunpodImageCost(input: {
     prisma.aiGenerationAttempt.findFirst({
       where: {
         provider: "runpod",
-        job: { kind: "image", model: "z-image-turbo" },
+        job: { kind: "image", model: { in: [...HERO_IMAGE_MODEL_IDS] } },
         finishedAt: { gte: input.windowStart, lt: input.windowEnd },
         OR: attemptRouteMismatch,
       },
@@ -374,7 +374,7 @@ async function hasUncoveredRunpodImageCost(input: {
       where: {
         kind: "image",
         provider: "runpod",
-        model: "z-image-turbo",
+        model: { in: [...HERO_IMAGE_MODEL_IDS] },
         finishedAt: { gte: input.windowStart, lt: input.windowEnd },
         OR: jobRouteMismatch,
       },
@@ -408,10 +408,9 @@ export async function getActiveRunpodImageCostSnapshot(input: {
   now?: Date;
   windowDays?: number;
 } = {}): Promise<ActiveRunpodImageCostSnapshot> {
-  const zImageModel = AI_IMAGE_MODELS.find((model) => model.id === "z-image-turbo");
-  if (!zImageModel) throw new Error("Z-Image model configuration is missing");
-  const config = runpodImageModelConfig(zImageModel);
-  if (!config) throw new Error("The active Z-Image RunPod route is not configured");
+  const heroImageModel = resolveHeroImageModelDefinition();
+  const config = runpodImageModelConfig(heroImageModel);
+  if (!config) throw new Error(`The active Hero RunPod image route (${heroImageModel.id}) is not configured`);
 
   const now = input.now ?? new Date();
   const windowDays = Math.max(
@@ -555,9 +554,8 @@ export async function assertRunpodImageCostAdmission(
 }
 
 function resolveActiveRunpodZImageConfig(): RunpodImageModelConfig | null {
-  const zImageModel = AI_IMAGE_MODELS.find((model) => model.id === "z-image-turbo");
-  if (!zImageModel) return null;
-  return runpodImageModelConfig(zImageModel);
+  const heroImageModel = resolveHeroImageModelDefinition();
+  return runpodImageModelConfig(heroImageModel);
 }
 
 export type RunpodImageCostSyncResult =

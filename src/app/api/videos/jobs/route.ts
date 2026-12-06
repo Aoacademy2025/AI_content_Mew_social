@@ -74,7 +74,11 @@ import {
   isInternalAiBetaEnabledFor,
   isInternalAiTester,
 } from "@/lib/internal-ai-access";
-import { AI_IMAGE_MODELS } from "@/lib/ai-image-policy";
+import {
+  isHeroImageModelId,
+  resolveHeroImageModelDefinition,
+  resolveHeroImageModelId,
+} from "@/lib/ai-image-policy";
 import { QUOTA_EXCEEDED_CODE, quotaUpgradeUserAction } from "@/lib/quota-error";
 import { describeImageOffer } from "@/lib/image-generation-provider.server";
 import { isHeroRunpodRoute, usesCustomRunpodEndpoint } from "@/lib/hero-image-route-policy";
@@ -580,7 +584,7 @@ export async function POST(req: Request) {
     if (firstClip.reason === "conversion_trial" && !uploadMode && !hasMotionTheme && !hasStoryBgVideos) {
       requestedSource = "kie-image";
       requestedImageEngine = "runpod";
-      requestedImageModel = requestedImageModel || "z-image-turbo";
+      requestedImageModel = requestedImageModel || resolveHeroImageModelId();
     }
 
     if (!uploadMode && !storyRealMomentsMode && voiceProvider === "omnivoice") {
@@ -840,10 +844,10 @@ export async function POST(req: Request) {
         }
         return NextResponse.json({ error: "beta_only", message: "Hero AI Image ยังเปิดเฉพาะทีมงาน (Beta)" }, { status: 403 });
       }
-      if (requestedImageModel !== "z-image-turbo") {
+      if (!isHeroImageModelId(requestedImageModel)) {
         return NextResponse.json({ error: "invalid_image_model", message: "Hero AI Image ต้องใช้โมเดลภาพที่ระบบรองรับ" }, { status: 400 });
       }
-      const model = AI_IMAGE_MODELS.find((item) => item.id === "z-image-turbo")!;
+      const model = resolveHeroImageModelDefinition();
       const offer = describeImageOffer(model);
       if (!offer.available || !isHeroRunpodRoute(offer.providerRoute)) {
         return NextResponse.json({
@@ -1154,7 +1158,7 @@ export async function POST(req: Request) {
           sceneContentPolicy,
           ...(requestedNarrativeSourceKind ? { narrativeSourceKind: requestedNarrativeSourceKind } : {}),
           ...(kieModel ? { kieModel } : {}),
-          ...(useHeroRunpodImage ? { imageEngine: "runpod", imageModel: "z-image-turbo" } : {}),
+          ...(useHeroRunpodImage ? { imageEngine: "runpod", imageModel: resolveHeroImageModelId() } : {}),
           ...(autoMixProviders?.length ? { autoMixProviders } : {}),
           ...(autoMixWeights ? { autoMixWeights } : {}),
           ...(maxAiImages !== null ? { maxAiImages } : {}),

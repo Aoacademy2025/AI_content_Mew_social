@@ -71,6 +71,25 @@ export function managedStockKeys(): { pexelsKey: string | null; pixabayKey: stri
   };
 }
 
+/** Optional server-owned Coverr API key (`MANAGED_COVERR_API_KEY` or `COVERR_API_KEY`). */
+export function managedCoverrApiKey(): string | null {
+  return envKey("MANAGED_COVERR_API_KEY") ?? envKey("COVERR_API_KEY");
+}
+
+let coverrBucket: TokenBucket | null = null;
+
+/** Process-wide Coverr token bucket (default 40 req/hr, safe under Coverr's 50/hr Free tier). */
+export function takeManagedCoverrToken(nowMs = Date.now()): boolean {
+  if (!coverrBucket) {
+    coverrBucket = new TokenBucket(
+      readIntEnv("MANAGED_STOCK_COVERR_PER_HOUR", 40, 1, 500),
+      60 * 60 * 1_000,
+      nowMs,
+    );
+  }
+  return coverrBucket.tryTake(nowMs);
+}
+
 /**
  * Only what the decision actually reads. Trial dates and paid-equivalent
  * entitlement were inputs before the 2026-08-26 amendment; they are gone rather

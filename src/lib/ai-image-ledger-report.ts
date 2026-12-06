@@ -50,7 +50,7 @@ export function aiImageCostBucket(input: {
   delta: number;
 }): AiImageCostBucket | null {
   const model = input.model?.trim().toLowerCase() ?? "";
-  if (model === "z-image-turbo") return "hero1k";
+  if (model === "qwen-image-2512" || model === "qwen-image-t2i" || model === "z-image-turbo") return "hero1k";
   if (model === "flux2-klein-4b" || model === "flux-2/pro-text-to-image") return "flux1k";
   if (model === "gpt-image-2" || model === "gpt-image-2-text-to-image") return "gpt1k";
   if (model === "nano-banana-2") return "nano1k";

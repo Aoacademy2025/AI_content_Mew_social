@@ -1,9 +1,14 @@
 export const AI_IMAGE_MODEL_IDS = [
+  "qwen-image-2512",
   "z-image-turbo",
   "gpt-image-2",
   "flux2-klein-4b",
   "hidream-o1",
 ] as const;
+
+export const HERO_IMAGE_MODEL_IDS = ["qwen-image-2512", "z-image-turbo"] as const;
+export type HeroImageModelId = (typeof HERO_IMAGE_MODEL_IDS)[number];
+export const DEFAULT_HERO_IMAGE_MODEL_ID: HeroImageModelId = "qwen-image-2512";
 
 export type AiImageModelId = (typeof AI_IMAGE_MODEL_IDS)[number];
 export type AiImageAspectRatio = "1:1" | "4:5" | "9:16" | "16:9";
@@ -39,13 +44,32 @@ export type AiImageModelDefinition = {
    *   workflow file named by `workflowEnv`.
    */
   negativePromptDelivery: "ignored" | "workflow-defined";
-  runpodProtocol?: "comfy-workflow" | "public-z-image";
+  runpodProtocol?: "comfy-workflow" | "public-z-image" | "public-qwen-image";
   endpointEnv?: string;
   endpointDefault?: string;
   workflowEnv?: string;
 };
 
 export const AI_IMAGE_MODELS: readonly AiImageModelDefinition[] = [
+  {
+    id: "qwen-image-2512",
+    label: "Cinematic · Qwen-Image 2512",
+    description: "ภาพคนไทย สินค้า และฉากสมจริงระดับโฆษณา (Apache-2.0)",
+    creditCostKey: "image-open-fast-1k",
+    customCreditCostKey: "image-open-custom-1k",
+    engine: "runpod",
+    provider: "runpod",
+    providerModel: "qwen-image-t2i",
+    estimatedCostUsdMicros: 20_000,
+    // Keep positive-only claim conservative until a live negative-prompt
+    // byte-diff probe proves the RunPod public `qwen-image-t2i` endpoint honors
+    // negative prompts.
+    negativePromptDelivery: "ignored",
+    runpodProtocol: "public-qwen-image",
+    endpointEnv: "RUNPOD_IMAGE_QWEN_ENDPOINT_ID",
+    endpointDefault: "qwen-image-t2i",
+    workflowEnv: "RUNPOD_IMAGE_QWEN_WORKFLOW_PATH",
+  },
   {
     id: "z-image-turbo",
     label: "Realistic · Z-Image Turbo",
@@ -136,6 +160,28 @@ const ASPECT_SIZE: Record<AiImageAspectRatio, { width: number; height: number }>
 
 export function isAiImageModelId(value: unknown): value is AiImageModelId {
   return typeof value === "string" && (AI_IMAGE_MODEL_IDS as readonly string[]).includes(value);
+}
+
+export function isHeroImageModelId(value: unknown): value is HeroImageModelId {
+  return typeof value === "string" && (HERO_IMAGE_MODEL_IDS as readonly string[]).includes(value);
+}
+
+/** Resolve the active Hero AI Image model id. Defaults to `qwen-image-2512`
+ * (proven #1 in 2026-12-06 Thai A/B benchmark at $0.02/image on RunPod Public);
+ * set `HERO_IMAGE_MODEL_ID=z-image-turbo` for instant ops rollback. */
+export function resolveHeroImageModelId(
+  env: Record<string, string | undefined> = process.env,
+): HeroImageModelId {
+  const configured = (env.HERO_IMAGE_MODEL_ID ?? "").trim();
+  if (isHeroImageModelId(configured)) return configured;
+  return DEFAULT_HERO_IMAGE_MODEL_ID;
+}
+
+export function resolveHeroImageModelDefinition(
+  env: Record<string, string | undefined> = process.env,
+): AiImageModelDefinition {
+  const id = resolveHeroImageModelId(env);
+  return AI_IMAGE_MODELS.find((item) => item.id === id) ?? AI_IMAGE_MODELS[0];
 }
 
 export function isAiImageEngine(value: unknown): value is AiImageEngine {

@@ -1,0 +1,225 @@
+{
+  "version": "1.0.0",
+  "createdAt": "2026-12-06",
+  "aspectRatio": "9:16",
+  "targetDimensions": "1080x1920",
+  "styleRules": "ONE UNIFIED EDGE-TO-EDGE FULL-CANVAS VERTICAL 9:16 IMAGE. Photorealistic commercial photography or cinematic film still, authentic Thailand context, natural lighting, shallow depth of field, NO text, NO logos, NO watermarks, NO split screen, NO subtitles.",
+  "items": [
+    {
+      "id": "thai-biz-01",
+      "category": "thai-business",
+      "titleTh": "เจ้าของร้านออนไลน์ไทยแพ็กกล่องพัสดุในสตูดิโอ",
+      "titleEn": "Thai online shop owner packing shipping parcels in bright home studio",
+      "tags": "ขายของออนไลน์,แพ็กของ,พัสดุ,แม่ค้าออนไลน์,ธุรกิจ,ecommerce,parcels,thai business",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 photorealistic commercial photography of an adult Thai online shop owner in neat casual attire sealing stacked brown shipping parcels on a clean wooden worktable beside an open laptop in a bright modern Bangkok home-business studio, natural window light, crisp detail, no text, no logos."
+    },
+    {
+      "id": "thai-biz-02",
+      "category": "thai-business",
+      "titleTh": "นักธุรกิจไทยทำงานกับโน้ตบุ๊กในออฟฟิศกรุงเทพ",
+      "titleEn": "Thai entrepreneur working on laptop in modern Bangkok glass office",
+      "tags": "ทำงาน,ออฟฟิศ,นักธุรกิจ,ประชุม,โน้ตบุ๊ก,entrepreneur,office,bangkok,startup",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 photorealistic editorial photography of a confident young Thai entrepreneur typing on a sleek silver laptop at a minimalist oak desk in a sunlit modern Bangkok high-rise office, soft city skyline bokeh through floor-to-ceiling windows, natural daylight, no text, no logos."
+    },
+    {
+      "id": "thai-biz-03",
+      "category": "thai-business",
+      "titleTh": "ทีมงานไทยระดมสมองรอบโต๊ะประชุม",
+      "titleEn": "Young Thai creative team collaborating around meeting table",
+      "tags": "ทีมงาน,ประชุม,วางแผน,สตาร์ทอัพ,เอเจนซี่,teamwork,meeting,brainstorm",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 candid commercial photography of three young Thai creative professionals discussing ideas over notebooks and coffee cups at a warm modern studio table in Bangkok, natural warm daylight, authentic expressions, shallow depth of field, no readable text, no logos."
+    },
+    {
+      "id": "finance-01",
+      "category": "finance-tech",
+      "titleTh": "มือคนไทยถือสมาร์ทโฟนดูกราฟการเงินในคาเฟ่",
+      "titleEn": "Close-up of Thai hand holding smartphone in warm modern cafe",
+      "tags": "การเงิน,ลงทุน,แอปธนาคาร,โอนเงิน,มือถือ,หุ้น,finance,mobile banking,investing",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 shallow depth-of-field commercial close-up of a Thai person's hands holding a modern smartphone above a warm wood cafe table beside an iced latte, abstract glowing upward green chart lines softly reflected on screen without readable numbers or text, warm natural light, no logos."
+    },
+    {
+      "id": "finance-02",
+      "category": "finance-tech",
+      "titleTh": "เหรียญทองและกองเหรียญออมเงินแสงเช้า",
+      "titleEn": "Stacked gold coins and glass savings jar in golden morning light",
+      "tags": "ออมเงิน,เก็บเงิน,รายได้,ความมั่งคั่ง,ดอกเบี้ย,savings,coins,wealth,money",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 premium editorial still life of neatly stacked metallic coins beside a clear glass jar filled with coins on a clean warm stone desk, golden morning sunlight casting crisp shadows, minimalist financial aesthetic, no text, no logos."
+    },
+    {
+      "id": "finance-03",
+      "category": "finance-tech",
+      "titleTh": "โต๊ะทำงานสาย AI และเทคโนโลยีแสงโทนเย็น",
+      "titleEn": "Clean minimalist AI creator desk setup with ambient dusk lighting",
+      "tags": "AI,เทคโนโลยี,ตัดต่อ,โปรแกรมเมอร์,ดิจิทัล,tech,workspace,creator,coding",
+      "mood": "cinematic",
+      "prompt": "Vertical 9:16 cinematic photography of a minimalist creator desk setup with a sleek dark monitor displaying abstract colorful light waves, mechanical keyboard, warm desk lamp contrasting with cool twilight city lights outside the window, ultra sharp, no readable text, no logos."
+    },
+    {
+      "id": "health-01",
+      "category": "health-clinic",
+      "titleTh": "คุณหมอไทยในห้องตรวจคลินิกสว่างสะอาด",
+      "titleEn": "Friendly Thai doctor in bright modern clinic consultation room",
+      "tags": "หมอ,แพทย์,สุขภาพ,คลินิก,ปรึกษา,โรค,doctor,health,clinic,medical",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 photorealistic commercial portrait of a trustworthy adult Thai doctor in a clean white coat with stethoscope speaking warmly in a bright modern Bangkok clinic consultation room, soft natural daylight, calm reassuring expression, no text, no logos."
+    },
+    {
+      "id": "health-02",
+      "category": "health-clinic",
+      "titleTh": "ผู้หญิงไทยดื่มน้ำใสยามเช้าในห้องแสงธรรมชาติ",
+      "titleEn": "Thai woman drinking clear glass of water by sunlit morning window",
+      "tags": "ดื่มน้ำ,สุขภาพดี,ตอนเช้า,ดูแลตัวเอง,ผิวใส,hydration,morning routine,wellness",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 natural lifestyle photography of a healthy adult Thai woman in soft cotton loungewear holding a clear glass of fresh water beside a sunlit sheer curtain window in a bright serene Bangkok condo, fresh morning glow, no text, no logos."
+    },
+    {
+      "id": "health-03",
+      "category": "health-clinic",
+      "titleTh": "อาหารคลีนเพื่อสุขภาพจัดจานสวยสไตล์ไทยโมเดิร์น",
+      "titleEn": "Balanced healthy clean meal bowl with grilled salmon avocado and greens",
+      "tags": "อาหารคลีน,ลดน้ำหนัก,โภชนาการ,สุขภาพ,healthy food,nutrition,diet,wellness",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 editorial food photography of a vibrant clean-eating ceramic bowl with grilled salmon, sliced avocado, poached egg, brown rice, and crisp microgreens on a light linen tabletop in soft morning daylight, appetizing fresh texture, no text, no logos."
+    },
+    {
+      "id": "skincare-01",
+      "category": "skincare-product",
+      "titleTh": "ขวดเซรั่มแก้วสีอำพันบนหินทราเวอร์ทีนแสงเช้า",
+      "titleEn": "Unbranded amber skincare dropper bottle on travertine stone in morning light",
+      "tags": "สกินแคร์,เซรั่ม,ความงาม,ผิวหน้า,เครื่องสำอาง,skincare,serum,beauty,luxury",
+      "mood": "minimal",
+      "prompt": "Vertical 9:16 luxury studio product photography of one minimalist unbranded amber glass dropper serum bottle resting on textured travertine stone beside folded cream linen, diagonal ribbon of golden morning sunlight and delicate botanical shadow, no text, no labels."
+    },
+    {
+      "id": "skincare-02",
+      "category": "skincare-product",
+      "titleTh": "หยดเซรั่มใสลงบนปลายนิ้วมือใกล้ชิด",
+      "titleEn": "Macro close-up of clear skincare serum drop on clean fingertip",
+      "tags": "หยดเซรั่ม,บำรุงผิว,ชุ่มชื้น,สกินแคร์,macro,serum drop,skincare ritual",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 macro commercial beauty photography of a single crystal-clear glistening skincare serum droplet poised on a clean fingertip catching soft luminous daylight, creamy neutral blurred bathroom background, tactile luxury texture, no text, no logos."
+    },
+    {
+      "id": "skincare-03",
+      "category": "skincare-product",
+      "titleTh": "เนื้อครีมสีขาวนุ่มปาดบนจานหินอ่อน",
+      "titleEn": "Silky white moisturizer cream smear texture on pale marble slab",
+      "tags": "ครีม,มอยส์เจอร์ไรเซอร์,กันแดด,เนื้อครีม,cream texture,moisturizer,cosmetic",
+      "mood": "minimal",
+      "prompt": "Vertical 9:16 overhead macro beauty photography of a sculpted glossy smear of rich white hydrating face cream on a smooth pale cream marble surface with soft diffused studio lighting and delicate water droplets, clean minimalist spa aesthetic, no text."
+    },
+    {
+      "id": "lifestyle-01",
+      "category": "thai-lifestyle",
+      "titleTh": "บรรยากาศกรุงเทพยามเย็นแสงไฟโบเก้รถไฟฟ้า",
+      "titleEn": "Bangkok skyline and golden twilight traffic bokeh from elevated view",
+      "tags": "กรุงเทพ,เมือง,รถไฟฟ้า,ตอนเย็น,ชีวิตคนเมือง,bangkok,city,twilight,urban",
+      "mood": "cinematic",
+      "prompt": "Vertical 9:16 cinematic street photography of Bangkok skyline at twilight golden-blue hour with glowing warm bokeh city lights, elevated transit tracks, and lush tropical trees in soft atmospheric haze, filmic color grading, no readable signs or text."
+    },
+    {
+      "id": "lifestyle-02",
+      "category": "thai-lifestyle",
+      "titleTh": "มุมทำงานมินิมอลในคอนโดแสงบ่ายอบอุ่น",
+      "titleEn": "Cozy minimalist condo desk nook with indoor plant and warm afternoon sun",
+      "tags": "คอนโด,บ้าน,แต่งห้อง,เวิร์กฟรอมโฮม,ไลฟ์สไตล์,cozy home,condo,wfh,minimal",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 architectural interior photography of a cozy minimalist Bangkok condo corner with warm oak desk, ceramic mug, lush potted monstera leaf casting shadows on a plaster wall in golden afternoon sunlight, peaceful lifestyle mood, no text."
+    },
+    {
+      "id": "lifestyle-03",
+      "category": "thai-lifestyle",
+      "titleTh": "คนไทยเดินออกกำลังกายยามเช้าในสวนสาธารณะ",
+      "titleEn": "Thai runner jogging on tree-lined park path at sunrise",
+      "tags": "ออกกำลังกาย,วิ่ง,สวนสาธารณะ,เช้า,พลังบวก,running,park,morning,fitness",
+      "mood": "bright",
+      "prompt": "Vertical 9:16 dynamic lifestyle photography of a young Thai person in clean athletic wear jogging along a sunlit tropical park pathway lined with tall green trees, golden sunrise beams filtering through leaves, energetic healthy vibe, no logos, no text."
+    },
+    {
+      "id": "food-01",
+      "category": "food-cafe",
+      "titleTh": "เทเอสเพรสโซ่ลงแก้วกาแฟเย็นสโลว์โมชัน",
+      "titleEn": "Fresh espresso pouring into iced milk glass creating caramel swirls",
+      "tags": "กาแฟ,คาเฟ่,กาแฟเย็น,เครื่องดื่ม,ลาเต้,coffee,iced latte,cafe,barista",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 commercial food photography close-up of rich dark espresso pouring from a ceramic pitcher into a tall clear glass of cold milk and crystal ice cubes, mesmerizing velvety caramel swirls, sunlit specialty coffee bar counter, no text, no logos."
+    },
+    {
+      "id": "food-02",
+      "category": "food-cafe",
+      "titleTh": "ผัดอาหารไทยไฟลุกในกระทะเหล็กสไตล์สตรีทฟู้ด",
+      "titleEn": "Chef tossing Thai stir-fry in smoking iron wok with dramatic flame",
+      "tags": "อาหารไทย,ทำอาหาร,ครัว,สตรีทฟู้ด,อร่อย,thai food,cooking,wok,street food",
+      "mood": "cinematic",
+      "prompt": "Vertical 9:16 dramatic cinematic culinary photography of a Thai chef's hands tossing fresh basil and ingredients in a seasoned iron wok over a bright burst of cooking flame with rising aromatic steam in a warm bustling Thai kitchen, sharp motion detail, no text."
+    },
+    {
+      "id": "food-03",
+      "category": "food-cafe",
+      "titleTh": "ชาเขียวเย็นมัทฉะและครัวซองต์บนโต๊ะไม้คาเฟ่",
+      "titleEn": "Iced matcha latte and flaky golden croissant on wooden cafe table",
+      "tags": "มัทฉะ,เบเกอรี่,คาเฟ่,ของหวาน,ขนม,matcha,croissant,cafe,bakery",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 sunlit editorial cafe photography of a layered iced ceremonial matcha latte in a ribbed glass beside a flaky golden croissant on a handmade stoneware plate, dappled leaf shadows on warm oak table, no text, no logos."
+    },
+    {
+      "id": "drama-01",
+      "category": "thai-drama",
+      "titleTh": "คนไทยมองออกนอกหน้าต่างกระจกฝนตกยามค่ำ",
+      "titleEn": "Contemplative Thai adult looking through rain-streaked window at night",
+      "tags": "เศร้า,คิดมาก,เหงา,ฝนตก,ความรู้สึก,ดราม่า,emotional,rain,window,reflection",
+      "mood": "cinematic",
+      "prompt": "Vertical 9:16 cinematic film still of a contemplative adult Thai person seen in soft profile looking out a rain-streaked apartment window at glowing distant city bokeh lights at night, moody cool-blue and warm amber rim lighting, deep emotion, no text."
+    },
+    {
+      "id": "drama-02",
+      "category": "thai-drama",
+      "titleTh": "ครอบครัวไทยนั่งกินข้าวเย็นร่วมโต๊ะอย่างอบอุ่น",
+      "titleEn": "Warm multi-generational Thai family sharing home-cooked dinner together",
+      "tags": "ครอบครัว,อบอุ่น,พ่อแม่,บ้าน,ความสุข,ความสัมพันธ์,family,dinner,home,warmth",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 heartfelt cinematic film still of a multi-generational Thai family smiling warmly while sharing home-cooked Thai dishes around a cozy wooden dining table lit by warm tungsten pendant light, authentic emotional intimacy, no text."
+    },
+    {
+      "id": "drama-03",
+      "category": "thai-drama",
+      "titleTh": "สองมือจับกันอย่างให้กำลังใจแสงอุ่น",
+      "titleEn": "Close-up of younger hand gently holding elderly Thai hand in warm light",
+      "tags": "กำลังใจ,ดูแล,ความรัก,ผู้สูงอายุ,อบอุ่น,holding hands,care,love,support",
+      "mood": "warm",
+      "prompt": "Vertical 9:16 intimate cinematic close-up of a younger Thai adult's hand gently clasping an elderly parent's weathered hand in soft golden late-afternoon window light, tender emotional resonance, filmic shallow focus, no text."
+    },
+    {
+      "id": "mood-01",
+      "category": "history-horror-mood",
+      "titleTh": "เจดีย์อยุธยาและแม่น้ำเจ้าพระยายามเช้ามืดหมอกบาง",
+      "titleEn": "Ancient Ayutthaya brick temples and misty Chao Phraya river at dawn",
+      "tags": "ประวัติศาสตร์,อยุธยา,โบราณ,ไทย,วัฒนธรรม,history,ayutthaya,temple,ancient",
+      "mood": "cinematic",
+      "prompt": "Vertical 9:16 grand cinematic landscape still of weathered red-brick Ayutthaya temple ruins rising above gentle morning mist along the tranquil Chao Phraya river at golden sunrise, timeless Siamese historical atmosphere, no text."
+    },
+    {
+      "id": "mood-02",
+      "category": "history-horror-mood",
+      "titleTh": "แฟ้มเอกสารลับใต้โคมไฟตั้งโต๊ะในห้องมืด",
+      "titleEn": "Sealed manila case folders beneath one focused desk lamp in dark study",
+      "tags": "ข่าว,สืบสวน,คดี,ความลับ,เอกสาร,investigative,mystery,news,case files",
+      "mood": "dark",
+      "prompt": "Vertical 9:16 moody noir film still of stacked unmarked manila folders and a vintage fountain pen resting beneath one dramatic cone of warm tungsten desk-lamp light on a dark wooden table in a shadowy research room, sober investigative tension, no readable text."
+    },
+    {
+      "id": "mood-03",
+      "category": "history-horror-mood",
+      "titleTh": "เรือนไม้ไทยโบราณกลางคืนแสงจันทร์และหมอกบาง",
+      "titleEn": "Traditional rural Thai wooden stilt house under moonlit mist at night",
+      "tags": "เรื่องผี,ลึกลับ,สยองขวัญ,บ้านไม้,กลางคืน,horror,supernatural,spooky,thai house",
+      "mood": "dark",
+      "prompt": "Vertical 9:16 atmospheric cinematic film still of a weathered traditional rural Thai wooden stilt house surrounded by tropical palms and low moonlit mist at night, one single warm flickering oil-lamp glow from an upstairs window, eerie suspenseful dread, no text."
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 // plumbing lives here for reuse by fetch-stock and Phase 2's new routes.
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import { fetchWithBudget } from "@/lib/fetch-budget";
-import { pickPixabayVariant } from "@/lib/broll-source-quality";
+import { buildFocalCropFilter, pickPixabayVariant } from "@/lib/broll-source-quality";
 import { kieCreateTask, kiePollResult, buildKieImageInput, type KieImageModel } from "@/lib/kie-client";
 import { safeInputArgs, sniffSafeInputDemuxer, type SafeInputDemuxer } from "@/lib/media-probe-args";
 import { execFile } from "child_process";
@@ -467,6 +467,14 @@ export type FfmpegInputOptions = {
    * user uploads and Remotion fallback callers always enforce strict 30fps CFR / no-B-frames.
    */
   allowCompatibleSkip?: boolean;
+  /** Subject-aware horizontal focus [0.0..1.0] for smart-cropping landscape stock into 9:16. */
+  focusX?: number;
+  /** Source clip pixel width (used with focusX for focal crop calculation). */
+  sourceWidth?: number;
+  /** Source clip pixel height (used with focusX for focal crop calculation). */
+  sourceHeight?: number;
+  /** Cap normalized stock duration (seconds) so long 30-60s clips encode only what B-roll uses. */
+  maxDurationSec?: number;
 };
 
 function ffmpegInputArgs({ inputFormat }: FfmpegInputOptions): string[] {
@@ -489,7 +497,10 @@ async function normalizeForRemotionImpl(
   if (fs.existsSync(marker)) {
     return { status: "skipped", durationMs: 0, skipReason: "marker" }; // already strictly normalized in a previous run
   }
-  if (options.allowCompatibleSkip && !options.preserveAudio && !options.smoothLivePhoto) {
+  const focalCropVf = options.focusX !== undefined
+    ? buildFocalCropFilter(options.sourceWidth, options.sourceHeight, options.focusX, options.aspectRatio ?? "9:16")
+    : null;
+  if (options.allowCompatibleSkip && !options.preserveAudio && !options.smoothLivePhoto && !focalCropVf) {
     if (fs.existsSync(compatMarker)) {
       return { status: "skipped", durationMs: 0, skipReason: "marker" };
     }
@@ -519,14 +530,19 @@ async function normalizeForRemotionImpl(
   const audioArgs = options.preserveAudio
     ? ["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
     : ["-an"]; // B-roll is muted in render by default unless preserveAudio is requested
-  const baseScaleVf = "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:out_range=tv,scale=trunc(iw/2)*2:trunc(ih/2)*2";
+  const baseScaleVf = focalCropVf
+    ?? "scale='min(1920,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease:out_range=tv,scale=trunc(iw/2)*2:trunc(ih/2)*2";
   const vfChain = options.smoothLivePhoto
     ? `${baseScaleVf},framerate=fps=${TARGET_FPS}:interp_start=0:interp_end=255:scene=100`
     : baseScaleVf;
+  const durationCapArgs = options.maxDurationSec && Number.isFinite(options.maxDurationSec) && options.maxDurationSec > 0
+    ? ["-t", String(Math.max(4, Math.min(60, Math.round(options.maxDurationSec))))]
+    : [];
   try {
     safeUnlink(tmp);
     await withNormalizeSlot(() => execFileAsync(ffmpeg, [
       "-y", ...inputArgs, "-i", filePath,
+      ...durationCapArgs,
       ...audioArgs,
       // Downscale oversized 4K sources to fit within 1920px on the long edge BEFORE
       // the libx264 re-encode: portrait 2160×3840 becomes 1080×1920, while horizontal
@@ -618,11 +634,18 @@ export interface PexelsVideo {
   video_files: PexelsVideoFile[];
 }
 
-// Search Pexels for portrait videos ≥ minDuration seconds (max perPage = 80)
-export async function searchPexels(query: string, apiKey: string, minDuration = 3, perPage = 15, page = 1): Promise<PexelsVideo[]> {
+// Search Pexels for portrait (or optional landscape smart-crop fallback) videos ≥ minDuration seconds (max perPage = 80)
+export async function searchPexels(
+  query: string,
+  apiKey: string,
+  minDuration = 3,
+  perPage = 15,
+  page = 1,
+  orientation: "portrait" | "landscape" = "portrait",
+): Promise<PexelsVideo[]> {
   const params = new URLSearchParams({
     query,
-    orientation: "portrait",
+    orientation,
     size: "medium",
     per_page: String(Math.min(80, perPage)),
     min_duration: String(minDuration),
@@ -703,13 +726,19 @@ export async function downloadAndCrop(url: string, outPath: string): Promise<voi
 
 export type PixabayVideo = { id: number; duration: number; videoUrl: string; width?: number; height?: number; tags?: string; thumb?: string };
 
-// Search Pixabay for portrait videos
-export async function searchPixabay(query: string, pixabayKey: string, minDuration = 5, perPage = 15): Promise<PixabayVideo[]> {
+// Search Pixabay for portrait (or optional landscape smart-crop fallback) videos
+export async function searchPixabay(
+  query: string,
+  pixabayKey: string,
+  minDuration = 5,
+  perPage = 15,
+  orientation: "vertical" | "horizontal" = "vertical",
+): Promise<PixabayVideo[]> {
   const params = new URLSearchParams({
     key: pixabayKey,
     q: query,
     video_type: "film",
-    orientation: "vertical",
+    orientation,
     // Honor the caller's perPage (was hardcoded 15) so per-subtitle search gets a
     // deeper pool to rank — better/less-repetitive picks. Pixabay allows 3–200.
     per_page: String(Math.max(3, Math.min(200, perPage))),
@@ -720,7 +749,7 @@ export async function searchPixabay(query: string, pixabayKey: string, minDurati
   const data = await res.json();
   return (data.hits ?? []).map((h: { id: number; duration: number; videos: { medium?: { url: string; width?: number; height?: number; thumbnail?: string }; large?: { url: string; width?: number; height?: number; thumbnail?: string } }; tags?: string }) => {
     // #8 soft resolution floor: prefer medium (avoids 4K, respects #63), but fall up
-    // to large when medium is sub-720p and large stays ≤1920 — keeps soft/upscaled
+    // to large when medium is sub-1080p and large stays ≤1920 — keeps soft/upscaled
     // clips out without reintroducing the 4K download #63 removed.
     const v = pickPixabayVariant(h.videos?.medium, h.videos?.large);
     return {
@@ -732,11 +761,254 @@ export async function searchPixabay(query: string, pixabayKey: string, minDurati
       tags: (h.tags ?? "").slice(0, 160), // richer tag string → better LLM ranking of Pixabay clips
       thumb: h.videos?.medium?.thumbnail ?? h.videos?.large?.thumbnail,
     };
-  }).filter((v: PixabayVideo) =>
-    // PORTRAIT-ONLY belt (2026-07-03, same rationale as pickBestFile): drop variants that
-    // are provably landscape; keep unknown-dimension hits (orientation=vertical search).
-    v.videoUrl && !(Number(v.width) > 0 && Number(v.height) > 0 && Number(v.width) > Number(v.height)),
+  }).filter((v: PixabayVideo) => {
+    if (!v.videoUrl) return false;
+    if (orientation === "horizontal") {
+      return !(Number(v.width) > 0 && Number(v.height) > 0 && Number(v.height) > Number(v.width));
+    }
+    // PORTRAIT-ONLY belt for vertical queries: drop variants that are provably landscape.
+    return !(Number(v.width) > 0 && Number(v.height) > 0 && Number(v.width) > Number(v.height));
+  });
+}
+
+export type CoverrVideo = {
+  id: string;
+  numericId: number;
+  title: string;
+  duration: number;
+  videoUrl: string;
+  width?: number;
+  height?: number;
+  isVertical: boolean;
+  thumb?: string;
+  tags?: string;
+};
+
+function stableNumericId(prefix: number, raw: string): number {
+  let hash = 0;
+  for (let i = 0; i < raw.length; i++) {
+    hash = ((hash << 5) - hash + raw.charCodeAt(i)) | 0;
+  }
+  return prefix + (Math.abs(hash) % 8_000_000);
+}
+
+/**
+ * Search Coverr Stock Video API (`https://api.coverr.co/videos`).
+ * Prefers native vertical clips (`is_vertical`) and HD MP4 URLs (≤1080p).
+ */
+export async function searchCoverr(
+  query: string,
+  apiKey: string,
+  minDuration = 3,
+  perPage = 15,
+): Promise<CoverrVideo[]> {
+  const params = new URLSearchParams({
+    query,
+    urls: "true",
+    page_size: String(Math.max(3, Math.min(50, perPage))),
+    sort: "popular",
+  });
+  const res = await fetchWithBudget(`https://api.coverr.co/videos?${params}`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  }, { provider: "coverr", timeoutMs: 15_000, retries: 1, wallClockMs: 30_000 });
+  const data = (await res.json()) as {
+    hits?: Array<{
+      id?: string;
+      title?: string;
+      description?: string;
+      duration?: number;
+      max_width?: number;
+      max_height?: number;
+      is_vertical?: boolean;
+      thumbnail?: string;
+      poster?: string;
+      tags?: string[];
+      urls?: { mp4_download?: string; mp4?: string; mp4_preview?: string };
+    }>;
+  };
+  const out: CoverrVideo[] = [];
+  for (const h of data.hits ?? []) {
+    const duration = Number(h.duration ?? 0);
+    if (duration > 0 && duration < minDuration) continue;
+    const videoUrl = h.urls?.mp4 ?? h.urls?.mp4_download ?? h.urls?.mp4_preview ?? "";
+    if (!videoUrl) continue;
+    const id = String(h.id ?? videoUrl);
+    const width = Number(h.max_width) || undefined;
+    const height = Number(h.max_height) || undefined;
+    const isVertical = Boolean(h.is_vertical) || Boolean(width && height && height > width);
+    out.push({
+      id,
+      numericId: stableNumericId(40_000_000, id),
+      title: (h.title || h.description || query).slice(0, 140),
+      duration: duration > 0 ? duration : 6,
+      videoUrl,
+      width,
+      height,
+      isVertical,
+      thumb: h.thumbnail || h.poster,
+      tags: Array.isArray(h.tags) ? h.tags.slice(0, 10).join(", ") : undefined,
+    });
+  }
+  // Native vertical clips first so 9:16 renders prefer true vertical footage.
+  out.sort((a, b) => Number(b.isVertical) - Number(a.isVertical));
+  return out;
+}
+
+export type OpenStockVideo = {
+  id: string;
+  numericId: number;
+  title: string;
+  duration: number;
+  videoUrl: string;
+  width?: number;
+  height?: number;
+  thumb?: string;
+  provider: "wikimedia-video" | "nasa-video";
+  license?: string;
+};
+
+const SAFE_COMMONS_LICENSES = /cc0|public domain|cc-by|cc by/i;
+
+/**
+ * Search Wikimedia Commons for CC0 / Public Domain / CC-BY video footage.
+ * Zero API key needed; best for documentary, history, nature, and science keywords.
+ */
+export async function searchWikimediaVideos(
+  query: string,
+  minDuration = 3,
+  perPage = 8,
+): Promise<OpenStockVideo[]> {
+  const searchParams = new URLSearchParams({
+    action: "query",
+    format: "json",
+    generator: "search",
+    gsrsearch: `${query} filetype:video`,
+    gsrnamespace: "6",
+    gsrlimit: String(Math.max(3, Math.min(20, perPage))),
+    prop: "imageinfo",
+    iiprop: "url|size|mime|extmetadata",
+    iiurlwidth: "640",
+    origin: "*",
+  });
+  const res = await fetchWithBudget(`https://commons.wikimedia.org/w/api.php?${searchParams}`, {
+    headers: { "User-Agent": "HeroAIStudio/1.0 (https://studio.heroaiengine.com)" },
+  }, { provider: "wikimedia-video", timeoutMs: 12_000, retries: 1, wallClockMs: 25_000 });
+  const data = (await res.json()) as {
+    query?: {
+      pages?: Record<string, {
+        pageid?: number;
+        title?: string;
+        imageinfo?: Array<{
+          url?: string;
+          thumburl?: string;
+          mime?: string;
+          width?: number;
+          height?: number;
+          duration?: number;
+          size?: number;
+          extmetadata?: {
+            LicenseShortName?: { value?: string };
+          };
+        }>;
+      }>;
+    };
+  };
+  const out: OpenStockVideo[] = [];
+  for (const page of Object.values(data.query?.pages ?? {})) {
+    const info = page.imageinfo?.[0];
+    if (!info?.url) continue;
+    const mime = (info.mime ?? "").toLowerCase();
+    if (!mime.includes("mp4") && !mime.includes("webm")) continue;
+    const license = info.extmetadata?.LicenseShortName?.value ?? "";
+    if (license && !SAFE_COMMONS_LICENSES.test(license)) continue;
+    if (info.size && info.size > 60 * 1024 * 1024) continue; // avoid massive archival files
+    const duration = Number(info.duration ?? 0);
+    if (duration > 0 && (duration < minDuration || duration > 180)) continue;
+    const w = Number(info.width) || 0;
+    const h = Number(info.height) || 0;
+    if (Math.max(w, h) > 0 && Math.max(w, h) < 480) continue;
+    const cleanTitle = (page.title ?? query).replace(/^File:/i, "").replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " ");
+    const id = String(page.pageid ?? info.url);
+    out.push({
+      id,
+      numericId: stableNumericId(50_000_000, id),
+      title: cleanTitle.slice(0, 140),
+      duration: duration > 0 ? Math.min(60, duration) : 8,
+      videoUrl: info.url,
+      width: w || undefined,
+      height: h || undefined,
+      thumb: info.thumburl,
+      provider: "wikimedia-video",
+      license: license || "Commons",
+    });
+  }
+  return out;
+}
+
+/**
+ * Search NASA Image & Video Library for public-domain space/science video clips.
+ */
+export async function searchNasaVideos(
+  query: string,
+  perPage = 6,
+): Promise<OpenStockVideo[]> {
+  const params = new URLSearchParams({
+    q: query,
+    media_type: "video",
+    page_size: String(Math.max(2, Math.min(12, perPage))),
+  });
+  const res = await fetchWithBudget(`https://images-api.nasa.gov/search?${params}`, {}, {
+    provider: "nasa-video",
+    timeoutMs: 12_000,
+    retries: 1,
+    wallClockMs: 25_000,
+  });
+  const data = (await res.json()) as {
+    collection?: {
+      items?: Array<{
+        href?: string;
+        data?: Array<{ nasa_id?: string; title?: string; description?: string }>;
+        links?: Array<{ href?: string; rel?: string; render?: string }>;
+      }>;
+    };
+  };
+  const items = (data.collection?.items ?? []).slice(0, 4);
+  const resolved = await Promise.allSettled(
+    items.map(async (item): Promise<OpenStockVideo | null> => {
+      const meta = item.data?.[0];
+      const nasaId = meta?.nasa_id;
+      if (!nasaId || !item.href) return null;
+      const manifestRes = await fetchWithBudget(item.href, {}, {
+        provider: "nasa-video",
+        timeoutMs: 8_000,
+        retries: 0,
+        wallClockMs: 10_000,
+      });
+      const assets = (await manifestRes.json()) as string[];
+      if (!Array.isArray(assets)) return null;
+      const mp4 =
+        assets.find((u) => /~medium\.mp4$/i.test(u))
+        ?? assets.find((u) => /~mobile\.mp4$/i.test(u))
+        ?? assets.find((u) => /\.mp4$/i.test(u) && !/~orig\.mp4$/i.test(u));
+      if (!mp4) return null;
+      const thumb = item.links?.find((l) => l.rel === "preview" || l.render === "image")?.href;
+      return {
+        id: nasaId,
+        numericId: stableNumericId(60_000_000, nasaId),
+        title: (meta?.title ?? query).slice(0, 140),
+        duration: 10,
+        videoUrl: mp4,
+        width: 1280,
+        height: 720,
+        thumb,
+        provider: "nasa-video",
+        license: "Public Domain (NASA)",
+      };
+    }),
   );
+  return resolved
+    .filter((r): r is PromiseFulfilledResult<OpenStockVideo | null> => r.status === "fulfilled" && Boolean(r.value))
+    .map((r) => r.value!);
 }
 
 export const KEN_BURNS_DURATION_SEC = 6;

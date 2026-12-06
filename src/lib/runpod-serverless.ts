@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AiImageModelDefinition } from "@/lib/ai-image-policy";
 import {
+  publicQwenImageProviderInput,
   publicZImageProviderInput,
   type RunpodComfyImageInput,
   type RunpodImageOutput,
@@ -35,7 +36,8 @@ function apiKey(): string {
 
 export type RunpodImageModelConfig =
   | { protocol: "comfy-workflow"; endpointId: string; workflowPath: string; route: "runpod-custom" }
-  | { protocol: "public-z-image"; endpointId: string; route: "runpod-public" };
+  | { protocol: "public-z-image"; endpointId: string; route: "runpod-public" }
+  | { protocol: "public-qwen-image"; endpointId: string; route: "runpod-public" };
 
 export function runpodImageModelConfig(model: AiImageModelDefinition): RunpodImageModelConfig | null {
   if (model.provider !== "runpod" || !model.runpodProtocol || !model.endpointEnv) return null;
@@ -69,6 +71,20 @@ export function runpodImageModelConfig(model: AiImageModelDefinition): RunpodIma
     // opt-in; a missing/custom-route typo fails closed.
     if (!allowPublicZImage) return null;
     return { protocol: "public-z-image", endpointId, route: "runpod-public" };
+  }
+  if (model.runpodProtocol === "public-qwen-image") {
+    const useCustomQwen = process.env.AI_STUDIO_QWEN_IMAGE_ROUTE === "custom";
+    if (useCustomQwen) {
+      if (!explicitEndpointId || explicitEndpointId === model.endpointDefault) return null;
+      const workflowValue = model.workflowEnv ? (process.env[model.workflowEnv] ?? "").trim() : "";
+      if (!workflowValue) return null;
+      const workflowPath = path.isAbsolute(workflowValue)
+        ? workflowValue
+        : path.resolve(process.cwd(), workflowValue);
+      if (!fs.existsSync(workflowPath)) return null;
+      return { protocol: "comfy-workflow", endpointId, workflowPath, route: "runpod-custom" };
+    }
+    return { protocol: "public-qwen-image", endpointId, route: "runpod-public" };
   }
   if (!model.workflowEnv) return null;
   const workflowPath = (process.env[model.workflowEnv] ?? "").trim();
@@ -163,6 +179,13 @@ export function prepareRunpodImageJob(
 ): PreparedRunpodImageJob {
   const providerInput = config.protocol === "comfy-workflow"
     ? { workflow: buildComfyWorkflow(config.workflowPath, input) }
+    : config.protocol === "public-qwen-image"
+      ? publicQwenImageProviderInput({
+        prompt: input.prompt,
+        width: input.width,
+        height: input.height,
+        seed: input.seed,
+      })
     // The public endpoint has no negative-prompt channel (proven 2026-08-10, see
     // `publicZImageProviderInput`), so the request is narrowed here, in the open,
     // to the fields it actually delivers. The caller's negative prompt is not
