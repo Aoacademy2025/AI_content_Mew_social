@@ -70,6 +70,8 @@ export default function McpAgentDoc() {
       <Section title="เคล็ดลับการสั่ง AI Agent ให้ได้คลิปตรงใจ" icon={<Sparkles className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
         <Tips>
           <Tip>หากตั้งค่า <strong>Brand Kit</strong> ประจำช่องไว้แล้ว บอกชื่อแบรนด์ให้ AI ทราบได้เลย ระบบจะดึงสี โลโก้ เสียง และสไตล์ซับของแบรนด์มาใช้ให้อัตโนมัติ</Tip>
+          <Tip>สั่งให้ AI ค้นหาสไตล์จาก <strong>คลังสไตล์ตัดต่อ</strong> (<code className="rounded bg-white/10 px-1 py-0.5 text-xs text-violet-200">search_styles</code> / <code className="rounded bg-white/10 px-1 py-0.5 text-xs text-violet-200">get_style_detail</code>) แล้วผูก <code className="rounded bg-white/10 px-1 py-0.5 text-xs text-violet-200">styleSlug</code> หรือ <code className="rounded bg-white/10 px-1 py-0.5 text-xs text-violet-200">insertSlug</code> ตอนสร้างคลิปได้เลย จะได้จังหวะตัดต่อ พาดหัว ซับ และฉาก Motion B-Roll เหมือนหน้าเว็บทุกประการ (<Link href="/docs/style-community" className="text-violet-300 underline font-semibold">อ่านวิธีใช้คลังสไตล์</Link>)</Tip>
+          <Tip>เลือกผสมแหล่งภาพได้อย่างประหยัด: ใช้ฉาก <strong>Motion B-Roll / ภาพสต็อก (0 เครดิตเพิ่ม)</strong>, ให้ <strong>Hero AI Image</strong> เจนภาพประกอบ หรืออัปโหลดภาพและวิดีโอของคุณเองมาแทรกเป็น B-Roll รายฉากก็ได้</Tip>
           <Tip>คลิปที่ AI Agent สร้างทุกชิ้นจะปรากฏในหน้า <strong>Video Editor</strong> และ <strong>Gallery</strong> บนเว็บด้วย คุณเปิดเข้ามาแต่งซับต่อบนเว็บเองเมื่อไหร่ก็ได้</Tip>
         </Tips>
       </Section>

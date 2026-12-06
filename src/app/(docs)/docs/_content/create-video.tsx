@@ -37,6 +37,13 @@ export default function CreateVideoDoc() {
           เหมาะสำหรับคลิป Vlog, รีวิวอีเวนต์ หรือภาพบรรยากาศหลายไฟล์ — โยนคลิปและรูปเข้าไปให้ <strong>AI Story Director</strong> (เลือกความละเอียดระดับ Flash หรือ Neon ได้)
           ช่วยดูภาพจริง คัดช็อตเด็ดให้ลงบีตเพลง ดึงเสียงบรรยากาศจริง และวางป้ายข้อความ/ซับไทยแบบ <strong>หลบใบหน้าอัตโนมัติ (Face-Safe)</strong> ไม่บังหน้าคนในคลิป!
         </FeatureCard>
+
+        <Callout kind="tip">
+          <strong>อยากได้สไตล์สำเร็จรูปทั้งจังหวะตัด พาดหัว ซับ และเพลง?</strong> แนะนำเริ่มจากหน้า{" "}
+          <Link href="/styles" className="text-violet-300 underline font-semibold">คลังสไตล์ตัดต่อ (/styles)</Link>{" "}
+          เลือกสไตล์จาก 37 แบบที่ชอบ กด <em>ผ่าโครง</em> ใส่หัวข้อของคุณ 1 บรรทัดแล้วส่งเข้า Editor ได้ทันที (
+          <Link href="/docs/style-community" className="text-violet-300 underline font-semibold">อ่านคู่มือคลังสไตล์</Link>)
+        </Callout>
       </Section>
 
       <DocScreenshot

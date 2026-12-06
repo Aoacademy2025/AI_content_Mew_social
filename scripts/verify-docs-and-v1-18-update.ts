@@ -20,6 +20,7 @@ const expectedSlugs = [
   "gettingStarted",
   "brandKit",
   "heroScript",
+  "styleCommunity",
   "createVideo",
   "subtitles",
   "avatar",
@@ -48,6 +49,7 @@ const contentFiles = [
   "getting-started.tsx",
   "brand-kit.tsx",
   "hero-script.tsx",
+  "style-community.tsx",
   "create-video.tsx",
   "subtitles.tsx",
   "avatar.tsx",
@@ -86,6 +88,15 @@ assert.ok(
     publishScript.includes('imageUrl: IMAGE_URL') &&
     publishScript.includes('ctaHref: "/docs"'),
   "publish-v1.18.0-update.ts must be versioned, dry-run guarded, include screenshot imageUrl, and link to /docs",
+);
+
+const publishV21 = read("scripts/publish-v1.21.0-update.ts");
+assert.ok(
+  publishV21.includes('const VERSION = "v1.21.0"') &&
+    publishV21.includes('process.env.RUN === "1"') &&
+    publishV21.includes('imageUrl: IMAGE_URL') &&
+    publishV21.includes('ctaHref: "/styles"'),
+  "publish-v1.21.0-update.ts must be versioned, dry-run guarded, include screenshot imageUrl, and link to /styles",
 );
 
 console.log(`✅ verify-docs-and-v1-18-update: ALL CHECKS PASSED (${screenshotRefs} screenshot embeds verified)`);
