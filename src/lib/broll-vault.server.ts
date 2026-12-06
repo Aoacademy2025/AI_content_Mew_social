@@ -8,6 +8,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3
 import { prisma } from "@/lib/prisma";
 import { r2StorageConfigFromEnv, type R2CredentialRole } from "@/lib/media-storage-r2";
 import {
+  buildVaultR2Keys,
   scoreVaultAssets,
   type ScoredVaultMatch,
   type VaultAssetKind,
@@ -45,17 +46,67 @@ export function invalidateBrollVaultCache(): void {
   cachedAssets = null;
 }
 
+let starterSeedAttempted = false;
+
+async function seedStarterVaultIfEmpty(): Promise<void> {
+  if (starterSeedAttempted) return;
+  starterSeedAttempted = true;
+  if (!isBrollVaultR2Configured("read")) return;
+  const manifestPath = path.join(process.cwd(), "data", "vault-prompts-starter.json");
+  if (!fs.existsSync(manifestPath)) return;
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as {
+      items?: Array<{ id: string; category: string; titleTh: string; titleEn: string; tags: string; mood?: string }>;
+    };
+    const items = manifest.items ?? [];
+    if (items.length === 0) return;
+    for (const item of items) {
+      const keys = buildVaultR2Keys({ kind: "still", category: item.category, slug: item.id });
+      await prisma.brollVaultAsset.upsert({
+        where: { slug: item.id },
+        create: {
+          slug: item.id,
+          kind: "still",
+          category: item.category,
+          titleEn: item.titleEn,
+          titleTh: item.titleTh,
+          tags: item.tags,
+          mood: item.mood ?? "neutral",
+          r2Key: keys.r2Key,
+          thumbR2Key: keys.thumbR2Key,
+          width: 1080,
+          height: 1920,
+          durationSec: null,
+          sourceModel: "codex-chatgpt-image",
+          active: true,
+        },
+        update: {},
+      });
+    }
+  } catch {
+    // Non-fatal: fail open if starter manifest cannot be seeded.
+  }
+}
+
 async function loadActiveVaultAssets(): Promise<VaultAssetRecord[]> {
   const now = Date.now();
   if (cachedAssets && now - cachedAssets.loadedAt < VAULT_CACHE_TTL_MS) {
     return cachedAssets.rows;
   }
   try {
-    const rows = await prisma.brollVaultAsset.findMany({
+    let rows = await prisma.brollVaultAsset.findMany({
       where: { active: true },
       orderBy: [{ usageCount: "asc" }, { createdAt: "desc" }],
       take: 1_500,
     });
+    if (rows.length === 0) {
+      await seedStarterVaultIfEmpty();
+      rows = await prisma.brollVaultAsset.findMany({
+        where: { active: true },
+        orderBy: [{ usageCount: "asc" }, { createdAt: "desc" }],
+        take: 1_500,
+      });
+    }
     const normalized: VaultAssetRecord[] = rows.map((row) => ({
       id: row.id,
       slug: row.slug,

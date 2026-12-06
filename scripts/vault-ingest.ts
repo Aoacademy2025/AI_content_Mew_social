@@ -21,6 +21,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { PrismaClient } from "@prisma/client";
+import sharp from "sharp";
 import { getFfmpegPath } from "../src/lib/ffmpeg-path";
 import { r2StorageConfigFromEnv } from "../src/lib/media-storage-r2";
 import { buildVaultR2Keys, type VaultAssetKind } from "../src/lib/broll-vault";
@@ -91,19 +92,16 @@ function findMediaFile(dir: string, id: string): { filePath: string; kind: Vault
   return null;
 }
 
-async function normalizeStill(ffmpeg: string, src: string, outJpg: string, outThumb: string) {
-  await execFileAsync(ffmpeg, [
-    "-y", "-i", src,
-    "-vf", "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920",
-    "-q:v", "2",
-    outJpg,
-  ]);
-  await execFileAsync(ffmpeg, [
-    "-y", "-i", outJpg,
-    "-vf", "scale=360:640:flags=lanczos",
-    "-q:v", "78",
-    outThumb,
-  ]);
+async function normalizeStill(_ffmpeg: string, src: string, outJpg: string, outThumb: string) {
+  await sharp(src)
+    .rotate()
+    .resize(1080, 1920, { fit: "cover", position: "attention" })
+    .jpeg({ quality: 90, mozjpeg: true })
+    .toFile(outJpg);
+  await sharp(outJpg)
+    .resize(360, 640, { fit: "cover" })
+    .webp({ quality: 80 })
+    .toFile(outThumb);
 }
 
 async function normalizeVideo(ffmpeg: string, src: string, outMp4: string, outThumb: string): Promise<number> {
@@ -119,12 +117,17 @@ async function normalizeVideo(ffmpeg: string, src: string, outMp4: string, outTh
     "-movflags", "+faststart",
     outMp4,
   ]);
+  const tmpFrame = `${outThumb}.frame.jpg`;
   await execFileAsync(ffmpeg, [
     "-y", "-ss", "0.5", "-i", outMp4, "-vframes", "1",
-    "-vf", "scale=360:640:flags=lanczos",
-    "-q:v", "78",
-    outThumb,
+    "-q:v", "2",
+    tmpFrame,
   ]);
+  await sharp(tmpFrame)
+    .resize(360, 640, { fit: "cover" })
+    .webp({ quality: 80 })
+    .toFile(outThumb);
+  try { fs.unlinkSync(tmpFrame); } catch {}
   return 5.0;
 }
 
