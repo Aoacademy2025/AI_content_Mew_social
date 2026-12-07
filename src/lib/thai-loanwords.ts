@@ -12,7 +12,7 @@ import { getActiveCompounds } from "./thai-compounds";
 // prod failures (grep worker logs / re-run scripts/verify-thai-wordbreak.ts).
 export const THAI_LOANWORDS: string[] = [
   // social / chat / admin
-  "แอดมิน", "แชตบอต", "แชตบอท", "คอมเมนต์", "คอนเทนต์", "คอนเท็นต์", "โพสต์",
+  "แอดมิน", "แชตบอต", "แชตบอท", "คอมเมนต์", "เมนต์", "คอนเทนต์", "คอนเท็นต์", "โพสต์",
   "ฟอลโลว์", "โปรไฟล์", "เอนเกจเมนต์", "เอนเกจ", "อินฟลูเอนเซอร์", "สตอรี่",
   // platform / tech
   "แพลตฟอร์ม", "อัลกอริทึม", "แอปพลิเคชัน", "ดิจิทัล", "ฟีเจอร์", "ดีไซน์",

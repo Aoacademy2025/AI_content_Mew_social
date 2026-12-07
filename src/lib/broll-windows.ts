@@ -946,6 +946,44 @@ export function buildNarrativeAlignedBrollWindows(
   }
   boundaryTimes.push(audioEndMs);
 
+  // HERO-161: Prevent sub-second / sub-floor flash windows (e.g. 0.03s-0.9s cuts when
+  // adjacent narrative boundaries land on nearly identical word timestamps) by smoothly
+  // borrowing surplus duration from longer windows while preserving window count, order,
+  // and exact [0, audioEndMs] coverage.
+  const windowCount = narrativeWindows.length;
+  const minWindowMs = windowCount >= 2
+    ? Math.min(2_500, Math.floor((audioEndMs / windowCount) * 0.75))
+    : 0;
+  if (minWindowMs >= 500) {
+    const winDur = (idx: number) => boundaryTimes[idx + 1] - boundaryTimes[idx];
+    for (let idx = 0; idx < windowCount; idx += 1) {
+      let need = minWindowMs - winDur(idx);
+      if (need <= 0) continue;
+
+      // 1. Direct right neighbor first, then cascade right to nearest donor with surplus.
+      for (let donor = idx + 1; donor < windowCount && need > 0; donor += 1) {
+        const surplus = winDur(donor) - minWindowMs;
+        if (surplus <= 0) continue;
+        const take = Math.min(need, surplus);
+        for (let b = idx + 1; b <= donor; b += 1) {
+          boundaryTimes[b] += take;
+        }
+        need -= take;
+      }
+
+      // 2. Direct left neighbor, then cascade left to nearest donor with surplus.
+      for (let donor = idx - 1; donor >= 0 && need > 0; donor -= 1) {
+        const surplus = winDur(donor) - minWindowMs;
+        if (surplus <= 0) continue;
+        const take = Math.min(need, surplus);
+        for (let b = donor + 1; b <= idx; b += 1) {
+          boundaryTimes[b] -= take;
+        }
+        need -= take;
+      }
+    }
+  }
+
   return narrativeWindows.map((text, index) => {
     const startMs = boundaryTimes[index];
     const endMs = boundaryTimes[index + 1];
@@ -1231,6 +1269,58 @@ export function dedupeBrollBgVideos(
           ...seg,
           clipOffset: roundedOffset,
           clipDuration,
+        });
+        continue;
+      }
+
+      // 2c. HERO-161: When the repeated clip itself is too short for a non-overlapping slice,
+      //     pick a non-adjacent longer clip from `usablePool` that still has an unplayed slice.
+      const findPoolOffsetCandidate = (avoidNext: boolean): {
+        item: DedupeStockPoolItem;
+        candSrc: string;
+        candKey: string;
+        candDur: number;
+        offset: number;
+      } | undefined => {
+        for (const sv of usablePool) {
+          const candSrc = (sv.localUrl ?? sv.videoUrl ?? "").trim();
+          const candKey = canonicalStockMediaKey({ url: candSrc });
+          if (!candKey || candKey === key || candKey === prevKey) continue;
+          if (avoidNext && nextKey && candKey === nextKey) continue;
+          const candDur = sv.duration > 0 ? sv.duration : 10;
+          const candPriorUsedEnd = usedEndByKey.get(candKey) ?? windowDur;
+          const candOffset = Math.max(candPriorUsedEnd, windowDur);
+          if (candDur >= windowDur * 2 + 1 && candDur >= candOffset + windowDur + 1) {
+            return {
+              item: sv,
+              candSrc,
+              candKey,
+              candDur,
+              offset: Number(candOffset.toFixed(3)),
+            };
+          }
+        }
+        return undefined;
+      };
+      const poolOffsetSwap = findPoolOffsetCandidate(true) ?? findPoolOffsetCandidate(false);
+      if (poolOffsetSwap) {
+        const candProvider = poolOffsetSwap.item.assetMeta?.provider ?? poolOffsetSwap.item.provider;
+        seenKeys.add(poolOffsetSwap.candKey);
+        usedEndByKey.set(poolOffsetSwap.candKey, poolOffsetSwap.offset + windowDur);
+        out.push({
+          ...seg,
+          src: poolOffsetSwap.candSrc,
+          clipOffset: poolOffsetSwap.offset,
+          clipDuration: poolOffsetSwap.candDur,
+          keyword: poolOffsetSwap.item.keyword,
+          ...(poolOffsetSwap.item.title !== undefined ? { title: poolOffsetSwap.item.title } : {}),
+          ...(poolOffsetSwap.item.query !== undefined ? { query: poolOffsetSwap.item.query } : {}),
+          ...(candProvider !== undefined ? { provider: candProvider } : {}),
+          ...(poolOffsetSwap.item.contentProfile !== undefined ? { contentProfile: poolOffsetSwap.item.contentProfile } : {}),
+          selectionReason: poolOffsetSwap.item.selectionReason
+            ? `${poolOffsetSwap.item.selectionReason}:dedupe-pool-offset`
+            : "dedupe-pool-offset",
+          ...(poolOffsetSwap.item.relevanceScore !== undefined ? { relevanceScore: poolOffsetSwap.item.relevanceScore } : {}),
         });
         continue;
       }
