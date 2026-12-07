@@ -54,6 +54,7 @@ export function normalizeStyleCommunityWindowOverrides(
 
 export const MIN_MOTION_INSERT_HOLD_SEC = 4.2;
 export const MIN_MOTION_NEIGHBOR_HOLD_SEC = 2.0;
+export const PREFERRED_MOTION_NEIGHBOR_HOLD_SEC = 2.5;
 
 /**
  * Ensures any window carrying a `motion_broll` override has enough screen time
@@ -91,6 +92,10 @@ export function enforceMotionOverrideWindowMinHoldMs<
     1_000,
     Math.round(options?.minNeighborMs ?? MIN_MOTION_NEIGHBOR_HOLD_SEC * 1_000),
   );
+  const preferredNeighborMs = Math.max(
+    minNeighborMs,
+    Math.round(PREFERRED_MOTION_NEIGHBOR_HOLD_SEC * 1_000),
+  );
   const minOpeningMs = Math.max(
     minNeighborMs,
     Math.round(options?.minOpeningWindowMs ?? 3_000),
@@ -103,9 +108,12 @@ export function enforceMotionOverrideWindowMinHoldMs<
 
     let needMs = targetMinMs - curDur;
 
-    // 1. Borrow from the following window first (keeps opening rhythm untouched when possible).
-    if (needMs > 0 && idx + 1 < out.length && !normalized[String(idx + 1)]) {
-      const nextFloor = idx + 1 === 0 ? minOpeningMs : minNeighborMs;
+    // HERO-161: First try borrowing while keeping neighbors >= 2.5s (B-roll pacing floor),
+    // while keeping a tight opening hook (< 3.5s) untouched whenever the following window
+    // alone can satisfy the hold within `minNeighborMs`.
+    const borrowAfter = (floorMs: number) => {
+      if (needMs <= 0 || idx + 1 >= out.length || normalized[String(idx + 1)]) return;
+      const nextFloor = idx + 1 === 0 ? Math.max(minOpeningMs, floorMs) : floorMs;
       const availAfter = Math.max(0, (out[idx + 1]!.endMs - out[idx + 1]!.startMs) - nextFloor);
       const takeAfter = Math.min(needMs, availAfter);
       if (takeAfter > 0) {
@@ -113,11 +121,10 @@ export function enforceMotionOverrideWindowMinHoldMs<
         out[idx + 1]!.startMs += takeAfter;
         needMs -= takeAfter;
       }
-    }
-
-    // 2. Borrow remaining deficit from the preceding window while respecting hook safety floor.
-    if (needMs > 0 && idx - 1 >= 0 && !normalized[String(idx - 1)]) {
-      const prevFloor = idx - 1 === 0 ? minOpeningMs : minNeighborMs;
+    };
+    const borrowBefore = (floorMs: number) => {
+      if (needMs <= 0 || idx - 1 < 0 || normalized[String(idx - 1)]) return;
+      const prevFloor = idx - 1 === 0 ? Math.max(minOpeningMs, floorMs) : floorMs;
       const availBefore = Math.max(0, (out[idx - 1]!.endMs - out[idx - 1]!.startMs) - prevFloor);
       const takeBefore = Math.min(needMs, availBefore);
       if (takeBefore > 0) {
@@ -125,6 +132,21 @@ export function enforceMotionOverrideWindowMinHoldMs<
         out[idx]!.startMs -= takeBefore;
         needMs -= takeBefore;
       }
+    };
+
+    const prevIsTightOpeningHook =
+      idx - 1 === 0
+      && (out[0]!.endMs - out[0]!.startMs) < Math.max(minOpeningMs + 500, 3_500);
+
+    borrowAfter(preferredNeighborMs);
+    if (prevIsTightOpeningHook) {
+      borrowAfter(minNeighborMs);
+      borrowBefore(preferredNeighborMs);
+      borrowBefore(minNeighborMs);
+    } else {
+      borrowBefore(preferredNeighborMs);
+      borrowAfter(minNeighborMs);
+      borrowBefore(minNeighborMs);
     }
   }
 
@@ -178,43 +200,47 @@ export function applyStyleCommunityWindowOverridesToBgVideos<
     let needSec = fallbackMinSec - (endSec - startSec);
     if (needSec <= 0.05) continue;
 
-    if (needSec > 0 && idx + 1 < out.length && !normalized[String(idx + 1)]) {
-      const nextSeg = out[idx + 1] as Record<string, unknown>;
-      const nStart = Number(nextSeg.start);
-      const nEnd = Number(nextSeg.end);
-      if (
-        nextSeg.timelineAligned !== true
-        && Number.isFinite(nStart)
-        && Number.isFinite(nEnd)
-      ) {
-        const avail = Math.max(0, (nEnd - nStart) - MIN_MOTION_NEIGHBOR_HOLD_SEC);
-        const take = Math.min(needSec, avail);
-        if (take > 0) {
-          seg.end = Number((Number(seg.end) + take).toFixed(3));
-          nextSeg.start = seg.end;
-          needSec -= take;
+    for (const neighborFloorSec of [PREFERRED_MOTION_NEIGHBOR_HOLD_SEC, MIN_MOTION_NEIGHBOR_HOLD_SEC]) {
+      if (needSec > 0 && idx + 1 < out.length && !normalized[String(idx + 1)]) {
+        const nextSeg = out[idx + 1] as Record<string, unknown>;
+        const nStart = Number(nextSeg.start);
+        const nEnd = Number(nextSeg.end);
+        if (
+          nextSeg.timelineAligned !== true
+          && Number.isFinite(nStart)
+          && Number.isFinite(nEnd)
+        ) {
+          const avail = Math.max(0, (nEnd - nStart) - neighborFloorSec);
+          const take = Math.min(needSec, avail);
+          if (take > 0) {
+            seg.end = Number((Number(seg.end) + take).toFixed(3));
+            nextSeg.start = seg.end;
+            needSec -= take;
+          }
         }
       }
-    }
 
-    if (needSec > 0 && idx - 1 >= 0 && !normalized[String(idx - 1)]) {
-      const prevSeg = out[idx - 1] as Record<string, unknown>;
-      const pStart = Number(prevSeg.start);
-      const pEnd = Number(prevSeg.end);
-      if (
-        prevSeg.timelineAligned !== true
-        && Number.isFinite(pStart)
-        && Number.isFinite(pEnd)
-      ) {
-        const prevFloor = idx - 1 === 0 ? 3.0 : MIN_MOTION_NEIGHBOR_HOLD_SEC;
-        const avail = Math.max(0, (pEnd - pStart) - prevFloor);
-        const take = Math.min(needSec, avail);
-        if (take > 0) {
-          prevSeg.end = Number((pEnd - take).toFixed(3));
-          seg.start = prevSeg.end;
-          needSec -= take;
+      if (needSec > 0 && idx - 1 >= 0 && !normalized[String(idx - 1)]) {
+        const prevSeg = out[idx - 1] as Record<string, unknown>;
+        const pStart = Number(prevSeg.start);
+        const pEnd = Number(prevSeg.end);
+        if (
+          prevSeg.timelineAligned !== true
+          && Number.isFinite(pStart)
+          && Number.isFinite(pEnd)
+        ) {
+          const prevFloor = idx - 1 === 0 ? 3.0 : neighborFloorSec;
+          const avail = Math.max(0, (pEnd - pStart) - prevFloor);
+          const take = Math.min(needSec, avail);
+          if (take > 0) {
+            prevSeg.end = Number((pEnd - take).toFixed(3));
+            seg.start = prevSeg.end;
+            needSec -= take;
+          }
         }
       }
+
+      if (needSec <= 0.05) break;
     }
 
     const finalDur = Number(seg.end) - Number(seg.start);

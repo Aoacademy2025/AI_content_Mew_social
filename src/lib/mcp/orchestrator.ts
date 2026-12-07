@@ -823,14 +823,17 @@ const DIAGNOSTIC_TEXT_RE = /Prisma|ECONN|HTTP \d{3}|stack trace|\bat .+\(.+:\d+:
  * fallback it carries no information at all, so the message is just "<step prefix> (<code>)".
  * Exported and pure so it can be unit-tested directly as well as end-to-end.
  */
-const ACOUSTIC_PROMOTE_MAX_UNCERTAIN_SPAN_MS = 1_500;
+const ACOUSTIC_PROMOTE_MAX_UNCERTAIN_SPAN_MS = 2_500;
+const ACOUSTIC_PROMOTE_MAX_SINGLE_SPAN_SHARE = 0.12;
+const ACOUSTIC_PROMOTE_MAX_TOTAL_UNCERTAIN_SHARE = 0.15;
 
 /**
- * HERO-155: Promote an applied partial CTC clock to verified `forced_alignment`
+ * HERO-155 / HERO-161: Promote an applied partial CTC clock to verified `forced_alignment`
  * ONLY when it verified at least `ACOUSTIC_PARTIAL_APPLY_MIN_VERIFIED_SHARE` (90%)
  * of the script's words AND every unverified span is strictly interior and tightly
- * bracketed (<= 1.5s) between verified CTC anchors. Lower-coverage or edge-unbounded
- * partial clocks retain `partial_forced_alignment` warning provenance.
+ * bracketed (<= 2.5s and <= 12% of clip duration, with total uncertain duration <= 15%)
+ * between verified CTC anchors. Lower-coverage, edge-unbounded, or long uncertain spans
+ * retain `partial_forced_alignment` warning provenance.
  */
 export function shouldPromoteAppliedAcousticPartial(
   evidence: {
@@ -849,13 +852,52 @@ export function shouldPromoteAppliedAcousticPartial(
   const ranges = evidence.uncertainRanges ?? [];
   if (ranges.length === 0) return true;
   if (!Number.isFinite(audioDurationMs) || audioDurationMs <= 0) return false;
-  return ranges.every(
-    (range) =>
-      range.startMs > 0
-      && range.endMs < audioDurationMs
-      && range.endMs > range.startMs
-      && range.endMs - range.startMs <= ACOUSTIC_PROMOTE_MAX_UNCERTAIN_SPAN_MS,
+  const maxSingleSpanMs = Math.min(
+    ACOUSTIC_PROMOTE_MAX_UNCERTAIN_SPAN_MS,
+    audioDurationMs * ACOUSTIC_PROMOTE_MAX_SINGLE_SPAN_SHARE,
   );
+  let totalUncertainMs = 0;
+  for (const range of ranges) {
+    const spanMs = range.endMs - range.startMs;
+    if (
+      !(range.startMs > 0)
+      || !(range.endMs < audioDurationMs)
+      || !(spanMs > 0)
+      || spanMs > maxSingleSpanMs
+    ) {
+      return false;
+    }
+    totalUncertainMs += spanMs;
+  }
+  return totalUncertainMs <= audioDurationMs * ACOUSTIC_PROMOTE_MAX_TOTAL_UNCERTAIN_SHARE;
+}
+
+/**
+ * HERO-161: Detect whether a Post-Phase durable export carries an intentional creator
+ * caption text edit relative to the preview captions. Under ADR 0056, `output.subtitleQa`
+ * still records `warning/text_mismatch` against the Narration Master, while telemetry tags
+ * `creatorEdited: true` so daily clip quality audits do not misclassify creator edits as
+ * platform subtitle-sync defects.
+ */
+export function isExportCreatorCaptionTextEdit(input: {
+  sourceMode?: string | null;
+  sourceTimingSource?: SubtitleTimingSource | null;
+  subtitlesVisible: boolean;
+  previewCaptions: ReadonlyArray<{ text: string }>;
+  finalCaptions: ReadonlyArray<{ text: string }>;
+  hasExplicitCaptionSource: boolean;
+}): boolean {
+  if (input.sourceMode === "upload" || input.sourceTimingSource === "upload_transcription") {
+    return false;
+  }
+  if (!input.subtitlesVisible || !input.hasExplicitCaptionSource) {
+    return false;
+  }
+  const finalJoined = input.finalCaptions.map((caption) => caption.text).join("");
+  const previewJoined = input.previewCaptions.map((caption) => caption.text).join("");
+  if (!finalJoined.trim() || !previewJoined.trim()) return false;
+  const normalizeVisible = (value: string) => value.normalize("NFC").replace(/\s+/g, "");
+  return normalizeVisible(finalJoined) !== normalizeVisible(previewJoined);
 }
 
 /**
@@ -2120,6 +2162,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const canonicalScript = sourceInput?.mode === "upload" || sourceSubtitleQa?.timingSource === "upload_transcription"
         ? finalCaptions.map((caption) => caption.text).join("")
         : preview.fullText?.trim() || sourceInput?.script?.trim() || "";
+      const exportCreatorEdited = isExportCreatorCaptionTextEdit({
+        sourceMode: sourceInput?.mode,
+        sourceTimingSource: sourceSubtitleQa?.timingSource,
+        subtitlesVisible,
+        previewCaptions: preview.captions,
+        finalCaptions,
+        hasExplicitCaptionSource: Boolean(input.editSnapshot?.captions?.length) || overlayPopups.length > 0,
+      });
       const exportTimingSource: SubtitleTimingSource = sourceSubtitleQa?.timingSource
         ?? (sourceInput?.mode === "upload" ? "upload_transcription" : "tts_segment_timing");
       const exportWords = preview.words ?? [];
@@ -2188,6 +2238,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             jobId,
             via: "mcp",
             mode: "export",
+            creatorEdited: exportCreatorEdited,
             timingSource: exportTimingSource,
             repaired: repairedExport.repaired,
             dropped: repairedExport.dropped,
@@ -3679,7 +3730,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           rawBrollWindows,
           input.styleCommunityWindowOverrides,
           durMs,
-          { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_200 },
+          { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_500 },
         )
       : rawBrollWindows;
     const brollUnits = brollWindows.length > 0 ? brollWindowCaptions(brollWindows) : captions;

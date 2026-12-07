@@ -466,6 +466,7 @@ export const USER_CONFIG_FAILURE_ERROR_CODES = new Set<string>([
   "insufficient_credits",
   "insufficient_funding",
   "insufficient_render_funding",
+  "quota",
   "quota_exceeded",
 ]);
 
@@ -497,12 +498,15 @@ export interface RawTelemetryRow {
   durationMs?: number | null;
   value?: number | null;
   applied?: unknown;
+  creatorEdited?: unknown;
   disagreementMedianMs?: unknown;
   disagreementMaxMs?: unknown;
   medianAbsStartDeltaMs?: unknown;
   maxAbsStartDeltaMs?: unknown;
   visionRankingUsed?: unknown;
   visionRankingFailed?: unknown;
+  stockSource?: unknown;
+  resolvedSource?: unknown;
   availableAssetCount?: unknown;
   distinctAssetCount?: unknown;
   noCandidateKeywords?: unknown;
@@ -640,6 +644,7 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
 
   let fetchStockRuns = 0;
   let fetchStockErrors = 0;
+  let visionEligibleRuns = 0;
   let visionRerankUsedCount = 0;
   let visionRerankFailedCount = 0;
   let availableAssetTotal = 0;
@@ -675,15 +680,28 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       if (med !== null) verifyMedians.push(med);
       if (max !== null) verifyMaxes.push(max);
     } else if (row.name === "subtitle_quality_report") {
-      qualityReportTotal += 1;
       const code = String(row.status || "").trim();
+      if (code === "text_mismatch" && toBool(row.creatorEdited)) {
+        // HERO-161: Intentional Post-Phase creator caption edits are recorded on
+        // output.subtitleQa (ADR 0056) but are not platform subtitle-sync defects.
+        continue;
+      }
+      qualityReportTotal += 1;
       if (code === "text_mismatch") qualityReportCounts.text_mismatch += 1;
       else if (code === "unverified_alignment") qualityReportCounts.unverified_alignment += 1;
       else if (code === "card_exceeds_line_budget") qualityReportCounts.card_exceeds_line_budget += 1;
       else qualityReportCounts.other += 1;
     } else if (row.name === "fetch_stock_server_done") {
       fetchStockRuns += 1;
-      if (toBool(row.visionRankingUsed)) visionRerankUsedCount += 1;
+      const stockSrc = typeof row.stockSource === "string" ? row.stockSource.trim().toLowerCase() : "";
+      const resolvedSrc = typeof row.resolvedSource === "string" ? row.resolvedSource.trim().toLowerCase() : "";
+      const isBespokeAiImageOnly =
+        stockSrc === "kie-image"
+        || resolvedSrc.includes("hero ai image");
+      if (!isBespokeAiImageOnly) {
+        visionEligibleRuns += 1;
+        if (toBool(row.visionRankingUsed)) visionRerankUsedCount += 1;
+      }
       if (toBool(row.visionRankingFailed)) visionRerankFailedCount += 1;
       availableAssetTotal += Math.max(0, toFiniteNumber(row.availableAssetCount) ?? 0);
       distinctAssetTotal += Math.max(0, toFiniteNumber(row.distinctAssetCount) ?? 0);
@@ -707,7 +725,11 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
     }
   }
 
-  const visionRerankRatePct = fetchStockRuns > 0 ? round1((visionRerankUsedCount / fetchStockRuns) * 100) : 0;
+  const visionRerankRatePct = visionEligibleRuns > 0
+    ? round1((visionRerankUsedCount / visionEligibleRuns) * 100)
+    : fetchStockRuns > 0
+      ? 100
+      : 0;
   const dedupeRatio = availableAssetTotal > 0 ? Math.round((distinctAssetTotal / availableAssetTotal) * 1000) / 1000 : null;
   const normalizeAttempts = normalizeRanCount + normalizeFailedCount;
 
