@@ -498,6 +498,7 @@ export interface RawTelemetryRow {
   durationMs?: number | null;
   value?: number | null;
   applied?: unknown;
+  creatorEdited?: unknown;
   disagreementMedianMs?: unknown;
   disagreementMaxMs?: unknown;
   medianAbsStartDeltaMs?: unknown;
@@ -679,8 +680,13 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       if (med !== null) verifyMedians.push(med);
       if (max !== null) verifyMaxes.push(max);
     } else if (row.name === "subtitle_quality_report") {
-      qualityReportTotal += 1;
       const code = String(row.status || "").trim();
+      if (code === "text_mismatch" && toBool(row.creatorEdited)) {
+        // HERO-161: Intentional Post-Phase creator caption edits are recorded on
+        // output.subtitleQa (ADR 0056) but are not platform subtitle-sync defects.
+        continue;
+      }
+      qualityReportTotal += 1;
       if (code === "text_mismatch") qualityReportCounts.text_mismatch += 1;
       else if (code === "unverified_alignment") qualityReportCounts.unverified_alignment += 1;
       else if (code === "card_exceeds_line_budget") qualityReportCounts.card_exceeds_line_budget += 1;

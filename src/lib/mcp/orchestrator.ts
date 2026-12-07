@@ -873,35 +873,31 @@ export function shouldPromoteAppliedAcousticPartial(
 }
 
 /**
- * HERO-161: Resolve the canonical script string used by `validateSubtitleQuality` during
- * Post-Phase durable exports. Unedited exports continue validating against `preview.fullText`
- * so pipeline regressions stay visible; intentional Post-Phase creator caption text edits
- * validate against the creator's edited text (ADR 0056: export never penalizes creator edits).
+ * HERO-161: Detect whether a Post-Phase durable export carries an intentional creator
+ * caption text edit relative to the preview captions. Under ADR 0056, `output.subtitleQa`
+ * still records `warning/text_mismatch` against the Narration Master, while telemetry tags
+ * `creatorEdited: true` so daily clip quality audits do not misclassify creator edits as
+ * platform subtitle-sync defects.
  */
-export function resolveExportCanonicalScript(input: {
+export function isExportCreatorCaptionTextEdit(input: {
   sourceMode?: string | null;
   sourceTimingSource?: SubtitleTimingSource | null;
   subtitlesVisible: boolean;
-  previewFullText?: string | null;
-  sourceScript?: string | null;
   previewCaptions: ReadonlyArray<{ text: string }>;
   finalCaptions: ReadonlyArray<{ text: string }>;
   hasExplicitCaptionSource: boolean;
-}): string {
-  const finalJoined = input.finalCaptions.map((caption) => caption.text).join("");
+}): boolean {
   if (input.sourceMode === "upload" || input.sourceTimingSource === "upload_transcription") {
-    return finalJoined;
+    return false;
   }
-  const baseScript = input.previewFullText?.trim() || input.sourceScript?.trim() || "";
-  if (!input.subtitlesVisible || !input.hasExplicitCaptionSource || !finalJoined.trim()) {
-    return baseScript;
+  if (!input.subtitlesVisible || !input.hasExplicitCaptionSource) {
+    return false;
   }
-  const normalizeVisible = (value: string) => value.normalize("NFC").replace(/\s+/g, "");
+  const finalJoined = input.finalCaptions.map((caption) => caption.text).join("");
   const previewJoined = input.previewCaptions.map((caption) => caption.text).join("");
-  if (previewJoined && normalizeVisible(finalJoined) !== normalizeVisible(previewJoined)) {
-    return finalJoined;
-  }
-  return baseScript;
+  if (!finalJoined.trim() || !previewJoined.trim()) return false;
+  const normalizeVisible = (value: string) => value.normalize("NFC").replace(/\s+/g, "");
+  return normalizeVisible(finalJoined) !== normalizeVisible(previewJoined);
 }
 
 /**
@@ -2163,12 +2159,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           }];
         });
       }
-      const canonicalScript = resolveExportCanonicalScript({
+      const canonicalScript = sourceInput?.mode === "upload" || sourceSubtitleQa?.timingSource === "upload_transcription"
+        ? finalCaptions.map((caption) => caption.text).join("")
+        : preview.fullText?.trim() || sourceInput?.script?.trim() || "";
+      const exportCreatorEdited = isExportCreatorCaptionTextEdit({
         sourceMode: sourceInput?.mode,
         sourceTimingSource: sourceSubtitleQa?.timingSource,
         subtitlesVisible,
-        previewFullText: preview.fullText,
-        sourceScript: sourceInput?.script,
         previewCaptions: preview.captions,
         finalCaptions,
         hasExplicitCaptionSource: Boolean(input.editSnapshot?.captions?.length) || overlayPopups.length > 0,
@@ -2241,6 +2238,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             jobId,
             via: "mcp",
             mode: "export",
+            creatorEdited: exportCreatorEdited,
             timingSource: exportTimingSource,
             repaired: repairedExport.repaired,
             dropped: repairedExport.dropped,

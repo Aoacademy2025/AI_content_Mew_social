@@ -1,9 +1,10 @@
 #!/usr/bin/env tsx
 /**
  * HERO-161 Verification Harness (2026-12-07 Daily Clip Quality Fixes):
- * 1. `resolveExportCanonicalScript` honors Post-Phase creator caption text edits without
- *    emitting false `text_mismatch` reports while preserving `preview.fullText` validation
- *    on unedited exports.
+ * 1. `isExportCreatorCaptionTextEdit` tags Post-Phase creator caption text edits with
+ *    `creatorEdited: true` on export `subtitle_quality_report` telemetry so daily audits
+ *    exclude creator edits from `text_mismatch` defects while preserving ADR 0056
+ *    `output.subtitleQa` warning trails and unedited `text_mismatch` detection.
  * 2. `shouldPromoteAppliedAcousticPartial` promotes >=90% CTC-verified clips with interior
  *    natural-pause spans <=2.5s (<=12% of clip, <=15% total uncertain share) while still
  *    rejecting edge-unbounded, <90%, or high-share uncertain spans.
@@ -24,7 +25,7 @@ import {
   dedupeBrollBgVideos,
 } from "../src/lib/broll-windows";
 import {
-  resolveExportCanonicalScript,
+  isExportCreatorCaptionTextEdit,
   shouldPromoteAppliedAcousticPartial,
 } from "../src/lib/mcp/orchestrator";
 import { validateSubtitleQuality } from "../src/lib/mcp/subtitle-quality";
@@ -53,7 +54,7 @@ function check(name: string, condition: boolean, detail?: string): void {
 async function main(): Promise<void> {
   console.log("=== HERO-161 Daily Clip Quality Fixes Verification ===\n");
 
-  console.log("[1] Export Creator-Edit Canonical Script & Subtitle QA");
+  console.log("[1] Export Creator-Edit Detection & Audit Telemetry Filtering (ADR 0056)");
   {
     const previewFullText = "สวัสดีครับวันนี้เรามีเทคนิคใหม่มาฝาก";
     const previewCaptions = [
@@ -65,51 +66,54 @@ async function main(): Promise<void> {
       { text: "วันนี้มีทริคเด็ดมาฝาก", startMs: 1200, endMs: 3600 },
     ];
 
-    const editedCanonical = resolveExportCanonicalScript({
-      sourceMode: "broll-rerender",
-      sourceTimingSource: "provider_alignment",
-      subtitlesVisible: true,
-      previewFullText,
-      sourceScript: previewFullText,
-      previewCaptions,
-      finalCaptions: editedCaptions,
-      hasExplicitCaptionSource: true,
-    });
-    const editedQa = validateSubtitleQuality({
-      script: editedCanonical,
-      captions: editedCaptions,
-      audioDurationMs: 3600,
-      timingSource: "provider_alignment",
-    });
     check(
-      "Post-Phase creator-edited export passes QA without false text_mismatch",
-      editedQa.status === "passed",
-      JSON.stringify(editedQa),
+      "isExportCreatorCaptionTextEdit returns true for Post-Phase creator caption edits",
+      isExportCreatorCaptionTextEdit({
+        sourceMode: "broll-rerender",
+        sourceTimingSource: "provider_alignment",
+        subtitlesVisible: true,
+        previewCaptions,
+        finalCaptions: editedCaptions,
+        hasExplicitCaptionSource: true,
+      }) === true,
     );
 
     const corruptedUneditedCaptions = [
       { text: "สวัสดีครับ", startMs: 0, endMs: 1200 },
     ];
-    const uneditedCanonical = resolveExportCanonicalScript({
-      sourceMode: "create",
-      sourceTimingSource: "provider_alignment",
-      subtitlesVisible: true,
-      previewFullText,
-      sourceScript: previewFullText,
-      previewCaptions: corruptedUneditedCaptions,
-      finalCaptions: corruptedUneditedCaptions,
-      hasExplicitCaptionSource: true,
-    });
-    const uneditedQa = validateSubtitleQuality({
-      script: uneditedCanonical,
-      captions: corruptedUneditedCaptions,
+    check(
+      "isExportCreatorCaptionTextEdit returns false for unedited exports",
+      isExportCreatorCaptionTextEdit({
+        sourceMode: "create",
+        sourceTimingSource: "provider_alignment",
+        subtitlesVisible: true,
+        previewCaptions: corruptedUneditedCaptions,
+        finalCaptions: corruptedUneditedCaptions,
+        hasExplicitCaptionSource: true,
+      }) === false,
+    );
+
+    // ADR 0056: output.subtitleQa still records warning/text_mismatch against Narration Master
+    const editedQa = validateSubtitleQuality({
+      script: previewFullText,
+      captions: editedCaptions,
       audioDurationMs: 3600,
       timingSource: "provider_alignment",
     });
     check(
-      "Unedited export with dropped preview text still flags text_mismatch",
-      uneditedQa.code === "text_mismatch",
-      JSON.stringify(uneditedQa),
+      "ADR 0056 preserved: validateSubtitleQuality still emits warning/text_mismatch against Narration Master",
+      editedQa.status === "warning" && editedQa.code === "text_mismatch",
+      JSON.stringify(editedQa),
+    );
+
+    const { subtitleSync } = aggregateTelemetryMetrics([
+      { name: "subtitle_quality_report", status: "text_mismatch", creatorEdited: true },
+      { name: "subtitle_quality_report", status: "text_mismatch", creatorEdited: false },
+    ]);
+    check(
+      "aggregateTelemetryMetrics excludes creatorEdited=true export text_mismatch while counting unedited mismatches",
+      subtitleSync.qualityReportCounts.text_mismatch === 1 && subtitleSync.qualityReportTotal === 1,
+      JSON.stringify(subtitleSync),
     );
   }
 
