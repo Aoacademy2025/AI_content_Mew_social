@@ -2168,7 +2168,12 @@ export async function applyStyleCommunityItemTool(
       } else if (recipe.insertKind === "headline_hook") {
         const candidateHook: HeadlineHookConfig = {
           enabled: true,
-          headline: draft.headlineHook?.headline?.trim() || detail.thaiTitle,
+          // Never the style's catalog title: fall back to the clip's own opening line.
+          headline: draft.headlineHook?.headline?.trim()
+            || createDefaultHeadlineHook(
+              draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim(),
+              totalDurationMs,
+            ).headline,
           ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
           ...recipe.headline,
         };
@@ -2254,8 +2259,7 @@ export async function applyStyleCommunityItemTool(
   const updated = await updatePendingEditDraft(user.id, root, (draft, state) => {
     const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
     const sourceText = draft.fullText?.trim()
-      || draft.captions.map((c) => c.text).join(" ").trim()
-      || detail.thaiTitle;
+      || draft.captions.map((c) => c.text).join(" ").trim();
 
     const convertedSub = brandSubtitleStyleToV2SubConfig(resolvedDefaults.subtitle);
     const canonicalFont = canonicalizeFontFamily(convertedSub.fontFamily) ?? convertedSub.fontFamily;

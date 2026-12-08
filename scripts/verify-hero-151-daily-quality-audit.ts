@@ -30,6 +30,7 @@ import {
   aggregatePipelineJobMetrics,
   aggregateTelemetryMetrics,
   anonymizeId,
+  brollPacingRangeSec,
   buildTrendEntry,
   computeDayOverDayDelta,
   computeQualityScorecard,
@@ -51,6 +52,14 @@ import {
   type DailyQualityTrendEntry,
   type Layer1QuantitativeMetrics,
 } from "../src/lib/ops-clip-quality-audit";
+import {
+  HEADLINE_SUBTITLE_COLLISION_PERCENT,
+  coordinateSubtitlePopups,
+} from "../src/lib/face-safe-placement";
+import {
+  HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
+  SUBTITLE_BAND_HALF_HEIGHT_PERCENT,
+} from "../src/lib/headline-hook";
 import {
   buildReadOnlyAuditSql,
   parseCliArgs,
@@ -356,23 +365,54 @@ async function main(): Promise<void> {
     check("detects headline_exceeds_two_lines (>2 wrapped lines)", badHeadline.defects.some((d) => d.code === "headline_exceeds_two_lines"));
     check("detects headline_safe_zone_overlap (topPercent=8%)", badHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"));
 
-    const overlapSubHeadline = lintClipSample({
-      rawId: "clip_headline_sub_overlap",
+    // Production shape (2026-12-08): the creator placed subtitles at the top (20%) and the
+    // headline sits at its default 20%. The renderer hides every subtitle card that close to the
+    // headline until the headline ends, so nothing overlaps on screen and nothing is a defect.
+    const topSubtitlePopups = [
+      { text: "การ์ดแรก", start: 0, end: 53, size: 80, color: "#FFF", isHighlight: true, topPercent: 20 },
+      { text: "การ์ดสอง", start: 54, end: 98, size: 80, color: "#FFF", isHighlight: false, topPercent: 20 },
+      { text: "การ์ดสาม", start: 101, end: 125, size: 80, color: "#FFF", isHighlight: false, topPercent: 20 },
+    ];
+    const headlineAtTop = { enabled: true, headline: "หัวข้อสั้น", durationMs: 3000, preset: "viral", topPercent: 20 };
+    const hookEndFrame = 90;
+    const rendered = coordinateSubtitlePopups({
+      popups: topSubtitlePopups,
+      fps: 30,
+      headlineHook: headlineAtTop,
+      hookEndFrame,
+    });
+    check(
+      "renderer hides subtitle cards that share the headline's band until the headline ends",
+      rendered.length === 2 && rendered.every((entry) => entry.visibleStart >= hookEndFrame),
+      JSON.stringify(rendered.map((entry) => entry.visibleStart)),
+    );
+    const hiddenSubHeadline = lintClipSample({
+      rawId: "clip_headline_sub_hidden",
+      renderConfig: { headlineHook: headlineAtTop, keywordPopups: topSubtitlePopups },
+    });
+    check(
+      "does not flag a headline whose subtitles the renderer hides (subtitle 20%, headline 20%)",
+      !hiddenSubHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"),
+    );
+    const nearSubHeadline = lintClipSample({
+      rawId: "clip_headline_sub_near",
       subtitleVerticalPos: 32,
       renderConfig: {
-        headlineHook: {
-          enabled: true,
-          headline: "หัวข้อสั้นแต่ชนซับ",
-          durationMs: 3000,
-          preset: "banner",
-          topPercent: 25, // |25 - 32| = 7 < 19% separation!
-        },
+        headlineHook: { ...headlineAtTop, preset: "banner", topPercent: 25 },
         keywordPopups: [
-          { text: "ซับอยู่สูงเกิน", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
+          { text: "ซับอยู่สูง", start: 0, end: 60, size: 80, color: "#FFF", isHighlight: false },
         ],
       },
     });
-    check("detects headline overlapping subtitle band", overlapSubHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"));
+    check(
+      "does not flag a headline 7% from the subtitle band (renderer hides the subtitle)",
+      !nearSubHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"),
+    );
+    check(
+      "renderer hide distance covers the headline + subtitle reserved bands",
+      HEADLINE_SUBTITLE_COLLISION_PERCENT
+        >= HEADLINE_HOOK_HALF_HEIGHT_PERCENT + SUBTITLE_BAND_HALF_HEIGHT_PERCENT,
+    );
   }
 
   console.log("\n[5] B-Roll Metadata & Pacing Rules");
@@ -392,6 +432,34 @@ async function main(): Promise<void> {
     check("detects broll_low_relevance (<0.5)", badBroll.defects.filter((d) => d.code === "broll_low_relevance").length === 2);
     check("detects broll_repeated_asset (ignores timelineAligned presenter)", badBroll.defects.filter((d) => d.code === "broll_repeated_asset").length === 1);
     check("detects broll_pacing_out_of_range (<2.5s and >4.5s)", badBroll.defects.filter((d) => d.code === "broll_pacing_out_of_range").length === 2);
+
+    // The shot target follows the template's pacing: a fast Style Pack cuts down to the product's
+    // own 2 s floor on purpose, a slow one holds longer. Shot lengths below are a real news-fast
+    // clip (2026-12-08).
+    const shots = (durations: number[]) => {
+      let cursor = 0;
+      return durations.map((dur, i) => {
+        const seg = { src: `https://cdn.pexels.com/video/shot-${i}.mp4`, start: cursor, end: cursor + dur, provider: "pexels" };
+        cursor += dur;
+        return seg;
+      });
+    };
+    const pacingDefects = (templateId: string | null, durations: number[]) =>
+      lintClipSample({ rawId: `clip_pacing_${templateId}_${durations.join("_")}`, templateId, renderConfig: { bgVideos: shots(durations) } })
+        .defects.filter((d) => d.code === "broll_pacing_out_of_range").length;
+    const newsFastShots = [2.2, 2.2, 2.32, 2.2, 2.2, 2.2, 3.72, 3.5];
+    check("pacing target is 2.5–4.5s without a template", pacingDefects(null, newsFastShots) === 6);
+    check("fast template (news-fast): 2.0–2.5s shots are on target", pacingDefects("news-fast", newsFastShots) === 0);
+    check("fast template still flags strobing (<2.0s) and stale (>4.5s) shots", pacingDefects("news-fast", [1.8, 3, 4.8]) === 2);
+    check("slow template (premium-product): shots up to 7.2s are on target", pacingDefects("premium-product", [3, 6, 7.2]) === 0);
+    check("slow template still flags shots <2.5s and >7.2s", pacingDefects("premium-product", [2.2, 7.5]) === 2);
+    check("normal template (thai-ghost) keeps 2.5–4.5s", pacingDefects("thai-ghost", [2.2, 3, 4.8]) === 2);
+    check("unknown template id falls back to 2.5–4.5s", pacingDefects("not-a-pack", [2.2, 3, 4.8]) === 2);
+    check(
+      "brollPacingRangeSec exposes the per-pacing target",
+      JSON.stringify([brollPacingRangeSec("fast"), brollPacingRangeSec(null), brollPacingRangeSec("slow")])
+        === JSON.stringify([{ minSec: 2, maxSec: 4.5 }, { minSec: 2.5, maxSec: 4.5 }, { minSec: 2.5, maxSec: 7.2 }]),
+    );
   }
 
   console.log("\n[6] Zero-PII Loanword / Compound Candidate Extraction");

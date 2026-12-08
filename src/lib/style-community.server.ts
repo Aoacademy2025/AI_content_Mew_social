@@ -704,11 +704,20 @@ export async function applyStyleCommunityItemToProject(
         && typeof (nextDraft.brandSubtitleDefault as Record<string, unknown>).verticalPos === "number"
           ? ((nextDraft.brandSubtitleDefault as Record<string, unknown>).verticalPos as number)
           : undefined;
+      // Text order: the project's own headline, else the script's first line, else none yet
+      // (the editor fills it once a script exists). Never the style's catalog title.
+      const headlineText =
+        existingHook?.headline?.trim()
+        || createDefaultHeadlineHook(
+          typeof nextDraft.script === "string" ? nextDraft.script : "",
+          60_000,
+        ).headline;
       const candidateHook: HeadlineHookConfig = {
         enabled: true,
-        headline: existingHook?.headline?.trim() || detail.thaiTitle,
+        headline: headlineText,
         ...(existingHook?.subheadline ? { subheadline: existingHook.subheadline } : {}),
         ...snapshot.recipe.headline,
+        ...(headlineText ? {} : { headlineFromScript: true as const }),
       };
       nextDraft.headlineHook =
         normalizeHeadlineHook(candidateHook, 60_000, existingSubVertical) ?? candidateHook;
@@ -858,9 +867,7 @@ export async function applyStyleCommunityItemToProject(
     starterScriptApplied = true;
   }
 
-  const scriptForHook =
-    (typeof nextDraft.script === "string" ? nextDraft.script.trim() : "")
-    || detail.thaiTitle;
+  const scriptForHook = typeof nextDraft.script === "string" ? nextDraft.script.trim() : "";
   const existingHook =
     nextDraft.headlineHook && typeof nextDraft.headlineHook === "object"
       ? (nextDraft.headlineHook as HeadlineHookConfig)
@@ -884,7 +891,7 @@ export async function applyStyleCommunityItemToProject(
       60_000,
     );
     const normalizedHook = normalizeHeadlineHook(
-      seededHook,
+      { ...seededHook, ...(scriptForHook ? {} : { headlineFromScript: true as const }) },
       60_000,
       resolvedDefaults.subtitle.verticalPos,
     );

@@ -489,6 +489,7 @@ export function buildStyleLintSamples(rows: Record<string, unknown>[]): StyleLin
       subtitleSize: m.subtitleSize,
       subtitleVerticalPos: m.subtitleVerticalPos,
       audioDurationMs: m.audioDurationMs,
+      templateId: m.templateId,
       // B-roll / music config underneath the final burned cards and headline.
       renderConfig: { ...(m.shortConfig ?? {}), ...(m.subtitleConfig ?? {}) },
     },

@@ -453,7 +453,8 @@ export async function resolveMcpStyleForQuote(params: {
     } else if (insertRecipe.insertKind === "headline_hook") {
       headlineInsertConfig = {
         enabled: true,
-        headline: insertDetail.thaiTitle,
+        // Text comes from the job's title/script (video-quote.server.ts), never the style title.
+        headline: "",
         ...insertRecipe.headline,
       };
     } else if (insertRecipe.insertKind === "subtitle_style") {

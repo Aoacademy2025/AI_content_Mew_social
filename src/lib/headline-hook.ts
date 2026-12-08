@@ -60,6 +60,12 @@ export type HeadlineHookConfig = {
   fontWeight?: HeadlineHookFontWeight;
   /** Omitted means size automatically follows the headline size. */
   subheadlineFontSize?: number;
+  /**
+   * A headline style was applied before the project had any script, so there is no text yet:
+   * the editor fills `headline` from the script's first line (`fillHeadlineFromScript`). Only
+   * ever stored next to a blank `headline` — a headline the creator cleared never carries it.
+   */
+  headlineFromScript?: true;
 };
 
 export type HeadlineHookSuggestion = {
@@ -358,6 +364,9 @@ export function normalizeHeadlineHook(
     ...(typeof input.subheadlineFontSize === "number" && Number.isFinite(input.subheadlineFontSize)
       ? { subheadlineFontSize: clampHeadlineHookSubheadFontSize(input.subheadlineFontSize) }
       : {}),
+    ...(input.headlineFromScript === true && headline.length === 0
+      ? { headlineFromScript: true as const }
+      : {}),
   };
 }
 
@@ -472,6 +481,28 @@ export function applyHeadlineHookPatchWithFallback(
     }
   }
   return merged;
+}
+
+/**
+ * Gives a headline that is still waiting for its text (`headlineFromScript`) the first line of
+ * the script and turns it on, keeping the style it was applied with. Any other headline —
+ * including one the creator cleared — is returned untouched, as is a waiting one while the
+ * script is still empty.
+ */
+export function fillHeadlineFromScript(
+  hook: HeadlineHookConfig,
+  sourceText: string,
+  totalDurationMs = 60_000,
+  subtitleVerticalPos?: number,
+): HeadlineHookConfig {
+  if (!hook.headlineFromScript || hook.headline.trim()) return hook;
+  const headline = createDefaultHeadlineHook(sourceText, totalDurationMs).headline;
+  if (!headline) return hook;
+  return normalizeHeadlineHook(
+    { ...hook, headline, enabled: true },
+    totalDurationMs,
+    subtitleVerticalPos,
+  ) ?? hook;
 }
 
 /** Optional draft fields must be omitted because editor autosave accepts JSON values only. */
@@ -811,6 +842,7 @@ export type ResolveInitialPostPhaseHeadlineHookInput = {
  * Resolves the active `HeadlineHookConfig` for Editor v2 Post-Phase:
  * 1. Explicit user/Step-1/pending-draft `headlineOverride ?? initialHeadlineHook` ALWAYS wins
  *    (including explicit `enabled: false` user opt-out so reloading NEVER turns it back on).
+ *    One that is still waiting for its text (`headlineFromScript`) gets the script's first line.
  * 2. Active Style Pack seeds its configured `headlineHookPreset`.
  * 3. Saved `editSnapshot` without a `headlineHook` decision stays disabled (never retro-enables).
  * 4. Fresh preview (>= 8s, smart defaults enabled) auto-seeds a 3s `deriveSmartDefaultHeadlineHook`,
@@ -824,7 +856,14 @@ export function resolveInitialPostPhaseHeadlineHook(
     input.totalDurationMs,
     input.subtitleVerticalPos,
   );
-  if (explicit) return explicit;
+  if (explicit) {
+    return fillHeadlineFromScript(
+      explicit,
+      input.headlineSourceText,
+      input.totalDurationMs,
+      input.subtitleVerticalPos,
+    );
+  }
 
   const baseDefault = createDefaultHeadlineHook(input.headlineSourceText, input.totalDurationMs);
   if (input.activeTemplateHookPreset && input.headlineSourceText.length > 0) {

@@ -24,6 +24,7 @@ import {
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
 import {
+  fillHeadlineFromScript,
   normalizeHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
@@ -289,8 +290,16 @@ export function seedPendingEditDraft(input: {
   const projectDraft = record(parseJson(input.projectDraftJson)) ?? {};
   const subtitleConfig = (snapshot?.subtitleConfig as V2SubConfig | undefined) ?? { ...design.design };
   const totalDurationMs = draftDurationMs(preview, captions);
-  const headlineHook = projectDraft.headlineHook !== undefined
+  const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
+    : undefined;
+  const headlineHook = projectDraft.headlineHook !== undefined
+    ? projectHeadlineHook && fillHeadlineFromScript(
+        projectHeadlineHook,
+        fullText?.trim() || captions.map((caption) => caption.text).join(" ").trim(),
+        totalDurationMs,
+        subtitleConfig.verticalPos,
+      )
     : resolveInitialHeadlineHookFromJobInput(
         rootInput as Record<string, unknown>,
         totalDurationMs,

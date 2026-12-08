@@ -25,12 +25,19 @@ import {
   fitsCardLineBudget,
   maxCardCharsFor,
 } from "./card-line-budget";
+import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
 import {
   HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
   HEADLINE_HOOK_SAFE_AREA_PERCENT,
   SUBTITLE_BAND_HALF_HEIGHT_PERCENT,
   headlineHookFontSizes,
 } from "./headline-hook";
+import {
+  PACING_CADENCE_MULTIPLIER,
+  isActiveStylePackId,
+  stylePack,
+  type PacingLevel,
+} from "./style-pack-catalog";
 import { THAI_COMPOUNDS, getActiveCompounds } from "./thai-compounds";
 import { THAI_LOANWORDS, getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
 import type { LoanwordStore } from "./thai-loanwords-runtime";
@@ -51,8 +58,12 @@ export const CARD_STALE_HOLD_MAX_MS = 4500;
 export const SUBTITLE_AUDIO_DRIFT_MAX_MS = 1500;
 export const HEADLINE_MAX_CHARS_LINT = 44;
 export const HEADLINE_MAX_WRAPPED_LINES = 2;
+/** B-roll shot target at normal pacing. `brollPacingRangeSec` adjusts it per Style Pack pacing. */
 export const BROLL_PACING_MIN_SEC = 2.5;
 export const BROLL_PACING_MAX_SEC = 4.5;
+/** The cadence bounds `buildBrollWindows` clamps every pacing to. */
+const BROLL_CADENCE_FLOOR_SEC = 2;
+const BROLL_CADENCE_CEILING_SEC = 10;
 export const BROLL_LOW_RELEVANCE_THRESHOLD = 0.5;
 export const EXPORT_FAILURE_TARGET_PCT = 1.0;
 export const TREND_RETENTION_DAYS = 30;
@@ -205,6 +216,8 @@ export interface ClipAuditSample {
   subtitleSize?: number | null;
   subtitleVerticalPos?: number | null;
   audioDurationMs?: number | null;
+  /** Style Pack the clip was created with; sets the B-roll shot target (`brollPacingRangeSec`). */
+  templateId?: string | null;
   renderConfig?: Record<string, unknown> | null;
   /** Optional local MP4 path for ephemeral `--vision` sampling only; never emitted. */
   localVideoPath?: string | null;
@@ -952,6 +965,26 @@ function normalizeBrollAssetKey(src: string): string {
   }
 }
 
+/**
+ * B-roll shot length that counts as on target for a pacing. A fast Style Pack cuts more often
+ * on purpose (cadence x0.7, never below the product's 2 s floor) and a slow one holds longer
+ * (x1.6), so each pacing only widens the side of the normal 2.5-4.5 s target it moves towards.
+ */
+export function brollPacingRangeSec(
+  pacing: PacingLevel | null | undefined,
+): { minSec: number; maxSec: number } {
+  const multiplier = pacing ? PACING_CADENCE_MULTIPLIER[pacing] : 1;
+  const scaled = (sec: number) => Math.round(sec * multiplier * 100) / 100;
+  return {
+    minSec: multiplier < 1
+      ? Math.max(BROLL_CADENCE_FLOOR_SEC, scaled(BROLL_PACING_MIN_SEC))
+      : BROLL_PACING_MIN_SEC,
+    maxSec: multiplier > 1
+      ? Math.min(BROLL_CADENCE_CEILING_SEC, scaled(BROLL_PACING_MAX_SEC))
+      : BROLL_PACING_MAX_SEC,
+  };
+}
+
 export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
   const clipAnonId = anonymizeId(sample.rawId, "clip");
   const config = sample.renderConfig ?? {};
@@ -1184,7 +1217,12 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
         metric: topPercent,
         detail: `headlineHook topPercent=${topPercent}% enters unsafe edge zone (<${minSafeCenter}% or >${maxSafeCenter}%)`,
       });
-    } else if (Math.abs(topPercent - subPos) < minSubSeparation) {
+    } else if (
+      Math.abs(topPercent - subPos) < minSubSeparation
+      // The renderer keeps every subtitle card this close to the headline hidden until the
+      // headline ends (`coordinateSubtitlePopups`), so only a card it leaves on screen can overlap.
+      && Math.abs(topPercent - subPos) >= HEADLINE_SUBTITLE_COLLISION_PERCENT
+    ) {
       defects.push({
         code: "headline_safe_zone_overlap",
         severity: "medium",
@@ -1205,6 +1243,9 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
   const duplicateAssets = new Set<string>();
   const brollDurationsSec: number[] = [];
   let hasMotionBroll = false;
+  const pacingRange = brollPacingRangeSec(
+    isActiveStylePackId(sample.templateId) ? stylePack(sample.templateId).pacing : null,
+  );
 
   for (let i = 0; i < visibleBroll.length; i += 1) {
     const seg = visibleBroll[i];
@@ -1265,18 +1306,18 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
       }
     }
 
-    // 4c. Pacing outside 2.5–4.5s/shot target
+    // 4c. Pacing outside the shot target of the clip's Style Pack pacing (2.5–4.5s by default)
     if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned) {
       const durSec = Math.round((endSec - startSec) * 100) / 100;
       brollDurationsSec.push(durSec);
-      if (durSec < BROLL_PACING_MIN_SEC || durSec > BROLL_PACING_MAX_SEC) {
+      if (durSec < pacingRange.minSec || durSec > pacingRange.maxSec) {
         defects.push({
           code: "broll_pacing_out_of_range",
           severity: "low",
           pillar: "brollQuality",
           index: i,
           metric: durSec,
-          detail: `B-roll shot duration ${durSec}s outside ${BROLL_PACING_MIN_SEC}-${BROLL_PACING_MAX_SEC}s target`,
+          detail: `B-roll shot duration ${durSec}s outside ${pacingRange.minSec}-${pacingRange.maxSec}s target`,
         });
       }
     }
