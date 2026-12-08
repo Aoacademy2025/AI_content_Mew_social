@@ -192,6 +192,50 @@ async function verifyStylePackRenderResolver() {
     assert.equal(await resolvePacing(), "slow");
   }
 
+  {
+    // An applied Style Community clip style that pins no pack supplies both facets: above the
+    // Brand Revision default, below a job-level template and a per-clip pinned pack.
+    const styleFacets = {
+      id: "style:clip-2d-chronicle-legend",
+      pacing: "slow" as const,
+      stockMood: { ...stylePack("thai-history").stockMood, queryToken: "chronicle" },
+    };
+    const pins: string[] = [];
+    const overBrand = createStylePackRenderResolver({
+      projectVisualContextJson: async () => null,
+      brandRevisionRecipeJson: async () => recipeJsonFor("thai-ghost"),
+      appliedStyleFacets: async () => styleFacets,
+    }, { onPinned: (detail) => pins.push(detail.packId) });
+    assert.equal((await overBrand.resolveStockMood())?.packId, "style:clip-2d-chronicle-legend");
+    assert.equal((await overBrand.resolveStockMood())?.queryToken, "chronicle");
+    assert.equal(await overBrand.resolvePacing(), "slow");
+    check("a style-supplied mood never reports the brand's pack as pinned", pins.length === 0);
+
+    const underTemplate = createStylePackRenderResolver({
+      projectVisualContextJson: async () => null,
+      brandRevisionRecipeJson: async () => null,
+      templateSnapshotJson: async () => JSON.stringify({ stylePack: packSnapshot("premium-product") }),
+      appliedStyleFacets: async () => styleFacets,
+    });
+    assert.equal((await underTemplate.resolveStockMood())?.packId, "premium-product");
+    assert.equal(await underTemplate.resolvePacing(), stylePack("premium-product").pacing);
+
+    const underPinned = createStylePackRenderResolver({
+      projectVisualContextJson: async () => contextJsonFor("thai-history"),
+      brandRevisionRecipeJson: async () => null,
+      appliedStyleFacets: async () => styleFacets,
+    });
+    assert.equal((await underPinned.resolveStockMood())?.packId, "thai-history");
+
+    const styleDown = createStylePackRenderResolver({
+      projectVisualContextJson: async () => null,
+      brandRevisionRecipeJson: async () => null,
+      appliedStyleFacets: async () => { throw new Error("db down"); },
+    });
+    assert.equal(await styleDown.resolveStockMood(), null, "a failed style lookup never fails a render");
+    assert.equal(await styleDown.resolvePacing(), null);
+  }
+
   console.log("PASS style pack render resolver: lazy post-pin read, precedence, memoization, fail-open (mood + pacing)");
 }
 

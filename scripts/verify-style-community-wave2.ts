@@ -77,6 +77,12 @@ async function main() {
   const { editorProjectResponse } = fromSrc("lib/editor-projects") as typeof import("../src/lib/editor-projects");
   const { normalizeHeadlineHook, resolveInitialPostPhaseHeadlineHook } =
     fromSrc("lib/headline-hook") as typeof import("../src/lib/headline-hook");
+  const { appliedClipStyleRenderFacetsFromJson } =
+    fromSrc("lib/style-community-contract") as typeof import("../src/lib/style-community-contract");
+  const { parseStockMoodRequest } =
+    fromSrc("lib/style-pack-snapshot") as typeof import("../src/lib/style-pack-snapshot");
+  const { ALL_SEEDED_STYLE_ITEMS: allSeedClipStyles } =
+    fromSrc("lib/style-community-batch1-data") as typeof import("../src/lib/style-community-batch1-data");
   const { sanitizeCreditReturnPath, returnWorkspaceLabel } =
     fromSrc("lib/credit-packs") as typeof import("../src/lib/credit-packs");
   const {
@@ -438,6 +444,55 @@ async function main() {
       projected.appliedStyleSlug === firstFreeClipSlug
         && typeof projected.appliedStyleVersion === "string"
         && projected.appliedStyleSnapshot?.useBrandColorsOverride === true,
+    );
+
+    // A clip style that pins no Style Pack still hands the render its own pacing and stock mood.
+    const packlessSeed = allSeedClipStyles.find(
+      (item) => item.recipe.kind === "clip_style" && !item.recipe.stylePackId && item.recipe.pacing !== "normal",
+    );
+    const packSeed = allSeedClipStyles.find(
+      (item) => item.recipe.kind === "clip_style" && Boolean(item.recipe.stylePackId),
+    );
+    const snapshotJsonFor = (item: (typeof allSeedClipStyles)[number]) => JSON.stringify({
+      schemaVersion: 1,
+      itemSlug: item.slug,
+      itemKind: "clip_style",
+      version: "1.0.0",
+      accessTier: "FREE",
+      useBrandColorsOverride: false,
+      recipe: item.recipe,
+      appliedAt: new Date().toISOString(),
+    });
+    const packlessFacets = packlessSeed
+      ? appliedClipStyleRenderFacetsFromJson(snapshotJsonFor(packlessSeed))
+      : null;
+    check(
+      "A pack-less clip style yields render facets (pacing + stock mood) from its own recipe",
+      Boolean(packlessSeed)
+        && packlessFacets?.id === `style:${packlessSeed!.slug}`
+        && packlessSeed!.recipe.kind === "clip_style"
+        && packlessFacets?.pacing === packlessSeed!.recipe.pacing
+        && packlessFacets?.stockMood.queryToken === packlessSeed!.recipe.stockMood.queryToken
+        && packlessFacets?.stockMood.fallbackQueries.length === 5,
+      JSON.stringify(packlessFacets),
+    );
+    check(
+      "Pack-less render facets pass the stock routes' request validation",
+      Boolean(packlessFacets)
+        && parseStockMoodRequest(
+          { packId: packlessFacets!.id, ...packlessFacets!.stockMood },
+          { route: "verify-style-community-wave2" },
+        )?.packId === packlessFacets!.id,
+    );
+    check(
+      "A clip style with a Style Pack leaves pacing and mood to its pack",
+      Boolean(packSeed) && appliedClipStyleRenderFacetsFromJson(snapshotJsonFor(packSeed!)) === null,
+    );
+    check(
+      "Unreadable or non-clip snapshots yield no render facets",
+      appliedClipStyleRenderFacetsFromJson(null) === null
+        && appliedClipStyleRenderFacetsFromJson("{not json") === null
+        && appliedClipStyleRenderFacetsFromJson(JSON.stringify({ schemaVersion: 1 })) === null,
     );
 
     // Headline insert: the style's own title must never become the clip's headline.

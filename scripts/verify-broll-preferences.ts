@@ -8,6 +8,7 @@ import {
   brollPreferenceCacheVariant,
   brollPreferenceInstruction,
   stockMoodForProject,
+  pacingForProject,
   PEOPLE_WORD_TEST_RE,
   type ResolvedStockMood,
 } from "../src/lib/broll-preferences";
@@ -405,6 +406,75 @@ check(
   assert.ok(parseProjectVisualContext(context(undefined)), "a context with no stylePack still parses");
 
   console.log("PASS wave-1 task-4 stockMoodForProject precedence + schema passthrough (node:assert)");
+
+  // An applied Style Community clip style that pins NO Style Pack still carries its own Stock
+  // Mood and Pacing. It outranks the passive Brand Revision default and yields to a pack the
+  // creator pinned for this clip.
+  const styleFacets = {
+    id: "style:clip-technician-3-tips-authority",
+    pacing: "fast" as const,
+    stockMood: {
+      queryToken: "technician",
+      positive: ["technician inspecting air conditioner filter", "workshop inspection"],
+      avoid: ["cartoon doodle"],
+      direction: "authentic hands-on field technician POV",
+      fallbackQueries: ["home technician maintenance hands", "cleaning equipment POV", "workshop tools repair", "technician inspecting air conditioner filter", "workshop inspection"],
+    },
+  };
+  assert.deepEqual(
+    stockMoodForProject({ projectVisualContextJson: null, brandRevisionRecipeJson: null, appliedStyleFacets: styleFacets }),
+    { packId: "style:clip-technician-3-tips-authority", ...styleFacets.stockMood },
+    "a pack-less applied style supplies the mood",
+  );
+  assert.equal(
+    pacingForProject({ projectVisualContextJson: null, brandRevisionRecipeJson: null, appliedStyleFacets: styleFacets }),
+    "fast",
+    "a pack-less applied style supplies the pacing",
+  );
+  assert.equal(
+    stockMoodForProject({
+      projectVisualContextJson: context(undefined),
+      brandRevisionRecipeJson: recipe(packSnapshot("thai-ghost")),
+      appliedStyleFacets: styleFacets,
+    })?.packId,
+    "style:clip-technician-3-tips-authority",
+    "the applied style outranks the Brand Revision's default pack",
+  );
+  assert.equal(
+    pacingForProject({
+      projectVisualContextJson: context(packSnapshot("thai-history")),
+      brandRevisionRecipeJson: null,
+      appliedStyleFacets: styleFacets,
+    }),
+    stylePack("thai-history").pacing,
+    "a pack pinned for this clip outranks the applied style",
+  );
+  assert.equal(
+    stockMoodForProject({
+      projectVisualContextJson: context(packSnapshot("thai-history")),
+      brandRevisionRecipeJson: null,
+      appliedStyleFacets: styleFacets,
+    })?.packId,
+    "thai-history",
+  );
+  assert.equal(
+    brollPreferenceCacheVariant({ stockMood: { packId: styleFacets.id, ...styleFacets.stockMood } }),
+    "m=style:clip-technician-3-tips-authority",
+    "a style mood gets its own cache variant, never a pack's",
+  );
+  const routeCtx = { route: "verify-broll-preferences" };
+  assert.deepEqual(
+    parseStockMoodRequest({ packId: styleFacets.id, ...styleFacets.stockMood }, routeCtx),
+    { packId: styleFacets.id, ...styleFacets.stockMood },
+    "the stock routes accept a style mood",
+  );
+  assert.equal(
+    parseStockMoodRequest({ packId: "style:Not A Slug\nforged", ...styleFacets.stockMood }, routeCtx),
+    null,
+    "a malformed style id is ignored like any malformed mood",
+  );
+  assert.equal(parseStockMoodRequest({ packId: "clip-technician", ...styleFacets.stockMood }, routeCtx), null);
+  console.log("PASS applied pack-less style facets: precedence, cache variant, request validation");
 }
 
 // ---------------------------------------------------------------------------
