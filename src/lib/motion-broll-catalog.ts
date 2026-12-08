@@ -990,7 +990,7 @@ function stripLeadingConjunction(s: string): string {
     .trim();
 }
 
-function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars = 26): string[] {
+export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars = 26): string[] {
   const body = text
     .replace(/^(?:\d+[.)]\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
     .trim();
@@ -1066,6 +1066,8 @@ export function planMotionSceneForWindow(input: {
   brandCi?: Partial<MotionBrandCi>;
   mascot?: MotionMascotId;
   propsOverride?: Partial<MotionSceneProps>;
+  /** Pins the template instead of letting the theme pick one — the text is still read from the window. */
+  templateId?: MotionTemplateId;
 }): MotionTemplateConfig {
   const { themeId, windowIndex, totalWindows } = input;
   const rotationIndex = typeof input.beatOrdinal === "number" ? input.beatOrdinal : windowIndex;
@@ -1083,7 +1085,9 @@ export function planMotionSceneForWindow(input: {
 
   let templateId: MotionTemplateId;
 
-  if (themeId === "doodle-explainer") {
+  if (input.templateId) {
+    templateId = input.templateId;
+  } else if (themeId === "doodle-explainer") {
     if (isFirst) {
       templateId = "doodle.hook-character";
     } else if (isLast || hasPriceOrCta) {
