@@ -82,14 +82,35 @@ export function stylePackSnapshotOf(pack: StylePack): StylePackSnapshot {
   };
 }
 
-/** One Stock Mood plus the pack it came from. `packId` rides along so the
- * managed-stock cache can discriminate two moods without hashing the whole
- * object (`brollPreferenceCacheVariant`). */
-export type ResolvedStockMood = StockMood & { packId: StylePackId };
+/** Id of the Stock Mood + Pacing an applied Style Community clip style carries when it pins no
+ * Style Pack: `style:<slug>`. The prefix can never be a pack id, so a style's mood gets its own
+ * cache variant and its own request-body id. */
+export const STYLE_FACET_ID_PATTERN = /^style:[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export type StyleFacetId = `style:${string}`;
+const styleFacetIdSchema = z
+  .string()
+  .max(102)
+  .regex(STYLE_FACET_ID_PATTERN)
+  .transform((value) => value as StyleFacetId);
 
-/** Request-body shape: the same mood, with the pack id the caller claims. */
+/** The two render facets a pack-less applied clip style supplies, in the SAME wire shape a
+ * pack snapshot uses (`stockMoodSchema`), so the keyword/stock routes need no second rule. */
+export const styleRenderFacetsSchema = z.object({
+  id: styleFacetIdSchema,
+  stockMood: stockMoodSchema,
+  pacing: z.enum(PACING_LEVELS),
+});
+export type StyleRenderFacets = z.infer<typeof styleRenderFacetsSchema>;
+
+/** One Stock Mood plus where it came from. `packId` rides along so the
+ * managed-stock cache can discriminate two moods without hashing the whole
+ * object (`brollPreferenceCacheVariant`). It is a Style Pack id, or a
+ * `style:<slug>` id when the mood comes from a pack-less applied clip style. */
+export type ResolvedStockMood = StockMood & { packId: StylePackId | StyleFacetId };
+
+/** Request-body shape: the same mood, with the pack (or style) id the caller claims. */
 export const stockMoodRequestSchema = stockMoodSchema.extend({
-  packId: z.enum(STYLE_PACK_IDS),
+  packId: z.union([z.enum(STYLE_PACK_IDS), styleFacetIdSchema]),
 });
 
 /** Validate a `stockMood` field taken off a request body, and return the mood

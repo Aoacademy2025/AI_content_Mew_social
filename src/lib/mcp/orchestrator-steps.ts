@@ -5,7 +5,7 @@ import { DEFAULT_CARD_SUBTITLE_SIZE } from "../card-line-budget";
 
 import { stockMoodForProject, pacingForProject, type BrollPreferenceInput, type ResolvedStockMood } from "@/lib/broll-preferences";
 import type { PacingLevel, StylePackId } from "@/lib/style-pack-catalog";
-import { stylePackSnapshotFromJson } from "@/lib/style-pack-snapshot";
+import { stylePackSnapshotFromJson, type StyleRenderFacets } from "@/lib/style-pack-snapshot";
 import { buildHeroSubtitleOverlayConfig, type HeroSubtitleDesign } from "@/lib/hero-editorial";
 import type { SubtitleCardLen, SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import {
@@ -70,6 +70,8 @@ export function createStylePackRenderResolver(
     projectVisualContextJson: () => Promise<string | null>;
     brandRevisionRecipeJson: () => Promise<string | null>;
     templateSnapshotJson?: () => Promise<string | null>;
+    /** Stock Mood + Pacing of an applied Style Community clip style that pins no pack. */
+    appliedStyleFacets?: () => Promise<StyleRenderFacets | null>;
   },
   options?: {
     onPinned?: (detail: StylePackPinnedDetail) => void;
@@ -79,35 +81,41 @@ export function createStylePackRenderResolver(
     projectVisualContextJson: string | null;
     brandRevisionRecipeJson: string | null;
     templateSnapshotJson: string | null;
+    appliedStyleFacets: StyleRenderFacets | null;
   }> | null = null;
   const resolveJson = () => {
     resolution ??= (async () => {
-      const [projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson] = await Promise.all([
+      const [projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson, appliedStyleFacets] = await Promise.all([
         load.projectVisualContextJson(),
         load.brandRevisionRecipeJson(),
         load.templateSnapshotJson ? load.templateSnapshotJson() : Promise.resolve(null),
+        load.appliedStyleFacets ? load.appliedStyleFacets() : Promise.resolve(null),
       ]);
-      return { projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson };
+      return { projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson, appliedStyleFacets };
     })();
     return resolution;
   };
   const effectiveFacetInput = async () => {
-    const { projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson } = await resolveJson();
+    const { projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson, appliedStyleFacets } = await resolveJson();
     // An explicit job-level templateSnapshot overrides the passive brand default while yielding to
-    // a per-clip pinned Style Pack snapshot when projectVisualContextJson carries one.
+    // a per-clip pinned Style Pack snapshot when projectVisualContextJson carries one. A pack-less
+    // applied clip style comes next, still above the brand default.
     const projectHasPack = stylePackSnapshotFromJson(projectVisualContextJson) !== null;
     return {
       projectVisualContextJson: projectHasPack ? projectVisualContextJson : (templateSnapshotJson ?? projectVisualContextJson),
       brandRevisionRecipeJson,
+      appliedStyleFacets,
     };
   };
   let pinnedNotified = false;
   const notifyPinnedOnce = async () => {
     if (pinnedNotified || !options?.onPinned) return;
     try {
-      const { projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson } = await resolveJson();
+      const { projectVisualContextJson, brandRevisionRecipeJson, templateSnapshotJson, appliedStyleFacets } = await resolveJson();
       const projectSnapshot = stylePackSnapshotFromJson(projectVisualContextJson)
         ?? stylePackSnapshotFromJson(templateSnapshotJson);
+      // The applied style supplied the facets: no Style Pack was pinned for this job.
+      if (!projectSnapshot && appliedStyleFacets) return;
       const detail: StylePackPinnedDetail | null = projectSnapshot
         ? { packId: projectSnapshot.id, version: projectSnapshot.version, source: "project" }
         : (() => {

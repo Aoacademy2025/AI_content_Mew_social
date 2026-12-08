@@ -2,7 +2,7 @@ import type { RelevanceSpec, RelevanceTerms } from "@/lib/relevance-spec";
 import {
   stylePackSnapshotFromJson,
   type ResolvedStockMood,
-  type StylePackSnapshot,
+  type StyleRenderFacets,
 } from "@/lib/style-pack-snapshot";
 import type { PacingLevel } from "@/lib/style-pack-catalog";
 
@@ -433,23 +433,31 @@ export function brollPreferenceCacheVariant(input: BrollPreferenceInput): string
  *
  *  Precedence: the per-clip pinned Project Visual Context wins over the Brand
  *  Revision's recipe, because a creator who changed the pack for THIS clip has
- *  already overruled the brand default. Neither carrying a pack = no snapshot.
+ *  already overruled the brand default. Between the two sits an applied Style
+ *  Community clip style that pins no pack (`appliedStyleFacets`): applying a
+ *  style is a choice for this clip, so it outranks the brand's passive default,
+ *  and a pack the creator pinned for the clip still outranks it. None of the
+ *  three carrying anything = no snapshot.
  *  Every failure mode (missing, unreadable, wrong-shaped JSON) returns `null`:
  *  a Style Pack is a flavour, never a reason for a render to stop. */
-function resolvedStylePackSnapshot(input: {
+export type StyleFacetSourceInput = {
   projectVisualContextJson: string | null;
   brandRevisionRecipeJson: string | null;
-}): StylePackSnapshot | null {
+  /** Stock Mood + Pacing of an applied clip style that pins no Style Pack. */
+  appliedStyleFacets?: StyleRenderFacets | null;
+};
+
+function resolvedStylePackSnapshot(
+  input: StyleFacetSourceInput,
+): Pick<StyleRenderFacets, "stockMood" | "pacing"> & { id: ResolvedStockMood["packId"] } | null {
   return stylePackSnapshotFromJson(input.projectVisualContextJson)
+    ?? input.appliedStyleFacets
     ?? stylePackSnapshotFromJson(input.brandRevisionRecipeJson);
 }
 
 /** Resolve the Stock Mood one video job should search with. See
  *  `resolvedStylePackSnapshot` for precedence and fail-open behaviour. */
-export function stockMoodForProject(input: {
-  projectVisualContextJson: string | null;
-  brandRevisionRecipeJson: string | null;
-}): ResolvedStockMood | null {
+export function stockMoodForProject(input: StyleFacetSourceInput): ResolvedStockMood | null {
   const snapshot = resolvedStylePackSnapshot(input);
   return snapshot ? { packId: snapshot.id, ...snapshot.stockMood } : null;
 }
@@ -467,10 +475,7 @@ export function stockMoodForProject(input: {
  *  override fire unconditionally and silently override `STOCK_MIN_HOLD_SEC`
  *  even with no pack pinned at all. Pacing is a cadence hint, never a reason
  *  for a render to stop. */
-export function pacingForProject(input: {
-  projectVisualContextJson: string | null;
-  brandRevisionRecipeJson: string | null;
-}): PacingLevel | null {
+export function pacingForProject(input: StyleFacetSourceInput): PacingLevel | null {
   return resolvedStylePackSnapshot(input)?.pacing ?? null;
 }
 

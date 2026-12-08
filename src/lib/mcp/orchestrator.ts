@@ -154,6 +154,7 @@ import {
   type ActiveStylePackId,
 } from "@/lib/style-pack-catalog";
 import { stylePackSnapshotOf, type StylePackSnapshot } from "@/lib/style-pack-snapshot";
+import { appliedClipStyleRenderFacetsFromJson } from "@/lib/style-community-contract";
 import { isBrollTransition } from "@/lib/broll-window-style";
 import {
   attemptAvatarComposite,
@@ -1461,6 +1462,16 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           select: { brandProfileRevision: { select: { visualRecipeJson: true } } },
         });
         return project?.brandProfileRevision?.visualRecipeJson ?? null;
+      },
+      // A clip style applied from the Style Community that pins no Style Pack still decides
+      // this clip's stock mood and pacing, from the snapshot frozen at apply time.
+      appliedStyleFacets: async () => {
+        if (!job.projectId) return null;
+        const project = await prisma.editorProject.findFirst({
+          where: { id: job.projectId, userId },
+          select: { appliedStyleSnapshotJson: true },
+        });
+        return appliedClipStyleRenderFacetsFromJson(project?.appliedStyleSnapshotJson);
       },
       templateSnapshotJson: async () => {
         if (input.templateSnapshot) {

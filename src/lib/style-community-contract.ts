@@ -30,6 +30,11 @@ import {
   type StoryDirectorPackRecipe,
   type StylePackTreatmentId,
 } from "@/lib/style-pack-catalog";
+import {
+  STOCK_MOOD_LIMITS,
+  styleRenderFacetsSchema,
+  type StyleRenderFacets,
+} from "@/lib/style-pack-snapshot";
 import { SFX_MODES, type SfxMode } from "@/lib/transition-sfx";
 
 /**
@@ -783,4 +788,56 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
     ...(logoOverlay ? { logoOverlay } : {}),
     useBrandColorsOverride: Boolean(overrideBrandPalette),
   };
+}
+
+/**
+ * Stock Mood + Pacing a render should use for an applied clip style that pins NO Style Pack,
+ * read from the immutable `appliedStyleSnapshotJson` (never re-resolved from the catalog).
+ * A style that carries a `stylePackId` returns `null`: its pack already supplies both facets.
+ *
+ * A recipe's mood is authored with looser limits than the wire shape the keyword/stock routes
+ * accept, so it is cut down to that shape here; the fallback list is topped up to the fixed
+ * length with the mood's own positive concepts. Anything unreadable yields `null` — a mood is
+ * a flavour, never a reason for a render to stop.
+ */
+export function appliedClipStyleRenderFacetsFromJson(
+  json: string | null | undefined,
+): StyleRenderFacets | null {
+  if (!json) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return null;
+  }
+  const snapshot = appliedStyleSnapshotSchema.safeParse(raw);
+  if (!snapshot.success) return null;
+  const { recipe, itemSlug } = snapshot.data;
+  if (recipe.kind !== "clip_style" || recipe.stylePackId) return null;
+
+  const concepts = (list: readonly string[], max: number) =>
+    list
+      .map((item) => item.trim().slice(0, STOCK_MOOD_LIMITS.concept).trim())
+      .filter((item, index, all) => item.length > 0 && all.indexOf(item) === index)
+      .slice(0, max);
+  const mood = recipe.stockMood;
+  const fallbackPool = concepts([...mood.fallbackQueries, ...mood.positive], STOCK_MOOD_LIMITS.fallbackQueries);
+  if (fallbackPool.length === 0) return null;
+  const fallbackQueries = Array.from(
+    { length: STOCK_MOOD_LIMITS.fallbackQueries },
+    (_, index) => fallbackPool[index % fallbackPool.length],
+  );
+
+  const facets = styleRenderFacetsSchema.safeParse({
+    id: `style:${itemSlug}`,
+    pacing: recipe.pacing,
+    stockMood: {
+      queryToken: mood.queryToken.trim().slice(0, STOCK_MOOD_LIMITS.queryToken).trim(),
+      positive: concepts(mood.positive, STOCK_MOOD_LIMITS.positive),
+      avoid: concepts(mood.avoid, STOCK_MOOD_LIMITS.avoid),
+      direction: mood.direction.trim().slice(0, STOCK_MOOD_LIMITS.direction).trim(),
+      fallbackQueries,
+    },
+  });
+  return facets.success ? facets.data : null;
 }
