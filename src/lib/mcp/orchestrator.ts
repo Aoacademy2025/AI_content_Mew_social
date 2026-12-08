@@ -3741,13 +3741,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // it, so the render adds it here from the snapshot frozen at apply time. An insert
     // the customer picked wins, and windows that are not ours to replace are left alone:
     // motion themes (every window is already a card), fill-yourself, the customer's own
-    // media, story plans, and visuals already planned by the Brand Visual preflight.
+    // media and story plans. Windows whose AI image was planned ahead DO take the card —
+    // every ai_image style on Hero AI Image renders that way, and fetch-stock skips the
+    // image for the card's window exactly as it does for an insert the customer picked.
     // Fail-open: an unreadable project means no card, never a failed render.
     const styleMotionCard =
       motionThemeId
       || brollDisabled
       || input.brollSource === "external"
-      || narrativeAlignedWindows
       || (Array.isArray(input.storyBgVideos) && input.storyBgVideos.length > 0)
       || !job.projectId
         ? null
