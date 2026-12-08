@@ -294,6 +294,7 @@ import {
   isMotionThemeId,
   planMotionSceneForWindow,
   resolveMotionBrandCiFromPalette,
+  yieldMotionHeadersToHeadline,
   type MotionMascotId,
   type MotionThemeId,
 } from "@/lib/motion-broll-catalog";
@@ -2942,13 +2943,18 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
         upWindows,
       );
-      const effectiveUpConfiguredBgVideos =
+      const upPlacedBgVideos =
         upBaseBgVideos && upWindowOverrides
           ? applyStyleCommunityWindowOverridesToBgVideos(
               upBaseBgVideos,
               upWindowOverrides,
             )
           : upConfiguredBgVideos;
+      // A motion card in the opening seconds gives up its own header to the headline.
+      const effectiveUpConfiguredBgVideos =
+        upPlacedBgVideos && (upHeadlineHook?.topPercent ?? 20) <= 45
+          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upHeadlineHookEndMs)
+          : upPlacedBgVideos;
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
@@ -3966,13 +3972,18 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       ?? (Array.isArray((rawScriptConfig as { bgVideos?: unknown }).bgVideos)
         ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos)
         : undefined);
-    const effectiveScriptConfiguredBgVideos =
+    const scriptPlacedBgVideos =
       !storyScaled && scriptBaseBgVideos && styleWindowOverrides
         ? applyStyleCommunityWindowOverridesToBgVideos(
             scriptBaseBgVideos,
             styleWindowOverrides,
           )
         : scriptConfiguredBgVideos;
+    // A motion card in the opening seconds gives up its own header to the headline.
+    const effectiveScriptConfiguredBgVideos =
+      scriptPlacedBgVideos && (scriptInitialHook?.topPercent ?? 20) <= 45
+        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptHeadlineHookEndMs)
+        : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)
       : [];

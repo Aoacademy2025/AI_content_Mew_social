@@ -160,6 +160,12 @@ export type MotionTemplateConfig = {
   mascot?: MotionMascotId;
   hyperframeCode?: string;
   copySource?: "script";
+  /**
+   * The clip's headline is on screen while this card plays, so the card leaves out its
+   * own top header and sits lower. Set at plan time (`yieldMotionHeadersToHeadline`):
+   * the preview is rendered before the headline is laid over it.
+   */
+  suppressTopHeader?: boolean;
 };
 
 export type MotionThemeCatalogEntry = {
@@ -995,7 +1001,35 @@ export function normalizeMotionTemplateConfig(
     brandCi: normalizeMotionBrandCi(obj.brandCi, themeId),
     props,
     ...props,
+    ...(obj.suppressTopHeader === true ? { suppressTopHeader: true } : {}),
   };
+}
+
+/**
+ * Tells every motion card that starts while the headline is on screen to give up its
+ * own top header — the headline is the header.
+ *
+ * The headline is laid over the finished preview at export, so the preview render never
+ * sees it and cannot make room on its own; without this the card's header and title sit
+ * exactly where the headline lands. Segments that are not motion cards, and cards that
+ * start after the headline has left, are returned untouched.
+ */
+export function yieldMotionHeadersToHeadline<T extends Record<string, unknown>>(
+  bgVideos: readonly T[],
+  headlineEndMs: number,
+): T[] {
+  if (!(headlineEndMs > 0)) return [...bgVideos];
+  return bgVideos.map((segment) => {
+    if (segment.brollEnabled === false) return segment;
+    if (!segment.motionTemplate && !isMotionBrollUri(segment.src)) return segment;
+    if (Math.round((Number(segment.start) || 0) * 1000) >= headlineEndMs) return segment;
+    const config = normalizeMotionTemplateConfig(
+      segment.motionTemplate,
+      parseMotionTemplateIdFromUri(segment.src) ?? undefined,
+    );
+    if (!config) return segment;
+    return { ...segment, motionTemplate: { ...config, suppressTopHeader: true } };
+  });
 }
 
 const DANGLING_TAIL_RE = /(?:\s*[+·•,&/-]|\s+(?:ให้|ที่|ใน|ด้วย|แบบ|จาก|ไป|มา|และ|หรือ|แต่|ว่า|ของ)|(?<=[\u0E00-\u0E7F]{5})(?:ที่|ซึ่ง|เพื่อ))$/u;

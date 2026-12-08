@@ -15,6 +15,7 @@ import {
   motionTemplateEntry,
   normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
+  yieldMotionHeadersToHeadline,
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "../src/lib/motion-broll-catalog";
@@ -462,6 +463,63 @@ console.log("\n7. The card reaches the render");
     (scriptPath.match(/input\.styleCommunityWindowOverrides/g) ?? []).length === 1
       && (scriptPath.match(/styleWindowOverrides/g) ?? []).length >= 7,
     "the script path must read input.styleCommunityWindowOverrides only as the card's explicitOverrides",
+  );
+}
+
+console.log("\n8. A card under the headline gives up its own header");
+{
+  // The headline is laid over the finished preview at export, so the preview is rendered
+  // without it: the card has to be told at plan time that the headline will be there.
+  const opening = planMotionSceneForWindow({
+    themeId: "paper-cutout-doc",
+    templateId: "paper.headline-highlighter",
+    windowIndex: 0,
+    totalWindows: 6,
+    spokenText: windows[0]!.text,
+  });
+  const later = planMotionSceneForWindow({
+    themeId: "paper-cutout-doc",
+    templateId: "paper.headline-highlighter",
+    windowIndex: 3,
+    totalWindows: 6,
+    spokenText: windows[3]!.text,
+  });
+  const bgVideos = [
+    { src: "motion://paper.headline-highlighter", provider: "motion", start: 0, end: 2.6, motionTemplate: opening },
+    { src: "stock.mp4", provider: "pexels", start: 2.6, end: 5.6 },
+    { src: "motion://paper.headline-highlighter", provider: "motion", start: 9, end: 12.4, motionTemplate: later },
+  ];
+  const yielded = yieldMotionHeadersToHeadline(bgVideos, 3_000);
+  const flag = (segment: unknown) =>
+    (segment as { motionTemplate?: { suppressTopHeader?: boolean } }).motionTemplate?.suppressTopHeader === true;
+  check(
+    "only a motion card that starts while the headline is up yields its header",
+    flag(yielded[0]) && !flag(yielded[1]) && !flag(yielded[2]) && yielded[1] === bgVideos[1] && yielded[2] === bgVideos[2],
+    JSON.stringify(yielded.map(flag)),
+  );
+  check(
+    "with no headline nothing changes",
+    yieldMotionHeadersToHeadline(bgVideos, 0).every((segment, i) => segment === bgVideos[i]),
+  );
+
+  const yieldedCard = (yielded[0] as { motionTemplate: MotionTemplateConfig }).motionTemplate;
+  check(
+    "the yielding card no longer draws its header label; the same card later in the clip still does",
+    drawnText(opening).includes("SPECIAL REPORT")
+      && !drawnText(yieldedCard).includes("SPECIAL REPORT")
+      && drawnText(yieldedCard).some((line) => THAI.test(line)),
+    JSON.stringify(drawnText(yieldedCard)),
+  );
+  check(
+    "the flag survives the config being stored and read back",
+    normalizeMotionTemplateConfig(JSON.parse(JSON.stringify(yieldedCard)))?.suppressTopHeader === true
+      && normalizeMotionTemplateConfig(JSON.parse(JSON.stringify(opening)))?.suppressTopHeader === undefined,
+  );
+
+  const orchestrator = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
+  check(
+    "both the script render and the upload render tell their opening cards about the headline",
+    (orchestrator.match(/yieldMotionHeadersToHeadline\(/g) ?? []).length >= 2,
   );
 }
 
