@@ -7,6 +7,7 @@ import {
   enforceMotionOverrideWindowMinHoldMs,
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
+import { placeStyleMotionCard, styleMotionCardFromSnapshotJson } from "@/lib/style-motion-card";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -3725,10 +3726,40 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             },
           )
         : brollWindowsRaw;
-    const brollWindows = input.styleCommunityWindowOverrides
+    // A clip style's preview shows one motion card; applying the style never asked for
+    // it, so the render adds it here from the snapshot frozen at apply time. An insert
+    // the customer picked wins, and windows that are not ours to replace are left alone:
+    // motion themes (every window is already a card), fill-yourself, the customer's own
+    // media, story plans, and visuals already planned by the Brand Visual preflight.
+    // Fail-open: an unreadable project means no card, never a failed render.
+    const styleMotionCard =
+      motionThemeId
+      || brollDisabled
+      || input.brollSource === "external"
+      || narrativeAlignedWindows
+      || (Array.isArray(input.storyBgVideos) && input.storyBgVideos.length > 0)
+      || !job.projectId
+        ? null
+        : await prisma.editorProject
+            .findFirst({
+              where: { id: job.projectId, userId },
+              select: { appliedStyleSnapshotJson: true },
+            })
+            .then((project) => styleMotionCardFromSnapshotJson(project?.appliedStyleSnapshotJson))
+            .catch(() => null);
+    const styleWindowOverrides = placeStyleMotionCard({
+      card: styleMotionCard,
+      windows: rawBrollWindows,
+      headlineEndMs: scriptHeadlineHookEndMs,
+      explicitOverrides: input.styleCommunityWindowOverrides,
+      brandPalette: input.brandPalette,
+      fontFamily: resolvedSubtitleDesign.fontFamily,
+      accentColor: resolvedSubtitleDesign.accentColor,
+    });
+    const brollWindows = styleWindowOverrides
       ? enforceMotionOverrideWindowMinHoldMs(
           rawBrollWindows,
-          input.styleCommunityWindowOverrides,
+          styleWindowOverrides,
           durMs,
           { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_500 },
         )
@@ -3797,7 +3828,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
         ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
         ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
-        ...(input.styleCommunityWindowOverrides ? { styleCommunityWindowOverrides: input.styleCommunityWindowOverrides } : {}),
+        ...(styleWindowOverrides ? { styleCommunityWindowOverrides: styleWindowOverrides } : {}),
       },
       !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
       aiGenSource,
@@ -3913,10 +3944,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos)
         : undefined);
     const effectiveScriptConfiguredBgVideos =
-      !storyScaled && scriptBaseBgVideos && input.styleCommunityWindowOverrides
+      !storyScaled && scriptBaseBgVideos && styleWindowOverrides
         ? applyStyleCommunityWindowOverridesToBgVideos(
             scriptBaseBgVideos,
-            input.styleCommunityWindowOverrides,
+            styleWindowOverrides,
           )
         : scriptConfiguredBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
