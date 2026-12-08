@@ -11,7 +11,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import {
+  MOTION_TEMPLATE_IDS,
   motionTemplateEntry,
+  normalizeMotionTemplateConfig,
+  planMotionSceneForWindow,
+  type MotionTemplateConfig,
   type MotionTemplateId,
 } from "../src/lib/motion-broll-catalog";
 import { ALL_SEEDED_STYLE_ITEMS } from "../src/lib/style-community-batch1-data";
@@ -19,6 +23,7 @@ import {
   SCRIPT_FILLED_MOTION_CARD_TEMPLATES,
   placeStyleMotionCard,
   styleMotionCardFromSnapshotJson,
+  writePickedInsertsFromScript,
   type StyleMotionCard,
 } from "../src/lib/style-motion-card";
 import {
@@ -57,7 +62,10 @@ function snapshotJson(slug: string, overrides: Record<string, unknown> = {}): st
 }
 
 /** Records every line the painter draws, so a test can read the card like a viewer does. */
-function drawnText(config: Parameters<typeof paintMotionBrollCanvas>[1]): string[] {
+function drawnText(
+  config: Parameters<typeof paintMotionBrollCanvas>[1],
+  progresses: readonly number[] = [0.5, 1],
+): string[] {
   const lines: string[] = [];
   const noop = () => {};
   const base: Record<string, unknown> = {
@@ -75,7 +83,7 @@ function drawnText(config: Parameters<typeof paintMotionBrollCanvas>[1]): string
     height: 1920,
     getContext: (kind: string) => (kind === "2d" ? ctx : null),
   } as unknown as HTMLCanvasElement;
-  for (const progress of [0.5, 1]) paintMotionBrollCanvas(canvas, config, progress);
+  for (const progress of progresses) paintMotionBrollCanvas(canvas, config, progress);
   return [...new Set(lines)];
 }
 
@@ -110,16 +118,18 @@ console.log("\n1. Which card a style brings");
   );
   check("with 'use my brand colours' the style palette is not forced", branded?.palette === null);
 
-  const skipsUnsafe = styleMotionCardFromSnapshotJson(snapshotJson("clip-true-crime"));
+  const skipsVerdict = styleMotionCardFromSnapshotJson(snapshotJson("clip-true-crime"));
   check(
-    "a featured card that would draw sample text is skipped for the next safe one",
-    skipsUnsafe?.templateId === "paper.quote-stamp",
-    JSON.stringify(skipsUnsafe),
+    "a featured card whose layout passes a verdict on the script is skipped for the next one",
+    skipsVerdict?.templateId === "paper.quote-stamp",
+    JSON.stringify(skipsVerdict),
   );
 
   check(
-    "a style whose featured cards all draw sample text brings no card",
-    styleMotionCardFromSnapshotJson(snapshotJson("clip-health-simple")) === null,
+    "a style whose featured card used to draw sample text now brings it",
+    styleMotionCardFromSnapshotJson(snapshotJson("clip-health-simple"))?.templateId === "doodle.step-checklist"
+      && styleMotionCardFromSnapshotJson(snapshotJson("clip-finance-clear"))?.templateId === "bento.glass-metrics"
+      && styleMotionCardFromSnapshotJson(snapshotJson("clip-shop-review"))?.templateId === "doodle.price-slash-cta",
   );
   check(
     "a motion-heavy style brings no extra card (every window is already motion)",
@@ -242,7 +252,171 @@ console.log("\n4. No sample text reaches the screen");
   }
 }
 
-console.log("\n5. The card reaches the render");
+/**
+ * What a card may draw that the script did not say: the template's own layout labels,
+ * its step counter, and icons. Everything else must be the customer's words.
+ */
+const LAYOUT_LABELS = new Set([
+  "KEY METRICS", "PROCESS FLOW", "SPECIAL REPORT", "CASE FILE", "EDITORIAL VERDICT",
+  "HISTORICAL CHRONICLE", "PERFORMANCE ENGINE", "ARCHITECTURE", "SMART UPGRADE",
+  "ERA COMPARISON", "ERA A", "ERA B", "VS",
+]);
+const isLayoutChrome = (line: string) => {
+  const text = line.replace(/^[✦\s]+/u, "").trim();
+  return (
+    LAYOUT_LABELS.has(text)
+    || /^STEP \d+\/\d+$/.test(text)
+    || /^0\d$/.test(text)
+    || !/[\p{L}\p{N}]/u.test(text)
+  );
+};
+/** Strips list numbering, bullets and the "type this word" frame around a script keyword. */
+const cardLineBody = (line: string) =>
+  line
+    .replace(/^[\d.•◆✦✓“”💬\s]+/u, "")
+    .replace(/^(พิมพ์คอมเมนต์|พิมพ์)\s*(?=")/u, "")
+    .replace(/["“”]/gu, "");
+const digitRuns = (text: string) => (text.match(/\d[\d,]*/g) ?? []).map((run) => run.replace(/,/g, ""));
+
+/** Lines on the card that are neither the script nor layout chrome, incl. numbers it never states. */
+function strangersOnCard(config: MotionTemplateConfig, script: string): string[] {
+  const said = squash(script);
+  const saidDigits = new Set(digitRuns(script));
+  const strangers = new Set<string>();
+  for (const line of drawnText(config, [0.1, 0.5, 1])) {
+    if (isLayoutChrome(line)) continue;
+    const body = squash(cardLineBody(line));
+    if (body && !said.includes(body)) strangers.add(line);
+  }
+  // Count-up numbers animate, so a number is judged where it lands.
+  for (const line of drawnText(config, [1])) {
+    if (isLayoutChrome(line)) continue;
+    const numbered = line.replace(/^\d+\.\s/u, "");
+    if (digitRuns(numbered).some((run) => !saidDigits.has(run))) strangers.add(line);
+  }
+  return [...strangers];
+}
+
+const SCRIPTS: Record<string, string> = {
+  plain: "ผู้คนอพยพลงใต้ แล้วตั้งเมืองใหม่ริมแม่น้ำ จนกลายเป็นเมืองหลวงแห่งใหม่",
+  price: "สนใจคอร์สนี้ ราคาพิเศษเพียง 990 บาท ทักแชตมาได้เลย",
+  keyword: "อยากได้เทมเพลตนี้ พิมพ์คำว่า สนใจ ใต้คลิป แล้วรอรับลิงก์ได้เลย",
+  stat: "ยอดขายพุ่งขึ้น 35% ภายในสามเดือน เพราะเปลี่ยนวิธีเล่าเรื่อง",
+  year: "ปี 2310 กรุงศรีอยุธยาเสียเมือง หลังถูกล้อมนานกว่าหนึ่งปี",
+  contrast: "แทนที่จะเกริ่นยาว ลองเปิดด้วยคำตอบ แล้วคนดูจะอยู่ต่อ",
+};
+
+console.log("\n5. Every motion template says only what the script says");
+{
+  for (const templateId of MOTION_TEMPLATE_IDS) {
+    const entry = motionTemplateEntry(templateId);
+    const strangers: string[] = [];
+    let blank = 0;
+    for (const [name, script] of Object.entries(SCRIPTS)) {
+      // Every position in the clip: the opening, the middle windows, and the last one.
+      for (let windowIndex = 0; windowIndex < 8; windowIndex += 1) {
+        const config = planMotionSceneForWindow({
+          themeId: entry.themeId,
+          templateId,
+          windowIndex,
+          totalWindows: 8,
+          spokenText: script,
+        });
+        for (const line of strangersOnCard(config, script)) strangers.push(`${name}#${windowIndex}: ${line}`);
+        const saysSomething = drawnText(config).some(
+          (line) => !isLayoutChrome(line) && squash(script).includes(squash(cardLineBody(line))),
+        );
+        if (!saysSomething) blank += 1;
+      }
+    }
+    check(
+      `${templateId}: no sample text, no number the script never states, never blank`,
+      strangers.length === 0 && blank === 0,
+      `blank=${blank} strangers=${JSON.stringify([...new Set(strangers)].slice(0, 6))}`,
+    );
+  }
+
+  const preview = normalizeMotionTemplateConfig({ templateId: "paper.headline-highlighter" });
+  check(
+    "a gallery preview with no script still shows the catalog sample",
+    preview !== null && drawnText(preview).some((line) => THAI.test(line)),
+  );
+}
+
+console.log("\n6. An insert the customer picked is written from the script too");
+{
+  const sampleInsert = (templateId: MotionTemplateId) => {
+    const entry = motionTemplateEntry(templateId);
+    return {
+      motionTemplate: { templateId, themeId: entry.themeId, props: { ...entry.defaultProps }, ...entry.defaultProps },
+      itemSlug: "motion-insert-under-test",
+      version: "1.0.0",
+    };
+  };
+  const script = windows.map((window) => window.text).join(" ");
+
+  for (const templateId of ["paper.headline-highlighter", "bento.glass-metrics", "chat.viral-comment-reply"] as const) {
+    const placed = placeStyleMotionCard({
+      card: null,
+      windows,
+      headlineEndMs: 3_000,
+      explicitOverrides: { "3": sampleInsert(templateId) },
+    });
+    const template = placed?.["3"]?.motionTemplate;
+    check(
+      `${templateId}: an unedited insert shows the script, not the catalog sample`,
+      template !== undefined
+        && template.templateId === templateId
+        && placed?.["3"]?.itemSlug === "motion-insert-under-test"
+        && strangersOnCard(template, script).length === 0
+        && drawnText(template).some((line) => squash(windows[3]!.text).includes(squash(cardLineBody(line))) && THAI.test(line)),
+      `strangers=${JSON.stringify(template ? strangersOnCard(template, script) : [])} drawn=${JSON.stringify(template ? drawnText(template) : [])}`,
+    );
+  }
+
+  const edited = sampleInsert("paper.headline-highlighter");
+  edited.motionTemplate = {
+    ...edited.motionTemplate,
+    title: "โปรเปิดร้านใหม่ของเรา",
+    props: { ...edited.motionTemplate.props, title: "โปรเปิดร้านใหม่ของเรา" },
+  };
+  const keptAsTyped = placeStyleMotionCard({
+    card: null,
+    windows,
+    headlineEndMs: 3_000,
+    explicitOverrides: { "3": edited },
+  });
+  check(
+    "a card the customer typed into is left exactly as typed",
+    keptAsTyped?.["3"]?.motionTemplate.title === "โปรเปิดร้านใหม่ของเรา"
+      && keptAsTyped["3"]!.motionTemplate.copySource === undefined,
+    JSON.stringify(keptAsTyped?.["3"]?.motionTemplate),
+  );
+
+  const silent = windows.map((window) => ({ ...window, text: "" }));
+  check(
+    "an unedited insert on a window where nothing is said is dropped, not shown with sample text",
+    writePickedInsertsFromScript({ "3": sampleInsert("paper.headline-highlighter") }, silent) === undefined,
+  );
+
+  const orchestratorSource = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
+  check(
+    "the upload render writes picked inserts from the script as well",
+    /writePickedInsertsFromScript\(/.test(orchestratorSource),
+  );
+
+  const inspector = readFileSync(
+    path.join(__dirname, "../src/app/(dashboard)/video-editor/_v2/BrollWindowInspector.tsx"),
+    "utf8",
+  );
+  check(
+    "the editor never refills a card's text from the catalog sample",
+    !/defaultProps\.(headerText|title|subtitle|badgeText|leftText|rightText|items)/.test(inspector),
+    "typing over one line must not bring the sample list back on the others",
+  );
+}
+
+console.log("\n7. The card reaches the render");
 {
   const placed = placeStyleMotionCard({ card, windows, headlineEndMs: 3_000 });
   const bgVideos = windows.map((window) => ({

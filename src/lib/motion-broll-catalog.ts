@@ -132,6 +132,12 @@ export type MotionSceneProps = {
   mascot?: MotionMascotId;
   /** Optional custom HTML/SVG/GSAP snippet for HyperFrames adapter scenes. */
   hyperframeCode?: string;
+  /**
+   * "script" = every line on this card was taken from the customer's script. A field
+   * the script did not fill stays empty and its element is not drawn — the catalog's
+   * sample text is never used to fill the gap. Absent = a catalog preview.
+   */
+  copySource?: "script";
 };
 
 export type MotionTemplateConfig = {
@@ -153,6 +159,7 @@ export type MotionTemplateConfig = {
   backgroundVariant?: "sky-desert" | "cream-dots" | "dark-grid";
   mascot?: MotionMascotId;
   hyperframeCode?: string;
+  copySource?: "script";
 };
 
 export type MotionThemeCatalogEntry = {
@@ -872,19 +879,24 @@ export function normalizeMotionSceneProps(
       : null;
   const pick = (key: string) => (nested && nested[key] !== undefined ? nested[key] : obj[key]);
 
-  const headerText = cleanShortString(pick("headerText"), 64) ?? defaults.headerText;
-  const title = cleanShortString(pick("title"), 80) ?? defaults.title;
-  const subtitle = cleanShortString(pick("subtitle"), 140) ?? defaults.subtitle;
-  const items = cleanStringArray(pick("items"), 6, 80) ?? defaults.items;
-  const leftText = cleanShortString(pick("leftText"), 64) ?? defaults.leftText;
-  const rightText = cleanShortString(pick("rightText"), 64) ?? defaults.rightText;
-  const badgeText = cleanShortString(pick("badgeText"), 40) ?? defaults.badgeText;
-  const stackLabels = cleanStringArray(pick("stackLabels"), 10, 28) ?? defaults.stackLabels;
+  // A card written from the script never borrows the catalog's sample text: what the
+  // script did not say stays empty. Only a catalog preview falls back to the samples.
+  const fromScript = pick("copySource") === "script";
+  const sample: Partial<MotionSceneProps> = fromScript ? {} : defaults;
+
+  const headerText = cleanShortString(pick("headerText"), 64) ?? sample.headerText;
+  const title = cleanShortString(pick("title"), 80) ?? sample.title;
+  const subtitle = cleanShortString(pick("subtitle"), 140) ?? sample.subtitle;
+  const items = cleanStringArray(pick("items"), 6, 80) ?? sample.items;
+  const leftText = cleanShortString(pick("leftText"), 64) ?? sample.leftText;
+  const rightText = cleanShortString(pick("rightText"), 64) ?? sample.rightText;
+  const badgeText = cleanShortString(pick("badgeText"), 40) ?? sample.badgeText;
+  const stackLabels = cleanStringArray(pick("stackLabels"), 10, 28) ?? sample.stackLabels;
   const boardStyleRaw = pick("boardStyle");
   const boardStyle = CUE_BOARD_STYLES.includes(boardStyleRaw as CueBoardStyle)
     ? (boardStyleRaw as CueBoardStyle)
     : defaults.boardStyle;
-  const codeLines = cleanStringArray(pick("codeLines"), 8, 80) ?? defaults.codeLines;
+  const codeLines = cleanStringArray(pick("codeLines"), 8, 80) ?? sample.codeLines;
   const bgRaw = pick("backgroundVariant");
   const backgroundVariant =
     bgRaw === "sky-desert" || bgRaw === "cream-dots" || bgRaw === "dark-grid"
@@ -908,7 +920,47 @@ export function normalizeMotionSceneProps(
     backgroundVariant,
     ...(mascot ? { mascot } : {}),
     ...(hyperframeCode ? { hyperframeCode } : {}),
+    ...(fromScript ? { copySource: "script" as const } : {}),
   };
+}
+
+const MOTION_COPY_FIELDS = [
+  "headerText",
+  "title",
+  "subtitle",
+  "items",
+  "leftText",
+  "rightText",
+  "badgeText",
+  "stackLabels",
+  "codeLines",
+] as const;
+
+/**
+ * True when a card still carries the catalog's sample text untouched — the state of a
+ * Style Community insert the customer picked but never edited. Such a card is rewritten
+ * from the script at render; a card the customer typed into is left alone.
+ */
+export function motionCopyIsCatalogSample(config: MotionTemplateConfig): boolean {
+  if (config.copySource === "script" || config.props?.copySource === "script") return false;
+  const shown = normalizeMotionSceneProps(config, config.templateId);
+  const sample = normalizeMotionSceneProps(
+    motionTemplateEntry(config.templateId).defaultProps,
+    config.templateId,
+  );
+  return MOTION_COPY_FIELDS.every(
+    (field) => JSON.stringify(shown[field] ?? null) === JSON.stringify(sample[field] ?? null),
+  );
+}
+
+/**
+ * The layout label a template may keep on a script-written card: its sample header when
+ * that is a plain Latin caption ("KEY METRICS"), with any number or year cut off
+ * ("CASE FILE #409" → "CASE FILE"). A sample header that is a sentence gives nothing.
+ */
+function layoutLabelFromSampleHeader(header: string | undefined): string | undefined {
+  const label = (header ?? "").replace(/\s*[·#]\s*#?\d.*$/u, "").trim();
+  return /^[A-Z][A-Z &-]*$/.test(label) ? label : undefined;
 }
 
 export function normalizeMotionTemplateConfig(
@@ -1167,6 +1219,10 @@ export function planMotionSceneForWindow(input: {
 
   const entry = motionTemplateEntry(templateId);
   const extractedPhrases = splitMeaningfulPhrases(text, 4, 26);
+  // With a script to read, the card says only what the script says. The catalog's sample
+  // text stands in only when there is no script at all (a gallery preview).
+  const scripted = text.length > 0;
+  const sampleProps: Partial<MotionSceneProps> = scripted ? {} : entry.defaultProps;
 
   // Detect explicit before -> after contrast in Thai ("เปลี่ยนจาก X ให้เหลือ(แค่)? Y" / "แทนที่จะ X ... Y")
   const contrastMatch =
@@ -1180,19 +1236,19 @@ export function planMotionSceneForWindow(input: {
   const shortTitle =
     (cleanHeader ? trimPhraseAtWordBoundary(cleanHeader, 24) : "") ||
     trimPhraseAtWordBoundary(extractedPhrases[0] ?? stripLeadingConjunction(text), 22) ||
-    entry.defaultProps.title;
+    sampleProps.title;
 
   const numUnitMatch = text.match(
     /(?:\d[\d,.]*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย)\s*(?:วินาทีแรก|วินาที|นาที|ชั่วโมง|ชม\.?|บาท|%|เปอร์เซ็นต์|เท่า|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|วิว|วัน|แอป|คลิก|ซีน|dB|LUFS)/iu,
   );
   const numOnlyMatch = text.match(/\d[\d,.]+/);
-  const extractedBadge = hasPriceOrCta
-    ? "ส่งรายละเอียดในแชต"
-    : numUnitMatch
-      ? trimPhraseAtWordBoundary(numUnitMatch[0].replace(/\s+/g, " ").trim(), 18)
-      : numOnlyMatch
-        ? numOnlyMatch[0].trim().slice(0, 14)
-        : entry.defaultProps.badgeText;
+  // The badge is a number the script states. It never promises anything on the
+  // customer's behalf ("we will send details in chat") just because a price was mentioned.
+  const extractedBadge = numUnitMatch
+    ? trimPhraseAtWordBoundary(numUnitMatch[0].replace(/\s+/g, " ").trim(), 18)
+    : numOnlyMatch
+      ? numOnlyMatch[0].trim().slice(0, 14)
+      : sampleProps.badgeText;
 
   const ctaKeywordMatch =
     text.match(/(?:คอมเมนต์คำว่า|พิมพ์คำว่า|คำว่า)\s*["'“”]?([A-Za-z0-9ก-๙_-]{2,14})["'“”]?/) ??
@@ -1202,7 +1258,12 @@ export function planMotionSceneForWindow(input: {
   const stepHeader =
     themeId === "cue-step-board"
       ? `STEP ${windowIndex + 1}/${Math.max(1, totalWindows)}`
-      : trimPhraseAtWordBoundary(cleanHeader || entry.defaultProps.headerText, 26);
+      : trimPhraseAtWordBoundary(
+          cleanHeader
+            || (scripted ? layoutLabelFromSampleHeader(entry.defaultProps.headerText) : entry.defaultProps.headerText)
+            || "",
+          26,
+        ) || undefined;
 
   // Pick a specialized rich board layout for Cue Step Board so every window uses a visual metaphor
   const cueBoardRotation: CueBoardStyle[] = [
@@ -1215,7 +1276,7 @@ export function planMotionSceneForWindow(input: {
   ];
   const autoBoardStyle: CueBoardStyle | undefined =
     themeId === "cue-step-board" || themeId === "hyperframe-kinetic"
-      ? isLast || hasPriceOrCta
+      ? (scripted ? Boolean(ctaKeyword) : isLast || hasPriceOrCta)
         ? "comment-cta"
         : /เสียง|พากย์|vo|waveform|หายใจ/i.test(text)
           ? "audio-waveform"
@@ -1231,8 +1292,9 @@ export function planMotionSceneForWindow(input: {
       : undefined;
 
   const stackCount = Math.min(DEFAULT_CUE_STEP_STACK.length, Math.max(1, windowIndex + 1));
+  // The stack names the steps of the sample production pipeline — not the customer's.
   const autoStackLabels =
-    themeId === "cue-step-board"
+    themeId === "cue-step-board" && !scripted
       ? DEFAULT_CUE_STEP_STACK.slice(0, stackCount)
       : undefined;
 
@@ -1247,26 +1309,37 @@ export function planMotionSceneForWindow(input: {
   const items =
     extractedPhrases.length >= 2
       ? extractedPhrases
-      : entry.defaultProps.items;
+      : scripted
+        ? (extractedPhrases.length === 1 ? extractedPhrases : undefined)
+        : entry.defaultProps.items;
 
+  // Templates that show two labels side by side, and templates whose right-hand slot is
+  // the word viewers are asked to type. The second kind only ever gets a word the script
+  // itself asks for — never the "after" half of a comparison.
+  const showsTwoLabels =
+    entry.archetypeId === "before-after-split" || entry.archetypeId === "chart-vs-reality";
+  const rightIsCtaKeyword =
+    entry.archetypeId === "price-slash-cta" || autoBoardStyle === "comment-cta";
   const leftText =
     autoBeforeText
-    ?? (entry.archetypeId === "before-after-split" && extractedPhrases.length >= 2
+    ?? (showsTwoLabels && extractedPhrases.length >= 2
       ? trimPhraseAtWordBoundary(extractedPhrases[0], 22)
-      : entry.defaultProps.leftText);
+      : sampleProps.leftText);
   const rightText =
-    entry.archetypeId === "price-slash-cta" && ctaKeyword
+    rightIsCtaKeyword && (ctaKeyword || scripted)
       ? ctaKeyword
       : autoAfterText
-        ?? (entry.archetypeId === "before-after-split" && extractedPhrases.length >= 2
+        ?? (showsTwoLabels && extractedPhrases.length >= 2
           ? trimPhraseAtWordBoundary(extractedPhrases[1], 22)
-          : entry.defaultProps.rightText);
+          : sampleProps.rightText);
 
   // Synthesize topic-derived subtitle instead of hardcoded internal repo file paths
   const cleanSpokenSubtitle = trimPhraseAtWordBoundary(stripLeadingConjunction(text), 46);
-    const props = normalizeMotionSceneProps(
+  const props = normalizeMotionSceneProps(
     {
-      ...entry.defaultProps,
+      ...(scripted
+        ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
+        : entry.defaultProps),
       headerText: stepHeader,
       title: shortTitle,
       subtitle:
@@ -1285,7 +1358,7 @@ export function planMotionSceneForWindow(input: {
                     ? "BALANCE & CLARITY METER"
                     : autoBoardStyle === "contact-sheet-qa"
                       ? "QUALITY CHECKLIST"
-                      : entry.defaultProps.subtitle),
+                      : sampleProps.subtitle),
       items,
       leftText,
       rightText,

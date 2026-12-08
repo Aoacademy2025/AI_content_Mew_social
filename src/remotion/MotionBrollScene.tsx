@@ -258,6 +258,11 @@ export function paintMotionBrollCanvas(
   const entry = motionTemplateEntry(config.templateId);
   const brand = normalizeMotionBrandCi(config.brandCi, config.themeId);
   const props = normalizeMotionSceneProps(config, config.templateId);
+  // A card written from the script draws only the script. Sample text below is for
+  // catalog previews; on a script card the element it would fill is left out.
+  const fromScript = props.copySource === "script";
+  const sample = (text: string): string => (fromScript ? "" : text);
+  const sampleList = (list: string[]): string[] => (fromScript ? [] : list);
   const font = `'${brand.fontFamily}', 'Kanit', 'Noto Sans Thai', sans-serif`;
   const monoFont = `'JetBrains Mono', 'SFMono-Regular', 'Menlo', monospace, ${font}`;
 
@@ -629,7 +634,7 @@ export function paintMotionBrollCanvas(
 
   // ── THEME A: CUE STEP BOARD & HYPERFRAME KINETIC (Ref 2 Studio Presenter + Open Visual Stage) ──
   if (config.themeId === "cue-step-board" || config.themeId === "hyperframe-kinetic") {
-    const boardStyle: CueBoardStyle =
+    const requestedBoard: CueBoardStyle =
       props.boardStyle ??
       (entry.archetypeId === "price-slash-cta"
         ? "comment-cta"
@@ -638,6 +643,14 @@ export function paintMotionBrollCanvas(
           : entry.archetypeId === "before-after-split"
             ? "pronounce-map"
             : "terminal-spec");
+    // A comment box with no keyword, or a gauge with no number, would have to invent one.
+    // Written from the script, those boards fall back to the plain list.
+    const boardStyle: CueBoardStyle =
+      fromScript
+      && ((requestedBoard === "comment-cta" && !props.rightText)
+        || (requestedBoard === "lufs-meter" && !props.badgeText))
+        ? "terminal-spec"
+        : requestedBoard;
 
     const stageEnter = easeOutCubic(clamp01(p / 0.16));
     const stageTopY = suppressTopHeader ? -118 : -210;
@@ -660,15 +673,17 @@ export function paintMotionBrollCanvas(
 
     if (!suppressTopHeader) {
       // Minimal step indicator dots + tag
-      const stepText = trimPhraseAtWordBoundary(props.headerText ?? "STEP 1/4", 18);
-      ctx.fillStyle = hexToRgba(brand.primaryColor, 0.18);
-      ctx.strokeStyle = hexToRgba(brand.primaryColor, 0.6);
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect(-202, -184, 114, 28, 14);
-      ctx.fill();
-      ctx.stroke();
-      drawFittedText(ctx, stepText, -145, -165, 96, 13.5, 11, 700, monoFont, "center", brand.primaryColor);
+      const stepText = trimPhraseAtWordBoundary(props.headerText ?? sample("STEP 1/4"), 18);
+      if (stepText) {
+        ctx.fillStyle = hexToRgba(brand.primaryColor, 0.18);
+        ctx.strokeStyle = hexToRgba(brand.primaryColor, 0.6);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(-202, -184, 114, 28, 14);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, stepText, -145, -165, 96, 13.5, 11, 700, monoFont, "center", brand.primaryColor);
+      }
 
       const stepMatch = stepText.match(/(\d+)\s*\/\s*(\d+)/);
       const totalSegs = stepMatch ? Math.min(8, Math.max(3, parseInt(stepMatch[2]!, 10))) : 5;
@@ -683,7 +698,7 @@ export function paintMotionBrollCanvas(
       // Main Visual Title (hidden when HeadlineHookOverlay already leads at top of screen)
       drawFittedText(
         ctx,
-        props.title ?? "สรุปประเด็นสำคัญ",
+        props.title ?? sample("สรุปประเด็นสำคัญ"),
         0,
         -122,
         412,
@@ -699,11 +714,11 @@ export function paintMotionBrollCanvas(
     const items =
       props.items && props.items.length > 0
         ? props.items
-        : ["สรุปประเด็นสำคัญ", "ขั้นตอนที่นำไปใช้ได้จริง", "ผลลัพธ์ที่ตรวจสอบได้"];
+        : sampleList(["สรุปประเด็นสำคัญ", "ขั้นตอนที่นำไปใช้ได้จริง", "ผลลัพธ์ที่ตรวจสอบได้"]);
 
     if (boardStyle === "comment-cta") {
       // Interactive Floating Search / Comment Capsule with Live Typing
-      const kw = cleanDisplayString(props.rightText ?? "สนใจ");
+      const kw = cleanDisplayString(props.rightText ?? sample("สนใจ"));
       const typedLen = Math.max(1, Math.floor(clamp01((p - 0.08) / 0.42) * kw.length));
       const shownKw = kw.slice(0, typedLen);
 
@@ -744,7 +759,8 @@ export function paintMotionBrollCanvas(
       ctx.textAlign = "center";
       ctx.fillText("➤", 154, -6);
 
-      if (p > 0.28) {
+      const ctaNote = props.badgeText ?? sample("ส่งรายละเอียดให้ในแชตทันที");
+      if (p > 0.28 && ctaNote) {
         const bp = easeOutBack(clamp01((p - 0.28) / 0.18));
         ctx.save();
         ctx.translate(0, 92);
@@ -758,7 +774,7 @@ export function paintMotionBrollCanvas(
         ctx.stroke();
         drawFittedText(
           ctx,
-          props.badgeText ?? "ส่งรายละเอียดให้ในแชตทันที",
+          ctaNote,
           0,
           6,
           324,
@@ -818,7 +834,7 @@ export function paintMotionBrollCanvas(
 
       drawFittedText(
         ctx,
-        props.badgeText ?? "100%",
+        props.badgeText ?? sample("100%"),
         0,
         8,
         104,
@@ -847,7 +863,7 @@ export function paintMotionBrollCanvas(
       });
     } else {
       // Connected Visual Step Nodes (① ──▶ ② ──▶ ③) instead of nested rectangular markdown boxes!
-      const nodeCount = Math.min(3, Math.max(2, items.length));
+      const nodeCount = fromScript ? Math.min(3, items.length) : Math.min(3, Math.max(2, items.length));
       const startY = -46;
       const gapY = 78;
 
@@ -857,7 +873,7 @@ export function paintMotionBrollCanvas(
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(-162, startY);
-      ctx.lineTo(-162, startY + gapY * (nodeCount - 1) * spineP);
+      ctx.lineTo(-162, startY + gapY * Math.max(0, nodeCount - 1) * spineP);
       ctx.stroke();
 
       items.slice(0, nodeCount).forEach((item, idx) => {
@@ -934,7 +950,7 @@ export function paintMotionBrollCanvas(
     );
     ctx.restore();
 
-    const stackLabels = props.stackLabels ?? ["ไอเดีย", "บท", "เสียง", "โพสต์"];
+    const stackLabels = props.stackLabels ?? sampleList(["ไอเดีย", "บท", "เสียง", "โพสต์"]);
     stackLabels.slice(0, 7).forEach((lbl, idx) => {
       const sy = deskTopY - 26 - idx * 28;
       const isTop = idx === stackLabels.length - 1;
@@ -1068,7 +1084,7 @@ export function paintMotionBrollCanvas(
     const items =
       props.items && props.items.length > 0
         ? props.items
-        : ["คนดูตัดสินใน 3 วินาทีแรก", "เปิดคลิปช้าคนปัดทิ้งทันที", "ขึ้นภาพตรงเนื้อหาอัตโนมัติ"];
+        : sampleList(["คนดูตัดสินใน 3 วินาทีแรก", "เปิดคลิปช้าคนปัดทิ้งทันที", "ขึ้นภาพตรงเนื้อหาอัตโนมัติ"]);
 
     if (config.templateId === "paper.evidence-dossier") {
       const p1 = easeOutBack(clamp01((p - 0.04) / 0.18));
@@ -1090,8 +1106,8 @@ export function paintMotionBrollCanvas(
       ctx.lineTo(18, -12);
       ctx.lineTo(72, 20);
       ctx.stroke();
-      drawFittedText(ctx, props.leftText ?? "วิธีเดิม", 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
-      drawFittedText(ctx, items[0] ?? "ใช้เวลานาน", 0, 96, 188, 15.5, 12, 600, font, "center", "#DC2626");
+      drawFittedText(ctx, props.leftText ?? sample("วิธีเดิม"), 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
+      drawFittedText(ctx, items[0] ?? sample("ใช้เวลานาน"), 0, 96, 188, 15.5, 12, 600, font, "center", "#DC2626");
       ctx.fillStyle = "#DC2626";
       ctx.beginPath();
       ctx.arc(0, -114, 9, 0, Math.PI * 2);
@@ -1115,8 +1131,8 @@ export function paintMotionBrollCanvas(
         ctx.lineTo(24, -42);
         ctx.lineTo(72, -78);
         ctx.stroke();
-        drawFittedText(ctx, props.rightText ?? "แนวทางใหม่", 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
-        drawFittedText(ctx, items[1] ?? "เห็นผลลัพธ์ไว", 0, 96, 188, 15.5, 12, 600, font, "center", "#15803D");
+        drawFittedText(ctx, props.rightText ?? sample("แนวทางใหม่"), 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
+        drawFittedText(ctx, items[1] ?? sample("เห็นผลลัพธ์ไว"), 0, 96, 188, 15.5, 12, 600, font, "center", "#15803D");
         ctx.fillStyle = "#DC2626";
         ctx.beginPath();
         ctx.arc(0, -114, 9, 0, Math.PI * 2);
@@ -1155,14 +1171,15 @@ export function paintMotionBrollCanvas(
       ctx.roundRect(-190, -82, 380 * hlSweep, 44, 6);
       ctx.fill();
 
-      drawFittedText(ctx, props.title ?? "หัวใจสำคัญของคลิปสั้น", 0, -52, 376, 26, 18, 700, font, "center", "#1C1917");
+      drawFittedText(ctx, props.title ?? sample("หัวใจสำคัญของคลิปสั้น"), 0, -52, 376, 26, 18, 700, font, "center", "#1C1917");
 
       items.slice(0, 2).forEach((line, idx) => {
         drawFittedText(ctx, `•  ${line}`, 0, 14 + idx * 46, 390, 20, 15, 600, font, "center", "#292524");
       });
       ctx.restore();
 
-      if (p > 0.34) {
+      const stampText = props.badgeText ?? sample("นำไปใช้ได้ทันที");
+      if (p > 0.34 && stampText) {
         const rawStamp = clamp01((p - 0.34) / 0.14);
         const stampScale = rawStamp < 1 ? 1.9 - 0.9 * rawStamp : 1.0;
         ctx.save();
@@ -1176,7 +1193,7 @@ export function paintMotionBrollCanvas(
         ctx.roundRect(-138, -36, 276, 72, 12);
         ctx.fill();
         ctx.stroke();
-        drawFittedText(ctx, props.badgeText ?? "นำไปใช้ได้ทันที", 0, 8, 246, 22, 15, 700, font, "center", "#DC2626");
+        drawFittedText(ctx, stampText, 0, 8, 246, 22, 15, 700, font, "center", "#DC2626");
         ctx.restore();
       }
     } else if (config.templateId === "paper.chronicle-timeline") {
@@ -1189,7 +1206,7 @@ export function paintMotionBrollCanvas(
 
       drawFittedText(
         ctx,
-        props.title ?? "3 จุดเปลี่ยนสำคัญ",
+        props.title ?? sample("3 จุดเปลี่ยนสำคัญ"),
         0,
         -150,
         400,
@@ -1294,7 +1311,7 @@ export function paintMotionBrollCanvas(
 
       drawFittedText(
         ctx,
-        props.title ?? "ทำไมคนเลื่อนผ่านใน 3 วิแรก?",
+        props.title ?? sample("ทำไมคนเลื่อนผ่านใน 3 วิแรก?"),
         0,
         -104,
         384,
@@ -1366,11 +1383,11 @@ export function paintMotionBrollCanvas(
     const items =
       props.items && props.items.length > 0
         ? props.items
-        : [
+        : sampleList([
             "ทำไมลงคลิปทุกวันแต่ยอดวิวนิ่ง?",
             "เพราะ 3 วิแรกยังไม่ได้บอกคำตอบที่คนดูอยากรู้ครับ",
             "ลองเปิดด้วยผลลัพธ์ชัดๆ ตั้งแต่วินาทีแรกดูครับ",
-          ];
+          ]);
 
     // Floating Profile Pill at top (no giant outer phone rectangle!)
     if (!suppressTopHeader) {
@@ -1397,7 +1414,7 @@ export function paintMotionBrollCanvas(
 
       drawFittedText(
         ctx,
-        props.title ?? "บทสนทนาจากลูกค้าจริง",
+        props.title ?? sample("บทสนทนาจากลูกค้าจริง"),
         -126,
         7,
         296,
@@ -1419,7 +1436,7 @@ export function paintMotionBrollCanvas(
       accentFill = false,
       reaction?: string,
     ) => {
-      if (p < appearAt) return;
+      if (p < appearAt || !cleanDisplayString(text)) return;
       const bp = easeOutBack(clamp01((p - appearAt) / 0.18));
       const bubbleW = 382;
       const wrapped = wrapCanvasTextLines(ctx, text, bubbleW - 52, 19.5, 500, font, 2);
@@ -1490,12 +1507,14 @@ export function paintMotionBrollCanvas(
       ctx.restore();
     };
 
-    if (config.templateId === "chat.viral-comment-reply") {
-      drawSpeechBubble("left", 250, items[0] ?? "อยากได้ระบบนี้ ต้องเริ่มยังไงครับ?", 0.05, false, "❤️ 1.4K");
+    // Like counts and unread badges are invented numbers, and a "type this word" box needs
+    // a word the script really asks for — so a scripted card shows neither on its own.
+    if (config.templateId === "chat.viral-comment-reply" && (!fromScript || props.rightText)) {
+      drawSpeechBubble("left", 250, items[0] ?? sample("อยากได้ระบบนี้ ต้องเริ่มยังไงครับ?"), 0.05, false, sample("❤️ 1.4K") || undefined);
 
       if (p > 0.22) {
         const c2 = easeOutBack(clamp01((p - 0.22) / 0.18));
-        const kw = cleanDisplayString(props.rightText ?? "สนใจ");
+        const kw = cleanDisplayString(props.rightText ?? sample("สนใจ"));
         ctx.save();
         ctx.translate(bw / 2, 435 + topShift);
         ctx.scale(c2, c2);
@@ -1507,7 +1526,7 @@ export function paintMotionBrollCanvas(
         drawFittedText(ctx, `💬  พิมพ์คอมเมนต์ "${kw}"`, 0, -6, 376, 28, 19, 700, font, "center", "#090D16");
         drawFittedText(
           ctx,
-          props.badgeText ?? "ส่งรายละเอียดให้ในแชตทันที",
+          props.badgeText ?? sample("ส่งรายละเอียดให้ในแชตทันที"),
           0,
           30,
           376,
@@ -1522,9 +1541,9 @@ export function paintMotionBrollCanvas(
       }
     } else {
       // Both dm-conversation & notification-stack use clean staggered organic conversation bubbles
-      drawSpeechBubble("left", 225, items[0] ?? "ลูกค้าทักถามข้อมูลเข้ามาพร้อมกัน", 0.05, false);
-      drawSpeechBubble("right", 365, items[1] ?? "ตอบกลับครบทุกคำถามทันทีแบบเป็นธรรมชาติ", 0.20, true);
-      drawSpeechBubble("left", 505, items[2] ?? "ปิดการขายได้ไวขึ้นแม้ไม่ได้เฝ้าหน้าจอ", 0.36, false, "🔥 99+");
+      drawSpeechBubble("left", 225, items[0] ?? sample("ลูกค้าทักถามข้อมูลเข้ามาพร้อมกัน"), 0.05, false);
+      drawSpeechBubble("right", 365, items[1] ?? sample("ตอบกลับครบทุกคำถามทันทีแบบเป็นธรรมชาติ"), 0.20, true);
+      drawSpeechBubble("left", 505, items[2] ?? sample("ปิดการขายได้ไวขึ้นแม้ไม่ได้เฝ้าหน้าจอ"), 0.36, false, sample("🔥 99+") || undefined);
 
       // Live subtle typing pulse
       const dotBounce = (idx: number) => Math.sin(p * Math.PI * 8 + idx * 1.1) * 3.5;
@@ -1602,19 +1621,21 @@ export function paintMotionBrollCanvas(
     const items =
       props.items && props.items.length > 0
         ? props.items
-        : ["สคริปต์เปิดฮุกชัด", "เสียงพากย์ไทยธรรมชาติ", "ภาพประกอบเข้าเนื้อหา", "ซับภาษาไทยตัดคำเป๊ะ"];
+        : sampleList(["สคริปต์เปิดฮุกชัด", "เสียงพากย์ไทยธรรมชาติ", "ภาพประกอบเข้าเนื้อหา", "ซับภาษาไทยตัดคำเป๊ะ"]);
 
     if (config.templateId === "bento.feature-matrix") {
       // Connected Orbital Hub & 4 Floating Circular Glass Nodes (NO 2x2 rectangular mockup boxes!)
       const centerX = bw / 2;
       const centerY = 345 + topShift;
-      const nodePositions = [
+      const allNodePositions = [
         { x: 138, y: 215 + topShift, icon: "✦" },
         { x: 402, y: 215 + topShift, icon: "🎙️" },
         { x: 138, y: 475 + topShift, icon: "🎬" },
         { x: 402, y: 475 + topShift, icon: "⚡" },
       ];
-      const activeIdx = Math.min(3, Math.floor(p * 4));
+      // One node per point the script makes — never a placeholder to fill the grid.
+      const nodePositions = fromScript ? allNodePositions.slice(0, items.length) : allNodePositions;
+      const activeIdx = Math.min(Math.max(0, nodePositions.length - 1), Math.floor(p * 4));
 
       // Animated light beams radiating from Central Core to each orbital node
       nodePositions.forEach((n, idx) => {
@@ -1653,7 +1674,7 @@ export function paintMotionBrollCanvas(
       ctx.arc(0, 0, 44, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      drawFittedText(ctx, props.badgeText ?? "AI", 0, 6, 68, 16, 12, 700, monoFont, "center", "#FFFFFF");
+      drawFittedText(ctx, props.badgeText ?? sample("AI"), 0, 6, 68, 16, 12, 700, monoFont, "center", "#FFFFFF");
       ctx.restore();
 
       // 4 Floating Circular Icon Orbs + Full Un-Truncated Thai Labels
@@ -1701,7 +1722,7 @@ export function paintMotionBrollCanvas(
       const beforeEnter = easeOutCubic(clamp01((p - 0.04) / 0.18));
       const strikeP = easeOutCubic(clamp01((p - 0.16) / 0.22));
       const afterEnter = easeOutBack(clamp01((p - 0.24) / 0.2));
-      const topLineText = props.leftText ?? items[0] ?? "แบบเดิมใช้เวลานาน";
+      const topLineText = props.leftText ?? items[0] ?? sample("แบบเดิมใช้เวลานาน");
       const isCtaFlow = /คอมเมนต์|พิมพ์|สั่งซื้อ|ทักแชต|คลิก|เริ่ม/u.test(
         `${props.rightText ?? ""} ${props.title ?? ""} ${topLineText}`,
       ) && !/ชั่วโมง|ชม\.|เสียเวลา|ช้า|แพง|ยาก|เดิม/u.test(topLineText);
@@ -1789,7 +1810,7 @@ export function paintMotionBrollCanvas(
 
         drawFittedText(
           ctx,
-          props.rightText ?? props.title ?? "จบไวขึ้นด้วยระบบอัตโนมัติ",
+          props.rightText ?? props.title ?? sample("จบไวขึ้นด้วยระบบอัตโนมัติ"),
           0,
           -4,
           404,
@@ -1831,8 +1852,8 @@ export function paintMotionBrollCanvas(
     } else if (config.templateId === "bento.era-versus-card") {
       // bento.era-versus-card: Dual Frosted Columns + Glowing VS Core + Staggered Comparison Capsules
       const colsEnter = easeOutBack(clamp01(p / 0.2));
-      const leftLabel = props.leftText ?? "อดีต";
-      const rightLabel = props.rightText ?? "ปัจจุบัน";
+      const leftLabel = props.leftText ?? sample("อดีต");
+      const rightLabel = props.rightText ?? sample("ปัจจุบัน");
 
       if (props.title) {
         drawFittedText(ctx, props.title, bw / 2, 174 + topShift, 444, 24, 17, 700, font, "center", "#F8FAFC");
@@ -1890,10 +1911,18 @@ export function paintMotionBrollCanvas(
         /([+-]?\d[\d,.]*)\s*(%|เท่า|x|X|ข้อ|ขั้นตอน|ขั้น|วัน|นาที|ชั่วโมง|ชม\.?|วินาที|บาท|คลิก)?/u,
       );
       const parsedNum = metricMatch ? Number(metricMatch[1]!.replace(/,/g, "")) : NaN;
-      const targetNum = Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : 100;
-      const unitSuffix = metricMatch?.[2] ? ` ${metricMatch[2]}` : "%";
+      // A bare number ("ปี 2310") is not a measurement; only a number with its unit fills the gauge.
+      const hasMetric =
+        Number.isFinite(parsedNum) && parsedNum > 0 && (!fromScript || Boolean(metricMatch?.[2]));
+      const targetNum = hasMetric ? parsedNum : 100;
+      // Written from the script, the unit is the one the script states — a bare number
+      // is not turned into a percentage, and no "100%" appears when no number was said.
+      const unitSuffix = metricMatch?.[2] ? ` ${metricMatch[2]}` : sample("%");
       const animatedVal = Math.max(1, Math.round(sweep * targetNum));
-      const formattedMetric = `${targetNum >= 1000 ? animatedVal.toLocaleString("en-US") : animatedVal}${unitSuffix}`;
+      const formattedMetric =
+        fromScript && !hasMetric
+          ? ""
+          : `${targetNum >= 1000 ? animatedVal.toLocaleString("en-US") : animatedVal}${unitSuffix}`;
 
       // Outer luminous gauge track & active arc
       ctx.save();
@@ -1926,8 +1955,12 @@ export function paintMotionBrollCanvas(
       ctx.shadowBlur = 0;
 
       // Hero metric inside open ring
-      drawFittedText(ctx, formattedMetric, 0, 12, 196, 48, 28, 700, font, "center", "#FFFFFF");
-      if (props.badgeText) {
+      if (formattedMetric) {
+        drawFittedText(ctx, formattedMetric, 0, 12, 196, 48, 28, 700, font, "center", "#FFFFFF");
+      } else {
+        drawFittedText(ctx, props.title ?? "", 0, 8, 188, 26, 15, 700, font, "center", "#FFFFFF");
+      }
+      if (props.badgeText && formattedMetric) {
         drawFittedText(ctx, props.badgeText, 0, 52, 160, 14, 11, 600, monoFont, "center", brand.accentColor || "#94A3B8");
       }
       ctx.restore();
@@ -1935,7 +1968,7 @@ export function paintMotionBrollCanvas(
       // Subtitle / Headline floating cleanly underneath ring
       drawFittedText(
         ctx,
-        props.subtitle ?? props.title ?? "สรุปข้อมูลสำคัญที่ต้องรู้",
+        props.subtitle ?? props.title ?? sample("สรุปข้อมูลสำคัญที่ต้องรู้"),
         bw / 2,
         452 + topShift,
         444,
@@ -1963,8 +1996,10 @@ export function paintMotionBrollCanvas(
     }
   } else {
     // ── THEME B: DOODLE EXPLAINER (Ref 1 Expressive Illustration + Clean Thai Labels) ──
-    if (!suppressTopHeader && props.headerText) {
-      const cleanH = trimPhraseAtWordBoundary(props.headerText, 28);
+    const doodleHeader =
+      props.headerText ?? (fromScript && entry.archetypeId === "hook-character" ? props.title : undefined);
+    if (!suppressTopHeader && doodleHeader) {
+      const cleanH = trimPhraseAtWordBoundary(doodleHeader, 28);
       ctx.font = `700 22px ${font}`;
       const headerW = Math.min(464, Math.max(200, ctx.measureText(cleanH).width + 54));
       ctx.save();
@@ -1978,7 +2013,7 @@ export function paintMotionBrollCanvas(
     const items =
       props.items && props.items.length > 0
         ? props.items
-        : ["วางซีรีส์ชัด", "ตัวละครจำง่าย", "เปิดฮุกทันที", "จบกระชับ"];
+        : sampleList(["วางซีรีส์ชัด", "ตัวละครจำง่าย", "เปิดฮุกทันที", "จบกระชับ"]);
 
     switch (entry.archetypeId) {
       case "hook-character": {
@@ -1989,7 +2024,7 @@ export function paintMotionBrollCanvas(
 
         if (p > 0.1) {
           const cp = easeOutBack(clamp01((p - 0.1) / 0.18));
-          const clockLabel = trimPhraseAtWordBoundary(props.badgeText ?? "3 วินาทีแรก", 18);
+          const clockLabel = trimPhraseAtWordBoundary(props.badgeText ?? sample("3 วินาทีแรก"), 18);
           ctx.save();
           ctx.translate(382, 360 + topShift * 0.5);
           ctx.scale(cp, cp);
@@ -2044,9 +2079,9 @@ export function paintMotionBrollCanvas(
       case "three-cards-progression": {
         // Open Hand-Drawn Milestone Trail + Circular Flame/Energy Medallions (NO narrow 112px boxes that cut Thai words!)
         const stageItems = [
-          cleanDisplayString(items[0] ?? "ตอน 1 ไฟแรง"),
-          cleanDisplayString(items[1] ?? "ตอน 2 เริ่มช้า"),
-          cleanDisplayString(items[2] ?? "ตอน 3 หมดไฟ"),
+          cleanDisplayString(items[0] ?? sample("ตอน 1 ไฟแรง")),
+          cleanDisplayString(items[1] ?? sample("ตอน 2 เริ่มช้า")),
+          cleanDisplayString(items[2] ?? sample("ตอน 3 หมดไฟ")),
         ];
         const coords = [
           { x: 108, y: 310 + topShift * 0.4, flame: 1.0 },
@@ -2148,7 +2183,7 @@ export function paintMotionBrollCanvas(
           ctx.lineTo(64, -52);
           ctx.stroke();
 
-          drawFittedText(ctx, props.leftText ?? "คาดหวังสูง", 0, 58, 180, 17.5, 13, 600, font, "center", "#111827");
+          drawFittedText(ctx, props.leftText ?? sample("คาดหวังสูง"), 0, 58, 180, 17.5, 13, 600, font, "center", "#111827");
 
           if (p > 0.2) {
             const xp = clamp01((p - 0.2) / 0.15);
@@ -2191,7 +2226,7 @@ export function paintMotionBrollCanvas(
               ctx.stroke();
             }
           }
-          drawFittedText(ctx, props.rightText ?? "ทำซ้ำได้ทุกสัปดาห์", 0, 58, 180, 17.5, 13, 600, font, "center", "#111827");
+          drawFittedText(ctx, props.rightText ?? sample("ทำซ้ำได้ทุกสัปดาห์"), 0, 58, 180, 17.5, 13, 600, font, "center", "#111827");
           ctx.restore();
         }
         break;
@@ -2213,7 +2248,7 @@ export function paintMotionBrollCanvas(
         ctx.stroke();
 
         drawCard(-42, -72, 98, 40, "#FFFFFF", 8, "#111827", 3);
-        drawFittedText(ctx, props.title ?? "สูตรสำเร็จ", 7, -46, 86, 16, 11.5, 700, font, "center", "#111827");
+        drawFittedText(ctx, props.title ?? sample("สูตรสำเร็จ"), 7, -46, 86, 16, 11.5, 700, font, "center", "#111827");
         ctx.restore();
 
         items.slice(0, 4).forEach((item, idx) => {
@@ -2256,28 +2291,30 @@ export function paintMotionBrollCanvas(
           { x: 145, y: 462 + topShift * 0.4, at: 0.27, icon: "scene" },
           { x: 395, y: 462 + topShift * 0.4, at: 0.39, icon: "play" },
         ];
+        // One node per step the script names; a step the script never gave is not drawn.
+        const flowCount = fromScript ? Math.min(coords.length, items.length) : coords.length;
         ctx.strokeStyle = "#111827";
         ctx.lineWidth = 3.6;
-        if (p > 0.12) {
+        if (p > 0.12 && flowCount > 1) {
           ctx.beginPath();
           ctx.moveTo(212, coords[0]!.y - 8);
           ctx.quadraticCurveTo(270, coords[0]!.y - 28, 326, coords[1]!.y - 8);
           ctx.stroke();
         }
-        if (p > 0.24) {
+        if (p > 0.24 && flowCount > 2) {
           ctx.beginPath();
           ctx.moveTo(340, coords[1]!.y + 52);
           ctx.quadraticCurveTo(270, coords[1]!.y + 112, 205, coords[2]!.y - 46);
           ctx.stroke();
         }
-        if (p > 0.36) {
+        if (p > 0.36 && flowCount > 3) {
           ctx.beginPath();
           ctx.moveTo(212, coords[2]!.y - 6);
           ctx.quadraticCurveTo(270, coords[2]!.y - 22, 326, coords[3]!.y - 6);
           ctx.stroke();
         }
 
-        coords.forEach((c, idx) => {
+        coords.slice(0, flowCount).forEach((c, idx) => {
           if (p < c.at) return;
           const np = easeOutBack(clamp01((p - c.at) / 0.14));
           const lbl = cleanDisplayString(items[idx] ?? `ขั้นที่ ${idx + 1}`);
@@ -2346,8 +2383,8 @@ export function paintMotionBrollCanvas(
         ctx.save();
         ctx.translate(144, 332 + topShift * 0.4);
         drawCard(-102, -96, 204, 192, "#FFFFFF", 28, "#111827", 3.6);
-        drawFittedText(ctx, "วิธีเดิม", 0, -52, 176, 18, 14, 600, font, "center", "#6B7280");
-        drawFittedText(ctx, props.leftText ?? "เกริ่นน้ำยาว", 0, -6, 180, 20, 14, 700, font, "center", "#111827");
+        drawFittedText(ctx, sample("วิธีเดิม"), 0, -52, 176, 18, 14, 600, font, "center", "#6B7280");
+        drawFittedText(ctx, props.leftText ?? sample("เกริ่นน้ำยาว"), 0, -6, 180, 20, 14, 700, font, "center", "#111827");
         ctx.strokeStyle = "#EF4444";
         ctx.lineWidth = 5;
         ctx.beginPath();
@@ -2364,8 +2401,8 @@ export function paintMotionBrollCanvas(
           ctx.translate(396, 332 + topShift * 0.4);
           ctx.scale(ap, ap);
           drawCard(-102, -96, 204, 192, brand.accentColor, 28, "#111827", 3.6);
-          drawFittedText(ctx, "วิธีที่เวิร์ก!", 0, -52, 176, 19, 14, 700, font, "center", "#111827");
-          drawFittedText(ctx, props.rightText ?? "เปิดด้วยคำตอบ", 0, -6, 180, 20, 14, 700, font, "center", "#111827");
+          drawFittedText(ctx, sample("วิธีที่เวิร์ก!"), 0, -52, 176, 19, 14, 700, font, "center", "#111827");
+          drawFittedText(ctx, props.rightText ?? sample("เปิดด้วยคำตอบ"), 0, -6, 180, 20, 14, 700, font, "center", "#111827");
 
           ctx.fillStyle = brand.primaryColor;
           ctx.beginPath();
@@ -2417,7 +2454,7 @@ export function paintMotionBrollCanvas(
           ctx.scale(bp, bp);
           ctx.rotate(-0.025);
           drawCard(-112, -24, 224, 48, "#FFFFFF", 24, "#111827", 3.4);
-          drawFittedText(ctx, items[0] ?? "ชัดเจนทุกขั้นตอน", 0, 7, 198, 18, 13, 600, font, "center", "#111827");
+          drawFittedText(ctx, items[0] ?? sample("ชัดเจนทุกขั้นตอน"), 0, 7, 198, 18, 13, 600, font, "center", "#111827");
           ctx.restore();
         }
 
@@ -2428,7 +2465,7 @@ export function paintMotionBrollCanvas(
           ctx.scale(bp2, bp2);
           ctx.rotate(0.02);
           drawCard(-112, -24, 224, 48, brand.accentColor, 24, "#111827", 3.4);
-          drawFittedText(ctx, props.badgeText ?? items[1] ?? "เข้าใจในภาพเดียว", 0, 7, 198, 18, 13, 700, font, "center", "#111827");
+          drawFittedText(ctx, props.badgeText ?? items[1] ?? sample("เข้าใจในภาพเดียว"), 0, 7, 198, 18, 13, 700, font, "center", "#111827");
           ctx.restore();
         }
         break;
@@ -2445,7 +2482,11 @@ export function paintMotionBrollCanvas(
         drawCard(-168, -50, 336, 100, brand.primaryColor, 50, "#111827", 4.2);
         drawFittedText(
           ctx,
-          props.rightText ? `พิมพ์ "${props.rightText}"` : "สั่งซื้อ / ทักแชต",
+          props.rightText
+            ? `พิมพ์ "${props.rightText}"`
+            : fromScript
+              ? (props.title ?? "")
+              : "สั่งซื้อ / ทักแชต",
           0,
           12,
           296,
@@ -2471,13 +2512,16 @@ export function paintMotionBrollCanvas(
         }
         ctx.restore();
 
-        if (p > 0.32) {
+        const ctaNote =
+          props.badgeText
+          ?? (fromScript ? items.find((item) => item !== props.title) ?? "" : "ส่งให้ในแชตทันที");
+        if (p > 0.32 && ctaNote) {
           const sp = easeOutBack(clamp01((p - 0.32) / 0.16));
           ctx.save();
           ctx.translate(372, 485 + topShift * 0.3);
           ctx.scale(sp, sp);
           drawCard(-124, -32, 248, 64, "#FFFFFF", 32, "#111827", 3.8);
-          drawFittedText(ctx, props.badgeText ?? "ส่งให้ในแชตทันที", 0, 8, 216, 20, 14, 600, font, "center", "#111827");
+          drawFittedText(ctx, ctaNote, 0, 8, 216, 20, 14, 600, font, "center", "#111827");
           ctx.restore();
         }
         break;

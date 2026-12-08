@@ -5,9 +5,14 @@ import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-pl
 import {
   applyStyleCommunityWindowOverridesToBgVideos,
   enforceMotionOverrideWindowMinHoldMs,
+  normalizeStyleCommunityWindowOverrides,
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
-import { placeStyleMotionCard, styleMotionCardFromSnapshotJson } from "@/lib/style-motion-card";
+import {
+  placeStyleMotionCard,
+  styleMotionCardFromSnapshotJson,
+  writePickedInsertsFromScript,
+} from "@/lib/style-motion-card";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -2931,11 +2936,17 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ?? (Array.isArray((rawUpConfig as { bgVideos?: unknown }).bgVideos)
           ? ((rawUpConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos)
           : undefined);
+      // An insert the customer picked but never edited still carries the catalog's sample
+      // text; it is written from what is said in its window, exactly as on the script path.
+      const upWindowOverrides = writePickedInsertsFromScript(
+        normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
+        upWindows,
+      );
       const effectiveUpConfiguredBgVideos =
-        upBaseBgVideos && input.styleCommunityWindowOverrides
+        upBaseBgVideos && upWindowOverrides
           ? applyStyleCommunityWindowOverridesToBgVideos(
               upBaseBgVideos,
-              input.styleCommunityWindowOverrides,
+              upWindowOverrides,
             )
           : upConfiguredBgVideos;
       const upBgmDuckSegments = input.bgmFile
