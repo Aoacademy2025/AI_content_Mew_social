@@ -420,12 +420,15 @@ async function resolveQuoteExecution(
     ?? styleResolution.headlineInsertConfig?.preset
     ?? clipDefaults?.headlineHookPreset
     ?? (!brandHookDisabled ? (brandVd?.headlineHookPreset ?? templatePack?.headlineHookPreset ?? undefined) : undefined);
+  // The script comes first: `title` names the job in the customer's list and is often a
+  // working label, so it is the seed only when there is no script to read (a presenter
+  // clip, whose words are not known until it is transcribed).
   const fallbackHookSeed =
     !input.headlineHook
     && !input.visualHook
     && !brandHookDisabled
     && (templatePack || clipDefaults || styleResolution.headlineInsertConfig || brandVd?.headlineHookEnabled)
-      ? createDefaultHeadlineHook(input.title?.trim() || input.script?.trim() || styleResolution.headlineInsertConfig?.headline || "", 60_000).headline.trim()
+      ? createDefaultHeadlineHook(input.script?.trim() || input.title?.trim() || styleResolution.headlineInsertConfig?.headline || "", 60_000).headline.trim()
       : "";
   const baseHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     {

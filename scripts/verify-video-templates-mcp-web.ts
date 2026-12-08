@@ -399,6 +399,15 @@ async function main() {
     check("template defaults: headlineHookStyle & seeded headlineHook preset === 'banner'", exec1.jobInput.headlineHookStyle === "banner" && hook1?.preset === "banner" && typeof hook1?.headline === "string" && hook1.headline.length > 0);
     check("template defaults: sfxMode === 'subtle', punchZoom === true, brollTransition === 'cut'", exec1.jobInput.sfxMode === "subtle" && exec1.jobInput.punchZoom === true && exec1.jobInput.brollTransition === "cut");
     check("template defaults: bgmFile auto-resolved from upbeat musicMood", exec1.jobInput.bgmFile === "/music/fresh-pop-cart.mp3" && exec1.musicTitle === "Fresh Pop Cart");
+    // The job title is a label for the customer's list, not copy for the screen: the seeded
+    // headline comes from the script, the same source the website uses.
+    const { createDefaultHeadlineHook } = await import("../src/lib/headline-hook");
+    const scriptHeadline = createDefaultHeadlineHook(SCRIPT, 60_000).headline.trim();
+    check(
+      "seeded headline is written from the script, never from the job title",
+      scriptHeadline.length > 0 && hook1?.headline === scriptHeadline && hook1?.headline !== "รีวิวกระเป๋าขายดี",
+      JSON.stringify({ got: hook1?.headline, expected: scriptHeadline }),
+    );
 
     // Explicit caller overrides must beat every template default!
     const overrideReply = await rawCallTool(token, "prepare_video_job", {
