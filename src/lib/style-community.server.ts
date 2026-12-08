@@ -385,6 +385,7 @@ async function resolveBrandChannelInheritance(input: {
   let voiceProvider: string | null = null;
   let voiceId: string | null = null;
   let geminiVoiceStyle: string | null = null;
+  let ttsSpeed: number | null = null;
   let brandPalette: [string, string, string] | null = null;
 
   const profile = brandProfiles[0];
@@ -398,6 +399,9 @@ async function resolveBrandChannelInheritance(input: {
       if (typeof voice.provider === "string") voiceProvider = voice.provider;
       if (typeof voice.voiceId === "string") voiceId = voice.voiceId;
       if (typeof voice.geminiVoiceStyle === "string") geminiVoiceStyle = voice.geminiVoiceStyle;
+      if (typeof voice.ttsSpeed === "number" && Number.isFinite(voice.ttsSpeed) && voice.ttsSpeed > 0) {
+        ttsSpeed = voice.ttsSpeed;
+      }
     }
     const visual = payload.visual && typeof payload.visual === "object"
       ? (payload.visual as Record<string, unknown>)
@@ -422,6 +426,7 @@ async function resolveBrandChannelInheritance(input: {
       voiceProvider,
       voiceId,
       geminiVoiceStyle,
+      ttsSpeed,
       logoOverlay: logoPref?.config ?? null,
       brandPalette,
       allowLogoOverlay,
@@ -815,6 +820,12 @@ export async function applyStyleCommunityItemToProject(
   if (resolvedDefaults.punchZoom) nextDraft.punchZoom = true;
   else delete nextDraft.punchZoom;
 
+  // Same order as an MCP job (video-quote.server.ts): the style's pacing decides the voice
+  // speed when it has one, otherwise the brand voice's own speed, otherwise normal.
+  const appliedTtsSpeed = resolvedDefaults.ttsSpeed !== 1 ? resolvedDefaults.ttsSpeed : channelDefaults.ttsSpeed;
+  if (typeof appliedTtsSpeed === "number" && appliedTtsSpeed !== 1) nextDraft.ttsSpeed = appliedTtsSpeed;
+  else delete nextDraft.ttsSpeed;
+
   if (resolvedDefaults.stylePackId) nextDraft.templateId = resolvedDefaults.stylePackId;
   else delete nextDraft.templateId;
 
@@ -841,9 +852,9 @@ export async function applyStyleCommunityItemToProject(
       else if (provider === "elevenlabs") nextDraft.voiceId = effectiveVoiceId;
       else if (provider === "omnivoice") nextDraft.omniVoiceId = effectiveVoiceId;
     }
-    if (channelDefaults.geminiVoiceStyle) {
-      nextDraft.geminiVoiceStyle = channelDefaults.geminiVoiceStyle;
-    }
+    // The brand's voice tone wins; a style built on a template brings that template's tone.
+    const appliedVoiceStyle = channelDefaults.geminiVoiceStyle || resolvedDefaults.geminiVoiceStyle;
+    if (appliedVoiceStyle) nextDraft.geminiVoiceStyle = appliedVoiceStyle;
   } else if (resolvedDefaults.presentationMode === "avatar") {
     if (!nextDraft.avatarId && accountFallbackVoice.avatarId) {
       nextDraft.avatarId = accountFallbackVoice.avatarId;

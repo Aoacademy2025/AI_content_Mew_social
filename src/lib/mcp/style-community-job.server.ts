@@ -31,7 +31,6 @@ import {
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
 import type { MusicMood } from "@/lib/style-pack-catalog";
-import { TEMPLATE_TTS_SPEED_BY_PACING } from "@/lib/video-template-apply";
 import { mcpAccessAllowed } from "@/lib/mcp/auth";
 import { resolveMcpBrandSubtitleStyle } from "@/lib/brand-profile-library.server";
 import type { PrepareVideoJobInput } from "@/lib/mcp/create-video-input";
@@ -337,9 +336,7 @@ export async function resolveMcpStyleForQuote(params: {
     if (!explicitBrollSource) {
       derivedBrollSource = deriveBrollSourceFromClipStrategy(clipRecipe.brollStrategy);
     }
-    if (TEMPLATE_TTS_SPEED_BY_PACING[clipRecipe.pacing] !== 1) {
-      clipStyleTtsSpeed = TEMPLATE_TTS_SPEED_BY_PACING[clipRecipe.pacing];
-    }
+    if (resolvedDefaults.ttsSpeed !== 1) clipStyleTtsSpeed = resolvedDefaults.ttsSpeed;
     clipStyleMusicMood = clipRecipe.musicMood;
     const lookSnapshot = buildProjectLookSnapshotForClipStyle(clipRecipe, resolvedDefaults.palette);
     appliedStyle = {
