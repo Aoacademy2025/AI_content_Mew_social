@@ -274,6 +274,123 @@ assert.equal(
   "focal courier/delivery match still resolves thai-biz-12",
 );
 
+// 8b. A vault picture is matched on whole words of what the window should SHOW.
+// Found on production 2026-12-08: about half of the vault stills in customer clips were off
+// topic, because a search word matched inside a longer word ("pot" in "spotless"), a short tag
+// matched inside the narration ("ai" in "contains"), or only the narration's topic matched.
+function vaultStill(slug: string, category: string, titleEn: string, titleTh: string, tags: string): VaultAssetRecord {
+  return {
+    id: `v-${slug}`,
+    slug,
+    kind: "still",
+    category,
+    titleEn,
+    titleTh,
+    tags,
+    mood: "neutral",
+    r2Key: `broll-vault/stills/${category}/${slug}.jpg`,
+    thumbR2Key: `broll-vault/thumbs/${category}/${slug}.webp`,
+    width: 1080,
+    height: 1920,
+    durationSec: null,
+    sourceModel: "chatgpt-gpt-image",
+    embeddingJson: null,
+    usageCount: 0,
+  };
+}
+const robotArm = vaultStill("finance-18", "finance-tech",
+  "Sleek precision robotic arm operating in spotless high-tech smart factory",
+  "ระบบหุ่นยนต์แขนกลอัตโนมัติในโรงงานไฮเทค",
+  "ออโตเมชัน,หุ่นยนต์,อุตสาหกรรม,AI,เทคโนโลยี,automation,robotics,smart factory,future tech");
+const plantPot = vaultStill("lifestyle-18", "thai-lifestyle",
+  "Hands gently potting lush green indoor plant in terracotta pot in sunlight",
+  "ปลูกต้นไม้ในกระถางดินเผาที่ระเบียงบ้าน",
+  "ปลูกต้นไม้,แต่งบ้าน,สายเขียว,งานอดิเรก,plants,gardening,terracotta,hobby,home decor");
+const creatorDesk = vaultStill("finance-03", "finance-tech",
+  "Clean minimalist AI creator desk setup with ambient dusk lighting",
+  "โต๊ะทำงานสาย AI และเทคโนโลยีแสงโทนเย็น",
+  "AI,เทคโนโลยี,ตัดต่อ,โปรแกรมเมอร์,ดิจิทัล,tech,workspace,creator,coding");
+const yoga = vaultStill("health-04", "health-clinic",
+  "Thai woman practicing calm morning yoga stretch by sunlit window",
+  "ผู้หญิงไทยเล่นโยคะยืดเหยียดรับแสงแดดเช้า",
+  "โยคะ,ยืดเหยียด,ออกกำลังกาย,สุขภาพ,ผ่อนคลาย,yoga,stretching,morning,wellness,fitness");
+const emptyChair = vaultStill("drama-08", "thai-drama",
+  "Empty wooden chair beside sunlit window with gentle swaying sheer curtain",
+  "เก้าอี้ไม้ว่างเปล่าข้างหน้าต่างแสงแดดส่องผ่าน",
+  "ความคิดถึง,ความทรงจำ,สูญเสีย,เวลา,ปล่อยวาง,nostalgia,memory,empty chair,reflection,time");
+const hourglass = vaultStill("drama-17", "thai-drama",
+  "Minimalist glass hourglass with fine golden sand trickling in warm light",
+  "นาฬิกาทรายสีทองไหลช้าๆ สื่อถึงคุณค่าของเวลา",
+  "เวลา,โอกาส,ชีวิต,อย่ารอช้า,สติ,hourglass,time passing,urgency,life lesson,reflection");
+const dataCenter = vaultStill("finance-12", "finance-tech",
+  "Modern glass data center server corridor with subtle cool violet LED glow",
+  "ห้องเซิร์ฟเวอร์ดาต้าเซ็นเตอร์แสงไฟสีน้ำเงินม่วง",
+  "คลาวด์,ดาต้า,เซิร์ฟเวอร์,ไซเบอร์,ระบบ,cloud,data center,server,security,infrastructure");
+const aiChip = vaultStill("finance-09", "finance-tech",
+  "Macro futuristic glowing silicon AI processor chip with light pathways",
+  "ชิปประมวลผล AI เรืองแสงนีออนไซเบอร์",
+  "AI,ปัญญาประดิษฐ์,เทคโนโลยี,นวัตกรรม,อนาคต,artificial intelligence,chip,future,tech");
+const doctorRoom = vaultStill("health-01", "health-clinic",
+  "Friendly Thai doctor in bright modern clinic consultation room",
+  "คุณหมอไทยในห้องตรวจคลินิกสว่างสะอาด",
+  "หมอ,แพทย์,สุขภาพ,คลินิก,ปรึกษา,โรค,doctor,health,clinic,medical");
+const fiberStrands = vaultStill("finance-23", "finance-tech",
+  "Macro glowing violet and blue fiber optic light strands in dark studio",
+  "เส้นใยแก้วนำแสงเรืองแสงความเร็วสูงโทนม่วงน้ำเงิน",
+  "อินเทอร์เน็ต,ความเร็วสูง,เครือข่าย,ดิจิทัล,fiber optic,network,connectivity,speed,data");
+const vaultPick = (asset: VaultAssetRecord, query: string, subtitleText = "") =>
+  scoreVaultAssets({ assets: [asset], query, subtitleText, kind: "still" })[0]?.asset.slug;
+
+assert.equal(
+  vaultPick(robotArm, "wooden spoon stirring rice in a pot", "คนข้าว ใน หม้อ จนข้น"),
+  undefined,
+  "'pot' inside 'spotless' plus a two-letter narration word ('ใน') is not a match",
+);
+assert.equal(
+  vaultPick(plantPot, "cook boiling noodles in a kitchen pot", "ต้มเส้น ใน หม้อใบใหญ่"),
+  undefined,
+  "one shared word ('pot') out of several does not make a plant picture a cooking picture",
+);
+assert.equal(
+  vaultPick(creatorDesk, "kitchen knife set on a block", "สูตรนี้ contains แป้งสาลี ต้องแยกมีดให้ชัด"),
+  undefined,
+  "the tag 'AI' inside 'contains' and 'set' inside 'setup' are not matches",
+);
+assert.equal(
+  vaultPick(yoga, "doctor checking patient health records", "เรื่องสุขภาพแบบนี้ต้องให้หมอดูผลตรวจก่อน"),
+  undefined,
+  "one topic word ('health') plus a narration topic tag ('สุขภาพ') does not turn yoga into a doctor",
+);
+assert.equal(
+  vaultPick(emptyChair, "clock face time lapse", "เวลาผ่านไปเร็วมาก"),
+  undefined,
+  "one topic word ('time') plus a narration topic tag ('เวลา') does not turn an empty chair into a clock",
+);
+assert.equal(
+  vaultPick(plantPot, "", "ต้มเส้น ใน หม้อใบใหญ่"),
+  undefined,
+  "with no search phrase, a two-letter narration word ('ใน') found inside a Thai title is not a match",
+);
+// What must keep matching.
+assert.equal(vaultPick(hourglass, "hourglass sand falling close up"), "drama-17", "two subject words match");
+assert.equal(vaultPick(dataCenter, "data center servers"), "finance-12", "plural 'servers' matches 'server'");
+assert.equal(vaultPick(aiChip, "artificial intelligence"), "finance-09", "a two-word subject matches its tag");
+assert.equal(
+  vaultPick(doctorRoom, "doctor consultation with elderly patient"),
+  "health-01",
+  "doctor + consultation is a real match",
+);
+assert.equal(
+  vaultPick(fiberStrands, "blue light strands science background"),
+  "finance-23",
+  "an abstract look-alike with three shared words still matches",
+);
+assert.equal(
+  vaultPick(sampleAssets[0], "", "วันนี้ขายของออนไลน์แพ็กพัสดุส่งลูกค้า"),
+  "thai-biz-01",
+  "with no English search phrase the Thai narration tags still match",
+);
+
 // 9. Paced B-roll assignment leaves a missing window empty rather than stealing a future window's reserved clip
 const pacedWindows = [
   { startMs: 0, endMs: 3_500 },
