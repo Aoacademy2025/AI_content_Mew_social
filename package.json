@@ -272,6 +272,7 @@
     "canary:hero-voice": "tsx scripts/hero-voice-clone-canary.ts",
     "verify:hero-voice-canary": "node --conditions=react-server --import tsx scripts/verify-hero-voice-canary-direct-audio.ts && node --conditions=react-server --import tsx scripts/verify-hero-voice-canary-run-outputs.ts && node --conditions=react-server --import tsx scripts/verify-hero-voice-canary.ts && node --conditions=react-server --import tsx scripts/verify-hero-voice-canary-adapter-process.ts && node --conditions=react-server --import tsx scripts/verify-hero-voice-canary-loopback.ts && python3 -m unittest discover -s services/hero-voice-cer-evaluator -p 'test_*.py' && python3 -m compileall -q services/hero-voice-cer-evaluator && python3 services/hero-voice-cer-evaluator/verify_lock.py --expect-blocked",
     "verify:hero-ai-broll": "tsx scripts/verify-hero-ai-broll.ts",
+    "verify:hero-173": "node --conditions=react-server --import tsx scripts/verify-hero-173-still-two-shots.ts",
     "verify:auth-recovery": "tsx scripts/verify-auth-recovery.ts",
     "verify:video-account-defaults": "tsx scripts/verify-video-account-defaults.ts",
     "verify:client-request-dedupe": "tsx scripts/verify-client-request-dedupe.ts",

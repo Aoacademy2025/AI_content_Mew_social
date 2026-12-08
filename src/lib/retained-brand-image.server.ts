@@ -54,6 +54,8 @@ export async function materializeRetainedBrandImage(
     imagePath: string;
     outputPath: string;
     durationSec?: number;
+    /** HERO-173: the cut planned for this window, so a reused image matches a new one. */
+    secondShotAtSec?: number | null;
   },
   dependencies: MaterializationDependencies = defaultDependencies,
 ): Promise<void> {
@@ -71,7 +73,12 @@ export async function materializeRetainedBrandImage(
   } else {
     await dependencies.download(input.asset.outputUrl, input.imagePath);
   }
-  await dependencies.renderKenBurns(input.imagePath, input.outputPath, input.durationSec);
+  await dependencies.renderKenBurns(
+    input.imagePath,
+    input.outputPath,
+    input.durationSec,
+    typeof input.secondShotAtSec === "number" ? { secondShotAtSec: input.secondShotAtSec } : {},
+  );
   if (!dependencies.validMp4(input.outputPath)) {
     throw new Error("retained Brand Visual Ken Burns output is invalid");
   }

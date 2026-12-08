@@ -1136,6 +1136,7 @@ async function handleFetchStock(req: Request) {
     brollWindowMode = false,
     brollWindowDurationsSec,
     brollWindowStartsMs,
+    splitLongStills,
     allowMotionBeats,
     headlineHookEndMs,
     avoidOpeningHook,
@@ -1174,6 +1175,8 @@ async function handleFetchStock(req: Request) {
     brollWindowMode?: boolean;
     brollWindowDurationsSec?: number[];
     brollWindowStartsMs?: number[];
+    /** HERO-173: show a generated still held longer than 4.5 s as two shots of the same picture. */
+    splitLongStills?: boolean;
     allowMotionBeats?: boolean;
     headlineHookEndMs?: number;
     avoidOpeningHook?: boolean;
@@ -2324,12 +2327,13 @@ async function handleFetchStock(req: Request) {
         : fallbackWindowDurationSec;
     });
     const allPlannedDirectJobs = brollWindowMode
-      ? planHeroAiWindowGeneration(keywords, heroWindowDurationsSec)
+      ? planHeroAiWindowGeneration(keywords, heroWindowDurationsSec, { splitLongStills: splitLongStills === true })
       : selectRepresentativeItems(
           keywords.map((keyword, sourceIndex) => ({
             keyword,
             sourceIndex,
             kenBurnsDurationSec: KEN_BURNS_DURATION_SEC,
+            secondShotAtSec: null as number | null,
           })),
           clipsToGenerateRaw,
         );
@@ -2635,6 +2639,7 @@ async function handleFetchStock(req: Request) {
       keyword: string;
       sourceIndex: number;
       kenBurnsDurationSec: number;
+      secondShotAtSec: number | null;
       startedAt: number;
       generated: HeroGeneratedImage;
       briefVisualMode: string;
@@ -2650,7 +2655,7 @@ async function handleFetchStock(req: Request) {
     await forEachInFailFastBatches(
       reusedJobs,
       DOWNLOAD_CONCURRENCY,
-      async ({ keyword, sourceIndex, kenBurnsDurationSec, asset }) => {
+      async ({ keyword, sourceIndex, kenBurnsDurationSec, secondShotAtSec, asset }) => {
         const startedAt = Date.now();
         const id = HERO_RUNPOD_ID_OFFSET + sourceIndex;
         const imageFile = `${imagePrefix}${id}.src.png`;
@@ -2664,6 +2669,7 @@ async function handleFetchStock(req: Request) {
               imagePath,
               outputPath: outPath,
               durationSec: kenBurnsDurationSec,
+              secondShotAtSec,
             });
             stockTelemetry.downloadedCount++;
             stockTelemetry.normalizeSkippedCount++;
@@ -2718,7 +2724,7 @@ async function handleFetchStock(req: Request) {
     // bounded in-batch retry below can re-run exactly this work for a scene that
     // failed in isolation, under its own idempotency key.
     const runHeroSceneJob = async (
-      { keyword, sourceIndex, kenBurnsDurationSec }: (typeof directJobs)[number],
+      { keyword, sourceIndex, kenBurnsDurationSec, secondShotAtSec }: (typeof directJobs)[number],
       sceneRetry: 0 | 1,
     ): Promise<{ stopBatch: boolean }> => {
       const startedAt = Date.now();
@@ -2761,6 +2767,7 @@ async function handleFetchStock(req: Request) {
           keyword,
           sourceIndex,
           kenBurnsDurationSec,
+          secondShotAtSec,
           startedAt,
           generated,
           briefVisualMode: brief.visualMode,
@@ -2894,6 +2901,7 @@ async function handleFetchStock(req: Request) {
           keyword,
           sourceIndex,
           kenBurnsDurationSec,
+          secondShotAtSec,
           startedAt,
           generated,
           briefVisualMode,
@@ -2915,7 +2923,7 @@ async function handleFetchStock(req: Request) {
               } else {
                 await downloadAndCrop(generated.outputUrl, imagePath);
               }
-              await applyKenBurns(imagePath, outPath, kenBurnsDurationSec);
+              await applyKenBurns(imagePath, outPath, kenBurnsDurationSec, { secondShotAtSec });
               if (!isValidMp4Path(outPath)) throw new Error("Hero image Ken Burns output is invalid");
               try { fs.writeFileSync(normalizedMarkerPath(outPath), ""); } catch {}
               stockTelemetry.downloadedCount++;
@@ -3030,7 +3038,7 @@ async function handleFetchStock(req: Request) {
               fs.copyFileSync(sourceImagePath, imagePath);
               // Its own Ken Burns pass: the borrowed still must span THIS
               // window's duration, not the one it was generated for.
-              await applyKenBurns(imagePath, outPath, window.kenBurnsDurationSec);
+              await applyKenBurns(imagePath, outPath, window.kenBurnsDurationSec, { secondShotAtSec: window.secondShotAtSec });
               if (!isValidMp4Path(outPath)) throw new Error("covered scene Ken Burns output is invalid");
               try { fs.writeFileSync(normalizedMarkerPath(outPath), ""); } catch {}
             }

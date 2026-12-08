@@ -118,6 +118,9 @@ jobs:
       - name: Verify concurrent AI image materialization
         run: node --conditions=react-server --import tsx scripts/verify-stock-image-isolation.ts
 
+      - name: Verify a long-held generated still is shown as two shots (HERO-173)
+        run: npm run verify:hero-173
+
       - name: Verify bounded acoustic subtitle clock
         run: npm run verify:acoustic-subtitle-clock && npm run verify:partial-alignment
 

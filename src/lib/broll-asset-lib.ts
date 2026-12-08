@@ -1022,12 +1022,52 @@ export function kenBurnsZoomStepForFrames(totalFrames: number): number {
   return KEN_BURNS_TOTAL_ZOOM / frames;
 }
 
+const KEN_BURNS_SECOND_SHOT_START_ZOOM = 1.32;
+const KEN_BURNS_SECOND_SHOT_END_ZOOM = 1.2;
+/** The closer framing leans to the upper part of the picture, clear of the subtitle band. */
+const KEN_BURNS_SECOND_SHOT_VERTICAL_ANCHOR = 0.35;
+
+/**
+ * zoompan expressions for one still. One shot is a slow push to 1.15×. With a cut frame
+ * (HERO-173) the first shot makes that push, then the picture jumps to a closer framing
+ * that pulls back, so a long hold reads as two shots of the same picture. The second shot
+ * never comes back out as far as the first one went in, so the cut stays visible.
+ */
+export function kenBurnsMotionExpressions(
+  totalFrames: number,
+  secondShotFrame: number | null,
+): { z: string; x: string; y: string } {
+  const frames = Number.isFinite(totalFrames) ? Math.max(1, Math.floor(totalFrames)) : 1;
+  const cut = secondShotFrame === null || !Number.isFinite(secondShotFrame) ? 0 : Math.round(secondShotFrame);
+  if (cut < 1 || cut >= frames - 1) {
+    return {
+      z: `min(zoom+${kenBurnsZoomStepForFrames(frames).toFixed(9)},1.15)`,
+      x: "iw/2-(iw/zoom/2)",
+      y: "ih/2-(ih/zoom/2)",
+    };
+  }
+  const pushStep = kenBurnsZoomStepForFrames(cut).toFixed(9);
+  const pullStep = (
+    (KEN_BURNS_SECOND_SHOT_START_ZOOM - KEN_BURNS_SECOND_SHOT_END_ZOOM) / (frames - cut)
+  ).toFixed(9);
+  return {
+    z: `if(lt(on,${cut}),min(1+${pushStep}*on,1.15),max(${KEN_BURNS_SECOND_SHOT_START_ZOOM}-${pullStep}*(on-${cut}),${KEN_BURNS_SECOND_SHOT_END_ZOOM}))`,
+    x: "iw/2-(iw/zoom/2)",
+    y: `if(lt(on,${cut}),ih/2-(ih/zoom/2),(ih-ih/zoom)*${KEN_BURNS_SECOND_SHOT_VERTICAL_ANCHOR})`,
+  };
+}
+
+export type KenBurnsOptions = FfmpegInputOptions & {
+  /** Seconds into the clip where the still cuts to a second, closer framing (HERO-173). */
+  secondShotAtSec?: number | null;
+};
+
 // แปลงภาพนิ่ง 1 ภาพเป็นวิดีโอแนวตั้งด้วย Ken Burns effect (ffmpeg zoompan: pan+zoom ช้าๆ)
 export async function applyKenBurns(
   imagePath: string,
   outPath: string,
   durationSec: number = KEN_BURNS_DURATION_SEC,
-  options: FfmpegInputOptions = {},
+  options: KenBurnsOptions = {},
 ): Promise<void> {
   const ffmpeg = getFfmpegPath();
   const inputArgs = ffmpegInputArgs(options);
@@ -1035,7 +1075,10 @@ export async function applyKenBurns(
     ? Math.min(601, Math.ceil(durationSec * TARGET_FPS) / TARGET_FPS)
     : KEN_BURNS_DURATION_SEC;
   const totalFrames = Math.max(1, Math.ceil(resolvedDurationSec * TARGET_FPS));
-  const zoomStep = kenBurnsZoomStepForFrames(totalFrames).toFixed(9);
+  const motion = kenBurnsMotionExpressions(
+    totalFrames,
+    typeof options.secondShotAtSec === "number" ? options.secondShotAtSec * TARGET_FPS : null,
+  );
   // Cover-crop to target aspect BEFORE zoompan so non-9:16 stills (landscape photos,
   // kie images off-ratio) get cropped like everywhere else (objectFit:"cover"),
   // never stretched. Oversample to 2x target resolution (2160x3840 for 9:16) with
@@ -1050,7 +1093,7 @@ export async function applyKenBurns(
       : options.aspectRatio === "4:5"
         ? { outW: 1080, outH: 1350, scaleW: 2160, scaleH: 2700 }
         : { outW: KEN_BURNS_WIDTH, outH: KEN_BURNS_HEIGHT, scaleW: 2160, scaleH: 3840 };
-  const zoompan = `scale=${kbDimensions.scaleW}:${kbDimensions.scaleH}:force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,crop=${kbDimensions.scaleW}:${kbDimensions.scaleH},zoompan=z='min(zoom+${zoomStep},1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${kbDimensions.outW}x${kbDimensions.outH}:fps=${TARGET_FPS}`;
+  const zoompan = `scale=${kbDimensions.scaleW}:${kbDimensions.scaleH}:force_original_aspect_ratio=increase:flags=lanczos:out_range=tv,crop=${kbDimensions.scaleW}:${kbDimensions.scaleH},zoompan=z='${motion.z}':x='${motion.x}':y='${motion.y}':d=${totalFrames}:s=${kbDimensions.outW}x${kbDimensions.outH}:fps=${TARGET_FPS}`;
   const tmp = `${outPath}.${uniqueTempSuffix()}.kb.mp4`;
   safeUnlink(tmp);
   try {

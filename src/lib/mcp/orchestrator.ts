@@ -3875,6 +3875,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
         ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
         ...(styleWindowOverrides ? { styleCommunityWindowOverrides: styleWindowOverrides } : {}),
+        // HERO-173: planned and pure-AI scenes sit outside the 2.5–4.5 s band so they stay
+        // one image each; a still held longer is cut into two shots of the same picture
+        // instead. Chapters whose count the customer chose keep their one long move.
+        ...(!(input.targetClipCount && input.targetClipCount > 0) ? { splitLongStills: true } : {}),
       },
       !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
       aiGenSource,
