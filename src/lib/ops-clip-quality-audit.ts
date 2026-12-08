@@ -25,6 +25,7 @@ import {
   fitsCardLineBudget,
   maxCardCharsFor,
 } from "./card-line-budget";
+import { BROLL_VAULT_MIN_SCORE } from "./broll-vault";
 import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
 import {
   HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
@@ -65,6 +66,14 @@ export const BROLL_PACING_MAX_SEC = 4.5;
 const BROLL_CADENCE_FLOOR_SEC = 2;
 const BROLL_CADENCE_CEILING_SEC = 10;
 export const BROLL_LOW_RELEVANCE_THRESHOLD = 0.5;
+/**
+ * `relevanceScore` is not one scale. Stock clips carry ranker points (2-22), so anything under
+ * `BROLL_LOW_RELEVANCE_THRESHOLD` there is a pick that was never scored. A curated vault still
+ * carries the vault's own score, which starts at `BROLL_VAULT_MIN_SCORE` and rarely passes 0.5.
+ */
+export function brollLowRelevanceThreshold(provider: string): number {
+  return provider === "vault" ? BROLL_VAULT_MIN_SCORE : BROLL_LOW_RELEVANCE_THRESHOLD;
+}
 export const EXPORT_FAILURE_TARGET_PCT = 1.0;
 export const TREND_RETENTION_DAYS = 30;
 export const LOANWORD_SITE_CONFIG_KEY = "thaiLoanwordsAuto";
@@ -515,6 +524,7 @@ export interface RawTelemetryRow {
   value?: number | null;
   applied?: unknown;
   creatorEdited?: unknown;
+  timingSource?: unknown;
   disagreementMedianMs?: unknown;
   disagreementMaxMs?: unknown;
   medianAbsStartDeltaMs?: unknown;
@@ -700,6 +710,11 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       if (code === "text_mismatch" && toBool(row.creatorEdited)) {
         // HERO-161: Intentional Post-Phase creator caption edits are recorded on
         // output.subtitleQa (ADR 0056) but are not platform subtitle-sync defects.
+        continue;
+      }
+      if (code === "unverified_alignment" && row.timingSource === "partial_forced_alignment") {
+        // The acoustic clock is applied on purpose (ADR 0056) and is the normal path for a
+        // generated voice. Only the fallback clocks (TTS segment, avatar script) are a sync finding.
         continue;
       }
       qualityReportTotal += 1;
@@ -1261,14 +1276,15 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
 
     // 4a. Low relevanceScore
     const relevanceScore = toFiniteNumber(seg.relevanceScore);
-    if (relevanceScore !== null && relevanceScore < BROLL_LOW_RELEVANCE_THRESHOLD) {
+    const lowRelevanceThreshold = brollLowRelevanceThreshold(provider);
+    if (relevanceScore !== null && relevanceScore < lowRelevanceThreshold) {
       defects.push({
         code: "broll_low_relevance",
         severity: "medium",
         pillar: "brollQuality",
         index: i,
         metric: relevanceScore,
-        detail: `B-roll segment relevanceScore=${relevanceScore} (<${BROLL_LOW_RELEVANCE_THRESHOLD})`,
+        detail: `B-roll segment relevanceScore=${relevanceScore} (<${lowRelevanceThreshold})`,
       });
     }
 
