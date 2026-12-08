@@ -100,6 +100,9 @@ jobs:
       - name: Verify daily audit Style & Template section
         run: npm run verify:style-template-audit
 
+      - name: Verify daily clip quality audit linter
+        run: npm run verify:hero-151
+
       - name: Verify Qwen-Image CDN contract & B-roll Vault precision
         run: npx tsx scripts/verify-qwen-hero-image.ts && npx tsx scripts/verify-broll-vault.ts && npm run verify:runpod-public-image
 

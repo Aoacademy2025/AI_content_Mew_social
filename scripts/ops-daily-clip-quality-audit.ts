@@ -315,25 +315,29 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
     )
     AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs};`,
 
+    // templateId (Style Pack) lives on the create job a RENDER hangs off; it sets the B-roll
+    // shot target the linter applies.
     clipSamplesRenderJobs: `SELECT json_object(
-      'id', id,
-      'videoId', videoId,
-      'type', type,
-      'fps', json_extract(payload, '$.fps'),
-      'durationInFrames', json_extract(payload, '$.durationInFrames'),
-      'positionY', json_extract(payload, '$.positionY'),
-      'fontSizeOverride', json_extract(payload, '$.fontSizeOverride'),
-      'subtitleConfigJson', json_extract(payload, '$.resolvedSubtitleConfig'),
-      'shortConfigJson', json_extract(payload, '$.resolvedShortConfig'),
-      'videoUrl', json_extract(payload, '$.resolvedSubtitleConfig.videoUrl')
+      'id', r.id,
+      'videoId', r.videoId,
+      'type', r.type,
+      'templateId', json_extract(j.inputJson, '$.templateId'),
+      'fps', json_extract(r.payload, '$.fps'),
+      'durationInFrames', json_extract(r.payload, '$.durationInFrames'),
+      'positionY', json_extract(r.payload, '$.positionY'),
+      'fontSizeOverride', json_extract(r.payload, '$.fontSizeOverride'),
+      'subtitleConfigJson', json_extract(r.payload, '$.resolvedSubtitleConfig'),
+      'shortConfigJson', json_extract(r.payload, '$.resolvedShortConfig'),
+      'videoUrl', json_extract(r.payload, '$.resolvedSubtitleConfig.videoUrl')
     ) AS row_json
-    FROM RenderJob
-    WHERE status = 'DONE'
-      AND type IN ('BURN', 'RENDER')
-      AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
-      AND id NOT LIKE 'hero%-%'
-      AND payload IS NOT NULL
-    ORDER BY createdAt DESC
+    FROM RenderJob r
+    LEFT JOIN VideoJob j ON j.id = r.parentJobId
+    WHERE r.status = 'DONE'
+      AND r.type IN ('BURN', 'RENDER')
+      AND ${createdAtMsExpr("r.createdAt")} >= ${safeSinceMs}
+      AND r.id NOT LIKE 'hero%-%'
+      AND r.payload IS NOT NULL
+    ORDER BY r.createdAt DESC
     LIMIT ${Math.min(100, safeLimit * 3)};`,
 
     clipSamplesJobs: `SELECT json_object(
@@ -341,6 +345,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
       'subtitleCardLen', json_extract(inputJson, '$.subtitleCardLen'),
       'subtitleSize', json_extract(inputJson, '$.subtitleSize'),
       'subtitleVerticalPos', json_extract(inputJson, '$.subtitleVerticalPos'),
+      'templateId', json_extract(inputJson, '$.templateId'),
       'previewAudioDurationMs', COALESCE(json_extract(outputJson, '$.preview.audioDurationMs'), json_extract(outputJson, '$.editSnapshot.preview.audioDurationMs')),
       'evidenceAudioDurationMs', json_extract(outputJson, '$.subtitleEvidence.audioDurationMs'),
       'previewConfigJson', COALESCE(json_extract(outputJson, '$.preview.config'), json_extract(outputJson, '$.editSnapshot.preview.config')),
@@ -624,6 +629,7 @@ function collectFromSqlRunner(
       audioDurationMs: number | null;
       subtitleSize: number | null;
       subtitleVerticalPos: number | null;
+      templateId: string | null;
       localVideoPath: string | null;
     }
   >();
@@ -657,8 +663,12 @@ function collectFromSqlRunner(
       audioDurationMs: null,
       subtitleSize: null,
       subtitleVerticalPos: null,
+      templateId: null,
       localVideoPath: null,
     };
+    if (typeof r.templateId === "string" && r.templateId && !existing.templateId) {
+      existing.templateId = r.templateId;
+    }
     if (shortCfg && !existing.shortConfig) existing.shortConfig = shortCfg;
     if (subCfg && !existing.subtitleConfig) existing.subtitleConfig = subCfg;
     if (computedAudioMs && !existing.audioDurationMs) existing.audioDurationMs = computedAudioMs;
@@ -688,6 +698,7 @@ function collectFromSqlRunner(
       subtitleSize: entry.subtitleSize,
       subtitleVerticalPos: entry.subtitleVerticalPos,
       audioDurationMs: entry.audioDurationMs,
+      templateId: entry.templateId,
       renderConfig: mergedConfig,
       localVideoPath: entry.localVideoPath,
     });
@@ -708,6 +719,7 @@ function collectFromSqlRunner(
       subtitleSize: subSize !== null && subSize > 0 ? subSize : null,
       subtitleVerticalPos: subPos !== null && subPos >= 0 && subPos <= 100 ? subPos : null,
       audioDurationMs: audioMs !== null && audioMs > 0 ? audioMs : null,
+      templateId: typeof r.templateId === "string" && r.templateId ? r.templateId : null,
       renderConfig: config,
       localVideoPath: resolveLocalMediaPath(r.videoUrl),
     });

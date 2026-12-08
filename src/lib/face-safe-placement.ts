@@ -386,6 +386,10 @@ export interface CoordinatedSubtitlePopup<T> {
   topPercent: number;
 }
 
+/** A subtitle card whose vertical position is within this many % of the headline's is kept
+ *  hidden until the headline ends, so the two never share the screen. */
+export const HEADLINE_SUBTITLE_COLLISION_PERCENT = 28;
+
 /**
  * Coordinates subtitle popups with `faceBoxes`, `headlineHook`, and `storyOverlays`:
  * - Trims/yields subtitles during full-width `hero-freeze-card` spotlights so two large cards never stack
@@ -476,7 +480,9 @@ export function coordinateSubtitlePopups<
       : (p.topPercent ?? 72);
 
     const collidesWithHook = Boolean(
-      headlineHook?.enabled && hookEndFrame > 0 && Math.abs(subTop - hookTop) < 28,
+      headlineHook?.enabled
+        && hookEndFrame > 0
+        && Math.abs(subTop - hookTop) < HEADLINE_SUBTITLE_COLLISION_PERCENT,
     );
     if (collidesWithHook) {
       vStart = Math.max(vStart, hookEndFrame);

@@ -75,6 +75,8 @@ async function main() {
 
   const { prisma } = fromSrc("lib/prisma") as typeof import("../src/lib/prisma");
   const { editorProjectResponse } = fromSrc("lib/editor-projects") as typeof import("../src/lib/editor-projects");
+  const { normalizeHeadlineHook, resolveInitialPostPhaseHeadlineHook } =
+    fromSrc("lib/headline-hook") as typeof import("../src/lib/headline-hook");
   const { sanitizeCreditReturnPath, returnWorkspaceLabel } =
     fromSrc("lib/credit-packs") as typeof import("../src/lib/credit-packs");
   const {
@@ -436,6 +438,114 @@ async function main() {
       projected.appliedStyleSlug === firstFreeClipSlug
         && typeof projected.appliedStyleVersion === "string"
         && projected.appliedStyleSnapshot?.useBrandColorsOverride === true,
+    );
+
+    // Headline insert: the style's own title must never become the clip's headline.
+    const headlineInsertSlug = "insert-headline-viral-hook";
+    const headlineInsertTitle = "พาดหัวฮุก 3 วิแรก · สไตล์ Viral Pill";
+    const applyHeadlineInsert = async (projectId?: string) => {
+      const res = await applyRoute.POST(
+        new Request("https://studio.heroaiengine.com/api/style-community/apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug: headlineInsertSlug, ...(projectId ? { projectId } : {}) }),
+        }),
+      );
+      const json = (await res.json()) as { projectId: string };
+      const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: json.projectId } });
+      const draft = JSON.parse(project.draftJson ?? "{}") as {
+        headlineHook?: import("../src/lib/headline-hook").HeadlineHookConfig;
+      };
+      return { status: res.status, projectId: json.projectId, hook: draft.headlineHook, raw: project.draftJson ?? "" };
+    };
+
+    const blankInsert = await applyHeadlineInsert();
+    check(
+      "Headline insert on a project without a script stores no text and waits for the script",
+      blankInsert.status === 200
+        && blankInsert.hook?.headline === ""
+        && blankInsert.hook?.enabled === false
+        && blankInsert.hook?.headlineFromScript === true
+        && blankInsert.hook?.preset === "viral",
+      JSON.stringify(blankInsert.hook),
+    );
+    check(
+      "Headline insert never writes the style title into the project",
+      !blankInsert.raw.includes(headlineInsertTitle),
+    );
+
+    const pendingFilled = resolveInitialPostPhaseHeadlineHook({
+      initialHeadlineHook: normalizeHeadlineHook(blankInsert.hook) ?? undefined,
+      captions: [],
+      headlineSourceText: "ทำไมเงินเก็บไม่เพิ่ม",
+      totalDurationMs: 30_000,
+    });
+    check(
+      "Editor fills a waiting headline from the script and keeps the insert's look",
+      pendingFilled.enabled === true
+        && pendingFilled.headline === "ทำไมเงินเก็บไม่เพิ่ม"
+        && pendingFilled.preset === "viral"
+        && pendingFilled.headlineFromScript === undefined,
+      JSON.stringify(pendingFilled),
+    );
+
+    const pendingNoScript = resolveInitialPostPhaseHeadlineHook({
+      initialHeadlineHook: normalizeHeadlineHook(blankInsert.hook) ?? undefined,
+      captions: [],
+      headlineSourceText: "",
+      totalDurationMs: 30_000,
+    });
+    check(
+      "A waiting headline stays off while there is still no script",
+      pendingNoScript.enabled === false
+        && pendingNoScript.headline === ""
+        && pendingNoScript.headlineFromScript === true,
+      JSON.stringify(pendingNoScript),
+    );
+
+    const clearedByUser = resolveInitialPostPhaseHeadlineHook({
+      initialHeadlineHook: { enabled: false, headline: "", durationMs: 3000, preset: "viral", topPercent: 20 },
+      captions: [],
+      headlineSourceText: "ทำไมเงินเดือนขึ้นทุกปี แต่เงินเก็บยังไม่เพิ่ม",
+      totalDurationMs: 30_000,
+    });
+    check(
+      "A headline the creator cleared is not filled back in from the script",
+      clearedByUser.enabled === false && clearedByUser.headline === "",
+      JSON.stringify(clearedByUser),
+    );
+
+    const typedHook = normalizeHeadlineHook({
+      enabled: true,
+      headline: "พาดหัวที่ผู้ใช้พิมพ์เอง",
+      preset: "viral",
+      headlineFromScript: true,
+    });
+    check(
+      "The waiting marker is dropped as soon as the headline has text",
+      typedHook?.headline === "พาดหัวที่ผู้ใช้พิมพ์เอง" && typedHook.headlineFromScript === undefined,
+      JSON.stringify(typedHook),
+    );
+
+    // Same insert once the project has a script -> headline comes from the script.
+    await prisma.editorProject.update({
+      where: { id: blankInsert.projectId },
+      data: {
+        draftJson: JSON.stringify({
+          ...(JSON.parse(blankInsert.raw) as Record<string, unknown>),
+          script: customScript,
+          headlineHook: undefined,
+        }),
+      },
+    });
+    const scriptedFresh = await applyHeadlineInsert(blankInsert.projectId);
+    check(
+      "Headline insert takes its text from the project's script",
+      scriptedFresh.hook?.enabled === true
+        && scriptedFresh.hook?.headline === "สคริปต์ส่วนตัวของผู้ใช้ห้ามถูกลบ"
+        && scriptedFresh.hook?.headlineFromScript === undefined
+        && scriptedFresh.hook?.preset === "viral",
+      JSON.stringify(scriptedFresh.hook),
     );
   });
 
