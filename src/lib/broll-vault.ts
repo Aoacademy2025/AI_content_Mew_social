@@ -82,6 +82,21 @@ export function extractBilingualTerms(text: string): { en: string[]; th: string[
   return { en, th };
 }
 
+/** A plain plural folds onto its singular so "servers" finds "server". */
+function singularEn(word: string): string {
+  return word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+}
+
+/** The Latin words of a text. Matching goes word by word, never inside a longer word:
+ * "pot" must not find "spotless", and the tag "AI" must not find "contains". */
+function latinWords(text: string): string[] {
+  return (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).map(singularEn);
+}
+
+/** Shortest Thai narration fragment that may match a title on its own. Thai has no word
+ * boundaries, so a two-letter fragment such as "ใน" sits inside almost every title. */
+const MIN_THAI_CHUNK_MATCH_CHARS = 4;
+
 export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
   if (a.length === 0 || a.length !== b.length) return 0;
   let dot = 0;
@@ -150,6 +165,15 @@ export function scoreVaultAssets(input: {
   const queryWantsFood = FOOD_EN_RE.test(queryLower) || FOOD_TH_RE.test(queryLower);
   const specificEnTerms = queryTerms.en.filter((t) => !GENERIC_VAULT_MODIFIERS.has(t));
   const focalEnTerms = specificEnTerms.filter((t) => !BROAD_CONTEXT_VAULT_TERMS.has(t));
+  const queryLatinPhrase = ` ${latinWords(combinedQuery).join(" ")} `;
+  // `query` says what the window should SHOW; the narration only names the topic. When a
+  // search phrase exists, the picture must show its subject words — a topic tag found in the
+  // narration is never enough by itself.
+  const visualTerms = Array.from(new Set(
+    extractBilingualTerms(input.query).en
+      .filter((t) => !GENERIC_VAULT_MODIFIERS.has(t))
+      .map(singularEn),
+  ));
 
   const scored: ScoredVaultMatch[] = [];
   for (const asset of input.assets) {
@@ -161,6 +185,7 @@ export function scoreVaultAssets(input: {
       .map((t) => t.trim().toLowerCase())
       .filter(Boolean);
     const haystack = `${asset.titleEn} ${asset.titleTh} ${asset.tags} ${asset.category}`.toLowerCase();
+    const assetWords = new Set(latinWords(haystack));
 
     const assetIsPet = PET_EN_RE.test(haystack) || PET_TH_RE.test(haystack);
     if (assetIsPet && !queryWantsPets) continue;
@@ -170,7 +195,11 @@ export function scoreVaultAssets(input: {
     let tagHits = 0;
     let specificHits = 0;
     for (const tag of tagList) {
-      if (tag.length >= 2 && queryLower.includes(tag)) {
+      const tagLatin = latinWords(tag);
+      const tagFound = tagLatin.length > 0
+        ? queryLatinPhrase.includes(` ${tagLatin.join(" ")} `)
+        : queryLower.includes(tag);
+      if (tag.length >= 2 && tagFound) {
         tagHits += 1;
         if (!GENERIC_VAULT_MODIFIERS.has(tag)) specificHits += 1;
       }
@@ -178,7 +207,7 @@ export function scoreVaultAssets(input: {
     let enHits = 0;
     let focalEnHits = 0;
     for (const tok of queryTerms.en) {
-      if (haystack.includes(tok)) {
+      if (assetWords.has(singularEn(tok))) {
         enHits += 1;
         if (!GENERIC_VAULT_MODIFIERS.has(tok)) {
           specificHits += 1;
@@ -188,7 +217,7 @@ export function scoreVaultAssets(input: {
     }
     let thHits = 0;
     for (const chunk of queryTerms.th) {
-      if (haystack.includes(chunk)) {
+      if (chunk.length >= MIN_THAI_CHUNK_MATCH_CHARS && haystack.includes(chunk)) {
         thHits += 1;
         if (!GENERIC_VAULT_MODIFIERS.has(chunk)) specificHits += 1;
       }
@@ -211,6 +240,11 @@ export function scoreVaultAssets(input: {
     // When focal English subject terms exist (e.g. "thank", "you", "card" in "thank you card parcel"),
     // refuse a lexical-only hit that only matched broad setting words like "parcel".
     if (semanticScore === 0 && thHits === 0 && focalEnTerms.length > 0 && focalEnHits === 0) continue;
+
+    if (semanticScore === 0 && visualTerms.length > 0) {
+      const shown = visualTerms.filter((t) => assetWords.has(t)).length;
+      if (shown < Math.min(2, visualTerms.length)) continue;
+    }
 
     let score = semanticScore > 0
       ? semanticScore * 0.65 + lexicalCoverage * 0.35
