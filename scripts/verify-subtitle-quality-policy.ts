@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   validateSubtitleQuality, subtitleQualityShouldFailJob, repairCaptionTiming, BLOCKING_SUBTITLE_CODES,
 } from "../src/lib/mcp/subtitle-quality";
+import { compareSubtitleContentToNarration } from "../src/lib/subtitle-content-contract";
 
 const script = "สวัสดีครับ วันนี้เรามาคุยกันเรื่องการออม";
 const caps = [
@@ -24,6 +25,41 @@ assert.equal(subtitleQualityShouldFailJob(validateSubtitleQuality({ script, capt
 // 3. text edits are a warning
 const edited = validateSubtitleQuality({ script, captions: [caps[0], { ...caps[1], text: "วันนี้มาคุยเรื่องการออมกัน" }], audioDurationMs: 3000, timingSource: "forced_alignment" });
 assert.equal(edited.status, "warning"); assert.equal(subtitleQualityShouldFailJob(edited), false);
+// 3b. a repeat mark (ๆ) at a card edge is not a text edit. Cards are stored without the space
+// that follows them, so "ง่าย ๆ" + "แค่" joins as "ง่าย ๆแค่" — the same words as the script.
+const repeatScript = "**เคล็ดลับ** ทำได้ง่าย ๆ แค่ทำตามนี้... แล้วจะดีขึ้นเรื่อย ๆ ทุกวัน";
+const compareCards = (texts: string[]) =>
+  compareSubtitleContentToNarration(repeatScript, texts.map((text) => ({ text })));
+for (const [label, texts] of [
+  ["a card ends with the repeat mark", ["เคล็ดลับ ทำได้ง่าย ๆ", "แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ", "ทุกวัน"]],
+  ["a card starts with the repeat mark", ["เคล็ดลับ ทำได้ง่าย", "ๆ แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย", "ๆ ทุกวัน"]],
+  ["the repeat mark sits inside a card", ["เคล็ดลับ ทำได้ง่าย ๆ แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ ทุกวัน"]],
+] as const) {
+  assert.deepEqual(compareCards([...texts]), { status: "equivalent", presentationChanged: true }, label);
+}
+// …and the customer is not told the subtitles differ from the script
+const repeatCards = ["เคล็ดลับ ทำได้ง่าย ๆ", "แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ", "ทุกวัน"]
+  .map((text, index) => ({ text, startMs: index * 1000, endMs: (index + 1) * 1000, tag: "body" as const }));
+const repeatReport = validateSubtitleQuality({
+  script: repeatScript, captions: repeatCards, audioDurationMs: 4000, timingSource: "forced_alignment",
+});
+assert.notEqual(repeatReport.status !== "passed" && repeatReport.code, "text_mismatch");
+// a real change next to a repeat mark is still reported, on the card that carries it
+assert.deepEqual(
+  compareCards(["เคล็ดลับ ทำได้ยาก ๆ", "แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ", "ทุกวัน"]),
+  { status: "content_mismatch", captionIndex: 0 },
+  "a different word before the repeat mark",
+);
+assert.deepEqual(
+  compareCards(["เคล็ดลับ ทำได้ง่าย", "แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ", "ทุกวัน"]),
+  { status: "content_mismatch", captionIndex: 1 },
+  "a dropped repeat mark",
+);
+assert.deepEqual(
+  compareCards(["เคล็ดลับ ทำได้ง่าย ๆๆ", "แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ", "ทุกวัน"]),
+  { status: "content_mismatch", captionIndex: 0 },
+  "a doubled repeat mark",
+);
 // 4. speech coverage incomplete is a warning
 const tail = validateSubtitleQuality({ script, captions: caps, audioDurationMs: 12000, timingSource: "forced_alignment", speechCoverage: { source: "transcribe", spokenEndMs: 11500 } });
 assert.equal(tail.status, "warning"); assert.equal(subtitleQualityShouldFailJob(tail), false);

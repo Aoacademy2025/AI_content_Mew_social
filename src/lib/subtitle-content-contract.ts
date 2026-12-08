@@ -18,8 +18,18 @@ function canonicalVisibleText(value: string): string {
   return normalizeThaiCanonicalUnicode(value).replace(/\s+/gu, "");
 }
 
+/**
+ * Cards are stored without the space that follows them, so a repeat mark at a card edge
+ * joins straight onto the next card ("ง่าย ๆ" + "แค่" → "ง่าย ๆแค่"). The speech normalizer
+ * only repeats the word when the mark stands alone, so the space is put back before it reads
+ * the text; otherwise the same words compare as different.
+ */
+function separateRepeatMarks(value: string): string {
+  return value.replace(/(ๆ+)(?=[\p{L}\p{N}])/gu, "$1 ");
+}
+
 function canonicalSpokenContent(value: string): string {
-  return normalizeThaiCanonicalUnicode(prepareHeroVoiceSpeechText(value))
+  return normalizeThaiCanonicalUnicode(prepareHeroVoiceSpeechText(separateRepeatMarks(value)))
     .toLocaleLowerCase("th")
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
 }
