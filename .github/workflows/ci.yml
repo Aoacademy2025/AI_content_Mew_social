@@ -109,6 +109,9 @@ jobs:
       - name: Verify the Style Community badge and applied-style reference stay true
         run: npm run verify:style-catalog-truth
 
+      - name: Verify a clip style applies the same on the website and through MCP
+        run: npm run verify:style-apply-parity
+
       - name: Verify Qwen-Image CDN contract & B-roll Vault precision
         run: npx tsx scripts/verify-qwen-hero-image.ts && npx tsx scripts/verify-broll-vault.ts && npm run verify:runpod-public-image
 

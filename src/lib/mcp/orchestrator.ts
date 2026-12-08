@@ -160,7 +160,10 @@ import {
   type ActiveStylePackId,
 } from "@/lib/style-pack-catalog";
 import { stylePackSnapshotOf, type StylePackSnapshot } from "@/lib/style-pack-snapshot";
-import { appliedClipStyleRenderFacetsFromJson } from "@/lib/style-community-contract";
+import {
+  appliedClipStylePaletteFromJson,
+  appliedClipStyleRenderFacetsFromJson,
+} from "@/lib/style-community-contract";
 import { isBrollTransition } from "@/lib/broll-window-style";
 import {
   attemptAvatarComposite,
@@ -1410,6 +1413,20 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every window procedurally from the script + Brand CI at the config stage.
     const motionThemeId = isMotionThemeId(input.motionThemeId) ? input.motionThemeId : undefined;
     const motionMascot = isMotionMascotId(input.motionMascot) ? input.motionMascot : undefined;
+    // Motion scenes take the applied clip style's colours. An MCP job already sends them as
+    // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
+    // apply time. Fail-open: no palette only means the theme's own colours.
+    const motionPalette: string[] | undefined = input.brandPalette?.length
+      ? input.brandPalette
+      : job.projectId
+        ? await prisma.editorProject
+            .findFirst({
+              where: { id: job.projectId, userId },
+              select: { appliedStyleSnapshotJson: true },
+            })
+            .then((project) => appliedClipStylePaletteFromJson(project?.appliedStyleSnapshotJson) ?? undefined)
+            .catch(() => undefined)
+        : undefined;
     const brollDisabled = input.stockSource === "none" || Boolean(motionThemeId);
     const persistedNarrationPlan = typeof input.script === "string"
       ? parseNarrationPlan(input.narrationPlan, input.script)
@@ -2839,7 +2856,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
                 ? { headlineHookEndMs: upHeadlineHookEndMs, avoidOpeningHook: true }
                 : { headlineHookEndMs: 0, avoidOpeningHook: false }),
               ...(input.title ? { clipTitle: input.title } : {}),
-              ...(input.brandPalette?.length ? { motionBrandPalette: input.brandPalette } : {}),
+              ...(motionPalette?.length ? { motionBrandPalette: motionPalette } : {}),
               ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
               ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
               ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
@@ -2900,7 +2917,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upMotionBrandCi = motionThemeId
         ? resolveMotionBrandCiFromPalette({
             themeId: motionThemeId,
-            palette: input.brandPalette,
+            palette: motionPalette,
             fontFamily: resolvedSubtitleDesign.fontFamily,
             accentColor: resolvedSubtitleDesign.accentColor,
           })
@@ -3781,7 +3798,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       windows: rawBrollWindows,
       headlineEndMs: scriptHeadlineHookEndMs,
       explicitOverrides: input.styleCommunityWindowOverrides,
-      brandPalette: input.brandPalette,
+      brandPalette: motionPalette,
       fontFamily: resolvedSubtitleDesign.fontFamily,
       accentColor: resolvedSubtitleDesign.accentColor,
     });
@@ -3853,7 +3870,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           ? { headlineHookEndMs: scriptHeadlineHookEndMs, avoidOpeningHook: true }
           : { headlineHookEndMs: 0, avoidOpeningHook: false }),
         ...(input.title ? { clipTitle: input.title } : {}),
-        ...(input.brandPalette?.length ? { motionBrandPalette: input.brandPalette } : {}),
+        ...(motionPalette?.length ? { motionBrandPalette: motionPalette } : {}),
         ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
         ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
         ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
@@ -3933,7 +3950,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const scriptMotionBrandCi = motionThemeId
       ? resolveMotionBrandCiFromPalette({
           themeId: motionThemeId,
-          palette: resolvedBrandPalette.length > 0 ? resolvedBrandPalette : input.brandPalette,
+          palette: resolvedBrandPalette.length > 0 ? resolvedBrandPalette : motionPalette,
           fontFamily: resolvedSubtitleDesign.fontFamily,
           accentColor: resolvedSubtitleDesign.accentColor,
         })

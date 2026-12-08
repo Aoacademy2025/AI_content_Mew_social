@@ -36,6 +36,8 @@ import {
   type StyleRenderFacets,
 } from "@/lib/style-pack-snapshot";
 import { SFX_MODES, type SfxMode } from "@/lib/transition-sfx";
+import type { GeminiVoiceStyleId } from "@/lib/gemini-voice-styles";
+import { TEMPLATE_TTS_SPEED_BY_PACING, TEMPLATE_VOICE_STYLE_BY_ID } from "@/lib/video-template-apply";
 
 /**
  * Pure domain contract for คลังสไตล์ตัดต่อ (Style Community) — zero I/O.
@@ -702,6 +704,8 @@ export type BrandChannelInheritanceInput = {
   voiceProvider?: string | null;
   voiceId?: string | null;
   geminiVoiceStyle?: string | null;
+  /** The brand voice's own speed; used when the style is normal-paced. */
+  ttsSpeed?: number | null;
   logoOverlay?: LogoOverlayConfig | null;
   brandPalette?: [string, string, string] | null;
   allowLogoOverlay?: boolean;
@@ -722,8 +726,12 @@ export type ResolvedClipStyleProjectDefaults = {
   punchZoom: boolean;
   brollTransition: (typeof BROLL_TRANSITIONS)[number];
   pacing: PacingLevel;
+  /** Voice speed the style's pacing asks for (1 = normal: nothing to set). */
+  ttsSpeed: number;
   musicMood: MusicMood;
   stylePackId?: ActiveStylePackId;
+  /** Voice tone of the style's template; absent for a style built on no template. */
+  geminiVoiceStyle?: GeminiVoiceStyleId;
   motionThemeId?: MotionTemplateConfig["themeId"];
   voiceProvider?: "gemini" | "elevenlabs" | "omnivoice";
   voiceId?: string;
@@ -812,8 +820,11 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
     punchZoom: recipe.punchZoom,
     brollTransition: recipe.brollTransition,
     pacing: recipe.pacing,
+    ttsSpeed: TEMPLATE_TTS_SPEED_BY_PACING[recipe.pacing],
     musicMood: recipe.musicMood,
-    ...(recipe.stylePackId ? { stylePackId: recipe.stylePackId } : {}),
+    ...(recipe.stylePackId
+      ? { stylePackId: recipe.stylePackId, geminiVoiceStyle: TEMPLATE_VOICE_STYLE_BY_ID[recipe.stylePackId] }
+      : {}),
     ...(firstMotionTheme && recipe.brollStrategy === "motion_heavy"
       ? { motionThemeId: firstMotionTheme }
       : {}),
@@ -822,6 +833,19 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
     ...(logoOverlay ? { logoOverlay } : {}),
     useBrandColorsOverride: Boolean(overrideBrandPalette),
   };
+}
+
+/**
+ * The palette motion scenes should take from an applied clip style, read from the snapshot
+ * frozen at apply time. `null` when the customer chose their own brand colours, for a motion
+ * insert (it is not a whole-clip look), and for anything unreadable.
+ */
+export function appliedClipStylePaletteFromJson(
+  json: string | null | undefined,
+): [string, string, string] | null {
+  const snapshot = parseAppliedStyleSnapshot(json);
+  if (!snapshot || snapshot.recipe.kind !== "clip_style" || snapshot.useBrandColorsOverride) return null;
+  return [...snapshot.recipe.palette];
 }
 
 /**
