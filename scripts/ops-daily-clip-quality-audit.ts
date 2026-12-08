@@ -15,6 +15,10 @@
  *   prompts, secrets, or uploaded media paths/images.
  * - Optional `--vision` rubric extracts 4-6 keyframes into a private temp dir and guarantees
  *   `fs.rmSync(tmpDir, { recursive: true, force: true })` in `finally` on success and error.
+ * - The "Style & Template" section (`src/lib/ops-style-template-audit.ts`) is informational:
+ *   it is computed after the scorecard and never feeds it. It joins on the owner id only to
+ *   tell team from customer by role, and never selects it. With `--source=ssh` it also sends
+ *   HEAD requests for the public Style Community preview files (`--no-style-preview-check` to skip).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -54,6 +58,20 @@ import {
   type SupportTicketSummary,
   type VisionClipRubricScore,
 } from "../src/lib/ops-clip-quality-audit";
+import {
+  buildStyleTemplateAudit,
+  buildStyleLintSamples,
+  buildStyleTemplateAuditSql,
+  normalizeAppliedProjectRow,
+  normalizeCatalogRow,
+  normalizeStyleJobRow,
+  normalizeToolCallRow,
+  renderStyleTemplateMarkdown,
+  type RawStyleCatalogRow,
+  type StylePreviewCheck,
+  type StyleTemplateAuditSection,
+} from "../src/lib/ops-style-template-audit";
+import { styleCommunityRecipeSchema } from "../src/lib/style-community-contract";
 
 // ── CLI Argument Parsing ─────────────────────────────────────────────────────
 
@@ -71,6 +89,8 @@ export interface CliOptions {
   visionMaxClips: number;
   visionFrames: number;
   dateOverride: string | null;
+  /** Site origin for the Style Community preview reachability check; null = skip the check. */
+  stylePreviewBase: string | null;
   help: boolean;
 }
 
@@ -135,6 +155,17 @@ export function parseCliArgs(argv: string[]): CliOptions {
   const dateArg = getArgValue(argv, "date");
   const dateOverride = dateArg && /^\d{4}-\d{2}-\d{2}$/.test(dateArg) ? dateArg : null;
 
+  // Preview reachability is only meaningful against the live site, so it defaults on for
+  // the production (`ssh`) source and stays off for local SQLite / JSON snapshots.
+  const stylePreviewBaseArg = getArgValue(argv, "style-preview-base");
+  const stylePreviewBase = argv.includes("--no-style-preview-check")
+    ? null
+    : stylePreviewBaseArg && /^https?:\/\//.test(stylePreviewBaseArg)
+      ? stylePreviewBaseArg.replace(/\/+$/, "")
+      : source === "ssh"
+        ? "https://studio.heroaiengine.com"
+        : null;
+
   return {
     source,
     dbPath,
@@ -149,6 +180,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
     visionMaxClips,
     visionFrames,
     dateOverride,
+    stylePreviewBase,
     help,
   };
 }
@@ -170,6 +202,8 @@ Options:
   --vision-max-clips=<n>        Max local MP4 clips for --vision (default: 3)
   --vision-frames=<4..6>        Keyframes per clip for --vision (default: 5)
   --date=YYYY-MM-DD             Override report date (Asia/Bangkok)
+  --style-preview-base=<url>    Site origin for the Style Community preview check (default: production site for --source=ssh)
+  --no-style-preview-check      Skip the Style Community preview reachability check
 `);
 }
 
@@ -743,6 +777,85 @@ function collectFromJsonFile(inputPath: string): CollectedAuditData {
   };
 }
 
+// ── Style & Template Section (Style Community + Style Pack templates) ────────
+
+const STYLE_LINT_RENDER_ROW_LIMIT = 100;
+const STYLE_PREVIEW_TIMEOUT_MS = 8_000;
+const STYLE_PREVIEW_CONCURRENCY = 8;
+
+/** true = served as media, false = answered but not media (404, login redirect), null = no answer. */
+async function probeMediaUrl(url: string, expectedTypePrefix: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(url, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(STYLE_PREVIEW_TIMEOUT_MS),
+    });
+    return res.status === 200 && (res.headers.get("content-type") ?? "").startsWith(expectedTypePrefix);
+  } catch {
+    return null;
+  }
+}
+
+async function checkStylePreviews(
+  catalog: RawStyleCatalogRow[],
+  baseUrl: string,
+): Promise<StylePreviewCheck[] | null> {
+  const resolve = (url: string): string => (/^https?:\/\//.test(url) ? url : `${baseUrl}${url.startsWith("/") ? "" : "/"}${url}`);
+  const targets = catalog.filter((c) => c.status === "published" && c.previewVideoUrl && c.previewPosterUrl);
+  const checks: StylePreviewCheck[] = [];
+  for (let i = 0; i < targets.length; i += STYLE_PREVIEW_CONCURRENCY) {
+    const batch = targets.slice(i, i + STYLE_PREVIEW_CONCURRENCY);
+    checks.push(
+      ...(await Promise.all(
+        batch.map(async (item) => ({
+          slug: item.slug,
+          videoOk: await probeMediaUrl(resolve(item.previewVideoUrl!), "video/"),
+          posterOk: await probeMediaUrl(resolve(item.previewPosterUrl!), "image/"),
+        })),
+      )),
+    );
+  }
+  // No answer at all (offline, DNS) says nothing about the previews: report "not checked".
+  const answered = checks.filter((c) => c.videoOk !== null || c.posterOk !== null);
+  return answered.length > 0 ? answered : null;
+}
+
+async function collectStyleTemplateSection(
+  runSql: (sql: string) => Record<string, unknown>[],
+  sinceMs: number,
+  previewBase: string | null,
+): Promise<StyleTemplateAuditSection | null> {
+  const queries = buildStyleTemplateAuditSql(sinceMs, STYLE_LINT_RENDER_ROW_LIMIT);
+  const failedQueries: string[] = [];
+  const run = (name: keyof typeof queries): Record<string, unknown>[] => {
+    try {
+      return runSql(queries[name]);
+    } catch {
+      failedQueries.push(name);
+      return [];
+    }
+  };
+
+  const catalog = run("catalog").map(normalizeCatalogRow);
+  // No catalog table (older snapshot / DB) means the feature is not there: no section at all.
+  if (failedQueries.includes("catalog")) return null;
+
+  const section = buildStyleTemplateAudit({
+    catalog,
+    appliedProjects: run("appliedProjects").map(normalizeAppliedProjectRow),
+    jobs: run("jobs").map(normalizeStyleJobRow),
+    toolCalls: run("toolCalls").map(normalizeToolCallRow),
+    lintSamples: buildStyleLintSamples(run("lintSamples")),
+    previewChecks: previewBase ? await checkStylePreviews(catalog, previewBase) : null,
+    validateRecipe: (recipe) => styleCommunityRecipeSchema.safeParse(recipe).success,
+  });
+  if (failedQueries.length > 0) {
+    section.alerts.unshift(`Query failed, numbers below are incomplete: ${failedQueries.join(", ")}`);
+  }
+  return section;
+}
+
 // ── Optional Ephemeral Keyframe Vision Evaluator (`--vision`) ────────────────
 
 function probeDurationSeconds(videoPath: string): number {
@@ -882,23 +995,18 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
   const dateStr = options.dateOverride ?? bangkokDateString(now);
 
   let collected: CollectedAuditData;
+  let runSql: ((sql: string) => Record<string, unknown>[]) | null = null;
   if (options.source === "json") {
     if (!options.inputPath) {
       throw new Error("--source=json requires --input=<path>");
     }
     collected = collectFromJsonFile(options.inputPath);
-  } else if (options.source === "ssh") {
-    collected = collectFromSqlRunner(
-      (sql) => querySshAuditReadOnly(options.sshHost, sql),
-      sinceMs,
-      options.sampleLimit,
-    );
   } else {
-    collected = collectFromSqlRunner(
-      (sql) => queryLocalSqliteReadOnly(options.dbPath, sql),
-      sinceMs,
-      options.sampleLimit,
-    );
+    runSql =
+      options.source === "ssh"
+        ? (sql) => querySshAuditReadOnly(options.sshHost, sql)
+        : (sql) => queryLocalSqliteReadOnly(options.dbPath, sql);
+    collected = collectFromSqlRunner(runSql, sinceMs, options.sampleLimit);
   }
 
   const pipeline = aggregatePipelineJobMetrics(collected.videoJobs);
@@ -945,6 +1053,20 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
 
   const topOptimizations = deriveTopOptimizations(layer1, layer2, scorecard);
 
+  // Informational only — computed after the scorecard and trend entry, so it cannot move them.
+  // A failure here must never take the daily audit down with it.
+  let styleTemplate: StyleTemplateAuditSection | null = null;
+  if (runSql) {
+    try {
+      styleTemplate = await collectStyleTemplateSection(runSql, sinceMs, options.stylePreviewBase);
+    } catch (error) {
+      console.error(
+        "[hero-151-audit] style & template section skipped:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
   return {
     schemaVersion: "hero-151-v1",
     date: dateStr,
@@ -959,7 +1081,13 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
     layer2,
     layer3Vision,
     topOptimizations,
+    styleTemplate,
   };
+}
+
+export function renderFullMarkdownReport(report: DailyClipQualityAuditReport): string {
+  const base = renderMarkdownReport(report);
+  return report.styleTemplate ? `${base}\n${renderStyleTemplateMarkdown(report.styleTemplate)}` : base;
 }
 
 async function main(): Promise<void> {
@@ -972,7 +1100,7 @@ async function main(): Promise<void> {
   if (options.format === "json") {
     console.log(JSON.stringify(report, null, 2));
   } else {
-    console.log(renderMarkdownReport(report));
+    console.log(renderFullMarkdownReport(report));
   }
 }
 

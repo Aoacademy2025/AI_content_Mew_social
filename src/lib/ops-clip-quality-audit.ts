@@ -34,6 +34,7 @@ import {
 import { THAI_COMPOUNDS, getActiveCompounds } from "./thai-compounds";
 import { THAI_LOANWORDS, getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
 import type { LoanwordStore } from "./thai-loanwords-runtime";
+import type { StyleTemplateAuditSection } from "./ops-style-template-audit";
 
 // ── Constants & Thresholds ───────────────────────────────────────────────────
 
@@ -328,6 +329,8 @@ export interface DailyClipQualityAuditReport {
   layer2: Layer2LintSummary;
   layer3Vision: Layer3VisionSummary;
   topOptimizations: PrioritizedOptimization[];
+  /** Style Community / template section. Informational — never feeds the scorecard. Null when its collection failed. */
+  styleTemplate?: StyleTemplateAuditSection | null;
 }
 
 // ── Pure Utility Helpers ─────────────────────────────────────────────────────
