@@ -27,6 +27,7 @@ import {
 } from "./card-line-budget";
 import { BROLL_VAULT_MIN_SCORE } from "./broll-vault";
 import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
+import { secondShotAtSecForWindow } from "./hero-ai-broll";
 import {
   HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
   HEADLINE_HOOK_SAFE_AREA_PERCENT,
@@ -227,6 +228,11 @@ export interface ClipAuditSample {
   audioDurationMs?: number | null;
   /** Style Pack the clip was created with; sets the B-roll shot target (`brollPacingRangeSec`). */
   templateId?: string | null;
+  /**
+   * HERO-173: the clip was made of generated pictures only with the picture count left on
+   * automatic, so each still held past the pacing band was rendered as two shots.
+   */
+  longStillsCutInTwo?: boolean;
   renderConfig?: Record<string, unknown> | null;
   /** Optional local MP4 path for ephemeral `--vision` sampling only; never emitted. */
   localVideoPath?: string | null;
@@ -351,6 +357,8 @@ export interface DailyClipQualityAuditReport {
   layer2: Layer2LintSummary;
   layer3Vision: Layer3VisionSummary;
   topOptimizations: PrioritizedOptimization[];
+  /** Jobs made by staff accounts in the window. They are left out of every number in the report. */
+  teamJobsLeftOut?: number | null;
   /** Style Community / template section. Informational — never feeds the scorecard. Null when its collection failed. */
   styleTemplate?: StyleTemplateAuditSection | null;
 }
@@ -1325,16 +1333,26 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     // 4c. Pacing outside the shot target of the clip's Style Pack pacing (2.5–4.5s by default)
     if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned) {
       const durSec = Math.round((endSec - startSec) * 100) / 100;
-      brollDurationsSec.push(durSec);
-      if (durSec < pacingRange.minSec || durSec > pacingRange.maxSec) {
-        defects.push({
-          code: "broll_pacing_out_of_range",
-          severity: "low",
-          pillar: "brollQuality",
-          index: i,
-          metric: durSec,
-          detail: `B-roll shot duration ${durSec}s outside ${pacingRange.minSec}-${pacingRange.maxSec}s target`,
-        });
+      // A generated still that was cut in two is two shots on screen; the cut sits where the
+      // renderer put it.
+      const cutAtSec = sample.longStillsCutInTwo === true && provider === "runpod"
+        ? secondShotAtSecForWindow(durSec)
+        : null;
+      const shotsSec = cutAtSec === null
+        ? [durSec]
+        : [cutAtSec, durSec - cutAtSec].map((sec) => Math.round(sec * 100) / 100);
+      for (const shotSec of shotsSec) {
+        brollDurationsSec.push(shotSec);
+        if (shotSec < pacingRange.minSec || shotSec > pacingRange.maxSec) {
+          defects.push({
+            code: "broll_pacing_out_of_range",
+            severity: "low",
+            pillar: "brollQuality",
+            index: i,
+            metric: shotSec,
+            detail: `B-roll shot duration ${shotSec}s outside ${pacingRange.minSec}-${pacingRange.maxSec}s target`,
+          });
+        }
       }
     }
   }
@@ -2211,6 +2229,9 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   lines.push(
     `> **HERO-151 Read-Only & Zero-PII Audit** · Window: last **${report.windowHours}h** · Source: \`${report.source}\` · Generated: \`${report.generatedAt}\``,
   );
+  if (typeof report.teamJobsLeftOut === "number") {
+    lines.push(`> Customer work only: **${report.teamJobsLeftOut}** team test job(s) left out of every number below.`);
+  }
   lines.push("");
   lines.push(
     `**Overall Production Quality Score: ${scorecard.overallScore.toFixed(1)} / 100 (Grade ${scorecard.grade})**`

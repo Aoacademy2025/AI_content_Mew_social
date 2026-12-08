@@ -480,6 +480,23 @@ async function main(): Promise<void> {
       JSON.stringify([brollPacingRangeSec("fast"), brollPacingRangeSec(null), brollPacingRangeSec("slow")])
         === JSON.stringify([{ minSec: 2, maxSec: 4.5 }, { minSec: 2.5, maxSec: 4.5 }, { minSec: 2.5, maxSec: 7.2 }]),
     );
+
+    // HERO-173: in a clip made only of generated pictures, with the picture count left on
+    // automatic, a still held longer than 4.5 s is rendered as two shots of the same picture.
+    const stillClip = (cutInTwo: boolean, provider: string, durations: number[]) =>
+      lintClipSample({
+        rawId: `clip_still_${cutInTwo}_${provider}_${durations.join("_")}`,
+        longStillsCutInTwo: cutInTwo,
+        renderConfig: { bgVideos: shots(durations).map((seg) => ({ ...seg, provider })) },
+      });
+    const stillPacingDefects = (cutInTwo: boolean, provider: string, durations: number[]) =>
+      stillClip(cutInTwo, provider, durations).defects.filter((d) => d.code === "broll_pacing_out_of_range").length;
+    check("a generated still cut in two is two on-target shots, not one long shot", stillPacingDefects(true, "runpod", [6, 5.5, 3]) === 0);
+    check("the average shot length counts both shots of a cut still", stillClip(true, "runpod", [6, 3]).avgBrollShotSec === 3, String(stillClip(true, "runpod", [6, 3]).avgBrollShotSec));
+    check("the same stills without the cut stay long shots", stillPacingDefects(false, "runpod", [6, 5.5, 3]) === 2);
+    check("footage in such a clip is never read as cut", stillPacingDefects(true, "pexels", [6, 3]) === 1);
+    check("a still is cut once, so one held 10 s is still two long shots", stillPacingDefects(true, "runpod", [10]) === 2);
+    check("a still just past 4.5 s becomes two shots under the 2.5 s target", stillPacingDefects(true, "runpod", [4.8]) === 2);
   }
 
   console.log("\n[6] Zero-PII Loanword / Compound Candidate Extraction");
@@ -853,7 +870,16 @@ async function main(): Promise<void> {
     const allSql = Object.values(sqlSet).join("\n");
     check("SQL queries never use json_each (blocked in heroai-audit-ro sql-ro)", !/\bjson_each\b/i.test(allSql));
     check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql));
-    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(allSql));
+    // The owner id may appear in one place only: the subquery that tells a staff account from a
+    // customer. It is compared there and never selected, so no identity leaves the database.
+    const teamOwnerTest = /EXISTS \(SELECT 1 FROM User u WHERE u\.id = (?:[a-z]\.)?userId AND u\.role = 'ADMIN'\)/g;
+    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(allSql.replace(teamOwnerTest, "")));
+    check(
+      "every query over customer work leaves the team's test rows out",
+      [sqlSet.videoJobs, sqlSet.telemetryEvents, sqlSet.clipSamplesRenderJobs, sqlSet.clipSamplesJobs, sqlSet.clipSamplesVideos]
+        .every((sql) => (sql.match(teamOwnerTest) ?? []).length === 1 && /NOT EXISTS \(SELECT 1 FROM User u/.test(sql)),
+    );
+    check("the team rows left out are counted, not listed", /COUNT\(\*\)/.test(sqlSet.teamJobsLeftOut) && (sqlSet.teamJobsLeftOut.match(teamOwnerTest) ?? []).length === 1 && !/NOT EXISTS/.test(sqlSet.teamJobsLeftOut));
     check("SQL telemetry query reads the subtitle clock source", sqlSet.telemetryEvents.includes("'timingSource', json_extract(properties, '$.timingSource')"));
     check("SQL VideoJob query selects errorCode and excludes synthetic hero*-* smoke rows", sqlSet.videoJobs.includes("'errorCode', errorCode") && sqlSet.videoJobs.includes("id NOT LIKE 'hero%-%'") && sqlSet.clipSamplesRenderJobs.includes("id NOT LIKE 'hero%-%'"));
 
@@ -914,12 +940,22 @@ CREATE TABLE TelemetryEvent (
   durationMs INTEGER,
   value REAL,
   properties TEXT,
-  createdAt INTEGER
+  createdAt INTEGER,
+  userId TEXT
 );
 CREATE TABLE SiteConfig (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE TABLE User (
+  id TEXT PRIMARY KEY,
+  email TEXT,
+  role TEXT
+);
+
+INSERT INTO User VALUES
+  ('user_secret_999', 'alice@secret.co.th', 'USER'),
+  ('user_team_1', 'staff@secret.co.th', 'ADMIN');
 
 INSERT INTO NorthStarDailySnapshot VALUES
   ('ns2', '2026-12-03', ${nowMs}, 105, 140, 190, 120, 70, 160, 80, 60, ${nowMs}),
@@ -940,14 +976,31 @@ INSERT INTO VideoJob VALUES
   ('hero155-ctc-job', 'hero155-user-1', 'create', 'done', NULL,
    '{"subtitleCardLen":"sentence"}',
    '{"preview":{"audioDurationMs":3815,"config":{"durationInFrames":120}}}',
-   ${nowMs - 80000}, ${nowMs - 79000}, ${nowMs - 78000});
+   ${nowMs - 80000}, ${nowMs - 79000}, ${nowMs - 78000}),
+  ('job_secret_raw_2', 'user_secret_999', 'create', 'done', NULL,
+   '{"stockSource":"kie-image","imageEngine":"runpod"}',
+   '{"preview":{"audioDurationMs":9000,"config":{"durationInFrames":270,"bgVideos":[{"src":"/renders/still-a.mp4","start":0,"end":6,"provider":"runpod"},{"src":"/renders/still-b.mp4","start":6,"end":9,"provider":"runpod"}]}}}',
+   ${nowMs - 70000}, ${nowMs - 69000}, ${nowMs - 68000}),
+  ('job_secret_raw_3', 'user_secret_999', 'create', 'done', NULL,
+   '{"stockSource":"kie-image","imageEngine":"runpod","targetClipCount":8}',
+   '{"preview":{"audioDurationMs":9000,"config":{"durationInFrames":270,"bgVideos":[{"src":"/renders/still-c.mp4","start":0,"end":6,"provider":"runpod"},{"src":"/renders/still-d.mp4","start":6,"end":9,"provider":"runpod"}]}}}',
+   ${nowMs - 67000}, ${nowMs - 66000}, ${nowMs - 65000}),
+  ('job_team_test_1', 'user_team_1', 'export', 'failed', 'render_crash',
+   '{"subtitleCardLen":"sentence"}',
+   '{"preview":{"audioDurationMs":9000,"config":{"durationInFrames":270,"bgVideos":[{"src":"https://cdn.pexels.com/video/903.mp4","start":0,"end":9,"provider":"pexels"}]}}}',
+   ${nowMs - 64000}, ${nowMs - 63000}, ${nowMs - 62000}),
+  ('job_team_test_2', 'user_team_1', 'create', 'done', NULL,
+   '{"subtitleCardLen":"sentence"}',
+   '{"preview":{"audioDurationMs":9000,"config":{"durationInFrames":270,"bgVideos":[{"src":"https://cdn.pexels.com/video/904.mp4","start":0,"end":9,"provider":"pexels"}]}}}',
+   ${nowMs - 61000}, ${nowMs - 60000}, ${nowMs - 59000});
 
 INSERT INTO TelemetryEvent VALUES
-  ('te1', 'subtitle_acoustic_done', 'aligned', 1200, 1200, '{"applied":true,"disagreementMedianMs":45,"disagreementMaxMs":160}', ${nowMs - 50000}),
-  ('te2', 'subtitle_verification_done', 'aligned', 900, 900, '{"medianAbsStartDeltaMs":50,"maxAbsStartDeltaMs":190}', ${nowMs - 50000}),
-  ('te4', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"partial_forced_alignment"}', ${nowMs - 50000}),
-  ('te5', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"tts_segment_timing"}', ${nowMs - 50000}),
-  ('te3', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":true,"visionRankingFailed":false,"availableAssetCount":10,"distinctAssetCount":10,"noCandidateKeywords":0,"forcedFallbackCount":0,"normalizeMsTotal":2200,"normalizeRanCount":2,"normalizeSkippedCount":8,"normalizeFailedCount":0}', ${nowMs - 50000});
+  ('te1', 'subtitle_acoustic_done', 'aligned', 1200, 1200, '{"applied":true,"disagreementMedianMs":45,"disagreementMaxMs":160}', ${nowMs - 50000}, NULL),
+  ('te2', 'subtitle_verification_done', 'aligned', 900, 900, '{"medianAbsStartDeltaMs":50,"maxAbsStartDeltaMs":190}', ${nowMs - 50000}, NULL),
+  ('te4', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"partial_forced_alignment"}', ${nowMs - 50000}, NULL),
+  ('te5', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"tts_segment_timing"}', ${nowMs - 50000}, NULL),
+  ('te3', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":true,"visionRankingFailed":false,"availableAssetCount":10,"distinctAssetCount":10,"noCandidateKeywords":0,"forcedFallbackCount":0,"normalizeMsTotal":2200,"normalizeRanCount":2,"normalizeSkippedCount":8,"normalizeFailedCount":0}', ${nowMs - 50000}, 'user_secret_999'),
+  ('te_team', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":false,"visionRankingFailed":true,"availableAssetCount":2,"distinctAssetCount":1,"noCandidateKeywords":3,"forcedFallbackCount":2}', ${nowMs - 50000}, 'user_team_1');
 
 INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"denylist":[]}');
 `;
@@ -965,11 +1018,27 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       const mdOutput = renderMarkdownReport(sqliteReport);
       const jsonOutput = JSON.stringify(sqliteReport);
 
-      check("SQLite read-only audit runs cleanly and collects NorthStar + SupportTicket + Telemetry + ClipSample", sqliteReport.layer1.northStarLatest?.activeCreators === 190 && sqliteReport.layer1.supportTickets.openCount === 1 && sqliteReport.layer2.sampledClips === 1 && sqliteReport.layer1.brollTelemetry.visionRerankRatePct === 100);
+      check("SQLite read-only audit runs cleanly and collects NorthStar + SupportTicket + Telemetry + ClipSample", sqliteReport.layer1.northStarLatest?.activeCreators === 190 && sqliteReport.layer1.supportTickets.openCount === 1 && sqliteReport.layer2.sampledClips === 3 && sqliteReport.layer1.brollTelemetry.visionRerankRatePct === 100);
+      check(
+        "the team's test jobs, clips and telemetry stay out of every number, and the report says how many",
+        sqliteReport.layer2.sampledClips === 3
+          && sqliteReport.layer1.pipeline.totalJobs === 4
+          && sqliteReport.layer1.pipeline.exportFailureRatePct === 0
+          && sqliteReport.layer1.brollTelemetry.visionRerankRatePct === 100
+          && sqliteReport.teamJobsLeftOut === 2
+          && mdOutput.includes("**2** team test job(s) left out"),
+        JSON.stringify({ sampled: sqliteReport.layer2.sampledClips, pipeline: sqliteReport.layer1.pipeline, left: sqliteReport.teamJobsLeftOut }),
+      );
+      check(
+        "a clip of generated pictures on automatic count has its long stills read as two shots; a counted clip does not",
+        sqliteReport.layer2.affectedClipsByCode.broll_pacing_out_of_range === 1
+          && sqliteReport.layer2.defectCounts.broll_pacing_out_of_range === 1,
+        JSON.stringify(sqliteReport.layer2.defectCounts),
+      );
       check("SQLite read-only audit excludes BYOK invalid_key from platform failure rate and skips hero155-* smoke rows",
         sqliteReport.layer1.pipeline.exportFailureRatePct === 0
         && sqliteReport.layer1.pipeline.exportUserConfigFailed === 1
-        && sqliteReport.layer1.pipeline.exportTotal === 1
+        && sqliteReport.layer1.pipeline.exportTotal === 3
         && mdOutput.includes("1 BYOK/user-config excluded"),
         JSON.stringify(sqliteReport.layer1.pipeline),
       );
