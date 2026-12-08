@@ -106,6 +106,9 @@ jobs:
       - name: Verify the motion card a clip style brings to the render
         run: npm run verify:style-motion-card
 
+      - name: Verify the Style Community badge and applied-style reference stay true
+        run: npm run verify:style-catalog-truth
+
       - name: Verify Qwen-Image CDN contract & B-roll Vault precision
         run: npx tsx scripts/verify-qwen-hero-image.ts && npx tsx scripts/verify-broll-vault.ts && npm run verify:runpod-public-image
 

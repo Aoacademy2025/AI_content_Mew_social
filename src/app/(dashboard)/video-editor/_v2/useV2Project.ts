@@ -82,6 +82,7 @@ import {
 } from "@/lib/background-music";
 import {
   parseAppliedStyleSnapshot,
+  templateSwitchLeavesAppliedStyle,
   type AppliedStyleSnapshot,
 } from "@/lib/style-community-contract";
 import {
@@ -587,6 +588,28 @@ export function useV2Project() {
   const [appliedStyleSlug, setAppliedStyleSlug] = useState<string | null>(null);
   const [appliedStyleVersion, setAppliedStyleVersion] = useState<string | null>(null);
   const [appliedStyleSnapshot, setAppliedStyleSnapshot] = useState<AppliedStyleSnapshot | null>(null);
+  // Read through a ref so `selectVideoTemplate` keeps a stable identity.
+  const appliedStyleRef = useRef<{ projectId: string | null; snapshot: AppliedStyleSnapshot | null }>({
+    projectId: null,
+    snapshot: null,
+  });
+  useEffect(() => {
+    appliedStyleRef.current = { projectId, snapshot: appliedStyleSnapshot };
+  }, [projectId, appliedStyleSnapshot]);
+  /** The customer left the applied style: stop naming it here and on the project. A failed
+   *  request only means the banner returns on the next load — never a blocked edit. */
+  const detachAppliedStyle = useCallback(() => {
+    const styledProjectId = appliedStyleRef.current.projectId;
+    setAppliedStyleSlug(null);
+    setAppliedStyleVersion(null);
+    setAppliedStyleSnapshot(null);
+    if (!styledProjectId) return;
+    void authenticatedFetch(`/api/editor-projects/${encodeURIComponent(styledProjectId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ detachAppliedStyle: true }),
+    }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     setBrandContentPreflightId(null);
@@ -1080,8 +1103,12 @@ export function useV2Project() {
       }
     }
     setTemplateIdFromUser(nextId);
+    if (templateSwitchLeavesAppliedStyle(appliedStyleRef.current.snapshot, nextId)) {
+      detachAppliedStyle();
+    }
   }, [
     canAcceptUserMutation,
+    detachAppliedStyle,
     headlineHook,
     script,
     setBrandSubtitleDefaultRaw,

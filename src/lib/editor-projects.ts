@@ -282,6 +282,8 @@ export async function updateEditorProject(
     touchLastOpened?: unknown;
     draftRevision?: unknown;
     expectedDraftRevision?: unknown;
+    /** `true` = the customer left the applied Style Community style (picked another template). */
+    detachAppliedStyle?: unknown;
   },
 ) {
   const data: {
@@ -293,6 +295,10 @@ export async function updateEditorProject(
     activeExportJobId?: string | null;
     latestVideoId?: string | null;
     lastOpenedAt?: Date;
+    appliedStyleSlug?: null;
+    appliedStyleVersion?: null;
+    appliedStyleSnapshotJson?: null;
+    appliedStyleAt?: null;
   } = {};
 
   const hasDraftRevision = Object.prototype.hasOwnProperty.call(input, "draftRevision");
@@ -353,6 +359,14 @@ export async function updateEditorProject(
       : null;
   }
   if (input.touchLastOpened === true) data.lastOpenedAt = new Date();
+  // Only the reference goes: the draft keeps whatever the style set, and the look it pinned
+  // stays the customer's to change. Nothing here ever attaches a style — that is the apply path.
+  if (input.detachAppliedStyle === true) {
+    data.appliedStyleSlug = null;
+    data.appliedStyleVersion = null;
+    data.appliedStyleSnapshotJson = null;
+    data.appliedStyleAt = null;
+  }
 
   if (Object.keys(data).length === 0) {
     const err = new Error("no_fields");
