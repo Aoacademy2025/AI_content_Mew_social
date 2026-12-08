@@ -485,16 +485,17 @@ export function BrollWindowInspector({
       : null;
 
     if (initialMotion && (!forcedMotionTheme || initialMotionTheme === forcedMotionTheme)) {
-      const tpl = motionTemplate(initialMotion.templateId);
+      // `initialMotion` is already normalized: a field it leaves empty is one the card
+      // does not draw, so the box stays empty instead of showing the catalog's sample.
       setMotionThemeFilter(initialMotionTheme ?? "doodle-explainer");
       setSelectedMotionTemplateId(initialMotion.templateId);
       setMotionMascot(initialMotion.mascot ?? initialMotion.props?.mascot ?? "stickman-scarf");
-      setMotionHeader(initialMotion.headerText ?? tpl?.defaultProps.headerText ?? "");
-      setMotionTitle(initialMotion.title ?? tpl?.defaultProps.title ?? "");
-      setMotionSubtitle(initialMotion.subtitle ?? tpl?.defaultProps.subtitle ?? "");
-      setMotionBadge(initialMotion.badgeText ?? tpl?.defaultProps.badgeText ?? "");
-      setMotionLeft(initialMotion.leftText ?? tpl?.defaultProps.leftText ?? "");
-      setMotionRight(initialMotion.rightText ?? tpl?.defaultProps.rightText ?? "");
+      setMotionHeader(initialMotion.headerText ?? "");
+      setMotionTitle(initialMotion.title ?? "");
+      setMotionSubtitle(initialMotion.subtitle ?? "");
+      setMotionBadge(initialMotion.badgeText ?? "");
+      setMotionLeft(initialMotion.leftText ?? "");
+      setMotionRight(initialMotion.rightText ?? "");
     } else if (span && index != null) {
       const targetTheme = forcedMotionTheme ?? motionThemeFilter;
       if (forcedMotionTheme) setMotionThemeFilter(forcedMotionTheme);
@@ -504,7 +505,6 @@ export function BrollWindowInspector({
         windowIndex: posIdx,
         totalWindows: Math.max(1, spans.length),
         captionText: captionTextForSpan(span),
-        keyword: typeof rawEntry?.keyword === "string" ? rawEntry.keyword : undefined,
         brandCi: currentBrandCi(),
         mascot: motionMascot,
       });
@@ -530,7 +530,6 @@ export function BrollWindowInspector({
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
-      keyword: typeof rawEntry?.keyword === "string" ? rawEntry.keyword : undefined,
       brandCi: currentBrandCi(),
       mascot: motionMascot,
     });
@@ -657,21 +656,46 @@ export function BrollWindowInspector({
     );
   }
 
-  function buildActiveMotionConfig(templateIdOverride?: MotionTemplateId): MotionTemplateConfig {
-    const tplId = templateIdOverride ?? selectedMotionTemplateId;
+  function showMotionCopy(config: MotionTemplateConfig) {
+    setMotionHeader(config.headerText ?? "");
+    setMotionTitle(config.title ?? "");
+    setMotionSubtitle(config.subtitle ?? "");
+    setMotionBadge(config.badgeText ?? "");
+    setMotionLeft(config.leftText ?? "");
+    setMotionRight(config.rightText ?? "");
+  }
+
+  /**
+   * The card for the open window, written from what is said in it. Lines the customer
+   * typed replace the script's; a box left empty stays empty on the card. The catalog's
+   * sample text never fills a gap — it only shows where the window has no captions at all.
+   */
+  function scriptedMotionConfig(
+    tplId: MotionTemplateId,
+    typed?: NonNullable<Parameters<typeof planMotionSceneForWindow>[0]["propsOverride"]>,
+  ): MotionTemplateConfig {
     const tpl = motionTemplate(tplId) ?? MOTION_TEMPLATES[0];
-    return {
-      templateId: tpl.id,
+    return planMotionSceneForWindow({
       themeId: tpl.themeId,
-      headerText: (motionHeader || tpl.defaultProps.headerText || "").slice(0, 60),
-      title: (motionTitle || tpl.defaultProps.title || "").slice(0, 80),
-      subtitle: (motionSubtitle || tpl.defaultProps.subtitle || "").slice(0, 90),
-      badgeText: (motionBadge || tpl.defaultProps.badgeText || "").slice(0, 48),
-      leftText: (motionLeft || tpl.defaultProps.leftText || "").slice(0, 48),
-      rightText: (motionRight || tpl.defaultProps.rightText || "").slice(0, 48),
+      templateId: tpl.id,
+      windowIndex: Math.max(0, spans.findIndex((s) => s.index === index)),
+      totalWindows: Math.max(1, spans.length),
+      captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-    };
+      ...(typed ? { propsOverride: typed } : {}),
+    });
+  }
+
+  function buildActiveMotionConfig(): MotionTemplateConfig {
+    return scriptedMotionConfig(selectedMotionTemplateId, {
+      headerText: motionHeader.slice(0, 60),
+      title: motionTitle.slice(0, 80),
+      subtitle: motionSubtitle.slice(0, 90),
+      badgeText: motionBadge.slice(0, 48),
+      leftText: motionLeft.slice(0, 48),
+      rightText: motionRight.slice(0, 48),
+    });
   }
 
   function handlePickMotionTemplate(tplId: MotionTemplateId) {
@@ -679,30 +703,10 @@ export function BrollWindowInspector({
     if (!tpl) return;
     setSelectedMotionTemplateId(tpl.id);
     setMotionThemeFilter(tpl.themeId);
-    const nextHeader = motionHeader.trim() ? motionHeader : (tpl.defaultProps.headerText ?? "");
-    const nextTitle = motionTitle.trim() ? motionTitle : (tpl.defaultProps.title ?? "");
-    const nextSubtitle = motionSubtitle.trim() ? motionSubtitle : (tpl.defaultProps.subtitle ?? "");
-    const nextBadge = motionBadge.trim() ? motionBadge : (tpl.defaultProps.badgeText ?? "");
-    const nextLeft = motionLeft.trim() ? motionLeft : (tpl.defaultProps.leftText ?? "");
-    const nextRight = motionRight.trim() ? motionRight : (tpl.defaultProps.rightText ?? "");
-    setMotionHeader(nextHeader);
-    setMotionTitle(nextTitle);
-    setMotionSubtitle(nextSubtitle);
-    setMotionBadge(nextBadge);
-    setMotionLeft(nextLeft);
-    setMotionRight(nextRight);
-    const config: MotionTemplateConfig = {
-      templateId: tpl.id,
-      themeId: tpl.themeId,
-      headerText: nextHeader,
-      title: nextTitle,
-      subtitle: nextSubtitle,
-      badgeText: nextBadge,
-      leftText: nextLeft,
-      rightText: nextRight,
-      mascot: motionMascot,
-      brandCi: currentBrandCi(),
-    };
+    // A different layout reads the window again: the previous layout's lines
+    // ("SPECIAL REPORT", a badge) do not belong on the new one.
+    const config = scriptedMotionConfig(tpl.id);
+    showMotionCopy(config);
     markEdited("motion", buildMotionBrollUri(tpl.id), tpl.id, `โมชัน · ${tpl.thaiLabel}`, undefined, undefined, false, config);
   }
 
@@ -714,7 +718,6 @@ export function BrollWindowInspector({
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
-      keyword: typeof rawEntry?.keyword === "string" ? rawEntry.keyword : undefined,
       mascot: motionMascot,
       brandCi: currentBrandCi(),
     });
@@ -744,13 +747,11 @@ export function BrollWindowInspector({
     const brandCi = currentBrandCi();
     const themeMeta = MOTION_THEMES.find((t) => t.id === themeId);
     const updates = spans.map((s, posIdx) => {
-      const raw = rawBgVideoAt(ed.previewConfig, s.index);
       const planned = planMotionSceneForWindow({
         themeId,
         windowIndex: posIdx,
         totalWindows: spans.length,
         captionText: captionTextForSpan(s),
-        keyword: typeof raw?.keyword === "string" ? raw.keyword : undefined,
         mascot: motionMascot,
         brandCi,
       });
@@ -1913,19 +1914,12 @@ export function BrollWindowInspector({
           toast.error("รายการนี้ไม่ใช่ฉาก Motion B-Roll");
           return;
         }
-        const tplCfg = detail.recipe.motionTemplate;
-        const normalizedCfg: MotionTemplateConfig = {
-          ...tplCfg,
-          brandCi: currentBrandCi(),
-        };
+        // The insert brings its layout; its words come from this window, not from
+        // the sample text shown in the Style Community gallery.
+        const normalizedCfg = scriptedMotionConfig(detail.recipe.motionTemplate.templateId);
         setMotionThemeFilter(normalizedCfg.themeId);
         setSelectedMotionTemplateId(normalizedCfg.templateId);
-        setMotionHeader(normalizedCfg.headerText ?? "");
-        setMotionTitle(normalizedCfg.title ?? "");
-        setMotionSubtitle(normalizedCfg.subtitle ?? "");
-        setMotionBadge(normalizedCfg.badgeText ?? "");
-        setMotionLeft(normalizedCfg.leftText ?? "");
-        setMotionRight(normalizedCfg.rightText ?? "");
+        showMotionCopy(normalizedCfg);
         markEdited(
           "motion",
           buildMotionBrollUri(normalizedCfg.templateId),

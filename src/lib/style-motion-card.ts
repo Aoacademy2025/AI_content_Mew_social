@@ -1,8 +1,12 @@
 import {
+  MOTION_TEMPLATE_IDS,
+  motionCopyIsCatalogSample,
   motionTemplateEntry,
   planMotionSceneForWindow,
   resolveMotionBrandCiFromPalette,
   splitMeaningfulPhrases,
+  type MotionBrandCi,
+  type MotionTemplateConfig,
   type MotionTemplateId,
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
@@ -12,21 +16,25 @@ import {
 } from "@/lib/style-community-window-overrides";
 
 /**
- * Motion templates that can be filled from a script window with nothing left
- * over: every Thai line they draw is the customer's own words, and what
- * remains is a neutral label ("TIMELINE", "ERA A").
- *
- * The other templates still draw copy the customer never wrote — a fixed
- * "พิมพ์ สนใจ" call to action, "100% · PRO GRADE", pipeline labels — so they
- * stay out until their own text is fixed. `verify-style-motion-card` paints
- * each entry here and fails if a stray line appears.
+ * Layouts that pass a verdict on what they show — a strike-through, a red cross,
+ * a falling chart beside a rising one. Dropped onto an arbitrary script window
+ * they would call the customer's first phrase "wrong", so a clip style never
+ * places them on its own. A customer can still pick one for a window.
  */
-export const SCRIPT_FILLED_MOTION_CARD_TEMPLATES = [
-  "paper.chronicle-timeline",
-  "paper.headline-highlighter",
-  "paper.quote-stamp",
-  "bento.era-versus-card",
-] as const satisfies readonly MotionTemplateId[];
+const VERDICT_LAYOUT_TEMPLATES: readonly MotionTemplateId[] = [
+  "bento.pricing-verdict",
+  "doodle.before-after-split",
+  "doodle.chart-vs-reality",
+  "paper.evidence-dossier",
+];
+
+/**
+ * Motion templates a clip style may place by itself. Every template writes its
+ * card from the script alone (`verify-style-motion-card` paints all of them and
+ * fails on a stray line), so only the verdict layouts stay out.
+ */
+export const SCRIPT_FILLED_MOTION_CARD_TEMPLATES: readonly MotionTemplateId[] =
+  MOTION_TEMPLATE_IDS.filter((id) => !VERDICT_LAYOUT_TEMPLATES.includes(id));
 
 const SCRIPT_FILLED = new Set<MotionTemplateId>(SCRIPT_FILLED_MOTION_CARD_TEMPLATES);
 
@@ -65,10 +73,92 @@ export function styleMotionCardFromSnapshotJson(
 type CardWindow = { startMs: number; endMs: number; text: string };
 
 /**
+ * What is said while a card is on screen. A card is held ~4 s, usually into the
+ * next window, so a thin window reads the one after it as well.
+ */
+function scriptForCard(
+  windows: readonly { text: string }[],
+  index: number,
+  enoughPhrases: number,
+  lastReadableIndex: number,
+): { spokenText: string; phrases: string[] } {
+  let spokenText = (windows[index]?.text ?? "").trim();
+  let phrases = splitMeaningfulPhrases(spokenText, 4, 26);
+  if (phrases.length < enoughPhrases && index + 1 <= lastReadableIndex) {
+    spokenText = `${spokenText} ${(windows[index + 1]?.text ?? "").trim()}`.trim();
+    phrases = splitMeaningfulPhrases(spokenText, 4, 26);
+  }
+  return { spokenText, phrases };
+}
+
+/** One card, every line of it taken from `spokenText`. */
+function cardFromScript(input: {
+  templateId: MotionTemplateId;
+  windowIndex: number;
+  totalWindows: number;
+  spokenText: string;
+  phrases: readonly string[];
+  brandCi: Partial<MotionBrandCi> | undefined;
+}): MotionTemplateConfig {
+  const themeId = motionTemplateEntry(input.templateId).themeId;
+  return planMotionSceneForWindow({
+    themeId,
+    templateId: input.templateId,
+    windowIndex: input.windowIndex,
+    totalWindows: input.totalWindows,
+    spokenText: input.spokenText,
+    brandCi: input.brandCi,
+    propsOverride: {
+      title: input.phrases[0],
+      items: input.phrases.length >= 3 ? input.phrases.slice(1) : [...input.phrases],
+      // "STEP 3/8" counts the windows of a whole motion clip; one card among stock
+      // footage is not step three of anything.
+      ...(themeId === "cue-step-board" ? { headerText: undefined } : {}),
+    },
+  });
+}
+
+/**
+ * Rewrites every picked insert that still carries the catalog's sample text, using
+ * what is said in its window. A card the customer typed into is returned untouched.
+ * An unedited insert on a window where nothing is said is dropped — the window keeps
+ * its normal B-roll rather than showing text the customer never wrote.
+ */
+export function writePickedInsertsFromScript(
+  overrides: StyleCommunityWindowOverrideMap | undefined,
+  windows: readonly { text: string }[],
+): StyleCommunityWindowOverrideMap | undefined {
+  if (!overrides) return undefined;
+  const out: StyleCommunityWindowOverrideMap = {};
+  for (const [key, entry] of Object.entries(overrides)) {
+    if (!motionCopyIsCatalogSample(entry.motionTemplate)) {
+      out[key] = entry;
+      continue;
+    }
+    const index = Number(key);
+    const { spokenText, phrases } = scriptForCard(windows, index, 2, windows.length - 1);
+    if (phrases.length === 0) continue;
+    out[key] = {
+      ...entry,
+      motionTemplate: cardFromScript({
+        templateId: entry.motionTemplate.templateId,
+        windowIndex: index,
+        totalWindows: windows.length,
+        spokenText,
+        phrases,
+        brandCi: entry.motionTemplate.brandCi,
+      }),
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
  * Gives the style's motion card one B-roll window and writes its text from
  * what is said there.
  *
- * - An insert the customer picked themselves wins: the map is returned as is.
+ * - An insert the customer picked themselves wins: the style adds no card, and
+ *   the picked inserts are written from the script (`writePickedInsertsFromScript`).
  * - The card takes the first window that starts once the headline has left
  *   the screen, never the opening hook and never the closing window.
  * - A window with too little to say gets no card — sample text must never
@@ -84,7 +174,7 @@ export function placeStyleMotionCard(input: {
   accentColor?: string | null;
 }): StyleCommunityWindowOverrideMap | undefined {
   const explicit = normalizeStyleCommunityWindowOverrides(input.explicitOverrides);
-  if (explicit) return explicit;
+  if (explicit) return writePickedInsertsFromScript(explicit, input.windows);
   const { card, windows } = input;
   if (!card || windows.length < 3) return undefined;
 
@@ -94,32 +184,23 @@ export function placeStyleMotionCard(input: {
   );
   if (index < 1) return undefined;
 
-  // The card is held ~4 s, usually into the next window, so read both when one is thin.
-  let phrases = splitMeaningfulPhrases(windows[index]!.text, 4, 26);
-  let spokenText = windows[index]!.text;
-  if (phrases.length < 3 && index + 1 < windows.length - 1) {
-    spokenText = `${spokenText} ${windows[index + 1]!.text}`;
-    phrases = splitMeaningfulPhrases(spokenText, 4, 26);
-  }
+  // The closing window is never borrowed: it is the sign-off, not part of this beat.
+  const { spokenText, phrases } = scriptForCard(windows, index, 3, windows.length - 2);
   if (phrases.length < 2) return undefined;
 
   const themeId = motionTemplateEntry(card.templateId).themeId;
-  const motionTemplate = planMotionSceneForWindow({
-    themeId,
+  const motionTemplate = cardFromScript({
     templateId: card.templateId,
     windowIndex: index,
     totalWindows: windows.length,
     spokenText,
+    phrases,
     brandCi: resolveMotionBrandCiFromPalette({
       themeId,
       palette: card.palette ?? input.brandPalette,
       fontFamily: input.fontFamily,
       accentColor: card.palette ? null : input.accentColor,
     }),
-    propsOverride: {
-      title: phrases[0],
-      items: phrases.length >= 3 ? phrases.slice(1) : phrases,
-    },
   });
 
   return {
