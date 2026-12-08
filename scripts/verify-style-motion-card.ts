@@ -274,6 +274,15 @@ console.log("\n5. The card reaches the render");
     "the script render places the style card once the windows exist",
     /placeStyleMotionCard\(\{/.test(scriptPath),
   );
+  const cardGuard = scriptPath.slice(
+    scriptPath.indexOf("const styleMotionCard ="),
+    scriptPath.indexOf("const styleWindowOverrides ="),
+  );
+  check(
+    "a render whose AI images were planned ahead still gets the card",
+    cardGuard.length > 0 && !/narrativeAlignedWindows/.test(cardGuard),
+    "ai_image styles on Hero AI Image always carry a visual plan — skipping them hides the card on the styles that feature it",
+  );
   check(
     "min-hold, stock fetch and the final overlay all use the placed card",
     (scriptPath.match(/input\.styleCommunityWindowOverrides/g) ?? []).length === 1
