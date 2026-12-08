@@ -252,7 +252,8 @@ export function paintMotionBrollCanvas(
   const H = canvas.height;
   const s = W / 540; // Base coordinate space = 540x960 (scales cleanly to 1080x1920)
   const p = clamp01(progress);
-  const suppressTopHeader = options?.suppressTopHeader === true;
+  // Either the composition sees the headline itself, or the card was told at plan time.
+  const suppressTopHeader = options?.suppressTopHeader === true || config.suppressTopHeader === true;
   const topShift = suppressTopHeader ? 78 : 0;
 
   const entry = motionTemplateEntry(config.templateId);
