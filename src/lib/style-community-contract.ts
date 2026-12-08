@@ -316,6 +316,22 @@ export function parseAppliedStyleSnapshot(
   }
 }
 
+/**
+ * Whether picking `nextTemplateId` in the editor ends the clip style this project applied.
+ * A clip style is a whole recipe built on one Style Pack (or on none), so a different pack is
+ * a different clip: the project must stop naming the style, or the banner, the usage counter
+ * and the style's motion card would all keep speaking for a look the customer left.
+ * Turning the template off is not a switch, and a motion insert is not a template at all.
+ */
+export function templateSwitchLeavesAppliedStyle(
+  snapshot: AppliedStyleSnapshot | null | undefined,
+  nextTemplateId: ActiveStylePackId | null | undefined,
+): boolean {
+  if (!snapshot || !nextTemplateId) return false;
+  if (snapshot.recipe.kind !== "clip_style") return false;
+  return snapshot.recipe.stylePackId !== nextTemplateId;
+}
+
 export const styleCommunitySeedItemSchema = z.object({
   slug: slugSchema,
   kind: z.enum(STYLE_COMMUNITY_KINDS),
@@ -565,6 +581,25 @@ function asEnumValue<T extends string>(value: string, allowed: readonly T[], fal
 }
 
 /**
+ * The badge a customer reads before applying. "ไม่เสียเครดิตเพิ่ม" is a promise, so it is
+ * checked against the recipe instead of trusted from the row: a clip style whose footage plan
+ * is `auto_mix` (applies the recommended AutoMix, which carries paid AI-image slots) or
+ * `ai_image` can spend Hero AI Image credits, whatever badge it was saved with. Every other
+ * badge already names a cost and is returned as stored; an unreadable recipe changes nothing.
+ */
+export function truthfulResourceBadge(
+  stored: StyleResourceBadge,
+  recipeJson: string | null | undefined,
+): StyleResourceBadge {
+  if (stored !== "zero_extra_credit") return stored;
+  const recipe = safeJsonParse<{ kind?: unknown; brollStrategy?: unknown } | null>(recipeJson, null);
+  return recipe?.kind === "clip_style"
+    && (recipe.brollStrategy === "auto_mix" || recipe.brollStrategy === "ai_image")
+    ? "uses_ai_image_credits"
+    : stored;
+}
+
+/**
  * Explicit public summary projection — never spreads raw DB columns, guaranteeing
  * internalRefUrl / internalRefNotes / internal user ids can never leak publicly.
  */
@@ -572,10 +607,9 @@ export function toPublicStyleCommunitySummary(
   row: RawStyleCommunityRow,
   extra?: { bookmarked?: boolean; access?: StyleCommunityAccessDecision },
 ): PublicStyleCommunitySummary {
-  const resourceBadge = asEnumValue(
-    row.resourceBadge,
-    STYLE_RESOURCE_BADGES,
-    "zero_extra_credit",
+  const resourceBadge = truthfulResourceBadge(
+    asEnumValue(row.resourceBadge, STYLE_RESOURCE_BADGES, "zero_extra_credit"),
+    row.recipeJson,
   );
   const parsedFitTags = styleFitTagsSchema.safeParse(safeJsonParse(row.fitTagsJson, null));
   const fitTags: StyleFitTags = parsedFitTags.success

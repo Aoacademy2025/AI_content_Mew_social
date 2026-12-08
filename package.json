@@ -75,6 +75,7 @@
     "ops:daily-clip-quality-audit": "tsx scripts/ops-daily-clip-quality-audit.ts",
     "verify:hero-151": "tsx scripts/verify-hero-151-daily-quality-audit.ts",
     "verify:style-motion-card": "tsx scripts/verify-style-motion-card.ts",
+    "verify:style-catalog-truth": "node --conditions=react-server --import tsx scripts/verify-style-catalog-truth.ts",
     "verify:style-template-audit": "tsx scripts/verify-style-template-audit.ts",
     "verify:legacy-avatar-recovery": "tsx scripts/verify-legacy-avatar-recovery.ts",
     "ops:recover-heygen-timeout": "tsx scripts/recover-heygen-timeout.ts",

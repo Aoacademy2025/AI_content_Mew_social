@@ -70,6 +70,7 @@ export async function patchEditorProjectForUser(
         ? { latestVideoId: fields.latestVideoId }
         : {}),
       ...(fields.touchLastOpened === true ? { touchLastOpened: true } : {}),
+      ...(fields.detachAppliedStyle === true ? { detachAppliedStyle: true } : {}),
     });
     if (!project) return NextResponse.json({ error: "not_found" }, { status: 404 });
     return NextResponse.json({ project });

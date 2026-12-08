@@ -410,7 +410,7 @@ const PACK_EDITORIAL_SEEDS: Record<ActiveStylePackId, PackEditorialSeed> = {
     slug: "clip-ai-tech-doc",
     thaiTitle: "สารคดี AI & เทค · ไซเบอร์คมชัด",
     accessTier: "PRO",
-    resourceBadge: "zero_extra_credit",
+    resourceBadge: "uses_ai_image_credits",
     hasExternalProviderCost: false,
     presentationMode: "faceless",
     brollStrategy: "auto_mix",
