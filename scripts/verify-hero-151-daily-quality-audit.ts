@@ -431,6 +431,26 @@ async function main(): Promise<void> {
     });
     check("detects broll_low_relevance (<0.5)", badBroll.defects.filter((d) => d.code === "broll_low_relevance").length === 2);
     check("detects broll_repeated_asset (ignores timelineAligned presenter)", badBroll.defects.filter((d) => d.code === "broll_repeated_asset").length === 1);
+
+    // The curated vault scores a still between its own floor and 1; stock clips score in ranker
+    // points (2-22). One threshold for both flagged almost every vault pick and no stock pick.
+    const vaultBroll = lintClipSample({
+      rawId: "clip_vault",
+      renderConfig: {
+        bgVideos: [
+          { src: "/vault/a.jpg", start: 0, end: 3.5, relevanceScore: 0.34, provider: "vault" }, // an ordinary vault pick
+          { src: "/vault/b.jpg", start: 3.5, end: 7, relevanceScore: 0.22, provider: "vault" }, // exactly at the vault floor
+          { src: "/vault/c.jpg", start: 7, end: 10.5, relevanceScore: 0.1, provider: "vault" }, // under the floor: should never ship
+          { src: "https://cdn.pexels.com/video/low.mp4", start: 10.5, end: 14, relevanceScore: 0.3, provider: "pexels" },
+        ],
+      },
+    });
+    const vaultLowRelevance = vaultBroll.defects.filter((d) => d.code === "broll_low_relevance");
+    check(
+      "broll_low_relevance reads a vault still on the vault's own scale",
+      vaultLowRelevance.length === 2 && vaultLowRelevance.every((d) => d.index === 2 || d.index === 3),
+      JSON.stringify(vaultLowRelevance),
+    );
     check("detects broll_pacing_out_of_range (<2.5s and >4.5s)", badBroll.defects.filter((d) => d.code === "broll_pacing_out_of_range").length === 2);
 
     // The shot target follows the template's pacing: a fast Style Pack cuts down to the product's
@@ -669,6 +689,24 @@ async function main(): Promise<void> {
     ]);
     check("aggregateTelemetryMetrics computes sync deltas, quality counts, and B-roll dedupe ratio", telAgg.subtitleSync.verificationMedianDeltaMs === 60 && telAgg.subtitleSync.qualityReportCounts.text_mismatch === 1 && telAgg.brollTelemetry.dedupeRatio === 0.75);
 
+    // `partial_forced_alignment` is the acoustic clock the product applies on purpose (ADR 0056):
+    // the normal path for a generated voice, not a sync defect. The fallbacks still count.
+    const clockAgg = aggregateTelemetryMetrics([
+      { name: "subtitle_quality_report", status: "unverified_alignment", timingSource: "partial_forced_alignment" },
+      { name: "subtitle_quality_report", status: "unverified_alignment", timingSource: "partial_forced_alignment" },
+      { name: "subtitle_quality_report", status: "unverified_alignment", timingSource: "tts_segment_timing" },
+      { name: "subtitle_quality_report", status: "unverified_alignment", timingSource: "avatar_script_clock" },
+      { name: "subtitle_quality_report", status: "unverified_alignment" },
+      { name: "subtitle_quality_report", status: "text_mismatch", timingSource: "partial_forced_alignment" },
+    ]);
+    check(
+      "aggregateTelemetryMetrics counts unverified_alignment only for a fallback clock",
+      clockAgg.subtitleSync.qualityReportCounts.unverified_alignment === 3
+        && clockAgg.subtitleSync.qualityReportCounts.text_mismatch === 1
+        && clockAgg.subtitleSync.qualityReportTotal === 4,
+      JSON.stringify(clockAgg.subtitleSync.qualityReportCounts),
+    );
+
     const builtEntry = buildTrendEntry({
       date: "2026-12-03",
       generatedAt: "2026-12-03T15:00:00.000Z",
@@ -816,6 +854,7 @@ async function main(): Promise<void> {
     check("SQL queries never use json_each (blocked in heroai-audit-ro sql-ro)", !/\bjson_each\b/i.test(allSql));
     check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql));
     check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(allSql));
+    check("SQL telemetry query reads the subtitle clock source", sqlSet.telemetryEvents.includes("'timingSource', json_extract(properties, '$.timingSource')"));
     check("SQL VideoJob query selects errorCode and excludes synthetic hero*-* smoke rows", sqlSet.videoJobs.includes("'errorCode', errorCode") && sqlSet.videoJobs.includes("id NOT LIKE 'hero%-%'") && sqlSet.clipSamplesRenderJobs.includes("id NOT LIKE 'hero%-%'"));
 
     const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), "hero-151-e2e-"));
@@ -906,6 +945,8 @@ INSERT INTO VideoJob VALUES
 INSERT INTO TelemetryEvent VALUES
   ('te1', 'subtitle_acoustic_done', 'aligned', 1200, 1200, '{"applied":true,"disagreementMedianMs":45,"disagreementMaxMs":160}', ${nowMs - 50000}),
   ('te2', 'subtitle_verification_done', 'aligned', 900, 900, '{"medianAbsStartDeltaMs":50,"maxAbsStartDeltaMs":190}', ${nowMs - 50000}),
+  ('te4', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"partial_forced_alignment"}', ${nowMs - 50000}),
+  ('te5', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"tts_segment_timing"}', ${nowMs - 50000}),
   ('te3', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":true,"visionRankingFailed":false,"availableAssetCount":10,"distinctAssetCount":10,"noCandidateKeywords":0,"forcedFallbackCount":0,"normalizeMsTotal":2200,"normalizeRanCount":2,"normalizeSkippedCount":8,"normalizeFailedCount":0}', ${nowMs - 50000});
 
 INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"denylist":[]}');
@@ -931,6 +972,11 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
         && sqliteReport.layer1.pipeline.exportTotal === 1
         && mdOutput.includes("1 BYOK/user-config excluded"),
         JSON.stringify(sqliteReport.layer1.pipeline),
+      );
+      check(
+        "SQLite read-only audit counts unverified_alignment only for a fallback clock",
+        sqliteReport.layer1.subtitleSync.qualityReportCounts.unverified_alignment === 1,
+        JSON.stringify(sqliteReport.layer1.subtitleSync.qualityReportCounts),
       );
       check("SQLite audit writes 30-day trend log file", fs.existsSync(trendFile) && parseTrendLog(fs.readFileSync(trendFile, "utf8")).length === 1);
       check("Markdown & JSON reports contain ZERO PII (no email, no raw userId, no raw jobId, no raw script, no media path)",
