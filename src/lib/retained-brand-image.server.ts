@@ -8,6 +8,7 @@ import {
   isValidMp4Path,
   normalizedMarkerPath,
 } from "@/lib/broll-asset-lib";
+import type { StillShots } from "@/lib/hero-ai-broll";
 
 export type RetainedBrandImage = {
   beatId: string;
@@ -54,8 +55,8 @@ export async function materializeRetainedBrandImage(
     imagePath: string;
     outputPath: string;
     durationSec?: number;
-    /** HERO-173: the cut planned for this window, so a reused image matches a new one. */
-    secondShotAtSec?: number | null;
+    /** HERO-173: the shots planned for this window, so a reused image matches a new one. */
+    shots?: StillShots | null;
   },
   dependencies: MaterializationDependencies = defaultDependencies,
 ): Promise<void> {
@@ -77,7 +78,7 @@ export async function materializeRetainedBrandImage(
     input.imagePath,
     input.outputPath,
     input.durationSec,
-    typeof input.secondShotAtSec === "number" ? { secondShotAtSec: input.secondShotAtSec } : {},
+    input.shots ? { shots: input.shots } : {},
   );
   if (!dependencies.validMp4(input.outputPath)) {
     throw new Error("retained Brand Visual Ken Burns output is invalid");

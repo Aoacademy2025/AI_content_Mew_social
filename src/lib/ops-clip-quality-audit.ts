@@ -26,8 +26,8 @@ import {
   maxCardCharsFor,
 } from "./card-line-budget";
 import { BROLL_VAULT_MIN_SCORE } from "./broll-vault";
+import { HERO_AI_BROLL_MAX_STILL_SHOTS } from "./hero-ai-broll";
 import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
-import { secondShotAtSecForWindow } from "./hero-ai-broll";
 import {
   HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
   HEADLINE_HOOK_SAFE_AREA_PERCENT,
@@ -228,11 +228,6 @@ export interface ClipAuditSample {
   audioDurationMs?: number | null;
   /** Style Pack the clip was created with; sets the B-roll shot target (`brollPacingRangeSec`). */
   templateId?: string | null;
-  /**
-   * HERO-173: the clip was made of generated pictures only with the picture count left on
-   * automatic, so each still held past the pacing band was rendered as two shots.
-   */
-  longStillsCutInTwo?: boolean;
   renderConfig?: Record<string, unknown> | null;
   /** Optional local MP4 path for ephemeral `--vision` sampling only; never emitted. */
   localVideoPath?: string | null;
@@ -1333,15 +1328,19 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     // 4c. Pacing outside the shot target of the clip's Style Pack pacing (2.5–4.5s by default)
     if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned) {
       const durSec = Math.round((endSec - startSec) * 100) / 100;
-      // A generated still that was cut in two is two shots on screen; the cut sits where the
-      // renderer put it.
-      const cutAtSec = sample.longStillsCutInTwo === true && provider === "runpod"
-        ? secondShotAtSecForWindow(durSec)
-        : null;
-      const shotsSec = cutAtSec === null
-        ? [durSec]
-        : [cutAtSec, durSec - cutAtSec].map((sec) => Math.round(sec * 100) / 100);
-      for (const shotSec of shotsSec) {
+      // HERO-173: a still rendered as several shots says how many on its scene, and the
+      // renderer spaces them evenly, so that many shots are what the viewer sees. The scene
+      // config can be saved from the customer's browser, so a mark beyond what the renderer
+      // can produce is not believed.
+      const markedShots = seg.stillShotCount;
+      const shotCount = typeof markedShots === "number"
+        && Number.isInteger(markedShots)
+        && markedShots >= 2
+        && markedShots <= HERO_AI_BROLL_MAX_STILL_SHOTS
+        ? markedShots
+        : 1;
+      const shotSec = Math.round((durSec / shotCount) * 100) / 100;
+      for (let shot = 0; shot < shotCount; shot++) {
         brollDurationsSec.push(shotSec);
         if (shotSec < pacingRange.minSec || shotSec > pacingRange.maxSec) {
           defects.push({

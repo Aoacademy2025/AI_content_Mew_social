@@ -225,22 +225,6 @@ function teamOwnedSql(ownerColumn: string): string {
   return `EXISTS (SELECT 1 FROM User u WHERE u.id = ${ownerColumn} AND u.role = 'ADMIN')`;
 }
 
-/** HERO-173 reached production just before this moment; earlier stills are one move each. */
-const LONG_STILLS_CUT_IN_TWO_SINCE_MS = Date.UTC(2026, 11, 8, 18, 0, 0);
-
-/**
- * 1 when the job's long generated stills were rendered as two shots: a clip of generated
- * pictures only, made from a script, with the picture count left on automatic. Mirrors the
- * `splitLongStills` request in `orchestrator.ts`.
- */
-function longStillsCutInTwoSql(inputJsonColumn: string, createdAtColumn: string): string {
-  return `CASE WHEN ${createdAtMsExpr(createdAtColumn)} >= ${LONG_STILLS_CUT_IN_TWO_SINCE_MS}
-        AND json_extract(${inputJsonColumn}, '$.stockSource') = 'kie-image'
-        AND COALESCE(json_extract(${inputJsonColumn}, '$.targetClipCount'), 0) <= 0
-        AND COALESCE(json_extract(${inputJsonColumn}, '$.mode'), '') NOT IN ('upload', 'broll-rerender', 'export')
-      THEN 1 ELSE 0 END`;
-}
-
 export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
   northStar: string;
   supportOpen: string;
@@ -360,7 +344,6 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
       'videoId', r.videoId,
       'type', r.type,
       'templateId', json_extract(j.inputJson, '$.templateId'),
-      'longStillsCutInTwo', ${longStillsCutInTwoSql("j.inputJson", "j.createdAt")},
       'fps', json_extract(r.payload, '$.fps'),
       'durationInFrames', json_extract(r.payload, '$.durationInFrames'),
       'positionY', json_extract(r.payload, '$.positionY'),
@@ -386,7 +369,6 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
       'subtitleSize', json_extract(inputJson, '$.subtitleSize'),
       'subtitleVerticalPos', json_extract(inputJson, '$.subtitleVerticalPos'),
       'templateId', json_extract(inputJson, '$.templateId'),
-      'longStillsCutInTwo', ${longStillsCutInTwoSql("inputJson", "createdAt")},
       'previewAudioDurationMs', COALESCE(json_extract(outputJson, '$.preview.audioDurationMs'), json_extract(outputJson, '$.editSnapshot.preview.audioDurationMs')),
       'evidenceAudioDurationMs', json_extract(outputJson, '$.subtitleEvidence.audioDurationMs'),
       'previewConfigJson', COALESCE(json_extract(outputJson, '$.preview.config'), json_extract(outputJson, '$.editSnapshot.preview.config')),
@@ -676,7 +658,6 @@ function collectFromSqlRunner(
       subtitleSize: number | null;
       subtitleVerticalPos: number | null;
       templateId: string | null;
-      longStillsCutInTwo: boolean;
       localVideoPath: string | null;
     }
   >();
@@ -711,13 +692,11 @@ function collectFromSqlRunner(
       subtitleSize: null,
       subtitleVerticalPos: null,
       templateId: null,
-      longStillsCutInTwo: false,
       localVideoPath: null,
     };
     if (typeof r.templateId === "string" && r.templateId && !existing.templateId) {
       existing.templateId = r.templateId;
     }
-    if (Number(r.longStillsCutInTwo) === 1) existing.longStillsCutInTwo = true;
     if (shortCfg && !existing.shortConfig) existing.shortConfig = shortCfg;
     if (subCfg && !existing.subtitleConfig) existing.subtitleConfig = subCfg;
     if (computedAudioMs && !existing.audioDurationMs) existing.audioDurationMs = computedAudioMs;
@@ -748,7 +727,6 @@ function collectFromSqlRunner(
       subtitleVerticalPos: entry.subtitleVerticalPos,
       audioDurationMs: entry.audioDurationMs,
       templateId: entry.templateId,
-      longStillsCutInTwo: entry.longStillsCutInTwo,
       renderConfig: mergedConfig,
       localVideoPath: entry.localVideoPath,
     });
@@ -770,7 +748,6 @@ function collectFromSqlRunner(
       subtitleVerticalPos: subPos !== null && subPos >= 0 && subPos <= 100 ? subPos : null,
       audioDurationMs: audioMs !== null && audioMs > 0 ? audioMs : null,
       templateId: typeof r.templateId === "string" && r.templateId ? r.templateId : null,
-      longStillsCutInTwo: Number(r.longStillsCutInTwo) === 1,
       renderConfig: config,
       localVideoPath: resolveLocalMediaPath(r.videoUrl),
     });

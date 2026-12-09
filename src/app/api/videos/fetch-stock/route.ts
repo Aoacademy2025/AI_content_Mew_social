@@ -72,7 +72,7 @@ import {
 import { aiGenPieceCount } from "@/lib/broll-even-split";
 import { selectRepresentativeItems } from "@/lib/broll-coverage";
 import { canonicalStockMediaKeys } from "@/lib/broll-windows";
-import { planHeroAiWindowGeneration } from "@/lib/hero-ai-broll";
+import { planHeroAiWindowGeneration, stillShotsForWindow, type StillShots } from "@/lib/hero-ai-broll";
 import {
   buildHeroImagePrompt,
   heroImagePlannerCallCount,
@@ -656,6 +656,14 @@ type ImageFallbackResult = {
   assetMeta: AssetMeta;
 };
 
+/**
+ * HERO-173: recorded on a result only when its clip was rendered as several shots, so the
+ * daily clip audit reads the cut from the scene itself instead of guessing it.
+ */
+function stillShotMark(shots: StillShots | null | undefined): { stillShotCount?: number } {
+  return shots && shots.count >= 2 ? { stillShotCount: shots.count } : {};
+}
+
 // Auto Mix: หา photo จาก Pexels ตาม query แล้วทำ Ken Burns — คืนค่า null ถ้าไม่เจอผลลัพธ์
 async function tryPexelsPhotoKenBurns(
   query: string,
@@ -664,6 +672,7 @@ async function tryPexelsPhotoKenBurns(
   outPath: string,
   usedPhotoIds?: Set<string>,
   durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const photos = await searchPexelsPhotos(query, apiKey, 6);
   const photo = photos.find((p) => !usedPhotoIds?.has(`pexels:${p.id}`)) ?? photos[0];
@@ -672,7 +681,7 @@ async function tryPexelsPhotoKenBurns(
   usedPhotoIds?.add(`pexels:${photo.id}`);
 
   await downloadAndCrop(imageUrl, imagePath);
-  await applyKenBurns(imagePath, outPath, durationSec);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
 
   return {
     duration: durationSec,
@@ -696,6 +705,7 @@ async function tryPixabayPhotoKenBurns(
   outPath: string,
   usedPhotoIds?: Set<string>,
   durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const photos = await searchPixabayPhotos(query, apiKey, 6);
   const photo = photos.find((p) => !usedPhotoIds?.has(`pixabay:${p.id}`)) ?? photos[0];
@@ -704,7 +714,7 @@ async function tryPixabayPhotoKenBurns(
   usedPhotoIds?.add(`pixabay:${photo.id}`);
 
   await downloadAndCrop(imageUrl, imagePath);
-  await applyKenBurns(imagePath, outPath, durationSec);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
 
   return {
     duration: durationSec,
@@ -2297,6 +2307,8 @@ async function handleFetchStock(req: Request) {
     selectionReason?: string;
     relevanceScore?: number;
     motionTemplate?: MotionTemplateConfig;
+    /** HERO-173: how many shots this still was rendered as; absent for one move. */
+    stillShotCount?: number;
   }[] = [];
 
   const retainResult = async (asset: (typeof results)[number]) => {
@@ -2333,7 +2345,7 @@ async function handleFetchStock(req: Request) {
             keyword,
             sourceIndex,
             kenBurnsDurationSec: KEN_BURNS_DURATION_SEC,
-            secondShotAtSec: null as number | null,
+            shots: null as StillShots | null,
           })),
           clipsToGenerateRaw,
         );
@@ -2639,7 +2651,7 @@ async function handleFetchStock(req: Request) {
       keyword: string;
       sourceIndex: number;
       kenBurnsDurationSec: number;
-      secondShotAtSec: number | null;
+      shots: StillShots | null;
       startedAt: number;
       generated: HeroGeneratedImage;
       briefVisualMode: string;
@@ -2655,7 +2667,7 @@ async function handleFetchStock(req: Request) {
     await forEachInFailFastBatches(
       reusedJobs,
       DOWNLOAD_CONCURRENCY,
-      async ({ keyword, sourceIndex, kenBurnsDurationSec, secondShotAtSec, asset }) => {
+      async ({ keyword, sourceIndex, kenBurnsDurationSec, shots, asset }) => {
         const startedAt = Date.now();
         const id = HERO_RUNPOD_ID_OFFSET + sourceIndex;
         const imageFile = `${imagePrefix}${id}.src.png`;
@@ -2669,7 +2681,7 @@ async function handleFetchStock(req: Request) {
               imagePath,
               outputPath: outPath,
               durationSec: kenBurnsDurationSec,
-              secondShotAtSec,
+              shots,
             });
             stockTelemetry.downloadedCount++;
             stockTelemetry.normalizeSkippedCount++;
@@ -2684,6 +2696,7 @@ async function handleFetchStock(req: Request) {
               localPath: outPath,
               localUrl: `/api/stocks/${outFile}`,
               imageLocalUrl: `/api/stocks/${imageFile}`,
+              ...stillShotMark(shots),
             } : {}),
             imageUrl: asset.outputUrl,
             assetMeta: retainedBrandImageAssetMeta(asset),
@@ -2724,7 +2737,7 @@ async function handleFetchStock(req: Request) {
     // bounded in-batch retry below can re-run exactly this work for a scene that
     // failed in isolation, under its own idempotency key.
     const runHeroSceneJob = async (
-      { keyword, sourceIndex, kenBurnsDurationSec, secondShotAtSec }: (typeof directJobs)[number],
+      { keyword, sourceIndex, kenBurnsDurationSec, shots }: (typeof directJobs)[number],
       sceneRetry: 0 | 1,
     ): Promise<{ stopBatch: boolean }> => {
       const startedAt = Date.now();
@@ -2767,7 +2780,7 @@ async function handleFetchStock(req: Request) {
           keyword,
           sourceIndex,
           kenBurnsDurationSec,
-          secondShotAtSec,
+          shots,
           startedAt,
           generated,
           briefVisualMode: brief.visualMode,
@@ -2901,7 +2914,7 @@ async function handleFetchStock(req: Request) {
           keyword,
           sourceIndex,
           kenBurnsDurationSec,
-          secondShotAtSec,
+          shots,
           startedAt,
           generated,
           briefVisualMode,
@@ -2923,7 +2936,7 @@ async function handleFetchStock(req: Request) {
               } else {
                 await downloadAndCrop(generated.outputUrl, imagePath);
               }
-              await applyKenBurns(imagePath, outPath, kenBurnsDurationSec, { secondShotAtSec });
+              await applyKenBurns(imagePath, outPath, kenBurnsDurationSec, { shots });
               if (!isValidMp4Path(outPath)) throw new Error("Hero image Ken Burns output is invalid");
               try { fs.writeFileSync(normalizedMarkerPath(outPath), ""); } catch {}
               stockTelemetry.downloadedCount++;
@@ -2940,6 +2953,7 @@ async function handleFetchStock(req: Request) {
                 localPath: outPath,
                 localUrl: `/api/stocks/${outFile}`,
                 imageLocalUrl: `/api/stocks/${imageFile}`,
+                ...stillShotMark(shots),
               } : {}),
               imageUrl: generated.outputUrl,
               assetMeta: {
@@ -3038,7 +3052,7 @@ async function handleFetchStock(req: Request) {
               fs.copyFileSync(sourceImagePath, imagePath);
               // Its own Ken Burns pass: the borrowed still must span THIS
               // window's duration, not the one it was generated for.
-              await applyKenBurns(imagePath, outPath, window.kenBurnsDurationSec, { secondShotAtSec: window.secondShotAtSec });
+              await applyKenBurns(imagePath, outPath, window.kenBurnsDurationSec, { shots: window.shots });
               if (!isValidMp4Path(outPath)) throw new Error("covered scene Ken Burns output is invalid");
               try { fs.writeFileSync(normalizedMarkerPath(outPath), ""); } catch {}
             }
@@ -3052,6 +3066,7 @@ async function handleFetchStock(req: Request) {
                 localPath: outPath,
                 localUrl: `/api/stocks/${outFile}`,
                 imageLocalUrl: `/api/stocks/${imageFile}`,
+                ...stillShotMark(window.shots),
               } : {}),
               imageUrl: source.imageUrl,
               assetMeta: source.assetMeta,
@@ -4322,6 +4337,9 @@ async function handleFetchStock(req: Request) {
           KEN_BURNS_DURATION_SEC,
           Math.min(30, Math.ceil((typeof slotWindowDurSec === "number" && slotWindowDurSec > 0 ? slotWindowDurSec : KEN_BURNS_DURATION_SEC) + 1)),
         );
+        // HERO-173: a still in a mixed-source clip is cut the same way as one in a Hero AI
+        // Image clip, from the length of the window it fills.
+        const slotShots = splitLongStills === true ? stillShotsForWindow(slotWindowDurSec ?? 0) : null;
         const baseProviderOrder = getImageProviderOrder(query);
         const orderedPhotoProviders = usesManagedStock
           ? [
@@ -4349,7 +4367,7 @@ async function handleFetchStock(req: Request) {
               const outPath = path.join(rendersDir, outFile);
               const materialized = await materializeVaultAsset(topStill.asset, imagePath);
               if (materialized) {
-                await applyKenBurns(imagePath, outPath, slotKbDurationSec);
+                await applyKenBurns(imagePath, outPath, slotKbDurationSec, { shots: slotShots });
                 if (isValidMp4Path(outPath)) {
                   stockTelemetry.downloadedCount++;
                   stockTelemetry.normalizeSkippedCount++;
@@ -4369,6 +4387,7 @@ async function handleFetchStock(req: Request) {
                     query,
                     selectionReason: "vault-still",
                     relevanceScore: topStill.score,
+                    ...stillShotMark(slotShots),
                   });
                   return;
                 }
@@ -4397,8 +4416,8 @@ async function handleFetchStock(req: Request) {
             let fallback: ImageFallbackResult | null = null;
             switch (provider) {
               case "unsplash":      fallback = await tryUnsplashKenBurns(query, unsplashKey!, imagePath, outPath); break;
-              case "pexels-photo":  fallback = await tryPexelsPhotoKenBurns(query, pexelsKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec); break;
-              case "pixabay-photo": fallback = await tryPixabayPhotoKenBurns(query, pixabayKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec); break;
+              case "pexels-photo":  fallback = await tryPexelsPhotoKenBurns(query, pexelsKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots); break;
+              case "pixabay-photo": fallback = await tryPixabayPhotoKenBurns(query, pixabayKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots); break;
               case "flickr":        fallback = await tryFlickrKenBurns(query, flickrKey!, imagePath, outPath); break;
               case "wikimedia":     fallback = await tryWikimediaKenBurns(query, imagePath, outPath); break;
               case "nasa":          fallback = await tryNasaKenBurns(query, imagePath, outPath); break;
@@ -4413,6 +4432,8 @@ async function handleFetchStock(req: Request) {
                 localPath: outPath, localUrl: `/api/stocks/${outFile}`,
                 imageUrl: fallback.imageUrl, imageLocalUrl: `/api/stocks/${imageFile}`,
                 assetMeta: fallback.assetMeta,
+                // Only the two providers rendered at the window's own length are cut.
+                ...stillShotMark(provider === "pexels-photo" || provider === "pixabay-photo" ? slotShots : null),
               });
               return;
             }
@@ -4438,10 +4459,12 @@ async function handleFetchStock(req: Request) {
             const outFile = `${imagePrefix}${id}.mp4`;
             const outPath = path.join(rendersDir, outFile);
             try {
+              // A kept picture that is cut must span its own window, or the shots would loop.
               await materializeRetainedBrandImage({
                 asset: retained,
                 imagePath,
                 outputPath: outPath,
+                ...(slotShots ? { durationSec: slotKbDurationSec, shots: slotShots } : {}),
               });
               stockTelemetry.downloadedCount++;
               stockTelemetry.normalizeSkippedCount++;
@@ -4449,13 +4472,14 @@ async function handleFetchStock(req: Request) {
                 keyword: kw,
                 sourceIndex: ki,
                 pexelsId: id,
-                duration: KEN_BURNS_DURATION_SEC,
+                duration: slotShots ? slotKbDurationSec : KEN_BURNS_DURATION_SEC,
                 videoUrl: retained.outputUrl,
                 localPath: outPath,
                 localUrl: `/api/stocks/${outFile}`,
                 imageUrl: retained.outputUrl,
                 imageLocalUrl: `/api/stocks/${imageFile}`,
                 assetMeta: retainedBrandImageAssetMeta(retained),
+                ...stillShotMark(slotShots),
               });
               await recordTelemetryEvent(userId, {
                 name: "brand_visual_scene_reused",
@@ -4542,7 +4566,7 @@ async function handleFetchStock(req: Request) {
             } else {
               await downloadAndCrop(generated.outputUrl, imagePath);
             }
-            await applyKenBurns(imagePath, outPath, slotKbDurationSec);
+            await applyKenBurns(imagePath, outPath, slotKbDurationSec, { shots: slotShots });
             if (!isValidMp4Path(outPath)) throw new Error("Hero image Ken Burns output is invalid");
             stockTelemetry.downloadedCount++;
             stockTelemetry.normalizeSkippedCount++;
@@ -4558,6 +4582,7 @@ async function handleFetchStock(req: Request) {
                 downloadUrl: generated.outputUrl,
                 license: "Hero AI generated",
               },
+              ...stillShotMark(slotShots),
             });
             success = true;
           } catch (error) {
