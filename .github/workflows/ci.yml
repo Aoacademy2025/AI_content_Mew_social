@@ -121,6 +121,9 @@ jobs:
       - name: Verify a long-held generated still is shown as two shots (HERO-173)
         run: npm run verify:hero-173
 
+      - name: Verify วิธีใช้งาน is easy to find for a new account
+        run: npm run verify:how-to-menu-visible
+
       - name: Verify bounded acoustic subtitle clock
         run: npm run verify:acoustic-subtitle-clock && npm run verify:partial-alignment
 

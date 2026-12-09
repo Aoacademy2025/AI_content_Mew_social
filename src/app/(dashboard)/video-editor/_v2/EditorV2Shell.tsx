@@ -924,28 +924,28 @@ export function EditorV2Shell() {
               </button>
             ) : null}
             <NotificationBell />
-            {!firstClipPath ? (
-              <Link
-                href="/docs"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[13px] transition-opacity hover:opacity-80"
-                style={{ color: color.textSecondary, fontFamily: font.body }}
-              >
-                วิธีใช้งาน
-              </Link>
-            ) : null}
+            {/* A visible button on every path, the first-clip path included: new accounts are the
+                ones who need it most (ticket cmxe94vyv03n3lc4d0nsxsm90 — the old grey text link
+                was missed). Opens in a new tab so the project stays put. */}
+            <Link
+              href="/docs"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-medium transition-colors hover:bg-white/10"
+              style={{ borderColor: color.cardBorder, color: color.primary300, fontFamily: font.body }}
+            >
+              <BookOpen size={13} />
+              วิธีใช้งาน
+            </Link>
           </div>
           <AccountMenu
-            extraItems={firstClipPath ? undefined : (
-              <>
-                <DropdownMenuItem asChild className="cursor-pointer lg:hidden">
-                  <Link href="/docs" target="_blank" rel="noopener noreferrer">
-                    <BookOpen className="mr-2 h-4 w-4" />
-                    วิธีใช้งาน
-                  </Link>
-                </DropdownMenuItem>
-              </>
+            extraItems={(
+              <DropdownMenuItem asChild className="cursor-pointer lg:hidden">
+                <Link href="/docs" target="_blank" rel="noopener noreferrer">
+                  <BookOpen className="mr-2 h-4 w-4" />
+                  วิธีใช้งาน
+                </Link>
+              </DropdownMenuItem>
             )}
           />
         </div>
