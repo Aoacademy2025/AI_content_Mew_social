@@ -1,6 +1,7 @@
 import type Stripe from "stripe";
 import { resolvePrice, type BillingPeriod, type PlanKey } from "@/lib/stripe";
 import { studioProductSlug } from "@/lib/affiliate-ref";
+import { PROMPTPAY_WAIT_MESSAGE } from "@/lib/pending-checkout";
 
 /**
  * Pure builders for POST /api/payments/checkout. The route does the I/O (auth,
@@ -110,6 +111,8 @@ export function buildCheckoutSessionParams(input: CheckoutSessionParamsInput): S
     mode: isSub ? "subscription" : "payment",
     customer: customerId,
     payment_method_types: method === "promptpay" ? ["promptpay"] : ["card"],
+    // HERO-175: a PromptPay payer must wait on Stripe's page, not come back and click pay again.
+    ...(method === "promptpay" ? { custom_text: { submit: { message: PROMPTPAY_WAIT_MESSAGE } } } : {}),
     line_items: [{ price: priceCfg.priceId, quantity: 1 }],
     ...(appliedPromotionCode ? { discounts: [{ promotion_code: appliedPromotionCode }] } : {}),
     metadata: {

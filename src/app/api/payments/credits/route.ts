@@ -12,6 +12,7 @@ import {
   sanitizeCreditReturnPath,
 } from "@/lib/credit-packs";
 import { recordTelemetryEvent } from "@/lib/telemetry";
+import { pendingCheckoutRefusal, settlePendingCheckouts, stripePendingSessionReader } from "@/lib/pending-checkout";
 
 export async function POST(req: Request) {
   if (process.env.CREDITS_LIVE !== "1") {
@@ -66,21 +67,33 @@ export async function POST(req: Request) {
       });
     }
 
-    // ── Expire any leftover pending CREDIT sessions for this user ──────────
+    // ── Earlier pending CREDIT sessions for this user (HERO-175) ───────────
     // Scoped to `note: "credits"` so we never touch an active plan checkout or
-    // Founding-100 seat reservation, while preventing duplicate credit tabs.
+    // Founding-100 seat reservation. Idle credit tabs are expired as before; a
+    // PromptPay QR that may already be paid is never cancelled (same pack → back
+    // to that QR, another pack → refused until it settles or expires).
     const staleCreditSessions = await prisma.payment.findMany({
       where: { userId, status: "PENDING", note: "credits" },
-      select: { stripeSessionId: true },
+      select: { id: true, stripeSessionId: true, amount: true },
     });
-    for (const stale of staleCreditSessions) {
-      await stripe.checkout.sessions.expire(stale.stripeSessionId).catch(() => {});
-    }
-    if (staleCreditSessions.length > 0) {
+    const pendingOutcome = await settlePendingCheckouts({
+      pending: staleCreditSessions,
+      isSamePurchase: (row) => row.amount === p.baht * 100,
+      retrieve: stripePendingSessionReader(stripe),
+      expire: (sessionId) => stripe.checkout.sessions.expire(sessionId),
+    });
+    if (pendingOutcome.failedRowIds.length > 0) {
       await prisma.payment.updateMany({
-        where: { userId, status: "PENDING", note: "credits" },
+        where: { id: { in: pendingOutcome.failedRowIds }, status: "PENDING" },
         data: { status: "FAILED" },
       });
+    }
+    if (pendingOutcome.kind === "resume") {
+      return NextResponse.json({ url: pendingOutcome.url, resumed: true });
+    }
+    if (pendingOutcome.kind !== "proceed") {
+      const refusal = pendingCheckoutRefusal(pendingOutcome);
+      return NextResponse.json(refusal.body, { status: refusal.status });
     }
 
     // Never trust the caller-controlled Origin header for Stripe redirects.

@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { PrismaClient } from "@prisma/client";
+import { PROMPTPAY_WAIT_MESSAGE } from "../src/lib/pending-checkout";
 
 const dir = mkdtempSync(join(tmpdir(), "promptpay-monthly-"));
 process.env.DATABASE_URL = `file:${join(dir, "test.db")}`;
@@ -268,6 +269,8 @@ async function main() {
       mode: isSub ? "subscription" : "payment",
       customer: customerId,
       payment_method_types: method === "promptpay" ? ["promptpay"] : ["card"],
+      // HERO-175: every PromptPay session tells the payer to wait instead of paying again.
+      ...(method === "promptpay" ? { custom_text: { submit: { message: PROMPTPAY_WAIT_MESSAGE } } } : {}),
       line_items: [{ price: priceCfg.priceId, quantity: 1 }],
       ...(appliedPromotionCode ? { discounts: [{ promotion_code: appliedPromotionCode }] } : {}),
       metadata: {
@@ -423,6 +426,7 @@ async function main() {
       mode: "payment",
       customer: "cus_1",
       payment_method_types: ["promptpay"],
+      custom_text: { submit: { message: PROMPTPAY_WAIT_MESSAGE } },
       line_items: [{ price: MONTHLY_ONETIME_PRICE[plan], quantity: 1 }],
       metadata: {
         userId: "user_1", plan, period: "monthly", periodDays: "30", method: "promptpay",

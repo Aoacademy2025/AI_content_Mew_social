@@ -124,6 +124,9 @@ jobs:
       - name: Verify วิธีใช้งาน is easy to find for a new account
         run: npm run verify:how-to-menu-visible
 
+      - name: Verify checkout again never cancels a PromptPay QR that may be paid (HERO-175)
+        run: npm run verify:hero-175
+
       - name: Verify bounded acoustic subtitle clock
         run: npm run verify:acoustic-subtitle-clock && npm run verify:partial-alignment
 
