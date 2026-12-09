@@ -3875,10 +3875,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
         ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
         ...(styleWindowOverrides ? { styleCommunityWindowOverrides: styleWindowOverrides } : {}),
-        // HERO-173: planned and pure-AI scenes sit outside the 2.5–4.5 s band so they stay
-        // one image each; a still held longer is cut into two shots of the same picture
-        // instead. Chapters whose count the customer chose keep their one long move.
-        ...(!(input.targetClipCount && input.targetClipCount > 0) ? { splitLongStills: true } : {}),
+        // HERO-173: a still stays one picture per scene however long the scene runs, so a
+        // long hold is cut into several shots of that picture instead. This holds when the
+        // customer set a picture count too: eight pictures over four minutes are held for
+        // half a minute each, which is where the cut matters most.
+        splitLongStills: true,
       },
       !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
       aiGenSource,

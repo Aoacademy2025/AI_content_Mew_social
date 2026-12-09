@@ -72,6 +72,9 @@ export interface BrollVideo {
   contentProfile?: string;
   selectionReason?: string;
   relevanceScore?: number;
+  /** HERO-173: this still was rendered as that many shots of one picture. Read by the
+   *  daily clip audit only; playback does not use it. */
+  stillShotCount?: number;
   /** Story Director: preserve and play native clip audio (speech Q&A, cheers, hugs) while auto-ducking BGM. */
   keepClipAudio?: boolean;
   /** Linear gain for native clip audio when `keepClipAudio` is true (0..1.5, default 1.0). */

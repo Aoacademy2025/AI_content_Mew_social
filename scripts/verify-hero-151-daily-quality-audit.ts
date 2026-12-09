@@ -481,22 +481,54 @@ async function main(): Promise<void> {
         === JSON.stringify([{ minSec: 2, maxSec: 4.5 }, { minSec: 2.5, maxSec: 4.5 }, { minSec: 2.5, maxSec: 7.2 }]),
     );
 
-    // HERO-173: in a clip made only of generated pictures, with the picture count left on
-    // automatic, a still held longer than 4.5 s is rendered as two shots of the same picture.
-    const stillClip = (cutInTwo: boolean, provider: string, durations: number[]) =>
+    // HERO-173: a still held longer than 4.5 s is rendered as several shots of the same
+    // picture, and the scene carries how many (`stillShotCount`). The audit reads that mark.
+    const stillClip = (stills: Array<{ sec: number; shots?: unknown; provider?: string }>) =>
       lintClipSample({
-        rawId: `clip_still_${cutInTwo}_${provider}_${durations.join("_")}`,
-        longStillsCutInTwo: cutInTwo,
-        renderConfig: { bgVideos: shots(durations).map((seg) => ({ ...seg, provider })) },
+        rawId: `clip_still_${stills.map((still) => `${still.sec}x${String(still.shots)}`).join("_")}`,
+        renderConfig: {
+          bgVideos: shots(stills.map((still) => still.sec)).map((seg, index) => ({
+            ...seg,
+            provider: stills[index].provider ?? "runpod",
+            ...(stills[index].shots !== undefined ? { stillShotCount: stills[index].shots } : {}),
+          })),
+        },
       });
-    const stillPacingDefects = (cutInTwo: boolean, provider: string, durations: number[]) =>
-      stillClip(cutInTwo, provider, durations).defects.filter((d) => d.code === "broll_pacing_out_of_range").length;
-    check("a generated still cut in two is two on-target shots, not one long shot", stillPacingDefects(true, "runpod", [6, 5.5, 3]) === 0);
-    check("the average shot length counts both shots of a cut still", stillClip(true, "runpod", [6, 3]).avgBrollShotSec === 3, String(stillClip(true, "runpod", [6, 3]).avgBrollShotSec));
-    check("the same stills without the cut stay long shots", stillPacingDefects(false, "runpod", [6, 5.5, 3]) === 2);
-    check("footage in such a clip is never read as cut", stillPacingDefects(true, "pexels", [6, 3]) === 1);
-    check("a still is cut once, so one held 10 s is still two long shots", stillPacingDefects(true, "runpod", [10]) === 2);
-    check("a still just past 4.5 s becomes two shots under the 2.5 s target", stillPacingDefects(true, "runpod", [4.8]) === 2);
+    const stillPacingDefects = (stills: Array<{ sec: number; shots?: unknown; provider?: string }>) =>
+      stillClip(stills).defects.filter((d) => d.code === "broll_pacing_out_of_range").length;
+    check(
+      "a still marked as two shots is two on-target shots, not one long shot",
+      stillPacingDefects([{ sec: 6, shots: 2 }, { sec: 5.5, shots: 2 }, { sec: 3 }]) === 0,
+    );
+    check(
+      "the average shot length counts every shot of a cut still",
+      stillClip([{ sec: 6, shots: 2 }, { sec: 3 }]).avgBrollShotSec === 3,
+      String(stillClip([{ sec: 6, shots: 2 }, { sec: 3 }]).avgBrollShotSec),
+    );
+    check("the same stills without the mark stay long shots", stillPacingDefects([{ sec: 6 }, { sec: 5.5 }, { sec: 3 }]) === 2);
+    check(
+      "a still held 12 s as three shots is three on-target shots",
+      stillPacingDefects([{ sec: 12, shots: 3 }]) === 0 && stillClip([{ sec: 12, shots: 3 }]).avgBrollShotSec === 4,
+      String(stillClip([{ sec: 12, shots: 3 }]).avgBrollShotSec),
+    );
+    check(
+      "the mark counts for any still, so a vault picture in a mixed-source clip is read the same way",
+      stillPacingDefects([{ sec: 8, shots: 2, provider: "vault" }]) === 0,
+    );
+    check(
+      "a mark that is not a whole number of shots above one is read as one shot",
+      [0, 1, 2.5, "2", Number.NaN, null].every((mark) => stillPacingDefects([{ sec: 6, shots: mark }]) === 1),
+    );
+    check("a still just past 4.5 s is two shots under the 2.5 s target", stillPacingDefects([{ sec: 4.8, shots: 2 }]) === 2);
+    // The scene config can be saved by the customer's browser, so the mark is not trusted
+    // past what the renderer can produce (a 600 s still in 4.5 s shots).
+    const hugeMark = stillClip([{ sec: 6, shots: 1_000_000_000 }]);
+    check(
+      "a mark larger than the renderer can produce is read as one shot",
+      hugeMark.defects.filter((d) => d.code === "broll_pacing_out_of_range").length === 1 && hugeMark.avgBrollShotSec === 6,
+      String(hugeMark.avgBrollShotSec),
+    );
+    check("the largest mark the renderer can produce is still read", stillClip([{ sec: 600, shots: 134 }]).avgBrollShotSec === 4.48);
   }
 
   console.log("\n[6] Zero-PII Loanword / Compound Candidate Extraction");
@@ -979,7 +1011,7 @@ INSERT INTO VideoJob VALUES
    ${nowMs - 80000}, ${nowMs - 79000}, ${nowMs - 78000}),
   ('job_secret_raw_2', 'user_secret_999', 'create', 'done', NULL,
    '{"stockSource":"kie-image","imageEngine":"runpod"}',
-   '{"preview":{"audioDurationMs":9000,"config":{"durationInFrames":270,"bgVideos":[{"src":"/renders/still-a.mp4","start":0,"end":6,"provider":"runpod"},{"src":"/renders/still-b.mp4","start":6,"end":9,"provider":"runpod"}]}}}',
+   '{"preview":{"audioDurationMs":9000,"config":{"durationInFrames":270,"bgVideos":[{"src":"/renders/still-a.mp4","start":0,"end":6,"provider":"runpod","stillShotCount":2},{"src":"/renders/still-b.mp4","start":6,"end":9,"provider":"runpod"}]}}}',
    ${nowMs - 70000}, ${nowMs - 69000}, ${nowMs - 68000}),
   ('job_secret_raw_3', 'user_secret_999', 'create', 'done', NULL,
    '{"stockSource":"kie-image","imageEngine":"runpod","targetClipCount":8}',
@@ -1030,7 +1062,7 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
         JSON.stringify({ sampled: sqliteReport.layer2.sampledClips, pipeline: sqliteReport.layer1.pipeline, left: sqliteReport.teamJobsLeftOut }),
       );
       check(
-        "a clip of generated pictures on automatic count has its long stills read as two shots; a counted clip does not",
+        "a long still marked as two shots is read as two shots from the database; an unmarked one stays one long shot",
         sqliteReport.layer2.affectedClipsByCode.broll_pacing_out_of_range === 1
           && sqliteReport.layer2.defectCounts.broll_pacing_out_of_range === 1,
         JSON.stringify(sqliteReport.layer2.defectCounts),

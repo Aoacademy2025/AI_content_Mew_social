@@ -341,6 +341,8 @@ export function mergeWindowEdits(
       delete base.timelineAligned;
       delete base.stillImage;
       delete base.motionTemplate;
+      // HERO-173: the shot count describes how the OLD clip was rendered.
+      delete base.stillShotCount;
       base.src = e.src;
       if (isMotionBrollUri(e.src)) {
         base.provider = "motion";

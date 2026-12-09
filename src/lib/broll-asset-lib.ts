@@ -7,6 +7,7 @@ import { fetchWithBudget } from "@/lib/fetch-budget";
 import { buildFocalCropFilter, pickPixabayVariant } from "@/lib/broll-source-quality";
 import { kieCreateTask, kiePollResult, buildKieImageInput, type KieImageModel } from "@/lib/kie-client";
 import { safeInputArgs, sniffSafeInputDemuxer, type SafeInputDemuxer } from "@/lib/media-probe-args";
+import type { StillShots } from "@/lib/hero-ai-broll";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import os from "os";
@@ -1022,44 +1023,49 @@ export function kenBurnsZoomStepForFrames(totalFrames: number): number {
   return KEN_BURNS_TOTAL_ZOOM / frames;
 }
 
-const KEN_BURNS_SECOND_SHOT_START_ZOOM = 1.32;
-const KEN_BURNS_SECOND_SHOT_END_ZOOM = 1.2;
-/** The closer framing leans to the upper part of the picture, clear of the subtitle band. */
-const KEN_BURNS_SECOND_SHOT_VERTICAL_ANCHOR = 0.35;
+const KEN_BURNS_CLOSE_SHOT_START_ZOOM = 1.32;
+const KEN_BURNS_CLOSE_SHOT_END_ZOOM = 1.2;
+/** Close framings lean to the upper part of the picture first, clear of the subtitle band. */
+const KEN_BURNS_CLOSE_SHOT_UPPER_ANCHOR = 0.35;
+const KEN_BURNS_CLOSE_SHOT_LOWER_ANCHOR = 0.65;
 
 /**
- * zoompan expressions for one still. One shot is a slow push to 1.15×. With a cut frame
- * (HERO-173) the first shot makes that push, then the picture jumps to a closer framing
- * that pulls back, so a long hold reads as two shots of the same picture. The second shot
- * never comes back out as far as the first one went in, so the cut stays visible.
+ * zoompan expressions for one still. One shot is a slow push to 1.15×. With several shots
+ * (HERO-173) the picture changes framing every shot length: a wide push, a closer framing
+ * that pulls back, a wide push again, then a closer framing on the other half of the
+ * picture. A close shot never comes back out as far as a wide one goes in, so every cut
+ * stays visible. The last shot holds until the clip ends.
  */
 export function kenBurnsMotionExpressions(
   totalFrames: number,
-  secondShotFrame: number | null,
+  shots: StillShots | null,
 ): { z: string; x: string; y: string } {
   const frames = Number.isFinite(totalFrames) ? Math.max(1, Math.floor(totalFrames)) : 1;
-  const cut = secondShotFrame === null || !Number.isFinite(secondShotFrame) ? 0 : Math.round(secondShotFrame);
-  if (cut < 1 || cut >= frames - 1) {
+  const count = shots && Number.isFinite(shots.count) ? Math.floor(shots.count) : 1;
+  const shotFrames = shots && Number.isFinite(shots.lengthSec) ? Math.round(shots.lengthSec * TARGET_FPS) : 0;
+  if (count < 2 || shotFrames < 1 || shotFrames >= frames - 1) {
     return {
       z: `min(zoom+${kenBurnsZoomStepForFrames(frames).toFixed(9)},1.15)`,
       x: "iw/2-(iw/zoom/2)",
       y: "ih/2-(ih/zoom/2)",
     };
   }
-  const pushStep = kenBurnsZoomStepForFrames(cut).toFixed(9);
-  const pullStep = (
-    (KEN_BURNS_SECOND_SHOT_START_ZOOM - KEN_BURNS_SECOND_SHOT_END_ZOOM) / (frames - cut)
-  ).toFixed(9);
+  const shot = `min(floor(on/${shotFrames}),${count - 1})`;
+  const frameInShot = `(on-${shotFrames}*${shot})`;
+  const wide = `eq(mod(${shot},2),0)`;
+  const pushStep = kenBurnsZoomStepForFrames(shotFrames).toFixed(9);
+  const pullStep = ((KEN_BURNS_CLOSE_SHOT_START_ZOOM - KEN_BURNS_CLOSE_SHOT_END_ZOOM) / shotFrames).toFixed(9);
+  const anchorStep = (KEN_BURNS_CLOSE_SHOT_LOWER_ANCHOR - KEN_BURNS_CLOSE_SHOT_UPPER_ANCHOR).toFixed(2);
   return {
-    z: `if(lt(on,${cut}),min(1+${pushStep}*on,1.15),max(${KEN_BURNS_SECOND_SHOT_START_ZOOM}-${pullStep}*(on-${cut}),${KEN_BURNS_SECOND_SHOT_END_ZOOM}))`,
+    z: `if(${wide},min(1+${pushStep}*${frameInShot},1.15),max(${KEN_BURNS_CLOSE_SHOT_START_ZOOM}-${pullStep}*${frameInShot},${KEN_BURNS_CLOSE_SHOT_END_ZOOM}))`,
     x: "iw/2-(iw/zoom/2)",
-    y: `if(lt(on,${cut}),ih/2-(ih/zoom/2),(ih-ih/zoom)*${KEN_BURNS_SECOND_SHOT_VERTICAL_ANCHOR})`,
+    y: `if(${wide},ih/2-(ih/zoom/2),(ih-ih/zoom)*(${KEN_BURNS_CLOSE_SHOT_UPPER_ANCHOR}+${anchorStep}*eq(mod(${shot},4),3)))`,
   };
 }
 
 export type KenBurnsOptions = FfmpegInputOptions & {
-  /** Seconds into the clip where the still cuts to a second, closer framing (HERO-173). */
-  secondShotAtSec?: number | null;
+  /** The framings a long still is cut into (HERO-173); absent or null is one move. */
+  shots?: StillShots | null;
 };
 
 // แปลงภาพนิ่ง 1 ภาพเป็นวิดีโอแนวตั้งด้วย Ken Burns effect (ffmpeg zoompan: pan+zoom ช้าๆ)
@@ -1075,10 +1081,7 @@ export async function applyKenBurns(
     ? Math.min(601, Math.ceil(durationSec * TARGET_FPS) / TARGET_FPS)
     : KEN_BURNS_DURATION_SEC;
   const totalFrames = Math.max(1, Math.ceil(resolvedDurationSec * TARGET_FPS));
-  const motion = kenBurnsMotionExpressions(
-    totalFrames,
-    typeof options.secondShotAtSec === "number" ? options.secondShotAtSec * TARGET_FPS : null,
-  );
+  const motion = kenBurnsMotionExpressions(totalFrames, options.shots ?? null);
   // Cover-crop to target aspect BEFORE zoompan so non-9:16 stills (landscape photos,
   // kie images off-ratio) get cropped like everywhere else (objectFit:"cover"),
   // never stretched. Oversample to 2x target resolution (2160x3840 for 9:16) with
