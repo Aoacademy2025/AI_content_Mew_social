@@ -12,6 +12,7 @@ import { preserveTrialOnConvertEnabled, resolveTrialPreservation } from "@/lib/p
 import { recordTelemetryEvent } from "@/lib/telemetry";
 import { promptpayMonthlyEnabled, promptpayMonthlyOffered } from "@/lib/promptpay-monthly";
 import { buildCheckoutSessionParams, resolveCheckoutSelection } from "@/lib/checkout-session-params";
+import { pendingCheckoutRefusal, settlePendingCheckouts, stripePendingSessionReader } from "@/lib/pending-checkout";
 
 export async function POST(req: Request) {
   try {
@@ -122,20 +123,34 @@ export async function POST(req: Request) {
       await prisma.user.update({ where: { id: userId }, data: { stripeCustomerId: customerId } });
     }
 
-    // ── Cancel any leftover pending payments for this user ──
-    // Expire the prior hosted Stripe sessions too (not just the DB rows) so a user with two open
-    // tabs can't complete both and get double-charged / double-granted.
+    // ── Earlier pending plan checkouts for this account (HERO-175) ──
+    // Idle earlier sessions are still expired so two open tabs can't both be paid, but a PromptPay
+    // QR that may already be paid is never cancelled: same plan+term → back to that QR, anything
+    // else → refused until it settles or expires. Credit-pack sessions belong to their own route.
+    // (`note: { not: "credits" }` alone would drop NULL notes in SQL, hence the OR.)
     const stalePending = await prisma.payment.findMany({
-      where: { userId, status: "PENDING" },
-      select: { stripeSessionId: true },
+      where: { userId, status: "PENDING", OR: [{ note: null }, { note: { not: "credits" } }] },
+      select: { id: true, stripeSessionId: true, plan: true, periodDays: true },
     });
-    for (const p of stalePending) {
-      await stripe.checkout.sessions.expire(p.stripeSessionId).catch(() => {}); // may already be expired/completed
+    const pendingOutcome = await settlePendingCheckouts({
+      pending: stalePending,
+      isSamePurchase: (row) => row.plan === plan && row.periodDays === priceCfg.periodDays,
+      retrieve: stripePendingSessionReader(stripe),
+      expire: (sessionId) => stripe.checkout.sessions.expire(sessionId),
+    });
+    if (pendingOutcome.failedRowIds.length > 0) {
+      await prisma.payment.updateMany({
+        where: { id: { in: pendingOutcome.failedRowIds }, status: "PENDING" },
+        data: { status: "FAILED" },
+      });
     }
-    await prisma.payment.updateMany({
-      where: { userId, status: "PENDING" },
-      data: { status: "FAILED" },
-    });
+    if (pendingOutcome.kind === "resume") {
+      return NextResponse.json({ url: pendingOutcome.url, resumed: true });
+    }
+    if (pendingOutcome.kind !== "proceed") {
+      const refusal = pendingCheckoutRefusal(pendingOutcome);
+      return NextResponse.json(refusal.body, { status: refusal.status });
+    }
 
     // Resolve an optional DISCOUNT coupon (ignored if invalid — never block the purchase)
     let discountCoupon: { id: string; stripePromotionCodeId: string } | null = null;

@@ -1,4 +1,5 @@
 import type Stripe from "stripe";
+import { PROMPTPAY_WAIT_MESSAGE } from "./pending-checkout";
 
 /**
  * Single Prisma-free source of truth for Hero Credit packs, checkout params,
@@ -183,6 +184,8 @@ export function buildCreditCheckoutSessionParams(
     mode: "payment",
     customer: input.customerId,
     payment_method_types: paymentMethodTypes,
+    // HERO-175: both methods are offered, so every credit session tells a PromptPay payer to wait.
+    custom_text: { submit: { message: PROMPTPAY_WAIT_MESSAGE } },
     line_items: [
       {
         price_data: {
