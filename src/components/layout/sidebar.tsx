@@ -58,6 +58,9 @@ type SidebarNavItem = {
 // are intentionally removed from nav; their routes/pages still work if visited directly.
 const userNavItems: SidebarNavItem[] = [
   { title: "Dashboard",          href: "/dashboard",     icon: LayoutDashboard, group: "create" },
+  // Right under Dashboard so a new account finds it first (ticket cmxe94vyv03n3lc4d0nsxsm90);
+  // it used to sit near the bottom of the tools group.
+  { title: "วิธีใช้งาน",          href: "/docs",          icon: BookOpen,        group: "create" },
   { title: "Video Editor",       href: "/video-editor",  icon: Clapperboard,    group: "create" },
   { title: "คลังสไตล์ตัดต่อ",    href: "/styles",        icon: Layers,          group: "create" },
   { title: "เขียนสคริปต์ AI",    href: "/hero-script",   icon: NotebookPen,     group: "create" },
@@ -67,13 +70,13 @@ const userNavItems: SidebarNavItem[] = [
   { title: "ต่อ AI Agent (MCP)", href: "/mcp",           icon: Terminal,        badgeText: "ใหม่", group: "tools" },
   { title: "Pricing",            href: "/pricing",       icon: CreditCard,      group: "tools" },
   { title: "Settings",           href: "/settings",      icon: Settings,        group: "tools" },
-  { title: "วิธีใช้งาน",          href: "/docs",          icon: BookOpen,        group: "tools" },
   { title: "อัปเดต",             href: "/updates",       icon: Megaphone,       group: "tools" },
 ];
 
 // ADMIN — studio items + five Thai admin groups.
 const adminStudioItems: SidebarNavItem[] = [
   { title: "Dashboard",          href: "/dashboard",     icon: LayoutDashboard },
+  { title: "วิธีใช้งาน",          href: "/docs",          icon: BookOpen },
   { title: "Video Editor",       href: "/video-editor",  icon: Clapperboard },
   { title: "คลังสไตล์ตัดต่อ",    href: "/styles",        icon: Layers },
   { title: "เขียนสคริปต์ AI",    href: "/hero-script",   icon: NotebookPen },
