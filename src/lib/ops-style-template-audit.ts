@@ -760,13 +760,17 @@ export function buildStyleTemplateAudit(input: StyleTemplateAuditInput): StyleTe
     if (promisesMotion && job.hasMotionCard === false) fields.push("motionCardsMissing");
 
     comparedJobs += 1;
-    if (!job.isTeam) customerComparedJobs += 1;
+    if (fields.length > 0) driftedJobs += 1;
+    // The per-field and per-style tables read as "the apply path is broken for this style", so
+    // they hold customer jobs only: a team test that picks its own source is not drift a
+    // customer sees. The totals above still count the team.
+    if (job.isTeam) continue;
+    customerComparedJobs += 1;
     const slugAcc = driftBySlug.get(job.styleSlug) ?? { jobs: 0, drifted: 0, fields: new Set<StyleDriftField>() };
     driftBySlug.set(job.styleSlug, slugAcc);
     slugAcc.jobs += 1;
     if (fields.length > 0) {
-      driftedJobs += 1;
-      if (!job.isTeam) customerDriftedJobs += 1;
+      customerDriftedJobs += 1;
       slugAcc.drifted += 1;
       for (const f of fields) {
         byField[f] += 1;
@@ -983,12 +987,12 @@ export function renderStyleTemplateMarkdown(section: StyleTemplateAuditSection):
   lines.push(
     `- Compared jobs: ${drift.comparedJobs} (customer ${drift.customerComparedJobs}) · differ from recipe: **${drift.driftedJobs}** (customer **${drift.customerDriftedJobs}**)`,
   );
-  lines.push(`- By field: ${STYLE_DRIFT_FIELDS.map((f) => `${f} ${drift.byField[f]}`).join(" · ")}`);
+  lines.push(`- By field (customer): ${STYLE_DRIFT_FIELDS.map((f) => `${f} ${drift.byField[f]}`).join(" · ")}`);
   lines.push("- A difference can be the creator's own change after applying; a repeated field on one style points at the apply path.");
   const driftedSlugs = drift.bySlug.filter((s) => s.drifted > 0).slice(0, 8);
   if (driftedSlugs.length > 0) {
     lines.push("");
-    lines.push("| Style | Jobs | Differ | Fields |");
+    lines.push("| Style | Customer jobs | Differ | Fields |");
     lines.push("| --- | ---: | ---: | --- |");
     for (const s of driftedSlugs) lines.push(`| ${s.slug} | ${s.jobs} | ${s.drifted} | ${s.fields.join(", ")} |`);
   }
