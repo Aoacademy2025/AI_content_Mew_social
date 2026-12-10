@@ -194,6 +194,7 @@ console.log("\n[A3] recipe drift");
       jobRow({ id: "unknown-source", ...base, stockSource: null }),
       jobRow({ id: "source", ...base, stockSource: "kie-image" }),
       jobRow({ id: "many", ...base, isTeam: true, stockSource: "stock", templateId: "shop-review", sfxMode: "off", brollTransition: "dissolve", punchZoom: false }),
+      jobRow({ id: "many-customer", ...base, stockSource: "stock", templateId: "shop-review", sfxMode: "off", brollTransition: "dissolve", punchZoom: false }),
       jobRow({ id: "motion", ...base, styleSlug: "clip-b", recipeJson: recipe({ featuredMotionTemplateIds: ["stat-counter"] }), hasMotionCard: false }),
       jobRow({ id: "motion-ok", ...base, styleSlug: "clip-b", recipeJson: recipe({ featuredMotionTemplateIds: ["stat-counter"] }), hasMotionCard: true }),
       jobRow({ id: "applied-after", ...base, styleAppliedBeforeJob: false, stockSource: "kie-image" }),
@@ -202,13 +203,18 @@ console.log("\n[A3] recipe drift");
       jobRow({ id: "no-style", templateId: "news-fast", stockSource: "kie-image" }),
     ],
   });
-  check("compares only clip-style jobs whose style was applied before the job and whose recipe parses", s.drift.comparedJobs === 6);
-  check("counts jobs with at least one drifted field", s.drift.driftedJobs === 3 && s.drift.customerDriftedJobs === 2);
+  check("compares only clip-style jobs whose style was applied before the job and whose recipe parses", s.drift.comparedJobs === 7 && s.drift.customerComparedJobs === 6);
+  check("counts jobs with at least one drifted field", s.drift.driftedJobs === 4 && s.drift.customerDriftedJobs === 3);
   check("a missing stock source is unknown, never drift", s.drift.byField.source === 1);
-  check("counts each drifted field", s.drift.byField.templateId === 1 && s.drift.byField.sfxMode === 1 && s.drift.byField.brollTransition === 1 && s.drift.byField.punchZoom === 1);
+  check("counts each drifted field of customer jobs only", s.drift.byField.templateId === 1 && s.drift.byField.sfxMode === 1 && s.drift.byField.brollTransition === 1 && s.drift.byField.punchZoom === 1);
   check("flags a rendered clip with no motion card when the recipe lists featured motion cards", s.drift.byField.motionCardsMissing === 1);
   const clipA = s.drift.bySlug.find((r) => r.slug === "clip-a");
-  check("groups drift by style slug with the drifted fields", clipA?.jobs === 4 && clipA.drifted === 2 && clipA.fields.includes("source") && clipA.fields.includes("punchZoom"));
+  check("groups customer drift by style slug with the drifted fields (team test jobs left out)", clipA?.jobs === 4 && clipA.drifted === 2 && clipA.fields.includes("source") && clipA.fields.includes("punchZoom"));
+
+  const teamOnly = section({
+    jobs: [jobRow({ id: "team-only", ...base, styleSlug: "clip-team", isTeam: true, stockSource: "auto-mix" })],
+  });
+  check("a style tried only by the team never shows in the per-style or per-field tables", teamOnly.drift.driftedJobs === 1 && teamOnly.drift.customerDriftedJobs === 0 && teamOnly.drift.byField.source === 0 && teamOnly.drift.bySlug.length === 0);
 
   const absentPack = section({
     jobs: [jobRow({ ...base, recipeJson: recipe({ stylePackId: undefined }), templateId: null, stockSource: "stock" })],
