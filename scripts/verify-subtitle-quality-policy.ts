@@ -58,6 +58,35 @@ assert.deepEqual(
   { status: "content_mismatch", captionIndex: 1 },
   "a different Latin word after the card edge",
 );
+// 3d. two more card edges that read differently without the missing space (30-day backfill
+// of customer reports, 2026-12-11): a Latin word or number that ends a card before a Thai
+// card ("RGV500" + "ปัญหาคือ"), and a repeat mark followed by punctuation ("ๆ!" + "เครื่อง…").
+for (const [label, script, texts] of [
+  ["a Latin word with digits ends a card before a Thai card",
+    "**ตำนาน** แชมป์โลกปี 1993 บนรถ Suzuki RGV500 ปัญหาคือ ทางตรงรถเขาแรงสู้ Honda",
+    ["ตำนาน แชมป์โลกปี 1993 บนรถ Suzuki RGV500", "ปัญหาคือ", "ทางตรงรถเขาแรงสู้ Honda"]],
+  ["a short Latin code ends a card before a Thai card",
+    "**ตำนาน** เพิ่งกวาดแชมป์กับ Honda รถ V5 ที่แรงระดับปีศาจ แต่คนดันสบประมาท",
+    ["ตำนาน เพิ่งกวาดแชมป์กับ Honda รถ V5", "ที่แรงระดับปีศาจ", "แต่คนดันสบประมาท"]],
+  ["a repeat mark with punctuation ends a card",
+    "**เจ็ต** มีเครื่องยนต์ไอพ่นขนาดย่อมอยู่ข้างในจริง ๆ! เครื่องยนต์รับอากาศเข้าด้านหน้า",
+    ["เจ็ต มีเครื่องยนต์ไอพ่นขนาดย่อมอยู่ข้างในจริง ๆ!", "เครื่องยนต์รับอากาศ", "เข้าด้านหน้า"]],
+] as const) {
+  assert.deepEqual(
+    compareSubtitleContentToNarration(script, texts.map((text) => ({ text }))),
+    { status: "equivalent", presentationChanged: true },
+    label,
+  );
+}
+// …while a real change after such an edge is still reported on its card
+assert.deepEqual(
+  compareSubtitleContentToNarration(
+    "**ตำนาน** บนรถ Suzuki RGV500 ปัญหาคือ ทางตรงรถเขาแรง",
+    [{ text: "ตำนาน บนรถ Suzuki RGV500" }, { text: "ปัญหาก็คือ" }, { text: "ทางตรงรถเขาแรง" }],
+  ),
+  { status: "content_mismatch", captionIndex: 1 },
+  "a changed Thai word after a Latin card edge",
+);
 // a number split across two cards still joins (no space is invented inside a number)
 assert.deepEqual(
   compareSubtitleContentToNarration("**ยอด** 2569 บาท", [{ text: "ยอด 25" }, { text: "69 บาท" }]),
