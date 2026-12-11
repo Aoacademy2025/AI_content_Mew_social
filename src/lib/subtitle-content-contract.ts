@@ -34,12 +34,20 @@ function separateRepeatMarks(value: string): string {
  * the speech normalizer no longer spells out letter by letter, so the same words compare as
  * different. Put the space back where a Latin letter meets a Latin letter or a digit. A digit
  * meeting a digit stays joined, so a number split across two cards still reads as one number.
+ *
+ * Two more edges read differently without the space (30-day customer backfill, 2026-12-11):
+ * a Latin word or number that ends a card before a Thai card ("RGV500" + "ปัญหาคือ"), and a
+ * repeat mark followed by punctuation ("จริง ๆ!" + "เครื่อง…"), where the speech normalizer
+ * no longer sees the mark as standing alone.
  */
 function joinCardTexts(texts: readonly string[]): string {
   let joined = "";
   for (const text of texts) {
-    if (/[A-Za-z0-9]$/u.test(joined) && /^[A-Za-z0-9]/u.test(text)
-      && !(/[0-9]$/u.test(joined) && /^[0-9]/u.test(text))) {
+    const latinMeetsLatin = /[A-Za-z0-9]$/u.test(joined) && /^[A-Za-z0-9]/u.test(text)
+      && !(/[0-9]$/u.test(joined) && /^[0-9]/u.test(text));
+    const latinMeetsThai = /[A-Za-z0-9]$/u.test(joined) && /^[\u0E00-\u0E7F]/u.test(text);
+    const markedRepeatEnds = /ๆ[^\p{L}\p{N}\s]+$/u.test(joined) && /^[\p{L}\p{N}]/u.test(text);
+    if (latinMeetsLatin || latinMeetsThai || markedRepeatEnds) {
       joined += " ";
     }
     joined += text;
