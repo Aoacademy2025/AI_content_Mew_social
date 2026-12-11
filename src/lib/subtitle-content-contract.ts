@@ -28,6 +28,25 @@ function separateRepeatMarks(value: string): string {
   return value.replace(/(ๆ+)(?=[\p{L}\p{N}])/gu, "$1 ");
 }
 
+/**
+ * Cards are stored without the space that follows them. Between two Latin words that missing
+ * space changes how the text is read aloud: "JAMA" + "Network" joins as "JAMANetwork", which
+ * the speech normalizer no longer spells out letter by letter, so the same words compare as
+ * different. Put the space back where a Latin letter meets a Latin letter or a digit. A digit
+ * meeting a digit stays joined, so a number split across two cards still reads as one number.
+ */
+function joinCardTexts(texts: readonly string[]): string {
+  let joined = "";
+  for (const text of texts) {
+    if (/[A-Za-z0-9]$/u.test(joined) && /^[A-Za-z0-9]/u.test(text)
+      && !(/[0-9]$/u.test(joined) && /^[0-9]/u.test(text))) {
+      joined += " ";
+    }
+    joined += text;
+  }
+  return joined;
+}
+
 function canonicalSpokenContent(value: string): string {
   return normalizeThaiCanonicalUnicode(prepareHeroVoiceSpeechText(separateRepeatMarks(value)))
     .toLocaleLowerCase("th")
@@ -50,7 +69,7 @@ export function compareSubtitleContentToNarration(
   narrationText: string,
   captions: readonly Pick<{ text: string }, "text">[],
 ): SubtitleContentComparison {
-  const renderedText = captions.map((caption) => caption.text).join("");
+  const renderedText = joinCardTexts(captions.map((caption) => caption.text));
   if (canonicalVisibleText(renderedText) === canonicalVisibleText(narrationText)) {
     return { status: "equivalent", presentationChanged: false };
   }
@@ -72,7 +91,7 @@ export function compareSubtitleContentToNarration(
 
   let renderedPrefix = "";
   for (let index = 0; index < captions.length; index += 1) {
-    renderedPrefix += captions[index].text;
+    renderedPrefix = joinCardTexts([renderedPrefix, captions[index].text]);
     if (
       !narrationAuthoredContent.startsWith(canonicalAuthoredContent(renderedPrefix))
       || !narrationContent.startsWith(canonicalSpokenContent(renderedPrefix))

@@ -756,6 +756,30 @@ async function main(): Promise<void> {
       JSON.stringify(clockAgg.subtitleSync.qualityReportCounts),
     );
 
+    // An export re-checks the clip it was made from. When both report the same finding it is one
+    // clip with one defect, not two (seen 2026-12-11: one create + its export counted twice).
+    const exportAgg = aggregateTelemetryMetrics([
+      { name: "subtitle_quality_report", status: "text_mismatch", jobId: "job-a" },
+      { name: "subtitle_quality_report", status: "text_mismatch", jobId: "export-a", sourceJobId: "job-a", creatorEdited: false },
+      { name: "subtitle_quality_report", status: "text_mismatch", jobId: "export-a2", sourceJobId: "job-a", creatorEdited: false },
+      { name: "subtitle_quality_report", status: "text_mismatch", jobId: "job-b" },
+      { name: "subtitle_quality_report", status: "unverified_alignment", timingSource: "tts_segment_timing", jobId: "export-b", sourceJobId: "job-b" },
+      { name: "subtitle_quality_report", status: "text_mismatch" },
+      { name: "subtitle_quality_report", status: "text_mismatch" },
+    ]);
+    check(
+      "aggregateTelemetryMetrics counts a finding once per source clip (export + its create = one)",
+      exportAgg.subtitleSync.qualityReportCounts.text_mismatch === 4
+        && exportAgg.subtitleSync.qualityReportCounts.unverified_alignment === 1
+        && exportAgg.subtitleSync.qualityReportTotal === 5,
+      JSON.stringify(exportAgg.subtitleSync.qualityReportCounts),
+    );
+    check(
+      "SQL telemetry query reads the job id and the export's source job id",
+      buildReadOnlyAuditSql(Date.now() - 86_400_000, 25).telemetryEvents.includes("'jobId', json_extract(properties, '$.jobId')")
+        && buildReadOnlyAuditSql(Date.now() - 86_400_000, 25).telemetryEvents.includes("'$.sourceJobId'"),
+    );
+
     const builtEntry = buildTrendEntry({
       date: "2026-12-03",
       generatedAt: "2026-12-03T15:00:00.000Z",
@@ -999,7 +1023,7 @@ INSERT INTO SupportTicket VALUES
 
 INSERT INTO VideoJob VALUES
   ('job_secret_raw_1', 'user_secret_999', 'export', 'done', NULL,
-   '{"subtitleCardLen":"sentence","subtitleSize":80,"script":"Full secret script by alice@secret.co.th"}',
+   '{"subtitleCardLen":"sentence","subtitleSize":80,"script":"Full secret script by alice@secret.co.th","sourceJobId":"job_secret_raw_2"}',
    '{"videoUrl":"/renders/clip1.mp4","preview":{"audioDurationMs":10000,"config":{"durationInFrames":300,"bgmFile":"/music/bg.mp3","bgmDuckSegments":[{"startMs":0,"endMs":9000}],"subtitleHighlightKeywords":true,"headlineHook":{"enabled":true,"headline":"วิธีเพิ่มยอดวิวใน 3 ขั้นตอน","durationMs":3000,"preset":"banner","topPercent":20},"keywordPopups":[{"text":"ซับปกติที่อ่านง่ายและชัดมาก","start":0,"end":140,"size":80,"color":"#FFF","isHighlight":true},{"text":"ใช้ AIช่วยขาย ให้ยอดพุ่งขึ้น","start":140,"end":290,"size":80,"color":"#FFF","isHighlight":false}],"bgVideos":[{"src":"https://cdn.pexels.com/video/901.mp4","start":0,"end":3.5,"relevanceScore":4,"provider":"pexels"},{"src":"motion://kinetic-1","start":3.5,"end":7.0,"relevanceScore":5,"provider":"motion"},{"src":"https://cdn.pexels.com/video/902.mp4","start":7.0,"end":10.0,"relevanceScore":4,"provider":"pexels"}]}}}',
    ${nowMs - 100000}, ${nowMs - 95000}, ${nowMs - 60000}),
   ('job_byok_invalid_key', 'user_secret_999', 'create', 'failed', 'invalid_key',
@@ -1031,6 +1055,8 @@ INSERT INTO TelemetryEvent VALUES
   ('te2', 'subtitle_verification_done', 'aligned', 900, 900, '{"medianAbsStartDeltaMs":50,"maxAbsStartDeltaMs":190}', ${nowMs - 50000}, NULL),
   ('te4', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"partial_forced_alignment"}', ${nowMs - 50000}, NULL),
   ('te5', 'subtitle_quality_report', 'unverified_alignment', NULL, NULL, '{"timingSource":"tts_segment_timing"}', ${nowMs - 50000}, NULL),
+  ('te6', 'subtitle_quality_report', 'text_mismatch', NULL, NULL, '{"jobId":"job_secret_raw_2","timingSource":"partial_forced_alignment"}', ${nowMs - 50000}, 'user_secret_999'),
+  ('te7', 'subtitle_quality_report', 'text_mismatch', NULL, NULL, '{"jobId":"job_secret_raw_1","mode":"export","creatorEdited":false}', ${nowMs - 40000}, 'user_secret_999'),
   ('te3', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":true,"visionRankingFailed":false,"availableAssetCount":10,"distinctAssetCount":10,"noCandidateKeywords":0,"forcedFallbackCount":0,"normalizeMsTotal":2200,"normalizeRanCount":2,"normalizeSkippedCount":8,"normalizeFailedCount":0}', ${nowMs - 50000}, 'user_secret_999'),
   ('te_team', 'fetch_stock_server_done', 'done', 4500, NULL, '{"visionRankingUsed":false,"visionRankingFailed":true,"availableAssetCount":2,"distinctAssetCount":1,"noCandidateKeywords":3,"forcedFallbackCount":2}', ${nowMs - 50000}, 'user_team_1');
 
@@ -1060,6 +1086,11 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
           && sqliteReport.teamJobsLeftOut === 2
           && mdOutput.includes("**2** team test job(s) left out"),
         JSON.stringify({ sampled: sqliteReport.layer2.sampledClips, pipeline: sqliteReport.layer1.pipeline, left: sqliteReport.teamJobsLeftOut }),
+      );
+      check(
+        "from the database, a create job and its export reporting the same finding count as one",
+        sqliteReport.layer1.subtitleSync.qualityReportCounts.text_mismatch === 1,
+        JSON.stringify(sqliteReport.layer1.subtitleSync.qualityReportCounts),
       );
       check(
         "a long still marked as two shots is read as two shots from the database; an unmarked one stays one long shot",

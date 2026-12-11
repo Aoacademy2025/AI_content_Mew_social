@@ -527,6 +527,10 @@ export interface RawTelemetryRow {
   value?: number | null;
   applied?: unknown;
   creatorEdited?: unknown;
+  /** Opaque job id — used only to count one clip once, never printed. */
+  jobId?: unknown;
+  /** For an export job: the create job it was made from. */
+  sourceJobId?: unknown;
   timingSource?: unknown;
   disagreementMedianMs?: unknown;
   disagreementMaxMs?: unknown;
@@ -664,6 +668,7 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
   const verifyMaxes: number[] = [];
 
   let qualityReportTotal = 0;
+  const seenQualityFindings = new Set<string>();
   const qualityReportCounts = {
     text_mismatch: 0,
     unverified_alignment: 0,
@@ -719,6 +724,16 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
         // The acoustic clock is applied on purpose (ADR 0056) and is the normal path for a
         // generated voice. Only the fallback clocks (TTS segment, avatar script) are a sync finding.
         continue;
+      }
+      // An export re-checks the clip it was made from, so the same finding on a create job
+      // and on its exports is one defect on one clip. Rows without a job id still count.
+      const clipId = typeof row.sourceJobId === "string" && row.sourceJobId
+        ? row.sourceJobId
+        : typeof row.jobId === "string" && row.jobId ? row.jobId : null;
+      if (clipId) {
+        const findingKey = `${clipId}\u0000${code}`;
+        if (seenQualityFindings.has(findingKey)) continue;
+        seenQualityFindings.add(findingKey);
       }
       qualityReportTotal += 1;
       if (code === "text_mismatch") qualityReportCounts.text_mismatch += 1;

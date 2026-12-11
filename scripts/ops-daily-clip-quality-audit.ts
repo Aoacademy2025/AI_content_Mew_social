@@ -307,6 +307,9 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
       'value', value,
       'applied', json_extract(properties, '$.applied'),
       'creatorEdited', json_extract(properties, '$.creatorEdited'),
+      'jobId', json_extract(properties, '$.jobId'),
+      'sourceJobId', (SELECT json_extract(vj.inputJson, '$.sourceJobId') FROM VideoJob vj
+        WHERE vj.id = json_extract(properties, '$.jobId')),
       'timingSource', json_extract(properties, '$.timingSource'),
       'disagreementMedianMs', json_extract(properties, '$.disagreementMedianMs'),
       'disagreementMaxMs', json_extract(properties, '$.disagreementMaxMs'),
@@ -622,6 +625,8 @@ function collectFromSqlRunner(
     value: typeof r.value === "number" ? r.value : null,
     applied: r.applied,
     creatorEdited: r.creatorEdited,
+    jobId: r.jobId,
+    sourceJobId: r.sourceJobId,
     timingSource: r.timingSource,
     disagreementMedianMs: r.disagreementMedianMs,
     disagreementMaxMs: r.disagreementMaxMs,

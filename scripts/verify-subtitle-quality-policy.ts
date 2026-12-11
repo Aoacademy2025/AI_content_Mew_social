@@ -37,6 +37,33 @@ for (const [label, texts] of [
 ] as const) {
   assert.deepEqual(compareCards([...texts]), { status: "equivalent", presentationChanged: true }, label);
 }
+// 3c. a card edge between two Latin words is not a text edit. Cards are stored without the
+// space that follows them, so "JAMA" + "Network Open" must not read as "JAMANetwork": the
+// speech normalizer spells "JAMA" out as letters but leaves "JAMANetwork" alone, and the
+// same words then compare as different (seen on a customer clip 2026-12-11). The bold marks
+// and "..." make the visible text differ, which is what sends the comparison down this path.
+const latinScript = "**งานวิจัย** ตีพิมพ์ในวารสาร JAMA Network Open... เมื่อวันที่ 23 พฤศจิกายน";
+const compareLatin = (texts: string[]) =>
+  compareSubtitleContentToNarration(latinScript, texts.map((text) => ({ text })));
+for (const [label, texts] of [
+  ["a card edge between two Latin words", ["งานวิจัย ตีพิมพ์ในวารสาร JAMA", "Network Open", "เมื่อวันที่ 23 พฤศจิกายน"]],
+  ["a card edge between a Latin word and a number", ["งานวิจัย ตีพิมพ์ในวารสาร JAMA Network", "Open เมื่อวันที่", "23 พฤศจิกายน"]],
+  ["no card edge inside the Latin run", ["งานวิจัย ตีพิมพ์ในวารสาร", "JAMA Network Open", "เมื่อวันที่ 23 พฤศจิกายน"]],
+] as const) {
+  assert.deepEqual(compareLatin([...texts]), { status: "equivalent", presentationChanged: true }, label);
+}
+// a real change in the Latin words is still reported, on the card that carries it
+assert.deepEqual(
+  compareLatin(["งานวิจัย ตีพิมพ์ในวารสาร JAMA", "Network Closed", "เมื่อวันที่ 23 พฤศจิกายน"]),
+  { status: "content_mismatch", captionIndex: 1 },
+  "a different Latin word after the card edge",
+);
+// a number split across two cards still joins (no space is invented inside a number)
+assert.deepEqual(
+  compareSubtitleContentToNarration("**ยอด** 2569 บาท", [{ text: "ยอด 25" }, { text: "69 บาท" }]),
+  { status: "equivalent", presentationChanged: true },
+  "digits on both sides of a card edge",
+);
 // …and the customer is not told the subtitles differ from the script
 const repeatCards = ["เคล็ดลับ ทำได้ง่าย ๆ", "แค่ทำตามนี้", "แล้วจะดีขึ้นเรื่อย ๆ", "ทุกวัน"]
   .map((text, index) => ({ text, startMs: index * 1000, endMs: (index + 1) * 1000, tag: "body" as const }));
