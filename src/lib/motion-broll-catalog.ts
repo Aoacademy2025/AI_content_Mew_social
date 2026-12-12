@@ -1152,6 +1152,8 @@ export function planMotionSceneForWindow(input: {
   brandCi?: Partial<MotionBrandCi>;
   mascot?: MotionMascotId;
   propsOverride?: Partial<MotionSceneProps>;
+  /** A frozen clip style can constrain automatic choices. Explicit inserts still win. */
+  allowedTemplateIds?: readonly MotionTemplateId[];
   /** Pins the template instead of letting the theme pick one — the text is still read from the window. */
   templateId?: MotionTemplateId;
 }): MotionTemplateConfig {
@@ -1162,52 +1164,35 @@ export function planMotionSceneForWindow(input: {
   const isFirst = windowIndex === 0;
   const isLast = totalWindows > 1 && windowIndex === totalWindows - 1;
 
-  const hasPriceOrCta = /ราคา|บาท|ลดเหลือ|โปรโมชัน|สั่งซื้อ|คอมเมนต์|ทักแชต|พิมพ์คำว่า|พิเศษ|ส่งให้ในแชต/.test(text);
-  const hasComparison = /แต่|แทนที่จะ|เทียบกับ|ต่างจาก|เปลี่ยนจาก|ไม่ใช่|vs|→|->/.test(text);
-  const hasChartOrStat = /%|เปอร์เซ็นต์|ยอดวิว|กราฟ|สถิติ|เท่า|dB|LUFS|พุ่ง|ตก/.test(text);
-  const hasFlowOrSteps = /ตั้งแต่|ขั้นตอน|สเต็ป|step|1\.|2\.|3\.|จาก.*ไป|ระบบ/.test(text.toLowerCase());
-  const hasBurnoutOrThree = /หมดไฟ|เหนื่อย|ตอนแรก|ตอนที่|คลิปที่\s*3|สาม/.test(text);
-  const hasScreenOrTv = /จอ|ทีวี|youtube|ยูทูบ|มือถือ|เทมเพลต|เฟรม|โค้ด/.test(text.toLowerCase());
+  const extractedPhrases = splitMeaningfulPhrases(text, 4, 26);
+  const hasPriceOrCta = /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
+  const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text);
+  const reduction = /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
+  const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
+  const contrast = /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
+  const permits = (id: MotionTemplateId) =>
+    !input.allowedTemplateIds?.length || input.allowedTemplateIds.includes(id);
 
   let templateId: MotionTemplateId;
 
   if (input.templateId) {
     templateId = input.templateId;
   } else if (themeId === "doodle-explainer") {
-    if (isFirst) {
-      templateId = "doodle.hook-character";
-    } else if (isLast || hasPriceOrCta) {
-      templateId = "doodle.price-slash-cta";
-    } else if (hasBurnoutOrThree) {
-      templateId = "doodle.three-cards-progression";
-    } else if (hasChartOrStat) {
-      templateId = "doodle.chart-vs-reality";
-    } else if (hasFlowOrSteps) {
-      templateId = "doodle.flow-diagram";
-    } else if (hasComparison) {
-      templateId = "doodle.before-after-split";
-    } else if (hasScreenOrTv) {
-      templateId = "doodle.screen-showcase";
-    } else {
-      const rotation: MotionTemplateId[] = [
-        "doodle.step-checklist",
-        "doodle.flow-diagram",
-        "doodle.chart-vs-reality",
-        "doodle.screen-showcase",
-        "doodle.three-cards-progression",
-      ];
-      templateId = rotation[rotationIndex % rotation.length];
-    }
+    // Charts and red crosses imply a judgement. A number or a sentence
+    // containing "ตก" alone is not evidence for either side of that story.
+    if (hasPriceOrCta && permits("doodle.price-slash-cta")) templateId = "doodle.price-slash-cta";
+    else if (contrast && extractedPhrases.length >= 2 && permits("doodle.before-after-split")) templateId = "doodle.before-after-split";
+    else if (sequence && extractedPhrases.length >= 3 && permits("doodle.three-cards-progression")) templateId = "doodle.three-cards-progression";
+    else if (sequence && extractedPhrases.length >= 2 && permits("doodle.flow-diagram")) templateId = "doodle.flow-diagram";
+    else if (/หน้าจอ|จอทีวี|ยูทูบ|โค้ด/i.test(text) && permits("doodle.screen-showcase")) templateId = "doodle.screen-showcase";
+    else if (extractedPhrases.length >= 2 && !isFirst && permits("doodle.step-checklist")
+      && /ทั้ง|รายการ|ข้อ|เช็ก|เตรียม|ประกอบด้วย/.test(text)) templateId = "doodle.step-checklist";
+    else templateId = "doodle.hook-character";
   } else if (themeId === "cue-step-board") {
-    if (isLast || hasPriceOrCta) {
-      templateId = "cue.price-slash-cta";
-    } else if (hasComparison) {
-      templateId = "cue.before-after-split";
-    } else if (hasChartOrStat) {
-      templateId = "cue.chart-vs-reality";
-    } else {
-      templateId = "cue.step-checklist";
-    }
+    templateId = hasPriceOrCta && permits("cue.price-slash-cta") ? "cue.price-slash-cta"
+      : contrast && permits("cue.before-after-split") ? "cue.before-after-split"
+      : metric && permits("cue.chart-vs-reality") ? "cue.chart-vs-reality"
+      : "cue.step-checklist";
   } else if (themeId === "paper-cutout-doc") {
     if (isFirst) {
       templateId = "paper.headline-highlighter";
@@ -1235,24 +1220,14 @@ export function planMotionSceneForWindow(input: {
       templateId = rotation[rotationIndex % rotation.length];
     }
   } else if (themeId === "apple-bento-glass") {
-    if (isLast || hasPriceOrCta || hasComparison) {
-      templateId = "bento.pricing-verdict";
-    } else if (hasChartOrStat || isFirst) {
-      templateId = "bento.glass-metrics";
-    } else {
-      const rotation: MotionTemplateId[] = [
-        "bento.feature-matrix",
-        "bento.glass-metrics",
-        "bento.pricing-verdict",
-      ];
-      templateId = rotation[rotationIndex % rotation.length];
-    }
+    templateId = reduction && permits("bento.pricing-verdict") ? "bento.pricing-verdict"
+      : metric && !/จาก.+(?:เป็น|ถึง|เหลือ)/.test(text) && permits("bento.glass-metrics") ? "bento.glass-metrics"
+      : "bento.feature-matrix";
   } else {
-    templateId = rotationIndex % 2 === 0 ? "hyperframe.kinetic-stat" : "hyperframe.flow-diagram";
+    templateId = metric && permits("hyperframe.kinetic-stat") ? "hyperframe.kinetic-stat" : "hyperframe.flow-diagram";
   }
 
   const entry = motionTemplateEntry(templateId);
-  const extractedPhrases = splitMeaningfulPhrases(text, 4, 26);
   // With a script to read, the card says only what the script says. The catalog's sample
   // text stands in only when there is no script at all (a gallery preview).
   const scripted = text.length > 0;
@@ -1266,7 +1241,7 @@ export function planMotionSceneForWindow(input: {
   const autoAfterText = contrastMatch?.[2] ? trimPhraseAtWordBoundary(contrastMatch[2], 22) : undefined;
 
   // Synthesize a concise 2-4 word visual headline (distinct from full spoken sentence)
-  const cleanHeader = headerSource.replace(/^STEP\s*\d+\/\d+\s*[·•-]?\s*/i, "").trim();
+  const cleanHeader = (isFirst || !scripted || input.templateId ? headerSource : "").replace(/^STEP\s*\d+\/\d+\s*[·•-]?\s*/i, "").trim();
   const shortTitle =
     (cleanHeader ? trimPhraseAtWordBoundary(cleanHeader, 24) : "") ||
     trimPhraseAtWordBoundary(extractedPhrases[0] ?? stripLeadingConjunction(text), 22) ||
@@ -1312,9 +1287,9 @@ export function planMotionSceneForWindow(input: {
     themeId === "cue-step-board" || themeId === "hyperframe-kinetic"
       ? (scripted ? Boolean(ctaKeyword) : isLast || hasPriceOrCta)
         ? "comment-cta"
-        : /เสียง|พากย์|vo|waveform|หายใจ/i.test(text)
+        : /เสียง|พากย์|\bvo\b|waveform|หายใจ/i.test(text)
           ? "audio-waveform"
-          : /lufs|db|เดซิเบล|เพลง|มิกซ์|เวลา|นาที|ชั่วโมง|%/i.test(text)
+          : metric && /lufs|db|เดซิเบล|เพลง|มิกซ์|เวลา|นาที|ชั่วโมง|%/i.test(text)
             ? "lufs-meter"
             : /โค้ด|เทมเพลต|remotion|hyperframe|brand ci/i.test(text)
               ? "code-editor"
@@ -1322,7 +1297,7 @@ export function planMotionSceneForWindow(input: {
                 ? "pronounce-map"
                 : /ตรวจ|เฟรม|ล้นขอบ|qa/i.test(text)
                   ? "contact-sheet-qa"
-                  : cueBoardRotation[windowIndex % cueBoardRotation.length]
+                  : scripted ? "terminal-spec" : cueBoardRotation[windowIndex % cueBoardRotation.length]
       : undefined;
 
   const stackCount = Math.min(DEFAULT_CUE_STEP_STACK.length, Math.max(1, windowIndex + 1));
