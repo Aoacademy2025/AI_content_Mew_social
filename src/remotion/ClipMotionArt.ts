@@ -223,6 +223,19 @@ export function paintClipMotionArt(
 
   // Keep the headline and caption zones clear. Numbers are typeset verbatim,
   // never converted into a percentage or an invented scale.
+  ctx.textBaseline = "middle";
+  const full = props.subtitle?.trim();
+  const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
+  const automatic = full && labels.every(value => !value || full.includes(value));
+  if (automatic && (/\d/.test(full) || !props.items?.length)) {
+    // Short titles and extracted list items can drop a unit, a second price or
+    // the end of a Thai compound. Prefer the intact sentence when it covers
+    // every label. Keep a separate path for an explicitly authored comparison.
+    const reveal = rise(0);
+    ctx.globalAlpha = .35 + .65 * reveal;
+    label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, 3);
+    return;
+  }
   if (/versus|before-after|pricing-verdict/.test(template) && props.leftText && props.rightText
       && props.leftText !== props.rightText) {
     label(props.leftText, 569, 38, ink, 2);
@@ -239,7 +252,6 @@ export function paintClipMotionArt(
     if (details.some(other => other !== details[i] && other.includes(details[i]))) details.splice(i, 1);
   }
   if (!details.length && props.subtitle && !props.subtitle.includes(title)) details.push(props.subtitle);
-  ctx.textBaseline = "middle";
   const reveal = rise(0);
   ctx.globalAlpha = .35 + .65 * reveal;
   label(title, (details.length ? 566 : 602) + 12 * (1 - reveal), 43, ink, 2);

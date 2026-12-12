@@ -46,3 +46,17 @@ for (const row of [locked,manual]) {
 assert.equal(directionForInsert({motionLook:night,motionLookTemplateId:"thai-ghost"},"health-simple","",{})?.direction,"wellness");
 assert.equal(clipDirection({text:"การนอนหลับ",motionThemeId:"doodle-explainer"})?.direction,"illustrated");
 assert.equal(clipDirection({styleSlug:"clip-heritage-streetfood-story",palette:["#1C1917","#F59E0B","#FEF3C7"]})?.backgroundColor,"#1C1917");
+
+// Fragment extraction can separate numbers from units or a Thai noun from its ending.
+for (const spokenText of ["ราคาเดิม 590 บาท เหลือ 490 บาท","ขาตั้งปรับได้ 3 ระดับ","ในกล่องมีสายชาร์จแต่ไม่มีหัวปลั๊ก"]) {
+  const canvas = createCanvas(375,667);
+  const ctx = canvas.getContext("2d");
+  const lines: string[] = [];
+  ctx.fillText = line => { lines.push(line); };
+  const config = planMotionSceneForWindow({
+    themeId:"apple-bento-glass",templateId:"bento.pricing-verdict",windowIndex:1,totalWindows:3,
+    spokenText, brandCi:clipDirection({templateId:"premium-product"}),
+  });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,config,.85);
+  assert.equal(lines.join("").replace(/\s/g,""),spokenText.replace(/\s/g,""));
+}
