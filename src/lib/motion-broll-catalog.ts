@@ -1224,7 +1224,10 @@ export function planMotionSceneForWindow(input: {
       : metric && !/จาก.+(?:เป็น|ถึง|เหลือ)/.test(text) && permits("bento.glass-metrics") ? "bento.glass-metrics"
       : "bento.feature-matrix";
   } else {
-    templateId = metric && permits("hyperframe.kinetic-stat") ? "hyperframe.kinetic-stat" : "hyperframe.flow-diagram";
+    // A number permits a stat, but consecutive AutoMix beats still alternate
+    // with a narrative layout when both are available.
+    const vary = input.beatOrdinal != null && input.beatOrdinal % 2 === 1 && permits("hyperframe.flow-diagram");
+    templateId = metric && !vary && permits("hyperframe.kinetic-stat") ? "hyperframe.kinetic-stat" : "hyperframe.flow-diagram";
   }
 
   const entry = motionTemplateEntry(templateId);
