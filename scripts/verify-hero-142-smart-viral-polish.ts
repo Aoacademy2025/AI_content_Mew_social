@@ -305,20 +305,12 @@ console.log("\n[2] Auto-Seeded 3s HeadlineHook Opener & User Opt-Out Persistence
     `headline="${denseHook.headline}" next="${Array.from(remainderAfterHeadline).slice(0, 3).join("")}"`,
   );
 
-  // Extreme single unspaced Thai token with combining marks (> 36 code points) still steps whole grapheme clusters
-  const unspacedMonster = "กิ้".repeat(30); // 90 code points, 30 grapheme clusters of 3 code points each
+  // HERO-178: a grapheme boundary inside one long token is not a word boundary.
   const monsterHook = deriveSmartDefaultHeadlineHook({
-    captions: [{ text: unspacedMonster, startMs: 0, endMs: 3_000, tag: "hook" }],
+    captions: [{ text: "กิ้".repeat(30), startMs: 0, endMs: 3_000, tag: "hook" }],
     totalDurationMs: 10_000,
   });
-  assert.ok(monsterHook, "expected grapheme-safe fallback hook on unspaced token");
-  check(
-    "single unbreakable Thai token with combining marks truncates on exact grapheme cluster boundary (never leaving orphan consonant without its vowel/tone mark)",
-    Array.from(monsterHook.headline).length === 36
-      && monsterHook.headline === "กิ้".repeat(12)
-      && !THAI_COMBINING_OR_REPEAT_RE.test(unspacedMonster.slice(monsterHook.headline.length)),
-    monsterHook.headline,
-  );
+  check("an unbreakable token beyond the budget leaves the automatic hook unset", !monsterHook);
 
   // Exact 8.0s boundary clip clamps duration safely to <= 35% of clip duration (2800ms <= 2800ms)
   const eightSecHook = deriveSmartDefaultHeadlineHook({
