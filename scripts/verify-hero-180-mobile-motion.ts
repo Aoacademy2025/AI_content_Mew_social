@@ -40,3 +40,28 @@ const lines: string[] = [];
 canvas.getContext("2d").fillText = line => {lines.push(line);};
 paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,sample,.85);
 assert.equal(lines.join("").split("วินาที").length,2);
+
+// A lone value in a sentence deserves the same hierarchy as a standalone badge.
+// The ring frames the fact, it does not encode a fabricated percentage.
+for (const [source, value] of [
+  ["แบตเตอรี่เหลือ 37%", "37%"],
+  ["เวลาเตรียมงานลดลง 20%", "20%"],
+  ["งานพิมพ์เสร็จใน 8 นาที", "8 นาที"],
+  ["หนึ่งรอบใช้เวลา 45 วินาที", "45 วินาที"],
+]) {
+  const card = planMotionSceneForWindow({themeId:"apple-bento-glass",templateId:"bento.glass-metrics",spokenText:source,windowIndex:1,totalWindows:3});
+  const draws: {text:string; size:number; y:number}[] = [];
+  const ctx=canvas.getContext("2d");
+  ctx.fillText=(text,_,y)=>{const {a,d,f}=ctx.getTransform(); draws.push({text,size:a*Number(ctx.font.match(/([.\d]+)px/)?.[1]),y:d*y+f});};
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.85,{suppressTopHeader:true});
+  assert.equal(draws.map(r=>r.text).join("").replace(/\s/g,""), source.replace(/\s/g,""));
+  const fact=draws.find(r=>r.text===value);
+  assert.ok(fact && fact.size>=31 && fact.y<473 && fact.y>190,JSON.stringify(draws));
+}
+for (const sentence of ["เก็บในเครื่อง หรือเก็บบนคลาวด์", "หน้าปกใช้กระดาษด้าน ส่วนเนื้อในใช้กระดาษบาง"]) {
+  const card = planMotionSceneForWindow({themeId:"apple-bento-glass",templateId:"bento.feature-matrix",spokenText:sentence,windowIndex:1,totalWindows:3});
+  lines.length = 0;
+  canvas.getContext("2d").fillText = line => {lines.push(line);};
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.9);
+  assert.equal(lines.join("").replace(/\s/g,""),sentence.replace(/\s/g,""));
+}

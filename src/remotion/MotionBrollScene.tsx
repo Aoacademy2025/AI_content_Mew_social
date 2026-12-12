@@ -655,6 +655,50 @@ export function paintMotionBrollCanvas(
     const title = unique(props.title || props.subtitle || props.items?.[0] || props.headerText);
     const facts = (props.items ?? []).map(unique).filter(Boolean);
     const subtitle = props.subtitle ?? "";
+    // Frame a single verbatim metric. A complete, ungraduated ring is ornamental.
+    // Never split a range, strip a sign or displace independently authored details.
+    const value = props.badgeText?.trim();
+    if (config.templateId === "bento.glass-metrics" && value && /\d/.test(value) && subtitle.includes(value)) {
+      const at = subtitle.indexOf(value);
+      const prefix = subtitle.slice(0, at).trim();
+      const suffix = subtitle.slice(at + value.length).trim();
+      if (prefix && prefix.length <= 24 && suffix.length <= 18 && value.length <= 12
+          && !/[\d๐-๙]/.test(prefix + suffix) && !/[+−–—.,/-]$/.test(prefix)
+          && (!suffix || /^\s/.test(subtitle.slice(at + value.length)))
+          && [title, ...facts, props.leftText, props.rightText].every(line => !line || subtitle.includes(line))) {
+        const cy = suppressTopHeader ? 490 : 413;
+        const enter = easeOutCubic(clamp01(p / .26));
+        const rim = ctx.createLinearGradient(160, cy + 96, 380, cy - 96);
+        rim.addColorStop(0, brand.primaryColor);
+        rim.addColorStop(1, brand.accentColor);
+        ctx.textBaseline = "middle";
+        drawWrappedText(ctx, prefix, 270, cy - 170, 424, 36, 700, font, "center", ink, 2);
+        ctx.beginPath();
+        ctx.font = `800 54px ${font}`;
+        const halfWidth = Math.min(208, Math.max(111, ctx.measureText(value).width / 2 + 23));
+        const radius = 111 - 8 * (1 - enter);
+        ctx.roundRect(270 - halfWidth, cy - radius, halfWidth * 2, radius * 2, radius);
+        ctx.fillStyle = hexToRgba(brand.primaryColor, .1);
+        ctx.fill();
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 9;
+        ctx.stroke();
+        drawWrappedText(ctx, value, 270, cy + (1 - enter) * 12, halfWidth * 2 - 34, 54, 800, font, "center", ink, 1);
+        if (suffix) {
+          drawCard(66, cy + 138, 408, 64, hexToRgba(brand.primaryColor, .19), 32, hexToRgba(brand.accentColor, .45), 2);
+          drawWrappedText(ctx, suffix, 270, cy + 170, 356, 30, 600, font, "center", ink, 1);
+        }
+        ctx.restore();
+        return;
+      }
+    }
+
+    // Phrase extraction may have stripped a conjunction from an alternative.
+    // Restore it only when the two rows exactly account for the sentence.
+    if (glass && facts.length === 1 && subtitle.startsWith(title) && subtitle.endsWith(facts[0])) {
+      const join = subtitle.slice(title.length, -facts[0].length).trim();
+      if (/^(หรือ|ส่วน|และ|แต่|แทนที่จะ)$/.test(join)) facts[0] = subtitle.slice(title.length).trim();
+    }
     const titleIsExcerpt = subtitle && key(subtitle).startsWith(key(title)) && !facts.length;
     const lead = titleIsExcerpt ? subtitle : title;
     if (!facts.length && !titleIsExcerpt && subtitle && !key(lead).includes(key(subtitle))) {
