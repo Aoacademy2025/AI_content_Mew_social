@@ -34,15 +34,60 @@ export function motionAction(direction: Direction, text: string) {
   if (direction === "product" && !/กล่อง(?:ข้อความ|จดหมาย|แชต|เสียง|รับเข้า)/.test(phrase)) {
     if (/(?:เปิด|แกะ|กาง)(?:ฝา)?กล่อง/.test(phrase)) return "unbox";
     if (/(?:ปิด|พับ)(?:ฝา)?กล่อง/.test(phrase)) return "seal";
+    if (/ขาตั้ง(?:ปรับ|ยืด)|ยืดขาตั้ง/.test(phrase)) return "raise-stand";
+    if (/เปิดฝา(?:ขวด|แก้ว|ด้วย|ออก|$)/.test(phrase)) return "lift-lid";
+    if (/รูดซิปเปิด|เปิดซิป/.test(phrase)) return "unzip";
     if (/ชาร์จ(?:แบต|ไฟ|เต็ม|โทรศัพท์)/.test(phrase)) return "charge";
     if (/ราคา(?:เดิม)?[\d,.]+บาท(?:ลด)?เหลือ[\d,.]+บาท/.test(phrase)) return "price";
   }
   if (direction === "editorial" && /รถไฟ(?:ฟ้า)?(?:วิ่ง|เคลื่อน|ออกจาก|แล่น|ผ่าน)|ขบวนรถไฟ(?:วิ่ง|ออก|แล่น)/.test(phrase))
     return "rail";
+  if (direction === "archive" && /เปิดประตูเมือง|ประตูเมืองเปิด/.test(phrase)) return "open-gate";
   if (direction === "archive" && /เรือ(?:ข้าม|แล่น|ล่อง|พาย|ผ่าน|ออก|พา)|(?:ล่อง|พาย|นั่ง)เรือ/.test(phrase)) return "ferry";
 }
 
-type Action = NonNullable<ReturnType<typeof motionAction>>;
+// A subject can be shown without asserting a result. In particular, a
+// question about drawing with string can show the tools without completing
+// a circle, and the clause after "แต่ไม่มี" must not add an accessory.
+export function motionSubject(direction: Direction, text: string) {
+  const noun = text.split(/ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ปราศจาก|ไร้|\b(?:no|not|without|never)\b/i)[0];
+  if (direction === "illustrated") {
+    if (/(?:ฝูง|รัง|ตัว)มด|(?<![หส])มด(?:แดง|ดำ|งาน|เดิน|ขน|ไต่)/.test(noun)) return "ants";
+    if (/วงกลม/.test(noun) && /เชือก|ด้าย/.test(noun)) return "string";
+    if (/กระดาษ/.test(noun) && /เป็นลอน|ลูกฟูก|จีบ/.test(noun)) return "pleats";
+    if (/จานสี|ผสมสี|สี.{0,12}ผสม/.test(noun)) return "palette";
+    if (/ตั้งเวลา|จับเวลา|นาฬิกาจับ/.test(noun)) return "timer";
+  }
+  if (direction === "product") {
+    if (/สายชาร์จ|สายยูเอสบี|สาย\s*usb/i.test(noun)) return "cable";
+    if (/ปากกา/.test(noun)) return "pen";
+    if (/ขาตั้ง/.test(noun)) return "stand";
+    if (/แผ่นกรอง|ไส้กรอง/.test(noun)) return "filter";
+    if (/รูดซิป|เปิดซิป|ซิป(?:กระเป๋า|ด้าน|หน้า|หลัง|เสื้อ)/.test(noun)) return "zip";
+    if (/ฝาขวด|ฝาแก้ว|เปิดฝา(?!ก|กล่อง|ตู้|เครื่อง|รถ|ประตู)/.test(noun)) return "lid";
+  }
+  if (direction === "archive") {
+    if (/แพไม้|แพล่อง|แพไผ่/.test(noun)) return "raft";
+    if (/ประตูเมือง|กำแพงเมือง/.test(noun)) return "gate";
+    if (/เตาเผา|ช่างปั้น|เครื่องปั้น/.test(noun)) return "pottery";
+    if (/ทางเกวียน|ถนน|เส้นทางบก/.test(noun)) return "road";
+    if (/เรือน|หมู่บ้าน|ชุมชน/.test(noun) && /คลอง|น้ำ|ฝั่ง/.test(noun)) return "village";
+  }
+  if (direction === "editorial" || direction === "archive") {
+    if (/ตลาด(?:น้ำ|เช้า|เย็น|เก่า|ริม|นัด|สด)/.test(noun)) return "market";
+    if (/สะพาน(?!ฟัน|จมูก)/.test(noun)) return "bridge";
+    if (/ริมคลอง|เลียบคลอง|ฝั่งคลอง/.test(noun)) return "canal";
+  }
+  if (direction === "editorial") {
+    if (/รถไฟ|ชานชาลา/.test(noun)) return "platform";
+    if (/รถเมล์|รถโดยสาร|รถประจำทาง|รถรอบ/.test(noun)) return "bus";
+    if (/ห้องสมุด|ห้องอ่านหนังสือ/.test(noun)) return "library";
+    if (/รับบริจาค(?!เลือด|โลหิต|อวัยวะ)/.test(noun)) return "donation";
+    if (/พื้นที่สีเขียว|สวนสาธารณะ/.test(noun)) return "park";
+  }
+}
+
+type Action = NonNullable<ReturnType<typeof motionAction> | ReturnType<typeof motionSubject>>;
 type Paint = string | CanvasGradient;
 type Colors = { paper: string; primary: string; accent: string; ink: string };
 
@@ -511,20 +556,123 @@ export function paintAction(
     const crease = ease(turn, 0.7, 1);
     return { x: edge + (270 - edge) * crease, y: 233 - depth + 236 * press * (1 - phase(0.64, 0.94)) };
   }
-  if (action === "draw") {
+  if (action === "ants") {
+    const y = (x: number) => 390 - 25 * Math.sin(x / 65);
+    for (let x = 28; x < 517; x += 9) oval(ink + "55", x, y(x) + 9, 1.6);
+    for (let i = 0; i < 3; ++i) {
+      const x = 75 + 135 * i + 113 * p;
+      ctx.save();
+      ctx.translate(x, y(x));
+      ctx.rotate(Math.atan((-25 / 65) * Math.cos(x / 65)));
+      const swing = Math.sin(14 * pi * p + (i * pi) / 2);
+      for (const side of [-1, 1])
+        for (let j = -1; j <= 1; ++j) {
+          const t = side * (j === 0 ? -1 : 1) * swing;
+          path(ink, 3, j * 8, -19, j * 19 + side * 4, -12, j * 28 + 7 * t, 2 - 6 * Math.max(0, t));
+        }
+      oval(ink, -26, -24, 18, 12, 0.3);
+      oval(primary, -29, -28, 7, 3, 0.3);
+      oval(ink, 0, -21, 10, 9);
+      oval(ink, 20, -27, 13);
+      oval(paper, 25, -30, 3);
+      path(ink, 2, 18, -37, 16, -48, 10, -51, 18, -37, 26, -48, 33, -48);
+      if (i === 2) leaf(31, -20, 0.49 + 0.08 * swing, 78, accent, ink);
+      ctx.restore();
+    }
+    return { x: 210 + 113 * p, y: y(210 + 113 * p) - 25 };
+  }
+  if (action === "palette") {
+    const t = phase(0.22, 0.83),
+      angle = 4 * pi * t;
+    oval(ink, 274, 365, 189, 125, -0.2);
+    oval(mix(paper, accent, 0.16), 270, 357, 184, 120, -0.2);
+    oval(paper, 151, 399, 26, 20, -0.45);
+    for (const [x, y, color] of [
+      [200, 308, primary],
+      [286, 281, accent],
+    ] as const) {
+      oval(color, x, y, 34, 25, -0.4);
+      oval(paper + "98", x - 8, y - 9, 11, 4, -0.4);
+    }
+    const x = 318 + 40 * Math.cos(angle),
+      y = 379 + 18 * Math.sin(angle);
+    oval(mix(primary, accent, 0.12 + 0.46 * t), 318, 379, 58 + 18 * t, 34 + 7 * t, -0.14);
+    path(ink, 21, x, y, x + 93, y - 189);
+    path(primary, 13, x + 21, y - 43, x + 93, y - 189);
+    path(paper, 13, x + 11, y - 22, x + 23, y - 47);
+    oval(accent, x, y, 10, 19, 0.47);
+    return { x, y };
+  }
+  if (action === "pleats") {
+    const fold = phase(0.1, 0.85);
+    for (let i = 0; i < 10; i++) {
+      const dx = 39 - 10 * fold,
+        x = 270 + (i - 5) * dx;
+      const y = 426 - (i % 2) * 56 * fold,
+        end = 426 - ((i + 1) % 2) * 56 * fold;
+      path(
+        mix(paper, primary, i % 2 ? 0.21 + 0.62 * fold : 0.13),
+        0,
+        x,
+        y,
+        x + dx,
+        end,
+        x + dx + 35,
+        end - 132,
+        x + 35,
+        y - 132,
+      );
+      path(ink, 3, x + 35, y - 132, x, y, x + dx, end);
+      path(ink, 2, x + 35, y - 132, x + dx + 35, end - 132, x + dx, end);
+    }
+    return { x: 270, y: 426 - 56 * fold };
+  }
+  if (action === "timer") {
+    const a = -pi / 2 + 1.7 * p;
+    rect(ink, 259, 197, 22, 40, 4);
+    rect(primary, 239, 185, 62, 28, 7);
+    oval(ink, 270, 365, 140);
+    oval(paper, 270, 365, 131);
+    for (let i = 0; i < 60; i++) {
+      const b = (pi * i) / 30,
+        r = i % 5 ? 117 : 104;
+      path(
+        ink,
+        i % 5 ? 2 : 5,
+        270 + r * Math.cos(b),
+        365 + r * Math.sin(b),
+        270 + 123 * Math.cos(b),
+        365 + 123 * Math.sin(b),
+      );
+    }
+    const x = 270 + 99 * Math.cos(a),
+      y = 365 + 99 * Math.sin(a);
+    path(primary, 8, 270, 365, x, y);
+    oval(ink, 270, 365, 12);
+    return { x, y };
+  }
+
+  if (action === "draw" || action === "string") {
     const t = phase(0.07, 0.84),
-      angle = t * 2 * pi - pi / 2;
+      angle = action === "string" ? -0.35 + 0.45 * t : t * 2 * pi - pi / 2;
     for (let x = 31; x < 526; x += 24) for (let y = 181; y < 503; y += 24) oval(ink + "20", x, y, 1.5);
     // Pencil tip and ink use one shared parametric trajectory.
     const x = 268 + 119 * Math.cos(angle),
       y = 351 + 119 * Math.sin(angle);
     ctx.beginPath();
-    ctx.arc(268, 351, 119, -pi / 2, angle);
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 6;
-    ctx.stroke();
+    if (action === "string") {
+      path(primary, 5, 268, 351, x, y);
+      oval(ink, 268, 351, 11);
+      oval(accent, 268, 351, 6);
+    } else {
+      ctx.arc(268, 351, 119, -pi / 2, angle);
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 6;
+      ctx.stroke();
+    }
     ctx.save();
-    ctx.translate(x + phase(0.86, 1) * 27, y - phase(0.86, 1) * 15);
+    const lift = action === "draw" ? phase(0.86, 1) : 0;
+    ctx.translate(x + lift * 27, y - lift * 15);
     ctx.rotate(0.74 + 0.14 * Math.sin(angle));
     rect(ink, -14, -149, 28, 119, 4);
     rect(accent, -11, -144, 22, 111, 3);
@@ -605,10 +753,156 @@ export function paintAction(
     path(ink + "5C", 4, 179, 333, 195, 445);
     return { x: 245, y: surface };
   }
+  if (
+    [
+      "raise-stand",
+      "unzip",
+      "lift-lid",
+      "cable",
+      "filter",
+      "stand",
+      "pen",
+      "lid",
+      "zip",
+      "pottery",
+      "donation",
+      "library",
+    ].includes(action)
+  ) {
+    const t = phase(0.08, 0.78);
+    // Keep object studies in a stable three-quarter view. A travelling
+    // highlight or gentle camera push is safe even for conditional copy.
+    ctx.translate(270, 350);
+    ctx.scale(0.93 + 0.07 * t, 0.93 + 0.07 * t);
+    glow(primary, 0, -5, 206, 0.17);
+    oval(ink + "1A", 0, 141, 141, 10);
+    const enamel = wash(-120, 124, mix(ink, primary, 0.3), primary);
+    if (action === "cable") {
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.ellipse(0, i * 19, 122, 66, -0.32, 0, 2 * pi);
+        ctx.lineWidth = 14;
+        ctx.strokeStyle = i === 2 ? ink : dim(0.46 + i * 0.22);
+        ctx.stroke();
+      }
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.rotate(-0.43);
+        ctx.scale(side, side);
+        path(ink, 12, 96, 59, 133, 40, 145, 11, 145, -46);
+        rect(primary, 124, -98, 42, 68, 9);
+        rect(ink, 130, -120, 30, 25, 5);
+        rect(paper, 136, -116, 18, 5, 2);
+        rect(accent, 129, -82 + t * 27, 32, 4, 2);
+        ctx.restore();
+      }
+    } else if (action === "filter") {
+      // Only duplicate the panel if the script specifies a pair.
+      const pair = /แผ่นกรอง[^0-9๐-๙\s]*\s*(?:2|๒|สอง)\s*(?:ชิ้น|แผ่น|อัน)/.test(actionText);
+      for (let i = pair ? 1 : 0; i >= 0; i--) {
+        ctx.save();
+        ctx.translate(pair ? (i ? 1 : -1) * (41 + 39 * t) : 0, i ? -21 : 11);
+        ctx.rotate(i ? 0.17 : -0.1);
+        rect(i ? dim(0.5) : primary, -96, -121, 192, 242, 10);
+        rect(paper, -85, -108, 170, 216, 5);
+        for (let j = 0; j < 14; j++) rect(dim(0.62 + 0.22 * Math.sin(j * 0.41 - 4 * p)), -82 + j * 12, -104, 8, 208);
+        ctx.restore();
+      }
+    } else if (action === "stand" || action === "raise-stand") {
+      const top = -41 - 70 * (action === "raise-stand" ? t : 0);
+      rect(dim(0.6), -19, top + 34, 38, 142 - top - 34, 7);
+      rect(ink, -25, 24, 50, 101, 4);
+      rect(enamel, -112, 111, 224, 28, 14);
+      ctx.translate(0, top);
+      ctx.rotate(-0.17);
+      rect(primary, -97, -33, 194, 136, 17);
+      rect(paper, -85, -21, 170, 109, 13);
+      oval(ink, 0, 35, 19);
+      oval(primary, 0, 35, 11);
+      for (const x of [-74, 54]) rect(ink, x, 66, 23, 42, 7);
+    } else if (action === "pen") {
+      ctx.rotate(0.71 - 0.14 * t);
+      rect(ink, -21, -152, 42, 265, 17);
+      rect(enamel, -17, -147, 34, 243, 12);
+      rect(accent, -19, -113, 38, 9, 3);
+      path(ink, 7, 8, -108, 24, -100, 24, -31);
+      for (let j = 0; j < 5; j++) rect(paper + "70", -18, 43 + 10 * j, 36, 3);
+      path(ink, 0, -19, 97, 19, 97, 0, 156);
+      path(accent, 0, -13, 100, 13, 100, 0, 136);
+      rect(ink + "BC", -12, -94, 4, 64 + 51 * t, 2);
+    } else if (action === "lid" || action === "lift-lid") {
+      rect(enamel, -89, -54, 178, 173, 22);
+      oval(ink, 0, -50, 88, 21);
+      oval(paper, 0, -50, 71, 13);
+      oval(primary, 0, 106, 86, 19);
+      ctx.translate(0, -79 - 58 * (action === "lift-lid" ? t : 0));
+      rect(ink, -95, -14, 190, 43, 8);
+      oval(ink, 0, 22, 95, 19);
+      oval(accent, 0, -11, 95, 21);
+      for (let j = -7; j <= 7; j++) rect(paper + "88", j * 12, 12 - j * j * 0.2, 4, 20, 2);
+    } else if (action === "zip" || action === "unzip") {
+      rect(enamel, -169, -109, 338, 223, 32);
+      const x = action === "unzip" ? 130 - 241 * t : 15;
+      for (const side of [-1, 1]) {
+        path(paper, 14, -158, 0, x, 0, 161, side * 36);
+        for (let j = -144; j <= 150; j += 12) {
+          const spread = Math.max(0, (j - x) / (161 - x));
+          rect(ink, j, side * (8 + spread * 36) - 4, 7, 9);
+        }
+      }
+      rect(ink, x - 19, -24, 38, 48, 10);
+      path(accent, 11, x, 0, x - 41, 51);
+      oval(accent, x - 41, 51, 17);
+      oval(paper, x - 41, 51, 8);
+    } else if (action === "pottery") {
+      glow(accent, 98, -63, 143, 0.24);
+      oval(dim(0.2), 85, 0, 118, 131);
+      oval(paper, 85, 36, 83, 90);
+      rect(paper, 2, 35, 166, 95);
+      oval(enamel, -49, 45, 93, 84);
+      path(primary, 0, -129, 4, -93, -58, -99, -95, 1, -95, -5, -58, 31, 4);
+      oval(accent, -49, -95, 55, 14);
+      oval(paper, -49, -95, 41, 9);
+      for (let j = 0; j < 3; j++) rect(accent, -134, 16 + j * 12, 170, 4, 2);
+      oval(ink + "44", -107 + 92 * t, 67, 10, 21);
+      oval(dim(0.64), -49, 128, 130, 11);
+    } else if (action === "library") {
+      for (let i = 0; i < 8; i++) {
+        const h = 118 + ((i * 33) % 84),
+          x = i * 38 - 150;
+        rect(i % 3 === 0 ? primary : dim(0.44), x, 48 - h, 32, h, 5);
+        rect(ink, x + 4, 63 - h, 24, 5);
+      }
+      for (const sign of [-1, 1]) {
+        ctx.save();
+        ctx.scale(sign, 1);
+        path(ink, 0, 0, 25, 117, -2, 120, 112, 0, 132);
+        for (let j = 0; j < 4; j++) path(paper, 3, 15, 44 + j * 18, 15 + 86 * t, 44 + j * 18 - 17 * t);
+        ctx.restore();
+      }
+    } else {
+      rect(ink, -130, -38, 260, 164, 10);
+      rect(paper, -86, -8, 172, 12, 6);
+      ctx.translate(0, 63);
+      ctx.scale(0.87 + 0.08 * Math.sin(4 * pi * p), 0.87 + 0.08 * Math.sin(4 * pi * p));
+      for (const x of [-21, 21]) oval(primary, x, -12, 24);
+      path(primary, 0, -42, 0, 42, 0, 0, 41);
+    }
+    return;
+  }
+
   // Establish a horizon, then move the subject against slower distant
   // silhouettes. Keep sky and ground within the same palette as the clip.
-  const ferry = action === "ferry";
-  const sun = ferry ? accent : mix(primary, paper, 0.75);
+  const ferry = action === "ferry" || action === "raft";
+  const historic =
+    ferry ||
+    action === "gate" ||
+    action === "open-gate" ||
+    action === "village" ||
+    action === "road" ||
+    action === "canal" ||
+    action === "market";
+  const sun = historic ? accent : mix(primary, paper, 0.75);
   glow(sun, 360, 280, 255, 0.36);
   oval(sun, 360, 280, 68);
   for (let j = 0; j < 2; j++) {
@@ -618,7 +912,7 @@ export function paintAction(
     for (let i = 0; i < 20; i++) {
       const x = i * 33,
         top = 270 + j * 55 + ((i * 73 + j * 11) % 68);
-      if (ferry) {
+      if (historic) {
         oval(fill, x, top + 78, 58, 57);
         if (i % 5 === 1) {
           path(fill, 0, x - 53, top + 75, x, top + 21, x + 52, top + 75);
@@ -634,6 +928,107 @@ export function paintAction(
     ctx.restore();
   }
   rect(wash(407, 531, dim(0.14), paper), 0, 407, 540, 130);
+  if (action !== "rail" && !ferry) {
+    const t = phase(0.04, 0.94);
+    const water =
+      action === "village" ||
+      action === "canal" ||
+      action === "bridge" ||
+      (action === "market" && /น้ำ|คลอง/.test(actionText));
+    if (water)
+      for (let i = 0; i < 46; i++) {
+        const x = ((i * 113) % 540) + 11 * Math.sin(6 * p + i),
+          y = 418 + ((i * 47) % 98);
+        path(ink + "55", 2, x, y, x + (i % 11) * 4, y);
+      }
+    if (action === "canal") {
+      // The promenade recedes along one bank, leaving the water visible.
+      path(dim(0.48), 0, 0, 426, 180, 426, 347, 520, 0, 520);
+      for (let i = 0; i < 6; i++) {
+        const x = 176 + i * 31;
+        path(ink, 3, x, 392 + i * 17, x, 425 + i * 17);
+      }
+      path(ink, 4, 176, 392, 331, 477);
+    }
+    if (action === "bridge") {
+      for (const x of [111, 429]) {
+        rect(ink, x - 10, 250, 20, 209, 4);
+        for (let i = -3; i <= 3; i++) path(dim(0.72), 3, x, 267, x + 43 * i, 391);
+      }
+      rect(primary, 0, 389, 540, 18);
+      rect(ink, 0, 383, 540, 6);
+    } else if (action === "gate" || action === "open-gate") {
+      const gap = action === "open-gate" ? t : 0;
+      rect(mix(paper, primary, 0.37), 0, 339, 540, 100);
+      rect(primary, 146, 261, 248, 192);
+      rect(paper, 202, 307, 136, 147);
+      for (const sign of [-1, 1]) {
+        const w = 68 - 54 * gap;
+        rect(dim(0.22), sign < 0 ? 202 : 338 - w, 307, w, 146);
+        oval(accent, sign < 0 ? 201 + w * 0.79 : 339 - w * 0.79, 380, 5);
+      }
+      for (let i = 0; i < 2; i++) {
+        const w = 159 - 45 * i,
+          y = 275 - i * 44;
+        path(accent, 0, 270 - w, y, 270, y - 84, 270 + w, y);
+        path(primary, 0, 270 - w + 19, y - 7, 270, y - 75, 270 + w - 19, y - 7);
+      }
+    } else if (action === "road") {
+      path(dim(0.45), 0, 262, 382, 278, 382, 475, 522, 61, 522);
+      for (let i = 0; i < 5; i++) {
+        const d = ((i + p) / 5) ** 2;
+        path(ink, 2 + d * 6, 270, 382 + 132 * d, 270, 382 + 146 * d);
+      }
+    } else if (action === "market" || action === "village") {
+      for (let i = 0; i < 3; i++) {
+        const x = 102 + i * 177 - 17 * p,
+          y = 405 - (i % 2) * 30;
+        rect(dim(0.39), x - 73, y - 93, 146, 106);
+        for (const side of [-53, 53]) rect(ink, x + side, y - 99, 7, 123);
+        if (action === "market") {
+          for (let j = 0; j < 8; j++) {
+            const ax = x - 80 + 20 * j;
+            rect(j % 2 === 0 ? primary : accent, ax, y - 118, 20, 49, 6);
+          }
+          rect(paper, x - 47, y - 68, 95, 58);
+          for (let j = 0; j < 7; j++) oval(j % 3 === 1 ? accent : primary, x - 38 + j * 13, y - 13 - (j % 2) * 10, 9);
+        } else {
+          path(primary, 0, x - 86, y - 84, x, y - 165, x + 86, y - 84);
+          rect(accent, x - 23, y - 62, 46, 38);
+          rect(paper, x - 2, y - 62, 4, 38);
+        }
+      }
+    } else if (action === "platform" || action === "bus") {
+      const bus = action === "bus",
+        x = bus ? 97 : 12;
+      if (!bus) {
+        path(ink, 5, 0, 459, 540, 459);
+        rect(dim(0.5), 75, 249, 12, 193);
+        path(primary, 14, 46, 249, 197, 249, 218, 267);
+      }
+      rect(ink, x, 302, 540 - 2 * x, 116, 21);
+      rect(primary, x, 380, 540 - 2 * x, 19);
+      for (let i = 0; i < (bus ? 6 : 9); i++) rect(paper, x + 15 + i * 55, 317, 45, 49, 7);
+      for (const dx of [x + 65, 475 - x]) {
+        oval(paper, dx, 419, bus ? 31 : 21);
+        oval(ink, dx, 419, bus ? 17 : 12);
+      }
+      rect(ink + "55", x + 25 + t * 215, 319, 13, 44);
+    } else if (action === "canal" || action === "park") {
+      for (let i = 0; i < (water ? 4 : 7); i++) {
+        const x = i * 79 + 48 - 24 * p,
+          y = 399 + (i % 3) * 11;
+        const leaves = mix(primary, accent, 0.07 + (i % 3) * 0.13);
+        oval(leaves, x, y - 85, 39, 52 + (i % 2) * 29);
+        path(ink, 6, x, y, x, y - 94);
+        path(ink, 4, x, y - 48, x - 20, y - 72);
+      }
+      rect(dim(0.6), 0, 411, 540, 11);
+      if (!water) path(dim(0.27), 0, 256, 422, 297, 422, 478, 517, 64, 517);
+    }
+    return;
+  }
+
   if (ferry) {
     for (let i = 0; i < 83; i++) {
       const x = (i * 101 + 8 * Math.sin(i + p * 6)) % 540,
@@ -644,6 +1039,16 @@ export function paintAction(
     ctx.translate(73 + 384 * p, 426 + 2.5 * Math.sin(p * pi * 4));
     ctx.rotate(0.026 * Math.sin(p * pi * 4));
     for (let i = 0; i < 6; i++) path(ink + "80", 1.8, -88, 8 + i * 2, -132 - 17 * Math.sin(i + p * 6), 9 + i * 3);
+    if (action === "raft") {
+      for (let j = 0; j < 5; j++) {
+        rect(j % 2 ? accent : primary, -100 + j * 4, -25 + j * 8, 201, 8, 4);
+        oval(paper, 98 + j * 4, -21 + j * 8, 3);
+      }
+      for (const x of [-55, 69]) path(ink, 5, x, -25, x + 16, 12);
+      path(ink, 5, -77, 20, -30, -121);
+      ctx.restore();
+      return;
+    }
     path(ink, 0, -119, -18, -70, -7, 68, -7, 117, -33, 98, -9, 60, 9, -79, 9);
     path(primary, 0, -104, -11, -52, -2, 74, -2, 103, -18, 70, 2, -75, 2);
     path(ink, 3, 0, -7, 0, -157);

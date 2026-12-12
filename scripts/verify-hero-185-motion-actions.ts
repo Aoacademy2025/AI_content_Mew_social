@@ -1,4 +1,4 @@
-import { motionAction } from "../src/remotion/MotionAction";
+import { motionAction, motionSubject } from "../src/remotion/MotionAction";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { clipDirection } from "../src/lib/motion-direction";
@@ -96,3 +96,65 @@ assert.deepEqual(
   map,
 );
 assert.equal(motionAction("night", "แทนที่จะเปิดประตู"), undefined);
+
+// Compare the artwork alone. Changing the caption must not disguise a repeated icon.
+for (const [style, a, b] of [
+  [doodle, "ฝูงมดเดินตามกัน", "ลูกโป่งลอยขึ้น"],
+  [doodle, "ผสมสีบนจาน", "พับกระดาษเป็นลอน"],
+  [doodle, "วาดวงกลมด้วยเชือกได้ไหม", "เราจะวาดวงกลมได้ไหม"],
+  [shop, "มีสายชาร์จแต่ไม่มีหัวปลั๊ก", "แบตเตอรี่ใกล้หมด"],
+  [shop, "ขาตั้งปรับระดับได้", "มีแผ่นกรองฝุ่น"],
+  [shop, "เปิดฝาออก", "ลองรูดซิปกระเป๋า"],
+  [shop, "ปากกาหนัก 20 กรัม", "ถุงนี้หนัก 20 กรัม"],
+  ["clip-news-fast", "ปิดสะพานข้ามแม่น้ำ", "เปิดห้องสมุด"],
+  ["clip-news-fast", "รถไฟเปลี่ยนชานชาลา", "รับบริจาคสิ่งของ"],
+  ["clip-news-fast", "ทางเดินริมคลอง", "ขยายพื้นที่สีเขียว"],
+  ["clip-2d-chronicle-legend", "เผาเครื่องปั้นในเตาเผา", "จากทางเกวียนสู่ถนน"],
+  ["clip-2d-chronicle-legend", "เรือนริมน้ำ", "ตลาดน้ำเก่า"],
+  ["clip-2d-chronicle-legend", "ประตูเมืองยามเช้า", "แพไม้กลางน้ำ"],
+]) {
+  const last = frame(style, a, 0.81);
+  assert.ok(!last.pixels.equals(frame(style, b, 0.81).pixels), a + " repeats " + b);
+  assert.ok(!last.pixels.equals(frame(style, a, 0.16).pixels), a + " is static");
+  assert.equal(last.words, a.replace(/\s/g, ""));
+  assert.ok(last.pixels.equals(frame(style, a, 0.81).pixels));
+}
+console.log("PASS subject-specific art, visible motion and verbatim captions");
+const news = "clip-news-fast";
+for (const [sentence, fact] of [
+  ["เปิดลงทะเบียนอีก 30 นาที", "30 นาที"],
+  ["ปากกาด้ามนี้หนัก 12 กรัม", "12 กรัม"],
+]) {
+  const config = planMotionSceneForWindow({
+    themeId: "apple-bento-glass",
+    templateId: "bento.glass-metrics",
+    spokenText: sentence,
+    windowIndex: 1,
+    totalWindows: 3,
+    brandCi: clipDirection({ styleSlug: news, fontFamily: "Thonburi" }),
+  });
+  const canvas = createCanvas(375, 667);
+  const lines: string[] = [];
+  canvas.getContext("2d").fillText = (line) => {
+    lines.push(line);
+  };
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, 0.7);
+  assert.ok(
+    lines.some((line) => line.includes(fact)),
+    JSON.stringify(lines),
+  );
+}
+const park = frame(news, "เพิ่มพื้นที่สีเขียว 15%", 0.75).pixels;
+let green = 0;
+for (let i = 0; i < park.length; i += 4) if (park[i + 1] > park[i] + 20 && park[i + 1] > park[i + 2] + 10) green++;
+assert.ok(green > 500, "missing green canopy");
+
+assert.equal(motionSubject("product", "มีสายชาร์จแต่ไม่มีหัวปลั๊ก"), "cable");
+assert.equal(motionSubject("product", "ไม่มีสายชาร์จ"), undefined);
+assert.equal(motionSubject("illustrated", "หมดงานวันนี้"), undefined);
+assert.equal(motionSubject("editorial", "สะพานฟัน"), undefined);
+assert.equal(motionAction("archive", "ประตูเมืองยังไม่เปิด"), undefined);
+assert.equal(motionAction("product", "ห้ามเปิดฝาขวด"), undefined);
+assert.equal(motionAction("product", "ขาตั้งปรับไม่ได้"), undefined);
+assert.equal(motionAction("product", "เปิดซิปกระเป๋า"), "unzip");
+console.log("PASS colour meaning, quantities, negative scope and ambiguous nouns");

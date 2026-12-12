@@ -229,7 +229,7 @@ export function computeMotionWindowCacheKey(args: {
     .update(
       canonicalJsonForHash({
         // Identical script props now render content-specific illustrations.
-        version: "motion-hybrid-v4",
+        version: "motion-hybrid-v5",
         motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,

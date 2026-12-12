@@ -1,4 +1,4 @@
-import { motionAction, paintAction } from "./MotionAction";
+import { motionAction, motionSubject, paintAction } from "./MotionAction";
 import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
 
@@ -144,7 +144,10 @@ export function paintClipMotionArt(
   const full = props.subtitle?.trim();
   const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
   const automatic = full && labels.every(value => !value || full.includes(value));
-  const action = automatic && motionAction(direction, full);
+  const action = automatic && (motionAction(direction, full) ?? motionSubject(direction, full));
+  // Reference colours apply to the subject, without changing the clip's ink,
+  // background or explicitly locked palette.
+  const subjectColor = action === "park" && brand.followFootage ? blend("#36865B", paper, .12) : primary;
   if (overFootage && automatic && full && footage && direction !== "illustrated" && direction !== "archive") {
     // Leave the upper part of the photograph clear. Ink and lighting belong
     // to the edit, while the photographic detail stays in the media layer.
@@ -212,7 +215,7 @@ export function paintClipMotionArt(
       ctx.translate(270, mid - 9);
       ctx.scale(.42, .42);
       ctx.translate(-270, -342);
-      paintAction(ctx, action, p, {paper: shade, primary: highlight, accent, ink: "#FFFFFF"}, full);
+      paintAction(ctx, action, p, {paper: shade, primary: action === "park" ? subjectColor : highlight, accent, ink: "#FFFFFF"}, full);
     } else {
       // Quiet emphasis for an unsupported sentence. Avoid invented charts,
       // badges or an unrelated generic character on a real shot.
@@ -272,7 +275,7 @@ export function paintClipMotionArt(
       ctx.scale(.76, .76);
       ctx.translate(-270, -345);
     }
-    const focus = paintAction(ctx, action, p, {paper, primary, accent, ink}, full, sequence);
+    const focus = paintAction(ctx, action, p, {paper, primary: subjectColor, accent, ink}, full, sequence);
     ctx.restore();
     if (guided && focus) {
       ctx.translate(98, 418);
@@ -545,7 +548,7 @@ export function paintClipMotionArt(
     // every label. Keep a separate path for an explicitly authored comparison.
     const reveal = rise(0);
     ctx.globalAlpha = .35 + .65 * reveal;
-    label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, 3);
+    label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
     return;
   }
   if (/versus|before-after|pricing-verdict/.test(template) && props.leftText && props.rightText
