@@ -20,6 +20,7 @@ export function clipDirection(input: {
   text?: string;
   fontFamily?: string;
   motionThemeId?: string;
+  lockPalette?: boolean;
 }): MotionBrandCi | undefined {
   const pack = isActiveStylePackId(input.templateId) ? stylePack(input.templateId) : null;
   const id = input.styleSlug || pack?.id || "";
@@ -44,7 +45,7 @@ export function clipDirection(input: {
   const chosen = input.palette?.length ? input.palette : pack?.palette ?? base;
   const colors = base.map((c, i) => /^#[a-f0-9]{6}$/iu.test(chosen[i] ?? "") ? chosen[i] : c);
   return normalizeMotionBrandCi({
-    direction, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
+    direction, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
     fontFamily: input.fontFamily || "Kanit",
   });
 }

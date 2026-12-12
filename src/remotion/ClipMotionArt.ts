@@ -1,3 +1,4 @@
+import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
 
 type Context = CanvasRenderingContext2D;
@@ -15,12 +16,30 @@ export function paintClipMotionArt(
   ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
   label: (text: string, y: number, size: number, ink: string, lines: number) => void,
 ) {
-  const { direction, backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
+  const { direction, footage } = brand;
+  let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
+  let movement = 0;
+  if (footage) {
+    const { before, after } = footage;
+    const t = p * p * (3 - 2 * p);
+    const tint = blend(before.color, after.color, t);
+    // Keep the same ink polarity through the cut. Don't turn a dark story
+    // into a bright card or mute type against a midtone source.
+    const weight = direction === "night" ? .29 : .44;
+    const ink = inkFor(paper);
+    for (let w = weight; w >= .02; w -= .02) {
+      const tinted = blend(paper, tint, w);
+      if (inkFor(tinted) === ink) { paper = tinted; break; }
+    }
+    primary = blend(primary,tint,.14);
+    accent = blend(accent,tint,.1);
+    movement = before.movement * (1-t) + after.movement * t;
+  }
   const ink = inkFor(paper);
   const dark = ink === "#FFFFFF";
   const night = direction === "night";
   const rise = (delay: number) => 1 - (1 - Math.min(1, Math.max(0, (p - delay) * (night ? 3 : 5)))) ** 3;
-  const sway = Math.sin(p * Math.PI * 2);
+  const sway = Math.sin(p * Math.PI * 2) * (footage ? .55 + movement * .65 : 1);
   const text = [props.title, props.subtitle, ...props.items ?? []].join(" ");
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, 540, 960);
@@ -51,6 +70,16 @@ export function paintClipMotionArt(
     gradient.addColorStop(1, color.slice(0, 7) + "00");
     ctx.fillStyle = gradient;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  if (footage) {
+    // Stable grain follows the neighboring detail level without frame flicker.
+    const grain = (footage.before.texture + footage.after.texture) / 2;
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = .065 * grain;
+    for (let i = 1; i <= 1300; i++) {
+      ctx.fillRect((i * 347 + i*i*17) % 541, (i * 829 + i*i*31) % 967, 1.4, 1.4);
+    }
+    ctx.globalAlpha = 1;
   }
   ctx.save();
   const steps = props.items ?? [];

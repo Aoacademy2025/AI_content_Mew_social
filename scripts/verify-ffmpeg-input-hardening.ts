@@ -1291,6 +1291,8 @@ type RenderReplay = RouteModule & { enqueued: Array<Record<string, unknown>>; re
 async function loadRenderRoute(): Promise<RenderReplay> {
   const ts = (await import("typescript")).default;
   const real: Record<string, unknown> = {
+    "@/lib/motion-frames": await import("../src/lib/motion-frames"),
+    "@/lib/motion-frames.server": await import("../src/lib/motion-frames.server"),
     "@/lib/render-input-guard": await import("../src/lib/render-input-guard"),
     "@/lib/external-media.server": await import("../src/lib/external-media.server"),
     "@/lib/broll-coverage": await import("../src/lib/broll-coverage"),

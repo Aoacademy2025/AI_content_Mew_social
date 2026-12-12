@@ -1433,6 +1433,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       styleSlug: applied?.recipe.kind === "clip_style" ? applied.itemSlug : undefined,
       templateId: input.templateSnapshot?.id ?? input.templateId,
       palette: motionPalette,
+      lockPalette: Boolean(applied?.useBrandColorsOverride || (input.brandPalette?.length && motionRecipe?.kind !== "clip_style")),
       fontFamily: fontFamily ?? (motionRecipe?.kind === "clip_style" ? motionRecipe.subtitle.fontFamily : undefined),
       text,
       motionThemeId,

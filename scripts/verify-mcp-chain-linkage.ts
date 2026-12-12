@@ -214,6 +214,10 @@ async function main() {
     // PR-0b media guard. Every path here stops at the @remotion/renderer sentinel, which the
     // route loads before it resolves any media, so none of these may be reached. They throw
     // (not refuse) so a reordered route fails loudly instead of answering a quiet 422.
+    if (specifier === "@/lib/motion-frames" || specifier === "@/lib/motion-frames.server") {
+      const unreachable = () => { throw new Error("linkage-test: frame sampling must not be reached"); };
+      return { matchMotionFrames: unreachable, readMotionFrames: unreachable };
+    }
     if (specifier === "@/lib/render-input-guard") {
       const unreachable = (name: string) => async () => { throw new Error(`linkage-test: ${name} must not be reached`); };
       return {

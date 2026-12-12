@@ -15,6 +15,7 @@
 
 export const MOTION_URI_PREFIX = "motion://";
 
+import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
 import { cardCutBoundaries } from "./tts-timing";
 
@@ -86,6 +87,9 @@ const DIRECTIONS = ["night", "wellness", "illustrated", "archive", "editorial", 
 export type MotionBrandCi = {
   /** Frozen on newly planned inserts only. Legacy configs keep their original theme. */
   direction?: typeof DIRECTIONS[number];
+  /** New directed inserts opt in. An explicitly chosen brand stays fixed. */
+  followFootage?: true;
+  footage?: Footage;
   /** Primary brand color (e.g. character scarf, primary stroke/fill accent, main CTA button). */
   primaryColor: string;
   /** Secondary highlight color (e.g. karaoke word highlight, price tag, active badge). */
@@ -843,7 +847,13 @@ export function normalizeMotionBrandCi(
     : defaults.backgroundColor;
   const fontFamily = cleanShortString(obj.fontFamily, 60) ?? defaults.fontFamily;
   const direction = DIRECTIONS.find(value => value === obj.direction);
-  return { primaryColor, accentColor, backgroundColor, fontFamily, ...(direction ? { direction } : {}) };
+  return {
+    primaryColor, accentColor, backgroundColor, fontFamily, ...(direction ? { direction } : {}),
+    ...(direction && obj.followFootage === true ? {
+      followFootage: true as const,
+      ...(validFootage(obj.footage) ? { footage: obj.footage } : {}),
+    } : {}),
+  };
 }
 
 /** Derive MotionBrandCi automatically from a Brand Profile / StylePack palette & font. */
