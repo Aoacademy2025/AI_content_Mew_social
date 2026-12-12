@@ -417,7 +417,13 @@ function truncateAtWordBoundary(value: string, maxChars: number): string {
     if (end > maxChars * 2) break;
     const prefix = value.slice(0, end);
     if (Array.from(prefix).length > maxChars) break;
-    if (!segment.trim() || THAI_COMBINING_OR_REPEAT_RE.test(value.slice(end))) continue;
+    if (!segment.trim()) {
+      // Prefer an existing phrase break over borrowing a word from the next
+      // line. Retain the previous minimum so a short opening label can grow.
+      if (Array.from(best).length >= Math.floor(maxChars * 0.55)) clause = best;
+      continue;
+    }
+    if (THAI_COMBINING_OR_REPEAT_RE.test(value.slice(end))) continue;
     if (spans.some(span => end > span.start && end < span.end)) continue;
     if (CONNECTOR.test(segment)) {
       if (!/^(?:กับ|ของ|ที่|ใน|จาก)$/u.test(segment)) clause = best;
