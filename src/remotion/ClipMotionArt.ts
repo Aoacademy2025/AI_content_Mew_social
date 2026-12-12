@@ -1,3 +1,4 @@
+import { motionAction, paintAction } from "./MotionAction";
 import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
 
@@ -15,6 +16,7 @@ export function inkFor(hex: string) {
 export function paintClipMotionArt(
   ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
   label: (text: string, y: number, size: number, ink: string, lines: number) => void,
+  suppressTopHeader = false,
 ) {
   const { direction, footage } = brand;
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
@@ -82,6 +84,36 @@ export function paintClipMotionArt(
     ctx.globalAlpha = 1;
   }
   ctx.save();
+  const full = props.subtitle?.trim();
+  const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
+  const automatic = full && labels.every(value => !value || full.includes(value));
+  const action = automatic && motionAction(direction, full);
+  if (action && full) {
+    // Only step through an explicit three-part instruction. Thai spaces
+    // alone don't establish that three phrases are separate stages.
+    const stages = full.split(/\s+/);
+    const sequence = stages.length === 3 && (
+      (action === "sow" && /เตรียมดิน/.test(stages[0]) && /เมล็ด/.test(stages[1]) && /กลบ/.test(stages[2])) ||
+      (action === "fold-unfold" && /รีดสัน/.test(stages[1]) && /กางออก|คลี่ออก/.test(stages[2])) ||
+      (action === "map" && /ทิศเหนือ/.test(stages[1]) && /ลากเส้น/.test(stages[2]))
+    );
+    if (suppressTopHeader) {
+      ctx.translate(270, 548);
+      ctx.scale(.7, .7);
+      ctx.translate(-270, -548);
+    }
+    paintAction(ctx, action, p, {paper, primary, accent, ink}, full, sequence);
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    if (sequence) {
+      const i = p < .29 ? 0 : p < .62 ? 1 : 2;
+      label(stages[i], 614, 41, ink, 2);
+      for (let step = 0; step < 3; step++) {
+        line(step === i ? primary : ink + "36", 5, 207 + step * 45, 670, 240 + step * 45, 670);
+      }
+    } else label(full, 619, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    return;
+  }
   const steps = props.items ?? [];
   if (direction === "illustrated" && /checklist|progression|flow-diagram/.test(template)
       && steps.length >= 2 && !/\d/.test(text)
@@ -340,9 +372,6 @@ export function paintClipMotionArt(
   // Keep the headline and caption zones clear. Numbers are typeset verbatim,
   // never converted into a percentage or an invented scale.
   ctx.textBaseline = "middle";
-  const full = props.subtitle?.trim();
-  const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
-  const automatic = full && labels.every(value => !value || full.includes(value));
   if (automatic && (/\d/.test(full) || !props.items?.length)) {
     // Short titles and extracted list items can drop a unit, a second price or
     // the end of a Thai compound. Prefer the intact sentence when it covers

@@ -1361,7 +1361,9 @@ export function planMotionSceneForWindow(input: {
           : sampleProps.rightText);
 
   // Synthesize topic-derived subtitle instead of hardcoded internal repo file paths
-  const cleanSpokenSubtitle = trimPhraseAtWordBoundary(stripLeadingConjunction(text), 46);
+  // Directed illustrations read the subtitle as a sentence. Removing ทำไม
+  // or แทนที่จะ can turn a question or a rejected action into an instruction.
+  const cleanSpokenSubtitle = trimPhraseAtWordBoundary(input.brandCi?.direction ? text : stripLeadingConjunction(text), 46);
   const props = normalizeMotionSceneProps(
     {
       ...(scripted

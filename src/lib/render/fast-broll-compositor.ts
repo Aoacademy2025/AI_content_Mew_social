@@ -237,7 +237,8 @@ export function computeMotionWindowCacheKey(args: {
   return createHash("sha256")
     .update(
       canonicalJsonForHash({
-        version: "motion-hybrid-v1",
+        // Identical script props now render content-specific illustrations.
+        version: "motion-hybrid-v2",
         width: args.width,
         height: args.height,
         fps: args.fps,
