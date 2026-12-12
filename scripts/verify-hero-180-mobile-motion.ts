@@ -34,3 +34,9 @@ for (const id of ["doodle.hook-character","doodle.step-checklist","doodle.flow-d
   inspect(id,"ร้านกาแฟเล็ก ๆ ที่ยังคั่วเมล็ดกาแฟเองทุกเช้า",[]);
 }
 console.log("PASS 18 phone fixtures, unique script copy, phone size, safe area and immutable inputs");
+const sample = planMotionSceneForWindow({themeId:"apple-bento-glass",templateId:"bento.glass-metrics",spokenText:"หนึ่งรอบใช้เวลา 45 วินาที",windowIndex:1,totalWindows:3});
+const canvas = createCanvas(375,667);
+const lines: string[] = [];
+canvas.getContext("2d").fillText = line => {lines.push(line);};
+paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,sample,.85);
+assert.equal(lines.join("").split("วินาที").length,2);

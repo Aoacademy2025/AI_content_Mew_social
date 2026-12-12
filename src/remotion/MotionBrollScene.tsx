@@ -689,7 +689,9 @@ export function paintMotionBrollCanvas(
       paper ? "center" : "left", ink, maxLines, 1.32);
     const start = titleY + titleHeight + 54;
     const bottom = 672;
-    const rows = [...(badge ? [badge] : []), ...facts];
+    // A standalone unit left behind by phrase extraction is already in the badge.
+    const unit = badge.replace(/^[\d,.\s]+/, "").trim();
+    const rows = [...(badge ? [badge] : []), ...facts.filter(line => !unit || key(line) !== key(unit))];
     const count = Math.min(3, rows.length);
     // Four or more details use successive pages instead of smaller text.
     const pages = Math.ceil(rows.length / Math.max(1, count));
