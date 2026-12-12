@@ -118,7 +118,13 @@ export function StagedBrollPreview({
     return (
       <>
         {backdrop && matched && (
-          <MotionBackdropLayer backdrop={backdrop} progress={progress} previewFps={matched.fps} />
+          <MotionBackdropLayer
+            backdrop={backdrop}
+            progress={progress}
+            previewFps={matched.fps}
+            offsetSec={offsetSec}
+            playing={playing}
+          />
         )}
         <canvas
           key={overlay.src}

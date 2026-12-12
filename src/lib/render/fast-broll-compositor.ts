@@ -229,7 +229,7 @@ export function computeMotionWindowCacheKey(args: {
     .update(
       canonicalJsonForHash({
         // Identical script props now render content-specific illustrations.
-        version: "motion-hybrid-v3",
+        version: "motion-hybrid-v4",
         motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,
@@ -438,11 +438,13 @@ export function applyPrerenderedMotionWindows(
     bgVideos: cfg.bgVideos.map((seg, idx) => {
       const resolved = resolvedByBgVideoIndex.get(idx);
       if (!resolved) return seg;
-      const { motionTemplate: _removedMotion, ...rest } = seg;
+      const { motionTemplate: _removedMotion, motionBackdrop, ...rest } = seg;
       void _removedMotion;
       return {
         ...rest,
         src: resolved.mp4Path,
+        // A presenter pre-render already contains its exact movement and grade.
+        ...(motionBackdrop?.presenterStartFrame !== undefined ? { timelineAligned: true } : {}),
         provider: "pexels" as const,
         stillImage: false,
         alreadyAnimatedStill: false,

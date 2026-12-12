@@ -161,6 +161,32 @@ export async function matchMotionFrames(rows: BrollVideo[], fps: number, transit
       touches(i) ? sample(i + 1, "start") : null,
     ]);
     if (!before && !after) continue;
+    // Only an uploaded presenter has an explicit source-time == timeline-time
+    // contract. Two trims of the same ordinary stock clip do not grant that.
+    const left = rows[first - 1],
+      right = rows[i + 1];
+    const frame = (t: number) => Math.round(t * fps);
+    // Leave room for an eight-frame dissolve and the decoder's two-frame EOF guard.
+    const continuous =
+      before &&
+      after &&
+      left.src === right.src &&
+      !/\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(left.src) &&
+      [left, right].every(
+        (v) =>
+          v.timelineAligned === true &&
+          !isStillBroll(v) &&
+          v.fit !== "contain" &&
+          (v.playbackRate ?? 1) === 1 &&
+          !v.freezeAtEndFrames &&
+          frame(v.clipOffset ?? 0) === frame(v.start) &&
+          typeof v.clipDuration === "number" &&
+          Number.isFinite(v.clipDuration) &&
+          frame(v.clipDuration) >= frame(right.start) + 10,
+      ) &&
+      frame(left.end) === frame(rows[first].start) &&
+      indices.length === i - first + 1 &&
+      indices.every((j) => frame(rows[j].end) === frame(rows[j + 1].start));
     const boundary = (at: number): FrameStyle => {
       if (!before || !after) return (before ?? after)!;
       const fraction = (at - rows[first].start) / (rows[i].end - rows[first].start);
@@ -176,15 +202,15 @@ export async function matchMotionFrames(rows: BrollVideo[], fps: number, transit
       const footage = { before: boundary(rows[j].start), after: boundary(rows[j].end) };
       const card = rows[j].motionTemplate!;
       out[j] = { ...out[j], motionTemplate: { ...card, brandCi: { ...card.brandCi, footage } } };
-      // Use the actual sampled in-trim frames. Never play through an edit,
-      // restore a hidden shot or enlarge a deliberately letterboxed source.
+      // Without continuous presenter footage keep the original single-insert
+      // treatment and hold only the two verified samples.
       const direction = card.brandCi!.direction;
       if (
-        first === i &&
+        (first === i || continuous) &&
         before &&
         after &&
-        rows[j - 1].fit !== "contain" &&
-        rows[j + 1].fit !== "contain" &&
+        left.fit !== "contain" &&
+        right.fit !== "contain" &&
         (direction === "night" || direction === "wellness" || direction === "product" || direction === "editorial") &&
         !card.hyperframeCode &&
         !card.props?.hyperframeCode
@@ -194,7 +220,11 @@ export async function matchMotionFrames(rows: BrollVideo[], fps: number, transit
           frame: edges.get(k)!,
           ungraded: rows[k].timelineAligned === true,
         });
-        out[j].motionBackdrop = { before: edge(j - 1), after: edge(j + 1) };
+        out[j].motionBackdrop = {
+          before: edge(first - 1),
+          after: edge(i + 1),
+          ...(continuous ? { presenterStartFrame: frame(rows[j].start) } : {}),
+        };
       }
     }
   }

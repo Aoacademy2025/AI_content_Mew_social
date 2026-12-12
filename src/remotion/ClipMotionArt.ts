@@ -75,24 +75,71 @@ export function paintClipMotionArt(
     ctx.fillStyle = gradient;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
-  function presenter(standing = false) {
-    if (standing) {
-      // Plant the feet while the arm gestures toward the current action.
-      line(ink, 7, -34, 127, -23, 127, -12, 71, 15, 126, 30, 126);
-    } else line(ink, 8, -56, 125, -12, 71, 39, 120, 55, 119);
-    line(ink, 8, -12, 71, -5, -6);
-    line(ink, 7, -7, 14, -58, 40, -37, 69);
-    line(ink, 7, -5, 14, 54, 34, 96 + 7 * sway, -8 - rise(.04) * 34);
-    dot(-5, -55, 58, ink);
-    dot(-5, -55, 51, paper);
-    for (const x of [2, 27]) dot(x, -61, 4, ink);
-    line(ink, 4, 5, -43, 17, -38, 29, -44);
-    if (standing) {
-      line(ink, 20, -25, 0, 12, 0);
-      line(ink, 15, -9, 6, -5, 38);
-      line(primary, 9, -9, 6, -5, 36);
+  function presenter(focus?: {x:number; y:number}) {
+    // The hand points along the ray to the moving subject. Bend the elbow
+    // instead of scaling the limb as the target crosses the drawing.
+    const reach = rise(.015) * (focus ? 1 - rise(.86) : 1);
+    const angle = focus ? Math.atan2(focus.y - 428, focus.x - 98) : -.56;
+    const point = angle * reach + .84 * (1 - reach);
+    const bend = .88 - .49 * reach + .08 * Math.cos(p * 4 * Math.PI);
+    const lean = focus ? Math.sin(angle) * reach : 0;
+    const dip = Math.max(0, .35 + lean) * (focus ? reach : 0);
+    const hipY = 71 + 17 * dip;
+    const neckX = -5 + 16 * lean, neckY = 14 * dip + 1.5 * sway;
+    if (focus) {
+      ctx.beginPath();
+      ctx.ellipse(-4, 129, 51, 6, 0, 0, Math.PI * 2);
+      ctx.fillStyle = ink + "24";
+      ctx.fill();
+      line(ink, 7, -34, 127, -23, 127, -16 + 14 * dip, 99, -12, hipY, 3 + 17 * dip, 99, 15, 126, 30, 126);
+    } else {
+      const step = Math.sin(p * Math.PI * 4);
+      for (const side of [-1, 1]) {
+        const knee = -8 + side * 28 * step;
+        const ankle = -12 + side * 51 * step;
+        const floor = 125 - Math.max(0, side * Math.cos(p * Math.PI * 4)) * 18;
+        line(ink, 8, -12, 71, knee + 9, 97, ankle, floor, ankle + 13, floor);
+      }
+    }
+    line(ink, 8, -12, hipY, neckX, neckY);
+    line(ink, 7, neckX, neckY + 14, -58 + 8 * sway, 40 + 16 * dip, -28, hipY);
+    const elbowX = neckX + 55 * Math.cos(point + bend);
+    const elbowY = neckY + 14 + 55 * Math.sin(point + bend);
+    const handX = elbowX + 55 * Math.cos(point - bend);
+    const handY = elbowY + 55 * Math.sin(point - bend);
+    line(ink, 7, neckX, neckY + 14, elbowX, elbowY, handX, handY);
+    if (focus) {
+      dot(handX, handY, 6, ink);
+      line(ink, 5, handX, handY, handX + 14 * Math.cos(point), handY + 14 * Math.sin(point));
+    }
+    ctx.save();
+    ctx.translate(neckX, neckY);
+    ctx.rotate(.36 * angle * reach + .04 * sway);
+    dot(0, -55, 58, ink);
+    dot(0, -55, 51, paper);
+    const blink = Math.abs(p - .74) < .018;
+    for (const x of [7, 32]) {
+      const y = -57 + 10 * Math.sin(angle);
+      if (blink) line(ink, 4, x-4,y,x+4,y);
+      else dot(x, y, 4, ink);
+    }
+    ctx.beginPath();
+    ctx.moveTo(9, -39);
+    ctx.quadraticCurveTo(21, -28 + 3*sway, 33, -40);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.restore();
+    ctx.save();
+    ctx.translate(neckX, neckY);
+    if (focus) {
+      const end = -2 + 6 * sway;
+      line(ink, 19, -21, 0, 18, 0);
+      line(ink, 15, -4, 6, end, 38);
+      line(primary, 9, -4, 6, end, 36);
     } else line(primary, 0, -19, 0, -68, 7, -101, -7 + 12 * sway, -94, 17, -65, 25, -9, 10);
-    line(primary, 15, -30, -1, 14, 0);
+    line(primary, 14, -20, 0, 17, 0);
+    ctx.restore();
   }
   const full = props.subtitle?.trim();
   const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
@@ -217,18 +264,21 @@ export function paintClipMotionArt(
     }
     if (direction === "illustrated") {
       for (let x = 15; x < 540; x += 25) for (let y = 12; y < 510; y += 25) dot(x, y, 1, ink + "16");
-      if (action !== "shadow") {
-        ctx.save();
-        ctx.translate(98, 418);
-        ctx.scale(.68, .68);
-        presenter(true);
-        ctx.restore();
-        ctx.translate(333, 369);
-        ctx.scale(.76, .76);
-        ctx.translate(-270, -345);
-      }
     }
-    paintAction(ctx, action, p, {paper, primary, accent, ink}, full, sequence);
+    const guided = direction === "illustrated" && action !== "shadow";
+    ctx.save();
+    if (guided) {
+      ctx.translate(333, 369);
+      ctx.scale(.76, .76);
+      ctx.translate(-270, -345);
+    }
+    const focus = paintAction(ctx, action, p, {paper, primary, accent, ink}, full, sequence);
+    ctx.restore();
+    if (guided && focus) {
+      ctx.translate(98, 418);
+      ctx.scale(.68, .68);
+      presenter({x:333 + .76*(focus.x-270),y:369 + .76*(focus.y-345)});
+    }
     ctx.restore();
     ctx.textBaseline = "middle";
     if (sequence) {

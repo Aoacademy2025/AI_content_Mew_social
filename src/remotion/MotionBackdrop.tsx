@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Freeze, Img, OffthreadVideo } from "remotion";
 import type { MotionBackdrop } from "./types";
 
@@ -12,18 +12,41 @@ function edgePose(p: number) {
 }
 
 // Don't flash the first (possibly trimmed out) frame while the preview seeks.
-function PausedVideo({ src, time, style }: { src: string; time: number; style: React.CSSProperties }) {
+function PreviewVideo({
+  src,
+  time,
+  playing = false,
+  style,
+}: {
+  src: string;
+  time: number;
+  playing?: boolean;
+  style: React.CSSProperties;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    const sync = () => {
+      if (Math.abs(video.currentTime - time) > (playing ? 0.085 : 0.001)) {
+        video.currentTime = time;
+      }
+      if (playing && video.paused) void video.play().catch(() => {});
+      if (!playing) video.pause();
+    };
+    if (video.readyState >= 1) sync();
+    else video.addEventListener("loadedmetadata", sync, { once: true });
+    return () => video.removeEventListener("loadedmetadata", sync);
+  }, [time, playing]);
   return (
     <video
+      ref={ref}
       muted
       playsInline
       preload="auto"
       src={src}
       style={{ ...style, visibility: ready ? "visible" : "hidden" }}
-      onLoadedMetadata={(e) => {
-        if (time > 0) e.currentTarget.currentTime = time;
-      }}
       onLoadedData={() => {
         if (time === 0) setReady(true);
       }}
@@ -36,11 +59,39 @@ export function MotionBackdropLayer({
   backdrop,
   progress,
   previewFps,
+  offsetSec = 0,
+  playing = false,
 }: {
   backdrop: MotionBackdrop;
   progress: number;
   previewFps?: number;
+  offsetSec?: number;
+  playing?: boolean;
 }) {
+  const start = backdrop.presenterStartFrame;
+  if (start !== undefined) {
+    const src = backdrop.before.src;
+    const style: React.CSSProperties = {
+      position: "absolute",
+      inset: 0,
+      width: "100%",
+      height: "100%",
+      objectFit: "cover",
+      pointerEvents: "none",
+    };
+    // Keep the source muted. The composition's existing voice track owns audio.
+    return previewFps ? (
+      <PreviewVideo
+        key={src + ":" + start}
+        src={src}
+        style={style}
+        playing={playing}
+        time={start / previewFps + offsetSec}
+      />
+    ) : (
+      <OffthreadVideo src={src} startFrom={start} muted style={style} />
+    );
+  }
   const { mix, zoom } = edgePose(progress);
   return (
     <div style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none" }}>
@@ -61,7 +112,7 @@ export function MotionBackdropLayer({
           return still ? (
             <img key={key} src={src} alt="" style={style} />
           ) : (
-            <PausedVideo key={key} style={style} src={src} time={frame / previewFps} />
+            <PreviewVideo key={key} style={style} src={src} time={frame / previewFps} />
           );
         if ((i === 0 && mix === 1) || (i === 1 && mix === 0)) return null;
         return still ? (

@@ -6,7 +6,8 @@ type Direction = MotionBrandCi["direction"];
 // Only animate an action stated in the local copy. Names, comparisons and
 // ambiguous or negative instructions retain the existing thematic illustration.
 export function motionAction(direction: Direction, text: string) {
-  if (/แทนที่จะ|ไม่|อย่า(?!ง)|ห้าม|ยังไม่ได้|ปฏิเสธ|ไร้|ถ้า|หรือ|ไหม|หรือเปล่า|\?|\b(no|not|never|without|don't)\b/i.test(text)) return;
+  if (/แทนที่จะ|ไม่|อย่า(?!ง)|ห้าม|ยังไม่ได้|ปฏิเสธ|ไร้|ถ้า|หรือ|ไหม|หรือเปล่า|\?|\b(no|not|never|without|don't)\b/i.test(text))
+    return;
   const phrase = text.replace(/ค่อย|ช้า\s*ๆ|\s|ๆ/gu, "");
   // Thai เปิด contains ปิด. A mixed command needs more than one action.
   if (/เปิด/.test(phrase) && /(?<!เ)ปิด/.test(phrase)) return;
@@ -52,6 +53,7 @@ function ease(p: number, start: number, end: number) {
 
 // All coordinates are design pixels. Evaluate each pose directly at the
 // requested frame, including particles, so scrubbing and offline rendering agree.
+// Illustrated actions return the point the guide follows in these same coordinates.
 export function paintAction(
   ctx: CanvasRenderingContext2D,
   action: Action,
@@ -311,6 +313,7 @@ export function paintAction(
       [302, 278],
       [411, 278],
     ];
+    let marker = { x: 104, y: 395 };
     let pos = phase(sequence ? 0.62 : 0.16, 0.94) * (route.length - 1);
     for (let i = 1; i < route.length; i++) {
       const [ax, ay] = route[i - 1],
@@ -321,6 +324,7 @@ export function paintAction(
           y = ay + (by - ay) * Math.min(1, pos);
         path(primary, 7, ax, ay, x, y);
         if (pos <= 1 || i === route.length - 1) {
+          marker = { x, y };
           oval(primary, x, y, 11);
           oval(paper, x, y, 5);
         }
@@ -337,7 +341,7 @@ export function paintAction(
     path(primary, 0, 0, -31, 11, 0, -11, 0);
     path(ink, 0, 0, 31, 11, 0, -11, 0);
     ctx.restore();
-    return;
+    return marker;
   }
   if (action === "hourglass") {
     const sand = mix(accent, "#F79722", 0.38);
@@ -353,7 +357,7 @@ export function paintAction(
     path(sand, 0, 187, 457, 270, 457 - mound, 353, 457);
     if (t < 1) path(sand, 3, 270, 330, 270, 457 - mound);
     for (let i = 0; i < 9 && t < 1; i++) oval(sand, 268 + (i % 5), 341 + (112 - mound) * ((i * 0.17 + p * 3) % 1), 2);
-    return;
+    return { x: 270, y: 260 + 134 * t };
   }
   if (action === "price") {
     const a = 0.48 * (1 - phase(0.05, 0.49)) - 0.14 * Math.sin(4 * pi * p) * (1 - p);
@@ -476,8 +480,9 @@ export function paintAction(
           paper,
         );
       }
+      return { x, y: tip };
     }
-    return;
+    return { x: 270, y: seedY };
   }
   if (action === "fold" || action === "fold-unfold") {
     const turn = phase(0.04, sequence ? 0.29 : 0.46) - (action === "fold-unfold" ? phase(0.64, 0.93) : 0);
@@ -501,7 +506,10 @@ export function paintAction(
     for (let y = 240; y < 466; y += 15) path(front ? primary : paper, 3, 270, y, 270, y + 6);
     const press = phase(sequence ? 0.3 : 0.46, 0.62);
     if (press > 0 && turn > 0.7) path(accent, 6, 270, 233, 270, 233 + 236 * press);
-    return;
+    // Follow the moving edge, slide down the crease, then follow the
+    // paper back open without snapping the guide back to the top.
+    const crease = ease(turn, 0.7, 1);
+    return { x: edge + (270 - edge) * crease, y: 233 - depth + 236 * press * (1 - phase(0.64, 0.94)) };
   }
   if (action === "draw") {
     const t = phase(0.07, 0.84),
@@ -526,7 +534,7 @@ export function paintAction(
     path("#F3C78C", 0, -10, -31, 0, -9, 10, -31);
     path(ink + "55", 3, 3, -119, 3, -35);
     ctx.restore();
-    return;
+    return { x, y };
   }
   if (action === "unbox" || action === "seal") {
     const t = action === "unbox" ? p : 1 - p;
@@ -595,7 +603,7 @@ export function paintAction(
     oval(paper, 245, 311, 82, 7);
     if (streamTop < 310 && streamEnd > 310) path(liquid, 10, 247, 298, 247, 320);
     path(ink + "5C", 4, 179, 333, 195, 445);
-    return;
+    return { x: 245, y: surface };
   }
   // Establish a horizon, then move the subject against slower distant
   // silhouettes. Keep sky and ground within the same palette as the clip.

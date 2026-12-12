@@ -44,7 +44,12 @@ export interface VideoCompositionProps {
 // ── Short Video types ──────────────────────────────────────────────────────
 
 export type MotionEdge = { src: string; frame: number; ungraded: boolean };
-export type MotionBackdrop = { before: MotionEdge; after: MotionEdge };
+export type MotionBackdrop = {
+  before: MotionEdge;
+  after: MotionEdge;
+  /** Absolute source frame for the first frame of this insert, only for continuous presenter video. */
+  presenterStartFrame?: number;
+};
 
 export interface BrollVideo {
   /** Render-only. Reconstructed from successfully sampled visible neighbors. */
