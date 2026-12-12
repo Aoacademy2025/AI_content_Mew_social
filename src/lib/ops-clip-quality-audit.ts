@@ -31,6 +31,7 @@ import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
 import {
   HEADLINE_HOOK_HALF_HEIGHT_PERCENT,
   HEADLINE_HOOK_SAFE_AREA_PERCENT,
+  MAX_HEADLINE_HOOK_CHARS,
   SUBTITLE_BAND_HALF_HEIGHT_PERCENT,
   headlineHookFontSizes,
 } from "./headline-hook";
@@ -58,7 +59,13 @@ export const AUDIT_SCORE_WEIGHTS = {
 export const CARD_FLASH_MIN_MS = 400;
 export const CARD_STALE_HOLD_MAX_MS = 4500;
 export const SUBTITLE_AUDIO_DRIFT_MAX_MS = 1500;
-export const HEADLINE_MAX_CHARS_LINT = 44;
+/**
+ * HERO-176: the product cap on save/export, not the 44-char auto cap. Auto headlines never pass
+ * 44 (HERO-159, guarded in verify-hero-157-159), so anything 45–64 here is text the creator typed
+ * and kept; only a headline past the save/export cap is a real defect. Readability of a long typed
+ * headline is still checked by `headline_exceeds_two_lines`.
+ */
+export const HEADLINE_MAX_CHARS_LINT = MAX_HEADLINE_HOOK_CHARS;
 export const HEADLINE_MAX_WRAPPED_LINES = 2;
 /** B-roll shot target at normal pacing. `brollPacingRangeSec` adjusts it per Style Pack pacing. */
 export const BROLL_PACING_MIN_SEC = 2.5;
@@ -2136,7 +2143,7 @@ export function deriveTopOptimizations(
     candidates.push({
       priority: "P1",
       pillar: "Thai Typography",
-      title: "Enforce 2-line / 44-char / safe-zone guardrails on HeadlineHook",
+      title: `Enforce 2-line / ${HEADLINE_MAX_CHARS_LINT}-char / safe-zone guardrails on HeadlineHook`,
       evidence: `tooLong=${layer2.defectCounts.headline_too_long}, >2lines=${layer2.defectCounts.headline_exceeds_two_lines}, safeZone=${layer2.defectCounts.headline_safe_zone_overlap}.`,
       action: "Apply normalizeHeadlineHook and clampHeadlineHookCenterPercent consistently on all save/export boundaries.",
       weight: 72 + layer2.defectCounts.headline_safe_zone_overlap * 4,
