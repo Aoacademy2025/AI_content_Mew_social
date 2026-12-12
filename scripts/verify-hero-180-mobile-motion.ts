@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import { createCanvas } from "@napi-rs/canvas";
+import { motionTemplateEntry, planMotionSceneForWindow, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
+import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
+
+function inspect(id: MotionTemplateId, text: string, details: string[], badgeText?: string) {
+  const themeId = motionTemplateEntry(id).themeId;
+  const config = planMotionSceneForWindow({
+    themeId, templateId: id, windowIndex: 1, totalWindows: 4, spokenText: text,
+    propsOverride: { title: text, headerText: text, subtitle: text, items: [" " + text + " ", ...details], badgeText },
+  });
+  const saved = JSON.stringify(config);
+  const canvas = createCanvas(375, 667);
+  const ctx = canvas.getContext("2d");
+  const lines: {text:string; font:number; y:number}[] = [];
+  const draw = ctx.fillText.bind(ctx);
+  ctx.fillText = (line, x, y, max) => {
+    const {a, d, f} = ctx.getTransform();
+    lines.push({text:line.trim(),font: Number(ctx.font.match(/([.\d]+)px/)?.[1]) * a, y:y*d+f});
+    draw(line, x, y, max);
+  };
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, {suppressTopHeader:true});
+  assert.equal(JSON.stringify(config), saved);
+  const painted = lines.map(l=>l.text).join("").replace(/\s/g,"");
+  for (const phrase of [text,...details]) assert.equal(painted.split(phrase.replace(/\s/g,"")).length, 2, id+" "+painted);
+  for (const line of lines.filter(l=>/[ก-๙0-9]/.test(l.text))) {
+    assert.ok(line.font >= 15.9, JSON.stringify(line));
+    assert.ok(line.y > 190 && line.y < 483, JSON.stringify(line));
+  }
+}
+for (const id of ["doodle.hook-character","doodle.step-checklist","doodle.flow-diagram","doodle.three-cards-progression","bento.feature-matrix","bento.glass-metrics"] as const) {
+  inspect(id,"งาคั่ว",["บดละเอียด","หอมขึ้น"]);
+  inspect(id,"ส่วนแบ่งเพิ่มขึ้น",["เปรียบเทียบกับเดือนก่อน"],"35%");
+  inspect(id,"ร้านกาแฟเล็ก ๆ ที่ยังคั่วเมล็ดกาแฟเองทุกเช้า",[]);
+}
+console.log("PASS 18 phone fixtures, unique script copy, phone size, safe area and immutable inputs");
