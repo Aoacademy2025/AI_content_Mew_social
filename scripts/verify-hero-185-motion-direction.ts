@@ -60,3 +60,23 @@ for (const spokenText of ["ราคาเดิม 590 บาท เหลื�
   paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,config,.85);
   assert.equal(lines.join("").replace(/\s/g,""),spokenText.replace(/\s/g,""));
 }
+
+// Compare the illustrated area only. Changing the text alone is insufficient.
+function artwork(styleSlug:string, spokenText:string, checklist=false) {
+  const canvas = createCanvas(270,480);
+  const card = planMotionSceneForWindow({
+    themeId:checklist?"doodle-explainer":"apple-bento-glass",
+    templateId:checklist?"doodle.step-checklist":"bento.glass-metrics",
+    windowIndex:1,totalWindows:3,spokenText,brandCi:clipDirection({styleSlug}),
+  });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement,card,.67);
+  return Buffer.from(canvas.getContext("2d").getImageData(10,80,250,175).data);
+}
+for(const [slug, a, b] of [
+  ["clip-tiktok-affiliate-unboxing","ราคา 490 บาท","ในกล่องมีอะไรบ้าง"],
+  ["clip-tiktok-affiliate-unboxing","ชาร์จเต็มใน 2 ชั่วโมง","ขวด 450 มิลลิลิตร"],
+  ["clip-2d-chronicle-legend","สมุดที่หายไป","ชุมชนโบราณ"],
+  ["clip-news-fast","ฝนตกหนักในเขตเมือง","ตลาดเช้าในเมือง"],
+]) assert.ok(!artwork(slug,a).equals(artwork(slug,b)), slug + " repeated unrelated artwork");
+assert.ok(!artwork("clip-faceless-doodle-explainer","เตรียมดิน วางเมล็ด กลบดิน",true)
+  .equals(artwork("clip-faceless-doodle-explainer","เงายาวขึ้น")));

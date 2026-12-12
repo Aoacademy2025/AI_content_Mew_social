@@ -53,7 +53,49 @@ export function paintClipMotionArt(
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
   ctx.save();
-  if (night || direction === "archive") {
+  const steps = props.items ?? [];
+  if (direction === "illustrated" && /checklist|progression|flow-diagram/.test(template)
+      && steps.length >= 2 && !/\d/.test(text)
+      && props.title === steps[0] && steps.length <= 3) {
+    // Draw a notebook and reveal the actual steps in order. No red crosses
+    // or success marks that suggest the speaker has judged the outcome.
+    ctx.translate(270, 388);
+    ctx.rotate(-.035 * (1 - rise(0)));
+    ctx.fillStyle = primary;
+    ctx.fillRect(-210, -94, 433, 397);
+    ctx.fillStyle = paper;
+    ctx.fillRect(-217, -107, 432, 397);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-217, -107, 432, 397);
+    for (let x = -165; x <= 165; x += 55) line(ink, 8, x, -124, x, -91);
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    steps.forEach((item, i) => {
+      const enter = rise(.02 + i * .19);
+      const y = 374 + i * 112;
+      ctx.globalAlpha = enter;
+      line(ink + "35", 2, 86, y + 44, 452, y + 44);
+      line(primary, 6, 86, y + 44, 86 + 82 * enter, y + 44);
+      label(item, y + 9 * (1 - enter), 31, ink, 2);
+    });
+    return;
+  }
+  if (direction === "archive" && /บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(text)) {
+    glow(270, 357, 260, primary + "45");
+    ctx.translate(270, 355);
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.scale(side * (.35 + .65 * rise(0)), 1);
+      line(primary, 0, 0, -63, 165, -99, 165, 96, 0, 128);
+      line(accent, 0, 0, -71, 153, -113, 153, 84, 0, 121);
+      for (let i = 0; i < 6; i++) {
+        const y = -38 + i * 23;
+        line(inkFor(accent) + "70", 3, 19, y, 19 + 110 * rise(i * .06), y - 27 * rise(i * .06));
+      }
+      ctx.restore();
+    }
+  } else if (night || direction === "archive") {
     // Parallax, with the furthest layers barely moving. Leave the shadows intact.
     const light = night ? "#B1CDE7" : accent;
     const shadow = dark ? paper : ink;
@@ -190,13 +232,57 @@ export function paintClipMotionArt(
     }
   } else {
     glow(270, 345, 255, primary + "45");
-    if (direction === "product") {
-      ctx.translate(270, 350 + sway * 5);
+    ctx.save();
+    ctx.translate(270, 356 + 3 * sway);
+    if (/ราคา|บาท|ส่วนลด|ลดเหลือ/.test(text)) {
+      ctx.rotate(-.23 + .15 * rise(0));
+      line(primary, 0, -137, -72, 65, -72, 141, 0, 65, 72, -137, 72);
+      dot(82, 0, 14, paper);
+      line(accent, 4, 82, 0, 183, -102, 205, -92);
+      const mark = inkFor(primary);
+      for (let i = 0; i < 3; i++) line(mark, 9, -96, i * 27 - 28, -96 + (i ? 75 : 116) * rise(.07 * i), i * 27 - 28);
+    } else if (/ชาร์จ|แบตเตอรี่/.test(text)) {
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = ink;
+      ctx.beginPath();
+      ctx.roundRect(-121, -64, 231, 128, 15);
+      ctx.stroke();
+      line(ink, 14, 127, -18, 127, 18);
+      // A lightning bolt indicates charging without claiming a charge percentage.
+      ctx.scale(.85 + .15 * rise(.02), .85 + .15 * rise(.02));
+      line(primary, 0, 6, -51, -48, 8, -10, 8, -23, 53, 37, -12, 0, -12);
+    } else if (/แก้ว|มิลลิลิตร|ขวด|น้ำดื่ม/.test(text)) {
+      line(accent, 0, -79, -40 + 6 * sway, 79, -40 - 6 * sway, 58, 95, -58, 95);
+      line(ink, 7, -96, -104, -62, 108, 62, 108, 96, -104, -96, -104);
+      line(primary, 8, -68, -78, -49, 45);
+    } else if (/กรัม|น้ำหนัก|กิโล/.test(text)) {
+      line(primary, 0, -122, 99, -87, -38, 87, -38, 122, 99);
+      line(ink, 8, -119, -66, 119, -66);
+      dot(0, 28, 47, paper);
+      line(ink, 6, 0, 28, 22 * rise(.11), 1);
+      dot(0, 28, 6, ink);
+    } else if (/ฝน|พายุ/.test(text)) {
+      dot(-66, -39, 43, ink);
+      dot(0, -68, 63, ink);
+      dot(68, -42, 46, ink);
+      line(ink, 0, -66, -41, 68, -42, 68, 4, -66, 4);
+      for (let i = 0; i < 7; i++) {
+        const y = 23 + (i * 41 + p * 200) % 89;
+        line(accent, 6, -80 + i * 28, y, -87 + i * 28, y + 16);
+      }
+    } else if (/เวลา|นาที|ชั่วโมง|วินาที|นาฬิกา/.test(text)) {
+      dot(0, 0, 110, primary);
+      dot(0, 0, 100, paper);
+      for (let i = 0; i < 12; i++) dot(82 * Math.sin(i * Math.PI / 6), 82 * Math.cos(i * Math.PI / 6), 3, ink);
+      line(ink, 7, -33, -31, 0, 0, 68 * Math.cos(p * 4), 68 * Math.sin(p * 4));
+    } else if (direction === "product") {
+      ctx.translate(0, -5);
       line(primary, 0, -100, -57, 0, -108, 100, -57, 0, -5);
       line(accent, 0, -100, -48, -5, 2, -5, 119, -100, 65);
       line(primary, 0, 100, -48, 5, 2, 5, 119, 100, 65);
       line(paper, 9, -53, -81, 54, -30, 54, 10);
     } else if (/เมือง|ตึก|อาคาร|ตลาด|กรุงเทพ|city|town/i.test(text)) {
+      ctx.translate(-270, -356 - 3 * sway);
       for (let i = 0; i < 12; i++) {
         const h = (70 + (i * 113) % 145) * rise(i * .018);
         ctx.fillStyle = (i % 4 === 0 ? primary : ink) + "73";
@@ -207,7 +293,7 @@ export function paintClipMotionArt(
       }
     } else {
       // A restrained folding sheet for general editorial inserts.
-      ctx.translate(270, 352);
+
       ctx.rotate(-.08 + .08 * rise(0));
       ctx.fillStyle = primary;
       ctx.fillRect(-99, -98, 210, 213);
@@ -218,6 +304,7 @@ export function paintClipMotionArt(
       ctx.fillStyle = paper;
       for (let i = 0; i < 6; i++) ctx.fillRect(-89, i * 20 - 37, (i === 5 ? 81 : 163) * rise(.06 + .04 * i), 6);
     }
+    ctx.restore();
   }
   ctx.restore();
 
