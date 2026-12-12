@@ -13,6 +13,7 @@
  * uploads remain unchanged unless the creator explicitly chooses another tab.
  */
 
+import { directionForInsert } from "@/lib/motion-direction";
 import { useEffect, useRef, useState } from "react";
 import { emptyWindowHint, offWindowHint, pickTurnsWindowOn, seedSearchKeyword, windowSourceLabelOverride } from "@/lib/broll-window-ux";
 import {
@@ -428,7 +429,7 @@ export function BrollWindowInspector({
 
   function captionTextForSpan(targetSpan: { startMs: number; endMs: number } | null): string {
     if (!targetSpan) return "";
-    const caps = (ed.previewConfig as { captions?: Array<{ text?: string; startMs?: number; endMs?: number }> } | null)?.captions;
+    const caps = ed.captions;
     if (!Array.isArray(caps)) return "";
     return caps
       .filter((c) => typeof c.startMs === "number" && typeof c.endMs === "number" && c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
@@ -438,7 +439,7 @@ export function BrollWindowInspector({
   }
 
   function currentBrandCi() {
-    return {
+    return directionForInsert(ed.previewConfig, ed.activeTemplateId, ed.captions.map(c => c.text).join(" "), ed.cfg) ?? {
       primaryColor: ed.cfg.accentColor,
       accentColor: ed.cfg.textColor,
       fontFamily: ed.cfg.fontFamily,

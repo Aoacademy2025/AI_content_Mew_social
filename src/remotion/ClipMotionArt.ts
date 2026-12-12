@@ -1,0 +1,257 @@
+import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
+
+type Context = CanvasRenderingContext2D;
+
+// Pick the higher-contrast ink even with a custom, mid-tone brand surface.
+export function inkFor(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  });
+  return r * .2126 + g * .7152 + b * .0722 > .179 ? "#000000" : "#FFFFFF";
+}
+
+export function paintClipMotionArt(
+  ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
+  label: (text: string, y: number, size: number, ink: string, lines: number) => void,
+) {
+  const { direction, backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
+  const ink = inkFor(paper);
+  const dark = ink === "#FFFFFF";
+  const night = direction === "night";
+  const rise = (delay: number) => 1 - (1 - Math.min(1, Math.max(0, (p - delay) * (night ? 3 : 5)))) ** 3;
+  const sway = Math.sin(p * Math.PI * 2);
+  const text = [props.title, props.subtitle, ...props.items ?? []].join(" ");
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, 540, 960);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  function dot(x: number, y: number, r: number, color: string) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  function line(color: string, width: number, ...points: number[]) {
+    ctx.beginPath();
+    ctx.moveTo(points[0], points[1]);
+    for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+    if (width) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+  function glow(x: number, y: number, r: number, color: string) {
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, r);
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(1, color.slice(0, 7) + "00");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.save();
+  if (night || direction === "archive") {
+    // Parallax, with the furthest layers barely moving. Leave the shadows intact.
+    const light = night ? "#B1CDE7" : accent;
+    const shadow = dark ? paper : ink;
+    glow(335, 325, 330, light + "54");
+    dot(337 - p * 6, 307 - 11 * p, 54, light + "DF");
+    for (let i = 0; i < 3; i++) {
+      ctx.save();
+      ctx.translate((p - .5) * (i + 1) * 12, 0);
+      ctx.fillStyle = shadow + ["5A", "9A", "EF"][i];
+      ctx.beginPath();
+      ctx.moveTo(-50, 535);
+      for (let x = -50; x < 600; x += 5) {
+        ctx.lineTo(x, 335 + i * 62 + 34 * Math.sin(x / 89 + i * 2) + Math.sin(x) * 3);
+      }
+      ctx.lineTo(600, 535);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (/บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(text)) {
+      ctx.fillStyle = shadow;
+      ctx.fillRect(170, 383, 190, 94);
+      line(shadow, 0, 130, 401, 185, 365, 245, 309, 300, 364, 403, 404);
+      line(light + "77", 2, 245, 309, 300, 364, 403, 404);
+      line(shadow, 5, 315, 364, 315, 330);
+      glow(292, 423, 69 + 4 * sway, accent + "55");
+      ctx.fillStyle = accent;
+      ctx.globalAlpha = .42 + .52 * rise(.18);
+      for (let i = 0; i < 4; i++) ctx.fillRect(276 + (i % 2) * 14, 402 + Math.floor(i / 2) * 19, 11, 16);
+      ctx.globalAlpha = 1;
+    }
+    if (!night && /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text)) {
+      // River, longboat and sail, kept separate from the nocturnal forest.
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 415, 540, 120);
+      ctx.save();
+      ctx.translate(219 + p * 78, 410 + sway * 2);
+      line(accent, 0, -86, -16, -54, -7, 62, -7, 95, -28, 66, 4, -48, 4);
+      line(accent, 3, 0, -6, 0, -117);
+      line(primary, 0, -6, -111, -69, -24, -6, -15);
+      line(accent, 0, 5, -103, 51, -26, 5, -16);
+      ctx.restore();
+      for (let i = 0; i < 52; i++) {
+        const x = (i * 137 + sway * 7) % 540;
+        const y = 426 + i * 43 % 88;
+        line(accent + "66", 1, x, y, x + (i % 6) * 11, y);
+      }
+    }
+    if (night) for (let i = 0; i < 18; i++) {
+      const x = (i % 2 ? 540 : 0) + (i % 2 ? -1 : 1) * ((i * 29) % 125) + p * 17;
+      const y = 140 + i * 17;
+      line(shadow, 7, x, 510, x - 9, y + 62, x, y);
+      line(shadow, 3, x - 9, y + 96, x + 22, y + 46, x + 21, y + 20);
+      line(shadow, 3, x - 7, y + 72, x - 27, y + 46, x - 40, y + 20);
+    }
+    for (let i = 0; i < 40; i++) dot((i * 139 + p * 24) % 540, 150 + i * 83 % 345 - p * 15, i % 3 + .3, accent + "66");
+    const fog = ctx.createLinearGradient(0, 440, 0, 536);
+    fog.addColorStop(0, paper + "00");
+    fog.addColorStop(1, paper);
+    ctx.fillStyle = fog;
+    ctx.fillRect(0, 440, 540, 520);
+  } else if (direction === "wellness") {
+    glow(270, 320, 295, primary + "38");
+    const breathe = 1 - Math.cos(2 * Math.PI * p);
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.arc(270, 356, 96 + i * 19 + breathe * 7, 0, Math.PI * 2);
+      ctx.strokeStyle = primary + "45";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    dot(270, 356, 92 + 5 * breathe, primary);
+    ctx.fillStyle = inkFor(primary);
+    ctx.globalAlpha = .84;
+    ctx.beginPath();
+    if (/นอน|พักผ่อน|sleep/i.test(text)) {
+      ctx.arc(270, 353, 53, .09 * Math.PI, 1.41 * Math.PI);
+      ctx.bezierCurveTo(231, 361, 273, 391, 321, 368);
+    } else {
+      ctx.moveTo(270, 405);
+      ctx.bezierCurveTo(129, 305, 250, 283, 270, 337);
+      ctx.bezierCurveTo(290, 283, 411, 305, 270, 405);
+    }
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(270 + side * 285, 514);
+      ctx.scale(-side, 1);
+      ctx.rotate(sway * .035 * side);
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(90, -66, 89, -214);
+      ctx.stroke();
+      for (let j = 1; j <= 6; j++) {
+        const t = j / 7;
+        ctx.fillStyle = primary + (j % 2 ? "90" : "50");
+        ctx.beginPath();
+        ctx.ellipse(90 * t * (2 - t) + (j % 2 ? 18 : -18), -132 * t - 82 * t * t - 24, 13, 35, j % 2 ? .85 : -.58, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  } else if (direction === "illustrated") {
+    for (let x = 15; x < 540; x += 25) for (let y = 12; y < 510; y += 25) dot(x, y, 1, ink + "16");
+    ctx.translate(251, 351 + 4 * sway);
+    line(ink, 8, -56, 125, -12, 71, 39, 120, 55, 119);
+    line(ink, 8, -12, 71, -5, -6);
+    line(ink, 7, -7, 14, -58, 40, -37, 69);
+    line(ink, 7, -5, 14, 54, 34, 96 + 7 * sway, -8 - rise(.04) * 34);
+    dot(-5, -55, 58, ink);
+    dot(-5, -55, 51, paper);
+    for (const x of [2, 27]) dot(x, -61, 4, ink);
+    line(ink, 4, 5, -43, 17, -38, 29, -44);
+    line(primary, 0, -19, 0, -68, 7, -101, -7 + 12 * sway, -94, 17, -65, 25, -9, 10);
+    line(primary, 15, -30, -1, 14, 0);
+    ctx.translate(102, -87);
+    ctx.scale(rise(.06), rise(.06));
+    dot(0, 0, 27, accent);
+    const mark = inkFor(accent);
+    if (/เวลา|นาที|วินาที|ชั่วโมง/.test(text)) {
+      line(mark, 3, 0, -17, 0, 0, 15 * Math.cos(p * 6), 15 * Math.sin(p * 6));
+    } else if (/วาด|วงกลม/.test(text)) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 15, 0, Math.PI * 2 * rise(.15));
+      ctx.strokeStyle = mark;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    } else line(mark, 4, -7, -1, 0, 7, 9, -4);
+    for (let i = 0; i < 7; i++) {
+      ctx.rotate(Math.PI / 4);
+      line(primary, 4, 0, 39, 0, 48 + 3 * sway);
+    }
+  } else {
+    glow(270, 345, 255, primary + "45");
+    if (direction === "product") {
+      ctx.translate(270, 350 + sway * 5);
+      line(primary, 0, -100, -57, 0, -108, 100, -57, 0, -5);
+      line(accent, 0, -100, -48, -5, 2, -5, 119, -100, 65);
+      line(primary, 0, 100, -48, 5, 2, 5, 119, 100, 65);
+      line(paper, 9, -53, -81, 54, -30, 54, 10);
+    } else if (/เมือง|ตึก|อาคาร|ตลาด|กรุงเทพ|city|town/i.test(text)) {
+      for (let i = 0; i < 12; i++) {
+        const h = (70 + (i * 113) % 145) * rise(i * .018);
+        ctx.fillStyle = (i % 4 === 0 ? primary : ink) + "73";
+        const x = 38 + i * 39 - p * 9;
+        ctx.fillRect(x, 469 - h, 34, h);
+        ctx.fillStyle = paper;
+        for (let y = 480 - h; y < 454; y += 16) ctx.fillRect(x + 8, y, 17, 5);
+      }
+    } else {
+      // A restrained folding sheet for general editorial inserts.
+      ctx.translate(270, 352);
+      ctx.rotate(-.08 + .08 * rise(0));
+      ctx.fillStyle = primary;
+      ctx.fillRect(-99, -98, 210, 213);
+      ctx.fillStyle = ink;
+      ctx.fillRect(-112, -113, 210, 213);
+      ctx.fillStyle = primary;
+      ctx.fillRect(-89, -88, 163 * rise(.04), 26);
+      ctx.fillStyle = paper;
+      for (let i = 0; i < 6; i++) ctx.fillRect(-89, i * 20 - 37, (i === 5 ? 81 : 163) * rise(.06 + .04 * i), 6);
+    }
+  }
+  ctx.restore();
+
+  // Keep the headline and caption zones clear. Numbers are typeset verbatim,
+  // never converted into a percentage or an invented scale.
+  if (/versus|before-after|pricing-verdict/.test(template) && props.leftText && props.rightText
+      && props.leftText !== props.rightText) {
+    label(props.leftText, 569, 38, ink, 2);
+    ctx.globalAlpha = rise(.17);
+    line(primary, 3, 204, 618, 204 + 132 * rise(.17), 618);
+    label(props.rightText, 669, 38, ink, 2);
+    return;
+  }
+  const title = props.title || props.subtitle || props.items?.[0] || "";
+  const values = [props.badgeText, ...props.items ?? [], props.leftText, props.rightText];
+  const details = [...new Set(values.filter((v): v is string => !!v && !title.includes(v)))];
+  // Avoid repeating an abbreviated label already present in a longer line.
+  for (let i = details.length - 1; i >= 0; i--) {
+    if (details.some(other => other !== details[i] && other.includes(details[i]))) details.splice(i, 1);
+  }
+  if (!details.length && props.subtitle && !props.subtitle.includes(title)) details.push(props.subtitle);
+  ctx.textBaseline = "middle";
+  const reveal = rise(0);
+  ctx.globalAlpha = .35 + .65 * reveal;
+  label(title, (details.length ? 566 : 602) + 12 * (1 - reveal), 43, ink, 2);
+  ctx.globalAlpha = 1;
+  if (details.length) {
+    const phase = Math.max(0, (p - .1) / .9) * details.length;
+    const index = Math.min(details.length - 1, Math.floor(phase));
+    const enter = rise(.1 + .9 * index / details.length - .04);
+    ctx.globalAlpha = enter;
+    label(details[index], 661 + 10 * (1 - enter), 34, ink, 2);
+    if (details.length > 1) for (let i = 0; i < details.length; i++) {
+      dot(270 + 16 * (i - (details.length - 1) / 2), 721, i === index ? 4 : 2, i === index ? primary : ink + "66");
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { clipDirection, directMotionWindows } from "@/lib/motion-direction";
 import { rebaseWebPendingMedia, StaleWebApplyError } from "@/lib/mcp/pending-edit-draft";
 import { normalizeStoryOverlays, type StoryOverlayItem } from "@/lib/story-overlays";
 import { materializeSmoothSlowMoSegments } from "@/lib/story-director-analyzer.server";
@@ -1417,7 +1418,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // Motion scenes take the applied clip style's colours. An MCP job already sends them as
     // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
     // apply time. Fail-open: no palette only means the theme's own colours.
-    const motionSnapshot = job.projectId && (motionThemeId || !input.brandPalette?.length)
+    const motionSnapshot = job.projectId
       ? await prisma.editorProject.findFirst({
           where: { id: job.projectId, userId },
           select: { appliedStyleSnapshotJson: true },
@@ -1426,7 +1427,16 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const motionPalette = input.brandPalette?.length
       ? input.brandPalette
       : appliedClipStylePaletteFromJson(motionSnapshot) ?? undefined;
-    const motionRecipe = motionThemeId ? parseAppliedStyleSnapshot(motionSnapshot)?.recipe : undefined;
+    const applied = parseAppliedStyleSnapshot(motionSnapshot);
+    const motionRecipe = applied?.recipe;
+    const directionFor = (text: string, fontFamily: string | undefined) => clipDirection({
+      styleSlug: applied?.recipe.kind === "clip_style" ? applied.itemSlug : undefined,
+      templateId: input.templateSnapshot?.id ?? input.templateId,
+      palette: motionPalette,
+      fontFamily: fontFamily ?? (motionRecipe?.kind === "clip_style" ? motionRecipe.subtitle.fontFamily : undefined),
+      text,
+      motionThemeId,
+    });
     const motionLayouts = motionRecipe?.kind === "clip_style" && motionRecipe.brollStrategy === "motion_heavy"
       ? motionRecipe.featuredMotionTemplateIds
       : undefined;
@@ -2979,9 +2989,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
+      const upLook = directionFor(upCaps.map(c => c.text).join(" "), resolvedSubtitleDesign.fontFamily);
       const upBaseConfig = {
         ...rawUpConfig,
-        ...(effectiveUpConfiguredBgVideos ? { bgVideos: effectiveUpConfiguredBgVideos } : {}),
+        ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
+        ...(effectiveUpConfiguredBgVideos || (upLook && upBaseBgVideos)
+          ? { bgVideos: directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook) } : {}),
         keywordPopups: [] as unknown[],
         ...(input.bgmFile
           ? {
@@ -4018,8 +4031,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // `baseConfig` so Step 8's `SubtitleOverlayComposition` burn renders transition SFX
     // cleanly ONCE instead of double-baking SFX across both `baseConfig` and `burn`.
     const bakeSfxIntoBase = Boolean(input.previewMode) && resolvedSfxMode === "subtle";
+    const look = directionFor(input.script ?? "", resolvedSubtitleDesign.fontFamily);
     const baseConfig = {
       ...rawScriptConfig,
+      ...(look ? { motionLook: look, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
       ...(realMomentsStoryMode ? { voiceFile: "" } : {}),
       ...(storyScaled
         ? {
@@ -4028,11 +4043,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             ...(storyScaled.storyOverlays.length > 0 ? { storyOverlays: storyScaled.storyOverlays } : {}),
             ...(storyScaled.shotFaceZones.length > 0 ? { shotFaceZones: storyScaled.shotFaceZones } : {}),
           }
-        : effectiveScriptConfiguredBgVideos
-          ? { bgVideos: effectiveScriptConfiguredBgVideos }
-          : standaloneStoryOverlays.length > 0
-            ? { storyOverlays: standaloneStoryOverlays }
-            : {}),
+        : effectiveScriptConfiguredBgVideos || (look && scriptBaseBgVideos)
+          ? { bgVideos: directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look) }
+          : {}),
+      ...(standaloneStoryOverlays.length > 0 ? { storyOverlays: standaloneStoryOverlays } : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),
       keywordPopups: [] as unknown[],
       ...(input.bgmFile

@@ -1,3 +1,4 @@
+import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { cardCutBoundaries } from "../lib/tts-timing";
@@ -270,6 +271,12 @@ export function paintMotionBrollCanvas(
   ctx.save();
   ctx.clearRect(0, 0, W, H);
   ctx.scale(s, s);
+  if (brand.direction && fromScript && !props.hyperframeCode) {
+    paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22));
+    ctx.restore();
+    return;
+  }
 
   const bw = 540;
   const bh = 960;
