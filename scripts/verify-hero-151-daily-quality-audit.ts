@@ -361,7 +361,21 @@ async function main(): Promise<void> {
         ],
       },
     });
-    check("detects headline_too_long (>44 chars)", badHeadline.defects.some((d) => d.code === "headline_too_long"));
+    check("detects headline_too_long (>64 chars, the save/export cap)", badHeadline.defects.some((d) => d.code === "headline_too_long"));
+
+    // HERO-176: auto headlines stop at 44 chars (HERO-159), but a creator may type up to 64 and
+    // the product keeps it. A typed 46-char headline is not a defect; 65 chars is.
+    const typedHeadline = (chars: number) => lintClipSample({
+      rawId: `clip_headline_typed_${chars}`,
+      fps: 30,
+      subtitleVerticalPos: 82,
+      renderConfig: {
+        headlineHook: { enabled: true, headline: "ก".repeat(chars), durationMs: 3000, preset: "viral", topPercent: 20 },
+      },
+    }).defects.some((d) => d.code === "headline_too_long");
+    check("HERO-176: a typed 46-char headline is not headline_too_long", !typedHeadline(46));
+    check("HERO-176: a 64-char headline is not headline_too_long", !typedHeadline(64));
+    check("HERO-176: a 65-char headline is headline_too_long", typedHeadline(65));
     check("detects headline_exceeds_two_lines (>2 wrapped lines)", badHeadline.defects.some((d) => d.code === "headline_exceeds_two_lines"));
     check("detects headline_safe_zone_overlap (topPercent=8%)", badHeadline.defects.some((d) => d.code === "headline_safe_zone_overlap"));
 
