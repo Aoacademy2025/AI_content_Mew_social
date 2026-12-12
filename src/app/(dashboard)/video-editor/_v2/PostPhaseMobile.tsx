@@ -23,6 +23,7 @@ import {
   buildWeeklySeriesHref,
   HERO_AI_SOCIAL_SCHEDULER_URL,
 } from "@/lib/social-post-handoff";
+import { OpeningReview } from "./OpeningReview";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Chip, GroupLabel, Segmented } from "./ui";
 import {
@@ -610,6 +611,16 @@ export function PostPhaseMobile({
               {ed.previewMuted ? <VolumeX size={16} aria-hidden="true" /> : <Volume2 size={16} aria-hidden="true" />}
             </button>
           </div>
+        )}
+        {ed.previewVideoUrl && !ed.adjustingAvatar && !busy && (
+          <OpeningReview
+            key={ed.previewVideoUrl}
+            ed={ed}
+            onEdit={brollEditEnabled ? index => {
+              setMotionLaunch(null);
+              ed.setSelectedWindow(index);
+            } : undefined}
+          />
         )}
       </div>
 

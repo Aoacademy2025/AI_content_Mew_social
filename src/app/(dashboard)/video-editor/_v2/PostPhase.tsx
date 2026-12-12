@@ -21,6 +21,7 @@ import {
   buildWeeklySeriesHref,
   HERO_AI_SOCIAL_SCHEDULER_URL,
 } from "@/lib/social-post-handoff";
+import { OpeningReview } from "./OpeningReview";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Card, GroupLabel, Segmented } from "./ui";
 import {
@@ -663,6 +664,16 @@ export function PostPhase({
                 </span>
               )}
             </div>
+          )}
+          {ed.previewVideoUrl && !ed.adjustingAvatar && !ed.applyingWindows && ed.exp.phase !== "burning" && ed.exp.phase !== "saving" && (
+            <OpeningReview
+              key={ed.previewVideoUrl}
+              ed={ed}
+              onEdit={brollEditEnabled ? index => {
+                setMotionLaunch(null);
+                ed.setSelectedWindow(index);
+              } : undefined}
+            />
           )}
         </main>
 
