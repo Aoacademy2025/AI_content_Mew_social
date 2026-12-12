@@ -1,3 +1,5 @@
+import { MotionBackdropLayer } from "./MotionBackdrop";
+import type { MotionBackdrop } from "./types";
 import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
@@ -244,7 +246,7 @@ export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean },
+  options?: { suppressTopHeader?: boolean; overFootage?: boolean },
 ) {
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
@@ -273,7 +275,7 @@ export function paintMotionBrollCanvas(
   ctx.scale(s, s);
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
-      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader);
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage);
     ctx.restore();
     return;
   }
@@ -2541,6 +2543,7 @@ export function paintMotionBrollCanvas(
 }
 
 export function MotionBrollScene({
+  backdrop,
   motionTemplate,
   fallbackTemplateId = "doodle.hook-character",
   segDurFrames,
@@ -2548,6 +2551,7 @@ export function MotionBrollScene({
   headFrames,
   suppressTopHeader = false,
 }: {
+  backdrop?: MotionBackdrop;
   motionTemplate?: MotionTemplateConfig | null;
   fallbackTemplateId?: MotionTemplateId;
   segDurFrames: number;
@@ -2582,17 +2586,18 @@ export function MotionBrollScene({
   const opacity = Math.min(fadeIn, fadeOut);
 
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop]);
 
   return (
     <AbsoluteFill style={{ opacity }}>
+      {backdrop && <MotionBackdropLayer backdrop={backdrop} progress={progress} />}
       <canvas
         ref={canvasRef}
         width={width}
         height={height}
         data-motion-broll-template={resolvedConfig.templateId}
-        style={{ width: "100%", height: "100%", display: "block" }}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
       />
     </AbsoluteFill>
   );

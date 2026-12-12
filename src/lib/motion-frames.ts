@@ -1,5 +1,5 @@
 import type { BrollVideo } from "../remotion/types";
-import { resolveBrollPlaybackPlan } from "./broll-playback";
+import { isStillBroll, resolveBrollPlaybackPlan } from "./broll-playback";
 import { effectiveBrollTransition } from "./broll-window-style";
 
 export const FRAME_WIDTH = 36;
@@ -26,9 +26,7 @@ function hex(rgb: number[]) {
 
 export function mixFrameColor(from: string, to: string, amount: number) {
   return hex(
-    [1, 3, 5].map(
-      (i) => parseInt(from.slice(i, i + 2), 16) * (1 - amount) + parseInt(to.slice(i, i + 2), 16) * amount,
-    ),
+    [1, 3, 5].map((i) => parseInt(from.slice(i, i + 2), 16) * (1 - amount) + parseInt(to.slice(i, i + 2), 16) * amount),
   );
 }
 
@@ -85,7 +83,7 @@ export function frameStyle(bytes: Uint8Array): FrameStyle | null {
 // Sample a short interval inside the actual edit, never across the cut. Match the
 // composition's two-frame EOF guard, rate, frozen tail and repeat stride.
 export function sampleTimes(v: BrollVideo, edge: "start" | "end", fps: number, tail: number) {
-  if (v.stillImage && !v.timelineAligned) return [0];
+  if (isStillBroll(v) && !v.timelineAligned) return [0];
   const frames = Math.max(1, Math.round(v.end * fps) - Math.round(v.start * fps));
   const rate = v.playbackRate && v.playbackRate >= 0.25 && v.playbackRate <= 2.5 ? v.playbackRate : 1;
   const length = v.clipDuration && v.clipDuration > 0 ? Math.max(1, Math.round(v.clipDuration * fps)) : null;
@@ -103,15 +101,20 @@ export function sampleTimes(v: BrollVideo, edge: "start" | "end", fps: number, t
   const point = (f: number) => (plan.safeStart + (stride ? f % stride : f)) / fps;
   const sourceFrame = (n: number) => Math.round(n * (loop && loop >= 20 ? 1 : rate));
   const a = point(sourceFrame(at));
-  const b = point(
-    sourceFrame(Math.max(0, Math.min(last, at + (edge === "end" ? -1 : 1) * Math.round(0.16 * fps)))),
-  );
+  const b = point(sourceFrame(Math.max(0, Math.min(last, at + (edge === "end" ? -1 : 1) * Math.round(0.16 * fps)))));
   return Math.abs(a - b) < 0.02 || Math.abs(a - b) > 0.5 ? [a] : [Math.min(a, b), Math.max(a, b)];
 }
 
 export async function matchMotionFrames(rows: BrollVideo[], fps: number, transition: unknown, read: ReadFrames) {
   const cache = new Map<string, ReturnType<ReadFrames>>();
-  const out = rows.slice();
+  // Never honor a backdrop supplied by a saved config or an edit. A new
+  // match can only use sources that passed the caller's local media checks.
+  const out: BrollVideo[] = rows.map((v) => {
+    if (!Object.hasOwn(v, "motionBackdrop")) return v;
+    const { motionBackdrop: _stale, ...clean } = v;
+    return clean;
+  });
+  const edges = new Map<number, number>();
   const visible = (v?: BrollVideo) => v?.brollEnabled !== false && !!v?.src;
   const isMotion = (v: BrollVideo) => !!v.motionTemplate || v.src?.startsWith("motion://");
   function sample(i: number, edge: "start" | "end") {
@@ -125,6 +128,7 @@ export async function matchMotionFrames(rows: BrollVideo[], fps: number, transit
         : 0;
     const times = sampleTimes(v, edge, fps, tail);
     if (!times.every((t) => Number.isFinite(t) && t >= 0)) return null;
+    edges.set(i, Math.round((edge === "start" ? times[0] : times[times.length - 1]) * fps));
     const key = JSON.stringify([v.src, times, v.fit]);
     if (!cache.has(key))
       cache.set(
@@ -171,7 +175,27 @@ export async function matchMotionFrames(rows: BrollVideo[], fps: number, transit
     for (const j of indices) {
       const footage = { before: boundary(rows[j].start), after: boundary(rows[j].end) };
       const card = rows[j].motionTemplate!;
-      out[j] = { ...rows[j], motionTemplate: { ...card, brandCi: { ...card.brandCi, footage } } };
+      out[j] = { ...out[j], motionTemplate: { ...card, brandCi: { ...card.brandCi, footage } } };
+      // Use the actual sampled in-trim frames. Never play through an edit,
+      // restore a hidden shot or enlarge a deliberately letterboxed source.
+      const direction = card.brandCi!.direction;
+      if (
+        first === i &&
+        before &&
+        after &&
+        rows[j - 1].fit !== "contain" &&
+        rows[j + 1].fit !== "contain" &&
+        (direction === "night" || direction === "wellness" || direction === "product" || direction === "editorial") &&
+        !card.hyperframeCode &&
+        !card.props?.hyperframeCode
+      ) {
+        const edge = (k: number) => ({
+          src: rows[k].src,
+          frame: edges.get(k)!,
+          ungraded: rows[k].timelineAligned === true,
+        });
+        out[j].motionBackdrop = { before: edge(j - 1), after: edge(j + 1) };
+      }
     }
   }
   return out;

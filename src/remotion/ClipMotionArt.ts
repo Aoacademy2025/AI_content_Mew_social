@@ -17,6 +17,7 @@ export function paintClipMotionArt(
   ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
   label: (text: string, y: number, size: number, ink: string, lines: number) => void,
   suppressTopHeader = false,
+  overFootage = false,
 ) {
   const { direction, footage } = brand;
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
@@ -27,7 +28,9 @@ export function paintClipMotionArt(
     const tint = blend(before.color, after.color, t);
     // Keep the same ink polarity through the cut. Don't turn a dark story
     // into a bright card or mute type against a midtone source.
-    const weight = direction === "night" ? .29 : .44;
+    // Cartoon backgrounds can follow the sampled sky or paper much more
+    // closely than a tonal photographic grade, subject to the ink test.
+    const weight = direction === "night" ? .29 : direction === "illustrated" ? .86 : .44;
     const ink = inkFor(paper);
     for (let w = weight; w >= .02; w -= .02) {
       const tinted = blend(paper, tint, w);
@@ -43,8 +46,7 @@ export function paintClipMotionArt(
   const rise = (delay: number) => 1 - (1 - Math.min(1, Math.max(0, (p - delay) * (night ? 3 : 5)))) ** 3;
   const sway = Math.sin(p * Math.PI * 2) * (footage ? .55 + movement * .65 : 1);
   const text = [props.title, props.subtitle, ...props.items ?? []].join(" ");
-  ctx.fillStyle = paper;
-  ctx.fillRect(0, 0, 540, 960);
+
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   function dot(x: number, y: number, r: number, color: string) {
@@ -73,6 +75,121 @@ export function paintClipMotionArt(
     ctx.fillStyle = gradient;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
+  function presenter(standing = false) {
+    if (standing) {
+      // Plant the feet while the arm gestures toward the current action.
+      line(ink, 7, -34, 127, -23, 127, -12, 71, 15, 126, 30, 126);
+    } else line(ink, 8, -56, 125, -12, 71, 39, 120, 55, 119);
+    line(ink, 8, -12, 71, -5, -6);
+    line(ink, 7, -7, 14, -58, 40, -37, 69);
+    line(ink, 7, -5, 14, 54, 34, 96 + 7 * sway, -8 - rise(.04) * 34);
+    dot(-5, -55, 58, ink);
+    dot(-5, -55, 51, paper);
+    for (const x of [2, 27]) dot(x, -61, 4, ink);
+    line(ink, 4, 5, -43, 17, -38, 29, -44);
+    if (standing) {
+      line(ink, 20, -25, 0, 12, 0);
+      line(ink, 15, -9, 6, -5, 38);
+      line(primary, 9, -9, 6, -5, 36);
+    } else line(primary, 0, -19, 0, -68, 7, -101, -7 + 12 * sway, -94, 17, -65, 25, -9, 10);
+    line(primary, 15, -30, -1, 14, 0);
+  }
+  const full = props.subtitle?.trim();
+  const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
+  const automatic = full && labels.every(value => !value || full.includes(value));
+  const action = automatic && motionAction(direction, full);
+  if (overFootage && automatic && full && footage && direction !== "illustrated" && direction !== "archive") {
+    // Leave the upper part of the photograph clear. Ink and lighting belong
+    // to the edit, while the photographic detail stays in the media layer.
+    const shade = blend(footage.before.color, "#050911", night ? .82 : .9);
+    const wash = ctx.createLinearGradient(0, 280, 0, 915);
+    wash.addColorStop(0, shade + "00");
+    wash.addColorStop(.34, shade + "8A");
+    wash.addColorStop(.54, shade + "DF");
+    wash.addColorStop(1, shade + "45");
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 280, 540, 680);
+    const highlight = blend(night ? accent : primary, "#FFFFFF", night ? .18 : .43);
+    const appear = rise(.015);
+    const t = p * p * (3 - 2 * p);
+    const mid = 508 + 10 * (1 - appear);
+    ctx.save();
+    ctx.globalAlpha = appear;
+    if (action === "open-door" || action === "close-door") {
+      const open = action === "open-door" ? t : 1 - t;
+      const light = blend(highlight, "#FFCF87", .6);
+      const x = 302 - open * 47;
+      const shaft = ctx.createLinearGradient(0, 423, 0, 575);
+      shaft.addColorStop(0, light + "00");
+      shaft.addColorStop(.8, light + "DA");
+      shaft.addColorStop(1, light + "06");
+      glow(290, 491, 42 + 82 * open, light + "59");
+      ctx.fillStyle = shaft;
+      ctx.beginPath();
+      ctx.moveTo(x, 407); ctx.lineTo(303, 408); ctx.lineTo(303, 534);
+      ctx.lineTo(330 + open * 38, 575); ctx.lineTo(x - open * 95, 575); ctx.lineTo(x, 534);
+      ctx.fill();
+      line(light, 2, 237, 534, 237, 419, 303, 419, 303, 534);
+      line(light, 2, 237, 419, x, 419 - open * 11, x, 534 + open * 9, 237, 534);
+      dot(x - 5, 488, 2.6, light);
+      for (let j = 0; j < 22; j++) {
+        dot(207 + (j * 61 % 143) + sway * 5, 549 - ((j * 47 + 55 * p) % 123), open * (1 + j % 2), light + "A9");
+      }
+    } else if (action === "lamp-off" || action === "lamp-on") {
+      const light = action === "lamp-on" ? rise(.38) : 1 - rise(.38);
+      const gold = "#FFDA94";
+      ctx.fillStyle = "rgba(3,11,27," + (.31 * (1 - light)) + ")";
+      ctx.fillRect(0, 0, 540, 960);
+      ctx.globalAlpha *= light;
+      glow(270, mid - 17, 147, gold + "52");
+      line(gold + "70", 0, 235, mid, 305, mid, 356, mid + 58, 184, mid + 58);
+      line(gold, 0, 248, mid - 50, 292, mid - 50, 305, mid, 235, mid);
+      ctx.globalAlpha = appear;
+      line("#FFFFFF", 3, 235, mid, 248, mid - 50, 292, mid - 50, 305, mid, 235, mid);
+      line("#FFFFFF", 3, 270, mid, 270, mid + 43);
+      line("#FFFFFF", 4, 249, mid + 43, 291, mid + 43);
+      const pull = mid + 21 + Math.max(0, 1 - Math.abs(p - .42) * 8) * 15;
+      line(highlight, 2, 294, mid, 294, pull); dot(294, pull, 4, highlight);
+    } else if (action === "unbox" || action === "seal") {
+      // Trace the package over the shot. Its colour and material are already
+      // visible in the photograph, so avoid imposing a second product design.
+      const turn = Math.PI * .85 * (action === "unbox" ? t : 1 - t);
+      const dx = 25 * Math.cos(turn), dy = 12 * Math.cos(turn);
+      const lift = 36 * Math.sin(turn);
+      ctx.translate(270, mid - 13);
+      line("#FFFFFF", 3, -50, 0, -50, 39, 0, 64, 50, 39, 50, 0, 0, -24, -50, 0, 0, 24, 50, 0);
+      line("#FFFFFF", 3, 0, 24, 0, 64);
+      line("#FFF1CB", 3, -50, 0, -50 + dx, dy - lift, dx, -24 + dy - lift, 0, -24);
+      line("#FFF1CB", 3, 0, 24, -dx, 24 - dy - lift, 50 - dx, -dy - lift, 50, 0);
+    } else if (action) {
+      ctx.translate(270, mid - 9);
+      ctx.scale(.42, .42);
+      ctx.translate(-270, -342);
+      paintAction(ctx, action, p, {paper: shade, primary: highlight, accent, ink: "#FFFFFF"}, full);
+    } else {
+      // Quiet emphasis for an unsupported sentence. Avoid invented charts,
+      // badges or an unrelated generic character on a real shot.
+      line(highlight, 4, 270 - 32 * appear, 546, 270 + 32 * appear, 546);
+    }
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    ctx.shadowColor = "#000000B0";
+    ctx.shadowBlur = 9;
+    label(full, 628 + 9 * (1 - appear), full.length > 32 ? 35 : 42, "#FFFFFF", full.length > 32 ? 3 : 2);
+    // Fade the complete ink layer, including its contrast wash. Multiplying
+    // only individual shapes would leave dark overlaps on the cut frames.
+    const amount = Math.min(1, Math.min(p, 1 - p) / .09);
+    if (amount < 1) {
+      ctx.shadowColor = "transparent";
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.globalAlpha = amount * amount * (3 - 2 * amount);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, 540, 960);
+    }
+    return;
+  }
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, 0, 540, 960);
   if (footage) {
     // Stable grain follows the neighboring detail level without frame flicker.
     const grain = (footage.before.texture + footage.after.texture) / 2;
@@ -84,10 +201,6 @@ export function paintClipMotionArt(
     ctx.globalAlpha = 1;
   }
   ctx.save();
-  const full = props.subtitle?.trim();
-  const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
-  const automatic = full && labels.every(value => !value || full.includes(value));
-  const action = automatic && motionAction(direction, full);
   if (action && full) {
     // Only step through an explicit three-part instruction. Thai spaces
     // alone don't establish that three phrases are separate stages.
@@ -101,6 +214,19 @@ export function paintClipMotionArt(
       ctx.translate(270, 548);
       ctx.scale(.7, .7);
       ctx.translate(-270, -548);
+    }
+    if (direction === "illustrated") {
+      for (let x = 15; x < 540; x += 25) for (let y = 12; y < 510; y += 25) dot(x, y, 1, ink + "16");
+      if (action !== "shadow") {
+        ctx.save();
+        ctx.translate(98, 418);
+        ctx.scale(.68, .68);
+        presenter(true);
+        ctx.restore();
+        ctx.translate(333, 369);
+        ctx.scale(.76, .76);
+        ctx.translate(-270, -345);
+      }
     }
     paintAction(ctx, action, p, {paper, primary, accent, ink}, full, sequence);
     ctx.restore();
@@ -264,16 +390,7 @@ export function paintClipMotionArt(
   } else if (direction === "illustrated") {
     for (let x = 15; x < 540; x += 25) for (let y = 12; y < 510; y += 25) dot(x, y, 1, ink + "16");
     ctx.translate(251, 351 + 4 * sway);
-    line(ink, 8, -56, 125, -12, 71, 39, 120, 55, 119);
-    line(ink, 8, -12, 71, -5, -6);
-    line(ink, 7, -7, 14, -58, 40, -37, 69);
-    line(ink, 7, -5, 14, 54, 34, 96 + 7 * sway, -8 - rise(.04) * 34);
-    dot(-5, -55, 58, ink);
-    dot(-5, -55, 51, paper);
-    for (const x of [2, 27]) dot(x, -61, 4, ink);
-    line(ink, 4, 5, -43, 17, -38, 29, -44);
-    line(primary, 0, -19, 0, -68, 7, -101, -7 + 12 * sway, -94, 17, -65, 25, -9, 10);
-    line(primary, 15, -30, -1, 14, 0);
+    presenter();
     ctx.translate(102, -87);
     ctx.scale(rise(.06), rise(.06));
     dot(0, 0, 27, accent);

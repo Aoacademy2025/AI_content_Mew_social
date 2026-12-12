@@ -6,7 +6,7 @@ import path from "node:path";
 import type { CancelSignal } from "@remotion/renderer";
 import sharp from "sharp";
 import { bgmEnvelopeGainAt, speechSegments } from "@/lib/background-music";
-import { resolveBrollPlaybackPlan } from "@/lib/broll-playback";
+import { isStillBroll, resolveBrollPlaybackPlan } from "@/lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, type BrollFit } from "@/lib/broll-window-style";
 import { resolveContainedFile, resolveLocalMediaFile } from "@/lib/contained-path";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
@@ -39,16 +39,6 @@ const MAX_XFADE_BATCH = 16;
 export const MAX_HYBRID_MOTION_WINDOWS = 16;
 export const MAX_HYBRID_MOTION_FRAME_SHARE = 0.65;
 const MOTION_CACHE_BASENAME_RE = /^motion-[a-f0-9]{16,64}\.mp4$/;
-
-const STILL_PROVIDERS = new Set([
-  "kie-ai",
-  "runpod",
-  "unsplash",
-  "wikimedia",
-  "flickr",
-  "nasa",
-  "met",
-]);
 
 const KB_DRIFT_VECTORS: readonly [number, number][] = [
   [-12, -8],
@@ -232,13 +222,15 @@ export function computeMotionWindowCacheKey(args: {
   src: string;
   fallbackTemplateId: string;
   motionTemplate: unknown;
+  motionBackdrop?: ShortVideoConfig["bgVideos"][number]["motionBackdrop"];
   thaiWordBreaks?: unknown;
 }): string {
   return createHash("sha256")
     .update(
       canonicalJsonForHash({
         // Identical script props now render content-specific illustrations.
-        version: "motion-hybrid-v2",
+        version: "motion-hybrid-v3",
+        motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,
         fps: args.fps,
@@ -376,6 +368,7 @@ export function planFastBrollMotionHybrid(
       src: item.seg.src,
       fallbackTemplateId,
       motionTemplate: item.seg.motionTemplate,
+      motionBackdrop: item.seg.motionBackdrop,
       thaiWordBreaks: resolvedWordBreaks,
     });
     const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
@@ -1482,8 +1475,7 @@ export async function renderFastBrollComposition(opts: {
       if (i > 0 && startFrame < segs[i - 1]!.endFrame) {
         return { status: "skipped", reason: "overlapping_broll_windows" };
       }
-      const alreadyAnimatedStill =
-        v.stillImage === true || Boolean(v.provider && STILL_PROVIDERS.has(v.provider));
+      const alreadyAnimatedStill = isStillBroll(v);
       segs.push({
         clipIndex: i,
         src: v.src,

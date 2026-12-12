@@ -1,3 +1,11 @@
+// These sources are stills even when delivered as an encoded video.
+// Keep the held frame consistent across full, hybrid and preview rendering.
+const STILL_PROVIDERS = new Set(["kie-ai", "runpod", "unsplash", "wikimedia", "flickr", "nasa", "met"]);
+
+export function isStillBroll(v: { stillImage?: boolean; provider?: string }) {
+  return v.stillImage === true || (!!v.provider && STILL_PROVIDERS.has(v.provider));
+}
+
 export type BrollPlaybackPlan = {
   safeStart: number;
   endAt: number;

@@ -4,13 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { mergeWindowEdits } from "@/lib/broll-rerender";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { browserFrameReader } from "@/lib/motion-frames.browser";
-import type { BrollVideo } from "@/remotion/types";
+import type { BrollVideo, MotionBackdrop } from "@/remotion/types";
 import type { WindowEdit } from "./usePostPhaseEditor";
 import {
+  type MotionTemplateConfig,
   isMotionBrollUri,
   normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri,
 } from "@/lib/motion-broll-catalog";
+import { MotionBackdropLayer } from "@/remotion/MotionBackdrop";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
 import { stagedBrollOverlayAt, type StagedBrollSpan } from "@/lib/staged-broll-preview";
 
@@ -37,6 +39,8 @@ export function StagedBrollPreview({
     base: unknown;
     transition: string;
     rows: Map<number, WindowEdit>;
+    plates: Map<MotionTemplateConfig, MotionBackdrop>;
+    fps: number;
   } | null>(null);
   useEffect(() => {
     const base = config as { bgVideos?: unknown[]; fps?: number } | null;
@@ -61,19 +65,23 @@ export function StagedBrollPreview({
     void matchMotionFrames(rows, fps, transition, browserFrameReader(controller.signal)).then((result) => {
       if (controller.signal.aborted) return;
       const next = new Map(edits);
+      const plates = new Map<MotionTemplateConfig, MotionBackdrop>();
       for (const [index, edit] of edits) {
         if (edit.motionTemplate && result[index]?.motionTemplate)
           next.set(index, { ...edit, motionTemplate: result[index].motionTemplate });
+        const bg = result[index]?.motionBackdrop;
+        const motion = result[index]?.motionTemplate;
+        if (motion && bg) plates.set(motion, bg);
       }
-      setMatched({ source: edits, base: config, transition, rows: next });
+      setMatched({ source: edits, base: config, transition, rows: next, plates, fps });
     });
     return () => controller.abort();
   }, [config, edits, transition]);
   const current =
-    matched?.source === edits && matched.base === config && matched.transition === transition
-      ? matched.rows
-      : edits;
+    matched?.source === edits && matched.base === config && matched.transition === transition ? matched.rows : edits;
   const overlay = stagedBrollOverlayAt(timeMs, spans, current);
+  const backdrop =
+    overlay?.motionTemplate && matched?.rows === current ? matched.plates.get(overlay.motionTemplate) : undefined;
   const src = overlay?.src ?? null;
   const offsetSec = overlay?.offsetSec ?? 0;
   const durationSec = overlay?.durationSec ?? 3;
@@ -98,25 +106,30 @@ export function StagedBrollPreview({
     else element.pause();
   }, [src, offsetSec, playing, isMotion]);
 
+  const progress = Math.max(0, Math.min(1, offsetSec / Math.max(0.2, durationSec)));
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !motionConfig) return;
-    const progress = Math.max(0, Math.min(1, offsetSec / Math.max(0.2, durationSec)));
-    paintMotionBrollCanvas(canvas, motionConfig, progress);
-  }, [motionConfig, offsetSec, durationSec]);
+    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop });
+  }, [motionConfig, progress, backdrop]);
 
   if (!overlay) return null;
   if (isMotion && motionConfig) {
     return (
-      <canvas
-        key={overlay.src}
-        ref={canvasRef}
-        width={540}
-        height={960}
-        data-staged-broll-preview="true"
-        data-motion-template-id={motionConfig.templateId}
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-      />
+      <>
+        {backdrop && matched && (
+          <MotionBackdropLayer backdrop={backdrop} progress={progress} previewFps={matched.fps} />
+        )}
+        <canvas
+          key={overlay.src}
+          ref={canvasRef}
+          width={540}
+          height={960}
+          data-staged-broll-preview="true"
+          data-motion-template-id={motionConfig.templateId}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      </>
     );
   }
   return (
