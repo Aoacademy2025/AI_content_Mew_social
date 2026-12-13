@@ -27,15 +27,33 @@ const THAI_BINDS_PREVIOUS = new Set([
 const THAI_ABBREV_TOKEN_RE = /^(?:[ก-ฮ]{1,4}(?:\.[ก-ฮ]{1,3})*|มี\.ค|เม\.ย|มิ\.ย)\.?$/u;
 const THAI_ERA_OR_TITLE_PREFIX_RE = /^(?:ค\.?ศ|พ\.?ศ|จ\.?ศ|ร\.?ศ|ดร|นพ|พญ|ผศ|รศ)\.?$/u;
 const THAI_NUMBER_UNITS = new Set([
-  "ปี", "วัน", "เดือน", "ชั่วโมง", "นาที", "วินาที", "บาท", "ล้าน", "แสน", "หมื่น", "พัน", "ร้อย", "ข้อ", "ครั้ง", "ชิ้น", "กล่อง", "คน",
+  "ปี", "วัน", "เดือน", "ชั่วโมง", "นาที", "วินาที", "บาท", "ล้าน", "แสน", "หมื่น", "พัน", "ร้อย", "ข้อ", "ครั้ง", "ชิ้น", "กล่อง", "คน", "สี",
 ]);
 const CLAUSE_POLITE_PARTICLE_RE = /^(?:ครับ|ค่ะ|คะ|นะ|นะครับ|นะคะ)$/u;
-const CLAUSE_STARTER_RE = /^(?:ข้อ|จุด|ค\.?ศ|พ\.?ศ|บทเรียน|สรุป|ดังนั้น|แค่นี้)/u;
+const CLAUSE_STARTER_RE = /^(?:ข้อ|จุด|ค\.?ศ|พ\.?ศ|บทเรียน|สรุป|ดังนั้น|แค่นี้|หรือ|และ|แต่)/u;
 const CLAUSE_BINDING_NEXT_RE = /^(?:ที่|ซึ่ง|ของ|ใน|บน|กับ|ให้|เพื่อ|จาก|ถึง|โดย|แบบ|อย่าง|ได้|ไป|มา|กว่า|ที่สุด|และ|หรือ|ว่า|แต่|เพราะ|ถ้า|เมื่อ|เป็น|คือ|การ|ความ)$/u;
+const THAI_COUNT_RE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)$/u;
+
+// Observed whole-token compounds, not substring substitutions. Keep the small
+// lexical repairs shared with sentence cuts; never infer a new timed boundary.
+const CAPTION_PAIRS = new Map([
+  ["ถ่าย", "รูป"], ["แผ่น", "กรอง"], ["หน้า", "ร้าน"], ["ขาย", "ดี"],
+  ["ข้าง", "บน"], ["ลด", "ลง"], ["ซิ", "งก์"],
+]);
 
 // Only join adjacent whole tokens. Do not consume the tail of เดินทาง or
 // turn a space/pause written into the script into a compound.
 export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
+  if (CAPTION_PAIRS.get(left) === right) return true;
+  // ICU consumes the final ก of เช็ก as the onset of กรอบ. Joining the two
+  // supplied spans retains their measured endpoints (splitting รอบ would not).
+  if (left === "เช็" && right === "กรอบ") return true;
+  if (left === "คน" && /^(?:เดิน|เดินเท้า)$/.test(right) && text.slice(edge).startsWith("เดินเท้า")) return true;
+  if ((left === "คนเดิน" || left === "เดิน" && text.slice(0, edge).endsWith("คนเดิน")) && right === "เท้า") return true;
+  if (left === "ที" && right === "ละ" && text.slice(edge).startsWith("ละนิด")) return true;
+  if ((left === "ทีละ" || left === "ละ" && text.slice(0, edge).endsWith("ทีละ")) && right === "นิด") return true;
+  if (left === "บันทึก" && right === "ลง" && text.slice(edge).startsWith("ลงเครื่อง")) return true;
+  if ((left === "บันทึกลง" || left === "ลง" && text.slice(0, edge).endsWith("บันทึกลง")) && right === "เครื่อง") return true;
   if (left === "ทิศ" && /^(เหนือ|ใต้|ตะวันออก|ตะวันตก)$/.test(right)) return true;
   if (left === "ใช้" && right === "เวลา") return true;
   if (left === "รอบ" && right === "ใช้" && text.slice(edge).startsWith("ใช้เวลา")) return true;
@@ -74,7 +92,8 @@ export function groupTimedCaptionWords(
     let word = words[i];
     while (i + 1 < words.length) {
       const next = words[i + 1];
-      if (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word)) break;
+      if (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word)
+        || baseGraphemeCount(fullText.slice(word.startChar, next.endChar)) > oneLine) break;
       word = { ...word, word: word.word + next.word, endChar: next.endChar, endMs: next.endMs };
       i++;
     }
@@ -98,21 +117,32 @@ export function groupTimedCaptionWords(
           THAI_BINDS_NEXT.has(previous.word)
           || THAI_BINDS_PREVIOUS.has(word.word)
           || (/[0-9๐-๙]$/u.test(previous.word) && THAI_NUMBER_UNITS.has(word.word))
+          || (THAI_COUNT_RE.test(previous.word) && word.word === "อย่าง" && gap === "")
         );
       const closing = n <= 2 && group.length === n + 1 && word.word === "ได้";
+      const next = words[i + 1];
+      const followingGap = next ? fullText.slice(word.endChar, next.startChar) : "";
+      const endsClause = !next || SENTENCE_BOUNDARY_RE.test(followingGap)
+        || /\s/u.test(followingGap) && /^[ก-๙]/u.test(next.word) && next.word !== "ๆ"
+          && !CLAUSE_BINDING_NEXT_RE.test(next.word)
+          && (!THAI_BINDS_PREVIOUS.has(next.word) || next.word === "แล้ว");
+      // A single remaining Thai word may close a card, with at most two extra
+      // tokens. This avoids orphan endings without merging across authored pauses.
+      const terminal = n > 1 && group.length >= n && group.length <= n + 1
+        && gap === "" && endsClause && /^[ก-๙]+$/u.test(word.word);
       const durationValueBreak = /\s/u.test(gap) && /ใช้เวลา$/u.test(previous.word) && /^[0-9๐-๙]/u.test(word.word);
       const clauseSpaceBreak =
         /\s/u.test(gap)
         && !numericJoin
         && !abbrevJoin
         && !repetition
-        && !THAI_BINDS_NEXT.has(previous.word)
-        && !THAI_BINDS_PREVIOUS.has(word.word)
+        && (!THAI_BINDS_NEXT.has(previous.word) || previous.word === "อย่าง")
+        && (!THAI_BINDS_PREVIOUS.has(word.word) || word.word === "แล้ว")
         && (
           CLAUSE_POLITE_PARTICLE_RE.test(previous.word)
           || CLAUSE_STARTER_RE.test(word.word)
           || (
-            group.length >= Math.max(2, n - 1)
+            (n <= 4 || group.length >= Math.max(2, n - 1))
             && /[ก-๙]$/u.test(previous.word)
             && /^[ก-๙]/u.test(word.word)
             && !CLAUSE_BINDING_NEXT_RE.test(word.word)
@@ -122,7 +152,7 @@ export function groupTimedCaptionWords(
       // unless the word cannot stand first (ๆ, the rest of a numeric value).
       const overBudget = !numericJoin && !abbrevJoin && !repetition
         && baseGraphemeCount(fullText.slice(textCursor, word.endChar).replace(/\s+/g, " ").trim()) > oneLine;
-      if (hardBoundary || overBudget || clauseSpaceBreak || durationValueBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing)) {
+      if (hardBoundary || overBudget || clauseSpaceBreak || durationValueBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing && !terminal)) {
         // Opening delimiters belong to the following word; a straight quote
         // alternates between opening and closing in the authoritative text.
         const opening = /["“‘«(\[{]\s*$/u.exec(gap);
@@ -136,13 +166,14 @@ export function groupTimedCaptionWords(
         // When a non-punctuated flush leaves a trailing bound prefix (การ/บน/ใน/ค.ศ./และ)
         // at the end of `group`, pull up to 2 bound tail words onto the next card if it fits `oneLine`.
         let backtracked = false;
-        if (!hardBoundary && !opening && group.length >= 2) {
+        if (!hardBoundary && !clauseSpaceBreak && !opening && group.length >= 2) {
           const popped: CaptionTimedWord[] = [];
           while (popped.length < 2 && group.length >= 2) {
             const tail = group[group.length - 1];
             if (!THAI_BINDS_NEXT.has(tail.word) && !THAI_ERA_OR_TITLE_PREFIX_RE.test(tail.word)) break;
             const prevRemaining = group[group.length - 2];
             const innerGap = fullText.slice(prevRemaining.endChar, tail.startChar);
+            if (innerGap === "" && tail.word === "อย่าง" && THAI_COUNT_RE.test(prevRemaining.word)) break;
             if (SENTENCE_BOUNDARY_RE.test(innerGap)) break;
             const carriedText = fullText.slice(tail.startChar, word.endChar).replace(/\s+/g, " ").trim();
             if (baseGraphemeCount(carriedText) > oneLine) break;

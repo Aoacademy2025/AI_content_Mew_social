@@ -157,7 +157,8 @@ export function wordBoundaries(fullText: string): number[] {
   const insideLoanword = (i: number) => spans.some((s) => i > s.start && i < s.end);
   const set = new Set<number>([0, fullText.length]);
   const suppressed = new Set<number>();
-  for (const tok of seg.segment(fullText)) {
+  const tokens = [...seg.segment(fullText)];
+  for (const [index, tok] of tokens.entries()) {
     if (tok.index > 0 && !suppressed.has(tok.index) && isValidThaiWordStart(fullText, tok.index) && !insideLoanword(tok.index)) {
       set.add(tok.index);
     }
@@ -165,6 +166,11 @@ export function wordBoundaries(fullText: string): number[] {
     // เป็นกลาง, เป็นกรด, …) into "เป็นก" | "[รลว]...". Suppress the false boundary after
     // "เป็นก" and restore the lexical boundary between "เป็น" and "ก[รลว]...".
     const tokEnd = tok.index + tok.segment.length;
+    // Known ICU loanword overlaps. Suppress only the observed whole-token
+    // boundary; do not invent an internal edge for already aligned audio.
+    const next = tokens[index + 1];
+    if (next?.index === tokEnd && ((tok.segment === "เช็" && next.segment === "กรอบ")
+      || (tok.segment === "ซิ" && next.segment === "งก์"))) suppressed.add(tokEnd);
     if (tok.segment.endsWith("เป็นก") && tokEnd < fullText.length && /^[รลว]/.test(fullText[tokEnd])) {
       suppressed.add(tokEnd);
       const splitAt = tokEnd - 1;
