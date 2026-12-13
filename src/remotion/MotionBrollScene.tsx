@@ -250,7 +250,7 @@ export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean; overFootage?: boolean },
+  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean },
 ) {
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
@@ -279,7 +279,7 @@ export function paintMotionBrollCanvas(
   ctx.scale(s, s);
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
-      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage);
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions);
     ctx.restore();
     return;
   }
@@ -2554,6 +2554,7 @@ export function MotionBrollScene({
   tailFrames,
   headFrames,
   suppressTopHeader = false,
+  coveredByCaptions = false,
 }: {
   backdrop?: MotionBackdrop;
   motionTemplate?: MotionTemplateConfig | null;
@@ -2562,6 +2563,7 @@ export function MotionBrollScene({
   tailFrames: number;
   headFrames: number;
   suppressTopHeader?: boolean;
+  coveredByCaptions?: boolean;
 }) {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -2590,8 +2592,8 @@ export function MotionBrollScene({
   const opacity = Math.min(fadeIn, fadeOut);
 
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions]);
 
   return (
     <AbsoluteFill style={{ opacity }}>

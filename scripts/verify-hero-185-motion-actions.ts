@@ -1,3 +1,4 @@
+import { captionCoversMotion } from "../src/remotion/ClipMotionArt";
 import { motionAction, motionSubject } from "../src/remotion/MotionAction";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
@@ -158,3 +159,77 @@ assert.equal(motionAction("product", "ห้ามเปิดฝาขวด"),
 assert.equal(motionAction("product", "ขาตั้งปรับไม่ได้"), undefined);
 assert.equal(motionAction("product", "เปิดซิปกระเป๋า"), "unzip");
 console.log("PASS colour meaning, quantities, negative scope and ambiguous nouns");
+
+// Paired controls isolate the verb. A prohibition, a hypothetical and a
+// descriptive noun must not perform the action shown in the affirmative.
+const archive = "clip-2d-chronicle-legend";
+for (const [style, verb, neutral] of [
+  [news, "ปิดสะพาน 2 วัน", "สะพานข้ามคลอง"],
+  [news, "รถไฟเปลี่ยนชานชาลา", "รถไฟที่ชานชาลา"],
+  [shop, "ลองจับแก้วตอนมือเปียก", "แก้วน้ำ"],
+  [shop, "ซิปด้านข้างเปิดได้โดยไม่ต้องยกของ", "ซิปด้านข้าง"],
+  [archive, "จากทางเกวียนสู่ถนนสายแรก", "ถนนสายแรก"],
+  [archive, "เรือนริมฝั่งแม่น้ำ", "ตลาดริมน้ำ"],
+]) {
+  const pose = frame(style, verb, 0.73);
+  assert.ok(!pose.pixels.equals(frame(style, neutral, 0.73).pixels), verb + " still shows " + neutral);
+  assert.ok(!pose.pixels.equals(frame(style, verb, 0.19).pixels), verb + " has no motion");
+  assert.equal(pose.words, verb.replace(/\s/g, ""));
+  assert.ok(pose.pixels.equals(frame(style, verb, 0.73).pixels));
+}
+for (const [dir, line] of [
+  ["editorial", "เปิดสะพานแล้ว"],
+  ["editorial", "ยังไม่ปิดสะพาน"],
+  ["editorial", "ปิดสะพานฟัน"],
+  ["editorial", "รถไฟไม่เปลี่ยนชานชาลา"],
+  ["product", "ห้ามจับแก้ว"],
+  ["product", "แก้วน้ำใบนี้"],
+  ["product", "ซิปด้านข้างเปิดไม่ได้"],
+  ["product", "อย่าเปิดซิปโดยไม่ต้องขออนุญาต"],
+  ["product", "เปิดฝาได้ไหม"],
+  ["archive", "อดีตของถนนสายแรก"],
+] as const)
+  assert.equal(motionAction(dir, line), undefined, line);
+console.log("PASS contrastive verbs and safe neutral poses");
+
+const covered = planMotionSceneForWindow({
+  themeId: "apple-bento-glass",
+  templateId: "bento.glass-metrics",
+  spokenText: "ปิดสะพาน 2 วัน",
+  windowIndex: 1,
+  totalWindows: 3,
+  brandCi: clipDirection({ styleSlug: news }),
+});
+const sub = (text: string, visibleStart: number, dur: number) => ({ popup: { text }, visibleStart, dur });
+const parts = [sub("ปิดสะพาน", 3, 31), sub("2 วัน", 34, 33)];
+function capture(coveredByCaptions: boolean, config = covered) {
+  const canvas = createCanvas(375, 667);
+  const lines: string[] = [];
+  canvas.getContext("2d").fillText = (line) => {
+    lines.push(line);
+  };
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, 0.54, { coveredByCaptions });
+  return lines.join("").replace(/\s/g, "");
+}
+assert.equal(capture(false), "ปิดสะพาน2วัน");
+assert.equal(capture(true), "", "duplicate label above the visible subtitles");
+assert.ok(capture(true, { ...covered, props: { ...covered.props, title: "แจ้งเตือนพิเศษ" } }).includes("แจ้งเตือนพิเศษ"));
+const matches = (captions: typeof parts) => captionCoversMotion(covered.props?.subtitle, captions, 0, 72, 24);
+assert.ok(matches(parts));
+assert.ok(!matches([]));
+assert.ok(!matches(parts.slice(0, 1)));
+assert.ok(!matches([parts[0], sub("3 วัน", 34, 33)]));
+assert.ok(!matches([sub("ปิดสะพาน 2 วัน", 60, 50)]));
+assert.ok(!matches([sub("ปิดสะพาน", 3, 10), sub("2 วัน", 55, 11)]));
+assert.ok(!matches([sub("ปิดสะพาน 2 วัน", 0, 3)]));
+console.log("PASS exact visible caption coverage and fallback to original labels");
+// A short spoken phrase can finish before a three-second illustration holds.
+assert.ok(matches([sub("ปิดสะพาน 2 วัน", 3, 35)]), "a complete 1.46s caption duplicated during the hold");
+assert.ok(!matches([sub("ปิดสะพาน 2 วัน", 3, 11)]));
+assert.ok(!matches([sub("ปิดสะพาน 2 วัน", 32, 39)]));
+assert.equal(motionSubject("editorial", "ดูฝุ่นบนแผ่นกรอง"), "filter");
+assert.equal(motionSubject("editorial", "ไม่มีแผ่นกรอง"), undefined);
+assert.equal(motionAction("product", "ปิดซิป"), undefined);
+assert.equal(motionAction("product", "อย่าจับแก้วตอนมือเปียก"), undefined);
+assert.equal(motionAction("editorial", "ถ้าปิดสะพาน"), undefined);
+assert.equal(motionAction("editorial", "เปิดสะพานให้รถวิ่ง"), undefined);

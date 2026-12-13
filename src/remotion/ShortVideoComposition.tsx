@@ -34,6 +34,7 @@ import {
   normalizeFaceBoxes,
   type FaceBox,
 } from "../lib/face-safe-placement";
+import { captionCoversMotion } from "./ClipMotionArt";
 import { MotionBrollScene } from "./MotionBrollScene";
 import {
   isMotionBrollUri,
@@ -1094,6 +1095,9 @@ export function ShortVideoComposition({
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
+                  coveredByCaptions={!!v.motionTemplate?.brandCi?.direction && captionCoversMotion(
+                    v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
+                  )}
                 />
               </Sequence>
             );

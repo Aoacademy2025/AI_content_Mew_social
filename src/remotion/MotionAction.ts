@@ -6,6 +6,14 @@ type Direction = MotionBrandCi["direction"];
 // Only animate an action stated in the local copy. Names, comparisons and
 // ambiguous or negative instructions retain the existing thematic illustration.
 export function motionAction(direction: Direction, text: string) {
+  // Only the positive prefix describes the zipper. "Without needing to…"
+  // qualifies the next step, whereas "เปิดไม่ได้" negates the opening.
+  if (
+    direction === "product" &&
+    /^ซิป(?:ด้านข้าง|หน้า|หลัง)?เปิดได้โดยไม่ต้อง[^?]*$/u.test(text) &&
+    !/ไหม|หรือ|ถ้า|ห้าม/.test(text)
+  )
+    return "unzip";
   if (/แทนที่จะ|ไม่|อย่า(?!ง)|ห้าม|ยังไม่ได้|ปฏิเสธ|ไร้|ถ้า|หรือ|ไหม|หรือเปล่า|\?|\b(no|not|never|without|don't)\b/i.test(text))
     return;
   const phrase = text.replace(/ค่อย|ช้า\s*ๆ|\s|ๆ/gu, "");
@@ -34,12 +42,18 @@ export function motionAction(direction: Direction, text: string) {
   if (direction === "product" && !/กล่อง(?:ข้อความ|จดหมาย|แชต|เสียง|รับเข้า)/.test(phrase)) {
     if (/(?:เปิด|แกะ|กาง)(?:ฝา)?กล่อง/.test(phrase)) return "unbox";
     if (/(?:ปิด|พับ)(?:ฝา)?กล่อง/.test(phrase)) return "seal";
+    if (/(?:ลอง)?จับแก้ว(?!ตา|หู|มังกร)/.test(phrase)) return "hold-glass";
     if (/ขาตั้ง(?:ปรับ|ยืด)|ยืดขาตั้ง/.test(phrase)) return "raise-stand";
     if (/เปิดฝา(?:ขวด|แก้ว|ด้วย|ออก|$)/.test(phrase)) return "lift-lid";
     if (/รูดซิปเปิด|เปิดซิป/.test(phrase)) return "unzip";
     if (/ชาร์จ(?:แบต|ไฟ|เต็ม|โทรศัพท์)/.test(phrase)) return "charge";
     if (/ราคา(?:เดิม)?[\d,.]+บาท(?:ลด)?เหลือ[\d,.]+บาท/.test(phrase)) return "price";
   }
+  if (direction === "editorial") {
+    if (/(?<!เ)ปิดสะพาน(?!ฟัน|จมูก)/.test(phrase)) return "close-bridge";
+    if (/เปลี่ยนชานชาลา/.test(phrase)) return "platform-change";
+  }
+  if (direction === "archive" && /ทางเกวียน.*(?:สู่|เป็น)ถนน/.test(phrase)) return "cart-road";
   if (direction === "editorial" && /รถไฟ(?:ฟ้า)?(?:วิ่ง|เคลื่อน|ออกจาก|แล่น|ผ่าน)|ขบวนรถไฟ(?:วิ่ง|ออก|แล่น)/.test(phrase))
     return "rail";
   if (direction === "archive" && /เปิดประตูเมือง|ประตูเมืองเปิด/.test(phrase)) return "open-gate";
@@ -58,11 +72,11 @@ export function motionSubject(direction: Direction, text: string) {
     if (/จานสี|ผสมสี|สี.{0,12}ผสม/.test(noun)) return "palette";
     if (/ตั้งเวลา|จับเวลา|นาฬิกาจับ/.test(noun)) return "timer";
   }
+  if ((direction === "product" || direction === "editorial") && /แผ่นกรอง|ไส้กรอง/.test(noun)) return "filter";
   if (direction === "product") {
     if (/สายชาร์จ|สายยูเอสบี|สาย\s*usb/i.test(noun)) return "cable";
     if (/ปากกา/.test(noun)) return "pen";
     if (/ขาตั้ง/.test(noun)) return "stand";
-    if (/แผ่นกรอง|ไส้กรอง/.test(noun)) return "filter";
     if (/รูดซิป|เปิดซิป|ซิป(?:กระเป๋า|ด้าน|หน้า|หลัง|เสื้อ)/.test(noun)) return "zip";
     if (/ฝาขวด|ฝาแก้ว|เปิดฝา(?!ก|กล่อง|ตู้|เครื่อง|รถ|ประตู)/.test(noun)) return "lid";
   }
@@ -755,6 +769,7 @@ export function paintAction(
   }
   if (
     [
+      "hold-glass",
       "raise-stand",
       "unzip",
       "lift-lid",
@@ -777,6 +792,63 @@ export function paintAction(
     glow(primary, 0, -5, 206, 0.17);
     oval(ink + "1A", 0, 141, 141, 10);
     const enamel = wash(-120, 124, mix(ink, primary, 0.3), primary);
+    // Coordinates are relative to the point of contact. The wrist follows the
+    // same trajectory as the object, then the thumb rolls onto the front edge.
+    function grip(x: number, y: number, scale: number, angle: number, closed: number) {
+      const skin = mix("#F9C79C", accent, 0.11),
+        shade = mix(skin, paper, 0.31);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.scale(scale, scale);
+      const gap = 20 * (1 - closed);
+      // Sleeve, wrist and palm.
+      path(shade, 0, 68, -36, 172, -20, 172, 49, 67, 37);
+      path(skin, 0, 61, -37, 162, -21, 151, 34, 68, 34);
+      rect(mix(primary, paper, 0.43), 132, -32, 74, 89, 10);
+      rect(primary, 124, -34, 23, 93, 6);
+      oval(ink, 136, 37, 4);
+      oval(shade, 72, 3, 57, 44, 0.18);
+      oval(skin, 74, -2, 55, 42, 0.18);
+      // Hook the index finger behind the edge. Keep the remaining fingers
+      // folded toward the palm, reducing their reach toward the little finger.
+      path(shade, 28, 86, -22, 44, -45 - gap, 12, -36 - gap, 1, -16 - gap);
+      path(skin, 23, 86, -25, 44, -47 - gap, 12, -38 - gap, 1, -18 - gap);
+      for (let j = 0; j < 3; j++) {
+        const fy = j * 19,
+          fx = 35 + 7 * j + gap;
+        path(shade, 21, 93, fy - 7, fx + 6, fy - 11, fx, fy);
+        path(skin, 17, 93, fy - 10, fx + 6, fy - 14, fx, fy - 3);
+      }
+      path(shade, 32, 78, 7, 43, 18, 6, 14 + gap);
+      path(skin, 27, 77, 3, 43, 14, 6, 10 + gap);
+      oval(mix(skin, ink, 0.38), 10, 9 + gap, 10, 7, 0.17);
+      ctx.restore();
+    }
+    if (action === "hold-glass") {
+      const close = phase(0.11, 0.38),
+        lift = phase(0.39, 0.77);
+      const handX = 61 + 47 * (1 - close);
+      oval(ink + "22", 0, 147, 87 - lift * 18, 8);
+      ctx.translate(-18 * lift, 18 - 52 * lift);
+      ctx.rotate(-0.065 * lift);
+      path(ink + "40", 0, -86, -95, 86, -95, 62, 112, -62, 112);
+      path(ink, 6, -86, -95, -62, 112, 62, 112, 86, -95);
+      oval(ink, 0, -95, 89, 16);
+      oval(paper, 0, -95, 82, 11);
+      path(accent + "95", 0, -71, -12 + 6 * lift, 72, -12 - 6 * lift, 58, 104, -58, 104);
+      path(ink + "B0", 6, -64, -70, -48, 70);
+      grip(handX, 1, 0.78, -0.12, close);
+      if (/เปียก/.test(actionText))
+        for (let j = 0; j < 3; j++) {
+          const x = handX + 26 + j * 20,
+            y = 36 + ((p * 77 + j * 19) % 63);
+          oval(ink + "BE", x, y, 4, 6);
+          path(ink + "BE", 0, x - 4, y, x, y - 12, x + 4, y);
+        }
+      return;
+    }
+
     if (action === "cable") {
       for (let i = 0; i < 3; i++) {
         ctx.beginPath();
@@ -835,14 +907,23 @@ export function paintAction(
       oval(ink, 0, -50, 88, 21);
       oval(paper, 0, -50, 71, 13);
       oval(primary, 0, 106, 86, 19);
-      ctx.translate(0, -79 - 58 * (action === "lift-lid" ? t : 0));
+      const lift = action === "lift-lid" ? phase(0.35, 0.84) : 0;
+      ctx.translate(0, -79 - 55 * lift);
+      ctx.rotate(-0.12 * lift);
       rect(ink, -95, -14, 190, 43, 8);
       oval(ink, 0, 22, 95, 19);
       oval(accent, 0, -11, 95, 21);
       for (let j = -7; j <= 7; j++) rect(paper + "88", j * 12, 12 - j * j * 0.2, 4, 20, 2);
+      if (action === "lift-lid") {
+        const close = phase(0.05, 0.32);
+        grip(41 + 48 * (1 - close), -15, 0.76, -0.32, close);
+      }
     } else if (action === "zip" || action === "unzip") {
       rect(enamel, -169, -109, 338, 223, 32);
-      const x = action === "unzip" ? 130 - 241 * t : 15;
+      const x = action === "unzip" ? 130 - 241 * phase(0.28, 0.83) : 15;
+      const swing = action === "unzip" ? phase(0.12, 0.27) - phase(0.84, 0.96) : 0;
+      const tx = x - 12 - 31 * swing,
+        ty = 63 - 14 * swing;
       for (const side of [-1, 1]) {
         path(paper, 14, -158, 0, x, 0, 161, side * 36);
         for (let j = -144; j <= 150; j += 12) {
@@ -851,9 +932,13 @@ export function paintAction(
         }
       }
       rect(ink, x - 19, -24, 38, 48, 10);
-      path(accent, 11, x, 0, x - 41, 51);
-      oval(accent, x - 41, 51, 17);
-      oval(paper, x - 41, 51, 8);
+      path(accent, 11, x, 0, tx, ty);
+      oval(accent, tx, ty, 17);
+      oval(paper, tx, ty, 8);
+      if (action === "unzip") {
+        const close = phase(0.03, 0.25) - phase(0.85, 0.98);
+        grip(tx + 30 * (1 - close), ty, 0.69, 0.32, close);
+      }
     } else if (action === "pottery") {
       glow(accent, 98, -63, 143, 0.24);
       oval(dim(0.2), 85, 0, 118, 131);
@@ -899,12 +984,32 @@ export function paintAction(
     action === "gate" ||
     action === "open-gate" ||
     action === "village" ||
+    action === "cart-road" ||
     action === "road" ||
     action === "canal" ||
     action === "market";
   const sun = historic ? accent : mix(primary, paper, 0.75);
   glow(sun, 360, 280, 255, 0.36);
   oval(sun, 360, 280, 68);
+  if (historic) {
+    // A warm receding skyline with a much slower drift than the foreground.
+    // Use a fixed distribution so seeking doesn't move the flecks.
+    const gold = mix(primary, accent, 0.53);
+    for (let i = 0; i < 54; i++) {
+      const x = (i * 113 + 17 - 8 * p) % 540,
+        y = 160 + ((i * 67) % 208);
+      oval(gold + "62", x, y, i % 4 === 0 ? 1.7 : 0.8);
+    }
+    for (let j = 0; j < 4; j++) {
+      const x = 38 + j * 165 - 14 * p,
+        y = 347 + 32 * Math.cos(j * 4);
+      const far = mix(paper, gold, 0.14 + (j % 2) * 0.12);
+      path(far, 0, x - 43, y + 54, x - 15, y + 8, x, y - 68, x + 15, y + 8, x + 43, y + 54);
+      for (let k = 0; k < 4; k++) rect(far, x - 10 - 4 * k, y - 18 + 10 * k, 20 + k * 8, 5);
+      path(far, 2, x, y - 87, x, y - 41);
+    }
+  }
+
   for (let j = 0; j < 2; j++) {
     ctx.save();
     ctx.translate(-p * (8 + j * 22), 0);
@@ -933,6 +1038,7 @@ export function paintAction(
     const water =
       action === "village" ||
       action === "canal" ||
+      action === "close-bridge" ||
       action === "bridge" ||
       (action === "market" && /น้ำ|คลอง/.test(actionText));
     if (water)
@@ -950,13 +1056,34 @@ export function paintAction(
       }
       path(ink, 4, 176, 392, 331, 477);
     }
-    if (action === "bridge") {
+    if (action === "bridge" || action === "close-bridge") {
       for (const x of [111, 429]) {
         rect(ink, x - 10, 250, 20, 209, 4);
         for (let i = -3; i <= 3; i++) path(dim(0.72), 3, x, 267, x + 43 * i, 391);
       }
       rect(primary, 0, 389, 540, 18);
       rect(ink, 0, 383, 540, 6);
+      if (action === "close-bridge") {
+        // Lower a striped barrier on its pivot only for an explicit closure.
+        rect(dim(0.42), 147, 347, 26, 58, 4);
+        ctx.save();
+        ctx.translate(160, 354);
+        ctx.rotate(-0.66 * (1 - phase(0.14, 0.68)));
+        rect(ink, -9, -11, 222, 22, 4);
+        for (let i = 0; i < 6; i++) {
+          const x = 8 + i * 34;
+          path(primary, 0, x, -11, x + 17, -11, x + 5, 11, x - 12, 11);
+        }
+        ctx.restore();
+        oval(ink, 160, 354, 13);
+        oval(paper, 160, 354, 5);
+        const show = phase(0.66, 0.81);
+        if (show > 0) {
+          oval(ink, 270, 308, 34 * show);
+          oval(primary, 270, 308, 30 * show);
+          rect(ink, 270 - 21 * show, 308 - 5 * show, 42 * show, 10 * show, 2);
+        }
+      }
     } else if (action === "gate" || action === "open-gate") {
       const gap = action === "open-gate" ? t : 0;
       rect(mix(paper, primary, 0.37), 0, 339, 540, 100);
@@ -973,17 +1100,59 @@ export function paintAction(
         path(accent, 0, 270 - w, y, 270, y - 84, 270 + w, y);
         path(primary, 0, 270 - w + 19, y - 7, 270, y - 75, 270 + w - 19, y - 7);
       }
-    } else if (action === "road") {
+      for (const sign of [-1, 1]) {
+        const x = 270 + sign * 95;
+        rect(mix(primary, paper, 0.42), x - 8, 274, 16, 176);
+        for (let i = 0; i < 8; i++) rect(accent + "80", x - 6, 279 + i * 20, 12, 2);
+        oval(accent, x, 323, 10, 15);
+        glow(accent, x, 325, 42, 0.22);
+        path(accent, 2, x, 338, x, 354);
+      }
+      for (let i = 0; i < 4; i++) path(accent + "85", 2, 198 - 19 * i, 457 + i * 12, 342 + 19 * i, 457 + i * 12);
+    } else if (action === "road" || action === "cart-road") {
       path(dim(0.45), 0, 262, 382, 278, 382, 475, 522, 61, 522);
       for (let i = 0; i < 5; i++) {
         const d = ((i + p) / 5) ** 2;
         path(ink, 2 + d * 6, 270, 382 + 132 * d, 270, 382 + 146 * d);
       }
+      if (action === "cart-road") {
+        ctx.save();
+        const fade = phase(0.42, 0.84);
+        ctx.globalAlpha *= 1 - fade;
+        path(mix(primary, paper, 0.52), 0, 260, 382, 280, 382, 478, 525, 58, 525);
+        ctx.translate(180 + 138 * t, 410 + 2 * Math.sin(24 * p));
+        path(accent, 6, -83, -18, 148, -18);
+        for (let j = 0; j < 5; j++) rect(j % 2 ? primary : accent, -89 + 3 * j, -73 + 10 * j, 168 - 6 * j, 9, 2);
+        for (const x of [-59, 48]) {
+          ctx.save();
+          ctx.translate(x, 0);
+          ctx.rotate((138 * t) / 37);
+          oval(paper, 0, 0, 40);
+          oval(accent, 0, 0, 36);
+          oval(paper, 0, 0, 31);
+          for (let j = 0; j < 10; j++) {
+            ctx.rotate(pi / 5);
+            path(accent, 3, 0, 0, 31, 0);
+          }
+          oval(primary, 0, 0, 8);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
     } else if (action === "market" || action === "village") {
       for (let i = 0; i < 3; i++) {
         const x = 102 + i * 177 - 17 * p,
           y = 405 - (i % 2) * 30;
-        rect(dim(0.39), x - 73, y - 93, 146, 106);
+        const wood = mix(primary, paper, 0.63);
+        rect(wood, x - 73, y - 93, 146, 106);
+        for (let j = 0; j < 11; j++) rect(ink + "29", x - 68 + 13 * j, y - 87, 2, 93);
+        if (water) {
+          for (let j = 0; j < 12; j++) {
+            const w = 68 - 2 * j,
+              dx = x + 9 * Math.sin(j * 4 + p * 8);
+            rect(j % 3 === 0 ? accent + "55" : primary + "44", dx - w, 435 + j * 6, w * 2, 2 + (j % 3));
+          }
+        }
         for (const side of [-53, 53]) rect(ink, x + side, y - 99, 7, 123);
         if (action === "market") {
           for (let j = 0; j < 8; j++) {
@@ -994,11 +1163,33 @@ export function paintAction(
           for (let j = 0; j < 7; j++) oval(j % 3 === 1 ? accent : primary, x - 38 + j * 13, y - 13 - (j % 2) * 10, 9);
         } else {
           path(primary, 0, x - 86, y - 84, x, y - 165, x + 86, y - 84);
+          path(mix(primary, paper, 0.28), 0, x - 88, y - 82, x, y - 156, x + 88, y - 82);
+          for (let j = 0; j < 6; j++)
+            path(accent + "80", 2, x - 11 * j, y - 150 + 12 * j, x + 11 * j, y - 150 + 12 * j);
+          path(
+            accent,
+            4,
+            x - 85,
+            y - 90,
+            x - 89,
+            y - 101,
+            x - 80,
+            y - 87,
+            x,
+            y - 165,
+            x + 80,
+            y - 87,
+            x + 89,
+            y - 101,
+            x + 85,
+            y - 90,
+          );
+          glow(accent, x, y - 43, 68, 0.32);
           rect(accent, x - 23, y - 62, 46, 38);
           rect(paper, x - 2, y - 62, 4, 38);
         }
       }
-    } else if (action === "platform" || action === "bus") {
+    } else if (action === "platform" || action === "platform-change" || action === "bus") {
       const bus = action === "bus",
         x = bus ? 97 : 12;
       if (!bus) {
@@ -1014,6 +1205,19 @@ export function paintAction(
         oval(ink, dx, 419, bus ? 17 : 12);
       }
       rect(ink + "55", x + 25 + t * 215, 319, 13, 44);
+      if (action === "platform-change") {
+        // Interchange symbol with opposing paths. No invented number or direction.
+        rect(primary, 194, 196, 152, 90, 11);
+        for (const side of [-1, 1]) {
+          ctx.save();
+          ctx.translate(270, 241);
+          ctx.scale(side, side);
+          const edge = 15 + 32 * t;
+          path(ink, 7, -43, -13, edge, -13, edge - 14, -26);
+          path(ink, 7, edge, -13, edge - 14, 0);
+          ctx.restore();
+        }
+      }
     } else if (action === "canal" || action === "park") {
       for (let i = 0; i < (water ? 4 : 7); i++) {
         const x = i * 79 + 48 - 24 * p,

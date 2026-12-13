@@ -13,11 +13,39 @@ export function inkFor(hex: string) {
   return r * .2126 + g * .7152 + b * .0722 > .179 ? "#000000" : "#FFFFFF";
 }
 
+// Rely on the visible subtitle track only when it carries the entire line.
+// Never persist this choice. A captionless export still needs its own copy.
+export function captionCoversMotion(
+  sentence: string | undefined,
+  captions: readonly { popup: { text: string }; visibleStart: number; dur: number }[],
+  start: number, end: number, fps: number,
+) {
+  if (!sentence?.trim() || !captions.length || end <= start) return false;
+  const margin = Math.ceil(fps * .5);
+  let until = start;
+  let shown = "";
+  let duration = 0;
+  for (const {popup,visibleStart,dur} of captions) {
+    const stop = visibleStart + dur;
+    if (stop <= start || visibleStart >= end) continue;
+    if (visibleStart < until || stop > end || visibleStart - until > margin || dur < fps * .2) return false;
+    shown += popup.text;
+    duration += dur;
+    until = stop;
+  }
+  // Allow a short hold after speech, but don't give a fleeting caption
+  // responsibility for a long card.
+  const minDuration = Math.min((end-start)*.6, Math.max(fps*1.3,(end-start)*.45));
+  return duration >= minDuration && end-until <= fps*1.5
+    && shown.replace(/\s/gu,"") === sentence.replace(/\s/gu,"");
+}
+
 export function paintClipMotionArt(
   ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
   label: (text: string, y: number, size: number, ink: string, lines: number) => void,
   suppressTopHeader = false,
   overFootage = false,
+  coveredByCaptions = false,
 ) {
   const { direction, footage } = brand;
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
@@ -225,7 +253,7 @@ export function paintClipMotionArt(
     ctx.textBaseline = "middle";
     ctx.shadowColor = "#000000B0";
     ctx.shadowBlur = 9;
-    label(full, 628 + 9 * (1 - appear), full.length > 32 ? 35 : 42, "#FFFFFF", full.length > 32 ? 3 : 2);
+    if (!coveredByCaptions) label(full, 628 + 9 * (1 - appear), full.length > 32 ? 35 : 42, "#FFFFFF", full.length > 32 ? 3 : 2);
     // Fade the complete ink layer, including its contrast wash. Multiplying
     // only individual shapes would leave dark overlaps on the cut frames.
     const amount = Math.min(1, Math.min(p, 1 - p) / .09);
@@ -260,6 +288,8 @@ export function paintClipMotionArt(
       (action === "fold-unfold" && /รีดสัน/.test(stages[1]) && /กางออก|คลี่ออก/.test(stages[2])) ||
       (action === "map" && /ทิศเหนือ/.test(stages[1]) && /ลากเส้น/.test(stages[2]))
     );
+    // Let the drawing fill the gap left by the duplicate sentence.
+    if (coveredByCaptions && !sequence) ctx.translate(0, suppressTopHeader ? 52 : 82);
     if (suppressTopHeader) {
       ctx.translate(270, 548);
       ctx.scale(.7, .7);
@@ -286,11 +316,11 @@ export function paintClipMotionArt(
     ctx.textBaseline = "middle";
     if (sequence) {
       const i = p < .29 ? 0 : p < .62 ? 1 : 2;
-      label(stages[i], 614, 41, ink, 2);
+      if (!coveredByCaptions) label(stages[i], 614, 41, ink, 2);
       for (let step = 0; step < 3; step++) {
         line(step === i ? primary : ink + "36", 5, 207 + step * 45, 670, 240 + step * 45, 670);
       }
-    } else label(full, 619, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    } else if (!coveredByCaptions) label(full, 619, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
     return;
   }
   const steps = props.items ?? [];
@@ -548,7 +578,7 @@ export function paintClipMotionArt(
     // every label. Keep a separate path for an explicitly authored comparison.
     const reveal = rise(0);
     ctx.globalAlpha = .35 + .65 * reveal;
-    label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    if (!coveredByCaptions) label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
     return;
   }
   if (/versus|before-after|pricing-verdict/.test(template) && props.leftText && props.rightText
