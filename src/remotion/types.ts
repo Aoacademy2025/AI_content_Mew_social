@@ -183,8 +183,7 @@ export interface SubtitleOverlayConfig {
    *  never extends past the original (pre-hold) duration. */
   tailHoldFrames?: number;
   headlineHook?: HeadlineHookConfig;
-  /** Preview stills only (get_preview_frame): hold the frame until the webfonts have loaded
-   *  (src/remotion/webfont-gate.ts). Exports never set it, so they render exactly as before. */
+  /** Legacy still-request flag. All bundled compositions now wait for local fonts. */
   awaitWebfonts?: boolean;
   /** Fast subtitle burn (`burn-overlay-compositor.ts`): render only transparent RGBA overlay
    *  layers (logo, headlineHook, statCards, subtitles) without mounting `<OffthreadVideo>` or
@@ -277,8 +276,7 @@ export interface ShortVideoConfig {
   kenBurns?: boolean;
   /** Show HERO watermark overlay (FREE-tier renders only) */
   watermark?: boolean;
-  /** Preview stills only (get_preview_frame): hold the frame until the webfonts have loaded
-   *  (src/remotion/webfont-gate.ts). Exports never set it, so they render exactly as before. */
+  /** Legacy still-request flag. All bundled compositions now wait for local fonts. */
   awaitWebfonts?: boolean;
   /** DB-backed dynamic Thai loanwords/compounds/denylist hydrated before render so
    *  Chromium line-breaking matches MCP worker and Editor V2 (fail-open to static seeds). */

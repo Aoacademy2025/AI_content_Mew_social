@@ -1,5 +1,6 @@
 import { MotionBackdropLayer } from "./MotionBackdrop";
 import type { MotionBackdrop } from "./types";
+import { assertedVisualClauses } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
@@ -250,7 +251,7 @@ export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean },
+  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[] },
 ) {
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
@@ -279,7 +280,7 @@ export function paintMotionBrollCanvas(
   ctx.scale(s, s);
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
-      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions);
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext);
     ctx.restore();
     return;
   }
@@ -707,7 +708,72 @@ export function paintMotionBrollCanvas(
       ctx.restore();
       return;
     }
-    // Frame a single verbatim metric. A complete, ungraduated ring is ornamental.
+    // Shorten only complete, caption-covered pairs. Equal geometry keeps comparisons neutral.
+    const pair = props.items?.length === 2 ? props.items : undefined;
+    const literal = !/ไม่|ไหม|ห้าม|ถ้า|หาก|เมื่อ|อาจ|น่าจะ|เหมือน|เปรียบ|สมมุติ|สมมติ|[?？]/u.test(subtitle);
+    if (glass && config.templateId === "bento.feature-matrix" && options?.coveredByCaptions && literal && pair &&
+        title === pair[0] && !props.badgeText && !props.leftText && !props.rightText &&
+        subtitle.startsWith(pair[0]) && subtitle.endsWith(pair[1])) {
+      const join = subtitle.slice(pair[0].length, -pair[1].length).trim();
+      const rooms = pair.map(t => /^(ห้อง(?:ด้าน)?(?:หน้า|หลัง|ซ้าย|ขวา|บน|ล่าง))(.+)$/u.exec(t));
+      const slots = pair.map(t => /^(ช่อง.+?)เก็บ(.+)$/u.exec(t));
+      const pages = pair.map(t => /^(หน้าปก|เนื้อใน)ใช้(กระดาษ.+)$/u.exec(t));
+      const storageChoice = join === "หรือ" && /บันทึก|เก็บ/u.test(pair[0]) && /ซิงก์/u.test(pair[1]);
+      const kind = storageChoice ? "choice" : !join && rooms.every(Boolean) ? "rooms"
+        : !join && slots.every(Boolean) ? "slots" : /^(ส่วน)?$/.test(join) && pages.every(Boolean) ? "pages" : undefined;
+      if (kind) {
+        const secondAt = key(subtitle.slice(0, subtitle.lastIndexOf(pair[1]))).length;
+        const active = options.captionEndChar === undefined ? (p < .5 ? 0 : 1) : options.captionEndChar > secondAt ? 1 : 0;
+        const y = suppressTopHeader ? 344 : 292;
+        ctx.textBaseline = "middle";
+        for (let i = 0; i < 2; i++) {
+          const x = 35 + i * 244, cx = x + 113;
+          ctx.save();
+          ctx.globalAlpha = kind === "rooms" || active === i ? 1 : .52;
+          drawCard(x, y, 226, 302, hexToRgba(brand.primaryColor, .13), 23, hexToRgba(brand.accentColor, .7), 2);
+          ctx.strokeStyle = ink;
+          ctx.fillStyle = hexToRgba(brand.accentColor, .3);
+          ctx.lineWidth = 4;
+          if (kind === "rooms") {
+            ctx.strokeRect(cx - 61, y + 35, 122, 94);
+            ctx.strokeRect(cx + 13, y + 73, 27, 56);
+            ctx.strokeRect(cx - 40, y + 55, 31, 27);
+          } else if (kind === "slots") {
+            ctx.fillRect(cx - 48, y + 37, 76, 89);
+            ctx.strokeRect(cx - 48, y + 37, 76, 89);
+            drawCard(cx - 78, y + 93, 156, 62, brand.backgroundColor, 10, brand.accentColor, 4);
+          } else if (kind === "pages") {
+            if (pages[i]![1] === "หน้าปก") {
+              ctx.fillRect(cx - 53, y + 32, 106, 127);
+              ctx.strokeRect(cx - 53, y + 32, 106, 127);
+              ctx.fillRect(cx - 42, y + 32, 7, 127);
+            } else {
+              for (let j = 2; j >= 0; j--) {
+                ctx.fillStyle = brand.backgroundColor;
+                ctx.fillRect(cx - 51 + j * 7, y + 32 + j * 8, 93, 112);
+                ctx.strokeRect(cx - 51 + j * 7, y + 32 + j * 8, 93, 112);
+              }
+            }
+          } else if (i === 0) {
+            ctx.strokeRect(cx - 49, y + 48, 98, 83);
+            ctx.strokeRect(cx - 25, y + 48, 50, 25);
+            ctx.strokeRect(cx - 30, y + 96, 60, 35);
+          } else {
+            ctx.strokeRect(cx - 71, y + 44, 73, 65);
+            ctx.strokeRect(cx + 27, y + 67, 38, 64);
+            ctx.beginPath(); ctx.moveTo(cx - 8, y + 139); ctx.lineTo(cx + 36, y + 139); ctx.stroke();
+          }
+          const parts = kind === "rooms" ? rooms[i] : kind === "slots" ? slots[i] : kind === "pages" ? pages[i] : null;
+          drawWrappedText(ctx, parts ? parts[1] : pair[i], cx, y + 207, 198, 29, 700, font, "center", ink, 2);
+          if (parts) drawWrappedText(ctx, parts[2], cx, y + 265, 198, 26, 600, font, "center", ink, 2);
+          ctx.restore();
+        }
+        if (join) drawWrappedText(ctx, join, 270, y - 35, 200, 28, 600, font, "center", ink, 1);
+        ctx.restore();
+        return;
+      }
+    }
+    // Frame a single verbatim metric using its stated unit.
     // Never split a range, strip a sign or displace independently authored details.
     const value = props.badgeText?.trim();
     if (config.templateId === "bento.glass-metrics" && value && /\d/.test(value) && subtitle.includes(value)) {
@@ -725,17 +791,53 @@ export function paintMotionBrollCanvas(
         rim.addColorStop(1, brand.accentColor);
         ctx.textBaseline = "middle";
         drawWrappedText(ctx, prefix, 270, cy - 170, 424, 36, 700, font, "center", ink, 2);
-        ctx.beginPath();
         ctx.font = `800 54px ${font}`;
         const halfWidth = Math.min(208, Math.max(111, ctx.measureText(value).width / 2 + 23));
-        const radius = 111 - 8 * (1 - enter);
-        ctx.roundRect(270 - halfWidth, cy - radius, halfWidth * 2, radius * 2, radius);
-        ctx.fillStyle = hexToRgba(brand.primaryColor, .1);
-        ctx.fill();
+        const percent = /^(\d+(?:\.\d+)?)\s*(?:%|เปอร์เซ็นต์)$/u.exec(value);
+        // Bounds, estimates and instructions retain their verbatim metric card.
+        // Only the clause owning this value can authorize an exact fill/arc.
+        const exact = assertedVisualClauses(subtitle).some(clause => {
+          const index = clause.indexOf(value);
+          if (index < 0) return false;
+          const before = clause.slice(0, index).trim(), after = clause.slice(index + value.length).trim();
+          // An estimate can precede the subject as well as the number.
+          // Keep nouns such as งบประมาณ and งานชั่วคราว eligible.
+          if (/(?<!งบ)ประมาณ|คร่าว|เกือบ|ประเมินว่า|คาดว่า|คาดคะเน|(?:^|\s)ราว(?:\s|ๆ|$)/u.test(before)) return false;
+          // Positive quantity grammar: a completed metric predicate immediately
+          // owns the value. Unknown qualifiers retain neutral verbatim copy.
+          return /(?:เหลือ|ลดลง|เพิ่มขึ้น|คิดเป็น|เท่ากับ|อยู่ที่)$/u.test(before) &&
+            /^(?:พอดี|ถ้วน|เท่านั้น|จาก(?:วัน|สัปดาห์|เดือน|ไตรมาส|ปี)(?:ก่อน|ที่แล้ว))?[.!。]?$/u.test(after);
+        });
+        const proportion = percent && Number(percent[1]) <= 100 && exact ? Number(percent[1]) / 100 : undefined;
+        const battery = proportion !== undefined && /แบตเตอรี่.*เหลือ/u.test(prefix);
+        const duration = literal && !/หรือ/u.test(subtitle) && /^\d+(?:\.\d+)?\s*(?:วินาที|นาที|ชั่วโมง)$/u.test(value);
         ctx.strokeStyle = rim;
         ctx.lineWidth = 9;
-        ctx.stroke();
-        drawWrappedText(ctx, value, 270, cy + (1 - enter) * 12, halfWidth * 2 - 34, 54, 800, font, "center", ink, 1);
+        if (battery) {
+          drawCard(116, cy - 66, 308, 132, hexToRgba(brand.primaryColor, .1), 16, ink, 5);
+          ctx.fillStyle = ink;
+          ctx.fillRect(426, cy - 23, 13, 46);
+          ctx.fillStyle = brand.accentColor;
+          ctx.fillRect(130, cy - 39, 280 * proportion!, 78);
+        } else if (proportion !== undefined) {
+          // Quiet track, factual arc: animation never changes the stated magnitude.
+          ctx.beginPath(); ctx.arc(270, cy, 108, 0, Math.PI * 2);
+          ctx.strokeStyle = hexToRgba(brand.primaryColor, .16); ctx.stroke();
+          ctx.beginPath(); ctx.arc(270, cy, 108, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * proportion);
+          ctx.strokeStyle = rim; ctx.stroke();
+          if (/ลดลง|เพิ่มขึ้น/u.test(prefix)) {
+            const down = /ลดลง/u.test(prefix), x = 420, d = down ? 1 : -1;
+            ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(x, cy - 25 * d); ctx.lineTo(x, cy + 25 * d);
+            ctx.moveTo(x - 12, cy + 10 * d); ctx.lineTo(x, cy + 25 * d); ctx.lineTo(x + 12, cy + 10 * d); ctx.stroke();
+          }
+        } else if (duration) {
+          ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(270, cy - 65, 36, 0, Math.PI * 2); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(270, cy - 65); ctx.lineTo(270, cy - 88); ctx.stroke();
+          ctx.fillStyle = brand.accentColor; ctx.fillRect(260, cy - 115, 20, 7);
+        } else {
+          drawCard(270 - halfWidth, cy - 70, halfWidth * 2, 140, hexToRgba(brand.primaryColor, .1), 22, brand.accentColor, 3);
+        }
+        drawWrappedText(ctx, value, 270, cy + (battery ? 112 : duration ? 34 : (1 - enter) * 12), halfWidth * 2 - 34, 54, 800, font, "center", ink, 1);
         if (suffix) {
           drawCard(66, cy + 138, 408, 64, hexToRgba(brand.primaryColor, .19), 32, hexToRgba(brand.accentColor, .45), 2);
           drawWrappedText(ctx, suffix, 270, cy + 170, 356, 30, 600, font, "center", ink, 1);
@@ -2749,6 +2851,8 @@ export function MotionBrollScene({
   headFrames,
   suppressTopHeader = false,
   coveredByCaptions = false,
+  captionCues,
+  artContext,
 }: {
   backdrop?: MotionBackdrop;
   motionTemplate?: MotionTemplateConfig | null;
@@ -2758,6 +2862,8 @@ export function MotionBrollScene({
   headFrames: number;
   suppressTopHeader?: boolean;
   coveredByCaptions?: boolean;
+  captionCues?: readonly { text: string; from: number }[];
+  artContext?: readonly string[];
 }) {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -2785,9 +2891,10 @@ export function MotionBrollScene({
       : 1;
   const opacity = Math.min(fadeIn, fadeOut);
 
+  const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions, captionEndChar, artContext]);
 
   return (
     <AbsoluteFill style={{ opacity }}>

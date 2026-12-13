@@ -8,8 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 // Prompt, Mitr, Noto Sans Thai, K2D, Krub, Pridi, Chonburi, Itim, and the
 // burn-only decorative set) load only on routes that actually draw them
 // (SubtitleFonts). Contract: docs/plans/reports/2026-09-12-A3-code-audit.md
-// §A3.4. Render output (src/remotion/**) is excluded — it loads its own font
-// URLs and must stay untouched.
+// §A3.4. Render output uses a separate, self-contained Remotion bundle.
 
 function read(path: string): string {
   assert.ok(existsSync(path), `expected file to exist: ${path}`);
@@ -185,26 +184,32 @@ assert.ok(
   "dashboard/layout.tsx should not exist — /dashboard only needs the app-shell families the root layout now provides",
 );
 
-// ── 4. Render output is untouched and still self-loads its fonts ──────────
-const REMOTION_SELF_LOADING_FILES = [
-  "src/remotion/captionStyles.ts",
-  "src/remotion/SubtitleOverlayComposition.tsx",
-  "src/remotion/VideoComposition.tsx",
-  "src/remotion/ShortVideoComposition.tsx",
-];
-for (const file of REMOTION_SELF_LOADING_FILES) {
-  const source = read(file);
-  assert.match(source, /fonts\.googleapis\.com/, `${file} must keep loading its own fonts`);
+// Renderers must work without the app shell, system Thai fonts or a CDN.
+for (const file of [
+  "captionStyles.ts", "SubtitleOverlayComposition.tsx", "AvatarComposition.tsx",
+  "ShortVideoComposition.tsx", "VideoComposition.tsx", "index.tsx", "webfont-gate.ts",
+]) {
+  const source = read("src/remotion/" + file);
+  assert.doesNotMatch(source, /fonts\.(googleapis|gstatic)\.com|app\/layout/, file);
 }
-// Only "keep in sync" comments may reference app/layout.tsx under src/remotion/** — never an import.
-for (const file of REMOTION_SELF_LOADING_FILES) {
-  const source = read(file);
-  const importLines = source
-    .split("\n")
-    .filter((line) => /app\/layout/.test(line) && !/^\s*\/\//.test(line.trim()));
-  assert.deepEqual(importLines, [], `${file} must not import from src/app/layout.tsx`);
+assert.match(read("src/remotion/index.tsx"), /import "\.\/render-fonts\.css"/);
+const css = read("src/remotion/render-fonts.css");
+assert.doesNotMatch(css, /https?:|@import|local\(/);
+for (const [, file] of css.matchAll(/url\("\.\/(fonts\/[^"]+\.woff2)"\)/g)) {
+  assert.equal(readFileSync("src/remotion/" + file).subarray(0, 4).toString(), "wOF2", file);
+  assert.ok(existsSync("src/remotion/" + file.split("/").slice(0, 2).join("/") + "/LICENSE"));
 }
-
-console.log(
-  "verify-subtitle-fonts-scope: PASS root layout carries only the 3 app-shell families, SubtitleFonts covers every subtitle-only-family consumer route, src/remotion/** untouched",
-);
+const weights: Record<string, string> = {
+  mitr: "4567", kanit: "456789", sarabun: "45678", prompt: "456789", "noto-sans-thai": "456789",
+  "ibm-plex-sans-thai": "4567", "chakra-petch": "4567", chonburi: "4", fahkwang: "4567",
+  k2d: "45678", charm: "47", "bai-jamjuree": "467", krub: "467", pridi: "467", itim: "4", sriracha: "4",
+  oswald: "4567", anton: "4", "bebas-neue": "4", "jetbrains-mono": "57",
+};
+for (const [family, cuts] of Object.entries(weights)) {
+  const latinOnly = ["oswald", "anton", "bebas-neue", "jetbrains-mono"].includes(family);
+  for (const cut of cuts) for (const subset of latinOnly ? ["latin"] : ["thai", "latin"]) {
+    const file = family + "-" + subset + "-" + cut + "00-normal.woff2";
+    assert.ok(css.includes('/' + file + '"'), file);
+  }
+}
+console.log("PASS app shell, subtitle routes and local Remotion font coverage");

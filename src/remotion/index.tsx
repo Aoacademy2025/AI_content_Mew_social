@@ -1,3 +1,7 @@
+import "./render-fonts.css";
+import { withRenderFonts } from "./webfont-gate";
+import { headlineHookFontCssFamily } from "../lib/headline-hook";
+import { CAPTION_STYLES, DEFAULT_CAPTION_STYLE } from "./captionStyles";
 import React from "react";
 import { Composition, registerRoot } from "remotion";
 import { getVideoMetadata } from "@remotion/media-utils";
@@ -15,12 +19,32 @@ const TAIL_BUFFER_S = 1; // extra 1s so avatar finishes lip-sync
 // Remotion 4.x Composition requires <Schema, Props> — cast to bypass Zod schema requirement
 type AnyFC = React.ComponentType<Record<string, unknown>>;
 
+function overlayFonts({ fontFamily, headlineHook }: ShortVideoConfig | SubtitleOverlayConfig) {
+  return [
+    fontFamily || "Kanit", "Noto Sans Thai",
+    headlineHook?.enabled ? headlineHookFontCssFamily(headlineHook.fontFamily) : null,
+  ];
+}
+
+const ShortVideo = withRenderFonts(ShortVideoComposition, props => [
+  ...overlayFonts(props),
+  "Kanit",
+  ...props.bgVideos.map(clip => clip.motionTemplate?.brandCi?.fontFamily),
+  props.bgVideos.some(clip => clip.motionTemplate || clip.src?.startsWith("motion://")) ? "JetBrains Mono" : null,
+]);
+const Burn = withRenderFonts(SubtitleOverlayComposition, overlayFonts);
+const Video = withRenderFonts(VideoComposition, () => ["Sarabun", "Noto Sans Thai"]);
+const Avatar = withRenderFonts(AvatarComposition, props => [
+  props.customCaptionStyle?.fontFamily ?? CAPTION_STYLES[props.captionStyleId ?? DEFAULT_CAPTION_STYLE]?.fontFamily,
+  "Sarabun",
+]);
+
 const RemotionRoot: React.FC = () => {
   return (
     <>
       <Composition
         id="VideoComposition"
-        component={VideoComposition as unknown as AnyFC}
+        component={Video as unknown as AnyFC}
         durationInFrames={DEFAULT_DURATION_FRAMES}
         fps={DEFAULT_FPS}
         width={1080}
@@ -34,7 +58,7 @@ const RemotionRoot: React.FC = () => {
       />
       <Composition
         id="AvatarComposition"
-        component={AvatarComposition as unknown as AnyFC}
+        component={Avatar as unknown as AnyFC}
         durationInFrames={DEFAULT_DURATION_FRAMES}
         fps={DEFAULT_FPS}
         width={1080}
@@ -60,7 +84,7 @@ const RemotionRoot: React.FC = () => {
       />
       <Composition
         id="ShortVideoComposition"
-        component={ShortVideoComposition as unknown as AnyFC}
+        component={ShortVideo as unknown as AnyFC}
         durationInFrames={DEFAULT_DURATION_FRAMES}
         fps={DEFAULT_FPS}
         width={1080}
@@ -77,7 +101,7 @@ const RemotionRoot: React.FC = () => {
       />
       <Composition
         id="SubtitleOverlayComposition"
-        component={SubtitleOverlayComposition as unknown as AnyFC}
+        component={Burn as unknown as AnyFC}
         durationInFrames={DEFAULT_DURATION_FRAMES}
         fps={DEFAULT_FPS}
         width={1080}

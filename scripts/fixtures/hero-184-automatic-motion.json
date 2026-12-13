@@ -1,0 +1,346 @@
+[
+  {
+    "slug": "clip-walking-neighborhood-tour",
+    "script": "เริ่มที่ตลาดเช้า เดินเลียบคลองไปจนถึงสะพาน ข้ามไปอีกฝั่งก็ถึงสวนแล้ว",
+    "themeId": "paper-cutout-doc",
+    "captions": [
+      {
+        "text": "เริ่มที่ตลาดเช้า",
+        "startMs": 0,
+        "endMs": 1740
+      },
+      {
+        "text": "เดินเลียบคลองไป",
+        "startMs": 1740,
+        "endMs": 3340
+      },
+      {
+        "text": "จนถึงสะพาน",
+        "startMs": 3340,
+        "endMs": 4480
+      },
+      {
+        "text": "ข้ามไปอีก",
+        "startMs": 5160,
+        "endMs": 5780
+      },
+      {
+        "text": "ฝั่งก็ถึงสวนแล้ว",
+        "startMs": 5780,
+        "endMs": 7480
+      }
+    ],
+    "audioEndMs": 7729,
+    "previousWindows": [
+      {
+        "startMs": 0,
+        "endMs": 3340
+      },
+      {
+        "startMs": 3340,
+        "endMs": 7729
+      }
+    ],
+    "cadenceMultiplier": 1
+  },
+  {
+    "slug": "clip-technician-3-tips-authority",
+    "script": "เตรียมสามอย่างไว้ก่อนนะ จดรุ่นแอร์ ถ่ายรูปแผ่นกรอง แล้วบอกช่างว่าเริ่มมีอาการตอนไหน",
+    "themeId": "cue-step-board",
+    "captions": [
+      {
+        "text": "เตรียมสามอย่าง",
+        "startMs": 0,
+        "endMs": 1080
+      },
+      {
+        "text": "ไว้ก่อนนะ",
+        "startMs": 1080,
+        "endMs": 1720
+      },
+      {
+        "text": "จดรุ่นแอร์",
+        "startMs": 2160,
+        "endMs": 3680
+      },
+      {
+        "text": "ถ่ายรูปแผ่นกรอง",
+        "startMs": 3720,
+        "endMs": 5000
+      },
+      {
+        "text": "แล้วบอก",
+        "startMs": 5400,
+        "endMs": 5880
+      },
+      {
+        "text": "ช่างว่า",
+        "startMs": 5880,
+        "endMs": 6520
+      },
+      {
+        "text": "เริ่มมี",
+        "startMs": 6520,
+        "endMs": 7060
+      },
+      {
+        "text": "อาการตอนไหน",
+        "startMs": 7060,
+        "endMs": 7900
+      }
+    ],
+    "audioEndMs": 8307,
+    "previousWindows": [
+      {
+        "startMs": 0,
+        "endMs": 3720
+      },
+      {
+        "startMs": 3720,
+        "endMs": 5880
+      },
+      {
+        "startMs": 5880,
+        "endMs": 8307
+      }
+    ],
+    "cadenceMultiplier": 0.7
+  },
+  {
+    "slug": "clip-heritage-streetfood-story",
+    "script": "เดินเข้าตลาดก็ได้กลิ่นกะทิ ร้านนี้เทแป้งลงเบ้า รอให้ขอบกรอบ แล้วค่อยแคะขนมครกใส่กล่อง",
+    "themeId": "paper-cutout-doc",
+    "captions": [
+      {
+        "text": "เดินเข้าตลาด",
+        "startMs": 240,
+        "endMs": 1540
+      },
+      {
+        "text": "ก็ได้กลิ่นกะทิ",
+        "startMs": 1540,
+        "endMs": 2780
+      },
+      {
+        "text": "ร้านนี้เท",
+        "startMs": 3400,
+        "endMs": 4560
+      },
+      {
+        "text": "แป้งลงเบ้า",
+        "startMs": 4560,
+        "endMs": 5740
+      },
+      {
+        "text": "รอให้ขอบกรอบ",
+        "startMs": 5900,
+        "endMs": 7420
+      },
+      {
+        "text": "แล้วค่อยแคะ",
+        "startMs": 7760,
+        "endMs": 8680
+      },
+      {
+        "text": "ขนมครกใส่กล่อง",
+        "startMs": 8680,
+        "endMs": 10100
+      }
+    ],
+    "audioEndMs": 10365,
+    "previousWindows": [
+      {
+        "startMs": 0,
+        "endMs": 4560
+      },
+      {
+        "startMs": 4560,
+        "endMs": 7760
+      },
+      {
+        "startMs": 7760,
+        "endMs": 10365
+      }
+    ],
+    "cadenceMultiplier": 1
+  },
+  {
+    "slug": "clip-pixza-bio-shop-promo",
+    "script": "ลองจัดหน้าร้านให้ลูกค้าเลือกง่ายขึ้น วางสินค้าขายดีไว้ข้างบน แล้วแยกหมวดให้หาเจอในหน้าเดียว",
+    "themeId": "apple-bento-glass",
+    "captions": [
+      {
+        "text": "ลองจัดหน้าร้าน",
+        "startMs": 240,
+        "endMs": 1360
+      },
+      {
+        "text": "ให้ลูกค้าเลือก",
+        "startMs": 1360,
+        "endMs": 2140
+      },
+      {
+        "text": "ง่ายขึ้น",
+        "startMs": 2140,
+        "endMs": 2760
+      },
+      {
+        "text": "วางสินค้าขายดีไว้ข้างบน",
+        "startMs": 3220,
+        "endMs": 5060
+      },
+      {
+        "text": "แล้วแยกหมวด",
+        "startMs": 5480,
+        "endMs": 6280
+      },
+      {
+        "text": "ให้หาเจอในหน้าเดียว",
+        "startMs": 6280,
+        "endMs": 7560
+      }
+    ],
+    "audioEndMs": 7752,
+    "previousWindows": [
+      {
+        "startMs": 0,
+        "endMs": 3220
+      },
+      {
+        "startMs": 3220,
+        "endMs": 6280
+      },
+      {
+        "startMs": 6280,
+        "endMs": 7752
+      }
+    ],
+    "cadenceMultiplier": 0.7
+  },
+  {
+    "slug": "clip-news-fast",
+    "script": "เมืองเปิดทางเดินเลียบคลองแล้ว ช่วงแรกเริ่มที่สะพาน คนเดินเท้าไปถึงหน้าสถานีได้เลย",
+    "themeId": "paper-cutout-doc",
+    "captions": [
+      {
+        "text": "เมืองเปิด",
+        "startMs": 0,
+        "endMs": 800
+      },
+      {
+        "text": "ทางเดินเลียบคลองแล้ว",
+        "startMs": 800,
+        "endMs": 2400
+      },
+      {
+        "text": "ช่วงแรก",
+        "startMs": 2700,
+        "endMs": 3480
+      },
+      {
+        "text": "เริ่มที่สะพาน",
+        "startMs": 3480,
+        "endMs": 4500
+      },
+      {
+        "text": "คนเดินเท้าไป",
+        "startMs": 4980,
+        "endMs": 5880
+      },
+      {
+        "text": "ถึงหน้า",
+        "startMs": 5880,
+        "endMs": 6320
+      },
+      {
+        "text": "สถานีได้เลย",
+        "startMs": 6320,
+        "endMs": 7140
+      }
+    ],
+    "audioEndMs": 7527,
+    "previousWindows": [
+      {
+        "startMs": 0,
+        "endMs": 2700
+      },
+      {
+        "startMs": 2700,
+        "endMs": 5880
+      },
+      {
+        "startMs": 5880,
+        "endMs": 7527
+      }
+    ],
+    "cadenceMultiplier": 0.7
+  },
+  {
+    "slug": "clip-listicle-fast",
+    "script": "ก่อนออกจากบ้าน เช็กสามอย่าง ดูว่าฝนจะตกไหม เช็กรอบรถ แล้วหยิบร่มติดมือไปด้วย",
+    "themeId": "cue-step-board",
+    "captions": [
+      {
+        "text": "ก่อนออก",
+        "startMs": 0,
+        "endMs": 720
+      },
+      {
+        "text": "จากบ้าน",
+        "startMs": 720,
+        "endMs": 1420
+      },
+      {
+        "text": "เช็กสามอย่าง",
+        "startMs": 1420,
+        "endMs": 2720
+      },
+      {
+        "text": "ดูว่า",
+        "startMs": 3140,
+        "endMs": 3660
+      },
+      {
+        "text": "ฝนจะตกไหม",
+        "startMs": 3660,
+        "endMs": 4680
+      },
+      {
+        "text": "เช็กรอบรถ",
+        "startMs": 5220,
+        "endMs": 6200
+      },
+      {
+        "text": "แล้วหยิบ",
+        "startMs": 6640,
+        "endMs": 7200
+      },
+      {
+        "text": "ร่มติดมือ",
+        "startMs": 7200,
+        "endMs": 8020
+      },
+      {
+        "text": "ไปด้วย",
+        "startMs": 8020,
+        "endMs": 8540
+      }
+    ],
+    "audioEndMs": 8955,
+    "previousWindows": [
+      {
+        "startMs": 0,
+        "endMs": 3140
+      },
+      {
+        "startMs": 3140,
+        "endMs": 6640
+      },
+      {
+        "startMs": 6640,
+        "endMs": 8955
+      }
+    ],
+    "cadenceMultiplier": 0.7
+  }
+]

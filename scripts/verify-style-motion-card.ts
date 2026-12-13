@@ -463,9 +463,10 @@ console.log("\n7. The card reaches the render");
   );
   check(
     "min-hold, stock fetch and the final overlay all use the placed card",
-    (scriptPath.match(/input\.styleCommunityWindowOverrides/g) ?? []).length === 1
+    (scriptPath.match(/input\.styleCommunityWindowOverrides/g) ?? []).length === 2
+      && scriptPath.includes("Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0")
       && (scriptPath.match(/styleWindowOverrides/g) ?? []).length >= 7,
-    "the script path must read input.styleCommunityWindowOverrides only as the card's explicitOverrides",
+    "raw overrides may only protect authored window boundaries and seed explicitOverrides; downstream consumers use the placed card",
   );
 }
 

@@ -22,7 +22,7 @@ import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
 import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
-import { headlineHookEndFrame, headlineHookFontCssFamily } from "../lib/headline-hook";
+import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions } from "../lib/stat-cards";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
@@ -42,18 +42,11 @@ import {
   parseMotionTemplateIdFromUri,
   type MotionTemplateConfig,
 } from "../lib/motion-broll-catalog";
-import { useWebfontGate } from "./webfont-gate";
 import { setDynamicLoanwords } from "../lib/thai-loanwords";
 import { setDynamicCompounds } from "../lib/thai-compounds";
 
 // Re-export for backwards compatibility with any other importers
 export { renderSubtitle };
-
-// Keep in sync with src/app/layout.tsx GOOGLE_FONTS_URL — Remotion must load the
-// same files (and weights) as the editor preview, otherwise fonts in the burned
-// MP4 won't match what the user saw on screen.
-const FONTS_CSS =
-  "https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600;700&family=Kanit:wght@400;500;600;700;800;900&family=Sarabun:wght@400;500;600;700;800&family=Prompt:wght@400;500;600;700;800;900&family=Noto+Sans+Thai:wght@400;500;600;700;800;900&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Chakra+Petch:wght@400;500;600;700&family=Chonburi&family=Fahkwang:wght@400;500;600;700&family=K2D:wght@400;500;600;700;800&family=Charm:wght@400;700&family=Bai+Jamjuree:wght@400;600;700&family=Krub:wght@400;600;700&family=Pridi:wght@400;600;700&family=Itim&family=Sriracha&family=Oswald:wght@400;500;600;700&family=Anton&family=Bebas+Neue&family=JetBrains+Mono:wght@500;700&display=swap";
 
 // CROSSFADE_FRAMES: how many frames both clips are visible simultaneously.
 const CROSSFADE_FRAMES = 8;
@@ -895,7 +888,6 @@ export function ShortVideoComposition({
   watermark = false,
   backgroundColors,
   brollTransition,
-  awaitWebfonts = false,
   thaiWordBreaks,
 }: ShortVideoConfig) {
   if (thaiWordBreaks) {
@@ -914,11 +906,6 @@ export function ShortVideoComposition({
   const endsOnCut = bgVideos.length > 0 && brollCutAfter(bgVideos.slice(-1), brollTransition)[0] === true;
 
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
-  // Preview stills only; exports never set awaitWebfonts (no delayRender, no extra link props).
-  const webfontGate = useWebfontGate(awaitWebfonts, [
-    resolvedFont,
-    headlineHook?.enabled ? headlineHookFontCssFamily(headlineHook.fontFamily) : null,
-  ]);
   const preset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
@@ -979,7 +966,6 @@ export function ShortVideoComposition({
       fontFamily: resolvedFont,
       overflow: "hidden",
     }}>
-      <link rel="stylesheet" href={FONTS_CSS} {...webfontGate} />
 
       {/* ── Stock video / Motion B-Roll clips ─────────────────────────────── */}
       {(() => {
@@ -1089,12 +1075,21 @@ export function ShortVideoComposition({
               <Sequence key={`${i}-${v.src}-${v.startFrame}`} from={seqFrom} durationInFrames={seqDur} layout="none">
                 <MotionBrollScene
                   motionTemplate={v.motionTemplate}
+                  artContext={bgVideos.slice(Math.max(0, i - 3), i + 4).flatMap(clip => {
+                    // Nearby source nouns can clarify an isolated clause. This
+                    // render-only hint never changes authored copy or timing.
+                    const props = clip.motionTemplate?.props;
+                    return props?.copySource === "script" && props.subtitle ? [props.subtitle] : [];
+                  })}
                   backdrop={bgVideos[i].motionBackdrop}
                   fallbackTemplateId={fallbackId}
                   segDurFrames={segDurFrames}
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
+                  captionCues={coordinatedSubtitles
+                    .filter(c => c.visibleStart >= v.startFrame && c.visibleStart < v.endFrame)
+                    .map(c => ({ text: c.popup.text, from: c.visibleStart - seqFrom }))}
                   coveredByCaptions={(!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix") && captionCoversMotion(
                     v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
                   )}

@@ -1,7 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
 import { logoOverlayFrame } from "../lib/logo-overlay";
-import { headlineHookEndFrame, headlineHookFontCssFamily } from "../lib/headline-hook";
+import { headlineHookEndFrame } from "../lib/headline-hook";
 import { bgmEnvelopeGainAt, normalizeAudioMix, speechSegments } from "../lib/background-music";
 import { planStatCardsForCaptions } from "../lib/stat-cards";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
@@ -16,14 +16,8 @@ import {
   normalizeFaceBoxes,
   type FaceBox,
 } from "../lib/face-safe-placement";
-import { useWebfontGate } from "./webfont-gate";
 import { setDynamicLoanwords } from "../lib/thai-loanwords";
 import { setDynamicCompounds } from "../lib/thai-compounds";
-
-// Keep in sync with src/app/layout.tsx GOOGLE_FONTS_URL — burn output must use
-// the same font files (and weights) as the editor preview.
-const FONTS_CSS =
-  "https://fonts.googleapis.com/css2?family=Mitr:wght@400;500;600;700&family=Kanit:wght@400;500;600;700;800;900&family=Sarabun:wght@400;500;600;700;800&family=Prompt:wght@400;500;600;700;800;900&family=Noto+Sans+Thai:wght@400;500;600;700;800;900&family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Chakra+Petch:wght@400;500;600;700&family=Chonburi&family=Fahkwang:wght@400;500;600;700&family=K2D:wght@400;500;600;700;800&family=Charm:wght@400;700&family=Bai+Jamjuree:wght@400;600;700&family=Krub:wght@400;600;700&family=Pridi:wght@400;600;700&family=Itim&family=Sriracha&family=Oswald:wght@400;500;600;700&family=Anton&family=Bebas+Neue&display=swap";
 
 /**
  * Burns subtitles onto a pre-rendered video using the EXACT same subtitle
@@ -53,7 +47,6 @@ export function SubtitleOverlayComposition({
   audioMix,
   logoOverlay,
   tailHoldFrames = 0,
-  awaitWebfonts = false,
   omitBaseVideo = false,
   fastBurnStaticCardFrames,
   thaiWordBreaks,
@@ -71,15 +64,6 @@ export function SubtitleOverlayComposition({
     return hit?.faceBoxes?.length ? normalizeFaceBoxes(hit.faceBoxes) : undefined;
   };
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
-  // Preview stills wait via `awaitWebfonts`; fast-burn static card masters also wait once per
-  // Chromium tab so the very first card is never captured before Google Fonts finishes loading.
-  const webfontGate = useWebfontGate(
-    awaitWebfonts || Boolean(omitBaseVideo && fastBurnStaticCardFrames),
-    [
-      resolvedFont,
-      headlineHook?.enabled ? headlineHookFontCssFamily(headlineHook.fontFamily) : null,
-    ],
-  );
   const preset: SubtitleStylePreset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
@@ -145,7 +129,6 @@ export function SubtitleOverlayComposition({
     const capPreset = entry?.popup.stylePreset ?? preset;
     return (
       <AbsoluteFill style={{ backgroundColor: "transparent", fontFamily: resolvedFont, overflow: "hidden" }}>
-        <link rel="stylesheet" href={FONTS_CSS} {...webfontGate} />
         {entry && (
           <AnimatedSubtitle
             popup={entry.popup}
@@ -168,7 +151,6 @@ export function SubtitleOverlayComposition({
 
   return (
     <AbsoluteFill style={{ backgroundColor: omitBaseVideo ? "transparent" : "#000", fontFamily: resolvedFont, overflow: "hidden" }}>
-      <link rel="stylesheet" href={FONTS_CSS} {...webfontGate} />
 
       {/* Background video — plays WITH its original audio (TTS / voice), unless the music
           was changed (then its baked mix is replaced by `mix` below; the new music is outside
