@@ -1,3 +1,4 @@
+import { directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
 import { validateExternalMediaExport, ownedDraftImports } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia } from "@/lib/pending-broll-media";
@@ -121,6 +122,7 @@ import {
   isMotionTemplateId,
   isMotionThemeId,
   motionTemplate,
+  motionCopyIsCatalogSample,
   normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
   type MotionMascotId,
@@ -1547,7 +1549,8 @@ export async function replaceBrollWindowTool(user: User, args: ShapeArgs<typeof 
       .join(" ")
       .trim() || loaded.state.draft.captions[index]?.text || "";
     const baseWindow = bgVideoAt(base.preview.config, index);
-    const brandCi = {
+    const brandCi = directionForInsert(base.preview.config, null,
+      loaded.state.draft.captions.map(c => c.text).join(" "), loaded.state.draft.subtitleConfig) ?? {
       primaryColor: loaded.state.draft.subtitleConfig.accentColor,
       accentColor: loaded.state.draft.subtitleConfig.textColor,
       fontFamily: loaded.state.draft.subtitleConfig.fontFamily,
@@ -1556,6 +1559,7 @@ export async function replaceBrollWindowTool(user: User, args: ShapeArgs<typeof 
     const themeId: MotionThemeId = explicitTpl?.themeId ?? args.motionThemeId ?? "doodle-explainer";
     const autoPlanned = planMotionSceneForWindow({
       themeId,
+      templateId: explicitTpl?.id,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: sceneText,
@@ -1565,15 +1569,16 @@ export async function replaceBrollWindowTool(user: User, args: ShapeArgs<typeof 
     });
     const finalTemplateId: MotionTemplateId = explicitTpl?.id ?? autoPlanned.templateId;
     plannedMotion = normalizeMotionTemplateConfig({
+      ...autoPlanned.props,
       templateId: finalTemplateId,
       themeId,
-      headerText: args.motionHeaderText ?? autoPlanned.headerText ?? explicitTpl?.defaultProps.headerText,
-      title: args.motionTitle ?? autoPlanned.title ?? explicitTpl?.defaultProps.title,
-      subtitle: args.motionSubtitle ?? autoPlanned.subtitle ?? explicitTpl?.defaultProps.subtitle,
-      badgeText: args.motionBadgeText ?? autoPlanned.badgeText ?? explicitTpl?.defaultProps.badgeText,
-      leftText: args.motionLeftText ?? autoPlanned.leftText ?? explicitTpl?.defaultProps.leftText,
-      rightText: args.motionRightText ?? autoPlanned.rightText ?? explicitTpl?.defaultProps.rightText,
-      items: autoPlanned.items ?? explicitTpl?.defaultProps.items,
+      headerText: args.motionHeaderText ?? autoPlanned.headerText,
+      title: args.motionTitle ?? autoPlanned.title,
+      subtitle: args.motionSubtitle ?? autoPlanned.subtitle,
+      badgeText: args.motionBadgeText ?? autoPlanned.badgeText,
+      leftText: args.motionLeftText ?? autoPlanned.leftText,
+      rightText: args.motionRightText ?? autoPlanned.rightText,
+      items: autoPlanned.items,
       mascot: args.motionMascot ?? autoPlanned.mascot,
       brandCi,
     });
@@ -1830,7 +1835,7 @@ function applyMotionThemeAcrossDraftWindows(
   mascot?: MotionMascotId,
 ): number {
   const spans = previewWindowSpans(preview);
-  const brandCi = {
+  const brandCi = directionForInsert(preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig) ?? {
     primaryColor: draft.subtitleConfig.accentColor,
     accentColor: draft.subtitleConfig.textColor,
     fontFamily: draft.subtitleConfig.fontFamily,
@@ -2149,11 +2154,19 @@ export async function applyStyleCommunityItemTool(
       if (recipe.insertKind === "motion_broll" && targetWindowIndex !== undefined) {
         const previous = draft.windowEdits.find((candidate) => candidate.index === targetWindowIndex);
         const style = previous ? windowEditStyle(previous) : {};
+        const span = previewWindowSpans(base.preview).find(s => s.index === targetWindowIndex)!;
+        const captionText = draft.captions.filter(c => c.endMs > span.startMs && c.startMs < span.endMs)
+          .map(c => c.text).join(" ");
+        const look = directionForInsert(base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
         const edit: PendingEditWindowEdit = {
           index: targetWindowIndex,
           src: buildMotionBrollUri(recipe.motionTemplate.templateId),
           replacementKind: "motion",
-          motionTemplate: recipe.motionTemplate,
+          motionTemplate: captionText.trim() && motionCopyIsCatalogSample(recipe.motionTemplate) ? planMotionSceneForWindow({
+            themeId: recipe.motionTemplate.themeId, templateId: recipe.motionTemplate.templateId,
+            windowIndex: targetWindowIndex, totalWindows: previewWindowSpans(base.preview).length,
+            captionText, brandCi: look ?? recipe.motionTemplate.brandCi,
+          }) : recipe.motionTemplate,
           ...style,
         };
         const others = draft.windowEdits.filter((candidate) => candidate.index !== targetWindowIndex);

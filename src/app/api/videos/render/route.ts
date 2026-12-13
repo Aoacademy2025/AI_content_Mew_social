@@ -1,3 +1,5 @@
+import { matchMotionFrames } from "@/lib/motion-frames";
+import { readMotionFrames } from "@/lib/motion-frames.server";
 import { validateExternalMediaBurn } from "@/lib/external-media.server";
 import { VideoBudgetHoldError } from "@/lib/mcp/video-budget-admission";
 import { NextResponse } from "next/server";
@@ -1062,6 +1064,21 @@ export async function POST(req: Request) {
       console.log(`[render] bgmFile: ${resolvedShortConfig.bgmFile}`);
       resolvedShortConfig.bgVideos?.forEach((v: { src: string; start: number; end: number; clipDuration?: number; clipOffset?: number }, i: number) =>
         console.log(`[render] bgVideo[${i}]: start=${v.start.toFixed(2)} end=${v.end.toFixed(2)} dur=${((v.end-v.start)).toFixed(2)} clipDuration=${v.clipDuration ?? "?"} clipOffset=${v.clipOffset ?? 0} src=${v.src.split("/").pop()}`)
+      );
+    }
+
+    // Both renderers consume the same post-coverage colours, including on rerender.
+    // Reuse internal media resolution only. The lookup never fetches a URL.
+    if (isShortVideo && resolvedShortConfig?.bgVideos?.length) {
+      const budget = AbortSignal.timeout(2500);
+      resolvedShortConfig.bgVideos = await matchMotionFrames(
+        resolvedShortConfig.bgVideos, fps, resolvedShortConfig.brollTransition,
+        async (src, times, contain) => {
+          if (budget.aborted) return null;
+          const local = toLocalFilePathIfInternal(src);
+          if (!local || ![stocksDir, rendersDir].includes(path.dirname(local))) return null;
+          return readMotionFrames(local, times, contain, budget);
+        },
       );
     }
 

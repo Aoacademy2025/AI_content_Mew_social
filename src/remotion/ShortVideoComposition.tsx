@@ -1,3 +1,4 @@
+import {clipGrade as GRADE_FILTER} from "./MotionBackdrop";
 import React, { useCallback, useRef } from "react";
 import { backgroundGradientCss } from "../lib/render-background";
 import {
@@ -18,7 +19,7 @@ import {
 import type { ShortVideoConfig, SubtitleStylePreset, SubtitleTextEffect } from "./types";
 import { renderSubtitle } from "./renderSubtitle";
 import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
-import { resolveBrollPlaybackPlan } from "../lib/broll-playback";
+import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame, headlineHookFontCssFamily } from "../lib/headline-hook";
@@ -33,6 +34,7 @@ import {
   normalizeFaceBoxes,
   type FaceBox,
 } from "../lib/face-safe-placement";
+import { captionCoversMotion } from "./ClipMotionArt";
 import { MotionBrollScene } from "./MotionBrollScene";
 import {
   isMotionBrollUri,
@@ -60,7 +62,6 @@ if (process.env.NODE_ENV !== "production" && BROLL_SEQUENCE_GUARD_FRAMES < CROSS
   throw new Error("B-roll sequence guard must cover the crossfade and decoder end guard");
 }
 
-const GRADE_FILTER = "brightness(0.92) contrast(1.12) saturate(1.08)";
 // U3 "contain": the letterbox bands show the same frame, blurred and darkened, behind the
 // whole picture. A CSS blur on a 1080x1920 layer made a contain window render 2-3x slower in
 // software (measured 2026-10-12), so each decoded frame is instead drawn into a tiny canvas
@@ -1001,7 +1002,6 @@ export function ShortVideoComposition({
           playbackRate: number;
           freezeAtEndFrames: number;
         };
-        const STILL_PROVIDERS = new Set(["kie-ai", "runpod", "unsplash", "wikimedia", "flickr", "nasa", "met"]);
         const segs: Seg[] = [];
         for (const rawV of bgVideos) {
           const uriTemplateId = parseMotionTemplateIdFromUri(rawV.src);
@@ -1015,7 +1015,7 @@ export function ShortVideoComposition({
           const endFrame   = Math.max(startFrame + 1, Math.round(v.end * fps));
           const clipDuration = v.clipDuration && v.clipDuration > 0 ? v.clipDuration : null;
           const clipOffset   = v.clipOffset ?? 0;
-          const alreadyAnimatedStill = v.stillImage === true || Boolean(v.provider && STILL_PROVIDERS.has(v.provider));
+          const alreadyAnimatedStill = isStillBroll(v);
           // Preserve deliberate same-source splits: each split may reset clipOffset to
           // zero so its requested frames stay inside the probed source duration.
           segs.push({
@@ -1089,11 +1089,15 @@ export function ShortVideoComposition({
               <Sequence key={`${i}-${v.src}-${v.startFrame}`} from={seqFrom} durationInFrames={seqDur} layout="none">
                 <MotionBrollScene
                   motionTemplate={v.motionTemplate}
+                  backdrop={bgVideos[i].motionBackdrop}
                   fallbackTemplateId={fallbackId}
                   segDurFrames={segDurFrames}
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
+                  coveredByCaptions={!!v.motionTemplate?.brandCi?.direction && captionCoversMotion(
+                    v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
+                  )}
                 />
               </Sequence>
             );

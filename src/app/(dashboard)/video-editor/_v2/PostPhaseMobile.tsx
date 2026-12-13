@@ -494,6 +494,8 @@ export function PostPhaseMobile({
             className="h-full w-full object-cover"
           />
           <StagedBrollPreview
+            config={ed.previewConfig}
+            transition={ed.brollTransitionDefault}
             timeMs={ed.timeMs}
             playing={ed.playing}
             spans={ed.brollTimelineSpans}

@@ -1,3 +1,6 @@
+import { MotionBackdropLayer } from "./MotionBackdrop";
+import type { MotionBackdrop } from "./types";
+import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { cardCutBoundaries } from "../lib/tts-timing";
@@ -117,7 +120,11 @@ function wrapCanvasTextLines(
     if (ctx.measureText(text).width <= maxWidth || maxLines <= 1) {
       return [text];
     }
-    const cuts = cardCutBoundaries(text);
+    // Keep a printed quantity and its unit on one line at card widths.
+    const cuts = cardCutBoundaries(text).filter(c =>
+      !/[0-9๐-๙]\s*$/u.test(text.slice(0, c)) ||
+      !/^\s*(?:บาท|กรัม|กิโล|มิลลิลิตร|ลิตร|วินาที|นาที|ชั่วโมง|วัน|เดือน|ปี|ชิ้น|เที่ยว|แห่ง|ระดับ|เท่า|เปอร์เซ็นต์|%)/u.test(text.slice(c))
+    );
     if (cuts.length === 0) return [text];
 
     if (maxLines === 2) {
@@ -243,7 +250,7 @@ export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean },
+  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean },
 ) {
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
@@ -270,6 +277,12 @@ export function paintMotionBrollCanvas(
   ctx.save();
   ctx.clearRect(0, 0, W, H);
   ctx.scale(s, s);
+  if (brand.direction && fromScript && !props.hyperframeCode) {
+    paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions);
+    ctx.restore();
+    return;
+  }
 
   const bw = 540;
   const bh = 960;
@@ -2689,19 +2702,23 @@ export function paintMotionBrollCanvas(
 }
 
 export function MotionBrollScene({
+  backdrop,
   motionTemplate,
   fallbackTemplateId = "doodle.hook-character",
   segDurFrames,
   tailFrames,
   headFrames,
   suppressTopHeader = false,
+  coveredByCaptions = false,
 }: {
+  backdrop?: MotionBackdrop;
   motionTemplate?: MotionTemplateConfig | null;
   fallbackTemplateId?: MotionTemplateId;
   segDurFrames: number;
   tailFrames: number;
   headFrames: number;
   suppressTopHeader?: boolean;
+  coveredByCaptions?: boolean;
 }) {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
@@ -2730,17 +2747,18 @@ export function MotionBrollScene({
   const opacity = Math.min(fadeIn, fadeOut);
 
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions]);
 
   return (
     <AbsoluteFill style={{ opacity }}>
+      {backdrop && <MotionBackdropLayer backdrop={backdrop} progress={progress} />}
       <canvas
         ref={canvasRef}
         width={width}
         height={height}
         data-motion-broll-template={resolvedConfig.templateId}
-        style={{ width: "100%", height: "100%", display: "block" }}
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
       />
     </AbsoluteFill>
   );

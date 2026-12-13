@@ -530,6 +530,8 @@ export function PostPhase({
                 style={{ borderRadius: radius.cardLg, border: `1px solid ${color.cardBorder}` }}
               />
               <StagedBrollPreview
+                config={ed.previewConfig}
+                transition={ed.brollTransitionDefault}
                 timeMs={ed.timeMs}
                 playing={ed.playing}
                 spans={ed.brollTimelineSpans}

@@ -1,0 +1,72 @@
+import { isActiveStylePackId, stylePack } from "./style-pack-catalog";
+import { normalizeMotionBrandCi, type MotionBrandCi } from "./motion-broll-catalog";
+
+type Direction = NonNullable<MotionBrandCi["direction"]>;
+const palettes: Record<Direction, readonly string[]> = {
+  night: ["#0B0F1A","#7C1D2B","#C9A24C"],
+  wellness: ["#ECFDF5","#10B981","#1F2937"],
+  illustrated: ["#FDF8EC","#EF4444","#FACC15"],
+  archive: ["#291F17","#CA8E42","#FBE6B0"],
+  editorial: ["#111827","#DC2626","#F8FAFC"],
+  product: ["#18181B","#F43F5E","#FEF08A"],
+};
+
+// Decide once from the whole project. A single caption or a source change
+// must not switch genres. A deliberately chosen look wins over inference.
+export function clipDirection(input: {
+  styleSlug?: string | null;
+  templateId?: unknown;
+  palette?: readonly string[] | null;
+  text?: string;
+  fontFamily?: string;
+  motionThemeId?: string;
+  lockPalette?: boolean;
+}): MotionBrandCi | undefined {
+  const pack = isActiveStylePackId(input.templateId) ? stylePack(input.templateId) : null;
+  const id = input.styleSlug || pack?.id || "";
+  const text = input.text ?? "";
+  let direction: Direction | undefined;
+  if (/thai-ghost|true-crime|myth-folklore|dark-story|^mystery$/.test(id)) direction = "night";
+  else if (/health-simple/.test(id)) direction = "wellness";
+  else if (/comic-story|doodle-explainer/.test(id)) direction = "illustrated";
+  else if (/chronicle|diorama|thai-history|biography/.test(id)) direction = "archive";
+  else if (/news-fast|news-60s|split-screen-news/.test(id)) direction = "editorial";
+  else if (/shop-review|affiliate-unboxing|premium-product|product-beat|value-vs-price|pixza-bio-shop/.test(id)) direction = "product";
+  else if (!id && input.motionThemeId === "doodle-explainer") direction = "illustrated";
+  else if (!id) {
+    if (/เรื่องผี(?!เสื้อ)|ผีสิง|บ้านร้าง|วิญญาณ|ลี้ลับ|สยองขวัญ|หลอน|ghost story|haunted/i.test(text)) direction = "night";
+    else if (/สุขภาพ|นอนหลับ|โภชนาการ|ออกกำลังกาย|wellness/i.test(text)) direction = "wellness";
+    else if (/การ์ตูน|ภาพวาด|stick ?man|doodle/i.test(text)) direction = "illustrated";
+  }
+  // Bento already uses its own brand palette and mobile layout when selected.
+  if (!direction && id && !/avatar-expert-bento/.test(id) && (input.palette?.length || pack)) direction = "editorial";
+  if (!direction) return;
+  const base = palettes[direction];
+  const chosen = input.palette?.length ? input.palette : pack?.palette ?? base;
+  const colors = base.map((c, i) => /^#[a-f0-9]{6}$/iu.test(chosen[i] ?? "") ? chosen[i] : c);
+  return normalizeMotionBrandCi({
+    direction, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
+    fontFamily: input.fontFamily || "Kanit",
+  });
+}
+
+export function directionForInsert(config: unknown, templateId: unknown, text: string, subtitle: {fontFamily?: string}) {
+  const preview = config as {motionLook?: unknown; motionLookTemplateId?: unknown; templateId?: unknown} | undefined;
+  const frozen = normalizeMotionBrandCi(preview?.motionLook);
+  // Changing the template in the editor explicitly changes the direction.
+  if (frozen.direction && (!templateId || templateId === preview?.motionLookTemplateId)) {
+    return { ...frozen, fontFamily: subtitle.fontFamily || frozen.fontFamily };
+  }
+  return clipDirection({ templateId: templateId ?? preview?.motionLookTemplateId ?? preview?.templateId, text, fontFamily: subtitle.fontFamily });
+}
+
+export function directMotionWindows(windows: Record<string, unknown>[] | undefined, look?: MotionBrandCi) {
+  if (!look || !windows) return windows;
+  return windows.map(row => {
+    const motion = row.motionTemplate;
+    if (!motion || typeof motion !== "object" || Array.isArray(motion)) return row;
+    const card = motion as { copySource?: string; props?: { copySource?: string }; brandCi?: MotionBrandCi };
+    if (card.brandCi?.direction || (card.copySource !== "script" && card.props?.copySource !== "script")) return row;
+    return { ...row, motionTemplate: { ...motion, brandCi: look } };
+  });
+}

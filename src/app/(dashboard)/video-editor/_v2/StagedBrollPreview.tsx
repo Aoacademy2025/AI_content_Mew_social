@@ -1,31 +1,87 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { mergeWindowEdits } from "@/lib/broll-rerender";
+import { matchMotionFrames } from "@/lib/motion-frames";
+import { browserFrameReader } from "@/lib/motion-frames.browser";
+import type { BrollVideo, MotionBackdrop } from "@/remotion/types";
+import type { WindowEdit } from "./usePostPhaseEditor";
 import {
+  type MotionTemplateConfig,
   isMotionBrollUri,
   normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri,
 } from "@/lib/motion-broll-catalog";
+import { MotionBackdropLayer } from "@/remotion/MotionBackdrop";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
-import {
-  stagedBrollOverlayAt,
-  type StagedBrollEdit,
-  type StagedBrollSpan,
-} from "@/lib/staged-broll-preview";
+import { stagedBrollOverlayAt, type StagedBrollSpan } from "@/lib/staged-broll-preview";
 
 /** Visual-only preview of a staged B-roll file or procedural Motion / HyperFrames scene. The base video keeps the audio. */
 export function StagedBrollPreview({
+  config,
+  transition,
   timeMs,
   playing,
   spans,
   edits,
 }: {
+  config: unknown;
+  transition: string;
   timeMs: number;
   playing: boolean;
   spans: readonly StagedBrollSpan[];
-  edits: ReadonlyMap<number, StagedBrollEdit>;
+  edits: ReadonlyMap<number, WindowEdit>;
 }) {
-  const overlay = stagedBrollOverlayAt(timeMs, spans, edits);
+  // Resolve only on an edit, never on playhead updates. Discard stale results
+  // when the creator changes either neighbor before its seek finishes.
+  const [matched, setMatched] = useState<{
+    source: typeof edits;
+    base: unknown;
+    transition: string;
+    rows: Map<number, WindowEdit>;
+    plates: Map<MotionTemplateConfig, MotionBackdrop>;
+    fps: number;
+  } | null>(null);
+  useEffect(() => {
+    const base = config as { bgVideos?: unknown[]; fps?: number } | null;
+    if (
+      !Array.isArray(base?.bgVideos) ||
+      !Array.from(edits.values()).some((e) => e.motionTemplate?.brandCi?.followFootage)
+    )
+      return;
+    const merged = mergeWindowEdits(
+      base.bgVideos,
+      Array.from(edits, ([index, e]) => ({
+        ...e,
+        index,
+        start: e.startSec,
+        end: e.endSec,
+      })),
+    );
+    if ("error" in merged) return;
+    const controller = new AbortController();
+    const rows = merged.bgVideos as unknown as BrollVideo[];
+    const fps = typeof base.fps === "number" && base.fps > 0 ? base.fps : 30;
+    void matchMotionFrames(rows, fps, transition, browserFrameReader(controller.signal)).then((result) => {
+      if (controller.signal.aborted) return;
+      const next = new Map(edits);
+      const plates = new Map<MotionTemplateConfig, MotionBackdrop>();
+      for (const [index, edit] of edits) {
+        if (edit.motionTemplate && result[index]?.motionTemplate)
+          next.set(index, { ...edit, motionTemplate: result[index].motionTemplate });
+        const bg = result[index]?.motionBackdrop;
+        const motion = result[index]?.motionTemplate;
+        if (motion && bg) plates.set(motion, bg);
+      }
+      setMatched({ source: edits, base: config, transition, rows: next, plates, fps });
+    });
+    return () => controller.abort();
+  }, [config, edits, transition]);
+  const current =
+    matched?.source === edits && matched.base === config && matched.transition === transition ? matched.rows : edits;
+  const overlay = stagedBrollOverlayAt(timeMs, spans, current);
+  const backdrop =
+    overlay?.motionTemplate && matched?.rows === current ? matched.plates.get(overlay.motionTemplate) : undefined;
   const src = overlay?.src ?? null;
   const offsetSec = overlay?.offsetSec ?? 0;
   const durationSec = overlay?.durationSec ?? 3;
@@ -50,25 +106,36 @@ export function StagedBrollPreview({
     else element.pause();
   }, [src, offsetSec, playing, isMotion]);
 
+  const progress = Math.max(0, Math.min(1, offsetSec / Math.max(0.2, durationSec)));
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !motionConfig) return;
-    const progress = Math.max(0, Math.min(1, offsetSec / Math.max(0.2, durationSec)));
-    paintMotionBrollCanvas(canvas, motionConfig, progress);
-  }, [motionConfig, offsetSec, durationSec]);
+    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop });
+  }, [motionConfig, progress, backdrop]);
 
   if (!overlay) return null;
   if (isMotion && motionConfig) {
     return (
-      <canvas
-        key={overlay.src}
-        ref={canvasRef}
-        width={540}
-        height={960}
-        data-staged-broll-preview="true"
-        data-motion-template-id={motionConfig.templateId}
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-      />
+      <>
+        {backdrop && matched && (
+          <MotionBackdropLayer
+            backdrop={backdrop}
+            progress={progress}
+            previewFps={matched.fps}
+            offsetSec={offsetSec}
+            playing={playing}
+          />
+        )}
+        <canvas
+          key={overlay.src}
+          ref={canvasRef}
+          width={540}
+          height={960}
+          data-staged-broll-preview="true"
+          data-motion-template-id={motionConfig.templateId}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      </>
     );
   }
   return (
