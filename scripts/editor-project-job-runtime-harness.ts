@@ -562,6 +562,7 @@ function mountEditorShell(input: {
     if (specifier === "@/components/ui/api-key-modal") return { ApiKeyModal: marker("ApiKeyModal") };
     if (specifier === "@/components/ui/upgrade-modal") return { UpgradeModal: marker("UpgradeModal") };
     if (specifier === "@/lib/client-telemetry") return { trackEvent: () => undefined };
+    if (specifier === "@/lib/authenticated-fetch") return { authenticatedFetch: input.fetch };
     if (specifier === "@/lib/render-plan-preflight") return renderPlanPreflightModule;
     if (specifier === "@/lib/ai-spend-limits") return aiSpendLimitsModule;
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;

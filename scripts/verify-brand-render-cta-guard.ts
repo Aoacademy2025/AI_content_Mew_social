@@ -923,6 +923,9 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
     if (specifier === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: marker("Fragment") };
     if (specifier === "next/link") return { __esModule: true, default: marker("Link") };
     if (specifier === "next/navigation") return { useRouter: () => ({ push: () => {} }) };
+    if (specifier === "@/lib/authenticated-fetch") {
+      return { authenticatedFetch: async () => { throw new Error("Unexpected authenticated request in render guard test"); } };
+    }
     if (specifier === "sonner") {
       return {
         toast: {

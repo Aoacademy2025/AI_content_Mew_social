@@ -781,6 +781,7 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
   shellFactory(
     (specifier: string): unknown => {
       if (specifier === "react") return fakeShellReact;
+      if (specifier === "@/lib/authenticated-fetch") return { authenticatedFetch: fetchViaRealRoute };
       if (specifier === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: marker("Fragment") };
       if (specifier === "next/link") return { __esModule: true, default: marker("Link") };
       if (specifier === "next/navigation") return { useRouter: () => ({ push: () => undefined }) };
