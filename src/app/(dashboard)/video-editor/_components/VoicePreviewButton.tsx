@@ -5,10 +5,10 @@ import { Loader2, Pause, Volume2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import type { TtsProvider } from "@/lib/tts-providers";
-import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
+import { resolveGeminiVoice, type GeminiVoice } from "@/lib/gemini-voices";
+import { startPlayback } from "@/lib/media-playback";
+import { voicePreviewText } from "@/lib/voice-preview-text";
 import { HERO_VOICE_NAME } from "@/lib/hero-voice-brand";
-
-const VOICE_PREVIEW_TEXT = "สวัสดีครับ นี่คือตัวอย่างเสียงสำหรับวิดีโอของคุณ";
 
 type PreviewResponse = {
   voiceUrl?: string;
@@ -17,16 +17,7 @@ type PreviewResponse = {
   code?: string;
 };
 
-export function VoicePreviewButton({
-  provider,
-  geminiVoiceName,
-  geminiVoiceStyle = "neutral",
-  voiceId,
-  omniVoiceId = "voice_01",
-  omniPreviewUrl,
-  onPlanError,
-  className,
-}: {
+type VoicePreviewProps = {
   provider: TtsProvider;
   geminiVoiceName: string;
   geminiVoiceStyle?: string;
@@ -34,57 +25,65 @@ export function VoicePreviewButton({
   omniVoiceId?: string;
   omniPreviewUrl?: string;
   onPlanError?: (msg: string) => void;
+  onRequestError?: (data: PreviewResponse) => boolean;
   className?: string;
-}) {
+};
+
+export function VoicePreviewButton(props: VoicePreviewProps) {
+  const { provider, geminiVoiceName, geminiVoiceStyle = "neutral", voiceId, omniVoiceId, omniPreviewUrl } = props;
+  const voice = resolveGeminiVoice(geminiVoiceName);
+  // Each selection owns its request, audio and replay URL, even when switching A → B → A.
+  const selection = provider === "gemini" ? [voice.id, geminiVoiceStyle]
+    : provider === "omnivoice" ? [omniVoiceId, omniPreviewUrl] : [voiceId.trim()];
+  return <Preview key={JSON.stringify([provider, ...selection])} {...props} voice={voice} />;
+}
+
+function Preview({
+  provider, voice, geminiVoiceStyle = "neutral", voiceId, omniPreviewUrl,
+  onPlanError, onRequestError, className,
+}: VoicePreviewProps & { voice: GeminiVoice }) {
   const [loading, setLoading] = React.useState(false);
   const [playing, setPlaying] = React.useState(false);
   const [previewUrl, setPreviewUrl] = React.useState("");
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const request = React.useRef<AbortController | null>(null);
 
-  const resolvedGeminiVoice = resolveGeminiVoiceId(geminiVoiceName);
-  const voiceKey = provider === "gemini"
-    ? (geminiVoiceStyle === "neutral" ? resolvedGeminiVoice : `${resolvedGeminiVoice}:${geminiVoiceStyle}`)
-    : provider === "omnivoice"
-      ? omniVoiceId
-      : voiceId.trim();
-
-  React.useEffect(() => {
+  React.useLayoutEffect(() => () => {
+    request.current?.abort();
     audioRef.current?.pause();
     audioRef.current = null;
-    setPlaying(false);
-    setLoading(false);
-    setPreviewUrl("");
-  }, [provider, voiceKey]);
-
-  React.useEffect(() => () => {
-    audioRef.current?.pause();
   }, []);
 
   async function playUrl(url: string) {
     audioRef.current?.pause();
     const audio = new Audio(url);
     audioRef.current = audio;
-    audio.onended = () => setPlaying(false);
+    audio.onended = () => {
+      if (audioRef.current !== audio) return;
+      audioRef.current = null;
+      setLoading(false);
+      setPlaying(false);
+    };
     audio.onerror = () => {
+      if (audioRef.current !== audio) return;
+      audioRef.current = null;
+      setPreviewUrl("");
       setLoading(false);
       setPlaying(false);
       toast.error("เล่นเสียงตัวอย่างไม่สำเร็จ");
     };
     setLoading(true);
-    try {
-      await audio.play();
-      setPlaying(true);
-    } catch {
-      setPlaying(false);
-      toast.error("เบราว์เซอร์ไม่อนุญาตให้เล่นเสียง ลองกดอีกครั้ง");
-    } finally {
-      setLoading(false);
-    }
+    const started = await startPlayback(audio);
+    if (audioRef.current !== audio) return;
+    setPlaying(started);
+    setLoading(false);
+    if (!started) toast.error("เบราว์เซอร์ไม่อนุญาตให้เล่นเสียง ลองกดอีกครั้ง");
   }
 
   async function runPreview() {
     if (playing) {
       audioRef.current?.pause();
+      audioRef.current = null;
       setPlaying(false);
       return;
     }
@@ -92,7 +91,7 @@ export function VoicePreviewButton({
       await playUrl(previewUrl);
       return;
     }
-    if (provider === "elevenlabs" && !voiceKey) {
+    if (provider === "elevenlabs" && !voiceId.trim()) {
       toast.error("ใส่ ElevenLabs Voice ID ก่อนฟังตัวอย่าง");
       return;
     }
@@ -106,6 +105,8 @@ export function VoicePreviewButton({
       return;
     }
 
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     try {
       const endpoint = provider === "gemini"
@@ -113,14 +114,17 @@ export function VoicePreviewButton({
         : "/api/videos/tts";
       const res = await fetch(endpoint, {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(provider === "gemini"
-          ? { preview: true, text: VOICE_PREVIEW_TEXT, voiceName: resolvedGeminiVoice, ...(geminiVoiceStyle !== "neutral" ? { style: geminiVoiceStyle } : {}) }
-          : { preview: true, text: VOICE_PREVIEW_TEXT, voiceId: voiceKey, languageCode: "th" }),
+          ? { preview: true, text: voicePreviewText(voice.gender), voiceName: voice.id, ...(geminiVoiceStyle !== "neutral" ? { style: geminiVoiceStyle } : {}) }
+          : { preview: true, text: voicePreviewText(), voiceId: voiceId.trim(), languageCode: "th" }),
       });
       const data = await res.json().catch(() => ({} as PreviewResponse)) as PreviewResponse;
-      if (res.status === 403) {
-        onPlanError?.(data.error ?? "ฟีเจอร์นี้ใช้ได้เฉพาะแผน Pro");
+      if (controller.signal.aborted) return;
+      if (!res.ok && onRequestError?.(data)) return;
+      if (res.status === 403 && onPlanError) {
+        onPlanError(data.error ?? "ฟีเจอร์นี้ใช้ได้เฉพาะแผน Pro");
         return;
       }
       if (!res.ok || !data.voiceUrl) {
@@ -132,9 +136,9 @@ export function VoicePreviewButton({
       setPreviewUrl(data.voiceUrl);
       await playUrl(data.voiceUrl);
     } catch {
-      toast.error("สร้างเสียงตัวอย่างไม่สำเร็จ");
+      if (!controller.signal.aborted) toast.error("สร้างเสียงตัวอย่างไม่สำเร็จ");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }
 

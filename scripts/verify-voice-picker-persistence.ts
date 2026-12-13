@@ -21,6 +21,7 @@ import {
 import * as provider from "../src/lib/gemini-tts-provider.server";
 import * as internal from "../src/lib/internal-ai-access";
 import { pcmSamples, RATE, wav } from "./fixtures/gemini-audio";
+import { voicePreviewText } from "../src/lib/voice-preview-text";
 
 import * as bootstrapModule from "../src/lib/editor-project-bootstrap";
 import * as journalModule from "../src/lib/editor-project-recovery-journal";
@@ -612,6 +613,28 @@ async function verifySharedDefaultAndTtsRoute(): Promise<void> {
     assert.equal(res.status, 200, `${label}: HTTP 200`);
     assert.equal(requestedVoices[0], expectedVoice, `${label}: provider receives ${expectedVoice}`);
   }
+
+  // Exercise the real preview route and cache with only the provider and disk mocked.
+  const urls = new Set<string>();
+  for (const { id, gender } of GEMINI_VOICES) {
+    requestedVoices.length = 0;
+    const preview = async () => {
+      const response = await subject.exports.POST(new Request("http://fixture/api/videos/tts-gemini", {
+        method: "POST",
+        body: JSON.stringify({ preview: true, voiceName: id, text: voicePreviewText(gender) }),
+      }));
+      assert.equal(response.status, 200);
+      return await response.json() as { voiceUrl: string; cached: boolean };
+    };
+    const first = await preview();
+    const replay = await preview();
+    assert.equal(first.cached, false);
+    assert.equal(replay.cached, true);
+    assert.equal(replay.voiceUrl, first.voiceUrl);
+    assert.deepEqual(requestedVoices, [id], `only ${id} should reach the provider once`);
+    urls.add(first.voiceUrl);
+  }
+  assert.equal(urls.size, GEMINI_VOICES.length, "each Gemini voice needs its own preview file");
 }
 
 async function verifyReloadRacesAndPersistence(): Promise<void> {
