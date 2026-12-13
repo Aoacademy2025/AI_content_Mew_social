@@ -101,10 +101,10 @@ export interface NorthStarSnapshot {
 }
 
 export interface SupportTicketSummary {
-  openCount: number;
-  openLast24hCount: number;
-  bySeverity: Record<string, number>;
-  byCategory: Record<string, number>;
+  openCount: number | null;
+  openLast24hCount: number | null;
+  bySeverity: Record<string, number> | null;
+  byCategory: Record<string, number> | null;
 }
 
 export const TIMING_COVERAGE_TARGET_PCT = 95;
@@ -194,7 +194,7 @@ export interface BrollTelemetryMetrics {
   visionRerankUsedCount: number;
   visionRerankFailedCount: number;
   visionRerankEligibleRuns?: number;
-  visionRerankRatePct: number;
+  visionRerankRatePct: number | null;
   availableAssetTotal: number;
   distinctAssetTotal: number;
   dedupeRatio: number | null;
@@ -209,18 +209,21 @@ export interface BrollTelemetryMetrics {
   normalizeFailedCount: number;
 }
 
+type FeatureName = "headlineHook" | "keywordHighlight" | "statCards" | "motionBroll" | "subtleSfx";
+
 export interface ViralPolishAdoption {
+  evidenceSamples?: Record<FeatureName, number>;
   sampledClips: number;
   headlineHookCount: number;
   keywordHighlightCount: number;
   statCardsCount: number;
   motionBrollCount: number;
   subtleSfxCount: number;
-  headlineHookRatePct: number;
-  keywordHighlightRatePct: number;
-  statCardsRatePct: number;
-  motionBrollRatePct: number;
-  subtleSfxRatePct: number;
+  headlineHookRatePct: number | null;
+  keywordHighlightRatePct: number | null;
+  statCardsRatePct: number | null;
+  motionBrollRatePct: number | null;
+  subtleSfxRatePct: number | null;
 }
 
 export interface Layer1QuantitativeMetrics {
@@ -286,6 +289,8 @@ export interface ClipAuditSample {
 
 export interface ClipLintResult {
   clipAnonId: string;
+  evidence?: { audioBgmSubSync: boolean; thaiTypography: boolean; brollQuality: boolean };
+  featureEvidence?: Record<FeatureName, boolean>;
   cardCount: number;
   brollSegmentCount: number;
   hasHeadlineHook: boolean;
@@ -307,6 +312,7 @@ export interface LoanwordCandidateSuggestion {
 export interface Layer2LintSummary {
   sampledClips: number;
   cleanClips: number;
+  incompleteClips?: number;
   clipsWithDefects: number;
   totalDefects: number;
   defectCounts: Record<ClipLintDefectCode, number>;
@@ -372,7 +378,7 @@ export interface DailyQualityTrendEntry {
     exportFailureRatePct: number | null;
     renderLatencyP95Ms: number | null;
     timingCoveragePct?: number | null;
-    openSupportTickets: number;
+    openSupportTickets: number | null;
     sampledClips: number;
     totalLintDefects: number;
     visionSampledClips: number;
@@ -778,6 +784,8 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
   let normalizeSkippedCount = 0;
   let normalizeFailedCount = 0;
   let normalizeMsSum = 0;
+  let normalizeMeasuredAttempts = 0;
+  let normalizeDurationIncomplete = false;
   const normalizeTotals: number[] = [];
 
   for (const row of rows) {
@@ -854,9 +862,13 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       normalizeFailedCount += normFail;
       if (normTotalMs !== null && normTotalMs >= 0) {
         normalizeMsSum += normTotalMs;
+        normalizeMeasuredAttempts += normRan + normFail;
+        if (normRan + normFail === 0 && normTotalMs > 0) normalizeDurationIncomplete = true;
         if (normRan + normFail > 0 || normTotalMs > 0) {
           normalizeTotals.push(normTotalMs);
         }
+      } else if (normRan + normFail > 0) {
+        normalizeDurationIncomplete = true;
       }
     } else if (row.name === "fetch_stock_server_error") {
       fetchStockErrors += 1;
@@ -865,9 +877,7 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
 
   const visionRerankRatePct = visionEligibleRuns > 0
     ? round1((visionRerankUsedCount / visionEligibleRuns) * 100)
-    : fetchStockRuns > 0
-      ? 100
-      : 0;
+    : null;
   const dedupeRatio = availableAssetTotal > 0 ? Math.round((distinctAssetTotal / availableAssetTotal) * 1000) / 1000 : null;
   const normalizeAttempts = normalizeRanCount + normalizeFailedCount;
 
@@ -909,7 +919,8 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       normalizeSampleCount: normalizeTotals.length,
       normalizeP50Ms: percentile(normalizeTotals, 50),
       normalizeP95Ms: percentile(normalizeTotals, 95),
-      normalizeAvgMs: normalizeAttempts > 0 ? Math.round(normalizeMsSum / normalizeAttempts) : null,
+      normalizeAvgMs: !normalizeDurationIncomplete && normalizeAttempts > 0 && normalizeMeasuredAttempts === normalizeAttempts
+        ? Math.round(normalizeMsSum / normalizeMeasuredAttempts) : null,
       normalizeRanCount,
       normalizeSkippedCount,
       normalizeFailedCount,
@@ -1480,8 +1491,39 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
       ? Math.round((brollDurationsSec.reduce((a, b) => a + b, 0) / brollDurationsSec.length) * 100) / 100
       : null;
 
+  // Missing fields are not renderer defaults: this may be a partial snapshot.
+  // Explicit empty arrays / disabled features are observed absence, not missing data.
+  const rawCards = config.keywordPopups ?? config.captions;
+  const cardsKnown = Array.isArray(rawCards) && rawCards.length === cards.length
+    && cards.every(card => card.text.trim().length > 0 && card.endMs > card.startMs && card.startMs >= 0);
+  const headlineKnown = config.headlineHook === null || headlineHook?.enabled === false || hasHeadlineHook;
+  const bgmKnown = config.bgmFile === null || typeof config.bgmFile === "string";
+  const brollStructureKnown = Array.isArray(config.bgVideos) && config.bgVideos.every(item => {
+    const seg = asRecord(item);
+    if (!seg) return false;
+    if (seg.brollEnabled === false) return true;
+    const start = toFiniteNumber(seg.start);
+    const end = toFiniteNumber(seg.end);
+    return typeof seg.src === "string" && seg.src.length > 0 && start !== null && start >= 0
+      && end !== null && end > start;
+  });
+  const evidence = {
+    audioBgmSubSync: cardsKnown && bgmKnown && (!bgmActive || Array.isArray(config.bgmDuckSegments)),
+    thaiTypography: cardsKnown && headlineKnown,
+    brollQuality: brollStructureKnown && visibleBroll.every(seg => toFiniteNumber(seg.relevanceScore) !== null),
+  };
+  const featureEvidence = {
+    headlineHook: headlineKnown,
+    keywordHighlight: typeof config.subtitleHighlightKeywords === "boolean" || hasKeywordHighlight,
+    statCards: typeof config.subtitleStatCards === "boolean",
+    motionBroll: brollStructureKnown,
+    subtleSfx: typeof config.sfxMode === "string" || Array.isArray(config.sfxCues),
+  };
+
   return {
     clipAnonId,
+    evidence,
+    featureEvidence,
     cardCount: cards.length,
     brollSegmentCount: visibleBroll.length,
     hasHeadlineHook,
@@ -1651,6 +1693,8 @@ export function lintClipSamples(
   const clipResults: ClipLintResult[] = [];
 
   let cleanClips = 0;
+  let incompleteClips = 0;
+  const evidenceSamples: Record<FeatureName, number> = { headlineHook: 0, keywordHighlight: 0, statCards: 0, motionBroll: 0, subtleSfx: 0 };
   let totalDefects = 0;
   let headlineHookCount = 0;
   let keywordHighlightCount = 0;
@@ -1662,14 +1706,19 @@ export function lintClipSamples(
     const res = lintClipSample(sample);
     clipResults.push(res);
 
-    if (res.hasHeadlineHook) headlineHookCount += 1;
-    if (res.hasKeywordHighlight) keywordHighlightCount += 1;
-    if (res.hasStatCards) statCardsCount += 1;
-    if (res.hasMotionBroll) motionBrollCount += 1;
-    if (res.hasSubtleSfx) subtleSfxCount += 1;
+    const complete = res.evidence && Object.values(res.evidence).every(Boolean);
+    if (!complete) incompleteClips += 1;
+    for (const feature of Object.keys(evidenceSamples) as FeatureName[]) {
+      if (res.featureEvidence?.[feature]) evidenceSamples[feature] += 1;
+    }
+    if (res.hasHeadlineHook && res.featureEvidence?.headlineHook) headlineHookCount += 1;
+    if (res.hasKeywordHighlight && res.featureEvidence?.keywordHighlight) keywordHighlightCount += 1;
+    if (res.hasStatCards && res.featureEvidence?.statCards) statCardsCount += 1;
+    if (res.hasMotionBroll && res.featureEvidence?.motionBroll) motionBrollCount += 1;
+    if (res.hasSubtleSfx && res.featureEvidence?.subtleSfx) subtleSfxCount += 1;
 
     if (res.defects.length === 0) {
-      cleanClips += 1;
+      if (complete) cleanClips += 1;
     } else {
       const seenCodes = new Set<ClipLintDefectCode>();
       for (const defect of res.defects) {
@@ -1684,12 +1733,13 @@ export function lintClipSamples(
   }
 
   const sampledClips = samples.length;
-  const pct = (n: number) => (sampledClips > 0 ? round1((n / sampledClips) * 100) : 0);
+  const pct = (n: number, feature: FeatureName) => evidenceSamples[feature] > 0 ? round1((n / evidenceSamples[feature]) * 100) : null;
 
   return {
     sampledClips,
     cleanClips,
-    clipsWithDefects: sampledClips - cleanClips,
+    incompleteClips,
+    clipsWithDefects: clipResults.filter(clip => clip.defects.length > 0).length,
     totalDefects,
     defectCounts,
     affectedClipsByCode,
@@ -1697,16 +1747,17 @@ export function lintClipSamples(
     loanwordCandidates: extractSanitizedLoanwordCandidates(samples, loanwordStore),
     viralPolish: {
       sampledClips,
+      evidenceSamples,
       headlineHookCount,
       keywordHighlightCount,
       statCardsCount,
       motionBrollCount,
       subtleSfxCount,
-      headlineHookRatePct: pct(headlineHookCount),
-      keywordHighlightRatePct: pct(keywordHighlightCount),
-      statCardsRatePct: pct(statCardsCount),
-      motionBrollRatePct: pct(motionBrollCount),
-      subtleSfxRatePct: pct(subtleSfxCount),
+      headlineHookRatePct: pct(headlineHookCount, "headlineHook"),
+      keywordHighlightRatePct: pct(keywordHighlightCount, "keywordHighlight"),
+      statCardsRatePct: pct(statCardsCount, "statCards"),
+      motionBrollRatePct: pct(motionBrollCount, "motionBroll"),
+      subtleSfxRatePct: pct(subtleSfxCount, "subtleSfx"),
     },
   };
 }
@@ -1886,9 +1937,22 @@ export function computeQualityScorecard(
   layer2: Layer2LintSummary,
   layer3Vision?: Layer3VisionSummary | null,
 ): QualityScorecard {
-  const nClips = Math.max(1, layer2.sampledClips);
-  const clipRate = (code: ClipLintDefectCode) =>
-    layer2.sampledClips > 0 ? layer2.affectedClipsByCode[code] / nClips : 0;
+  const unavailable = new Set(layer1.unavailableSources ?? []);
+  const configAvailable = !["clipSamples", "clipSamplesRenderJobs", "clipSamplesJobs", "clipSamplesVideos"].some(key => unavailable.has(key));
+  const telemetryAvailable = !unavailable.has("telemetryEvents");
+  const applicableClips = {
+    audioBgmSubSync: layer2.clipResults.filter(clip => clip.cardCount > 0).length,
+    thaiTypography: layer2.clipResults.filter(clip => clip.cardCount > 0 || clip.hasHeadlineHook).length,
+    brollQuality: layer2.clipResults.filter(clip => clip.brollSegmentCount > 0).length,
+  };
+  const hasConfigEvidence = (pillar: keyof typeof applicableClips) =>
+    configAvailable && telemetryAvailable && applicableClips[pillar] > 0
+      && layer2.clipResults.length === layer2.sampledClips && layer2.clipResults.every(clip => clip.evidence?.[pillar] === true);
+  const clipRate = (code: ClipLintDefectCode) => {
+    const pillar = code.startsWith("broll_") ? "brollQuality"
+      : ["missing_bgm_duck_segments", "card_overlap", "subtitle_audio_drift"].includes(code) ? "audioBgmSubSync" : "thaiTypography";
+    return applicableClips[pillar] > 0 ? layer2.affectedClipsByCode[code] / applicableClips[pillar] : 0;
+  };
 
   // 1. Audio / BGM / caption configuration diagnostics (30%). No final drift claim.
   let sync = 100;
@@ -1903,7 +1967,7 @@ export function computeQualityScorecard(
   );
   sync -= Math.min(15, clipRate("missing_bgm_duck_segments") * 25);
   sync -= Math.min(15, clipRate("card_overlap") * 35);
-  const audioBgmSubSync = layer2.sampledClips > 0 ? clampScore(sync) : null;
+  const audioBgmSubSync = hasConfigEvidence("audioBgmSubSync") ? clampScore(sync) : null;
 
   // 2. Thai Sub & Headline Typography (30%)
   let typo = 100;
@@ -1925,7 +1989,7 @@ export function computeQualityScorecard(
   if (layer3Vision?.enabled && layer3Vision.avgCaptionFaceSafeLegibility !== null && layer3Vision.avgCaptionFaceSafeLegibility < 4) {
     typo -= Math.min(15, (4 - layer3Vision.avgCaptionFaceSafeLegibility) * 6);
   }
-  const thaiTypography = layer2.sampledClips > 0 ? clampScore(typo) : null;
+  const thaiTypography = hasConfigEvidence("thaiTypography") ? clampScore(typo) : null;
 
   // 3. B-Roll Quality & Relevance (25%)
   let broll = 100;
@@ -1958,7 +2022,7 @@ export function computeQualityScorecard(
       broll -= Math.min(15, (4 - visualAvg) * 6);
     }
   }
-  const brollQuality = layer2.sampledClips > 0 ? clampScore(broll) : null;
+  const brollQuality = hasConfigEvidence("brollQuality") ? clampScore(broll) : null;
 
   // 4. Speed & Reliability (15%)
   let speed = 100;
@@ -1976,20 +2040,25 @@ export function computeQualityScorecard(
   if (bt.normalizeP95Ms !== null && bt.normalizeP95Ms > 15_000) {
     speed -= Math.min(15, ((bt.normalizeP95Ms - 15_000) / 10_000) * 5);
   }
-  if (layer1.supportTickets.openCount >= 5) {
+  if (layer1.supportTickets.openCount !== null && layer1.supportTickets.openCount >= 5) {
     speed -= Math.min(10, (layer1.supportTickets.openCount - 4) * 2);
   }
-  const speedReliability = pipe.timing?.processing.targetMet === true
+  const speedSourcesAvailable = telemetryAvailable && !unavailable.has("videoJobs")
+    && !unavailable.has("supportOpen") && !unavailable.has("supportTickets") && layer1.supportTickets.openCount !== null;
+  const normalizationKnown = bt.normalizeRanCount + bt.normalizeFailedCount === 0 || bt.normalizeAvgMs !== null;
+  const speedReliability = speedSourcesAvailable && normalizationKnown && pipe.timing?.processing.targetMet === true
     && pipe.timing.queue.targetMet === true && pipe.exportTotal > 0
     ? clampScore(speed) : null;
 
   // 5. Legacy feature-adoption index (informational, zero quality weight).
   const vp = layer2.viralPolish;
   let viral = 60;
-  if (vp.sampledClips > 0) {
-    const hookPts = Math.min(25, (vp.headlineHookRatePct / 60) * 25);
-    const hlPts = Math.min(25, (vp.keywordHighlightRatePct / 70) * 25);
-    const richnessAvg = (vp.statCardsRatePct + vp.motionBrollRatePct + vp.subtleSfxRatePct) / 3;
+  const featuresKnown = configAvailable && vp.sampledClips > 0 && vp.headlineHookRatePct !== null
+    && vp.keywordHighlightRatePct !== null && vp.statCardsRatePct !== null && vp.motionBrollRatePct !== null && vp.subtleSfxRatePct !== null;
+  if (featuresKnown) {
+    const hookPts = Math.min(25, (vp.headlineHookRatePct! / 60) * 25);
+    const hlPts = Math.min(25, (vp.keywordHighlightRatePct! / 70) * 25);
+    const richnessAvg = (vp.statCardsRatePct! + vp.motionBrollRatePct! + vp.subtleSfxRatePct!) / 3;
     const richnessPts = Math.min(30, (richnessAvg / 50) * 30);
     viral = hookPts + hlPts + richnessPts;
   }
@@ -2006,10 +2075,11 @@ export function computeQualityScorecard(
       nsPts = 5;
     }
   }
-  const viralPolishNorthStar = vp.sampledClips > 0 ? clampScore(viral + nsPts) : null;
+  const viralPolishNorthStar = featuresKnown && layer1.northStarLatest && layer1.northStarPrior
+    && !unavailable.has("northStar") && !unavailable.has("northStarSnapshots") ? clampScore(viral + nsPts) : null;
 
   const overallScore = audioBgmSubSync === null || thaiTypography === null || brollQuality === null
-    || speedReliability === null || (layer1.unavailableSources?.length ?? 0) > 0 ? null : clampScore(
+    || speedReliability === null ? null : clampScore(
     audioBgmSubSync * AUDIT_SCORE_WEIGHTS.audioBgmSubSync
       + thaiTypography * AUDIT_SCORE_WEIGHTS.thaiTypography
       + brollQuality * AUDIT_SCORE_WEIGHTS.brollQuality
@@ -2020,7 +2090,7 @@ export function computeQualityScorecard(
     overallScore,
     grade: overallScore === null ? "unknown" : gradeForScore(overallScore),
     scoreVersion: "evidence-v2",
-    speedEvidence: speedReliability !== null ? "sufficient_coverage" : pipe.renderLatencySampleCount > 0 ? "partial" : "unknown",
+    speedEvidence: speedReliability !== null ? "sufficient_coverage" : !unavailable.has("videoJobs") && pipe.renderLatencySampleCount > 0 ? "partial" : "unknown",
     finalSubtitleDrift: { status: "unknown", sampleCount: 0, medianAbsMs: null, targetMet: null },
     pillars: {
       audioBgmSubSync,
@@ -2146,8 +2216,10 @@ export function deriveTopOptimizations(
   scorecard: QualityScorecard,
 ): PrioritizedOptimization[] {
   const candidates: Array<PrioritizedOptimization & { weight: number }> = [];
+  const telemetryAvailable = !layer1.unavailableSources?.includes("telemetryEvents");
+  const jobsAvailable = !layer1.unavailableSources?.includes("videoJobs");
 
-  if (layer1.pipeline.exportFailureRatePct !== null && layer1.pipeline.exportFailureRatePct > EXPORT_FAILURE_TARGET_PCT) {
+  if (jobsAvailable && layer1.pipeline.exportFailureRatePct !== null && layer1.pipeline.exportFailureRatePct > EXPORT_FAILURE_TARGET_PCT) {
     candidates.push({
       priority: "P0",
       pillar: "Speed & Reliability",
@@ -2174,7 +2246,7 @@ export function deriveTopOptimizations(
       priority: "P0",
       pillar: "Audio / BGM / Subtitle Sync",
       title: "Inspect caption/audio duration diagnostics and overlapping timestamps",
-      evidence: `drift=${layer2.defectCounts.subtitle_audio_drift}, overlaps=${layer2.defectCounts.card_overlap}, clockComparisonMedian=${layer1.subtitleSync.verificationMedianDeltaMs ?? "unknown"}ms (not measured final drift).`,
+      evidence: `drift=${layer2.defectCounts.subtitle_audio_drift}, overlaps=${layer2.defectCounts.card_overlap}, clockComparisonMedian=${fmtMs(layer1.subtitleSync.verificationMedianDeltaMs)} (not measured final drift).`,
       action: "Review acoustic CTC fallback and repairCaptionTiming monotonicity on affected provider clocks.",
       weight: 92 + (layer2.defectCounts.subtitle_audio_drift + layer2.defectCounts.card_overlap) * 4,
     });
@@ -2194,21 +2266,21 @@ export function deriveTopOptimizations(
   if (
     layer2.defectCounts.broll_low_relevance > 0
     || layer2.defectCounts.broll_repeated_asset > 0
-    || (layer1.brollTelemetry.dedupeRatio !== null && layer1.brollTelemetry.dedupeRatio < 0.85)
+    || (telemetryAvailable && layer1.brollTelemetry.dedupeRatio !== null && layer1.brollTelemetry.dedupeRatio < 0.85)
   ) {
     candidates.push({
       priority: "P1",
       pillar: "B-Roll Quality & Relevance",
       title: "Improve B-roll semantic relevance and asset deduplication",
-      evidence: `lowRelevance=${layer2.defectCounts.broll_low_relevance}, repeatedAssets=${layer2.defectCounts.broll_repeated_asset}, dedupeRatio=${layer1.brollTelemetry.dedupeRatio ?? "n/a"}, visionRerank=${layer1.brollTelemetry.visionRerankRatePct}%.`,
-      action: "Raise Vision rerank coverage and broaden fallback queries for noCandidateKeywords.",
+      evidence: `lowRelevance=${layer2.defectCounts.broll_low_relevance}, repeatedAssets=${layer2.defectCounts.broll_repeated_asset}, dedupeRatio=${layer1.brollTelemetry.dedupeRatio ?? "n/a"}, visionRerank=${fmtPct(layer1.brollTelemetry.visionRerankRatePct)}.`,
+      action: "Inspect measured relevance or duplicate-asset findings before choosing a retrieval change.",
       weight: 78 + layer2.defectCounts.broll_low_relevance * 3 + layer2.defectCounts.broll_repeated_asset * 3,
     });
   }
 
   if (
     layer2.defectCounts.card_exceeds_line_budget > 0
-    || layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget > 0
+    || (telemetryAvailable && layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget > 0)
   ) {
     candidates.push({
       priority: "P1",
@@ -2247,15 +2319,15 @@ export function deriveTopOptimizations(
   }
 
   if (
-    (layer1.pipeline.renderLatencyP95Ms !== null && layer1.pipeline.renderLatencyP95Ms > 90_000)
-    || (layer1.brollTelemetry.normalizeP95Ms !== null && layer1.brollTelemetry.normalizeP95Ms > 15_000)
+    (jobsAvailable && layer1.pipeline.renderLatencyP95Ms !== null && layer1.pipeline.renderLatencyP95Ms > 90_000)
+    || (telemetryAvailable && layer1.brollTelemetry.normalizeP95Ms !== null && layer1.brollTelemetry.normalizeP95Ms > 15_000)
   ) {
     candidates.push({
       priority: "P1",
       pillar: "Speed & Reliability",
-      title: "Trim p95 render and stock-normalize latency",
-      evidence: `renderP95=${layer1.pipeline.renderLatencyP95Ms ?? "n/a"}ms, normalizeP95=${layer1.brollTelemetry.normalizeP95Ms ?? "n/a"}ms.`,
-      action: "Verify compatible-stock normalize skip hit rate and HERO-150 fast-burn animation synthesis.",
+      title: "Investigate processing and stock-normalization p95 latency",
+      evidence: `processingP95=${fmtMs(jobsAvailable ? layer1.pipeline.renderLatencyP95Ms : null)}, normalizeP95=${fmtMs(telemetryAvailable ? layer1.brollTelemetry.normalizeP95Ms : null)}. Processing includes provider waits/retries; it does not isolate rendering.`,
+      action: "Collect stage timings to locate processing delays before choosing an optimization; inspect normalization only where measured.",
       weight: 70,
     });
   }
@@ -2271,19 +2343,19 @@ export function deriveTopOptimizations(
     });
   }
 
-  if (layer2.sampledClips > 0 && layer2.viralPolish.headlineHookRatePct < 50) {
+  if (layer2.viralPolish.headlineHookRatePct !== null && layer2.viralPolish.headlineHookRatePct < 50) {
     candidates.push({
       priority: "P2",
       pillar: "Viral Polish & North Star",
-      title: "Lift Smart Viral Polish default adoption (HeadlineHook / Motion B-Roll / SFX)",
-      evidence: `HeadlineHook=${layer2.viralPolish.headlineHookRatePct}%, Motion=${layer2.viralPolish.motionBrollRatePct}%, SFX=${layer2.viralPolish.subtleSfxRatePct}%.`,
-      action: "Keep HERO-142 smart defaults active on eligible >=8s clips and surface presets in Step 1.",
+      title: "Review observed HeadlineHook adoption",
+      evidence: `HeadlineHook=${fmtPct(layer2.viralPolish.headlineHookRatePct)}, Motion=${fmtPct(layer2.viralPolish.motionBrollRatePct)}, SFX=${fmtPct(layer2.viralPolish.subtleSfxRatePct)}.`,
+      action: "Check whether sampled clips are eligible for HeadlineHook before changing its defaults.",
       weight: 50,
     });
   }
 
-  // Always guarantee up to 3 useful items even on a spotless 100/100 day
-  if (candidates.length < 3) {
+  // Offer baseline maintenance only when the diagnostic score is observable.
+  if (candidates.length < 3 && scorecard.overallScore !== null) {
     candidates.push({
       priority: "P2",
       pillar: "Continuous Quality",
@@ -2314,6 +2386,10 @@ function fmtDelta(delta: number | null | undefined): string {
   return `${delta > 0 ? "+" : ""}${delta.toFixed(1)}`;
 }
 
+function fmtPct(value: number | null | undefined): string {
+  return value == null ? "unknown" : `${value}%`;
+}
+
 function fmtMs(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "unknown";
   if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s (${Math.round(ms)}ms)`;
@@ -2333,6 +2409,8 @@ function scoreStatusBadge(score: number | null): string {
 
 export function renderMarkdownReport(report: DailyClipQualityAuditReport): string {
   const { scorecard, dayOverDayDelta: dod, layer1, layer2, layer3Vision } = report;
+  const telemetryAvailable = !layer1.unavailableSources?.includes("telemetryEvents");
+  const jobsAvailable = !layer1.unavailableSources?.includes("videoJobs");
   const lines: string[] = [];
 
   lines.push(`# Daily Production Clip Quality Audit — ${report.date}`);
@@ -2394,19 +2472,22 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
       ? `, ${layer1.pipeline.exportUserConfigFailed} BYOK/user-config excluded`
       : "";
   lines.push(
-    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount} (last 24h: ${layer1.supportTickets.openLast24hCount}) · Create/export/burn/render Completion=${layer1.pipeline.exportCompletionRatePct ?? "unknown"}% · Platform Failure=${layer1.pipeline.exportFailureRatePct ?? "unknown"}% (terminal denominator=${layer1.pipeline.exportTotal}) (target <${EXPORT_FAILURE_TARGET_PCT}%${userConfigExcludedNote}) · Processing Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
+    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount ?? "unknown"} (last 24h: ${layer1.supportTickets.openLast24hCount ?? "unknown"}) · Create/export/burn/render Completion=${fmtPct(layer1.pipeline.exportCompletionRatePct)} · Platform Failure=${fmtPct(layer1.pipeline.exportFailureRatePct)} (terminal denominator=${jobsAvailable ? layer1.pipeline.exportTotal : "unknown"}) (target <${EXPORT_FAILURE_TARGET_PCT}%${userConfigExcludedNote}) · Processing Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
   );
   lines.push(
-    `- **Clock Comparison Diagnostics (not measured final drift)**: Acoustic=${layer1.subtitleSync.acousticApplied}/${layer1.subtitleSync.acousticTotal} applied (median disagree=${fmtMs(layer1.subtitleSync.acousticDisagreementMedianMs)} [n=${layer1.subtitleSync.acousticDisagreementSampleCount ?? "unknown"}], max=${fmtMs(layer1.subtitleSync.acousticDisagreementMaxMs)} [n=${layer1.subtitleSync.acousticDisagreementMaxSampleCount ?? "unknown"}]) · Verification=${layer1.subtitleSync.verificationAligned}/${layer1.subtitleSync.verificationTotal} aligned (median delta=${fmtMs(layer1.subtitleSync.verificationMedianDeltaMs)} [n=${layer1.subtitleSync.verificationDeltaSampleCount ?? "unknown"}], max=${fmtMs(layer1.subtitleSync.verificationMaxDeltaMs)} [n=${layer1.subtitleSync.verificationMaxDeltaSampleCount ?? "unknown"}]) · Quality Reports: text_mismatch=${layer1.subtitleSync.qualityReportCounts.text_mismatch}, unverified_alignment=${layer1.subtitleSync.qualityReportCounts.unverified_alignment}, card_exceeds_line_budget=${layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget}`,
+    !telemetryAvailable ? "- **Clock Comparison Diagnostics**: unknown (telemetry source unavailable)." : `- **Clock Comparison Diagnostics (not measured final drift)**: Acoustic=${layer1.subtitleSync.acousticApplied}/${layer1.subtitleSync.acousticTotal} applied (median disagree=${fmtMs(layer1.subtitleSync.acousticDisagreementMedianMs)} [n=${layer1.subtitleSync.acousticDisagreementSampleCount ?? "unknown"}], max=${fmtMs(layer1.subtitleSync.acousticDisagreementMaxMs)} [n=${layer1.subtitleSync.acousticDisagreementMaxSampleCount ?? "unknown"}]) · Verification=${layer1.subtitleSync.verificationAligned}/${layer1.subtitleSync.verificationTotal} aligned (median delta=${fmtMs(layer1.subtitleSync.verificationMedianDeltaMs)} [n=${layer1.subtitleSync.verificationDeltaSampleCount ?? "unknown"}], max=${fmtMs(layer1.subtitleSync.verificationMaxDeltaMs)} [n=${layer1.subtitleSync.verificationMaxDeltaSampleCount ?? "unknown"}]) · Quality Reports: text_mismatch=${layer1.subtitleSync.qualityReportCounts.text_mismatch}, unverified_alignment=${layer1.subtitleSync.qualityReportCounts.unverified_alignment}, card_exceeds_line_budget=${layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget}`,
   );
   lines.push(
-    `- **B-Roll Telemetry**: Runs=${layer1.brollTelemetry.fetchStockRuns} (errors=${layer1.brollTelemetry.fetchStockErrors}) · Vision Rerank=${layer1.brollTelemetry.visionRerankEligibleRuns ? layer1.brollTelemetry.visionRerankRatePct + "%" : "unknown / not eligible"} (${layer1.brollTelemetry.visionRerankUsedCount}/${layer1.brollTelemetry.visionRerankEligibleRuns ?? "unknown"} eligible) · Dedupe Ratio=${layer1.brollTelemetry.dedupeRatio ?? "n/a"} (${layer1.brollTelemetry.distinctAssetTotal}/${layer1.brollTelemetry.availableAssetTotal}) · noCandidateKeywords=${layer1.brollTelemetry.noCandidateKeywordsTotal} · Normalize p50=${fmtMs(layer1.brollTelemetry.normalizeP50Ms)}, p95=${fmtMs(layer1.brollTelemetry.normalizeP95Ms)} [n=${layer1.brollTelemetry.normalizeSampleCount ?? "unknown"}]`,
+    !telemetryAvailable ? "- **B-Roll Telemetry**: unknown (telemetry source unavailable)." : `- **B-Roll Telemetry**: Runs=${layer1.brollTelemetry.fetchStockRuns} (errors=${layer1.brollTelemetry.fetchStockErrors}) · Vision Rerank=${layer1.brollTelemetry.visionRerankEligibleRuns ? layer1.brollTelemetry.visionRerankRatePct + "%" : "unknown / not eligible"} (${layer1.brollTelemetry.visionRerankUsedCount}/${layer1.brollTelemetry.visionRerankEligibleRuns ?? "unknown"} eligible) · Dedupe Ratio=${layer1.brollTelemetry.dedupeRatio ?? "n/a"} (${layer1.brollTelemetry.distinctAssetTotal}/${layer1.brollTelemetry.availableAssetTotal}) · noCandidateKeywords=${layer1.brollTelemetry.noCandidateKeywordsTotal} · Normalize p50=${fmtMs(layer1.brollTelemetry.normalizeP50Ms)}, p95=${fmtMs(layer1.brollTelemetry.normalizeP95Ms)} [n=${layer1.brollTelemetry.normalizeSampleCount ?? "unknown"}]`,
   );
   lines.push(
-    `- **Feature Usage — not visual quality (${layer2.viralPolish.sampledClips} sampled clips)**: HeadlineHook=${layer2.viralPolish.headlineHookRatePct}%, Keyword HL=${layer2.viralPolish.keywordHighlightRatePct}%, Stat Cards=${layer2.viralPolish.statCardsRatePct}%, Motion B-Roll=${layer2.viralPolish.motionBrollRatePct}%, Subtle SFX=${layer2.viralPolish.subtleSfxRatePct}%`,
+    `- **Feature Usage — not visual quality (${layer2.viralPolish.sampledClips} sampled clips)**: HeadlineHook=${fmtPct(layer2.viralPolish.headlineHookRatePct)}, Keyword HL=${fmtPct(layer2.viralPolish.keywordHighlightRatePct)}, Stat Cards=${fmtPct(layer2.viralPolish.statCardsRatePct)}, Motion B-Roll=${fmtPct(layer2.viralPolish.motionBrollRatePct)}, Subtle SFX=${fmtPct(layer2.viralPolish.subtleSfxRatePct)}`,
   );
   lines.push("");
 
+  if (layer2.viralPolish.evidenceSamples) {
+    lines.push(`- Feature usage denominators (observed fields / sampled clips): ${Object.entries(layer2.viralPolish.evidenceSamples).map(([feature, count]) => `${feature}=${count}/${layer2.sampledClips}`).join(", ")}. Missing fields are excluded, not treated as disabled.`);
+  }
   lines.push("- **Measured final subtitle drift**: unknown (0 decoded audio / burned caption samples). Sync ≥90 and final median ≤120ms are unobservable from clock comparisons.");
   if (layer1.unavailableSources?.length) lines.push(`- **Unavailable evidence**: ${layer1.unavailableSources.join(", ")} (counts from these sources are unknown).`);
   lines.push(`- **Speed evidence**: ${scorecard.speedEvidence ?? "unknown"}; a diagnostic score, not verified speed for every job.`);
@@ -2415,10 +2496,10 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   lines.push("| --- | ---: | ---: | ---: | --- | ---: | ---: |");
   const cohorts = { all: layer1.pipeline.timing, ...layer1.pipeline.timingByType };
   for (const [cohort, timing] of Object.entries(cohorts)) {
-    if (!timing) continue;
+    if (!timing || !jobsAvailable) continue;
     for (const stage of ["queue", "processing", "endToEnd"] as const) {
       const t = timing[stage];
-      lines.push(`| ${cohort} / ${stage} | ${t.sampleCount}/${t.eligibleJobs} | ${t.missingCount} | ${t.invalidCount} | ${t.coveragePct ?? "unknown"}% / ${t.targetMet === null ? "unknown" : t.targetMet ? "met" : "unmet"} | ${fmtMs(t.p50Ms)} | ${fmtMs(t.p95Ms)} |`);
+      lines.push(`| ${cohort} / ${stage} | ${t.sampleCount}/${t.eligibleJobs} | ${t.missingCount} | ${t.invalidCount} | ${fmtPct(t.coveragePct)} / ${t.targetMet === null ? "unknown" : t.targetMet ? "met" : "unmet"} | ${fmtMs(t.p50Ms)} | ${fmtMs(t.p95Ms)} |`);
     }
   }
   const outcomes = layer1.openingOutcomes;
@@ -2427,7 +2508,7 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   else {
     lines.push(`- Cohort starts ${outcomes.cohortStart}; observed through ${outcomes.asOf}. Immature cohorts, team accounts and synthetic jobs excluded; first completion per project, one 7d anchor per creator.`);
     for (const [label, metric] of [["Preview to export in 24h", outcomes.previewToExport24h], ["Creator new distinct project in 7d", outcomes.creatorNewProject7d]] as const) {
-      lines.push(`- **${label}**: ${metric.converted}/${metric.eligible} eligible (${metric.ratePct ?? "unknown"}%).`);
+      lines.push(`- **${label}**: ${metric.converted}/${metric.eligible} eligible (${fmtPct(metric.ratePct)}).`);
     }
   }
   lines.push("");
@@ -2437,12 +2518,12 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   lines.push("`subtitle_audio_drift` is a legacy caption-end/audio-duration diagnostic, not measured final speech drift.");
   lines.push("");
   lines.push(
-    `Sampled **${layer2.sampledClips}** anonymized clip(s): **${layer2.cleanClips}** clean, **${layer2.clipsWithDefects}** with defects (**${layer2.totalDefects}** total findings).`,
+    `Sampled **${layer2.sampledClips}** anonymized clip(s): **${layer2.cleanClips}** fully observed and clean, **${layer2.incompleteClips ?? "unknown"}** incomplete, **${layer2.clipsWithDefects}** with defects (**${layer2.totalDefects}** total findings).`,
   );
   lines.push("");
   const nonZeroDefects = ALL_DEFECT_CODES.filter((code) => layer2.defectCounts[code] > 0);
   if (nonZeroDefects.length === 0) {
-    lines.push("- No deterministic linter defects detected; zero samples means unknown, not defect-free output.");
+    lines.push("- No deterministic linter defects detected; missing configuration or zero samples means unknown, not defect-free output.");
   } else {
     lines.push("| Defect Code | Occurrences | Affected Clips |");
     lines.push("| --- | ---: | ---: |");

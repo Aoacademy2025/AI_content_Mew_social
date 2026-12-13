@@ -643,10 +643,10 @@ function collectFromSqlRunner(
     byCategory[String(r.key ?? "unspecified")] = Number(r.count ?? 0);
   }
   const supportTickets: SupportTicketSummary = {
-    openCount: Number(openRow.openCount ?? 0),
-    openLast24hCount: Number(openRow.openLast24hCount ?? 0),
-    bySeverity,
-    byCategory,
+    openCount: toOptionalFiniteNumber(openRow.openCount),
+    openLast24hCount: toOptionalFiniteNumber(openRow.openLast24hCount),
+    bySeverity: unavailableSources.includes("supportBySeverity") ? null : bySeverity,
+    byCategory: unavailableSources.includes("supportByCategory") ? null : byCategory,
   };
 
   const videoJobs: RawVideoJobRow[] = safeRun(queries.videoJobs)
@@ -861,10 +861,10 @@ function collectFromJsonFile(inputPath: string): CollectedAuditData {
     : [];
   const rawTickets = (raw.supportTickets as Partial<SupportTicketSummary> | undefined) ?? {};
   const supportTickets: SupportTicketSummary = {
-    openCount: Number(rawTickets.openCount ?? 0),
-    openLast24hCount: Number(rawTickets.openLast24hCount ?? 0),
-    bySeverity: rawTickets.bySeverity ?? {},
-    byCategory: rawTickets.byCategory ?? {},
+    openCount: toOptionalFiniteNumber(rawTickets.openCount),
+    openLast24hCount: toOptionalFiniteNumber(rawTickets.openLast24hCount),
+    bySeverity: rawTickets.bySeverity ?? null,
+    byCategory: rawTickets.byCategory ?? null,
   };
   const videoJobs = Array.isArray(raw.videoJobs) ? (raw.videoJobs as RawVideoJobRow[]) : [];
   const telemetryEvents = Array.isArray(raw.telemetryEvents)
@@ -890,7 +890,8 @@ function collectFromJsonFile(inputPath: string): CollectedAuditData {
     // JSON snapshots have no trustworthy history/ownership to derive mature cohorts.
     openingOutcomes: null,
     unavailableSources: ["northStarSnapshots", "supportTickets", "videoJobs", "telemetryEvents", "clipSamples", "loanwordStore"]
-      .filter((key) => raw[key] === undefined || raw[key] === null),
+      .filter((key) => ["northStarSnapshots", "videoJobs", "telemetryEvents", "clipSamples"].includes(key)
+        ? !Array.isArray(raw[key]) : raw[key] === undefined || raw[key] === null),
   };
 }
 

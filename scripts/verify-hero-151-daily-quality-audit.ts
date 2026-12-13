@@ -21,7 +21,7 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -656,6 +656,43 @@ async function main(): Promise<void> {
     const healthyCard = computeQualityScorecard(healthyL1, cleanL2, summarizeVisionScores(false, [], "disabled"));
     check("healthy production baseline scores >= 95 (Grade A)", healthyCard.overallScore !== null && healthyCard.overallScore >= 95 && healthyCard.grade === "A", JSON.stringify(healthyCard));
 
+    check("no rerank samples means unknown usage", aggregateTelemetryMetrics([]).brollTelemetry.visionRerankRatePct === null);
+    const mixedConfigs = lintClipSamples([makeCleanSample(), { rawId: "missing-config", renderConfig: {} }]);
+    check("missing configurations do not dilute defects or produce PASS", computeQualityScorecard(healthyL1, mixedConfigs).pillars.thaiTypography === null);
+    check("feature rates expose their actual observed denominator", mixedConfigs.viralPolish.evidenceSamples?.headlineHook === 1 && mixedConfigs.viralPolish.headlineHookRatePct === 100);
+    const motionOnly = lintClipSamples([{ rawId: "motion", renderConfig: { bgVideos: [{ src: "motion://fixture", start: 0, end: 3 }] } }]);
+    check("known motion usage does not require visual relevance evidence", motionOnly.viralPolish.motionBrollRatePct === 100 && computeQualityScorecard(healthyL1, motionOnly).pillars.brollQuality === null);
+    const missingDuration = aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeRanCount: 3 }]).brollTelemetry;
+    check("normalization without durations has unknown average", missingDuration.normalizeAvgMs === null);
+    const partialDuration = aggregateTelemetryMetrics([
+      { name: "fetch_stock_server_done", normalizeRanCount: 3 },
+      { name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeMsTotal: 1000 },
+    ]).brollTelemetry;
+    check("partial normalization duration coverage cannot manufacture an average", partialDuration.normalizeAvgMs === null);
+    check("observed zero normalization stays zero", aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeMsTotal: 0 }]).brollTelemetry.normalizeAvgMs === 0);
+    for (const config of [null, {}, { keywordPopups: [] }, { bgVideos: [{}] }]) {
+      const partial = lintClipSamples([{ rawId: "partial-private", renderConfig: config }]);
+      const card = computeQualityScorecard(healthyL1, partial);
+      check("incomplete configuration cannot be clean or earn a perfect composite", partial.cleanClips === 0 && card.overallScore === null);
+    }
+    const explicitlyAbsent = lintClipSamples([{ rawId: "all-disabled", renderConfig: { keywordPopups: [], headlineHook: null, bgmFile: null, bgVideos: [] } }]);
+    const absentCard = computeQualityScorecard(healthyL1, explicitlyAbsent);
+    check("explicit absence is known configuration but not measured quality", absentCard.pillars.audioBgmSubSync === null && absentCard.pillars.thaiTypography === null && absentCard.pillars.brollQuality === null);
+    const missingTelemetry = computeQualityScorecard({ ...healthyL1, unavailableSources: ["telemetryEvents"] }, cleanL2);
+    check("failed telemetry gates every pillar that consumes it", [missingTelemetry.pillars.audioBgmSubSync, missingTelemetry.pillars.thaiTypography, missingTelemetry.pillars.brollQuality, missingTelemetry.pillars.speedReliability].every(v => v === null) && missingTelemetry.speedEvidence !== "sufficient_coverage");
+    for (const source of ["supportOpen", "supportTickets", "videoJobs"]) {
+      const card = computeQualityScorecard({ ...healthyL1, unavailableSources: [source] }, cleanL2);
+      check("failed speed input affects speed without hiding independent config scores", card.pillars.speedReliability === null && card.pillars.thaiTypography === healthyCard.pillars.thaiTypography);
+    }
+    check("optional outcomes and loanwords do not gate quality", computeQualityScorecard({ ...healthyL1, unavailableSources: ["openingOutcomes", "loanwordStore", "supportByCategory"] }, cleanL2).overallScore === healthyCard.overallScore);
+    const absentFeatures = lintClipSamples([{ rawId: "missing", renderConfig: {} }]);
+    check("absent feature fields have unknown usage", absentFeatures.viralPolish.headlineHookRatePct === null);
+    const explicitOff = lintClipSamples([{ rawId: "off", renderConfig: { headlineHook: { enabled: false }, subtitleHighlightKeywords: false, subtitleStatCards: false, bgVideos: [], sfxMode: "off" } }]);
+    check("explicitly disabled features retain observed zero usage", explicitOff.viralPolish.headlineHookRatePct === 0 && explicitOff.viralPolish.motionBrollRatePct === 0);
+    const slowL1 = { ...healthyL1, pipeline: { ...healthyL1.pipeline, renderLatencyP95Ms: 180000 }, brollTelemetry: { ...healthyL1.brollTelemetry, normalizeP95Ms: null } };
+    const slowAdvice = deriveTopOptimizations(slowL1, cleanL2, computeQualityScorecard(slowL1, cleanL2));
+    check("processing tail is not attributed to a proven render bottleneck", slowAdvice.some(v => /processing/i.test(v.title)) && !JSON.stringify(slowAdvice).includes("n/ams") && !JSON.stringify(slowAdvice).includes("HERO-150"));
+
     // Verify exact weighted average identity
     const expectedWeighted = Math.round(
       (healthyCard.pillars.audioBgmSubSync! * 0.30
@@ -989,11 +1026,12 @@ async function main(): Promise<void> {
     const sqlSet = buildReadOnlyAuditSql(Date.now() - 86_400_000, 25);
     const allSql = Object.values(sqlSet).join("\n");
     check("SQL queries never use json_each (blocked in heroai-audit-ro sql-ro)", !/\bjson_each\b/i.test(allSql));
-    check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql.replace(/'(?:''|[^'])*'/g, "")));
-    // The owner id may appear in one place only: the subquery that tells a staff account from a
-    // customer. It is compared there and never selected, so no identity leaves the database.
+    check("SQL queries are strictly SELECT-only (no writes or connection-changing statements)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE|ATTACH|DETACH|VACUUM|PRAGMA)\b/i.test(allSql.replace(/'(?:''|[^'])*'/g, "")));
+    // Regular queries use owner ids only for exclusion. Outcome CTEs also need owner/project
+    // grouping internally; only their aggregate output may leave SQLite. This is a local
+    // privacy contract, not a claim of forced-command validator compatibility.
     const teamOwnerTest = /EXISTS \(SELECT 1 FROM User u WHERE u\.id = (?:[a-z]\.)?userId AND u\.role = 'ADMIN'\)/g;
-    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(Object.entries(sqlSet).filter(([key]) => key !== "openingOutcomes").map(([, sql]) => sql).join("\n").replace(teamOwnerTest, "")));
+    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(Object.entries(sqlSet).map(([key, sql]) => key === "openingOutcomes" ? sql.replace(/\buserId\b/g, "internal_owner") : sql).join("\n").replace(teamOwnerTest, "")));
     check(
       "every query over customer work leaves the team's test rows out",
       [sqlSet.videoJobs, sqlSet.telemetryEvents, sqlSet.clipSamplesRenderJobs, sqlSet.clipSamplesJobs, sqlSet.clipSamplesVideos]
@@ -1211,6 +1249,13 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       ].join("\n"), encoding: "utf8" });
       const isolationRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, outcomeQuery], { encoding: "utf8" }));
       check("7d does not count preexisting projects, re-exports, future completions or another owner's projects", isolationRows[1].eligible === 2 && isolationRows[1].converted === 1);
+      check("outcome SQL emits exactly aggregate keys and no raw identifiers", isolationRows.every(row =>
+        Object.keys(row).sort().join(",") === "converted,eligible,outcome"
+        && typeof row.eligible === "number" && typeof row.converted === "number"
+        && ["previewToExport24h", "creatorNewProject7d"].includes(String(row.outcome))));
+      const readOnlyAttempt = spawnSync("sqlite3", ["-readonly", dbPath], { input: "PRAGMA query_only=ON; DELETE FROM VideoJob;", encoding: "utf8" });
+      check("SQLite query-only fixture rejects mutation", readOnlyAttempt.status !== 0 && /readonly/i.test(readOnlyAttempt.stderr));
+
       // Numeric text affinity, UTC datetime, ISO and >1h processing survive SQL collection.
       execFileSync("sqlite3", [dbPath], { input: `CREATE TABLE mixed_times(id TEXT, type TEXT, status TEXT, errorCode TEXT, createdAt TEXT, startedAt TEXT, finishedAt TEXT, userId TEXT);
         INSERT INTO mixed_times VALUES ('numeric-text','create','done',NULL,'${nowMs - 8000000}','${nowMs - 7999000}','${nowMs - 799000}','user_secret_999');
@@ -1239,6 +1284,14 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
         && mdOutput.includes("/admin/loanwords")
         && mdOutput.includes("Top 3 Prioritized Optimizations"),
       );
+
+      const emptyInput = path.join(sandboxDir, "empty.json");
+      fs.writeFileSync(emptyInput, "{}");
+      const emptyReport = await runDailyClipQualityAudit({ ...sqliteOpts, source: "json", inputPath: emptyInput, writeTrend: false });
+      const emptyMd = renderMarkdownReport(emptyReport);
+      check("missing JSON support remains null in report and trend", emptyReport.layer1.supportTickets.openCount === null && buildTrendEntry(emptyReport).metrics.openSupportTickets === null);
+      check("no samples yields unknown usage without malformed units or PASS", emptyReport.layer2.viralPolish.headlineHookRatePct === null && !/unknown%|n\/ams|unknownms|HeadlineHook=0%|PASS/.test(emptyMd));
+      check("missing inputs do not generate optimization advice", emptyReport.topOptimizations.length === 0);
 
       // 10b. JSON input mode + second day DoD delta + --vision disabled cleanly without API keys
       const jsonInputPath = path.join(sandboxDir, "input.json");
