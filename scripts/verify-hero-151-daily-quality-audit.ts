@@ -201,6 +201,7 @@ function makeHealthyLayer1(): Layer1QuantitativeMetrics {
       normalizeP50Ms: 2_800,
       normalizeP95Ms: 6_400,
       normalizeAvgMs: 3_100,
+      normalizeEvidenceComplete: true,
       normalizeRanCount: 40,
       normalizeSkippedCount: 180,
       normalizeFailedCount: 0,
@@ -662,14 +663,100 @@ async function main(): Promise<void> {
     check("feature rates expose their actual observed denominator", mixedConfigs.viralPolish.evidenceSamples?.headlineHook === 1 && mixedConfigs.viralPolish.headlineHookRatePct === 100);
     const motionOnly = lintClipSamples([{ rawId: "motion", renderConfig: { bgVideos: [{ src: "motion://fixture", start: 0, end: 3 }] } }]);
     check("known motion usage does not require visual relevance evidence", motionOnly.viralPolish.motionBrollRatePct === 100 && computeQualityScorecard(healthyL1, motionOnly).pillars.brollQuality === null);
-    const missingDuration = aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeRanCount: 3 }]).brollTelemetry;
+    const missingAudio = makeCleanSample();
+    delete missingAudio.audioDurationMs;
+    delete missingAudio.renderConfig!.durationInFrames;
+    const missingAudioL2 = lintClipSamples([missingAudio]);
+    const missingAudioCard = computeQualityScorecard(healthyL1, missingAudioL2);
+    check("R1b: missing duration comparison cannot verify audio or mark clip clean", missingAudioCard.pillars.audioBgmSubSync === null && missingAudioCard.overallScore === null && missingAudioL2.cleanClips === 0, JSON.stringify({ audio: missingAudioCard.pillars.audioBgmSubSync, clean: missingAudioL2.cleanClips }));
+    const missingAttempts = aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeMsTotal: 1000 }]).brollTelemetry;
+    const missingAttemptsCard = computeQualityScorecard({ ...healthyL1, brollTelemetry: missingAttempts }, cleanL2);
+    check("R1c: measured normalization duration without attempt counts cannot verify speed", missingAttemptsCard.pillars.speedReliability === null && missingAttemptsCard.speedEvidence !== "sufficient_coverage", JSON.stringify({ average: missingAttempts.normalizeAvgMs, speed: missingAttemptsCard.pillars.speedReliability }));
+    check("R1c: unknown attempts preserve measured percentiles", missingAttempts.normalizeSampleCount === 1 && missingAttempts.normalizeP95Ms === 1000);
+    const missingDuration = aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeRanCount: 3, normalizeFailedCount: 0, normalizeSkippedCount: 0 }]).brollTelemetry;
     check("normalization without durations has unknown average", missingDuration.normalizeAvgMs === null);
     const partialDuration = aggregateTelemetryMetrics([
-      { name: "fetch_stock_server_done", normalizeRanCount: 3 },
-      { name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeMsTotal: 1000 },
+      { name: "fetch_stock_server_done", normalizeRanCount: 3, normalizeFailedCount: 0, normalizeSkippedCount: 0 },
+      { name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeFailedCount: 0, normalizeSkippedCount: 0, normalizeMsTotal: 1000 },
     ]).brollTelemetry;
     check("partial normalization duration coverage cannot manufacture an average", partialDuration.normalizeAvgMs === null);
-    check("observed zero normalization stays zero", aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeMsTotal: 0 }]).brollTelemetry.normalizeAvgMs === 0);
+    check("observed zero normalization stays zero", aggregateTelemetryMetrics([{ name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeFailedCount: 0, normalizeSkippedCount: 0, normalizeMsTotal: 0 }]).brollTelemetry.normalizeAvgMs === 0);
+    // Availability matrix uses the same shapes as fetch-stock's stockTelemetry.
+    const normalizationRow = { name: "fetch_stock_server_done", normalizeRanCount: 2, normalizeFailedCount: 0, normalizeSkippedCount: 0, normalizeMsTotal: 1000 };
+    for (const field of ["normalizeRanCount", "normalizeFailedCount", "normalizeSkippedCount", "normalizeMsTotal"] as const) {
+      for (const value of [undefined, null, "", "invalid", -1]) {
+        const bt = aggregateTelemetryMetrics([{ ...normalizationRow, [field]: value }]).brollTelemetry;
+        const card = computeQualityScorecard({ ...healthyL1, brollTelemetry: bt }, cleanL2);
+        check(`normalization ${field}=${String(value)} cannot verify speed`, bt.normalizeAvgMs === null && card.pillars.speedReliability === null);
+        if (field !== "normalizeMsTotal") check("missing count retains observed tail", bt.normalizeP95Ms === 1000 && bt.normalizeSampleCount === 1);
+      }
+    }
+    for (const row of [
+      { ...normalizationRow, normalizeMsTotal: 0 },
+      { ...normalizationRow, normalizeRanCount: 0, normalizeMsTotal: undefined },
+      { ...normalizationRow, normalizeRanCount: 0, normalizeSkippedCount: 3, normalizeMsTotal: 800 },
+      { ...normalizationRow, normalizeRanCount: "2", normalizeFailedCount: "0", normalizeSkippedCount: "0", normalizeMsTotal: "1000" },
+    ]) {
+      const bt = aggregateTelemetryMetrics([row]).brollTelemetry;
+      check("measured zero, explicit no work, timed skips and numeric telemetry remain scoreable", computeQualityScorecard({ ...healthyL1, brollTelemetry: bt }, cleanL2).pillars.speedReliability !== null);
+    }
+    for (const row of [
+      { ...normalizationRow, normalizeRanCount: 0 }, // positive time with explicitly no work
+      { ...normalizationRow, normalizeRanCount: 0.5 },
+      { ...normalizationRow, normalizeRanCount: 0, normalizeSkippedCount: 3, normalizeMsTotal: undefined },
+      { ...normalizationRow, normalizeMsTotal: undefined, normalizeMsAvg: 500 }, // average is not an observed total/tail
+    ]) {
+      const bt = aggregateTelemetryMetrics([row]).brollTelemetry;
+      check("inconsistent or partial telemetry cannot verify speed", computeQualityScorecard({ ...healthyL1, brollTelemetry: bt }, cleanL2).pillars.speedReliability === null);
+    }
+    const mixedAttempts = aggregateTelemetryMetrics([normalizationRow, { name: "fetch_stock_server_done", normalizeMsTotal: 2000 }]).brollTelemetry;
+    check("partial count coverage preserves percentiles without an average or verified speed", mixedAttempts.normalizeAvgMs === null && mixedAttempts.normalizeP95Ms === 2000 && mixedAttempts.normalizeSampleCount === 2 && computeQualityScorecard({ ...healthyL1, brollTelemetry: mixedAttempts }, cleanL2).pillars.speedReliability === null);
+    const legacyBt = { ...healthyL1.brollTelemetry };
+    delete legacyBt.normalizeEvidenceComplete;
+    check("legacy aggregate without availability cannot certify speed", computeQualityScorecard({ ...healthyL1, brollTelemetry: legacyBt }, cleanL2).pillars.speedReliability === null);
+    const optionalTelemetry = aggregateTelemetryMetrics([
+      { name: "subtitle_acoustic_done", status: "aligned", applied: true, value: 1200 },
+      { name: "subtitle_verification_done", status: "aligned", durationMs: 900 },
+    ]);
+    check("producer value/duration aliases do not fabricate optional clock comparisons or block available configuration", optionalTelemetry.subtitleSync.acousticDisagreementMedianMs === null && optionalTelemetry.subtitleSync.verificationMedianDeltaMs === null && computeQualityScorecard({ ...healthyL1, ...optionalTelemetry }, cleanL2).overallScore !== null);
+
+    for (const [audio, frames, expected] of [[undefined, undefined, false], [null, null, false], [0, 0, false], [NaN, -1, false], [12000, undefined, true], [undefined, 360, true], [null, 360, true], [12000, null, true]] as const) {
+      const sample = makeCleanSample();
+      sample.audioDurationMs = audio;
+      sample.renderConfig!.durationInFrames = frames;
+      const card = computeQualityScorecard(healthyL1, lintClipSamples([sample]));
+      check(`duration evidence audio=${String(audio)} frames=${String(frames)}`, (card.pillars.audioBgmSubSync !== null) === expected && card.pillars.thaiTypography !== null);
+    }
+    for (const overrides of [
+      { bgmFile: null, headlineHook: null },
+      { bgmFile: "", headlineHook: { enabled: false } },
+      { bgmFile: undefined, bgmVolume: 0, headlineHook: null },
+    ]) {
+      const sample = makeCleanSample();
+      Object.assign(sample.renderConfig!, overrides, { bgmDuckSegments: undefined });
+      check("explicit no BGM/headline needs no ducking or headline layout", computeQualityScorecard(healthyL1, lintClipSamples([sample])).overallScore !== null);
+    }
+    const optionalDefaults = makeCleanSample();
+    delete optionalDefaults.fps;
+    delete optionalDefaults.subtitleSize;
+    delete optionalDefaults.renderConfig!.bgmVolume;
+    delete (optionalDefaults.renderConfig!.headlineHook as Record<string, unknown>).topPercent;
+    check("producer optional renderer defaults remain usable", computeQualityScorecard(healthyL1, lintClipSamples([optionalDefaults])).overallScore !== null);
+    for (const key of ["keywordPopups", "headlineHook", "bgmFile", "bgmDuckSegments", "bgVideos"]) {
+      const sample = makeCleanSample();
+      delete sample.renderConfig![key];
+      const layer = lintClipSamples([sample]);
+      check(`missing ${key} cannot mark a clip completely observed`, computeQualityScorecard(healthyL1, layer).overallScore === null && layer.cleanClips === 0);
+    }
+    const captionAlias = makeCleanSample();
+    captionAlias.renderConfig!.captions = captionAlias.renderConfig!.keywordPopups;
+    captionAlias.renderConfig!.keywordPopups = "unusable legacy field";
+    check("caption alias uses the same selection for calculation and availability", computeQualityScorecard(healthyL1, lintClipSamples([captionAlias])).overallScore === healthyCard.overallScore);
+    for (const segments of [[{}], [{ startMs: 0 }], [{ startMs: 1000, endMs: 0 }], [null]]) {
+      const sample = makeCleanSample();
+      sample.renderConfig!.bgmDuckSegments = segments;
+      check("malformed duck segments cannot certify the audio diagnostic", computeQualityScorecard(healthyL1, lintClipSamples([sample])).pillars.audioBgmSubSync === null);
+    }
     for (const config of [null, {}, { keywordPopups: [] }, { bgVideos: [{}] }]) {
       const partial = lintClipSamples([{ rawId: "partial-private", renderConfig: config }]);
       const card = computeQualityScorecard(healthyL1, partial);
@@ -1266,6 +1353,11 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       const failedSourceOpts = { ...sqliteOpts, dbPath: path.join(sandboxDir, "missing-db"), writeTrend: false };
       const unavailable = await runDailyClipQualityAudit(failedSourceOpts);
       check("failed query stays fail-open with explicit missing evidence and unknown scores", unavailable.layer1.unavailableSources?.includes("videoJobs") === true && unavailable.scorecard.overallScore === null && unavailable.layer1.openingOutcomes === null && renderMarkdownReport(unavailable).includes("Unavailable evidence"));
+      execFileSync("sqlite3", [dbPath], { input: "UPDATE TelemetryEvent SET properties=json_remove(properties, '$.normalizeRanCount') WHERE id='te3';" });
+      const partialSqlTelemetry = await runDailyClipQualityAudit({ ...sqliteOpts, writeTrend: false });
+      check("SQL projection preserves missing counts through collector and scorecard", partialSqlTelemetry.layer1.brollTelemetry.normalizeEvidenceComplete === false && partialSqlTelemetry.layer1.brollTelemetry.normalizeAvgMs === null && partialSqlTelemetry.layer1.brollTelemetry.normalizeP95Ms === 2200 && partialSqlTelemetry.scorecard.pillars.speedReliability === null);
+      check("Markdown discloses partial normalization evidence", renderMarkdownReport(partialSqlTelemetry).includes("**Normalization evidence**: incomplete / unknown"));
+      execFileSync("sqlite3", [dbPath], { input: "UPDATE TelemetryEvent SET properties=json_set(properties, '$.normalizeRanCount', 2) WHERE id='te3';" });
       check("SQLite audit writes 30-day trend log file", fs.existsSync(trendFile) && parseTrendLog(fs.readFileSync(trendFile, "utf8")).length === 1);
       check("Markdown & JSON reports contain ZERO PII (no email, no raw userId, no raw jobId, no raw script, no media path)",
         !mdOutput.includes("alice@secret.co.th")
@@ -1292,6 +1384,30 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       check("missing JSON support remains null in report and trend", emptyReport.layer1.supportTickets.openCount === null && buildTrendEntry(emptyReport).metrics.openSupportTickets === null);
       check("no samples yields unknown usage without malformed units or PASS", emptyReport.layer2.viralPolish.headlineHookRatePct === null && !/unknown%|n\/ams|unknownms|HeadlineHook=0%|PASS/.test(emptyMd));
       check("missing inputs do not generate optimization advice", emptyReport.topOptimizations.length === 0);
+
+      const evidenceInput = path.join(sandboxDir, "evidence-contract.json");
+      for (const missing of ["duration", "attempts", "neither"] as const) {
+        const sample = makeCleanSample();
+        if (missing === "duration") {
+          delete sample.audioDurationMs;
+          delete sample.renderConfig!.durationInFrames;
+        }
+        fs.writeFileSync(evidenceInput, JSON.stringify({
+          northStarSnapshots: [], supportTickets: { openCount: 0, openLast24hCount: 0, bySeverity: {}, byCategory: {} },
+          videoJobs: [{ id: "fixture-complete", type: "export", status: "done", createdAt: 1000, startedAt: 2000, finishedAt: 3000 }],
+          telemetryEvents: missing === "attempts" ? [{ name: "fetch_stock_server_done", normalizeMsTotal: 1000 }] : [],
+          clipSamples: [sample], loanwordStore: {},
+        }));
+        const output = execFileSync(process.execPath, [
+          "--import", "tsx", "scripts/ops-daily-clip-quality-audit.ts", "--source=json", `--input=${evidenceInput}`,
+          "--format=json", "--no-trend-write",
+        ], { encoding: "utf8" });
+        const result = JSON.parse(output);
+        check(`actual JSON CLI evidence contract: missing ${missing}`, missing === "neither"
+          ? result.scorecard.overallScore !== null
+          : result.scorecard.overallScore === null && result.scorecard.grade === "unknown");
+        if (missing === "attempts") check("actual CLI keeps measured normalization tail with incomplete counts", result.layer1.brollTelemetry.normalizeP95Ms === 1000 && result.layer1.brollTelemetry.normalizeAvgMs === null && result.scorecard.speedEvidence !== "sufficient_coverage");
+      }
 
       // 10b. JSON input mode + second day DoD delta + --vision disabled cleanly without API keys
       const jsonInputPath = path.join(sandboxDir, "input.json");

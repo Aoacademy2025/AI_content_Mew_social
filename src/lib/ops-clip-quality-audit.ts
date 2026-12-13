@@ -201,6 +201,8 @@ export interface BrollTelemetryMetrics {
   noCandidateKeywordsTotal: number;
   forcedFallbackTotal: number;
   normalizeSampleCount?: number;
+  /** Explicit completeness from raw events; legacy aggregates cannot verify speed. */
+  normalizeEvidenceComplete?: boolean;
   normalizeP50Ms: number | null;
   normalizeP95Ms: number | null;
   normalizeAvgMs: number | null;
@@ -784,8 +786,7 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
   let normalizeSkippedCount = 0;
   let normalizeFailedCount = 0;
   let normalizeMsSum = 0;
-  let normalizeMeasuredAttempts = 0;
-  let normalizeDurationIncomplete = false;
+  let normalizeEvidenceComplete = true;
   const normalizeTotals: number[] = [];
 
   for (const row of rows) {
@@ -853,22 +854,30 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       distinctAssetTotal += Math.max(0, toFiniteNumber(row.distinctAssetCount) ?? 0);
       noCandidateKeywordsTotal += Math.max(0, toFiniteNumber(row.noCandidateKeywords) ?? 0);
       forcedFallbackTotal += Math.max(0, toFiniteNumber(row.forcedFallbackCount) ?? 0);
-      const normRan = Math.max(0, toFiniteNumber(row.normalizeRanCount) ?? 0);
-      const normSkip = Math.max(0, toFiniteNumber(row.normalizeSkippedCount) ?? 0);
-      const normFail = Math.max(0, toFiniteNumber(row.normalizeFailedCount) ?? 0);
+      const count = (value: unknown) => {
+        const n = toFiniteNumber(value);
+        return n !== null && Number.isInteger(n) && n >= 0 ? n : null;
+      };
+      const normRan = count(row.normalizeRanCount);
+      const normSkip = count(row.normalizeSkippedCount);
+      const normFail = count(row.normalizeFailedCount);
       const normTotalMs = toFiniteNumber(row.normalizeMsTotal);
-      normalizeRanCount += normRan;
-      normalizeSkippedCount += normSkip;
-      normalizeFailedCount += normFail;
-      if (normTotalMs !== null && normTotalMs >= 0) {
+      const countsKnown = normRan !== null && normSkip !== null && normFail !== null;
+      const operations = (normRan ?? 0) + (normSkip ?? 0) + (normFail ?? 0);
+      const durationKnown = normTotalMs !== null && normTotalMs >= 0;
+      // Compatible skips can take time too (probeStockVideoCompatibility). Only
+      // explicit zero operations make a duration measurement inapplicable.
+      const complete = countsKnown && (operations > 0 ? durationKnown
+        : row.normalizeMsTotal == null || normTotalMs === 0);
+      normalizeEvidenceComplete &&= complete;
+      normalizeRanCount += normRan ?? 0;
+      normalizeSkippedCount += normSkip ?? 0;
+      normalizeFailedCount += normFail ?? 0;
+      if (durationKnown) {
         normalizeMsSum += normTotalMs;
-        normalizeMeasuredAttempts += normRan + normFail;
-        if (normRan + normFail === 0 && normTotalMs > 0) normalizeDurationIncomplete = true;
-        if (normRan + normFail > 0 || normTotalMs > 0) {
+        if (!countsKnown || operations > 0 || normTotalMs > 0) {
           normalizeTotals.push(normTotalMs);
         }
-      } else if (normRan + normFail > 0) {
-        normalizeDurationIncomplete = true;
       }
     } else if (row.name === "fetch_stock_server_error") {
       fetchStockErrors += 1;
@@ -917,10 +926,11 @@ export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
       noCandidateKeywordsTotal,
       forcedFallbackTotal,
       normalizeSampleCount: normalizeTotals.length,
+      normalizeEvidenceComplete,
       normalizeP50Ms: percentile(normalizeTotals, 50),
       normalizeP95Ms: percentile(normalizeTotals, 95),
-      normalizeAvgMs: !normalizeDurationIncomplete && normalizeAttempts > 0 && normalizeMeasuredAttempts === normalizeAttempts
-        ? Math.round(normalizeMsSum / normalizeMeasuredAttempts) : null,
+      normalizeAvgMs: normalizeEvidenceComplete && normalizeAttempts > 0
+        ? Math.round(normalizeMsSum / normalizeAttempts) : null,
       normalizeRanCount,
       normalizeSkippedCount,
       normalizeFailedCount,
@@ -966,7 +976,7 @@ function extractCardsFromConfig(
   config: Record<string, unknown>,
   fps: number,
   defaultSize: number,
-): NormalizedCard[] {
+): { cards: NormalizedCard[]; complete: boolean } {
   const rawList = Array.isArray(config.keywordPopups)
     ? config.keywordPopups
     : Array.isArray(config.captions)
@@ -974,9 +984,13 @@ function extractCardsFromConfig(
       : [];
 
   const cards: NormalizedCard[] = [];
+  let complete = Array.isArray(config.keywordPopups) || Array.isArray(config.captions);
   for (const item of rawList) {
     const rec = asRecord(item);
-    if (!rec || typeof rec.text !== "string") continue;
+    if (!rec || typeof rec.text !== "string") {
+      complete = false;
+      continue;
+    }
 
     let startMs: number | null = null;
     let endMs: number | null = null;
@@ -995,7 +1009,11 @@ function extractCardsFromConfig(
       }
     }
 
-    if (startMs === null || endMs === null) continue;
+    if (startMs === null || endMs === null) {
+      complete = false;
+      continue;
+    }
+    if (!rec.text.trim() || startMs < 0 || endMs <= startMs) complete = false;
     const size = toFiniteNumber(rec.size) ?? defaultSize;
     const topPercent = toFiniteNumber(rec.topPercent) ?? undefined;
     cards.push({
@@ -1007,7 +1025,7 @@ function extractCardsFromConfig(
       isHighlight: rec.isHighlight === true,
     });
   }
-  return cards;
+  return { cards, complete };
 }
 
 function segmentThaiAwareTokens(line: string): string[] {
@@ -1136,7 +1154,7 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
   const cardMode = sample.subtitleCardMode ?? "sentence";
   const defects: ClipLintDefect[] = [];
 
-  const cards = extractCardsFromConfig(config, fps, defaultSize);
+  const { cards, complete: cardsKnown } = extractCardsFromConfig(config, fps, defaultSize);
 
   // ── 1. Subtitle Typography, Markdown & Pacing Checks ───────────────────────
   for (let i = 0; i < cards.length; i += 1) {
@@ -1271,30 +1289,36 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
         : sample.audioDurationMs
       : speechFramesMs;
 
-  if (derivedAudioMs !== null && cards.length > 0) {
-    const lastCardEndMs = Math.max(...cards.map((c) => c.endMs));
-    const earlyGapMs = Math.round(derivedAudioMs - lastCardEndMs);
-    if (earlyGapMs > SUBTITLE_AUDIO_DRIFT_MAX_MS) {
-      defects.push({
-        code: "subtitle_audio_drift",
-        severity: "high",
-        pillar: "audioBgmSubSync",
-        metric: earlyGapMs,
-        detail: `subtitles end ${earlyGapMs}ms before audio end (>${SUBTITLE_AUDIO_DRIFT_MAX_MS}ms)`,
-      });
-    }
+  const earlyGapMs = derivedAudioMs !== null && cards.length > 0
+    ? Math.round(derivedAudioMs - Math.max(...cards.map(c => c.endMs))) : null;
+  const durationComparisonKnown = cards.length === 0 || earlyGapMs !== null;
+  if (earlyGapMs !== null && earlyGapMs > SUBTITLE_AUDIO_DRIFT_MAX_MS) {
+    defects.push({
+      code: "subtitle_audio_drift",
+      severity: "high",
+      pillar: "audioBgmSubSync",
+      metric: earlyGapMs,
+      detail: `subtitles end ${earlyGapMs}ms before audio end (>${SUBTITLE_AUDIO_DRIFT_MAX_MS}ms)`,
+    });
   }
 
   const bgmFile = typeof config.bgmFile === "string" ? config.bgmFile.trim() : "";
   const bgmVolume = toFiniteNumber(config.bgmVolume);
   const bgmActive = bgmFile.length > 0 && bgmVolume !== 0;
-  const bgmDuckSegments = Array.isArray(config.bgmDuckSegments) ? config.bgmDuckSegments : [];
+  const rawDuckSegments = Array.isArray(config.bgmDuckSegments) ? config.bgmDuckSegments : [];
+  const bgmDuckSegments = rawDuckSegments.filter(item => {
+    const segment = asRecord(item);
+    const start = toFiniteNumber(segment?.startMs);
+    const end = toFiniteNumber(segment?.endMs);
+    return start !== null && start >= 0 && end !== null && end > start;
+  });
+  const duckingKnown = Array.isArray(config.bgmDuckSegments) && bgmDuckSegments.length === rawDuckSegments.length;
   if (bgmActive && bgmDuckSegments.length === 0) {
     defects.push({
       code: "missing_bgm_duck_segments",
       severity: "medium",
       pillar: "audioBgmSubSync",
-      detail: "bgmFile is configured without bgmDuckSegments",
+      detail: "bgmFile is configured without valid bgmDuckSegments",
     });
   }
 
@@ -1378,6 +1402,8 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
   const visibleBroll = rawBgVideos
     .map(asRecord)
     .filter((seg): seg is Record<string, unknown> => seg !== null && seg.brollEnabled !== false);
+  let brollStructureKnown = Array.isArray(config.bgVideos) && rawBgVideos.every(item => asRecord(item) !== null);
+  let brollRelevanceKnown = true;
 
   const seenAssetSlices = new Map<string, Array<{ start: number; end: number }>>();
   const duplicateAssets = new Set<string>();
@@ -1401,6 +1427,7 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
 
     // 4a. Low relevanceScore
     const relevanceScore = toFiniteNumber(seg.relevanceScore);
+    brollRelevanceKnown &&= relevanceScore !== null;
     const lowRelevanceThreshold = brollLowRelevanceThreshold(provider);
     if (relevanceScore !== null && relevanceScore < lowRelevanceThreshold) {
       defects.push({
@@ -1418,6 +1445,8 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     //     slices of the same multi-second footage).
     const startSec = toFiniteNumber(seg.start);
     const endSec = toFiniteNumber(seg.end);
+    brollStructureKnown &&= src.trim().length > 0 && startSec !== null && startSec >= 0
+      && endSec !== null && endSec > startSec;
     const segDurSec = startSec !== null && endSec !== null && endSec > startSec ? endSec - startSec : 0;
     if (!isTimelineAligned && !isMotionSegment && src) {
       const assetKey = normalizeBrollAssetKey(src);
@@ -1493,24 +1522,12 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
 
   // Missing fields are not renderer defaults: this may be a partial snapshot.
   // Explicit empty arrays / disabled features are observed absence, not missing data.
-  const rawCards = config.keywordPopups ?? config.captions;
-  const cardsKnown = Array.isArray(rawCards) && rawCards.length === cards.length
-    && cards.every(card => card.text.trim().length > 0 && card.endMs > card.startMs && card.startMs >= 0);
   const headlineKnown = config.headlineHook === null || headlineHook?.enabled === false || hasHeadlineHook;
-  const bgmKnown = config.bgmFile === null || typeof config.bgmFile === "string";
-  const brollStructureKnown = Array.isArray(config.bgVideos) && config.bgVideos.every(item => {
-    const seg = asRecord(item);
-    if (!seg) return false;
-    if (seg.brollEnabled === false) return true;
-    const start = toFiniteNumber(seg.start);
-    const end = toFiniteNumber(seg.end);
-    return typeof seg.src === "string" && seg.src.length > 0 && start !== null && start >= 0
-      && end !== null && end > start;
-  });
+  const bgmKnown = bgmVolume === 0 || config.bgmFile === null || typeof config.bgmFile === "string";
   const evidence = {
-    audioBgmSubSync: cardsKnown && bgmKnown && (!bgmActive || Array.isArray(config.bgmDuckSegments)),
+    audioBgmSubSync: cardsKnown && durationComparisonKnown && bgmKnown && (!bgmActive || duckingKnown),
     thaiTypography: cardsKnown && headlineKnown,
-    brollQuality: brollStructureKnown && visibleBroll.every(seg => toFiniteNumber(seg.relevanceScore) !== null),
+    brollQuality: brollStructureKnown && brollRelevanceKnown,
   };
   const featureEvidence = {
     headlineHook: headlineKnown,
@@ -1597,7 +1614,7 @@ export function extractSanitizedLoanwordCandidates(
   for (const sample of samples) {
     const config = sample.renderConfig ?? {};
     const fps = sample.fps ?? 30;
-    const cards = extractCardsFromConfig(config, fps, sample.subtitleSize ?? DEFAULT_CARD_SUBTITLE_SIZE);
+    const { cards } = extractCardsFromConfig(config, fps, sample.subtitleSize ?? DEFAULT_CARD_SUBTITLE_SIZE);
     const texts: string[] = cards.map((c) => c.text);
     const hook = asRecord(config.headlineHook);
     if (hook?.enabled === true && typeof hook.headline === "string") {
@@ -2045,7 +2062,7 @@ export function computeQualityScorecard(
   }
   const speedSourcesAvailable = telemetryAvailable && !unavailable.has("videoJobs")
     && !unavailable.has("supportOpen") && !unavailable.has("supportTickets") && layer1.supportTickets.openCount !== null;
-  const normalizationKnown = bt.normalizeRanCount + bt.normalizeFailedCount === 0 || bt.normalizeAvgMs !== null;
+  const normalizationKnown = bt.normalizeEvidenceComplete === true;
   const speedReliability = speedSourcesAvailable && normalizationKnown && pipe.timing?.processing.targetMet === true
     && pipe.timing.queue.targetMet === true && pipe.exportTotal > 0
     ? clampScore(speed) : null;
@@ -2490,6 +2507,7 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   }
   lines.push("- **Measured final subtitle drift**: unknown (0 decoded audio / burned caption samples). Sync ≥90 and final median ≤120ms are unobservable from clock comparisons.");
   if (layer1.unavailableSources?.length) lines.push(`- **Unavailable evidence**: ${layer1.unavailableSources.join(", ")} (counts from these sources are unknown).`);
+  lines.push(`- **Normalization evidence**: ${telemetryAvailable && layer1.brollTelemetry.normalizeEvidenceComplete === true ? "complete (including explicit no work)" : "incomplete / unknown"}; average=${fmtMs(telemetryAvailable ? layer1.brollTelemetry.normalizeAvgMs : null)}. Available percentiles remain visible even when attempt counts are unknown.`);
   lines.push(`- **Speed evidence**: ${scorecard.speedEvidence ?? "unknown"}; a diagnostic score, not verified speed for every job.`);
   lines.push("- **Timing coverage target**: ≥95% valid timestamps among completed jobs; queue = start − create, processing = finish − start. Cohort is jobs created in the report window; completed jobs supply timing denominators. In-flight/failed/canceled jobs are excluded from timing. Processing includes provider waits/retries, not just rendering. Long jobs are included.");
   lines.push("| Completed cohort / stage | Valid / eligible | Missing | Invalid | Coverage / ≥95% | p50 | p95 |");
