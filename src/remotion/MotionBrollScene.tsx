@@ -1,5 +1,6 @@
 import { MotionBackdropLayer } from "./MotionBackdrop";
 import type { MotionBackdrop } from "./types";
+import { assertedVisualClauses } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
@@ -793,7 +794,18 @@ export function paintMotionBrollCanvas(
         ctx.font = `800 54px ${font}`;
         const halfWidth = Math.min(208, Math.max(111, ctx.measureText(value).width / 2 + 23));
         const percent = /^(\d+(?:\.\d+)?)\s*(?:%|เปอร์เซ็นต์)$/u.exec(value);
-        const proportion = percent && Number(percent[1]) <= 100 && literal && !/หรือ/u.test(subtitle) ? Number(percent[1]) / 100 : undefined;
+        // Bounds, estimates and instructions retain their verbatim metric card.
+        // Only the clause owning this value can authorize an exact fill/arc.
+        const exact = assertedVisualClauses(subtitle).some(clause => {
+          const index = clause.indexOf(value);
+          if (index < 0) return false;
+          const before = clause.slice(0, index).trim(), after = clause.slice(index + value.length).trim();
+          // Bind quantity modifiers to the number: e.g. ราว 37%, not the
+          // unrelated noun งานชั่วคราว in a statement of an exact reduction.
+          return !/(?:กว่า|เกิน|อย่างน้อย|อย่างมาก|ขั้นต่ำ|ขั้นสูง|สูงสุด|ต่ำสุด|ประมาณ|ราว(?:\s*ๆ)?|เกือบ)$/u.test(before) &&
+            !/^(?:(?:เป็น|โดย)\s*)?(?:อย่างน้อย|อย่างมาก|ขั้นต่ำ|ขั้นสูง|สูงสุด|ต่ำสุด|ประมาณ|ขึ้นไป|ลงมา)/u.test(after);
+        });
+        const proportion = percent && Number(percent[1]) <= 100 && exact ? Number(percent[1]) / 100 : undefined;
         const battery = proportion !== undefined && /แบตเตอรี่.*เหลือ/u.test(prefix);
         const duration = literal && !/หรือ/u.test(subtitle) && /^\d+(?:\.\d+)?\s*(?:วินาที|นาที|ชั่วโมง)$/u.test(value);
         ctx.strokeStyle = rim;

@@ -1363,7 +1363,8 @@ export function planMotionSceneForWindow(input: {
   // Synthesize topic-derived subtitle instead of hardcoded internal repo file paths
   // Directed illustrations read the subtitle as a sentence. Removing ทำไม
   // or แทนที่จะ can turn a question or a rejected action into an instruction.
-  const cleanSpokenSubtitle = trimPhraseAtWordBoundary(input.brandCi?.direction ? text : stripLeadingConjunction(text), 46);
+  // Scripted Bento metrics likewise need the complete scope before drawing a proportion.
+  const cleanSpokenSubtitle = trimPhraseAtWordBoundary((input.brandCi?.direction || (scripted && templateId === "bento.glass-metrics")) ? text : stripLeadingConjunction(text), 46);
   const props = normalizeMotionSceneProps(
     {
       ...(scripted

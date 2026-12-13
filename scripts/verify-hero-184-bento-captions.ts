@@ -17,6 +17,7 @@ function draw(id: number, end = 999, text = fixtures[id - 1].script, authored = 
   const cfg = planMotionSceneForWindow({ themeId: motionTemplateEntry(f.templateId).themeId,
     templateId: f.templateId, spokenText: text, windowIndex: 1, totalWindows: 3 });
   if (authored) cfg.props = { ...cfg.props, title: "หัวข้อเฉพาะ", items: ["ข้อมูลที่เขียนเอง"] };
+  assert.equal(cfg.props?.subtitle, text);
   const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d");
   const labels: {text: string; x: number; y: number; font: string; alpha: number}[] = [];
   const arcs: number[][] = [], rects: number[][] = [];
@@ -35,6 +36,50 @@ test("percentage is a proportion, battery fill is the stated remaining charge", 
   assert.ok(draw(17).rects.some(r => Math.abs(r[2] / 280 - .37) < .001 && r[3] === 78));
   assert.ok(draw(17,999,"แบตเตอรี่เหลือ 62%").rects.some(r => Math.abs(r[2] / 280 - .62) < .001 && r[3] === 78));
 });
+// Exact geometry is a factual claim even when captions repeat a qualifier.
+const metricQualifiers = [
+  "ต่ำกว่า", "มากกว่า", "น้อยกว่า", "เกิน", "ไม่เกิน", "อย่างน้อย", "อย่างมาก",
+  "ขั้นต่ำ", "สูงสุด", "ประมาณ", "ราว", "เกือบ", "ไม่ถึง", "กว่า", "ราว ๆ",
+];
+const metricClaims: [string, boolean][] = [
+  ...metricQualifiers.map(q => [`แบตเตอรี่เหลือ${q} 37%`, false] as [string, boolean]),
+  ["อย่าให้แบตเตอรี่เหลือ 37%", false],
+  ["หากแบตเตอรี่เหลือ 37%", false],
+  ["แบตเตอรี่อาจเหลือ 37%", false],
+  ["แบตเตอรี่เหลือ 37% หรือยัง", false],
+  ["ทำไมแบตเตอรี่เหลือ 37%", false],
+  ["แบตเตอรี่เหลือ 37% เป็นอย่างน้อย", false],
+  ["แบตเตอรี่เหลือ 37% โดยประมาณ", false],
+  ["แบตเตอรี่เหลือ 37% เป็นขั้นต่ำ", false],
+  ["แบตเตอรี่น่าจะเหลือ 37%", false],
+  ["แบตเตอรี่ควรเหลือ 37%", false],
+  ["เหมือนแบตเตอรี่เหลือ 37%", false],
+  ["แบตเตอรี่เหลือ 37% เป็นเป้าหมาย", false],
+  ["แบตเตอรี่เหลือ 37% ขึ้นไป", false],
+  ["แบตเตอรี่เหลือ 37% ลงมา", false],
+  ["แบตเตอรี่เหลือ 37% หรือน้อยกว่า", false],
+  ["แบตเตอรี่เหลือ 37%", true],
+  ["แบตเตอรี่เหลือ 37% พอดี", true],
+  ["แบตเตอรี่เหลือ 37% แต่ไม่ชาร์จ", true],
+  ["แบตเตอรี่เหลือ 37% แต่หากดับให้ชาร์จ", true],
+  ["เวลาเตรียมงานลดลง 20%", true],
+  ["งานชั่วคราวลดลง 20%", true],
+  ["แบตเตอรี่อาจารย์เหลือ 37%", true],
+  ["เวลาเตรียมงานลดลงอย่างน้อย 20%", false],
+  ["เวลาเตรียมงานอาจลดลง 20%", false],
+  ["อย่าให้เวลาเตรียมงานลดลง 20%", false],
+  ["เวลาเตรียมงานลดลง 20% ไหม", false],
+  ["เวลาเตรียมงานลดลง 20% แต่ไม่ลดคน", true],
+];
+for (const captions of [false, true]) for (const [text, exact] of metricClaims) {
+  test(`R2.1 captions=${captions}: ${text}`, () => {
+    const d = draw(17, 999, text, false, captions);
+    const fill = d.rects.some(r => r[3] === 78);
+    const arc = d.arcs.some(a => a[2] === 108 && a[4] - a[3] < Math.PI * 2);
+    assert.equal(fill || arc, exact, text);
+    assert.ok(d.text.includes(text.replace(/\s/gu, "")), `lost qualifier: ${d.text}`);
+  });
+}
 test("duration has a timer icon and preserves number and unit", () => {
   for (const id of [13,19]) {
     const d=draw(id);

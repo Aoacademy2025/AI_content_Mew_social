@@ -58,6 +58,82 @@ check("7: flat and pleated sheets carry identical visible loads", () => {
   assert.equal(loads.length, 2, "show one equal-sized load on each sheet");
   assert.notEqual(loads[0][0], loads[1][0]);
 });
+// Exercise the planner and shared painter, including captionless exports.
+function runtimeArt(id: number, text: string, captions: boolean) {
+  const f = fixtures[id - 1];
+  const config = planMotionSceneForWindow({
+    themeId: motionTemplateEntry(f.templateId).themeId, templateId: f.templateId,
+    spokenText: text, windowIndex: 1, totalWindows: 3,
+    brandCi: clipDirection({ styleSlug: f.slug, fontFamily }),
+  });
+  assert.equal(config.props?.subtitle, text);
+  const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d");
+  const blocks: number[][] = [], lines: number[][] = [], labels: string[] = [];
+  const fillRect = ctx.fillRect.bind(ctx), lineTo = ctx.lineTo.bind(ctx), fillText = ctx.fillText.bind(ctx);
+  ctx.fillRect = (x, y, w, h) => { blocks.push([x, y, w, h]); fillRect(x, y, w, h); };
+  ctx.lineTo = (x, y) => { lines.push([x, y]); lineTo(x, y); };
+  ctx.fillText = (t, x, y, max) => { labels.push(t); fillText(t, x, y, max); };
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, { coveredByCaptions: captions });
+  if (!captions) assert.ok(labels.join("").replace(/\s/gu, "").includes(text.replace(/\s/gu, "")), text);
+  return { loads: blocks.filter(r => r[2] === 38 && r[3] === 32).length,
+    crossing: lines.some(([x, y]) => x === 484 && y === 409) };
+}
+const loadClaims: [string, boolean][] = [
+  [fixtures[6].script, true],
+  ["กระดาษเป็นลอนรับน้ำหนักได้", true],
+  ["กระดาษเป็นลอนรับแรงได้", true],
+  ["กระดาษเป็นลอนรับน้ำหนักได้ แต่ไม่กันน้ำ", true],
+  ["กระดาษเป็นลอนรับน้ำหนักได้ แต่หากเปียกให้เก็บ", true],
+  ["กระดาษเป็นลอนไม่กันน้ำ แต่รับน้ำหนักได้", true],
+  ["หากกระดาษเป็นลอนไม่กันน้ำ แต่รับน้ำหนักได้", false],
+  ["กระดาษเป็นลอนรับน้ำหนักได้อย่างมั่นคง", true],
+  ["กระดาษพับเป็นลอนไม่รับน้ำหนัก", false],
+  ["กระดาษเป็นลอนรับน้ำหนักไม่ได้", false],
+  ["หากกระดาษเป็นลอนรับน้ำหนักได้", false],
+  ["กระดาษเป็นลอนอาจรับน้ำหนักได้", false],
+  ["อย่าให้กระดาษเป็นลอนรับน้ำหนัก", false],
+  ["กระดาษเป็นลอนรับน้ำหนักได้ไหม", false],
+  ["กระดาษเป็นลอนรับน้ำหนักได้หรือเปล่า", false],
+  ["ทำไมกระดาษเป็นลอนไม่รับน้ำหนัก", false],
+  ["ทำไมกระดาษเป็นลอนอาจรับน้ำหนักได้", false],
+  ["กระดาษเป็นลอนสำหรับทดสอบน้ำหนัก", false],
+  ["กระดาษเป็นลอนกับน้ำหนัก", false],
+  ["กระดาษเป็นลอน", false],
+  ["กระดาษเป็นลอน แต่กล่องรับน้ำหนักได้", false],
+  ["กระดาษเป็นลอน แต่ไม่รับน้ำหนัก", false],
+  ["กระดาษเป็นลอนรับน้ำหนักไม่ได้ แต่กันน้ำ", false],
+];
+const crossingClaims: [string, boolean][] = [
+  [fixtures[29].script, true],
+  ["สองฝั่งคลองเชื่อมถึงกันแล้ว", true],
+  ["สองฝั่งคลองเชื่อมถึงกัน แต่ไม่เปิดไฟ", true],
+  ["สองฝั่งคลองเชื่อมถึงกัน แต่หากฝนตกให้อยู่บ้าน", true],
+  ["คลองไม่ลึก แต่สองฝั่งคลองเชื่อมถึงกัน", true],
+  ["หากฝั่งคลองไม่ลึก แต่สองฝั่งคลองเชื่อมถึงกัน", false],
+  ["สองฝั่งคลองเชื่อมถึงกันอย่างมั่นคง", true],
+  ["หากสองฝั่งคลองเชื่อมถึงกัน จะเดินทางสะดวกขึ้น", false],
+  ["สองฝั่งคลองอาจเชื่อมถึงกัน", false],
+  ["ถ้าสองฝั่งคลองเชื่อมถึงกัน", false],
+  ["เมื่อสองฝั่งคลองเชื่อมถึงกัน จะเดินทางง่ายขึ้น", false],
+  ["อย่าเชื่อมสองฝั่งคลอง", false],
+  ["ปฏิเสธการเชื่อมสองฝั่งคลอง", false],
+  ["สองฝั่งคลองไร้การเชื่อมถึงกัน", false],
+  ["สองฝั่งคลองเชื่อมถึงกันไหม", false],
+  ["สองฝั่งคลองเชื่อมถึงกันหรือยัง", false],
+  ["ทำไมสองฝั่งคลองยังไม่เชื่อมถึงกัน", false],
+  ["สองฝั่งคลองน่าจะเชื่อมถึงกัน", false],
+  ["สองฝั่งคลองจะเชื่อมถึงกัน", false],
+  ["สองฝั่งคลองยังไม่เชื่อมถึงกัน แต่มีไฟ", false],
+];
+for (const captions of [false, true]) {
+  for (const [text, supported] of loadClaims) check(`R1.1 captions=${captions}: ${text}`, () => {
+    assert.equal(runtimeArt(7, text, captions).loads, supported ? 2 : 0);
+  });
+  for (const [text, supported] of crossingClaims) check(`R1.2 captions=${captions}: ${text}`, () => {
+    assert.equal(motionAction("archive", text), supported ? "cross-canal" : undefined);
+    assert.equal(runtimeArt(30, text, captions).crossing, supported);
+  });
+}
 check("10: timer, note-taking and sharing use an explicit sequence", () => {
   assert.equal(motionAction("illustrated", fixtures[9].script), "observe-share");
   assert.equal(motionAction("illustrated", "จับเวลา จดรายละเอียด แล้วบอกเพื่อน"), "observe-share");
@@ -87,6 +163,9 @@ check("28: an explicit kiln adds a visible kiln mouth to the pottery study", () 
 check("30: connecting canal banks selects a crossing, not a promenade", () => {
   assert.equal(motionAction("archive", fixtures[29].script), "cross-canal");
   assert.equal(motionAction("archive", "สองฝั่งคลองยังไม่เชื่อมถึงกัน"), undefined);
+});
+check("crossing scope preserves existing archive action precedence", () => {
+  assert.equal(motionAction("archive", "ทางเกวียนสู่ถนน สองฝั่งคลองเชื่อมถึงกัน"), "cart-road");
 });
 check("34: each specified stand level holds still before moving to the next", () => {
   const text = "ขาตั้งปรับได้ 3 ระดับ";

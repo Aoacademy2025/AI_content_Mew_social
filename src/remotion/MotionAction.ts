@@ -4,9 +4,26 @@ import { previewMotionSubject, paintPreviewMotion } from "./PreviewMotionArt";
 
 type Direction = MotionBrandCi["direction"];
 
+// Outcome-specific illustrations must read the scope of the claim, not just
+// find a noun/number. A contrast may deny an unrelated fact; a condition still
+// governs both sides of that contrast. Keep other action/subject dispatch intact.
+export function assertedVisualClauses(text: string, causalQuestion = false): string[] {
+  const why = causalQuestion && /^ทำไม/u.test(text.trim());
+  const copy = why ? text.trim().replace(/^ทำไม/u, "").replace(/[?？]$/u, "") : text;
+  let conditional = false;
+  return copy.split(/แต่(?!ละ)/u).filter(clause => {
+    conditional ||= /ถ้า|หาก|สมมุติ|สมมติ/u.test(clause) || (!why && /เมื่อ/u.test(clause));
+    return !conditional &&
+      !/ไม่|อย่า(?!ง)|ห้าม|ปฏิเสธ|ไร้|แทนที่จะ|อาจ(?!ารย์)|น่าจะ|คงจะ|จะ|ควร|ต้อง|เพื่อ|สำหรับ|ทดลอง|ทดสอบ|เหมือน|เปรียบ|เป้าหมาย|คาดว่า|คาดการณ์|ไหม|หรือ|ทำไม|อย่างไร|เพราะอะไร|[?？]|\b(?:no|not|never|without|don't|if|may|might)\b/iu.test(clause);
+  });
+}
+
 // Only animate an action stated in the local copy. Names, comparisons and
 // ambiguous or negative instructions retain the existing thematic illustration.
 export function motionAction(direction: Direction, text: string) {
+  const crossing = direction === "archive" && assertedVisualClauses(text).some(clause =>
+    /(?:สอง|ทั้งสอง)ฝั่งคลอง.*เชื่อม|เชื่อม.*(?:สอง|ทั้งสอง)ฝั่งคลอง/u.test(clause.replace(/\s/gu, "")),
+  );
   // Only the positive prefix describes the zipper. "Without needing to…"
   // qualifies the next step, whereas "เปิดไม่ได้" negates the opening.
   if (
@@ -16,7 +33,7 @@ export function motionAction(direction: Direction, text: string) {
   )
     return "unzip";
   if (/แทนที่จะ|ไม่|อย่า(?!ง)|ห้าม|ยังไม่ได้|ปฏิเสธ|ไร้|ถ้า|หรือ|ไหม|หรือเปล่า|\?|\b(no|not|never|without|don't)\b/i.test(text))
-    return;
+    return crossing ? "cross-canal" : undefined;
   const phrase = text.replace(/ค่อย|ช้า\s*ๆ|\s|ๆ/gu, "");
   // Thai เปิด contains ปิด. A mixed command needs more than one action.
   if (/เปิด/.test(phrase) && /(?<!เ)ปิด/.test(phrase)) return;
@@ -57,7 +74,7 @@ export function motionAction(direction: Direction, text: string) {
     if (/เปลี่ยนชานชาลา/.test(phrase)) return "platform-change";
   }
   if (direction === "archive" && /ทางเกวียน.*(?:สู่|เป็น)ถนน/.test(phrase)) return "cart-road";
-  if (direction === "archive" && /(?:สอง|ทั้งสอง)ฝั่งคลอง.*เชื่อม|เชื่อม.*(?:สอง|ทั้งสอง)ฝั่งคลอง/.test(phrase)) return "cross-canal";
+  if (crossing) return "cross-canal";
   if (direction === "archive" && /แม่น้ำเปลี่ยน(?:ทาง|เส้นทาง|ทิศทาง)(?:ชุมชน|ชาวบ้าน)(?:จึง)?ย้าย(?:เรือน|บ้าน).*ฝั่งใหม่/.test(phrase))
     return "river-shift";
   if (direction === "editorial" && /รถไฟ(?:ฟ้า)?(?:วิ่ง|เคลื่อน|ออกจาก|แล่น|ผ่าน)|ขบวนรถไฟ(?:วิ่ง|ออก|แล่น)/.test(phrase))
@@ -780,7 +797,11 @@ export function paintAction(
     return { x, y };
   }
   if (action === "pleats") {
-    if (/น้ำหนัก|รับแรง|วางของ|รับของ/.test(actionText)) {
+    const supportsLoad = assertedVisualClauses(actionText, true).some(clause =>
+      /(?:รับ|รองรับ)(?:น้ำหนัก|แรง|ของ)/u.test(clause) &&
+      (/กระดาษ|เป็นลอน|ลูกฟูก|จีบ/u.test(clause) || /^\s*(?:รับ|รองรับ)/u.test(clause)),
+    );
+    if (supportsLoad) {
       const load = phase(.18, .48), sag = 33 * load;
       for (const [i, x] of [153, 379].entries()) {
         const base = 378;
