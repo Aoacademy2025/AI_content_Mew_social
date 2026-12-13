@@ -111,6 +111,7 @@ function wrapCanvasTextLines(
   weight: number,
   fontStack: string,
   maxLines = 2,
+  minimumSize?: number,
 ): { lines: string[]; fontSize: number; weight: number } {
   const text = cleanDisplayString(rawText);
   const w = opticalCanvasWeight(weight, text);
@@ -171,7 +172,7 @@ function wrapCanvasTextLines(
 
   let sz = fontSize;
   let lines = tryWrapAtSize(sz);
-  const minSz = Math.max(13, Math.floor(fontSize * 0.74));
+  const minSz = Math.min(fontSize, Math.max(13, minimumSize ?? Math.floor(fontSize * 0.74)));
   while (
     sz > minSz &&
     lines.some((line) => {
@@ -198,6 +199,7 @@ function drawWrappedText(
   color = "#FFFFFF",
   maxLines = 2,
   lineHeightMultiplier = 1.38,
+  minimumSize?: number,
 ): number {
   const { lines, fontSize, weight: w } = wrapCanvasTextLines(
     ctx,
@@ -207,6 +209,7 @@ function drawWrappedText(
     weight,
     fontStack,
     maxLines,
+    minimumSize,
   );
   if (lines.length === 0) return 0;
   ctx.font = `${w} ${fontSize}px ${fontStack}`;
@@ -683,8 +686,9 @@ export function paintMotionBrollCanvas(
     }
     // Keep independently authored details; do not replace them with sample copy.
     const details = (props.items ?? []).filter(item => !title.includes(item) && !badge.includes(item));
-    details.slice(0, 3).forEach((item, i) =>
-      drawWrappedText(ctx, item, 270, 560 + topShift + i * 76, 448, 30, 600, font, "center", "#F8FAFC", 2));
+    const page = Math.min(Math.ceil(details.length / 3) - 1, Math.floor(p * Math.ceil(details.length / 3)));
+    details.slice(Math.max(0, page) * 3, Math.max(0, page) * 3 + 3).forEach((item, i) =>
+      drawWrappedText(ctx, item, 270, (badge ? 560 : 360) + topShift + i * 88, 448, 30, 600, font, "center", "#F8FAFC", 2));
     ctx.restore();
     return;
   }
@@ -1223,6 +1227,9 @@ export function paintMotionBrollCanvas(
       });
     } else {
       // Connected Visual Step Nodes (① ──▶ ② ──▶ ③) instead of nested rectangular markdown boxes!
+      const readableSteps = fromScript && config.templateId === "cue.step-checklist";
+      const nodeX = readableSteps ? -184 : -162;
+      const textX = readableSteps ? -144 : -124;
       const nodeCount = fromScript ? Math.min(3, items.length) : Math.min(3, Math.max(2, items.length));
       const startY = -46;
       const gapY = 78;
@@ -1232,8 +1239,8 @@ export function paintMotionBrollCanvas(
       ctx.strokeStyle = hexToRgba(brand.primaryColor, 0.45);
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(-162, startY);
-      ctx.lineTo(-162, startY + gapY * Math.max(0, nodeCount - 1) * spineP);
+      ctx.moveTo(nodeX, startY);
+      ctx.lineTo(nodeX, startY + gapY * Math.max(0, nodeCount - 1) * spineP);
       ctx.stroke();
 
       items.slice(0, nodeCount).forEach((item, idx) => {
@@ -1251,24 +1258,31 @@ export function paintMotionBrollCanvas(
         ctx.strokeStyle = brand.primaryColor;
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(-162, 0, 22, 0, Math.PI * 2);
+        ctx.arc(nodeX, 0, 22, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = idx === nodeCount - 1 ? "#090D16" : "#F8FAFC";
-        ctx.font = `700 16px ${monoFont}`;
+        ctx.font = `700 ${readableSteps ? 24 : 16}px ${monoFont}`;
         ctx.textAlign = "center";
-        ctx.fillText(`0${idx + 1}`, -162, 6);
+        ctx.fillText(`0${idx + 1}`, nodeX, 6);
 
         // Clean frameless text with subtle bottom accent divider
-        drawFittedText(ctx, item, -124, 7, 318, 21, 15, 600, font, "left", "#F8FAFC");
+        if (readableSteps) {
+          drawWrappedText(ctx, item, textX, 7, 356, 24, 600, font, "left", "#F8FAFC", 3, 1.38, 24);
+        } else {
+          drawFittedText(ctx, item, -124, 7, 318, 21, 15, 600, font, "left", "#F8FAFC");
+        }
 
-        ctx.strokeStyle = "rgba(255,255,255,0.08)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(-124, 24);
-        ctx.lineTo(188, 24);
-        ctx.stroke();
+        // A fixed baseline rule would run through a wrapped body line.
+        if (!readableSteps) {
+          ctx.strokeStyle = "rgba(255,255,255,0.08)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-124, 24);
+          ctx.lineTo(188, 24);
+          ctx.stroke();
+        }
         ctx.restore();
       });
     }
@@ -1750,6 +1764,49 @@ export function paintMotionBrollCanvas(
             "เพราะ 3 วิแรกยังไม่ได้บอกคำตอบที่คนดูอยากรู้ครับ",
             "ลองเปิดด้วยผลลัพธ์ชัดๆ ตั้งแต่วินาทีแรกดูครับ",
           ]);
+
+    if (fromScript && config.templateId !== "chat.viral-comment-reply") {
+      // Script context belongs to the conversation, not the optional profile
+      // chrome. It must remain visible when a headline suppresses that chrome.
+      const title = props.title && !items.includes(props.title) ? props.title : "";
+      const body = items.length ? items : [props.subtitle || title].filter(Boolean);
+      const heading = body.includes(title) ? "" : title;
+      const headingLines = wrapCanvasTextLines(ctx, heading, 432, 28, 600, font, 6, 24);
+      const headingHeight = headingLines.lines.length * 39;
+      if (heading) drawWrappedText(ctx, heading, 270, 174 + topShift + headingHeight / 2,
+        432, 28, 600, font, "center", "#F8FAFC", 6, 1.38, 24);
+      const top = 194 + topShift + headingHeight;
+      const rows = body.map(text => {
+        const wrapped = wrapCanvasTextLines(ctx, text, 356, 24, 500, font, 6, 24);
+        return {text, height: Math.max(80, wrapped.lines.length * 34 + 32)};
+      });
+      // Grow bubbles for wrapped body copy. Overflow is paged in reading order,
+      // never squeezed into the profile pill or replaced with sample replies.
+      const pages: typeof rows[] = [[]];
+      let used = 0;
+      for (const row of rows) {
+        if (used && used + row.height > 650 - top) { pages.push([]); used = 0; }
+        pages[pages.length - 1].push(row);
+        used += row.height + 16;
+      }
+      const pageIndex = Math.min(pages.length - 1, Math.floor(p * pages.length));
+      let y = top;
+      const preceding = pages.slice(0, pageIndex).reduce((count, page) => count + page.length, 0);
+      pages[pageIndex].forEach((row, i) => {
+        const right = config.templateId === "chat.dm-conversation" && (preceding + i) % 2 === 1;
+        const x = right ? 86 : 46;
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(clamp01((p - i * .10) / .16));
+        drawCard(x, y, 408, row.height, right ? hexToRgba(brand.primaryColor, .24) : "#1E293B",
+          24, right ? brand.primaryColor : "#475569", 1.5);
+        drawWrappedText(ctx, row.text, x + 26, y + row.height / 2 + 6,
+          356, 24, 500, font, "left", "#F8FAFC", 6, 1.42, 24);
+        ctx.restore();
+        y += row.height + 16;
+      });
+      ctx.restore();
+      return;
+    }
 
     // Floating Profile Pill at top (no giant outer phone rectangle!)
     if (!suppressTopHeader) {

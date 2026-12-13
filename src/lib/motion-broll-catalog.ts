@@ -1169,6 +1169,16 @@ const DEFAULT_CUE_STEP_STACK = [
   "โพสต์",
 ] as const;
 
+/** Lossless body groups: unlike visual keywords these retain speakers, scope and
+ * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
+function scriptBodyGroups(text: string): string[] {
+  const quantities = motionQuantities(text);
+  const edges = [0, ...[...text.matchAll(/\s+/gu)].filter(gap =>
+    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
+      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), text.length];
+  return edges.slice(1).map((edge, i) => text.slice(edges[i], edge).trim()).filter(Boolean);
+}
+
 /**
  * Deterministic Script-to-Motion-Scene Planner:
  * Inspects each window's Thai/English spoken text, numbers, keywords, and position
@@ -1392,15 +1402,44 @@ export function planMotionSceneForWindow(input: {
   // or แทนที่จะ can turn a question or a rejected action into an instruction.
   // Scripted Bento metrics likewise need the complete scope before drawing a proportion.
   const cleanSpokenSubtitle = trimPhraseAtWordBoundary(text, scripted ? 120 : 46);
+  const bodyGroups = scripted ? scriptBodyGroups(text) : [];
+  // A generated title must fit its storage role before normalization. Keep the
+  // remaining complete clauses in body rows rather than hard-cutting narration.
+  const kineticContext = extractedBadge && text.endsWith(extractedBadge)
+    ? text.slice(0, -extractedBadge.length).trim() : text;
+  const kineticTitle = kineticContext.length <= 80 ? kineticContext
+    : bodyGroups[0]?.length <= 80 ? bodyGroups[0] : undefined;
+  const kineticDetails = bodyGroups.filter(group => !kineticTitle?.includes(group));
+  // Reported speech has its own boundaries. A question is not an unsafe claim
+  // to discard, and a response exists only when it is present in the script.
+  const reportedSpeech = text.split(/\s+(?=\S*(?:ถามว่า|ตอบว่า|บอกว่า))/u);
+  const chatContext = reportedSpeech.length > 1 && !/(?:ถามว่า|ตอบว่า|บอกว่า)/u.test(reportedSpeech[0])
+    ? reportedSpeech[0] : undefined;
+  const chatBody = reportedSpeech.length > 1
+    ? reportedSpeech.slice(chatContext ? 1 : 0) : scoped ? [text] : bodyGroups;
+  const structuredCopy: Partial<MotionSceneProps> = !scripted ? {}
+    : templateId === "hyperframe.kinetic-stat" && !cleanHeader ? {
+      title: kineticTitle,
+      // An oversized first clause stays in the sentence/subtitle role; it must
+      // not be cut into the title and then repeated as an incomplete body row.
+      items: kineticContext.length > 80 ? (kineticTitle ? kineticDetails : undefined) : items,
+      // A quantity already in a body clause keeps that clause's context.
+      badgeText: kineticContext.length > 80 && extractedBadge && kineticDetails.some(item => item.includes(extractedBadge))
+        ? undefined : extractedBadge,
+    } : templateId === "chat.dm-conversation" || templateId === "chat.notification-stack" ? {
+      title: cleanHeader || chatContext,
+      items: chatBody,
+    } : templateId === "cue.step-checklist" ? {
+      title: cleanHeader || undefined,
+      items: scoped ? [text] : bodyGroups,
+    } : {};
   const props = normalizeMotionSceneProps(
     {
       ...(scripted
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
       headerText: stepHeader,
-      title: templateId === "hyperframe.kinetic-stat" && scripted && !cleanHeader
-        ? (extractedBadge && text.endsWith(extractedBadge) ? text.slice(0, -extractedBadge.length).trim() : text)
-        : extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
+      title: extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
         && !cleanHeader ? extractedPhrases[0] : shortTitle,
       subtitle:
         cleanSpokenSubtitle ||
@@ -1428,6 +1467,7 @@ export function planMotionSceneForWindow(input: {
       ...(autoStackLabels ? { stackLabels: [...autoStackLabels] } : {}),
       ...(autoBoardStyle ? { boardStyle: autoBoardStyle } : {}),
       ...(input.mascot ? { mascot: input.mascot } : {}),
+      ...structuredCopy,
       ...(input.propsOverride ?? {}),
     },
     templateId,
