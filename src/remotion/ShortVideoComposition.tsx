@@ -1095,6 +1095,9 @@ export function ShortVideoComposition({
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
+                  captionCues={coordinatedSubtitles
+                    .filter(c => c.visibleStart >= v.startFrame && c.visibleStart < v.endFrame)
+                    .map(c => ({ text: c.popup.text, from: c.visibleStart - seqFrom }))}
                   coveredByCaptions={(!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix") && captionCoversMotion(
                     v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
                   )}

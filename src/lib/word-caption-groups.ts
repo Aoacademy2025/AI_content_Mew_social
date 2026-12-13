@@ -13,7 +13,7 @@ const SENTENCE_BOUNDARY_RE = /[\n,.!?…ฯ;:，；：]/;
 const THAI_BINDS_NEXT = new Set([
   "ไม่", "ได้", "จะ", "กำลัง", "ต้อง", "ควร", "อยาก", "ให้", "ใน", "จาก",
   "ของ", "กับ", "เพื่อ", "โดย", "เพราะ", "ถ้า", "เมื่อ", "คือ", "เป็น", "อย่าง", "ทุก",
-  "ช่วง", "ซับ", "นำ", "งาน",
+  "ช่วง", "ซับ", "นำ", "งาน", "สำหรับ", "ที่", "ใช้",
   // Thai nominalizing & compound-forming prefixes (parity with tts-timing cardCutBoundaries)
   "การ", "ความ", "เครื่อง", "ผู้", "นัก", "ชาว", "ช่าง", "ทำความ",
   // Prepositions, conjunctions, enumerators, and era/title prefixes that must not dangle
@@ -36,6 +36,15 @@ const CLAUSE_BINDING_NEXT_RE = /^(?:ที่|ซึ่ง|ของ|ใน|บ�
 // Only join adjacent whole tokens. Do not consume the tail of เดินทาง or
 // turn a space/pause written into the script into a compound.
 export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
+  if (left === "ทิศ" && /^(เหนือ|ใต้|ตะวันออก|ตะวันตก)$/.test(right)) return true;
+  if (left === "ใช้" && right === "เวลา") return true;
+  if (left === "รอบ" && right === "ใช้" && text.slice(edge).startsWith("ใช้เวลา")) return true;
+  if (left === "รอบใช้" && right === "เวลา") return true;
+  if (left === "ของ" && right === "ทุก") return true;
+  if ((left === "ทุก" && text.slice(0, edge).endsWith("ของทุก") || left === "ของทุก")
+      && /^(ชิ้น|อย่าง|คน|อัน|ชนิด)$/.test(right)) return true;
+  if (left === "สำหรับ" && right === "ผู้") return true;
+  if ((left === "สำหรับผู้" || left === "ผู้" && text.slice(0, edge).endsWith("สำหรับผู้")) && right === "ที่") return true;
   if (left === "ทาง" && right === "เดิน")
     return !/(เดิน|ระหว่าง|กลาง)ทาง$/u.test(text.slice(Math.max(0, edge - 12), edge));
   return left === "เปลี่ยน" && right === "ทาง" && text.slice(0, edge).endsWith("แม่น้ำเปลี่ยน");
@@ -63,8 +72,9 @@ export function groupTimedCaptionWords(
   };
   for (let i = 0; i < words.length; i++) {
     let word = words[i];
-    const next = words[i + 1];
-    if (next && word.endChar === next.startChar && bindsCaptionPair(fullText, next.startChar, word.word, next.word)) {
+    while (i + 1 < words.length) {
+      const next = words[i + 1];
+      if (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word)) break;
       word = { ...word, word: word.word + next.word, endChar: next.endChar, endMs: next.endMs };
       i++;
     }
@@ -90,6 +100,7 @@ export function groupTimedCaptionWords(
           || (/[0-9๐-๙]$/u.test(previous.word) && THAI_NUMBER_UNITS.has(word.word))
         );
       const closing = n <= 2 && group.length === n + 1 && word.word === "ได้";
+      const durationValueBreak = /\s/u.test(gap) && /ใช้เวลา$/u.test(previous.word) && /^[0-9๐-๙]/u.test(word.word);
       const clauseSpaceBreak =
         /\s/u.test(gap)
         && !numericJoin
@@ -111,7 +122,7 @@ export function groupTimedCaptionWords(
       // unless the word cannot stand first (ๆ, the rest of a numeric value).
       const overBudget = !numericJoin && !abbrevJoin && !repetition
         && baseGraphemeCount(fullText.slice(textCursor, word.endChar).replace(/\s+/g, " ").trim()) > oneLine;
-      if (hardBoundary || overBudget || clauseSpaceBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing)) {
+      if (hardBoundary || overBudget || clauseSpaceBreak || durationValueBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing)) {
         // Opening delimiters belong to the following word; a straight quote
         // alternates between opening and closing in the authoritative text.
         const opening = /["“‘«(\[{]\s*$/u.exec(gap);
