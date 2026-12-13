@@ -44,6 +44,20 @@ test("fresh subjects resolve from meaning, including bounded context", () => {
     assert.equal(motionSubject(direction, text, context), expected, text);
 });
 
+test("paired steps on automatic cards preserve all context and reject unrelated clauses", () => {
+  const onset = "บอกช่างว่าเริ่มมีอาการเมื่อไร";
+  const model = "จดรุ่นเครื่องปรับอากาศ ถ่ายภาพไส้กรอง";
+  assert.equal(motionSubject("editorial", onset, [model]), "ac-onset");
+  assert.equal(motionSubject("editorial", "เตรียมสามอย่างก่อน", [model, onset]), "ac-checklist");
+  assert.equal(motionSubject("editorial", onset, [model + " ถ่ายรูปเครื่องพิมพ์"]), undefined);
+  assert.equal(motionSubject("editorial", onset, ["ไม่" + model]), undefined);
+  const park = "เดินข้ามไปอีกฝั่งถึงสวน";
+  assert.equal(motionSubject("editorial", park, ["เริ่มที่ตลาดเย็น เดินไปถึงสะพาน"]), "park-bank");
+  assert.equal(motionSubject("editorial", park, ["ถ้าเริ่มที่ตลาดเย็น เดินไปถึงสะพาน"]), undefined);
+  assert.equal(motionSubject("editorial", "ก่อนออกจากบ้าน เช็กสามอย่าง",
+    ["ดูว่า ฝนจะตกไหม เช็กรอบรถ", "หยิบร่ม"]), "departure-checklist");
+});
+
 test("pouring vessel remains visible against a dark recipe background", () => {
   const frame = draw("cake-pour", .03, "", { paper: "#1C1917", primary: "#F59E0B", accent: "#FEF3C7", ink: "#FFFFFF" });
   assert.ok(!frame.pixels(145,230,10,10).equals(frame.pixels(20,230,10,10)), "vessel disappears into background");

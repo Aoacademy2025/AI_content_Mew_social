@@ -26,7 +26,11 @@ export function previewMotionSubject(direction: MotionBrandCi["direction"], text
   // A forecast question depicts inspection, never the forecast coming true.
   if (forecast.test(s)) return "weather-question";
   if (uncertain.test(s)) return;
-  const sources = context.map(step).filter(c => c && c !== s);
+  // Automatic windows can group two actions on one card. Keep every part
+  // for the topic checks below, including unknown or negated instructions.
+  const sources = context.filter(c => step(c) !== s)
+    .flatMap(c => c.trim().split(/\s+(?=เดิน|ถ่ายรูป|ถ่ายภาพ|เช็ก|ตรวจ)/u))
+    .map(step).filter(Boolean);
   const borrows = (noun: RegExp, compatible: (c: string) => boolean) => sources.length > 0
     && sources.every(c => !uncertain.test(c) && compatible(c)) && sources.some(c => noun.test(c));
   const cake = /ขนมครก/u.test(s) || borrows(/ขนมครก/u, c =>
