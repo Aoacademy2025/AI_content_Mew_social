@@ -1,7 +1,21 @@
 import { prisma } from "./prisma";
 import { backgroundMusicTrackFilename } from "./background-music";
-import { buildFollowUpDraft, followUpProjectId } from "./editor-follow-up";
-import { isInternalAiTester } from "./internal-ai-access";
+import { archivedFollowUpProjectId, buildFollowUpDraft, followUpProjectId, revalidateFollowUpChoices } from "./editor-follow-up";
+import { resolveHeroAiImageAccess } from "./internal-ai-access";
+import { getBrandProfileAvailabilityState } from "./brand-profile-library.server";
+import { decideBrandLibraryAccess, resolveBrandVisualAccessByUserId } from "./brand-visual-rollout.server";
+import { brandVisualPinAdmissionFields, pinAdmissionFromDecision } from "./brand-visual-pin-admission";
+import { isActiveVisualFormatId } from "./brand-visual-system";
+import { catalogTreatmentPinForVersion, treatmentPresetThaiLabel } from "./brand-treatment-catalog";
+import { isActiveStylePackId } from "./style-pack-catalog";
+import { parseProjectLook, parseRevision } from "./project-visual-context";
+
+function parseDraft(value: string | null): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(value ?? "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch { return null; }
+}
 
 /** Creates one empty, independently editable project per owned successful export. */
 export async function createEditorFollowUp(userId: string, sourceId: string): Promise<{
@@ -10,7 +24,7 @@ export async function createEditorFollowUp(userId: string, sourceId: string): Pr
 } | null> {
   const source = await prisma.editorProject.findFirst({
     where: { id: sourceId, userId, status: "exported" },
-    select: { id: true, draftJson: true, activeExportJobId: true },
+    select: { id: true, draftJson: true, activeExportJobId: true, brandProfileRevisionId: true, projectLookJson: true, appliedStyleSnapshotJson: true },
   });
   if (!source?.activeExportJobId) return null;
   const [exportJob, user] = await Promise.all([
@@ -20,13 +34,12 @@ export async function createEditorFollowUp(userId: string, sourceId: string): Pr
     }),
     prisma.user.findUnique({
       where: { id: userId },
-      select: { plan: true, elevenlabsKey: true, email: true, role: true, suspended: true },
+      select: { id: true, plan: true, elevenlabsKey: true, email: true, role: true, suspended: true, trialStartedAt: true },
     }),
   ]);
   if (!exportJob || !user || user.suspended) return null;
   const projectId = followUpProjectId(userId, source.id, exportJob.id);
-  let sourceDraft: unknown = {};
-  try { sourceDraft = JSON.parse(source.draftJson ?? "{}"); } catch {}
+  const sourceDraft = parseDraft(source.draftJson) ?? {};
   let exportSnapshot: Record<string, unknown> | null = null;
   try {
     const output = JSON.parse(exportJob.outputJson ?? "{}");
@@ -34,31 +47,122 @@ export async function createEditorFollowUp(userId: string, sourceId: string): Pr
       exportSnapshot = output.editSnapshot;
     }
   } catch {}
-  const old = sourceDraft && typeof sourceDraft === "object" && !Array.isArray(sourceDraft)
-    ? sourceDraft as Record<string, unknown> : {};
-  const editedMusic = old.backgroundMusic && typeof old.backgroundMusic === "object"
-    ? (old.backgroundMusic as Record<string, unknown>).track : null;
-  const oldMusic = typeof editedMusic === "string" ? editedMusic : old.musicTrack;
+  const editedMusic = sourceDraft.backgroundMusic && typeof sourceDraft.backgroundMusic === "object"
+    ? (sourceDraft.backgroundMusic as Record<string, unknown>).track : null;
+  const oldMusic = sourceDraft.musicTrack === null ? null : typeof editedMusic === "string" ? editedMusic : sourceDraft.musicTrack;
   const parsedMusic = backgroundMusicTrackFilename(oldMusic);
-  const systemTrack = parsedMusic?.kind === "system"
-    ? await prisma.music.findFirst({ where: { filename: parsedMusic.filename }, select: { mood: true } }) : null;
-  const { draft, fallbacks } = buildFollowUpDraft(sourceDraft, {
+  const [systemTrack, imageAccess] = await Promise.all([
+    parsedMusic?.kind === "system"
+      ? prisma.music.findFirst({ where: { filename: parsedMusic.filename }, select: { mood: true } }) : Promise.resolve(null),
+    resolveHeroAiImageAccess(user),
+  ]);
+  const choices = {
     elevenlabsAllowed: user.plan !== "FREE" && Boolean(user.elevenlabsKey),
-    automixAllowed: user.role === "ADMIN" && isInternalAiTester(user),
-    systemMusicMood: systemTrack?.mood ?? old.musicMoodDefault ?? null,
+    automixAllowed: imageAccess.canUse,
+  };
+  const { draft, fallbacks } = buildFollowUpDraft(sourceDraft, {
+    ...choices,
+    systemMusicMood: sourceDraft.musicTrack === null ? null : systemTrack?.mood ?? sourceDraft.musicMoodDefault ?? null,
     exportSubtitleConfig: exportSnapshot?.subtitleConfig,
     exportCardLen: exportSnapshot?.cardLen,
   });
-  const existing = await prisma.editorProject.findFirst({ where: { id: projectId, userId, status: { not: "archived" } }, select: { id: true } });
-  if (existing) return { projectId: existing.id, fallbacks };
-  try {
-    await prisma.editorProject.create({
-      data: { id: projectId, userId, title: String(draft.projectTitle), draftJson: JSON.stringify(draft), status: "draft", lastOpenedAt: new Date() },
-    });
-  } catch (error) {
-    if ((error as { code?: string }).code !== "P2002") throw error;
-    const winner = await prisma.editorProject.findFirst({ where: { id: projectId, userId, status: { not: "archived" } }, select: { id: true } });
-    if (!winner) throw error;
+
+  let brandProfileRevisionId: string | null = null;
+  let projectLookJson: string | null = null;
+  let treatmentPin: { presetId: string; version: string; source: string } | null = null;
+  if (source.brandProfileRevisionId || source.projectLookJson) {
+    if (decideBrandLibraryAccess(user).canUse) {
+      if (source.brandProfileRevisionId) {
+        const sourceRevision = await prisma.brandProfileRevision.findFirst({
+          where: { id: source.brandProfileRevisionId, brandProfile: { userId } },
+          select: { brandProfile: { select: { id: true, activeRevisionNumber: true, archivedAt: true } } },
+        });
+        if (sourceRevision && !sourceRevision.brandProfile.archivedAt) {
+          const availability = await getBrandProfileAvailabilityState({ userId });
+          if (!availability.selectionRequired && availability.activeProfileIds.includes(sourceRevision.brandProfile.id)) {
+            const current = await prisma.brandProfileRevision.findUnique({
+              where: { brandProfileId_version: { brandProfileId: sourceRevision.brandProfile.id, version: sourceRevision.brandProfile.activeRevisionNumber } },
+              select: { id: true, visualRecipeJson: true },
+            });
+            const recipe = parseRevision(current?.visualRecipeJson);
+            if (current && recipe && isActiveVisualFormatId(recipe.visualFormatId)
+              && (!recipe.stylePack || isActiveStylePackId(recipe.stylePack.id))) brandProfileRevisionId = current.id;
+          }
+        }
+        if (!brandProfileRevisionId) fallbacks.push("แบรนด์เดิมยังเลือกใช้กับคลิปใหม่ไม่ได้ กรุณาเลือกแบรนด์อีกครั้ง");
+        else if (brandProfileRevisionId !== source.brandProfileRevisionId) fallbacks.push("แบรนด์มีเวอร์ชันใหม่แล้ว คลิปใหม่นี้ใช้เวอร์ชันปัจจุบัน กรุณาตรวจสอบแนวภาพ");
+      }
+      const look = parseProjectLook(source.projectLookJson);
+      const supportedPin = look?.schemaVersion === 2
+        ? catalogTreatmentPinForVersion(look.treatmentPin.presetId, look.treatmentPin.version, look.treatmentPin.source)
+        : null;
+      if (look?.schemaVersion === 2 && isActiveVisualFormatId(look.visualFormatId) && supportedPin
+        && look.treatment === treatmentPresetThaiLabel(supportedPin)
+        && (!look.stylePack || isActiveStylePackId(look.stylePack.id))
+        && !/(?:https?:\/\/|data:|blob:|\/api\/)/i.test(JSON.stringify(look))) {
+        projectLookJson = JSON.stringify(look);
+        treatmentPin = look.treatmentPin;
+      } else if (source.projectLookJson) {
+        fallbacks.push("แนวภาพเดิมใช้ซ้ำกับคลิปใหม่ไม่ได้ กรุณาเลือกแนวภาพอีกครั้ง");
+      }
+    } else {
+      fallbacks.push("การตั้งค่าแบรนด์เดิมยังไม่พร้อมใช้กับคลิปใหม่ กรุณาตรวจสอบการตั้งค่าแบรนด์");
+    }
   }
-  return { projectId, fallbacks };
+  if (source.appliedStyleSnapshotJson) fallbacks.push("สไตล์ที่ใช้กับคลิปเดิมไม่ได้ถูกคัดลอก กรุณาเลือกสไตล์ที่ใช้ได้ในคลิปใหม่");
+  const admission = brandProfileRevisionId || projectLookJson
+    ? pinAdmissionFromDecision(await resolveBrandVisualAccessByUserId(user)) : null;
+  const pinFields = brandVisualPinAdmissionFields(admission);
+  for (let index = 0; ; index += 1) {
+    const candidateId = index === 0 ? projectId : archivedFollowUpProjectId(projectId, index);
+    const existing = await prisma.editorProject.findUnique({
+      where: { id: candidateId },
+      select: { id: true, userId: true, status: true, draftJson: true, draftRevision: true, brandProfileRevisionId: true, projectLookJson: true, appliedStyleSnapshotJson: true },
+    });
+    if (existing) {
+      // A hash collision must never disclose or alter another account's project.
+      if (existing.userId !== userId) return null;
+      if (existing.status === "archived") continue;
+      const currentDraft = parseDraft(existing.draftJson);
+      if (!currentDraft) return { projectId: existing.id, fallbacks: ["ไม่สามารถตรวจสอบการตั้งค่าคลิปเดิมได้ กรุณาตรวจสอบก่อนสร้างคลิป"] };
+      const checked = revalidateFollowUpChoices(currentDraft, choices);
+      if (JSON.stringify(checked.draft) !== JSON.stringify(currentDraft)) {
+        const updated = await prisma.editorProject.updateMany({
+          where: { id: candidateId, userId, status: { not: "archived" }, draftRevision: existing.draftRevision },
+          data: { draftJson: JSON.stringify(checked.draft), draftRevision: { increment: 1 } },
+        });
+        if (updated.count === 0) { index -= 1; continue; }
+      }
+      return {
+        projectId: existing.id,
+        fallbacks: [
+          ...checked.fallbacks,
+          ...(source.brandProfileRevisionId && !existing.brandProfileRevisionId && !existing.projectLookJson
+            ? ["คลิปตอนต่อไปยังไม่ได้เลือกแบรนด์ กรุณาเลือกแบรนด์ที่ใช้ได้"] : []),
+          ...(source.projectLookJson && !existing.projectLookJson && !existing.brandProfileRevisionId
+            ? ["คลิปตอนต่อไปยังไม่ได้เลือกแนวภาพ กรุณาตรวจสอบแนวภาพ"] : []),
+          ...(source.appliedStyleSnapshotJson && !existing.appliedStyleSnapshotJson
+            ? ["คลิปตอนต่อไปยังไม่ได้เลือกสไตล์ กรุณาเลือกสไตล์ที่ใช้ได้"] : []),
+          ...(existing.status === "exported" ? ["คลิปตอนต่อไปที่เคยสร้างไว้ส่งออกแล้ว กำลังเปิดคลิปเดิม"] : []),
+        ],
+      };
+    }
+    try {
+      await prisma.editorProject.create({
+        data: {
+          id: candidateId, userId, title: String(draft.projectTitle), draftJson: JSON.stringify(draft), status: "draft", lastOpenedAt: new Date(),
+          brandProfileRevisionId, projectLookJson,
+          treatmentPresetId: treatmentPin?.presetId ?? null,
+          treatmentPresetVersion: treatmentPin?.version ?? null,
+          treatmentPinSource: treatmentPin?.source ?? null,
+          ...(treatmentPin ? { treatmentPinnedAt: new Date() } : {}),
+          ...pinFields,
+        },
+      });
+      return { projectId: candidateId, fallbacks };
+    } catch (error) {
+      if ((error as { code?: string }).code !== "P2002") throw error;
+      index -= 1; // Another click won; inspect that row on the next pass.
+    }
+  }
 }

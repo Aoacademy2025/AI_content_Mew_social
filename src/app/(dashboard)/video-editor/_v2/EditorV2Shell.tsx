@@ -507,8 +507,10 @@ export function EditorV2Shell() {
       url.searchParams.set("ui", "v2");
       url.searchParams.set("projectId", result.projectId);
       if (Array.isArray(result.fallbacks) && result.fallbacks.length > 0) {
-        url.searchParams.set("followUpFallback", result.fallbacks.filter((notice): notice is string => typeof notice === "string").join(" · ").slice(0, 500));
+        url.searchParams.set("followUpFallback", result.fallbacks.filter((notice): notice is string => typeof notice === "string").join(" · ").slice(0, 1200));
       }
+      // A full reload clears the source editor's in-memory draft and job state.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
       window.location.assign(`${url.pathname}?${url.searchParams.toString()}`);
     } catch {
       toast.error("เริ่มคลิปตอนต่อไปไม่สำเร็จ กรุณาลองอีกครั้ง");
@@ -521,7 +523,7 @@ export function EditorV2Shell() {
     const url = new URL(window.location.href);
     const notice = url.searchParams.get("followUpFallback");
     if (!notice) return;
-    toast.message(notice.slice(0, 500));
+    toast.message(notice.slice(0, 1200));
     url.searchParams.delete("followUpFallback");
     window.history.replaceState({}, "", `${url.pathname}?${url.searchParams.toString()}`);
   }, []);
@@ -1481,8 +1483,8 @@ function ExportedView({ job, script, headline, onNewProject, onFollowUpProject, 
   const exportedVideoRef = useRef<HTMLVideoElement | null>(null);
 
   return (
-    <main className="flex flex-1 items-center justify-center p-6">
-      <div className="flex w-[520px] max-w-[92vw] flex-col items-center gap-4 text-center">
+    <main className="flex min-h-0 flex-1 justify-center overflow-y-auto p-6">
+      <div className="my-auto flex w-[520px] max-w-[92vw] flex-col items-center gap-4 text-center">
         <FirstClipExportedViewSignal />
         {expiringGrant ? (
           <div className="w-full">

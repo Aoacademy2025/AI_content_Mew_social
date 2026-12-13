@@ -8,12 +8,40 @@ import { isSfxMode } from "./transition-sfx";
 import { isBrollTransition } from "./broll-window-style";
 import { resolveGeminiVoiceId } from "./gemini-voices";
 import { resolveGeminiVoiceStyle } from "./gemini-voice-styles";
+import { AUTO_MIX_PROVIDER_OPTIONS } from "@/app/(dashboard)/video-editor/_components/types";
+import { PRESET_PROVIDERS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 
 type FollowUpDraft = Record<string, unknown>;
 
 /** One new draft for each successful export. The hash is an opaque project ID, not copied draft data. */
 export function followUpProjectId(userId: string, sourceId: string, exportJobId: string): string {
   return `followup_${createHash("sha256").update(JSON.stringify([userId, sourceId, exportJobId])).digest("hex").slice(0, 32)}`;
+}
+
+/** A later draft is used only after the previous follow-up was archived. */
+export function archivedFollowUpProjectId(baseId: string, index: number): string {
+  return `followup_${createHash("sha256").update(JSON.stringify([baseId, index])).digest("hex").slice(0, 32)}`;
+}
+
+export function revalidateFollowUpChoices(source: unknown, entitlement: {
+  elevenlabsAllowed: boolean;
+  automixAllowed: boolean;
+}): { draft: FollowUpDraft; fallbacks: string[] } {
+  const draft: FollowUpDraft = source && typeof source === "object" && !Array.isArray(source)
+    ? { ...source as Record<string, unknown> } : {};
+  const fallbacks: string[] = [];
+  if (draft.voiceEngine === "elevenlabs" && (!entitlement.elevenlabsAllowed || typeof draft.voiceId !== "string" || !draft.voiceId.trim())) {
+    draft.voiceEngine = "gemini";
+    draft.voiceId = "";
+    fallbacks.push("เสียงเดิมใช้ไม่ได้แล้ว จึงเปลี่ยนเป็นเสียง Gemini กรุณาตรวจสอบก่อนสร้างคลิป");
+  }
+  if (draft.brollSource === "automix" && !entitlement.automixAllowed) {
+    draft.brollSource = "stock";
+    draft.mixPreset = "free";
+    draft.autoMixProviders = [...EDITOR_DEFAULT_DRAFT.autoMixProviders];
+    fallbacks.push("แหล่งภาพเดิมใช้ซ้ำไม่ได้ จึงเริ่มด้วยภาพสต็อก กรุณาตรวจสอบก่อนสร้างคลิป");
+  }
+  return { draft, fallbacks };
 }
 
 export function buildFollowUpDraft(source: unknown, entitlement: {
@@ -53,7 +81,11 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
   if (typeof old.targetClipCount === "number" && Number.isInteger(old.targetClipCount) && old.targetClipCount >= 0 && old.targetClipCount <= 100) draft.targetClipCount = old.targetClipCount;
   if (old.brollSource === "automix" && entitlement.automixAllowed) {
     draft.brollSource = "automix";
-    draft.mixPreset = "recommended";
+    draft.mixPreset = old.mixPreset === "full" || old.mixPreset === "recommended" ? old.mixPreset : "recommended";
+    const providers = Array.isArray(old.autoMixProviders)
+      ? old.autoMixProviders.filter((value): value is string => typeof value === "string" && AUTO_MIX_PROVIDER_OPTIONS.some((option) => option.value === value))
+      : [];
+    draft.autoMixProviders = providers.length > 0 ? [...new Set(providers)] : [...(PRESET_PROVIDERS[draft.mixPreset as "full" | "recommended"] ?? EDITOR_DEFAULT_DRAFT.autoMixProviders)];
   } else if (old.brollSource && old.brollSource !== "stock") {
     fallbacks.push("แหล่งภาพเดิมใช้ซ้ำไม่ได้ จึงเริ่มด้วยภาพสต็อก กรุณาตรวจสอบก่อนสร้างคลิป");
   }
@@ -66,8 +98,9 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
   if (captions) draft.brandSubtitleDefault = captions;
   else if (old.brandSubtitleDefault) fallbacks.push("รูปแบบซับเดิมไม่พร้อมใช้ กรุณาตรวจสอบการตั้งค่าซับ");
   if (typeof old.bgmVolume === "number" && Number.isFinite(old.bgmVolume)) draft.bgmVolume = Math.min(1, Math.max(0, old.bgmVolume));
-  if (MUSIC_MOODS.some((mood) => mood === entitlement.systemMusicMood)) draft.musicMoodDefault = entitlement.systemMusicMood;
-  if (old.musicTrack || old.backgroundMusic) fallbacks.push(entitlement.systemMusicMood
+  if (old.musicTrack === null) draft.musicTrack = null;
+  if (old.musicTrack !== null && MUSIC_MOODS.some((mood) => mood === entitlement.systemMusicMood)) draft.musicMoodDefault = entitlement.systemMusicMood;
+  if (old.musicTrack !== null && (old.musicTrack || old.backgroundMusic)) fallbacks.push(draft.musicMoodDefault
     ? "เพลงเดิมไม่ได้ถูกคัดลอก ระบบจะเลือกเพลงตามอารมณ์เดิม กรุณาตรวจสอบก่อนสร้างคลิป"
     : "เพลงเดิมไม่ได้ถูกคัดลอก กรุณาเลือกเพลงใหม่");
   if (old.logoOverlay) fallbacks.push("โลโก้เดิมไม่ได้ถูกคัดลอก กรุณาเลือกโลโก้ที่ใช้งานได้ในบัญชีนี้");
