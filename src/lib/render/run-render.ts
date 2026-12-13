@@ -3,6 +3,7 @@ import fs from "fs";
 import os from "os";
 import { randomBytes } from "crypto";
 import { resolveOffthreadCacheBytes } from "@/lib/offthread-cache";
+import { remotionSourceFingerprint } from "./remotion-bundle-pointer";
 import { signalRemotionAacPriming } from "@/lib/render/aac-priming";
 import {
   checkFastSubtitleBurnEligibility,
@@ -244,18 +245,7 @@ export async function runRender(
     await hooks.recordBundleRetry?.(stage, reason);
   };
 
-  // Bundle (may be cached). Use mtime+size fingerprint of all remotion source
-  // files to detect changes.
-  const remotionSrcDir = path.resolve(process.cwd(), "src/remotion");
-  const remotionFingerprint = fs
-    .readdirSync(remotionSrcDir)
-    .filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"))
-    .sort()
-    .map((f) => {
-      const s = fs.statSync(path.join(remotionSrcDir, f));
-      return `${f}:${s.mtimeMs}:${s.size}`;
-    })
-    .join("|");
+  const remotionFingerprint = remotionSourceFingerprint();
 
   // Reuse the shared cached bundle when its fingerprint matches and index.html
   // is present, otherwise build once under a global lock (concurrent jobs await

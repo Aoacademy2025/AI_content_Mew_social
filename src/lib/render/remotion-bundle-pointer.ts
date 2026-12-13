@@ -21,17 +21,12 @@ export function defaultPreviewCacheRoot(cwd = process.cwd()): string {
 
 const POINTER_FILE = "render-worker-bundle.json";
 
-/**
- * The Remotion source fingerprint, computed exactly like `runRender`'s bundle cache key
- * (src/lib/render/run-render.ts: every .ts/.tsx in src/remotion, sorted, `name:mtimeMs:size`).
- * Kept as a copy so the render core stays untouched; if the two ever drift, the pointer simply
- * never matches and the preview builds its own bundle (slower, never wrong).
- */
+// Stills and exports must invalidate the same bundle, even for a font-only update.
 export function remotionSourceFingerprint(cwd = process.cwd()): string {
   const remotionSrcDir = path.resolve(cwd, "src/remotion");
   return fs
-    .readdirSync(remotionSrcDir)
-    .filter((f) => f.endsWith(".tsx") || f.endsWith(".ts"))
+    .readdirSync(remotionSrcDir, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.(tsx?|css|woff2)$/.test(f))
     .sort()
     .map((f) => {
       const s = fs.statSync(path.join(remotionSrcDir, f));

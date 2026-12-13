@@ -26,12 +26,7 @@ import {
  * worker's when it has published one; otherwise it is built by a separate low-priority process
  * (scripts/build-preview-bundle.mjs), never by webpack on this server's event loop.
  *
- * Fonts: the compositions load their Thai fonts from a Google Fonts `<link>`, and Remotion's
- * `document.fonts.ready` wait does not cover a stylesheet that has not arrived yet. A still is
- * always the first frame of a fresh browser, so it would be shot in the host's fallback face (or
- * blank on a host with no Thai system font). planStill therefore sets the `awaitWebfonts` prop,
- * which holds the frame for the sheet and the faces (src/remotion/webfont-gate.ts, capped at 5 s,
- * then it continues). Exports never pass it.
+ * The Remotion entry waits for bundled fonts on both stills and video exports.
  */
 
 export const PREVIEW_STILL_SCALE = 0.5; // 1080x1920 → 540x960

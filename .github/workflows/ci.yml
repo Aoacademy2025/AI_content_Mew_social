@@ -504,9 +504,8 @@ jobs:
           npm run verify:media-import-lane
           npm run verify:mcp-broll-window-edits
           npm run verify:broll-window-style-render
-          # A Thai system font, so the still's Thai caption/headline ink does not depend on
-          # whether the composition's Google webfont arrived before the single screenshot
-          # (Remotion does not wait for a <link> stylesheet; without any Thai font the text is blank).
+          npm run verify:render-font-stability
+          # Keep a system fallback for tests that use standalone Canvas.
           sudo apt-get install -y --no-install-recommends fonts-thai-tlwg
           npm run verify:headline-thai-wrap
           npm run verify:mcp-preview-frame

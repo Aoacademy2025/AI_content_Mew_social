@@ -684,10 +684,9 @@ async function main() {
   });
 
   // ── F5 ──
-  // A still is always the FIRST frame of a fresh browser, so it shoots before the Google Fonts
-  // sheet arrives unless the composition holds the frame for it. Only the still asks for that
-  // hold (awaitWebfonts); exports keep exactly the props they had.
-  await section("F5) only the still waits for the webfonts: the plan sets awaitWebfonts, the export's props never do", async () => {
+  // Preserve the legacy preview flag for older bundles. The current entry
+  // holds every render for its own local fonts, regardless of this flag.
+  await section("F5) legacy still flag and shared font loading for stills and exports", async () => {
     check("plan (path A): awaitWebfonts true", (await planProps(1_000))?.awaitWebfonts === true);
     const held = await editTools.resolveHeldRoot(tester.user.id, root.id);
     const loaded = held.ok ? await editTools.loadState(tester.user.id, held.root) : null;
@@ -720,11 +719,23 @@ async function main() {
     ]);
     const stray = mentions.filter((rel) => !allowed.has(rel));
     check("no export path (render route, worker, burn config) mentions awaitWebfonts", stray.length === 0, stray.join(","));
-    check("both compositions read the prop", mentions.includes("src/remotion/SubtitleOverlayComposition.tsx") && mentions.includes("src/remotion/ShortVideoComposition.tsx"), mentions.join(","));
+    const entry = readFileSync(join(ROOT, "src/remotion/index.tsx"), "utf8");
+    for (const name of ["ShortVideoComposition", "SubtitleOverlayComposition"]) {
+      check(name + " loads local fonts independently of the preview flag", entry.includes("withRenderFonts(" + name + ","));
+    }
   });
 
   // ── G ──
   await section("G) the render worker's published bundle is preferred; a stale or broken pointer is ignored", async () => {
+    const sources = mkdtempSync(join(dir, "font-fingerprint-"));
+    const fonts = join(sources, "src/remotion/fonts/kanit");
+    mkdirSync(fonts, { recursive: true });
+    const original = pointer.remotionSourceFingerprint(sources);
+    writeFileSync(join(sources, "src/remotion/render-fonts.css"), "/* test */");
+    const stylesheet = pointer.remotionSourceFingerprint(sources);
+    check("a stylesheet change invalidates the bundle", stylesheet !== original);
+    writeFileSync(join(fonts, "face.woff2"), "test");
+    check("a font file change invalidates the bundle", pointer.remotionSourceFingerprint(sources) !== stylesheet);
     const fingerprint = pointer.remotionSourceFingerprint();
     const ownBundle = previewStill.ownPreviewBundleDir();
     check("fixture: own bundle exists", existsSync(join(ownBundle, "index.html")));

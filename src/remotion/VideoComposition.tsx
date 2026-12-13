@@ -4,7 +4,6 @@ import { parseTime } from "./types";
 import type { VideoCompositionProps, SceneEffect } from "./types";
 
 const FONT_STYLE = `
-  @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap');
   * { box-sizing: border-box; }
 `;
 

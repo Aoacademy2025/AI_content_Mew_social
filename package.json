@@ -96,6 +96,7 @@
     "verify:sidebar-updates-summary-once": "tsx scripts/verify-sidebar-updates-summary-once.ts",
     "verify:brand-visual-count-refresh": "tsx scripts/verify-brand-visual-count-refresh.ts",
     "verify:brand-render-cta-guard": "tsx scripts/verify-brand-render-cta-guard.ts",
+    "verify:render-font-stability": "tsx scripts/verify-render-font-stability.ts",
     "verify:subtitle-fonts-scope": "tsx scripts/verify-subtitle-fonts-scope.ts",
     "verify:style-pack-catalog": "tsx scripts/verify-style-pack-catalog.ts",
     "verify:style-pack-apply": "tsx scripts/verify-style-pack-apply.ts",

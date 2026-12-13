@@ -213,7 +213,3 @@ export const CAPTION_STYLES: Record<CaptionStyleId, CaptionStyleDef> = {
 
 export const CAPTION_STYLE_IDS = Object.keys(CAPTION_STYLES) as CaptionStyleId[];
 export const DEFAULT_CAPTION_STYLE: CaptionStyleId = "tiktok";
-
-/** Google Fonts import URL covering all styles */
-export const FONTS_IMPORT_URL =
-  "https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;700;800&family=Kanit:wght@700;900&family=Prompt:wght@600;700&family=Mitr:wght@400;500;600&display=swap";

@@ -1,7 +1,7 @@
 import { AbsoluteFill, OffthreadVideo, useCurrentFrame, useVideoConfig } from "remotion";
 import type { Caption } from "@remotion/captions";
 import { CaptionOverlay } from "./CaptionOverlay";
-import { FONTS_IMPORT_URL, DEFAULT_CAPTION_STYLE, type CaptionStyleId, type CaptionStyleDef } from "./captionStyles";
+import { DEFAULT_CAPTION_STYLE, type CaptionStyleId, type CaptionStyleDef } from "./captionStyles";
 import {
   isPunchZoomActiveAtTime,
   planPunchZoomIntervals,
@@ -11,7 +11,6 @@ import {
 } from "../lib/presenter-punch-zoom";
 
 const FONT_STYLE = `
-  @import url('${FONTS_IMPORT_URL}');
   * { box-sizing: border-box; }
 `;
 
