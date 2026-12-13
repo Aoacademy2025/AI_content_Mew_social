@@ -45,6 +45,17 @@ function checked(text: string, words: readonly CaptionTimedWord[], n: number, si
   return cards.map(c => c.text);
 }
 const required = [[], ["สามอย่าง", "ถ่ายรูป", "แผ่นกรอง"], [], ["หน้าร้าน", "ขายดี", "ข้างบน"], ["คนเดินเท้า"], ["สามอย่าง", "เช็กรอบ"]];
+test("a short Thai lead can share a card with a complete adjacent phrase, never across a pause", () => {
+  const text = "ของดี สุดคุ้ม ลดแรง ซื้อเลย";
+  const words = ["ของดี", "สุด", "คุ้ม", "ลด", "แรง", "ซื้อ", "เลย"].map((word, i) => {
+    const startChar = text.indexOf(word);
+    return { word, startChar, endChar: startChar + word.length, startMs: i * 400, endMs: (i + 1) * 400 };
+  });
+  assert.deepEqual(checked(text, words, 2), ["ของดี", "สุดคุ้ม", "ลดแรง", "ซื้อเลย"]);
+  assert.deepEqual(checked(text, words, 3), ["ของดี สุดคุ้ม", "ลดแรง", "ซื้อเลย"]);
+  const paused = words.map((w, i) => i ? w : { ...w, endMs: 200 });
+  assert.deepEqual(checked(text, paused, 3), ["ของดี", "สุดคุ้ม", "ลดแรง", "ซื้อเลย"]);
+});
 for (const [i, d] of candidates.entries()) {
   for (const source of ["supplied", "tokenized"] as const) test(`candidate ${i + 1}, ${source}: phrase boundaries, source and clock`, () => {
     const words = source === "supplied" ? d.words : timed(d.script);

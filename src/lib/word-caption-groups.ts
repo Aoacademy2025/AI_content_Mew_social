@@ -159,6 +159,14 @@ export function groupTimedCaptionWords(
       // preceding action and half of that clause, despite fitting the glyph cap.
       const purposeClauseBreak = group.length >= 2 && word.word === "สำหรับผู้ที่";
       const durationValueBreak = /\s/u.test(gap) && /ใช้เวลา$/u.test(previous.word) && /^[0-9๐-๙]/u.test(word.word);
+      // A space after one short word need not create an orphan card. Keep
+      // the next phrase intact and respect both the narration and line budget.
+      const fitsAfterLead = n >= 3 && n <= 4 && wordCount === 1 && gap === " "
+        && (previous.startChar === 0 || /\s/u.test(fullText[previous.startChar - 1]))
+        && previous.endMs === word.startMs && followingGap === "" && next
+        && /^[ก-๙]+$/u.test(next.word)
+        && (i + 2 === words.length || words[i + 2].startChar > next.endChar)
+        && baseGraphemeCount(fullText.slice(textCursor, retainedEnd(i + 1)).trim()) <= oneLine;
       const clauseSpaceBreak =
         /\s/u.test(gap)
         && !numericJoin
@@ -170,7 +178,7 @@ export function groupTimedCaptionWords(
           CLAUSE_POLITE_PARTICLE_RE.test(previous.word)
           || CLAUSE_STARTER_RE.test(word.word)
           || (
-            (n <= 4 || group.length >= Math.max(2, n - 1))
+            (n <= 4 ? !fitsAfterLead : group.length >= Math.max(2, n - 1))
             && /[ก-๙]$/u.test(previous.word)
             && /^[ก-๙]/u.test(word.word)
             && !CLAUSE_BINDING_NEXT_RE.test(word.word)
