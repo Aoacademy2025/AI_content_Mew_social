@@ -3,7 +3,7 @@ import "server-only";
 import type { User } from "@prisma/client";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
-import { normalizeMotionTemplateConfig, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { markMotionCatalogSample, normalizeMotionTemplateConfig, type MotionThemeId } from "@/lib/motion-broll-catalog";
 import { prisma } from "@/lib/prisma";
 import type { ProjectLookSnapshot } from "@/lib/project-look.server";
 import { projectVisualContextSchema } from "@/lib/project-visual-context";
@@ -437,7 +437,7 @@ export async function resolveMcpStyleForQuote(params: {
           : 0;
       insertWindowOverrides = normalizeStyleCommunityWindowOverrides({
         [String(targetIdx)]: {
-          motionTemplate: insertRecipe.motionTemplate,
+          motionTemplate: markMotionCatalogSample(insertRecipe.motionTemplate),
           itemSlug: insertDetail.slug,
           version: insertDetail.version,
         },

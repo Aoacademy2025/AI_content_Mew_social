@@ -1,6 +1,7 @@
 import {
   MOTION_TEMPLATE_IDS,
   motionCopyIsCatalogSample,
+  fillMotionCatalogCopy,
   motionTemplateEntry,
   planMotionSceneForWindow,
   resolveMotionBrandCiFromPalette,
@@ -97,7 +98,6 @@ function cardFromScript(input: {
   windowIndex: number;
   totalWindows: number;
   spokenText: string;
-  phrases: readonly string[];
   brandCi: Partial<MotionBrandCi> | undefined;
 }): MotionTemplateConfig {
   const themeId = motionTemplateEntry(input.templateId).themeId;
@@ -109,8 +109,6 @@ function cardFromScript(input: {
     spokenText: input.spokenText,
     brandCi: input.brandCi,
     propsOverride: {
-      title: input.phrases[0],
-      items: input.phrases.length >= 3 ? input.phrases.slice(1) : [...input.phrases],
       // "STEP 3/8" counts the windows of a whole motion clip; one card among stock
       // footage is not step three of anything.
       ...(themeId === "cue-step-board" ? { headerText: undefined } : {}),
@@ -120,7 +118,7 @@ function cardFromScript(input: {
 
 /**
  * Rewrites every picked insert that still carries the catalog's sample text, using
- * what is said in its window. A card the customer typed into is returned untouched.
+ * what is said in its window. Individually authored fields and visual styling survive.
  * An unedited insert on a window where nothing is said is dropped — the window keeps
  * its normal B-roll rather than showing text the customer never wrote.
  */
@@ -131,24 +129,22 @@ export function writePickedInsertsFromScript(
   if (!overrides) return undefined;
   const out: StyleCommunityWindowOverrideMap = {};
   for (const [key, entry] of Object.entries(overrides)) {
-    if (!motionCopyIsCatalogSample(entry.motionTemplate)) {
+    if (entry.motionTemplate.copySource === "script" || entry.motionTemplate.props?.copySource === "script") {
       out[key] = entry;
       continue;
     }
     const index = Number(key);
-    const { spokenText, phrases } = scriptForCard(windows, index, 2, windows.length - 1);
-    if (phrases.length === 0) continue;
-    out[key] = {
-      ...entry,
-      motionTemplate: cardFromScript({
-        templateId: entry.motionTemplate.templateId,
-        windowIndex: index,
-        totalWindows: windows.length,
-        spokenText,
-        phrases,
-        brandCi: entry.motionTemplate.brandCi,
-      }),
-    };
+    // A picked insert belongs to this window. Silence must not borrow the next claim.
+    const spokenText = (windows[index]?.text ?? "").trim();
+    if (!spokenText && motionCopyIsCatalogSample(entry.motionTemplate)) continue;
+    const planned = spokenText ? cardFromScript({
+      templateId: entry.motionTemplate.templateId,
+      windowIndex: index,
+      totalWindows: windows.length,
+      spokenText,
+      brandCi: entry.motionTemplate.brandCi,
+    }) : { ...entry.motionTemplate, props: { copySource: "script" as const } };
+    out[key] = { ...entry, motionTemplate: fillMotionCatalogCopy(entry.motionTemplate, planned) };
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -194,7 +190,6 @@ export function placeStyleMotionCard(input: {
     windowIndex: index,
     totalWindows: windows.length,
     spokenText,
-    phrases,
     brandCi: resolveMotionBrandCiFromPalette({
       themeId,
       palette: card.palette ?? input.brandPalette,

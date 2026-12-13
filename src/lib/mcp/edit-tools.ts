@@ -1,3 +1,4 @@
+import { writePickedInsertsFromScript } from "@/lib/style-motion-card";
 import { directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
 import { validateExternalMediaExport, ownedDraftImports } from "@/lib/external-media.server";
@@ -122,7 +123,7 @@ import {
   isMotionTemplateId,
   isMotionThemeId,
   motionTemplate,
-  motionCopyIsCatalogSample,
+  markMotionCatalogSample,
   normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
   type MotionMascotId,
@@ -2158,15 +2159,25 @@ export async function applyStyleCommunityItemTool(
         const captionText = draft.captions.filter(c => c.endMs > span.startMs && c.startMs < span.endMs)
           .map(c => c.text).join(" ");
         const look = directionForInsert(base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
+        const picked = writePickedInsertsFromScript({
+          [String(targetWindowIndex)]: {
+            motionTemplate: markMotionCatalogSample({
+              ...recipe.motionTemplate, brandCi: look ?? recipe.motionTemplate.brandCi,
+            }),
+          },
+        }, Array.from({ length: targetWindowIndex + 1 }, (_, index) => ({
+          text: index === targetWindowIndex ? captionText : "",
+        })));
         const edit: PendingEditWindowEdit = {
           index: targetWindowIndex,
           src: buildMotionBrollUri(recipe.motionTemplate.templateId),
           replacementKind: "motion",
-          motionTemplate: captionText.trim() && motionCopyIsCatalogSample(recipe.motionTemplate) ? planMotionSceneForWindow({
-            themeId: recipe.motionTemplate.themeId, templateId: recipe.motionTemplate.templateId,
-            windowIndex: targetWindowIndex, totalWindows: previewWindowSpans(base.preview).length,
-            captionText, brandCi: look ?? recipe.motionTemplate.brandCi,
-          }) : recipe.motionTemplate,
+          motionTemplate: picked?.[String(targetWindowIndex)]?.motionTemplate
+            ?? normalizeMotionTemplateConfig({
+              templateId: recipe.motionTemplate.templateId,
+              brandCi: look ?? recipe.motionTemplate.brandCi,
+              props: { copySource: "script" },
+            })!,
           ...style,
         };
         const others = draft.windowEdits.filter((candidate) => candidate.index !== targetWindowIndex);

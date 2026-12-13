@@ -4,7 +4,7 @@ import { assertedVisualClauses } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { cardCutBoundaries } from "../lib/tts-timing";
+import { motionTextBoundaries } from "../lib/motion-text";
 import {
   DEFAULT_THEME_BRAND_CI,
   motionTemplateEntry,
@@ -111,6 +111,7 @@ function wrapCanvasTextLines(
   weight: number,
   fontStack: string,
   maxLines = 2,
+  minimumSize?: number,
 ): { lines: string[]; fontSize: number; weight: number } {
   const text = cleanDisplayString(rawText);
   const w = opticalCanvasWeight(weight, text);
@@ -121,11 +122,7 @@ function wrapCanvasTextLines(
     if (ctx.measureText(text).width <= maxWidth || maxLines <= 1) {
       return [text];
     }
-    // Keep a printed quantity and its unit on one line at card widths.
-    const cuts = cardCutBoundaries(text).filter(c =>
-      !/[0-9๐-๙]\s*$/u.test(text.slice(0, c)) ||
-      !/^\s*(?:บาท|กรัม|กิโล|มิลลิลิตร|ลิตร|วินาที|นาที|ชั่วโมง|วัน|เดือน|ปี|ชิ้น|เที่ยว|แห่ง|ระดับ|เท่า|เปอร์เซ็นต์|%)/u.test(text.slice(c))
-    );
+    const cuts = motionTextBoundaries(text);
     if (cuts.length === 0) return [text];
 
     if (maxLines === 2) {
@@ -175,7 +172,7 @@ function wrapCanvasTextLines(
 
   let sz = fontSize;
   let lines = tryWrapAtSize(sz);
-  const minSz = Math.max(13, Math.floor(fontSize * 0.74));
+  const minSz = Math.min(fontSize, Math.max(13, minimumSize ?? Math.floor(fontSize * 0.74)));
   while (
     sz > minSz &&
     lines.some((line) => {
@@ -202,6 +199,7 @@ function drawWrappedText(
   color = "#FFFFFF",
   maxLines = 2,
   lineHeightMultiplier = 1.38,
+  minimumSize?: number,
 ): number {
   const { lines, fontSize, weight: w } = wrapCanvasTextLines(
     ctx,
@@ -211,6 +209,7 @@ function drawWrappedText(
     weight,
     fontStack,
     maxLines,
+    minimumSize,
   );
   if (lines.length === 0) return 0;
   ctx.font = `${w} ${fontSize}px ${fontStack}`;
@@ -647,6 +646,53 @@ export function paintMotionBrollCanvas(
     ctx.restore();
   };
 
+  if (fromScript && (config.templateId === "bento.pricing-verdict"
+      || config.templateId === "doodle.before-after-split")) {
+    const doodle = config.themeId === "doodle-explainer";
+    const ink = doodle ? "#17202D" : "#F8FAFC";
+    const lines = [props.leftText, props.rightText].filter((line): line is string => Boolean(line));
+    const pair = lines.length ? lines : (props.items ?? []).slice(0, 2);
+    const heading = props.title ?? props.subtitle ?? "";
+    if (!pair.includes(heading)) drawWrappedText(ctx, heading, 270, 208 + topShift,
+      448, 34, 700, font, "center", ink, 3);
+    pair.forEach((line, i) => {
+      ctx.save();
+      ctx.globalAlpha = easeOutCubic(clamp01((p - i * .16) / .2));
+      const y = 310 + topShift + i * 150;
+      drawCard(42, y, 456, 120, doodle ? "#FFFCF4" : hexToRgba(brand.primaryColor, .15),
+        24, doodle ? ink : brand.accentColor, doodle ? 3.6 : 1.5);
+      drawWrappedText(ctx, line, 270, y + 63, 412, 32, 700, font, "center", ink, 2);
+      ctx.restore();
+    });
+    if (!pair.length && props.subtitle && props.subtitle !== props.title)
+      drawWrappedText(ctx, props.subtitle, 270, 418 + topShift, 448, 30, 600, font, "center", ink, 4);
+    ctx.restore();
+    return;
+  }
+
+  if (fromScript && config.templateId === "hyperframe.kinetic-stat"
+      && (!props.boardStyle || ["terminal-spec", "lufs-meter"].includes(props.boardStyle))
+      && !props.hyperframeCode && !props.codeLines?.length && !props.stackLabels?.length) {
+    // Full-width type preserves long spoken numerals and qualified ranges.
+    // Generated titles own the context; the value appears once, with its unit.
+    if (!suppressTopHeader && props.headerText)
+      drawWrappedText(ctx, props.headerText, 270, 128, 448, 24, 600, font, "center", brand.accentColor, 2);
+    const title = props.title ?? props.subtitle ?? "";
+    const badge = props.badgeText && !title.includes(props.badgeText) ? props.badgeText : "";
+    drawWrappedText(ctx, title, 270, 246 + topShift, 448, 36, 700, font, "center", "#F8FAFC", 3);
+    if (badge) {
+      drawCard(42, 352 + topShift, 456, 160, hexToRgba(brand.primaryColor, .14), 26, brand.accentColor, 2);
+      drawWrappedText(ctx, badge, 270, 436 + topShift, 412, 46, 700, font, "center", "#F8FAFC", 3);
+    }
+    // Keep independently authored details; do not replace them with sample copy.
+    const details = (props.items ?? []).filter(item => !title.includes(item) && !badge.includes(item));
+    const page = Math.min(Math.ceil(details.length / 3) - 1, Math.floor(p * Math.ceil(details.length / 3)));
+    details.slice(Math.max(0, page) * 3, Math.max(0, page) * 3 + 3).forEach((item, i) =>
+      drawWrappedText(ctx, item, 270, (badge ? 560 : 360) + topShift + i * 88, 448, 30, 600, font, "center", "#F8FAFC", 2));
+    ctx.restore();
+    return;
+  }
+
   // Scripted scenes share the same safe stage on desktop, phone and export.
   // Keep the authored catalog layouts intact. A headline can hide the chrome,
   // never the actual subject. All positions use 540 × 960 design units.
@@ -726,6 +772,9 @@ export function paintMotionBrollCanvas(
         const active = options.captionEndChar === undefined ? (p < .5 ? 0 : 1) : options.captionEndChar > secondAt ? 1 : 0;
         const y = suppressTopHeader ? 344 : 292;
         ctx.textBaseline = "middle";
+        const labels = kind === "rooms" ? rooms.map(room => room![1]) : [];
+        ctx.font = `${opticalCanvasWeight(700, labels.join(""))} 29px ${font}`;
+        const roomLabelSize = labels.length ? Math.min(29, Math.floor(29 * 198 / Math.max(...labels.map(label => ctx.measureText(label).width)))) : 29;
         for (let i = 0; i < 2; i++) {
           const x = 35 + i * 244, cx = x + 113;
           ctx.save();
@@ -764,7 +813,8 @@ export function paintMotionBrollCanvas(
             ctx.beginPath(); ctx.moveTo(cx - 8, y + 139); ctx.lineTo(cx + 36, y + 139); ctx.stroke();
           }
           const parts = kind === "rooms" ? rooms[i] : kind === "slots" ? slots[i] : kind === "pages" ? pages[i] : null;
-          drawWrappedText(ctx, parts ? parts[1] : pair[i], cx, y + 207, 198, 29, 700, font, "center", ink, 2);
+          if (kind === "rooms") drawFittedText(ctx, parts![1], cx, y + 207, 198, roomLabelSize, roomLabelSize, 700, font, "center", ink);
+          else drawWrappedText(ctx, parts ? parts[1] : pair[i], cx, y + 207, 198, 29, 700, font, "center", ink, 2);
           if (parts) drawWrappedText(ctx, parts[2], cx, y + 265, 198, 26, 600, font, "center", ink, 2);
           ctx.restore();
         }
@@ -1126,22 +1176,24 @@ export function paintMotionBrollCanvas(
         drawFittedText(ctx, item, cx, 125, 160, 16, 12, 600, font, "center", "#E2E8F0");
       });
     } else if (boardStyle === "lufs-meter") {
-      // Visual Radial Speedometer / Efficiency Arc + Clean Comparison Bars
-      const sweep = easeOutCubic(clamp01(p / 0.55));
       ctx.save();
       ctx.translate(-112, 22);
-      ctx.lineWidth = 12;
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "rgba(255,255,255,0.10)";
-      ctx.beginPath();
-      ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * 2.25);
-      ctx.stroke();
+      if (!fromScript) {
+        // Visual Radial Speedometer / Efficiency Arc + Clean Comparison Bars
+        const sweep = easeOutCubic(clamp01(p / 0.55));
+        ctx.lineWidth = 12;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = "rgba(255,255,255,0.10)";
+        ctx.beginPath();
+        ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * 2.25);
+        ctx.stroke();
 
-      ctx.strokeStyle = brand.primaryColor;
-      ctx.beginPath();
-      ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * sweep));
-      ctx.stroke();
+        ctx.strokeStyle = brand.primaryColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * sweep));
+        ctx.stroke();
 
+      }
       drawFittedText(
         ctx,
         props.badgeText ?? sample("100%"),
@@ -1162,18 +1214,27 @@ export function paintMotionBrollCanvas(
         const y = -28 + idx * 54;
         const barP = easeOutCubic(clamp01((p - 0.08 - idx * 0.1) / 0.35));
         drawFittedText(ctx, item, -20, y - 8, 214, 17, 13, 600, font, "left", "#F1F5F9");
-        ctx.fillStyle = "rgba(255,255,255,0.10)";
-        ctx.beginPath();
-        ctx.roundRect(-20, y + 4, 212, 10, 5);
-        ctx.fill();
-        ctx.fillStyle = idx === 0 ? brand.primaryColor : idx === 1 ? (brand.accentColor || "#38BDF8") : "#34D399";
-        ctx.beginPath();
-        ctx.roundRect(-20, y + 4, (204 - idx * 24) * barP, 10, 5);
-        ctx.fill();
+        if (!fromScript) {
+          ctx.fillStyle = "rgba(255,255,255,0.10)";
+          ctx.beginPath();
+          ctx.roundRect(-20, y + 4, 212, 10, 5);
+          ctx.fill();
+          ctx.fillStyle = idx === 0 ? brand.primaryColor : idx === 1 ? (brand.accentColor || "#38BDF8") : "#34D399";
+          ctx.beginPath();
+          ctx.roundRect(-20, y + 4, (204 - idx * 24) * barP, 10, 5);
+          ctx.fill();
+        }
       });
     } else {
       // Connected Visual Step Nodes (① ──▶ ② ──▶ ③) instead of nested rectangular markdown boxes!
-      const nodeCount = fromScript ? Math.min(3, items.length) : Math.min(3, Math.max(2, items.length));
+      const readableSteps = fromScript && config.templateId === "cue.step-checklist";
+      const nodeX = readableSteps ? -184 : -162;
+      const textX = readableSteps ? -144 : -124;
+      const pages = readableSteps ? Math.max(1, Math.ceil(items.length / 3)) : 1;
+      const page = Math.min(pages - 1, Math.floor(p * pages));
+      const offset = page * 3;
+      const visibleItems = items.slice(offset, offset + 3);
+      const nodeCount = fromScript ? visibleItems.length : Math.max(2, visibleItems.length);
       const startY = -46;
       const gapY = 78;
 
@@ -1182,11 +1243,11 @@ export function paintMotionBrollCanvas(
       ctx.strokeStyle = hexToRgba(brand.primaryColor, 0.45);
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(-162, startY);
-      ctx.lineTo(-162, startY + gapY * Math.max(0, nodeCount - 1) * spineP);
+      ctx.moveTo(nodeX, startY);
+      ctx.lineTo(nodeX, startY + gapY * Math.max(0, nodeCount - 1) * spineP);
       ctx.stroke();
 
-      items.slice(0, nodeCount).forEach((item, idx) => {
+      visibleItems.forEach((item, idx) => {
         const at = 0.06 + idx * 0.14;
         if (p < at) return;
         const np = easeOutBack(clamp01((p - at) / 0.18));
@@ -1201,24 +1262,33 @@ export function paintMotionBrollCanvas(
         ctx.strokeStyle = brand.primaryColor;
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(-162, 0, 22, 0, Math.PI * 2);
+        ctx.arc(nodeX, 0, 22, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = idx === nodeCount - 1 ? "#090D16" : "#F8FAFC";
-        ctx.font = `700 16px ${monoFont}`;
+        ctx.font = `700 ${readableSteps ? 24 : 16}px ${monoFont}`;
         ctx.textAlign = "center";
-        ctx.fillText(`0${idx + 1}`, -162, 6);
+        const marker = readableSteps && item.match(/^([0-9๐-๙]{1,2}[.)])\s+/u);
+        ctx.fillText(marker ? marker[1] : `0${offset + idx + 1}`, nodeX, 6);
 
         // Clean frameless text with subtle bottom accent divider
-        drawFittedText(ctx, item, -124, 7, 318, 21, 15, 600, font, "left", "#F8FAFC");
+        if (readableSteps) {
+          const label = marker ? item.slice(marker[0].length) : item;
+          drawWrappedText(ctx, label, textX, 7, 356, 24, 600, font, "left", "#F8FAFC", 3, 1.38, 24);
+        } else {
+          drawFittedText(ctx, item, -124, 7, 318, 21, 15, 600, font, "left", "#F8FAFC");
+        }
 
-        ctx.strokeStyle = "rgba(255,255,255,0.08)";
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(-124, 24);
-        ctx.lineTo(188, 24);
-        ctx.stroke();
+        // A fixed baseline rule would run through a wrapped body line.
+        if (!readableSteps) {
+          ctx.strokeStyle = "rgba(255,255,255,0.08)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-124, 24);
+          ctx.lineTo(188, 24);
+          ctx.stroke();
+        }
         ctx.restore();
       });
     }
@@ -1396,7 +1466,27 @@ export function paintMotionBrollCanvas(
         ? props.items
         : sampleList(["คนดูตัดสินใน 3 วินาทีแรก", "เปิดคลิปช้าคนปัดทิ้งทันที", "ขึ้นภาพตรงเนื้อหาอัตโนมัติ"]);
 
-    if (config.templateId === "paper.evidence-dossier") {
+    if (config.templateId === "paper.evidence-dossier" && fromScript) {
+      // Every supplied item gets a readable evidence slip, with no invented plots.
+      const title = props.title ?? props.subtitle ?? "";
+      const rows = [...new Set([
+        ...(items.some(item => item === title) ? [] : [title]),
+        props.leftText, props.rightText, ...items,
+      ].filter((line): line is string => Boolean(line)))];
+      const pageCount = Math.ceil(rows.length / 3);
+      const page = Math.min(pageCount - 1, Math.floor(p * pageCount));
+      rows.slice(page * 3, page * 3 + 3).forEach((item, i) => {
+        const enter = easeOutCubic(clamp01((p - i * .12) / .2));
+        ctx.save();
+        ctx.globalAlpha = enter;
+        ctx.translate(270, 226 + topShift + i * 126 + (1 - enter) * 12);
+        drawPaperClipping(0, 0, 456, 110, i % 2 ? .012 : -.012, "#FFFFFF", false);
+        ctx.fillStyle = brand.primaryColor;
+        ctx.beginPath(); ctx.arc(-205, -38, 6, 0, Math.PI * 2); ctx.fill();
+        drawWrappedText(ctx, item, 0, 8, 402, 32, 600, font, "center", "#1C1917", 2);
+        ctx.restore();
+      });
+    } else if (config.templateId === "paper.evidence-dossier") {
       const p1 = easeOutBack(clamp01((p - 0.04) / 0.18));
       const p2 = easeOutBack(clamp01((p - 0.18) / 0.18));
 
@@ -1408,14 +1498,16 @@ export function paintMotionBrollCanvas(
       drawPaperClipping(0, 0, 216, 244, 0, "#FFFFFF", false);
       ctx.fillStyle = "#1E293B";
       ctx.fillRect(-92, -104, 184, 138);
-      ctx.strokeStyle = "#EF4444";
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(-72, -70);
-      ctx.lineTo(-20, -48);
-      ctx.lineTo(18, -12);
-      ctx.lineTo(72, 20);
-      ctx.stroke();
+      if (!fromScript) {
+        ctx.strokeStyle = "#EF4444";
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(-72, -70);
+        ctx.lineTo(-20, -48);
+        ctx.lineTo(18, -12);
+        ctx.lineTo(72, 20);
+        ctx.stroke();
+      }
       drawFittedText(ctx, props.leftText ?? sample("วิธีเดิม"), 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
       drawFittedText(ctx, items[0] ?? sample("ใช้เวลานาน"), 0, 96, 188, 15.5, 12, 600, font, "center", "#DC2626");
       ctx.fillStyle = "#DC2626";
@@ -1433,14 +1525,16 @@ export function paintMotionBrollCanvas(
         drawPaperClipping(0, 0, 216, 244, 0, "#FFFFFF", false);
         ctx.fillStyle = "#0F172A";
         ctx.fillRect(-92, -104, 184, 138);
-        ctx.strokeStyle = brand.primaryColor;
-        ctx.lineWidth = 5;
-        ctx.beginPath();
-        ctx.moveTo(-72, 16);
-        ctx.lineTo(-20, -24);
-        ctx.lineTo(24, -42);
-        ctx.lineTo(72, -78);
-        ctx.stroke();
+        if (!fromScript) {
+          ctx.strokeStyle = brand.primaryColor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(-72, 16);
+          ctx.lineTo(-20, -24);
+          ctx.lineTo(24, -42);
+          ctx.lineTo(72, -78);
+          ctx.stroke();
+        }
         drawFittedText(ctx, props.rightText ?? sample("แนวทางใหม่"), 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
         drawFittedText(ctx, items[1] ?? sample("เห็นผลลัพธ์ไว"), 0, 96, 188, 15.5, 12, 600, font, "center", "#15803D");
         ctx.fillStyle = "#DC2626";
@@ -1619,19 +1713,8 @@ export function paintMotionBrollCanvas(
       ctx.roundRect(-198, -138, 396 * sweep1, 52, 8);
       ctx.fill();
 
-      drawFittedText(
-        ctx,
-        props.title ?? sample("ทำไมคนเลื่อนผ่านใน 3 วิแรก?"),
-        0,
-        -104,
-        384,
-        26,
-        18,
-        700,
-        font,
-        "center",
-        "#1C1917",
-      );
+      drawWrappedText(ctx, props.title ?? sample("ทำไมคนเลื่อนผ่านใน 3 วิแรก?"),
+        0, -104, 408, fromScript ? 34 : 26, 700, font, "center", "#1C1917", 2);
 
       items.slice(0, 3).forEach((item, idx) => {
         const at = 0.2 + idx * 0.14;
@@ -1644,19 +1727,8 @@ export function paintMotionBrollCanvas(
         ctx.roundRect(-192, y - 20, 384 * rowSweep, 42, 8);
         ctx.fill();
 
-        drawFittedText(
-          ctx,
-          `${idx + 1}.  ${item}`,
-          -176,
-          y + 8,
-          352,
-          20,
-          14,
-          600,
-          font,
-          "left",
-          "#1C1917",
-        );
+        drawWrappedText(ctx, `${idx + 1}.  ${item}`, -176, y + 8, 366,
+          fromScript ? 32 : 20, 600, font, "left", "#1C1917", 2);
 
         if (idx === 2 && rowSweep > 0.5) {
           ctx.strokeStyle = "#DC2626";
@@ -1698,6 +1770,49 @@ export function paintMotionBrollCanvas(
             "เพราะ 3 วิแรกยังไม่ได้บอกคำตอบที่คนดูอยากรู้ครับ",
             "ลองเปิดด้วยผลลัพธ์ชัดๆ ตั้งแต่วินาทีแรกดูครับ",
           ]);
+
+    if (fromScript && config.templateId !== "chat.viral-comment-reply") {
+      // Script context belongs to the conversation, not the optional profile
+      // chrome. It must remain visible when a headline suppresses that chrome.
+      const title = props.title && !items.includes(props.title) ? props.title : "";
+      const body = items.length ? items : [props.subtitle || title].filter(Boolean);
+      const heading = body.includes(title) ? "" : title;
+      const headingLines = wrapCanvasTextLines(ctx, heading, 432, 28, 600, font, 6, 24);
+      const headingHeight = headingLines.lines.length * 39;
+      if (heading) drawWrappedText(ctx, heading, 270, 174 + topShift + headingHeight / 2,
+        432, 28, 600, font, "center", "#F8FAFC", 6, 1.38, 24);
+      const top = 194 + topShift + headingHeight;
+      const rows = body.map(text => {
+        const wrapped = wrapCanvasTextLines(ctx, text, 356, 24, 500, font, 6, 24);
+        return {text, height: Math.max(80, wrapped.lines.length * 34 + 32)};
+      });
+      // Grow bubbles for wrapped body copy. Overflow is paged in reading order,
+      // never squeezed into the profile pill or replaced with sample replies.
+      const pages: typeof rows[] = [[]];
+      let used = 0;
+      for (const row of rows) {
+        if (used && used + row.height > 650 - top) { pages.push([]); used = 0; }
+        pages[pages.length - 1].push(row);
+        used += row.height + 16;
+      }
+      const pageIndex = Math.min(pages.length - 1, Math.floor(p * pages.length));
+      let y = top;
+      const preceding = pages.slice(0, pageIndex).reduce((count, page) => count + page.length, 0);
+      pages[pageIndex].forEach((row, i) => {
+        const right = config.templateId === "chat.dm-conversation" && (preceding + i) % 2 === 1;
+        const x = right ? 86 : 46;
+        ctx.save();
+        ctx.globalAlpha = easeOutCubic(clamp01((p - i * .10) / .16));
+        drawCard(x, y, 408, row.height, right ? hexToRgba(brand.primaryColor, .24) : "#1E293B",
+          24, right ? brand.primaryColor : "#475569", 1.5);
+        drawWrappedText(ctx, row.text, x + 26, y + row.height / 2 + 6,
+          356, 24, 500, font, "left", "#F8FAFC", 6, 1.42, 24);
+        ctx.restore();
+        y += row.height + 16;
+      });
+      ctx.restore();
+      return;
+    }
 
     // Floating Profile Pill at top (no giant outer phone rectangle!)
     if (!suppressTopHeader) {

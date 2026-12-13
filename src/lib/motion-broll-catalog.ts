@@ -17,7 +17,7 @@ export const MOTION_URI_PREFIX = "motion://";
 
 import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
-import { cardCutBoundaries } from "./tts-timing";
+import { motionTextBoundaries, motionQuantities } from "./motion-text";
 
 export const MOTION_THEME_IDS = [
   "doodle-explainer",
@@ -174,6 +174,8 @@ export type MotionTemplateConfig = {
    * the preview is rendered before the headline is laid over it.
    */
   suppressTopHeader?: boolean;
+  /** Frozen published copy at apply time; compare per field to preserve later edits. */
+  catalogSample?: MotionSceneProps;
 };
 
 export type MotionThemeCatalogEntry = {
@@ -966,12 +968,32 @@ export function motionCopyIsCatalogSample(config: MotionTemplateConfig): boolean
   if (config.copySource === "script" || config.props?.copySource === "script") return false;
   const shown = normalizeMotionSceneProps(config, config.templateId);
   const sample = normalizeMotionSceneProps(
-    motionTemplateEntry(config.templateId).defaultProps,
+    config.catalogSample ?? motionTemplateEntry(config.templateId).defaultProps,
     config.templateId,
   );
   return MOTION_COPY_FIELDS.every(
     (field) => JSON.stringify(shown[field] ?? null) === JSON.stringify(sample[field] ?? null),
   );
+}
+
+/** Freeze the published example before the editor can change individual fields. */
+export function markMotionCatalogSample(config: MotionTemplateConfig): MotionTemplateConfig {
+  return { ...config, catalogSample: normalizeMotionSceneProps(config, config.templateId) };
+}
+
+/** Replace untouched example fields while retaining every authored field and visual setting. */
+export function fillMotionCatalogCopy(config: MotionTemplateConfig, planned: MotionTemplateConfig): MotionTemplateConfig {
+  if (config.copySource === "script" || config.props?.copySource === "script") return config;
+  const shown = normalizeMotionSceneProps(config, config.templateId);
+  const sample = normalizeMotionSceneProps(config.catalogSample ?? motionTemplateEntry(config.templateId).defaultProps, config.templateId);
+  const props = { ...shown, copySource: "script" as const };
+  for (const field of MOTION_COPY_FIELDS) {
+    if (JSON.stringify(shown[field] ?? null) === JSON.stringify(sample[field] ?? null)) {
+      // Assignment through a record keeps the union of string and string-array fields intact.
+      (props as Record<string, unknown>)[field] = planned.props?.[field];
+    }
+  }
+  return { ...config, ...props, props };
 }
 
 /**
@@ -1017,6 +1039,8 @@ export function normalizeMotionTemplateConfig(
     props,
     ...props,
     ...(obj.suppressTopHeader === true ? { suppressTopHeader: true } : {}),
+    ...(obj.catalogSample && typeof obj.catalogSample === "object"
+      ? { catalogSample: normalizeMotionSceneProps(obj.catalogSample, entry.id) } : {}),
   };
 }
 
@@ -1050,36 +1074,29 @@ export function yieldMotionHeadersToHeadline<T extends Record<string, unknown>>(
 const DANGLING_TAIL_RE = /(?:\s*[+·•,&/-]|\s+(?:ให้|ที่|ใน|ด้วย|แบบ|จาก|ไป|มา|และ|หรือ|แต่|ว่า|ของ)|(?<=[\u0E00-\u0E7F]{5})(?:ที่|ซึ่ง|เพื่อ))$/u;
 
 /**
- * Trim a Thai/English phrase at a verified safe word/loanword/compound boundary
- * (`cardCutBoundaries`), measuring horizontal length in Thai **base graphemes**
- * (`baseGraphemeCount`) so combining vowels and tone marks (`◌ิ ◌ี ◌ึ ◌ื ◌่ ◌้ ◌์`)
- * never consume character budget — and NEVER slicing mid-word with `.slice(0, maxChars)`.
+ * Generated titles use a soft length budget: prefer authored breath groups, and
+ * keep the first complete group when it exceeds the budget. A dictionary word
+ * boundary is not necessarily a complete Thai phrase (or even a compound).
+ * The painter measures and wraps the result; never shorten the source in place.
  */
 export function trimPhraseAtWordBoundary(raw: string, maxBaseGraphemes: number): string {
   const cleaned = raw
     .replace(/[\u2060\u200B\uFEFF]/gu, "")
     .replace(/\s+/g, " ")
-    .replace(DANGLING_TAIL_RE, "")
     .trim();
   if (!cleaned) return "";
   const budget = Math.max(4, Math.round(maxBaseGraphemes));
   if (baseGraphemeCount(cleaned) <= budget) return cleaned;
 
-  const cuts = cardCutBoundaries(cleaned);
-  const edges = [...cuts, cleaned.length];
+  // A title budget cannot delete a value, range endpoint or its unit.
+  if (motionQuantities(cleaned).length) return cleaned;
+  const edges = [...motionTextBoundaries(cleaned, true), cleaned.length];
   let best = "";
   for (const edge of edges) {
-    const candidate = cleaned.slice(0, edge).replace(DANGLING_TAIL_RE, "").trim();
+    const candidate = cleaned.slice(0, edge).trim();
     if (!candidate) continue;
-    if (baseGraphemeCount(candidate) <= budget) {
-      best = candidate;
-    } else {
-      // If even the very first word/compound exceeds budget, keep that complete first
-      // word intact instead of amputating Thai characters mid-word; Canvas auto-fit
-      // scales the font size down cleanly to fit the container.
-      if (!best) best = candidate;
-      break;
-    }
+    if (baseGraphemeCount(candidate) <= budget) best = candidate;
+    else return best || candidate;
   }
   return best || cleaned;
 }
@@ -1097,10 +1114,10 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
     .trim();
 
   // 1. Explicit enumerations ("ทั้ง A B C และ D" / "ตั้งแต่ A B C ไปจนถึง D")
-  const enumMatch = body.match(/(?:ทั้ง|ตั้งแต่)\s+(.+)/u);
+  const enumMatch = motionQuantities(body).length ? null : body.match(/(?:ทั้ง|ตั้งแต่)\s+(.+)/u);
   if (enumMatch?.[1]) {
     const parts = enumMatch[1]
-      .split(/\s*(?:ไปจนถึง|จนถึง|รวมถึง|และ|หรือ|,|·|•|\|)\s*|\s+/u)
+      .split(/\s*(?:ไปจนถึง|จนถึง|รวมถึง|และ|หรือ|(?<![0-9๐-๙]),|·|•|\|)\s*|\s+/u)
       .map((s) => stripLeadingConjunction(s.trim()))
       .filter((s) => baseGraphemeCount(s) >= 3 && !/^(?:เอง|ครับ|ค่ะ|นะ|เลย|ได้)$/u.test(s));
     if (parts.length >= 2) {
@@ -1119,7 +1136,7 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
 
   // 3. Explicit discourse-conjunction clauses
   const explicitClauses = body
-    .split(/[\n·•,|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u)
+    .split(/(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u)
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 3);
   if (explicitClauses.length >= 2) {
@@ -1127,8 +1144,11 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
   }
 
   // 4. Space-delimited natural breath groups (only when each group is a real phrase >= 4 base graphemes)
-  const spaceParts = body
-    .split(/\s+/u)
+  const quantities = motionQuantities(body);
+  const edges = [0, ...[...body.matchAll(/\s+/gu)].filter(gap =>
+    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
+      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), body.length];
+  const spaceParts = edges.slice(1).map((edge, i) => body.slice(edges[i], edge))
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 4 && !/^\d+[.)]?$/u.test(s));
   if (spaceParts.length >= 2) {
@@ -1148,6 +1168,33 @@ const DEFAULT_CUE_STEP_STACK = [
   "QA",
   "โพสต์",
 ] as const;
+
+/** Lossless body groups: unlike visual keywords these retain speakers, scope and
+ * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
+function scriptBodyGroups(text: string): string[] {
+  const quantities = motionQuantities(text);
+  const edges = [0, ...[...text.matchAll(/\s+/gu)].filter(gap =>
+    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
+      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), text.length];
+  return edges.slice(1).map((edge, i) => text.slice(edges[i], edge).trim()).filter(Boolean);
+}
+
+function checklistRows(text: string, groups: string[]): string[] {
+  // Explicit step markers delimit whole actions, even when an action contains spaces.
+  const steps = text.split(/\s+(?=(?:[0-9๐-๙]+[.)]|(?:ขั้น(?:ตอน)?|ข้อ)(?:แรก|(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙]+)))\s+)/u);
+  if (steps.length > 1) return steps;
+
+  // A standalone connector introduces the following action, never a step of its own.
+  const rows: string[] = [];
+  for (const group of groups) {
+    if (rows.length && /^(?:และ|แล้ว|จากนั้น|ต่อด้วย|หรือ|จึง)$/u.test(rows[rows.length - 1])) {
+      rows[rows.length - 1] += " " + group;
+    } else {
+      rows.push(group);
+    }
+  }
+  return rows;
+}
 
 /**
  * Deterministic Script-to-Motion-Scene Planner:
@@ -1179,12 +1226,16 @@ export function planMotionSceneForWindow(input: {
   const isFirst = windowIndex === 0;
   const isLast = totalWindows > 1 && windowIndex === totalWindows - 1;
 
-  const extractedPhrases = splitMeaningfulPhrases(text, 4, 26);
-  const hasPriceOrCta = /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
+  // Do not lift a condition, denial or estimate into an asserted standalone label.
+  const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
+  const uncertainPattern = /คร่าว|ประเมินว่า|คาดคะเน|(?:^|\s)ราว|เหมือน|ควร|เป้าหมาย|ขึ้นไป|ลงมา|เป็นอย่าง|อย่างต่ำ|อย่างสูง/iu;
+  const scoped = scopePattern.test(text) || uncertainPattern.test(text);
+  const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
+  const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
   const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text);
-  const reduction = /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
+  const reduction = !scoped && /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
   const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
-  const contrast = /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
+  const contrast = !scoped && /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
   const permits = (id: MotionTemplateId) =>
     !input.allowedTemplateIds?.length || input.allowedTemplateIds.includes(id);
 
@@ -1252,7 +1303,7 @@ export function planMotionSceneForWindow(input: {
   const sampleProps: Partial<MotionSceneProps> = scripted ? {} : entry.defaultProps;
 
   // Detect explicit before -> after contrast in Thai ("เปลี่ยนจาก X ให้เหลือ(แค่)? Y" / "แทนที่จะ X ... Y")
-  const contrastMatch =
+  const contrastMatch = scoped ? null :
     text.match(/(?:เปลี่ยนจาก|จาก)\s*([^\s,]+(?:\s+[^\s,]+)?)\s*(?:ให้เหลือ(?:แค่)?|เหลือ(?:แค่)?|เป็น)\s*([^\s,]+(?:\s+[^\s,]+)?)/u) ??
     text.match(/แทนที่จะ\s*([^,]+?)\s+(?:ลอง|มา|ให้|เปลี่ยนมา)\s*([^,]+)/u);
   const autoBeforeText = contrastMatch?.[1] ? trimPhraseAtWordBoundary(contrastMatch[1], 22) : undefined;
@@ -1262,22 +1313,25 @@ export function planMotionSceneForWindow(input: {
   const cleanHeader = (isFirst || !scripted || input.templateId ? headerSource : "").replace(/^STEP\s*\d+\/\d+\s*[·•-]?\s*/i, "").trim();
   const shortTitle =
     (cleanHeader ? trimPhraseAtWordBoundary(cleanHeader, 24) : "") ||
-    trimPhraseAtWordBoundary(extractedPhrases[0] ?? stripLeadingConjunction(text), 22) ||
+    trimPhraseAtWordBoundary(extractedPhrases[0] ?? text, scoped ? 80 : 22) ||
     sampleProps.title;
 
-  const numUnitMatch = text.match(
-    /(?:\d[\d,.]*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย)\s*(?:วินาทีแรก|วินาที|นาที|ชั่วโมง|ชม\.?|บาท|%|เปอร์เซ็นต์|เท่า|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|วิว|วัน|แอป|คลิก|ซีน|dB|LUFS)/iu,
-  );
-  const numOnlyMatch = text.match(/\d[\d,.]+/);
-  // The badge is a number the script states. It never promises anything on the
-  // customer's behalf ("we will send details in chat") just because a price was mentioned.
-  const extractedBadge = numUnitMatch
-    ? trimPhraseAtWordBoundary(numUnitMatch[0].replace(/\s+/g, " ").trim(), 18)
-    : numOnlyMatch
-      ? numOnlyMatch[0].trim().slice(0, 14)
-      : sampleProps.badgeText;
+  // Keep signs, ranges, decimals and magnitude words together. Unknown units stay
+  // in the sentence instead of turning a fragment into a standalone statistic.
+  // A later independent denial/condition cannot erase an earlier exact value.
+  // A condition before the value still scopes all subsequent clauses.
+  let conditional = false;
+  const metricClause = text.split(/แต่(?!ละ)/u).find(clause => {
+    conditional ||= /ถ้า|หาก|\bif\b/iu.test(clause);
+    return !conditional && !scopePattern.test(clause)
+      && !uncertainPattern.test(clause) && !/หรือ/u.test(clause)
+      && motionQuantities(clause).length > 0;
+  });
+  const extractedBadge = scripted
+    ? (metricClause ? motionQuantities(metricClause)[0]?.[0].trim() : undefined)
+    : sampleProps.badgeText;
 
-  const ctaKeywordMatch =
+  const ctaKeywordMatch = scoped ? null :
     text.match(/(?:คอมเมนต์คำว่า|พิมพ์คำว่า|คำว่า)\s*["'“”]?([A-Za-z0-9ก-๙_-]{2,14})["'“”]?/) ??
     text.match(/(?:พิมพ์|คอมเมนต์)\s*["'“”]?([A-Za-z0-9_-]{2,14})["'“”]?/);
   const ctaKeyword = ctaKeywordMatch ? ctaKeywordMatch[1] : undefined;
@@ -1364,14 +1418,46 @@ export function planMotionSceneForWindow(input: {
   // Directed illustrations read the subtitle as a sentence. Removing ทำไม
   // or แทนที่จะ can turn a question or a rejected action into an instruction.
   // Scripted Bento metrics likewise need the complete scope before drawing a proportion.
-  const cleanSpokenSubtitle = trimPhraseAtWordBoundary((input.brandCi?.direction || (scripted && templateId === "bento.glass-metrics")) ? text : stripLeadingConjunction(text), 46);
+  const cleanSpokenSubtitle = trimPhraseAtWordBoundary(text, scripted ? 120 : 46);
+  const bodyGroups = scripted ? scriptBodyGroups(text) : [];
+  // A generated title must fit its storage role before normalization. Keep the
+  // remaining complete clauses in body rows rather than hard-cutting narration.
+  const kineticContext = extractedBadge && text.endsWith(extractedBadge)
+    ? text.slice(0, -extractedBadge.length).trim() : text;
+  const kineticTitle = kineticContext.length <= 80 ? kineticContext
+    : bodyGroups[0]?.length <= 80 ? bodyGroups[0] : undefined;
+  const kineticDetails = bodyGroups.filter(group => !kineticTitle?.includes(group));
+  // Reported speech has its own boundaries. A question is not an unsafe claim
+  // to discard, and a response exists only when it is present in the script.
+  const reportedSpeech = text.split(/\s+(?=\S*(?:ถามว่า|ตอบว่า|บอกว่า))/u);
+  const chatContext = reportedSpeech.length > 1 && !/(?:ถามว่า|ตอบว่า|บอกว่า)/u.test(reportedSpeech[0])
+    ? reportedSpeech[0] : undefined;
+  const chatBody = reportedSpeech.length > 1
+    ? reportedSpeech.slice(chatContext ? 1 : 0) : scoped ? [text] : bodyGroups;
+  const structuredCopy: Partial<MotionSceneProps> = !scripted ? {}
+    : templateId === "hyperframe.kinetic-stat" && !cleanHeader ? {
+      title: kineticTitle,
+      // An oversized first clause stays in the sentence/subtitle role; it must
+      // not be cut into the title and then repeated as an incomplete body row.
+      items: kineticContext.length > 80 ? (kineticTitle ? kineticDetails : undefined) : items,
+      // A quantity already in a body clause keeps that clause's context.
+      badgeText: kineticContext.length > 80 && extractedBadge && kineticDetails.some(item => item.includes(extractedBadge))
+        ? undefined : extractedBadge,
+    } : templateId === "chat.dm-conversation" || templateId === "chat.notification-stack" ? {
+      title: cleanHeader || chatContext,
+      items: chatBody,
+    } : templateId === "cue.step-checklist" ? {
+      title: cleanHeader || undefined,
+      items: scoped ? [text] : checklistRows(text, bodyGroups),
+    } : {};
   const props = normalizeMotionSceneProps(
     {
       ...(scripted
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
       headerText: stepHeader,
-      title: shortTitle,
+      title: extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
+        && !cleanHeader ? extractedPhrases[0] : shortTitle,
       subtitle:
         cleanSpokenSubtitle ||
         (autoBoardStyle === "terminal-spec"
@@ -1389,7 +1475,8 @@ export function planMotionSceneForWindow(input: {
                     : autoBoardStyle === "contact-sheet-qa"
                       ? "QUALITY CHECKLIST"
                       : sampleProps.subtitle),
-      items,
+      items: /^paper\.(?:headline-highlighter|chronicle-timeline)$/.test(templateId)
+        ? items?.filter(item => item !== (!cleanHeader ? extractedPhrases[0] : shortTitle)) : items,
       leftText,
       rightText,
       badgeText: extractedBadge,
@@ -1397,6 +1484,7 @@ export function planMotionSceneForWindow(input: {
       ...(autoStackLabels ? { stackLabels: [...autoStackLabels] } : {}),
       ...(autoBoardStyle ? { boardStyle: autoBoardStyle } : {}),
       ...(input.mascot ? { mascot: input.mascot } : {}),
+      ...structuredCopy,
       ...(input.propsOverride ?? {}),
     },
     templateId,

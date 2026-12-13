@@ -196,6 +196,27 @@ async function main() {
     },
   });
 
+  await section("Weekly template discovery", async () => {
+    const now = new Date("2026-12-13T03:00:00Z");
+    const third = await prisma.user.create({ data: { name: "Third", email: "third@example.test" } });
+    const fourth = await prisma.user.create({ data: { name: "Fourth", email: "fourth@example.test" } });
+    const uses = [freeUser, proUser, third, fourth].map((u) => u.id);
+    const start = new Date(now.getTime() - 7 * 86400000);
+    const apply = (slug: string, userId: string, appliedStyleAt = now) =>
+      ({ userId, appliedStyleSlug: slug, appliedStyleAt });
+    await prisma.editorProject.createMany({ data: [
+      ...uses.map((id) => apply("leader", id)),
+      ...uses.slice(0, 3).map((id) => apply("second", id, start)),
+      ...uses.slice(0, 2).map((id) => apply("sparse", id)),
+      apply("sparse", freeUser.id), apply("sparse", internalUser.id),
+      apply("sparse", third.id, new Date(start.getTime() - 1)),
+      apply("sparse", fourth.id, new Date(now.getTime() + 1)),
+    ] });
+    const popular = await styleServerMod.listWeeklyPopularStyleSlugs(now);
+    check("Only ranked slugs, deduplicated by creator, excluding team and out-of-window uses",
+      JSON.stringify(popular) === JSON.stringify(["leader", "second"]));
+  });
+
   const wave2Brand = await prisma.brandProfile.create({
     data: {
       id: "wave2-brand",

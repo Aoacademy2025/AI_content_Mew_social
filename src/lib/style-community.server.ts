@@ -1,4 +1,5 @@
 import "server-only";
+import { markMotionCatalogSample } from "@/lib/motion-broll-catalog";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { canUseLogoOverlay, getDefaultBrandPreference } from "@/lib/brand-assets.server";
@@ -32,6 +33,7 @@ import { buildStylePackProjectLookSnapshot, type ProjectLookSnapshot } from "@/l
 import { isActiveStylePackId } from "@/lib/style-pack-catalog";
 import {
   evaluateStyleCommunityItemAccess,
+  isStyleCommunityTeamMember,
   type StyleCommunityViewerContext,
 } from "@/lib/style-community-access";
 import { resolveStyleCommunityViewerContext } from "@/lib/style-community-access.server";
@@ -665,7 +667,7 @@ export async function applyStyleCommunityItemToProject(
           : {};
       existingOverrides[String(windowIndex)] = {
         src: buildMotionBrollUri(snapshot.recipe.motionTemplate.templateId),
-        motionTemplate: snapshot.recipe.motionTemplate,
+        motionTemplate: markMotionCatalogSample(snapshot.recipe.motionTemplate),
         itemSlug: detail.slug,
         version: detail.version,
       };
@@ -1015,4 +1017,24 @@ export async function incrementStyleCommunityUsage(
     data: { usageCount: { increment: 1 } },
   });
   return updated.count > 0;
+}
+
+/** Latest style applied to each project. Count a creator once per style, never expose identities. */
+export async function listWeeklyPopularStyleSlugs(now = new Date()): Promise<string[]> {
+  const uses = await prisma.editorProject.findMany({
+    where: {
+      appliedStyleSlug: { not: null },
+      appliedStyleAt: { gte: new Date(now.getTime() - 7 * 86400000), lte: now },
+    },
+    distinct: ["userId", "appliedStyleSlug"],
+    select: { appliedStyleSlug: true, user: { select: { role: true, email: true } } },
+  });
+  const counts = new Map<string, number>();
+  for (const { appliedStyleSlug: slug, user } of uses) {
+    if (!slug || isStyleCommunityTeamMember(user)) continue;
+    counts.set(slug, (counts.get(slug) ?? 0) + 1);
+  }
+  return [...counts].filter(([, count]) => count >= 3)
+    .sort(([a, left], [b, right]) => right - left || a.localeCompare(b))
+    .map(([slug]) => slug);
 }

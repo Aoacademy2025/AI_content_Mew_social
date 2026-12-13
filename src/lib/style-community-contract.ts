@@ -38,6 +38,7 @@ import {
 import { SFX_MODES, type SfxMode } from "@/lib/transition-sfx";
 import type { GeminiVoiceStyleId } from "@/lib/gemini-voice-styles";
 import { TEMPLATE_TTS_SPEED_BY_PACING, TEMPLATE_VOICE_STYLE_BY_ID } from "@/lib/video-template-apply";
+import { clipEditorialUpgradeFor } from "@/lib/style-community-clip-editorial";
 
 /**
  * Pure domain contract for คลังสไตล์ตัดต่อ (Style Community) — zero I/O.
@@ -631,7 +632,7 @@ export function toPublicStyleCommunitySummary(
     status: asEnumValue(row.status, STYLE_COMMUNITY_STATUSES, "draft"),
     version: row.version,
     thaiTitle: row.thaiTitle,
-    tagline: row.tagline,
+    tagline: clipEditorialUpgradeFor(row)?.tagline ?? row.tagline,
     accessTier: asEnumValue(row.accessTier, STYLE_ACCESS_TIERS, "PRO"),
     resourceBadge,
     resourceBadgeLabel: STYLE_RESOURCE_BADGE_LABELS[resourceBadge],
@@ -680,12 +681,16 @@ export function toPublicStyleCommunityDetail(
     bookmarked: options?.bookmarked,
     access: options?.access,
   });
+  const starter = starterParsed?.success ? starterParsed.data : null;
+  const editorial = clipEditorialUpgradeFor(row);
 
   return {
     ...summary,
     recipe: recipeParsed.data as StyleCommunityRecipe,
     anatomy: anatomyParsed.success ? anatomyParsed.data : [],
-    starterScriptBlueprint: starterParsed?.success ? starterParsed.data : null,
+    starterScriptBlueprint: starter && editorial
+      ? { ...starter, cueNotes: [...new Set([...starter.cueNotes, ...editorial.cueNotes])].slice(0, 8) }
+      : starter,
     constituentSlugs: safeJsonParse<string[]>(row.constituentSlugsJson, []),
     ...(options?.includeInternalMeta === true
       ? {
@@ -767,9 +772,16 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
     ? normalizeValidBrandPalette(brandChannelDefaults?.brandPalette)
     : null;
   const effectivePalette: [string, string, string] = overrideBrandPalette ?? [...recipe.palette];
-  const effectiveSubtitle: SubtitleStylePresetConfig = overrideBrandPalette
-    ? { ...recipe.subtitle, accentColor: overrideBrandPalette[1] }
-    : { ...recipe.subtitle };
+  // Older published recipes kept polish flags only at the recipe root. Carry them to
+  // the editor's subtitle defaults so its smart fallback cannot turn stat cards back on.
+  // Explicit subtitle polish choices (including false) remain authoritative.
+  const effectiveSubtitle: SubtitleStylePresetConfig = {
+    ...recipe.subtitle,
+    highlightKeywords: recipe.subtitle.highlightKeywords ?? recipe.highlightKeywords,
+    statCards: recipe.subtitle.statCards ?? recipe.statCards,
+    sfxMode: recipe.subtitle.sfxMode ?? recipe.sfxMode,
+    ...(overrideBrandPalette ? { accentColor: overrideBrandPalette[1] } : {}),
+  };
 
   const brollSource: "stock" | "automix" | "kie-image" =
     recipe.brollStrategy === "ai_image"

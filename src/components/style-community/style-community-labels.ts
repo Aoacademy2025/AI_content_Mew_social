@@ -14,7 +14,7 @@ export const MODE_TAB_OPTIONS: ReadonlyArray<{
   value: "all_new" | "clip_style" | "motion_insert";
   label: string;
 }> = [
-  { value: "all_new", label: "ทั้งหมด & มาใหม่ 🔥" },
+  { value: "all_new", label: "ทั้งหมด" },
   { value: "clip_style", label: "สไตล์ทั้งคลิป" },
   { value: "motion_insert", label: "โมชัน & อินเสิร์ต" },
 ];
