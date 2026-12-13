@@ -1,5 +1,6 @@
 import { mixFrameColor as mix } from "../lib/motion-frames";
 import type { MotionBrandCi } from "../lib/motion-broll-catalog";
+import { previewMotionSubject, paintPreviewMotion } from "./PreviewMotionArt";
 
 type Direction = MotionBrandCi["direction"];
 
@@ -68,7 +69,9 @@ export function motionAction(direction: Direction, text: string) {
 // A subject can be shown without asserting a result. In particular, a
 // question about drawing with string can show the tools without completing
 // a circle, and the clause after "แต่ไม่มี" must not add an accessory.
-export function motionSubject(direction: Direction, text: string) {
+export function motionSubject(direction: Direction, text: string, context: readonly string[] = []) {
+  const preview = previewMotionSubject(direction, text, context);
+  if (preview) return preview;
   const noun = text.split(/ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ปราศจาก|ไร้|\b(?:no|not|without|never)\b/i)[0];
   if (direction === "illustrated") {
     if (/(?:ฝูง|รัง|ตัว)มด|(?<![หส])มด(?:แดง|ดำ|งาน|เดิน|ขน|ไต่)/.test(noun)) return "ants";
@@ -188,6 +191,14 @@ export function paintAction(
     ctx.fill();
     path(vein, 1.6, 0, 0, 0, -len * 0.78);
     ctx.restore();
+  }
+  if (action === "park-bank" || action === "ac-checklist" || action === "ac-model" || action === "filter-photo"
+    || action === "ac-onset" || action === "cake-market" || action === "cake-pour" || action === "cake-crisp"
+    || action === "cake-serve" || action === "storefront" || action === "store-top" || action === "store-categories"
+    || action === "station-walk" || action === "departure-checklist" || action === "weather-question"
+    || action === "bus-schedule" || action === "umbrella") {
+    paintPreviewMotion(ctx, action, p, colors);
+    return;
   }
   if (action === "open-door" || action === "close-door") {
     const open = action === "open-door" ? phase(0.16, 0.91) : 1 - phase(0.12, 0.74);

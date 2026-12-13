@@ -1089,6 +1089,12 @@ export function ShortVideoComposition({
               <Sequence key={`${i}-${v.src}-${v.startFrame}`} from={seqFrom} durationInFrames={seqDur} layout="none">
                 <MotionBrollScene
                   motionTemplate={v.motionTemplate}
+                  artContext={bgVideos.slice(Math.max(0, i - 3), i + 4).flatMap(clip => {
+                    // Nearby source nouns can clarify an isolated clause. This
+                    // render-only hint never changes authored copy or timing.
+                    const props = clip.motionTemplate?.props;
+                    return props?.copySource === "script" && props.subtitle ? [props.subtitle] : [];
+                  })}
                   backdrop={bgVideos[i].motionBackdrop}
                   fallbackTemplateId={fallbackId}
                   segDurFrames={segDurFrames}

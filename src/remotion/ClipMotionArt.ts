@@ -46,6 +46,7 @@ export function paintClipMotionArt(
   suppressTopHeader = false,
   overFootage = false,
   coveredByCaptions = false,
+  artContext: readonly string[] = [],
 ) {
   const { direction, footage } = brand;
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
@@ -172,7 +173,7 @@ export function paintClipMotionArt(
   const full = props.subtitle?.trim();
   const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
   const automatic = full && labels.every(value => !value || full.includes(value));
-  const action = automatic && (motionAction(direction, full) ?? motionSubject(direction, full));
+  const action = automatic && (motionAction(direction, full) ?? motionSubject(direction, full, artContext));
   // Spoken prices arrive on separate cards. Keep the first amount in view
   // when revealing the second, without inventing a discount or rounding.
   const prices = coveredByCaptions && action === "price" && full?.match(
