@@ -1,3 +1,4 @@
+import { shotPlan, shotHint, shotFit, type ShotPlan } from "@/lib/stock-shot-plan";
 import { budgetStage } from "@/lib/mcp/video-budget-checkpoint";
 import { VideoBudgetHoldError } from "@/lib/mcp/video-budget-admission";
 import { NextResponse } from "next/server";
@@ -334,6 +335,7 @@ function orderCandidateIndices(
   subtitleText: string,
   terms: RelevanceTerms,
   allowNeutral = false,
+  role?: ShotPlan[number],
 ): CandidateFit[] {
   const fits = candidates.map((candidate, index) => ({
     ...scoreCandidate(candidate, keyword, subtitleText, terms),
@@ -347,6 +349,10 @@ function orderCandidateIndices(
       if (b.index === preferredIndex) return 1;
       const scoreDiff = b.score - a.score;
       if (scoreDiff !== 0) return scoreDiff;
+      if (role && a.score > 0) {
+        const direction = shotFit(role, candidates[b.index].title) - shotFit(role, candidates[a.index].title);
+        if (direction) return direction;
+      }
       // #9 HD tiebreak: equal relevance → prefer the sharper clip (long side clamped
       // to 1920 so ≥Full-HD clips rank equally and no provider is systematically favored).
       const resA = clampedLongSide(candidates[a.index]?.width, candidates[a.index]?.height);
@@ -370,8 +376,9 @@ function bestRelevantCandidateIndex(
   keyword: string,
   subtitleText: string,
   terms: RelevanceTerms,
+  role?: ShotPlan[number],
 ): number {
-  return orderCandidateIndices(candidates, -1, keyword, subtitleText, terms, false)[0]?.index ?? -1;
+  return orderCandidateIndices(candidates, -1, keyword, subtitleText, terms, false, role)[0]?.index ?? -1;
 }
 
 // ── Pexels Photos (Auto Mix fallback photo, ใช้ key Pexels เดิม) ──────────
@@ -929,6 +936,7 @@ async function visionRerankCandidates(
   llmKey: string,
   terms: RelevanceTerms,
   preferenceInstruction: string = "",
+  shots: ShotPlan = [],
 ): Promise<number[]> {
   // Pick top-N judgeable candidates per subtitle by the existing soft ranking.
   const perKeyword: { ki: number; entries: { candIdx: number; thumb: string }[] }[] = [];
@@ -936,7 +944,7 @@ async function visionRerankCandidates(
   for (let ki = 0; ki < keywords.length && imageBudget > 0; ki++) {
     const cands = candidatesByKeyword[ki] ?? [];
     if (!cands.length) continue;
-    const order = orderCandidateIndices(cands, -1, keywords[ki] ?? "", subtitleTexts[ki] ?? "", terms, true);
+    const order = orderCandidateIndices(cands, -1, keywords[ki] ?? "", subtitleTexts[ki] ?? "", terms, true, shots[ki]);
     const entries: { candIdx: number; thumb: string }[] = [];
     for (const fit of order) {
       const c = cands[fit.index];
@@ -969,7 +977,7 @@ async function visionRerankCandidates(
       candIdxs.push(ok[i].candIdx);
       labels.push(`${letterOf(i)}=image#${images.length}`);
     }
-    promptGroups.push(`S${group.ki}: subtitle="${(subtitleTexts[group.ki] ?? keywords[group.ki] ?? "").slice(0, 160)}" options: ${labels.join(", ")}`);
+    promptGroups.push(`S${group.ki}: subtitle="${(subtitleTexts[group.ki] ?? keywords[group.ki] ?? "").slice(0, 160)}"${shotHint(shots[group.ki])} options: ${labels.join(", ")}`);
     groupMap.push({ ki: group.ki, candIdxs });
   }
   if (!groupMap.length) return keywords.map(() => -1);
@@ -1027,11 +1035,12 @@ async function llmRankBatch(
   visualDirection?: string,
   terms: RelevanceTerms = { positive: [], avoid: [], fallbackQueries: [], domainLabel: "general" },
   preferenceInstruction: string = "",
+  shots: ShotPlan = [],
 ): Promise<number[]> {
   const lines = keywords.map((kw, ki) => {
     const sub = subtitleTexts[ki] ?? kw;
     const titles = candidateTitles[ki].map((t, i) => `${i}:${t || "untitled"}`).join("|");
-    return `${ki}. subtitle="${sub}" candidates=[${titles}]`;
+    return `${ki}. subtitle="${sub}"${shotHint(shots[ki])} candidates=[${titles}]`;
   });
 
   const directionLine = visualDirection
@@ -1077,9 +1086,10 @@ async function llmRankCandidates(
   visualDirection?: string,
   terms: RelevanceTerms = { positive: [], avoid: [], fallbackQueries: [], domainLabel: "general" },
   preferenceInstruction: string = "",
+  shots: ShotPlan = [],
 ): Promise<number[]> {
   if (keywords.length <= RANK_BATCH_SIZE) {
-    return llmRankBatch(keywords, subtitleTexts, candidateTitles, llmKey, visualDirection, terms, preferenceInstruction);
+    return llmRankBatch(keywords, subtitleTexts, candidateTitles, llmKey, visualDirection, terms, preferenceInstruction, shots);
   }
 
   // Split into chunks and call sequentially to avoid LLM output-length limits
@@ -1091,7 +1101,7 @@ async function llmRankCandidates(
     const chunkTitles = candidateTitles.slice(start, end);
     console.log(`[fetch-stock] LLM ranking chunk ${start}-${end - 1} of ${keywords.length}`);
     try {
-      const chunkResult = await llmRankBatch(chunkKws, chunkSubs, chunkTitles, llmKey, visualDirection, terms, preferenceInstruction);
+      const chunkResult = await llmRankBatch(chunkKws, chunkSubs, chunkTitles, llmKey, visualDirection, terms, preferenceInstruction, shots.slice(start, end));
       for (let i = 0; i < chunkResult.length; i++) {
         results[start + i] = chunkResult[i];
       }
@@ -1161,6 +1171,7 @@ async function handleFetchStock(req: Request) {
     brollRegionPreference,
     brollVisualStyle,
     stockMood: stockMoodRaw,
+    stockNarrativeStyleSlug,
     pipelineRunId,
     draftId,
     styleCommunityWindowOverrides,
@@ -1201,6 +1212,7 @@ async function handleFetchStock(req: Request) {
     brollRegionPreference?: string;
     brollVisualStyle?: string;
     stockMood?: unknown;
+    stockNarrativeStyleSlug?: unknown;
     pipelineRunId?: string;
     draftId?: string;
     styleCommunityWindowOverrides?: unknown;
@@ -3931,6 +3943,13 @@ async function handleFetchStock(req: Request) {
   stockTelemetry.searchPhaseMs = Date.now() - searchPhaseStartedAt;
 
   // ── LLM ranking phase (per-subtitle mode only, 1 batched call) ──
+  // Keep source indices stable across AutoMix gaps and explicit inserts.
+  const shots = fromRenderPipeline && isPerSubtitleMode && Array.isArray(subtitleTexts)
+    && subtitleTexts.length === keywords.length && !useKieImage
+    ? shotPlan(stockNarrativeStyleSlug, subtitleTexts, keywords.flatMap((_, i) =>
+        (!useAutoMix || autoMixActiveVideo.has(i)) && !windowOverrides?.[String(i)] && candidatesByKeyword[i]?.length
+          ? [i] : []))
+    : [];
   const rankingPhaseStartedAt = Date.now();
   let bestIdxByKeyword: number[] = keywords.map(() => -1);
 
@@ -3950,7 +3969,7 @@ async function handleFetchStock(req: Request) {
     if (hasAnyCandidates && !rankReserve.allowed) {
       console.warn(`[fetch-stock] AI text-call ceiling reached — using deterministic relevance ranking instead of LLM`);
       bestIdxByKeyword = candidatesByKeyword.map((cs, i) =>
-        bestRelevantCandidateIndex(cs, keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms),
+        bestRelevantCandidateIndex(cs, keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms, shots[i]),
       );
       stockTelemetry.llmRejectedCount = bestIdxByKeyword.filter((idx) => idx < 0).length;
     } else if (hasAnyCandidates) {
@@ -3960,11 +3979,11 @@ async function handleFetchStock(req: Request) {
       let visionDone = false;
       if (VISION_RERANK_ON) {
         try {
-          const v = await visionRerankCandidates(keywords, subtitleTexts, candidatesByKeyword, llmKey, relTerms, effectivePreferenceInstruction);
+          const v = await visionRerankCandidates(keywords, subtitleTexts, candidatesByKeyword, llmKey, relTerms, effectivePreferenceInstruction, shots);
           const judged = v.filter((idx) => idx >= 0).length;
           if (judged > 0) {
             bestIdxByKeyword = v.map((idx, i) =>
-              idx >= 0 ? idx : bestRelevantCandidateIndex(candidatesByKeyword[i] ?? [], keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms),
+              idx >= 0 ? idx : bestRelevantCandidateIndex(candidatesByKeyword[i] ?? [], keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms, shots[i]),
             );
             stockTelemetry.visionRankingUsed = true;
             visionDone = true;
@@ -3980,13 +3999,13 @@ async function handleFetchStock(req: Request) {
       stockTelemetry.llmRankingUsed = true;
       console.log(`[fetch-stock] LLM ranking ${keywords.length} keywords in 1 call`);
       try {
-        bestIdxByKeyword = await llmRankCandidates(keywords, subtitleTexts, candidateTitles, llmKey, visualDirection, relTerms, effectivePreferenceInstruction);
+        bestIdxByKeyword = await llmRankCandidates(keywords, subtitleTexts, candidateTitles, llmKey, visualDirection, relTerms, effectivePreferenceInstruction, shots);
         console.log(`[fetch-stock] LLM picked indices:`, bestIdxByKeyword);
         stockTelemetry.llmRejectedCount = bestIdxByKeyword.filter((idx) => idx < 0).length;
         if (shouldDistrustRanker(bestIdxByKeyword, RANK_DISTRUST_PCT)) {
           console.warn(`[fetch-stock] LLM ranker rejected >=${RANK_DISTRUST_PCT}% — using deterministic relevance ranking instead`);
           bestIdxByKeyword = candidatesByKeyword.map((cs, i) =>
-            bestRelevantCandidateIndex(cs, keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms),
+            bestRelevantCandidateIndex(cs, keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms, shots[i]),
           );
           stockTelemetry.llmRejectedCount = bestIdxByKeyword.filter((idx) => idx < 0).length;
           stockTelemetry.llmRankingFailed = true;
@@ -3996,7 +4015,7 @@ async function handleFetchStock(req: Request) {
         stockTelemetry.llmRankingFailed = true;
         console.error(`[fetch-stock] LLM ranking failed, falling back to soft relevance pick:`, e);
         bestIdxByKeyword = candidatesByKeyword.map((cs, i) =>
-          bestRelevantCandidateIndex(cs, keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms)
+          bestRelevantCandidateIndex(cs, keywords[i] ?? "", subtitleTexts[i] ?? "", relTerms, shots[i])
         );
         stockTelemetry.llmRejectedCount = bestIdxByKeyword.filter((idx) => idx < 0).length;
       }
@@ -4039,6 +4058,7 @@ async function handleFetchStock(req: Request) {
           subtitleText,
           relTerms,
           false,
+          shots[ki],
         );
         const neutralOrder = orderCandidateIndices(
           candidates,
@@ -4047,6 +4067,7 @@ async function handleFetchStock(req: Request) {
           subtitleText,
           relTerms,
           true,
+          shots[ki],
         );
         stockTelemetry.candidateRejectedCount += Math.max(0, candidates.length - neutralOrder.length);
 
