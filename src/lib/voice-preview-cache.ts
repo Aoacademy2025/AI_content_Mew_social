@@ -1,8 +1,9 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { voicePreviewText } from "./voice-preview-text";
 
-export const VOICE_PREVIEW_TEXT = "สวัสดีครับ นี่คือตัวอย่างเสียงสำหรับวิดีโอของคุณ";
+export const VOICE_PREVIEW_TEXT = voicePreviewText();
 export const MAX_VOICE_PREVIEW_CHARS = 90;
 
 export type VoicePreviewProvider = "gemini" | "elevenlabs";

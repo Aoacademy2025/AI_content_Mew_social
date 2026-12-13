@@ -18,7 +18,7 @@ import { HEYGEN_GEN_FRAMING } from "@/lib/avatar-gen-framing";
 import { ApiKeyModal, detectMissingKeyType, type RequiredKeyType } from "@/components/ui/api-key-modal";
 import { KeyOnboardingWizard } from "@/components/onboarding/KeyOnboardingWizard";
 import { isManagedStockClientEnabled } from "@/lib/managed-stock";
-import { startPlayback } from "@/lib/media-playback";
+import { VoicePreviewButton } from "../video-editor/_components/VoicePreviewButton";
 import { resolveManagedStockActive } from "@/lib/use-me";
 import { QuotaStatus } from "@/components/quota-status";
 import { BackgroundRemovalPanel } from "./_panels/BackgroundRemovalPanel";
@@ -395,7 +395,6 @@ export default function ShortVideoPage() {
   const [keywords, setKeywords] = useState<string[]>([]);
   const [, setScenes] = useState<string[]>([]);
   const [ttsUrl, setTtsUrl] = useState("");
-  const [voicePreviewLoading, setVoicePreviewLoading] = useState(false);
   const [scriptSaving, setScriptSaving] = useState(false);
   const [pipeStockVideos, setPipeStockVideos] = useState<StockVideo[]>([]);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -817,6 +816,13 @@ export default function ShortVideoPage() {
       return String(err.data.error);
     const firstLine = raw.split("\n")[0].slice(0, 200);
     return (firstLine || "เกิดข้อผิดพลาด") + " — กรุณากดรันใหม่อีกครั้ง";
+  }
+
+  function handlePreviewError(data: Record<string, unknown>) {
+    const type = detectMissingKeyType(data);
+    if (!type) return false;
+    setMissingKey({ type, retryStep: "tts" });
+    return true;
   }
 
   /** Returns true if the error is a missing-key error and opens the modal. */
@@ -2885,33 +2891,14 @@ export default function ShortVideoPage() {
                       />
                       <div className="rounded-lg px-3 py-2.5 flex items-center gap-3" style={{ background: "hsl(190 100% 50% / 0.05)", border: "1px solid hsl(190 100% 50% / 0.15)" }}>
                         <Mic className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-                        <p className="text-[11px] text-white/40 font-mono flex-1">{voiceId || "— ยังไม่ได้ใส่ Voice ID"}</p>
-                        <button
-                          disabled={!voiceId.trim() || voicePreviewLoading}
-                          onClick={async () => {
-                            setVoicePreviewLoading(true);
-                            try {
-                              const res = await fetch("/api/videos/tts", {
-                                method: "POST",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ text: "สวัสดีครับ นี่คือตัวอย่างเสียง", voiceId }),
-                              });
-                              const data = await res.json();
-                              if (res.ok) {
-                                const url = data.voiceUrl ?? data.url ?? data.audioUrl;
-                                if (url) void startPlayback(new Audio(url.startsWith("http") ? url : `${window.location.origin}${url}`));
-                              } else {
-                                const keyType = detectMissingKeyType(data);
-                                if (keyType) { setMissingKey({ type: keyType, retryStep: "tts" }); }
-                                else toast.error(data.error ?? "Preview voice ไม่สำเร็จ");
-                              }
-                            } catch { toast.error("Preview voice ไม่สำเร็จ"); }
-                            finally { setVoicePreviewLoading(false); }
-                          }}
-                          className="flex items-center gap-1 text-[9px] font-bold text-cyan-400/70 hover:text-cyan-300 disabled:opacity-30 transition-colors shrink-0">
-                          {voicePreviewLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                          Preview
-                        </button>
+                        <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-white/40">{voiceId || "— ยังไม่ได้ใส่ Voice ID"}</p>
+                        <VoicePreviewButton
+                          provider="elevenlabs"
+                          voiceId={voiceId}
+                          geminiVoiceName={geminiVoiceName}
+                          onRequestError={handlePreviewError}
+                          className="mt-0 w-auto shrink-0 text-cyan-300"
+                        />
                       </div>
                     </>
                   )}
@@ -2960,32 +2947,14 @@ export default function ShortVideoPage() {
                               <p className="text-[11px] font-bold text-white/70">{v.label}</p>
                               <p className="text-[9px] text-white/30">{v.gender} · {v.style}</p>
                             </div>
-                            <button
-                              disabled={voicePreviewLoading}
-                              onClick={async () => {
-                                setVoicePreviewLoading(true);
-                                try {
-                                  const res = await fetch("/api/videos/tts-gemini", {
-                                    method: "POST",
-                                    headers: { "Content-Type": "application/json" },
-                                    body: JSON.stringify({ text: "สวัสดีครับ นี่คือตัวอย่างเสียง", voiceName: resolveGeminiVoiceId(geminiVoiceName), ...(geminiVoiceStyle !== "neutral" ? { style: geminiVoiceStyle } : {}) }),
-                                  });
-                                  const data = await res.json();
-                                  if (res.ok) {
-                                    const url = data.voiceUrl;
-                                    if (url) void startPlayback(new Audio(url.startsWith("http") ? url : `${window.location.origin}${url}`));
-                                  } else {
-                                    const keyType = detectMissingKeyType(data);
-                                    if (keyType) { setMissingKey({ type: keyType, retryStep: "tts" }); }
-                                    else toast.error(data.error ?? "Preview voice ไม่สำเร็จ");
-                                  }
-                                } catch { toast.error("Preview voice ไม่สำเร็จ"); }
-                                finally { setVoicePreviewLoading(false); }
-                              }}
-                              className="flex items-center gap-1 text-[9px] font-bold text-cyan-400/70 hover:text-cyan-300 disabled:opacity-30 transition-colors shrink-0">
-                              {voicePreviewLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                              Preview
-                            </button>
+                            <VoicePreviewButton
+                              provider="gemini"
+                              voiceId={voiceId}
+                              geminiVoiceName={v.id}
+                              geminiVoiceStyle={geminiVoiceStyle}
+                              onRequestError={handlePreviewError}
+                              className="mt-0 w-auto shrink-0 text-cyan-300"
+                            />
                           </div>
                         );
                       })()}
