@@ -162,6 +162,7 @@ import {
 import { stylePackSnapshotOf, type StylePackSnapshot } from "@/lib/style-pack-snapshot";
 import {
   appliedClipStylePaletteFromJson,
+  parseAppliedStyleSnapshot,
   appliedClipStyleRenderFacetsFromJson,
 } from "@/lib/style-community-contract";
 import { isBrollTransition } from "@/lib/broll-window-style";
@@ -1416,17 +1417,19 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // Motion scenes take the applied clip style's colours. An MCP job already sends them as
     // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
     // apply time. Fail-open: no palette only means the theme's own colours.
-    const motionPalette: string[] | undefined = input.brandPalette?.length
+    const motionSnapshot = job.projectId && (motionThemeId || !input.brandPalette?.length)
+      ? await prisma.editorProject.findFirst({
+          where: { id: job.projectId, userId },
+          select: { appliedStyleSnapshotJson: true },
+        }).then(project => project?.appliedStyleSnapshotJson).catch(() => undefined)
+      : undefined;
+    const motionPalette = input.brandPalette?.length
       ? input.brandPalette
-      : job.projectId
-        ? await prisma.editorProject
-            .findFirst({
-              where: { id: job.projectId, userId },
-              select: { appliedStyleSnapshotJson: true },
-            })
-            .then((project) => appliedClipStylePaletteFromJson(project?.appliedStyleSnapshotJson) ?? undefined)
-            .catch(() => undefined)
-        : undefined;
+      : appliedClipStylePaletteFromJson(motionSnapshot) ?? undefined;
+    const motionRecipe = motionThemeId ? parseAppliedStyleSnapshot(motionSnapshot)?.recipe : undefined;
+    const motionLayouts = motionRecipe?.kind === "clip_style" && motionRecipe.brollStrategy === "motion_heavy"
+      ? motionRecipe.featuredMotionTemplateIds
+      : undefined;
     const brollDisabled = input.stockSource === "none" || Boolean(motionThemeId);
     const persistedNarrationPlan = typeof input.script === "string"
       ? parseNarrationPlan(input.narrationPlan, input.script)
@@ -2934,6 +2937,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             const winText = upWindows[idx]?.text ?? String(seg.keyword ?? "");
             const planned = planMotionSceneForWindow({
               themeId: motionThemeId,
+              allowedTemplateIds: motionLayouts,
               windowIndex: idx,
               totalWindows: arr.length,
               spokenText: winText,
@@ -3971,6 +3975,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           const winText = aligned.windows[idx]?.text ?? captions[idx]?.text ?? String(seg.keyword ?? "");
           const planned = planMotionSceneForWindow({
             themeId: motionThemeId,
+            allowedTemplateIds: motionLayouts,
             windowIndex: idx,
             totalWindows: arr.length,
             spokenText: winText,
