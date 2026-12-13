@@ -8,9 +8,9 @@ type Event = {
   value?: number | null;
   properties?: Record<string, unknown> | string | null;
 };
-type Stage = "queue" | "tts" | "alignment" | "brollFetch" | "brollProcessing" | "renderRequest" | "render" | "upload";
+type Stage = "queue" | "tts" | "alignmentRemote" | "alignmentAcoustic" | "brollFetch" | "brollProcessing" | "renderRequest" | "render" | "upload";
 type StageSummary = { samples: number; unknown: number; medianMs: number | null; p95Ms: number | null };
-const STAGES: readonly Stage[] = ["queue", "tts", "alignment", "brollFetch", "brollProcessing", "renderRequest", "render", "upload"];
+const STAGES: readonly Stage[] = ["queue", "tts", "alignmentRemote", "alignmentAcoustic", "brollFetch", "brollProcessing", "renderRequest", "render", "upload"];
 
 function props(event: Event): Record<string, unknown> {
   if (typeof event.properties === "string") {
@@ -23,6 +23,12 @@ function props(event: Event): Record<string, unknown> {
 }
 function validMs(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+}
+// Repeated fields are corroboration only when every supplied value agrees. Missing
+// fields are allowed; malformed values (including null) never become measured zero.
+function consistentMs(values: unknown[]): number | null {
+  const supplied = values.filter((value) => value !== undefined);
+  return supplied.length > 0 && supplied.every((value) => value === supplied[0]) ? validMs(supplied[0]) : null;
 }
 function summarize(samples: number[], total: number): StageSummary {
   const ordered = [...samples].sort((a, b) => a - b);
@@ -39,8 +45,8 @@ export function aggregateClipStageTimings(input: { runs: Run[]; events: Event[] 
   stages: Record<Stage, StageSummary>;
   note: string;
 } {
-  // The worker's renderRequest contains the server render and queue wait. Alignment is
-  // inside captions. These are diagnostic slices; summing their medians would double-count.
+  // The worker's renderRequest contains the server render and queue wait. Remote and
+  // acoustic alignment can run concurrently inside captions; never combine their durations.
   const uniqueRuns = new Map<string, Run>();
   for (const run of input.runs) {
     if (!run.pipelineRunId) continue;
@@ -49,6 +55,10 @@ export function aggregateClipStageTimings(input: { runs: Run[]; events: Event[] 
       pipelineRunId: run.pipelineRunId,
       renderJobIds: [...new Set([...(prior?.renderJobIds ?? []), ...run.renderJobIds])],
     });
+  }
+  const renderOwners = new Map<string, number>();
+  for (const run of uniqueRuns.values()) {
+    for (const id of run.renderJobIds) renderOwners.set(id, (renderOwners.get(id) ?? 0) + 1);
   }
   const samples = Object.fromEntries(STAGES.map((stage) => [stage, [] as number[]])) as Record<Stage, number[]>;
   const serverEvents = input.events.filter((event) => event.source === "server");
@@ -65,27 +75,36 @@ export function aggregateClipStageTimings(input: { runs: Run[]; events: Event[] 
     const tts = worker("tts");
     const brollFetch = worker("fetchStock");
     const renderRequest = worker("render");
-    const alignment = matches(
-      (event, p) => event.name === "subtitle_acoustic_done" &&
-        (p.pipelineRunId === run.pipelineRunId || `mcp_${p.jobId}` === run.pipelineRunId),
-      (event) => event.value ?? event.durationMs,
+    const alignment = (name: string) => matches(
+      (event, p) => event.name === name &&
+        (p.pipelineRunId === run.pipelineRunId || (typeof p.jobId === "string" && `mcp_${p.jobId}` === run.pipelineRunId)) &&
+        (p.pipelineRunId === undefined || p.pipelineRunId === run.pipelineRunId) &&
+        (p.jobId === undefined || (typeof p.jobId === "string" && `mcp_${p.jobId}` === run.pipelineRunId)),
+      // Persisted telemetry columns are nullable; an unused column is not conflicting evidence.
+      (event, p) => consistentMs([event.value ?? undefined, event.durationMs ?? undefined, p.durationMs]),
     );
-    const onlyRenderId = run.renderJobIds.length === 1 ? run.renderJobIds[0] : null;
-    const queue = onlyRenderId ? matches(
-      (event, p) => event.name === "render_server_started" && p.jobId === onlyRenderId,
-      (_event, p) => p.renderQueueWaitMs,
-    ) : null;
+    const alignmentRemote = alignment("subtitle_verification_done");
+    const alignmentAcoustic = alignment("subtitle_acoustic_done");
+    const onlyRenderId = run.renderJobIds.length === 1 && renderOwners.get(run.renderJobIds[0]!) === 1
+      ? run.renderJobIds[0] : null;
+    const queueEvents = onlyRenderId ? serverEvents.filter((event) =>
+      (event.name === "render_server_started" || event.name === "render_server_done") && props(event).jobId === onlyRenderId,
+    ) : [];
+    // At most one start and one completion can corroborate the same queue duration.
+    // Repeated event types could be retries; a missing field may fall back, a conflict may not.
+    const queue = new Set(queueEvents.map((event) => event.name)).size === queueEvents.length
+      ? consistentMs(queueEvents.map((event) => props(event).renderQueueWaitMs)) : null;
     const render = onlyRenderId ? matches(
       (event, p) => event.name === "render_server_done" && p.jobId === onlyRenderId,
       (event) => event.durationMs,
     ) : null;
-    for (const [stage, ms] of Object.entries({ tts, alignment, brollFetch, renderRequest, queue, render }) as Array<[Stage, number | null]>) {
+    for (const [stage, ms] of Object.entries({ tts, alignmentRemote, alignmentAcoustic, brollFetch, renderRequest, queue, render }) as Array<[Stage, number | null]>) {
       if (ms !== null) samples[stage].push(ms);
     }
   }
   return {
     runs: uniqueRuns.size,
     stages: Object.fromEntries(STAGES.map((stage) => [stage, summarize(samples[stage], uniqueRuns.size)])) as Record<Stage, StageSummary>,
-    note: "Stages are not additive: alignment is within captions; render and queue may be within renderRequest. fetchStock can include B-roll processing; processing and upload lack standalone server timings and remain unknown.",
+    note: "Stages are not additive: alignmentRemote (verification) and alignmentAcoustic are separate potentially concurrent attempts within captions, not combined wall time; render and queue may be within renderRequest. fetchStock can include B-roll processing; processing and upload lack standalone server timings and remain unknown.",
   };
 }

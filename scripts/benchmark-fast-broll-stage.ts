@@ -52,13 +52,15 @@ try {
     fs.copyFileSync(clip, file);
     return file;
   });
-  const cfg = {
+  const cfg: ShortVideoConfig = {
     durationInFrames: windows * 60,
     voiceFile: voice,
-    sfxMode: "off",
+    voiceVolume: 1,
+    keywordPopups: [],
+    sfxMode: "none",
     brollTransition: "cut",
     bgVideos: sources.map((src, i) => ({ src, start: i * 2, end: (i + 1) * 2, transition: "cut", brollEnabled: !sparse || i < 2 })),
-  } as ShortVideoConfig;
+  };
   const runs = [];
   for (let i = 0; i < repetitions; i += 1) {
     fs.rmSync(cacheDir, { recursive: true, force: true });
@@ -112,7 +114,7 @@ try {
   const summary = {
     parameters: { windows, activeWindows: sparse ? 2 : windows, secondsPerWindow: 2, width: 1080, height: 1920, fps: 30, coldCache: true, repetitions },
     wallMs: runs.map((r) => r.wallMs),
-    medianMs: times[Math.floor(times.length / 2)],
+    medianMs: (times[Math.floor((times.length - 1) / 2)] + times[Math.floor(times.length / 2)]) / 2,
     tailMs: times[times.length - 1],
     stageTimingsMs: runs.map((r) => r.stageTimingsMs ?? null),
     encodedBackdrops: runs.map((r) => r.encodedBackdrops),
