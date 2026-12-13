@@ -633,6 +633,161 @@ export function paintMotionBrollCanvas(
     ctx.restore();
   };
 
+  // Scripted scenes share the same safe stage on desktop, phone and export.
+  // Keep the authored catalog layouts intact. A headline can hide the chrome,
+  // never the actual subject. All positions use 540 × 960 design units.
+  const paper = config.themeId === "doodle-explainer";
+  const glass = config.themeId === "apple-bento-glass";
+  if (fromScript && (
+    (paper && ["hook-character", "step-checklist", "flow-diagram", "three-cards-progression"].includes(entry.archetypeId))
+    || config.templateId === "bento.feature-matrix" || config.templateId === "bento.glass-metrics"
+  )) {
+    const ink = paper ? "#17202D" : "#F8FAFC";
+    const key = (value: string) => cleanDisplayString(value).replace(/\s/gu, "");
+    const seen = new Set<string>();
+    const unique = (value?: string) => {
+      if (!value || !key(value) || seen.has(key(value))) return "";
+      seen.add(key(value));
+      return value;
+    };
+    // One headline, one reading order. A longer spoken sentence already
+    // represented by its phrases remains in the independent subtitle track.
+    const title = unique(props.title || props.subtitle || props.items?.[0] || props.headerText);
+    const facts = (props.items ?? []).map(unique).filter(Boolean);
+    const subtitle = props.subtitle ?? "";
+    // Frame a single verbatim metric. A complete, ungraduated ring is ornamental.
+    // Never split a range, strip a sign or displace independently authored details.
+    const value = props.badgeText?.trim();
+    if (config.templateId === "bento.glass-metrics" && value && /\d/.test(value) && subtitle.includes(value)) {
+      const at = subtitle.indexOf(value);
+      const prefix = subtitle.slice(0, at).trim();
+      const suffix = subtitle.slice(at + value.length).trim();
+      if (prefix && prefix.length <= 24 && suffix.length <= 18 && value.length <= 12
+          && !/[\d๐-๙]/.test(prefix + suffix) && !/[+−–—.,/-]$/.test(prefix)
+          && (!suffix || /^\s/.test(subtitle.slice(at + value.length)))
+          && [title, ...facts, props.leftText, props.rightText].every(line => !line || subtitle.includes(line))) {
+        const cy = suppressTopHeader ? 490 : 413;
+        const enter = easeOutCubic(clamp01(p / .26));
+        const rim = ctx.createLinearGradient(160, cy + 96, 380, cy - 96);
+        rim.addColorStop(0, brand.primaryColor);
+        rim.addColorStop(1, brand.accentColor);
+        ctx.textBaseline = "middle";
+        drawWrappedText(ctx, prefix, 270, cy - 170, 424, 36, 700, font, "center", ink, 2);
+        ctx.beginPath();
+        ctx.font = `800 54px ${font}`;
+        const halfWidth = Math.min(208, Math.max(111, ctx.measureText(value).width / 2 + 23));
+        const radius = 111 - 8 * (1 - enter);
+        ctx.roundRect(270 - halfWidth, cy - radius, halfWidth * 2, radius * 2, radius);
+        ctx.fillStyle = hexToRgba(brand.primaryColor, .1);
+        ctx.fill();
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 9;
+        ctx.stroke();
+        drawWrappedText(ctx, value, 270, cy + (1 - enter) * 12, halfWidth * 2 - 34, 54, 800, font, "center", ink, 1);
+        if (suffix) {
+          drawCard(66, cy + 138, 408, 64, hexToRgba(brand.primaryColor, .19), 32, hexToRgba(brand.accentColor, .45), 2);
+          drawWrappedText(ctx, suffix, 270, cy + 170, 356, 30, 600, font, "center", ink, 1);
+        }
+        ctx.restore();
+        return;
+      }
+    }
+
+    // Phrase extraction may have stripped a conjunction from an alternative.
+    // Restore it only when the two rows exactly account for the sentence.
+    if (glass && facts.length === 1 && subtitle.startsWith(title) && subtitle.endsWith(facts[0])) {
+      const join = subtitle.slice(title.length, -facts[0].length).trim();
+      if (/^(หรือ|ส่วน|และ|แต่|แทนที่จะ)$/.test(join)) facts[0] = subtitle.slice(title.length).trim();
+    }
+    const titleIsExcerpt = subtitle && key(subtitle).startsWith(key(title)) && !facts.length;
+    const lead = titleIsExcerpt ? subtitle : title;
+    if (!facts.length && !titleIsExcerpt && subtitle && !key(lead).includes(key(subtitle))) {
+      const line = unique(subtitle);
+      if (line) facts.push(line);
+    }
+    const badge = props.badgeText && ![lead, ...facts].some(line => key(line).includes(key(props.badgeText!)))
+      ? props.badgeText : "";
+    const top = suppressTopHeader ? 296 : 206;
+    const reveal = (at: number) => easeOutCubic(clamp01((p - at) / .14));
+    const titleY = top + 22 + (1 - reveal(0)) * 14;
+    const titleWidth = 424;
+    const headingSize = facts.length || badge ? 36 : 40;
+    const maxLines = wrapCanvasTextLines(ctx, lead, titleWidth, headingSize, 800, font, 3).lines.length > 2 ? 3 : 2;
+    const titleLayout = wrapCanvasTextLines(ctx, lead, titleWidth, headingSize, 800, font, maxLines);
+    const titleHeight = Math.max(1, titleLayout.lines.length) * titleLayout.fontSize * 1.32;
+    const center = titleY + titleHeight / 2;
+    if (paper) {
+      drawCard(34, titleY - 28, 472, titleHeight + 52, "#FFFCF4", 22, ink, 4);
+      // A small piece of paper tape rather than another headline or badge.
+      ctx.save();
+      ctx.translate(270, titleY - 29);
+      ctx.rotate(-.045);
+      ctx.fillStyle = "#FFDA64";
+      ctx.fillRect(-57, -10, 114, 22);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = brand.accentColor;
+      ctx.fillRect(58, titleY - 24, 78 * reveal(0), 6);
+    }
+    drawWrappedText(ctx, lead, paper ? 270 : 58, center + 7, titleWidth, headingSize, 800, font,
+      paper ? "center" : "left", ink, maxLines, 1.32);
+    const start = titleY + titleHeight + 54;
+    const bottom = 672;
+    // A standalone unit left behind by phrase extraction is already in the badge.
+    const unit = badge.replace(/^[\d,.\s]+/, "").trim();
+    const rows = [...(badge ? [badge] : []), ...facts.filter(line => !unit || key(line) !== key(unit))];
+    const count = Math.min(3, rows.length);
+    // Four or more details use successive pages instead of smaller text.
+    const pages = Math.ceil(rows.length / Math.max(1, count));
+    const page = Math.min(Math.max(0, pages - 1), Math.floor(p * pages));
+    const slots = rows.slice(page * count, page * count + count);
+    const mascot = paper && slots.length <= 2 && start < 540;
+    const left = mascot ? 180 : 46;
+    const width = 540 - left - 46;
+    const step = Math.min(110, (bottom - start) / Math.max(1, slots.length));
+    if (mascot) {
+      const walk = clamp01(p / .26);
+      const x = slots.length ? 92 : 244;
+      drawStickman(x + 24 * easeOutCubic(walk), Math.max(542, start + 48),
+        Math.min(.87, (678 - Math.max(542, start + 48)) / 140), walk, false, p > .18 ? (slots.length ? "right" : "up") : "none");
+    }
+    if (glass && !rows.length) {
+      // Empty metric slots are decorative lines, never invented chart data.
+      ctx.strokeStyle = hexToRgba(brand.accentColor, .55);
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        ctx.moveTo(58, start + 80 + i * 18);
+        ctx.bezierCurveTo(192, start - 65 + i * 38, 354, start + 180 - i * 24, 482, start + 8 + i * 18);
+        ctx.stroke();
+      }
+    }
+    slots.forEach((line, i) => {
+      const enter = reveal(page / pages + .09 + i * .09);
+      if (!enter) return;
+      const y = start + step * (i + .5);
+      const metric = line === badge && glass;
+      ctx.save();
+      ctx.globalAlpha = enter;
+      ctx.translate(0, (1 - enter) * 14);
+      if (paper) {
+        drawCard(left, y - step / 2 + 6, width, step - 12, i === 0 ? "#FFDF75" : "#FFFFFF", 14, ink, 3);
+      } else {
+        ctx.fillStyle = hexToRgba(brand.primaryColor, .17);
+        ctx.beginPath();
+        ctx.roundRect(left, y - step / 2 + 5, width, step - 10, 18);
+        ctx.fill();
+        ctx.fillStyle = brand.accentColor;
+        ctx.fillRect(left + 15, y - 11, 4, 22);
+      }
+      drawWrappedText(ctx, line, left + (paper ? 18 : 32), y + 7, width - (paper ? 36 : 50),
+        metric ? 44 : 28, metric ? 800 : 600, font, "left", ink, 2, 1.22);
+      ctx.restore();
+    });
+    ctx.restore();
+    return;
+  }
+
   // ── THEME A: CUE STEP BOARD & HYPERFRAME KINETIC (Ref 2 Studio Presenter + Open Visual Stage) ──
   if (config.themeId === "cue-step-board" || config.themeId === "hyperframe-kinetic") {
     const requestedBoard: CueBoardStyle =
