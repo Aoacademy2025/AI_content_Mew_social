@@ -1,4 +1,5 @@
 import "server-only";
+import { markMotionCatalogSample } from "@/lib/motion-broll-catalog";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { canUseLogoOverlay, getDefaultBrandPreference } from "@/lib/brand-assets.server";
@@ -665,7 +666,7 @@ export async function applyStyleCommunityItemToProject(
           : {};
       existingOverrides[String(windowIndex)] = {
         src: buildMotionBrollUri(snapshot.recipe.motionTemplate.templateId),
-        motionTemplate: snapshot.recipe.motionTemplate,
+        motionTemplate: markMotionCatalogSample(snapshot.recipe.motionTemplate),
         itemSlug: detail.slug,
         version: detail.version,
       };

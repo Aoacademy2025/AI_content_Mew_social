@@ -174,6 +174,8 @@ export type MotionTemplateConfig = {
    * the preview is rendered before the headline is laid over it.
    */
   suppressTopHeader?: boolean;
+  /** Frozen published copy at apply time; compare per field to preserve later edits. */
+  catalogSample?: MotionSceneProps;
 };
 
 export type MotionThemeCatalogEntry = {
@@ -966,12 +968,32 @@ export function motionCopyIsCatalogSample(config: MotionTemplateConfig): boolean
   if (config.copySource === "script" || config.props?.copySource === "script") return false;
   const shown = normalizeMotionSceneProps(config, config.templateId);
   const sample = normalizeMotionSceneProps(
-    motionTemplateEntry(config.templateId).defaultProps,
+    config.catalogSample ?? motionTemplateEntry(config.templateId).defaultProps,
     config.templateId,
   );
   return MOTION_COPY_FIELDS.every(
     (field) => JSON.stringify(shown[field] ?? null) === JSON.stringify(sample[field] ?? null),
   );
+}
+
+/** Freeze the published example before the editor can change individual fields. */
+export function markMotionCatalogSample(config: MotionTemplateConfig): MotionTemplateConfig {
+  return { ...config, catalogSample: normalizeMotionSceneProps(config, config.templateId) };
+}
+
+/** Replace untouched example fields while retaining every authored field and visual setting. */
+export function fillMotionCatalogCopy(config: MotionTemplateConfig, planned: MotionTemplateConfig): MotionTemplateConfig {
+  if (config.copySource === "script" || config.props?.copySource === "script") return config;
+  const shown = normalizeMotionSceneProps(config, config.templateId);
+  const sample = normalizeMotionSceneProps(config.catalogSample ?? motionTemplateEntry(config.templateId).defaultProps, config.templateId);
+  const props = { ...shown, copySource: "script" as const };
+  for (const field of MOTION_COPY_FIELDS) {
+    if (JSON.stringify(shown[field] ?? null) === JSON.stringify(sample[field] ?? null)) {
+      // Assignment through a record keeps the union of string and string-array fields intact.
+      (props as Record<string, unknown>)[field] = planned.props?.[field];
+    }
+  }
+  return { ...config, ...props, props };
 }
 
 /**
@@ -1017,6 +1039,8 @@ export function normalizeMotionTemplateConfig(
     props,
     ...props,
     ...(obj.suppressTopHeader === true ? { suppressTopHeader: true } : {}),
+    ...(obj.catalogSample && typeof obj.catalogSample === "object"
+      ? { catalogSample: normalizeMotionSceneProps(obj.catalogSample, entry.id) } : {}),
   };
 }
 
@@ -1179,12 +1203,14 @@ export function planMotionSceneForWindow(input: {
   const isFirst = windowIndex === 0;
   const isLast = totalWindows > 1 && windowIndex === totalWindows - 1;
 
-  const extractedPhrases = splitMeaningfulPhrases(text, 4, 26);
-  const hasPriceOrCta = /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
+  // Do not lift a condition, denial or estimate into an asserted standalone label.
+  const scoped = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|ประมาณ|เกือบ|อย่างน้อย|ไม่เกิน|ไหม|หรือ|[?？]|\b(?:not|never|if|may|might)\b/iu.test(text);
+  const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
+  const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
   const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text);
-  const reduction = /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
+  const reduction = !scoped && /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
   const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
-  const contrast = /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
+  const contrast = !scoped && /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
   const permits = (id: MotionTemplateId) =>
     !input.allowedTemplateIds?.length || input.allowedTemplateIds.includes(id);
 
@@ -1252,7 +1278,7 @@ export function planMotionSceneForWindow(input: {
   const sampleProps: Partial<MotionSceneProps> = scripted ? {} : entry.defaultProps;
 
   // Detect explicit before -> after contrast in Thai ("เปลี่ยนจาก X ให้เหลือ(แค่)? Y" / "แทนที่จะ X ... Y")
-  const contrastMatch =
+  const contrastMatch = scoped ? null :
     text.match(/(?:เปลี่ยนจาก|จาก)\s*([^\s,]+(?:\s+[^\s,]+)?)\s*(?:ให้เหลือ(?:แค่)?|เหลือ(?:แค่)?|เป็น)\s*([^\s,]+(?:\s+[^\s,]+)?)/u) ??
     text.match(/แทนที่จะ\s*([^,]+?)\s+(?:ลอง|มา|ให้|เปลี่ยนมา)\s*([^,]+)/u);
   const autoBeforeText = contrastMatch?.[1] ? trimPhraseAtWordBoundary(contrastMatch[1], 22) : undefined;
@@ -1262,22 +1288,19 @@ export function planMotionSceneForWindow(input: {
   const cleanHeader = (isFirst || !scripted || input.templateId ? headerSource : "").replace(/^STEP\s*\d+\/\d+\s*[·•-]?\s*/i, "").trim();
   const shortTitle =
     (cleanHeader ? trimPhraseAtWordBoundary(cleanHeader, 24) : "") ||
-    trimPhraseAtWordBoundary(extractedPhrases[0] ?? stripLeadingConjunction(text), 22) ||
+    trimPhraseAtWordBoundary(extractedPhrases[0] ?? text, scoped ? 80 : 22) ||
     sampleProps.title;
 
+  // Keep signs, ranges, decimals and magnitude words together. Unknown units stay
+  // in the sentence instead of turning a fragment into a standalone statistic.
   const numUnitMatch = text.match(
-    /(?:\d[\d,.]*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย)\s*(?:วินาทีแรก|วินาที|นาที|ชั่วโมง|ชม\.?|บาท|%|เปอร์เซ็นต์|เท่า|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|วิว|วัน|แอป|คลิก|ซีน|dB|LUFS)/iu,
+    /[+−-]?(?:\d[\d,]*(?:\.\d+)?|(?:ศูนย์|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ยี่|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+)(?:\s*(?:[-–—]|ถึง)\s*[+−-]?\d[\d,]*(?:\.\d+)?)?\s*(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:วินาทีแรก|วินาที|นาที|ชั่วโมง|ชม\.?|บาท|%|เปอร์เซ็นต์|เท่า|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|หน้า|วิว|วัน|แอป|คลิก|ซีน|องศา|dB|LUFS)/iu,
   );
-  const numOnlyMatch = text.match(/\d[\d,.]+/);
-  // The badge is a number the script states. It never promises anything on the
-  // customer's behalf ("we will send details in chat") just because a price was mentioned.
-  const extractedBadge = numUnitMatch
-    ? trimPhraseAtWordBoundary(numUnitMatch[0].replace(/\s+/g, " ").trim(), 18)
-    : numOnlyMatch
-      ? numOnlyMatch[0].trim().slice(0, 14)
-      : sampleProps.badgeText;
+  const extractedBadge = scripted
+    ? (!scoped && numUnitMatch ? numUnitMatch[0].trim() : undefined)
+    : sampleProps.badgeText;
 
-  const ctaKeywordMatch =
+  const ctaKeywordMatch = scoped ? null :
     text.match(/(?:คอมเมนต์คำว่า|พิมพ์คำว่า|คำว่า)\s*["'“”]?([A-Za-z0-9ก-๙_-]{2,14})["'“”]?/) ??
     text.match(/(?:พิมพ์|คอมเมนต์)\s*["'“”]?([A-Za-z0-9_-]{2,14})["'“”]?/);
   const ctaKeyword = ctaKeywordMatch ? ctaKeywordMatch[1] : undefined;
@@ -1364,7 +1387,7 @@ export function planMotionSceneForWindow(input: {
   // Directed illustrations read the subtitle as a sentence. Removing ทำไม
   // or แทนที่จะ can turn a question or a rejected action into an instruction.
   // Scripted Bento metrics likewise need the complete scope before drawing a proportion.
-  const cleanSpokenSubtitle = trimPhraseAtWordBoundary((input.brandCi?.direction || (scripted && templateId === "bento.glass-metrics")) ? text : stripLeadingConjunction(text), 46);
+  const cleanSpokenSubtitle = trimPhraseAtWordBoundary(text, scripted ? 120 : 46);
   const props = normalizeMotionSceneProps(
     {
       ...(scripted

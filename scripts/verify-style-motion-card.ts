@@ -391,9 +391,9 @@ console.log("\n6. An insert the customer picked is written from the script too")
     explicitOverrides: { "3": edited },
   });
   check(
-    "a card the customer typed into is left exactly as typed",
+    "authored copy survives while untouched example fields are script-filled",
     keptAsTyped?.["3"]?.motionTemplate.title === "โปรเปิดร้านใหม่ของเรา"
-      && keptAsTyped["3"]!.motionTemplate.copySource === undefined,
+      && keptAsTyped["3"]!.motionTemplate.copySource === "script",
     JSON.stringify(keptAsTyped?.["3"]?.motionTemplate),
   );
 

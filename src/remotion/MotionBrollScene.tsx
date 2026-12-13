@@ -647,6 +647,29 @@ export function paintMotionBrollCanvas(
     ctx.restore();
   };
 
+  if (fromScript && (config.templateId === "bento.pricing-verdict"
+      || config.templateId === "doodle.before-after-split")) {
+    const doodle = config.themeId === "doodle-explainer";
+    const ink = doodle ? "#17202D" : "#F8FAFC";
+    const lines = [props.leftText, props.rightText].filter((line): line is string => Boolean(line));
+    const pair = lines.length ? lines : (props.items ?? []).slice(0, 2);
+    drawWrappedText(ctx, props.title ?? props.subtitle ?? "", 270, 208 + topShift,
+      448, 34, 700, font, "center", ink, 3);
+    pair.forEach((line, i) => {
+      ctx.save();
+      ctx.globalAlpha = easeOutCubic(clamp01((p - i * .16) / .2));
+      const y = 310 + topShift + i * 150;
+      drawCard(42, y, 456, 120, doodle ? "#FFFCF4" : hexToRgba(brand.primaryColor, .15),
+        24, doodle ? ink : brand.accentColor, doodle ? 3.6 : 1.5);
+      drawWrappedText(ctx, line, 270, y + 63, 412, 32, 700, font, "center", ink, 2);
+      ctx.restore();
+    });
+    if (!pair.length && props.subtitle && props.subtitle !== props.title)
+      drawWrappedText(ctx, props.subtitle, 270, 418 + topShift, 448, 30, 600, font, "center", ink, 4);
+    ctx.restore();
+    return;
+  }
+
   // Scripted scenes share the same safe stage on desktop, phone and export.
   // Keep the authored catalog layouts intact. A headline can hide the chrome,
   // never the actual subject. All positions use 540 × 960 design units.
@@ -1126,22 +1149,24 @@ export function paintMotionBrollCanvas(
         drawFittedText(ctx, item, cx, 125, 160, 16, 12, 600, font, "center", "#E2E8F0");
       });
     } else if (boardStyle === "lufs-meter") {
-      // Visual Radial Speedometer / Efficiency Arc + Clean Comparison Bars
-      const sweep = easeOutCubic(clamp01(p / 0.55));
       ctx.save();
       ctx.translate(-112, 22);
-      ctx.lineWidth = 12;
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "rgba(255,255,255,0.10)";
-      ctx.beginPath();
-      ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * 2.25);
-      ctx.stroke();
+      if (!fromScript) {
+        // Visual Radial Speedometer / Efficiency Arc + Clean Comparison Bars
+        const sweep = easeOutCubic(clamp01(p / 0.55));
+        ctx.lineWidth = 12;
+        ctx.lineCap = "round";
+        ctx.strokeStyle = "rgba(255,255,255,0.10)";
+        ctx.beginPath();
+        ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * 2.25);
+        ctx.stroke();
 
-      ctx.strokeStyle = brand.primaryColor;
-      ctx.beginPath();
-      ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * sweep));
-      ctx.stroke();
+        ctx.strokeStyle = brand.primaryColor;
+        ctx.beginPath();
+        ctx.arc(0, 0, 68, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * sweep));
+        ctx.stroke();
 
+      }
       drawFittedText(
         ctx,
         props.badgeText ?? sample("100%"),
@@ -1162,14 +1187,16 @@ export function paintMotionBrollCanvas(
         const y = -28 + idx * 54;
         const barP = easeOutCubic(clamp01((p - 0.08 - idx * 0.1) / 0.35));
         drawFittedText(ctx, item, -20, y - 8, 214, 17, 13, 600, font, "left", "#F1F5F9");
-        ctx.fillStyle = "rgba(255,255,255,0.10)";
-        ctx.beginPath();
-        ctx.roundRect(-20, y + 4, 212, 10, 5);
-        ctx.fill();
-        ctx.fillStyle = idx === 0 ? brand.primaryColor : idx === 1 ? (brand.accentColor || "#38BDF8") : "#34D399";
-        ctx.beginPath();
-        ctx.roundRect(-20, y + 4, (204 - idx * 24) * barP, 10, 5);
-        ctx.fill();
+        if (!fromScript) {
+          ctx.fillStyle = "rgba(255,255,255,0.10)";
+          ctx.beginPath();
+          ctx.roundRect(-20, y + 4, 212, 10, 5);
+          ctx.fill();
+          ctx.fillStyle = idx === 0 ? brand.primaryColor : idx === 1 ? (brand.accentColor || "#38BDF8") : "#34D399";
+          ctx.beginPath();
+          ctx.roundRect(-20, y + 4, (204 - idx * 24) * barP, 10, 5);
+          ctx.fill();
+        }
       });
     } else {
       // Connected Visual Step Nodes (① ──▶ ② ──▶ ③) instead of nested rectangular markdown boxes!
@@ -1408,14 +1435,16 @@ export function paintMotionBrollCanvas(
       drawPaperClipping(0, 0, 216, 244, 0, "#FFFFFF", false);
       ctx.fillStyle = "#1E293B";
       ctx.fillRect(-92, -104, 184, 138);
-      ctx.strokeStyle = "#EF4444";
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(-72, -70);
-      ctx.lineTo(-20, -48);
-      ctx.lineTo(18, -12);
-      ctx.lineTo(72, 20);
-      ctx.stroke();
+      if (!fromScript) {
+        ctx.strokeStyle = "#EF4444";
+        ctx.lineWidth = 4.5;
+        ctx.beginPath();
+        ctx.moveTo(-72, -70);
+        ctx.lineTo(-20, -48);
+        ctx.lineTo(18, -12);
+        ctx.lineTo(72, 20);
+        ctx.stroke();
+      }
       drawFittedText(ctx, props.leftText ?? sample("วิธีเดิม"), 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
       drawFittedText(ctx, items[0] ?? sample("ใช้เวลานาน"), 0, 96, 188, 15.5, 12, 600, font, "center", "#DC2626");
       ctx.fillStyle = "#DC2626";
@@ -1433,14 +1462,16 @@ export function paintMotionBrollCanvas(
         drawPaperClipping(0, 0, 216, 244, 0, "#FFFFFF", false);
         ctx.fillStyle = "#0F172A";
         ctx.fillRect(-92, -104, 184, 138);
-        ctx.strokeStyle = brand.primaryColor;
-        ctx.lineWidth = 5;
-        ctx.beginPath();
-        ctx.moveTo(-72, 16);
-        ctx.lineTo(-20, -24);
-        ctx.lineTo(24, -42);
-        ctx.lineTo(72, -78);
-        ctx.stroke();
+        if (!fromScript) {
+          ctx.strokeStyle = brand.primaryColor;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(-72, 16);
+          ctx.lineTo(-20, -24);
+          ctx.lineTo(24, -42);
+          ctx.lineTo(72, -78);
+          ctx.stroke();
+        }
         drawFittedText(ctx, props.rightText ?? sample("แนวทางใหม่"), 0, 68, 188, 19, 14, 700, font, "center", "#1C1917");
         drawFittedText(ctx, items[1] ?? sample("เห็นผลลัพธ์ไว"), 0, 96, 188, 15.5, 12, 600, font, "center", "#15803D");
         ctx.fillStyle = "#DC2626";
