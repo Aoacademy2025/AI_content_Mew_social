@@ -1,9 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { collections, galleryFor, matchesCollection, examplesFor } from "@/lib/style-showcase";
+import { useStyleQuickApply } from "./useStyleQuickApply";
+import { ShowcaseStrip } from "./StyleShowcase";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Bookmark, Loader2, MessageSquarePlus, Search, SlidersHorizontal, Sparkles, Wand2, X } from "lucide-react";
+import {
+  Bookmark,
+  Loader2,
+  MessageSquarePlus,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Wand2,
+  X,
+} from "lucide-react";
 import {
   STYLE_ACCESS_TIERS,
   STYLE_CONTENT_CATEGORIES,
@@ -88,8 +101,9 @@ export function StyleCommunityHubClient({
   const [matchResults, setMatchResults] = useState<StyleMatchCandidate[] | null>(null);
   const [proUpgradeSuggestion, setProUpgradeSuggestion] = useState<StyleMatchCandidate | null>(null);
 
-  const [applyingSlug, setApplyingSlug] = useState<string | null>(null);
-  const [lockedItem, setLockedItem] = useState<PublicStyleCommunitySummary | null>(null);
+  const { applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleQuickApply(viewer);
+  const [facets, setFacets] = useState<Record<string, string>>({});
+  const gallery = galleryFor(initialItems);
 
   // Mark style-drop announcements as read once a signed-in creator lands on /styles
   useEffect(() => {
@@ -112,6 +126,7 @@ export function StyleCommunityHubClient({
     return initialItems
       .filter((item) => {
         if (!matchesLibraryTab(item, modeTab)) return false;
+        if (!Object.values(facets).every((name) => matchesCollection(item.slug, name))) return false;
         if (start !== "all" && startingPoint(item) !== start) return false;
         if (bookmarkedOnly && !bookmarkedSet.has(item.slug)) return false;
         if (accessTier !== "all" && item.accessTier !== accessTier) return false;
@@ -127,7 +142,14 @@ export function StyleCommunityHubClient({
         if (category !== "all" && !item.contentCategories.includes(category)) return false;
         if (selectedMotionTheme && !itemMatchesMotionTheme(item, selectedMotionTheme)) return false;
         if (q) {
-          const haystack = [item.slug, item.thaiTitle, item.tagline, ...item.fitTags.topics, ...item.fitTags.moods]
+          const haystack = [
+            item.slug,
+            item.thaiTitle,
+            item.tagline,
+            ...item.fitTags.topics,
+            ...item.fitTags.moods,
+            ...examplesFor(item.slug, item.version).map((e) => e.title),
+          ]
             .join(" ")
             .toLowerCase();
           if (!haystack.includes(q)) return false;
@@ -145,6 +167,7 @@ export function StyleCommunityHubClient({
     bookmarkedOnly,
     bookmarkedSet,
     category,
+    facets,
     initialItems,
     modeTab,
     presentationMode,
@@ -155,6 +178,7 @@ export function StyleCommunityHubClient({
   ]);
 
   const activeFilterCount =
+    Object.values(facets).filter(Boolean).length +
     (start !== "all" ? 1 : 0) +
     (presentationMode !== "all" ? 1 : 0) +
     (technique !== "all" ? 1 : 0) +
@@ -165,6 +189,7 @@ export function StyleCommunityHubClient({
     (searchQuery.trim() ? 1 : 0);
 
   function resetAllFilters() {
+    setFacets({});
     setStart("all");
     setPresentationMode("all");
     setTechnique("all");
@@ -181,6 +206,7 @@ export function StyleCommunityHubClient({
     setMatching(false);
     setBeforeSearch(null);
     setModeTab(tab);
+    setFacets({});
     setStart("all");
     setSelectedMotionTheme(null);
     setThemesOpen(false);
@@ -237,9 +263,14 @@ export function StyleCommunityHubClient({
         body: JSON.stringify({
           text,
           preferredPresentationMode: presentationMode !== "all" ? presentationMode : undefined,
-          preferredKind: modeTab === "all_new" ? undefined : modeTab === "overlay" ? "motion_insert" : modeTab,
+          preferredKind:
+            modeTab === "all_new" ? undefined : modeTab === "overlay" ? "motion_insert" : modeTab,
           technique:
-            modeTab === "overlay" ? "insert_overlay" : modeTab === "motion_insert" ? "motion_broll" : undefined,
+            modeTab === "overlay"
+              ? "insert_overlay"
+              : modeTab === "motion_insert"
+                ? "motion_broll"
+                : undefined,
           limit: 4,
         }),
       });
@@ -255,44 +286,6 @@ export function StyleCommunityHubClient({
       if (!request.signal.aborted) toast.error("เชื่อมต่อระบบจับคู่สไตล์ไม่สำเร็จ");
     } finally {
       if (matchRequest.current === request) setMatching(false);
-    }
-  }
-
-  async function handleQuickApply(item: PublicStyleCommunitySummary) {
-    if (!viewer.authenticated) {
-      router.push(`/login?redirect_url=${encodeURIComponent(`/styles/${item.slug}?autoApply=1`)}`);
-      return;
-    }
-    if (item.access && !item.access.canApply) {
-      setLockedItem(item);
-      return;
-    }
-    setApplyingSlug(item.slug);
-    try {
-      const res = await fetch("/api/style-community/apply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: item.slug }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.status === 401 && data?.loginUrl) {
-        router.push(data.loginUrl);
-        return;
-      }
-      if (res.status === 403) {
-        setLockedItem(item);
-        return;
-      }
-      if (!res.ok || !data?.redirectUrl) {
-        toast.error(data?.message || "ไม่สามารถเปิดสไตล์ใน Video Editor ได้");
-        return;
-      }
-      toast.success(`เตรียม "${item.thaiTitle}" พร้อมใช้งานแล้ว`);
-      router.push(data.redirectUrl);
-    } catch {
-      toast.error("เกิดข้อผิดพลาดระหว่างเปิดสไตล์");
-    } finally {
-      setApplyingSlug(null);
     }
   }
 
@@ -316,19 +309,27 @@ export function StyleCommunityHubClient({
 
   return (
     <div className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 lg:space-y-5 lg:px-8 lg:py-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 sm:flex sm:flex-wrap sm:justify-between">
         <h1
           className="text-xl font-bold tracking-tight sm:text-3xl"
           style={{ fontFamily: "var(--font-kanit), Kanit, sans-serif" }}
         >
           คลังเทมเพลต
         </h1>
-        <label className="order-last flex h-10 w-full items-center gap-2 rounded-xl border border-[var(--ui-card-border)] bg-[var(--ui-input-bg)] px-3 focus-within:border-violet-400 sm:order-none sm:ml-auto sm:w-64 lg:w-80">
+        {gallery.length > 0 && (
+          <Link
+            href="/styles/showcase"
+            className="inline-flex min-h-10 items-center text-sm font-semibold max-sm:ml-auto text-violet-800 [.dark_&]:text-violet-300 hover:underline"
+          >
+            ดูผลงาน HERO ↗
+          </Link>
+        )}
+        <label className="flex h-10 min-w-0 flex-1 basis-1/2 sm:flex-none sm:basis-auto items-center gap-2 rounded-xl border border-[var(--ui-card-border)] bg-[var(--ui-input-bg)] px-3 focus-within:border-violet-400 sm:order-none sm:ml-auto sm:w-64 lg:w-80">
           <Search className="size-4 shrink-0 text-[var(--ui-text-muted)]" />
           <input
             type="search"
             aria-label="ค้นหาเทมเพลต"
-            placeholder="ค้นหาทุกเทมเพลต เช่น ข่าว รีวิวสินค้า"
+            placeholder="ค้นหาเทมเพลต"
             className="min-w-0 flex-1 bg-transparent text-sm outline-none"
             value={searchQuery}
             onChange={(e) => {
@@ -489,23 +490,47 @@ export function StyleCommunityHubClient({
           </button>
         </div>
         {modeTab === "clip_style" && (
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2" role="group" aria-label="วิธีเริ่มสร้างคลิป">
-            {(["all", "script", "avatar", "upload"] as const).map((key) => (
-              <button
-                key={key}
-                type="button"
-                aria-pressed={start === key}
-                className={cn(
-                  "min-h-9 rounded-full border px-2 text-xs font-medium min-[380px]:px-3 sm:text-sm",
-                  start === key
-                    ? "border-violet-400/70 bg-violet-500/15 text-violet-900 [.dark_&]:text-violet-200"
-                    : "border-[var(--ui-card-border)] text-[var(--ui-text-secondary)] hover:border-violet-400",
-                )}
-                onClick={() => setStart(key)}
-              >
-                {key === "all" ? "ทุกแบบ" : startingLabels[key]}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="flex flex-wrap items-center gap-1.5 sm:gap-2"
+              role="group"
+              aria-label="วิธีเริ่มสร้างคลิป"
+            >
+              {(["all", "script", "avatar", "upload"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={start === key}
+                  className={cn(
+                    "min-h-9 rounded-full border px-1 text-xs font-medium min-[360px]:px-2 min-[380px]:px-3 sm:text-sm",
+                    start === key
+                      ? "border-violet-400/70 bg-violet-500/15 text-violet-900 [.dark_&]:text-violet-200"
+                      : "border-[var(--ui-card-border)] text-[var(--ui-text-secondary)] hover:border-violet-400",
+                  )}
+                  onClick={() => setStart(key)}
+                >
+                  {key === "all" ? "ทุกแบบ" : startingLabels[key]}
+                </button>
+              ))}
+            </div>
+            <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+              {Object.entries(collections).map(([label, options]) => (
+                <select
+                  key={label}
+                  aria-label={label}
+                  className="h-10 min-w-0 max-w-full rounded-xl border border-[var(--ui-card-border)] bg-[var(--ui-input-bg)] px-2 text-sm focus:border-violet-400"
+                  value={facets[label] ?? ""}
+                  onChange={(e) => setFacets({ ...facets, [label]: e.target.value })}
+                >
+                  <option value="">{label}</option>
+                  {Object.keys(options)
+                    .filter((name) => initialItems.some((i) => matchesCollection(i.slug, name)))
+                    .map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                </select>
+              ))}
+            </div>
           </div>
         )}
         <div
@@ -711,40 +736,46 @@ export function StyleCommunityHubClient({
             const curated = kind === "popular" || kind === "featured";
             const span = curated ? items.length : 4;
             return (
-              <section
-                key={title}
-                aria-label={title}
-                className="grid content-start grid-cols-subgrid gap-y-3 min-[760px]:[grid-column:span_var(--columns)]"
-                style={{ "--columns": span } as React.CSSProperties}
-              >
-                <h2 className="col-span-full flex flex-wrap items-baseline gap-x-3 text-lg font-semibold sm:text-xl">
-                  {title}
-                  {kind === "popular" && (
-                    <span className={span < 4 ? "sr-only" : "text-xs font-normal text-[var(--ui-text-secondary)]"}>
-                      เรียงตามจำนวนสมาชิกที่เลือกใช้
-                    </span>
-                  )}
-                </h2>
-                <div
-                  className={cn(
-                    "col-span-full grid grid-cols-2 gap-3 sm:gap-4",
-                    curated || items.length === 4
-                      ? "min-[760px]:grid-cols-subgrid"
-                      : "sm:grid-cols-3 lg:grid-cols-4",
-                  )}
+              <Fragment key={title}>
+                {kind === "other" && gallery.length > 0 && <ShowcaseStrip entries={gallery} />}
+                <section
+                  aria-label={title}
+                  className="grid content-start grid-cols-subgrid gap-y-3 min-[760px]:[grid-column:span_var(--columns)]"
+                  style={{ "--columns": span } as React.CSSProperties}
                 >
-                  {items.map((item) => (
-                    <StyleCommunityCard
-                      key={item.slug}
-                      item={item}
-                      bookmarked={bookmarkedSet.has(item.slug)}
-                      onToggleBookmark={handleToggleBookmark}
-                      busy={applyingSlug === item.slug}
-                      onQuickApply={handleQuickApply}
-                    />
-                  ))}
-                </div>
-              </section>
+                  <h2 className="col-span-full flex flex-wrap items-baseline gap-x-3 text-lg font-semibold sm:text-xl">
+                    {title}
+                    {kind === "popular" && (
+                      <span
+                        className={
+                          span < 4 ? "sr-only" : "text-xs font-normal text-[var(--ui-text-secondary)]"
+                        }
+                      >
+                        เรียงตามจำนวนสมาชิกที่เลือกใช้
+                      </span>
+                    )}
+                  </h2>
+                  <div
+                    className={cn(
+                      "col-span-full grid grid-cols-2 gap-3 sm:gap-4",
+                      curated || items.length === 4
+                        ? "min-[760px]:grid-cols-subgrid"
+                        : "sm:grid-cols-3 lg:grid-cols-4",
+                    )}
+                  >
+                    {items.map((item) => (
+                      <StyleCommunityCard
+                        key={item.slug}
+                        item={item}
+                        bookmarked={bookmarkedSet.has(item.slug)}
+                        onToggleBookmark={handleToggleBookmark}
+                        busy={applyingSlug === item.slug}
+                        onQuickApply={handleQuickApply}
+                      />
+                    ))}
+                  </div>
+                </section>
+              </Fragment>
             );
           })}
         </div>

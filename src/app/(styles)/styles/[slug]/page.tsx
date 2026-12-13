@@ -57,10 +57,12 @@ export default async function StyleCommunityDetailPage({
 
   return (
     <StyleCommunityDetailClient
+      key={JSON.stringify([slug, autoApply, !!userId, item.access?.canApply])}
       item={item}
       constituents={constituents}
       viewer={toPublicStyleViewerInfo(viewer)}
       autoApply={autoApply}
+      initialExample={typeof query.example === "string" ? query.example : undefined}
     />
   );
 }

@@ -378,7 +378,7 @@ async function main() {
       new Request("https://studio.heroaiengine.com/api/style-community/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: firstProClipSlug }),
+        body: JSON.stringify({ slug: firstProClipSlug, telemetrySession: "sess_test_locked" }),
       }),
     );
     const lockedJson = (await lockedRes.json()) as { error: string; upgradeUrl?: string };
@@ -394,7 +394,7 @@ async function main() {
       new Request("https://studio.heroaiengine.com/api/style-community/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: firstFreeClipSlug }),
+        body: JSON.stringify({ slug: firstFreeClipSlug, telemetrySession: "sess_test_free" }),
       }),
     );
     const okApplyJson = (await okApplyRes.json()) as {
@@ -409,6 +409,16 @@ async function main() {
         && okApplyJson.ok === true
         && okApplyJson.redirectUrl.startsWith(`/video-editor?projectId=${okApplyJson.projectId}`)
         && okApplyJson.snapshot.useBrandColorsOverride === false,
+    );
+
+    const measurements = await prisma.telemetryEvent.findMany({ where: { name: "style_applied" } });
+    check(
+      "Only a successful new project is attributed to the preview session",
+      measurements.length === 1
+        && measurements[0].sessionId === "sess_test_free"
+        && measurements[0].userId === freeUser.id
+        && measurements[0].dedupeKey === `style_apply:${okApplyJson.projectId}`
+        && measurements[0].properties === JSON.stringify({ slug: firstFreeClipSlug }),
     );
 
     // Toggle Brand Colors Override preserving user's edited script
