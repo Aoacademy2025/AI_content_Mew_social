@@ -53,6 +53,7 @@ import {
   type Layer1QuantitativeMetrics,
   type Layer3VisionSummary,
   type NorthStarSnapshot,
+  type OpeningOutcomes,
   type RawTelemetryRow,
   type RawVideoJobRow,
   type SupportTicketSummary,
@@ -210,7 +211,10 @@ Options:
 // ── Read-Only SQL Builders (Zero `json_each`, Zero PII columns) ──────────────
 
 function createdAtMsExpr(col = "createdAt"): string {
-  return `(CASE WHEN typeof(${col})='integer' THEN ${col} ELSE CAST(strftime('%s', ${col}) AS INTEGER) * 1000 END)`;
+  return `(CASE WHEN typeof(${col}) IN ('integer','real') THEN ${col}
+    WHEN typeof(${col})='text' AND trim(${col}) <> '' AND trim(${col}) NOT GLOB '*[^0-9]*'
+      THEN CAST(${col} AS INTEGER)
+    ELSE CAST(round((julianday(${col}) - 2440587.5) * 86400000) AS INTEGER) END)`;
 }
 
 /**
@@ -225,7 +229,8 @@ function teamOwnedSql(ownerColumn: string): string {
   return `EXISTS (SELECT 1 FROM User u WHERE u.id = ${ownerColumn} AND u.role = 'ADMIN')`;
 }
 
-export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
+export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOfMs = Date.now()): {
+  openingOutcomes: string;
   northStar: string;
   supportOpen: string;
   supportBySeverity: string;
@@ -239,9 +244,38 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
   loanwordStore: string;
 } {
   const safeSinceMs = Math.max(0, Math.floor(sinceMs));
+  const safeAsOfMs = Math.max(0, Math.floor(asOfMs));
   const safeLimit = Math.max(1, Math.min(100, Math.floor(sampleLimit)));
 
   return {
+    // Same mature-cohort definitions as hero-177-opening-outcomes.sql. Aggregate in SQL:
+    // account/project keys never leave the database. Scan history before selecting cohorts
+    // so re-exports and old projects cannot masquerade as new distinct projects.
+    openingOutcomes: `WITH jobs AS (
+      SELECT j.userId, j.projectId, j.type, ${createdAtMsExpr("j.finishedAt")} AS at_ms
+      FROM VideoJob j JOIN User u ON u.id = j.userId
+      WHERE u.role <> 'ADMIN' AND j.projectId IS NOT NULL AND j.projectId <> ''
+        AND j.status = 'done' AND j.type IN ('create', 'export')
+        AND j.id NOT LIKE 'hero%-%' AND j.finishedAt IS NOT NULL
+    ), projects AS (
+      SELECT userId, projectId,
+        min(at_ms) FILTER (WHERE type = 'create') AS preview_ms,
+        min(at_ms) FILTER (WHERE type = 'export') AS export_ms
+      FROM jobs WHERE at_ms <= ${safeAsOfMs} GROUP BY userId, projectId
+    ), anchors AS (
+      SELECT userId, projectId, export_ms,
+        row_number() OVER (PARTITION BY userId ORDER BY export_ms, projectId) AS position
+      FROM projects WHERE export_ms BETWEEN ${safeAsOfMs - 30 * 86400000} AND ${safeAsOfMs - 7 * 86400000}
+    )
+    SELECT json_object('outcome', 'previewToExport24h', 'eligible', count(*),
+      'converted', count(*) FILTER (WHERE export_ms BETWEEN preview_ms AND preview_ms + 86400000)) AS row_json
+    FROM projects WHERE preview_ms BETWEEN ${safeAsOfMs - 30 * 86400000} AND ${safeAsOfMs - 86400000}
+    UNION ALL
+    SELECT json_object('outcome', 'creatorNewProject7d', 'eligible', count(*),
+      'converted', count(*) FILTER (WHERE EXISTS (
+        SELECT 1 FROM projects p WHERE p.userId = a.userId AND p.projectId <> a.projectId
+          AND p.preview_ms > a.export_ms AND p.export_ms BETWEEN p.preview_ms AND a.export_ms + 604800000
+      ))) FROM anchors a WHERE position = 1;`,
     northStar: `SELECT json_object(
       'snapshotDate', snapshotDate,
       'activeRecurringPayers', activeRecurringPayers,
@@ -290,13 +324,13 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number): {
       'finishedAt', finishedAt
     ) AS row_json
     FROM VideoJob
-    WHERE ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+    WHERE ${createdAtMsExpr("createdAt")} BETWEEN ${safeSinceMs} AND ${safeAsOfMs}
       AND id NOT LIKE 'hero%-%'
       AND ${notTeamOwnedSql("userId")};`,
 
     teamJobsLeftOut: `SELECT json_object('count', COUNT(*)) AS row_json
     FROM VideoJob
-    WHERE ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+    WHERE ${createdAtMsExpr("createdAt")} BETWEEN ${safeSinceMs} AND ${safeAsOfMs}
       AND id NOT LIKE 'hero%-%'
       AND ${teamOwnedSql("userId")};`,
 
@@ -437,6 +471,9 @@ export function parseJsonObjectLines<T = Record<string, unknown>>(stdout: string
       }
       if (parsed && typeof parsed === "object") {
         const envelope = parsed as Record<string, unknown>;
+        if (envelope.truncated === true) {
+          throw new Error("audit sql query failed: incomplete result");
+        }
         if (envelope.ok === false) {
           throw new Error(
             `audit sql query failed: ${typeof envelope.error === "string" ? envelope.error : "unknown error"}`,
@@ -520,6 +557,8 @@ interface CollectedAuditData {
   loanwordStore: LoanwordStore | null;
   /** null when the source cannot tell staff accounts apart (a JSON input file). */
   teamJobsLeftOut: number | null;
+  openingOutcomes: OpeningOutcomes | null;
+  unavailableSources: string[];
 }
 
 function toOptionalFiniteNumber(value: unknown): number | null {
@@ -566,13 +605,17 @@ function collectFromSqlRunner(
   runSql: (sql: string) => Record<string, unknown>[],
   sinceMs: number,
   sampleLimit: number,
+  asOfMs: number,
 ): CollectedAuditData {
-  const queries = buildReadOnlyAuditSql(sinceMs, sampleLimit);
+  const queries = buildReadOnlyAuditSql(sinceMs, sampleLimit, asOfMs);
+  const unavailableSources: string[] = [];
 
   const safeRun = (sql: string): Record<string, unknown>[] => {
     try {
       return runSql(sql);
     } catch {
+      const name = Object.entries(queries).find(([, query]) => query === sql)?.[0];
+      if (name) unavailableSources.push(name); // Never expose SQL, driver errors or parameters.
       return [];
     }
   };
@@ -613,7 +656,7 @@ function collectFromSqlRunner(
       type: r.type === null || r.type === undefined ? null : String(r.type),
       status: String(r.status ?? ""),
       errorCode: r.errorCode === null || r.errorCode === undefined ? null : String(r.errorCode),
-      createdAt: (r.createdAt as number | string) ?? 0,
+      createdAt: (r.createdAt as number | string) ?? null,
       startedAt: (r.startedAt as number | string | null) ?? null,
       finishedAt: (r.finishedAt as number | string | null) ?? null,
     }));
@@ -778,6 +821,8 @@ function collectFromSqlRunner(
     typeof loanwordRow?.value === "string" ? parseLoanwordStoreSafe(loanwordRow.value) : null;
 
   const teamJobsLeftOut = toOptionalFiniteNumber(safeRun(queries.teamJobsLeftOut)[0]?.count);
+  const outcomeRows = safeRun(queries.openingOutcomes);
+  const openingOutcomes = parseOpeningOutcomes(outcomeRows, asOfMs);
 
   return {
     northStarSnapshots,
@@ -787,7 +832,26 @@ function collectFromSqlRunner(
     clipSamples,
     loanwordStore,
     teamJobsLeftOut,
+    openingOutcomes,
+    unavailableSources,
   };
+}
+
+function parseOpeningOutcomes(rows: Record<string, unknown>[], asOfMs: number): OpeningOutcomes | null {
+  const metric = (name: string) => {
+    const row = rows.find((r) => r.outcome === name);
+    const eligible = toOptionalFiniteNumber(row?.eligible);
+    const converted = toOptionalFiniteNumber(row?.converted);
+    if (eligible === null || converted === null || !Number.isInteger(eligible) || !Number.isInteger(converted)
+      || eligible < 0 || converted < 0 || converted > eligible) return null;
+    return { eligible, converted, ratePct: eligible > 0 ? Math.round(converted / eligible * 1000) / 10 : null };
+  };
+  const previewToExport24h = metric("previewToExport24h");
+  const creatorNewProject7d = metric("creatorNewProject7d");
+  return previewToExport24h && creatorNewProject7d ? {
+    cohortStart: new Date(asOfMs - 30 * 86400000).toISOString(), asOf: new Date(asOfMs).toISOString(),
+    previewToExport24h, creatorNewProject7d,
+  } : null;
 }
 
 function collectFromJsonFile(inputPath: string): CollectedAuditData {
@@ -823,6 +887,10 @@ function collectFromJsonFile(inputPath: string): CollectedAuditData {
     clipSamples,
     loanwordStore,
     teamJobsLeftOut: null,
+    // JSON snapshots have no trustworthy history/ownership to derive mature cohorts.
+    openingOutcomes: null,
+    unavailableSources: ["northStarSnapshots", "supportTickets", "videoJobs", "telemetryEvents", "clipSamples", "loanwordStore"]
+      .filter((key) => raw[key] === undefined || raw[key] === null),
   };
 }
 
@@ -1055,7 +1123,7 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
       options.source === "ssh"
         ? (sql) => querySshAuditReadOnly(options.sshHost, sql)
         : (sql) => queryLocalSqliteReadOnly(options.dbPath, sql);
-    collected = collectFromSqlRunner(runSql, sinceMs, options.sampleLimit);
+    collected = collectFromSqlRunner(runSql, sinceMs, options.sampleLimit, now.getTime());
   }
 
   const pipeline = aggregatePipelineJobMetrics(collected.videoJobs);
@@ -1070,6 +1138,8 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
     subtitleSync,
     brollTelemetry,
     viralPolish: layer2.viralPolish,
+    openingOutcomes: collected.openingOutcomes,
+    unavailableSources: collected.unavailableSources,
   };
 
   const layer3Vision = await runOptionalVisionPass(collected.clipSamples, options);

@@ -148,6 +148,9 @@ function makeHealthyLayer1(): Layer1QuantitativeMetrics {
       byCategory: { billing: 1 },
     },
     pipeline: {
+      ...aggregatePipelineJobMetrics(Array.from({ length: 99 }, (_, i) => ({
+        id: `timing-${i}`, type: "export", status: "done", createdAt: 1000, startedAt: 2000, finishedAt: 30000,
+      }))),
       totalJobs: 100,
       doneJobs: 99,
       failedJobs: 0,
@@ -219,6 +222,37 @@ function makeHealthyLayer1(): Layer1QuantitativeMetrics {
 }
 
 async function main(): Promise<void> {
+  console.log("\n[0] Timing evidence regressions");
+  {
+    const empty = aggregatePipelineJobMetrics([]);
+    const missing = aggregatePipelineJobMetrics([
+      { id: "missing", type: "export", status: "done", createdAt: 1000, finishedAt: 22000 },
+    ]);
+    check("missing start is not silently substituted with creation time", missing.renderLatencySampleCount === 0);
+    check("empty reliability denominator stays unknown", empty.exportCompletionRatePct === null);
+    const missingCard = computeQualityScorecard({ ...makeHealthyLayer1(), pipeline: missing }, lintClipSamples([makeCleanSample()]));
+    check("missing timing cannot award verified speed or overall grade", missingCard.pillars.speedReliability === null && missingCard.overallScore === null);
+    const base = Date.parse("2026-12-01T00:00:00Z");
+    const mixed = aggregatePipelineJobMetrics([
+      { id: "long", type: "create", status: "done", createdAt: base, startedAt: String(base + 1000), finishedAt: new Date(base + 7201000).toISOString() },
+      { id: "short", type: "export", status: "done", createdAt: "2026-12-01 00:00:00.000", startedAt: base + 2000, finishedAt: base + 12000 },
+      { id: "bad", type: "export", status: "done", createdAt: base, startedAt: base - 1, finishedAt: base + 10000 },
+      { id: "hero155-test", type: "export", status: "done", createdAt: base, startedAt: base, finishedAt: base + 5 },
+    ]);
+    check("long processing duration is included", mixed.renderLatencyP95Ms === 7200000);
+    check("completed jobs are the timing coverage denominator", mixed.timing?.processing.eligibleJobs === 3 && mixed.timing.processing.sampleCount === 2);
+    check("queue and processing are separate by type", mixed.timingByType?.create.queue.p50Ms === 1000 && mixed.timingByType.export.processing.p50Ms === 10000);
+    check("invalid ordering is counted explicitly", mixed.timing?.processing.invalidCount === 1);
+    check("coverage below 95 percent is unmet", mixed.timing?.processing.targetMet === false);
+    const partialDiagnostics = aggregateTelemetryMetrics([
+      { name: "subtitle_verification_done", status: "aligned", medianAbsStartDeltaMs: 30 },
+      { name: "subtitle_verification_done", status: "timeout" },
+    ]);
+    check("clock statistics expose their actual sample denominator", partialDiagnostics.subtitleSync.verificationDeltaSampleCount === 1 && partialDiagnostics.subtitleSync.verificationTotal === 2);
+    const legacySpeed = computeQualityScorecard(makeHealthyLayer1(), lintClipSamples([makeCleanSample()]));
+    check("speed is explicitly provisional even when 95 percent coverage target is met", legacySpeed.speedEvidence === "sufficient_coverage");
+
+  }
   console.log("\n[1] Clean Clip Reference Baseline");
   {
     const clean = lintClipSample(makeCleanSample());
@@ -607,7 +641,7 @@ async function main(): Promise<void> {
     check("never emits multi-word long phrases", words.every((w) => !/\s/.test(w) && Array.from(w).length <= 20));
   }
 
-  console.log("\n[7] Quality Scorecard Math (25/25/25/15/10 = 100)");
+  console.log("\n[7] Quality Scorecard Math (30/30/25/15; adoption informational)");
   {
     const weightSum =
       AUDIT_SCORE_WEIGHTS.audioBgmSubSync
@@ -620,17 +654,28 @@ async function main(): Promise<void> {
     const healthyL1 = makeHealthyLayer1();
     const cleanL2 = lintClipSamples([makeCleanSample()]);
     const healthyCard = computeQualityScorecard(healthyL1, cleanL2, summarizeVisionScores(false, [], "disabled"));
-    check("healthy production baseline scores >= 95 (Grade A)", healthyCard.overallScore >= 95 && healthyCard.grade === "A", JSON.stringify(healthyCard));
+    check("healthy production baseline scores >= 95 (Grade A)", healthyCard.overallScore !== null && healthyCard.overallScore >= 95 && healthyCard.grade === "A", JSON.stringify(healthyCard));
 
     // Verify exact weighted average identity
     const expectedWeighted = Math.round(
-      (healthyCard.pillars.audioBgmSubSync * 0.25
-        + healthyCard.pillars.thaiTypography * 0.25
-        + healthyCard.pillars.brollQuality * 0.25
-        + healthyCard.pillars.speedReliability * 0.15
-        + healthyCard.pillars.viralPolishNorthStar * 0.10) * 10,
+      (healthyCard.pillars.audioBgmSubSync! * 0.30
+        + healthyCard.pillars.thaiTypography! * 0.30
+        + healthyCard.pillars.brollQuality! * 0.25
+        + healthyCard.pillars.speedReliability! * 0.15) * 10,
     ) / 10;
-    check("overallScore matches exact weighted sum of 5 pillars", healthyCard.overallScore === expectedWeighted, `${healthyCard.overallScore} vs ${expectedWeighted}`);
+    check("overallScore matches weighted diagnostic sum excluding adoption", healthyCard.overallScore === expectedWeighted, `${healthyCard.overallScore} vs ${expectedWeighted}`);
+
+    const differentClocks = computeQualityScorecard({ ...healthyL1, subtitleSync: { ...healthyL1.subtitleSync,
+      verificationMedianDeltaMs: 9000, verificationMaxDeltaMs: 19000, acousticDisagreementMedianMs: 8000 } }, cleanL2);
+    check("clock differences cannot claim measured final drift or change sync score", differentClocks.pillars.audioBgmSubSync === healthyCard.pillars.audioBgmSubSync && differentClocks.finalSubtitleDrift?.status === "unknown");
+    const noFeatures = computeQualityScorecard(healthyL1, { ...cleanL2, viralPolish: { ...cleanL2.viralPolish,
+      headlineHookRatePct: 0, keywordHighlightRatePct: 0, statCardsRatePct: 0, motionBrollRatePct: 0, subtleSfxRatePct: 0 } });
+    check("feature usage is independent of quality score", noFeatures.overallScore === healthyCard.overallScore);
+    const noRerank = computeQualityScorecard({ ...healthyL1, brollTelemetry: { ...healthyL1.brollTelemetry, visionRerankRatePct: 0 } }, cleanL2);
+    check("rerank feature usage alone does not lower visual quality", noRerank.pillars.brollQuality === healthyCard.pillars.brollQuality);
+
+    const noSamples = computeQualityScorecard({ ...healthyL1, pipeline: aggregatePipelineJobMetrics([]) }, lintClipSamples([]));
+    check("absent samples are unknown across diagnostic pillars", Object.values(noSamples.pillars).every((v) => v === null));
 
     // Degraded day must drop meaningfully and stay within [0, 100]
     const degradedL1: Layer1QuantitativeMetrics = {
@@ -691,7 +736,7 @@ async function main(): Promise<void> {
     const degradedCard = computeQualityScorecard(degradedL1, defectiveL2);
     check(
       "degraded day drops sharply and stays clamped in [0, 100]",
-      degradedCard.overallScore >= 0 && degradedCard.overallScore < 55,
+      degradedCard.overallScore !== null && degradedCard.overallScore >= 0 && degradedCard.overallScore < 55,
       JSON.stringify(degradedCard),
     );
     const opts = deriveTopOptimizations(degradedL1, defectiveL2, degradedCard);
@@ -738,7 +783,9 @@ async function main(): Promise<void> {
     const compoundCandidates = extractSanitizedLoanwordCandidates([
       "รอรถที่ป้ายรถเมล์หน้าปากซอยทุกเช้า",
       "ไฟที่ป้ายรถเมล์สว่างมากตอนกลางคืน",
-    ]);
+    ].map((text, index) => ({ rawId: `compound-${index}`, renderConfig: {
+      keywordPopups: [{ text, start: 0, end: 90, size: 80 }],
+    } })));
     check(
       "curated THAI_COMPOUNDS seed keeps ป้ายรถเมล์ whole so audit does not resurface it",
       !compoundCandidates.some((c) => c.candidate === "ป้ายรถเมล์"),
@@ -875,9 +922,12 @@ async function main(): Promise<void> {
     const prevScore = baseEntries[baseEntries.length - 1].overallScore; // 2026-11-04 (day=35 => 75+5=80)
     check(
       "computes exact day-over-day delta against previous date",
-      dod !== null && dod.previousDate === "2026-11-04" && dod.overallDelta === Math.round((91.5 - prevScore) * 10) / 10,
+      prevScore !== null && dod !== null && dod.previousDate === "2026-11-04" && dod.overallDelta === Math.round((91.5 - prevScore) * 10) / 10,
       JSON.stringify(dod),
     );
+    const unknownTrend = { ...latest, scoreVersion: "evidence-v2" as const, overallScore: null, pillars: { ...latest.pillars, speedReliability: null } };
+    check("legacy and unknown trend entries both remain readable", parseTrendLog(serializeTrendLog([latest, unknownTrend])).length === 2);
+    check("score methodology changes suppress misleading historical deltas", computeDayOverDayDelta([latest], { ...unknownTrend, date: "2027-01-01" })?.overallDelta === null);
     check("serialized trend log contains zero PII or raw IDs", !containsPiiOrSensitivePattern(serialized) && !serialized.includes("job_") && !serialized.includes("userId"));
   }
 
@@ -939,11 +989,11 @@ async function main(): Promise<void> {
     const sqlSet = buildReadOnlyAuditSql(Date.now() - 86_400_000, 25);
     const allSql = Object.values(sqlSet).join("\n");
     check("SQL queries never use json_each (blocked in heroai-audit-ro sql-ro)", !/\bjson_each\b/i.test(allSql));
-    check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql));
+    check("SQL queries are strictly SELECT-only (no INSERT/UPDATE/DELETE/DROP/ALTER)", !/\b(INSERT|UPDATE|DELETE|DROP|ALTER|REPLACE|CREATE)\b/i.test(allSql.replace(/'(?:''|[^'])*'/g, "")));
     // The owner id may appear in one place only: the subquery that tells a staff account from a
     // customer. It is compared there and never selected, so no identity leaves the database.
     const teamOwnerTest = /EXISTS \(SELECT 1 FROM User u WHERE u\.id = (?:[a-z]\.)?userId AND u\.role = 'ADMIN'\)/g;
-    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(allSql.replace(teamOwnerTest, "")));
+    check("SQL queries never select PII/secret columns (email, userId, password, message, script, imageBase64)", !/\b(email|userId|password|openaiKey|geminiKey|imageBase64|message|script)\b/i.test(Object.entries(sqlSet).filter(([key]) => key !== "openingOutcomes").map(([, sql]) => sql).join("\n").replace(teamOwnerTest, "")));
     check(
       "every query over customer work leaves the team's test rows out",
       [sqlSet.videoJobs, sqlSet.telemetryEvents, sqlSet.clipSamplesRenderJobs, sqlSet.clipSamplesJobs, sqlSet.clipSamplesVideos]
@@ -953,6 +1003,7 @@ async function main(): Promise<void> {
     check("SQL telemetry query reads the subtitle clock source", sqlSet.telemetryEvents.includes("'timingSource', json_extract(properties, '$.timingSource')"));
     check("SQL VideoJob query selects errorCode and excludes synthetic hero*-* smoke rows", sqlSet.videoJobs.includes("'errorCode', errorCode") && sqlSet.videoJobs.includes("id NOT LIKE 'hero%-%'") && sqlSet.clipSamplesRenderJobs.includes("id NOT LIKE 'hero%-%'"));
 
+    check("outcome query returns aggregates only and excludes team/test jobs", sqlSet.openingOutcomes.includes("u.role <> 'ADMIN'") && sqlSet.openingOutcomes.includes("j.id NOT LIKE 'hero%-%'") && !/json_object\([^;]*?'(?:userId|projectId)'/.test(sqlSet.openingOutcomes));
     const sandboxDir = fs.mkdtempSync(path.join(os.tmpdir(), "hero-151-e2e-"));
     try {
       // 10a. Real temporary SQLite DB test (`--source=sqlite` via `sqlite3 -readonly`)
@@ -1078,6 +1129,7 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
 `;
       execFileSync("sqlite3", [dbPath], { input: seedSql, encoding: "utf8" });
 
+      execFileSync("sqlite3", [dbPath], { input: "ALTER TABLE VideoJob ADD COLUMN projectId TEXT;", encoding: "utf8" });
       const trendFile = path.join(sandboxDir, "trend.jsonl");
       const sqliteOpts = parseCliArgs([
         "--source=sqlite",
@@ -1124,6 +1176,51 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
         sqliteReport.layer1.subtitleSync.qualityReportCounts.unverified_alignment === 1,
         JSON.stringify(sqliteReport.layer1.subtitleSync.qualityReportCounts),
       );
+      check("no eligible outcome denominator is unknown, not zero conversion rate", sqliteReport.layer1.openingOutcomes?.previewToExport24h.eligible === 0 && sqliteReport.layer1.openingOutcomes.previewToExport24h.ratePct === null);
+      const day = 86400000;
+      const outcomeJob = (id: string, owner: string, project: string, type: string, at: number | string) =>
+        `INSERT INTO VideoJob (id,userId,projectId,type,status,createdAt,startedAt,finishedAt) VALUES ('${id}','${owner}','${project}','${type}','done',${nowMs - 1000},${nowMs - 900},'${at}');`;
+      const outcomeSeeds = [
+        outcomeJob("cohort-a-preview", "user_secret_999", "project-a", "create", nowMs - 12 * day),
+        outcomeJob("cohort-a-export", "user_secret_999", "project-a", "export", new Date(nowMs - 11.5 * day).toISOString()),
+        outcomeJob("cohort-a-reexport", "user_secret_999", "project-a", "export", nowMs - 10 * day),
+        outcomeJob("cohort-b-preview", "user_secret_999", "project-b", "create", nowMs - 10 * day),
+        outcomeJob("cohort-b-export", "user_secret_999", "project-b", "export", nowMs - 9.5 * day),
+        outcomeJob("cohort-immature-preview", "user_secret_999", "project-immature", "create", nowMs - 1000),
+        outcomeJob("cohort-immature-export", "user_secret_999", "project-immature", "export", nowMs - 500),
+        outcomeJob("team-cohort-preview", "user_team_1", "project-team", "create", nowMs - 12 * day),
+        outcomeJob("team-cohort-export", "user_team_1", "project-team", "export", nowMs - 11.5 * day),
+        outcomeJob("hero177-preview", "user_secret_999", "project-test", "create", nowMs - 12 * day),
+        outcomeJob("hero177-export", "user_secret_999", "project-test", "export", nowMs - 11.5 * day),
+      ];
+      execFileSync("sqlite3", [dbPath], { input: outcomeSeeds.join("\n"), encoding: "utf8" });
+      const outcomeQuery = buildReadOnlyAuditSql(nowMs - day, 25, nowMs).openingOutcomes;
+      const outcomeRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, outcomeQuery], { encoding: "utf8" }));
+      check("mature 24h cohort excludes immature, team and synthetic jobs and counts distinct projects", outcomeRows[0].eligible === 2 && outcomeRows[0].converted === 2, JSON.stringify(outcomeRows));
+      check("new-project 7d cohort counts a creator once and ignores original re-exports", outcomeRows[1].eligible === 1 && outcomeRows[1].converted === 1);
+      check("outcome result never emits owner/project ids", !JSON.stringify(outcomeRows).includes("user_secret") && !JSON.stringify(outcomeRows).includes("project-a"));
+      // A separate owner with only re-exports and a future/immature conversion must not convert.
+      execFileSync("sqlite3", [dbPath], { input: `INSERT INTO User VALUES ('isolated', 'never-output@example.test', 'USER');\n` + [
+        outcomeJob("isolated-preview", "isolated", "isolated-original", "create", nowMs - 15 * day),
+        outcomeJob("isolated-export", "isolated", "isolated-original", "export", nowMs - 14 * day),
+        outcomeJob("isolated-reexport", "isolated", "isolated-original", "export", nowMs - 13 * day),
+        outcomeJob("old-preview", "isolated", "old-project", "create", nowMs - 16 * day),
+        outcomeJob("old-export", "isolated", "old-project", "export", nowMs - 12 * day),
+        outcomeJob("future-preview", "isolated", "future-project", "create", nowMs + day),
+        outcomeJob("future-export", "isolated", "future-project", "export", nowMs + 2 * day),
+      ].join("\n"), encoding: "utf8" });
+      const isolationRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, outcomeQuery], { encoding: "utf8" }));
+      check("7d does not count preexisting projects, re-exports, future completions or another owner's projects", isolationRows[1].eligible === 2 && isolationRows[1].converted === 1);
+      // Numeric text affinity, UTC datetime, ISO and >1h processing survive SQL collection.
+      execFileSync("sqlite3", [dbPath], { input: `CREATE TABLE mixed_times(id TEXT, type TEXT, status TEXT, errorCode TEXT, createdAt TEXT, startedAt TEXT, finishedAt TEXT, userId TEXT);
+        INSERT INTO mixed_times VALUES ('numeric-text','create','done',NULL,'${nowMs - 8000000}','${nowMs - 7999000}','${nowMs - 799000}','user_secret_999');
+        INSERT INTO mixed_times VALUES ('iso-text','export','done',NULL,'${new Date(nowMs - 60000).toISOString()}','${new Date(nowMs - 59000).toISOString()}','${new Date(nowMs - 1000).toISOString()}','user_secret_999');`, encoding: "utf8" });
+      const mixedRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, buildReadOnlyAuditSql(nowMs - day, 25, nowMs).videoJobs.replace("FROM VideoJob", "FROM mixed_times")], { encoding: "utf8" }));
+      const mixedTiming = aggregatePipelineJobMetrics(mixedRows as unknown as Parameters<typeof aggregatePipelineJobMetrics>[0]);
+      check("SQLite numeric text and ISO timestamps survive the window and preserve long tails", mixedTiming.totalJobs === 2 && mixedTiming.renderLatencyP95Ms === 7200000);
+      const failedSourceOpts = { ...sqliteOpts, dbPath: path.join(sandboxDir, "missing-db"), writeTrend: false };
+      const unavailable = await runDailyClipQualityAudit(failedSourceOpts);
+      check("failed query stays fail-open with explicit missing evidence and unknown scores", unavailable.layer1.unavailableSources?.includes("videoJobs") === true && unavailable.scorecard.overallScore === null && unavailable.layer1.openingOutcomes === null && renderMarkdownReport(unavailable).includes("Unavailable evidence"));
       check("SQLite audit writes 30-day trend log file", fs.existsSync(trendFile) && parseTrendLog(fs.readFileSync(trendFile, "utf8")).length === 1);
       check("Markdown & JSON reports contain ZERO PII (no email, no raw userId, no raw jobId, no raw script, no media path)",
         !mdOutput.includes("alice@secret.co.th")
@@ -1215,6 +1312,10 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       null,
       2,
     );
+    let truncatedRejected = false;
+    try { parseJsonObjectLines(JSON.stringify({ ok: true, truncated: true, rows: [{ row_json: '{"status":"done"}' }] })); }
+    catch { truncatedRejected = true; }
+    check("truncated SQL envelopes cannot masquerade as complete timing coverage", truncatedRejected);
     const parsedRows = parseJsonObjectLines<{ snapshotDate: string; activeCreators: number }>(sshEnvelope);
     check(
       "parseJsonObjectLines unwraps heroai-audit-ro sql-ro JSON envelope",
