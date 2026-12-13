@@ -200,6 +200,7 @@ import {
   capFillYourselfBrollWindows,
   type BrollWindow,
 } from "@/lib/broll-windows";
+import { buildScriptedMotionWindows } from "@/lib/motion-windows";
 import {
   buildCutawayBackgroundTimeline,
   cutawayPieceLimit,
@@ -3772,7 +3773,18 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
         ? 3_000
         : 0;
-    const rawBrollWindows = brollDisabled
+    const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
+      && !narrativeAlignedWindows && Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0
+      && !input.storyBgVideos?.length && input.brollSource !== "external"
+      ? buildScriptedMotionWindows({
+          script: input.script ?? "",
+          captions: timedCaptionInput,
+          audioEndMs: durMs,
+          cadenceSec: brollWindowSec * 0.68,
+          cadenceMultiplier: scriptCadenceMultiplier,
+        })
+      : null;
+    const rawBrollWindows = scriptedMotionWindows ?? (brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -3788,7 +3800,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               enforcePacingWindow: true,
             },
           )
-        : brollWindowsRaw;
+        : brollWindowsRaw);
     // A clip style's preview shows one motion card; applying the style never asked for
     // it, so the render adds it here from the snapshot frozen at apply time. An insert
     // the customer picked wins, and windows that are not ours to replace are left alone:
