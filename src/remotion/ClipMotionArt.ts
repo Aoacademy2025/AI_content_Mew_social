@@ -173,6 +173,16 @@ export function paintClipMotionArt(
   const labels = [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []];
   const automatic = full && labels.every(value => !value || full.includes(value));
   const action = automatic && (motionAction(direction, full) ?? motionSubject(direction, full));
+  // Spoken prices arrive on separate cards. Keep the first amount in view
+  // when revealing the second, without inventing a discount or rounding.
+  const prices = coveredByCaptions && action === "price" && full?.match(
+    /^(ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท)\s*((?:ลด)?เหลือ\s*\d[\d,.]*\s*บาท)$/u,
+  );
+  const comparePrices = (y: number, color: string) => {
+    if (!prices) return;
+    label(prices[1], y, 32, color, 1);
+    if (p >= .52) label(prices[2], y + 55, 46, color, 1);
+  };
   // Reference colours apply to the subject, without changing the clip's ink,
   // background or explicitly locked palette.
   const subjectColor = action === "park" && brand.followFootage ? blend("#36865B", paper, .12) : primary;
@@ -253,7 +263,8 @@ export function paintClipMotionArt(
     ctx.textBaseline = "middle";
     ctx.shadowColor = "#000000B0";
     ctx.shadowBlur = 9;
-    if (!coveredByCaptions) label(full, 628 + 9 * (1 - appear), full.length > 32 ? 35 : 42, "#FFFFFF", full.length > 32 ? 3 : 2);
+    if (prices) comparePrices(596, "#FFFFFF");
+    else if (!coveredByCaptions) label(full, 628 + 9 * (1 - appear), full.length > 32 ? 35 : 42, "#FFFFFF", full.length > 32 ? 3 : 2);
     // Fade the complete ink layer, including its contrast wash. Multiplying
     // only individual shapes would leave dark overlaps on the cut frames.
     const amount = Math.min(1, Math.min(p, 1 - p) / .09);
@@ -289,7 +300,7 @@ export function paintClipMotionArt(
       (action === "map" && /ทิศเหนือ/.test(stages[1]) && /ลากเส้น/.test(stages[2]))
     );
     // Let the drawing fill the gap left by the duplicate sentence.
-    if (coveredByCaptions && !sequence) ctx.translate(0, suppressTopHeader ? 52 : 82);
+    if (coveredByCaptions && !sequence && !prices) ctx.translate(0, suppressTopHeader ? 52 : 82);
     if (suppressTopHeader) {
       ctx.translate(270, 548);
       ctx.scale(.7, .7);
@@ -320,7 +331,8 @@ export function paintClipMotionArt(
       for (let step = 0; step < 3; step++) {
         line(step === i ? primary : ink + "36", 5, 207 + step * 45, 670, 240 + step * 45, 670);
       }
-    } else if (!coveredByCaptions) label(full, 619, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    } else if (prices) comparePrices(suppressTopHeader ? 558 : 538, ink);
+    else if (!coveredByCaptions) label(full, 619, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
     return;
   }
   const steps = props.items ?? [];

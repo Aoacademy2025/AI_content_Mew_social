@@ -668,6 +668,45 @@ export function paintMotionBrollCanvas(
     const title = unique(props.title || props.subtitle || props.items?.[0] || props.headerText);
     const facts = (props.items ?? []).map(unique).filter(Boolean);
     const subtitle = props.subtitle ?? "";
+    // Only replace an automatic excerpt when the independent captions carry
+    // every word. Keep authored comparisons and captionless cards intact.
+    const desk = config.templateId === "bento.feature-matrix" && options?.coveredByCaptions &&
+      !facts.length && !props.badgeText && !props.leftText && !props.rightText &&
+      subtitle.startsWith(title) && !/ไม่|ไหม|ห้าม|ถ้า|หรือ|[?？]/.test(subtitle) &&
+      subtitle.match(/^โต๊ะ\s*(พับเก็บได้)\s*และ\s*(ปรับ(?:ระดับ)?ความสูง)/u);
+    if (desk) {
+      const fold = easeOutCubic(clamp01((p - .07) / .15));
+      const unfold = easeOutCubic(clamp01((p - .27) / .13));
+      const rise = easeOutCubic(clamp01((p - .4) / .25));
+      const top = 494 - 114 * rise;
+      const angle = (fold - unfold) * Math.PI / 2;
+      const length = 106 + 114 * rise;
+      const accent = brand.accentColor;
+      ctx.textBaseline = "middle";
+      drawWrappedText(ctx, p < .32 ? desk[1] : desk[2], 270, suppressTopHeader ? 311 : 257, 425, 40, 800, font, "center", ink, 1);
+      ctx.lineCap = "round";
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(270 + side * 126, top + 17);
+        ctx.rotate(side * angle);
+        ctx.fillStyle = ink;
+        ctx.fillRect(-6, 0, 12, length);
+        ctx.fillStyle = accent;
+        ctx.fillRect(-10, length - 85, 20, 85);
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 9;
+        ctx.beginPath();
+        ctx.moveTo(-24, length);
+        ctx.lineTo(24, length);
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawCard(91, top - 12, 358, 27, brand.primaryColor, 9, ink, 3);
+      ctx.fillStyle = accent;
+      ctx.fillRect(316, top + 16, 43, 10);
+      ctx.restore();
+      return;
+    }
     // Frame a single verbatim metric. A complete, ungraduated ring is ornamental.
     // Never split a range, strip a sign or displace independently authored details.
     const value = props.badgeText?.trim();

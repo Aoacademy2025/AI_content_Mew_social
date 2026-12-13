@@ -1095,7 +1095,7 @@ export function ShortVideoComposition({
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
-                  coveredByCaptions={!!v.motionTemplate?.brandCi?.direction && captionCoversMotion(
+                  coveredByCaptions={(!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix") && captionCoversMotion(
                     v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
                   )}
                 />
