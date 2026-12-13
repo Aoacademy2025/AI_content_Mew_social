@@ -9,6 +9,8 @@ import { buildFollowUpDraft, followUpProjectId } from "../src/lib/editor-follow-
 import { measureFollowUpOutcomes } from "../src/lib/editor-follow-up-outcomes";
 import { createCatalogTreatmentPin, treatmentPresetThaiLabel } from "../src/lib/brand-treatment-catalog";
 import { recipeFor } from "../src/lib/project-visual-context";
+import { activeStylePacks } from "../src/lib/style-pack-catalog";
+import { stylePackSnapshotOf } from "../src/lib/style-pack-snapshot";
 
 const source = {
   projectTitle: "private title", script: "private script", clipUrl: "https://private.example/upload.mp4",
@@ -194,13 +196,53 @@ async function verifyOwnedCreation() {
     const savedLook = await prisma.editorProject.findUniqueOrThrow({ where: { id: lookFollowUp!.projectId } });
     assert.equal(JSON.parse(savedLook.projectLookJson!).visualFormatId, look.visualFormatId, "supported visual recipe carries to the new clip");
     assert.equal(JSON.parse(savedLook.projectLookJson!).privateAssetUrl, undefined, "private look data is stripped");
+    assert.deepEqual(JSON.parse(savedLook.projectLookJson!).brandVisualLanguage, { palette: ["#123456"], personality: "", memorableCues: [] }, "safe palette survives without source prose");
+    assert.ok(lookFollowUp?.fallbacks.some((message) => message.includes("ไม่ได้คัดลอก")), "omitted look details have a Thai notice");
     assert.equal(savedLook.brandVisualPinAdmittedCohort, null, "old image admission is never copied");
     const unsafeLookSource = await prisma.editorProject.create({ data: { userId: payer.id, status: "exported", projectLookJson: JSON.stringify({ ...look, brandVisualLanguage: { ...look.brandVisualLanguage, visualNotes: "https://private.example/asset.png" } }) } });
     const unsafeLookJob = await prisma.videoJob.create({ data: { userId: payer.id, projectId: unsafeLookSource.id, type: "export", status: "done", inputJson: "{}" } });
     await prisma.editorProject.update({ where: { id: unsafeLookSource.id }, data: { activeExportJobId: unsafeLookJob.id } });
     const unsafeLookFollowUp = await createEditorFollowUp(payer.id, unsafeLookSource.id);
-    assert.equal((await prisma.editorProject.findUniqueOrThrow({ where: { id: unsafeLookFollowUp!.projectId } })).projectLookJson, null, "asset reference inside visual language is not copied");
-    assert.ok(unsafeLookFollowUp?.fallbacks.some((message) => message.includes("แนวภาพ")));
+    const savedUnsafeLook = await prisma.editorProject.findUniqueOrThrow({ where: { id: unsafeLookFollowUp!.projectId } });
+    assert.ok(!savedUnsafeLook.projectLookJson?.includes("https://private.example/asset.png"), "HTTP asset reference inside visual language is not copied");
+    assert.equal(JSON.parse(savedUnsafeLook.projectLookJson!).visualFormatId, look.visualFormatId, "safe visual format survives an omitted note");
+    assert.ok(unsafeLookFollowUp?.fallbacks.some((message) => message.includes("ไม่ได้คัดลอก")));
+    const relativeAssetPath = "/uploads/synthetic-private.mp4";
+    const relativeLookSource = await prisma.editorProject.create({ data: { userId: payer.id, status: "exported", projectLookJson: JSON.stringify({ ...look, brandVisualLanguage: { palette: ["#123456"], personality: "/uploads/synthetic-personality.txt", peopleAndSetting: "/uploads/synthetic-setting.png", memorableCues: ["/uploads/synthetic-cue.jpg"], visualNotes: relativeAssetPath } }) } });
+    const relativeLookJob = await prisma.videoJob.create({ data: { userId: payer.id, projectId: relativeLookSource.id, type: "export", status: "done", inputJson: "{}" } });
+    await prisma.editorProject.update({ where: { id: relativeLookSource.id }, data: { activeExportJobId: relativeLookJob.id } });
+    const originalRelativeLook = await prisma.editorProject.findUniqueOrThrow({ where: { id: relativeLookSource.id } });
+    const relativeLookFollowUp = await createEditorFollowUp(payer.id, relativeLookSource.id);
+    const savedRelativeLook = await prisma.editorProject.findUniqueOrThrow({ where: { id: relativeLookFollowUp!.projectId } });
+    assert.ok(!savedRelativeLook.projectLookJson?.includes("/uploads/"), "relative uploaded asset paths must not carry into follow-up");
+    assert.deepEqual(JSON.parse(savedRelativeLook.projectLookJson!).brandVisualLanguage, { palette: ["#123456"], personality: "", memorableCues: [] }, "freeform source text is omitted but valid colors remain");
+    assert.equal(savedRelativeLook.treatmentPresetId, treatmentPin.presetId, "validated treatment pin survives");
+    assert.equal(savedRelativeLook.brandVisualPinAdmittedCohort, null, "source pin admission is not reused");
+    assert.ok(relativeLookFollowUp?.fallbacks.some((message) => message.includes("ไม่ได้คัดลอก")), "omitted visual note has a Thai notice");
+    assert.deepEqual(await prisma.editorProject.findUniqueOrThrow({ where: { id: relativeLookSource.id } }), originalRelativeLook, "source look remains unchanged");
+    const paletteSource = await prisma.editorProject.create({ data: { userId: payer.id, status: "exported", projectLookJson: JSON.stringify({ ...look, privateAssetUrl: undefined, brandVisualLanguage: { palette: ["/uploads/synthetic-palette.png"], personality: "", memorableCues: [] } }) } });
+    const paletteJob = await prisma.videoJob.create({ data: { userId: payer.id, projectId: paletteSource.id, type: "export", status: "done", inputJson: "{}" } });
+    await prisma.editorProject.update({ where: { id: paletteSource.id }, data: { activeExportJobId: paletteJob.id } });
+    const paletteFollowUp = await createEditorFollowUp(payer.id, paletteSource.id);
+    const savedPaletteLook = JSON.parse((await prisma.editorProject.findUniqueOrThrow({ where: { id: paletteFollowUp!.projectId } })).projectLookJson!);
+    assert.equal(savedPaletteLook.brandVisualLanguage, null, "a non-color palette value is omitted");
+    assert.ok(paletteFollowUp?.fallbacks.some((message) => message.includes("ไม่ได้คัดลอก")), "omitted palette has a Thai notice");
+    const cleanSource = await prisma.editorProject.create({ data: { userId: payer.id, status: "exported", projectLookJson: JSON.stringify({ ...look, privateAssetUrl: undefined, brandVisualLanguage: { palette: ["#123456"], personality: "", memorableCues: [] } }) } });
+    const cleanJob = await prisma.videoJob.create({ data: { userId: payer.id, projectId: cleanSource.id, type: "export", status: "done", inputJson: "{}" } });
+    await prisma.editorProject.update({ where: { id: cleanSource.id }, data: { activeExportJobId: cleanJob.id } });
+    const cleanFollowUp = await createEditorFollowUp(payer.id, cleanSource.id);
+    assert.ok(!cleanFollowUp?.fallbacks.some((message) => message.includes("แนวภาพ")), "unchanged reusable look has no omission notice");
+    const pack = activeStylePacks()[0];
+    const packPin = createCatalogTreatmentPin(pack.treatmentPresetId, "creator");
+    const packLook = { schemaVersion: 2, visualFormatId: pack.visualFormatId, recipeVersion: recipeFor(pack.visualFormatId), treatment: treatmentPresetThaiLabel(packPin), treatmentPin: packPin, brandVisualLanguage: null, stylePack: { ...stylePackSnapshotOf(pack), stockMood: { ...pack.stockMood, direction: "/uploads/synthetic-stock-query.mp4" } } };
+    const packSource = await prisma.editorProject.create({ data: { userId: payer.id, status: "exported", projectLookJson: JSON.stringify(packLook) } });
+    const packJob = await prisma.videoJob.create({ data: { userId: payer.id, projectId: packSource.id, type: "export", status: "done", inputJson: "{}" } });
+    await prisma.editorProject.update({ where: { id: packSource.id }, data: { activeExportJobId: packJob.id } });
+    const packFollowUp = await createEditorFollowUp(payer.id, packSource.id);
+    const savedPackLook = JSON.parse((await prisma.editorProject.findUniqueOrThrow({ where: { id: packFollowUp!.projectId } })).projectLookJson!);
+    assert.deepEqual(savedPackLook.stylePack, stylePackSnapshotOf(pack), "current catalog pack replaces source stock text");
+    assert.ok(!JSON.stringify(savedPackLook).includes("/uploads/"));
+    assert.ok(packFollowUp?.fallbacks.some((message) => message.includes("ถูกปรับ")), "replaced pack text has a Thai notice");
     const oldProject = await prisma.editorProject.create({ data: { userId: payer.id, status: "exported" } });
     const nextProject = await prisma.editorProject.create({ data: { id: "followup_synthetic", userId: payer.id, status: "exported" } });
     for (const [projectId, type, finishedAt] of [

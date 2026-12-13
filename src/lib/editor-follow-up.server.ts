@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { prisma } from "./prisma";
 import { backgroundMusicTrackFilename } from "./background-music";
 import { archivedFollowUpProjectId, buildFollowUpDraft, followUpProjectId, revalidateFollowUpChoices } from "./editor-follow-up";
@@ -7,8 +8,10 @@ import { decideBrandLibraryAccess, resolveBrandVisualAccessByUserId } from "./br
 import { brandVisualPinAdmissionFields, pinAdmissionFromDecision } from "./brand-visual-pin-admission";
 import { isActiveVisualFormatId } from "./brand-visual-system";
 import { catalogTreatmentPinForVersion, treatmentPresetThaiLabel } from "./brand-treatment-catalog";
-import { isActiveStylePackId } from "./style-pack-catalog";
-import { parseProjectLook, parseRevision } from "./project-visual-context";
+import { isActiveStylePackId, stylePack } from "./style-pack-catalog";
+import { stylePackSnapshotOf } from "./style-pack-snapshot";
+import { normalizeHexPalette } from "./hex-color";
+import { parseProjectLook, parseRevision, recipeFor } from "./project-visual-context";
 
 function parseDraft(value: string | null): Record<string, unknown> | null {
   try {
@@ -98,10 +101,24 @@ export async function createEditorFollowUp(userId: string, sourceId: string): Pr
         : null;
       if (look?.schemaVersion === 2 && isActiveVisualFormatId(look.visualFormatId) && supportedPin
         && look.treatment === treatmentPresetThaiLabel(supportedPin)
-        && (!look.stylePack || isActiveStylePackId(look.stylePack.id))
-        && !/(?:https?:\/\/|data:|blob:|\/api\/)/i.test(JSON.stringify(look))) {
-        projectLookJson = JSON.stringify(look);
-        treatmentPin = look.treatmentPin;
+        && (!look.stylePack || isActiveStylePackId(look.stylePack.id))) {
+        const palette = look.brandVisualLanguage ? normalizeHexPalette(look.brandVisualLanguage.palette) : null;
+        // Rebuild from closed catalog choices. Source prose, paths and stored
+        // stock queries must never cross into a separate project's look.
+        const carriedLook = {
+          schemaVersion: 2 as const,
+          visualFormatId: look.visualFormatId,
+          recipeVersion: recipeFor(look.visualFormatId),
+          treatment: treatmentPresetThaiLabel(supportedPin),
+          treatmentPin: supportedPin,
+          brandVisualLanguage: palette ? { palette, personality: "", memorableCues: [] } : null,
+          ...("stylePack" in look ? { stylePack: look.stylePack ? stylePackSnapshotOf(stylePack(look.stylePack.id)) : null } : {}),
+        };
+        projectLookJson = JSON.stringify(carriedLook);
+        treatmentPin = supportedPin;
+        if (!isDeepStrictEqual(JSON.parse(source.projectLookJson!), carriedLook)) {
+          fallbacks.push("รายละเอียดแนวภาพเดิมบางส่วนถูกปรับหรือไม่ได้คัดลอก กรุณาตรวจสอบแนวภาพคลิปใหม่");
+        }
       } else if (source.projectLookJson) {
         fallbacks.push("แนวภาพเดิมใช้ซ้ำกับคลิปใหม่ไม่ได้ กรุณาเลือกแนวภาพอีกครั้ง");
       }
