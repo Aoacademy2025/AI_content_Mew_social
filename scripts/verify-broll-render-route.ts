@@ -5,6 +5,7 @@ import nodePath from "node:path";
 import nodeCrypto from "node:crypto";
 import ts from "typescript";
 
+import * as motionFrames from "../src/lib/motion-frames";
 import * as brollCoverage from "../src/lib/broll-coverage";
 import * as brollPlaceholders from "../src/lib/broll-placeholders";
 import * as headlineHook from "../src/lib/headline-hook";
@@ -172,6 +173,11 @@ async function main(): Promise<void> {
     if (specifier === "@/lib/telemetry") {
       return { recordTelemetryEvent: async (_userId: string, event: Record<string, unknown>) => { telemetryEvents.push(event); } };
     }
+    if (specifier === "@/lib/motion-frames") return motionFrames;
+    if (specifier === "@/lib/motion-frames.server") return { readMotionFrames: () => {
+      probeSpawnCount++;
+      throw new Error("Unexpected frame lookup");
+    } };
     if (specifier === "@/lib/broll-coverage") return brollCoverage;
     if (specifier === "@/lib/broll-placeholders") return brollPlaceholders;
     if (specifier === "@/lib/headline-hook") return headlineHook;

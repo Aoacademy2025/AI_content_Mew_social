@@ -29,6 +29,9 @@ import { resolveEffectiveEntitlement } from "@/lib/entitlements";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview-still";
+import { matchMotionFrames } from "@/lib/motion-frames";
+import { readMotionFrames } from "@/lib/motion-frames.server";
+import { resolveContainedFastBrollMedia } from "@/lib/render/fast-broll-compositor";
 import { ensureRemotionNormalizedBgVideos } from "@/lib/render/ensure-remotion-broll";
 import path from "node:path";
 
@@ -461,11 +464,23 @@ export async function getPreviewFrameTool(user: User, args: PreviewFrameArgs) {
     plan.compositionId === "ShortVideoComposition" &&
     Array.isArray((plan.inputProps as { bgVideos?: unknown }).bgVideos)
   ) {
+    const props = plan.inputProps as { bgVideos: BrollCoverageAsset[]; brollTransition?: unknown };
+    const rendersDir = path.join(process.cwd(), "public", "renders");
     await ensureRemotionNormalizedBgVideos({
-      bgVideos: (plan.inputProps as { bgVideos: Array<{ src?: unknown; brollEnabled?: unknown }> }).bgVideos,
-      rendersDir: path.join(process.cwd(), "public", "renders"),
+      bgVideos: props.bgVideos,
+      rendersDir,
       jobId: held.root.id,
     });
+    // Rebuild from the authorized post-edit neighbors, just like export.
+    // Never pass a stored backdrop URL through to the still renderer.
+    const budget = AbortSignal.timeout(2500);
+    props.bgVideos = await matchMotionFrames(props.bgVideos, RENDER_FPS, props.brollTransition,
+      async (src, times, contain) => {
+        if (budget.aborted) return null;
+        const media = resolveContainedFastBrollMedia(src, rendersDir, ["video", "image"]);
+        return media ? readMotionFrames(media.realpath, times, contain, budget) : null;
+      },
+    );
   }
 
   const still = await renderPreviewStill({

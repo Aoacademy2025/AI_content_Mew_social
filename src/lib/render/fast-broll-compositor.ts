@@ -6,7 +6,7 @@ import path from "node:path";
 import type { CancelSignal } from "@remotion/renderer";
 import sharp from "sharp";
 import { bgmEnvelopeGainAt, speechSegments } from "@/lib/background-music";
-import { resolveBrollPlaybackPlan } from "@/lib/broll-playback";
+import { isStillBroll, resolveBrollPlaybackPlan } from "@/lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, type BrollFit } from "@/lib/broll-window-style";
 import { resolveContainedFile, resolveLocalMediaFile } from "@/lib/contained-path";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
@@ -39,16 +39,6 @@ const MAX_XFADE_BATCH = 16;
 export const MAX_HYBRID_MOTION_WINDOWS = 16;
 export const MAX_HYBRID_MOTION_FRAME_SHARE = 0.65;
 const MOTION_CACHE_BASENAME_RE = /^motion-[a-f0-9]{16,64}\.mp4$/;
-
-const STILL_PROVIDERS = new Set([
-  "kie-ai",
-  "runpod",
-  "unsplash",
-  "wikimedia",
-  "flickr",
-  "nasa",
-  "met",
-]);
 
 const KB_DRIFT_VECTORS: readonly [number, number][] = [
   [-12, -8],
@@ -235,12 +225,15 @@ export function computeMotionWindowCacheKey(args: {
   src: string;
   fallbackTemplateId: string;
   motionTemplate: unknown;
+  motionBackdrop?: ShortVideoConfig["bgVideos"][number]["motionBackdrop"];
   thaiWordBreaks?: unknown;
 }): string {
   return createHash("sha256")
     .update(
       canonicalJsonForHash({
-        version: "motion-hybrid-v1",
+        // Identical script props now render content-specific illustrations.
+        version: "motion-hybrid-v6",
+        motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,
         fps: args.fps,
@@ -378,6 +371,7 @@ export function planFastBrollMotionHybrid(
       src: item.seg.src,
       fallbackTemplateId,
       motionTemplate: item.seg.motionTemplate,
+      motionBackdrop: item.seg.motionBackdrop,
       thaiWordBreaks: resolvedWordBreaks,
     });
     const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
@@ -447,11 +441,13 @@ export function applyPrerenderedMotionWindows(
     bgVideos: cfg.bgVideos.map((seg, idx) => {
       const resolved = resolvedByBgVideoIndex.get(idx);
       if (!resolved) return seg;
-      const { motionTemplate: _removedMotion, ...rest } = seg;
+      const { motionTemplate: _removedMotion, motionBackdrop, ...rest } = seg;
       void _removedMotion;
       return {
         ...rest,
         src: resolved.mp4Path,
+        // A presenter pre-render already contains its exact movement and grade.
+        ...(motionBackdrop?.presenterStartFrame !== undefined ? { timelineAligned: true } : {}),
         provider: "pexels" as const,
         stillImage: false,
         alreadyAnimatedStill: false,
@@ -1484,8 +1480,7 @@ export async function renderFastBrollComposition(opts: {
       if (i > 0 && startFrame < segs[i - 1]!.endFrame) {
         return { status: "skipped", reason: "overlapping_broll_windows" };
       }
-      const alreadyAnimatedStill =
-        v.stillImage === true || Boolean(v.provider && STILL_PROVIDERS.has(v.provider));
+      const alreadyAnimatedStill = isStillBroll(v);
       segs.push({
         clipIndex: i,
         src: v.src,
