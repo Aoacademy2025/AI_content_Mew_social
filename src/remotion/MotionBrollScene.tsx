@@ -4,7 +4,7 @@ import { assertedVisualClauses } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
-import { cardCutBoundaries } from "../lib/tts-timing";
+import { motionTextBoundaries } from "../lib/motion-text";
 import {
   DEFAULT_THEME_BRAND_CI,
   motionTemplateEntry,
@@ -121,11 +121,7 @@ function wrapCanvasTextLines(
     if (ctx.measureText(text).width <= maxWidth || maxLines <= 1) {
       return [text];
     }
-    // Keep a printed quantity and its unit on one line at card widths.
-    const cuts = cardCutBoundaries(text).filter(c =>
-      !/[0-9๐-๙]\s*$/u.test(text.slice(0, c)) ||
-      !/^\s*(?:บาท|กรัม|กิโล|มิลลิลิตร|ลิตร|วินาที|นาที|ชั่วโมง|วัน|เดือน|ปี|ชิ้น|เที่ยว|แห่ง|ระดับ|เท่า|เปอร์เซ็นต์|%)/u.test(text.slice(c))
-    );
+    const cuts = motionTextBoundaries(text);
     if (cuts.length === 0) return [text];
 
     if (maxLines === 2) {

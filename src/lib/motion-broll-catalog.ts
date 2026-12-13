@@ -17,7 +17,7 @@ export const MOTION_URI_PREFIX = "motion://";
 
 import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
-import { cardCutBoundaries } from "./tts-timing";
+import { motionTextBoundaries } from "./motion-text";
 
 export const MOTION_THEME_IDS = [
   "doodle-explainer",
@@ -1074,36 +1074,27 @@ export function yieldMotionHeadersToHeadline<T extends Record<string, unknown>>(
 const DANGLING_TAIL_RE = /(?:\s*[+·•,&/-]|\s+(?:ให้|ที่|ใน|ด้วย|แบบ|จาก|ไป|มา|และ|หรือ|แต่|ว่า|ของ)|(?<=[\u0E00-\u0E7F]{5})(?:ที่|ซึ่ง|เพื่อ))$/u;
 
 /**
- * Trim a Thai/English phrase at a verified safe word/loanword/compound boundary
- * (`cardCutBoundaries`), measuring horizontal length in Thai **base graphemes**
- * (`baseGraphemeCount`) so combining vowels and tone marks (`◌ิ ◌ี ◌ึ ◌ื ◌่ ◌้ ◌์`)
- * never consume character budget — and NEVER slicing mid-word with `.slice(0, maxChars)`.
+ * Generated titles use a soft length budget: prefer authored breath groups, and
+ * keep the first complete group when it exceeds the budget. A dictionary word
+ * boundary is not necessarily a complete Thai phrase (or even a compound).
+ * The painter measures and wraps the result; never shorten the source in place.
  */
 export function trimPhraseAtWordBoundary(raw: string, maxBaseGraphemes: number): string {
   const cleaned = raw
     .replace(/[\u2060\u200B\uFEFF]/gu, "")
     .replace(/\s+/g, " ")
-    .replace(DANGLING_TAIL_RE, "")
     .trim();
   if (!cleaned) return "";
   const budget = Math.max(4, Math.round(maxBaseGraphemes));
   if (baseGraphemeCount(cleaned) <= budget) return cleaned;
 
-  const cuts = cardCutBoundaries(cleaned);
-  const edges = [...cuts, cleaned.length];
+  const edges = [...motionTextBoundaries(cleaned, true), cleaned.length];
   let best = "";
   for (const edge of edges) {
-    const candidate = cleaned.slice(0, edge).replace(DANGLING_TAIL_RE, "").trim();
+    const candidate = cleaned.slice(0, edge).trim();
     if (!candidate) continue;
-    if (baseGraphemeCount(candidate) <= budget) {
-      best = candidate;
-    } else {
-      // If even the very first word/compound exceeds budget, keep that complete first
-      // word intact instead of amputating Thai characters mid-word; Canvas auto-fit
-      // scales the font size down cleanly to fit the container.
-      if (!best) best = candidate;
-      break;
-    }
+    if (baseGraphemeCount(candidate) <= budget) best = candidate;
+    else return best || candidate;
   }
   return best || cleaned;
 }
