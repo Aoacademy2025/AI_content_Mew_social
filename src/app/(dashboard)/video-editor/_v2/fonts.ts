@@ -14,7 +14,8 @@ export const kanit = Kanit({
 
 export const notoSansThai = Noto_Sans_Thai({
   subsets: ["thai", "latin"],
-  weight: ["400", "500", "600"],
+  // Static weight requests can return extensionless URLs that next/font cannot parse.
+  weight: "variable",
   variable: "--font-noto-thai",
   display: "swap",
 });
