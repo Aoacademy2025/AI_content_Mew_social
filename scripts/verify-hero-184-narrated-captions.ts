@@ -47,6 +47,7 @@ const required = [[], ["สามอย่าง", "ถ่ายรูป", "แ
 for (const [i, d] of candidates.entries()) {
   for (const source of ["supplied", "tokenized"] as const) test(`candidate ${i + 1}, ${source}: phrase boundaries, source and clock`, () => {
     const words = source === "supplied" ? d.words : timed(d.script);
+    for (const mode of [1,2,3,4]) checked(d.script, words, mode, d.size);
     const cards = checked(d.script, words, d.mode, d.size);
     console.log(`${i + 1} ${source} mode ${d.mode}: ${cards.join(" | ")}`);
     for (const phrase of required[i]) assert.ok(cards.some(c => c.includes(phrase)), `split ${phrase}: ${cards.join("|")}`);
@@ -106,4 +107,42 @@ test("supplied legacy token shapes and neighboring tokens do not need guessed ti
   assert.ok(!tokenizeWords("เช็กรอบรถ").some(w => w.word === "เช็"));
   assert.ok(tokenizeWords("เช็ กรอบรถ").some(w => w.word === "เช็"));
   assert.deepEqual(checked("ไปมาเดินกลับ", timed("ไปมาเดินกลับ"), 1), ["ไป", "มา", "เดิน", "กลับ"]);
+});
+
+// Additional real narrated task-4 inputs; display clocks remain authoritative.
+const pilotCached = [
+{"id":18,"script":"ช่องแรกเก็บใบเสร็จ ช่องถัดไปเก็บสัญญา","words":[{"word":"ช่อง","startMs":240,"endMs":520,"startChar":0,"endChar":4},{"word":"แรก","startMs":520,"endMs":1000,"startChar":4,"endChar":7},{"word":"เก็บ","startMs":1000,"endMs":1380,"startChar":7,"endChar":11},{"word":"ใบ","startMs":1380,"endMs":1560,"startChar":11,"endChar":13},{"word":"เสร็จ","startMs":1560,"endMs":2000,"startChar":13,"endChar":18},{"word":"ช่อง","startMs":2500,"endMs":2760,"startChar":19,"endChar":23},{"word":"ถัด","startMs":2760,"endMs":3020,"startChar":23,"endChar":26},{"word":"ไป","startMs":3020,"endMs":3240,"startChar":26,"endChar":28},{"word":"เก็บ","startMs":3240,"endMs":3760,"startChar":28,"endChar":32},{"word":"สัญญา","startMs":3760,"endMs":4280,"startChar":32,"endChar":37}]},
+{"id":20,"script":"หน้าปกใช้กระดาษด้าน ส่วนเนื้อในใช้กระดาษบาง","words":[{"word":"หน้า","startMs":0,"endMs":580,"startChar":0,"endChar":4},{"word":"ปก","startMs":580,"endMs":800,"startChar":4,"endChar":6},{"word":"ใช้","startMs":800,"endMs":1220,"startChar":6,"endChar":9},{"word":"กระดาษ","startMs":1220,"endMs":1640,"startChar":9,"endChar":15},{"word":"ด้าน","startMs":1640,"endMs":2140,"startChar":15,"endChar":19},{"word":"ส่วน","startMs":2320,"endMs":2780,"startChar":20,"endChar":24},{"word":"เนื้อ","startMs":2780,"endMs":3020,"startChar":24,"endChar":29},{"word":"ใน","startMs":3020,"endMs":3340,"startChar":29,"endChar":31},{"word":"ใช้","startMs":3340,"endMs":3700,"startChar":31,"endChar":34},{"word":"กระดาษ","startMs":3700,"endMs":4140,"startChar":34,"endChar":40},{"word":"บาง","startMs":4140,"endMs":4540,"startChar":40,"endChar":43}]},
+{"id":45,"script":"ห้องสมุดเปิดพื้นที่อ่านหนังสือสำหรับผู้ที่ต้องการใช้สมาธิ","words":[{"word":"ห้อง","startMs":224,"endMs":512,"startChar":0,"endChar":4},{"word":"สมุด","startMs":512,"endMs":948,"startChar":4,"endChar":8},{"word":"เปิด","startMs":948,"endMs":1253,"startChar":8,"endChar":12},{"word":"พื้นที่","startMs":1253,"endMs":1786,"startChar":12,"endChar":19},{"word":"อ่าน","startMs":1786,"endMs":2091,"startChar":19,"endChar":23},{"word":"หนังสือ","startMs":2091,"endMs":2625,"startChar":23,"endChar":30},{"word":"สำหรับ","startMs":2625,"endMs":3082,"startChar":30,"endChar":36},{"word":"ผู้","startMs":3082,"endMs":3311,"startChar":36,"endChar":39},{"word":"ที่","startMs":3311,"endMs":3539,"startChar":39,"endChar":42},{"word":"ต้องการ","startMs":3539,"endMs":4073,"startChar":42,"endChar":49},{"word":"ใช้","startMs":4073,"endMs":4301,"startChar":49,"endChar":52},{"word":"สมาธิ","startMs":4301,"endMs":4931,"startChar":52,"endChar":57}]},
+];
+const pilotDir = process.argv.find(a => a.startsWith("--pilot-dir="))?.slice(12);
+for (const cached of pilotCached) {
+  const d = pilotDir ? (() => {
+    const json = JSON.parse(readFileSync(join(pilotDir, `${cached.id}.json`), "utf8"));
+    return { id: cached.id, script: json.fixture.script as string, words: json.words as CaptionTimedWord[] };
+  })() : cached;
+  for (const source of ["supplied", "tokenized"] as const) test(`pilot ${d.id}, ${source}: direct modes 1–4`, () => {
+    const words = source === "supplied" ? d.words : timed(d.script);
+    for (const n of [1,2,3,4]) for (const size of [65,80,120]) {
+      const cards = checked(d.script, words, n, size);
+      if (size === 80) console.log(`pilot ${d.id} ${source} mode ${n}: ${cards.join(" | ")}`);
+      for (const phrase of d.id === 18 ? ["ใบเสร็จ"] : d.id === 20 ? ["เนื้อใน", "กระดาษด้าน"] : []) {
+        assert.ok(cards.some(c => c.includes(phrase)), `${n}@${size}: split ${phrase}: ${cards.join("|")}`);
+      }
+      if (d.id === 45 && n === 4) assert.ok(cards.some(c => c === "อ่านหนังสือ"), `keep the following purpose clause separate: ${cards.join("|")}`);
+    }
+  });
+}
+test("new lexical repairs retain explicit spaces and neighboring whole tokens", () => {
+  for (const [text, forbidden] of [["ผัดเนื้อในหม้อ", "เนื้อใน"], ["เนื้อในประเทศ", "เนื้อใน"], ["เก็บกระดาษด้านหน้า", "กระดาษด้าน"], ["กระดาษด้านหลัง", "กระดาษด้าน"]]) {
+    assert.ok(checked(text,timed(text),1).every(c => !c.includes(forbidden)), `false compound in ${text}`);
+  }
+  for (const [left,right] of [["ใบ", "เสร็จสิ้น"], ["เนื้อ", "ในประเทศ"], ["กระดาษ", "ด้านหน้า"]]) {
+    assert.equal(bindsCaptionPair(left + right, left.length, left, right), false);
+  }
+  for (const text of ["ใบ เสร็จ", "เนื้อ ใน", "กระดาษ ด้าน"]) {
+    assert.ok(cardCutBoundaries(text).includes(text.indexOf(" ")));
+  }
+  const text = "อ่านเรื่องราวสำหรับผู้ที่สนใจ";
+  assert.ok(checked(text,timed(text),4).some(c => c === "อ่านเรื่องราว"));
 });

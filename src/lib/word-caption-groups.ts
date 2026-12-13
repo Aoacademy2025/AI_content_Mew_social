@@ -39,12 +39,18 @@ const THAI_COUNT_RE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้�
 const CAPTION_PAIRS = new Map([
   ["ถ่าย", "รูป"], ["แผ่น", "กรอง"], ["หน้า", "ร้าน"], ["ขาย", "ดี"],
   ["ข้าง", "บน"], ["ลด", "ลง"], ["ซิ", "งก์"],
+  ["ใบ", "เสร็จ"],
 ]);
 
 // Only join adjacent whole tokens. Do not consume the tail of เดินทาง or
 // turn a space/pause written into the script into a compound.
 export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
   if (CAPTION_PAIRS.get(left) === right) return true;
+  // Preserve the alternate locative readings: เนื้อในหม้อ and กระดาษด้านหน้า.
+  // Bind the observed content noun before its predicate, or at a phrase end.
+  const afterRight = text.slice(edge + right.length);
+  if (left === "เนื้อ" && right === "ใน") return /^(?:ใช้|[\s,.!?…ฯ;:]|$)/u.test(afterRight);
+  if (left === "กระดาษ" && right === "ด้าน") return !/^(?:หน้า|หลัง)/u.test(afterRight);
   // ICU consumes the final ก of เช็ก as the onset of กรอบ. Joining the two
   // supplied spans retains their measured endpoints (splitting รอบ would not).
   if (left === "เช็" && right === "กรอบ") return true;
@@ -130,6 +136,10 @@ export function groupTimedCaptionWords(
       // tokens. This avoids orphan endings without merging across authored pauses.
       const terminal = n > 1 && group.length >= n && group.length <= n + 1
         && gap === "" && endsClause && /^[ก-๙]+$/u.test(word.word);
+      // The joined relative-purpose prefix belongs with its following clause.
+      // Counting it as one token otherwise spends a mode-4 card on both the
+      // preceding action and half of that clause, despite fitting the glyph cap.
+      const purposeClauseBreak = group.length >= 2 && word.word === "สำหรับผู้ที่";
       const durationValueBreak = /\s/u.test(gap) && /ใช้เวลา$/u.test(previous.word) && /^[0-9๐-๙]/u.test(word.word);
       const clauseSpaceBreak =
         /\s/u.test(gap)
@@ -152,7 +162,7 @@ export function groupTimedCaptionWords(
       // unless the word cannot stand first (ๆ, the rest of a numeric value).
       const overBudget = !numericJoin && !abbrevJoin && !repetition
         && baseGraphemeCount(fullText.slice(textCursor, word.endChar).replace(/\s+/g, " ").trim()) > oneLine;
-      if (hardBoundary || overBudget || clauseSpaceBreak || durationValueBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing && !terminal)) {
+      if (hardBoundary || overBudget || clauseSpaceBreak || purposeClauseBreak || durationValueBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing && !terminal)) {
         // Opening delimiters belong to the following word; a straight quote
         // alternates between opening and closing in the authoritative text.
         const opening = /["“‘«(\[{]\s*$/u.exec(gap);
@@ -166,7 +176,7 @@ export function groupTimedCaptionWords(
         // When a non-punctuated flush leaves a trailing bound prefix (การ/บน/ใน/ค.ศ./และ)
         // at the end of `group`, pull up to 2 bound tail words onto the next card if it fits `oneLine`.
         let backtracked = false;
-        if (!hardBoundary && !clauseSpaceBreak && !opening && group.length >= 2) {
+        if (!hardBoundary && !clauseSpaceBreak && !purposeClauseBreak && !opening && group.length >= 2) {
           const popped: CaptionTimedWord[] = [];
           while (popped.length < 2 && group.length >= 2) {
             const tail = group[group.length - 1];
