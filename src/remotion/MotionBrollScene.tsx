@@ -800,10 +800,10 @@ export function paintMotionBrollCanvas(
           const index = clause.indexOf(value);
           if (index < 0) return false;
           const before = clause.slice(0, index).trim(), after = clause.slice(index + value.length).trim();
-          // Bind quantity modifiers to the number: e.g. ราว 37%, not the
-          // unrelated noun งานชั่วคราว in a statement of an exact reduction.
-          return !/(?:กว่า|เกิน|อย่างน้อย|อย่างมาก|ขั้นต่ำ|ขั้นสูง|สูงสุด|ต่ำสุด|ประมาณ|ราว(?:\s*ๆ)?|เกือบ)$/u.test(before) &&
-            !/^(?:(?:เป็น|โดย)\s*)?(?:อย่างน้อย|อย่างมาก|ขั้นต่ำ|ขั้นสูง|สูงสุด|ต่ำสุด|ประมาณ|ขึ้นไป|ลงมา)/u.test(after);
+          // Positive quantity grammar: a completed metric predicate immediately
+          // owns the value. Unknown qualifiers retain neutral verbatim copy.
+          return /(?:เหลือ|ลดลง|เพิ่มขึ้น|คิดเป็น|เท่ากับ|อยู่ที่)$/u.test(before) &&
+            /^(?:พอดี|ถ้วน|เท่านั้น|จาก(?:วัน|สัปดาห์|เดือน|ไตรมาส|ปี)(?:ก่อน|ที่แล้ว))?[.!。]?$/u.test(after);
         });
         const proportion = percent && Number(percent[1]) <= 100 && exact ? Number(percent[1]) / 100 : undefined;
         const battery = proportion !== undefined && /แบตเตอรี่.*เหลือ/u.test(prefix);

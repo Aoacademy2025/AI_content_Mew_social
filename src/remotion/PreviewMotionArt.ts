@@ -1,41 +1,64 @@
 import type { MotionBrandCi } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
 
-// Context supplies a missing noun, never a missing instruction or an outcome.
-// Only use unambiguous, positive source clauses; no title or catalog sample copy.
-const uncertain = /ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ปราศจาก|ไร้|ถ้า|หาก|สมมติ|เปรียบ|เหมือน|หรือ|ไหม|\?|\b(?:no|not|without|never|if)\b/i;
+// Borrow nouns only inside a recognized topic sequence. Unknown or denied
+// cards are boundaries, not cards to discard while keeping an older topic.
+const uncertain = /ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ปราศจาก|ไร้|ถ้า|หาก|สมมุติ|สมมติ|อาจ(?!ารย์)|น่าจะ|คงจะ|ควร|เปรียบ|เหมือน|หรือ|ไหม|เหรอ|[?？]|\b(?:no|not|without|never|if|may|might)\b/i;
+const compact = (s: string) => s.replace(/\s|ๆ/gu, "");
+const step = (s: string) => compact(s).replace(/^(?:แล้ว)?(?:ค่อย)?/u, "");
+const cakeMarket = /^(?:เดิน)?เข้าตลาด(?:ก็)?ได้กลิ่น(?:กะทิ|มะพร้าว)$/u;
+const cakePour = /^(?:ร้านนี้)?เทแป้ง(?:ลง|ใส่)เบ้า$/u;
+const cakeCrisp = /^(?:ขนมครก)?รอ(?:ให้|จน)ขอบกรอบ$/u;
+const cakeServe = /^แคะขนมครก(?:(?:ใส่|ลง)กล่อง)?$/u;
+const acModel = /^(?:จด|บันทึก)รุ่น(?:แอร์|เครื่องปรับอากาศ)$/u;
+const filterPhoto = /^(?:ถ่ายรูป|ถ่ายภาพ)(?:แผ่นกรอง|ไส้กรอง)$/u;
+const acOnset = /^(?:บอก|แจ้ง)ช่างว่าเริ่ม(?:มี)?อาการ(?:ตอนไหน|เมื่อไร)$/u;
+const prepare = /^เตรียม(?:สาม|3)อย่าง(?:ไว้)?(?:ก่อน)?(?:นะ)?$/u;
+const storefront = /^(?:ลอง)?จัดหน้าร้าน(?:ให้(?:ลูกค้า)?เลือก(?:ง่ายขึ้น|สะดวก))?$/u;
+const storeTop = /^วางสินค้า(?:ขายดี)?(?:ไว้)?(?:ข้างบน|ด้านบน|บนสุด)$/u;
+const categories = /^แยกหมวด(?:ให้หาเจอ)?(?:ใน)?หน้าเดียว$/u;
+const forecast = /^(?:ดู|เช็ก|ตรวจ)(?:ว่า)?ฝนจะตก(?:ไหม|หรือเปล่า)\??$/u;
+const schedule = /^(?:เช็ก|ตรวจ)(?:ตาราง|รอบ)รถ(?:โดยสาร|เมล์|ประจำทาง)?$/u;
+const umbrellaPickup = /^หยิบร่ม(?:(?:ติดมือ|ติดตัว)?(?:ไปด้วย|ไป)?)?$/u;
 export function previewMotionSubject(direction: MotionBrandCi["direction"], text: string, context: readonly string[] = []) {
   if (direction !== "editorial" && direction !== "product") return;
-  const s = text.replace(/\s|ๆ/gu, "");
-  // A forecast question shows a neutral sun/cloud inspection, never falling rain.
-  if (/^(?:ดู|เช็ก|ตรวจ)(?:ว่า)?ฝนจะตก(?:ไหม|หรือเปล่า)\??$/.test(s)) return "weather-question";
+  const s = step(text);
+  // A forecast question depicts inspection, never the forecast coming true.
+  if (forecast.test(s)) return "weather-question";
   if (uncertain.test(s)) return;
-  const safe = context.filter(c => !uncertain.test(c)).join(" ");
-  const air = /(?:รุ่น|ดู|ซ่อม|ล้าง)แอร์|เครื่องปรับอากาศ/.test(s + " " + safe)
-    && !/เครื่องพิมพ์|เครื่องซักผ้า|ตู้เย็น/.test(s + " " + safe);
-  const cake = /ขนมครก/.test(s + " " + safe) && !/แพนเค้ก|วาฟเฟิล|ทาโกะยากิ/.test(s + " " + safe);
-  const shop = /หน้าร้าน|สินค้า/.test(s + " " + safe) && !/เอกสาร|หนังสือ|รูปภาพ/.test(s);
-  if (/ข้าม.*(?:อีก|คนละ)ฝั่ง.*(?:ถึง|เป็น)สวน(?:แล้ว|สาธารณะ|$)/.test(s) && /สะพาน/.test(s + " " + safe)) return "park-bank";
-  if (air && /เตรียม.*(?:สาม|3)อย่าง/.test(s)
-    && /รุ่น/.test(safe) && /(?:ถ่ายรูป|ถ่ายภาพ).*(?:แผ่นกรอง|ไส้กรอง)/.test(safe) && /เริ่ม.*อาการ/.test(safe)) return "ac-checklist";
-  if (/(?:จด|บันทึก)รุ่น(?:แอร์|เครื่องปรับอากาศ)/.test(s)) return "ac-model";
-  if (/(?:ถ่ายรูป|ถ่ายภาพ)(?:แผ่นกรอง|ไส้กรอง)/.test(s)) return "filter-photo";
-  if (air && /(?:บอก|แจ้ง)ช่าง.*เริ่ม.*อาการ/.test(s)) return "ac-onset";
-  if (cake && /ตลาด/.test(s) && /กะทิ|มะพร้าว/.test(s)) return "cake-market";
-  if (cake && /เทแป้ง(?:ลง|ใส่)เบ้า/.test(s)) return "cake-pour";
-  if (cake && /รอ.*ขอบกรอบ/.test(s)) return "cake-crisp";
-  if (/แคะขนมครก(?:ใส่|ลง)กล่อง/.test(s)) return "cake-serve";
+  const sources = context.map(step).filter(c => c && c !== s);
+  const borrows = (noun: RegExp, compatible: (c: string) => boolean) => sources.length > 0
+    && sources.every(c => !uncertain.test(c) && compatible(c)) && sources.some(c => noun.test(c));
+  const cake = /ขนมครก/u.test(s) || borrows(/ขนมครก/u, c =>
+    /^(?:ทำ|ซื้อ)?ขนมครก$/u.test(c) || cakeMarket.test(c) || cakePour.test(c) || cakeCrisp.test(c) || cakeServe.test(c));
+  const air = borrows(/แอร์|เครื่องปรับอากาศ/u, c =>
+    /^(?:ก่อนให้)?ช่างมา(?:ดู|ซ่อม|ล้าง)(?:แอร์|เครื่องปรับอากาศ)$/u.test(c)
+    || prepare.test(c) || acModel.test(c) || filterPhoto.test(c) || acOnset.test(c));
+  const shop = borrows(/หน้าร้าน|สินค้า/u, c => storefront.test(c) || storeTop.test(c)
+    || categories.test(c) || /^สินค้าขายดี$/u.test(c));
+  if (/^(?:เดิน)?ข้าม(?:ไป)?(?:อีก|คนละ)ฝั่ง(?:ก็)?ถึงสวน(?:แล้ว|สาธารณะ)?$/u.test(s)
+    && borrows(/สะพาน/u, c => /^(?:เริ่มที่ตลาด(?:เช้า|เย็น)|เดิน(?:เลียบคลอง)?ไป(?:จน)?ถึงสะพาน)$/u.test(c))) return "park-bank";
+  if (air && prepare.test(s) && sources.some(c => acModel.test(c))
+    && sources.some(c => filterPhoto.test(c)) && sources.some(c => acOnset.test(c))) return "ac-checklist";
+  if (acModel.test(s)) return "ac-model";
+  if (filterPhoto.test(s)) return "filter-photo";
+  if (air && acOnset.test(s)) return "ac-onset";
+  if (cake && cakeMarket.test(s)) return "cake-market";
+  if (cake && cakePour.test(s)) return "cake-pour";
+  if (cake && cakeCrisp.test(s)) return "cake-crisp";
+  if (cakeServe.test(s) && /กล่อง$/u.test(s)) return "cake-serve";
   if (direction === "product") {
-    if (/จัดหน้าร้าน/.test(s)) return "storefront";
-    if (/วางสินค้า.*(?:ข้างบน|ด้านบน|บนสุด)/.test(s)) return "store-top";
-    if (shop && /แยกหมวด/.test(s) && /หน้าเดียว/.test(s)) return "store-categories";
+    if (storefront.test(s)) return "storefront";
+    if (storeTop.test(s)) return "store-top";
+    if (shop && categories.test(s)) return "store-categories";
   }
-  if (/(?:เดินเท้า|คนเดิน|เดินไป).*ถึงหน้าสถานี/.test(s)) return "station-walk";
-  if (/ก่อนออกจากบ้าน.*เช็ก(?:สาม|3)อย่าง/.test(s)
-    && context.some(c => /^(?:ดู|เช็ก|ตรวจ)(?:ว่า)?ฝนจะตก(?:ไหม|หรือเปล่า)$/.test(c.replace(/\s/g,"")))
-    && /(?:เช็ก|ตรวจ)รอบรถ/.test(safe) && /หยิบร่ม/.test(safe)) return "departure-checklist";
-  if (/(?:เช็ก|ตรวจ)(?:ตาราง|รอบ)รถ(?:โดยสาร|เมล์|ประจำทาง)?$/.test(s)) return "bus-schedule";
-  if (/หยิบร่ม(?:ติดมือ|ติดตัว|ไป|$)/.test(s)) return "umbrella";
+  if (/^(?:คนเดินเท้า|เดินเท้า|คนเดิน|เดิน)(?:ไป)?ถึงหน้าสถานี(?:ได้เลย|แล้ว)?$/u.test(s)) return "station-walk";
+  if (/^ก่อนออกจากบ้านเช็ก(?:สาม|3)อย่าง$/u.test(s)
+    && sources.every(c => forecast.test(c) || schedule.test(c) || umbrellaPickup.test(c))
+    && sources.some(c => forecast.test(c)) && sources.some(c => schedule.test(c))
+    && sources.some(c => umbrellaPickup.test(c))) return "departure-checklist";
+  if (schedule.test(s)) return "bus-schedule";
+  if (umbrellaPickup.test(s)) return "umbrella";
 }
 
 type Subject = NonNullable<ReturnType<typeof previewMotionSubject>>;

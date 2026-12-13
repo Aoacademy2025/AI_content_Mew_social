@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tokenizeWords, cardCutBoundaries } from "../src/lib/tts-timing";
 import { bindsCaptionPair, groupTimedCaptionWords, type CaptionTimedWord } from "../src/lib/word-caption-groups";
 import { baseGraphemeCount, maxCardCharsFor } from "../src/lib/card-line-budget";
+import { buildKeywordPopups } from "../src/lib/keyword-popups";
 import { fixtures as pilot } from "./style-pilot";
 
 // Cached task-3 Gemini/MLX input, unchanged. Persist clocks so this regression
@@ -129,6 +130,13 @@ for (const cached of pilotCached) {
       for (const phrase of d.id === 18 ? ["ใบเสร็จ"] : d.id === 20 ? ["เนื้อใน", "กระดาษด้าน"] : []) {
         assert.ok(cards.some(c => c.includes(phrase)), `${n}@${size}: split ${phrase}: ${cards.join("|")}`);
       }
+      if (d.id === 45 && n >= 3 && size === 65) {
+        const popups = buildKeywordPopups(groupTimedCaptionWords(words,n,d.script,size), {
+          fps:30,durationInFrames:600,subtitleSize:size,primaryColor:"#fff",accentColor:"#fff",subtitlePosition:70,subtitleFontWeight:700,
+        });
+        assert.ok(popups.some(p => p.text === "ใช้สมาธิ"));
+        assert.ok(popups.every(p => p.size! >= 58), JSON.stringify(popups));
+      }
       if (d.id === 45 && n === 4) assert.ok(cards.some(c => c === "อ่านหนังสือ"), `keep the following purpose clause separate: ${cards.join("|")}`);
     }
   });
@@ -145,4 +153,28 @@ test("new lexical repairs retain explicit spaces and neighboring whole tokens", 
   }
   const text = "อ่านเรื่องราวสำหรับผู้ที่สนใจ";
   assert.ok(checked(text,timed(text),4).some(c => c === "อ่านเรื่องราว"));
+});
+
+test("relative clauses keep a legitimate verb-object tail readable in modes 3/4", () => {
+  for (const text of ["ห้องสมุดเปิดพื้นที่อ่านหนังสือสำหรับผู้ที่ต้องการใช้สมาธิ", "เปิดพื้นที่สำหรับผู้ที่ต้องการใช้คอมพิวเตอร์"]) {
+    const words = timed(text);
+    for (const n of [3,4]) {
+      checked(text, words, n, 65);
+      const cards = groupTimedCaptionWords(words,n,text,65);
+      assert.ok(cards.some(c => c.text.startsWith("ใช้")), cards.map(c => c.text).join(" | "));
+      const popups = buildKeywordPopups(cards, {fps:30,durationInFrames:600,subtitleSize:65,
+        primaryColor:"#fff",accentColor:"#fff",subtitlePosition:70,subtitleFontWeight:700});
+      assert.ok(popups.every(p => p.size! >= 58), JSON.stringify(popups));
+    }
+  }
+});
+
+for (const [text, mode, size] of [
+  ["เราอยากบันทึกลงเครื่อง ได้ไหม?", 3, 80],
+  ["ลองเลือกกระดาษด้าน?", 2, 120],
+  ["ก่อนออกจากบ้านบันทึกลงเครื่อง...", 3, 80],
+  ["ลองเลือกกระดาษด้าน?!", 2, 120],
+  ["“ก่อนออกจากบ้านบันทึกลงเครื่อง...”", 3, 80],
+] as const) test(`punctuation-inclusive merged budget ${mode}@${size}: ${text}`, () => {
+  checked(text, timed(text), mode, size);
 });

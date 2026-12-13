@@ -149,3 +149,46 @@ if (process.env.HERO_PREVIEW_INPUTS) test("actual planned scenes retain copy and
     writeFileSync(resolve(out, `candidate-${i}-caption-space.png`), coveredSheet.toBuffer("image/png"));
   }
 });
+
+// Exercise the normal planner and shared Canvas renderer, including captionless output.
+const contextRegressions: [string, string[]][] = [
+  ["ทอดไข่เจียวแล้วรอให้ขอบกรอบ", ["แคะขนมครกใส่กล่อง"]],
+  ["รอให้ขอบกรอบ", ["แคะขนมครกใส่กล่อง", "วันนี้ไม่ทำขนมครก", "ทอดไข่เจียว"]],
+  ["รอให้ขอบกรอบ", ["แคะขนมครกใส่กล่อง", "ทอดเต้าหู้"]],
+  ["รอให้ขอบกรอบ", ["อาจทำขนมครก"]],
+  ["รอให้ขอบกรอบ", ["สมมุติว่าทำขนมครก"]],
+  ["รอให้ขอบกรอบ", ["ขนมครก", "วันนี้ไม่ทำขนมครก"]],
+  ["รอให้ขอบกรอบ", ["ขนมครก", "จดรุ่นแอร์"]],
+  ["คนเดินเท้าอาจไปถึงหน้าสถานี", []],
+  ["สมมุติว่าแคะขนมครกใส่กล่อง", []],
+  ["บอกช่างซ่อมรถว่าเริ่มมีอาการตอนไหน", ["จดรุ่นแอร์"]],
+];
+for (const [text, context] of contextRegressions) test(`scope through planner/painter: ${text} / ${context}`, () => {
+  const config = planMotionSceneForWindow({ themeId: "paper-cutout-doc", templateId: "paper.headline-highlighter",
+    windowIndex: 0, totalWindows: 1, spokenText: text, brandCi: { direction: "editorial" } });
+  const selected = motionSubject("editorial", config.props!.subtitle!, context);
+  for (const coveredByCaptions of [false, true]) {
+    const actual = createCanvas(300, 534), fallback = createCanvas(300, 534);
+    paintMotionBrollCanvas(actual as unknown as HTMLCanvasElement, config, .95, { artContext: context, coveredByCaptions });
+    paintMotionBrollCanvas(fallback as unknown as HTMLCanvasElement, config, .95, { coveredByCaptions });
+    assert.ok(actual.toBuffer("image/png").equals(fallback.toBuffer("image/png")), "unrelated context changed artwork");
+  }
+  assert.equal(selected, undefined, "unsupported completed subject");
+});
+
+test("explicit local topics win over stale context", () => {
+  for (const [direction, text, expected] of [
+    ["editorial", "ขนมครกรอให้ขอบกรอบ", "cake-crisp"],
+    ["editorial", "จดรุ่นแอร์", "ac-model"],
+    ["product", "จัดหน้าร้านให้เลือกสะดวก", "storefront"],
+  ] as const) {
+    const context = ["วันนี้ไม่ทำขนมครก", "ทอดไข่เจียว", "จดรุ่นเครื่องพิมพ์"];
+    assert.equal(motionSubject(direction,text,context), expected);
+    const config = planMotionSceneForWindow({themeId:"paper-cutout-doc",templateId:"paper.headline-highlighter",
+      windowIndex:0,totalWindows:1,spokenText:text,brandCi:{direction}});
+    const a=createCanvas(300,534), b=createCanvas(300,534);
+    paintMotionBrollCanvas(a as unknown as HTMLCanvasElement,config,.95,{artContext:context});
+    paintMotionBrollCanvas(b as unknown as HTMLCanvasElement,config,.95);
+    assert.ok(a.toBuffer("image/png").equals(b.toBuffer("image/png")));
+  }
+});

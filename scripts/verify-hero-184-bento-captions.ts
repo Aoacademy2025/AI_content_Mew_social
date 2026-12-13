@@ -42,6 +42,15 @@ const metricQualifiers = [
   "ขั้นต่ำ", "สูงสุด", "ประมาณ", "ราว", "เกือบ", "ไม่ถึง", "กว่า", "ราว ๆ",
 ];
 const metricClaims: [string, boolean][] = [
+  ...["เป็นอย่างต่ำ", "อย่างต่ำ", "เหรอ", "กระมัง", "โดยคร่าว ๆ", "เป็นอย่างสูง"].map(q => [`แบตเตอรี่เหลือ 37% ${q}`, false] as [string, boolean]),
+  ["แบตเตอรี่เหลือสัก 37%", false],
+  ["เวลาเตรียมงานลดลง 20% อย่างต่ำ", false],
+  ["เวลาเตรียมงานลดลงสัก 20%", false],
+  ...[0, 1, 62, 100].map(n => [`แบตเตอรี่เหลือ ${n}%`, true] as [string, boolean]),
+  ["เวลาเตรียมงานลดลง 12.5%", true],
+  ["มีผู้สมัครเพิ่มขึ้น 12% จากเดือนก่อน", true],
+  ["ยอดขายลดลง 15% จากปีก่อน", true],
+  ["ยอดขายลดลง 15% จากปีก่อนโดยประมาณ", false],
   ...metricQualifiers.map(q => [`แบตเตอรี่เหลือ${q} 37%`, false] as [string, boolean]),
   ["อย่าให้แบตเตอรี่เหลือ 37%", false],
   ["หากแบตเตอรี่เหลือ 37%", false],
@@ -139,7 +148,7 @@ test("spaced steps break after the first complete instruction", () => {
   const timed=tokenizeWords(duration).map((w,i)=>({...w,startMs:i*300,endMs:(i+1)*300}));
   assert.deepEqual(groupTimedCaptionWords(timed,3,duration).map(c=>c.text),["หนึ่งรอบใช้เวลา","45 วินาที"]);
   const library=fixtures[44].script;
-  assert.ok(groupTimedCaptionWords(tokenizeWords(library).map((w,i)=>({...w,startMs:i*300,endMs:(i+1)*300})),3,library).some(c=>c.text==="สำหรับผู้ที่ต้องการใช้สมาธิ"));
+  assert.deepEqual(groupTimedCaptionWords(tokenizeWords(library).map((w,i)=>({...w,startMs:i*300,endMs:(i+1)*300})),3,library).slice(-2).map(c=>c.text),["สำหรับผู้ที่ต้องการ","ใช้สมาธิ"]);
   assert.deepEqual(snapCardsToWordBoundaries([{startChar:0,endChar:edge},{startChar:edge,endChar:duration.length}],duration).map(c=>duration.slice(c.startChar,c.endChar).trim()),["หนึ่งรอบใช้เวลา","45 วินาที"]);
   assert.ok(cardCutBoundaries("ทิศ เหนือ").includes(3));
 });

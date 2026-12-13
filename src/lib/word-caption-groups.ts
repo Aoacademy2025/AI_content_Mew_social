@@ -13,7 +13,7 @@ const SENTENCE_BOUNDARY_RE = /[\n,.!?…ฯ;:，；：]/;
 const THAI_BINDS_NEXT = new Set([
   "ไม่", "ได้", "จะ", "กำลัง", "ต้อง", "ควร", "อยาก", "ให้", "ใน", "จาก",
   "ของ", "กับ", "เพื่อ", "โดย", "เพราะ", "ถ้า", "เมื่อ", "คือ", "เป็น", "อย่าง", "ทุก",
-  "ช่วง", "ซับ", "นำ", "งาน", "สำหรับ", "ที่", "ใช้",
+  "ช่วง", "ซับ", "นำ", "งาน", "สำหรับ", "ใช้",
   // Thai nominalizing & compound-forming prefixes (parity with tts-timing cardCutBoundaries)
   "การ", "ความ", "เครื่อง", "ผู้", "นัก", "ชาว", "ช่าง", "ทำความ",
   // Prepositions, conjunctions, enumerators, and era/title prefixes that must not dangle
@@ -94,12 +94,25 @@ export function groupTimedCaptionWords(
     textCursor = endChar;
     group = [];
   };
+  // Closing punctuation stays on this card; an opening delimiter belongs to
+  // the next word. Use exactly the same endpoint for budgeting and flushing.
+  const cardEdge = (end: number, nextStart: number) => {
+    const gap = fullText.slice(end, nextStart);
+    const opening = /["“‘«(\[{]\s*$/u.exec(gap);
+    if (opening) {
+      const candidate = end + opening.index;
+      if (opening[0][0] !== '"' || fullText.slice(0, candidate).split('"').length % 2 === 1) return candidate;
+    }
+    return nextStart;
+  };
+  const retainedEnd = (index: number) => words[index + 1]
+    ? cardEdge(words[index].endChar, words[index + 1].startChar) : fullText.length;
   for (let i = 0; i < words.length; i++) {
     let word = words[i];
     while (i + 1 < words.length) {
       const next = words[i + 1];
       if (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word)
-        || baseGraphemeCount(fullText.slice(word.startChar, next.endChar)) > oneLine) break;
+        || baseGraphemeCount(fullText.slice(word.startChar, retainedEnd(i + 1)).trim()) > oneLine) break;
       word = { ...word, word: word.word + next.word, endChar: next.endChar, endMs: next.endMs };
       i++;
     }
@@ -118,7 +131,12 @@ export function groupTimedCaptionWords(
         && (/^[0-9๐-๙]/u.test(word.word) || THAI_ERA_OR_TITLE_PREFIX_RE.test(previous.word));
       const repetition = word.word.trim() === "ๆ" && !/[\n.!?]/.test(gap);
       const hardBoundary = !numericJoin && !abbrevDotGap && SENTENCE_BOUNDARY_RE.test(gap);
-      const natural = n <= 3 && group.length === n
+      // A relative-purpose introducer is indivisible, but still consumes its
+      // three source words. Its predicate closes the prefix; a following short
+      // verb-object phrase is a valid card, not an orphan ending.
+      const wordCount = group.reduce((count, token) => count + (token.word === "สำหรับผู้ที่" ? 3 : 1), 0);
+      const relativePredicate = previous.word === "สำหรับผู้ที่";
+      const natural = n <= 3 && wordCount === n
         && (
           THAI_BINDS_NEXT.has(previous.word)
           || THAI_BINDS_PREVIOUS.has(word.word)
@@ -134,7 +152,7 @@ export function groupTimedCaptionWords(
           && (!THAI_BINDS_PREVIOUS.has(next.word) || next.word === "แล้ว");
       // A single remaining Thai word may close a card, with at most two extra
       // tokens. This avoids orphan endings without merging across authored pauses.
-      const terminal = n > 1 && group.length >= n && group.length <= n + 1
+      const terminal = n > 1 && wordCount >= n && wordCount <= n + 1
         && gap === "" && endsClause && /^[ก-๙]+$/u.test(word.word);
       // The joined relative-purpose prefix belongs with its following clause.
       // Counting it as one token otherwise spends a mode-4 card on both the
@@ -161,18 +179,12 @@ export function groupTimedCaptionWords(
       // Adding this word would push the group past one line: start a new Caption here,
       // unless the word cannot stand first (ๆ, the rest of a numeric value).
       const overBudget = !numericJoin && !abbrevJoin && !repetition
-        && baseGraphemeCount(fullText.slice(textCursor, word.endChar).replace(/\s+/g, " ").trim()) > oneLine;
-      if (hardBoundary || overBudget || clauseSpaceBreak || purposeClauseBreak || durationValueBreak || (group.length >= n && !numericJoin && !abbrevJoin && !repetition && !natural && !closing && !terminal)) {
+        && baseGraphemeCount(fullText.slice(textCursor, retainedEnd(i)).replace(/\s+/g, " ").trim()) > oneLine;
+      if (hardBoundary || overBudget || clauseSpaceBreak || purposeClauseBreak || durationValueBreak || (wordCount >= n && !relativePredicate && !numericJoin && !abbrevJoin && !repetition && !natural && !closing && !terminal)) {
         // Opening delimiters belong to the following word; a straight quote
         // alternates between opening and closing in the authoritative text.
         const opening = /["“‘«(\[{]\s*$/u.exec(gap);
-        let edge = word.startChar;
-        if (opening) {
-          const candidate = previous.endChar + opening.index;
-          const opens = opening[0][0] !== '"'
-            || fullText.slice(0, candidate).split('"').length % 2 === 1;
-          if (opens) edge = candidate;
-        }
+        const edge = cardEdge(previous.endChar, word.startChar);
         // When a non-punctuated flush leaves a trailing bound prefix (การ/บน/ใน/ค.ศ./และ)
         // at the end of `group`, pull up to 2 bound tail words onto the next card if it fits `oneLine`.
         let backtracked = false;
@@ -185,7 +197,7 @@ export function groupTimedCaptionWords(
             const innerGap = fullText.slice(prevRemaining.endChar, tail.startChar);
             if (innerGap === "" && tail.word === "อย่าง" && THAI_COUNT_RE.test(prevRemaining.word)) break;
             if (SENTENCE_BOUNDARY_RE.test(innerGap)) break;
-            const carriedText = fullText.slice(tail.startChar, word.endChar).replace(/\s+/g, " ").trim();
+            const carriedText = fullText.slice(tail.startChar, retainedEnd(i)).replace(/\s+/g, " ").trim();
             if (baseGraphemeCount(carriedText) > oneLine) break;
             popped.unshift(group.pop()!);
           }
