@@ -6,6 +6,7 @@ import {
   autoHeadlineHookDurationMs,
   clampHeadlineHookCenterPercent,
   createDefaultHeadlineHook,
+  deriveSmartDefaultHeadlineHook,
   headlineHookDraftFragment,
   headlineHookFontCssFamily,
   headlineHookEndFrame,
@@ -329,4 +330,35 @@ const headlineControlsSource = readFileSync(
 );
 assert.match(headlineControlsSource, /อ้างอิงตำแหน่งจากขอบ/, "controls must expose the new anchor toggle");
 
-console.log("headline-hook: all checks passed");
+
+// HERO-178: a caption boundary can fall immediately after a conjunction.
+for (const [source, expected] of [
+  ["รถไฟมาถึงแล้วหรือ", "รถไฟมาถึงแล้ว"],
+  ["เมืองนี้เปลี่ยนไปแค่ไหน และ", "เมืองนี้เปลี่ยนไปแค่ไหน"],
+  ["รู้จัก AI และ", "รู้จัก AI"],
+  ["เลือกแผน A หรือ B?", "เลือกแผน A หรือ B?"],
+  ["หรือ", ""],
+  ["เราไม่รีบร้อน", "เราไม่รีบร้อน"],
+  ["A".repeat(65), ""],
+  ["ก้าวแรก " + "X".repeat(60), "ก้าวแรก"],
+] as const) {
+  const seeded = createDefaultHeadlineHook(source, 20_000);
+  assert.equal(seeded.headline, expected, source);
+  assert.equal(seeded.enabled, !!expected);
+  const smart = deriveSmartDefaultHeadlineHook({
+    totalDurationMs: 20_000, enabledByEnv: true, captions: [{ text: source, startMs: 0, endMs: 1500 }],
+  });
+  assert.equal(smart?.headline ?? "", expected, source);
+}
+const boundary = "วันนี้เราจะพาไปชมตลาดเช้าในชุมชน";
+const oversized = boundary + " หรือ " + "Supercalifragilistic".repeat(3);
+assert.equal(createDefaultHeadlineHook(oversized, 30000).headline, boundary);
+assert.equal(normalizeHeadlineHookSuggestions({ suggestions: [{headline: oversized}] })[0]?.headline, boundary);
+const thai = "ไม่ว่าจะเริ่มต้นเรียนรู้ภาษาในวันนี้หรือวันไหนก็ยังไม่สายเกินไปที่จะลอง";
+const cut = createDefaultHeadlineHook(thai, 20000).headline;
+assert.ok(cut && thai.startsWith(cut) && !cut.endsWith("หรือ"));
+assert.ok([...new Intl.Segmenter("th", {granularity:"word"}).segment(thai)].some(s => s.index === cut.length));
+const typed = "ก".repeat(60) + "หรือ";
+assert.equal(normalizeHeadlineHook({enabled:true, headline:typed}, 20_000)?.headline, typed);
+assert.deepEqual(normalizeHeadlineHookSuggestions({suggestions: [{headline: "รู้จัก AI และ"}]}), [{headline: "รู้จัก AI"}]);
+console.log("headline-hook: all checks passed including HERO-178");

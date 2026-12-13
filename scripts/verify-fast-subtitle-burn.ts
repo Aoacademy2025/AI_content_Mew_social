@@ -24,6 +24,7 @@
  * Run:
  *   npx tsx scripts/verify-fast-subtitle-burn.ts
  */
+import { createDefaultHeadlineHook } from "../src/lib/headline-hook";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -530,7 +531,7 @@ async function verifyEndToEndRenderAndBenchmark() {
       subtitleShadow: true,
       headlineHook: {
         enabled: true,
-        headline: "เร่งส่งออกซับไวขึ้น 10 เท่า",
+        headline: createDefaultHeadlineHook("เร่งส่งออกซับไวขึ้น 10 เท่า หรือ", 4500).headline,
         subheadline: "HERO AI STUDIO",
         durationMs: 3_000,
         preset: "viral",

@@ -398,43 +398,46 @@ export function normalizeHeadlineHookDraft(
   };
 }
 
+// A caption or a character budget can end immediately after a connector.
+// Match whole tokens so words like "ทะเล" and "ตั้งแต่" are never trimmed by suffix.
+const CONNECTOR = /^(?:และ|หรือ|แต่|เพราะ|เพราะว่า|เพื่อ|เพื่อให้|ซึ่ง|โดย|ถ้า|ว่า|กับ|ของ|ที่|ใน|จาก|เมื่อ|จึง|เช่น|and|or|but|because)$/iu;
+
 function truncateAtWordBoundary(value: string, maxChars: number): string {
-  const chars = Array.from(value);
-  if (chars.length <= maxChars) return value;
-  const clipped = chars.slice(0, maxChars).join("");
-  const minKeepChars = Math.floor(maxChars * 0.55);
-
-  const lastSpace = clipped.lastIndexOf(" ");
-  if (lastSpace > 0 && Array.from(clipped.slice(0, lastSpace)).length >= minKeepChars) {
-    return clipped.slice(0, lastSpace).trimEnd();
-  }
-
-  // Thai scripts often lack spaces: prefer an Intl.Segmenter word boundary that does not
-  // slice through a protected loanword/compound span.
-  const Seg = (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
-  if (Seg) {
-    try {
-      const protectedSpans = loanwordSpans(value);
-      const insideProtected = (idx: number) =>
-        protectedSpans.some((span) => idx > span.start && idx < span.end);
-      const seg = new Seg("th", { granularity: "word" });
-      let bestCut = "";
-      for (const part of seg.segment(value)) {
-        const end = part.index + part.segment.length;
-        const prefix = value.slice(0, end).trimEnd();
-        const len = Array.from(prefix).length;
-        if (len > maxChars) break;
-        if (len >= minKeepChars && !insideProtected(end)) {
-          bestCut = prefix;
-        }
-      }
-      if (bestCut) return bestCut;
-    } catch {
-      // fall through to code-point truncation
+  const segmenter = typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter("th", { granularity: "word" })
+    : null;
+  const words = segmenter
+    ? segmenter.segment(value)
+    : Array.from(value.matchAll(/\S+/gu), m => ({ index: m.index, segment: m[0] }));
+  const spans = loanwordSpans(value);
+  let best = "";
+  let clause = "";
+  for (const { index, segment } of words) {
+    const end = index + segment.length;
+    if (end > maxChars * 2) break;
+    const prefix = value.slice(0, end);
+    if (Array.from(prefix).length > maxChars) break;
+    if (!segment.trim()) {
+      // Prefer an existing phrase break over borrowing a word from the next
+      // line. Retain the previous minimum so a short opening label can grow.
+      if (Array.from(best).length >= Math.floor(maxChars * 0.55)) clause = best;
+      continue;
     }
+    if (THAI_COMBINING_OR_REPEAT_RE.test(value.slice(end))) continue;
+    if (spans.some(span => end > span.start && end < span.end)) continue;
+    if (CONNECTOR.test(segment)) {
+      if (!/^(?:กับ|ของ|ที่|ใน|จาก)$/u.test(segment)) clause = best;
+      continue;
+    }
+    if (/^[,;:·•&/\-–—]+$/u.test(segment)) {
+      clause = best;
+      continue;
+    }
+    if (/^[.!?…ฯ]+$/u.test(segment) && best !== value.slice(0, index).trimEnd()) continue;
+    best = prefix;
   }
-
-  return clipped.trimEnd();
+  if (Array.from(value).length > maxChars && clause.length >= 4) return clause;
+  return /[\p{L}\p{N}]/u.test(best) ? best : "";
 }
 
 function firstMeaningfulExcerpt(text: string): string {
@@ -561,22 +564,11 @@ export function normalizeHeadlineHookSuggestions(value: unknown): HeadlineHookSu
   for (const item of items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const candidate = item as Record<string, unknown>;
-    const rawHeadline = sanitizeHeadlineHookText(candidate.headline, {
+    const headline = sanitizeHeadlineHookText(candidate.headline, {
       maxChars: MAX_HEADLINE_HOOK_CHARS,
       maxLines: 2,
     });
-    const headline = rawHeadline
-      ? rawHeadline
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .join("\n")
-      : "";
-    const flatHeadlineLen = Array.from(headline.replace(/\r?\n/g, "")).length;
-    const boundedHeadline =
-      flatHeadlineLen > MAX_AUTO_HEADLINE_HOOK_CHARS
-        ? truncateAtWordBoundary(headline.replace(/\r?\n/g, " "), MAX_AUTO_HEADLINE_HOOK_CHARS)
-        : headline;
+    const boundedHeadline = truncateAtWordBoundary(headline, MAX_AUTO_HEADLINE_HOOK_CHARS);
     if (!boundedHeadline) continue;
     const key = boundedHeadline.toLocaleLowerCase("th-TH");
     if (unique.has(key)) continue;
@@ -669,8 +661,6 @@ export function resolveInitialHeadlineHookFromJobInput(
 }
 
 const THAI_COMBINING_OR_REPEAT_RE = /^[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E\u0E46]/u;
-const SMART_HEADLINE_DANGLING_TAIL_RE =
-  /(?:\s*[+·•,&/:\-–—]+|\s+(?:ให้|ที่|ใน|ด้วย|แบบ|จาก|ไป|มา|และ|หรือ|แต่|ว่า|ของ))$/u;
 const SMART_HEADLINE_QUESTION_RE =
   /[?？]|(?:ทำไม|ยังไง|อย่างไร|ไหม|หรือไม่|จริงไหม|หรือเปล่า|รู้ไหม|เคยไหม)/u;
 
@@ -689,71 +679,7 @@ function trimSmartHeadlineAtWordBoundary(raw: string, maxCodePoints: number): st
     .replace(/[,:;\-–—·•…\s]+$/gu, "")
     .trim();
   const source = Array.from(firstClause).length >= 4 ? firstClause : cleaned;
-  if (Array.from(source).length <= maxCodePoints) {
-    return source;
-  }
-
-  const protectedSpans = loanwordSpans(source);
-  const candidateBoundaries = new Set<number>();
-  try {
-    const wordSegmenter = new Intl.Segmenter("th", { granularity: "word" });
-    for (const seg of wordSegmenter.segment(source)) {
-      const end = seg.index + seg.segment.length;
-      if (end > 0 && end < source.length) {
-        candidateBoundaries.add(end);
-      }
-    }
-  } catch {
-    // Fallback to whitespace boundaries if Intl.Segmenter is unavailable
-  }
-  for (let i = 1; i < source.length; i += 1) {
-    if (source[i] === " ") candidateBoundaries.add(i);
-  }
-
-  const sortedEdges = [...candidateBoundaries]
-    .filter((pos) => {
-      if (THAI_COMBINING_OR_REPEAT_RE.test(source.slice(pos))) return false;
-      return !protectedSpans.some((sp) => pos > sp.start && pos < sp.end);
-    })
-    .sort((a, b) => a - b);
-
-  let best = "";
-  for (const edge of sortedEdges) {
-    const candidate = source
-      .slice(0, edge)
-      .replace(SMART_HEADLINE_DANGLING_TAIL_RE, "")
-      .replace(/[,:;\-–—·•…\s]+$/gu, "")
-      .trim();
-    if (!candidate) continue;
-    if (Array.from(candidate).length <= maxCodePoints) {
-      best = candidate;
-    } else {
-      break;
-    }
-  }
-  if (best && Array.from(best).length >= 4) {
-    return best;
-  }
-
-  // Fallback for an extreme single unspaced token (> maxCodePoints): step whole Thai/Unicode
-  // grapheme clusters so we NEVER slice mid-combining vowel/tone mark or surrogate pair.
-  let graphemeAcc = "";
-  try {
-    const graphemeSegmenter = new Intl.Segmenter("th", { granularity: "grapheme" });
-    for (const part of graphemeSegmenter.segment(source)) {
-      const next = graphemeAcc + part.segment;
-      if (Array.from(next).length > maxCodePoints) break;
-      graphemeAcc = next;
-    }
-  } catch {
-    const cps = Array.from(source);
-    let end = Math.min(cps.length, maxCodePoints);
-    while (end > 1 && THAI_COMBINING_OR_REPEAT_RE.test(cps[end] ?? "")) {
-      end -= 1;
-    }
-    graphemeAcc = cps.slice(0, end).join("");
-  }
-  return graphemeAcc.trim();
+  return truncateAtWordBoundary(source, maxCodePoints);
 }
 
 export type SmartDefaultHeadlineCaptionInput = {
