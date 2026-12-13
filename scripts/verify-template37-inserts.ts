@@ -15,6 +15,7 @@ import { normalizeStyleCommunityWindowOverrides, applyStyleCommunityWindowOverri
 import { placeStyleMotionCard, styleMotionCardFromSnapshotJson, writePickedInsertsFromScript } from '../src/lib/style-motion-card';
 import { planMotionSceneForWindow, type MotionTemplateConfig } from '../src/lib/motion-broll-catalog';
 import { paintMotionBrollCanvas } from '../src/remotion/MotionBrollScene';
+import { motionQuantities } from '../src/lib/motion-text';
 import { extractStatCalloutFromText } from '../src/lib/stat-cards';
 
 const catalogPath = process.env.TEMPLATE37_CATALOG;
@@ -123,7 +124,12 @@ async function main() {
     check(item.slug+' silent window never borrows next narration',()=>assert.equal(writePickedInsertsFromScript(overrides,[windows[0],{text:''},windows[2]]),undefined));
     const brief = briefs.find((b:{slug:string})=>b.slug===item.slug);
     const briefPlan = brief ? writePickedInsertsFromScript(overrides,[windows[0],{text:brief.spoken}])!['1'].motionTemplate : undefined;
-    if(briefPlan) check(item.slug+' supplied fresh brief',()=>{assert.equal(briefPlan.copySource,'script');paint(briefPlan);});
+    if(briefPlan) check(item.slug+' supplied fresh brief',()=>{
+     assert.equal(briefPlan.copySource,'script');
+     const drawn = paint(briefPlan).text.join('').replace(/\s/gu,'');
+     for (const quantity of motionQuantities(brief.spoken))
+      assert.ok(drawn.includes(quantity[0].replace(/\s/gu,'')), `missing rendered quantity ${quantity[0]}: ${drawn}`);
+    });
     evidence.push({slug:item.slug,planned:planned['1']?.motionTemplate,drawn:paint(planned['1'].motionTemplate).text,briefPlan,briefDrawn:briefPlan?paint(briefPlan).text:undefined});
    } else {
     check(item.slug+' actual layer payload',()=>{

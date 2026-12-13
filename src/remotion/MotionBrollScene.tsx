@@ -649,7 +649,8 @@ export function paintMotionBrollCanvas(
     const ink = doodle ? "#17202D" : "#F8FAFC";
     const lines = [props.leftText, props.rightText].filter((line): line is string => Boolean(line));
     const pair = lines.length ? lines : (props.items ?? []).slice(0, 2);
-    drawWrappedText(ctx, props.title ?? props.subtitle ?? "", 270, 208 + topShift,
+    const heading = props.title ?? props.subtitle ?? "";
+    if (!pair.includes(heading)) drawWrappedText(ctx, heading, 270, 208 + topShift,
       448, 34, 700, font, "center", ink, 3);
     pair.forEach((line, i) => {
       ctx.save();
@@ -662,6 +663,28 @@ export function paintMotionBrollCanvas(
     });
     if (!pair.length && props.subtitle && props.subtitle !== props.title)
       drawWrappedText(ctx, props.subtitle, 270, 418 + topShift, 448, 30, 600, font, "center", ink, 4);
+    ctx.restore();
+    return;
+  }
+
+  if (fromScript && config.templateId === "hyperframe.kinetic-stat"
+      && (!props.boardStyle || ["terminal-spec", "lufs-meter"].includes(props.boardStyle))
+      && !props.hyperframeCode && !props.codeLines?.length && !props.stackLabels?.length) {
+    // Full-width type preserves long spoken numerals and qualified ranges.
+    // Generated titles own the context; the value appears once, with its unit.
+    if (!suppressTopHeader && props.headerText)
+      drawWrappedText(ctx, props.headerText, 270, 128, 448, 24, 600, font, "center", brand.accentColor, 2);
+    const title = props.title ?? props.subtitle ?? "";
+    const badge = props.badgeText && !title.includes(props.badgeText) ? props.badgeText : "";
+    drawWrappedText(ctx, title, 270, 246 + topShift, 448, 36, 700, font, "center", "#F8FAFC", 3);
+    if (badge) {
+      drawCard(42, 352 + topShift, 456, 160, hexToRgba(brand.primaryColor, .14), 26, brand.accentColor, 2);
+      drawWrappedText(ctx, badge, 270, 436 + topShift, 412, 46, 700, font, "center", "#F8FAFC", 3);
+    }
+    // Keep independently authored details; do not replace them with sample copy.
+    const details = (props.items ?? []).filter(item => !title.includes(item) && !badge.includes(item));
+    details.slice(0, 3).forEach((item, i) =>
+      drawWrappedText(ctx, item, 270, 560 + topShift + i * 76, 448, 30, 600, font, "center", "#F8FAFC", 2));
     ctx.restore();
     return;
   }
@@ -745,6 +768,9 @@ export function paintMotionBrollCanvas(
         const active = options.captionEndChar === undefined ? (p < .5 ? 0 : 1) : options.captionEndChar > secondAt ? 1 : 0;
         const y = suppressTopHeader ? 344 : 292;
         ctx.textBaseline = "middle";
+        const labels = kind === "rooms" ? rooms.map(room => room![1]) : [];
+        ctx.font = `${opticalCanvasWeight(700, labels.join(""))} 29px ${font}`;
+        const roomLabelSize = labels.length ? Math.min(29, Math.floor(29 * 198 / Math.max(...labels.map(label => ctx.measureText(label).width)))) : 29;
         for (let i = 0; i < 2; i++) {
           const x = 35 + i * 244, cx = x + 113;
           ctx.save();
@@ -783,7 +809,8 @@ export function paintMotionBrollCanvas(
             ctx.beginPath(); ctx.moveTo(cx - 8, y + 139); ctx.lineTo(cx + 36, y + 139); ctx.stroke();
           }
           const parts = kind === "rooms" ? rooms[i] : kind === "slots" ? slots[i] : kind === "pages" ? pages[i] : null;
-          drawWrappedText(ctx, parts ? parts[1] : pair[i], cx, y + 207, 198, 29, 700, font, "center", ink, 2);
+          if (kind === "rooms") drawFittedText(ctx, parts![1], cx, y + 207, 198, roomLabelSize, roomLabelSize, 700, font, "center", ink);
+          else drawWrappedText(ctx, parts ? parts[1] : pair[i], cx, y + 207, 198, 29, 700, font, "center", ink, 2);
           if (parts) drawWrappedText(ctx, parts[2], cx, y + 265, 198, 26, 600, font, "center", ink, 2);
           ctx.restore();
         }
@@ -1419,7 +1446,27 @@ export function paintMotionBrollCanvas(
         ? props.items
         : sampleList(["คนดูตัดสินใน 3 วินาทีแรก", "เปิดคลิปช้าคนปัดทิ้งทันที", "ขึ้นภาพตรงเนื้อหาอัตโนมัติ"]);
 
-    if (config.templateId === "paper.evidence-dossier") {
+    if (config.templateId === "paper.evidence-dossier" && fromScript) {
+      // Every supplied item gets a readable evidence slip, with no invented plots.
+      const title = props.title ?? props.subtitle ?? "";
+      const rows = [...new Set([
+        ...(items.some(item => item === title) ? [] : [title]),
+        props.leftText, props.rightText, ...items,
+      ].filter((line): line is string => Boolean(line)))];
+      const pageCount = Math.ceil(rows.length / 3);
+      const page = Math.min(pageCount - 1, Math.floor(p * pageCount));
+      rows.slice(page * 3, page * 3 + 3).forEach((item, i) => {
+        const enter = easeOutCubic(clamp01((p - i * .12) / .2));
+        ctx.save();
+        ctx.globalAlpha = enter;
+        ctx.translate(270, 226 + topShift + i * 126 + (1 - enter) * 12);
+        drawPaperClipping(0, 0, 456, 110, i % 2 ? .012 : -.012, "#FFFFFF", false);
+        ctx.fillStyle = brand.primaryColor;
+        ctx.beginPath(); ctx.arc(-205, -38, 6, 0, Math.PI * 2); ctx.fill();
+        drawWrappedText(ctx, item, 0, 8, 402, 32, 600, font, "center", "#1C1917", 2);
+        ctx.restore();
+      });
+    } else if (config.templateId === "paper.evidence-dossier") {
       const p1 = easeOutBack(clamp01((p - 0.04) / 0.18));
       const p2 = easeOutBack(clamp01((p - 0.18) / 0.18));
 
@@ -1646,19 +1693,8 @@ export function paintMotionBrollCanvas(
       ctx.roundRect(-198, -138, 396 * sweep1, 52, 8);
       ctx.fill();
 
-      drawFittedText(
-        ctx,
-        props.title ?? sample("ทำไมคนเลื่อนผ่านใน 3 วิแรก?"),
-        0,
-        -104,
-        384,
-        26,
-        18,
-        700,
-        font,
-        "center",
-        "#1C1917",
-      );
+      drawWrappedText(ctx, props.title ?? sample("ทำไมคนเลื่อนผ่านใน 3 วิแรก?"),
+        0, -104, 408, fromScript ? 34 : 26, 700, font, "center", "#1C1917", 2);
 
       items.slice(0, 3).forEach((item, idx) => {
         const at = 0.2 + idx * 0.14;
@@ -1671,19 +1707,8 @@ export function paintMotionBrollCanvas(
         ctx.roundRect(-192, y - 20, 384 * rowSweep, 42, 8);
         ctx.fill();
 
-        drawFittedText(
-          ctx,
-          `${idx + 1}.  ${item}`,
-          -176,
-          y + 8,
-          352,
-          20,
-          14,
-          600,
-          font,
-          "left",
-          "#1C1917",
-        );
+        drawWrappedText(ctx, `${idx + 1}.  ${item}`, -176, y + 8, 366,
+          fromScript ? 32 : 20, 600, font, "left", "#1C1917", 2);
 
         if (idx === 2 && rowSweep > 0.5) {
           ctx.strokeStyle = "#DC2626";

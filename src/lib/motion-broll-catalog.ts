@@ -17,7 +17,7 @@ export const MOTION_URI_PREFIX = "motion://";
 
 import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
-import { motionTextBoundaries } from "./motion-text";
+import { motionTextBoundaries, motionQuantities } from "./motion-text";
 
 export const MOTION_THEME_IDS = [
   "doodle-explainer",
@@ -1088,6 +1088,8 @@ export function trimPhraseAtWordBoundary(raw: string, maxBaseGraphemes: number):
   const budget = Math.max(4, Math.round(maxBaseGraphemes));
   if (baseGraphemeCount(cleaned) <= budget) return cleaned;
 
+  // A title budget cannot delete a value, range endpoint or its unit.
+  if (motionQuantities(cleaned).length) return cleaned;
   const edges = [...motionTextBoundaries(cleaned, true), cleaned.length];
   let best = "";
   for (const edge of edges) {
@@ -1112,10 +1114,10 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
     .trim();
 
   // 1. Explicit enumerations ("ทั้ง A B C และ D" / "ตั้งแต่ A B C ไปจนถึง D")
-  const enumMatch = body.match(/(?:ทั้ง|ตั้งแต่)\s+(.+)/u);
+  const enumMatch = motionQuantities(body).length ? null : body.match(/(?:ทั้ง|ตั้งแต่)\s+(.+)/u);
   if (enumMatch?.[1]) {
     const parts = enumMatch[1]
-      .split(/\s*(?:ไปจนถึง|จนถึง|รวมถึง|และ|หรือ|,|·|•|\|)\s*|\s+/u)
+      .split(/\s*(?:ไปจนถึง|จนถึง|รวมถึง|และ|หรือ|(?<![0-9๐-๙]),|·|•|\|)\s*|\s+/u)
       .map((s) => stripLeadingConjunction(s.trim()))
       .filter((s) => baseGraphemeCount(s) >= 3 && !/^(?:เอง|ครับ|ค่ะ|นะ|เลย|ได้)$/u.test(s));
     if (parts.length >= 2) {
@@ -1134,7 +1136,7 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
 
   // 3. Explicit discourse-conjunction clauses
   const explicitClauses = body
-    .split(/[\n·•,|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u)
+    .split(/(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u)
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 3);
   if (explicitClauses.length >= 2) {
@@ -1142,8 +1144,11 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
   }
 
   // 4. Space-delimited natural breath groups (only when each group is a real phrase >= 4 base graphemes)
-  const spaceParts = body
-    .split(/\s+/u)
+  const quantities = motionQuantities(body);
+  const edges = [0, ...[...body.matchAll(/\s+/gu)].filter(gap =>
+    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
+      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), body.length];
+  const spaceParts = edges.slice(1).map((edge, i) => body.slice(edges[i], edge))
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 4 && !/^\d+[.)]?$/u.test(s));
   if (spaceParts.length >= 2) {
@@ -1195,7 +1200,9 @@ export function planMotionSceneForWindow(input: {
   const isLast = totalWindows > 1 && windowIndex === totalWindows - 1;
 
   // Do not lift a condition, denial or estimate into an asserted standalone label.
-  const scoped = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|ประมาณ|เกือบ|อย่างน้อย|ไม่เกิน|ไหม|หรือ|[?？]|\b(?:not|never|if|may|might)\b/iu.test(text);
+  const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
+  const uncertainPattern = /คร่าว|ประเมินว่า|คาดคะเน|(?:^|\s)ราว|เหมือน|ควร|เป้าหมาย|ขึ้นไป|ลงมา|เป็นอย่าง|อย่างต่ำ|อย่างสูง/iu;
+  const scoped = scopePattern.test(text) || uncertainPattern.test(text);
   const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
   const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
   const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text);
@@ -1284,11 +1291,17 @@ export function planMotionSceneForWindow(input: {
 
   // Keep signs, ranges, decimals and magnitude words together. Unknown units stay
   // in the sentence instead of turning a fragment into a standalone statistic.
-  const numUnitMatch = text.match(
-    /[+−-]?(?:\d[\d,]*(?:\.\d+)?|(?:ศูนย์|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ยี่|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+)(?:\s*(?:[-–—]|ถึง)\s*[+−-]?\d[\d,]*(?:\.\d+)?)?\s*(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:วินาทีแรก|วินาที|นาที|ชั่วโมง|ชม\.?|บาท|%|เปอร์เซ็นต์|เท่า|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|หน้า|วิว|วัน|แอป|คลิก|ซีน|องศา|dB|LUFS)/iu,
-  );
+  // A later independent denial/condition cannot erase an earlier exact value.
+  // A condition before the value still scopes all subsequent clauses.
+  let conditional = false;
+  const metricClause = text.split(/แต่(?!ละ)/u).find(clause => {
+    conditional ||= /ถ้า|หาก|\bif\b/iu.test(clause);
+    return !conditional && !scopePattern.test(clause)
+      && !uncertainPattern.test(clause) && !/หรือ/u.test(clause)
+      && motionQuantities(clause).length > 0;
+  });
   const extractedBadge = scripted
-    ? (!scoped && numUnitMatch ? numUnitMatch[0].trim() : undefined)
+    ? (metricClause ? motionQuantities(metricClause)[0]?.[0].trim() : undefined)
     : sampleProps.badgeText;
 
   const ctaKeywordMatch = scoped ? null :
@@ -1385,7 +1398,10 @@ export function planMotionSceneForWindow(input: {
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
       headerText: stepHeader,
-      title: shortTitle,
+      title: templateId === "hyperframe.kinetic-stat" && scripted && !cleanHeader
+        ? (extractedBadge && text.endsWith(extractedBadge) ? text.slice(0, -extractedBadge.length).trim() : text)
+        : extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
+        && !cleanHeader ? extractedPhrases[0] : shortTitle,
       subtitle:
         cleanSpokenSubtitle ||
         (autoBoardStyle === "terminal-spec"
@@ -1403,7 +1419,8 @@ export function planMotionSceneForWindow(input: {
                     : autoBoardStyle === "contact-sheet-qa"
                       ? "QUALITY CHECKLIST"
                       : sampleProps.subtitle),
-      items,
+      items: /^paper\.(?:headline-highlighter|chronicle-timeline)$/.test(templateId)
+        ? items?.filter(item => item !== (!cleanHeader ? extractedPhrases[0] : shortTitle)) : items,
       leftText,
       rightText,
       badgeText: extractedBadge,
