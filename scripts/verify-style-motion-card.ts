@@ -356,23 +356,26 @@ console.log("\n6. An insert the customer picked is written from the script too")
   };
   const script = windows.map((window) => window.text).join(" ");
 
-  for (const templateId of ["paper.headline-highlighter", "bento.glass-metrics", "chat.viral-comment-reply"] as const) {
-    const placed = placeStyleMotionCard({
-      card: null,
-      windows,
-      headlineEndMs: 3_000,
-      explicitOverrides: { "3": sampleInsert(templateId) },
-    });
-    const template = placed?.["3"]?.motionTemplate;
-    check(
-      `${templateId}: an unedited insert shows the script, not the catalog sample`,
-      template !== undefined
-        && template.templateId === templateId
-        && placed?.["3"]?.itemSlug === "motion-insert-under-test"
-        && strangersOnCard(template, script).length === 0
-        && drawnText(template).some((line) => squash(windows[3]!.text).includes(squash(cardLineBody(line))) && THAI.test(line)),
-      `strangers=${JSON.stringify(template ? strangersOnCard(template, script) : [])} drawn=${JSON.stringify(template ? drawnText(template) : [])}`,
-    );
+  for (const templateId of ["paper.headline-highlighter", "bento.glass-metrics", "bento.pricing-verdict", "chat.viral-comment-reply"] as const) {
+    for (const saved of [false, true]) {
+      const overrides = { "3": sampleInsert(templateId) };
+      const placed = placeStyleMotionCard({
+        card: null,
+        windows,
+        headlineEndMs: 3_000,
+        explicitOverrides: saved ? JSON.parse(JSON.stringify(overrides)) : overrides,
+      });
+      const template = placed?.["3"]?.motionTemplate;
+      check(
+        `${templateId} (${saved ? "saved" : "new"}): an unedited insert shows the script, not the catalog sample`,
+        template !== undefined
+          && template.templateId === templateId
+          && placed?.["3"]?.itemSlug === "motion-insert-under-test"
+          && strangersOnCard(template, script).length === 0
+          && drawnText(template).some((line) => squash(windows[3]!.text).includes(squash(cardLineBody(line))) && THAI.test(line)),
+        `strangers=${JSON.stringify(template ? strangersOnCard(template, script) : [])} drawn=${JSON.stringify(template ? drawnText(template) : [])}`,
+      );
+    }
   }
 
   const edited = sampleInsert("paper.headline-highlighter");

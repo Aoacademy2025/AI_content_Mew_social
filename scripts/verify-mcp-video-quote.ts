@@ -65,6 +65,19 @@ async function main() {
     assert.equal(remote.code, "presenter_import_required");
     assert.equal((await service.prepareVideoQuote(owner, { clipUploadId: "foreign-or-missing" })).code, "presenter_import_required");
     const imported = await prisma.mediaImport.create({ data: { userId: owner.id, purpose: "presenter", source: "upload", status: "ready", resultSrc: "/api/renders/fixture.mp4", durationMs: 61000, deadlineAt: new Date(Date.now() + 60000) } });
+    // HERO-178: web and MCP share the automatic phrase boundary, including presenter fallback.
+    const { createDefaultHeadlineHook } = await import("../src/lib/headline-hook");
+    const opening = "วันนี้เราจะพาไปชมตลาดเช้าในชุมชน";
+    const longScript = opening + " หรือ " + "Supercalifragilistic".repeat(3);
+    for (const source of [
+      { script: longScript, title: "working label" },
+      { clipUploadId: imported.id, title: longScript },
+    ]) {
+      const seeded = await service.prepareVideoQuote(owner, { ...source, templateId: "shop-review", brollSource: "external" });
+      const review = await service.getVideoQuoteReview(owner.id, seeded.quoteId);
+      assert.equal(review?.execution.jobInput.headlineHook?.headline, opening);
+      assert.equal(createDefaultHeadlineHook(longScript, 60_000).headline, opening);
+    }
     const presenter = await service.prepareVideoQuote(owner, { clipUploadId: imported.id, brollSource: "external" });
     assert.equal(presenter.durationSeconds, 61);
     assert.equal(presenter.exactDuration, true);
