@@ -99,7 +99,10 @@ export type FastBrollRenderOutcome =
       status: "rendered";
       cachedWindows: number;
       encodedWindows: number;
+      encodedBackdrops: number;
+      reusedBackdrops: number;
       durationMs: number;
+      stageTimingsMs: { segments: number; audio: number; stitch: number };
     }
   | {
       status: "skipped";
@@ -1559,6 +1562,25 @@ export async function renderFastBrollComposition(opts: {
       backdropPngPath = pngPath;
       return backdropPngPath;
     };
+    const backdropSegments = new Map<number, string>();
+    let encodedBackdrops = 0;
+    let reusedBackdrops = 0;
+    const getBackdropSegment = async (frames: number): Promise<string> => {
+      const existing = backdropSegments.get(frames);
+      if (existing) {
+        reusedBackdrops += 1;
+        return existing;
+      }
+      const destPath = path.join(tmpDir, `backdrop-${frames}.mp4`);
+      await encodeBackdropSegment({
+        destPath, width, height, fps, frames,
+        backdropPngPath: await ensureBackdropPng(),
+        signal: abortController.signal, liveChildren,
+      });
+      backdropSegments.set(frames, destPath);
+      encodedBackdrops += 1;
+      return destPath;
+    };
 
     const cutAfter = brollCutAfter(segs, cfg.brollTransition);
     const endsOnCut =
@@ -1573,7 +1595,6 @@ export async function renderFastBrollComposition(opts: {
     let cachedWindows = 0;
     let encodedWindows = 0;
     let cursorFrame = 0;
-    let blackIdx = 0;
 
     type ClipAudioJob = {
       media: ResolvedLocalFastBrollMedia;
@@ -1591,17 +1612,7 @@ export async function renderFastBrollComposition(opts: {
 
         if (v.startFrame > cursorFrame) {
           const gapFrames = v.startFrame - cursorFrame;
-          const gapPath = path.join(tmpDir, `black-gap-${blackIdx++}.mp4`);
-          await encodeBackdropSegment({
-            destPath: gapPath,
-            width,
-            height,
-            fps,
-            frames: gapFrames,
-            backdropPngPath: await ensureBackdropPng(),
-            signal: abortController.signal,
-            liveChildren,
-          });
+          const gapPath = await getBackdropSegment(gapFrames);
           stitchItems.push({ path: gapPath, frames: gapFrames, overlapWithNext: 0 });
         }
 
@@ -1624,17 +1635,7 @@ export async function renderFastBrollComposition(opts: {
         const totalWindowFrames = segDurFrames + tailFrames;
 
         if (!v.brollEnabled || !v.media) {
-          const blackPath = path.join(tmpDir, `black-win-${blackIdx++}.mp4`);
-          await encodeBackdropSegment({
-            destPath: blackPath,
-            width,
-            height,
-            fps,
-            frames: totalWindowFrames,
-            backdropPngPath: await ensureBackdropPng(),
-            signal: abortController.signal,
-            liveChildren,
-          });
+          const blackPath = await getBackdropSegment(totalWindowFrames);
           stitchItems.push({ path: blackPath, frames: totalWindowFrames, overlapWithNext: 0 });
           cursorFrame = v.endFrame;
           continue;
@@ -1744,17 +1745,7 @@ export async function renderFastBrollComposition(opts: {
         if (stitchItems.length > 0) {
           stitchItems[stitchItems.length - 1]!.overlapWithNext = 0;
         }
-        const tailPadPath = path.join(tmpDir, `black-tail-${blackIdx++}.mp4`);
-        await encodeBackdropSegment({
-          destPath: tailPadPath,
-          width,
-          height,
-          fps,
-          frames: tailPadFrames,
-          backdropPngPath: await ensureBackdropPng(),
-          signal: abortController.signal,
-          liveChildren,
-        });
+        const tailPadPath = await getBackdropSegment(tailPadFrames);
         stitchItems.push({ path: tailPadPath, frames: tailPadFrames, overlapWithNext: 0 });
       }
 
@@ -1762,6 +1753,7 @@ export async function renderFastBrollComposition(opts: {
     } else {
       emitProgress(25);
     }
+    const segmentsDoneAt = Date.now();
 
     // 2. Mix 48kHz stereo PCM audio in Node (voice + keepClipAudio + ducked BGM + subtle SFX)
     const totalSamples = Math.max(1, Math.round((durationInFrames / fps) * SAMPLE_RATE));
@@ -1931,6 +1923,7 @@ export async function renderFastBrollComposition(opts: {
 
     emitProgress(75);
     if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+    const audioDoneAt = Date.now();
 
     // 3. Final Stitch + Audio Mux
     if (!hasEnabledBroll) {
@@ -2260,16 +2253,25 @@ export async function renderFastBrollComposition(opts: {
     emitProgress(95);
 
     const durationMs = Date.now() - startedAt;
+    const stageTimingsMs = {
+      segments: segmentsDoneAt - startedAt,
+      audio: audioDoneAt - segmentsDoneAt,
+      stitch: durationMs - (audioDoneAt - startedAt),
+    };
     console.log(
       `[fast-broll] job=${opts.jobId} completed in ${(durationMs / 1_000).toFixed(2)}s ` +
-        `(cached=${cachedWindows}, encoded=${encodedWindows}, frames=${durationInFrames})`,
+        `(cached=${cachedWindows}, encoded=${encodedWindows}, backdrops=${encodedBackdrops}/${encodedBackdrops + reusedBackdrops}, frames=${durationInFrames}, ` +
+        `segmentsMs=${stageTimingsMs.segments}, audioMs=${stageTimingsMs.audio}, stitchMs=${stageTimingsMs.stitch})`,
     );
 
     return {
       status: "rendered",
       cachedWindows,
       encodedWindows,
+      encodedBackdrops,
+      reusedBackdrops,
       durationMs,
+      stageTimingsMs,
     };
   } catch (err) {
     try {
