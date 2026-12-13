@@ -666,6 +666,9 @@ export function StyleCommunityDetailClient({
               </div>
 
               <p className="text-xs leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
+                บทนี้เป็นตัวอย่างจังหวะการเล่า เปลี่ยนชื่อ ข้อมูล และตัวเลขให้ตรงเรื่องของคุณก่อนใช้
+              </p>
+              <p className="text-xs leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
                 <span className="font-semibold text-[#C4B5FD]">โครงจังหวะบท ({item.starterScriptBlueprint.sampleTopic}):</span>{" "}
                 {item.starterScriptBlueprint.structureGuide}
               </p>

@@ -183,7 +183,7 @@ export function StyleCommunityCard({
             {item.thaiTitle}
           </Link>
           <p
-            className="line-clamp-2 text-[11.5px] leading-relaxed"
+            className="text-[11.5px] leading-relaxed"
             style={{ color: "var(--ui-text-secondary)" }}
           >
             {item.tagline}
