@@ -33,6 +33,14 @@ const CLAUSE_POLITE_PARTICLE_RE = /^(?:ครับ|ค่ะ|คะ|นะ|น�
 const CLAUSE_STARTER_RE = /^(?:ข้อ|จุด|ค\.?ศ|พ\.?ศ|บทเรียน|สรุป|ดังนั้น|แค่นี้)/u;
 const CLAUSE_BINDING_NEXT_RE = /^(?:ที่|ซึ่ง|ของ|ใน|บน|กับ|ให้|เพื่อ|จาก|ถึง|โดย|แบบ|อย่าง|ได้|ไป|มา|กว่า|ที่สุด|และ|หรือ|ว่า|แต่|เพราะ|ถ้า|เมื่อ|เป็น|คือ|การ|ความ)$/u;
 
+// Only join adjacent whole tokens. Do not consume the tail of เดินทาง or
+// turn a space/pause written into the script into a compound.
+export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
+  if (left === "ทาง" && right === "เดิน")
+    return !/(เดิน|ระหว่าง|กลาง)ทาง$/u.test(text.slice(Math.max(0, edge - 12), edge));
+  return left === "เปลี่ยน" && right === "ทาง" && text.slice(0, edge).endsWith("แม่น้ำเปลี่ยน");
+}
+
 export function groupTimedCaptionWords(
   words: readonly CaptionTimedWord[],
   n: number,
@@ -53,7 +61,13 @@ export function groupTimedCaptionWords(
     textCursor = endChar;
     group = [];
   };
-  for (const word of words) {
+  for (let i = 0; i < words.length; i++) {
+    let word = words[i];
+    const next = words[i + 1];
+    if (next && word.endChar === next.startChar && bindsCaptionPair(fullText, next.startChar, word.word, next.word)) {
+      word = { ...word, word: word.word + next.word, endChar: next.endChar, endMs: next.endMs };
+      i++;
+    }
     if (group.length) {
       const previous = group[group.length - 1];
       const gap = fullText.slice(previous.endChar, word.startChar);

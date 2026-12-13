@@ -54,6 +54,8 @@ export function motionAction(direction: Direction, text: string) {
     if (/เปลี่ยนชานชาลา/.test(phrase)) return "platform-change";
   }
   if (direction === "archive" && /ทางเกวียน.*(?:สู่|เป็น)ถนน/.test(phrase)) return "cart-road";
+  if (direction === "archive" && /แม่น้ำเปลี่ยน(?:ทาง|เส้นทาง|ทิศทาง)(?:ชุมชน|ชาวบ้าน)(?:จึง)?ย้าย(?:เรือน|บ้าน).*ฝั่งใหม่/.test(phrase))
+    return "river-shift";
   if (direction === "editorial" && /รถไฟ(?:ฟ้า)?(?:วิ่ง|เคลื่อน|ออกจาก|แล่น|ผ่าน)|ขบวนรถไฟ(?:วิ่ง|ออก|แล่น)/.test(phrase))
     return "rail";
   if (direction === "archive" && /เปิดประตูเมือง|ประตูเมืองเปิด/.test(phrase)) return "open-gate";
@@ -418,6 +420,50 @@ export function paintAction(
     for (let i = 0; i < 9 && t < 1; i++) oval(sand, 268 + (i % 5), 341 + (112 - mound) * ((i * 0.17 + p * 3) % 1), 2);
     return { x: 270, y: 260 + 134 * t };
   }
+  if (action === "river-shift") {
+    // The two bends share their endpoints. Keep a faint trace of the old bed
+    // while the village reappears on dry land beside the new channel.
+    const shift = phase(.09, .42);
+    const water = mix("#327B94", ink, .18);
+    const channel = (bend: number, color: string, width: number) => {
+      ctx.beginPath();
+      ctx.moveTo(269, 175);
+      ctx.bezierCurveTo(201 + bend, 245, 175 + bend, 288, 215 + bend, 355);
+      ctx.bezierCurveTo(264 + bend, 433, 242 + bend, 454, 269, 523);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.lineCap = "round";
+    channel(0, dim(.16), 43);
+    ctx.setLineDash([8, 9]);
+    channel(0, dim(.45), 3);
+    ctx.setLineDash([]);
+    channel(174 * shift, dim(.55), 56);
+    channel(174 * shift, water, 50);
+    ctx.setLineDash([27, 19]);
+    ctx.lineDashOffset = -126 * p;
+    channel(174 * shift, "#FFFFFF99", 3);
+    ctx.restore();
+    for (let i = 0; i < 3; i++) {
+      const move = phase(.5 + .09 * i, .73 + .09 * i);
+      for (const relocated of [false, true]) {
+        const x = [113, 126, 154][i] + (relocated ? 151 : 0);
+        const y = 263 + 83 * i;
+        ctx.save();
+        ctx.globalAlpha *= relocated ? move : 1 - move;
+        oval(ink + "30", x, y + 23, 38, 7);
+        rect(ink, x - 26, y - 9, 52, 33, 2);
+        rect(paper, x - 23, y - 7, 46, 28);
+        rect(ink, x - 7, y + 3, 14, 19);
+        path(ink, 0, x - 36, y - 6, x, y - 35, x + 36, y - 6);
+        path(primary, 0, x - 25, y - 10, x, y - 30, x + 25, y - 10);
+        ctx.restore();
+      }
+    }
+    return;
+  }
   if (action === "price") {
     const a = 0.48 * (1 - phase(0.05, 0.49)) - 0.14 * Math.sin(4 * pi * p) * (1 - p);
     ctx.save();
@@ -557,14 +603,17 @@ export function paintAction(
     };
     path(ink + "24", 0, 115, 246, Math.max(edge, 270) + 10 + depth, 246, Math.max(edge, 270) + 10, 484, 115, 484);
     face(fill, 104, 233, 270, 233, 270, 469, 104, 469);
-    for (let y = 260; y < 460; y += 25) path(dim(0.18), 1.5, 112, y, 269, y);
-    for (let i = 0; i < 6; i++) oval(dim(0.27), 120, 264 + i * 33, 4);
     const front = turn < 0.5;
-    face(front ? mix(fill, ink, 0.13 * turn) : primary, 270, 233, edge, 233 - depth, edge, 469 - depth, 270, 469);
-    if (front) for (let y = 260; y < 460; y += 25) path(dim(0.18), 1.5, 270, y, edge, y - depth);
-    for (let y = 240; y < 466; y += 15) path(front ? primary : paper, 3, 270, y, 270, y + 6);
+    face(front ? mix(fill, ink, 0.13 * turn) : mix(fill, "#B1C7E4", .35), 270, 233, edge, 233 - depth, edge, 469 - depth, 270, 469);
     const press = phase(sequence ? 0.3 : 0.46, 0.62);
-    if (press > 0 && turn > 0.7) path(accent, 6, 270, 233, 270, 233 + 236 * press);
+    if (press > 0) {
+      const base = 233 + 236 * press;
+      path(primary, 5, 270, 233, 270, base);
+      if (front) {
+        path(ink + "26", 0, 273, 233, 289, 243, 273, base);
+        path("#FFFFFF", 4, 266, 236, 266, base - 2);
+      } else if (press < 1) oval(accent, 270, base, 12);
+    }
     // Follow the moving edge, slide down the crease, then follow the
     // paper back open without snapping the guide back to the top.
     const crease = ease(turn, 0.7, 1);
@@ -667,22 +716,24 @@ export function paintAction(
   }
 
   if (action === "draw" || action === "string") {
+    const trace = action === "string" && /^(?:เรา)?(?:วาด|เขียน)(?:รูป)?วงกลมด้วย(?:เชือก|ด้าย)ได้ไหม[?？]?$/u.test(actionText.trim());
     const t = phase(0.07, 0.84),
-      angle = action === "string" ? -0.35 + 0.45 * t : t * 2 * pi - pi / 2;
+      angle = trace ? t * 1.7 * pi - pi / 2 : action === "string" ? -0.35 + 0.45 * t : t * 2 * pi - pi / 2;
     for (let x = 31; x < 526; x += 24) for (let y = 181; y < 503; y += 24) oval(ink + "20", x, y, 1.5);
     // Pencil tip and ink use one shared parametric trajectory.
     const x = 268 + 119 * Math.cos(angle),
       y = 351 + 119 * Math.sin(angle);
-    ctx.beginPath();
-    if (action === "string") {
-      path(primary, 5, 268, 351, x, y);
-      oval(ink, 268, 351, 11);
-      oval(accent, 268, 351, 6);
-    } else {
+    if (action === "draw" || trace) {
+      ctx.beginPath();
       ctx.arc(268, 351, 119, -pi / 2, angle);
       ctx.strokeStyle = ink;
       ctx.lineWidth = 6;
       ctx.stroke();
+    }
+    if (action === "string") {
+      path(primary, 5, 268, 351, x, y);
+      oval(ink, 268, 351, 11);
+      oval(accent, 268, 351, 6);
     }
     ctx.save();
     const lift = action === "draw" ? phase(0.86, 1) : 0;

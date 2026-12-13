@@ -10,6 +10,7 @@
 // webpack config (run-render.ts, webpackOverride: config => config) has no alias
 // resolution configured. A relative path resolves to the identical file under tsc/Next.
 import { loanwordSpans } from "./thai-loanwords";
+import { bindsCaptionPair } from "./word-caption-groups";
 import { baseGraphemeCount, cardLineCount, maxCardCharsFor } from "./card-line-budget";
 
 export type CaptionTag = "hook" | "body" | "cta";
@@ -1348,6 +1349,17 @@ export function mapCardTextsToRangesTolerant(
   return { cards, accepted, rejected, firstMismatch };
 }
 
+// Keep compound captions intact without retokenizing the narration or changing
+// alignment. ICU can expose three separate words in เดิน|ทาง|เดินเล่น.
+function captionWordBoundaries(text: string) {
+  return wordBoundaries(text).filter((edge, i, bounds) => {
+    if (!i || i === bounds.length - 1) return true;
+    const previous = text.slice(bounds[i - 1], edge);
+    const next = text.slice(edge, bounds[i + 1]);
+    return !bindsCaptionPair(text, edge, previous, next);
+  });
+}
+
 // Snap card edges to real word boundaries of fullText — the guarantee that no
 // card can ever split a Thai word ("ธุรกิจ" → "ธุ" | "รกิจ"), regardless of
 // where the cards came from (LLM viral cuts, sentence splitter, anything
@@ -1360,7 +1372,7 @@ export function snapCardsToWordBoundaries(cards: ScriptCard[], fullText: string)
   // A repetition mark modifies the preceding word. ICU exposes a boundary
   // before it (and before its whitespace), but neither is a readable card edge.
   // Restrict caption edges only; the narration/word timing stays untouched.
-  const bounds = wordBoundaries(fullText).filter((boundary) => (
+  const bounds = captionWordBoundaries(fullText).filter((boundary) => (
     !/^\s*ๆ/u.test(fullText.slice(boundary))
   ));
   if (bounds.length === 0) return cards;
@@ -1621,7 +1633,7 @@ const displayedCardText = (value: string) => value.replace(/\s+/gu, " ").trim();
 // its own characters, not on an outer document.
 export function cardCutBoundaries(fullText: string): number[] {
   const out: number[] = [];
-  const boundaries = wordBoundaries(fullText);
+  const boundaries = captionWordBoundaries(fullText);
   // Built only when a segment ending in a bound prefix actually needs rule (b).
   let compoundSegmenter: WordSegmenter | null | undefined;
   const isOneWord = (value: string): boolean => {
