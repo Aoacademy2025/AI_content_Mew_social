@@ -412,7 +412,14 @@ INSERT INTO ToolCallAudit VALUES
     const st = report.styleTemplate;
     check("report carries the styleTemplate section", Boolean(st));
     if (!st) return;
-    check("existing scorecard is still produced", typeof report.scorecard.overallScore === "number" && report.schemaVersion === "hero-151-v1");
+    check(
+      "the style-only fixture keeps the scorecard but cannot certify quality without support and telemetry tables",
+      report.schemaVersion === "hero-151-v1" &&
+        report.scorecard.scoreVersion === "evidence-v2" &&
+        report.scorecard.overallScore === null &&
+        report.scorecard.grade === "unknown" &&
+        report.scorecard.pillars.speedReliability === null,
+    );
     check("catalog: 1 published, 1 broken link", st.catalog.published === 1 && st.catalog.brokenConstituentRefs === 1);
     check("preview HTTP check is skipped for a local SQLite source", st.catalog.previewChecked === false);
     check("funnel: 2 applied, 1 customer rendered + exported", st.funnel.window.applied === 2 && st.funnel.window.customer === 1 && st.funnel.window.customerRendered === 1 && st.funnel.window.customerExported === 1);
