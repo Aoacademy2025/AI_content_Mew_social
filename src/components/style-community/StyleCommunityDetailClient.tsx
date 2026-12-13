@@ -1,5 +1,8 @@
 "use client";
 
+import { examplesFor } from "@/lib/style-showcase";
+import { getTelemetrySessionId } from "@/lib/client-telemetry";
+import { ExampleVideo } from "./StyleShowcase";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -46,55 +49,49 @@ export function StyleCommunityDetailClient({
   constituents,
   viewer,
   autoApply = false,
+  initialExample,
 }: {
   item: PublicStyleCommunityDetail;
   constituents: PublicStyleCommunitySummary[];
   viewer: PublicStyleCommunityViewerInfo;
   autoApply?: boolean;
+  initialExample?: string;
 }) {
   const router = useRouter();
+  const examples = examplesFor(item.slug, item.version);
+  const [selected, setSelected] = useState(initialExample);
+  const example = examples.find((e) => e.id === selected);
   const [useBrandColorsOverride, setUseBrandColorsOverride] = useState(false);
-  const [applying, setApplying] = useState(false);
-  const [lockedOpen, setLockedOpen] = useState(false);
+  const canApply = Boolean(item.access?.canApply);
+  const isClipStyle = item.kind === "clip_style";
+  const applyOnLogin = autoApply && viewer.authenticated && canApply && isClipStyle;
+  const [applying, setApplying] = useState(applyOnLogin);
+  const [lockedOpen, setLockedOpen] = useState(autoApply && viewer.authenticated && !canApply);
   const [bookmarked, setBookmarked] = useState(Boolean(item.bookmarked));
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
 
   const [existingProjects, setExistingProjects] = useState<ExistingProjectChoice[]>([]);
-  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsLoading, setProjectsLoading] = useState(viewer.authenticated && !isClipStyle && canApply);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [targetWindowIndex, setTargetWindowIndex] = useState<number>(0);
 
   const autoAppliedRef = useRef(false);
 
-  const canApply = Boolean(item.access?.canApply);
-  const isClipStyle = item.kind === "clip_style";
   const isMotionBrollInsert =
     item.recipe.kind === "motion_insert" && item.recipe.insertKind === "motion_broll";
 
-  const executeApply = useCallback(
-    async (opts?: { projectId?: string | null; windowIndex?: number }) => {
-      if (!viewer.authenticated) {
-        router.push(
-          `/login?redirect_url=${encodeURIComponent(`/styles/${item.slug}?autoApply=1`)}`,
-        );
-        return;
-      }
-      if (!canApply) {
-        setLockedOpen(true);
-        return;
-      }
-
-      setApplying(true);
+  type ApplyOptions = { projectId?: string | null; windowIndex?: number };
+  const submitApply = useCallback(
+    async (opts?: ApplyOptions) => {
       try {
         const res = await fetch("/api/style-community/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             slug: item.slug,
+            telemetrySession: getTelemetrySessionId(),
             projectId: opts?.projectId ?? null,
-            ...(opts?.projectId && isMotionBrollInsert
-              ? { targetWindowIndex: opts.windowIndex ?? 0 }
-              : {}),
+            ...(opts?.projectId && isMotionBrollInsert ? { targetWindowIndex: opts.windowIndex ?? 0 } : {}),
             ...(isClipStyle ? { useBrandColorsOverride } : {}),
           }),
         });
@@ -120,40 +117,44 @@ export function StyleCommunityDetailClient({
       }
     },
     [
-      canApply,
       isClipStyle,
       isMotionBrollInsert,
       item.slug,
       item.thaiTitle,
       router,
       useBrandColorsOverride,
-      viewer.authenticated,
+      setLockedOpen,
+      setApplying,
     ],
   );
 
-  // Support `?autoApply=1` right after /login redirect.
+  function executeApply(opts?: ApplyOptions) {
+    if (!viewer.authenticated || !canApply || applying) return;
+    setApplying(true);
+    return submitApply(opts);
+  }
+
+  // Login lands on a fresh detail page. Do not submit twice in Strict Mode.
   useEffect(() => {
-    if (!autoApply || autoAppliedRef.current || !viewer.authenticated) return;
+    if (!applyOnLogin || autoAppliedRef.current) return;
     autoAppliedRef.current = true;
-    if (canApply && isClipStyle) {
-      void executeApply();
-    } else if (!canApply) {
-      setLockedOpen(true);
-    }
-  }, [autoApply, canApply, executeApply, isClipStyle, viewer.authenticated]);
+    void submitApply();
+  }, [applyOnLogin, submitApply]);
 
   // Load recent non-archived projects when viewing an insert while signed in.
   useEffect(() => {
     if (!viewer.authenticated || isClipStyle || !canApply) return;
     let cancelled = false;
-    setProjectsLoading(true);
     fetch("/api/editor-projects", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (cancelled) return;
         const list = Array.isArray(data?.projects) ? data.projects : [];
         const usable = list
-          .filter((proj: { id?: unknown; status?: unknown }) => typeof proj.id === "string" && proj.status !== "archived")
+          .filter(
+            (proj: { id?: unknown; status?: unknown }) =>
+              typeof proj.id === "string" && proj.status !== "archived",
+          )
           .slice(0, 8)
           .map((proj: { id: string; title?: string; status?: string }) => ({
             id: proj.id,
@@ -220,11 +221,13 @@ export function StyleCommunityDetailClient({
             onClick={() => void handleToggleBookmark()}
             className={cn(
               "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors",
-              bookmarked
-                ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]"
-                : "hover:bg-white/5",
+              bookmarked ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]" : "hover:bg-white/5",
             )}
-            style={!bookmarked ? { borderColor: "var(--ui-card-border)", color: "var(--ui-text-secondary)" } : undefined}
+            style={
+              !bookmarked
+                ? { borderColor: "var(--ui-card-border)", color: "var(--ui-text-secondary)" }
+                : undefined
+            }
           >
             <Bookmark className={cn("h-3.5 w-3.5", bookmarked && "fill-current")} />
             {bookmarked ? "เซฟไว้แล้ว" : "บันทึกสไตล์นี้"}
@@ -246,17 +249,18 @@ export function StyleCommunityDetailClient({
               borderColor: "var(--ui-card-border)",
             }}
           >
-            <div className="relative aspect-[9/16] w-full overflow-hidden rounded-2xl bg-black">
-              {item.previewVideoUrl ? (
-                <video
-                  src={item.previewVideoUrl}
-                  poster={item.previewPosterUrl ?? undefined}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  controls
-                  className="h-full w-full object-cover"
+            <div className="relative mx-auto aspect-[9/16] w-full max-w-[min(100%,36dvh)] overflow-hidden rounded-2xl bg-black">
+              {example || item.previewVideoUrl ? (
+                <ExampleVideo
+                  key={example?.id ?? item.slug}
+                  example={example}
+                  slug={item.slug}
+                  surface="detail"
+                  original={
+                    item.previewVideoUrl
+                      ? { video: item.previewVideoUrl, poster: item.previewPosterUrl }
+                      : undefined
+                  }
                 />
               ) : item.previewPosterUrl ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
@@ -273,14 +277,39 @@ export function StyleCommunityDetailClient({
               <span
                 className={cn(
                   "pointer-events-none absolute left-3 top-3 rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-wide",
-                  item.accessTier === "PRO"
-                    ? "bg-[#8B5CF6] text-white"
-                    : "bg-emerald-500 text-slate-950",
+                  item.accessTier === "PRO" ? "bg-[#8B5CF6] text-white" : "bg-emerald-500 text-slate-950",
                 )}
               >
                 {accessTierBadgeLabel(item.accessTier)}
               </span>
             </div>
+
+            {examples.length > 0 && (
+              <div className="mt-3 space-y-2">
+                <div className="flex flex-wrap gap-2" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
+                  {[{ id: "", title: "ต้นฉบับ" }, ...examples].map((clip) => (
+                    <button
+                      key={clip.id}
+                      type="button"
+                      aria-pressed={(example?.id ?? "") === clip.id}
+                      className="min-h-10 rounded-xl border border-[var(--ui-card-border)] px-3 text-sm hover:border-violet-400 aria-pressed:border-violet-500 aria-pressed:bg-violet-500/15"
+                      onClick={() => setSelected(clip.id)}
+                    >
+                      {clip.title}
+                    </button>
+                  ))}
+                </div>
+                {example && (
+                  <p className="text-sm text-[var(--ui-text-secondary)]">เสียง Gemini · {example.note}</p>
+                )}
+                <Link
+                  href={example ? `/styles/showcase?example=${example.id}` : "/styles/showcase"}
+                  className="inline-block text-sm text-violet-800 [.dark_&]:text-violet-300 hover:underline"
+                >
+                  ดูผลงานอื่นจาก HERO AI →
+                </Link>
+              </div>
+            )}
 
             {/* Metadata chips below video */}
             <div className="mt-3 space-y-2.5 px-1">
@@ -307,7 +336,10 @@ export function StyleCommunityDetailClient({
               </div>
 
               {palette.length > 0 ? (
-                <div className="flex items-center justify-between gap-2 border-t pt-2.5" style={{ borderColor: "var(--ui-divider)" }}>
+                <div
+                  className="flex items-center justify-between gap-2 border-t pt-2.5"
+                  style={{ borderColor: "var(--ui-divider)" }}
+                >
                   <span className="text-[11px]" style={{ color: "var(--ui-text-muted)" }}>
                     จานสีสไตล์ต้นฉบับ
                   </span>
@@ -476,7 +508,7 @@ export function StyleCommunityDetailClient({
                       ใช้สีแบรนด์ของฉันแทนสีต้นฉบับ
                     </span>
                     <span className="block text-[11px]" style={{ color: "var(--ui-text-muted)" }}>
-                      ค่าเริ่มต้นจะคงสีของสไตล์ไว้ 100% เพื่อให้ตรงกับวิดีโอตัวอย่าง (ปรับสลับได้ตลอดใน Video Editor)
+                      เริ่มด้วยชุดสีของเทมเพลต คุณเปลี่ยนสีใน Video Editor ได้ภายหลัง
                     </span>
                   </span>
                 </label>
@@ -501,7 +533,11 @@ export function StyleCommunityDetailClient({
                     onClick={() => void executeApply()}
                     className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#8B5CF6] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#7C3AED] disabled:opacity-60"
                   >
-                    {applying ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    {applying ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
                     เริ่มโปรเจกต์ใหม่ด้วยอินเสิร์ตนี้
                   </button>
                 </div>
@@ -669,7 +705,9 @@ export function StyleCommunityDetailClient({
                 บทนี้เป็นตัวอย่างจังหวะการเล่า เปลี่ยนชื่อ ข้อมูล และตัวเลขให้ตรงเรื่องของคุณก่อนใช้
               </p>
               <p className="text-xs leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
-                <span className="font-semibold text-[#C4B5FD]">โครงจังหวะบท ({item.starterScriptBlueprint.sampleTopic}):</span>{" "}
+                <span className="font-semibold text-[#C4B5FD]">
+                  โครงจังหวะบท ({item.starterScriptBlueprint.sampleTopic}):
+                </span>{" "}
                 {item.starterScriptBlueprint.structureGuide}
               </p>
 
@@ -703,7 +741,8 @@ export function StyleCommunityDetailClient({
                 {item.starterScriptBlueprint.sampleScript}
               </pre>
               <p className="text-[11px]" style={{ color: "var(--ui-text-muted)" }}>
-                เมื่อกด “ใช้สไตล์นี้” เข้า Video Editor สามารถพิมพ์หัวข้อของคุณเพียง 1 บรรทัด เพื่อให้ AI เขียนสคริปต์ใหม่ตามโครงนี้ได้ทันที
+                เมื่อกด “ใช้สไตล์นี้” เข้า Video Editor สามารถพิมพ์หัวข้อของคุณเพียง 1 บรรทัด เพื่อให้ AI
+                เขียนสคริปต์ใหม่ตามโครงนี้ได้ทันที
               </p>
             </section>
           ) : null}
@@ -732,11 +771,7 @@ export function StyleCommunityDetailClient({
         </section>
       ) : null}
 
-      <StyleLockedPreviewModal
-        item={item}
-        open={lockedOpen}
-        onClose={() => setLockedOpen(false)}
-      />
+      <StyleLockedPreviewModal item={item} open={lockedOpen} onClose={() => setLockedOpen(false)} />
     </div>
   );
 }

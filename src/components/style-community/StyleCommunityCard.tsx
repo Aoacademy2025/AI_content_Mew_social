@@ -10,6 +10,8 @@ import {
   resourceBadgeLabel,
 } from "@/components/style-community/style-community-labels";
 import { startingLabels, startingPoint } from "./style-discovery";
+import { examplesFor } from "@/lib/style-showcase";
+import { trackEvent } from "@/lib/client-telemetry";
 import { cn } from "@/lib/utils";
 
 export function StyleCommunityCard({
@@ -29,6 +31,9 @@ export function StyleCommunityCard({
   onToggleBookmark?: (item: PublicStyleCommunitySummary) => void;
   onQuickApply?: (item: PublicStyleCommunitySummary) => void;
 }) {
+  const extraCount = examplesFor(item.slug, item.version).length;
+  const counted = useRef(false);
+  const explicitPlay = useRef(false);
   const isBookmarked = bookmarked ?? Boolean(item.bookmarked);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -75,7 +80,10 @@ export function StyleCommunityCard({
             playPreview();
         }}
         onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") videoRef.current?.pause();
+          if (event.pointerType === "mouse") {
+            explicitPlay.current = false;
+            videoRef.current?.pause();
+          }
         }}
       >
         {item.previewPosterUrl ? (
@@ -98,6 +106,13 @@ export function StyleCommunityCard({
               document.querySelectorAll<HTMLVideoElement>("video[data-style-preview]").forEach((video) => {
                 if (video !== event.currentTarget && !video.paused) video.pause();
               });
+              if (explicitPlay.current && !counted.current) {
+                trackEvent("style_preview_played", {
+                  properties: { slug: item.slug, example: "original", surface: "library" },
+                });
+                counted.current = true;
+              }
+              explicitPlay.current = false;
               setPlaying(true);
             }}
             data-style-preview
@@ -124,8 +139,10 @@ export function StyleCommunityCard({
             aria-label={`${playing ? "หยุด" : "เล่น"}ตัวอย่าง ${item.thaiTitle}`}
             className="absolute inset-0 flex items-end p-2.5 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-violet-300"
             onClick={() => {
-              if (videoRef.current?.paused) playPreview();
-              else videoRef.current?.pause();
+              if (videoRef.current?.paused) {
+                explicitPlay.current = true;
+                playPreview();
+              } else videoRef.current?.pause();
             }}
           >
             <span className="rounded-full bg-black/65 p-2.5 text-[#fff]">
@@ -181,7 +198,9 @@ export function StyleCommunityCard({
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
             <span className="font-medium text-violet-800 [.dark_&]:text-violet-300">
-              {item.kind === "clip_style" ? startingLabels[startingPoint(item)] : SUBKIND_LABELS[item.subKind]}
+              {item.kind === "clip_style"
+                ? startingLabels[startingPoint(item)]
+                : SUBKIND_LABELS[item.subKind]}
             </span>
             {item.usageCount > 0 && (
               <span className="text-[var(--ui-text-secondary)]">
@@ -233,7 +252,7 @@ export function StyleCommunityCard({
               href={`/styles/${encodeURIComponent(item.slug)}`}
               className="shrink-0 text-xs font-medium text-violet-800 [.dark_&]:text-violet-300 hover:underline"
             >
-              ผ่าโครง →
+              {extraCount ? `ดู ${extraCount + Number(!!item.previewVideoUrl)} ตัวอย่าง` : "ผ่าโครง"} →
             </Link>
           </div>
 
