@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Bookmark, Layers, Loader2, MessageSquarePlus, Search, Sparkles, Wand2, X } from "lucide-react";
+import { Bookmark, Loader2, MessageSquarePlus, Search, SlidersHorizontal, Sparkles, Wand2, X } from "lucide-react";
 import {
   STYLE_ACCESS_TIERS,
   STYLE_CONTENT_CATEGORIES,
@@ -20,7 +20,6 @@ import {
 import type { StyleMatchCandidate } from "@/lib/style-community-matcher";
 import {
   CATEGORY_LABELS,
-  MODE_TAB_OPTIONS,
   PRESENTATION_MODE_LABELS,
   TECHNIQUE_LABELS,
 } from "@/components/style-community/style-community-labels";
@@ -33,20 +32,28 @@ import {
 } from "@/components/style-community/MotionThemesShowcaseStrip";
 import type { MotionThemeId } from "@/lib/motion-broll-catalog";
 import { cn } from "@/lib/utils";
-
-type ModeTabValue = "all_new" | "clip_style" | "motion_insert";
+import {
+  discoverySections,
+  libraryTabs,
+  matchesLibraryTab,
+  startingLabels,
+  startingPoint,
+  type LibraryTab,
+} from "./style-discovery";
 
 export function StyleCommunityHubClient({
   initialItems,
   initialRequests = [],
+  popularSlugs = [],
   viewer,
   initialFilters,
 }: {
   initialItems: PublicStyleCommunitySummary[];
+  popularSlugs?: string[];
   initialRequests?: PublicStyleRequestSummary[];
   viewer: PublicStyleCommunityViewerInfo;
   initialFilters?: {
-    modeTab?: ModeTabValue;
+    modeTab?: LibraryTab;
     presentationMode?: StylePresentationMode | null;
     technique?: StyleTechniqueTag | null;
     category?: StyleContentCategory | null;
@@ -55,20 +62,15 @@ export function StyleCommunityHubClient({
   };
 }) {
   const router = useRouter();
-  const [modeTab, setModeTab] = useState<ModeTabValue>(initialFilters?.modeTab ?? "all_new");
+  const [modeTab, setModeTab] = useState<LibraryTab>(initialFilters?.modeTab ?? "clip_style");
   const [presentationMode, setPresentationMode] = useState<StylePresentationMode | "all">(
     initialFilters?.presentationMode ?? "all",
   );
-  const [technique, setTechnique] = useState<StyleTechniqueTag | "all">(
-    initialFilters?.technique ?? "all",
-  );
-  const [category, setCategory] = useState<StyleContentCategory | "all">(
-    initialFilters?.category ?? "all",
-  );
-  const [accessTier, setAccessTier] = useState<StyleAccessTier | "all">(
-    initialFilters?.accessTier ?? "all",
-  );
+  const [technique, setTechnique] = useState<StyleTechniqueTag | "all">(initialFilters?.technique ?? "all");
+  const [category, setCategory] = useState<StyleContentCategory | "all">(initialFilters?.category ?? "all");
+  const [accessTier, setAccessTier] = useState<StyleAccessTier | "all">(initialFilters?.accessTier ?? "all");
   const [searchQuery, setSearchQuery] = useState(initialFilters?.search ?? "");
+  const [beforeSearch, setBeforeSearch] = useState<LibraryTab | null>(null);
   const [selectedMotionTheme, setSelectedMotionTheme] = useState<MotionThemeId | null>(null);
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
   const [bookmarkedSlugs, setBookmarkedSlugs] = useState<string[]>(() =>
@@ -76,7 +78,12 @@ export function StyleCommunityHubClient({
   );
   const bookmarkedSet = useMemo(() => new Set(bookmarkedSlugs), [bookmarkedSlugs]);
 
+  const [start, setStart] = useState<keyof typeof startingLabels | "all">("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [matchOpen, setMatchOpen] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
   const [matchInput, setMatchInput] = useState("");
+  const matchRequest = useRef<AbortController | null>(null);
   const [matching, setMatching] = useState(false);
   const [matchResults, setMatchResults] = useState<StyleMatchCandidate[] | null>(null);
   const [proUpgradeSuggestion, setProUpgradeSuggestion] = useState<StyleMatchCandidate | null>(null);
@@ -98,24 +105,21 @@ export function StyleCommunityHubClient({
       .catch(() => {});
   }, [viewer.authenticated]);
 
-  const itemBySlug = useMemo(
-    () => new Map(initialItems.map((item) => [item.slug, item])),
-    [initialItems],
-  );
+  const itemBySlug = useMemo(() => new Map(initialItems.map((item) => [item.slug, item])), [initialItems]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return initialItems
       .filter((item) => {
-        if (modeTab === "clip_style" && item.kind !== "clip_style") return false;
-        if (modeTab === "motion_insert" && item.kind !== "motion_insert") return false;
+        if (!matchesLibraryTab(item, modeTab)) return false;
+        if (start !== "all" && startingPoint(item) !== start) return false;
         if (bookmarkedOnly && !bookmarkedSet.has(item.slug)) return false;
         if (accessTier !== "all" && item.accessTier !== accessTier) return false;
         if (
-          presentationMode !== "all"
-          && presentationMode !== "any"
-          && item.presentationMode !== "any"
-          && item.presentationMode !== presentationMode
+          presentationMode !== "all" &&
+          presentationMode !== "any" &&
+          item.presentationMode !== "any" &&
+          item.presentationMode !== presentationMode
         ) {
           return false;
         }
@@ -123,13 +127,7 @@ export function StyleCommunityHubClient({
         if (category !== "all" && !item.contentCategories.includes(category)) return false;
         if (selectedMotionTheme && !itemMatchesMotionTheme(item, selectedMotionTheme)) return false;
         if (q) {
-          const haystack = [
-            item.slug,
-            item.thaiTitle,
-            item.tagline,
-            ...item.fitTags.topics,
-            ...item.fitTags.moods,
-          ]
+          const haystack = [item.slug, item.thaiTitle, item.tagline, ...item.fitTags.topics, ...item.fitTags.moods]
             .join(" ")
             .toLowerCase();
           if (!haystack.includes(q)) return false;
@@ -142,26 +140,52 @@ export function StyleCommunityHubClient({
         }
         return a.sortOrder - b.sortOrder;
       });
-  }, [accessTier, bookmarkedOnly, bookmarkedSet, category, initialItems, modeTab, presentationMode, searchQuery, selectedMotionTheme, technique]);
+  }, [
+    accessTier,
+    bookmarkedOnly,
+    bookmarkedSet,
+    category,
+    initialItems,
+    modeTab,
+    presentationMode,
+    searchQuery,
+    selectedMotionTheme,
+    start,
+    technique,
+  ]);
 
   const activeFilterCount =
-    (presentationMode !== "all" ? 1 : 0)
-    + (technique !== "all" ? 1 : 0)
-    + (category !== "all" ? 1 : 0)
-    + (accessTier !== "all" ? 1 : 0)
-    + (selectedMotionTheme ? 1 : 0)
-    + (bookmarkedOnly ? 1 : 0)
-    + (searchQuery.trim() ? 1 : 0);
+    (start !== "all" ? 1 : 0) +
+    (presentationMode !== "all" ? 1 : 0) +
+    (technique !== "all" ? 1 : 0) +
+    (category !== "all" ? 1 : 0) +
+    (accessTier !== "all" ? 1 : 0) +
+    (selectedMotionTheme ? 1 : 0) +
+    (bookmarkedOnly ? 1 : 0) +
+    (searchQuery.trim() ? 1 : 0);
 
   function resetAllFilters() {
-    setModeTab("all_new");
+    setStart("all");
     setPresentationMode("all");
     setTechnique("all");
     setCategory("all");
     setAccessTier("all");
     setSelectedMotionTheme(null);
     setBookmarkedOnly(false);
+    if (beforeSearch) switchTab(beforeSearch);
     setSearchQuery("");
+  }
+
+  function switchTab(tab: LibraryTab) {
+    matchRequest.current?.abort();
+    setMatching(false);
+    setBeforeSearch(null);
+    setModeTab(tab);
+    setStart("all");
+    setSelectedMotionTheme(null);
+    setThemesOpen(false);
+    setMatchResults(null);
+    setProUpgradeSuggestion(null);
   }
 
   async function handleToggleBookmark(item: PublicStyleCommunitySummary) {
@@ -202,20 +226,25 @@ export function StyleCommunityHubClient({
       toast.error("วางหัวข้อหรือสคริปต์สั้น ๆ ก่อนกดจับคู่สไตล์");
       return;
     }
+    const request = new AbortController();
+    matchRequest.current = request;
     setMatching(true);
     try {
       const res = await fetch("/api/style-community/match", {
+        signal: request.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text,
-          preferredPresentationMode:
-            presentationMode !== "all" ? presentationMode : undefined,
-          preferredKind: modeTab === "all_new" ? undefined : modeTab,
+          preferredPresentationMode: presentationMode !== "all" ? presentationMode : undefined,
+          preferredKind: modeTab === "all_new" ? undefined : modeTab === "overlay" ? "motion_insert" : modeTab,
+          technique:
+            modeTab === "overlay" ? "insert_overlay" : modeTab === "motion_insert" ? "motion_broll" : undefined,
           limit: 4,
         }),
       });
       const data = await res.json().catch(() => ({}));
+      if (request.signal.aborted) return;
       if (!res.ok) {
         toast.error(data?.error || "จับคู่สไตล์ไม่สำเร็จ");
         return;
@@ -223,9 +252,9 @@ export function StyleCommunityHubClient({
       setMatchResults(Array.isArray(data.matches) ? data.matches : []);
       setProUpgradeSuggestion(data.proUpgradeSuggestion ?? null);
     } catch {
-      toast.error("เชื่อมต่อระบบจับคู่สไตล์ไม่สำเร็จ");
+      if (!request.signal.aborted) toast.error("เชื่อมต่อระบบจับคู่สไตล์ไม่สำเร็จ");
     } finally {
-      setMatching(false);
+      if (matchRequest.current === request) setMatching(false);
     }
   }
 
@@ -267,64 +296,66 @@ export function StyleCommunityHubClient({
     }
   }
 
-  const clipCount = useMemo(
-    () => initialItems.filter((item) => item.kind === "clip_style").length,
-    [initialItems],
-  );
-  const insertCount = useMemo(
-    () => initialItems.filter((item) => item.kind === "motion_insert").length,
-    [initialItems],
-  );
+  const sections =
+    modeTab === "clip_style" && !activeFilterCount
+      ? discoverySections(filteredItems, popularSlugs)
+      : [
+          {
+            kind: "results",
+            title: activeFilterCount
+              ? "ผลลัพธ์"
+              : {
+                  clip_style: "เทมเพลตทั้งคลิป",
+                  motion_insert: "ฉากโมชัน",
+                  overlay: "พาดหัว ซับ และการ์ดสถิติ",
+                  all_new: "เทมเพลตทั้งหมด",
+                }[modeTab],
+            items: filteredItems,
+          },
+        ];
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      {/* Compact Editorial Hero */}
-      <section className="flex flex-col gap-4 border-b pb-5 lg:flex-row lg:items-end lg:justify-between" style={{ borderColor: "var(--ui-divider)" }}>
-        <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#8B5CF6]/35 bg-[#8B5CF6]/10 px-3 py-1 text-[11px] font-semibold text-[#C4B5FD]">
-            <Layers className="h-3.5 w-3.5" />
-            Showcase · {initialItems.length} สไตล์คัดสรร ({clipCount} ทั้งคลิป · {insertCount} โมชัน & อินเสิร์ต)
-          </div>
-          <h1
-            className="text-2xl font-bold tracking-tight sm:text-3xl"
-            style={{
-              fontFamily: "var(--font-kanit), Kanit, sans-serif",
-              color: "var(--ui-text-primary)",
-            }}
-          >
-            คลังสไตล์ตัดต่อ
-          </h1>
-          <p
-            className="max-w-2xl text-sm leading-relaxed"
-            style={{ color: "var(--ui-text-secondary)" }}
-          >
-            เลือกดูตัวอย่างคลิปจริง กดผ่าโครงจังหวะตัดต่อ และนำไปสร้างคลิปหรือสลับหัวข้อด้วย AI ได้ใน 1 คลิก
-          </p>
-        </div>
-
-        {/* Search Input */}
-        <div className="relative w-full lg:w-80">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2"
-            style={{ color: "var(--ui-text-muted)" }}
-          />
+    <div className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 lg:space-y-5 lg:px-8 lg:py-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1
+          className="text-xl font-bold tracking-tight sm:text-3xl"
+          style={{ fontFamily: "var(--font-kanit), Kanit, sans-serif" }}
+        >
+          คลังเทมเพลต
+        </h1>
+        <label className="order-last flex h-10 w-full items-center gap-2 rounded-xl border border-[var(--ui-card-border)] bg-[var(--ui-input-bg)] px-3 focus-within:border-violet-400 sm:order-none sm:ml-auto sm:w-64 lg:w-80">
+          <Search className="size-4 shrink-0 text-[var(--ui-text-muted)]" />
           <input
             type="search"
+            aria-label="ค้นหาเทมเพลต"
+            placeholder="ค้นหาทุกเทมเพลต เช่น ข่าว รีวิวสินค้า"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ค้นหาสไตล์ เช่น ข่าว, ประวัติศาสตร์, stat card..."
-            className="h-10 w-full rounded-xl border pl-9 pr-3 text-sm outline-none transition-colors focus:border-[#8B5CF6]"
-            style={{
-              background: "var(--ui-input-bg)",
-              borderColor: "var(--ui-card-border)",
-              color: "var(--ui-text-primary)",
+            onChange={(e) => {
+              if (!searchQuery.trim() && e.target.value.trim()) {
+                switchTab("all_new");
+                setBeforeSearch(modeTab);
+              } else if (!e.target.value.trim() && beforeSearch) {
+                switchTab(beforeSearch);
+              }
+              setSearchQuery(e.target.value);
             }}
           />
-        </div>
-      </section>
-
-      {/* Inline Smart Style Matcher */}
+        </label>
+        <button
+          type="button"
+          aria-expanded={matchOpen}
+          aria-controls="style-match"
+          className="inline-flex h-10 items-center gap-2 rounded-xl bg-violet-600 px-3 text-sm font-semibold text-[#fff] hover:bg-violet-500"
+          onClick={() => setMatchOpen(!matchOpen)}
+        >
+          <Sparkles className="size-4" />
+          ให้ AI ช่วยเลือก
+        </button>
+      </div>
       <section
+        id="style-match"
+        hidden={!matchOpen}
         className="rounded-2xl border p-4"
         style={{
           background: "var(--ui-card-bg)",
@@ -333,15 +364,17 @@ export function StyleCommunityHubClient({
       >
         <form onSubmit={handleSmartMatch} className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="flex flex-1 items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/15 text-[#C4B5FD]">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B5CF6]/15 text-violet-800 [.dark_&]:text-violet-300">
               <Wand2 className="h-4 w-4" />
             </span>
-            <input
-              type="text"
+            <textarea
+              aria-label="หัวข้อหรือสคริปต์"
+              rows={2}
+              maxLength={4000}
               value={matchInput}
               onChange={(e) => setMatchInput(e.target.value)}
               placeholder="วางหัวข้อหรือสคริปต์ 1–5 บรรทัด ให้ระบบแนะนำสไตล์ที่เข้ามือ..."
-              className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none transition-colors focus:border-[#8B5CF6]"
+              className="min-h-16 w-full rounded-xl border py-2 px-3.5 text-sm outline-none transition-colors focus:border-[#8B5CF6]"
               style={{
                 background: "var(--ui-input-bg)",
                 borderColor: "var(--ui-card-border)",
@@ -353,7 +386,7 @@ export function StyleCommunityHubClient({
             <button
               type="submit"
               disabled={matching}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#8B5CF6] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#7C3AED] disabled:opacity-60"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#8B5CF6] px-4 text-sm font-semibold text-[#fff] transition-colors hover:bg-[#7C3AED] disabled:opacity-60"
             >
               {matching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
               จับคู่สไตล์แนะนำ
@@ -378,7 +411,7 @@ export function StyleCommunityHubClient({
         {matchResults ? (
           <div className="mt-4 space-y-3 border-t pt-4" style={{ borderColor: "var(--ui-divider)" }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#C4B5FD]">
+              <p className="text-xs font-semibold text-violet-800 [.dark_&]:text-violet-300">
                 ผลแนะนำที่เข้ากับสคริปต์/หัวข้อของคุณ ({matchResults.length} อันดับแรก)
               </p>
               {proUpgradeSuggestion ? (
@@ -388,7 +421,7 @@ export function StyleCommunityHubClient({
                     const matched = itemBySlug.get(proUpgradeSuggestion.slug);
                     if (matched) setLockedItem(matched);
                   }}
-                  className="text-xs text-[#C4B5FD] hover:underline"
+                  className="text-xs text-violet-800 [.dark_&]:text-violet-300 hover:underline"
                 >
                   มีสไตล์ PRO ที่ตรงกว่าด้วย: {proUpgradeSuggestion.thaiTitle} →
                 </button>
@@ -416,41 +449,70 @@ export function StyleCommunityHubClient({
         ) : null}
       </section>
 
-      {/* Mode Tabs + Facet Filters */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="space-y-3" aria-label="เลือกเทมเพลต">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--ui-divider)]">
           <div
-            role="tablist"
-            aria-label="ประเภทสไตล์"
-            className="inline-flex flex-wrap gap-1.5 rounded-xl border p-1"
-            style={{
-              background: "var(--ui-card-bg)",
-              borderColor: "var(--ui-card-border)",
-            }}
+            role="group"
+            aria-label="ประเภทเทมเพลต"
+            className="flex flex-1 justify-between gap-1 sm:justify-start sm:gap-7"
           >
-            {MODE_TAB_OPTIONS.map((tab) => {
-              const active = modeTab === tab.value;
-              return (
-                <button
-                  key={tab.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setModeTab(tab.value)}
-                  className={cn(
-                    "rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors sm:text-sm",
-                    active
-                      ? "bg-[#8B5CF6] text-white"
-                      : "hover:bg-white/5",
-                  )}
-                  style={!active ? { color: "var(--ui-text-secondary)" } : undefined}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+            {libraryTabs.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                aria-pressed={modeTab === tab.value}
+                onClick={() => switchTab(tab.value)}
+                className={cn(
+                  "flex min-h-11 items-center gap-1 border-b-2 text-[13px] font-semibold sm:gap-2 sm:text-base",
+                  modeTab === tab.value
+                    ? "border-violet-400 text-violet-800 [.dark_&]:text-violet-300"
+                    : "border-transparent text-[var(--ui-text-secondary)] hover:text-[var(--ui-text-primary)]",
+                )}
+              >
+                {tab.label}
+                <span className="hidden text-xs font-medium tabular-nums opacity-75 min-[360px]:inline">
+                  {initialItems.filter((item) => matchesLibraryTab(item, tab.value)).length}
+                </span>
+              </button>
+            ))}
           </div>
-
+          <button
+            type="button"
+            aria-label="ตัวกรองเพิ่มเติม"
+            aria-expanded={filtersOpen}
+            aria-controls="style-filters"
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className="inline-flex size-10 shrink-0 items-center justify-center gap-2 rounded-lg hover:bg-violet-400/10 aria-expanded:bg-violet-400/15 sm:w-auto sm:px-3"
+          >
+            <SlidersHorizontal className="size-4" />
+            <span className="hidden text-sm sm:inline">ตัวกรอง</span>
+          </button>
+        </div>
+        {modeTab === "clip_style" && (
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2" role="group" aria-label="วิธีเริ่มสร้างคลิป">
+            {(["all", "script", "avatar", "upload"] as const).map((key) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={start === key}
+                className={cn(
+                  "min-h-9 rounded-full border px-2 text-xs font-medium min-[380px]:px-3 sm:text-sm",
+                  start === key
+                    ? "border-violet-400/70 bg-violet-500/15 text-violet-900 [.dark_&]:text-violet-200"
+                    : "border-[var(--ui-card-border)] text-[var(--ui-text-secondary)] hover:border-violet-400",
+                )}
+                onClick={() => setStart(key)}
+              >
+                {key === "all" ? "ทุกแบบ" : startingLabels[key]}
+              </button>
+            ))}
+          </div>
+        )}
+        <div
+          id="style-filters"
+          hidden={!filtersOpen}
+          className="space-y-3 rounded-xl border border-[var(--ui-card-border)] p-3"
+        >
           <div className="flex flex-wrap items-center gap-2">
             {(["all", ...STYLE_ACCESS_TIERS] as const).map((tier) => {
               const active = accessTier === tier;
@@ -462,7 +524,7 @@ export function StyleCommunityHubClient({
                   className={cn(
                     "rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
                     active
-                      ? "border-[#8B5CF6] bg-[#8B5CF6]/15 text-[#DDD6FE]"
+                      ? "border-[#8B5CF6] bg-[#8B5CF6]/15 text-violet-900 [.dark_&]:text-violet-200"
                       : "hover:bg-white/5",
                   )}
                   style={
@@ -485,12 +547,13 @@ export function StyleCommunityHubClient({
                   router.push(`/login?redirect_url=${encodeURIComponent("/styles")}`);
                   return;
                 }
+                if (!bookmarkedOnly) switchTab("all_new");
                 setBookmarkedOnly((v) => !v);
               }}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
                 bookmarkedOnly
-                  ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]"
+                  ? "border-[#8B5CF6] bg-[#8B5CF6]/20 text-violet-900 [.dark_&]:text-violet-200"
                   : "hover:bg-white/5",
               )}
               style={
@@ -508,108 +571,118 @@ export function StyleCommunityHubClient({
             <a
               href="#style-requests"
               className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-white/5"
-              style={{
-                borderColor: "var(--ui-card-border)",
-                color: "#C4B5FD",
-              }}
+              style={{ borderColor: "var(--ui-card-border)" }}
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
               ขอสไตล์ / โหวต
             </a>
           </div>
+
+          {/* Multi-facet filter strips */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              aria-label="รูปแบบคนนำเสนอ"
+              value={presentationMode}
+              onChange={(e) => setPresentationMode(e.target.value as StylePresentationMode | "all")}
+              className="h-8 rounded-lg border px-2.5 text-xs outline-none focus:border-[#8B5CF6]"
+              style={{
+                background: "var(--ui-card-bg)",
+                borderColor: "var(--ui-card-border)",
+                color: "var(--ui-text-primary)",
+              }}
+            >
+              <option value="all">โหมดนำเสนอ: ทั้งหมด</option>
+              {STYLE_PRESENTATION_MODES.filter((m) => m !== "any").map((mode) => (
+                <option key={mode} value={mode}>
+                  {PRESENTATION_MODE_LABELS[mode]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="เทคนิคภาพ"
+              value={technique}
+              onChange={(e) => setTechnique(e.target.value as StyleTechniqueTag | "all")}
+              className="h-8 rounded-lg border px-2.5 text-xs outline-none focus:border-[#8B5CF6]"
+              style={{
+                background: "var(--ui-card-bg)",
+                borderColor: "var(--ui-card-border)",
+                color: "var(--ui-text-primary)",
+              }}
+            >
+              <option value="all">เทคนิคภาพ: ทั้งหมด</option>
+              {STYLE_TECHNIQUE_TAGS.map((tag) => (
+                <option key={tag} value={tag}>
+                  {TECHNIQUE_LABELS[tag]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="หมวดคอนเทนต์"
+              value={category}
+              onChange={(e) => setCategory(e.target.value as StyleContentCategory | "all")}
+              className="h-8 rounded-lg border px-2.5 text-xs outline-none focus:border-[#8B5CF6]"
+              style={{
+                background: "var(--ui-card-bg)",
+                borderColor: "var(--ui-card-border)",
+                color: "var(--ui-text-primary)",
+              }}
+            >
+              <option value="all">หมวดคอนเทนต์: ทั้งหมด</option>
+              {STYLE_CONTENT_CATEGORIES.map((cat) => (
+                <option key={cat} value={cat}>
+                  {CATEGORY_LABELS[cat]}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
-
-        {/* Multi-facet filter strips */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
-            aria-label="รูปแบบคนนำเสนอ"
-            value={presentationMode}
-            onChange={(e) => setPresentationMode(e.target.value as StylePresentationMode | "all")}
-            className="h-8 rounded-lg border px-2.5 text-xs outline-none focus:border-[#8B5CF6]"
-            style={{
-              background: "var(--ui-card-bg)",
-              borderColor: "var(--ui-card-border)",
-              color: "var(--ui-text-primary)",
-            }}
-          >
-            <option value="all">โหมดนำเสนอ: ทั้งหมด</option>
-            {STYLE_PRESENTATION_MODES.filter((m) => m !== "any").map((mode) => (
-              <option key={mode} value={mode}>
-                {PRESENTATION_MODE_LABELS[mode]}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="เทคนิคภาพ"
-            value={technique}
-            onChange={(e) => setTechnique(e.target.value as StyleTechniqueTag | "all")}
-            className="h-8 rounded-lg border px-2.5 text-xs outline-none focus:border-[#8B5CF6]"
-            style={{
-              background: "var(--ui-card-bg)",
-              borderColor: "var(--ui-card-border)",
-              color: "var(--ui-text-primary)",
-            }}
-          >
-            <option value="all">เทคนิคภาพ: ทั้งหมด</option>
-            {STYLE_TECHNIQUE_TAGS.map((tag) => (
-              <option key={tag} value={tag}>
-                {TECHNIQUE_LABELS[tag]}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="หมวดคอนเทนต์"
-            value={category}
-            onChange={(e) => setCategory(e.target.value as StyleContentCategory | "all")}
-            className="h-8 rounded-lg border px-2.5 text-xs outline-none focus:border-[#8B5CF6]"
-            style={{
-              background: "var(--ui-card-bg)",
-              borderColor: "var(--ui-card-border)",
-              color: "var(--ui-text-primary)",
-            }}
-          >
-            <option value="all">หมวดคอนเทนต์: ทั้งหมด</option>
-            {STYLE_CONTENT_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {CATEGORY_LABELS[cat]}
-              </option>
-            ))}
-          </select>
-
-          {activeFilterCount > 0 ? (
+        {activeFilterCount > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span role="status">
+              {filteredItems.length} รายการ{bookmarkedOnly ? "ที่เซฟไว้" : ""}
+            </span>
             <button
               type="button"
               onClick={resetAllFilters}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium text-[#C4B5FD] hover:bg-white/5"
-              style={{ borderColor: "var(--ui-card-border)" }}
+              className="inline-flex items-center gap-1 py-1 text-violet-800 [.dark_&]:text-violet-300"
             >
-              <X className="h-3 w-3" />
+              <X className="size-4" />
               ล้างตัวกรอง ({activeFilterCount})
             </button>
-          ) : null}
-
-          <span className="ml-auto text-xs" style={{ color: "var(--ui-text-muted)" }}>
-            แสดง {filteredItems.length} รายการ
-          </span>
-        </div>
+          </div>
+        )}
       </section>
 
-      {/* Brand Studio Live Motion B-Roll Showcase */}
-      {(modeTab === "all_new" || modeTab === "motion_insert") && !searchQuery.trim() && !bookmarkedOnly ? (
-        <MotionThemesShowcaseStrip
-          items={initialItems}
-          selectedTheme={selectedMotionTheme}
-          onSelectTheme={(themeId) => setSelectedMotionTheme(themeId)}
-          onOpenAllMotions={() => {
-            setSelectedMotionTheme(null);
-            setModeTab("motion_insert");
-          }}
-        />
-      ) : null}
+      {modeTab === "motion_insert" && !searchQuery.trim() && !bookmarkedOnly && (
+        <div className="space-y-3">
+          <button
+            type="button"
+            aria-expanded={themesOpen}
+            className="inline-flex items-center gap-2 text-sm font-medium text-violet-800 [.dark_&]:text-violet-300"
+            onClick={() => {
+              setThemesOpen(!themesOpen);
+              setSelectedMotionTheme(null);
+            }}
+          >
+            <Wand2 className="size-4" />
+            {themesOpen ? "ซ่อนธีม" : "ดูตัวอย่าง Motion B-Roll 6 ธีม"}
+          </button>
+          {themesOpen && (
+            <MotionThemesShowcaseStrip
+              items={initialItems.filter((item) => matchesLibraryTab(item, modeTab))}
+              selectedTheme={selectedMotionTheme}
+              onSelectTheme={setSelectedMotionTheme}
+              onOpenAllMotions={() => {
+                resetAllFilters();
+                setThemesOpen(false);
+              }}
+            />
+          )}
+        </div>
+      )}
 
-      {/* Mobbin-style 9:16 Grid */}
       {filteredItems.length === 0 ? (
         <div
           className="flex flex-col items-center justify-center gap-3 rounded-2xl border py-16 text-center"
@@ -622,35 +695,62 @@ export function StyleCommunityHubClient({
             ไม่พบสไตล์ที่ตรงกับตัวกรองที่เลือก
           </p>
           <p className="text-xs" style={{ color: "var(--ui-text-secondary)" }}>
-            ลองล้างตัวกรองหรือพิมพ์คำค้นสั้นลงเพื่อดูสไตล์ทั้งหมดในคลัง
+            ลองล้างตัวกรองหรือพิมพ์คำค้นสั้นลงเพื่อดูเทมเพลตในหมวดนี้
           </p>
           <button
             type="button"
             onClick={resetAllFilters}
-            className="rounded-xl bg-[#8B5CF6] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7C3AED]"
+            className="rounded-xl bg-[#8B5CF6] px-4 py-2 text-xs font-semibold text-[#fff] hover:bg-[#7C3AED]"
           >
-            แสดงสไตล์ทั้งหมด
+            ล้างตัวกรอง
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {filteredItems.map((item) => (
-            <StyleCommunityCard
-              key={item.slug}
-              item={item}
-              bookmarked={bookmarkedSet.has(item.slug)}
-              onToggleBookmark={handleToggleBookmark}
-              busy={applyingSlug === item.slug}
-              onQuickApply={handleQuickApply}
-            />
-          ))}
+        <div className="grid grid-cols-1 gap-6 min-[760px]:grid-cols-4 min-[760px]:gap-x-4">
+          {sections.map(({ kind, title, items }) => {
+            const curated = kind === "popular" || kind === "featured";
+            const span = curated ? items.length : 4;
+            return (
+              <section
+                key={title}
+                aria-label={title}
+                className="grid content-start grid-cols-subgrid gap-y-3 min-[760px]:[grid-column:span_var(--columns)]"
+                style={{ "--columns": span } as React.CSSProperties}
+              >
+                <h2 className="col-span-full flex flex-wrap items-baseline gap-x-3 text-lg font-semibold sm:text-xl">
+                  {title}
+                  {kind === "popular" && (
+                    <span className={span < 4 ? "sr-only" : "text-xs font-normal text-[var(--ui-text-secondary)]"}>
+                      เรียงตามจำนวนสมาชิกที่เลือกใช้
+                    </span>
+                  )}
+                </h2>
+                <div
+                  className={cn(
+                    "col-span-full grid grid-cols-2 gap-3 sm:gap-4",
+                    curated || items.length === 4
+                      ? "min-[760px]:grid-cols-subgrid"
+                      : "sm:grid-cols-3 lg:grid-cols-4",
+                  )}
+                >
+                  {items.map((item) => (
+                    <StyleCommunityCard
+                      key={item.slug}
+                      item={item}
+                      bookmarked={bookmarkedSet.has(item.slug)}
+                      onToggleBookmark={handleToggleBookmark}
+                      busy={applyingSlug === item.slug}
+                      onQuickApply={handleQuickApply}
+                    />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
         </div>
       )}
 
-      <StyleRequestsBoard
-        initialRequests={initialRequests}
-        authenticated={viewer.authenticated}
-      />
+      <StyleRequestsBoard initialRequests={initialRequests} authenticated={viewer.authenticated} />
 
       <StyleLockedPreviewModal
         item={lockedItem}

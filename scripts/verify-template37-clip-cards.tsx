@@ -24,6 +24,15 @@ for (const clip of clips) {
     assert(html.includes(item.tagline), `${item.slug}: guidance absent from rendered card`);
     assert(!html.includes("line-clamp-2"), `${item.slug}: source guidance hidden by clamp`);
     assert(html.includes(`href="/styles/${item.slug}"`));
+    if (item.previewVideoUrl) {
+      assert(html.includes('aria-label="เล่นตัวอย่าง '), item.slug);
+      assert(!/<video[^>]* src=/.test(html), item.slug);
+    }
+    if (item.slug === "clip-avatar-expert-bento") assert(html.includes("ใช้ Avatar"));
+    if (["clip-creator-cutaway-painpoint", "clip-pixza-bio-shop-promo",
+      "clip-split-screen-news-take", "clip-walking-neighborhood-tour"].includes(item.slug)) {
+      assert(html.includes("ใช้คลิปตัวเอง"), item.slug);
+    }
     rendered++;
   }
 }
