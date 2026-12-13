@@ -800,6 +800,9 @@ export function paintMotionBrollCanvas(
           const index = clause.indexOf(value);
           if (index < 0) return false;
           const before = clause.slice(0, index).trim(), after = clause.slice(index + value.length).trim();
+          // An estimate can precede the subject as well as the number.
+          // Keep nouns such as งบประมาณ and งานชั่วคราว eligible.
+          if (/(?<!งบ)ประมาณ|คร่าว|เกือบ|ประเมินว่า|คาดว่า|คาดคะเน|(?:^|\s)ราว(?:\s|ๆ|$)/u.test(before)) return false;
           // Positive quantity grammar: a completed metric predicate immediately
           // owns the value. Unknown qualifiers retain neutral verbatim copy.
           return /(?:เหลือ|ลดลง|เพิ่มขึ้น|คิดเป็น|เท่ากับ|อยู่ที่)$/u.test(before) &&
