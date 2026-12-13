@@ -1179,6 +1179,23 @@ function scriptBodyGroups(text: string): string[] {
   return edges.slice(1).map((edge, i) => text.slice(edges[i], edge).trim()).filter(Boolean);
 }
 
+function checklistRows(text: string, groups: string[]): string[] {
+  // Explicit step markers delimit whole actions, even when an action contains spaces.
+  const steps = text.split(/\s+(?=(?:[0-9๐-๙]+[.)]|(?:ขั้น(?:ตอน)?|ข้อ)(?:แรก|(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙]+)))\s+)/u);
+  if (steps.length > 1) return steps;
+
+  // A standalone connector introduces the following action, never a step of its own.
+  const rows: string[] = [];
+  for (const group of groups) {
+    if (rows.length && /^(?:และ|แล้ว|จากนั้น|ต่อด้วย|หรือ|จึง)$/u.test(rows[rows.length - 1])) {
+      rows[rows.length - 1] += " " + group;
+    } else {
+      rows.push(group);
+    }
+  }
+  return rows;
+}
+
 /**
  * Deterministic Script-to-Motion-Scene Planner:
  * Inspects each window's Thai/English spoken text, numbers, keywords, and position
@@ -1431,7 +1448,7 @@ export function planMotionSceneForWindow(input: {
       items: chatBody,
     } : templateId === "cue.step-checklist" ? {
       title: cleanHeader || undefined,
-      items: scoped ? [text] : bodyGroups,
+      items: scoped ? [text] : checklistRows(text, bodyGroups),
     } : {};
   const props = normalizeMotionSceneProps(
     {

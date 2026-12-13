@@ -17,7 +17,7 @@ type Api = {
   normalizeStyleCommunityWindowOverrides: typeof import('../src/lib/style-community-window-overrides').normalizeStyleCommunityWindowOverrides;
 };
 declare global { interface Window { roleApi: Api; roleCaption: (text:string)=>number[][] } }
-type Case = {name:string; text:string; recipe:MotionTemplateConfig; expected:string[]; mobile?:boolean; override?:boolean};
+type Case = {name:string; text:string; recipe:MotionTemplateConfig; expected:string[]; mobile?:boolean; override?:boolean; progress?:number};
 const compact=(s:string)=>s.replace(/\s/gu,'');
 async function main() {
   const catalog: {slug:string;recipe:{motionTemplate:MotionTemplateConfig}}[]=readFileSync(process.env.TEMPLATE37_CATALOG!,'utf8').trim().split('\n').map(s=>JSON.parse(s));
@@ -44,6 +44,19 @@ async function main() {
   const steps=['ตรวจสอบรายละเอียดทั้งหมดในเอกสารก่อนจัดส่งให้ทีมงาน','ตรวจสอบจำนวนเอกสารที่แนบมาพร้อมกับข้อความให้ครบถ้วน','แล้วส่งเอกสารทั้งหมดให้ผู้รับตรวจสอบอีกครั้งก่อนเผยแพร่'];
   cases.push({name:'cue-wrapped-steps',text:steps.join(' '),recipe:recipe('motion-cue-step-checklist'),expected:steps,mobile:true});
   cases.push({name:'authored',text:'ข่าวดีสำหรับนักอ่าน ห้องสมุดเปิดเพิ่มวันอาทิตย์แล้ว',recipe:hyper,expected:['หัวข้อที่ผู้เขียนกำหนด','รายละเอียดที่ผู้เขียนกำหนด'],override:true});
+  const checklist=recipe('motion-cue-step-checklist');
+  for(const [name,expected] of Object.entries({
+    conjunctions:['ตั้งชื่อไฟล์','และ ตรวจคำสะกด','แล้ว กดส่งงาน'],
+    stages:['ขั้นแรก ตั้งชื่อไฟล์','ขั้นที่สอง ตรวจคำสะกด','ขั้นที่สาม กดส่งงาน'],
+    numbered:['1. ตั้งชื่อไฟล์','2. ตรวจคำสะกด','3. กดส่งงาน'],
+    units:['๑) รอ 10 นาที','๒) ตรวจ 20 ชิ้น','๓) ส่งรายงาน'],
+    conditional:['ถ้าไม่มีข้อมูล อย่า กดส่งงาน'],
+  })) {
+    cases.push({name:'cue-'+name,text:expected.join(' '),recipe:checklist,expected,mobile:true});
+  }
+  const actions=['ตั้งชื่อไฟล์','ตรวจคำสะกด','แนบเอกสาร','ตรวจผู้รับ','ส่งงาน'];
+  cases.push({name:'cue-first-page',text:actions.join(' '),recipe:checklist,expected:actions.slice(0,3),progress:.45,mobile:true});
+  cases.push({name:'cue-last-page',text:actions.join(' '),recipe:checklist,expected:['04',actions[3],'05',actions[4]],progress:.95,mobile:true});
   const bundle=await build({stdin:{contents:`
     import {markMotionCatalogSample,normalizeMotionTemplateConfig,planMotionSceneForWindow} from './src/lib/motion-broll-catalog';
     import {paintMotionBrollCanvas} from './src/remotion/MotionBrollScene';
@@ -84,7 +97,7 @@ async function main() {
           const left=ctx.textAlign==='center'?x-m.width*squeeze/2:ctx.textAlign==='right'?x-m.width*squeeze:x;
           draws.push({text,effective:size*t.a*375/1080*squeeze,alpha:ctx.globalAlpha,rect:[(left*t.a+t.e)*375/1080,((y-m.actualBoundingBoxAscent)*t.d+t.f)*375/1080,m.width*squeeze*t.a*375/1080,(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent)*t.d*375/1080]});original(text,x,y,max);
         };
-        a.paintMotionBrollCanvas(canvas,config,.7,{coveredByCaptions:captions,suppressTopHeader:hidden});ctx.fillText=original;
+        a.paintMotionBrollCanvas(canvas,config,test.progress ?? .7,{coveredByCaptions:captions,suppressTopHeader:hidden});ctx.fillText=original;
         const captionRects=window.roleCaption(captions?test.text:'');
         return {name:test.name,text:test.text,captions,hidden,config,draws,captionRects,unchanged:JSON.stringify(config)===saved,caps:[capped.title?.length,capped.items?.[0].length]};
       },{test,captions,hidden});

@@ -1230,7 +1230,11 @@ export function paintMotionBrollCanvas(
       const readableSteps = fromScript && config.templateId === "cue.step-checklist";
       const nodeX = readableSteps ? -184 : -162;
       const textX = readableSteps ? -144 : -124;
-      const nodeCount = fromScript ? Math.min(3, items.length) : Math.min(3, Math.max(2, items.length));
+      const pages = readableSteps ? Math.max(1, Math.ceil(items.length / 3)) : 1;
+      const page = Math.min(pages - 1, Math.floor(p * pages));
+      const offset = page * 3;
+      const visibleItems = items.slice(offset, offset + 3);
+      const nodeCount = fromScript ? visibleItems.length : Math.max(2, visibleItems.length);
       const startY = -46;
       const gapY = 78;
 
@@ -1243,7 +1247,7 @@ export function paintMotionBrollCanvas(
       ctx.lineTo(nodeX, startY + gapY * Math.max(0, nodeCount - 1) * spineP);
       ctx.stroke();
 
-      items.slice(0, nodeCount).forEach((item, idx) => {
+      visibleItems.forEach((item, idx) => {
         const at = 0.06 + idx * 0.14;
         if (p < at) return;
         const np = easeOutBack(clamp01((p - at) / 0.18));
@@ -1265,11 +1269,13 @@ export function paintMotionBrollCanvas(
         ctx.fillStyle = idx === nodeCount - 1 ? "#090D16" : "#F8FAFC";
         ctx.font = `700 ${readableSteps ? 24 : 16}px ${monoFont}`;
         ctx.textAlign = "center";
-        ctx.fillText(`0${idx + 1}`, nodeX, 6);
+        const marker = readableSteps && item.match(/^([0-9๐-๙]{1,2}[.)])\s+/u);
+        ctx.fillText(marker ? marker[1] : `0${offset + idx + 1}`, nodeX, 6);
 
         // Clean frameless text with subtle bottom accent divider
         if (readableSteps) {
-          drawWrappedText(ctx, item, textX, 7, 356, 24, 600, font, "left", "#F8FAFC", 3, 1.38, 24);
+          const label = marker ? item.slice(marker[0].length) : item;
+          drawWrappedText(ctx, label, textX, 7, 356, 24, 600, font, "left", "#F8FAFC", 3, 1.38, 24);
         } else {
           drawFittedText(ctx, item, -124, 7, 318, 21, 15, 600, font, "left", "#F8FAFC");
         }
