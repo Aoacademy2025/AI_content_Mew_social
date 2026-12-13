@@ -40,6 +40,7 @@ import { useV2Job, type SubmitResult, type V2JobState } from "./useV2Job";
 import { ApiKeyModal, type RequiredKeyType } from "@/components/ui/api-key-modal";
 import { UpgradeModal } from "@/components/ui/upgrade-modal";
 import { trackEvent } from "@/lib/client-telemetry";
+import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import {
   QUOTA_BUY_CREDITS_HREF,
   QUOTA_PRICING_HREF,
@@ -490,6 +491,40 @@ export function EditorV2Shell() {
     url.searchParams.delete("empty");
     window.history.replaceState({}, "", `${url.pathname}?${url.searchParams.toString()}`);
   }
+
+  const followUpPendingRef = useRef(false);
+  const [followUpPending, setFollowUpPending] = useState(false);
+  async function handleFollowUpProject() {
+    if (followUpPendingRef.current || !p.projectId || !p.canRunProjectOperation()) return;
+    followUpPendingRef.current = true;
+    setFollowUpPending(true);
+    try {
+      const response = await authenticatedFetch(`/api/editor-projects/${encodeURIComponent(p.projectId)}/follow-up`, { method: "POST" });
+      const result = await response.json().catch(() => null) as { projectId?: unknown; fallbacks?: unknown } | null;
+      if (!response.ok || typeof result?.projectId !== "string") throw new Error("follow_up_failed");
+      trackEvent("editor_follow_up_started", { properties: { surface: "post_export" } });
+      const url = new URL("/video-editor", window.location.origin);
+      url.searchParams.set("ui", "v2");
+      url.searchParams.set("projectId", result.projectId);
+      if (Array.isArray(result.fallbacks) && result.fallbacks.length > 0) {
+        url.searchParams.set("followUpFallback", result.fallbacks.filter((notice): notice is string => typeof notice === "string").join(" · ").slice(0, 500));
+      }
+      window.location.assign(`${url.pathname}?${url.searchParams.toString()}`);
+    } catch {
+      toast.error("เริ่มคลิปตอนต่อไปไม่สำเร็จ กรุณาลองอีกครั้ง");
+      followUpPendingRef.current = false;
+      setFollowUpPending(false);
+    }
+  }
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const notice = url.searchParams.get("followUpFallback");
+    if (!notice) return;
+    toast.message(notice.slice(0, 500));
+    url.searchParams.delete("followUpFallback");
+    window.history.replaceState({}, "", `${url.pathname}?${url.searchParams.toString()}`);
+  }, []);
 
   function openProject(projectId: string) {
     if (!p.canRunProjectOperation() && !emptyProjectState) return;
@@ -1033,6 +1068,8 @@ export function EditorV2Shell() {
             script={p.mode === "script" ? p.script : ""}
             headline={p.headlineHook?.headline}
             onNewProject={handleNewProject}
+            onFollowUpProject={handleFollowUpProject}
+            followUpPending={followUpPending}
             onEditPreview={(job.output?.sourceJobId ?? p.activeJobId)
               ? job.output?.editSnapshot
                 ? resumeExportEditSnapshot
@@ -1429,11 +1466,13 @@ function FailedView({ job, exportMode = false, plan, onTrial, onBack, onSwitchFa
   );
 }
 
-function ExportedView({ job, script, headline, onNewProject, onEditPreview, expiringGrant, downloadFilename }: {
+function ExportedView({ job, script, headline, onNewProject, onFollowUpProject, followUpPending, onEditPreview, expiringGrant, downloadFilename }: {
   job: V2JobState;
   script?: string;
   headline?: string;
   onNewProject: () => void;
+  onFollowUpProject: () => void;
+  followUpPending: boolean;
   onEditPreview?: () => void;
   expiringGrant?: MeData["expiringGrant"];
   downloadFilename: string;
@@ -1519,6 +1558,9 @@ function ExportedView({ job, script, headline, onNewProject, onEditPreview, expi
           </BtnSecondary>
           <a href="/videos" onClick={emitFirstClipViewed}><BtnSecondary>ดูใน Gallery</BtnSecondary></a>
           {onEditPreview && <BtnGhost onClick={onEditPreview}>แก้ซับต่อ</BtnGhost>}
+          <BtnSecondary onClick={onFollowUpProject} disabled={followUpPending}>
+            {followUpPending ? "กำลังเปิดคลิปใหม่..." : "สร้างคลิปตอนต่อไป"}
+          </BtnSecondary>
           <BtnGhost onClick={onNewProject}>เริ่มโปรเจกต์ใหม่</BtnGhost>
         </div>
       </div>

@@ -1,0 +1,75 @@
+import { createHash } from "node:crypto";
+import { EDITOR_DEFAULT_DRAFT } from "./editor-default-draft";
+import { normalizeSubtitleStylePresetConfig } from "./editor-style-preset-contract";
+import { BROLL_REGION_OPTIONS, BROLL_STYLE_OPTIONS } from "./broll-preferences";
+import { isActiveStylePackId, MUSIC_MOODS } from "./style-pack-catalog";
+import { isMotionMascotId, isMotionThemeId } from "./motion-broll-catalog";
+import { isSfxMode } from "./transition-sfx";
+import { isBrollTransition } from "./broll-window-style";
+import { resolveGeminiVoiceId } from "./gemini-voices";
+import { resolveGeminiVoiceStyle } from "./gemini-voice-styles";
+
+type FollowUpDraft = Record<string, unknown>;
+
+/** One new draft for each successful export. The hash is an opaque project ID, not copied draft data. */
+export function followUpProjectId(userId: string, sourceId: string, exportJobId: string): string {
+  return `followup_${createHash("sha256").update(JSON.stringify([userId, sourceId, exportJobId])).digest("hex").slice(0, 32)}`;
+}
+
+export function buildFollowUpDraft(source: unknown, entitlement: {
+  elevenlabsAllowed: boolean;
+  automixAllowed: boolean;
+  systemMusicMood: unknown;
+  exportSubtitleConfig?: unknown;
+  exportCardLen?: unknown;
+}): { draft: FollowUpDraft; fallbacks: string[] } {
+  const old = source && typeof source === "object" && !Array.isArray(source)
+    ? source as Record<string, unknown> : {};
+  const draft: FollowUpDraft = {
+    ...EDITOR_DEFAULT_DRAFT,
+    autoMixProviders: [...EDITOR_DEFAULT_DRAFT.autoMixProviders],
+    brollSource: "stock",
+  };
+  const fallbacks: string[] = [];
+  if (old.voiceEngine === "elevenlabs") {
+    if (entitlement.elevenlabsAllowed && typeof old.voiceId === "string" && old.voiceId.trim()) {
+      draft.voiceEngine = "elevenlabs";
+      draft.voiceId = old.voiceId.trim().slice(0, 128);
+    } else fallbacks.push("เสียงเดิมใช้ไม่ได้แล้ว จึงเปลี่ยนเป็นเสียง Gemini กรุณาตรวจสอบก่อนสร้างคลิป");
+  } else if (old.voiceEngine === "omnivoice") {
+    fallbacks.push("เสียงเดิมใช้ไม่ได้ในคลิปใหม่ จึงเปลี่ยนเป็นเสียง Gemini กรุณาตรวจสอบก่อนสร้างคลิป");
+  }
+  if (typeof old.geminiVoiceName === "string") draft.geminiVoiceName = resolveGeminiVoiceId(old.geminiVoiceName);
+  if (typeof old.geminiVoiceStyle === "string") draft.geminiVoiceStyle = resolveGeminiVoiceStyle(old.geminiVoiceStyle).id;
+
+  if (isActiveStylePackId(old.templateId)) draft.templateId = old.templateId;
+  else if (old.templateId) fallbacks.push("เทมเพลตเดิมไม่พร้อมใช้แล้ว กรุณาเลือกสไตล์ใหม่");
+  if (isMotionThemeId(old.motionThemeId)) draft.motionThemeId = old.motionThemeId;
+  if (isMotionMascotId(old.motionMascot)) draft.motionMascot = old.motionMascot;
+  if (isBrollTransition(old.brollTransition)) draft.brollTransition = old.brollTransition;
+  if (isSfxMode(old.sfxMode)) draft.sfxMode = old.sfxMode;
+  if (BROLL_REGION_OPTIONS.some((option) => option.value === old.brollRegionPreference)) draft.brollRegionPreference = old.brollRegionPreference;
+  if (BROLL_STYLE_OPTIONS.some((option) => option.value === old.brollVisualStyle)) draft.brollVisualStyle = old.brollVisualStyle;
+  if (typeof old.targetClipCount === "number" && Number.isInteger(old.targetClipCount) && old.targetClipCount >= 0 && old.targetClipCount <= 100) draft.targetClipCount = old.targetClipCount;
+  if (old.brollSource === "automix" && entitlement.automixAllowed) {
+    draft.brollSource = "automix";
+    draft.mixPreset = "recommended";
+  } else if (old.brollSource && old.brollSource !== "stock") {
+    fallbacks.push("แหล่งภาพเดิมใช้ซ้ำไม่ได้ จึงเริ่มด้วยภาพสต็อก กรุณาตรวจสอบก่อนสร้างคลิป");
+  }
+
+  const exportSubtitle = entitlement.exportSubtitleConfig && typeof entitlement.exportSubtitleConfig === "object"
+    && !Array.isArray(entitlement.exportSubtitleConfig)
+    ? { ...entitlement.exportSubtitleConfig, cardLen: entitlement.exportCardLen } : null;
+  const captions = normalizeSubtitleStylePresetConfig(exportSubtitle)
+    ?? normalizeSubtitleStylePresetConfig(old.brandSubtitleDefault);
+  if (captions) draft.brandSubtitleDefault = captions;
+  else if (old.brandSubtitleDefault) fallbacks.push("รูปแบบซับเดิมไม่พร้อมใช้ กรุณาตรวจสอบการตั้งค่าซับ");
+  if (typeof old.bgmVolume === "number" && Number.isFinite(old.bgmVolume)) draft.bgmVolume = Math.min(1, Math.max(0, old.bgmVolume));
+  if (MUSIC_MOODS.some((mood) => mood === entitlement.systemMusicMood)) draft.musicMoodDefault = entitlement.systemMusicMood;
+  if (old.musicTrack || old.backgroundMusic) fallbacks.push(entitlement.systemMusicMood
+    ? "เพลงเดิมไม่ได้ถูกคัดลอก ระบบจะเลือกเพลงตามอารมณ์เดิม กรุณาตรวจสอบก่อนสร้างคลิป"
+    : "เพลงเดิมไม่ได้ถูกคัดลอก กรุณาเลือกเพลงใหม่");
+  if (old.logoOverlay) fallbacks.push("โลโก้เดิมไม่ได้ถูกคัดลอก กรุณาเลือกโลโก้ที่ใช้งานได้ในบัญชีนี้");
+  return { draft, fallbacks };
+}
