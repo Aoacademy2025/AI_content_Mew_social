@@ -379,8 +379,10 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
     clipSamplesRenderJobs: `SELECT json_object(
       'id', r.id,
       'videoId', r.videoId,
+      'projectId', j.projectId,
       'type', r.type,
       'templateId', json_extract(j.inputJson, '$.templateId'),
+      'subtitleCardLen', COALESCE(json_extract(j.inputJson, '$.editSnapshot.cardLen'), json_extract(j.inputJson, '$.subtitleCardLen')),
       'fps', json_extract(r.payload, '$.fps'),
       'durationInFrames', json_extract(r.payload, '$.durationInFrames'),
       'positionY', json_extract(r.payload, '$.positionY'),
@@ -398,7 +400,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
       AND r.payload IS NOT NULL
       AND ${notTeamOwnedSql("r.userId")}
     ORDER BY r.createdAt DESC
-    LIMIT ${Math.min(100, safeLimit * 3)};`,
+    LIMIT ${Math.min(150, safeLimit * 4)};`,
 
     clipSamplesJobs: `SELECT json_object(
       'id', id,
@@ -693,9 +695,10 @@ function collectFromSqlRunner(
   const clipSamples: ClipAuditSample[] = [];
   const seenIds = new Set<string>();
 
-  // Prefer final RenderJob payloads (BURN + RENDER merged by videoId when available)
+  // Prefer final RenderJob payloads (BURN + RENDER merged by videoId or parent projectId)
   // because BURN holds the actual rendered Thai subtitles / HeadlineHook / StatCards / KeywordHL
-  // while RENDER holds the actual B-roll / BGM / SFX config.
+  // while RENDER holds the actual B-roll / BGM / SFX config. Editor V2 durable renders leave
+  // `RenderJob.videoId` null and share `VideoJob.projectId` across RENDER and BURN.
   const renderMergedByKey = new Map<
     string,
     {
@@ -703,6 +706,7 @@ function collectFromSqlRunner(
       shortConfig: Record<string, unknown> | null;
       subtitleConfig: Record<string, unknown> | null;
       audioDurationMs: number | null;
+      subtitleCardMode: string | null;
       subtitleSize: number | null;
       subtitleVerticalPos: number | null;
       templateId: string | null;
@@ -712,8 +716,9 @@ function collectFromSqlRunner(
   for (const r of safeRun(queries.clipSamplesRenderJobs)) {
     const rowId = String(r.id ?? "");
     const videoId = typeof r.videoId === "string" && r.videoId.trim() ? r.videoId.trim() : null;
-    const key = videoId ?? rowId;
-    if (!key || isSyntheticAuditJobId(rowId) || isSyntheticAuditJobId(videoId)) continue;
+    const projectId = typeof r.projectId === "string" && r.projectId.trim() ? r.projectId.trim() : null;
+    const key = videoId ?? projectId ?? rowId;
+    if (!key || isSyntheticAuditJobId(rowId) || isSyntheticAuditJobId(videoId) || isSyntheticAuditJobId(projectId)) continue;
     const subCfg = parseMaybeJsonObject(r.subtitleConfigJson);
     const shortCfg = parseMaybeJsonObject(r.shortConfigJson);
     if (!subCfg && !shortCfg) continue;
@@ -737,6 +742,7 @@ function collectFromSqlRunner(
       shortConfig: null,
       subtitleConfig: null,
       audioDurationMs: null,
+      subtitleCardMode: null,
       subtitleSize: null,
       subtitleVerticalPos: null,
       templateId: null,
@@ -744,6 +750,9 @@ function collectFromSqlRunner(
     };
     if (typeof r.templateId === "string" && r.templateId && !existing.templateId) {
       existing.templateId = r.templateId;
+    }
+    if (typeof r.subtitleCardLen === "string" && r.subtitleCardLen && !existing.subtitleCardMode) {
+      existing.subtitleCardMode = r.subtitleCardLen;
     }
     if (shortCfg && !existing.shortConfig) existing.shortConfig = shortCfg;
     if (subCfg && !existing.subtitleConfig) existing.subtitleConfig = subCfg;
@@ -760,7 +769,16 @@ function collectFromSqlRunner(
     renderMergedByKey.set(key, existing);
   }
 
-  for (const entry of renderMergedByKey.values()) {
+  // Prefer fully paired BURN+RENDER clips over single-phase previews so exported clips
+  // carrying both B-roll/BGM (`shortConfig`) and burned captions (`subtitleConfig`) are
+  // sampled first without dropping single-phase rows when fewer paired clips exist.
+  const orderedMerged = [...renderMergedByKey.values()].sort((a, b) => {
+    const aComplete = a.shortConfig && a.subtitleConfig ? 1 : 0;
+    const bComplete = b.shortConfig && b.subtitleConfig ? 1 : 0;
+    return bComplete - aComplete;
+  });
+
+  for (const entry of orderedMerged) {
     if (clipSamples.length >= sampleLimit) break;
     // Merge shortConfig (bgVideos, bgmFile, bgmDuckSegments, sfxMode) underneath
     // subtitleConfig (final burned keywordPopups, headlineHook, subtitleHighlightKeywords, subtitleStatCards)
@@ -771,6 +789,7 @@ function collectFromSqlRunner(
     seenIds.add(entry.rawId);
     clipSamples.push({
       rawId: entry.rawId,
+      subtitleCardMode: entry.subtitleCardMode,
       subtitleSize: entry.subtitleSize,
       subtitleVerticalPos: entry.subtitleVerticalPos,
       audioDurationMs: entry.audioDurationMs,
