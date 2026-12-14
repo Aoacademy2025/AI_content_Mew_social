@@ -5,6 +5,7 @@ import {
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
+import { enforceCardLineBudget } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
  * _components/constants — ห้าม hardcode ซ้ำ) + โปรไฟล์ด่วน 4 แบบตามดีไซน์
@@ -306,8 +307,19 @@ export function regroupCaptions(
 ): V2Caption[] {
   if (len === "sentence") return original.map((c) => ({ ...c }));
   const n = parseInt(len, 10);
+  const budgetSize =
+    typeof subtitleSize === "number" && Number.isFinite(subtitleSize) && subtitleSize > 0
+      ? subtitleSize
+      : DEFAULT_V2_SUB.fontSize;
   if (words?.length && fullText) {
-    return tagCards(groupTimedCaptionWords(words, n, fullText, subtitleSize).map((card) => ({ ...card, tag: "body" })));
+    const grouped = groupTimedCaptionWords(words, n, fullText, budgetSize).map((card) => ({
+      ...card,
+      tag: "body" as const,
+    }));
+    // HERO-187: Mirror orchestrator's final enforceCardLineBudget pass so join exceptions
+    // (numericJoin / abbrevJoin / repetition) or oversized single tokens never escape past
+    // the 1-line Card Line Budget at the active subtitleSize.
+    return tagCards(enforceCardLineBudget(grouped, words, fullText, len, budgetSize));
   }
 
   // fallback: interpolate เวลาในการ์ดเดิมตามสัดส่วนคำ (v1 page.tsx:3546-3561)
@@ -323,7 +335,10 @@ export function regroupCaptions(
       out.push({ text: joinThaiWords(chunk), startMs: Math.round(s), endMs: Math.round(e), tag: "body" });
     }
   }
-  return tagCards(out);
+  // HERO-187: Wordless fallback (upload_transcription / cutaway / legacy clips) must also
+  // honor the active Card Line Budget so export never flags card_exceeds_line_budget.
+  const fallbackFullText = fullText || out.map((c) => c.text).join(" ");
+  return tagCards(enforceCardLineBudget(out, [], fallbackFullText, len, budgetSize));
 }
 
 /** ต่อคำไทยไม่แทรกช่องว่าง แทรกเฉพาะรอยต่อที่มีละติน/ตัวเลข (เหมือน joinWords ของ v1) */
