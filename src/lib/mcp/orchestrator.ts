@@ -2299,6 +2299,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         audioDurationMs: exportAudioDurationMs,
         timingSource: exportTimingSource,
         speechCoverage: exportSpeechCoverage,
+        acousticWords: subtitlesVisible && !exportCreatorEdited && parsed?.subtitleEvidence?.verification?.acoustic?.applied
+          ? exportWords : undefined,
         cardLineBudget: exportCardLineBudget,
       });
       if (exportSubtitleQa.status !== "passed") {
@@ -3467,6 +3469,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       if (acousticAttempt) {
         const selection = selectAcousticSubtitleClock({ text: narrationText,
           maxCardChars: maxCardCharsFor(cardBudgetSize), existingTimingSource: subtitleTimingSource,
+          silenceIntervals: timingForCards?.silenceIntervals,
           result: await acousticAttempt,
           // Measure the remote alignment against the acoustic clock; telemetry-only in
           // shadow mode, and gates disagreement-proven partial overrides in apply mode.
@@ -3566,6 +3569,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         audioDurationMs: durMs,
         timingSource: subtitleTimingSource,
         speechCoverage: subtitleSpeechCoverage,
+        acousticWords: verification.acoustic?.applied ? capRes.words : undefined,
         cardLineBudget: { mode: resolvedSubtitleCardLen, size: cardBudgetSize },
       });
       if (subtitleQa.status !== "passed") {

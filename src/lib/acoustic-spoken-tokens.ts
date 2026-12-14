@@ -6,7 +6,7 @@ import {
 import { tokenizeWords } from "@/lib/tts-timing";
 
 export const ACOUSTIC_SPOKEN_NORMALIZER_VERSION =
-  `hero-155-spoken-v2:${HERO_VOICE_SPEECH_NORMALIZER_VERSION}`;
+  `hero-155-spoken-v2:${HERO_VOICE_SPEECH_NORMALIZER_VERSION}:thai-boundaries-v2`;
 
 export type AcousticSpokenSpan = {
   startChar: number;

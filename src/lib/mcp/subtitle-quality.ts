@@ -40,6 +40,7 @@ export type SubtitleQualityCode =
   | "broken_thai_grapheme"
   | "punctuation_only_card"
   | "card_too_short"
+  | "card_before_speech"
   | "card_exceeds_line_budget";
 
 /** Everything a finding carries, shared by `failed` and `warning` (ADR 0056). */
@@ -70,6 +71,8 @@ export interface SubtitleQualityInput {
   timingSource: SubtitleTimingSource;
   /** Acoustic end-of-speech evidence from the audio that produced these captions. */
   speechCoverage?: SubtitleSpeechCoverage;
+  /** Applied word clock before grouping, repair or editing. */
+  acousticWords?: readonly TimedWord[];
   /**
    * Card Line Budget (CONTEXT.md) inputs for the T3 line-fit finding — the job's
    * resolved subtitle mode and size (T4; read back through
@@ -94,6 +97,34 @@ const AUDIO_END_TOLERANCE_MS = 250;
 
 function canonicalVisibleText(value: string): string {
   return value.normalize("NFC").replace(/\s+/gu, "");
+}
+
+// Compare by position in the complete spoken text, not by card index or
+// substring search: regrouping and repeated Thai phrases are both common.
+export function findEarlySubtitleCards(
+  captions: SubtitleQualityInput["captions"], words: readonly TimedWord[], audioDurationMs: number,
+): number[] {
+  const lexical = (text: string) => text.normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+  const starts = new Map<number, number>();
+  let spoken = "";
+  for (const w of words) {
+    if (!w || typeof w.word !== "string" || !Number.isFinite(w.startMs)
+      || !(w.startMs >= 0 && w.startMs < w.endMs && w.endMs <= audioDurationMs)) return [];
+    const token = lexical(w.word);
+    if (token) starts.set(spoken.length, w.startMs);
+    spoken += token;
+  }
+  const early: number[] = [];
+  let cursor = 0;
+  for (const [index, card] of captions.entries()) {
+    const token = lexical(card.text);
+    if (!spoken.startsWith(token, cursor)) return [];
+    const onset = starts.get(cursor);
+    // Leave room for frame rounding, short-card repair and normal animation.
+    if (token && onset !== undefined && onset - card.startMs >= 300) early.push(index);
+    cursor += token.length;
+  }
+  return cursor === spoken.length ? early : [];
 }
 
 function canonicalCardSpacing(value: string): string {
@@ -1304,6 +1335,14 @@ function classifySubtitleQuality(input: SubtitleQualityInput): SubtitleQualityRe
     }
     if (endMs - startMs < MIN_CARD_MS) {
       return { status: "failed", timingSource: input.timingSource, textExact, code: "card_too_short", captionIndex: index, ...(input.speechCoverage ? { speechCoverage: input.speechCoverage } : {}) };
+    }
+  }
+
+  if (input.acousticWords?.length) {
+    const [captionIndex] = findEarlySubtitleCards(input.captions, input.acousticWords, input.audioDurationMs);
+    if (captionIndex !== undefined) {
+      return { status: "failed", timingSource: input.timingSource, textExact,
+        code: "card_before_speech", captionIndex, speechCoverage: input.speechCoverage };
     }
   }
 

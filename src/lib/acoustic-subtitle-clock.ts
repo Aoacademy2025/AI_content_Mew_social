@@ -1,4 +1,4 @@
-import type { TimedWord } from "@/lib/tts-timing";
+import type { SilenceInterval, TimedWord } from "@/lib/tts-timing";
 import {
   buildSpokenSpansForAcousticAlignment,
   stripSilentThaiGaran,
@@ -67,6 +67,8 @@ export function projectAcousticClock(args: {
   characters: AcousticCharacter[];
   audioDurationMs: number;
   spokenSpans?: AcousticSpokenSpan[];
+  silenceIntervals?: readonly SilenceInterval[] | null;
+  alignedWords?: readonly TimedWord[];
 }): AcousticClock | null {
   const { text, baselineWords, characters, audioDurationMs } = args;
   if (!Number.isFinite(audioDurationMs) || audioDurationMs <= 0 || !baselineWords.length || !characters.length) return null;
@@ -98,6 +100,7 @@ export function projectAcousticClock(args: {
     }
   }
 
+  const aligned = new Map(args.alignedWords?.map(w => [w.startChar, w]));
   let characterIndex = 0;
   const words = baselineWords.map((word) => {
     while (characterIndex < characters.length && characters[characterIndex].endChar <= word.startChar) characterIndex++;
@@ -136,8 +139,25 @@ export function projectAcousticClock(args: {
     const verified = !separatedCharacters && inside.length >= spokenUnits && spokenUnits > 0
       && (strictVerified || toneTolerantVerified)
       && inside[0].confidence >= .35;
+    // A weak interior character can invalidate a word even when its onset is
+    // measurable. Require independent support before excluding a leading pause.
+    const first = inside[0];
+    let onsetMs: number | undefined;
+    if (!verified && !separatedCharacters && first?.startChar === word.startChar
+      && first.confidence >= .35 && inside.length >= spokenUnits && spokenUnits > 0) {
+      const pause = Array.isArray(args.silenceIntervals) && args.silenceIntervals.some(s =>
+        s && Number.isFinite(s.startMs) && s.startMs >= 0 && s.endMs <= audioDurationMs
+        && s.endMs - s.startMs >= 250 && Math.abs(s.endMs - first.startMs) <= 120);
+      const other = aligned.get(word.startChar);
+      const corroborated = other && other.endChar === word.endChar && other.word === word.word
+        && other.startMs >= 0 && other.startMs < other.endMs && other.endMs <= audioDurationMs
+        && Math.abs(other.startMs - first.startMs) <= 200
+        && inside.filter(c => c.confidence >= .8).length >= 2;
+      if (pause || corroborated) onsetMs = first.startMs;
+    }
     return {
       ...word,
+      onsetMs,
       ...(verified ? { startMs: inside[0].startMs, endMs: inside[inside.length - 1].endMs } : {}),
       verified,
     };
@@ -158,7 +178,7 @@ export function projectAcousticClock(args: {
  * each word a millisecond even after bounded 1-ms boundary borrowing.
  */
 export function fillUnverifiedSpans(
-  words: Array<TimedWord & { verified: boolean }>,
+  words: Array<TimedWord & { verified: boolean; onsetMs?: number }>,
   audioDurationMs: number,
   spokenWeights?: ReadonlyMap<number, number>,
 ): AcousticClock | null {
@@ -172,6 +192,11 @@ export function fillUnverifiedSpans(
     const runCount = i - startIndex;
     let startMs = startIndex > 0 ? words[startIndex - 1].endMs : 0;
     let endMs = i < words.length ? words[i].startMs : audioDurationMs;
+    // Trim only the leading gap of an interior run. Never move a verified
+    // neighbour, consume the run, or turn an unbounded prefix into a verified one.
+    const onset = words[startIndex].onsetMs;
+    if (startIndex > 0 && i < words.length && onset !== undefined
+      && onset - startMs >= 300 && endMs - onset >= runCount) startMs = onset;
     // HERO-155: When CTC frames for adjacent verified words touch (endMs === startMs)
     // across a short unverified interior span (e.g. an unlisted English word), borrow
     // the minimal needed milliseconds from the immediate verified neighbours instead
