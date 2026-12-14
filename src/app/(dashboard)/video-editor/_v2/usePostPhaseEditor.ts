@@ -268,22 +268,6 @@ function computeInitialSubtitleState(input: {
   activeTemplateId: ActiveStylePackId | null;
 }): SubtitleDraftState {
   const { pendingDraft, editSnapshot, preview, initialSubtitleConfig, activeTemplateId } = input;
-  const captions = (() => {
-    if (pendingDraft?.captions) return cloneCaptions(pendingDraft.captions);
-    const raw = preview?.captions ?? [];
-    const initLen = editSnapshot?.cardLen ?? initialSubtitleConfig?.cardLen;
-    if (!editSnapshot?.captions && initLen && initLen !== "sentence" && raw.length > 0) {
-      return regroupCaptions(
-        raw,
-        initLen,
-        preview?.words,
-        preview?.fullText,
-        initialSubtitleConfig?.fontSize ?? DEFAULT_V2_SUB.fontSize,
-      );
-    }
-    return cloneCaptions(raw);
-  })();
-
   const savedSubtitleConfig = pendingDraft?.subtitleConfig
     ?? (editSnapshot?.subtitleConfig as V2SubConfig | undefined);
   const activePack = activeTemplateId && isActiveStylePackId(activeTemplateId)
@@ -303,6 +287,23 @@ function computeInitialSubtitleState(input: {
     ?? editSnapshot?.cardLen
     ?? initialSubtitleConfig?.cardLen
     ?? "sentence";
+
+  // HERO-187: Resolve `cfg` and `cardLen` before regrouping so `regroupCaptions` always
+  // receives the active `cfg.fontSize` (including savedSubtitleConfig & activeStylePack).
+  const captions = (() => {
+    if (pendingDraft?.captions) return cloneCaptions(pendingDraft.captions);
+    const raw = preview?.captions ?? [];
+    if (!editSnapshot?.captions && cardLen !== "sentence" && raw.length > 0) {
+      return regroupCaptions(
+        raw,
+        cardLen,
+        preview?.words,
+        preview?.fullText,
+        cfg.fontSize,
+      );
+    }
+    return cloneCaptions(raw);
+  })();
   const overrides = cloneOverrides(
     pendingDraft?.captionOverrides ?? editSnapshot?.captionOverrides ?? {},
   );
