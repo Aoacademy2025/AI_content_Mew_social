@@ -991,11 +991,25 @@ export function classifyUnknownStepFailure(input: {
   return { code: input.code, message: `${prefix} (${input.code})${suffix}` };
 }
 
+const SUBTITLE_VERIFY_BUDGET_FLOOR_MS = 45_000;
+
 /** Wall-clock budget for the one alignment call. Read at call time, never cached, so the
- *  knob answers to the current environment. */
-function subtitleVerifyBudgetMs(): number {
-  const configured = Number(process.env.SUBTITLE_VERIFY_BUDGET_MS ?? SUBTITLE_VERIFY_BUDGET_DEFAULT_MS);
-  return Number.isFinite(configured) && configured > 0 ? configured : SUBTITLE_VERIFY_BUDGET_DEFAULT_MS;
+ *  knob answers to the current environment. When `SUBTITLE_VERIFY_BUDGET_MS` is not set,
+ *  scales cleanly with `audioDurationMs` (45s floor, 180s ceiling) so short/medium clips
+ *  never stall for 3 minutes on remote alignment (HERO-190 / HERO-188). */
+export function subtitleVerifyBudgetMs(audioDurationMs?: number): number {
+  const raw = process.env.SUBTITLE_VERIFY_BUDGET_MS?.trim();
+  if (raw) {
+    const configured = Number(raw);
+    if (Number.isFinite(configured) && configured > 0) return configured;
+  }
+  if (typeof audioDurationMs === "number" && Number.isFinite(audioDurationMs) && audioDurationMs > 0) {
+    return Math.min(
+      SUBTITLE_VERIFY_BUDGET_DEFAULT_MS,
+      Math.max(SUBTITLE_VERIFY_BUDGET_FLOOR_MS, 20_000 + Math.ceil(audioDurationMs * 0.85)),
+    );
+  }
+  return SUBTITLE_VERIFY_BUDGET_DEFAULT_MS;
 }
 
 /** How far the acoustic clock moved each card off the provider clock (same card count only). */
@@ -1285,6 +1299,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       },
     });
   }
+  let stageProvider: string | undefined;
+  let stageBrollSource: string | undefined;
   function emitStage(phase: string, status: "started" | "done" | "error", durationMs?: number, extra?: Record<string, unknown>) {
     const step = STEP_TELEMETRY_NAME[phase];
     if (!step) return; // skip startup and other non-pipeline phases
@@ -1295,7 +1311,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       step,
       status,
       durationMs: durationMs != null && durationMs >= 0 ? Math.round(durationMs) : null,
-      properties: { pipelineRunId, jobId, via: "mcp", ...extra },
+      properties: {
+        pipelineRunId,
+        jobId,
+        via: "mcp",
+        ...(stageProvider ? { provider: stageProvider } : {}),
+        ...(stageBrollSource ? { brollSource: stageBrollSource } : {}),
+        ...extra,
+      },
     });
   }
 
@@ -1399,6 +1422,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // surfaces a bare message with errorCode null.
     if (job.userId !== userId) { await failJob(jobId, { message: "forbidden: job/user mismatch", code: "job_owner_mismatch" }); return; }
     const input = JSON.parse(job.inputJson) as CreateInput;
+    stageProvider = typeof input.voiceProvider === "string" && input.voiceProvider ? input.voiceProvider : undefined;
+    stageBrollSource = typeof input.brollSource === "string" && input.brollSource ? input.brollSource : undefined;
     // T4: the fully resolved subtitle look + card length (web route resolved it once at
     // create time from explicit args → Brand Subtitle Style → DEFAULT_V2_SUB and
     // persisted it on the job; a pre-T4 job without `subtitleDesign` falls back to the
@@ -3392,12 +3417,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       //    provider clock and is recorded. It never retries, never regenerates the narration.
       // Local acoustic work shares the existing verification wall-clock window.
       // Off is byte-for-byte legacy timing. Shadow never changes a rendered clock.
+      const verifyBudgetMs = subtitleVerifyBudgetMs(audioDurationMs);
       const acousticMode = (provider === "gemini" || provider === "omnivoice") ? acousticSubtitleMode(userId) : "off";
       const acousticAttempt = acousticMode !== "off"
         ? (deps.acousticWorker ?? runAcousticSubtitleWorker)({ audioUrl: tts.voiceUrl, text: narrationText,
             audioDurationMs, mode: acousticMode,
             budgetMs: acousticBudgetMs(audioDurationMs, Number(process.env.SUBTITLE_ACOUSTIC_BUDGET_MS) || 45_000,
-              Math.min(subtitleVerifyBudgetMs(), ACOUSTIC_BUDGET_CEILING_MS)) })
+              Math.min(verifyBudgetMs, ACOUSTIC_BUDGET_CEILING_MS)) })
         : null;
       let verification: SubtitleAlignmentAttempt = { status: "skipped", durationMs: 0, ttsCaptions };
       if (provider !== "elevenlabs") {
@@ -3406,7 +3432,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           audioUrl: tts.voiceUrl,
           narrationText,
           maxCardChars: maxCardCharsFor(cardBudgetSize),
-          budgetMs: subtitleVerifyBudgetMs(),
+          budgetMs: verifyBudgetMs,
           audioDurationMs,
           ttsCaptions,
         });
@@ -3498,7 +3524,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         } catch { /* diagnostics must never affect rendering */ }
         emitTelemetry({ name: "subtitle_acoustic_done", category: "pipeline", source: "server",
           step: "captions", status: selection.evidence.status, value: selection.evidence.durationMs,
-          properties: { jobId, provider, mode: acousticMode, applied: selection.evidence.applied,
+          properties: { pipelineRunId, jobId, provider, mode: acousticMode, applied: selection.evidence.applied,
             cacheHit: selection.evidence.cacheHit ?? false,
             verifiedWordCount: selection.evidence.verifiedWordCount ?? 0,
             totalWordCount: selection.evidence.totalWordCount ?? 0,
