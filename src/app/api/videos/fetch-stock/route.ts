@@ -743,6 +743,8 @@ async function tryUnsplashKenBurns(
   accessKey: string,
   imagePath: string,
   outPath: string,
+  durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const photos = await searchUnsplash(query, accessKey, 1);
   const photo = photos[0];
@@ -750,11 +752,11 @@ async function tryUnsplashKenBurns(
   if (!photo || !imageUrl) return null;
 
   await downloadAndCrop(imageUrl, imagePath);
-  await applyKenBurns(imagePath, outPath);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
   trackUnsplashDownload(photo, accessKey); // ตาม Unsplash API guideline — ต้อง track download
 
   return {
-    duration: KEN_BURNS_DURATION_SEC,
+    duration: durationSec,
     imageUrl,
     assetMeta: {
       provider: "unsplash",
@@ -772,16 +774,18 @@ async function tryWikimediaKenBurns(
   query: string,
   imagePath: string,
   outPath: string,
+  durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const photos = await searchWikimedia(query, 1);
   const photo = photos[0];
   if (!photo) return null;
 
   await downloadAndCrop(photo.url, imagePath);
-  await applyKenBurns(imagePath, outPath);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
 
   return {
-    duration: KEN_BURNS_DURATION_SEC,
+    duration: durationSec,
     imageUrl: photo.url,
     assetMeta: {
       provider: "wikimedia",
@@ -800,16 +804,18 @@ async function tryFlickrKenBurns(
   apiKey: string,
   imagePath: string,
   outPath: string,
+  durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const photos = await searchFlickr(query, apiKey, 1);
   const photo = photos[0];
   if (!photo) return null;
 
   await downloadAndCrop(photo.url, imagePath);
-  await applyKenBurns(imagePath, outPath);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
 
   return {
-    duration: KEN_BURNS_DURATION_SEC,
+    duration: durationSec,
     imageUrl: photo.url,
     assetMeta: {
       provider: "flickr",
@@ -827,16 +833,18 @@ async function tryNasaKenBurns(
   query: string,
   imagePath: string,
   outPath: string,
+  durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const images = await searchNasa(query, 1);
   const image = images[0];
   if (!image) return null;
 
   await downloadAndCrop(image.url, imagePath);
-  await applyKenBurns(imagePath, outPath);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
 
   return {
-    duration: KEN_BURNS_DURATION_SEC,
+    duration: durationSec,
     imageUrl: image.url,
     assetMeta: {
       provider: "nasa",
@@ -853,16 +861,18 @@ async function tryMetKenBurns(
   query: string,
   imagePath: string,
   outPath: string,
+  durationSec: number = KEN_BURNS_DURATION_SEC,
+  shots: StillShots | null = null,
 ): Promise<ImageFallbackResult | null> {
   const artworks = await searchMet(query, 1);
   const artwork = artworks[0];
   if (!artwork) return null;
 
   await downloadAndCrop(artwork.url, imagePath);
-  await applyKenBurns(imagePath, outPath);
+  await applyKenBurns(imagePath, outPath, durationSec, { shots });
 
   return {
-    duration: KEN_BURNS_DURATION_SEC,
+    duration: durationSec,
     imageUrl: artwork.url,
     assetMeta: {
       provider: "met",
@@ -4356,7 +4366,7 @@ async function handleFetchStock(req: Request) {
         const slotWindowDurSec = Array.isArray(brollWindowDurationsSec) ? brollWindowDurationsSec[ki] : undefined;
         const slotKbDurationSec = Math.max(
           KEN_BURNS_DURATION_SEC,
-          Math.min(30, Math.ceil((typeof slotWindowDurSec === "number" && slotWindowDurSec > 0 ? slotWindowDurSec : KEN_BURNS_DURATION_SEC) + 1)),
+          Math.min(60, Math.ceil((typeof slotWindowDurSec === "number" && slotWindowDurSec > 0 ? slotWindowDurSec : KEN_BURNS_DURATION_SEC) + 1)),
         );
         // HERO-173: a still in a mixed-source clip is cut the same way as one in a Hero AI
         // Image clip, from the length of the window it fills.
@@ -4436,13 +4446,13 @@ async function handleFetchStock(req: Request) {
           try {
             let fallback: ImageFallbackResult | null = null;
             switch (provider) {
-              case "unsplash":      fallback = await tryUnsplashKenBurns(query, unsplashKey!, imagePath, outPath); break;
+              case "unsplash":      fallback = await tryUnsplashKenBurns(query, unsplashKey!, imagePath, outPath, slotKbDurationSec, slotShots); break;
               case "pexels-photo":  fallback = await tryPexelsPhotoKenBurns(query, pexelsKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots); break;
               case "pixabay-photo": fallback = await tryPixabayPhotoKenBurns(query, pixabayKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots); break;
-              case "flickr":        fallback = await tryFlickrKenBurns(query, flickrKey!, imagePath, outPath); break;
-              case "wikimedia":     fallback = await tryWikimediaKenBurns(query, imagePath, outPath); break;
-              case "nasa":          fallback = await tryNasaKenBurns(query, imagePath, outPath); break;
-              case "met":           fallback = await tryMetKenBurns(query, imagePath, outPath); break;
+              case "flickr":        fallback = await tryFlickrKenBurns(query, flickrKey!, imagePath, outPath, slotKbDurationSec, slotShots); break;
+              case "wikimedia":     fallback = await tryWikimediaKenBurns(query, imagePath, outPath, slotKbDurationSec, slotShots); break;
+              case "nasa":          fallback = await tryNasaKenBurns(query, imagePath, outPath, slotKbDurationSec, slotShots); break;
+              case "met":           fallback = await tryMetKenBurns(query, imagePath, outPath, slotKbDurationSec, slotShots); break;
             }
             if (fallback && isValidMp4Path(outPath)) {
               stockTelemetry.downloadedCount++;
@@ -4453,8 +4463,9 @@ async function handleFetchStock(req: Request) {
                 localPath: outPath, localUrl: `/api/stocks/${outFile}`,
                 imageUrl: fallback.imageUrl, imageLocalUrl: `/api/stocks/${imageFile}`,
                 assetMeta: fallback.assetMeta,
-                // Only the two providers rendered at the window's own length are cut.
-                ...stillShotMark(provider === "pexels-photo" || provider === "pixabay-photo" ? slotShots : null),
+                // HERO-173: Every mixed-source photo provider now renders at `slotKbDurationSec`
+                // with `slotShots`, so every photo still carries the exact `stillShotCount` mark.
+                ...stillShotMark(slotShots),
               });
               return;
             }

@@ -170,10 +170,20 @@ async function main() {
     stockRoute.includes("const slotShots = splitLongStills === true ? stillShotsForWindow(slotWindowDurSec ?? 0) : null;"),
   );
   check(
-    "vault stills, stock photos and generated pictures in a mixed-source clip render those shots",
+    "vault stills, all 7 stock photo providers and generated pictures in a mixed-source clip render those shots",
     (stockRoute.match(/await applyKenBurns\(imagePath, outPath, slotKbDurationSec, \{ shots: slotShots \}\);/g) ?? []).length === 2
+      && stockRoute.includes("tryUnsplashKenBurns(query, unsplashKey!, imagePath, outPath, slotKbDurationSec, slotShots)")
       && stockRoute.includes("tryPexelsPhotoKenBurns(query, pexelsKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots)")
-      && stockRoute.includes("tryPixabayPhotoKenBurns(query, pixabayKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots)"),
+      && stockRoute.includes("tryPixabayPhotoKenBurns(query, pixabayKey!, imagePath, outPath, usedAutoMixPhotoIds, slotKbDurationSec, slotShots)")
+      && stockRoute.includes("tryFlickrKenBurns(query, flickrKey!, imagePath, outPath, slotKbDurationSec, slotShots)")
+      && stockRoute.includes("tryWikimediaKenBurns(query, imagePath, outPath, slotKbDurationSec, slotShots)")
+      && stockRoute.includes("tryNasaKenBurns(query, imagePath, outPath, slotKbDurationSec, slotShots)")
+      && stockRoute.includes("tryMetKenBurns(query, imagePath, outPath, slotKbDurationSec, slotShots)"),
+  );
+  check(
+    "mixed-source photo slots mark every cut still with stillShotMark(slotShots) and allow up to 60s windows",
+    !stockRoute.includes('provider === "pexels-photo" || provider === "pixabay-photo" ? slotShots : null')
+      && stockRoute.includes("Math.min(60, Math.ceil((typeof slotWindowDurSec"),
   );
   check(
     "every still rendered as several shots says so on its result, and the scene keeps that mark",
