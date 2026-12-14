@@ -171,7 +171,10 @@ export function wordBoundaries(fullText: string): number[] {
     const next = tokens[index + 1];
     if (next?.index === tokEnd && ((tok.segment === "เช็" && next.segment === "กรอบ")
       || (tok.segment === "ซิ" && next.segment === "งก์"))) suppressed.add(tokEnd);
-    if (tok.segment.endsWith("เป็นก") && tokEnd < fullText.length && /^[รลว]/.test(fullText[tokEnd])) {
+    // ICU also reads พอก|ลับ ("apply a mask" + "secret") for พอ|กลับ.
+    // Require both complete adjacent tokens so genuine พอก stays intact.
+    const splitReturn = tok.segment === "พอก" && next?.index === tokEnd && next.segment === "ลับ";
+    if (splitReturn || (tok.segment.endsWith("เป็นก") && tokEnd < fullText.length && /^[รลว]/.test(fullText[tokEnd]))) {
       suppressed.add(tokEnd);
       const splitAt = tokEnd - 1;
       if (splitAt > 0 && isValidThaiWordStart(fullText, splitAt) && !insideLoanword(splitAt)) {

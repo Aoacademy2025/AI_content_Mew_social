@@ -1,4 +1,4 @@
-import { tokenizeWords, type TimedWord } from "@/lib/tts-timing";
+import { tokenizeWords, type SilenceInterval, type TimedWord } from "@/lib/tts-timing";
 import { buildCanonicalCaptionsFromAlignedWords } from "@/lib/mcp/subtitle-quality";
 import { buildSpokenSpansForAcousticAlignment } from "@/lib/acoustic-spoken-tokens";
 import { projectAcousticClock, type AcousticClock, type AcousticEvidence } from "@/lib/acoustic-subtitle-clock";
@@ -85,6 +85,7 @@ export function selectAcousticSubtitleClock(args: {
   maxCardChars: number;
   existingTimingSource: string;
   result: AcousticWorkerResult;
+  silenceIntervals?: readonly SilenceInterval[] | null;
   /** The clock that is already rendering, on the same char offsets as
    * `tokenizeWords(text)`. Telemetry-only in `shadow` mode and for non-`forced_alignment`
    * sources; also gates `driftProvenPartial` when `mode === "apply"` on `forced_alignment`. */
@@ -105,6 +106,8 @@ export function selectAcousticSubtitleClock(args: {
     text: args.text,
     baselineWords: tokenizeWords(args.text).map(word => ({ ...word, startMs: 0, endMs: 0 })),
     characters: clock.characters,
+    silenceIntervals: args.silenceIntervals,
+    alignedWords: args.existingWords,
     audioDurationMs: clock.audioDurationMs,
     spokenSpans: buildSpokenSpansForAcousticAlignment(args.text),
   });
