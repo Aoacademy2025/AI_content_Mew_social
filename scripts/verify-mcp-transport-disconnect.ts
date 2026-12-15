@@ -218,7 +218,6 @@ async function main(): Promise<void> {
     });
     const nextRequest = new NextRequest(URL_MCP, {
       method: "POST", headers: HEADERS, body: streamed,
-      // @ts-expect-error -- Node's Request needs duplex for a streamed body
       duplex: "half",
     });
     const authInfo = { clientId: "verify-user" };
@@ -235,6 +234,39 @@ async function main(): Promise<void> {
     );
     await sleep(50);
     check("no unhandled rejection from normal traffic", unhandled.length === 0, unhandled.map(describe).join(" | "));
+  }
+
+  console.log("\nD2) malformed JSON must never enter the detached MCP adapter (WEB-2A)");
+  {
+    unhandled.length = 0;
+    let calls = 0;
+    const route = withClientDisconnectGuard(async req => {
+      calls++;
+      return handler(req);
+    });
+    for (const [label, body] of [
+      ["absent", undefined], ["empty", ""], ["blank", "  "], ["truncated", '{"id":1,'],
+      ["invalid", "private-fixture-marker"],
+    ] as const) {
+      const reply = await withTimeout(route(new Request(URL_MCP, {
+        method: "POST", headers: { ...HEADERS, "content-type": "application/json; charset=utf-8" }, body,
+      })), 500);
+      const text = reply === "timeout" ? "" : await reply.text();
+      const parsed = text ? JSON.parse(text) : null;
+      check(label + ": returns a generic JSON-RPC parse error",
+        reply !== "timeout" && reply.status === 400 && parsed?.jsonrpc === "2.0"
+        && parsed.id === null && parsed.error?.code === -32700 && !text.includes("private-fixture-marker"));
+    }
+    await sleep(50);
+    check("malformed bodies never start the handler or leak unhandled rejections", calls === 0 && !unhandled.length,
+      JSON.stringify({ calls, unhandled: unhandled.length }));
+    const passthrough = withClientDisconnectGuard(async req => new Response(await req.text()));
+    for (const [path, type] of [["/api/message", "application/json"], ["/api/mcp", "text/plain"]]) {
+      const reply = await passthrough(new Request("http://localhost" + path, {
+        method: "POST", headers: { "content-type": type }, body: "plain-text",
+      }));
+      check("other transport and content types stay untouched: " + path, await reply.text() === "plain-text");
+    }
   }
 
   console.log("\nE) the MCP route is wrapped");

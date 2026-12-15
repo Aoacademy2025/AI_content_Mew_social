@@ -19,7 +19,8 @@
  *     into a stream that is still open. The tool's work runs to completion either way — exactly
  *     as before; only the bytes nobody can receive are dropped.
  *
- * Only the disconnect class is swallowed. A handler exception, a non-disconnect body error, or a
+ * Invalid JSON on the streamable endpoint returns a parse error before dispatch.
+ * A handler exception, a non-disconnect body read error, or a
  * handler stream that errors while the client is still connected surfaces exactly as before.
  * Same pattern as mediaWebStream's cancel handling (HERO-7), except the source here must be
  * drained rather than destroyed, because its writer is code we do not own.
@@ -110,13 +111,28 @@ export function withClientDisconnectGuard(
   handler: (req: Request) => Promise<Response>,
 ): (req: Request) => Promise<Response> {
   return async (req) => {
+    let bytes: ArrayBuffer | undefined;
     if (req.body) {
       try {
-        await req.clone().arrayBuffer();
+        bytes = await req.clone().arrayBuffer();
       } catch (error) {
         if (!isClientDisconnectError(error, req.signal)) throw error;
         console.warn("[mcp-transport] client disconnected before its request body arrived");
         return new Response(null, { status: CLIENT_CLOSED_REQUEST });
+      }
+    }
+    // mcp-handler parses JSON in a detached promise before its try/catch.
+    // Check the buffered clone after auth, preserving the original request and
+    // keeping read failures distinct from malformed JSON (including no body).
+    if (req.method === "POST" && new URL(req.url).pathname === "/api/mcp"
+      && req.headers.get("content-type")?.includes("application/json")) {
+      try {
+        JSON.parse(new TextDecoder().decode(bytes));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        return Response.json({
+          jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" },
+        }, { status: 400 });
       }
     }
     const response = await handler(req);
