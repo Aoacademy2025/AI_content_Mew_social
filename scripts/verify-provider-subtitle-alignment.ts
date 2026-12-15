@@ -846,6 +846,38 @@ async function main() {
   const previousAcousticMode = process.env.SUBTITLE_ACOUSTIC_MODE;
   const previousAcousticPercent = process.env.SUBTITLE_ACOUSTIC_ROLLOUT_PERCENT;
   process.env.SUBTITLE_ACOUSTIC_ROLLOUT_PERCENT = "100";
+  // Missing interior words in a long narration, with no usable acoustic clock.
+  // Word-mode regrouping must preserve measured anchors and keep the hole together.
+  for (const failure of ["unavailable", "rejected"]) {
+    process.env.SUBTITLE_ACOUSTIC_MODE = "apply";
+    const speech = "วันนี้ เรา เดิน ไป ดู นก ที่ สวน แล้ว กลับ มา กิน ข้าว ที่ บ้าน ตอน เย็น ท้องฟ้า สี สวย อากาศ ดี มาก เหมาะ กับ การ พักผ่อน";
+    const words = tokenizeWords(speech).map(({ word }, i) => ({ word, startMs: i * 450, endMs: i * 450 + 400 }));
+    const durationMs = words.length * 450;
+    const calls: Call[] = [];
+    const job = await createJob({ script: speech, previewMode: true, voiceProvider: "gemini", subtitleMode: "1" });
+    const pipeline = geminiPipeline({ calls, speech, durationMs, voiceUrl: "/api/renders/partial-fixture.wav",
+      transcribe: async () => ({ words: words.filter(w => !["ไป", "ดู"].includes(w.word)), audioDurationMs: durationMs,
+        speechCoverage: { source: "silence_analysis", spokenEndMs: durationMs - 50 } }) });
+    await runOrchestrator(job.id, user.id, { caller: pipeline.caller, refundOneClip: async () => {}, sleep: async () => {},
+      acousticWorker: async () => {
+        if (failure === "rejected") throw new Error("private-fixture-worker-error");
+        return { evidence: { status: "unavailable", mode: "apply", applied: false,
+          version: "thai-ctc-v1", modelRevision: "fixture", durationMs: 10 } };
+      } });
+    const completed = await prisma.videoJob.findUniqueOrThrow({ where: { id: job.id } });
+    const output = parseOutput(completed.outputJson);
+    const cards = renderedCaptions(output);
+    const verification = verificationOf(output);
+    check(!completed.outputJson?.includes("private-fixture-worker-error"), "M2: no raw worker error persisted");
+    check(completed.status === "done" && verification.method === "partial" && verification.acoustic?.status === "unavailable",
+      "M2: partial remote alignment survives unavailable acoustic worker");
+    check(output.subtitleQa?.timingSource === "partial_forced_alignment" && output.subtitleQa.code === "unverified_alignment",
+      "M2: interpolated words retain a warning");
+    check(cards.some(c => c.text.replace(/\s/g, "") === "ไปดู"), "M2: uncertain words share one card after regrouping");
+    check(cards.some(c => c.text === "นก" && c.startMs === words.find(w => w.word === "นก")!.startMs)
+      && cards.map(c => c.text).join("").replace(/\s/g, "") === speech.replace(/\s/g, ""), "M2: text and measured anchor intact");
+    check(countCalls(calls, "/api/videos/transcribe") === 1, "M2: no extra remote attempts");
+  }
   for (const variant of ["off", "shadow", "apply", "partial", "repeat"] as const) {
     process.env.SUBTITLE_ACOUSTIC_MODE = variant === "partial" || variant === "repeat" ? "apply" : variant;
     const speech = variant === "repeat" ? "แมวเล็ก ๆ กินปลา" : "แมว กิน ปลา";
@@ -860,7 +892,7 @@ async function main() {
           audioDurationMs: 5000, speechCoverage: { source: "silence_analysis", spokenEndMs: 2600 } };
       } });
     let localCalls = 0;
-    const telemetryWrites: Array<{ userId: string | null; input: { name: string; properties?: Record<string, unknown> } }> = [];
+    const telemetryWrites: Array<{ userId: string | null; input: { name: string; properties?: Record<string, unknown> | null } }> = [];
     const diagnosticLines: string[] = [];
     const originalInfo = console.info;
     if (variant === "apply") {
@@ -879,7 +911,7 @@ async function main() {
         return {
           evidence: { status: "unavailable", mode: variant === "shadow" ? "shadow" : "apply", applied: false,
             version: "thai-ctc-v1", modelRevision: "fixture", durationMs: 10, audioHash: "fixture-audio", textHash: "fixture-text",
-            audioLengthBucket: "0-30s", timeoutPhase: "emissions",
+            audioLengthBucket: "lt_30s", timeoutPhase: "emissions",
             phaseTimingsMs: { lockWait: 1, modelLoad: 2, audioDecode: 3, emissions: 4, alignment: 5 } },
           clock: { version: "thai-ctc-v1", modelRevision: "fixture", audioHash: "fixture-audio", textHash: "fixture-text",
             audioDurationMs: 5000, characters: positions.map((startChar, i) => ({

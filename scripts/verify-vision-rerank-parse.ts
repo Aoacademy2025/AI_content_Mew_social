@@ -118,7 +118,7 @@ check("fetch-stock, align-scenes, and extract-keywords route wiring & export hyg
   const extractKeywords = readFileSync(join(process.cwd(), extractKeywordsPath), "utf8");
 
   // Vision re-rank uses >=1536 floor, responseMimeType: "application/json", and parseVisionRerankResponse
-  assert.match(fetchStock, /Math\.max\(1536,\s*groupMap\.length\s*\*\s*24\s*\+\s*512\)/);
+  assert.match(fetchStock, /Math\.max\(1536,\s*groupMap\.length\s*\*\s*36\s*\+\s*512\)/);
   assert.match(fetchStock, /geminiGenerateVision\([\s\S]*?responseMimeType:\s*"application\/json"/);
   assert.match(fetchStock, /parseVisionRerankResponse\(raw\)/);
 

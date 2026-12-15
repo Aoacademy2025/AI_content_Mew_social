@@ -103,7 +103,9 @@ async function main() {
     assert.notEqual(changed.evidence.audioHash, first.evidence.audioHash, "changed audio invalidates the old clock");
     assert.equal(changed.evidence.cacheHit, false);
     process.env.ACOUSTIC_TEST_HANG = "1";
-    const timeout = await runAcousticSubtitleWorker({ ...args, text: "ปลา", budgetMs: 100 });
+    // Allow the real fixture process to start on a busy CI host. It hangs
+    // indefinitely after announcing emissions, so the deadline must still kill it.
+    const timeout = await runAcousticSubtitleWorker({ ...args, text: "ปลา", budgetMs: 1_000 });
     assert.equal(timeout.clock, undefined);
     assert.equal(timeout.evidence.status, "timeout", "hung process is killed and becomes a fallback result");
     assert.equal(timeout.evidence.timeoutPhase, "emissions", "the last fixed phase identifies where timeout occurred");

@@ -1,3 +1,4 @@
+import { fetchVisionThumbnails } from "@/lib/stock-vision-thumbnails";
 import { shotPlan, shotHint, shotFit, type ShotPlan } from "@/lib/stock-shot-plan";
 import { budgetStage } from "@/lib/mcp/video-budget-checkpoint";
 import { VideoBudgetHoldError } from "@/lib/mcp/video-budget-admission";
@@ -919,20 +920,6 @@ const RANK_BATCH_SIZE = 30;
 const VISION_RERANK_ON = process.env.BROLL_VISION_RERANK !== "0";
 const VISION_TOP_N = 4;          // thumbnails considered per subtitle
 const VISION_MAX_IMAGES = 60;    // total per call — long clips beyond this keep text ranking
-const VISION_THUMB_TIMEOUT_MS = 5_000;
-const VISION_THUMB_MAX_BYTES = 400_000;
-
-async function fetchThumbBase64(url: string): Promise<{ mimeType: string; dataBase64: string } | null> {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(VISION_THUMB_TIMEOUT_MS) });
-    if (!res.ok) return null;
-    const mimeType = res.headers.get("content-type")?.split(";")[0] || "image/jpeg";
-    if (!mimeType.startsWith("image/")) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength === 0 || buf.byteLength > VISION_THUMB_MAX_BYTES) return null;
-    return { mimeType, dataBase64: buf.toString("base64") };
-  } catch { return null; }
-}
 
 /**
  * Returns bestIdxByKeyword like llmRankCandidates, with -1 for any subtitle the
@@ -968,10 +955,7 @@ async function visionRerankCandidates(
   if (!perKeyword.length) return keywords.map(() => -1);
 
   // Download thumbnails (parallel, failures drop the entry).
-  const fetched = await Promise.all(perKeyword.map(async (group) => ({
-    ...group,
-    images: await Promise.all(group.entries.map(async (e) => ({ ...e, img: await fetchThumbBase64(e.thumb) }))),
-  })));
+  const fetched = await fetchVisionThumbnails(perKeyword);
 
   const images: { mimeType: string; dataBase64: string }[] = [];
   const promptGroups: string[] = [];
