@@ -205,6 +205,7 @@ import {
   buildCutawayBackgroundTimeline,
   cutawayPieceLimit,
   effectiveManualCutawayPieceCount,
+  isCutawayBrollSegment,
   manualCutawayWindowCount,
   planCutaway,
   planCutawayRecomposite,
@@ -2909,11 +2910,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : {
             // With fewer than two windows (or in procedural Motion mode) reuse the
             // presenter clip as the placeholder asset for generate-config without calling stock/AI.
+            // HERO-192: preserve `timelineAligned: true` so fallback presenter windows never
+            // get graded/trimmed like stock B-roll or flagged as repeated assets.
             results: [{
               videoUrl: input.clipUrl,
               keyword: "uploaded presenter clip",
               duration: Math.max(1, upDurMs / 1000),
               sourceIndex: 0,
+              timelineAligned: true,
             }] as unknown[],
           };
       emitBrollStockInventory(motionThemeId ? 0 : upAligned.windows.length, upStock.results ?? []);
@@ -2969,11 +2973,14 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : upCfg.config;
       const upConfiguredBgVideos = motionThemeId && upMotionBrandCi && Array.isArray((rawUpConfig as { bgVideos?: unknown }).bgVideos)
         ? ((rawUpConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos).map((seg, idx, arr) => {
-            const segStartMs = Math.round((Number(seg.start) || 0) * 1000);
-            const segEndMs = Math.round((Number(seg.end) || 0) * 1000);
-            const isBrollRange = visibleBrollRanges.has(`${segStartMs}:${segEndMs}`);
+            // HERO-192: `generate-config` snaps ASR ms boundaries to 30fps frames, so
+            // match cutaway B-roll slots via `isCutawayBrollSegment` (midpoint-based)
+            // instead of exact unsnapped `${startMs}:${endMs}` keys.
+            const isBrollRange = isCutawayBrollSegment(seg, upCutawayPlan.broll, upWindows);
             if (!isBrollRange) return seg;
-            const winText = upWindows[idx]?.text ?? String(seg.keyword ?? "");
+            const segMidMs = ((Number(seg.start) || 0) + (Number(seg.end) || 0)) * 500;
+            const matchedWin = upWindows.find((w) => segMidMs >= w.startMs && segMidMs < w.endMs) ?? upWindows[idx];
+            const winText = matchedWin?.text ?? String(seg.keyword ?? "");
             const planned = planMotionSceneForWindow({
               themeId: motionThemeId,
               allowedTemplateIds: motionLayouts,
@@ -2989,6 +2996,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               src: buildMotionBrollUri(planned.templateId),
               provider: "motion" as const,
               brollEnabled: true,
+              timelineAligned: false,
               motionTemplate: planned,
             };
           })
