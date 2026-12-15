@@ -82,15 +82,25 @@ try {
     );
 
     -- Paired RENDER + BURN jobs with videoId = NULL, linked ONLY via VideoJob.projectId
+    -- HERO-194: also populate VideoJob.outputJson (preview.config + videoUrl) AND a Video
+    -- row with the same videoUrl so cross-table deduplication is verified end-to-end.
     INSERT INTO VideoJob VALUES (
       'vj-create', 'cust-1', '${secretProjectId}', 'create', 'done', NULL,
-      '{"templateId":"health-simple","subtitleCardLen":"3"}', '{}',
+      '{"templateId":"health-simple","subtitleCardLen":"3"}',
+      '{"videoUrl":"/api/renders/hero194-base.mp4","preview":{"audioDurationMs":10000,"config":{"bgVideos":[{"src":"https://cdn.example/b1.mp4","start":0,"end":3.5,"relevanceScore":0.92}]}}}',
       ${nowMs - 180000}, ${nowMs - 175000}, ${nowMs - 140000}
     );
     INSERT INTO VideoJob VALUES (
       'vj-export', 'cust-1', '${secretProjectId}', 'export', 'done', NULL,
-      '{"sourceJobId":"vj-create","editSnapshot":{"cardLen":"3","subtitleConfig":{"fontSize":64}}}', '{}',
+      '{"sourceJobId":"vj-create","editSnapshot":{"cardLen":"3","subtitleConfig":{"fontSize":64}}}',
+      '{"videoUrl":"/api/renders/hero194-export.mp4","subtitleEvidence":{"audioDurationMs":10000,"config":{"keywordPopups":[{"text":"ซับทดสอบ","start":0,"end":75}]}}}',
       ${nowMs - 120000}, ${nowMs - 115000}, ${nowMs - 100000}
+    );
+    INSERT INTO Video VALUES (
+      'vid-hero194-dup', 'cust-1', 'COMPLETED',
+      '{"bgVideos":[{"src":"https://cdn.example/b1.mp4","start":0,"end":3.5,"relevanceScore":0.92}]}',
+      '/api/renders/hero194-export.mp4',
+      ${nowMs - 105000}
     );
     INSERT INTO RenderJob VALUES (
       'rj-paired-render', 'cust-1', NULL, 'vj-create', 'RENDER', 'DONE',
@@ -157,6 +167,30 @@ try {
   check(
     "4. Zero-PII: raw projectId never appears in serialized audit JSON",
     !res.stdout.includes(secretProjectId) && !res.stdout.includes(unpairedProjectId),
+  );
+
+  // HERO-194: With sample-limit=10, there are only 2 distinct clips (secretProjectId + unpairedProjectId),
+  // even though secretProjectId also has VideoJob (create + export) and Video rows. Must NOT triple-count!
+  const resAll = spawnSync(
+    "npx",
+    [
+      "tsx",
+      "scripts/ops-daily-clip-quality-audit.ts",
+      "--source=sqlite",
+      `--db=${dbPath}`,
+      "--format=json",
+      "--sample-limit=10",
+      "--no-trend-write",
+      "--no-style-preview-check",
+    ],
+    { encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(resAll.status, 0, `CLI (--sample-limit=10) exited with ${resAll.status}: ${resAll.stderr}`);
+  const reportAll = JSON.parse(resAll.stdout);
+  check(
+    "5. HERO-194: clip present in RenderJob + VideoJob + Video is sampled ONCE (2 unique clips total, not 5)",
+    reportAll.layer2.sampledClips === 2,
+    `expected sampledClips=2, got ${reportAll.layer2.sampledClips}`,
   );
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

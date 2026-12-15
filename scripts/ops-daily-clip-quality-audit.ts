@@ -379,6 +379,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
     clipSamplesRenderJobs: `SELECT json_object(
       'id', r.id,
       'videoId', r.videoId,
+      'parentJobId', r.parentJobId,
       'projectId', j.projectId,
       'type', r.type,
       'templateId', json_extract(j.inputJson, '$.templateId'),
@@ -389,7 +390,8 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
       'fontSizeOverride', json_extract(r.payload, '$.fontSizeOverride'),
       'subtitleConfigJson', json_extract(r.payload, '$.resolvedSubtitleConfig'),
       'shortConfigJson', json_extract(r.payload, '$.resolvedShortConfig'),
-      'videoUrl', json_extract(r.payload, '$.resolvedSubtitleConfig.videoUrl')
+      'videoUrl', json_extract(r.payload, '$.resolvedSubtitleConfig.videoUrl'),
+      'jobVideoUrl', json_extract(j.outputJson, '$.videoUrl')
     ) AS row_json
     FROM RenderJob r
     LEFT JOIN VideoJob j ON j.id = r.parentJobId
@@ -587,6 +589,22 @@ function parseMaybeJsonObject(value: unknown): Record<string, unknown> | null {
   return null;
 }
 
+function normalizeAuditMediaUrlKey(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed);
+      return parsed.pathname.replace(/^\/+/, "/").toLowerCase();
+    }
+  } catch {
+    // fall through to path normalization
+  }
+  const withoutQuery = trimmed.split(/[?#]/, 1)[0] ?? "";
+  return withoutQuery ? withoutQuery.replace(/^\/+/, "/").toLowerCase() : null;
+}
+
 function resolveLocalMediaPath(videoUrl: unknown): string | null {
   if (typeof videoUrl !== "string" || !videoUrl.trim()) return null;
   const trimmed = videoUrl.trim();
@@ -694,6 +712,7 @@ function collectFromSqlRunner(
 
   const clipSamples: ClipAuditSample[] = [];
   const seenIds = new Set<string>();
+  const seenVideoUrlKeys = new Set<string>();
 
   // Prefer final RenderJob payloads (BURN + RENDER merged by videoId or parent projectId)
   // because BURN holds the actual rendered Thai subtitles / HeadlineHook / StatCards / KeywordHL
@@ -703,6 +722,8 @@ function collectFromSqlRunner(
     string,
     {
       rawId: string;
+      parentJobIds: Set<string>;
+      videoUrlKeys: Set<string>;
       shortConfig: Record<string, unknown> | null;
       subtitleConfig: Record<string, unknown> | null;
       audioDurationMs: number | null;
@@ -716,9 +737,10 @@ function collectFromSqlRunner(
   for (const r of safeRun(queries.clipSamplesRenderJobs)) {
     const rowId = String(r.id ?? "");
     const videoId = typeof r.videoId === "string" && r.videoId.trim() ? r.videoId.trim() : null;
+    const parentJobId = typeof r.parentJobId === "string" && r.parentJobId.trim() ? r.parentJobId.trim() : null;
     const projectId = typeof r.projectId === "string" && r.projectId.trim() ? r.projectId.trim() : null;
     const key = videoId ?? projectId ?? rowId;
-    if (!key || isSyntheticAuditJobId(rowId) || isSyntheticAuditJobId(videoId) || isSyntheticAuditJobId(projectId)) continue;
+    if (!key || isSyntheticAuditJobId(rowId) || isSyntheticAuditJobId(videoId) || isSyntheticAuditJobId(parentJobId) || isSyntheticAuditJobId(projectId)) continue;
     const subCfg = parseMaybeJsonObject(r.subtitleConfigJson);
     const shortCfg = parseMaybeJsonObject(r.shortConfigJson);
     if (!subCfg && !shortCfg) continue;
@@ -739,6 +761,8 @@ function collectFromSqlRunner(
 
     const existing = renderMergedByKey.get(key) ?? {
       rawId: key,
+      parentJobIds: new Set<string>(),
+      videoUrlKeys: new Set<string>(),
       shortConfig: null,
       subtitleConfig: null,
       audioDurationMs: null,
@@ -748,6 +772,11 @@ function collectFromSqlRunner(
       templateId: null,
       localVideoPath: null,
     };
+    if (parentJobId) existing.parentJobIds.add(parentJobId);
+    const subUrlKey = normalizeAuditMediaUrlKey(r.videoUrl);
+    if (subUrlKey) existing.videoUrlKeys.add(subUrlKey);
+    const jobUrlKey = normalizeAuditMediaUrlKey(r.jobVideoUrl);
+    if (jobUrlKey) existing.videoUrlKeys.add(jobUrlKey);
     if (typeof r.templateId === "string" && r.templateId && !existing.templateId) {
       existing.templateId = r.templateId;
     }
@@ -787,6 +816,8 @@ function collectFromSqlRunner(
       ...(entry.subtitleConfig ?? {}),
     };
     seenIds.add(entry.rawId);
+    for (const pid of entry.parentJobIds) seenIds.add(pid);
+    for (const urlKey of entry.videoUrlKeys) seenVideoUrlKeys.add(urlKey);
     clipSamples.push({
       rawId: entry.rawId,
       subtitleCardMode: entry.subtitleCardMode,
@@ -803,8 +834,10 @@ function collectFromSqlRunner(
     if (clipSamples.length >= sampleLimit) break;
     const id = String(r.id ?? "");
     const config = parseMaybeJsonObject(r.previewConfigJson) ?? parseMaybeJsonObject(r.evidenceConfigJson);
-    if (!id || !config || seenIds.has(id) || isSyntheticAuditJobId(id)) continue;
+    const urlKey = normalizeAuditMediaUrlKey(r.videoUrl);
+    if (!id || !config || seenIds.has(id) || (urlKey && seenVideoUrlKeys.has(urlKey)) || isSyntheticAuditJobId(id)) continue;
     seenIds.add(id);
+    if (urlKey) seenVideoUrlKeys.add(urlKey);
     const audioMs = toOptionalFiniteNumber(r.previewAudioDurationMs ?? r.evidenceAudioDurationMs);
     const subSize = toOptionalFiniteNumber(r.subtitleSize);
     const subPos = toOptionalFiniteNumber(r.subtitleVerticalPos);
@@ -825,8 +858,10 @@ function collectFromSqlRunner(
       if (clipSamples.length >= sampleLimit) break;
       const id = String(r.id ?? "");
       const config = parseMaybeJsonObject(r.renderConfig);
-      if (!id || !config || seenIds.has(id) || isSyntheticAuditJobId(id)) continue;
+      const urlKey = normalizeAuditMediaUrlKey(r.videoUrl);
+      if (!id || !config || seenIds.has(id) || (urlKey && seenVideoUrlKeys.has(urlKey)) || isSyntheticAuditJobId(id)) continue;
       seenIds.add(id);
+      if (urlKey) seenVideoUrlKeys.add(urlKey);
       clipSamples.push({
         rawId: id,
         renderConfig: config,
