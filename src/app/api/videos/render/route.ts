@@ -1453,6 +1453,8 @@ export async function POST(req: Request) {
                 properties: {
                   jobId,
                   compositionId: info.compositionId,
+                  renderEngine: info.renderEngine,
+                  ...(info.fallbackReason ? { fallbackReason: info.fallbackReason } : {}),
                   activeJobs: info.activeJobs,
                   activeRenderSlots: info.activeRenderSlots,
                   renderSlotLimit: info.renderSlotLimit,
@@ -1460,6 +1462,13 @@ export async function POST(req: Request) {
                   renderConcurrency: info.renderConcurrency,
                   freeMemGb: info.freeMemGb,
                   outputMb: info.outputMb,
+                  ...(info.motionCached !== null ? { motionCached: info.motionCached } : {}),
+                  ...(info.motionRendered !== null ? { motionRendered: info.motionRendered } : {}),
+                  ...(info.motionPreRenderMs !== null ? { motionPreRenderMs: info.motionPreRenderMs } : {}),
+                  ...(info.fastBrollMs !== null ? { fastBrollMs: info.fastBrollMs } : {}),
+                  ...(info.cachedWindows !== null ? { cachedWindows: info.cachedWindows } : {}),
+                  ...(info.encodedWindows !== null ? { encodedWindows: info.encodedWindows } : {}),
+                  ...(info.loudnormMs !== null ? { loudnormMs: info.loudnormMs } : {}),
                 },
               }).catch(() => {});
             },

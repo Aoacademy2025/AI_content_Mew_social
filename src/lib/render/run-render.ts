@@ -21,7 +21,12 @@ import { createRenderProgressForwarder } from "@/lib/render/progress-forwarder";
 import { normalizeFinalAudioLoudness } from "@/lib/render/loudness-normalize";
 import { createDualTikTokSoundMp4 } from "@/lib/render/dual-social-export";
 import { readLoanwordStore } from "@/lib/thai-loanwords-runtime";
-import type { RenderResult } from "@/lib/render/types";
+import {
+  sanitizeRenderFallbackReason,
+  type RenderEngineKind,
+  type RenderResult,
+} from "@/lib/render/types";
+export { sanitizeRenderFallbackReason, type RenderEngineKind };
 import type { CancelSignal } from "@remotion/renderer";
 import {
   getBundleInProgress,
@@ -110,6 +115,15 @@ export type RunRenderHooks = {
     renderConcurrency: number;
     freeMemGb: number;
     outputMb: number | null;
+    renderEngine: "fast-burn" | "fast-broll" | "hybrid-motion" | "remotion";
+    fallbackReason: string | null;
+    motionCached: number | null;
+    motionRendered: number | null;
+    motionPreRenderMs: number | null;
+    fastBrollMs: number | null;
+    cachedWindows: number | null;
+    encodedWindows: number | null;
+    loudnormMs: number | null;
   }) => Promise<void> | void;
   /**
    * Supersession check. Returns true if this job has been superseded by a newer
@@ -546,6 +560,14 @@ export async function runRender(
 
     let completedViaFastBurn = false;
     let completedViaFastBroll = false;
+    let completedViaHybridMotion = false;
+    let renderFallbackReason: string | null = null;
+    let telemetryMotionCached: number | null = null;
+    let telemetryMotionRendered: number | null = null;
+    let telemetryMotionPreRenderMs: number | null = null;
+    let telemetryFastBrollMs: number | null = null;
+    let telemetryCachedWindows: number | null = null;
+    let telemetryEncodedWindows: number | null = null;
     if (isSubtitleOverlay && fastBurnPrecheck.eligible) {
       let fastBurnRetriedForBundle = false;
       while (true) {
@@ -569,6 +591,7 @@ export async function runRender(
           if (fastOutcome.status === "rendered") {
             completedViaFastBurn = true;
           } else {
+            renderFallbackReason = sanitizeRenderFallbackReason(fastOutcome.reason) ?? "fast_burn_skipped";
             console.log(
               `[Render] fast subtitle burn skipped (${fastOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
             );
@@ -591,6 +614,7 @@ export async function runRender(
         }
       }
     } else if (isSubtitleOverlay && !fastBurnPrecheck.eligible) {
+      renderFallbackReason = sanitizeRenderFallbackReason(fastBurnPrecheck.reason) ?? "fast_burn_ineligible";
       console.log(
         `[Render] fast subtitle burn disabled (${fastBurnPrecheck.reason}) for job=${jobId} — using renderMedia`,
       );
@@ -615,11 +639,15 @@ export async function runRender(
         });
         if (fastBrollOutcome.status === "rendered") {
           completedViaFastBroll = true;
+          telemetryFastBrollMs = Math.max(0, Math.round(fastBrollOutcome.durationMs));
+          telemetryCachedWindows = fastBrollOutcome.cachedWindows;
+          telemetryEncodedWindows = fastBrollOutcome.encodedWindows;
           console.log(
             `[Render] fast b-roll render completed for job=${jobId} ` +
               `(cached=${fastBrollOutcome.cachedWindows}, encoded=${fastBrollOutcome.encodedWindows}, ${fastBrollOutcome.durationMs}ms)`,
           );
         } else {
+          renderFallbackReason = sanitizeRenderFallbackReason(fastBrollOutcome.reason) ?? "fast_broll_skipped";
           console.log(
             `[Render] fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
           );
@@ -637,6 +665,7 @@ export async function runRender(
         try {
           if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
         } catch {}
+        renderFallbackReason = "fast_broll_threw";
         console.warn(
           `[Render] fast b-roll render threw for job=${jobId} (${errMessage}) — falling back to renderMedia`,
         );
@@ -765,6 +794,7 @@ export async function runRender(
           }
         }
 
+        const motionPreRenderElapsedMs = Math.max(0, Date.now() - hybridStartedAt);
         const resolvedMotionMap = new Map<number, { mp4Path: string; durationSec: number }>();
         for (const win of hybridMotionPlan.windows) {
           resolvedMotionMap.set(win.bgVideoIndex, {
@@ -791,6 +821,13 @@ export async function runRender(
         });
         if (fastBrollOutcome.status === "rendered") {
           completedViaFastBroll = true;
+          completedViaHybridMotion = true;
+          telemetryMotionCached = motionCached;
+          telemetryMotionRendered = motionRendered;
+          telemetryMotionPreRenderMs = motionPreRenderElapsedMs;
+          telemetryFastBrollMs = Math.max(0, Math.round(fastBrollOutcome.durationMs));
+          telemetryCachedWindows = fastBrollOutcome.cachedWindows;
+          telemetryEncodedWindows = fastBrollOutcome.encodedWindows;
           console.log(
             `[Render] hybrid fast b-roll render completed for job=${jobId} ` +
               `(motionCached=${motionCached}, motionRendered=${motionRendered}, ` +
@@ -798,6 +835,7 @@ export async function runRender(
               `totalMs=${Date.now() - hybridStartedAt})`,
           );
         } else {
+          renderFallbackReason = sanitizeRenderFallbackReason(fastBrollOutcome.reason) ?? "hybrid_motion_skipped";
           console.log(
             `[Render] hybrid fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
           );
@@ -814,6 +852,7 @@ export async function runRender(
         try {
           if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
         } catch {}
+        renderFallbackReason = "hybrid_motion_threw";
         console.warn(
           `[Render] hybrid fast b-roll render threw for job=${jobId} (${errMessage}) — falling back to renderMedia`,
         );
@@ -821,6 +860,7 @@ export async function runRender(
         await ensureRemotionComposition();
       }
     } else if (isShortVideo && !fastBrollPrecheck.eligible) {
+      renderFallbackReason = sanitizeRenderFallbackReason(fastBrollPrecheck.reason) ?? "fast_broll_ineligible";
       console.log(
         `[Render] fast b-roll render disabled (${fastBrollPrecheck.reason}; hybrid=${hybridMotionPlan.eligible ? "yes" : hybridMotionPlan.reason}) for job=${jobId} — using renderMedia`,
       );
@@ -901,15 +941,9 @@ export async function runRender(
     // Fails open: a skip or an error here never fails the render.
     const shouldNormalizeAudio =
       isSubtitleOverlay || (isShortVideo && process.env.PREVIEW_AUDIO_LOUDNORM !== "0");
+    let telemetryLoudnormMs: number | null = null;
     if (shouldNormalizeAudio) {
-      // Review A1 (PR #593): renderMedia's own onProgress above is the render-worker's ONLY
-      // source of `lastProgressAt` for its stall watchdog (STALL_MS, 120s default). This step
-      // runs AFTER that last tick, so without a heartbeat here a slow loudnorm pass (contention,
-      // a long BUSINESS clip) looks identical to a stuck render: the watchdog cancels the job,
-      // and past SWEEP_STALE_MS the other worker's idle sweeper can requeue it — a double
-      // render. Re-tick the SAME onProgress callback every WATCHDOG_MS-sized interval (10s) so
-      // the watchdog keeps seeing a live job; loudness-normalize.ts's own OVERALL_TIMEOUT_MS
-      // (90s, well under STALL_MS) is the belt to this heartbeat's suspenders.
+      const loudnormStartedAt = Date.now();
       const loudnormHeartbeat = setInterval(() => onProgress(99, "normalizing_audio"), 10_000);
       let loudness: Awaited<ReturnType<typeof normalizeFinalAudioLoudness>>;
       try {
@@ -919,6 +953,7 @@ export async function runRender(
         });
       } finally {
         clearInterval(loudnormHeartbeat);
+        telemetryLoudnormMs = Math.max(0, Date.now() - loudnormStartedAt);
       }
       if (loudness.applied) {
         console.log(`[Render] job=${jobId} loudness normalized ${loudness.beforeLufs.toFixed(1)} → ${loudness.targetLufs} LUFS`);
@@ -977,6 +1012,13 @@ export async function runRender(
       }
     }
 
+    const renderEngine: RenderEngineKind = completedViaFastBurn
+      ? "fast-burn"
+      : completedViaHybridMotion
+        ? "hybrid-motion"
+        : completedViaFastBroll
+          ? "fast-broll"
+          : "remotion";
     onProgress(100, "done");
     await hooks.onRenderDone?.({
       compositionId,
@@ -989,6 +1031,15 @@ export async function runRender(
       outputMb: fs.existsSync(outputLocation)
         ? Number((fs.statSync(outputLocation).size / (1024 * 1024)).toFixed(1))
         : null,
+      renderEngine,
+      fallbackReason: renderEngine === "remotion" ? renderFallbackReason : null,
+      motionCached: telemetryMotionCached,
+      motionRendered: telemetryMotionRendered,
+      motionPreRenderMs: telemetryMotionPreRenderMs,
+      fastBrollMs: telemetryFastBrollMs,
+      cachedWindows: telemetryCachedWindows,
+      encodedWindows: telemetryEncodedWindows,
+      loudnormMs: telemetryLoudnormMs,
     });
   });
 

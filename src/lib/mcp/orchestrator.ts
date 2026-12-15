@@ -2886,6 +2886,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(!forceStockBroll && input.imageEngine ? { imageEngine: input.imageEngine } : {}),
               ...(!forceStockBroll && input.imageModel ? { imageModel: input.imageModel } : {}),
               videoJobId: jobId,
+              pipelineRunId,
               ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
               ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
               ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
@@ -3921,6 +3922,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         // presenter, external, pre-authored story or manual replacement jobs.
         ...(styleMotionCard ? { stockNarrativeStyleSlug: styleMotionCard.itemSlug } : {}),
         videoJobId: jobId,
+        pipelineRunId,
         ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
         ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
         ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),

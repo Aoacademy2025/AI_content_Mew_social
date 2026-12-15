@@ -21,6 +21,7 @@ import {
 } from "../src/lib/render/job-store";
 import { runRender, type ResolvedRenderInput } from "../src/lib/render/run-render";
 import { recordChargedClip } from "../src/lib/clip-charge";
+import { recordTelemetryEvent } from "../src/lib/telemetry";
 import { HeavyMediaAdmission, type HeavyMediaLease } from "../src/lib/heavy-media-admission";
 import {
   publishRenderWorkerBundle,
@@ -154,6 +155,48 @@ async function runOne(job: ClaimedJob, admissionLease: HeavyMediaLease): Promise
       onProgress: (pct, phase) => {
         lastProgressAt = Date.now();
         void updateRenderProgress(job.id, pct, phase).catch(() => {});
+      },
+      hooks: {
+        // HERO-193: Emit `render_server_done` from the production render-worker so
+        // `clip-stage-timings.ts` receives `queue`, `render`, `renderEngine`,
+        // `fallbackReason`, and sub-stage timings (Zero-PII, fail-open).
+        onRenderDone: async (info) => {
+          const dbQueueWaitMs =
+            job.createdAt instanceof Date ? Math.max(0, startedAt - job.createdAt.getTime()) : 0;
+          await recordTelemetryEvent(job.userId, {
+            name: "render_server_done",
+            category: "performance",
+            source: "server",
+            step: job.type === "BURN" ? "burnSubtitles" : "render",
+            status: "done",
+            durationMs: Math.max(0, Date.now() - startedAt),
+            properties: {
+              jobId: job.id,
+              ...(job.parentJobId
+                ? { parentJobId: job.parentJobId, pipelineRunId: `mcp_${job.parentJobId}` }
+                : {}),
+              renderType: job.type,
+              via: "render-worker",
+              compositionId: info.compositionId,
+              renderEngine: info.renderEngine,
+              ...(info.fallbackReason ? { fallbackReason: info.fallbackReason } : {}),
+              activeJobs: info.activeJobs,
+              activeRenderSlots: info.activeRenderSlots,
+              renderSlotLimit: info.renderSlotLimit,
+              renderQueueWaitMs: dbQueueWaitMs + info.renderQueueWaitMs,
+              renderConcurrency: info.renderConcurrency,
+              freeMemGb: info.freeMemGb,
+              outputMb: info.outputMb,
+              ...(info.motionCached !== null ? { motionCached: info.motionCached } : {}),
+              ...(info.motionRendered !== null ? { motionRendered: info.motionRendered } : {}),
+              ...(info.motionPreRenderMs !== null ? { motionPreRenderMs: info.motionPreRenderMs } : {}),
+              ...(info.fastBrollMs !== null ? { fastBrollMs: info.fastBrollMs } : {}),
+              ...(info.cachedWindows !== null ? { cachedWindows: info.cachedWindows } : {}),
+              ...(info.encodedWindows !== null ? { encodedWindows: info.encodedWindows } : {}),
+              ...(info.loudnormMs !== null ? { loudnormMs: info.loudnormMs } : {}),
+            },
+          }).catch(() => {});
+        },
       },
     });
     await finishRenderJob(job.id, result.videoUrl);
