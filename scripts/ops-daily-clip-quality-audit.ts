@@ -535,6 +535,51 @@ function queryLocalSqliteReadOnly(dbPath: string, sql: string): Record<string, u
   return parseJsonObjectLines(result.stdout);
 }
 
+export function parseSshLoanwordStoreEnvelope(stdout: string): LoanwordStore {
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    throw new Error("loanword-store returned empty output");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("loanword-store returned invalid JSON");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("loanword-store returned non-object envelope");
+  }
+  const envelope = parsed as Record<string, unknown>;
+  if (envelope.ok !== true) {
+    throw new Error(
+      `loanword-store failed: ${typeof envelope.error === "string" ? envelope.error : "unknown error"}`,
+    );
+  }
+  if (!envelope.store || typeof envelope.store !== "object" || Array.isArray(envelope.store)) {
+    throw new Error("loanword-store envelope missing store object");
+  }
+  const store = parseLoanwordStoreSafe(JSON.stringify(envelope.store));
+  if (!store) {
+    throw new Error("loanword-store payload failed schema parse");
+  }
+  return store;
+}
+
+function querySshLoanwordStoreReadOnly(sshHost: string): LoanwordStore {
+  // Uses dedicated zero-argument `loanword-store` subcommand on `heroai-audit-ro` so
+  // `sql-ro` keeps blocking `SiteConfig.value` (which also holds Stripe/provider settings).
+  const result = spawnSync("ssh", [sshHost, "loanword-store"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`ssh ${sshHost} loanword-store exited with ${result.status}: ${result.stderr.trim()}`);
+  }
+  return parseSshLoanwordStoreEnvelope(result.stdout);
+}
+
 function querySshAuditReadOnly(sshHost: string, sql: string): Record<string, unknown>[] {
   // Uses stdin heredoc equivalent (`ssh heroai-audit-ro sql-ro`) with zero shell interpolation.
   const result = spawnSync("ssh", [sshHost, "sql-ro"], {
@@ -626,6 +671,7 @@ function collectFromSqlRunner(
   sinceMs: number,
   sampleLimit: number,
   asOfMs: number,
+  loadLoanwordStore?: () => LoanwordStore,
 ): CollectedAuditData {
   const queries = buildReadOnlyAuditSql(sinceMs, sampleLimit, asOfMs);
   const unavailableSources: string[] = [];
@@ -870,9 +916,19 @@ function collectFromSqlRunner(
     }
   }
 
-  const loanwordRow = safeRun(queries.loanwordStore)[0];
-  const loanwordStore =
-    typeof loanwordRow?.value === "string" ? parseLoanwordStoreSafe(loanwordRow.value) : null;
+  let loanwordStore: LoanwordStore | null = null;
+  if (loadLoanwordStore) {
+    try {
+      loanwordStore = loadLoanwordStore();
+    } catch {
+      unavailableSources.push("loanwordStore");
+      loanwordStore = null;
+    }
+  } else {
+    const loanwordRow = safeRun(queries.loanwordStore)[0];
+    loanwordStore =
+      typeof loanwordRow?.value === "string" ? parseLoanwordStoreSafe(loanwordRow.value) : null;
+  }
 
   const teamJobsLeftOut = toOptionalFiniteNumber(safeRun(queries.teamJobsLeftOut)[0]?.count);
   const outcomeRows = safeRun(queries.openingOutcomes);
@@ -1178,7 +1234,13 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
       options.source === "ssh"
         ? (sql) => querySshAuditReadOnly(options.sshHost, sql)
         : (sql) => queryLocalSqliteReadOnly(options.dbPath, sql);
-    collected = collectFromSqlRunner(runSql, sinceMs, options.sampleLimit, now.getTime());
+    collected = collectFromSqlRunner(
+      runSql,
+      sinceMs,
+      options.sampleLimit,
+      now.getTime(),
+      options.source === "ssh" ? () => querySshLoanwordStoreReadOnly(options.sshHost) : undefined,
+    );
   }
 
   const pipeline = aggregatePipelineJobMetrics(collected.videoJobs);
