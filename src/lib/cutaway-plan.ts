@@ -262,10 +262,53 @@ export function buildCutawayBackgroundTimeline({
       ?? visibleAssets[visibleIndex % Math.max(1, visibleAssets.length)]
       ?? { ...presenterAsset, timelineAligned: true };
     visibleIndex += 1;
-    return { ...selected, sourceIndex: windowIndex };
+    return {
+      ...selected,
+      sourceIndex: windowIndex,
+      ...(selected.timelineAligned === true ? { clipOffset: window.startMs / 1_000 } : {}),
+    };
   });
 
   return { windows: validWindows, assets };
+}
+
+/**
+ * HERO-192: Match a post-`generate-config` (30fps frame-snapped) background segment
+ * against planned cutaway B-roll ranges. Exact `${startMs}:${endMs}` matching fails
+ * whenever raw ASR timestamps (e.g. 4702ms) snap to whole 30fps frames (4733ms).
+ * Checks exact key first, then segment midpoint containment inside any planned B-roll
+ * range (immune to ±33ms frame snapping and coverage splits), falling back to
+ * `sourceIndex` only when segment timing is absent.
+ */
+export function isCutawayBrollSegment(
+  seg: { start?: unknown; end?: unknown; sourceIndex?: unknown },
+  brollRanges: CutawayRange[],
+  windows?: CutawayRange[],
+): boolean {
+  if (!Array.isArray(brollRanges) || brollRanges.length === 0) return false;
+  const startSec = Number(seg.start);
+  const endSec = Number(seg.end);
+  const hasValidSpan = Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec;
+  if (hasValidSpan) {
+    const segStartMs = Math.round(startSec * 1_000);
+    const segEndMs = Math.round(endSec * 1_000);
+    if (brollRanges.some((r) => r.startMs === segStartMs && r.endMs === segEndMs)) {
+      return true;
+    }
+    const midMs = ((startSec + endSec) / 2) * 1_000;
+    return brollRanges.some((r) => midMs >= r.startMs && midMs < r.endMs);
+  }
+  if (
+    Array.isArray(windows)
+    && typeof seg.sourceIndex === "number"
+    && Number.isInteger(seg.sourceIndex)
+    && seg.sourceIndex >= 0
+    && seg.sourceIndex < windows.length
+  ) {
+    const win = windows[seg.sourceIndex]!;
+    return brollRanges.some((r) => r.startMs === win.startMs && r.endMs === win.endMs);
+  }
+  return false;
 }
 
 function normalizeRanges(ranges: CutawayRangeSec[]): CutawayRangeSec[] {
