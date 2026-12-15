@@ -1,6 +1,6 @@
 # Ops Guardrails Runbook (PR-4)
 
-Prod box (read-only audit): `ssh heroai-audit-ro <help|pm2-status|pm2-conf|pm2-logs|disk-health|env-keys|sql-ro>` (`~/.ssh/hostinger_heroai_audit_ro` → forced-command `/usr/local/sbin/hero-audit-ro`, enforcing SQLite `query_only=ON` and blocking secret/PII columns)
+Prod box (read-only audit): `ssh heroai-audit-ro <help|pm2-status|pm2-conf|pm2-logs|disk-health|env-keys|loanword-store|sql-ro>` (`~/.ssh/hostinger_heroai_audit_ro` → forced-command `/usr/local/sbin/hero-audit-ro`, enforcing SQLite `query_only=ON` and blocking secret/PII columns)
 Prod box (ops/deploy only): Hostinger VPS — `ssh -i ~/.ssh/hostinger_heroai_codex root@72.62.196.230` (reserved for explicitly authorized ops/deploy actions)
 App dir: `/var/www/ai-content` · PM2 app: `ai-content`
 
