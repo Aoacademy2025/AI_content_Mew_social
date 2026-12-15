@@ -673,6 +673,7 @@ function computeSegmentCacheKey(params: {
   height: number;
   fps: number;
   startFromFrame: number;
+  clipDurFrames: number | null;
   totalWindowFrames: number;
   fit: BrollFit;
   activeKb: boolean;
@@ -688,6 +689,8 @@ function computeSegmentCacheKey(params: {
     height: params.height,
     fps: params.fps,
     startFromFrame: params.startFromFrame,
+    // Source duration can change the seek clamp even with an identical offset.
+    clipDurFrames: params.clipDurFrames,
     totalWindowFrames: params.totalWindowFrames,
     fit: params.fit,
     activeKb: params.activeKb,
@@ -821,7 +824,7 @@ async function probeHasAudioStream(
   media: ResolvedLocalFastBrollMedia,
   signal: AbortSignal,
   liveChildren: Set<ChildProcess>,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   const ffprobe = getFfprobeCandidate();
   try {
     const { stdout } = await runTrackedExecFile(
@@ -849,11 +852,12 @@ async function probeHasAudioStream(
         ["-hide_banner", ...safeInputArgs(media.demuxer), "-i", media.realpath],
         { signal, liveChildren, maxBuffer: 4 * 1024 * 1024 },
       );
-      return false;
+      return undefined;
     } catch (ffErr) {
       if (signal.aborted) throw ffErr;
       const stderr = (ffErr as { stderr?: string })?.stderr ?? String(ffErr);
-      return /Stream #\d+:\d+.*Audio:/i.test(stderr);
+      // An inconclusive fallback should not suppress later cuts of this file.
+      return /Stream #\d+:\d+.*Audio:/i.test(stderr) || undefined;
     }
   }
 }
@@ -1648,7 +1652,8 @@ export async function renderFastBrollComposition(opts: {
             !v.timelineAligned &&
             v.fit !== "contain",
         );
-        const kbDir = v.clipIndex % 4;
+        // Direction only affects pixels when pan/zoom is actually enabled.
+        const kbDir = activeKb ? v.clipIndex % 4 : 0;
 
         const hash = computeSegmentCacheKey({
           realpath: v.media.realpath,
@@ -1658,6 +1663,7 @@ export async function renderFastBrollComposition(opts: {
           height,
           fps,
           startFromFrame,
+          clipDurFrames,
           totalWindowFrames,
           fit: v.fit,
           activeKb,
@@ -1803,8 +1809,16 @@ export async function renderFastBrollComposition(opts: {
         }
       }
 
+      // A source can appear in many separate cuts. Probe once per render, but
+      // still decode each cut at its own offset and gain.
+      const audioStreams = new Map<string, boolean>();
       for (const job of clipAudioJobs) {
-        const hasAudio = await probeHasAudioStream(job.media, abortController.signal, liveChildren);
+        if (abortController.signal.aborted) throw new Error("renderFastBrollComposition() got cancelled");
+        let hasAudio = audioStreams.get(job.media.realpath);
+        if (hasAudio === undefined) {
+          hasAudio = await probeHasAudioStream(job.media, abortController.signal, liveChildren);
+          if (hasAudio !== undefined) audioStreams.set(job.media.realpath, hasAudio);
+        }
         if (!hasAudio) continue;
         const clipPcm = await decodeAudioToStereoF32(job.media, {
           startOffsetSec: job.safeStartFrame / fps,

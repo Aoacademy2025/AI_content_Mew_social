@@ -252,10 +252,20 @@ function rebalanceTargetsForPacing(
   targets: TargetSpan[],
   fps: number,
   pacing: ResolvedPacingWindow,
+  standardPool: BrollCoverageAsset[],
 ): TargetSpan[] {
   if (targets.length === 0) return targets;
   const minFrames = Math.max(1, Math.ceil(pacing.minSec * fps - EPSILON_SEC));
   const maxFrames = Math.max(minFrames, Math.floor(pacing.maxSec * fps + EPSILON_SEC));
+
+  // A reusable clip needs the sequence guard even if the file is nominally
+  // as long as its window. Two distinct playable sources allow alternating cuts.
+  const playableFrames = new Map<string, number>();
+  for (const asset of standardPool) {
+    const frames = Math.floor(playableDuration(asset, 0, BROLL_SEQUENCE_GUARD_FRAMES / fps) * fps + EPSILON_SEC);
+    playableFrames.set(asset.src, Math.max(playableFrames.get(asset.src) ?? 0, frames));
+  }
+  const [longest = 0, second = 0] = [...playableFrames.values()].sort((a, b) => b - a);
 
   type FrameTarget = { startF: number; endF: number; preferred?: BrollCoverageAsset };
 
@@ -263,13 +273,14 @@ function rebalanceTargetsForPacing(
     startF: number,
     endF: number,
     preferredPool: Array<BrollCoverageAsset | undefined>,
+    limit = maxFrames,
   ): FrameTarget[] => {
     const spanF = endF - startF;
-    if (spanF <= maxFrames || spanF < minFrames * 2) {
+    if (spanF <= limit || spanF < minFrames * 2) {
       const primary = preferredPool.find((p): p is BrollCoverageAsset => Boolean(p));
       return [{ startF, endF, preferred: primary }];
     }
-    const pieceCount = chooseBalancedFrameSplitCount(spanF, minFrames, maxFrames);
+    const pieceCount = chooseBalancedFrameSplitCount(spanF, minFrames, limit);
     const distinctPreferred: BrollCoverageAsset[] = [];
     const seenSrc = new Set<string>();
     for (const p of preferredPool) {
@@ -447,6 +458,36 @@ function rebalanceTargetsForPacing(
       );
       spans.splice(lo, hi - lo + 1, ...replacement);
       sIdx = lo + replacement.length;
+    }
+
+    // A 4s slot split after assignment becomes two 2s flashes. Rebalance
+    // only where no source can cover a slot, or two consecutive slots would
+    // require the same sole long source. Never cross a protected boundary.
+    if (second >= minFrames && second < maxFrames) {
+      for (let first = 0; first < spans.length; first++) {
+        const current = spans[first]!;
+        if (current.endF - current.startF <= second) continue;
+        let last = first;
+        while (last + 1 < spans.length && spans[last + 1]!.endF - spans[last + 1]!.startF > second) last++;
+        if (first === last && current.endF - current.startF <= longest) continue;
+        let lo = first;
+        let hi = last;
+        // Include adjacent slots only if necessary to fit whole legal shots.
+        while (true) {
+          const start = spans[lo]!.startF;
+          const end = spans[hi]!.endF;
+          if (Math.ceil((end - start) / second) <= Math.floor((end - start) / minFrames)) {
+            const pool = spans.slice(lo, hi + 1).map(s => s.preferred);
+            const balanced = splitFrameRange(start, end, pool, second);
+            spans.splice(lo, hi - lo + 1, ...balanced);
+            first = lo + balanced.length - 1;
+            break;
+          }
+          if (hi + 1 < spans.length) hi++;
+          else if (lo > 0) lo--;
+          else { first = last; break; }
+        }
+      }
     }
 
     // Convert frame spans back to seconds, pinning exact run endpoints to preserve zero-gap tiling.
@@ -688,7 +729,7 @@ export function coverBrollTimeline(
   });
   const rawTargets = makeTargets(desired, safeDurationSec, toleranceSec, pacing);
   const targets = pacing
-    ? rebalanceTargetsForPacing(rawTargets, safeFps, pacing)
+    ? rebalanceTargetsForPacing(rawTargets, safeFps, pacing, standardFallbackCandidates)
     : rawTargets;
   const segments: BrollCoverageAsset[] = [];
   let poolCursor = 0;

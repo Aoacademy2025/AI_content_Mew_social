@@ -814,8 +814,9 @@ async function main() {
     check(
       "22-window crossfade render chunks xfade in batches <= 16 with exact 330-frame output",
       Math.abs(batch22Frames - 330) <= 1 &&
-        batch22Res.cachedWindows === 17 &&
-        batch22Res.encodedWindows === 5,
+        // Two alternating inputs plus a distinct final window without overlap.
+        batch22Res.cachedWindows === 19 &&
+        batch22Res.encodedWindows === 3,
       `frames=${batch22Frames}, cached=${batch22Res.cachedWindows}, encoded=${batch22Res.encodedWindows}`,
     );
     check(

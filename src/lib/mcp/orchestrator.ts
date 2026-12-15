@@ -93,7 +93,7 @@ import {
   ACOUSTIC_PARTIAL_APPLY_MIN_VERIFIED_SHARE,
   selectAcousticSubtitleClock,
 } from "@/lib/acoustic-subtitle-selection";
-import { mergeUncertainCaptionCards, mergeShortAcousticCards } from "@/lib/acoustic-subtitle-clock";
+import { ACOUSTIC_CLOCK_VERSION, ACOUSTIC_MODEL_REVISION, mergeUncertainCaptionCards, mergeShortAcousticCards } from "@/lib/acoustic-subtitle-clock";
 import { buildPartialAlignmentClock } from "@/lib/mcp/partial-alignment";
 import { isOmniVoiceUserAllowed } from "@/lib/omnivoice-policy";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
@@ -767,6 +767,7 @@ function alignBrollWindowsToKeywords(
  *  `SubtitleVerification` itself lives in `@/lib/mcp/video-job` next to the rest of the
  *  persisted job output, so readers get it typed instead of casting. */
 type SubtitleAlignmentAttempt = SubtitleVerification & {
+  partialRanges?: Array<{ startMs: number; endMs: number }>;
   capRes?: NonNullable<ReturnType<typeof captionsFromTtsTiming>>;
   speechCoverage?: SubtitleSpeechCoverage;
 };
@@ -1138,6 +1139,7 @@ export async function alignNarrationOnce(args: {
           durationMs: Date.now() - startedAt,
           ttsCaptions,
           code: alignment.code,
+          partialRanges: partial.uncertainRanges,
           partialCoveragePermille: Math.round(partial.coverage * 1_000),
           ...(startDeltaStats(captions, ttsCaptions) ?? {}),
           capRes: {
@@ -3430,11 +3432,19 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // Off is byte-for-byte legacy timing. Shadow never changes a rendered clock.
       const verifyBudgetMs = subtitleVerifyBudgetMs(audioDurationMs);
       const acousticMode = (provider === "gemini" || provider === "omnivoice") ? acousticSubtitleMode(userId) : "off";
+      // Attach the rejection handler before awaiting the remote transcript.
+      // Worker errors must not abort the job or expose private error details.
+      const acousticStarted = Date.now();
       const acousticAttempt = acousticMode !== "off"
         ? (deps.acousticWorker ?? runAcousticSubtitleWorker)({ audioUrl: tts.voiceUrl, text: narrationText,
             audioDurationMs, mode: acousticMode,
             budgetMs: acousticBudgetMs(audioDurationMs, Number(process.env.SUBTITLE_ACOUSTIC_BUDGET_MS) || 45_000,
               Math.min(verifyBudgetMs, ACOUSTIC_BUDGET_CEILING_MS)) })
+          .catch(() => ({ evidence: {
+            status: "unavailable" as const, mode: acousticMode, applied: false,
+            version: ACOUSTIC_CLOCK_VERSION, modelRevision: ACOUSTIC_MODEL_REVISION,
+            durationMs: Math.max(0, Date.now() - acousticStarted),
+          } }))
         : null;
       let verification: SubtitleAlignmentAttempt = { status: "skipped", durationMs: 0, ttsCaptions };
       if (provider !== "elevenlabs") {
@@ -3552,11 +3562,19 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const rawWordModeCaptions = resolvedSubtitleCardLen !== "sentence"
         ? cardsByWordCount(capRes.words, parseInt(resolvedSubtitleCardLen), capRes.fullText, cardBudgetSize)
         : baseCaptions;
-      const wordModeCaptions = verification.acoustic?.applied
-        ? mergeShortAcousticCards(mergeUncertainCaptionCards(rawWordModeCaptions,
-            verification.acoustic.uncertainRanges ?? [], capRes.fullText, maxCardCharsFor(cardBudgetSize)),
-            capRes.fullText, SUBTITLE_MIN_CARD_MS)
+      // Word mode rebuilds the cards from scratch. Use uncertainty from the
+      // clock that actually won, including when CTC was off or unavailable.
+      const appliedAcoustic = verification.acoustic?.applied;
+      if (!appliedAcoustic && verification.method === "partial") {
+        subtitleTimingSource = "partial_forced_alignment";
+      }
+      const ranges = appliedAcoustic ? verification.acoustic?.uncertainRanges : verification.partialRanges;
+      const grouped = ranges?.length
+        ? mergeUncertainCaptionCards(rawWordModeCaptions, ranges, capRes.fullText, maxCardCharsFor(cardBudgetSize))
         : rawWordModeCaptions;
+      const wordModeCaptions = appliedAcoustic
+        ? mergeShortAcousticCards(grouped, capRes.fullText, SUBTITLE_MIN_CARD_MS)
+        : grouped;
       durMs = capRes.audioDurationMs || audioDurationMs;
       // 2b. Card Line Budget, once over the finished track (after LLM cards and merges): an
       //     over-budget card splits at Thai word boundaries; everything else is untouched.
