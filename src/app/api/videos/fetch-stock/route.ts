@@ -2947,6 +2947,7 @@ async function handleFetchStock(req: Request) {
           const imagePath = path.join(rendersDir, imageFile);
           const outFile = `${imagePrefix}${id}.mp4`;
           const outPath = path.join(rendersDir, outFile);
+          let kenBurnsMs: number | null = null;
           try {
             if (download) {
               if (generated.outputUrl.startsWith("/api/renders/")) {
@@ -2958,7 +2959,9 @@ async function handleFetchStock(req: Request) {
               } else {
                 await downloadAndCrop(generated.outputUrl, imagePath);
               }
+              const kbStartedAt = Date.now();
               await applyKenBurns(imagePath, outPath, kenBurnsDurationSec, { shots });
+              kenBurnsMs = Math.max(0, Date.now() - kbStartedAt);
               if (!isValidMp4Path(outPath)) throw new Error("Hero image Ken Burns output is invalid");
               try { fs.writeFileSync(normalizedMarkerPath(outPath), ""); } catch {}
               stockTelemetry.downloadedCount++;
@@ -2995,6 +2998,7 @@ async function handleFetchStock(req: Request) {
               durationMs: Date.now() - startedAt,
               properties: {
                 videoJobId,
+                ...(telemetryPipelineRunId ? { pipelineRunId: telemetryPipelineRunId } : {}),
                 sceneIndex: sourceIndex,
                 aiGenerationJobId: generated.jobId,
                 aiProvider: generated.provider,
@@ -3005,6 +3009,7 @@ async function handleFetchStock(req: Request) {
                 aiAllowanceUnits: generated.allowanceUnits,
                 aiProviderDelayTimeMs: generated.delayTimeMs,
                 aiProviderExecutionTimeMs: generated.executionTimeMs,
+                ...(kenBurnsMs !== null ? { kenBurnsMs } : {}),
                 aiProviderReportedCostUsdMicros: generated.providerReportedCostUsdMicros,
                 heroScenePlanSource: heroScenePlan.source,
                 heroSceneVisualMode: briefVisualMode,
