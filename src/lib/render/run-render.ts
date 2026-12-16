@@ -121,6 +121,9 @@ export type RunRenderHooks = {
     motionRendered: number | null;
     motionPreRenderMs: number | null;
     fastBrollMs: number | null;
+    fastBrollSegmentsMs: number | null;
+    fastBrollAudioMs: number | null;
+    fastBrollStitchMs: number | null;
     cachedWindows: number | null;
     encodedWindows: number | null;
     loudnormMs: number | null;
@@ -566,6 +569,9 @@ export async function runRender(
     let telemetryMotionRendered: number | null = null;
     let telemetryMotionPreRenderMs: number | null = null;
     let telemetryFastBrollMs: number | null = null;
+    let telemetryFastBrollSegmentsMs: number | null = null;
+    let telemetryFastBrollAudioMs: number | null = null;
+    let telemetryFastBrollStitchMs: number | null = null;
     let telemetryCachedWindows: number | null = null;
     let telemetryEncodedWindows: number | null = null;
     if (isSubtitleOverlay && fastBurnPrecheck.eligible) {
@@ -640,6 +646,9 @@ export async function runRender(
         if (fastBrollOutcome.status === "rendered") {
           completedViaFastBroll = true;
           telemetryFastBrollMs = Math.max(0, Math.round(fastBrollOutcome.durationMs));
+          telemetryFastBrollSegmentsMs = Math.max(0, Math.round(fastBrollOutcome.stageTimingsMs.segments));
+          telemetryFastBrollAudioMs = Math.max(0, Math.round(fastBrollOutcome.stageTimingsMs.audio));
+          telemetryFastBrollStitchMs = Math.max(0, Math.round(fastBrollOutcome.stageTimingsMs.stitch));
           telemetryCachedWindows = fastBrollOutcome.cachedWindows;
           telemetryEncodedWindows = fastBrollOutcome.encodedWindows;
           console.log(
@@ -826,6 +835,9 @@ export async function runRender(
           telemetryMotionRendered = motionRendered;
           telemetryMotionPreRenderMs = motionPreRenderElapsedMs;
           telemetryFastBrollMs = Math.max(0, Math.round(fastBrollOutcome.durationMs));
+          telemetryFastBrollSegmentsMs = Math.max(0, Math.round(fastBrollOutcome.stageTimingsMs.segments));
+          telemetryFastBrollAudioMs = Math.max(0, Math.round(fastBrollOutcome.stageTimingsMs.audio));
+          telemetryFastBrollStitchMs = Math.max(0, Math.round(fastBrollOutcome.stageTimingsMs.stitch));
           telemetryCachedWindows = fastBrollOutcome.cachedWindows;
           telemetryEncodedWindows = fastBrollOutcome.encodedWindows;
           console.log(
@@ -1037,6 +1049,9 @@ export async function runRender(
       motionRendered: telemetryMotionRendered,
       motionPreRenderMs: telemetryMotionPreRenderMs,
       fastBrollMs: telemetryFastBrollMs,
+      fastBrollSegmentsMs: telemetryFastBrollSegmentsMs,
+      fastBrollAudioMs: telemetryFastBrollAudioMs,
+      fastBrollStitchMs: telemetryFastBrollStitchMs,
       cachedWindows: telemetryCachedWindows,
       encodedWindows: telemetryEncodedWindows,
       loudnormMs: telemetryLoudnormMs,
