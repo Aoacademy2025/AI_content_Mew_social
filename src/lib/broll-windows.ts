@@ -832,6 +832,9 @@ type NarrativeAlignedBrollInput = {
   spokenText: string;
   narrativeWindows: string[];
   audioEndMs?: number;
+  /** Optional pacing bounds (ms) from Style Pack cadence (defaults to 2500–4500ms). */
+  minWindowMs?: number;
+  maxWindowMs?: number;
 };
 
 function narrativePresentationCharacters(value: string): string[] {
@@ -946,41 +949,103 @@ export function buildNarrativeAlignedBrollWindows(
   }
   boundaryTimes.push(audioEndMs);
 
-  // HERO-161: Prevent sub-second / sub-floor flash windows (e.g. 0.03s-0.9s cuts when
-  // adjacent narrative boundaries land on nearly identical word timestamps) by smoothly
-  // borrowing surplus duration from longer windows while preserving window count, order,
-  // and exact [0, audioEndMs] coverage.
+  // HERO-161 / HERO-197: Keep narrative-aligned windows inside the shot-pacing band
+  // (default 2.5–4.5s) in integer 30fps frames so neither sub-floor flashes (2.37s) nor
+  // over-long holds (4.6–5.7s) nor 1-frame rounding drift leak into auto-mix renders, while
+  // preserving window count, order, and exact [0, audioEndMs] coverage.
   const windowCount = narrativeWindows.length;
-  const minWindowMs = windowCount >= 2
-    ? Math.min(2_500, Math.floor((audioEndMs / windowCount) * 0.75))
+  const requestedMinMs =
+    typeof input.minWindowMs === "number" && Number.isFinite(input.minWindowMs) && input.minWindowMs > 0
+      ? Math.round(input.minWindowMs)
+      : AUTO_BROLL_MIN_WINDOW_MS;
+  const requestedMaxMs =
+    typeof input.maxWindowMs === "number" && Number.isFinite(input.maxWindowMs) && input.maxWindowMs > 0
+      ? Math.max(requestedMinMs, Math.round(input.maxWindowMs))
+      : Math.max(requestedMinMs, AUTO_BROLL_MAX_WINDOW_MS);
+  const fps = 30;
+  const totalFrames = Math.round((audioEndMs * fps) / 1_000);
+  const effectiveMinMs = windowCount >= 2
+    ? Math.min(requestedMinMs, Math.floor(audioEndMs / windowCount))
     : 0;
-  if (minWindowMs >= 500) {
-    const winDur = (idx: number) => boundaryTimes[idx + 1] - boundaryTimes[idx];
+  if (effectiveMinMs >= 500 && totalFrames >= windowCount) {
+    const baseMinFrames = Math.max(
+      1,
+      Math.min(Math.ceil((requestedMinMs * fps) / 1_000), Math.floor(totalFrames / windowCount)),
+    );
+    const baseMaxFrames = Math.max(baseMinFrames, Math.floor((requestedMaxMs * fps) / 1_000));
+    const roundedEndMs = (totalFrames * 1_000) / fps;
+    const minFramesFor = (idx: number) =>
+      idx === windowCount - 1 && roundedEndMs > audioEndMs && baseMinFrames < baseMaxFrames
+        ? baseMinFrames + 1
+        : baseMinFrames;
+    const maxFramesFor = (idx: number) =>
+      idx === windowCount - 1 && roundedEndMs < audioEndMs && baseMaxFrames > baseMinFrames
+        ? baseMaxFrames - 1
+        : baseMaxFrames;
+
+    const boundaryFrames = boundaryTimes.map((ms, idx) => {
+      if (idx === 0) return 0;
+      if (idx === windowCount) return totalFrames;
+      return Math.round((ms * fps) / 1_000);
+    });
+    // Ensure strictly increasing frame boundaries before rebalancing.
+    for (let b = 1; b < windowCount; b += 1) {
+      const minB = boundaryFrames[b - 1] + 1;
+      const maxB = totalFrames - (windowCount - b);
+      boundaryFrames[b] = Math.max(minB, Math.min(maxB, boundaryFrames[b]));
+    }
+
+    const winFrames = (idx: number) => boundaryFrames[idx + 1] - boundaryFrames[idx];
+
+    // Pass 1 (floor): lift windows below minFrames by borrowing surplus from nearest neighbors.
     for (let idx = 0; idx < windowCount; idx += 1) {
-      let need = minWindowMs - winDur(idx);
+      let need = minFramesFor(idx) - winFrames(idx);
       if (need <= 0) continue;
 
-      // 1. Direct right neighbor first, then cascade right to nearest donor with surplus.
       for (let donor = idx + 1; donor < windowCount && need > 0; donor += 1) {
-        const surplus = winDur(donor) - minWindowMs;
+        const surplus = winFrames(donor) - minFramesFor(donor);
         if (surplus <= 0) continue;
         const take = Math.min(need, surplus);
-        for (let b = idx + 1; b <= donor; b += 1) {
-          boundaryTimes[b] += take;
-        }
+        for (let b = idx + 1; b <= donor; b += 1) boundaryFrames[b] += take;
         need -= take;
       }
 
-      // 2. Direct left neighbor, then cascade left to nearest donor with surplus.
       for (let donor = idx - 1; donor >= 0 && need > 0; donor -= 1) {
-        const surplus = winDur(donor) - minWindowMs;
+        const surplus = winFrames(donor) - minFramesFor(donor);
         if (surplus <= 0) continue;
         const take = Math.min(need, surplus);
-        for (let b = donor + 1; b <= idx; b += 1) {
-          boundaryTimes[b] -= take;
-        }
+        for (let b = donor + 1; b <= idx; b += 1) boundaryFrames[b] -= take;
         need -= take;
       }
+    }
+
+    // Pass 2 (ceiling): trim windows above maxFrames into nearest neighbors with headroom.
+    for (let idx = 0; idx < windowCount; idx += 1) {
+      let excess = winFrames(idx) - maxFramesFor(idx);
+      if (excess <= 0) continue;
+
+      for (let donor = idx + 1; donor < windowCount && excess > 0; donor += 1) {
+        const headroom = maxFramesFor(donor) - winFrames(donor);
+        if (headroom <= 0) continue;
+        const give = Math.min(excess, headroom);
+        for (let b = idx + 1; b <= donor; b += 1) boundaryFrames[b] -= give;
+        excess -= give;
+      }
+
+      for (let donor = idx - 1; donor >= 0 && excess > 0; donor -= 1) {
+        const headroom = maxFramesFor(donor) - winFrames(donor);
+        if (headroom <= 0) continue;
+        const give = Math.min(excess, headroom);
+        for (let b = donor + 1; b <= idx; b += 1) boundaryFrames[b] += give;
+        excess -= give;
+      }
+    }
+
+    for (let b = 1; b < windowCount; b += 1) {
+      boundaryTimes[b] = Math.max(
+        boundaryTimes[b - 1] + 1,
+        Math.min(audioEndMs - (windowCount - b), Math.round((boundaryFrames[b] * 1_000) / fps)),
+      );
     }
   }
 
