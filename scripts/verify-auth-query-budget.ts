@@ -682,6 +682,7 @@ async function main() {
     // The response must not widen: `authUser` carries all 63 columns, including
     // every provider API key. Only the 16 fields the route selected may ship.
     const body = await (await subject.GET()).json() as Record<string, unknown>;
+    check("A paying customer has no team template menu", body.templateTeam === false, "expected false");
     const leaked = ["geminiKey", "heygenKey", "elevenlabsKey", "pexelsKey", "pixabayKey",
       "openaiKey", "kieKey", "password", "resetToken", "clerkId", "stripeCustomerId",
       "stripeSubscriptionId", "heygenAvatarsCache"].filter((key) => key in body);

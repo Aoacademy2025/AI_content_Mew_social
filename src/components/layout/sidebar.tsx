@@ -11,7 +11,7 @@ import { deriveFirstClipState, shouldShowFirstClipHero } from "@/lib/first-clip-
 import {
   Settings, Users, Lock, Terminal,
   LayoutDashboard, Video, HelpCircle, ChevronLeft, ChevronRight, ChevronDown, LogOut, Ticket, Clapperboard, CreditCard, Activity, TrendingUp, Megaphone, BookOpen, Handshake, WandSparkles, NotebookPen, SwatchBook,
-  BarChart3, Tag, Languages, HardDrive, Music, Layers,
+  BarChart3, Tag, Languages, HardDrive, Music, Layers, FileArchive,
 } from "lucide-react";
 import { SupportModal } from "@/components/ui/support-modal";
 import { FadeSwap } from "@/components/ui/fade-swap";
@@ -63,6 +63,7 @@ const userNavItems: SidebarNavItem[] = [
   { title: "วิธีใช้งาน",          href: "/docs",          icon: BookOpen,        group: "create" },
   { title: "Video Editor",       href: "/video-editor",  icon: Clapperboard,    group: "create" },
   { title: "คลังสไตล์ตัดต่อ",    href: "/styles",        icon: Layers,          group: "create" },
+  { title: "AI Templates",       href: "/templates",     icon: FileArchive,     group: "create" },
   { title: "เขียนสคริปต์ AI",    href: "/hero-script",   icon: NotebookPen,     group: "create" },
   { title: "แบรนด์ของฉัน",       href: "/brands",        icon: SwatchBook,      group: "create" },
   { title: "AI Studio",          href: "/ai-studio",     icon: WandSparkles,    group: "create" },
@@ -79,6 +80,7 @@ const adminStudioItems: SidebarNavItem[] = [
   { title: "วิธีใช้งาน",          href: "/docs",          icon: BookOpen },
   { title: "Video Editor",       href: "/video-editor",  icon: Clapperboard },
   { title: "คลังสไตล์ตัดต่อ",    href: "/styles",        icon: Layers },
+  { title: "AI Templates",       href: "/templates",     icon: FileArchive },
   { title: "เขียนสคริปต์ AI",    href: "/hero-script",   icon: NotebookPen },
   { title: "แบรนด์ของฉัน",       href: "/brands",        icon: SwatchBook },
   { title: "AI Studio",          href: "/ai-studio",     icon: WandSparkles },
@@ -100,6 +102,7 @@ const adminGroups: Array<{ label: string; items: SidebarNavItem[] }> = [
                                       { title: "พื้นที่ดิสก์",        href: "/admin/storage",   icon: HardDrive },
                                       { title: "คลังเพลง",           href: "/admin/music",     icon: Music },
                                       { title: "คลังสไตล์ตัดต่อ",    href: "/admin/styles",    icon: Layers },
+                                      { title: "Admin Templates",     href: "/admin/templates", icon: FileArchive },
                                       { title: "ประกาศอัปเดต",       href: "/admin/updates",   icon: Megaphone }] },
 ];
 
@@ -160,6 +163,7 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
   const [updatesUnread, setUpdatesUnread] = useState(0);
   const [styleDropsUnread, setStyleDropsUnread] = useState(0);
   const [currentVersion, setCurrentVersion] = useState("v0.1.0");
+  const [templateTeam, setTemplateTeam] = useState(false);
   const [internalAiTester, setInternalAiTester] = useState(false);
   const [heroScriptAllowed, setHeroScriptAllowed] = useState(false);
   const [heroScriptPreview, setHeroScriptPreview] = useState(false);
@@ -186,6 +190,7 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
         if (data.minuteQuota === true) setMinuteQuota(true);
         if (typeof data.minutesUsed === "number") setMinutesUsed(data.minutesUsed);
         if (typeof data.minutesLimit === "number") setMinutesLimit(data.minutesLimit);
+        setTemplateTeam(data.templateTeam === true);
         setInternalAiTester(data.internalAiTester === true);
         setHeroScriptAllowed(data.heroScriptAllowed === true);
         setHeroScriptPreview(data.heroScriptPreview === true);
@@ -277,6 +282,7 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
   const adminItems = internalItemsOnly(adminStudioItems);
 
   function renderNavItem(item: SidebarNavItem) {
+    if ((item.href === "/templates" || item.href === "/admin/templates") && !templateTeam) return null;
     const Icon = item.icon;
     // While session loads, don't show lock icon — assume unlocked to avoid flash
     const isLocked = sessionLoaded && !isPaid && (item as { locked?: boolean }).locked;

@@ -39,6 +39,7 @@ export interface MeData {
   } | null;
   internalAiTester?: boolean;
   heroAiBeta?: boolean;
+  templateTeam?: boolean;
   heroAiImageEligible?: boolean;
   recommendedAutoMixDefault?: boolean;
   firstClipPath?: boolean;
