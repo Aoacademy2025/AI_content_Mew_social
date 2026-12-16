@@ -41,6 +41,7 @@ const EXPECTED_ITEMS: Array<{ title: string; href: string }> = [
   { title: "พื้นที่ดิสก์", href: "/admin/storage" },
   { title: "คลังเพลง", href: "/admin/music" },
   { title: "คลังสไตล์ตัดต่อ", href: "/admin/styles" },
+  { title: "Admin Templates", href: "/admin/templates" },
   { title: "ประกาศอัปเดต", href: "/admin/updates" },
 ];
 const itemMatches = Array.from(
@@ -50,7 +51,7 @@ const itemMatches = Array.from(
 assert.deepEqual(
   itemMatches,
   EXPECTED_ITEMS,
-  `adminGroups items must be exactly the eleven {title, href} pairs from the brief, in order, got: ${JSON.stringify(itemMatches)}`,
+  `adminGroups items must be exactly the ${EXPECTED_ITEMS.length} expected {title, href} pairs, in order, got: ${JSON.stringify(itemMatches)}`,
 );
 
 const missingRoutes: string[] = [];
