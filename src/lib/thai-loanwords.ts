@@ -146,15 +146,15 @@ function isSafeThaiTokenStart(text: string, index: number): boolean {
   return text[index + 1] !== "์";
 }
 
-// All non-overlapping occurrences of any loanword OR curated native compound in
-// `text`. Compounds (thai-compounds.ts) flow through this exact same merge so they
-// stay whole in wordBoundaries on both the MCP + web paths — see getActiveCompounds.
-// When a shorter entry is contained in a longer one at the same place (เอนเกจ ⊂
-// เอนเกจเมนต์, or ขี้เกียจ ⊂ a longer span), the longer one wins so we never force a
-// cut INSIDE the longer entry.
-export function loanwordSpans(text: string): LoanwordSpan[] {
+/**
+ * Find non-overlapping occurrences of `terms` in `text` that sit on safe Thai token
+ * boundaries. When a shorter entry is contained in a longer one at the same position,
+ * the longer entry wins. Pure and side-effect-free (does not touch module globals).
+ */
+export function loanwordSpansForTerms(text: string, terms: Iterable<string>): LoanwordSpan[] {
   const raw: LoanwordSpan[] = [];
-  for (const w of [...getActiveLoanwords(), ...getActiveCompounds()]) {
+  for (const w of terms) {
+    if (!w) continue;
     let from = 0;
     let idx: number;
     while ((idx = text.indexOf(w, from)) !== -1) {
@@ -175,4 +175,11 @@ export function loanwordSpans(text: string): LoanwordSpan[] {
     spans.push({ ...s });
   }
   return spans;
+}
+
+// All non-overlapping occurrences of any loanword OR curated native compound in
+// `text`. Compounds (thai-compounds.ts) flow through this exact same merge so they
+// stay whole in wordBoundaries on both the MCP + web paths — see getActiveCompounds.
+export function loanwordSpans(text: string): LoanwordSpan[] {
+  return loanwordSpansForTerms(text, [...getActiveLoanwords(), ...getActiveCompounds()]);
 }

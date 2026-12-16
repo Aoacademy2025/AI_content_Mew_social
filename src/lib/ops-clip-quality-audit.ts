@@ -42,7 +42,7 @@ import {
   type PacingLevel,
 } from "./style-pack-catalog";
 import { THAI_COMPOUNDS, getActiveCompounds } from "./thai-compounds";
-import { THAI_LOANWORDS, getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
+import { THAI_LOANWORDS, getActiveLoanwords, loanwordSpans, loanwordSpansForTerms } from "./thai-loanwords";
 import type { LoanwordStore } from "./thai-loanwords-runtime";
 import type { StyleTemplateAuditSection } from "./ops-style-template-audit";
 
@@ -1558,13 +1558,24 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
 
 // ── Sanitized Generic Loanword / Compound Candidate Extraction ───────────────
 
-const THAI_FRAGMENT_SIGNALS_RE = /[\u0E4C]|^[\u0E01-\u0E2E][\u0E30-\u0E4E]?$/u;
+// Single Thai consonant + optional vowel/mark (e.g. broken transliteration syllables like
+// "รี", "ก", "ค", "สิ"). Thanthakhat (์, U+0E4C) is intentionally NOT matched unconditionally
+// here — it is checked separately with an explicit length cap (<= 3 chars) so complete Thai
+// dictionary words like "แพทย์" or "รถยนต์" never flag adjacent phrases.
+const THAI_SHORT_FRAGMENT_RE = /^[\u0E01-\u0E2E][\u0E30-\u0E4E]?$/u;
 const COMMON_THAI_STOPWORDS = new Set([
   "ที่", "ไม่", "ได้", "ใน", "ของ", "จะ", "และ", "การ", "ความ", "มี", "ให้",
   "เป็น", "กับ", "ก็", "ว่า", "แต่", "นี้", "นั้น", "ต้อง", "กัน", "อยู่",
   "แล้ว", "ยัง", "ครับ", "ค่ะ", "คะ", "นะ", "เลย", "ด้วย", "จาก", "ถึง",
   "เพื่อ", "เพราะ", "ถ้า", "หรือ", "คือ", "ซึ่ง", "โดย", "ตาม", "ทั้ง",
   "แค่", "เพียง", "กว่า", "อย่าง", "เมื่อ", "จน", "จึง", "สำหรับ", "เกี่ยวกับ",
+]);
+// Everyday standalone 2-codepoint Thai verbs/nouns that match THAI_SHORT_FRAGMENT_RE
+// (1 consonant + 1 vowel) and must not flag ordinary multi-word phrases as broken words.
+const COMMON_SHORT_THAI_WORDS = new Set([
+  "มา", "ทำ", "นำ", "ดู", "ดี", "รอ", "ขอ", "หา", "พา", "จำ", "พอ",
+  "ยา", "สี", "ปี", "คำ", "ตา", "หู", "ขา", "ผู้", "ที", "ตี",
+  "ค่า", "คู่", "ท่า", "กี่", "สี่", "ห้า", "นี่", "พ่อ", "แม่", "พี่", "น้า", "ป้า", "ช้า",
 ]);
 
 function buildKnownLoanwordSet(store?: LoanwordStore | null): Set<string> {
@@ -1581,6 +1592,72 @@ function buildKnownLoanwordSet(store?: LoanwordStore | null): Set<string> {
     for (const w of store.denylist ?? []) known.add(w);
   }
   return known;
+}
+
+/**
+ * HERO-199: Active terms that protect Thai runs from ICU splitting in production
+ * (static seeds + runtime active sets + live LoanwordStore words/compounds, minus denylist).
+ * Kept pure so the audit never mutates module-level loanword/compound globals.
+ */
+function buildProtectedLoanwordTerms(store?: LoanwordStore | null): Set<string> {
+  const deny = new Set<string>(store?.denylist ?? []);
+  const terms = new Set<string>();
+  const addAll = (items: Iterable<string> | undefined) => {
+    if (!items) return;
+    for (const w of items) {
+      if (typeof w === "string" && w.length > 0 && !deny.has(w)) terms.add(w);
+    }
+  };
+  addAll(THAI_LOANWORDS);
+  addAll(THAI_COMPOUNDS);
+  addAll(getActiveLoanwords());
+  addAll(getActiveCompounds());
+  if (store) {
+    addAll(store.words);
+    addAll(store.compounds);
+  }
+  return terms;
+}
+
+function segmentThaiWithProtectedSpans(
+  span: string,
+  protectedTerms: ReadonlySet<string>,
+): Array<{ text: string; protected: boolean }> {
+  const protectedSpans = loanwordSpansForTerms(span, protectedTerms);
+  const raw = [...THAI_WORD_SEGMENTER.segment(span)]
+    .filter((s) => s.segment.length > 0)
+    .map((s) => ({ text: s.segment, start: s.index, end: s.index + s.segment.length }));
+  if (protectedSpans.length === 0) {
+    return raw.map((tok) => ({ text: tok.text, protected: false }));
+  }
+
+  const out: Array<{ text: string; protected: boolean }> = [];
+  let i = 0;
+  while (i < raw.length) {
+    const tok = raw[i]!;
+    const hit = protectedSpans.find((sp) => tok.end > sp.start && tok.start < sp.end);
+    if (hit) {
+      let j = i;
+      let groupStart = Math.min(tok.start, hit.start);
+      let groupEnd = Math.max(tok.end, hit.end);
+      while (j + 1 < raw.length && raw[j + 1]!.start < groupEnd) {
+        j += 1;
+        groupEnd = Math.max(groupEnd, raw[j]!.end);
+        // Chain adjacent protected spans if this ICU token bridges into another protected span.
+        const nextHit = protectedSpans.find((sp) => raw[j]!.end > sp.start && raw[j]!.start < sp.end);
+        if (nextHit) {
+          groupStart = Math.min(groupStart, nextHit.start);
+          groupEnd = Math.max(groupEnd, nextHit.end);
+        }
+      }
+      out.push({ text: span.slice(groupStart, groupEnd), protected: true });
+      i = j + 1;
+    } else {
+      out.push({ text: tok.text, protected: false });
+      i += 1;
+    }
+  }
+  return out;
 }
 
 function isSafeGenericCandidate(
@@ -1609,6 +1686,7 @@ export function extractSanitizedLoanwordCandidates(
   maxCandidates = 15,
 ): LoanwordCandidateSuggestion[] {
   const known = buildKnownLoanwordSet(loanwordStore);
+  const protectedTerms = buildProtectedLoanwordTerms(loanwordStore);
   const hits = new Map<
     string,
     { fragments: string[]; occurrences: number; kind: "thai_loanword_or_compound" | "thai_english_compound" }
@@ -1658,27 +1736,36 @@ export function extractSanitizedLoanwordCandidates(
         const before = scrubbed.slice(Math.max(0, thaiMatch.index - 16), thaiMatch.index);
         if (THAI_HONORIFIC_BEFORE_RE.test(before)) continue;
 
-        const frags = [...THAI_WORD_SEGMENTER.segment(span)].map((s) => s.segment).filter(Boolean);
-        if (frags.length < 2) continue;
+        const mergedTokens = segmentThaiWithProtectedSpans(span, protectedTerms);
+        if (mergedTokens.length < 2) continue;
 
-        // Look for adjacent 2-3 fragment windows that have broken transliteration/loanword signatures
-        // (e.g. detached thanthakhat "ต์"/"ก์"/"ซ์", 1-2 char non-stopword fragment, or broken English loanword).
-        for (let i = 0; i < frags.length - 1; i += 1) {
+        // Look for adjacent 2-3 unprotected fragment windows that have broken transliteration/loanword signatures
+        // (e.g. detached thanthakhat "ต์"/"ก์"/"ซ์" <= 3 chars, or 1-2 char non-stopword fragment).
+        // Skip any window containing an already-protected loanword/compound so live LoanwordStore
+        // entries like "บรรจุภัณฑ์" are never sliced across or paired with adjacent words.
+        for (let i = 0; i < mergedTokens.length - 1; i += 1) {
           for (const winLen of [2, 3]) {
-            if (i + winLen > frags.length) continue;
-            const slice = frags.slice(i, i + winLen);
+            if (i + winLen > mergedTokens.length) continue;
+            const tokenSlice = mergedTokens.slice(i, i + winLen);
+            if (tokenSlice.some((tok) => tok.protected)) continue;
+            const slice = tokenSlice.map((tok) => tok.text);
             const joined = slice.join("");
             if (joined.length < 4 || joined.length > 18) continue;
             if (COMMON_THAI_STOPWORDS.has(slice[0]) || COMMON_THAI_STOPWORDS.has(slice[slice.length - 1])) {
               continue;
             }
             const hasBrokenSignal =
-              slice.some((f) => THAI_FRAGMENT_SIGNALS_RE.test(f) && !COMMON_THAI_STOPWORDS.has(f))
+              slice.some(
+                (f) =>
+                  THAI_SHORT_FRAGMENT_RE.test(f)
+                  && !COMMON_THAI_STOPWORDS.has(f)
+                  && !COMMON_SHORT_THAI_WORDS.has(f),
+              )
               || slice.some((f) => /[\u0E4C]/u.test(f) && Array.from(f).length <= 3);
             if (!hasBrokenSignal) continue;
             if (!isSafeGenericCandidate(joined, before, known)) continue;
-            // Skip if already protected by active loanwordSpans
-            const alreadyProtected = loanwordSpans(joined).some(
+            // Skip if already protected by active + store loanwordSpans
+            const alreadyProtected = loanwordSpansForTerms(joined, protectedTerms).some(
               (sp) => sp.start === 0 && sp.end === joined.length,
             );
             if (alreadyProtected) continue;
