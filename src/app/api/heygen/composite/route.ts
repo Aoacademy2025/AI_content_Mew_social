@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/clerk-auth";
 import { prisma } from "@/lib/prisma";
 import { decryptKey } from "@/lib/key-crypto";
 import { recordChargedClip } from "@/lib/clip-charge";
+import { recordTelemetryEvent } from "@/lib/telemetry";
 import { clampAvatarLayout, shouldCropAvatarToVisibleCanvas, type AvatarLayout } from "@/lib/avatar-layout";
 import { buildEnableExpr } from "@/lib/cutaway-plan";
 import { buildCutawayCompositeFilter } from "@/lib/cutaway-composite";
@@ -502,6 +503,19 @@ async function applyBookendBoth(
 //   3. Composite tail avatar onto bg[bgDur-T..bgDur] when present
 //   4. Stitch: introComp + bgMid + tailComp, audio from full bg
 // ─────────────────────────────────────────────
+type BookendSegmentedTimings = {
+  bgDurSec: number;
+  introSecs: number;
+  tailSecs: number;
+  bgSliceMs: number;
+  avatarKeyMs: number;
+  midNormalizeMs: number;
+  concatMs: number;
+  concatFallback: boolean;
+  muxMs: number;
+  totalMs: number;
+};
+
 async function applyBookendSegmented(
   ffmpegPath: string,
   introAvatarPath: string,  // raw green-screen intro avatar
@@ -516,7 +530,8 @@ async function applyBookendSegmented(
   cropToVisibleCanvas: boolean,
   layout: AvatarLayout | null = null,
   feather = true,
-): Promise<void> {
+): Promise<BookendSegmentedTimings> {
+  const totalStartedAt = Date.now();
   const rendersDir = path.dirname(outPath);
   const ts = Date.now();
   const bgIntroPath = path.join(rendersDir, `bgseg-intro-${ts}.mp4`);
@@ -550,21 +565,24 @@ async function applyBookendSegmented(
   console.log(`[bookend-segmented] bg=${bgDur.toFixed(2)}s N=${N}s T=${T}s`);
   console.log(`[bookend-segmented] segments: intro=0-${N}s mid=${midStart}-${midEnd}s${tailAvatarPath ? ` tail=${bgDur-T}-${bgDur}s` : ""}`);
 
-  // Step 1: Slice bg into intro segment and tail segment
+  // Step 1: Slice bg into intro segment and tail segment (input-seek -ss before -i for fast keyframe jump)
+  const bgSliceStartedAt = Date.now();
   await runFfmpeg(ffmpegPath, [
-    "-y", "-i", bgPath, "-ss", "0", "-t", String(N),
-    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-an",
+    "-y", "-ss", "0", "-i", bgPath, "-t", String(N),
+    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-threads", "0", "-an",
     "-pix_fmt", "yuv420p", bgIntroPath,
   ], timeoutMs);
   if (tailAvatarPath && T > 0) {
     await runFfmpeg(ffmpegPath, [
-      "-y", "-i", bgPath, "-ss", String(bgDur - T), "-t", String(T),
-      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-an",
+      "-y", "-ss", String(Math.max(0, bgDur - T)), "-i", bgPath, "-t", String(T),
+      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-threads", "0", "-an",
       "-pix_fmt", "yuv420p", bgTailPath,
     ], timeoutMs);
   }
+  const bgSliceMs = Math.max(0, Date.now() - bgSliceStartedAt);
 
   // Step 2: Composite intro/tail avatars onto their bg segments, clamped with -t to N/T.
+  const avatarKeyStartedAt = Date.now();
   const avatarSegments: [string, string, string, number][] = [
     [bgIntroPath, introAvatarPath, introCompPath, N],
   ];
@@ -578,7 +596,7 @@ async function applyBookendSegmented(
         "-y", "-i", bgSeg, "-i", avSeg,
         "-filter_complex", buildDirectCompositeFilter(segmentFadeWindow),
         "-map", "[out]", "-t", String(dur),
-        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-an",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-threads", "0", "-an",
         "-pix_fmt", "yuv420p", outSeg,
       ], timeoutMs);
     } else {
@@ -599,16 +617,20 @@ async function applyBookendSegmented(
       ], timeoutMs);
     }
   }
+  const avatarKeyMs = Math.max(0, Date.now() - avatarKeyStartedAt);
 
   // Step 3: Normalize the middle segment to the same codec/preset as the composited ends.
-  // This makes the final concat eligible for a stream copy instead of another full-video encode.
+  // HERO-198: Place -ss before -i for fast keyframe input-seeking (still frame-accurate with libx264 re-encode)
+  // and pass -threads 0 consistently with Step 2.
+  const midNormalizeStartedAt = Date.now();
   if (midEnd > midStart) {
     await runFfmpeg(ffmpegPath, [
-      "-y", "-i", bgPath, "-ss", String(midStart), "-t", String(midEnd - midStart),
-      "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(), "-an",
-      "-pix_fmt", "yuv420p", bgMidPath,
+      "-y", "-ss", String(midStart), "-i", bgPath, "-t", String(midEnd - midStart),
+      "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
+      "-threads", "0", "-an", "-pix_fmt", "yuv420p", bgMidPath,
     ], timeoutMs);
   }
+  const midNormalizeMs = Math.max(0, Date.now() - midNormalizeStartedAt);
 
   // Step 4: Stitch intro + mid + tail, audio from full bg
   let concatContent = `file '${introCompPath.replace(/\\/g, "/")}'\n`;
@@ -619,6 +641,8 @@ async function applyBookendSegmented(
   fs.writeFileSync(listPath, concatContent);
 
   // Concat video-only first, then mux audio from full bg
+  const concatStartedAt = Date.now();
+  let concatFallback = false;
   try {
     await runFfmpeg(ffmpegPath, [
       "-y", "-f", "concat", "-safe", "0", "-i", listPath,
@@ -627,15 +651,18 @@ async function applyBookendSegmented(
   } catch (error) {
     // A legacy or unusual input can still produce incompatible segment headers/timebases.
     // Preserve correctness with the prior encode path while keeping the normal path O(stitch).
+    concatFallback = true;
     console.warn("[bookend-segmented] stream-copy concat failed; falling back to encode", error);
     await runFfmpeg(ffmpegPath, [
       "-y", "-f", "concat", "-safe", "0", "-i", listPath,
       "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-      "-pix_fmt", "yuv420p", "-an", videoOnlyPath,
+      "-threads", "0", "-pix_fmt", "yuv420p", "-an", videoOnlyPath,
     ], timeoutMs);
   }
+  const concatMs = Math.max(0, Date.now() - concatStartedAt);
 
   // Mux audio from full bg
+  const muxStartedAt = Date.now();
   await runFfmpeg(ffmpegPath, [
     "-y", "-i", videoOnlyPath, "-i", bgPath,
     "-map", "0:v", "-map", "1:a?",
@@ -643,6 +670,20 @@ async function applyBookendSegmented(
     "-shortest", "-movflags", "+faststart",
     outPath,
   ], timeoutMs);
+  const muxMs = Math.max(0, Date.now() - muxStartedAt);
+
+  return {
+    bgDurSec: Math.round(bgDur * 100) / 100,
+    introSecs: Math.round(N * 100) / 100,
+    tailSecs: Math.round(T * 100) / 100,
+    bgSliceMs,
+    avatarKeyMs,
+    midNormalizeMs,
+    concatMs,
+    concatFallback,
+    muxMs,
+    totalMs: Math.max(0, Date.now() - totalStartedAt),
+  };
 
   } finally {
     for (const filePath of tempPaths) {
@@ -783,7 +824,7 @@ export async function POST(req: Request) {
       const finalPath = path.join(rendersDir, finalFile);
       attemptOutputs.add(finalPath);
 
-      await applyBookendSegmented(
+      const segTimings = await applyBookendSegmented(
         ffmpeg,
         avatarTmp,
         avatarTiming === "bookend-both" ? tailTmp : null,
@@ -800,6 +841,30 @@ export async function POST(req: Request) {
 
       console.log("[composite] segmented output:", finalFile, fs.statSync(finalPath).size, "bytes");
       publishedOutput = finalPath;
+      // HERO-198: Zero-PII sub-stage telemetry for segmented bookend composites (fail-open).
+      await recordTelemetryEvent(authUser.id, {
+        name: "avatar_composite_done",
+        category: "performance",
+        source: "server",
+        step: "composite",
+        status: "done",
+        durationMs: segTimings.totalMs,
+        properties: {
+          ...(typeof videoJobId === "string" && videoJobId ? { jobId: videoJobId, pipelineRunId: `mcp_${videoJobId}` } : {}),
+          avatarTiming,
+          mode,
+          segmented: true,
+          bgDurSec: segTimings.bgDurSec,
+          introSecs: segTimings.introSecs,
+          tailSecs: segTimings.tailSecs,
+          bgSliceMs: segTimings.bgSliceMs,
+          avatarKeyMs: segTimings.avatarKeyMs,
+          midNormalizeMs: segTimings.midNormalizeMs,
+          concatMs: segTimings.concatMs,
+          concatFallback: segTimings.concatFallback,
+          muxMs: segTimings.muxMs,
+        },
+      }).catch(() => {});
       // Record composite output as paid so a subsequent burn of this composite is free
       // (the base render already charged the clip; composite is a processing step, not new charge).
       // Fail-open: a bookkeeping failure must never break the composite response.
@@ -897,6 +962,20 @@ export async function POST(req: Request) {
 
     console.log("[composite] output:", finalFile, fs.statSync(finalPath).size, "bytes");
     publishedOutput = finalPath;
+    await recordTelemetryEvent(authUser.id, {
+      name: "avatar_composite_done",
+      category: "performance",
+      source: "server",
+      step: "composite",
+      status: "done",
+      durationMs: Math.max(0, Date.now() - ts),
+      properties: {
+        ...(typeof videoJobId === "string" && videoJobId ? { jobId: videoJobId, pipelineRunId: `mcp_${videoJobId}` } : {}),
+        avatarTiming,
+        mode,
+        segmented: false,
+      },
+    }).catch(() => {});
     // Record composite output as paid so a subsequent burn of this composite is free
     // (the base render already charged the clip; composite is a processing step, not new charge).
     // Fail-open: a bookkeeping failure must never break the composite response.

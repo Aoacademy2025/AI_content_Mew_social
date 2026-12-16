@@ -47,6 +47,38 @@ const KB_DRIFT_VECTORS: readonly [number, number][] = [
   [10, 8],
 ];
 
+const DEFAULT_ENCODE_CONCURRENCY = 2;
+const MAX_ENCODE_CONCURRENCY = 4;
+
+/**
+ * HERO-198: Resolve bounded concurrency and per-process FFmpeg thread budget for
+ * fast-broll segment encoding. Keeps single-threaded filters (`zoompan`, `eq`, `vignette`)
+ * overlapped across 2 workers by default without oversubscribing a 4-vCPU VPS.
+ * Setting `FAST_BROLL_ENCODE_CONCURRENCY=1` reverts to legacy sequential encoding.
+ */
+export function resolveFastBrollEncodeConfig(
+  env: NodeJS.ProcessEnv = process.env,
+  cpuCount: number = os.cpus().length || 4,
+): { concurrency: number; threads: number | null } {
+  const rawConc = Number(env.FAST_BROLL_ENCODE_CONCURRENCY);
+  const concurrency =
+    Number.isFinite(rawConc) && rawConc >= 1
+      ? Math.max(1, Math.min(MAX_ENCODE_CONCURRENCY, Math.floor(rawConc)))
+      : DEFAULT_ENCODE_CONCURRENCY;
+  const rawThreads = Number(env.FAST_BROLL_ENCODE_THREADS);
+  if (Number.isFinite(rawThreads) && rawThreads >= 1) {
+    return { concurrency, threads: Math.max(1, Math.min(8, Math.floor(rawThreads))) };
+  }
+  if (concurrency <= 1) {
+    return { concurrency: 1, threads: null };
+  }
+  const safeCpu = Number.isFinite(cpuCount) && cpuCount >= 1 ? Math.floor(cpuCount) : 4;
+  return {
+    concurrency,
+    threads: Math.max(1, Math.min(4, Math.floor(safeCpu / concurrency))),
+  };
+}
+
 const SEGMENT_X264_ARGS = [
   "-c:v",
   "libx264",
@@ -990,6 +1022,7 @@ async function encodeWindowSegmentToCache(opts: {
   activeKb: boolean;
   kbDir: number;
   timelineAligned: boolean;
+  ffmpegThreads?: number | null;
   signal: AbortSignal;
   liveChildren: Set<ChildProcess>;
 }): Promise<void> {
@@ -1007,9 +1040,14 @@ async function encodeWindowSegmentToCache(opts: {
     activeKb,
     kbDir,
     timelineAligned,
+    ffmpegThreads,
     signal,
     liveChildren,
   } = opts;
+  const threadArgs =
+    typeof ffmpegThreads === "number" && Number.isFinite(ffmpegThreads) && ffmpegThreads >= 1
+      ? ["-threads", String(Math.floor(ffmpegThreads))]
+      : [];
 
   fs.mkdirSync(cacheDir, { recursive: true });
   const tmpFile = path.join(
@@ -1074,6 +1112,7 @@ async function encodeWindowSegmentToCache(opts: {
         String(N),
         "-r",
         String(fps),
+        ...threadArgs,
         ...SEGMENT_X264_ARGS,
         "-f",
         "mp4",
@@ -1141,6 +1180,7 @@ async function encodeWindowSegmentToCache(opts: {
         String(N),
         "-r",
         String(fps),
+        ...threadArgs,
         ...SEGMENT_X264_ARGS,
         "-f",
         "mp4",
@@ -1605,14 +1645,32 @@ export async function renderFastBrollComposition(opts: {
     const clipAudioJobs: ClipAudioJob[] = [];
 
     if (hasEnabledBroll) {
+      type SegmentEncodeTask = {
+        v: PreparedSeg & { media: ResolvedLocalFastBrollMedia };
+        startFromFrame: number;
+        clipDurFrames: number | null;
+        totalWindowFrames: number;
+        activeKb: boolean;
+        kbDir: number;
+        cachedSegPath: string;
+      };
+      type StitchPlanItem =
+        | { kind: "backdrop"; frames: number; overlapWithNext: number }
+        | { kind: "segment"; cachedSegPath: string; frames: number; overlapWithNext: number };
+
+      const stitchPlan: StitchPlanItem[] = [];
+      const segmentTasks: SegmentEncodeTask[] = [];
+      const backdropFramesNeeded = new Set<number>();
+
+      // Phase 1: Deterministic timeline planning in exact segment order.
       for (let i = 0; i < segs.length; i += 1) {
         if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
         const v = segs[i]!;
 
         if (v.startFrame > cursorFrame) {
           const gapFrames = v.startFrame - cursorFrame;
-          const gapPath = await getBackdropSegment(gapFrames);
-          stitchItems.push({ path: gapPath, frames: gapFrames, overlapWithNext: 0 });
+          backdropFramesNeeded.add(gapFrames);
+          stitchPlan.push({ kind: "backdrop", frames: gapFrames, overlapWithNext: 0 });
         }
 
         const isLast = i === segs.length - 1;
@@ -1634,8 +1692,8 @@ export async function renderFastBrollComposition(opts: {
         const totalWindowFrames = segDurFrames + tailFrames;
 
         if (!v.brollEnabled || !v.media) {
-          const blackPath = await getBackdropSegment(totalWindowFrames);
-          stitchItems.push({ path: blackPath, frames: totalWindowFrames, overlapWithNext: 0 });
+          backdropFramesNeeded.add(totalWindowFrames);
+          stitchPlan.push({ kind: "backdrop", frames: totalWindowFrames, overlapWithNext: 0 });
           cursorFrame = v.endFrame;
           continue;
         }
@@ -1673,42 +1731,15 @@ export async function renderFastBrollComposition(opts: {
         const cachedSegPath = path.join(cacheDir, `seg-${hash}.mp4`);
         activeCachedPaths.add(cachedSegPath);
 
-        let isHit = false;
-        try {
-          const st = fs.statSync(cachedSegPath);
-          if (st.isFile() && st.size >= 256) {
-            isHit = true;
-            const nowDate = new Date();
-            try {
-              fs.utimesSync(cachedSegPath, nowDate, nowDate);
-            } catch {}
-          }
-        } catch {
-          isHit = false;
-        }
-
-        if (isHit) {
-          cachedWindows += 1;
-        } else {
-          await encodeWindowSegmentToCache({
-            media: v.media,
-            destCachePath: cachedSegPath,
-            cacheDir,
-            width,
-            height,
-            fps,
-            startFromFrame,
-            totalWindowFrames,
-            clipDurFrames,
-            fit: v.fit,
-            activeKb,
-            kbDir,
-            timelineAligned: v.timelineAligned,
-            signal: abortController.signal,
-            liveChildren,
-          });
-          encodedWindows += 1;
-        }
+        segmentTasks.push({
+          v: v as PreparedSeg & { media: ResolvedLocalFastBrollMedia },
+          startFromFrame,
+          clipDurFrames,
+          totalWindowFrames,
+          activeKb,
+          kbDir,
+          cachedSegPath,
+        });
 
         if (v.keepClipAudio && !isStillFile) {
           const playback = resolveBrollPlaybackPlan({
@@ -1727,27 +1758,149 @@ export async function renderFastBrollComposition(opts: {
           }
         }
 
-        stitchItems.push({
-          path: cachedSegPath,
+        stitchPlan.push({
+          kind: "segment",
+          cachedSegPath,
           frames: totalWindowFrames,
           overlapWithNext: tailFrames,
         });
         cursorFrame = v.endFrame;
-
-        emitProgress(5 + ((i + 1) / segs.length) * 60);
       }
 
-      const stitchedRawFrames = stitchItems.reduce(
+      const stitchedRawFrames = stitchPlan.reduce(
         (sum, it) => sum + it.frames - it.overlapWithNext,
         0,
       );
       if (stitchedRawFrames < durationInFrames) {
         const tailPadFrames = durationInFrames - stitchedRawFrames;
-        if (stitchItems.length > 0) {
-          stitchItems[stitchItems.length - 1]!.overlapWithNext = 0;
+        if (stitchPlan.length > 0) {
+          stitchPlan[stitchPlan.length - 1]!.overlapWithNext = 0;
         }
-        const tailPadPath = await getBackdropSegment(tailPadFrames);
-        stitchItems.push({ path: tailPadPath, frames: tailPadFrames, overlapWithNext: 0 });
+        backdropFramesNeeded.add(tailPadFrames);
+        stitchPlan.push({ kind: "backdrop", frames: tailPadFrames, overlapWithNext: 0 });
+      }
+
+      // Phase 2: Materialize backdrops and encode uncached segments via bounded worker pool
+      // with in-flight cache-key deduplication so identical segments never race.
+      for (const frames of backdropFramesNeeded) {
+        if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+        await getBackdropSegment(frames);
+      }
+
+      const encodeConfig = resolveFastBrollEncodeConfig(env);
+      const workerCount = Math.max(1, Math.min(encodeConfig.concurrency, segmentTasks.length || 1));
+      const inFlightEncodes = new Map<string, Promise<void>>();
+      let nextTaskIdx = 0;
+      let completedTasks = 0;
+      const totalTasks = Math.max(1, segmentTasks.length);
+
+      const processSegmentTask = async (task: SegmentEncodeTask): Promise<void> => {
+        if (cancelled || abortController.signal.aborted) {
+          throw new Error("renderFastBrollComposition() got cancelled");
+        }
+
+        const existingInFlight = inFlightEncodes.get(task.cachedSegPath);
+        if (existingInFlight) {
+          await existingInFlight;
+          cachedWindows += 1;
+          completedTasks += 1;
+          emitProgress(5 + (completedTasks / totalTasks) * 60);
+          return;
+        }
+
+        let isHit = false;
+        try {
+          const st = fs.statSync(task.cachedSegPath);
+          if (st.isFile() && st.size >= 256) {
+            isHit = true;
+            const nowDate = new Date();
+            try {
+              fs.utimesSync(task.cachedSegPath, nowDate, nowDate);
+            } catch {}
+          }
+        } catch {
+          isHit = false;
+        }
+
+        if (isHit) {
+          cachedWindows += 1;
+        } else {
+          const encodePromise = encodeWindowSegmentToCache({
+            media: task.v.media,
+            destCachePath: task.cachedSegPath,
+            cacheDir,
+            width,
+            height,
+            fps,
+            startFromFrame: task.startFromFrame,
+            totalWindowFrames: task.totalWindowFrames,
+            clipDurFrames: task.clipDurFrames,
+            fit: task.v.fit,
+            activeKb: task.activeKb,
+            kbDir: task.kbDir,
+            timelineAligned: task.v.timelineAligned,
+            ffmpegThreads: encodeConfig.threads,
+            signal: abortController.signal,
+            liveChildren,
+          });
+          inFlightEncodes.set(task.cachedSegPath, encodePromise);
+          try {
+            await encodePromise;
+          } catch (err) {
+            inFlightEncodes.delete(task.cachedSegPath);
+            throw err;
+          }
+          encodedWindows += 1;
+        }
+
+        completedTasks += 1;
+        emitProgress(5 + (completedTasks / totalTasks) * 60);
+      };
+
+      let firstError: unknown = null;
+      const runWorker = async (): Promise<void> => {
+        while (true) {
+          if (firstError !== null || cancelled || abortController.signal.aborted) return;
+          const idx = nextTaskIdx;
+          if (idx >= segmentTasks.length) return;
+          nextTaskIdx += 1;
+          try {
+            await processSegmentTask(segmentTasks[idx]!);
+          } catch (err) {
+            if (firstError === null) {
+              firstError = err;
+              abortController.abort();
+              for (const child of liveChildren) {
+                try {
+                  child.kill("SIGKILL");
+                } catch {}
+              }
+            }
+            return;
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+      if (firstError !== null) throw firstError;
+      if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+
+      // Phase 3: Assemble stitchItems in exact deterministic timeline order.
+      for (const item of stitchPlan) {
+        if (item.kind === "backdrop") {
+          const backdropPath = await getBackdropSegment(item.frames);
+          stitchItems.push({
+            path: backdropPath,
+            frames: item.frames,
+            overlapWithNext: item.overlapWithNext,
+          });
+        } else {
+          stitchItems.push({
+            path: item.cachedSegPath,
+            frames: item.frames,
+            overlapWithNext: item.overlapWithNext,
+          });
+        }
       }
 
       sweepFastBrollSegmentCache(cacheDir, activeCachedPaths);
