@@ -196,6 +196,9 @@ jobs:
       - name: Verify editor playback guard
         run: npm run verify:editor-playback-guard
 
+      - name: Verify private template access and no credit charges
+        run: node --import ./scripts/register-server-only-node.mjs --import tsx scripts/verify-template-team.ts
+
       - name: Verify authenticated request query budget
         run: npm run verify:auth-query-budget
 

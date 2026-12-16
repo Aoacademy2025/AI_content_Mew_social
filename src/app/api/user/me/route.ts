@@ -151,6 +151,7 @@ export async function GET() {
       managedKieOn: internalAiTester && managedKieOn,
       internalAiTester,
       heroAiBeta,
+      templateTeam: heroAiBeta && !authUser.suspended,
       heroAiImageEligible,
       firstClipPath: firstClipPath.onPath,
       firstClipPathReason: firstClipPath.reason,

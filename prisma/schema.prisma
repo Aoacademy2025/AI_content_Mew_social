@@ -127,6 +127,7 @@ model User {
   styleBookmarks                  StyleBookmark[]
   styleRequests                   StyleRequest[]
   styleRequestVotes               StyleRequestVote[]
+  templateUnlocks                 AiTemplateUnlock[]
 }
 
 // Private voice-clone references. The normalized WAV bytes live outside
@@ -1889,6 +1890,7 @@ model CreditBalance {
 // before granting — that's what actually prevents a double Stripe-webhook-retry grant, not a
 // table constraint on this model.
 model CreditLedger {
+  templateUnlock AiTemplateUnlock?
   id           String   @id @default(cuid())
   userId       String
   delta        Int
@@ -2166,4 +2168,139 @@ model StyleRequestVote {
 
   @@unique([requestId, userId])
   @@index([userId])
+}
+
+// Closing sales leaves currentVersionId and all historical grants intact.
+model AiTemplate {
+  id               String              @id @default(cuid())
+  slug             String              @unique
+  title            String
+  category         String
+  description      String
+  requirements     String
+  tools            String
+  externalCosts    String
+  price            Int
+  launchNumber     Int?                @unique
+  isPublished      Boolean             @default(false)
+  firstPublishedAt DateTime?
+  currentVersionId String?             @unique
+  currentVersion   AiTemplateVersion?  @relation("CurrentTemplateVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
+  versions         AiTemplateVersion[]
+  unlocks          AiTemplateUnlock[]
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  @@index([isPublished, category])
+}
+
+// File identities are immutable. A replacement upload is always a new row.
+// A published but withdrawn version is unsafe even for existing owners.
+model AiTemplateVersion {
+  id           String                @id @default(cuid())
+  templateId   String
+  template     AiTemplate            @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  currentFor   AiTemplate?           @relation("CurrentTemplateVersion")
+  version      String
+  releaseNotes String                @default("")
+  zipKey       String                @unique
+  zipBytes     Int
+  zipSha256    String
+  previewKey   String                @unique
+  previewBytes Int
+  previewSha256 String
+  createdAt    DateTime              @default(now())
+  publishedAt  DateTime?
+  withdrawnAt  DateTime?
+  qaResults    AiTemplateQaResult[]
+  review       AiTemplateReview?
+  launchItem   AiTemplateLaunchItem?
+  unlocks      AiTemplateUnlock[]
+
+  @@unique([templateId, version])
+  @@unique([templateId, id])
+}
+
+// Append-only. A release requires a separate team review and four distinct
+// machine results, all bound to the same immutable version and both file hashes.
+model AiTemplateReview {
+  versionId      String            @id
+  version        AiTemplateVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  zipSha256      String
+  previewSha256  String
+  reviewerId     String
+  reviewedAt     DateTime          @default(now())
+  // Legacy rows without an affirmative decision cannot authorize a release.
+  decision       String?
+  codeReview     String
+  skillReview    String
+  rightsReview   String
+  previewReview  String
+  evidenceId     String            @unique
+}
+
+model AiTemplateQaResult {
+  id               String            @id @default(cuid())
+  versionId        String
+  version          AiTemplateVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  zipSha256        String
+  previewSha256    String
+  platform         String
+  platformVersion  String
+  agent            String
+  agentVersion     String
+  evidenceId       String            @unique
+  evidenceSha256   String            @unique
+  observationsJson String
+  reviewerId       String
+  reviewedAt       DateTime          @default(now())
+
+  @@unique([versionId, platform, agent])
+}
+
+// One immutable snapshot per numbered launch slot, separate from later updates.
+model AiTemplateLaunchItem {
+  launchNumber  Int               @id
+  versionId     String            @unique
+  version       AiTemplateVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  zipSha256     String
+  previewSha256 String
+  actorUserId   String
+  createdAt     DateTime          @default(now())
+}
+
+// Append-only decision history, including launch, delist, withdrawal and rollback.
+model AiTemplateAudit {
+  id          String   @id @default(cuid())
+  actorUserId String
+  action      String
+  templateId  String?
+  versionId   String?
+  detailsJson String
+  createdAt   DateTime @default(now())
+
+  @@index([templateId, createdAt])
+}
+
+model AiTemplateUnlock {
+  id                String            @id @default(cuid())
+  // After account deletion, keep the purchase in historical totals without granting access.
+  userId            String?
+  user              User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  templateId        String
+  template          AiTemplate        @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  versionId         String
+  version           AiTemplateVersion @relation(fields: [templateId, versionId], references: [templateId, id], onDelete: Restrict)
+  price             Int
+  fromGranted       Int               @default(0)
+  fromPromotional   Int               @default(0)
+  fromPurchased     Int               @default(0)
+  creditFundingJson String
+  ledgerId          String?           @unique
+  ledger            CreditLedger?     @relation(fields: [ledgerId], references: [id], onDelete: SetNull)
+  createdAt         DateTime          @default(now())
+
+  @@unique([userId, templateId])
+  @@index([templateId, createdAt])
+  @@index([userId, createdAt])
 }
