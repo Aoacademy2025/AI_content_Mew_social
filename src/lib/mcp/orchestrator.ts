@@ -3743,6 +3743,22 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       endMs: caption.endMs,
       text: caption.text,
     }));
+    // Task 5: the pinned Style Pack's Pacing scales the window cadence
+    // (PACING_CADENCE_MULTIPLIER — slow=1.6, normal=1, fast=0.7). Safe to
+    // resolve here: `ensureVideoJobContentPreflight` above (if it ran) already
+    // pinned the job's Project Visual Context, so this is a post-pin read —
+    // same guarantee `resolveStockMood` relies on at the keywords step below.
+    // `pacing` is `null` when no pack is pinned — the cadence multiplier below
+    // treats that as ×1 (same as "normal"), but the AI-gen/auto-mix minHoldSec
+    // default further down must NOT fire on `null` (see that call site).
+    const pacing = await resolvePacing();
+    const scriptCadenceMultiplier = pacing ? PACING_CADENCE_MULTIPLIER[pacing] : 1;
+    const narrativeMinWindowMs = scriptCadenceMultiplier < 1
+      ? Math.max(2_000, Math.round(AUTO_BROLL_MIN_WINDOW_MS * scriptCadenceMultiplier))
+      : AUTO_BROLL_MIN_WINDOW_MS;
+    const narrativeMaxWindowMs = scriptCadenceMultiplier > 1
+      ? Math.min(10_000, Math.round(AUTO_BROLL_MAX_WINDOW_MS * scriptCadenceMultiplier))
+      : AUTO_BROLL_MAX_WINDOW_MS;
     const narrativeAlignedWindows = pinnedBrandVisualWindowCount > 0
       ? buildNarrativeAlignedBrollWindows({
           captions: timedCaptionInput,
@@ -3750,6 +3766,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           spokenText: capRes.fullText,
           narrativeWindows: pinnedBrandVisualWindows.map((window) => window.text),
           audioEndMs: durMs,
+          minWindowMs: narrativeMinWindowMs,
+          maxWindowMs: narrativeMaxWindowMs,
         })
       : null;
     if (!brollDisabled && contentPreflightStockDegradeReason({
@@ -3770,15 +3788,6 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         },
       });
     }
-    // Task 5: the pinned Style Pack's Pacing scales the window cadence
-    // (PACING_CADENCE_MULTIPLIER — slow=1.6, normal=1, fast=0.7). Safe to
-    // resolve here: `ensureVideoJobContentPreflight` above (if it ran) already
-    // pinned the job's Project Visual Context, so this is a post-pin read —
-    // same guarantee `resolveStockMood` relies on at the keywords step below.
-    // `pacing` is `null` when no pack is pinned — the cadence multiplier below
-    // treats that as ×1 (same as "normal"), but the AI-gen/auto-mix minHoldSec
-    // default further down must NOT fire on `null` (see that call site).
-    const pacing = await resolvePacing();
     // HERO-42: "none" means no auto B-roll. No keywords are extracted and no provider is
     // contacted, so the run spends no stock quota and no AI image credit. The frame is
     // painted from the brand palette by the composition instead.
@@ -3804,7 +3813,6 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // HERO-126 / HERO-156: automatic free Stock / Receipt-bounded AutoMix windows enforce
     // the 2.5–4.5s/shot pacing band (scaled by slow Style Pack pacing), leaving manual,
     // pure-AI, external, and narrative-aligned Brand Visual preflight windows untouched.
-    const scriptCadenceMultiplier = pacing ? PACING_CADENCE_MULTIPLIER[pacing] : 1;
     const scriptShouldCapAuto = !brollDisabled && shouldCapAutoBrollWindows({
       brollDisabled,
       brollSource: input.brollSource,

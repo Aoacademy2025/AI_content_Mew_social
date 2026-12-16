@@ -1476,8 +1476,11 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
       }
     }
 
-    // 4c. Pacing outside the shot target of the clip's Style Pack pacing (2.5–4.5s by default)
-    if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned) {
+    // 4c. Pacing outside the shot target of the clip's Style Pack pacing (2.5–4.5s by default).
+    // Skip timeline-aligned presenter windows and customer-uploaded B-roll clips (which
+    // `isProtectedBrollSegment` intentionally leaves untouched at the customer's chosen length).
+    const isCustomerUploadedBroll = provider === "upload" || src.includes("broll-upload-");
+    if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned && !isCustomerUploadedBroll) {
       const durSec = Math.round((endSec - startSec) * 100) / 100;
       // HERO-173: a still rendered as several shots says how many on its scene, and the
       // renderer spaces them evenly, so that many shots are what the viewer sees. The scene
