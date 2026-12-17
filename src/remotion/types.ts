@@ -182,7 +182,7 @@ export interface SubtitleOverlayConfig {
    *  by `buildV2BurnConfig`; subtitles never show in this window because their own timing
    *  never extends past the original (pre-hold) duration. */
   tailHoldFrames?: number;
-  headlineHook?: HeadlineHookConfig;
+  headlineHook?: HeadlineHookConfig | null;
   /** Legacy still-request flag. All bundled compositions now wait for local fonts. */
   awaitWebfonts?: boolean;
   /** Fast subtitle burn (`burn-overlay-compositor.ts`): render only transparent RGBA overlay
@@ -214,7 +214,7 @@ export interface SubtitleOverlayConfig {
   shotFaceZones?: Array<{ startMs: number; endMs: number; faceBoxes: FaceBox[] }>;
   /** Dual Social Export: also mux a companion `_tiktok-nobgm.mp4` (`-c:v copy`, voice + clip audio + SFX at -14 LUFS, no BGM). */
   dualTikTokExport?: boolean;
-  bgmFile?: string;
+  bgmFile?: string | null;
   bgmVolume?: number;
   /** Optional pre-computed speech spans (ms) for automatic BGM speech ducking on base renders. */
   bgmDuckSegments?: Array<{ startMs: number; endMs: number }>;
@@ -245,10 +245,10 @@ export interface ShortVideoConfig {
   /** EP5 #11 project default for every window without its own `transition`. Absent = "dissolve". */
   brollTransition?: BrollTransition;
   keywordPopups: KeywordPopupItem[];
-  headlineHook?: HeadlineHookConfig;
+  headlineHook?: HeadlineHookConfig | null;
   voiceFile: string;
   voiceVolume: number;
-  bgmFile?: string;
+  bgmFile?: string | null;
   bgmVolume?: number;
   /** Optional pre-computed speech spans (ms) for automatic BGM speech ducking on base renders. */
   bgmDuckSegments?: Array<{ startMs: number; endMs: number }>;

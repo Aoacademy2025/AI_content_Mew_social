@@ -1425,9 +1425,16 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
       hasMotionBroll = true;
     }
 
-    // 4a. Low relevanceScore
+    const isCustomerUploadedBroll = provider === "upload" || src.includes("broll-upload-");
+    const isAiGeneratedBroll = provider === "runpod" || provider === "kie-ai";
+    const relevanceApplicable = !isTimelineAligned && !isCustomerUploadedBroll && !isAiGeneratedBroll;
+
+    // 4a. Low relevanceScore (applies to stock search segments; customer uploads, timeline-aligned
+    //     presenter cutaways, and prompt-generated AI stills have no stock ranker score)
     const relevanceScore = toFiniteNumber(seg.relevanceScore);
-    brollRelevanceKnown &&= relevanceScore !== null;
+    if (relevanceApplicable) {
+      brollRelevanceKnown &&= relevanceScore !== null;
+    }
     const lowRelevanceThreshold = brollLowRelevanceThreshold(provider);
     if (relevanceScore !== null && relevanceScore < lowRelevanceThreshold) {
       defects.push({
@@ -1479,7 +1486,6 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     // 4c. Pacing outside the shot target of the clip's Style Pack pacing (2.5–4.5s by default).
     // Skip timeline-aligned presenter windows and customer-uploaded B-roll clips (which
     // `isProtectedBrollSegment` intentionally leaves untouched at the customer's chosen length).
-    const isCustomerUploadedBroll = provider === "upload" || src.includes("broll-upload-");
     if (startSec !== null && endSec !== null && endSec > startSec && !isTimelineAligned && !isCustomerUploadedBroll) {
       const durSec = Math.round((endSec - startSec) * 100) / 100;
       // HERO-173: a still rendered as several shots says how many on its scene, and the

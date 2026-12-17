@@ -986,9 +986,12 @@ export async function POST(req: Request) {
       resolvedShortConfig = {
         ...shortVideoConfig,
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
-        bgmFile: await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile))),
+        bgmFile: (await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)))) ?? null,
         bgVideos: filledWindows,
-        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : undefined,
+        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
+        sfxMode: typeof shortVideoConfig.sfxMode === "string" && shortVideoConfig.sfxMode.trim()
+          ? shortVideoConfig.sfxMode
+          : "none",
       };
       if (resolvedShortConfig.voiceFile) assertExistingAsset(resolvedShortConfig.voiceFile, "voice");
       console.log(`[render] brand background — ${resolvedShortConfig.bgVideos?.length ?? 0} customer-filled b-roll segment(s)`);
@@ -1053,9 +1056,12 @@ export async function POST(req: Request) {
           ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps) }
           : {}),
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
-        bgmFile: await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile))),
+        bgmFile: (await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)))) ?? null,
         bgVideos: coverage.segments,
-        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : undefined,
+        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
+        sfxMode: typeof shortVideoConfig.sfxMode === "string" && shortVideoConfig.sfxMode.trim()
+          ? shortVideoConfig.sfxMode
+          : "none",
       };
       if (resolvedShortConfig.voiceFile) assertExistingAsset(resolvedShortConfig.voiceFile, "voice");
       // bgm: safeBgmOrDrop already removed any unplayable value — never throws on music
@@ -1145,7 +1151,9 @@ export async function POST(req: Request) {
         videoUrl: resolvedUrl,
         bgmFile: resolvedBgm,
         audioMix: resolvedAudioMix,
-        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : undefined,
+        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
+        subtitleHighlightKeywords: Boolean(subtitleOverlayConfig.subtitleHighlightKeywords),
+        subtitleStatCards: Boolean(subtitleOverlayConfig.subtitleStatCards),
         ...(normalizedLogoOverlay
           ? {
               logoOverlay: {
