@@ -1,3 +1,4 @@
+import { templateStoreEnabled } from "@/lib/ai-template-contract";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { timingSafeStrEqual } from "@/lib/timing-safe-equal";
@@ -12,6 +13,7 @@ const isPublicRoute = createRouteMatcher([
   "/pricing(.*)",
   "/docs(.*)",
   "/styles(.*)",
+  ...(templateStoreEnabled ? ["/templates", "/templates/:slug", "/api/templates/:slug/preview"] : []),
   "/api/style-community(.*)",
   "/api/clerk-webhook(.*)",
   "/api/payments/webhook(.*)",
@@ -99,9 +101,10 @@ export const proxy = clerkMiddleware(async (auth, req) => {
 // 510 MB) and waits for it to end before the route handler starts — so the upload route could
 // not enforce its byte cap while streaming, and Next's over-limit warning would print the URL
 // (= the upload token) to the app log. The route authenticates the link token itself.
+// This one ADMIN endpoint authenticates Clerk independently before reading its body.
 export const config = {
   matcher: [
-    "/((?!_next|api/mcp-uploads/|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest|mp4|webm|mov)).*)",
-    "/(api(?!/mcp-uploads/)|trpc)(.*)",
+    "/((?!_next|api/mcp-uploads/|api/admin/templates/[^/]+/versions/?$|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest|mp4|webm|mov)).*)",
+    "/(api(?!/mcp-uploads/|/admin/templates/[^/]+/versions/?$)|trpc)(.*)",
   ],
 };

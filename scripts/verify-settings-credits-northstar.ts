@@ -361,7 +361,9 @@ assert.ok(
   "FREE credit hub links 1-click PRO CTA to /pricing?source=settings_credits_free_guard",
 );
 assert.ok(
-  creditsSection.includes("แพ็กเครดิตใช้เติมสำหรับสร้างภาพ AI / เรนเดอร์เสริมเท่านั้น") &&
+  creditsSection.includes("ใช้เติมนาทีเรนเดอร์ส่วนเกินได้") &&
+    creditsSection.includes("ใช้ปลดล็อก AI Templates หรือเรนเดอร์เกินโควตาได้") &&
+    creditsSection.includes("เครดิตไม่ปลดล็อก Hero AI Image") &&
     creditsSection.includes("ไม่ปลดล็อกฟีเจอร์แผน PRO") &&
     creditsSection.includes("Claude / Codex MCP") &&
     creditsSection.includes("อัปเกรดเป็น PRO ฿599/เดือน") &&

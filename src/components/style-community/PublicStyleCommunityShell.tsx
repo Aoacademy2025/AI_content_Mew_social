@@ -1,11 +1,25 @@
-import Link from "next/link";
-import { Layers, Sparkles } from "lucide-react";
+"use client";
 
-/**
- * Clean unauthenticated chrome shown at /styles & /styles/[slug] when signed out.
- * Signed-in users receive standard <DashboardLayout> via src/app/(styles)/styles/layout.tsx.
- */
+import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { usePathname } from "next/navigation";
+import { templateStoreEnabled, isTemplateDetailPath } from "@/lib/ai-template-contract";
+import Link from "next/link";
+import { Sparkles } from "lucide-react";
+
+const login = "rounded-lg border border-border px-2 py-2 text-xs font-medium hover:bg-muted sm:px-3.5 sm:text-sm";
+const signup = "rounded-lg bg-violet-600 px-2 py-2 text-xs font-semibold text-white hover:bg-violet-700 sm:px-3.5 sm:text-sm";
+
 export function PublicStyleCommunityShell({ children }: { children: React.ReactNode }) {
+  const path = usePathname();
+  const templates = templateStoreEnabled && (path === "/templates" || isTemplateDetailPath(path));
+  const catalogs = (
+    <>
+      <Link href="/styles" aria-current={!templates ? "page" : undefined}
+        className="py-3 aria-[current]:font-semibold aria-[current]:text-primary">คลังสไตล์ตัดต่อ</Link>
+      {templateStoreEnabled && <Link href="/templates" aria-current={templates ? "page" : undefined}
+        className="py-3 aria-[current]:font-semibold aria-[current]:text-primary">AI Templates</Link>}
+    </>
+  );
   return (
     <div
       className="flex min-h-screen flex-col"
@@ -32,53 +46,35 @@ export function PublicStyleCommunityShell({ children }: { children: React.ReactN
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#8B5CF6] text-[#fff] shadow-sm">
                 <Sparkles className="h-4 w-4" />
               </span>
-              <span className="whitespace-nowrap text-sm sm:text-base">HERO AI<span className="hidden sm:inline"> Creator Studio</span></span>
+              <span className="whitespace-nowrap text-sm sm:text-base">HERO AI<span className="hidden lg:inline"> Creator Studio</span></span>
             </Link>
 
             <nav className="hidden items-center gap-5 text-sm md:flex">
-              <Link
-                href="/styles"
-                className="inline-flex items-center gap-1.5 font-medium text-violet-800 [.dark_&]:text-violet-300"
-              >
-                <Layers className="h-3.5 w-3.5" />
-                คลังเทมเพลต
-              </Link>
-              <Link
-                href="/pricing"
-                className="transition-colors hover:text-white"
-                style={{ color: "var(--ui-text-secondary)" }}
-              >
-                แพ็กเกจ & ราคา
-              </Link>
-              <Link
-                href="/docs"
-                className="transition-colors hover:text-white"
-                style={{ color: "var(--ui-text-secondary)" }}
-              >
-                วิธีใช้งาน
-              </Link>
+              {catalogs}
+              <Link href="/pricing" className="hover:underline">แพ็กเกจ & ราคา</Link>
+              <Link href="/docs" className="hover:underline">วิธีใช้งาน</Link>
             </nav>
           </div>
 
           <div className="flex items-center gap-1.5 whitespace-nowrap sm:gap-2.5">
-            <Link
-              href="/login?redirect_url=%2Fstyles"
-              className="rounded-lg border px-2 py-2 sm:px-3.5 text-xs font-medium transition-colors hover:bg-white/5 sm:text-sm"
-              style={{
-                borderColor: "var(--ui-btn-border)",
-                color: "var(--ui-text-primary)",
-              }}
-            >
-              เข้าสู่ระบบ
-            </Link>
-            <Link
-              href="/register?redirect_url=%2Fstyles"
-              className="rounded-lg bg-[#8B5CF6] px-2 py-2 sm:px-3.5 text-xs font-semibold text-[#fff] transition-colors hover:bg-[#7C3AED] sm:text-sm"
-            >
-              ทดลองใช้ฟรี
-            </Link>
+            {templates ? (
+              <>
+                <SignInButton mode="modal" forceRedirectUrl={path} signUpForceRedirectUrl={path}>
+                  <button className={login}>เข้าสู่ระบบ</button>
+                </SignInButton>
+                <SignUpButton mode="modal" forceRedirectUrl={path} signInForceRedirectUrl={path}>
+                  <button className={signup}>ทดลองใช้ฟรี</button>
+                </SignUpButton>
+              </>
+            ) : (
+              <>
+                <Link href="/login?redirect_url=%2Fstyles" className={login}>เข้าสู่ระบบ</Link>
+                <Link href="/register?redirect_url=%2Fstyles" className={signup}>ทดลองใช้ฟรี</Link>
+              </>
+            )}
           </div>
         </div>
+        <nav aria-label="คลังงานตัดต่อ" className="flex justify-center gap-8 text-sm md:hidden">{catalogs}</nav>
       </header>
 
       <main className="flex-1">{children}</main>

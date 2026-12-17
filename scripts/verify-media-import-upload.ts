@@ -250,7 +250,7 @@ async function main(): Promise<void> {
   const downgraded = await makeUser("u-free", "qa-upload-free@aoacademy.co", "FREE");
 
   // ── A. wiring ────────────────────────────────────────────────────────────────────────────
-  await section("A1) proxy matcher: /api/mcp-uploads/ never runs the proxy (no body clone), everything else still does", async () => {
+  await section("A1) proxy matcher: streaming upload routes skip body cloning, adjacent routes still run the proxy", async () => {
     const proxySource = fs.readFileSync(path.join(ROOT, "src/proxy.ts"), "utf8");
     const matcherBlock = proxySource.match(/matcher:\s*(\[[\s\S]*?\]),\s*\n\s*\};/);
     check("matcher array found in src/proxy.ts", !!matcherBlock);
@@ -262,7 +262,9 @@ async function main(): Promise<void> {
     const matches = getMiddlewareRouteMatcher(getMiddlewareMatchers(matchers, { basePath: "" }));
     const runs = (pathname: string) => matches(pathname, { headers: {} }, {});
     check("proxy does NOT run for /api/mcp-uploads/<token>", !runs("/api/mcp-uploads/heroai_up_abcDEF123_-xyz"));
-    for (const p of ["/api/mcp", "/api/mcp/sse", "/api/videos/upload-avatar", "/api/internal/story-film-media/presenter-upload", "/dashboard", "/", "/api/mcp-uploadsx"]) {
+    const versions = "/api/admin/templates/example/versions";
+    check("version uploads authenticate in the route before streaming", !runs(versions) && !runs(versions + "/"));
+    for (const p of [versions + "/v1", versions + "/v1/download", "/api/templates/example/unlock", "/api/mcp", "/api/mcp/sse", "/api/videos/upload-avatar", "/api/internal/story-film-media/presenter-upload", "/dashboard", "/", "/api/mcp-uploadsx"]) {
       check(`proxy still runs for ${p}`, runs(p));
     }
     check("explicit public-route entry for /api/mcp-uploads(.*)", proxySource.includes(`"/api/mcp-uploads(.*)"`));

@@ -3,9 +3,6 @@ import { notFound } from "next/navigation";
 import { TemplatePreview } from "@/components/templates/TemplatePreview";
 import { teamTemplates } from "@/lib/template-team.server";
 
-export const metadata = { title: "AI Templates · HERO AI", robots: { index: false } };
-export const dynamic = "force-dynamic";
-
 export default async function TeamTemplatesPage() {
   const items = await teamTemplates();
   if (!items) notFound();
@@ -19,8 +16,7 @@ export default async function TeamTemplatesPage() {
         </div>
         <p>ดูตัวอย่างแล้วดาวน์โหลด ZIP ได้โดยไม่หักเครดิต ชุดทดสอบนี้ยังไม่เปิดขาย กรุณาเก็บไฟล์ไว้ภายในทีม</p>
         <p className="text-sm text-muted-foreground">
-          แตกไฟล์ในโฟลเดอร์ใหม่ เปิด README.md แล้วทำตามขั้นตอนสำหรับ Codex บน Mac หรือ Windows
-          · Claude Code ยังอยู่ระหว่างทดสอบ
+          แตกไฟล์ในโฟลเดอร์ใหม่ เปิด README.md แล้วทำตามขั้นตอนสำหรับ Claude Code หรือ Codex บน Mac หรือ Windows
         </p>
       </header>
       {!items.length && <p role="status">ยังไม่มีชุดทดสอบพร้อมให้ดาวน์โหลด</p>}

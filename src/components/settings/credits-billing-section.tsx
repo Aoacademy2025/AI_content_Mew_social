@@ -1,5 +1,6 @@
 "use client";
 
+import { templateStoreEnabled } from "@/lib/ai-template-contract";
 import { useState, useEffect, useCallback } from "react";
 import {
   Coins,
@@ -265,12 +266,13 @@ export function CreditsBillingSection({
           </div>
           <div>
             <p className="text-sm font-bold tracking-tight" style={{ color: "var(--ui-text-primary)" }}>
-              {isFree ? "เครดิตเติมนาทีเรนเดอร์" : "กระเป๋า Hero Credits & เติมเครดิตด่วน"}
+              {isFree ? (templateStoreEnabled ? "เครดิตสำหรับเทมเพลตและนาทีเรนเดอร์" : "เครดิตเติมนาทีเรนเดอร์") : "กระเป๋า Hero Credits & เติมเครดิตด่วน"}
             </p>
             <p className="text-xs" style={{ color: "var(--ui-text-muted)" }}>
+              {templateStoreEnabled && "ปลดล็อก AI Templates หรือ"}
               {isFree
-                ? "ใช้เรนเดอร์เกินโควต้าในอัตรา 2 เครดิต = 1 นาที · เครดิตที่ซื้อไม่หมดอายุ"
-                : "ใช้สร้างรูป AI ประกอบคลิป (2 เครดิต/รูป) หรือเรนเดอร์เกินโควต้านาที · เครดิตที่ซื้อไม่หมดอายุ"}
+                ? "เรนเดอร์เกินโควต้าในอัตรา 2 เครดิต = 1 นาที · เครดิตที่ซื้อไม่หมดอายุ"
+                : "สร้างรูป AI ประกอบคลิป (2 เครดิต/รูป) หรือเรนเดอร์เกินโควต้านาที · เครดิตที่ซื้อไม่หมดอายุ"}
             </p>
           </div>
         </div>
@@ -291,6 +293,9 @@ export function CreditsBillingSection({
         )}
       </div>
 
+      {returnTo?.startsWith("/templates/") && (
+        <p className="text-sm text-foreground">เติมแล้วให้กลับไปตรวจราคาและกดยืนยันอีกครั้ง ระบบจะไม่ปลดล็อกหรือหักเครดิตอัตโนมัติ</p>
+      )}
       {/* Post-Checkout Verification Banner */}
       {checkoutBanner === "confirming" && (
         <div
@@ -607,7 +612,7 @@ export function CreditsBillingSection({
                 </div>
 
                 <p className="text-sm font-bold leading-snug" style={{ color: "var(--ui-text-primary)" }}>
-                  แพ็กเครดิตใช้เติมสำหรับสร้างภาพ AI / เรนเดอร์เสริมเท่านั้น —{" "}
+                  {templateStoreEnabled ? "ใช้ปลดล็อก AI Templates หรือเรนเดอร์เกินโควตาได้" : "ใช้เติมนาทีเรนเดอร์ส่วนเกินได้"}{" "}
                   <span style={{ color: "#D8CCFF" }}>ไม่ปลดล็อกฟีเจอร์แผน PRO</span>
                 </p>
                 <p className="text-xs leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
@@ -660,7 +665,7 @@ export function CreditsBillingSection({
                   ข้อจำกัดบัญชี FREE เมื่อเติมแพ็กเครดิตเดี่ยว
                 </p>
                 <p className="text-[11px] leading-relaxed" style={{ color: "var(--ui-text-muted)" }}>
-                  เครดิตไม่ปลดล็อก Hero AI Image, AutoMix, Avatar หรือเสียงพรีเมียม และไม่เปิดสิทธิ์ Claude/Codex MCP — บนแผน FREE เครดิตจะใช้เติมนาทีเรนเดอร์ส่วนเกินได้เท่านั้น (2 เครดิต = 1 นาที, คลิปยาวไม่เกิน 2 นาที และยังมีลายน้ำ)
+                  เครดิตไม่ปลดล็อก Hero AI Image, AutoMix, Avatar หรือเสียงพรีเมียม และไม่เปิดสิทธิ์ Claude/Codex MCP — บนแผน FREE ใช้{templateStoreEnabled && "รับ ZIP จาก AI Templates หรือ"}เติมนาทีเรนเดอร์ส่วนเกินบนเว็บได้ (2 เครดิต = 1 นาที, คลิปยาวไม่เกิน 2 นาที และยังมีลายน้ำ)
                 </p>
               </div>
 

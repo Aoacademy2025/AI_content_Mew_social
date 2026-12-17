@@ -1,3 +1,4 @@
+import { templateStoreEnabled } from "@/lib/ai-template-contract";
 import Image from "next/image";
 import Link from "next/link";
 import Script from "next/script";
@@ -204,6 +205,10 @@ export default async function Home() {
               ))}
             </div>
 
+            {templateStoreEnabled && <nav aria-label="คลังงานตัดต่อ" className="cta-row flex-wrap">
+              <Link href="/styles" className="btn btn-line">คลังสไตล์ตัดต่อ</Link>
+              <Link href="/templates" className="btn btn-line">AI Templates</Link>
+            </nav>}
             <h3 className="sub-h">คลิปเดียวกัน เปลี่ยนแค่ซับ</h3>
             <p className="lede">4 สไตล์ที่กดเลือกได้ทันที หรือพิมพ์บอก AI ว่า “เปลี่ยนซับเป็นแบบมินิมอล”</p>
             <div className="styles" id="styles">

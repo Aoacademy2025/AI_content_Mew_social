@@ -45,6 +45,14 @@ for (const pathFragment of [
   assert.ok(uploadHeader.includes(pathFragment), `streaming location must cover ${pathFragment}`);
 }
 
+const templateUpload = locationBlock("location ~ ^/api/admin/templates/[^/]+/versions/?$ {");
+assert.match(templateUpload, /client_max_body_size 130M;/);
+assert.match(templateUpload, /proxy_request_buffering off;/);
+assert.match(templateUpload, /proxy_http_version 1\.1;/);
+assert.match(templateUpload, /\.deploy-maintenance/);
+assert.match(templateUpload, /proxy_set_header x-heroai-service-secret "";/);
+assert.match(templateUpload, /proxy_set_header x-heroai-act-as "";/);
+
 const generic = locationBlock("location / {");
 assert.doesNotMatch(generic, /proxy_request_buffering off;/, "request streaming must stay scoped to upload routes");
 

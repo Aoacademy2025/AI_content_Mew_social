@@ -1,3 +1,4 @@
+import { templateStoreEnabled, isTemplateDetailPath } from "./ai-template-contract";
 import type Stripe from "stripe";
 import { PROMPTPAY_WAIT_MESSAGE } from "./pending-checkout";
 
@@ -121,7 +122,9 @@ const ALLOWED_RETURN_PREFIXES = [
  */
 export function sanitizeCreditReturnPath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
+  if (templateStoreEnabled && isTemplateDetailPath(raw)) return raw;
   const trimmed = raw.trim();
+  if (trimmed.startsWith("/templates/")) return null;
   if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
     return null;
   }
@@ -148,6 +151,7 @@ export function returnWorkspaceLabel(returnPath: string | null): string {
   if (returnPath.startsWith("/video-creator")) return "กลับไปสร้างคลิปต่อ";
   if (returnPath.startsWith("/hero-script")) return "กลับไปเขียนสคริปต์ต่อ";
   if (returnPath.startsWith("/ai-studio")) return "กลับไปหน้า AI Studio";
+  if (isTemplateDetailPath(returnPath)) return "กลับไปยืนยัน AI Templates";
   if (returnPath.startsWith("/styles")) return "กลับไปคลังสไตล์ตัดต่อ";
   if (returnPath.startsWith("/brand")) return "กลับไปหน้า Brand";
   if (returnPath.startsWith("/mcp")) return "กลับไปหน้า AI Agent";
@@ -195,7 +199,7 @@ export function buildCreditCheckoutSessionParams(
             name: `HERO Credits — ${pack.credits.toLocaleString()} เครดิต`,
             description:
               input.userPlan === "FREE"
-                ? "ใช้เติมนาทีเรนเดอร์ส่วนเกิน (2 credits/นาที); ไม่ปลดล็อก AI Image, Claude/Codex MCP, Avatar หรือฟีเจอร์แผน PRO"
+                ? (templateStoreEnabled ? "ใช้ปลดล็อก AI Templates หรือ" : "") + "เติมนาทีเรนเดอร์ส่วนเกิน (2 เครดิต/นาที) ไม่ปลดล็อก AI Image, Claude/Codex MCP, Avatar หรือฟีเจอร์แผน PRO"
                 : `สร้างรูป AI ได้ ~${Math.floor(pack.credits / 2).toLocaleString()} รูป หรือเติมนาทีส่วนเกิน · เครดิตที่ซื้อไม่หมดอายุ`,
           },
         },
@@ -255,6 +259,7 @@ export function formatCreditLedgerAction(kind: string, action: string | null | u
   if (kind === "expire") {
     return "เครดิตโปรโมชันหมดอายุ";
   }
+  if (act.startsWith("ai-template:")) return "ปลดล็อก AI Templates";
   if (act.includes(":automix:")) return "สร้างรูป AI (AutoMix B-Roll)";
   if (act.startsWith("ai-image-reservation:broll-window:")) return "สร้างรูป AI เปลี่ยนฉาก B-Roll";
   if (act.startsWith("ai-image-reservation:brand")) return "สร้างตัวอย่างภาพ Brand Look";
