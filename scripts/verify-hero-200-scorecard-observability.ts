@@ -196,8 +196,7 @@ console.log("[2] Scorecard evidence with explicit disabled flags + mixed uploads
       rawId: "prod-mixed-clip",
       audioDurationMs: 12_000,
       renderConfig: {
-        bgmFile: null,
-        bgmVolume: 0.12,
+        bgmVolume: 0,
         headlineHook: null,
         sfxMode: "none",
         subtitleHighlightKeywords: false,
@@ -281,7 +280,7 @@ console.log("[5] Render route persists explicit disabled fields");
     "utf8",
   );
   check("render route persists headlineHook: null when disabled", renderRoute.includes("headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null"));
-  check("render route persists bgmFile ?? null on resolvedShortConfig", renderRoute.includes("safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)))) ?? null"));
+  check("render route persists bgmVolume: 0 when bgmFile is absent/dropped", renderRoute.includes("bgmVolume: resolvedShortBgm ? shortVideoConfig.bgmVolume : 0"));
   check("render route persists explicit sfxMode fallback", renderRoute.includes(': "none"'));
   check("render route persists explicit subtitleHighlightKeywords & subtitleStatCards booleans", renderRoute.includes("subtitleHighlightKeywords: Boolean(subtitleOverlayConfig.subtitleHighlightKeywords)") && renderRoute.includes("subtitleStatCards: Boolean(subtitleOverlayConfig.subtitleStatCards)"));
 }

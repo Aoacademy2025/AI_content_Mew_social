@@ -214,7 +214,7 @@ export interface SubtitleOverlayConfig {
   shotFaceZones?: Array<{ startMs: number; endMs: number; faceBoxes: FaceBox[] }>;
   /** Dual Social Export: also mux a companion `_tiktok-nobgm.mp4` (`-c:v copy`, voice + clip audio + SFX at -14 LUFS, no BGM). */
   dualTikTokExport?: boolean;
-  bgmFile?: string | null;
+  bgmFile?: string;
   bgmVolume?: number;
   /** Optional pre-computed speech spans (ms) for automatic BGM speech ducking on base renders. */
   bgmDuckSegments?: Array<{ startMs: number; endMs: number }>;
@@ -248,7 +248,7 @@ export interface ShortVideoConfig {
   headlineHook?: HeadlineHookConfig | null;
   voiceFile: string;
   voiceVolume: number;
-  bgmFile?: string | null;
+  bgmFile?: string;
   bgmVolume?: number;
   /** Optional pre-computed speech spans (ms) for automatic BGM speech ducking on base renders. */
   bgmDuckSegments?: Array<{ startMs: number; endMs: number }>;

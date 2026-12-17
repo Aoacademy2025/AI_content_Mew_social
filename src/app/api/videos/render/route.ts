@@ -983,10 +983,12 @@ export async function POST(req: Request) {
           fs.existsSync(localPath) && fs.statSync(localPath).size > 1_500,
         probeDurationSec: probeVideoDurationSec,
       });
+      const resolvedShortBgm = await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)));
       resolvedShortConfig = {
         ...shortVideoConfig,
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
-        bgmFile: (await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)))) ?? null,
+        bgmFile: resolvedShortBgm,
+        bgmVolume: resolvedShortBgm ? shortVideoConfig.bgmVolume : 0,
         bgVideos: filledWindows,
         headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
         sfxMode: typeof shortVideoConfig.sfxMode === "string" && shortVideoConfig.sfxMode.trim()
@@ -1050,13 +1052,15 @@ export async function POST(req: Request) {
       }
 
       const shortTotalFrames = Math.max(1, Number(shortVideoConfig.durationInFrames) || Math.round(fps));
+      const resolvedShortBgm = await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)));
       resolvedShortConfig = {
         ...shortVideoConfig,
         ...(Array.isArray(shortVideoConfig.keywordPopups)
           ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps) }
           : {}),
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
-        bgmFile: (await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)))) ?? null,
+        bgmFile: resolvedShortBgm,
+        bgmVolume: resolvedShortBgm ? shortVideoConfig.bgmVolume : 0,
         bgVideos: coverage.segments,
         headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
         sfxMode: typeof shortVideoConfig.sfxMode === "string" && shortVideoConfig.sfxMode.trim()
