@@ -565,34 +565,81 @@ export function parseSshLoanwordStoreEnvelope(stdout: string): LoanwordStore {
   return store;
 }
 
+const SSH_AUDIT_MAX_ATTEMPTS = 3;
+const SSH_AUDIT_RETRY_BASE_MS = 400;
+
+function sleepSyncMs(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Retry transient SSH transport or SQLite lock errors without masking deterministic SQL
+ * rejections (truncated results, blocked tables/columns, syntax/schema errors).
+ */
+export function isRetryableSshAuditError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  if (!msg) return false;
+  if (
+    /incomplete result|OperationalError: no such (column|table)|syntax error|blocked|not allowed/i.test(msg)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function runWithSshAuditRetry<T>(
+  fn: () => T,
+  maxAttempts = SSH_AUDIT_MAX_ATTEMPTS,
+  sleepFn: (ms: number) => void = sleepSyncMs,
+): T {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return fn();
+    } catch (err) {
+      lastError = err;
+      if (attempt >= maxAttempts || !isRetryableSshAuditError(err)) {
+        throw err;
+      }
+      sleepFn(SSH_AUDIT_RETRY_BASE_MS * attempt);
+    }
+  }
+  throw lastError;
+}
+
 function querySshLoanwordStoreReadOnly(sshHost: string): LoanwordStore {
   // Uses dedicated zero-argument `loanword-store` subcommand on `heroai-audit-ro` so
   // `sql-ro` keeps blocking `SiteConfig.value` (which also holds Stripe/provider settings).
-  const result = spawnSync("ssh", [sshHost, "loanword-store"], {
-    encoding: "utf8",
-    timeout: 20_000,
-    maxBuffer: 8 * 1024 * 1024,
+  return runWithSshAuditRetry(() => {
+    const result = spawnSync("ssh", [sshHost, "loanword-store"], {
+      encoding: "utf8",
+      timeout: 20_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error(`ssh ${sshHost} loanword-store exited with ${result.status}: ${result.stderr.trim()}`);
+    }
+    return parseSshLoanwordStoreEnvelope(result.stdout);
   });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`ssh ${sshHost} loanword-store exited with ${result.status}: ${result.stderr.trim()}`);
-  }
-  return parseSshLoanwordStoreEnvelope(result.stdout);
 }
 
 function querySshAuditReadOnly(sshHost: string, sql: string): Record<string, unknown>[] {
   // Uses stdin heredoc equivalent (`ssh heroai-audit-ro sql-ro`) with zero shell interpolation.
-  const result = spawnSync("ssh", [sshHost, "sql-ro"], {
-    input: `${sql}\n`,
-    encoding: "utf8",
-    timeout: 45_000,
-    maxBuffer: 32 * 1024 * 1024,
+  return runWithSshAuditRetry(() => {
+    const result = spawnSync("ssh", [sshHost, "sql-ro"], {
+      input: `${sql}\n`,
+      encoding: "utf8",
+      timeout: 45_000,
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error(`ssh ${sshHost} sql-ro exited with ${result.status}: ${result.stderr.trim()}`);
+    }
+    return parseJsonObjectLines(result.stdout);
   });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`ssh ${sshHost} sql-ro exited with ${result.status}: ${result.stderr.trim()}`);
-  }
-  return parseJsonObjectLines(result.stdout);
 }
 
 // ── Collected Snapshot Assembly ──────────────────────────────────────────────

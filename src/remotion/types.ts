@@ -182,7 +182,7 @@ export interface SubtitleOverlayConfig {
    *  by `buildV2BurnConfig`; subtitles never show in this window because their own timing
    *  never extends past the original (pre-hold) duration. */
   tailHoldFrames?: number;
-  headlineHook?: HeadlineHookConfig;
+  headlineHook?: HeadlineHookConfig | null;
   /** Legacy still-request flag. All bundled compositions now wait for local fonts. */
   awaitWebfonts?: boolean;
   /** Fast subtitle burn (`burn-overlay-compositor.ts`): render only transparent RGBA overlay
@@ -245,7 +245,7 @@ export interface ShortVideoConfig {
   /** EP5 #11 project default for every window without its own `transition`. Absent = "dissolve". */
   brollTransition?: BrollTransition;
   keywordPopups: KeywordPopupItem[];
-  headlineHook?: HeadlineHookConfig;
+  headlineHook?: HeadlineHookConfig | null;
   voiceFile: string;
   voiceVolume: number;
   bgmFile?: string;

@@ -983,12 +983,17 @@ export async function POST(req: Request) {
           fs.existsSync(localPath) && fs.statSync(localPath).size > 1_500,
         probeDurationSec: probeVideoDurationSec,
       });
+      const resolvedShortBgm = await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)));
       resolvedShortConfig = {
         ...shortVideoConfig,
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
-        bgmFile: await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile))),
+        bgmFile: resolvedShortBgm,
+        bgmVolume: resolvedShortBgm ? shortVideoConfig.bgmVolume : 0,
         bgVideos: filledWindows,
-        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : undefined,
+        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
+        sfxMode: typeof shortVideoConfig.sfxMode === "string" && shortVideoConfig.sfxMode.trim()
+          ? shortVideoConfig.sfxMode
+          : "none",
       };
       if (resolvedShortConfig.voiceFile) assertExistingAsset(resolvedShortConfig.voiceFile, "voice");
       console.log(`[render] brand background — ${resolvedShortConfig.bgVideos?.length ?? 0} customer-filled b-roll segment(s)`);
@@ -1047,15 +1052,20 @@ export async function POST(req: Request) {
       }
 
       const shortTotalFrames = Math.max(1, Number(shortVideoConfig.durationInFrames) || Math.round(fps));
+      const resolvedShortBgm = await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile)));
       resolvedShortConfig = {
         ...shortVideoConfig,
         ...(Array.isArray(shortVideoConfig.keywordPopups)
           ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps) }
           : {}),
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
-        bgmFile: await safeBgmOrDrop(toAbsolute(resolveStockUrl(shortVideoConfig.bgmFile))),
+        bgmFile: resolvedShortBgm,
+        bgmVolume: resolvedShortBgm ? shortVideoConfig.bgmVolume : 0,
         bgVideos: coverage.segments,
-        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : undefined,
+        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
+        sfxMode: typeof shortVideoConfig.sfxMode === "string" && shortVideoConfig.sfxMode.trim()
+          ? shortVideoConfig.sfxMode
+          : "none",
       };
       if (resolvedShortConfig.voiceFile) assertExistingAsset(resolvedShortConfig.voiceFile, "voice");
       // bgm: safeBgmOrDrop already removed any unplayable value — never throws on music
@@ -1145,7 +1155,9 @@ export async function POST(req: Request) {
         videoUrl: resolvedUrl,
         bgmFile: resolvedBgm,
         audioMix: resolvedAudioMix,
-        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : undefined,
+        headlineHook: normalizedHeadlineHook?.enabled ? normalizedHeadlineHook : null,
+        subtitleHighlightKeywords: Boolean(subtitleOverlayConfig.subtitleHighlightKeywords),
+        subtitleStatCards: Boolean(subtitleOverlayConfig.subtitleStatCards),
         ...(normalizedLogoOverlay
           ? {
               logoOverlay: {
