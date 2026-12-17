@@ -2,7 +2,7 @@
 // could not keep rendering because plan minutes and managed-AI meters were not
 // settled as one coherent paid job.
 //
-// Run: npx tsx scripts/verify-free-credit-policy.ts
+// Run: node --import ./scripts/register-server-only-node.mjs --import tsx scripts/verify-free-credit-policy.ts
 
 // Self-contained: uses a throwaway SQLite database and the real Prisma schema.
 import { execSync } from "node:child_process";
@@ -38,7 +38,8 @@ async function main() {
   const { reserveMinutesOrCredits } = await import("../src/lib/minute-credits");
   const { syncUserEntitlement } = await import("../src/lib/entitlements");
 
-  const now = new Date("2026-08-15T06:00:00.000Z");
+  // reserveMinutesOrCredits uses the current billing period. Keep the fixture in that period.
+  const now = new Date();
 
   // Exact billing policy approved for FREE + purchased credits:
   // use the final included minute first, then charge only the one-minute overflow.

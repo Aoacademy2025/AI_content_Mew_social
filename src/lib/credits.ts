@@ -387,6 +387,7 @@ export async function spendCreditsInTransaction(
   amount: number,
   action: string,
   now: Date = new Date(),
+  scope?: { includeMonthly: boolean; ledgerId: string },
 ): Promise<CreditSpendResult> {
   if (amount <= 0) throw new Error("spendCredits: amount must be positive");
   await materializeExpiredPromotionalCredits(tx, userId, now);
@@ -401,7 +402,10 @@ export async function spendCreditsInTransaction(
     select: { id: true, remainingAmount: true, expiresAt: true },
   });
   const promotional = promoGrants.reduce((sum, grant) => sum + grant.remainingAmount, 0);
-  const total = row.granted + promotional + row.purchased;
+  // A scoped purchase can exclude a stale monthly balance without destroying it
+  // or changing the behavior of existing render and generation reservations.
+  const granted = scope?.includeMonthly === false ? 0 : row.granted;
+  const total = granted + promotional + row.purchased;
   if (total < amount) return { ok: false, reason: "insufficient", balanceAfter: total };
 
   const monthlyExpiry = row.grantedResetAt
@@ -410,8 +414,8 @@ export async function spendCreditsInTransaction(
   const expiringBuckets: Array<
     | { kind: "monthly"; amount: number; expiresAt: Date; id: string }
     | { kind: "promo"; amount: number; expiresAt: Date; id: string }
-  > = row.granted > 0
-    ? [{ kind: "monthly", amount: row.granted, expiresAt: monthlyExpiry, id: "monthly" }]
+  > = granted > 0
+    ? [{ kind: "monthly", amount: granted, expiresAt: monthlyExpiry, id: "monthly" }]
     : [];
   expiringBuckets.push(...promoGrants.map((grant) => ({
     kind: "promo" as const,
@@ -462,7 +466,7 @@ export async function spendCreditsInTransaction(
   }
   const balanceAfter = total - amount;
   await tx.creditLedger.create({
-    data: { userId, delta: -amount, kind: "spend", action, balanceAfter, createdAt: now },
+    data: { id: scope?.ledgerId, userId, delta: -amount, kind: "spend", action, balanceAfter, createdAt: now },
   });
   return {
     ok: true,
@@ -612,7 +616,8 @@ export async function refundCredits(
 export async function resetMonthlyGranted(
   userId: string,
   plan: string,
-  guard?: { priorResetAt: Date | null }
+  guard?: { priorResetAt: Date | null },
+  transaction?: { tx: Prisma.TransactionClient; now: Date },
 ): Promise<void> {
   const newGranted = MONTHLY_GRANT[plan] ?? 0;
 
@@ -626,57 +631,65 @@ export async function resetMonthlyGranted(
   //      lock (eliminating the 4 sequential interactive-callback round-trips where concurrent
   //      standalone writes could sleep engine Tokio worker threads in `sqlite3_busy_handler`
   //      and stall the callback for 20 s `socket_timeout` or 30 s `tx timeout`).
-  await withPrismaOperation("credits.resetMonthlyGranted", () =>
-    withTransientSqliteRetry(async () => {
-      const wallNow = new Date();
-      const now =
-        guard?.priorResetAt && wallNow.getTime() <= guard.priorResetAt.getTime()
-          ? new Date(guard.priorResetAt.getTime() + 1)
-          : wallNow;
-      const ledgerId = `cmreset_${randomUUID().replace(/-/g, "")}`;
-      const action = `monthly-reset:${plan}`;
-      const guardCondition =
-        guard === undefined
-          ? Prisma.sql`1 = 1`
-          : guard.priorResetAt === null
-            ? Prisma.sql`"grantedResetAt" IS NULL`
-            : Prisma.sql`"grantedResetAt" = ${guard.priorResetAt}`;
+  function statements(db: Prisma.TransactionClient) {
+    const wallNow = transaction?.now ?? new Date();
+    const now =
+      guard?.priorResetAt && wallNow.getTime() <= guard.priorResetAt.getTime()
+        ? new Date(guard.priorResetAt.getTime() + 1)
+        : wallNow;
+    const ledgerId = `cmreset_${randomUUID().replace(/-/g, "")}`;
+    const action = `monthly-reset:${plan}`;
+    const guardCondition =
+      guard === undefined
+        ? Prisma.sql`1 = 1`
+        : guard.priorResetAt === null
+          ? Prisma.sql`"grantedResetAt" IS NULL`
+          : Prisma.sql`"grantedResetAt" = ${guard.priorResetAt}`;
 
-      await prisma.$transaction([
-        prisma.$executeRaw(Prisma.sql`
-          INSERT OR IGNORE INTO "CreditBalance" ("userId", "granted", "purchased", "grantedResetAt", "updatedAt")
-          VALUES (${userId}, 0, 0, NULL, ${now})
-        `),
-        prisma.$executeRaw(Prisma.sql`
-          INSERT INTO "CreditLedger" ("id", "userId", "delta", "kind", "action", "balanceAfter", "createdAt")
-          SELECT
-            ${ledgerId},
-            "cb"."userId",
-            ${newGranted} - "cb"."granted",
-            'grant',
-            ${action},
-            ${newGranted} + "cb"."purchased" + COALESCE((
-              SELECT SUM("pg"."remainingAmount")
-              FROM "PromotionalCreditGrant" AS "pg"
-              WHERE "pg"."userId" = ${userId}
-                AND "pg"."expiresAt" > ${now}
-                AND "pg"."remainingAmount" > 0
-            ), 0),
-            ${now}
-          FROM "CreditBalance" AS "cb"
-          WHERE "cb"."userId" = ${userId}
-            AND (${guardCondition})
-        `),
-        prisma.$executeRaw(Prisma.sql`
-          UPDATE "CreditBalance"
-          SET "granted" = ${newGranted},
-              "grantedResetAt" = ${now},
-              "updatedAt" = ${now}
-          WHERE "userId" = ${userId}
-            AND (${guardCondition})
-        `),
-      ]);
-    }),
+    return [
+      db.$executeRaw(Prisma.sql`
+        INSERT OR IGNORE INTO "CreditBalance" ("userId", "granted", "purchased", "grantedResetAt", "updatedAt")
+        VALUES (${userId}, 0, 0, NULL, ${now})
+      `),
+      db.$executeRaw(Prisma.sql`
+        INSERT INTO "CreditLedger" ("id", "userId", "delta", "kind", "action", "balanceAfter", "createdAt")
+        SELECT
+          ${ledgerId},
+          "cb"."userId",
+          ${newGranted} - "cb"."granted",
+          'grant',
+          ${action},
+          ${newGranted} + "cb"."purchased" + COALESCE((
+            SELECT SUM("pg"."remainingAmount")
+            FROM "PromotionalCreditGrant" AS "pg"
+            WHERE "pg"."userId" = ${userId}
+              AND "pg"."expiresAt" > ${now}
+              AND "pg"."remainingAmount" > 0
+          ), 0),
+          ${now}
+        FROM "CreditBalance" AS "cb"
+        WHERE "cb"."userId" = ${userId}
+          AND (${guardCondition})
+      `),
+      db.$executeRaw(Prisma.sql`
+        UPDATE "CreditBalance"
+        SET "granted" = ${newGranted},
+            "grantedResetAt" = ${now},
+            "updatedAt" = ${now}
+        WHERE "userId" = ${userId}
+          AND (${guardCondition})
+      `),
+    ];
+  }
+
+  // An existing interactive transaction owns the writer lock and the rollback.
+  // Outside it preserve HERO-91's single batch and retry policy.
+  if (transaction) {
+    for (const query of statements(transaction.tx)) await query;
+    return;
+  }
+  await withPrismaOperation("credits.resetMonthlyGranted", () =>
+    withTransientSqliteRetry(async () => { await prisma.$transaction(statements(prisma)); }),
   );
 }
 
@@ -698,17 +711,24 @@ const inFlightMonthlyGrants = new Map<string, Promise<void>>();
  *
  * Idempotent: safe to call multiple times per request.
  */
-export async function ensureMonthlyGrant(userId: string): Promise<void> {
+export async function ensureMonthlyGrant(
+  userId: string,
+  context?: { tx: Prisma.TransactionClient; now: Date } | string,
+): Promise<void> {
   if (process.env.CREDITS_LIVE !== "1") return;
 
-  const existing = inFlightMonthlyGrants.get(userId);
+  // Legacy callers can pass a plan string. Only the database decides eligibility.
+  const transaction = typeof context === "string" ? undefined : context;
+  // A transaction cannot await a different writer while holding the SQLite lock.
+  const existing = !transaction && inFlightMonthlyGrants.get(userId);
   if (existing) {
     await existing;
     return;
   }
 
+  const db = transaction?.tx ?? prisma;
   const run = (async () => {
-    const user = await prisma.user.findUnique({
+    const user = await db.user.findUnique({
       where: { id: userId },
       select: { plan: true, trialEndsAt: true },
     });
@@ -717,13 +737,13 @@ export async function ensureMonthlyGrant(userId: string): Promise<void> {
     // Trial users carry plan=PRO but credits are a PAID benefit (closes the trial-farm
     // hole). ensureMonthlyGrant is also called from /api/credits/balance for ANY user,
     // so guard here, not just on the paid webhook path.
-    if (user.trialEndsAt && user.trialEndsAt.getTime() > Date.now()) return;
+    if (user.trialEndsAt && user.trialEndsAt.getTime() > (transaction?.now.getTime() ?? Date.now())) return;
 
     const allowance = MONTHLY_GRANT[user.plan] ?? 0;
     if (allowance <= 0) return; // FREE or unknown plan — no allowance
 
-    const balance = await prisma.creditBalance.findUnique({ where: { userId } });
-    const now = Date.now();
+    const balance = await db.creditBalance.findUnique({ where: { userId } });
+    const now = transaction?.now.getTime() ?? Date.now();
     const windowMs = USAGE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
 
     const withinWindow =
@@ -736,9 +756,10 @@ export async function ensureMonthlyGrant(userId: string): Promise<void> {
     // MON-7: guard the reset with the grantedResetAt value we just observed, so a concurrent GET
     // racing this same expired-window decision can't ALSO write a monthly-reset ledger row — see
     // resetMonthlyGranted's guarded branch.
-    await resetMonthlyGranted(userId, user.plan, { priorResetAt: balance?.grantedResetAt ?? null });
+    await resetMonthlyGranted(userId, user.plan, { priorResetAt: balance?.grantedResetAt ?? null }, transaction);
   })();
 
+  if (transaction) return run;
   inFlightMonthlyGrants.set(userId, run);
   try {
     await run;

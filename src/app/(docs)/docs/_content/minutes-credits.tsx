@@ -1,4 +1,5 @@
 // อ้างอิงค่าจริงอัตโนมัติจาก src/lib/credit-packs.ts และ src/lib/credit-costs.ts เพื่อไม่ให้ตัวเลขคู่มือคลาดเคลื่อนจากระบบ
+import { templateStoreEnabled } from "@/lib/ai-template-contract";
 import Link from "next/link";
 import { Clock, Coins, Wallet, QrCode, ArrowRight } from "lucide-react";
 import type { DocMeta } from "./types";
@@ -13,7 +14,7 @@ export const meta: DocMeta = {
   order: 60,
   keywords: [
     "นาที", "เครดิต", "credit", "minute", "plan", "แผน", "pro", "business", "free",
-    "pricing", "โควตา", "overflow", "promptpay", "พร้อมเพย์", "เติมเครดิต", "รูป ai",
+    "pricing", "โควตา", "overflow", "promptpay", "พร้อมเพย์", "เติมเครดิต", "รูป ai", ...(templateStoreEnabled ? ["AI Templates", "ZIP", "เทมเพลต"] : []),
   ],
   summary: "เข้าใจความต่างระหว่างโควตานาทีกับ Hero Credits, อัตราการใช้เครดิตสร้างรูป AI และวิธีสแกนเติมเครดิตผ่าน PromptPay QR / บัตร",
 };
@@ -32,8 +33,8 @@ export default function MinutesCreditsDoc() {
             </ul>
           </FeatureCard>
 
-          <FeatureCard badge="ใช้สร้างรูป AI & เติมส่วนเกิน" title="2. Hero Credits (กระเป๋าเครดิต)">
-            คือแต้มสำหรับสั่งงาน AI พิเศษ เช่น <strong>วาดภาพประกอบ AI</strong> หรือ <strong>เรนเดอร์เกินโควตานาที</strong>:
+          <FeatureCard badge={templateStoreEnabled ? "เทมเพลต รูป AI และนาทีส่วนเกิน" : "รูป AI และนาทีส่วนเกิน"} title="2. Hero Credits (กระเป๋าเครดิต)">
+            {templateStoreEnabled && "ใช้ปลดล็อก AI Templates ได้ทุกแผน และ"}ใช้ตามสิทธิ์ของบัญชี เช่น <strong>วาดภาพประกอบ AI</strong> หรือ <strong>เรนเดอร์เกินโควตานาที</strong>:
             <ul className="mt-1.5 space-y-1">
               <li>• <strong>FREE:</strong> แถม {MONTHLY_GRANT.FREE} เครดิต/เดือน</li>
               <li>• <strong>PRO:</strong> แถมฟรี <strong>{MONTHLY_GRANT.PRO} เครดิต/เดือน</strong></li>
@@ -81,6 +82,25 @@ export default function MinutesCreditsDoc() {
         </Tips>
       </Section>
 
+      {templateStoreEnabled && <Section title="AI Templates · ปลดล็อก ZIP ครั้งเดียว" icon={<Wallet className="h-4 w-4" />}>
+        <p>ทุกคนดูคลิปตัวอย่างใน <Link className="underline" href="/templates">AI Templates</Link> ได้โดยไม่ต้องเข้าสู่ระบบ
+          เมื่อต้องการดาวน์โหลด ให้เข้าสู่ระบบด้วยบัญชี HERO ทุกแผนรวม FREE ใช้เครดิตที่ยังใช้ได้จากยอดรายเดือน โปรโมชัน และยอดที่เติมเอง</p>
+        <p>ราคาเปิดตัวต่อชุด Free 0 · Basic 20 · Premium 30 · Signature 50 · Masterpiece 100 เครดิต
+          ตรวจราคาปัจจุบัน รุ่น และยอดก่อนและหลังที่หน้ารายละเอียด แล้วกดยืนยัน หากยอดไม่พอ ให้เติมเครดิตและกลับมายืนยันอีกครั้ง
+          การเติมเงิน เปิดหน้า หรือรีเฟรชไม่ทำให้เสียเครดิตค่าปลดล็อก</p>
+        <p>เปิด <Link className="underline" href="/my-templates">My Templates</Link> เพื่อดาวน์โหลดรุ่นเดิมหรือรับอัปเดตชุดเดิมฟรี
+          ใช้ซ้ำได้ตลอดแม้หมดสมาชิกหรือปิดขาย หากรุ่นใดมีปัญหา ทีมอาจระงับไฟล์นั้นชั่วคราวโดยยังเก็บสิทธิ์ไว้
+          หากดาวน์โหลดสะดุด ให้ลองใหม่ฟรี หรือแจ้งทีมผ่านลิงก์ใน My Templates พร้อมชื่อชุดและรุ่น</p>
+        <p>แตก ZIP แล้วทำตาม README ภาษาไทยบน macOS หรือ Windows เตรียม Node.js, Chrome และ FFmpeg พร้อม ffprobe
+          เปิดโฟลเดอร์ด้วย Claude Code หรือ Codex ใช้บัญชีของคุณและคำสั่งตัวอย่างในคู่มือ ผู้ให้บริการ AI อาจคิดค่าบริการแยก
+          ใช้สื่อของคุณเองได้โดยไม่ต้องเชื่อม HERO MCP เรนเดอร์ MP4 แนวตั้ง 1080 × 1920 ในเครื่องโดยไม่มีลายน้ำ HERO และไม่ใช้โควตานาทีบนเว็บ</p>
+        <p>เฉพาะชุด 02 และ 07 มีทางเลือกเริ่มจากหัวข้อเพื่อสร้างคลิปฐานผ่าน HERO MCP
+          ต้องมีสิทธิ์อยู่แล้วและอนุญาตส่งบทก่อน ตรวจนาที เครดิตสูงสุด และค่าใช้จ่ายภายนอกก่อนยืนยันสร้างแต่ละครั้ง
+          ไม่มีการคิดค่าสร้างสื่อตอนปลดล็อก ZIP</p>
+        <p>ทำคลิปสร้างรายได้และรับงานลูกค้าได้ ห้ามแจกหรือขายต่อไฟล์ต้นฉบับของ HERO
+          โปรดทำตามสัญญาอนุญาตของส่วนประกอบแต่ละรายการ</p>
+      </Section>}
+
       <Section title="แพ็กเติมเครดิต (จ่ายรายครั้ง ไม่ผูกตัดอัตโนมัติ · ไม่หมดอายุ)" icon={<Coins className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
         <p>เมื่อเครดิตรายเดือนหมดกลางเดือน คุณสามารถสแกน <strong>PromptPay QR</strong> หรือชำระด้วยบัตรเพื่อเติมเครดิตสะสมเพิ่มได้ทันที โดยเครดิตที่ซื้อจะ<strong>ไม่มีวันหมดอายุ</strong>:</p>
 
@@ -114,14 +134,16 @@ export default function MinutesCreditsDoc() {
                 ได้ {pack.credits.toLocaleString()} เครดิต ({pack.bahtPerCreditLabel}/cr)
               </p>
               <p className="text-[11.5px]" style={{ color: "var(--ui-text-muted)" }}>
-                สร้างรูป AI ได้ {pack.aiImages.toLocaleString()} รูป (~{pack.estimatedClipsLabel})
+                เมื่อมีสิทธิ์สร้างรูป AI ได้ {pack.aiImages.toLocaleString()} รูป (~{pack.estimatedClipsLabel})
               </p>
             </div>
           ))}
         </div>
 
         <Callout kind="warn">
-          <strong>ข้อควรรู้สำหรับบัญชี FREE:</strong> เครดิตเป็นแต้มชำระค่าปริมาณงาน ไม่ใช่การอัปเกรดแพ็กเกจ (บนแผน FREE เครดิตใช้เติมนาทีเรนเดอร์ส่วนเกินได้เท่านั้น ไม่ปลดล็อกรูป AI, AutoMix, Hero Script หรือลบลายน้ำ) — หากต้องการสร้างรูป AI และลบลายน้ำ แนะนำอัปเกรดเป็น <strong>PRO</strong> จะคุ้มค่ากว่ามากครับ
+          <strong>บัญชี FREE</strong> ใช้เครดิต{templateStoreEnabled && "ปลดล็อก ZIP ใน AI Templates และ"}เติมนาทีเรนเดอร์ส่วนเกินบนเว็บได้
+          การเติมเครดิต{templateStoreEnabled && "หรือปลดล็อก ZIP"} ไม่เพิ่มสิทธิ์ PRO, HERO MCP, รูป AI, AutoMix, Avatar, Hero Script หรือเสียงพรีเมียม
+          คลิปที่เรนเดอร์บนเว็บด้วยแผน FREE ยังคงมีลายน้ำและยาวได้ไม่เกิน 2 นาที
         </Callout>
       </Section>
 

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 async function verify() {
+  delete process.env.NEXT_PUBLIC_AI_TEMPLATE_STORE;
   const root = mkdtempSync(join(tmpdir(), "template-team-"));
   process.env.AI_TEMPLATE_STORAGE_DIR = root;
   process.env.DATABASE_URL = "file:" + join(root, "test.db");
@@ -27,7 +28,10 @@ async function verify() {
   const { prisma } = await import("@/lib/prisma");
   try {
     const { teamTemplates, templateTeamRole } = await import("@/lib/template-team.server");
-    const { GET } = await import("@/app/api/templates/[versionId]/[asset]/route");
+    const { GET: download } = await import("@/app/api/templates/[slug]/download/route");
+    const { GET: preview } = await import("@/app/api/templates/[slug]/preview/route");
+    const { POST: unlock } = await import("@/app/api/templates/[slug]/unlock/route");
+    const { createOrLaunch, versionAction } = await import("@/lib/ai-template-admin.server");
     const sha = (s: string) => createHash("sha256").update(s).digest("hex");
     const zipKey = sha("zip") + ".zip", previewKey = sha("preview") + ".mp4";
     writeFileSync(join(root, zipKey), "zip");
@@ -38,8 +42,8 @@ async function verify() {
       versions: { create: { id: "v1", version: "1.0.0", zipKey, previewKey, zipBytes: 3,
         previewBytes: 7, zipSha256: sha("zip"), previewSha256: sha("preview") } },
     } });
-    const file = (asset = "download", versionId = "v1", headers = {}) =>
-      GET(new Request("https://example.test/", { headers }), { params: Promise.resolve({ versionId, asset }) });
+    const file = (asset = "download", slug = "v1", headers = {}) =>
+      (asset === "preview" ? preview : download)(new Request("https://example.test/", { headers }), { params: Promise.resolve({ slug }) });
     const denied = async () => {
       assert.equal(await templateTeamRole(), null);
       assert.equal(await teamTemplates(), null);
@@ -60,7 +64,14 @@ async function verify() {
     service = false;
     assert.equal(await templateTeamRole(), "USER");
     assert.equal((await teamTemplates())?.length, 1);
-    assert.equal((await file("unlock")).status, 404);
+    const post = (body: object) => new Request("https://example.test/", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: "https://example.test" }, body: JSON.stringify(body),
+    });
+    for (const expectedPrice of [0, 100]) {
+      const res = await unlock(post({ versionId: "v1", expectedPrice }), { params: Promise.resolve({ slug: "demo" }) });
+      assert.equal(res.status, 404);
+      assert.equal((await res.json()).error, "not_available");
+    }
     assert.equal((await file("download", "unknown")).status, 404);
     const zip = await file();
     assert.equal(zip.headers.get("cache-control"), "private, no-store");
@@ -70,6 +81,12 @@ async function verify() {
     assert.equal(await mp4.text(), "pre");
     await update({ role: "ADMIN", email: "admin@example.test" });
     assert.equal(await templateTeamRole(), "ADMIN");
+    const admin = { id: user.id, clerkId: userId };
+    const pin = { versionId: "v1", zipSha256: sha("zip"), previewSha256: sha("preview") };
+    const items = Array.from({ length: 10 }, (_, i) => ({ ...pin, launchNumber: i + 1 }));
+    await assert.rejects(createOrLaunch(post({ action: "launch", items }), admin), { status: 403 });
+    await assert.rejects(versionAction(post({ ...pin, action: "publish", expectedPrice: 100 }), admin, item.id, "v1"), { status: 403 });
+    assert.equal(await prisma.aiTemplateLaunchItem.count(), 0);
     await update({ suspended: true });
     await denied();
     await update({ suspended: false });
