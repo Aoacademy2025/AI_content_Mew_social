@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Download, FileArchive, FolderOpen } from "lucide-react";
+import { ArrowRight, BookOpen, Download, FileArchive, FolderOpen } from "lucide-react";
 import type { getMyTemplates } from "@/lib/ai-templates.server";
 
 type Items = Awaited<ReturnType<typeof getMyTemplates>>;
@@ -57,7 +57,7 @@ function TemplateItem({ item }: { item: Items[number] }) {
               ? "bg-primary text-primary-foreground hover:bg-primary/90"
               : "border border-border hover:bg-muted"}`}
           >
-            <Download aria-hidden className="size-4" />
+            <Download aria-hidden className="size-4 shrink-0" />
             ดาวน์โหลด ZIP · {fileSize(v.zipBytes)}
           </a>
         </div>
@@ -74,16 +74,46 @@ export function MyTemplates({ items }: { items: Items }) {
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">My Templates</h1>
           <p className="mt-1 text-sm text-muted-foreground">ดาวน์โหลดซ้ำและรับอัปเดตฟรี แม้เปลี่ยนแพ็กเกจหรือหมดสมาชิก</p>
         </div>
-        <Link href="/templates" className={`${focus} inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-medium hover:bg-muted`}>
-          ดู AI Templates <ArrowRight aria-hidden className="size-4" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/docs/ai-templates" className={`${focus} inline-flex min-h-11 items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-4 text-sm font-medium hover:bg-primary/20`}>
+            <BookOpen aria-hidden className="size-4 shrink-0 text-primary" /> วิธีใช้งาน ZIP
+          </Link>
+          <Link href="/templates" className={`${focus} inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-medium hover:bg-muted`}>
+            ดู AI Templates <ArrowRight aria-hidden className="size-4 shrink-0" />
+          </Link>
+        </div>
       </header>
+
+      {items.length > 0 && (
+        <section
+          aria-label="ขั้นตอนหลังดาวน์โหลดไฟล์ ZIP"
+          className="rounded-2xl border border-primary/30 bg-card p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold">โหลด ZIP เสร็จแล้ว ทำต่อยังไงใน 3 ขั้น?</h2>
+            <Link href="/docs/ai-templates" className={`${focus} inline-flex min-h-11 items-center text-xs font-semibold text-primary underline underline-offset-4`}>
+              ดูคู่มือเต็มพร้อมคำสั่งตัวอย่าง →
+            </Link>
+          </div>
+          <ol className="mt-2.5 grid gap-2 text-xs leading-relaxed text-muted-foreground sm:grid-cols-3">
+            <li><strong className="text-foreground">1. แตกไฟล์ ZIP ก่อน:</strong> ดับเบิลคลิก (Mac) หรือ Extract All (Windows) ให้เป็นโฟลเดอร์ปกติ</li>
+            <li><strong className="text-foreground">2. เปิดในแท็บ Code:</strong> เลือกโฟลเดอร์ใน Claude Desktop (แท็บ Code) หรือ Codex Desktop — <em>อย่าลาก ZIP เข้าแท็บ Chat ปกติ</em></li>
+            <li><strong className="text-foreground">3. พิมพ์สั่งภาษาไทย:</strong> พิมพ์ว่า “ช่วยอ่าน README แล้วลองเรนเดอร์คลิปตัวอย่างให้ดูหน่อย”</li>
+          </ol>
+        </section>
+      )}
 
       {items.length ? items.map(item => <TemplateItem key={item.template.slug} item={item} />) : (
         <div className="rounded-2xl border border-dashed border-border px-4 py-14 text-center">
           <FolderOpen className="mx-auto mb-4 size-10 text-primary" aria-hidden />
           <h2 className="font-semibold">ยังไม่มีเทมเพลตในคลัง</h2>
           <p className="mt-1 text-sm text-muted-foreground">เลือกเทมเพลตจาก AI Templates แล้วกดรับฟรีหรือปลดล็อก ชุดที่เลือกจะมาอยู่ที่นี่</p>
+          <Link
+            href="/templates?free=1"
+            className={`${focus} mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground hover:bg-primary/90`}
+          >
+            ดูชุดฟรีใน AI Templates <ArrowRight aria-hidden className="size-4 shrink-0" />
+          </Link>
         </div>
       )}
 

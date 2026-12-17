@@ -3,6 +3,7 @@ import * as gettingStarted from "./getting-started";
 import * as brandKit from "./brand-kit";
 import * as heroScript from "./hero-script";
 import * as styleCommunity from "./style-community";
+import * as aiTemplates from "./ai-templates";
 import * as createVideo from "./create-video";
 import * as subtitles from "./subtitles";
 import * as avatar from "./avatar";
@@ -17,6 +18,7 @@ const modules = [
   brandKit,
   heroScript,
   styleCommunity,
+  aiTemplates,
   createVideo,
   subtitles,
   avatar,
