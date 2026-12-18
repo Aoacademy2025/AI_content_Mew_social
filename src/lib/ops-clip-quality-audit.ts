@@ -1420,6 +1420,11 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     const isTimelineAligned = seg.timelineAligned === true;
     const isMotionSegment =
       provider === "motion" || src.startsWith("motion://") || asRecord(seg.motionTemplate) !== null;
+    // Live rendered procedural Motion B-Roll beats carry `provider === "motion"` or a normalized
+    // `motionTemplate` config and have no stock-ranker `relevanceScore`. Bare `motion://fixture`
+    // placeholders without either field stay strict so synthetic missing-relevance fixtures fail.
+    const isLiveProceduralMotion =
+      isMotionSegment && (provider === "motion" || asRecord(seg.motionTemplate) !== null);
 
     if (isMotionSegment) {
       hasMotionBroll = true;
@@ -1427,7 +1432,24 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
 
     const isCustomerUploadedBroll = provider === "upload" || src.includes("broll-upload-");
     const isAiGeneratedBroll = provider === "runpod" || provider === "kie-ai";
-    const relevanceApplicable = !isTimelineAligned && !isCustomerUploadedBroll && !isAiGeneratedBroll;
+    const selectionReason = typeof seg.selectionReason === "string" ? seg.selectionReason : "";
+    // Auto Mix Ken Burns photo fallbacks (Unsplash 3B / Wikimedia 4B / Flickr 5B / NASA 6B /
+    // Met 7B / Pexels Photo 8B / Pixabay Photo 9B) bypass the stock-video lexical/vision ranker,
+    // so they never receive a stock-video `relevanceScore`.
+    const isPhotoFallbackBroll =
+      selectionReason.startsWith("auto-mix-photo:")
+      || provider === "unsplash"
+      || provider === "wikimedia"
+      || provider === "flickr"
+      || provider === "nasa"
+      || provider === "met"
+      || /[/_-][3-9]00000\d{4}\.mp4(?:[?#]|$)/i.test(src);
+    const relevanceApplicable =
+      !isTimelineAligned
+      && !isCustomerUploadedBroll
+      && !isAiGeneratedBroll
+      && !isLiveProceduralMotion
+      && !isPhotoFallbackBroll;
 
     // 4a. Low relevanceScore (applies to stock search segments; customer uploads, timeline-aligned
     //     presenter cutaways, and prompt-generated AI stills have no stock ranker score)
@@ -1448,14 +1470,15 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
     }
 
     // 4b. Repeated asset URLs/IDs (skip timelineAligned presenter cutaways, procedural
-    //     motion:// beats which render unique per-beat content, and non-overlapping clipOffset
-    //     slices of the same multi-second footage).
+    //     motion:// beats which render unique per-beat content, customer-uploaded B-roll
+    //     which the user intentionally assigns across external windows, and non-overlapping
+    //     clipOffset slices of the same multi-second footage).
     const startSec = toFiniteNumber(seg.start);
     const endSec = toFiniteNumber(seg.end);
     brollStructureKnown &&= src.trim().length > 0 && startSec !== null && startSec >= 0
       && endSec !== null && endSec > startSec;
     const segDurSec = startSec !== null && endSec !== null && endSec > startSec ? endSec - startSec : 0;
-    if (!isTimelineAligned && !isMotionSegment && src) {
+    if (!isTimelineAligned && !isMotionSegment && !isCustomerUploadedBroll && src) {
       const assetKey = normalizeBrollAssetKey(src);
       if (assetKey) {
         const clipOffset = Math.max(0, toFiniteNumber(seg.clipOffset) ?? 0);

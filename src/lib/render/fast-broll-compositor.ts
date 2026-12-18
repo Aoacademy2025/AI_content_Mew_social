@@ -112,6 +112,44 @@ const SEGMENT_X264_ARGS = [
   "30000",
 ] as const;
 
+/**
+ * HERO-201: Faster, higher-fidelity temporary x264 settings for intermediate multi-batch
+ * `xfade-batch-*.mp4` files that are immediately re-encoded by the final stitch pass at
+ * `SEGMENT_X264_ARGS` (`-preset superfast -crf 18`).
+ */
+export const INTERMEDIATE_XFADE_X264_ARGS = [
+  "-c:v",
+  "libx264",
+  "-preset",
+  "ultrafast",
+  "-crf",
+  "16",
+  "-profile:v",
+  "high",
+  "-level",
+  "4.1",
+  "-bf",
+  "0",
+  "-g",
+  "30",
+  "-keyint_min",
+  "30",
+  "-pix_fmt",
+  "yuv420p",
+  "-color_range",
+  "tv",
+  "-colorspace",
+  "bt709",
+  "-color_primaries",
+  "bt709",
+  "-color_trc",
+  "bt709",
+  "-vsync",
+  "cfr",
+  "-video_track_timescale",
+  "30000",
+] as const;
+
 export type FastBrollEligibility =
   | { eligible: true }
   | { eligible: false; reason: string };
@@ -2300,54 +2338,99 @@ export async function renderFastBrollComposition(opts: {
       }
       let completedStage3Passes = 0;
 
+      const stitchEncodeConfig = resolveFastBrollEncodeConfig(env);
       while (currentItems.length > MAX_XFADE_BATCH) {
-        const nextItems: StitchSegmentItem[] = [];
+        const chunks: StitchSegmentItem[][] = [];
         for (let offset = 0; offset < currentItems.length; offset += MAX_XFADE_BATCH) {
-          if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
-          const chunk = currentItems.slice(offset, offset + MAX_XFADE_BATCH);
-          if (chunk.length === 1) {
-            nextItems.push(chunk[0]!);
-            continue;
-          }
-          const batchOutPath = path.join(tmpDir, `xfade-batch-${batchRound}-${offset}.mp4`);
-          const { filterComplex, totalFrames } = buildXfadeAndConcatFilter(chunk, fps);
-          const inputArgs: string[] = [];
-          for (const item of chunk) {
-            inputArgs.push(...safeInputArgs("mov"), "-i", item.path);
-          }
-          await runTrackedExecFile(
-            getFfmpegPath(),
-            [
-              "-hide_banner",
-              "-loglevel",
-              "error",
-              "-y",
-              ...inputArgs,
-              "-filter_complex",
-              filterComplex,
-              "-map",
-              "[vout]",
-              "-frames:v",
-              String(totalFrames),
-              "-r",
-              String(fps),
-              "-an",
-              ...SEGMENT_X264_ARGS,
-              "-f",
-              "mp4",
-              batchOutPath,
-            ],
-            { signal: abortController.signal, liveChildren },
-          );
-          nextItems.push({
-            path: batchOutPath,
-            frames: totalFrames,
-            overlapWithNext: chunk[chunk.length - 1]!.overlapWithNext,
-          });
-          completedStage3Passes += 1;
-          emitProgress(75 + (completedStage3Passes / plannedStage3Passes) * 17);
+          chunks.push(currentItems.slice(offset, offset + MAX_XFADE_BATCH));
         }
-        currentItems = nextItems;
+        const nextItems: Array<StitchSegmentItem | undefined> = new Array(chunks.length);
+        const batchJobs: Array<{ chunkIdx: number; offset: number; chunk: StitchSegmentItem[] }> = [];
+        for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx += 1) {
+          const chunk = chunks[chunkIdx]!;
+          if (chunk.length === 1) {
+            nextItems[chunkIdx] = chunk[0]!;
+          } else {
+            batchJobs.push({ chunkIdx, offset: chunkIdx * MAX_XFADE_BATCH, chunk });
+          }
+        }
+
+        const batchWorkerCount = Math.max(
+          1,
+          Math.min(stitchEncodeConfig.concurrency, batchJobs.length || 1),
+        );
+        const batchThreadsArgs =
+          batchWorkerCount > 1 && stitchEncodeConfig.threads !== null
+            ? ["-threads", String(stitchEncodeConfig.threads)]
+            : [];
+        let nextBatchJobIdx = 0;
+        let firstBatchError: unknown = null;
+
+        const runBatchWorker = async (): Promise<void> => {
+          while (true) {
+            if (firstBatchError !== null || cancelled || abortController.signal.aborted) return;
+            const jobIdx = nextBatchJobIdx;
+            if (jobIdx >= batchJobs.length) return;
+            nextBatchJobIdx += 1;
+            const { chunkIdx, offset, chunk } = batchJobs[jobIdx]!;
+            try {
+              const batchOutPath = path.join(tmpDir, `xfade-batch-${batchRound}-${offset}.mp4`);
+              const { filterComplex, totalFrames } = buildXfadeAndConcatFilter(chunk, fps);
+              const inputArgs: string[] = [];
+              for (const item of chunk) {
+                inputArgs.push(...safeInputArgs("mov"), "-i", item.path);
+              }
+              await runTrackedExecFile(
+                getFfmpegPath(),
+                [
+                  "-hide_banner",
+                  "-loglevel",
+                  "error",
+                  "-y",
+                  ...inputArgs,
+                  "-filter_complex",
+                  filterComplex,
+                  "-map",
+                  "[vout]",
+                  "-frames:v",
+                  String(totalFrames),
+                  "-r",
+                  String(fps),
+                  "-an",
+                  ...INTERMEDIATE_XFADE_X264_ARGS,
+                  ...batchThreadsArgs,
+                  "-f",
+                  "mp4",
+                  batchOutPath,
+                ],
+                { signal: abortController.signal, liveChildren },
+              );
+              nextItems[chunkIdx] = {
+                path: batchOutPath,
+                frames: totalFrames,
+                overlapWithNext: chunk[chunk.length - 1]!.overlapWithNext,
+              };
+              completedStage3Passes += 1;
+              emitProgress(75 + (completedStage3Passes / plannedStage3Passes) * 17);
+            } catch (err) {
+              if (firstBatchError === null) {
+                firstBatchError = err;
+                abortController.abort();
+                for (const child of liveChildren) {
+                  try {
+                    child.kill("SIGKILL");
+                  } catch {}
+                }
+              }
+              return;
+            }
+          }
+        };
+
+        await Promise.all(Array.from({ length: batchWorkerCount }, () => runBatchWorker()));
+        if (firstBatchError !== null) throw firstBatchError;
+        if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+        currentItems = nextItems.filter((it): it is StitchSegmentItem => it !== undefined);
         batchRound += 1;
       }
 
