@@ -119,10 +119,19 @@ export function TemplateDetails({ item, offer }: Props) {
             <h1 className="mb-3 mt-2 text-3xl font-bold leading-tight sm:text-4xl">{item.title}</h1>
             <p className="whitespace-pre-line">{item.description}</p>
           </header>
+          <section className="rounded-2xl border border-primary/30 bg-card/80 p-4 sm:p-5">
+            <h2 className="text-xl font-bold sm:text-2xl">{priceLabel(item.price)} · ปลดล็อกครั้งเดียว</h2>
+            <p className="mb-3 mt-1.5 text-sm leading-6 text-foreground/80">
+              {item.price === 0
+                ? "ชุดนี้รับฟรี 0 เครดิต ไม่หักเครดิต ลองใช้งานได้ทันทีทุกแพ็กเกจรวม FREE ใช้ซ้ำ ดาวน์โหลดและอัปเดตชุดเดิมฟรีแม้หมดสมาชิก"
+                : "ทุกแพ็กเกจรวม FREE ใช้เครดิตรายเดือน เครดิตโปรโมชัน และเครดิตที่เติมเองได้ตามยอดที่ยังใช้ได้ ใช้ซ้ำ ดาวน์โหลดและอัปเดตชุดเดิมฟรีแม้หมดสมาชิก ค่าปลดล็อกไม่รวมการสร้างสื่อและไม่เพิ่มสิทธิ์ PRO หรือ MCP"}
+            </p>
+            <Unlock item={item} offer={offer} />
+          </section>
           <dl className="space-y-3 border-y border-border py-4 text-sm leading-6">
             {[
-              ["ไฟล์ ZIP", "รุ่น " + item.version + " · " + item.zipBytes.toLocaleString("th-TH") + " ไบต์ · โปรเจกต์ เอฟเฟกต์ Skill สื่อตัวอย่าง และคู่มือภาษาไทย"],
-              ["ระบบที่ทดสอบ", "macOS และ Windows · Claude Code และ Codex"],
+              ["ไฟล์ ZIP", "รุ่น " + item.version + " · " + item.zipBytes.toLocaleString("th-TH") + " ไบต์ · โปรเจกต์ เอฟเฟกต์ ไฟล์คำสั่ง Skill สำหรับ AI สื่อตัวอย่าง และคู่มือภาษาไทย"],
+              ["ระบบที่ทดสอบ", "macOS และ Windows · Claude Desktop (แท็บ Code) และ Codex Desktop App"],
               ["เครื่องมือ", item.tools],
               ["ไฟล์ที่ต้องเตรียม", item.requirements],
               ["ค่าใช้จ่ายเพิ่มเติม", item.externalCosts],
@@ -135,16 +144,14 @@ export function TemplateDetails({ item, offer }: Props) {
           </dl>
           <section className="space-y-2 text-sm leading-6">
             <h2 className="text-lg font-semibold">เริ่มตัดต่อบนเครื่องของคุณ</h2>
-            <p>แตก ZIP อ่าน README แล้วเตรียม Node.js, Chrome และ FFmpeg พร้อม ffprobe เปิดโฟลเดอร์ด้วย Claude Code หรือ Codex ใช้บัญชีของคุณและคัดลอกคำสั่งจากคู่มือ อาจมีค่าบริการตามแพ็กเกจของผู้ให้บริการ AI</p>
-            <p>ใช้สื่อของคุณได้โดยไม่ต้องเชื่อม HERO MCP ส่งออก MP4 แนวตั้ง 1080 × 1920 ในเครื่องโดยไม่มีลายน้ำ HERO ไม่เสียนาทีเรนเดอร์บนเว็บ</p>
-            {topicMode && <p>ถ้าเริ่มจากหัวข้อ ให้ยืนยันบทและอนุญาตส่งบทผ่าน HERO MCP ก่อน ต้องมีสิทธิ์แยกต่างหาก ตรวจโควตานาที เครดิตสูงสุด และค่าบริการอื่นก่อนยืนยันสร้างคลิปฐานแต่ละครั้ง</p>}
+            <p>แตกไฟล์ ZIP แล้วเปิดโฟลเดอร์ด้วยแอป Claude Desktop (แท็บ Code) หรือ Codex Desktop App ใช้บัญชีของคุณและพิมพ์สั่งเป็นภาษาไทยได้เลย ไม่ต้องเขียนโค้ดเอง (ครั้งแรกแค่สั่งให้ AI ช่วยเช็กและติดตั้ง Node.js, Chrome และ FFmpeg ให้ได้เลย ไม่ต้องตั้งค่าเอง) อาจมีค่าบริการตามแพ็กเกจของผู้ให้บริการ AI</p>
+            <p>ใช้สื่อของคุณได้โดยไม่ต้องเชื่อมระบบเสริม HERO MCP ส่งออก MP4 แนวตั้ง 1080 × 1920 ในเครื่องโดยไม่มีลายน้ำ HERO ไม่เสียนาทีเรนเดอร์บนเว็บ</p>
+            {topicMode && <p>ถ้าเริ่มจากหัวข้อ ให้ยืนยันบทและอนุญาตส่งบทผ่านระบบเชื่อมต่อ HERO MCP ก่อน ต้องมีสิทธิ์แยกต่างหาก ตรวจโควตานาที เครดิตสูงสุด และค่าบริการอื่นก่อนยืนยันสร้างคลิปตั้งต้นแต่ละครั้ง</p>}
             <p>ทำคลิปสร้างรายได้หรือรับงานลูกค้าได้ ห้ามแจกหรือขายต่อไฟล์ต้นฉบับของ HERO โปรดเคารพสัญญาอนุญาตของส่วนประกอบแต่ละรายการ</p>
-            <Link href="/docs/minutes-credits" className="inline-block py-2 font-semibold underline underline-offset-4">อ่านคู่มือเครดิตและสิทธิ์ใช้งาน</Link>
-          </section>
-          <section className="border-t border-border pt-5">
-            <h2 className="text-2xl font-bold">{priceLabel(item.price)} · ปลดล็อกครั้งเดียว</h2>
-            <p className="mb-3 mt-2 text-sm leading-6">ทุกแพ็กเกจรวม FREE ใช้เครดิตรายเดือน เครดิตโปรโมชัน และเครดิตที่เติมเองได้ตามยอดที่ยังใช้ได้ ใช้ซ้ำ ดาวน์โหลดและอัปเดตชุดเดิมฟรีแม้หมดสมาชิก ค่าปลดล็อกไม่รวมการสร้างสื่อและไม่เพิ่มสิทธิ์ PRO หรือ MCP</p>
-            <Unlock item={item} offer={offer} />
+            <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1">
+              <Link href="/docs/ai-templates" className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">อ่านคู่มือวิธีใช้ AI Templates ทีละขั้น</Link>
+              <Link href="/docs/minutes-credits" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">อ่านคู่มือเครดิตและสิทธิ์ใช้งาน</Link>
+            </div>
           </section>
         </div>
       </div>

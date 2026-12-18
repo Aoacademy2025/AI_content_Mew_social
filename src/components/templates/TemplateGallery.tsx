@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Play, RotateCcw } from "lucide-react";
+import { ArrowUpRight, BookOpen, Check, Monitor, Play, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
 
@@ -10,6 +10,7 @@ export function priceLabel(price: number) {
 }
 
 const tier = new Map([[0, "Free"], [20, "Basic"], [30, "Premium"], [50, "Signature"], [100, "Masterpiece"]]);
+const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary";
 
 export function collectionLabel({ launchNumber, category, price }: PublicTemplate) {
   return [launchNumber && String(launchNumber).padStart(2, "0"), category, tier.get(price)].filter(Boolean).join(" · ");
@@ -74,24 +75,79 @@ export function TemplatePreview({ item }: { item: PublicTemplate }) {
   );
 }
 
-export function TemplateGallery({ items }: { items: PublicTemplate[] }) {
+export function TemplateGallery({ items, initialFree = false }: { items: PublicTemplate[]; initialFree?: boolean }) {
   const [category, setCategory] = useState("");
-  const [free, setFree] = useState(false);
+  const [free, setFree] = useState(initialFree);
   const categories = [...new Set(items.map(item => item.category))];
+  const freeCount = items.filter(item => item.price === 0).length;
   const visible = items.filter(item => (!category || item.category === category) && (!free || !item.price));
 
+  function toggleFreeShortcut() {
+    const next = !free;
+    setCategory("");
+    setFree(next);
+    if (next) {
+      document.getElementById("template-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-7xl px-3 py-6 text-foreground sm:px-6 sm:py-10">
-      <header className="mb-6">
-        <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">AI Templates</h1>
-        <p className="mt-3 max-w-2xl leading-7 text-foreground/80">
-          ดูคลิปตัวอย่างแล้วเลือกชุดตัดต่อสำหรับ Claude Code หรือ Codex
-          ดาวน์โหลด ZIP ไปใช้กับสื่อของคุณบน Mac หรือ Windows ปลดล็อกครั้งเดียว ใช้ซ้ำได้ตลอด
-        </p>
+    <div className="mx-auto max-w-7xl px-3 py-6 text-foreground sm:px-6 sm:py-8">
+      <header className="mb-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">AI Templates</h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-foreground/80 sm:text-base">
+              ชุดไฟล์ ZIP สำหรับเปิดใช้ในแอป <strong>Claude Desktop (แท็บ Code)</strong> หรือ <strong>Codex Desktop</strong> บนเครื่องของคุณ — ไม่เสียนาที HERO ปลดล็อกครั้งเดียวใช้ซ้ำได้ตลอด{" "}
+              <Link href="/styles" className={`${focusRing} inline font-medium text-primary underline underline-offset-4`}>
+                อยากตัดบนเว็บทันที? ไปคลังสไตล์ตัดต่อ
+              </Link>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {freeCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={free}
+                onClick={toggleFreeShortcut}
+                className={`${focusRing} inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                  free
+                    ? "border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 [.dark_&]:text-emerald-200 hover:bg-emerald-500/20"
+                    : "bg-primary text-primary-foreground hover:bg-primary/90"
+                }`}
+              >
+                {free ? <Check aria-hidden className="size-4 shrink-0" /> : <Sparkles aria-hidden className="size-4 shrink-0" />}
+                {free ? `กำลังดูชุดฟรี (${freeCount}) · แสดงทั้งหมด` : `ลองชุดฟรี ${freeCount} ชุด`}
+              </button>
+            )}
+            <Link
+              href="/docs/ai-templates"
+              className={`${focusRing} inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-primary/20`}
+            >
+              <BookOpen aria-hidden className="size-4 shrink-0 text-primary" />
+              คู่มือมือใหม่
+            </Link>
+          </div>
+        </div>
+
+        <div
+          aria-label="เริ่มต้นใช้งาน AI Templates ใน 3 ขั้นตอน"
+          className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-border bg-card/70 px-3.5 py-2.5 text-xs text-foreground/85"
+        >
+          <span className="inline-flex items-start gap-1.5 font-semibold text-foreground">
+            <Monitor aria-hidden className="mt-0.5 size-4 shrink-0 text-primary" />
+            <span>3 ขั้นตอนเริ่มใช้:</span>
+          </span>
+          <span><strong className="text-primary">1.</strong> กดรับชุดฟรี 0 เครดิต</span>
+          <span aria-hidden className="hidden text-foreground/35 sm:inline">→</span>
+          <span><strong className="text-primary">2.</strong> โหลด ZIP จาก <em>My Templates</em> แล้วแตกไฟล์เป็นโฟลเดอร์</span>
+          <span aria-hidden className="hidden text-foreground/35 sm:inline">→</span>
+          <span><strong className="text-primary">3.</strong> เปิดโฟลเดอร์ในแอป Claude / Codex แล้วพิมพ์สั่งภาษาไทย</span>
+        </div>
       </header>
       {items.length ? (
-        <div className="mb-6 flex flex-wrap items-center gap-3 border-y border-border py-3 text-sm">
-          <select aria-label="หมวดหมู่" className="min-h-11 max-w-full rounded-lg border border-border bg-card px-3"
+        <div className="mb-5 flex flex-wrap items-center gap-3 border-y border-border py-2.5 text-sm">
+          <select aria-label="หมวดหมู่" className={`${focusRing} min-h-11 max-w-full rounded-lg border border-border bg-card px-3`}
             value={category} onChange={e => setCategory(e.target.value)}>
             <option value="">ทุกหมวด</option>
             {categories.map(name => <option key={name}>{name}</option>)}
@@ -105,29 +161,43 @@ export function TemplateGallery({ items }: { items: PublicTemplate[] }) {
         </div>
       ) : (
         <p className="border-t border-border pt-6">ยังไม่มีชุดที่เปิดให้ดาวน์โหลด ระหว่างนี้ลองดู
-          <Link className="ml-1 font-semibold underline underline-offset-4" href="/styles">คลังสไตล์ตัดต่อบนเว็บ</Link>
+          <Link className={`${focusRing} ml-1 font-semibold underline underline-offset-4`} href="/styles">คลังสไตล์ตัดต่อบนเว็บ</Link>
         </p>
       )}
       {!visible.length && !!items.length && (
         <p>ไม่พบชุดที่ตรงกับตัวกรอง
-          <button className="ml-3 min-h-11 font-semibold underline underline-offset-4"
+          <button className={`${focusRing} ml-3 min-h-11 font-semibold underline underline-offset-4`}
             onClick={() => { setCategory(""); setFree(false); }}>ล้างตัวกรอง</button>
         </p>
       )}
-      <div className="grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:grid-cols-5">
-        {visible.map(item => (
-          <article key={item.versionId} className="min-w-0 [overflow-wrap:anywhere]">
-            <TemplatePreview item={item} />
-            <Link href={"/templates/" + item.slug} className="group block rounded-lg pt-3 focus-visible:outline-offset-4">
-              <div className="flex items-center justify-between gap-1 text-sm font-semibold">
-                <span className="rounded-md bg-primary/10 px-2 py-1">{priceLabel(item.price)}</span>
-                <ArrowUpRight aria-hidden className="size-5" />
-              </div>
-              <h2 className="mb-1 mt-2 font-semibold group-hover:underline sm:text-lg">{item.title}</h2>
-              <p className="text-sm text-foreground/75">{collectionLabel(item)}</p>
-            </Link>
-          </article>
-        ))}
+      <div id="template-grid" className="grid scroll-mt-6 grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:grid-cols-5">
+        {visible.map(item => {
+          const isFree = item.price === 0;
+          return (
+            <article key={item.versionId} className="min-w-0 [overflow-wrap:anywhere]">
+              <TemplatePreview item={item} />
+              <Link href={"/templates/" + item.slug} className={`${focusRing} group block rounded-lg pt-3`}>
+                <div className="flex items-center justify-between gap-1 text-sm font-semibold">
+                  <span
+                    className={`rounded-md px-2 py-1 ${
+                      isFree
+                        ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 [.dark_&]:text-emerald-200"
+                        : "bg-primary/10"
+                    }`}
+                  >
+                    {isFree ? "ฟรี · ลองได้เลย" : priceLabel(item.price)}
+                  </span>
+                  <ArrowUpRight aria-hidden className="size-5 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                </div>
+                <h2 className="mb-1 mt-2 font-semibold group-hover:underline sm:text-lg">{item.title}</h2>
+                <p className="text-sm text-foreground/75">{collectionLabel(item)}</p>
+                <p className="mt-1.5 text-xs font-semibold text-primary group-hover:underline">
+                  {isFree ? "ดูรายละเอียดและรับฟรี →" : "ดูรายละเอียด →"}
+                </p>
+              </Link>
+            </article>
+          );
+        })}
       </div>
     </div>
   );
