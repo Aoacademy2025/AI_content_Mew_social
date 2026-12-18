@@ -306,6 +306,9 @@ export function mergeWindowEdits(
     }
   }
   const byIndex = new Map(edits.map((e) => [e.index, e]));
+  // Track advancing playback offsets when one multi-second video is batch-assigned across
+  // multiple consecutive windows, avoiding jarring 0.0s jump-cut loops on every window.
+  const nextOffsetBySrc = new Map<string, number>();
 
   const merged: Record<string, unknown>[] = [];
   for (let i = 0; i < bgVideos.length; i++) {
@@ -357,7 +360,30 @@ export function mergeWindowEdits(
       if (e.keyword) base.keyword = e.keyword;
       if (e.clipDuration !== undefined) base.clipDuration = e.clipDuration;
       if (e.stillImage === true) base.stillImage = true;
-      base.clipOffset = 0;
+      const windowDur =
+        typeof base.start === "number" && typeof base.end === "number" && base.end > base.start
+          ? base.end - base.start
+          : 0;
+      if (
+        e.stillImage !== true
+        && !isMotionBrollUri(e.src)
+        && typeof e.clipDuration === "number"
+        && Number.isFinite(e.clipDuration)
+        && e.clipDuration > 0
+        && windowDur > 0
+      ) {
+        const maxStartOffset = Math.max(0, e.clipDuration - windowDur);
+        const cursor = nextOffsetBySrc.get(e.src) ?? 0;
+        const rawOffset = cursor > 0 && cursor + windowDur <= e.clipDuration + 0.05
+          ? Math.min(cursor, maxStartOffset)
+          : 0;
+        const offset = Math.round(rawOffset * 1000) / 1000;
+        base.clipOffset = offset;
+        const nextCursor = offset + windowDur;
+        nextOffsetBySrc.set(e.src, nextCursor < e.clipDuration - 0.1 ? nextCursor : 0);
+      } else {
+        base.clipOffset = 0;
+      }
     }
     if (typeof e.enabled === "boolean") {
       // Keep true explicitly as well: Upload Avatar defaults alternate by window, so an explicit

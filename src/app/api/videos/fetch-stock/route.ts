@@ -2308,7 +2308,7 @@ async function handleFetchStock(req: Request) {
     assetMeta?: AssetMeta;
     title?: string;
     query?: string;
-    provider?: StockProvider | "motion";
+    provider?: StockProvider | AssetMeta["provider"];
     contentProfile?: ContentProfile;
     selectionReason?: string;
     relevanceScore?: number;
@@ -4451,6 +4451,9 @@ async function handleFetchStock(req: Request) {
                 keyword: kw, sourceIndex: ki, pexelsId: id, duration: fallback.duration, videoUrl: fallback.imageUrl,
                 localPath: outPath, localUrl: `/api/stocks/${outFile}`,
                 imageUrl: fallback.imageUrl, imageLocalUrl: `/api/stocks/${imageFile}`,
+                query,
+                provider: fallback.assetMeta.provider,
+                selectionReason: `auto-mix-photo:${provider}`,
                 assetMeta: fallback.assetMeta,
                 // HERO-173: Every mixed-source photo provider now renders at `slotKbDurationSec`
                 // with `slotShots`, so every photo still carries the exact `stillShotCount` mark.
