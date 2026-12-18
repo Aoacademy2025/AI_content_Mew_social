@@ -14,6 +14,7 @@ import {
 import type { DocMeta } from "./types";
 import { Section, Step, Callout, QuickGrid, FeatureCard, Tips, Tip } from "../_components/ui";
 import { CopyPromptCard } from "../_components/copy-prompt-card";
+import { AiTemplatesVideoCard } from "../_components/ai-templates-video-card";
 
 export const meta: DocMeta = {
   slug: "ai-templates",
@@ -113,6 +114,8 @@ const linkClass = `rounded-sm font-semibold text-violet-700 [.dark_&]:text-viole
 export default function AiTemplatesDoc() {
   return (
     <div className="space-y-5">
+      <AiTemplatesVideoCard />
+
       <Section
         title="AI Templates คืออะไร? ต่างจาก «คลังสไตล์ตัดต่อ» ยังไง?"
         icon={<FileArchive className="h-4 w-4 text-violet-500 [.dark_&]:text-violet-300" strokeWidth={2.25} />}
