@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { SignInButton } from "@clerk/nextjs";
 import { ArrowLeft, ArrowRight } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { trackEvent } from "@/lib/client-telemetry";
+import { TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
 import { CREDIT_PACKS } from "@/lib/credit-packs";
 import type { TemplateConfirmation, TemplateOffer, TemplateUnlockResponse } from "@/lib/ai-template-contract";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
@@ -22,6 +24,8 @@ function Unlock({ item, offer }: Props) {
   const [result, setResult] = useState<TemplateUnlockResponse>();
   const [error, setError] = useState("");
   const balance = result?.ok === false && result.error === "insufficient" ? result.balance : offer?.balance ?? 0;
+  const click = (step: "signin" | "open" | "topup") =>
+    trackEvent(TEMPLATE_FUNNEL_EVENTS.unlockClick, { step, properties: { slug, price } });
 
   async function confirm() {
     if (inFlight.current) return;
@@ -51,7 +55,7 @@ function Unlock({ item, offer }: Props) {
 
   if (!offer) return (
     <SignInButton mode="modal" forceRedirectUrl={path} signUpForceRedirectUrl={path}>
-      <button className={action}>{price ? "เข้าสู่ระบบเพื่อปลดล็อก" : "เข้าสู่ระบบเพื่อรับฟรี"}</button>
+      <button className={action} onClick={() => click("signin")}>{price ? "เข้าสู่ระบบเพื่อปลดล็อก" : "เข้าสู่ระบบเพื่อรับฟรี"}</button>
     </SignInButton>
   );
   if (offer.owned || result?.ok) return (
@@ -71,7 +75,7 @@ function Unlock({ item, offer }: Props) {
   if (balance < price) return (
     <div className="space-y-3">
       <p role="status">ใช้ได้ {balance} เครดิต · <strong>ขาดอีก {price - balance} เครดิต</strong></p>
-      <a className={action} href={"/settings?tab=billing&returnTo=" + encodeURIComponent(path) + "#credits"}>เติมเครดิต</a>
+      <a className={action} onClick={() => click("topup")} href={"/settings?tab=billing&returnTo=" + encodeURIComponent(path) + "#credits"}>เติมเครดิต</a>
       <p className="text-sm">แพ็กเริ่มต้น {CREDIT_PACKS.starter.baht} บาท ได้ {CREDIT_PACKS.starter.credits} เครดิต กลับมาแล้วต้องยืนยันอีกครั้ง ระบบไม่หักเครดิตอัตโนมัติ</p>
     </div>
   );
@@ -79,7 +83,7 @@ function Unlock({ item, offer }: Props) {
   return (
     <>
       {summary}
-      <button className={action + " mt-3"} onClick={() => dialog.current?.showModal()}>
+      <button className={action + " mt-3"} onClick={() => { click("open"); dialog.current?.showModal(); }}>
         {price ? "ปลดล็อกด้วยเครดิต" : "รับฟรี"}
       </button>
       <dialog ref={dialog} aria-labelledby="purchase-title" aria-describedby="purchase-info"
@@ -104,6 +108,11 @@ function Unlock({ item, offer }: Props) {
 
 export function TemplateDetails({ item, offer }: Props) {
   const topicMode = item.launchNumber === 2 || item.launchNumber === 7;
+  // HERO-206 funnel: one detail view per page load.
+  const signedIn = offer !== null;
+  useEffect(() => {
+    trackEvent(TEMPLATE_FUNNEL_EVENTS.detailView, { properties: { slug: item.slug, price: item.price, signedIn } });
+  }, [item.slug, item.price, signedIn]);
   return (
     <div className="mx-auto max-w-5xl px-3 pb-10 pt-3 text-foreground [overflow-wrap:anywhere] sm:px-6 sm:pt-6">
       <Link className="mb-3 inline-flex min-h-11 items-center gap-2 text-sm font-medium hover:underline" href="/templates">

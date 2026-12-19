@@ -3,6 +3,8 @@ import { z } from "zod";
 import type { TemplateUnlockResponse } from "@/lib/ai-template-contract";
 import { unlockTemplate } from "@/lib/ai-template-unlock.server";
 import { templateSameOrigin, templateSession } from "@/lib/ai-templates.server";
+import { TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
+import { recordTemplateFunnelEvent } from "@/lib/ai-template-funnel.server";
 
 const confirmation = z.object({
   versionId: z.string().min(1).max(128),
@@ -23,7 +25,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ slu
     }
     const input = confirmation.safeParse(await request.json().catch(() => null));
     if (!input.success) return reply(400, { ok: false, error: "invalid_confirmation" });
-    const result = await unlockTemplate(session.viewer, (await params).slug, input.data);
+    const slug = (await params).slug;
+    const result = await unlockTemplate(session.viewer, slug, input.data);
+    // HERO-206 funnel: outcome only (ok / error code), never the wallet balance.
+    await recordTemplateFunnelEvent(session.viewer.id, TEMPLATE_FUNNEL_EVENTS.unlock,
+      result.body.ok ? "ok" : result.body.error, { slug, price: input.data.expectedPrice });
     return reply(result.status, result.body);
   } catch {
     return reply(503, { ok: false, error: "unavailable" });

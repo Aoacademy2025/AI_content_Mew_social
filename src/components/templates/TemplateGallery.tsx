@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ArrowUpRight, BookOpen, Check, Monitor, Play, PlayCircle, RotateCcw, Sparkles, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
+import { trackEvent } from "@/lib/client-telemetry";
+import { TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
 
 export function priceLabel(price: number) {
   return price === 0 ? "ฟรี" : price.toLocaleString("th-TH") + " เครดิต";
@@ -82,6 +84,10 @@ export function TemplateGallery({ items, initialFree = false }: { items: PublicT
   const guideVideoRef = useRef<HTMLVideoElement>(null);
   const categories = [...new Set(items.map(item => item.category))];
   const freeCount = items.filter(item => item.price === 0).length;
+  // HERO-206 funnel: one list view per page load.
+  useEffect(() => {
+    trackEvent(TEMPLATE_FUNNEL_EVENTS.listView, { properties: { count: items.length, freeFilter: initialFree } });
+  }, [items.length, initialFree]);
   const visible = items.filter(item => (!category || item.category === category) && (!free || !item.price));
 
   useEffect(() => {
