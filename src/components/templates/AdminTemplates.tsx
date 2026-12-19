@@ -3,9 +3,11 @@
 import { useRef, useState, type FormEvent } from "react";
 import { ChevronDown, Download, Plus, Upload } from "lucide-react";
 import type { adminOverview } from "@/lib/ai-template-admin.server";
+import type { readTemplateFunnel } from "@/lib/ai-template-funnel.server";
 import { templateStoreEnabled, templateAgents, templateLaunchPrices, templatePlatforms } from "@/lib/ai-template-contract";
 
 type Overview = Awaited<ReturnType<typeof adminOverview>>;
+type Funnel = Awaited<ReturnType<typeof readTemplateFunnel>>;
 type Item = Overview["items"][number];
 type Version = Item["versions"][number];
 type Submit = (path: string, data: Record<string, unknown> | Blob, success: string, headers?: HeadersInit) => Promise<boolean>;
@@ -35,6 +37,26 @@ function Stats({ data }: { data: Overview["totals"]["all"] }) {
         <dd className="text-lg font-semibold tabular-nums">{value.toLocaleString("th-TH")}</dd>
       </div>)}
   </dl>;
+}
+
+// HERO-206: customer-only funnel (team accounts excluded). Counts of distinct
+// people/sessions per step, never money.
+function FunnelPanel({ funnel }: { funnel: Funnel | null }) {
+  if (!funnel) return <p className={hint + " mb-5"}>อ่านข้อมูลเส้นทางลูกค้าไม่ได้ในตอนนี้</p>;
+  const top = funnel.steps[0]?.actors ?? 0;
+  return <section className="mb-5" aria-labelledby="template-funnel-title">
+    <h2 id="template-funnel-title" className="font-semibold">เส้นทางลูกค้า {funnel.days} วันล่าสุด</h2>
+    <ol className="grid grid-cols-2 gap-y-3 py-3 sm:grid-cols-5">
+      {funnel.steps.map(step => <li key={step.key}>
+        <p className={hint}>{step.label}</p>
+        <p className="text-lg font-semibold tabular-nums">{step.actors.toLocaleString("th-TH")}
+          {top > 0 && step.key !== "list" && <span className={hint + " ml-1 font-normal"}>({Math.round(step.actors / top * 100)}%)</span>}
+        </p>
+        <p className={hint}>ล็อกอิน {step.signedIn.toLocaleString("th-TH")}</p>
+      </li>)}
+    </ol>
+    <p className={hint}>การ์ดรับฟรีบน Dashboard: เห็น {funnel.starterCard.shown} · รับ {funnel.starterCard.claimed} · ซ่อน {funnel.starterCard.dismissed} · ไม่นับบัญชีทีม ผู้ที่ไม่ได้ล็อกอินนับตามเซสชันเบราว์เซอร์</p>
+  </section>;
 }
 
 function ListingForm({ item, submit, launched }: { item?: Item; submit: Submit; launched: boolean }) {
@@ -219,7 +241,7 @@ function Launch({ data, submit }: { data: Overview; submit: Submit }) {
   </details>;
 }
 
-export function AdminTemplates({ initial }: { initial: Overview }) {
+export function AdminTemplates({ initial, funnel = null }: { initial: Overview; funnel?: Funnel | null }) {
   const [data, setData] = useState(initial);
   const [selected, setSelected] = useState(initial.items[0]?.id ?? "");
   const [period, setPeriod] = useState<"all" | "first30">("all");
@@ -262,7 +284,8 @@ export function AdminTemplates({ initial }: { initial: Overview }) {
       <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Admin Templates</h1>
       <button className={primary} disabled={busy} onClick={() => setSelected("")}><Plus size={18} aria-hidden />เพิ่มเทมเพลต</button>
     </header>
-    <div className={row + " mt-6"}>
+    <div className="mt-6"><FunnelPanel funnel={funnel} /></div>
+    <div className={row}>
       <h2 className="font-semibold">ยอดปลดล็อกทุกรายการ</h2>
       <label className="flex flex-wrap items-center gap-2 text-sm">ช่วงเวลา
         <select className={control + " w-auto"} value={period} onChange={e => setPeriod(e.target.value === "all" ? "all" : "first30")}>

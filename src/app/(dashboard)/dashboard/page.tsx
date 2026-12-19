@@ -15,6 +15,7 @@ import { GrantExpiryBanner, type GrantExpiryBannerData } from "@/components/bill
 import { FirstClipHero } from "@/components/dashboard/first-clip-hero";
 import { ReturnLoopCard } from "@/components/dashboard/return-loop-card";
 import { McpCoworkCard } from "@/components/dashboard/mcp-cowork-card";
+import { TemplateStarterCard } from "@/components/dashboard/template-starter-card";
 import { fetchMe } from "@/lib/use-me";
 import { deriveFirstClipState, shouldShowFirstClipHero } from "@/lib/first-clip-dashboard";
 
@@ -284,6 +285,10 @@ export default function DashboardPage() {
         {/* Returning creators get one clear route back into real project state.
             First-Clip accounts keep their dedicated activation flow above. */}
         {!isAdmin && showLegacyBlocks && <ReturnLoopCard />}
+
+        {/* Accounts that never unlocked an AI Template get the free ones offered here;
+            dismissible, hidden after the first unlock (HERO-206). */}
+        {!isAdmin && showLegacyBlocks && <TemplateStarterCard />}
 
         {/* Paid-equivalent creators with 0 active MCP tokens get a 2-minute Claude / Codex
             quick-connect card (14-day dismissible; stays out of FirstClipHero's way) (HERO-138). */}

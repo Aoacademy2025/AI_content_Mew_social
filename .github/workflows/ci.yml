@@ -127,6 +127,9 @@ jobs:
       - name: Verify checkout again never cancels a PromptPay QR that may be paid (HERO-175)
         run: npm run verify:hero-175
 
+      - name: Verify AI Templates funnel telemetry + dashboard free card (HERO-206)
+        run: npm run verify:hero-206
+
       - name: Verify bounded acoustic subtitle clock
         run: npm run verify:acoustic-subtitle-clock && npm run verify:partial-alignment
 
