@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { captionTailTargetMs, clampLastCaptionToSpeechEnd } from "@/lib/caption-speech-tail";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { prisma } from "@/lib/prisma";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
@@ -283,26 +284,14 @@ function mergeFragmentCaptions<T extends { text: string; startMs: number; endMs:
   return out;
 }
 
-// Hard guarantee for principle #2: the last subtitle must END close to the real
-// audio length. Gemini is told this in the prompt but doesn't always obey, so we
-// clamp here. Only stretches the tail when the gap is meaningful (> 250ms) and not
-// absurd (< 8s, which would signal a transcription that genuinely stopped early).
-function clampLastCaptionToAudioEnd<T extends { startMs: number; endMs: number }>(
-  caps: T[],
+function sanitizeCaptionsTimeline(
+  raw: SubtitleItem[],
   audioDurationMs: number,
-): T[] {
-  if (caps.length === 0 || audioDurationMs <= 0) return caps;
-  const last = caps[caps.length - 1];
-  const gap = audioDurationMs - last.endMs;
-  if (gap > 250 && gap < 8000) {
-    last.endMs = audioDurationMs;
-  } else if (last.endMs > audioDurationMs) {
-    last.endMs = Math.max(last.startMs + 1, audioDurationMs);
-  }
-  return caps;
-}
-
-function sanitizeCaptionsTimeline(raw: SubtitleItem[], audioDurationMs: number, fps = 30, skipCursorPush = false): SubtitleItem[] {
+  fps = 30,
+  skipCursorPush = false,
+  // HERO-205: stretch the last card only to where speech ends, not over a silent outro.
+  tailTargetMs = audioDurationMs,
+): SubtitleItem[] {
   if (!Array.isArray(raw) || raw.length === 0) return [];
 
   const minMs = Math.max(1, Math.ceil(1000 / Math.max(1, fps)));
@@ -433,8 +422,9 @@ function sanitizeCaptionsTimeline(raw: SubtitleItem[], audioDurationMs: number, 
   // (Gemini บางครั้งตัด caption ก่อนเสียงจบ โดยเฉพาะช่วงท้ายที่เงียบหรือพูดช้า)
   if (out.length > 0 && totalMs > 0) {
     const last = out[out.length - 1];
-    if (totalMs - last.endMs > 3000) {
-      out[out.length - 1] = { ...last, endMs: totalMs };
+    const stretchTo = Math.min(totalMs, tailTargetMs);
+    if (stretchTo - last.endMs > 3000) {
+      out[out.length - 1] = { ...last, endMs: stretchTo };
     }
   }
 
@@ -1489,7 +1479,7 @@ export async function POST(req: Request) {
     // fragment-merge + tail-clamp guards so principles #1/#2 hold even on this path.
     if (geminiDirectCaptions.length > 0) {
       const merged = mergeFragmentCaptions(geminiDirectCaptions);
-      captions = clampLastCaptionToAudioEnd(merged, sourceAudioDurationMs);
+      captions = clampLastCaptionToSpeechEnd(merged, sourceAudioDurationMs, speechCoverage?.spokenEndMs);
       console.log(`[transcribe] combined Gemini captions: ${geminiDirectCaptions.length} → ${captions.length} after fragment-merge + tail-clamp`);
     }
 
@@ -1905,7 +1895,9 @@ Total audio: ${audioDur.toFixed(2)}s`;
           confidence: 1 as number,
           tag: (c.tag === "hook" || c.tag === "cta" ? c.tag : i === 0 ? "hook" : "body") as "hook" | "body" | "cta",
         }));
-        const sanitized = sanitizeCaptionsTimeline(tagged, totalAudioMs, 30, true);
+        const sanitized = sanitizeCaptionsTimeline(
+          tagged, totalAudioMs, 30, true, captionTailTargetMs(totalAudioMs, speechCoverage?.spokenEndMs),
+        );
         if (sanitized.length > 0) {
           captions = sanitized.map(c => ({ text: c.text, startMs: c.startMs, endMs: c.endMs, timestampMs: c.startMs, confidence: 1, tag: (c.tag ?? "body") as "hook" | "body" | "cta" }));
           console.log(`[transcribe] Gemini LLM-merged segments → ${captions.length} captions`);
@@ -2003,7 +1995,7 @@ Total audio: ${audioDur.toFixed(2)}s`;
     if (sourceAudioDurationMs > 0 && rawMaxMs > sourceAudioDurationMs + TAIL_MS) {
       console.warn(`[transcribe] clamped bogus duration ${rawMaxMs}ms → ${sourceAudioDurationMs}ms (ffprobe audio=${sourceAudioDurationMs}ms)`);
       // Chunked long-audio already keeps Gemini in-sync per chunk; a small residual
-      // tail overshoot is handled by clampLastCaptionToAudioEnd below, so don't reject
+      // tail overshoot is handled by clampLastCaptionToSpeechEnd below, so don't reject
       // it — chunking IS the long-clip fix, and rejecting just left the user stuck.
       if (!wasChunked && rawMaxMs > sourceAudioDurationMs * BOGUS_DURATION_MAX_RATIO) {
         const pct = Math.round((rawMaxMs / sourceAudioDurationMs - 1) * 100);
@@ -2039,9 +2031,15 @@ Total audio: ${audioDur.toFixed(2)}s`;
     const isSegmentDirect = (isThai || words.length === 0) && segments.length >= 3;
     // Stretch small safe tails to the real ffprobe duration so config/render do not
     // stop a few frames before the audio ends.
-    const timelineFixedCaptions = clampLastCaptionToAudioEnd(
-      sanitizeCaptionsTimeline(captions, resolvedDurationMs, 30, isSegmentDirect),
+    // HERO-205: the tail target is where speech ends (+ pad), so an upload with a silent
+    // music/B-roll outro no longer holds its last card over the outro.
+    const timelineFixedCaptions = clampLastCaptionToSpeechEnd(
+      sanitizeCaptionsTimeline(
+        captions, resolvedDurationMs, 30, isSegmentDirect,
+        captionTailTargetMs(resolvedDurationMs, speechCoverage?.spokenEndMs),
+      ),
       sourceAudioDurationMs,
+      speechCoverage?.spokenEndMs,
     );
     // ADR 0056: repair the timeline deterministically, then apply the ONE blocking
     // check that survives — nothing to show.
