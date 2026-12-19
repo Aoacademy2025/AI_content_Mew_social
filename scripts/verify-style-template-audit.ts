@@ -248,6 +248,19 @@ console.log("\n[A4] failures");
   check("lists the keys that had a failure or cancel, with error codes", detail?.failedPlatform === 1 && detail.topErrorCodes.some((e) => e.code === "HERO_IMAGE_OUTPUT_FAILED"));
   check("keys without failures are not listed", !s.failures.problemKeys.some((k) => k.key === "none"));
 }
+{
+  // HERO-204: template:health-simple showed 75% platform fail rate from one customer's HeyGen refusals.
+  const s = section({
+    jobs: [
+      jobRow({ id: "a", templateId: "health-simple", status: "done" }),
+      jobRow({ id: "b", templateId: "health-simple", status: "failed", errorCode: "HEYGEN_GENERATION_FAILED", errorProvider: "heygen" }),
+      jobRow({ id: "c", templateId: "health-simple", status: "failed", errorCode: "fatal", errorProvider: "heygen" }),
+      jobRow({ id: "d", templateId: "health-simple", status: "failed", errorCode: "fatal" }),
+    ],
+  });
+  const template = s.failures.classes.find((c) => c.group === "template");
+  check("HERO-204: HeyGen (BYOK) refusals count as user config / BYOK, not platform", template?.failedUserConfig === 2 && template.failedPlatform === 1);
+}
 
 // ── A5. Linter defects by style / template ───────────────────────────────────
 console.log("\n[A5] linter defects");
@@ -400,7 +413,7 @@ INSERT INTO ToolCallAudit VALUES
   ('t2', 'user_secret_customer', 'prepare_video_job', 'ok', '{"arguments":{"styleSlug":"clip-a","script":"SECRET SCRIPT TEXT"}}', '{}', ${hourAgo}),
   ('t3', 'user_secret_customer', 'get_style_detail', 'error', '{}', '{"code":"not_found"}', ${hourAgo});
 `;
-    execFileSync("sqlite3", [dbPath], { input: sql });
+    execFileSync("sqlite3", [dbPath], { input: sql + "\nALTER TABLE VideoJob ADD COLUMN errorProvider TEXT;" });
 
     const options = parseCliArgs([
       "--source=sqlite",

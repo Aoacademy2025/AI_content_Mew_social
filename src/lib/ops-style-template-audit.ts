@@ -22,6 +22,7 @@
 import {
   isSyntheticAuditJobId,
   isUserConfigFailureErrorCode,
+  isByokProviderFailure,
   lintClipSample,
   type ClipAuditSample,
 } from "./ops-clip-quality-audit";
@@ -54,6 +55,7 @@ export interface RawStyleJobRow {
   id: string;
   status: string;
   errorCode: string | null;
+  errorProvider?: string | null;
   isTeam: boolean;
   templateId: string | null;
   styleSlug: string | null;
@@ -277,6 +279,7 @@ export function buildStyleTemplateAuditSql(sinceMs: number, lintSampleLimit: num
       'id', j.id,
       'status', j.status,
       'errorCode', j.errorCode,
+      'errorProvider', j.errorProvider,
       'isTeam', (u.role = 'ADMIN'),
       'templateId', json_extract(j.inputJson, '$.templateId'),
       'styleSlug', p.appliedStyleSlug,
@@ -405,6 +408,7 @@ export function normalizeStyleJobRow(r: Record<string, unknown>): RawStyleJobRow
     id: str(r.id) ?? "",
     status: str(r.status) ?? "",
     errorCode: str(r.errorCode),
+    errorProvider: str(r.errorProvider),
     isTeam: bool(r.isTeam) === true,
     templateId: str(r.templateId),
     styleSlug: str(r.styleSlug),
@@ -730,7 +734,8 @@ export function buildStyleTemplateAudit(input: StyleTemplateAuditInput): StyleTe
       acc.total += 1;
       if (job.status === "done") acc.done += 1;
       else if (job.status === "failed") {
-        if (isUserConfigFailureErrorCode(job.errorCode)) acc.failedUserConfig += 1;
+        // HERO-204: a BYOK provider refusal (HeyGen) is the customer's account, not our platform.
+        if (isUserConfigFailureErrorCode(job.errorCode) || isByokProviderFailure(job.errorProvider)) acc.failedUserConfig += 1;
         else acc.failedPlatform += 1;
       } else if (job.status === "canceled" || job.status === "cancelled") acc.canceled += 1;
       if ((job.status === "failed" || job.status === "canceled" || job.status === "cancelled") && job.errorCode) {
@@ -1000,7 +1005,7 @@ export function renderStyleTemplateMarkdown(section: StyleTemplateAuditSection):
 
   lines.push("### 7.4 Create-job outcome by style / template");
   lines.push("");
-  lines.push("| Group | Jobs | Done | Failed (platform) | Failed (user config) | Canceled | Platform fail rate | Top error codes |");
+  lines.push("| Group | Jobs | Done | Failed (platform) | Failed (user config / BYOK) | Canceled | Platform fail rate | Top error codes |");
   lines.push("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
   for (const c of failures.classes) {
     lines.push(

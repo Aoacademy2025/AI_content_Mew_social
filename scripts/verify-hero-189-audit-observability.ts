@@ -119,7 +119,7 @@ try {
       ${nowMs - 160000}
     );
   `;
-  execFileSync("sqlite3", [dbPath], { input: schemaSql, encoding: "utf8" });
+  execFileSync("sqlite3", [dbPath], { input: schemaSql + "\nALTER TABLE VideoJob ADD COLUMN errorProvider TEXT;", encoding: "utf8" });
 
   // Run CLI with sample-limit=1 so prioritization of paired BURN+RENDER over newer unpaired RENDER is verified!
   const res = spawnSync(

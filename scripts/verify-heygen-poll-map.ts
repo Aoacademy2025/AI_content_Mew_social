@@ -60,6 +60,12 @@ const v3Failed = mapHeygenV3PollResponse({
 });
 assert(v3Failed.status === "failed" && v3Failed.error?.code === "provider_failed", "v3 failed → terminal provider failure");
 assert(!(v3Failed.errorMsg ?? "").includes("rendering_failed"), "v3 public failure omits raw provider codes");
+assert(v3Failed.error?.providerFailureCode === "rendering_failed", "HERO-204: v3 failure keeps HeyGen's failure_code token for errorCode (not customer copy)");
+const v3FreeText = mapHeygenV3PollResponse({
+  httpStatus: 200,
+  body: { data: { id: "v3-id", status: "failed", failure_code: "look abc@secret.co failed" } },
+});
+assert(v3FreeText.error?.providerFailureCode === undefined, "HERO-204: a free-text failure_code is dropped, never stored");
 const v3Quota = mapHeygenV3PollResponse({
   httpStatus: 200,
   body: { data: { id: "v3-id", status: "failed", failure_code: "insufficient_credit", failure_message: "private provider balance detail" } },

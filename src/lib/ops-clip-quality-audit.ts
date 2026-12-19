@@ -150,6 +150,8 @@ export interface PipelineJobMetrics {
   exportFailed: number;
   /** Export-like jobs failed due to user BYOK/billing/config errors (excluded from platform failure rate). */
   exportUserConfigFailed?: number;
+  /** HERO-204: export-like jobs refused by a BYOK provider (HeyGen); excluded from platform failure rate. */
+  exportByokProviderFailed?: number;
   exportCompletionRatePct: number | null;
   exportFailureRatePct: number | null;
   renderLatencyP50Ms: number | null;
@@ -569,6 +571,18 @@ export function isUserConfigFailureErrorCode(errorCode: string | null | undefine
   return USER_CONFIG_FAILURE_ERROR_CODES.has(String(errorCode).trim().toLowerCase());
 }
 
+/**
+ * HERO-204: providers that only ever run on the customer's own API key (BYOK). A refusal
+ * from one of them (e.g. HeyGen rejecting an avatar render) is not platform reliability;
+ * it is reported in its own bucket instead of inflating Platform Failure.
+ */
+export const BYOK_PROVIDER_FAILURE_PROVIDERS = new Set<string>(["heygen"]);
+
+export function isByokProviderFailure(errorProvider: string | null | undefined): boolean {
+  if (!errorProvider) return false;
+  return BYOK_PROVIDER_FAILURE_PROVIDERS.has(String(errorProvider).trim().toLowerCase());
+}
+
 /** Returns true for synthetic smoke-test IDs (e.g. `hero155-ctc-job`, `hero155-rj-1`) rather than real Prisma cuid() rows. */
 export function isSyntheticAuditJobId(id: string | null | undefined): boolean {
   if (!id) return false;
@@ -580,6 +594,7 @@ export interface RawVideoJobRow {
   type: string | null;
   status: string;
   errorCode?: string | null;
+  errorProvider?: string | null;
   createdAt: number | string | Date | null;
   startedAt?: number | string | Date | null;
   finishedAt?: number | string | Date | null;
@@ -687,6 +702,7 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
   let exportDone = 0;
   let exportFailed = 0;
   let exportUserConfigFailed = 0;
+  let exportByokProviderFailed = 0;
   const completed: RawVideoJobRow[] = [];
 
   for (const job of jobs) {
@@ -697,6 +713,7 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
     const jobType = String(job.type || "create").toLowerCase();
     const isExportLike = jobType === "export" || jobType === "create" || jobType === "burn" || jobType === "render";
     const isUserConfigFailure = st === "failed" && isUserConfigFailureErrorCode(job.errorCode);
+    const isByokFailure = st === "failed" && !isUserConfigFailure && isByokProviderFailure(job.errorProvider);
 
     if (st === "done") doneJobs += 1;
     else if (st === "failed") failedJobs += 1;
@@ -706,6 +723,8 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
     if (isExportLike && st !== "canceled" && st !== "cancelled") {
       if (isUserConfigFailure) {
         exportUserConfigFailed += 1;
+      } else if (isByokFailure) {
+        exportByokProviderFailed += 1;
       } else if (st === "done" || st === "failed") {
         exportTotal += 1;
         if (st === "done") exportDone += 1;
@@ -735,6 +754,7 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
     exportDone,
     exportFailed,
     exportUserConfigFailed,
+    exportByokProviderFailed,
     exportCompletionRatePct,
     exportFailureRatePct,
     renderLatencyP50Ms: timing.processing.p50Ms,
@@ -2607,8 +2627,12 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
     (layer1.pipeline.exportUserConfigFailed ?? 0) > 0
       ? `, ${layer1.pipeline.exportUserConfigFailed} BYOK/user-config excluded`
       : "";
+  const byokProviderExcludedNote =
+    (layer1.pipeline.exportByokProviderFailed ?? 0) > 0
+      ? `, ${layer1.pipeline.exportByokProviderFailed} BYOK provider (HeyGen) refusals excluded`
+      : "";
   lines.push(
-    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount ?? "unknown"} (last 24h: ${layer1.supportTickets.openLast24hCount ?? "unknown"}) · Create/export/burn/render Completion=${fmtPct(layer1.pipeline.exportCompletionRatePct)} · Platform Failure=${fmtPct(layer1.pipeline.exportFailureRatePct)} (terminal denominator=${jobsAvailable ? layer1.pipeline.exportTotal : "unknown"}) (target <${EXPORT_FAILURE_TARGET_PCT}%${userConfigExcludedNote}) · Processing Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
+    `- **Support & Reliability**: Open Support Tickets=${layer1.supportTickets.openCount ?? "unknown"} (last 24h: ${layer1.supportTickets.openLast24hCount ?? "unknown"}) · Create/export/burn/render Completion=${fmtPct(layer1.pipeline.exportCompletionRatePct)} · Platform Failure=${fmtPct(layer1.pipeline.exportFailureRatePct)} (terminal denominator=${jobsAvailable ? layer1.pipeline.exportTotal : "unknown"}) (target <${EXPORT_FAILURE_TARGET_PCT}%${userConfigExcludedNote}${byokProviderExcludedNote}) · Processing Latency p50=${fmtMs(layer1.pipeline.renderLatencyP50Ms)}, p95=${fmtMs(layer1.pipeline.renderLatencyP95Ms)}`,
   );
   lines.push(
     !telemetryAvailable ? "- **Clock Comparison Diagnostics**: unknown (telemetry source unavailable)." : `- **Clock Comparison Diagnostics (not measured final drift)**: Acoustic=${layer1.subtitleSync.acousticApplied}/${layer1.subtitleSync.acousticTotal} applied (median disagree=${fmtMs(layer1.subtitleSync.acousticDisagreementMedianMs)} [n=${layer1.subtitleSync.acousticDisagreementSampleCount ?? "unknown"}], max=${fmtMs(layer1.subtitleSync.acousticDisagreementMaxMs)} [n=${layer1.subtitleSync.acousticDisagreementMaxSampleCount ?? "unknown"}]) · Verification=${layer1.subtitleSync.verificationAligned}/${layer1.subtitleSync.verificationTotal} aligned (median delta=${fmtMs(layer1.subtitleSync.verificationMedianDeltaMs)} [n=${layer1.subtitleSync.verificationDeltaSampleCount ?? "unknown"}], max=${fmtMs(layer1.subtitleSync.verificationMaxDeltaMs)} [n=${layer1.subtitleSync.verificationMaxDeltaSampleCount ?? "unknown"}]) · Quality Reports: text_mismatch=${layer1.subtitleSync.qualityReportCounts.text_mismatch}, unverified_alignment=${layer1.subtitleSync.qualityReportCounts.unverified_alignment}, card_exceeds_line_budget=${layer1.subtitleSync.qualityReportCounts.card_exceeds_line_budget}`,
