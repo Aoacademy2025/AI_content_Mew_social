@@ -12,6 +12,7 @@ import {
   heygenApiVersionForEngine,
   isHeyGenAvatarEngine,
   resolveHeyGenAvatarEngine,
+  sanitizeHeyGenFailureCode,
   type HeyGenAvatarApiVersion,
   type HeyGenAvatarEngine,
 } from "@/lib/heygen-avatar-engine";
@@ -73,11 +74,13 @@ export type AvatarPollOnce = {
   videoUrl: string | null;
   errorMsg: string | null;
   errorCode?: ProviderErrorCode;
+  /** HERO-204: HeyGen's sanitized failure token, when the poll endpoint had one. */
+  providerFailureCode?: string;
   retryAfterSec?: number;
 };
 
 type AvatarPollEndpointPayload = AvatarPollOnce & {
-  error?: { code?: string };
+  error?: { code?: string; providerFailureCode?: unknown };
 };
 
 function normalizePollErrorCode(code: string | undefined): ProviderErrorCode | undefined {
@@ -94,11 +97,13 @@ export async function pollAvatarOnce(
 ): Promise<AvatarPollOnce> {
   const result = await caller.post<AvatarPollEndpointPayload>("/api/videos/poll-avatar", { videoId: heygenVideoId, apiVersion });
   const errorCode = normalizePollErrorCode(result.error?.code ?? result.errorCode);
+  const providerFailureCode = sanitizeHeyGenFailureCode(result.error?.providerFailureCode);
   return {
     status: result.status,
     videoUrl: result.videoUrl,
     errorMsg: result.errorMsg,
     ...(errorCode ? { errorCode } : {}),
+    ...(providerFailureCode ? { providerFailureCode } : {}),
     ...(result.retryAfterSec ? { retryAfterSec: result.retryAfterSec } : {}),
   };
 }

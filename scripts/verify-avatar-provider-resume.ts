@@ -193,6 +193,20 @@ async function main() {
   assert.equal(pollQuotaRejected.kind === "failed" ? pollQuotaRejected.code : null, "quota");
   assert.equal(pollQuotaRejected.kind === "failed" ? pollQuotaRejected.provider : null, "heygen");
   assert.equal(pollQuotaRejected.kind === "failed" ? pollQuotaRejected.outcome : null, "definitive");
+  assert.equal(pollQuotaRejected.kind === "failed" ? pollQuotaRejected.reason : "x", undefined, "HERO-204: quota keeps its own code");
+
+  // HERO-204: a definitive HeyGen render refusal was stored as bare `fatal`.
+  const pollFatal = await advanceAvatarProvider(checkpoint("intro_wait"), {
+    ...pendingDeps,
+    poll: async () => ({ status: "failed", videoUrl: null, errorMsg: "HeyGen สร้างวิดีโอไม่สำเร็จ", errorCode: "fatal", providerFailureCode: "rendering_failed" }),
+  });
+  assert.equal(pollFatal.kind === "failed" ? pollFatal.code : null, "fatal");
+  assert.equal(pollFatal.kind === "failed" ? pollFatal.reason : null, "HEYGEN_GENERATION_FAILED:rendering_failed");
+  const pollFatalBare = await advanceAvatarProvider(checkpoint("intro_wait"), {
+    ...pendingDeps,
+    poll: async () => ({ status: "failed", videoUrl: null, errorMsg: "HeyGen สร้างวิดีโอไม่สำเร็จ" }),
+  });
+  assert.equal(pollFatalBare.kind === "failed" ? pollFatalBare.reason : null, "HEYGEN_GENERATION_FAILED");
 
   const stranded = await advanceAvatarProvider(checkpoint("intro_generate"), {
     ...pendingDeps,

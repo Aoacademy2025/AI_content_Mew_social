@@ -2,7 +2,11 @@ import {
   avatarCheckpointRouting,
   type AvatarProviderCheckpointV1,
 } from "@/lib/mcp/avatar-provider-checkpoint";
-import type { HeyGenAvatarApiVersion, HeyGenAvatarEngine } from "@/lib/heygen-avatar-engine";
+import {
+  heygenGenerationFailedReason,
+  type HeyGenAvatarApiVersion,
+  type HeyGenAvatarEngine,
+} from "@/lib/heygen-avatar-engine";
 import type { ProviderErrorCode } from "@/lib/provider-errors";
 
 export interface AvatarProviderPollResult {
@@ -10,6 +14,7 @@ export interface AvatarProviderPollResult {
   videoUrl: string | null;
   errorMsg: string | null;
   errorCode?: ProviderErrorCode;
+  providerFailureCode?: string;
   retryAfterSec?: number;
 }
 
@@ -248,10 +253,13 @@ async function pollPhase(
     return { kind: "waiting", checkpoint };
   }
   if (polled.status === "failed") {
+    const code = polled.errorCode ?? "fatal";
     return {
       kind: "failed",
       message: `avatar generation failed: ${polled.errorMsg ?? "unknown"}`,
-      code: polled.errorCode ?? "fatal",
+      code,
+      // HERO-204: a bare `fatal` told nobody which step failed; quota/key codes stay as-is.
+      ...(code === "fatal" ? { reason: heygenGenerationFailedReason(polled.providerFailureCode) } : {}),
       provider: "heygen",
       outcome: "definitive",
     };

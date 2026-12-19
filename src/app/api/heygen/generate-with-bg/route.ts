@@ -17,6 +17,9 @@ import { resolveStoredMediaDemuxer, safeInputArgs, type SafeInputDemuxer } from 
 import {
   HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE,
   HEYGEN_ENGINE_UNKNOWN_MESSAGE,
+  HEYGEN_ENGINE_INCOMPATIBLE_REASON,
+  HEYGEN_ENGINE_LOOKUP_FAILED_REASON,
+  heygenEngineUnknownReason,
   heygenLookEngineCompatibility,
   isHeyGenAvatarEngine,
   resolveHeyGenAvatarEngine,
@@ -383,8 +386,10 @@ async function handleGenerateWithBg(req: Request) {
   // intentionally required for legacy III too: a missing engine field chooses III/v2,
   // but it does not turn an unknown or unsupported look into a paid guess.
   let compatibility: ReturnType<typeof heygenLookEngineCompatibility>;
+  let ownLooks: { avatar_id: string }[] = [];
   try {
     const own = await getHeyGenOwnAvatars(authUser.id, heygenKey, { refresh: true });
+    ownLooks = own.avatars;
     compatibility = heygenLookEngineCompatibility(own.avatars, avatarId, avatarEngine);
   } catch (error) {
     if (error instanceof HeyGenAuthError) {
@@ -395,6 +400,7 @@ async function handleGenerateWithBg(req: Request) {
       error: "avatar_engine_unknown",
       message: HEYGEN_ENGINE_UNKNOWN_MESSAGE,
       code: "fatal",
+      reason: HEYGEN_ENGINE_LOOKUP_FAILED_REASON,
       provider: "heygen",
       providerOperation: "compatibility",
       retryable: false,
@@ -404,12 +410,22 @@ async function handleGenerateWithBg(req: Request) {
     return NextResponse.json({
       error: "avatar_engine_unknown",
       message: HEYGEN_ENGINE_UNKNOWN_MESSAGE,
+      code: "fatal",
+      reason: heygenEngineUnknownReason(ownLooks, avatarId),
+      provider: "heygen",
+      providerOperation: "compatibility",
+      retryable: false,
     }, { status: 422 });
   }
   if (compatibility === "incompatible") {
     return NextResponse.json({
       error: "avatar_engine_incompatible",
       message: HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE,
+      code: "fatal",
+      reason: HEYGEN_ENGINE_INCOMPATIBLE_REASON,
+      provider: "heygen",
+      providerOperation: "compatibility",
+      retryable: false,
     }, { status: 422 });
   }
   if (avatarEngine !== "avatar_iii") {

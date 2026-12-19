@@ -882,6 +882,16 @@ async function main(): Promise<void> {
       && !isUserConfigFailureErrorCode("burn_unknown")
       && !isUserConfigFailureErrorCode(null),
     );
+    // HERO-204: 2026-12-19 reported Platform Failure 20% (8/40) when all 8 were one customer's
+    // HeyGen (BYOK) avatar refusals. Replay that shape: 32 done + 8 HeyGen failures → 0%.
+    const heygenDay = aggregatePipelineJobMetrics([
+      ...Array.from({ length: 32 }, (_, i) => ({ id: `d${i}`, type: "create", status: "done", createdAt: 1000, startedAt: 2000, finishedAt: 22_000 })),
+      ...Array.from({ length: 8 }, (_, i) => ({ id: `h${i}`, type: "create", status: "failed", errorCode: i < 3 ? "HEYGEN_LOOK_NOT_IN_CATALOG" : "HEYGEN_GENERATION_FAILED", errorProvider: "heygen", createdAt: 1000, startedAt: 2000, finishedAt: 15_000 })),
+      { id: "p1", type: "create", status: "failed", errorCode: "fatal", errorProvider: null, createdAt: 1000, startedAt: 2000, finishedAt: 15_000 },
+    ]);
+    check("HERO-204: HeyGen BYOK refusals leave Platform Failure; a non-provider fatal still counts",
+      heygenDay.exportByokProviderFailed === 8 && heygenDay.exportTotal === 33 && heygenDay.exportFailed === 1,
+      JSON.stringify({ byok: heygenDay.exportByokProviderFailed, total: heygenDay.exportTotal, failed: heygenDay.exportFailed }));
     check("isSyntheticAuditJobId identifies hero<N>- smoke-test rows and preserves real cuid IDs",
       isSyntheticAuditJobId("hero155-ctc-job")
       && isSyntheticAuditJobId("hero155-rj-1")
@@ -1126,6 +1136,7 @@ async function main(): Promise<void> {
     );
     check("the team rows left out are counted, not listed", /COUNT\(\*\)/.test(sqlSet.teamJobsLeftOut) && (sqlSet.teamJobsLeftOut.match(teamOwnerTest) ?? []).length === 1 && !/NOT EXISTS/.test(sqlSet.teamJobsLeftOut));
     check("SQL telemetry query reads the subtitle clock source", sqlSet.telemetryEvents.includes("'timingSource', json_extract(properties, '$.timingSource')"));
+    check("HERO-204: SQL VideoJob query selects errorProvider", sqlSet.videoJobs.includes("'errorProvider', errorProvider"));
     check("SQL VideoJob query selects errorCode and excludes synthetic hero*-* smoke rows", sqlSet.videoJobs.includes("'errorCode', errorCode") && sqlSet.videoJobs.includes("id NOT LIKE 'hero%-%'") && sqlSet.clipSamplesRenderJobs.includes("id NOT LIKE 'hero%-%'"));
 
     check("outcome query returns aggregates only and excludes team/test jobs", sqlSet.openingOutcomes.includes("u.role <> 'ADMIN'") && sqlSet.openingOutcomes.includes("j.id NOT LIKE 'hero%-%'") && !/json_object\([^;]*?'(?:userId|projectId)'/.test(sqlSet.openingOutcomes));
@@ -1254,7 +1265,7 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
 `;
       execFileSync("sqlite3", [dbPath], { input: seedSql, encoding: "utf8" });
 
-      execFileSync("sqlite3", [dbPath], { input: "ALTER TABLE VideoJob ADD COLUMN projectId TEXT;", encoding: "utf8" });
+      execFileSync("sqlite3", [dbPath], { input: "ALTER TABLE VideoJob ADD COLUMN projectId TEXT; ALTER TABLE VideoJob ADD COLUMN errorProvider TEXT;", encoding: "utf8" });
       const trendFile = path.join(sandboxDir, "trend.jsonl");
       const sqliteOpts = parseCliArgs([
         "--source=sqlite",
@@ -1344,9 +1355,9 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       check("SQLite query-only fixture rejects mutation", readOnlyAttempt.status !== 0 && /readonly/i.test(readOnlyAttempt.stderr));
 
       // Numeric text affinity, UTC datetime, ISO and >1h processing survive SQL collection.
-      execFileSync("sqlite3", [dbPath], { input: `CREATE TABLE mixed_times(id TEXT, type TEXT, status TEXT, errorCode TEXT, createdAt TEXT, startedAt TEXT, finishedAt TEXT, userId TEXT);
-        INSERT INTO mixed_times VALUES ('numeric-text','create','done',NULL,'${nowMs - 8000000}','${nowMs - 7999000}','${nowMs - 799000}','user_secret_999');
-        INSERT INTO mixed_times VALUES ('iso-text','export','done',NULL,'${new Date(nowMs - 60000).toISOString()}','${new Date(nowMs - 59000).toISOString()}','${new Date(nowMs - 1000).toISOString()}','user_secret_999');`, encoding: "utf8" });
+      execFileSync("sqlite3", [dbPath], { input: `CREATE TABLE mixed_times(id TEXT, type TEXT, status TEXT, errorCode TEXT, errorProvider TEXT, createdAt TEXT, startedAt TEXT, finishedAt TEXT, userId TEXT);
+        INSERT INTO mixed_times VALUES ('numeric-text','create','done',NULL,NULL,'${nowMs - 8000000}','${nowMs - 7999000}','${nowMs - 799000}','user_secret_999');
+        INSERT INTO mixed_times VALUES ('iso-text','export','done',NULL,NULL,'${new Date(nowMs - 60000).toISOString()}','${new Date(nowMs - 59000).toISOString()}','${new Date(nowMs - 1000).toISOString()}','user_secret_999');`, encoding: "utf8" });
       const mixedRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, buildReadOnlyAuditSql(nowMs - day, 25, nowMs).videoJobs.replace("FROM VideoJob", "FROM mixed_times")], { encoding: "utf8" }));
       const mixedTiming = aggregatePipelineJobMetrics(mixedRows as unknown as Parameters<typeof aggregatePipelineJobMetrics>[0]);
       check("SQLite numeric text and ISO timestamps survive the window and preserve long tails", mixedTiming.totalJobs === 2 && mixedTiming.renderLatencyP95Ms === 7200000);

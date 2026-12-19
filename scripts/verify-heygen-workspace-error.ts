@@ -41,6 +41,11 @@ assert.deepEqual(failureViewCopy(classifyFailure(workspace), workspace, false), 
   body: "พื้นที่ทำงาน HeyGen ที่เชื่อมอยู่ยังไม่พร้อมสร้าง Avatar — ให้ผู้ดูแลบัญชีตรวจสอบการตั้งค่าพื้นที่ทำงาน หรือติดต่อ HeyGen แล้วลองใหม่ หรือปิด Avatar เพื่อสร้างวิดีโอต่อ",
 });
 
+// HERO-204: poll-stage refusals now store HEYGEN_GENERATION_FAILED[:code] instead of `fatal`.
+assert.equal(
+  classifyFailure(job({ errorProvider: "heygen", errorCode: "HEYGEN_GENERATION_FAILED:rendering_failed", errorMessage: "avatar generation failed: avatar look not found" })),
+  "heygen-avatar-rejected",
+);
 assert.equal(
   classifyFailure(job({ errorProvider: "heygen", errorCode: "fatal", errorMessage: "avatar look not found" })),
   "heygen-avatar-rejected",

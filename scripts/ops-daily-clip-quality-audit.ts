@@ -319,6 +319,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
       'type', type,
       'status', status,
       'errorCode', errorCode,
+      'errorProvider', errorProvider,
       'createdAt', createdAt,
       'startedAt', startedAt,
       'finishedAt', finishedAt
@@ -769,6 +770,7 @@ function collectFromSqlRunner(
       type: r.type === null || r.type === undefined ? null : String(r.type),
       status: String(r.status ?? ""),
       errorCode: r.errorCode === null || r.errorCode === undefined ? null : String(r.errorCode),
+      errorProvider: r.errorProvider === null || r.errorProvider === undefined ? null : String(r.errorProvider),
       createdAt: (r.createdAt as number | string) ?? null,
       startedAt: (r.startedAt as number | string | null) ?? null,
       finishedAt: (r.finishedAt as number | string | null) ?? null,

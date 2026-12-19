@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { generateAvatarVideo } from "../src/lib/mcp/avatar-steps";
+import { heygenEngineUnknownReason, heygenGenerationFailedReason } from "../src/lib/heygen-avatar-engine";
 import {
   PipelineHttpError,
   type PipelineCaller,
@@ -136,6 +137,34 @@ async function main() {
       code === "transient" ? "unknown" : "rejected",
       `taxonomy code ${code} (route status ${response.status}) reached the pipeline as ${outcome.kind}`,
     );
+  }
+
+  // HERO-204: the generate route's compatibility refusals (422) carry a specific reason,
+  // which the orchestrator stores as VideoJob.errorCode instead of a bare `fatal`.
+  const looks = [{ avatar_id: "look-listed" }];
+  assert.equal(heygenEngineUnknownReason(looks, "look-missing"), "HEYGEN_LOOK_NOT_IN_CATALOG");
+  assert.equal(heygenEngineUnknownReason(looks, "look-listed"), "HEYGEN_ENGINE_NOT_ADVERTISED");
+  assert.equal(heygenGenerationFailedReason("rendering_failed"), "HEYGEN_GENERATION_FAILED:rendering_failed");
+  assert.equal(heygenGenerationFailedReason("free text with spaces"), "HEYGEN_GENERATION_FAILED");
+  for (const reason of ["HEYGEN_ENGINE_LOOKUP_FAILED", "HEYGEN_LOOK_NOT_IN_CATALOG", "HEYGEN_ENGINE_INCOMPATIBLE"]) {
+    const outcome = await generateAvatarVideo(
+      callerWithPost(async () => {
+        throw new PipelineHttpError("POST", "/api/heygen/generate-with-bg", 422, {
+          error: "avatar_engine_unknown",
+          message: "ยังตรวจสอบรุ่นที่ Avatar นี้รองรับไม่ได้ กรุณาลองใหม่",
+          code: "fatal",
+          reason,
+          provider: "heygen",
+          providerOperation: "compatibility",
+          retryable: false,
+        });
+      }),
+      "avatar-1",
+      "/api/renders/audio.mp3",
+    );
+    assert.equal(outcome.kind, "rejected");
+    assert.equal(outcome.kind === "rejected" ? outcome.code : null, "fatal");
+    assert.equal(outcome.kind === "rejected" ? outcome.reason : null, reason, `HERO-204: ${reason} reaches the job`);
   }
 
   console.log("ALL PASS");

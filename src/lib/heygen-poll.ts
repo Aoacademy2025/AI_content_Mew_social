@@ -6,12 +6,16 @@
 // This closes the "kapokja hole": the old route returned 200 {status:"unknown"} for
 // HeyGen 401/404 and the client kept polling a dead video for 30 minutes.
 
+import { sanitizeHeyGenFailureCode } from "@/lib/heygen-avatar-engine";
+
 export type AvatarPollError = {
   code: "invalid_key" | "not_found" | "insufficient_credit" | "provider_failed";
   provider: "heygen";
   message: string;
   userAction: string;
   retryable: false;
+  /** HERO-204: HeyGen's own short failure token (v3 `failure_code`), never free text. */
+  providerFailureCode?: string;
 };
 
 export type AvatarPollPayload = {
@@ -183,12 +187,14 @@ export function mapHeygenV3PollResponse(input: {
   if (!status) return pendingPayload();
   if (status === "failed") {
     if (data?.failure_code === "insufficient_credit") return insufficientCreditPayload();
+    const providerFailureCode = sanitizeHeyGenFailureCode(data?.failure_code);
     return terminalPayload({
       code: "provider_failed",
       provider: "heygen",
       message: "HeyGen สร้างวิดีโอไม่สำเร็จ",
       userAction: "ตรวจสอบ Avatar ที่เลือกและบัญชี HeyGen แล้วลองใหม่",
       retryable: false,
+      ...(providerFailureCode ? { providerFailureCode } : {}),
     });
   }
   return {

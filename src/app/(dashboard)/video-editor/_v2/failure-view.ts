@@ -69,7 +69,11 @@ export function classifyFailure(job: FailureJobLike): FailureKind {
     job.errorProvider === "heygen"
     && (
       job.errorCode === HEYGEN_AVATAR_NOT_FOUND_REASON
-      || (job.errorCode === "fatal" && HEYGEN_AVATAR_NOT_FOUND_MARKER.test(job.errorMessage ?? ""))
+      || (
+        // HERO-204: a poll-stage refusal now carries HEYGEN_GENERATION_FAILED[:code], not `fatal`.
+        (job.errorCode === "fatal" || (job.errorCode ?? "").startsWith("HEYGEN_GENERATION_FAILED"))
+        && HEYGEN_AVATAR_NOT_FOUND_MARKER.test(job.errorMessage ?? "")
+      )
     )
   ) return "heygen-avatar-rejected";
   // The Hero plan's OWN minute/clip quota, not a third party's. Reaches a failed job when
