@@ -133,6 +133,9 @@ jobs:
       - name: Verify daily audit 2026-12-20 RunPod pool, HeadlineHook observability & loanwords (HERO-207)
         run: npm run verify:hero-207
 
+      - name: Verify AI Templates funnel UX upgrades (HERO-208)
+        run: npm run verify:hero-208
+
       - name: Verify bounded acoustic subtitle clock
         run: npm run verify:acoustic-subtitle-clock && npm run verify:partial-alignment
 

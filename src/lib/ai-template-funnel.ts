@@ -117,3 +117,39 @@ export type TemplateStarterResponse = {
   show: boolean;
   items: { slug: string; title: string; category: string; versionId: string }[];
 };
+
+export type GalleryPartition<T> = {
+  /** All items matching the active filters (for counts and empty-state checks). */
+  visible: T[];
+  /** Free templates spotlighted above the main grid on the unfiltered default view. */
+  starterBand: T[];
+  /** Items rendered inside `#template-grid` (paid items on default view; all visible when filtered). */
+  gridItems: T[];
+  /** Total free templates in the unfiltered catalog. */
+  freeCount: number;
+};
+
+/**
+ * HERO-208: Separate the free starter templates into a dedicated top band on the
+ * default unfiltered `/templates` view without duplicating them in `#template-grid`.
+ * Any active filter (`category` or `freeOnly`) falls back to a single filtered grid.
+ */
+export function partitionGalleryTemplates<T extends { category: string; price: number }>(
+  items: readonly T[],
+  filters: { category: string; freeOnly: boolean },
+): GalleryPartition<T> {
+  const freeCount = items.filter(item => item.price === 0).length;
+  const visible = items.filter(
+    item => (!filters.category || item.category === filters.category) && (!filters.freeOnly || item.price === 0),
+  );
+  const showStarterBand = !filters.category && !filters.freeOnly && freeCount > 0;
+  if (!showStarterBand) {
+    return { visible, starterBand: [], gridItems: visible, freeCount };
+  }
+  return {
+    visible,
+    starterBand: visible.filter(item => item.price === 0),
+    gridItems: visible.filter(item => item.price > 0),
+    freeCount,
+  };
+}
