@@ -191,6 +191,13 @@ export function assessRunpodImageAdmission(
   return { admitted: true };
 }
 
+/**
+ * HERO-207: Bounded fail-fast sliding worker pool.
+ * Keeps up to `batchSize` workers continuously fed with no lock-step barrier wait
+ * on stragglers, while immediately halting new launches as soon as any completed
+ * item satisfies `shouldStop(result)` (or throws). Already in-flight items finish
+ * cleanly and every unstarted item is returned in `skipped` in input order.
+ */
 export async function forEachInFailFastBatches<T, R>(
   items: readonly T[],
   batchSize: number,
@@ -198,18 +205,40 @@ export async function forEachInFailFastBatches<T, R>(
   shouldStop: (result: R) => boolean,
 ): Promise<{ processed: T[]; skipped: T[]; stopped: boolean }> {
   const size = Math.max(1, Math.floor(batchSize));
-  const processed: T[] = [];
-  for (let start = 0; start < items.length; start += size) {
-    const batch = items.slice(start, start + size);
-    const results = await Promise.all(batch.map(handler));
-    processed.push(...batch);
-    if (results.some(shouldStop)) {
-      return {
-        processed,
-        skipped: items.slice(start + batch.length),
-        stopped: true,
-      };
-    }
+  if (items.length === 0) {
+    return { processed: [], skipped: [], stopped: false };
   }
-  return { processed, skipped: [], stopped: false };
+  const startedIndexes = new Set<number>();
+  let nextIndex = 0;
+  let stopped = false;
+
+  const workerCount = Math.min(size, items.length);
+  const worker = async () => {
+    while (!stopped) {
+      const current = nextIndex;
+      if (current >= items.length) break;
+      nextIndex += 1;
+      startedIndexes.add(current);
+      try {
+        const result = await handler(items[current]!);
+        if (shouldStop(result)) {
+          stopped = true;
+          break;
+        }
+      } catch (err) {
+        stopped = true;
+        throw err;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  const processed: T[] = [];
+  const skipped: T[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    if (startedIndexes.has(i)) processed.push(items[i]!);
+    else skipped.push(items[i]!);
+  }
+  return { processed, skipped, stopped };
 }
