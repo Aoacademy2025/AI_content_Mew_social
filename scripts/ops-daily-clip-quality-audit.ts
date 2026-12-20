@@ -384,6 +384,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
       'projectId', j.projectId,
       'type', r.type,
       'templateId', json_extract(j.inputJson, '$.templateId'),
+      'inputHeadlineHookJson', json_extract(j.inputJson, '$.headlineHook'),
       'subtitleCardLen', COALESCE(json_extract(j.inputJson, '$.editSnapshot.cardLen'), json_extract(j.inputJson, '$.subtitleCardLen')),
       'fps', json_extract(r.payload, '$.fps'),
       'durationInFrames', json_extract(r.payload, '$.durationInFrames'),
@@ -821,6 +822,7 @@ function collectFromSqlRunner(
       videoUrlKeys: Set<string>;
       shortConfig: Record<string, unknown> | null;
       subtitleConfig: Record<string, unknown> | null;
+      inputHeadlineHook: Record<string, unknown> | null;
       audioDurationMs: number | null;
       subtitleCardMode: string | null;
       subtitleSize: number | null;
@@ -860,6 +862,7 @@ function collectFromSqlRunner(
       videoUrlKeys: new Set<string>(),
       shortConfig: null,
       subtitleConfig: null,
+      inputHeadlineHook: null,
       audioDurationMs: null,
       subtitleCardMode: null,
       subtitleSize: null,
@@ -880,6 +883,10 @@ function collectFromSqlRunner(
     }
     if (shortCfg && !existing.shortConfig) existing.shortConfig = shortCfg;
     if (subCfg && !existing.subtitleConfig) existing.subtitleConfig = subCfg;
+    const inputHeadlineHook = parseMaybeJsonObject(r.inputHeadlineHookJson);
+    if (inputHeadlineHook && !existing.inputHeadlineHook) {
+      existing.inputHeadlineHook = inputHeadlineHook;
+    }
     if (computedAudioMs && !existing.audioDurationMs) existing.audioDurationMs = computedAudioMs;
     if (fontSize !== null && fontSize > 0 && !existing.subtitleSize) {
       existing.subtitleSize = fontSize;
@@ -910,6 +917,17 @@ function collectFromSqlRunner(
       ...(entry.shortConfig ?? {}),
       ...(entry.subtitleConfig ?? {}),
     };
+    if (!entry.subtitleConfig) {
+      // HERO-207: Preview-only RENDER jobs intentionally strip `shortConfig.headlineHook = null`
+      // so fast-broll stays eligible (HeadlineHook is burned during BURN). Restore an explicit
+      // `VideoJob.inputJson.headlineHook` if present; otherwise omit `headlineHook` so preview-only
+      // clips are excluded from the HeadlineHook denominator instead of miscounted as disabled.
+      if (entry.inputHeadlineHook) {
+        mergedConfig.headlineHook = entry.inputHeadlineHook;
+      } else {
+        delete mergedConfig.headlineHook;
+      }
+    }
     seenIds.add(entry.rawId);
     for (const pid of entry.parentJobIds) seenIds.add(pid);
     for (const urlKey of entry.videoUrlKeys) seenVideoUrlKeys.add(urlKey);

@@ -181,7 +181,11 @@ import {
 } from "@/lib/hero-image-scene-retry";
 import { selectSceneCoverage } from "@/lib/hero-image-scene-coverage";
 import { getRunpodEndpointHealth } from "@/lib/runpod-serverless";
-import { isHeroRunpodRoute, usesCustomRunpodEndpoint } from "@/lib/hero-image-route-policy";
+import {
+  isHeroRunpodRoute,
+  resolveHeroRunpodConcurrency,
+  usesCustomRunpodEndpoint,
+} from "@/lib/hero-image-route-policy";
 import { getRunpodImageCostSnapshot } from "@/lib/runpod-image-cost.server";
 import { reusableVisualBeatAssetsForVideoJob } from "@/lib/content-preflight.server";
 import {
@@ -2445,6 +2449,9 @@ async function handleFetchStock(req: Request) {
     const heroCreditCostKey = usesCustomRunpodEndpoint(heroOffer.providerRoute)
       ? "image-open-custom-1k"
       : "image-open-fast-1k";
+    const heroProviderConcurrency = usesCustomRunpodEndpoint(heroOffer.providerRoute)
+      ? HERO_RUNPOD_CONCURRENCY
+      : resolveHeroRunpodConcurrency(heroOffer.providerRoute);
     const heroAiTelemetry = {
       aiModel: activeHeroImageModelId,
       aiCreditCostKey: heroCreditCostKey,
@@ -2455,6 +2462,7 @@ async function handleFetchStock(req: Request) {
       heroImageProvider: "runpod",
       heroImageModel: activeHeroImageModelId,
       heroImageRoute: heroOffer.providerRoute,
+      heroImageConcurrency: heroProviderConcurrency,
     } as const;
     const runpodCost = clipsToGenerate > 0 && usesCustomRunpodEndpoint(heroOffer.providerRoute)
       ? await getRunpodImageCostSnapshot({ endpointId: heroOffer.providerEndpoint })
@@ -2843,12 +2851,13 @@ async function handleFetchStock(req: Request) {
       }
     };
 
-    // Provider phase first: keep both RunPod workers fed continuously. Local
-    // downloads and ffmpeg Ken Burns run only after the provider queue drains,
-    // so CPU work cannot make the GPU endpoint repeatedly scale to zero.
+    // Provider phase first: keep RunPod workers fed continuously via a sliding
+    // fail-fast pool (no lock-step barrier wait on stragglers). Local downloads
+    // and ffmpeg Ken Burns run only after the provider queue drains, so CPU work
+    // cannot make the GPU endpoint repeatedly scale to zero.
     const batchOutcome = await forEachInFailFastBatches(
       directJobs,
-      HERO_RUNPOD_CONCURRENCY,
+      heroProviderConcurrency,
       (job) => runHeroSceneJob(job, 0),
       (outcome) => outcome.stopBatch,
     );
@@ -2895,7 +2904,7 @@ async function handleFetchStock(req: Request) {
         // scene that fails twice always leaves its failure entry behind.
         await forEachInFailFastBatches(
           retryJobs,
-          HERO_RUNPOD_CONCURRENCY,
+          heroProviderConcurrency,
           (job) => runHeroSceneJob(job, 1),
           () => false,
         );
@@ -4346,7 +4355,11 @@ async function handleFetchStock(req: Request) {
         met: MET_ID_OFFSET,
       };
 
-      await withConcurrency(imageJobs, Math.min(2, DOWNLOAD_CONCURRENCY), async ({ kw, ki, slot, kind }) => {
+      const autoMixImageConcurrency = autoMixAiEngine === "runpod"
+        ? Math.min(DOWNLOAD_CONCURRENCY, resolveHeroRunpodConcurrency(heroAutoMixTelemetry.heroAutoMixRoute))
+        : Math.min(2, DOWNLOAD_CONCURRENCY);
+      heroAutoMixTelemetry.heroAutoMixImageConcurrency = autoMixImageConcurrency;
+      await withConcurrency(imageJobs, autoMixImageConcurrency, async ({ kw, ki, slot, kind }) => {
         // English keyword is a better stock-search query than the raw Thai subtitle.
         const query = kw || subtitleTexts?.[ki] || "";
 
