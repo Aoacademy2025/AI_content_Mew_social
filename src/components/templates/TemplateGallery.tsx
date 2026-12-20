@@ -5,7 +5,7 @@ import { ArrowUpRight, BookOpen, Check, Monitor, Play, PlayCircle, RotateCcw, Sp
 import { useEffect, useRef, useState } from "react";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
 import { trackEvent } from "@/lib/client-telemetry";
-import { TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
+import { partitionGalleryTemplates, TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
 
 export function priceLabel(price: number) {
   return price === 0 ? "ฟรี" : price.toLocaleString("th-TH") + " เครดิต";
@@ -83,12 +83,14 @@ export function TemplateGallery({ items, initialFree = false }: { items: PublicT
   const [guideVideoOpen, setGuideVideoOpen] = useState(false);
   const guideVideoRef = useRef<HTMLVideoElement>(null);
   const categories = [...new Set(items.map(item => item.category))];
-  const freeCount = items.filter(item => item.price === 0).length;
   // HERO-206 funnel: one list view per page load.
   useEffect(() => {
     trackEvent(TEMPLATE_FUNNEL_EVENTS.listView, { properties: { count: items.length, freeFilter: initialFree } });
   }, [items.length, initialFree]);
-  const visible = items.filter(item => (!category || item.category === category) && (!free || !item.price));
+  const { visible, starterBand, gridItems, freeCount } = partitionGalleryTemplates(items, {
+    category,
+    freeOnly: free,
+  });
 
   useEffect(() => {
     if (!guideVideoOpen) return;
@@ -254,35 +256,104 @@ export function TemplateGallery({ items, initialFree = false }: { items: PublicT
             onClick={() => { setCategory(""); setFree(false); }}>ล้างตัวกรอง</button>
         </p>
       )}
-      <div id="template-grid" className="grid scroll-mt-6 grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:grid-cols-5">
-        {visible.map(item => {
-          const isFree = item.price === 0;
-          return (
-            <article key={item.versionId} className="min-w-0 [overflow-wrap:anywhere]">
-              <TemplatePreview item={item} />
-              <Link href={"/templates/" + item.slug} className={`${focusRing} group block rounded-lg pt-3`}>
-                <div className="flex items-center justify-between gap-1 text-sm font-semibold">
-                  <span
-                    className={`rounded-md px-2 py-1 ${
-                      isFree
-                        ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 [.dark_&]:text-emerald-200"
-                        : "bg-primary/10"
-                    }`}
-                  >
-                    {isFree ? "ฟรี · ลองได้เลย" : priceLabel(item.price)}
-                  </span>
-                  <ArrowUpRight aria-hidden className="size-5 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+      {starterBand.length > 0 && (
+        <section
+          id="free-starter-band"
+          aria-labelledby="free-starter-band-heading"
+          className="mb-8 rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.06] p-4 sm:p-5"
+        >
+          <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 id="free-starter-band-heading" className="flex items-center gap-2 text-lg font-bold text-foreground sm:text-xl">
+                <Sparkles aria-hidden className="size-5 shrink-0 text-emerald-500" />
+                เริ่มลองฟรี {starterBand.length} ชุด (0 เครดิต)
+              </h2>
+              <p className="mt-1 text-xs leading-5 text-foreground/80 sm:text-sm">
+                ไม่หักเครดิต ใช้ได้ทุกแพ็กเกจ — กดดูตัวอย่างแล้วลองเปิดใช้ใน Claude Desktop หรือ Codex ได้เลย
+              </p>
+            </div>
+            <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 [.dark_&]:text-emerald-200">
+              แนะนำสำหรับเริ่มต้น
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {starterBand.map(item => (
+              <article
+                key={item.versionId}
+                className="flex min-w-0 items-start gap-3.5 rounded-2xl border border-border bg-card/90 p-3.5 [overflow-wrap:anywhere] sm:gap-4 sm:p-4"
+              >
+                <div className="w-28 shrink-0 sm:w-36">
+                  <TemplatePreview item={item} />
                 </div>
-                <h2 className="mb-1 mt-2 font-semibold group-hover:underline sm:text-lg">{item.title}</h2>
-                <p className="text-sm text-foreground/75">{collectionLabel(item)}</p>
-                <p className="mt-1.5 text-xs font-semibold text-primary group-hover:underline">
-                  {isFree ? "ดูรายละเอียดและรับฟรี →" : "ดูรายละเอียด →"}
-                </p>
-              </Link>
-            </article>
-          );
-        })}
-      </div>
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                    <span className="rounded-md border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-emerald-700 [.dark_&]:text-emerald-200">
+                      ฟรี · 0 เครดิต
+                    </span>
+                    <span className="text-foreground/70">{collectionLabel(item)}</span>
+                  </div>
+                  <h3 className="mt-2 text-base font-bold text-foreground sm:text-lg">
+                    <Link href={"/templates/" + item.slug} className={`${focusRing} rounded hover:underline`}>
+                      {item.title}
+                    </Link>
+                  </h3>
+                  <p className="mt-1 line-clamp-3 text-xs leading-5 text-foreground/75 sm:text-sm">
+                    {item.description}
+                  </p>
+                  <div className="mt-auto pt-3">
+                    <Link
+                      href={"/templates/" + item.slug}
+                      className={`${focusRing} inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90`}
+                    >
+                      รับฟรีเลย (0 เครดิต)
+                      <ArrowUpRight aria-hidden className="size-4 shrink-0" />
+                    </Link>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      {starterBand.length > 0 && gridItems.length > 0 && (
+        <div className="mb-4 flex items-baseline justify-between gap-2">
+          <h2 className="text-base font-semibold text-foreground sm:text-lg">
+            ชุดพรีเมียม (ใช้เครดิต · {gridItems.length} ชุด)
+          </h2>
+          <span className="text-xs text-foreground/70">ปลดล็อกครั้งเดียวใช้ซ้ำได้ตลอด</span>
+        </div>
+      )}
+      {gridItems.length > 0 && (
+        <div id="template-grid" className="grid scroll-mt-6 grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 sm:gap-x-5 lg:grid-cols-4 xl:grid-cols-5">
+          {gridItems.map(item => {
+            const isFree = item.price === 0;
+            return (
+              <article key={item.versionId} className="min-w-0 [overflow-wrap:anywhere]">
+                <TemplatePreview item={item} />
+                <Link href={"/templates/" + item.slug} className={`${focusRing} group block rounded-lg pt-3`}>
+                  <div className="flex items-center justify-between gap-1 text-sm font-semibold">
+                    <span
+                      className={`rounded-md px-2 py-1 ${
+                        isFree
+                          ? "border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 [.dark_&]:text-emerald-200"
+                          : "bg-primary/10"
+                      }`}
+                    >
+                      {isFree ? "ฟรี · ลองได้เลย" : priceLabel(item.price)}
+                    </span>
+                    <ArrowUpRight aria-hidden className="size-5 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                  </div>
+                  <h2 className="mb-1 mt-2 font-semibold group-hover:underline sm:text-lg">{item.title}</h2>
+                  <p className="text-sm text-foreground/75">{collectionLabel(item)}</p>
+                  <p className="mt-1.5 text-xs font-semibold text-primary group-hover:underline">
+                    {isFree ? "ดูรายละเอียดและรับฟรี →" : "ดูรายละเอียด →"}
+                  </p>
+                </Link>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
