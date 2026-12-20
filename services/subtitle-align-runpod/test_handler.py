@@ -204,6 +204,52 @@ class RunpodHandlerTests(unittest.TestCase):
         )
         self.assertEqual(response_481s, {"error": "audio_format_invalid"})
 
+    def test_soundfile_bounded_chunked_fallback_decodes_unknown_length_stream_and_caps_duration(self):
+        from handler import AlignError, _read_soundfile_bounded
+
+        class _FakeSoundFile:
+            def __init__(self, chunks, samplerate=16_000, channels=1):
+                self._chunks = list(chunks)
+                self.samplerate = samplerate
+                self.channels = channels
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, frames, dtype="float32", always_2d=True):
+                if not self._chunks:
+                    return np.zeros((0, self.channels), dtype=np.float32)
+                return self._chunks.pop(0)
+
+        class _FakeSfModule:
+            def __init__(self, chunks):
+                self._chunks = chunks
+
+            def read(self, *_args, **_kwargs):
+                raise ValueError("array is too big")
+
+            def SoundFile(self, _bio):
+                return _FakeSoundFile(self._chunks)
+
+        ok_sf = _FakeSfModule([
+            np.ones((16_000, 1), dtype=np.float32) * 0.25,
+            np.ones((8_000, 1), dtype=np.float32) * 0.5,
+        ])
+        audio, rate = _read_soundfile_bounded(ok_sf, b"fake-flac")
+        self.assertEqual(rate, 16_000)
+        self.assertEqual(audio.shape, (24_000, 1))
+
+        too_long_sf = _FakeSfModule([
+            np.zeros((16_000 * 300, 1), dtype=np.float32),
+            np.zeros((16_000 * 200, 1), dtype=np.float32),
+        ])
+        with self.assertRaises(AlignError) as ctx:
+            _read_soundfile_bounded(too_long_sf, b"fake-too-long")
+        self.assertEqual(ctx.exception.code, "audio_format_invalid")
+
 
 if __name__ == "__main__":
     unittest.main()

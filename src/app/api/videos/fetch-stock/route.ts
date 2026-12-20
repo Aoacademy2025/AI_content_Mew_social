@@ -3437,7 +3437,7 @@ async function handleFetchStock(req: Request) {
       if (!usesManagedStock) {
         const [pexelsRaw, pixabayRaw] = await Promise.allSettled([
           canUsePexels
-            ? searchPexels(query, pexelsKey!, 3, perPage)
+            ? searchPexels(query, pexelsKey!, 5, perPage)
             : Promise.resolve([] as PexelsVideo[]),
           canUsePixabay
             ? searchPixabay(query, pixabayKey!, 5, perPage)
@@ -3471,8 +3471,8 @@ async function handleFetchStock(req: Request) {
         try {
           pexelsVideos = await managedProviderSearch<PexelsVideo>(
             "pexels",
-            { query, perPage, minDuration: 3 },
-            () => searchPexels(query, pexelsKey!, 3, perPage),
+            { query, perPage, minDuration: 5 },
+            () => searchPexels(query, pexelsKey!, 5, perPage),
           );
         } catch (err) {
           if (err instanceof VideoBudgetHoldError) throw err;
@@ -3653,7 +3653,7 @@ async function handleFetchStock(req: Request) {
 
       if (candidates.length < 4 && canUsePexels && (!usesManagedStock || takeManagedStockToken("pexels"))) {
         try {
-          const pexelsLandscape = await searchPexels(query, pexelsKey!, 3, Math.min(12, perPage), 1, "landscape");
+          const pexelsLandscape = await searchPexels(query, pexelsKey!, 5, Math.min(12, perPage), 1, "landscape");
           for (const v of pexelsLandscape) {
             const file = pickBestFile(v, true);
             if (!file) continue;
@@ -3871,7 +3871,7 @@ async function handleFetchStock(req: Request) {
       // quota for the least likely win (ADR 0025 caps).
       if (!usesManagedStock && canUsePexels && queriesToTry[0]) {
         try {
-          const page2 = await searchPexels(queriesToTry[0], pexelsKey!, 3, basePerPage, 2);
+          const page2 = await searchPexels(queriesToTry[0], pexelsKey!, 5, basePerPage, 2);
           const candidates: CandidateVideo[] = [];
           stockTelemetry.searchQueries++;
           stockTelemetry.pexelsCandidates += page2.length;

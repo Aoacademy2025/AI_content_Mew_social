@@ -79,7 +79,7 @@ export function resolveFastBrollEncodeConfig(
   };
 }
 
-const SEGMENT_X264_ARGS = [
+const SEAM_H264_X264_ARGS = [
   "-c:v",
   "libx264",
   "-preset",
@@ -108,9 +108,62 @@ const SEGMENT_X264_ARGS = [
   "bt709",
   "-vsync",
   "cfr",
+] as const;
+
+const SEGMENT_X264_ARGS = [
+  ...SEAM_H264_X264_ARGS,
   "-video_track_timescale",
   "30000",
 ] as const;
+
+const VIDEO_TRACK_TIMESCALE = 30_000;
+
+/**
+ * HERO-209: Force exact IDR keyframes at the incoming (`n = CROSSFADE_FRAMES`) and
+ * outgoing (`n = totalFrames - CROSSFADE_FRAMES`) crossfade boundaries in Stage 1 so
+ * Stage 3 can stream-copy untouched interior frames (`-c:v copy`) bit-exactly and only
+ * xfade-encode the 8-frame transition seams.
+ */
+function buildSeamKeyframeArgs(totalFrames: number): string[] {
+  if (totalFrames <= CROSSFADE_FRAMES * 2) return [];
+  const tailStart = totalFrames - CROSSFADE_FRAMES;
+  return ["-force_key_frames", `expr:eq(n,${CROSSFADE_FRAMES})+eq(n,${tailStart})`];
+}
+
+export function canUseSeamOnlyCrossfadeStitch(args: {
+  stitchItems: readonly { frames: number; overlapWithNext: number }[];
+  durationInFrames: number;
+  fps: number;
+  endsOnCut: boolean;
+  env?: NodeJS.ProcessEnv;
+}): boolean {
+  if (args.env?.FAST_BROLL_SEAM_STITCH === "0") return false;
+  if (!Number.isInteger(args.fps) || args.fps <= 0 || VIDEO_TRACK_TIMESCALE % args.fps !== 0) {
+    return false;
+  }
+  const items = args.stitchItems;
+  if (items.length < 2) return false;
+  if (!items.some((it) => it.overlapWithNext > 0)) return false;
+
+  const stitchedTotalFrames = items.reduce((sum, it) => sum + it.frames - it.overlapWithNext, 0);
+  if (stitchedTotalFrames !== args.durationInFrames) return false;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const prevOv = i > 0 ? items[i - 1]!.overlapWithNext : 0;
+    const nextOv = items[i]!.overlapWithNext;
+    if (prevOv !== 0 && prevOv !== CROSSFADE_FRAMES) return false;
+    if (nextOv !== 0 && nextOv !== CROSSFADE_FRAMES) return false;
+    if ((prevOv > 0 || nextOv > 0) && items[i]!.frames <= CROSSFADE_FRAMES * 2) return false;
+    if (items[i]!.frames <= prevOv + nextOv) return false;
+  }
+
+  const lastItem = items[items.length - 1]!;
+  const lastPrevOv = items[items.length - 2]!.overlapWithNext;
+  if (!args.endsOnCut && lastItem.frames - lastPrevOv < FADE_OUT_FRAMES) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * HERO-201: Faster, higher-fidelity temporary x264 settings for intermediate multi-batch
@@ -751,7 +804,7 @@ function computeSegmentCacheKey(params: {
   timelineAligned: boolean;
 }): string {
   const payload = JSON.stringify({
-    version: "v1",
+    version: "v2",
     realpath: params.realpath,
     size: params.size,
     mtimeMs: params.mtimeMs,
@@ -1152,6 +1205,7 @@ async function encodeWindowSegmentToCache(opts: {
         String(fps),
         ...threadArgs,
         ...SEGMENT_X264_ARGS,
+        ...buildSeamKeyframeArgs(N),
         "-f",
         "mp4",
         tmpFile,
@@ -1220,6 +1274,7 @@ async function encodeWindowSegmentToCache(opts: {
         String(fps),
         ...threadArgs,
         ...SEGMENT_X264_ARGS,
+        ...buildSeamKeyframeArgs(N),
         "-f",
         "mp4",
         tmpFile,
@@ -1371,6 +1426,7 @@ async function encodeBackdropSegment(opts: {
     "-r",
     String(opts.fps),
     ...SEGMENT_X264_ARGS,
+    ...(!opts.wavPath ? buildSeamKeyframeArgs(N) : []),
   );
 
   if (opts.wavPath) {
@@ -2315,6 +2371,278 @@ export async function renderFastBrollComposition(opts: {
       }
       muxArgs.push("-movflags", "+faststart", "-f", "mp4", tmpOutputMp4);
       await runTrackedExecFile(getFfmpegPath(), muxArgs, {
+        signal: abortController.signal,
+        liveChildren,
+      });
+    } else if (
+      canUseSeamOnlyCrossfadeStitch({
+        stitchItems,
+        durationInFrames,
+        fps,
+        endsOnCut,
+        env,
+      })
+    ) {
+      // HERO-209: Keyframe-aligned seam-only crossfade stitch.
+      // Stage 1 forced IDR keyframes at `n = CROSSFADE_FRAMES` and `n = N - CROSSFADE_FRAMES`.
+      // Stream-copy untouched interior frames (`-c:v copy -f h264`, bit-exact, zero second-gen
+      // loss), xfade-encode only the 8-frame seams (+ optional 12-frame tail fade on the final
+      // window), byte-concat Annex-B streams, and remux once at exact CFR 30000 timescale.
+      const ticksPerFrame = VIDEO_TRACK_TIMESCALE / fps;
+      const stitchEncodeConfig = resolveFastBrollEncodeConfig(env);
+
+      type SeamPieceJob =
+        | { slot: number; kind: "mid"; segIdx: number; startF: number; countF: number }
+        | { slot: number; kind: "seam"; segIdx: number; tailStartF: number; ov: number }
+        | { slot: number; kind: "tailFade"; segIdx: number; startF: number; countF: number };
+
+      const seamJobs: SeamPieceJob[] = [];
+      let slot = 0;
+      for (let i = 0; i < stitchItems.length; i += 1) {
+        const item = stitchItems[i]!;
+        const isLast = i === stitchItems.length - 1;
+        const prevOv = i > 0 ? stitchItems[i - 1]!.overlapWithNext : 0;
+        const nextOv = item.overlapWithNext;
+        const interiorCount = item.frames - prevOv - nextOv;
+
+        if (isLast && !endsOnCut) {
+          seamJobs.push({
+            slot: slot++,
+            kind: "tailFade",
+            segIdx: i,
+            startF: prevOv,
+            countF: interiorCount,
+          });
+        } else {
+          seamJobs.push({
+            slot: slot++,
+            kind: "mid",
+            segIdx: i,
+            startF: prevOv,
+            countF: interiorCount,
+          });
+          if (nextOv > 0) {
+            seamJobs.push({
+              slot: slot++,
+              kind: "seam",
+              segIdx: i,
+              tailStartF: item.frames - nextOv,
+              ov: nextOv,
+            });
+          }
+        }
+      }
+
+      const piecePaths: string[] = new Array(seamJobs.length);
+      const seamWorkerCount = Math.max(
+        1,
+        Math.min(stitchEncodeConfig.concurrency, seamJobs.length || 1),
+      );
+      const seamThreadsArgs =
+        seamWorkerCount > 1 && stitchEncodeConfig.threads !== null
+          ? ["-threads", String(stitchEncodeConfig.threads)]
+          : [];
+      let nextSeamJobIdx = 0;
+      let completedSeamJobs = 0;
+      const totalSeamJobs = Math.max(1, seamJobs.length);
+      let firstSeamError: unknown = null;
+
+      const runSeamWorker = async (): Promise<void> => {
+        while (true) {
+          if (firstSeamError !== null || cancelled || abortController.signal.aborted) return;
+          const jobIdx = nextSeamJobIdx;
+          if (jobIdx >= seamJobs.length) return;
+          nextSeamJobIdx += 1;
+          const job = seamJobs[jobIdx]!;
+          try {
+            const destPath = path.join(tmpDir, `seam-piece-${job.slot}.h264`);
+            piecePaths[job.slot] = destPath;
+            const seg = stitchItems[job.segIdx]!;
+
+            if (job.kind === "mid") {
+              const args: string[] = ["-hide_banner", "-loglevel", "error", "-y"];
+              if (job.startF > 0) {
+                args.push("-ss", ((job.startF + 0.01) / fps).toFixed(6));
+              }
+              args.push(
+                ...safeInputArgs("mov"),
+                "-i",
+                seg.path,
+                "-frames:v",
+                String(job.countF),
+                "-c:v",
+                "copy",
+                "-an",
+                "-f",
+                "h264",
+                destPath,
+              );
+              await runTrackedExecFile(getFfmpegPath(), args, {
+                signal: abortController.signal,
+                liveChildren,
+              });
+            } else if (job.kind === "seam") {
+              const nextSeg = stitchItems[job.segIdx + 1]!;
+              const seekSec = Math.max(0, (job.tailStartF - 0.5) / fps).toFixed(6);
+              const tailStartPts = job.tailStartF * ticksPerFrame;
+              const durSec = (job.ov / fps).toFixed(6);
+              const fc =
+                `[0:v:0]trim=start_pts=${tailStartPts},settb=1/${fps},setpts=PTS-STARTPTS[a];` +
+                `[1:v:0]trim=end_frame=${job.ov},settb=1/${fps},setpts=PTS-STARTPTS[b];` +
+                `[a][b]xfade=transition=fade:duration=${durSec}:offset=0,settb=1/${fps},setpts=PTS-STARTPTS[vout]`;
+              await runTrackedExecFile(
+                getFfmpegPath(),
+                [
+                  "-hide_banner",
+                  "-loglevel",
+                  "error",
+                  "-y",
+                  "-copyts",
+                  "-ss",
+                  seekSec,
+                  ...safeInputArgs("mov"),
+                  "-i",
+                  seg.path,
+                  ...safeInputArgs("mov"),
+                  "-i",
+                  nextSeg.path,
+                  "-filter_complex",
+                  fc,
+                  "-map",
+                  "[vout]",
+                  "-frames:v",
+                  String(job.ov),
+                  "-r",
+                  String(fps),
+                  "-an",
+                  ...SEAM_H264_X264_ARGS,
+                  ...seamThreadsArgs,
+                  "-f",
+                  "h264",
+                  destPath,
+                ],
+                { signal: abortController.signal, liveChildren },
+              );
+            } else {
+              // Final segment with end fade-out (only this single window is re-encoded).
+              const fadeStartSec = (Math.max(0, job.countF - FADE_OUT_FRAMES) / fps).toFixed(6);
+              const fadeDurSec = (FADE_OUT_FRAMES / fps).toFixed(6);
+              const args: string[] = ["-hide_banner", "-loglevel", "error", "-y"];
+              let vf: string;
+              if (job.startF > 0) {
+                const seekSec = Math.max(0, (job.startF - 0.5) / fps).toFixed(6);
+                const startPts = job.startF * ticksPerFrame;
+                args.push("-copyts", "-ss", seekSec);
+                vf =
+                  `trim=start_pts=${startPts},setpts=PTS-STARTPTS,` +
+                  `fade=t=out:st=${fadeStartSec}:d=${fadeDurSec},format=yuv420p`;
+              } else {
+                vf = `trim=end_frame=${job.countF},setpts=PTS-STARTPTS,fade=t=out:st=${fadeStartSec}:d=${fadeDurSec},format=yuv420p`;
+              }
+              args.push(
+                ...safeInputArgs("mov"),
+                "-i",
+                seg.path,
+                "-vf",
+                vf,
+                "-frames:v",
+                String(job.countF),
+                "-r",
+                String(fps),
+                "-an",
+                ...SEAM_H264_X264_ARGS,
+                ...seamThreadsArgs,
+                "-f",
+                "h264",
+                destPath,
+              );
+              await runTrackedExecFile(getFfmpegPath(), args, {
+                signal: abortController.signal,
+                liveChildren,
+              });
+            }
+
+            completedSeamJobs += 1;
+            emitProgress(75 + (completedSeamJobs / totalSeamJobs) * 15);
+          } catch (err) {
+            if (firstSeamError === null) {
+              firstSeamError = err;
+              abortController.abort();
+              for (const child of liveChildren) {
+                try {
+                  child.kill("SIGKILL");
+                } catch {}
+              }
+            }
+            return;
+          }
+        }
+      };
+
+      await Promise.all(Array.from({ length: seamWorkerCount }, () => runSeamWorker()));
+      if (firstSeamError !== null) throw firstSeamError;
+      if (cancelled) throw new Error("renderFastBrollComposition() got cancelled");
+
+      const allH264Path = path.join(tmpDir, "seam-all.h264");
+      const outFd = fs.openSync(allH264Path, "w");
+      try {
+        for (const piecePath of piecePaths) {
+          const buf = fs.readFileSync(piecePath);
+          fs.writeSync(outFd, buf);
+          try {
+            fs.rmSync(piecePath, { force: true });
+          } catch {}
+        }
+      } finally {
+        fs.closeSync(outFd);
+      }
+      emitProgress(91);
+
+      const seamMuxArgs: string[] = [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-protocol_whitelist",
+        "file",
+        "-r",
+        String(fps),
+        "-f",
+        "h264",
+        "-i",
+        allH264Path,
+      ];
+      if (wavPath) {
+        seamMuxArgs.push(...safeInputArgs("wav"), "-i", wavPath);
+      }
+      seamMuxArgs.push(
+        "-map",
+        "0:v:0",
+        "-c:v",
+        "copy",
+        "-r",
+        String(fps),
+        "-video_track_timescale",
+        String(VIDEO_TRACK_TIMESCALE),
+      );
+      if (wavPath) {
+        seamMuxArgs.push(
+          "-map",
+          "1:a:0",
+          "-af",
+          `aresample=${SAMPLE_RATE}:async=1:first_pts=0`,
+          "-c:a",
+          "aac",
+          "-b:a",
+          "192k",
+          "-ar",
+          String(SAMPLE_RATE),
+        );
+      } else {
+        seamMuxArgs.push("-an");
+      }
+      seamMuxArgs.push("-movflags", "+faststart", "-f", "mp4", tmpOutputMp4);
+      await runTrackedExecFile(getFfmpegPath(), seamMuxArgs, {
         signal: abortController.signal,
         liveChildren,
       });
