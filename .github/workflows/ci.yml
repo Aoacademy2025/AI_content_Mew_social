@@ -524,6 +524,7 @@ jobs:
           npm run verify:media-import-lane
           npm run verify:mcp-broll-window-edits
           npm run verify:broll-window-style-render
+          npm run verify:hero-209
           npm run verify:render-font-stability
           # Keep a system fallback for tests that use standalone Canvas.
           sudo apt-get install -y --no-install-recommends fonts-thai-tlwg

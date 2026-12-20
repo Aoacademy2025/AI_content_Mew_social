@@ -1084,7 +1084,15 @@ export async function runAcousticSubtitleWorker(
     } catch {
       // Preserve primary RunPod failure telemetry when fallback cannot align.
     }
-    return runpodResult;
+    return {
+      evidence: {
+        ...runpodResult.evidence,
+        durationMs: Math.max(
+          runpodResult.evidence.durationMs,
+          Math.max(0, now() - runpodStartedAt),
+        ),
+      },
+    };
   }
 
   const runnerPath = path.join(rootDir, "scripts/subtitle-alignment/engine.py");
@@ -1117,5 +1125,13 @@ export async function runAcousticSubtitleWorker(
   if (localResult.evidence.status === "aligned" && localResult.clock) {
     return localResult;
   }
-  return runpodResult;
+  return {
+    evidence: {
+      ...runpodResult.evidence,
+      durationMs: Math.max(
+        runpodResult.evidence.durationMs,
+        Math.max(0, now() - runpodStartedAt),
+      ),
+    },
+  };
 }

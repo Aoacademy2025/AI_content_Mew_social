@@ -4019,6 +4019,38 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const sceneClipCounts = aligned.windows.length > 0
       ? []
       : (captions.length === (kw.keywords ?? []).length ? captions.map(() => 1) : (kw.sceneClipCounts ?? []));
+    // HERO-209: HERO-197 already paces Brand Visual narrative-aligned windows into
+    // `[narrativeMinWindowMs, narrativeMaxWindowMs]`. Forward that pacing window into
+    // `generate-config` and `/api/videos/render` for AutoMix/Stock preflight runs too
+    // (preserving `isProtectedBrollSegment` on AI/motion/upload slots) so a short probed
+    // Pexels clip swaps cleanly instead of trimming a 2.2s flash or compacting a 5.3s hold.
+    const scriptShouldForwardPacingWindow =
+      scriptShouldCapAuto
+      || (
+        Boolean(narrativeAlignedWindows)
+        && shouldCapAutoBrollWindows({
+          brollDisabled,
+          brollSource: input.brollSource,
+          stockSource: input.stockSource,
+          forceStockBroll,
+          hasManualCount: Boolean(input.targetClipCount && input.targetClipCount > 0),
+          hasNarrativePreflightWindows: false,
+          maxAiImages: input.maxAiImages,
+          autoMixWeights: input.autoMixWeights,
+          autoMixProviders: input.autoMixProviders,
+        })
+      );
+    const scriptForwardedBrollPacingWindow: { minSec: number; maxSec: number } | false =
+      scriptShouldForwardPacingWindow
+        ? {
+            minSec: (narrativeAlignedWindows ? narrativeMinWindowMs : AUTO_BROLL_MIN_WINDOW_MS) / 1000,
+            maxSec: narrativeAlignedWindows
+              ? Number((narrativeMaxWindowMs / 1000).toFixed(2))
+              : scriptCadenceMultiplier > 1
+                ? Math.min(10, Number(((AUTO_BROLL_MAX_WINDOW_MS * scriptCadenceMultiplier) / 1000).toFixed(2)))
+                : AUTO_BROLL_MAX_WINDOW_MS / 1000,
+          }
+        : false;
     const cfgRes = await caller.post<{ config: Record<string, unknown> }>(
       "/api/videos/generate-config",
       {
@@ -4036,14 +4068,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         // No pack pinned (pacing === null) → omit minHoldSec entirely so the route's own
         // STOCK_MIN_HOLD_SEC / legacy default applies, exactly as before this task.
         aiGenSource && pacing ? PACING_MIN_HOLD_SEC[pacing] : undefined,
-        scriptShouldCapAuto
-          ? {
-              minSec: AUTO_BROLL_MIN_WINDOW_MS / 1000,
-              maxSec: scriptCadenceMultiplier > 1
-                ? Math.min(10, Number(((AUTO_BROLL_MAX_WINDOW_MS * scriptCadenceMultiplier) / 1000).toFixed(2)))
-                : AUTO_BROLL_MAX_WINDOW_MS / 1000,
-            }
-          : false,
+        scriptForwardedBrollPacingWindow,
       ),
       },
     );

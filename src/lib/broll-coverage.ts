@@ -735,9 +735,11 @@ export function coverBrollTimeline(
   let poolCursor = 0;
   let segmentLimitExceeded = false;
 
-  // Track usage across emitted standard segments & future preferred targets so gap/split
-  // repairs pick unused, non-adjacent assets first (`broll_repeated_asset = 0`).
+  // Track usage and furthest consumed playback timestamp across emitted standard segments
+  // & future preferred targets so gap/short-clip repairs pick unused assets first, or fresh
+  // non-overlapping `clipOffset` slices when reusing multi-second clips (`broll_repeated_asset = 0`).
   const usedSrcCount = new Map<string, number>();
+  const usedEndBySrc = new Map<string, number>();
   const reservedPreferredSrcCount = new Map<string, number>();
   if (pacing) {
     for (const target of targets) {
@@ -750,15 +752,58 @@ export function coverBrollTimeline(
     }
   }
 
+  type PacedFallbackPick = {
+    asset: BrollCoverageAsset;
+    clipOffset: number;
+    nonOverlapping: boolean;
+  };
+
+  const resolveNonOverlappingOffset = (
+    candidate: BrollCoverageAsset,
+    minNeededSec: number,
+  ): number | null => {
+    if ((usedSrcCount.get(candidate.src) ?? 0) === 0) {
+      return playableDuration(candidate, 0, guardSec) >= minNeededSec - EPSILON_SEC ? 0 : null;
+    }
+    const nextOffset = Number((usedEndBySrc.get(candidate.src) ?? 0).toFixed(3));
+    if (playableDuration(candidate, nextOffset, guardSec) >= minNeededSec - EPSILON_SEC) {
+      return nextOffset;
+    }
+    return null;
+  };
+
   const pickPacedFallback = (
     minNeededSec: number,
     prevSrc: string | undefined,
     nextPreferredSrc: string | undefined,
-  ): BrollCoverageAsset | undefined => {
+  ): PacedFallbackPick | undefined => {
     const eligible = pacingFallbackPool.filter(
       (candidate) => playableDuration(candidate, 0, guardSec) >= minNeededSec - EPSILON_SEC,
     );
     if (eligible.length === 0) return undefined;
+
+    const pickWithFreshOffsetFirst = (
+      candidates: BrollCoverageAsset[],
+    ): PacedFallbackPick | undefined => {
+      if (candidates.length === 0) return undefined;
+      const fresh: Array<{ asset: BrollCoverageAsset; offset: number }> = [];
+      for (const cand of candidates) {
+        const offset = resolveNonOverlappingOffset(cand, minNeededSec);
+        if (offset !== null) fresh.push({ asset: cand, offset });
+      }
+      if (fresh.length > 0) {
+        fresh.sort((a, b) => {
+          const countDiff = (usedSrcCount.get(a.asset.src) ?? 0) - (usedSrcCount.get(b.asset.src) ?? 0);
+          if (countDiff !== 0) return countDiff;
+          return playableDuration(b.asset, b.offset, guardSec) - playableDuration(a.asset, a.offset, guardSec);
+        });
+        return { asset: fresh[0]!.asset, clipOffset: fresh[0]!.offset, nonOverlapping: true };
+      }
+      const sorted = [...candidates].sort(
+        (a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0),
+      );
+      return { asset: sorted[0]!, clipOffset: 0, nonOverlapping: false };
+    };
 
     // Tier 1: completely unused AND not reserved by a future target AND non-adjacent
     const unusedUnreserved = eligible.find(
@@ -768,19 +813,19 @@ export function coverBrollTimeline(
         && cand.src !== prevSrc
         && cand.src !== nextPreferredSrc,
     );
-    if (unusedUnreserved) return unusedUnreserved;
+    if (unusedUnreserved) return { asset: unusedUnreserved, clipOffset: 0, nonOverlapping: true };
 
     // Tier 2: unreserved by future targets (already played elsewhere, non-adjacent) — prefer
-    // reusing an already-shown unreserved clip over stealing a future spoken window's clip.
-    const unreservedNonAdjacent = eligible
-      .filter(
-        (cand) =>
-          (reservedPreferredSrcCount.get(cand.src) ?? 0) === 0
-          && cand.src !== prevSrc
-          && cand.src !== nextPreferredSrc,
-      )
-      .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
-    if (unreservedNonAdjacent.length > 0) return unreservedNonAdjacent[0];
+    // a fresh non-overlapping `clipOffset` slice over stealing a future spoken window's clip.
+    const unreservedNonAdjacent = eligible.filter(
+      (cand) =>
+        (reservedPreferredSrcCount.get(cand.src) ?? 0) === 0
+        && cand.src !== prevSrc
+        && cand.src !== nextPreferredSrc,
+    );
+    if (unreservedNonAdjacent.length > 0) {
+      return pickWithFreshOffsetFirst(unreservedNonAdjacent);
+    }
 
     // Tier 3: completely unused AND non-adjacent (fallback when no unreserved past clip exists, e.g. missing window 0)
     const unusedNonAdjacent = eligible.find(
@@ -789,22 +834,20 @@ export function coverBrollTimeline(
         && cand.src !== prevSrc
         && cand.src !== nextPreferredSrc,
     );
-    if (unusedNonAdjacent) return unusedNonAdjacent;
+    if (unusedNonAdjacent) return { asset: unusedNonAdjacent, clipOffset: 0, nonOverlapping: true };
 
     // Tier 4: least-used AND non-adjacent to both previous and next
-    const nonAdjacentBoth = eligible
-      .filter((cand) => cand.src !== prevSrc && cand.src !== nextPreferredSrc)
-      .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
-    if (nonAdjacentBoth.length > 0) return nonAdjacentBoth[0];
+    const nonAdjacentBoth = eligible.filter(
+      (cand) => cand.src !== prevSrc && cand.src !== nextPreferredSrc,
+    );
+    if (nonAdjacentBoth.length > 0) return pickWithFreshOffsetFirst(nonAdjacentBoth);
 
     // Tier 5: least-used AND not repeating previous shot
-    const nonAdjacentPrev = eligible
-      .filter((cand) => cand.src !== prevSrc)
-      .sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0));
-    if (nonAdjacentPrev.length > 0) return nonAdjacentPrev[0];
+    const nonAdjacentPrev = eligible.filter((cand) => cand.src !== prevSrc);
+    if (nonAdjacentPrev.length > 0) return pickWithFreshOffsetFirst(nonAdjacentPrev);
 
     // Tier 6: least-used (1-clip pool fallback)
-    return eligible.sort((a, b) => (usedSrcCount.get(a.src) ?? 0) - (usedSrcCount.get(b.src) ?? 0))[0];
+    return pickWithFreshOffsetFirst(eligible);
   };
 
   targetLoop: for (let targetIdx = 0; targetIdx < targets.length; targetIdx += 1) {
@@ -831,23 +874,34 @@ export function coverBrollTimeline(
       if (!preferred) {
         const picked = pickPacedFallback(targetSpanSec, prevSrc, nextPreferredSrc);
         if (picked) {
-          preferred = { ...picked, clipOffset: 0 };
+          preferred = { ...picked.asset, clipOffset: picked.clipOffset };
         }
       } else {
         const prefOffset = Math.max(0, finiteOr(preferred.clipOffset, 0));
         const prefCanCover = playableDuration(preferred, prefOffset, guardSec) >= targetSpanSec - EPSILON_SEC;
         const repeatsPrev = Boolean(prevSrc && preferred.src === prevSrc);
         const alreadyUsed = (usedSrcCount.get(preferred.src) ?? 0) > 0;
+        const overlapsPriorSlice = alreadyUsed && prefOffset < (usedEndBySrc.get(preferred.src) ?? 0) - 0.05;
         if (!prefCanCover || repeatsPrev || alreadyUsed) {
           const picked = pickPacedFallback(targetSpanSec, prevSrc, nextPreferredSrc);
+          const ownFreshOffset =
+            !repeatsPrev && overlapsPriorSlice
+              ? resolveNonOverlappingOffset(preferred, targetSpanSec)
+              : null;
           if (picked) {
+            const shouldSwapToUnused = alreadyUsed && (usedSrcCount.get(picked.asset.src) ?? 0) === 0;
             const shouldSwap =
               !prefCanCover
-              || (repeatsPrev && picked.src !== prevSrc)
-              || (alreadyUsed && (usedSrcCount.get(picked.src) ?? 0) === 0);
+              || (repeatsPrev && picked.asset.src !== prevSrc)
+              || shouldSwapToUnused
+              || (overlapsPriorSlice && ownFreshOffset === null && picked.nonOverlapping);
             if (shouldSwap) {
-              preferred = { ...picked, clipOffset: 0 };
+              preferred = { ...picked.asset, clipOffset: picked.clipOffset };
+            } else if (ownFreshOffset !== null) {
+              preferred = { ...preferred, clipOffset: ownFreshOffset };
             }
+          } else if (ownFreshOffset !== null) {
+            preferred = { ...preferred, clipOffset: ownFreshOffset };
           }
         }
       }
@@ -872,18 +926,21 @@ export function coverBrollTimeline(
       const nextSrcForLoop = nextTargetForLoop?.preferred && !isProtectedBrollSegment(nextTargetForLoop.preferred)
         ? nextTargetForLoop.preferred.src
         : undefined;
+      const fallbackPick = !preferred && !selectedImage && pacing && !isProtectedTarget
+        ? (pickPacedFallback(target.end - cursor, prevSrcForLoop, nextSrcForLoop)
+          ?? pickPacedFallback(minPlayableSec, prevSrcForLoop, nextSrcForLoop))
+        : undefined;
       const asset = preferred
         ?? selectedImage
         ?? (pacing && !isProtectedTarget
-          ? (pickPacedFallback(target.end - cursor, prevSrcForLoop, nextSrcForLoop)
-            ?? pickPacedFallback(minPlayableSec, prevSrcForLoop, nextSrcForLoop)
+          ? (fallbackPick?.asset
             ?? pacingFallbackPool[poolCursor % Math.max(pacingFallbackPool.length, 1)])
           : fallbackAssets[poolCursor % Math.max(fallbackAssets.length, 1)]);
       let offset = asset?.timelineAligned === true
         ? cursor
         : preferred
           ? Math.max(0, finiteOr(asset?.clipOffset, 0))
-          : 0;
+          : (fallbackPick?.clipOffset ?? 0);
       preferred = undefined;
 
       const previousSegment = segments[segments.length - 1];
@@ -947,6 +1004,7 @@ export function coverBrollTimeline(
       });
       if (!isProtectedBrollSegment(asset)) {
         usedSrcCount.set(asset.src, (usedSrcCount.get(asset.src) ?? 0) + 1);
+        usedEndBySrc.set(asset.src, Math.max(usedEndBySrc.get(asset.src) ?? 0, offset + spanSec));
       }
       cursor += spanSec;
       attemptsWithoutProgress = 0;

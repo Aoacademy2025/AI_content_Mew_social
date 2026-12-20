@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import {
   ACOUSTIC_SPOKEN_NORMALIZER_VERSION,
   THAI_CTC_VOCAB_CHARS,
@@ -388,31 +389,55 @@ async function readBoundedJson(
   }
 }
 
-async function transcodeOversizedAudioToFlac16k(audioFile: string): Promise<Buffer | null> {
-  return new Promise<Buffer | null>((resolve) => {
-    execFile(
-      "ffmpeg",
-      [
-        "-v", "error",
-        "-nostdin",
-        "-i", audioFile,
-        "-vn",
-        "-ac", "1",
-        "-ar", "16000",
-        "-sample_fmt", "s16",
-        "-f", "flac",
-        "pipe:1",
-      ],
-      { encoding: "buffer", maxBuffer: 12_000_000, timeout: 10_000 },
-      (error, stdout) => {
-        if (error || !Buffer.isBuffer(stdout) || stdout.length === 0 || stdout.length > 8_000_000) {
-          resolve(null);
-          return;
-        }
-        resolve(stdout);
-      },
-    );
-  });
+/**
+ * HERO-209: Transcode oversized (>6 MB) narration WAVs to 16 kHz mono s16 FLAC via a
+ * seekable private temp file (never `pipe:1`). Writing FLAC to a non-seekable pipe
+ * leaves `STREAMINFO.total_samples = 0`, which causes `libsndfile` (`soundfile.read`)
+ * on RunPod to interpret the stream as `SF_COUNT_MAX` and fail with `ValueError: array
+ * is too big` on 100% of >125s clips.
+ */
+export async function transcodeOversizedAudioToFlac16k(
+  audioFile: string,
+  ffmpegBin: string = getFfmpegPath(),
+): Promise<Buffer | null> {
+  let tmpDir: string | null = null;
+  try {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "heroai-runpod-flac-"));
+    const outPath = path.join(tmpDir, "audio.flac");
+    const ok = await new Promise<boolean>((resolve) => {
+      execFile(
+        ffmpegBin,
+        [
+          "-v", "error",
+          "-nostdin",
+          "-y",
+          "-protocol_whitelist", "file",
+          "-f", "wav",
+          "-i", audioFile,
+          "-vn",
+          "-ac", "1",
+          "-ar", "16000",
+          "-sample_fmt", "s16",
+          "-f", "flac",
+          outPath,
+        ],
+        { maxBuffer: 1_000_000, timeout: 15_000 },
+        (error) => resolve(!error),
+      );
+    });
+    if (!ok) return null;
+    const stat = await fs.stat(outPath).catch(() => null);
+    if (!stat || !stat.isFile() || stat.size === 0 || stat.size > 8_000_000) {
+      return null;
+    }
+    return await fs.readFile(outPath);
+  } catch {
+    return null;
+  } finally {
+    if (tmpDir) {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
 }
 
 export async function cancelRunpodSubtitleAlignJob(args: {

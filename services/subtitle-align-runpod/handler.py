@@ -263,12 +263,41 @@ def _read_pcm16_wav_fallback(data: bytes) -> tuple[np.ndarray, int]:
     return pcm.reshape(-1, channels), rate
 
 
+def _read_soundfile_bounded(sf: Any, data: bytes) -> tuple[np.ndarray, int]:
+    """Decode audio with soundfile, falling back to bounded chunked reads for
+    unseekable FLAC streams whose STREAMINFO `total_samples` is 0 (`SF_COUNT_MAX`)."""
+    try:
+        return sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
+    except ValueError:
+        with sf.SoundFile(io.BytesIO(data)) as handle:
+            rate = int(handle.samplerate)
+            channels = int(handle.channels)
+            if not 8_000 <= rate <= 96_000 or channels < 1 or channels > 2:
+                raise AlignError("audio_format_invalid")
+            max_frames = int(MAX_DURATION_SEC * rate)
+            chunks: list[np.ndarray] = []
+            read_frames = 0
+            while True:
+                block = handle.read(65_536, dtype="float32", always_2d=True)
+                if block.shape[0] == 0:
+                    break
+                read_frames += block.shape[0]
+                if read_frames > max_frames:
+                    raise AlignError("audio_format_invalid")
+                chunks.append(block)
+            if not chunks:
+                raise AlignError("audio_format_invalid")
+            return np.concatenate(chunks, axis=0), rate
+
+
 def read_audio_bytes(data: bytes) -> np.ndarray:
     try:
         import soundfile as sf
 
         try:
-            audio, rate = sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
+            audio, rate = _read_soundfile_bounded(sf, data)
+        except AlignError:
+            raise
         except Exception as exc:
             raise AlignError("audio_format_invalid") from exc
     except ImportError:
