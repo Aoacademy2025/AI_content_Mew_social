@@ -884,15 +884,24 @@ export function coverBrollTimeline(
         const overlapsPriorSlice = alreadyUsed && prefOffset < (usedEndBySrc.get(preferred.src) ?? 0) - 0.05;
         if (!prefCanCover || repeatsPrev || alreadyUsed) {
           const picked = pickPacedFallback(targetSpanSec, prevSrc, nextPreferredSrc);
+          const ownFreshOffset =
+            !repeatsPrev && overlapsPriorSlice
+              ? resolveNonOverlappingOffset(preferred, targetSpanSec)
+              : null;
           if (picked) {
+            const shouldSwapToUnused = alreadyUsed && (usedSrcCount.get(picked.asset.src) ?? 0) === 0;
             const shouldSwap =
               !prefCanCover
               || (repeatsPrev && picked.asset.src !== prevSrc)
-              || (alreadyUsed && (usedSrcCount.get(picked.asset.src) ?? 0) === 0)
-              || (overlapsPriorSlice && picked.nonOverlapping);
+              || shouldSwapToUnused
+              || (overlapsPriorSlice && ownFreshOffset === null && picked.nonOverlapping);
             if (shouldSwap) {
               preferred = { ...picked.asset, clipOffset: picked.clipOffset };
+            } else if (ownFreshOffset !== null) {
+              preferred = { ...preferred, clipOffset: ownFreshOffset };
             }
+          } else if (ownFreshOffset !== null) {
+            preferred = { ...preferred, clipOffset: ownFreshOffset };
           }
         }
       }
