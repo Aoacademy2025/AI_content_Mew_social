@@ -1,7 +1,7 @@
 import { writePickedInsertsFromScript } from "@/lib/style-motion-card";
 import { directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
-import { validateExternalMediaExport, ownedDraftImports } from "@/lib/external-media.server";
+import { validateExternalMediaExport, ownedDraftImports, type ExternalMediaRefusal } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia } from "@/lib/pending-broll-media";
 import {
   TREATMENT_PRESET_IDS,
@@ -801,6 +801,38 @@ function captionsView(draft: PendingEditDraft) {
   }));
 }
 
+// The export validator resolves ownership, import failures and original resets.
+// A pending *edit* can already have ready media. Do not count windows[].pending.
+function externalGuidance(root: McpChainRow, refusal: ExternalMediaRefusal | null) {
+  const plan = externalMediaPlan(rootPreviewOf(root)?.config);
+  if (!plan && !refusal) return null;
+  const required = (refusal?.windows ?? plan?.slots ?? []).filter(w => w.required).length;
+  const blocked = refusal?.windows.filter(w => w.required && w.state !== "ready") ?? [];
+  const indices = (state: "unfilled" | "pending" | "failed") =>
+    blocked.filter(w => w.state === state).map(w => w.index);
+  const missingIndices = indices("unfilled");
+  const pendingIndices = indices("pending");
+  const failedIndices = indices("failed");
+  const ready = required - blocked.length;
+  const externalMedia = { required, ready, missingIndices, pendingIndices, failedIndices, readyForExport: !refusal };
+  if (!refusal) {
+    const summary = required ? `สื่อพร้อมครบ ${ready}/${required} ช่วง` : "ไม่มีช่วงที่ต้องเติมสื่อ";
+    return { externalMedia, next: `${summary} เมื่อแก้ครบแล้วเรียก export_video(jobId)` };
+  }
+  if (!blocked.length) {
+    return { externalMedia, next: "ยังตรวจสอบแผนสื่อไม่ได้ เปิด Editor เพื่อตรวจช่วงภาพก่อนส่งออก" };
+  }
+  const steps = [`สื่อพร้อม ${ready}/${required} ช่วง`];
+  if (failedIndices.length) steps.push(`นำเข้าไม่สำเร็จที่ windowIndex ${failedIndices.join(", ")} ให้เปลี่ยนไฟล์`);
+  if (missingIndices.length) steps.push(`ยังขาดสื่อที่ windowIndex ${missingIndices.join(", ")}`);
+  if (missingIndices.length || failedIndices.length) {
+    steps.push("ใช้ replace_broll_window ทีละช่วงด้วย uploadId หรือ url แบบ HTTPS ถ้ายังไม่มีสื่อ ให้ขอไฟล์หรือลิงก์จากผู้ใช้");
+  }
+  if (pendingIndices.length) steps.push(`กำลังนำเข้าที่ windowIndex ${pendingIndices.join(", ")} รอ 30–60 วินาที ไม่ต้องส่งซ้ำ`);
+  steps.push("แล้วตรวจอีกครั้งด้วย get_edit_state(jobId)");
+  return { externalMedia, next: steps.join(" · ") };
+}
+
 export async function getEditStateTool(userId: string, jobId: unknown) {
   if (invalidJobId(jobId)) return UNKNOWN_JOB;
   const held = await resolveHeldRoot(userId, jobId as string);
@@ -812,6 +844,7 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
   const statusFields = (status ?? {}) as { status?: string; previewUrl?: string | null; editorUrl?: string | null };
   const imports = await draftImportViews(userId, state.draft);
   const externalRefusal = await validateExternalMediaExport({ userId, sourceJobId: state.base.id, draft: state.draft, allowPending: true });
+  const guidance = externalGuidance(held.root, externalRefusal);
   // U1: report the timeline the renderer actually produces, not the raw stored boundaries —
   // same coverage function the render route calls, fed the base's bgVideos with every
   // resolvable pending window edit merged on (mirrors the free re-render's own merge).
@@ -820,6 +853,9 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
   return {
     jobId: held.root.id,
     status: statusFields.status ?? "held",
+    ...(guidance ?? {
+      next: "แก้รวดเดียวได้ด้วย batch_edit_video หรือแก้ทีละส่วนด้วย apply_video_template / set_caption_text / merge_captions / split_caption / regroup_captions / set_subtitle_style / set_headline_hook / set_background_music / set_tail_hold / replace_broll_window / set_broll_style (หรือ discard_edits เพื่อล้างทั้งหมด) แล้วเรียก export_video(jobId) ครั้งเดียวเมื่อแก้ครบ (ส่งออกไม่ตัดโควต้าเพิ่ม) — windows[].renderedStartMs/renderedEndMs คือช่วงที่เรนเดอร์จริง (อาจไม่ตรงกับ startMs/endMs ถ้าคลิปสั้นกว่าช่วงของมัน) ใช้ค่านี้ตัดสินใจ ไม่ใช่ startMs/endMs ดิบ",
+    }),
     previewUrl: statusFields.previewUrl ?? null,
     editorUrl: statusFields.editorUrl ?? (held.root.projectId ? mcpEditorUrl(held.root.projectId) : null),
     captions: captionsView(state.draft),
@@ -834,7 +870,6 @@ export async function getEditStateTool(userId: string, jobId: unknown) {
     sfxMode: draftProjectSfxMode(state.draft, state.base),
     draftRevision: state.revision,
     allowed: ALLOWED,
-    next: "แก้รวดเดียวได้ด้วย batch_edit_video หรือแก้ทีละส่วนด้วย apply_video_template / set_caption_text / merge_captions / split_caption / regroup_captions / set_subtitle_style / set_headline_hook / set_background_music / set_tail_hold / replace_broll_window / set_broll_style (หรือ discard_edits เพื่อล้างทั้งหมด) แล้วเรียก export_video(jobId) ครั้งเดียวเมื่อแก้ครบ (ส่งออกไม่ตัดโควต้าเพิ่ม) — windows[].renderedStartMs/renderedEndMs คือช่วงที่เรนเดอร์จริง (อาจไม่ตรงกับ startMs/endMs ถ้าคลิปสั้นกว่าช่วงของมัน) ใช้ค่านี้ตัดสินใจ ไม่ใช่ startMs/endMs ดิบ",
   };
 }
 
@@ -1397,7 +1432,7 @@ function originalWindowEdit(
  * (`source:"original"`). Records into the Pending Edit Draft (CAS, last-wins per window) —
  * nothing renders until export_video. Never echoes the url.
  */
-export async function replaceBrollWindowTool(user: User, args: ShapeArgs<typeof replaceBrollWindowInputShape>) {
+export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObject<typeof replaceBrollWindowInputShape>>) {
   if (invalidJobId(args.jobId)) return UNKNOWN_JOB;
   const sources = [args.url, args.uploadId, args.source].filter((value) => value !== undefined).length;
   if (sources !== 1) return ONE_SOURCE;
@@ -1641,6 +1676,24 @@ export async function replaceBrollWindowTool(user: User, args: ShapeArgs<typeof 
     if (source === "url" && importId) await failMediaImport(importId, "canceled");
     return refused.failure ?? mapUpdateFailure(updated.code, updated.message, NEXT_WINDOWS);
   }
+  const slot = externalMediaPlan(rootPreviewOf(root)?.config)?.slots.find(s => s.index === index);
+  let next: string;
+  if (source === "original" && slot?.required) {
+    next = `คืนภาพเดิมแล้ว ช่วง windowIndex ${index} จะว่างอีกครั้ง ต้องเติมสื่อใหม่ด้วย replace_broll_window (uploadId หรือ url แบบ HTTPS) แล้วตรวจ get_edit_state(jobId) ก่อนส่งออก`;
+  } else if (slot && importId) {
+    const phase = importStatus === "ready" ? "ไฟล์ช่วงนี้พร้อมแล้ว" : "กำลังนำเข้าไฟล์ รอ 30–60 วินาที";
+    next = `${phase} ระบบจะปิดเสียงไฟล์และใช้เสียงพากย์เดิม ตรวจทุกช่วงด้วย get_edit_state(jobId) แล้วทำตาม next`;
+  } else if (source === "original") {
+    next = "ช่วงนี้จะกลับเป็นภาพเดิมตอนส่งออก — แก้ต่อได้ หรือเรียก export_video(jobId) เมื่อแก้ครบ";
+  } else if (source === "hero-ai-image") {
+    next = "สร้างภาพ Hero AI Image สำหรับช่วงนี้เสร็จแล้ว — แก้ส่วนอื่นต่อได้ หรือเรียก export_video(jobId) เพื่อเรนเดอร์และส่งออก (การส่งออกไม่ตัดโควต้าเพิ่ม)";
+  } else if (source === "motion-template") {
+    next = "ตั้งค่าฉากแอนิเมชัน Motion / HyperFrames พร้อม Brand CI สำหรับช่วงนี้แล้ว (0 เครดิต) — แก้ส่วนอื่นต่อได้ หรือเรียก export_video(jobId) เพื่อเรนเดอร์และส่งออก";
+  } else {
+    next = importStatus === "ready"
+      ? "ไฟล์พร้อมแล้ว (เสียงในไฟล์จะถูกปิด ใช้เสียงพากย์เดิม) — แก้ต่อได้ หรือเรียก export_video(jobId) เมื่อแก้ครบ"
+      : "ไฟล์กำลังนำเข้า (เสียงในไฟล์จะถูกปิด ใช้เสียงพากย์เดิม) — แก้ส่วนอื่นต่อได้ระหว่างนี้; เช็ค windows[].importStatus ด้วย get_edit_state เป็นระยะจนเป็น \"ready\" แล้วเรียก export_video(jobId)";
+  }
   return {
     ok: true,
     jobId: root.id,
@@ -1662,15 +1715,7 @@ export async function replaceBrollWindowTool(user: User, args: ShapeArgs<typeof 
       : {}),
     importStatus,
     draftRevision: updated.state.revision,
-    next: source === "original"
-      ? "ช่วงนี้จะกลับเป็นภาพเดิมตอนส่งออก — แก้ต่อได้ หรือเรียก export_video(jobId) เมื่อแก้ครบ"
-      : source === "hero-ai-image"
-        ? "สร้างภาพ Hero AI Image สำหรับช่วงนี้เสร็จแล้ว — แก้ส่วนอื่นต่อได้ หรือเรียก export_video(jobId) เพื่อเรนเดอร์และส่งออก (การส่งออกไม่ตัดโควต้าเพิ่ม)"
-        : source === "motion-template"
-          ? "ตั้งค่าฉากแอนิเมชัน Motion / HyperFrames พร้อม Brand CI สำหรับช่วงนี้แล้ว (0 เครดิต) — แก้ส่วนอื่นต่อได้ หรือเรียก export_video(jobId) เพื่อเรนเดอร์และส่งออก"
-          : importStatus === "ready"
-            ? "ไฟล์พร้อมแล้ว (เสียงในไฟล์จะถูกปิด ใช้เสียงพากย์เดิม) — แก้ต่อได้ หรือเรียก export_video(jobId) เมื่อแก้ครบ"
-            : "ไฟล์กำลังนำเข้า (เสียงในไฟล์จะถูกปิด ใช้เสียงพากย์เดิม) — แก้ส่วนอื่นต่อได้ระหว่างนี้; เช็ค windows[].importStatus ด้วย get_edit_state เป็นระยะจนเป็น \"ready\" แล้วเรียก export_video(jobId)",
+    next,
   };
 }
 
@@ -3196,7 +3241,9 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       : {}),
     pending: draftHasBrollChanges(finalDraft),
     draftRevision: updated.state.revision,
-    next: "บันทึกการแก้แบบรวดเดียวในดราฟต์แล้ว (ยังไม่เรนเดอร์) — ตรวจภาพตัวอย่างจุดสำคัญด้วย get_preview_frame(jobId, atMs) หรือเรียก export_video(jobId) เพื่อส่งออกทันที (ไม่ตัดโควต้าเพิ่ม)",
+    next: externalMediaPlan(rootPreviewOf(root)?.config)
+      ? "บันทึกการแก้ในดราฟต์แล้ว ตรวจสื่อทุกช่วงด้วย get_edit_state(jobId) แล้วทำตาม next"
+      : "บันทึกการแก้แบบรวดเดียวในดราฟต์แล้ว (ยังไม่เรนเดอร์) — ตรวจภาพตัวอย่างจุดสำคัญด้วย get_preview_frame(jobId, atMs) หรือเรียก export_video(jobId) เพื่อส่งออกทันที (ไม่ตัดโควต้าเพิ่ม)",
   };
 }
 
@@ -3492,7 +3539,7 @@ export async function exportVideoTool(
   if (!loaded.ok) return loaded.failure;
   let state: PendingEditState = loaded.state;
   const externalRefusal = await validateExternalMediaExport({ userId: user.id, sourceJobId: state.base.id, draft: state.draft, allowPending: true });
-  if (externalRefusal) return externalRefusal;
+  if (externalRefusal) return { ...externalRefusal, ...externalGuidance(root, externalRefusal) };
   if (draftHasBrollChanges(state.draft)) return exportWithWindowEdits(user, root, state, depth);
 
   let checkedBaseUrl: string | null = null;
