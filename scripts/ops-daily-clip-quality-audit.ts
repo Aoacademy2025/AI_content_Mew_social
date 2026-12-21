@@ -72,6 +72,19 @@ import {
   type StylePreviewCheck,
   type StyleTemplateAuditSection,
 } from "../src/lib/ops-style-template-audit";
+import {
+  buildAiTemplateAudit,
+  buildAiTemplateAuditSql,
+  normalizeAiTemplateAuditActionRow,
+  normalizeAiTemplateCatalogRow,
+  normalizeAiTemplateFunnelDetailRow,
+  normalizeAiTemplateFunnelRow,
+  normalizeAiTemplateUnlockRow,
+  renderAiTemplateMarkdown,
+  type AiTemplateAuditSection,
+  type AiTemplatePreviewCheck,
+  type RawAiTemplateCatalogRow,
+} from "../src/lib/ops-ai-template-audit";
 import { styleCommunityRecipeSchema } from "../src/lib/style-community-contract";
 
 // ── CLI Argument Parsing ─────────────────────────────────────────────────────
@@ -1151,6 +1164,71 @@ async function collectStyleTemplateSection(
   return section;
 }
 
+// ── AI Templates Section (`/templates` storefront) ───────────────────────────
+
+async function checkAiTemplatePreviews(
+  catalog: RawAiTemplateCatalogRow[],
+  baseUrl: string,
+): Promise<AiTemplatePreviewCheck[] | null> {
+  const targets = catalog.filter(
+    (c) => c.isPublished && c.hasCurrentVersion && c.currentPublished && !c.currentWithdrawn && c.slug,
+  );
+  if (targets.length === 0) return null;
+  const checks: AiTemplatePreviewCheck[] = [];
+  for (let i = 0; i < targets.length; i += STYLE_PREVIEW_CONCURRENCY) {
+    const batch = targets.slice(i, i + STYLE_PREVIEW_CONCURRENCY);
+    checks.push(
+      ...(await Promise.all(
+        batch.map(async (item) => ({
+          slug: item.slug,
+          previewOk: await probeMediaUrl(
+            `${baseUrl}/api/templates/${encodeURIComponent(item.slug)}/preview`,
+            "video/",
+          ),
+        })),
+      )),
+    );
+  }
+  const answered = checks.filter((c) => c.previewOk !== null);
+  return answered.length > 0 ? answered : null;
+}
+
+async function collectAiTemplateSection(
+  runSql: (sql: string) => Record<string, unknown>[],
+  sinceMs: number,
+  asOfMs: number,
+  previewBase: string | null,
+): Promise<AiTemplateAuditSection | null> {
+  const queries = buildAiTemplateAuditSql(sinceMs, asOfMs);
+  const failedQueries: string[] = [];
+  const run = (name: keyof typeof queries): Record<string, unknown>[] => {
+    try {
+      return runSql(queries[name]);
+    } catch {
+      failedQueries.push(name);
+      return [];
+    }
+  };
+
+  const catalog = run("catalog").map(normalizeAiTemplateCatalogRow);
+  // No AiTemplate table (older snapshot / throwaway DB) means the feature is absent: skip section.
+  if (failedQueries.includes("catalog")) return null;
+
+  const section = buildAiTemplateAudit({
+    catalog,
+    unlocks: run("unlocks").map(normalizeAiTemplateUnlockRow),
+    funnelWindow: run("funnelWindow").map(normalizeAiTemplateFunnelRow),
+    funnel14d: run("funnel14d").map(normalizeAiTemplateFunnelRow),
+    funnelDetail: run("funnelDetail").map(normalizeAiTemplateFunnelDetailRow),
+    auditActions: run("auditActions").map(normalizeAiTemplateAuditActionRow),
+    previewChecks: previewBase ? await checkAiTemplatePreviews(catalog, previewBase) : null,
+  });
+  if (failedQueries.length > 0) {
+    section.alerts.unshift(`Query failed, numbers below are incomplete: ${failedQueries.join(", ")}`);
+  }
+  return section;
+}
+
 // ── Optional Ephemeral Keyframe Vision Evaluator (`--vision`) ────────────────
 
 function probeDurationSeconds(videoPath: string): number {
@@ -1359,12 +1437,21 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
   // Informational only — computed after the scorecard and trend entry, so it cannot move them.
   // A failure here must never take the daily audit down with it.
   let styleTemplate: StyleTemplateAuditSection | null = null;
+  let aiTemplates: AiTemplateAuditSection | null = null;
   if (runSql) {
     try {
       styleTemplate = await collectStyleTemplateSection(runSql, sinceMs, options.stylePreviewBase);
     } catch (error) {
       console.error(
         "[hero-151-audit] style & template section skipped:",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    try {
+      aiTemplates = await collectAiTemplateSection(runSql, sinceMs, now.getTime(), options.stylePreviewBase);
+    } catch (error) {
+      console.error(
+        "[hero-151-audit] ai templates section skipped:",
         error instanceof Error ? error.message : String(error),
       );
     }
@@ -1386,12 +1473,15 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
     topOptimizations,
     teamJobsLeftOut: collected.teamJobsLeftOut,
     styleTemplate,
+    aiTemplates,
   };
 }
 
 export function renderFullMarkdownReport(report: DailyClipQualityAuditReport): string {
-  const base = renderMarkdownReport(report);
-  return report.styleTemplate ? `${base}\n${renderStyleTemplateMarkdown(report.styleTemplate)}` : base;
+  const parts = [renderMarkdownReport(report)];
+  if (report.styleTemplate) parts.push(renderStyleTemplateMarkdown(report.styleTemplate));
+  if (report.aiTemplates) parts.push(renderAiTemplateMarkdown(report.aiTemplates));
+  return parts.join("\n");
 }
 
 async function main(): Promise<void> {

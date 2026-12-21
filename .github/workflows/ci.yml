@@ -100,6 +100,9 @@ jobs:
       - name: Verify daily audit Style & Template section
         run: npm run verify:style-template-audit
 
+      - name: Verify daily audit AI Templates section
+        run: npm run verify:ai-template-audit
+
       - name: Verify daily clip quality audit linter
         run: npm run verify:hero-151
 
