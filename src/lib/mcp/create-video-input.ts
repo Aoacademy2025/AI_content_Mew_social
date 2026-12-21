@@ -126,7 +126,7 @@ export const createVideoJobInputShape = {
   brandProfileId: z.string().max(64).optional()
     .describe("ใช้สไตล์ซับของแบรนด์นี้ — ถ้ามีแบรนด์ active แบรนด์เดียว ระบบเลือกให้อัตโนมัติโดยไม่ต้องระบุ"),
   brollSource: z.enum(MCP_BROLL_SOURCES).optional()
-    .describe("stock = วิดีโอสต็อกฟรีตามโทนเทมเพลต (ค่าเริ่มต้น), hero-ai-image = สร้างภาพ AI ทุกช่วงตามสไตล์ภาพของเทมเพลต, automix = ผสมวิดีโอสต็อกและภาพ AI ตามสไตล์เทมเพลต, external = เว้นช่อง B-roll ไว้ให้นำเข้าภาพหรือวิดีโอของคุณเองผ่าน batch_edit_video / replace_broll_window (ไม่ใช้เครดิตสร้างภาพ Hero)"),
+    .describe("stock = วิดีโอสต็อกฟรีตามโทนเทมเพลต (ค่าเริ่มต้น), hero-ai-image = สร้างภาพ AI ทุกช่วงตามสไตล์ภาพของเทมเพลต, automix = ผสมวิดีโอสต็อกและภาพ AI ตามสไตล์เทมเพลต, external = เว้นช่อง B-roll ไว้ให้นำเข้าภาพหรือวิดีโอของคุณเองผ่าน replace_broll_window (ไม่ใช้เครดิตสร้างภาพ Hero)"),
   // T6 (ADR 0064, G2): beta-gated server-side (feature_not_enabled otherwise). Omitted = the
   // existing behaviour, byte-identical.
   exportMode: z.enum(["auto", "hold"]).optional()
@@ -176,7 +176,7 @@ export const prepareVideoJobInputShape = {
   resumeJobId: z.string().min(1).max(64).optional().describe("ขอใบยืนยันเพิ่มเติมใหม่สำหรับงาน confirmation_required ที่บันทึกไว้แล้ว"),
   ...createVideoJobInputShape,
   brollSource: z.enum(MCP_BROLL_SOURCES).optional()
-    .describe("stock = วิดีโอสต็อกฟรีตามโทนเทมเพลต (ค่าเริ่มต้น), hero-ai-image = สร้างภาพ AI ทุกช่วงตามสไตล์ภาพของเทมเพลต, automix = ผสมวิดีโอสต็อกและภาพ AI ตามสไตล์เทมเพลต, external = นำเข้าสื่อจากเครื่องมือของคุณผ่าน batch_edit_video / replace_broll_window ไม่ใช้เครดิต Hero สร้างภาพ"),
+    .describe("stock = วิดีโอสต็อกฟรีตามโทนเทมเพลต (ค่าเริ่มต้น), hero-ai-image = สร้างภาพ AI ทุกช่วงตามสไตล์ภาพของเทมเพลต, automix = ผสมวิดีโอสต็อกและภาพ AI ตามสไตล์เทมเพลต, external = นำเข้าสื่อจากเครื่องมือของคุณผ่าน replace_broll_window ไม่ใช้เครดิต Hero สร้างภาพ"),
 } satisfies z.ZodRawShape;
 export const prepareVideoJobInputSchema = z.object(prepareVideoJobInputShape);
 export type PrepareVideoJobInput = z.infer<typeof prepareVideoJobInputSchema>;

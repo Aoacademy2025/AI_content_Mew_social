@@ -170,6 +170,9 @@ assert(SERVER_INSTRUCTIONS.includes("clipUrl หรือ clipUploadId ตอน
   && SERVER_INSTRUCTIONS.includes('"fillYourself"') && SERVER_INSTRUCTIONS.includes('currentStep "import"')
   && SERVER_INSTRUCTIONS.includes("ไม่ตัดโควต้าหรือเครดิต"),
   "instructions: the presenter-clip create (clipUrl | clipUploadId, cutawayLayout, waiting = queued/import, failure costs nothing)");
+assert(SERVER_INSTRUCTIONS.includes('status="held"') && SERVER_INSTRUCTIONS.includes("externalMedia.readyForExport")
+  && SERVER_INSTRUCTIONS.includes("windows[].pending") && SERVER_INSTRUCTIONS.includes('source:"original"'),
+  "instructions: stop polling held previews and distinguish unapplied edits from unfinished imports");
 assert(SERVER_INSTRUCTIONS.includes("replace_broll_window(jobId, windowIndex, url | uploadId | source:\"original\")")
   && SERVER_INSTRUCTIONS.includes("windows[].importStatus"),
   "instructions: replace_broll_window flow");
@@ -187,6 +190,14 @@ const mediaImportSection = SERVER_INSTRUCTIONS.slice(SERVER_INSTRUCTIONS.indexOf
   .split(`BUSINESS ${durationCapSecFor("BUSINESS") / 60} นาที`).join("");
 assert(!/10\s*นาที/.test(mediaImportSection) && SERVER_INSTRUCTIONS.includes("ห้ามสัญญาเวลารวมตายตัว"),
   "instructions: never promise a fixed total import time (no '10 นาที' beyond the BUSINESS length cap)");
+for (const instructions of [
+  SERVER_INSTRUCTIONS,
+  readFileSync(new URL("../src/lib/mcp/create-video-input.ts", import.meta.url), "utf8"),
+  readFileSync(new URL("../src/lib/mcp/video-options.ts", import.meta.url), "utf8"),
+]) {
+  assert(!/batch_edit_video (?:หรือ|\/) replace_broll_window/.test(instructions),
+    "external imports use replace_broll_window, not the batch styling tool");
+}
 const routeForT14 = readFileSync(new URL("../src/app/api/[transport]/route.ts", import.meta.url), "utf8");
 const createDescription = routeForT14.match(/title: "Create video job",\s*description: "([^"]+)"/)?.[1] ?? "";
 assert(createDescription.includes("clipUploadId")

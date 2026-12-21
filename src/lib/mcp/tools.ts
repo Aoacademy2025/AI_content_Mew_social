@@ -2,6 +2,7 @@ import { getVideoQuote } from "./video-quote.server";
 import { getVideoJobCostReceipt } from "./billing-receipt";
 import type { User, VideoStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { externalMediaPlan } from "@/lib/external-media";
 import { resolveEffectiveEntitlement } from "@/lib/entitlements";
 import { getMcpStarterTrialStatus } from "@/lib/mcp/starter-trial";
 import { buildSetupGuide } from "@/lib/mcp/onboarding";
@@ -359,12 +360,19 @@ async function heldChainStatus(userId: string, chain: McpHeldChain, exportOwed =
   const done = status === "done";
   const rootOutput = row.id === root.id ? output : parseVideoJobOutput(root.outputJson);
   const warnings = output?.warnings?.length ? output.warnings : rootOutput?.warnings;
+  // As on auto chains, 85 is the preview milestone. Only get_edit_state knows
+  // which imports have been attached since the immutable preview was rendered.
+  const externalHeld = status === "held" && !!externalMediaPlan(rootOutput?.preview?.config);
   return {
     kind: "job" as const,
     jobId: root.id,
     status,
-    currentStep: row.currentStep,
-    progress,
+    currentStep: externalHeld ? "preview_ready" : row.currentStep,
+    progress: externalHeld ? CHAIN_PREVIEW_PROGRESS_SHARE : progress,
+    ...(externalHeld ? {
+      previewProgress: 100,
+      next: "ตัวอย่างเสร็จแล้ว ยังไม่ได้ส่งออก เรียก get_edit_state(jobId) เพื่อตรวจช่วงที่ต้องเติมสื่อและทำตาม next",
+    } : {}),
     videoUrl: done ? publicVideoUrl(output?.videoUrl ?? null) : null,
     ...(done && output?.tiktokSoundVideoUrl
       ? { tiktokSoundVideoUrl: publicVideoUrl(output.tiktokSoundVideoUrl) }

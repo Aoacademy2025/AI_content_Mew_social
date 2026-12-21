@@ -32,6 +32,7 @@ async function main() {
  const { recordChargedClip, isBurnAlreadyPaid } = await import("../src/lib/clip-charge");
  const { rerenderSkipEligible } = await import("../src/lib/broll-rerender");
  const edit = await import("../src/lib/mcp/edit-tools");
+ const { getVideoJobStatusTool } = await import("../src/lib/mcp/tools");
  const draft = await import("../src/lib/mcp/pending-edit-draft");
  const { enqueueEditorExport, enqueueBrollRerender } = await import("../src/lib/editor-export-enqueue");
  const { getFfmpegPath } = await import("../src/lib/ffmpeg-path");
@@ -110,9 +111,9 @@ async function main() {
  for (const mode of ["script", "presenter"] as const) {
   const q = await prepareVideoQuote(user, { ...(mode === "script" ? { script: SCRIPT } : { clipUploadId: presenter.id }), brollSource: "external" });
   assert.ok("quoteId" in q, JSON.stringify(q)); assert.equal(q.imageCreditCeiling, 0);
-  await decideVideoQuote(user.id, q.quoteId, "approve"); const created = await consumeVideoQuote(user.id, q.quoteId); assert.ok(created.jobId, JSON.stringify(created));
+  await decideVideoQuote(user.id, q.quoteId, "approve"); const created = await consumeVideoQuote(user.id, q.quoteId); assert.ok("jobId" in created && created.jobId, JSON.stringify(created));
   await prisma.videoJob.update({ where: { id: created.jobId }, data: { status: "processing" } });
-  await runOrchestrator(created.jobId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+  await runOrchestrator(created.jobId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
   const root = await prisma.videoJob.findUniqueOrThrow({ where: { id: created.jobId } }); assert.equal(root.status, "done", String(root.errorMessage));
   const output = JSON.parse(root.outputJson!); const config = output.preview.config;
   check(`${mode}: held usable windows`, config.bgVideos.length >= 2 && JSON.parse(root.inputJson).mcpHold === true);
@@ -121,6 +122,14 @@ async function main() {
   const opened = await readWebProject(root.projectId!);
   check(`${mode}: web source survives hostile draft reset`, opened.draft.stockSource === "none" && opened.draft.brollSource === "external");
   const states = await edit.getEditStateTool(user.id, root.id) as any;
+  const held = await getVideoJobStatusTool(user.id, root.id) as any;
+  check(`${mode}: held separates preview progress and directs agent to edit state`,
+   held.status === "held" && held.progress < 100 && held.previewProgress === 100 && !held.videoUrl && held.next?.includes("get_edit_state"));
+  const initialRequired = states.windows.filter((w: any) => w.required).map((w: any) => w.index);
+  check(`${mode}: empty guidance specifies only required slots and how to fill them`,
+   states.externalMedia?.ready === 0 && states.externalMedia.required === initialRequired.length
+   && JSON.stringify(states.externalMedia.missingIndices) === JSON.stringify(initialRequired)
+   && states.next.includes("replace_broll_window") && states.next.includes("uploadId") && !states.next.includes("export_video"));
   check(`${mode}: required slots reported`, states.windows?.some((w: any) => w.required && w.state === "unfilled"));
   if (mode === "script") check("faceless first window is B-roll", states.windows?.[0]?.owner === "broll");
   const refused = await edit.exportVideoTool(user, root.id) as any;
@@ -154,7 +163,7 @@ async function main() {
   assert.equal(await prisma.renderJob.count(), renderCountBefore);
   process.chdir(originalCwd); Module._load = oldLoad;
   const rawExport = await prisma.videoJob.create({ data: { userId: user.id, projectId: root.projectId, type: "export", status: "processing", inputJson: JSON.stringify({ mode: "export", sourceJobId: root.id, subtitleOverlayConfig: { videoUrl: output.videoUrl, durationInFrames: 480, externalMedia: { slots: [] } } }) } });
-  await runOrchestrator(rawExport.id, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+  await runOrchestrator(rawExport.id, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
   const rawDone = await prisma.videoJob.findUniqueOrThrow({ where: { id: rawExport.id } });
   check(`${mode}: direct worker burn bypass refused`, rawDone.status === "failed" && rawDone.errorCode === "external_media_required");
   const direct = await enqueueEditorExport({ user, brandVisualAccess: { canUse: false }, sourceJobId: root.id, subtitleOverlayConfig: { videoUrl: output.videoUrl, durationInFrames: 480, externalMedia: { slots: [] }, bgVideos: [{ src: "/api/stocks/forged.mp4" }] }, idempotencyKey: `hostile-${mode}` });
@@ -186,21 +195,36 @@ async function main() {
      const reply = await edit.replaceBrollWindowTool(user, { jobId: root.id, windowIndex: index, uploadId: id }) as any; assert.equal(reply.ok, true, JSON.stringify(reply));
     }
     const pending = await edit.exportVideoTool(user, root.id) as any;
+    if (!importedAssets.length) {
+     const partial = await edit.getEditStateTool(user.id, root.id) as any;
+     check("mixed pending and missing have different actions", partial.externalMedia?.pendingIndices.includes(index)
+      && !partial.externalMedia.missingIndices.includes(index) && partial.next.includes("get_edit_state") && !partial.next.includes("export_video"));
+    }
     check(`${transport}-${kind}: pending refuses export`, pending.error === "external_media_required");
     const before = await draft.pendingEditForWebResolved(user.id, await prisma.editorProject.findUniqueOrThrow({ where: { id: root.projectId! } }));
     check(`${transport}-${kind}: web sees pending`, before?.draft.windowMedia?.some(w => w.index === index && w.status === "pending"));
     await runLane(); const row = await prisma.mediaImport.findUniqueOrThrow({ where: { id } });
     assert.equal(row.status, "ready", String(row.errorCode)); assert.ok(row.resultSrc);
     importedAssets.push({ id, resultSrc: row.resultSrc, kind });
+    if (importedAssets.length === 1) {
+     const one = await edit.getEditStateTool(user.id, root.id) as any;
+     check("one ready does not imply all ready", one.externalMedia?.ready === 1 && !one.externalMedia.readyForExport
+      && one.externalMedia.missingIndices.length === required.length - 1 && one.next.includes("1/") && !one.next.includes("export_video"));
+    }
     check(`${transport}-${kind}: real import normalized`, readFileSync(join(stocksDir, row.resultSrc.split("/").pop()!)).length > 100);
    }
   }
   for (const [i, index] of required.entries()) {
    const imported = importedAssets[i % importedAssets.length];
    const reply = await edit.replaceBrollWindowTool(user, { jobId: root.id, windowIndex: index, uploadId: imported.id }) as any; assert.equal(reply.ok, true, JSON.stringify(reply));
+   check(`${mode}: single replacement directs to overall readiness`, reply.next.includes("get_edit_state") && !reply.next.includes("export_video"));
   }
   const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: root.projectId! } });
   const web = await draft.pendingEditForWebResolved(user.id, project);
+  const complete = await edit.getEditStateTool(user.id, root.id) as any;
+  check(`${mode}: ready imports with unapplied draft edits can export`, complete.externalMedia?.readyForExport
+   && complete.externalMedia.ready === required.length && complete.windows.some((w: any) => w.pending && w.state === "ready")
+   && complete.next.includes("export_video") && complete.next !== states.next);
   const parsedWeb = normalizeWebPendingEdit(web); const local = webPendingWindowEdits(parsedWeb?.draft ?? null);
   check(`${mode}: shared web projection parity`, local.size === required.length && [...local.values()].every(w => !!w.src));
   const preApply = await enqueueEditorExport({ user, brandVisualAccess: { canUse: false }, sourceJobId: root.id, subtitleOverlayConfig: { videoUrl: output.videoUrl, durationInFrames: 480 }, idempotencyKey: `unapplied-${mode}` });
@@ -212,6 +236,11 @@ async function main() {
    await prisma.mediaImport.update({ where: { id: importedAssets[0].id }, data: { status, errorCode: status === "failed" ? "fetch_failed" : null } });
    const rejected = await edit.exportVideoTool(user, root.id) as any;
    check(`${mode}: ${status} import refuses`, rejected.error === "external_media_required" && rejected.windowIndices.includes(targetIndex));
+   const waiting = await edit.getEditStateTool(user.id, root.id) as any;
+   const indices = status === "pending" ? "pendingIndices" : "failedIndices";
+   check(`${mode}: ${status} recovery matches export refusal`, waiting.externalMedia?.[indices].includes(targetIndex)
+    && waiting.next.includes(status === "pending" ? "get_edit_state" : "replace_broll_window")
+    && !waiting.next.includes("export_video") && rejected.next === waiting.next);
    const webFailure = await draft.pendingEditForWebResolved(user.id, project);
    check(`${mode}: web reports ${status}`, webFailure?.draft.windowMedia?.some(w => w.index === targetIndex && w.status === status));
   }
@@ -253,7 +282,7 @@ async function main() {
     if (mutation === "clear") newer.windowEdits = newer.windowEdits.filter(w => w.index !== targetIndex);
     assert.ok(await draft.savePendingEditDraft(user.id, root.projectId!, before.pendingEditRevision, newer));
     await prisma.videoJob.update({ where: { id: accepted.job.id }, data: { status: "processing" } });
-    await runOrchestrator(accepted.job.id, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+    await runOrchestrator(accepted.job.id, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
     const after = await prisma.editorProject.findUniqueOrThrow({ where: { id: root.projectId! } });
     const completedRace = await prisma.videoJob.findUniqueOrThrow({ where: { id: accepted.job.id } });
     assert.equal(after.activeJobId, before.activeJobId, "stale Apply must not activate over a newer draft");
@@ -267,8 +296,8 @@ async function main() {
     const mcpRace = await edit.getEditStateTool(user.id, root.id) as any;
     assert.equal(webRace?.draft.captions[0].text, newer.captions[0].text);
     assert.equal(mcpRace.captions[0].text, newer.captions[0].text);
-    if (mutation === "replacement") assert.equal(webRace?.draft.windowEdits?.find(w => w.index === targetIndex)?.src, importedAssets[3].resultSrc);
-    if (mutation === "clear") { assert.ok(!webRace?.draft.windowEdits?.some(w => w.index === targetIndex)); assert.equal(mcpRace.windows.find((w: any) => w.index === targetIndex)?.state, "unfilled"); }
+    if (mutation === "replacement") assert.equal(webRace?.draft.windowEdits?.find((w: { index: number }) => w.index === targetIndex)?.src, importedAssets[3].resultSrc);
+    if (mutation === "clear") { assert.ok(!webRace?.draft.windowEdits?.some((w: { index: number }) => w.index === targetIndex)); assert.equal(mcpRace.windows.find((w: any) => w.index === targetIndex)?.state, "unfilled"); }
     assert.equal(completedRace.budgetQuoteId, root.budgetQuoteId);
     assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).minutesUsed, beforeMinutes);
     check(`web Apply completion preserves newer ${mutation} via atomic stale refusal`, true);
@@ -278,7 +307,7 @@ async function main() {
    const apply = await enqueueBrollRerender({ user, sourceJobId: root.id, windowEdits: web!.draft.windowEdits, expectedPendingRevision: project.pendingEditRevision, idempotencyKey: "web-apply" }); assert.ok(apply.ok, JSON.stringify(apply)); rrId = apply.job.id;
   }
   await prisma.videoJob.update({ where: { id: rrId }, data: { status: "processing" } });
-  await runOrchestrator(rrId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+  await runOrchestrator(rrId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
   const rr = await prisma.videoJob.findUniqueOrThrow({ where: { id: rrId } }); assert.equal(rr.status, "done", String(rr.errorMessage));
   const rrPreview = JSON.parse(rr.outputJson!).preview;
   check(`${mode}: rerender preserves policy and imported assets`, rrPreview.config.externalMedia.slots.length === config.externalMedia.slots.length && required.every((index, i) => rrPreview.config.bgVideos[index].src === importedAssets[i % importedAssets.length].resultSrc));
@@ -291,7 +320,7 @@ async function main() {
    const result = await enqueueEditorExport({ user, brandVisualAccess: { canUse: false }, sourceJobId: rrId, subtitleOverlayConfig: draft.toBurnConfig(stored, { videoUrl: JSON.parse(rr.outputJson!).videoUrl, preview: rrPreview }), editorSnapshot: draft.toEditorSnapshotDraft(stored), expectedPendingRevision: projectNow.pendingEditRevision, idempotencyKey: `web-export-${mode}` }); assert.ok(result.ok, JSON.stringify(result)); ex = result.job;
   }
   await prisma.videoJob.update({ where: { id: ex.id }, data: { status: "processing" } });
-  await runOrchestrator(ex.id, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+  await runOrchestrator(ex.id, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
   const completed = await prisma.videoJob.findUniqueOrThrow({ where: { id: ex.id } });
   check(`${mode}: export succeeds`, completed.status === "done");
   // The same real public route still accepts an applied owned external preview as a free burn.
@@ -313,10 +342,15 @@ async function main() {
   check(`${mode}: re-export accepted with required policy`, typeof again.exportJobId === "string");
   if (again.exportJobId) {
    await prisma.videoJob.update({ where: { id: again.exportJobId }, data: { status: "processing" } });
-   await runOrchestrator(again.exportJobId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+   await runOrchestrator(again.exportJobId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
    check(`${mode}: re-export done/free`, (await prisma.videoJob.findUniqueOrThrow({ where: { id: again.exportJobId } })).status === "done" && (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).minutesUsed === beforeMinutes);
   }
-  const reset = await edit.replaceBrollWindowTool(user, { jobId: root.id, windowIndex: required[0], source: "original" }) as any; check(`${mode}: original reset accepted`, reset.ok);
+  const reset = await edit.replaceBrollWindowTool(user, { jobId: root.id, windowIndex: required[0], source: "original" }) as any;
+  check(`${mode}: restoring mandatory original tells agent to refill`, reset.ok && reset.next.includes("replace_broll_window")
+   && reset.next.includes(String(required[0])) && !reset.next.includes("export_video"));
+  const resetState = await edit.getEditStateTool(user.id, root.id) as any;
+  check(`${mode}: restored slot is missing again`, resetState.externalMedia?.missingIndices.includes(required[0]) && !resetState.externalMedia.readyForExport);
+  check(`${mode}: original reset accepted`, reset.ok);
   const resetExport = await edit.exportVideoTool(user, root.id) as any; check(`${mode}: original does not waive requirement`, resetExport.error === "external_media_required");
   await edit.discardEditsTool(user.id, root.id);
   const afterDiscard = await edit.getEditStateTool(user.id, root.id) as any;
@@ -326,10 +360,12 @@ async function main() {
  }
  const optionalQuote = await prepareVideoQuote(user, { clipUploadId: presenter.id, brollSource: "external", cutawayLayout: "fillYourself" });
  assert.ok("quoteId" in optionalQuote); await decideVideoQuote(user.id, optionalQuote.quoteId, "approve");
- const optionalJob = await consumeVideoQuote(user.id, optionalQuote.quoteId); assert.ok(optionalJob.jobId);
+ const optionalJob = await consumeVideoQuote(user.id, optionalQuote.quoteId); assert.ok("jobId" in optionalJob && optionalJob.jobId);
  await prisma.videoJob.update({ where: { id: optionalJob.jobId }, data: { status: "processing" } });
- await runOrchestrator(optionalJob.jobId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {}, rendersRoot });
+ await runOrchestrator(optionalJob.jobId, user.id, { caller, sleep: async () => {}, refundOneClip: async () => {} });
  const optionalState = await edit.getEditStateTool(user.id, optionalJob.jobId) as any;
+ check("presenter-only needs no extra imports", optionalState.externalMedia?.required === 0
+  && optionalState.externalMedia.readyForExport && optionalState.next.includes("export_video") && !optionalState.next.includes("0/0"));
  check("explicit fillYourself presenter spans stay valid", optionalState.windows.every((w: any) => w.owner === "presenter" && !w.required));
  const optionalExport = await edit.exportVideoTool(user, optionalJob.jobId) as any;
  check("explicit presenter-owned spans export without mandatory imports", typeof optionalExport.exportJobId === "string");
