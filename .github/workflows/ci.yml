@@ -136,6 +136,9 @@ jobs:
       - name: Verify daily audit 2026-12-20 RunPod pool, HeadlineHook observability & loanwords (HERO-207)
         run: npm run verify:hero-207
 
+      - name: Verify daily audit 2026-12-21 Typography observability, stillShotCount scaling, loanwords & stage timings (HERO-210)
+        run: npm run verify:hero-210
+
       - name: Verify AI Templates funnel UX upgrades (HERO-208)
         run: npm run verify:hero-208
 

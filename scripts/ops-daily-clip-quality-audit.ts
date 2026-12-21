@@ -31,6 +31,7 @@ import {
   TREND_RETENTION_DAYS,
   VISION_RUBRIC_PROMPT,
   aggregatePipelineJobMetrics,
+  aggregatePipelineStageTimings,
   aggregateTelemetryMetrics,
   anonymizeId,
   bangkokDateString,
@@ -54,6 +55,8 @@ import {
   type Layer3VisionSummary,
   type NorthStarSnapshot,
   type OpeningOutcomes,
+  type PipelineStageTimingRow,
+  type RawPipelineStageRow,
   type RawTelemetryRow,
   type RawVideoJobRow,
   type SupportTicketSummary,
@@ -251,6 +254,7 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
   videoJobs: string;
   teamJobsLeftOut: string;
   telemetryEvents: string;
+  pipelineStageTimings: string;
   clipSamplesRenderJobs: string;
   clipSamplesJobs: string;
   clipSamplesVideos: string;
@@ -387,6 +391,20 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
     )
     AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
     AND ${notTeamOwnedSql("userId")};`,
+
+    pipelineStageTimings: `SELECT json_object(
+      'step', step,
+      'durationMs', durationMs
+    ) AS row_json
+    FROM TelemetryEvent
+    WHERE name = 'pipeline_step_done'
+      AND status = 'done'
+      AND step IS NOT NULL
+      AND durationMs IS NOT NULL
+      AND durationMs >= 0
+      AND ${createdAtMsExpr("createdAt")} >= ${safeSinceMs}
+      AND ${notTeamOwnedSql("userId")}
+    LIMIT 2000;`,
 
     // templateId (Style Pack) lives on the create job a RENDER hangs off; it sets the B-roll
     // shot target the linter applies.
@@ -669,6 +687,7 @@ interface CollectedAuditData {
   /** null when the source cannot tell staff accounts apart (a JSON input file). */
   teamJobsLeftOut: number | null;
   openingOutcomes: OpeningOutcomes | null;
+  pipelineStageTimings: PipelineStageTimingRow[] | null;
   unavailableSources: string[];
 }
 
@@ -952,6 +971,7 @@ function collectFromSqlRunner(
       audioDurationMs: entry.audioDurationMs,
       templateId: entry.templateId,
       renderConfig: mergedConfig,
+      previewOnly: !entry.subtitleConfig && Boolean(entry.shortConfig),
       localVideoPath: entry.localVideoPath,
     });
   }
@@ -1014,6 +1034,17 @@ function collectFromSqlRunner(
   const outcomeRows = safeRun(queries.openingOutcomes);
   const openingOutcomes = parseOpeningOutcomes(outcomeRows, asOfMs);
 
+  let pipelineStageTimings: PipelineStageTimingRow[] | null = null;
+  try {
+    const rawStages: RawPipelineStageRow[] = runSql(queries.pipelineStageTimings).map((r) => ({
+      step: typeof r.step === "string" ? r.step : null,
+      durationMs: typeof r.durationMs === "number" ? r.durationMs : null,
+    }));
+    pipelineStageTimings = aggregatePipelineStageTimings(rawStages);
+  } catch {
+    // Optional stage timing query (older fixtures may omit TelemetryEvent.step).
+  }
+
   return {
     northStarSnapshots,
     supportTickets,
@@ -1023,6 +1054,7 @@ function collectFromSqlRunner(
     loanwordStore,
     teamJobsLeftOut,
     openingOutcomes,
+    pipelineStageTimings,
     unavailableSources,
   };
 }
@@ -1079,6 +1111,7 @@ function collectFromJsonFile(inputPath: string): CollectedAuditData {
     teamJobsLeftOut: null,
     // JSON snapshots have no trustworthy history/ownership to derive mature cohorts.
     openingOutcomes: null,
+    pipelineStageTimings: null,
     unavailableSources: ["northStarSnapshots", "supportTickets", "videoJobs", "telemetryEvents", "clipSamples", "loanwordStore"]
       .filter((key) => ["northStarSnapshots", "videoJobs", "telemetryEvents", "clipSamples"].includes(key)
         ? !Array.isArray(raw[key]) : raw[key] === undefined || raw[key] === null),
@@ -1401,6 +1434,7 @@ export async function runDailyClipQualityAudit(options: CliOptions): Promise<Dai
     brollTelemetry,
     viralPolish: layer2.viralPolish,
     openingOutcomes: collected.openingOutcomes,
+    pipelineStageTimings: collected.pipelineStageTimings,
     unavailableSources: collected.unavailableSources,
   };
 
