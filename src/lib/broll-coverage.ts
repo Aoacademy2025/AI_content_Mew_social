@@ -991,11 +991,31 @@ export function coverBrollTimeline(
         break targetLoop;
       }
 
-      const { transition: _borrowedTransition, fit: _borrowedFit, ...assetFields } = asset;
+      const {
+        transition: _borrowedTransition,
+        fit: _borrowedFit,
+        stillShotCount: rawStillShotCount,
+        ...assetFields
+      } = asset;
       void _borrowedTransition;
       void _borrowedFit;
+      // HERO-210: `stillShotCount` describes how many Ken Burns framings were baked into the
+      // full rendered still MP4. When coverage splits or trims that MP4 into a shorter slice
+      // (e.g. a 5.6s 2-shot photo split into two 2.8s segments), scale `stillShotCount` to the
+      // number of framings actually visible in `spanSec` and strip it once only 1 shot fits.
+      let scaledStillShotCount: number | undefined;
+      if (typeof rawStillShotCount === "number" && Number.isInteger(rawStillShotCount) && rawStillShotCount >= 2) {
+        const origPlayableSec = Math.max(spanSec, sourceDuration(asset) - (asset.timelineAligned === true ? 0 : 1));
+        const shotLengthSec = origPlayableSec / rawStillShotCount;
+        const visibleShots = Math.min(
+          rawStillShotCount,
+          Math.max(1, Math.floor((spanSec + shotLengthSec * 0.2) / shotLengthSec)),
+        );
+        if (visibleShots >= 2) scaledStillShotCount = visibleShots;
+      }
       segments.push({
         ...assetFields,
+        ...(scaledStillShotCount !== undefined ? { stillShotCount: scaledStillShotCount } : {}),
         ...windowStyle,
         start: cursor,
         end: cursor + spanSec,

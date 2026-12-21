@@ -231,6 +231,14 @@ export interface ViralPolishAdoption {
   subtleSfxRatePct: number | null;
 }
 
+export interface PipelineStageTimingRow {
+  step: string;
+  count: number;
+  p50Ms: number | null;
+  p95Ms: number | null;
+  maxMs: number | null;
+}
+
 export interface Layer1QuantitativeMetrics {
   northStarLatest: NorthStarSnapshot | null;
   northStarPrior: NorthStarSnapshot | null;
@@ -240,6 +248,8 @@ export interface Layer1QuantitativeMetrics {
   brollTelemetry: BrollTelemetryMetrics;
   viralPolish: ViralPolishAdoption;
   openingOutcomes?: OpeningOutcomes | null;
+  /** HERO-210: Informational per-stage p50/p95/max from `pipeline_step_done` telemetry. Never feeds scorecard. */
+  pipelineStageTimings?: PipelineStageTimingRow[] | null;
   unavailableSources?: string[];
 }
 
@@ -288,6 +298,8 @@ export interface ClipAuditSample {
   /** Style Pack the clip was created with; sets the B-roll shot target (`brollPacingRangeSec`). */
   templateId?: string | null;
   renderConfig?: Record<string, unknown> | null;
+  /** HERO-210: True for valid RENDER-only previews (no BURN yet) where HeadlineHook was intentionally stripped. */
+  previewOnly?: boolean;
   /** Optional local MP4 path for ephemeral `--vision` sampling only; never emitted. */
   localVideoPath?: string | null;
 }
@@ -766,6 +778,32 @@ export function aggregatePipelineJobMetrics(jobs: RawVideoJobRow[]): PipelineJob
     timing,
     timingByType,
   };
+}
+
+export interface RawPipelineStageRow {
+  step: string | null;
+  durationMs: number | null;
+}
+
+export function aggregatePipelineStageTimings(rows: readonly RawPipelineStageRow[]): PipelineStageTimingRow[] {
+  const byStep = new Map<string, number[]>();
+  for (const row of rows) {
+    const step = typeof row.step === "string" ? row.step.trim() : "";
+    const dur = toFiniteNumber(row.durationMs);
+    if (!step || dur === null || dur < 0) continue;
+    const list = byStep.get(step) ?? [];
+    list.push(dur);
+    byStep.set(step, list);
+  }
+  return [...byStep.entries()]
+    .map(([step, durations]) => ({
+      step,
+      count: durations.length,
+      p50Ms: percentile(durations, 50),
+      p95Ms: percentile(durations, 95),
+      maxMs: durations.length > 0 ? Math.round(Math.max(...durations)) : null,
+    }))
+    .sort((a, b) => (b.p95Ms ?? -1) - (a.p95Ms ?? -1) || a.step.localeCompare(b.step));
 }
 
 export function aggregateTelemetryMetrics(rows: RawTelemetryRow[]): {
@@ -1579,9 +1617,14 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
   // Explicit empty arrays / disabled features are observed absence, not missing data.
   const headlineKnown = config.headlineHook === null || headlineHook?.enabled === false || hasHeadlineHook;
   const bgmKnown = bgmVolume === 0 || config.bgmFile === null || typeof config.bgmFile === "string";
+  // HERO-210: Valid preview-only RENDER jobs (cards=0, no BURN yet) intentionally strip
+  // `shortConfig.headlineHook` so fast-broll stays eligible. Keep `featureEvidence.headlineHook`
+  // false so HeadlineHook adoption denominators stay honest (HERO-207), without failing
+  // `evidence.thaiTypography` on clips that have no burned captions yet.
+  const previewOnlyNoTypography = sample.previewOnly === true && cards.length === 0 && !hasHeadlineHook;
   const evidence = {
     audioBgmSubSync: cardsKnown && durationComparisonKnown && bgmKnown && (!bgmActive || duckingKnown),
-    thaiTypography: cardsKnown && headlineKnown,
+    thaiTypography: cardsKnown && (headlineKnown || previewOnlyNoTypography),
     brollQuality: brollStructureKnown && brollRelevanceKnown,
   };
   const featureEvidence = {
@@ -1625,7 +1668,7 @@ const COMMON_THAI_STOPWORDS = new Set([
 // Everyday standalone 2-codepoint Thai verbs/nouns that match THAI_SHORT_FRAGMENT_RE
 // (1 consonant + 1 vowel) and must not flag ordinary multi-word phrases as broken words.
 const COMMON_SHORT_THAI_WORDS = new Set([
-  "มา", "ทำ", "นำ", "ดู", "ดี", "รอ", "ขอ", "หา", "พา", "จำ", "พอ",
+  "มา", "ทำ", "นำ", "ดู", "ดี", "รอ", "ขอ", "หา", "พา", "ทา", "จำ", "พอ",
   "ยา", "สี", "ปี", "คำ", "ตา", "หู", "ขา", "ผู้", "ที", "ตี",
   "ค่า", "คู่", "ท่า", "กี่", "สี่", "ห้า", "นี่", "พ่อ", "แม่", "พี่", "น้า", "ป้า", "ช้า",
 ]);
@@ -2664,6 +2707,14 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
     for (const stage of ["queue", "processing", "endToEnd"] as const) {
       const t = timing[stage];
       lines.push(`| ${cohort} / ${stage} | ${t.sampleCount}/${t.eligibleJobs} | ${t.missingCount} | ${t.invalidCount} | ${fmtPct(t.coveragePct)} / ${t.targetMet === null ? "unknown" : t.targetMet ? "met" : "unmet"} | ${fmtMs(t.p50Ms)} | ${fmtMs(t.p95Ms)} |`);
+    }
+  }
+  if (layer1.pipelineStageTimings && layer1.pipelineStageTimings.length > 0) {
+    lines.push("\n### Pipeline stage timings (`pipeline_step_done`, informational)");
+    lines.push("| Stage | Samples | p50 | p95 | max |");
+    lines.push("| --- | ---: | ---: | ---: | ---: |");
+    for (const s of layer1.pipelineStageTimings) {
+      lines.push(`| \`${s.step}\` | ${s.count} | ${fmtMs(s.p50Ms)} | ${fmtMs(s.p95Ms)} | ${fmtMs(s.maxMs)} |`);
     }
   }
   const outcomes = layer1.openingOutcomes;
