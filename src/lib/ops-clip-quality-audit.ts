@@ -44,6 +44,7 @@ import {
 import { THAI_COMPOUNDS, getActiveCompounds } from "./thai-compounds";
 import { THAI_LOANWORDS, getActiveLoanwords, loanwordSpans, loanwordSpansForTerms } from "./thai-loanwords";
 import type { LoanwordStore } from "./thai-loanwords-runtime";
+import type { AiTemplateAuditSection } from "./ops-ai-template-audit";
 import type { StyleTemplateAuditSection } from "./ops-style-template-audit";
 
 // ── Constants & Thresholds ───────────────────────────────────────────────────
@@ -423,6 +424,8 @@ export interface DailyClipQualityAuditReport {
   teamJobsLeftOut?: number | null;
   /** Style Community / template section. Informational — never feeds the scorecard. Null when its collection failed. */
   styleTemplate?: StyleTemplateAuditSection | null;
+  /** AI Templates (`/templates`) storefront section. Informational — never feeds the scorecard. Null when unavailable. */
+  aiTemplates?: AiTemplateAuditSection | null;
 }
 
 // ── Pure Utility Helpers ─────────────────────────────────────────────────────
