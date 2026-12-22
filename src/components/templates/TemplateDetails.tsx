@@ -10,6 +10,7 @@ import { CREDIT_PACKS } from "@/lib/credit-packs";
 import type { TemplateConfirmation, TemplateOffer, TemplateUnlockResponse } from "@/lib/ai-template-contract";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
 import { collectionLabel, priceLabel, TemplatePreview } from "./TemplateGallery";
+import { AiTemplatesHowtoModalButton } from "./AiTemplatesHowtoPlayer";
 
 type Props = { item: PublicTemplate; offer: TemplateOffer | null };
 const action = "inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2 font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-60 focus-visible:outline-offset-4";
@@ -157,7 +158,8 @@ export function TemplateDetails({ item, offer }: Props) {
             <p>ใช้สื่อของคุณได้โดยไม่ต้องเชื่อมระบบเสริม HERO MCP ส่งออก MP4 แนวตั้ง 1080 × 1920 ในเครื่องโดยไม่มีลายน้ำ HERO ไม่เสียนาทีเรนเดอร์บนเว็บ</p>
             {topicMode && <p>ถ้าเริ่มจากหัวข้อ ให้ยืนยันบทและอนุญาตส่งบทผ่านระบบเชื่อมต่อ HERO MCP ก่อน ต้องมีสิทธิ์แยกต่างหาก ตรวจโควตานาที เครดิตสูงสุด และค่าบริการอื่นก่อนยืนยันสร้างคลิปตั้งต้นแต่ละครั้ง</p>}
             <p>ทำคลิปสร้างรายได้หรือรับงานลูกค้าได้ ห้ามแจกหรือขายต่อไฟล์ต้นฉบับของ HERO โปรดเคารพสัญญาอนุญาตของส่วนประกอบแต่ละรายการ</p>
-            <div className="flex flex-wrap gap-x-5 gap-y-1 pt-1">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2">
+              <AiTemplatesHowtoModalButton label="ดูคลิปสอนวิธีใช้ 3 นาที" />
               <Link href="/docs/ai-templates" className="inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">อ่านคู่มือวิธีใช้ AI Templates ทีละขั้น</Link>
               <Link href="/docs/minutes-credits" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">อ่านคู่มือเครดิตและสิทธิ์ใช้งาน</Link>
             </div>

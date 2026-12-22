@@ -111,11 +111,9 @@ const sample = [
       && card.includes("IntersectionObserver"),
   );
   check(
-    "3b. TemplateStarterCard includes inline 34s overview video modal on Dashboard",
-    card.includes("/showcase/ai-templates-guide-9x16.mp4")
-      && card.includes("/showcase/ai-templates-guide-9x16.jpg")
-      && card.includes('role="dialog"')
-      && card.includes("ดูคลิปสรุปวิธีใช้ 34 วิ"),
+    "3b. TemplateStarterCard wires the widescreen 16:9 3-minute how-to walkthrough modal (HERO-212 upgrade)",
+    card.includes("AiTemplatesHowtoModal")
+      && card.includes("ดูคลิปสอนวิธีใช้ 3 นาที"),
   );
   check(
     "3c. Zero-PII: no email/name/balance fields emitted in telemetry properties",

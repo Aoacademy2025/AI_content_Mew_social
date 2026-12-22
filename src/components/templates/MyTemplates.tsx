@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, BookOpen, Download, FileArchive, FolderOpen } from "lucide-react";
 import type { getMyTemplates } from "@/lib/ai-templates.server";
+import { AiTemplatesHowtoModalButton } from "./AiTemplatesHowtoPlayer";
 
 type Items = Awaited<ReturnType<typeof getMyTemplates>>;
 
@@ -75,6 +76,7 @@ export function MyTemplates({ items }: { items: Items }) {
           <p className="mt-1 text-sm text-muted-foreground">ดาวน์โหลดซ้ำและรับอัปเดตฟรี แม้เปลี่ยนแพ็กเกจหรือหมดสมาชิก</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <AiTemplatesHowtoModalButton label="ดูคลิปสอนใช้ 3 นาที" initialSeconds={78} />
           <Link href="/docs/ai-templates" className={`${focus} inline-flex min-h-11 items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-4 text-sm font-medium hover:bg-primary/20`}>
             <BookOpen aria-hidden className="size-4 shrink-0 text-primary" /> วิธีใช้งาน ZIP
           </Link>
