@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import puppeteer from "puppeteer";
 
-const exactReactVersion = "19.3.0-canary-cbb046ab-20260731";
+const exactReactVersion = "19.3.0-canary-89d7b2b4-20261123";
 const worktree = process.cwd();
 const tempDir = mkdtempSync(join(tmpdir(), "hero-editor-script-loop-"));
 const bundlePath = join(tempDir, "bundle.js");
