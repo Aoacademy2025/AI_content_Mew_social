@@ -180,6 +180,7 @@ async function runOne(job: ClaimedJob, admissionLease: HeavyMediaLease): Promise
               compositionId: info.compositionId,
               renderEngine: info.renderEngine,
               ...(info.fallbackReason ? { fallbackReason: info.fallbackReason } : {}),
+              ...(info.hybridFallbackReason ? { hybridFallbackReason: info.hybridFallbackReason } : {}),
               activeJobs: info.activeJobs,
               activeRenderSlots: info.activeRenderSlots,
               renderSlotLimit: info.renderSlotLimit,

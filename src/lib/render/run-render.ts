@@ -117,6 +117,7 @@ export type RunRenderHooks = {
     outputMb: number | null;
     renderEngine: "fast-burn" | "fast-broll" | "hybrid-motion" | "remotion";
     fallbackReason: string | null;
+    hybridFallbackReason: string | null;
     motionCached: number | null;
     motionRendered: number | null;
     motionPreRenderMs: number | null;
@@ -565,6 +566,7 @@ export async function runRender(
     let completedViaFastBroll = false;
     let completedViaHybridMotion = false;
     let renderFallbackReason: string | null = null;
+    let hybridFallbackReason: string | null = null;
     let telemetryMotionCached: number | null = null;
     let telemetryMotionRendered: number | null = null;
     let telemetryMotionPreRenderMs: number | null = null;
@@ -848,6 +850,7 @@ export async function runRender(
           );
         } else {
           renderFallbackReason = sanitizeRenderFallbackReason(fastBrollOutcome.reason) ?? "hybrid_motion_skipped";
+          hybridFallbackReason = renderFallbackReason;
           console.log(
             `[Render] hybrid fast b-roll render skipped (${fastBrollOutcome.reason}) for job=${jobId} — falling back to renderMedia`,
           );
@@ -865,6 +868,7 @@ export async function runRender(
           if (fs.existsSync(outputLocation)) fs.rmSync(outputLocation, { force: true });
         } catch {}
         renderFallbackReason = "hybrid_motion_threw";
+        hybridFallbackReason = "hybrid_motion_threw";
         console.warn(
           `[Render] hybrid fast b-roll render threw for job=${jobId} (${errMessage}) — falling back to renderMedia`,
         );
@@ -873,6 +877,9 @@ export async function runRender(
       }
     } else if (isShortVideo && !fastBrollPrecheck.eligible) {
       renderFallbackReason = sanitizeRenderFallbackReason(fastBrollPrecheck.reason) ?? "fast_broll_ineligible";
+      hybridFallbackReason = hybridMotionPlan.eligible
+        ? null
+        : (sanitizeRenderFallbackReason(hybridMotionPlan.reason) ?? "hybrid_ineligible");
       console.log(
         `[Render] fast b-roll render disabled (${fastBrollPrecheck.reason}; hybrid=${hybridMotionPlan.eligible ? "yes" : hybridMotionPlan.reason}) for job=${jobId} — using renderMedia`,
       );
@@ -1045,6 +1052,7 @@ export async function runRender(
         : null,
       renderEngine,
       fallbackReason: renderEngine === "remotion" ? renderFallbackReason : null,
+      hybridFallbackReason: renderEngine === "remotion" ? hybridFallbackReason : null,
       motionCached: telemetryMotionCached,
       motionRendered: telemetryMotionRendered,
       motionPreRenderMs: telemetryMotionPreRenderMs,
