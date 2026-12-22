@@ -9,6 +9,11 @@ Glossary of domain terms. Definitions only — no implementation details.
 - **Editor Phase** — which of the three mutually-exclusive stages a project is in: **Setup** (สเต็ป 1–2: script + elements), **Rendering** (job in flight), **Post** (สเต็ป 3: subtitle refinement + export). The phase determines which UI is shown.
 - **Setup Phase** — the user makes only essential decisions; every setting has a default; a render can be started immediately.
 - **Post Phase** — subtitle tools and the timeline appear only here, i.e. only after a render exists.
+- **Create Screen / หน้าสร้าง** — the first screen after login in the redesigned Studio. It shows only what a first clip needs: a script, an Example Clip, a voice and one create action. _Avoid_: dashboard, wizard
+- **Example Clip / คลิปตัวอย่าง** — a finished clip shown on the Create Screen that stands for one style; choosing it chooses that style. The product must be able to reproduce its look with that style. _Avoid_: template, showcase
+- **More Options / ปรับเพิ่ม** — the collapsed group on the Create Screen that holds every setting with a working default. A setting hidden here still applies its default and is not removed from the product. _Avoid_: advanced mode, pro mode
+- **Finished Clip Screen / หน้าคลิปเสร็จ** — where a creator watches a completed clip and downloads it. Download is its one main action and performs the Export; editing is secondary.
+- **Clip Editing Screen / หน้าแก้คลิป** — where a creator changes a completed clip by working on its text beside the video. Clips made by an agent open here too. _Avoid_: timeline editor
 - **Segment** — one line of the script (1 บรรทัด = 1 เซ็กเมนต์); the unit shown in the step-1 rail and used for pacing.
 - **Narrative Source** — the finalized words that visual planning follows, whether they come from a system-generated script, a creator-written script or the transcript of an uploaded video.
 - **Narration Master / เสียงบรรยายต้นฉบับ** — the authoritative final audio track whose real duration and spoken timing control the edit. Presenter-led normally uses the audio of an Uploaded Presenter Video; Faceless Narrative Film may use uploaded or extracted audio, an ElevenLabs clone, Gemini voice or Hero AI Voice.
