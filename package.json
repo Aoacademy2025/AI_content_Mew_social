@@ -133,6 +133,7 @@
     "verify:hero-208": "tsx scripts/verify-hero-208-template-funnel-ux.ts",
     "verify:hero-209": "tsx scripts/verify-hero-209-long-clip-acoustic-pacing-stitch.ts",
     "verify:hero-210": "tsx scripts/verify-hero-210-daily-audit-fixes.ts",
+    "verify:hero-212": "tsx scripts/verify-hero-212-ai-templates-howto.ts",
     "verify:hero-213": "tsx scripts/verify-hero-213-daily-audit-fixes.ts",
     "verify:promptpay-monthly": "node --import ./scripts/register-server-only-node.mjs --import tsx scripts/verify-promptpay-monthly.ts && tsx scripts/verify-promptpay-monthly-pricing.ts && node --import ./scripts/register-server-only-node.mjs --import tsx scripts/verify-promptpay-monthly-reminders.ts && node --import ./scripts/register-server-only-node.mjs --import tsx scripts/verify-cancel-superseded-subscription.ts",
     "verify:brand-voice-catalog": "tsx scripts/verify-brand-voice-catalog.ts",

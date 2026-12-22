@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, BookOpen, Check, Monitor, Play, PlayCircle, RotateCcw, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, BookOpen, Check, Monitor, Play, PlayCircle, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
 import { trackEvent } from "@/lib/client-telemetry";
 import { partitionGalleryTemplates, TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
+import { AiTemplatesHowtoSection } from "./AiTemplatesHowtoPlayer";
 
 export function priceLabel(price: number) {
   return price === 0 ? "ฟรี" : price.toLocaleString("th-TH") + " เครดิต";
@@ -80,8 +81,7 @@ export function TemplatePreview({ item }: { item: PublicTemplate }) {
 export function TemplateGallery({ items, initialFree = false }: { items: PublicTemplate[]; initialFree?: boolean }) {
   const [category, setCategory] = useState("");
   const [free, setFree] = useState(initialFree);
-  const [guideVideoOpen, setGuideVideoOpen] = useState(false);
-  const guideVideoRef = useRef<HTMLVideoElement>(null);
+  const howtoVideoRef = useRef<HTMLVideoElement>(null);
   const categories = [...new Set(items.map(item => item.category))];
   // HERO-206 funnel: one list view per page load.
   useEffect(() => {
@@ -92,26 +92,17 @@ export function TemplateGallery({ items, initialFree = false }: { items: PublicT
     freeOnly: free,
   });
 
-  useEffect(() => {
-    if (!guideVideoOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setGuideVideoOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    const video = guideVideoRef.current;
+  function jumpToHowtoVideo() {
+    document.getElementById("howto-walkthrough")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const video = howtoVideoRef.current;
     if (video) {
-      video.currentTime = 0;
       video.muted = false;
       void video.play().catch(() => {
         video.muted = true;
         void video.play().catch(() => {});
       });
     }
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      video?.pause();
-    };
-  }, [guideVideoOpen]);
+  }
 
   function toggleFreeShortcut() {
     const next = !free;
@@ -153,11 +144,11 @@ export function TemplateGallery({ items, initialFree = false }: { items: PublicT
             )}
             <button
               type="button"
-              onClick={() => setGuideVideoOpen(true)}
+              onClick={jumpToHowtoVideo}
               className={`${focusRing} inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-primary/40 bg-card px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-primary/10`}
             >
               <PlayCircle aria-hidden className="size-4 shrink-0 text-primary" />
-              ดูคลิปสรุป 34 วิ
+              ดูคลิปสอนใช้ 3 นาที
             </button>
             <Link
               href="/docs/ai-templates"
@@ -184,53 +175,8 @@ export function TemplateGallery({ items, initialFree = false }: { items: PublicT
           <span><strong className="text-primary">3.</strong> เปิดโฟลเดอร์ในแอป Claude / Codex แล้วพิมพ์สั่งภาษาไทย</span>
         </div>
 
-        {guideVideoOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="คลิปสรุปวิธีใช้งาน AI Templates 34 วินาที"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-            onClick={() => setGuideVideoOpen(false)}
-          >
-            <div
-              className="relative flex w-full max-w-[360px] flex-col gap-3 rounded-2xl border border-border bg-card p-3 shadow-2xl"
-              onClick={event => event.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-2 px-1">
-                <span className="text-sm font-semibold text-foreground">AI Templates จบใน 3 ขั้น (34 วิ)</span>
-                <button
-                  type="button"
-                  onClick={() => setGuideVideoOpen(false)}
-                  aria-label="ปิดหน้าต่างวิดีโอ"
-                  className={`${focusRing} inline-flex size-9 items-center justify-center rounded-lg border border-border text-foreground/80 hover:bg-muted`}
-                >
-                  <X aria-hidden className="size-4" />
-                </button>
-              </div>
-              <div className="relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-zinc-950">
-                <video
-                  ref={guideVideoRef}
-                  src="/showcase/ai-templates-guide-9x16.mp4"
-                  poster="/showcase/ai-templates-guide-9x16.jpg"
-                  controls
-                  playsInline
-                  className="size-full object-cover"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-2 px-1 text-xs text-foreground/75">
-                <span>คลิปนี้ทำจากชุด 04 Three Tips จริง</span>
-                <Link
-                  href="/docs/ai-templates"
-                  onClick={() => setGuideVideoOpen(false)}
-                  className={`${focusRing} font-semibold text-primary underline underline-offset-4`}
-                >
-                  อ่านคู่มือเต็ม
-                </Link>
-              </div>
-            </div>
-          </div>
-        )}
       </header>
+      <AiTemplatesHowtoSection videoRefExternal={howtoVideoRef} />
       {items.length ? (
         <div className="mb-5 flex flex-wrap items-center gap-3 border-y border-border py-2.5 text-sm">
           <select aria-label="หมวดหมู่" className={`${focusRing} min-h-11 max-w-full rounded-lg border border-border bg-card px-3`}

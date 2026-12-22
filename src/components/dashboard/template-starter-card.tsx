@@ -10,6 +10,7 @@ import {
   type TemplateStarterResponse,
 } from "@/lib/ai-template-funnel";
 import type { TemplateUnlockResponse } from "@/lib/ai-template-contract";
+import { AiTemplatesHowtoModal } from "@/components/templates/AiTemplatesHowtoPlayer";
 
 const VIOLET = "#8B5CF6";
 const VIOLET_GRADIENT = "linear-gradient(180deg,#8B66F8,#6C4CF4)";
@@ -103,9 +104,9 @@ function StarterMiniPreview({ item }: { item: Item }) {
 }
 
 /**
- * HERO-206 / HERO-208: "รับฟรี 2 ชุด" — free AI Templates offered on the dashboard
- * to an account that has never unlocked one, with 9:16 mini-previews and an inline
- * 34s guide video modal. Claiming uses the same unlock endpoint and price
+ * HERO-206 / HERO-208 / HERO-212: "รับฟรี 2 ชุด" — free AI Templates offered on the dashboard
+ * to an account that has never unlocked one, with 9:16 mini-previews and a widescreen 16:9
+ * 3-minute how-to walkthrough modal. Claiming uses the same unlock endpoint and price
  * confirmation (0 credits) as the template page; nothing is charged.
  */
 export function TemplateStarterCard() {
@@ -114,7 +115,6 @@ export function TemplateStarterCard() {
   const [claim, setClaim] = useState<ClaimState | null>(null);
   const [claimedAny, setClaimedAny] = useState(false);
   const [guideVideoOpen, setGuideVideoOpen] = useState(false);
-  const guideVideoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     if (readDismissed()) return;
@@ -130,27 +130,6 @@ export function TemplateStarterCard() {
       .catch(() => {});
     return () => { alive = false; };
   }, []);
-
-  useEffect(() => {
-    if (!guideVideoOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setGuideVideoOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    const video = guideVideoRef.current;
-    if (video) {
-      video.currentTime = 0;
-      video.muted = false;
-      void video.play().catch(() => {
-        video.muted = true;
-        void video.play().catch(() => {});
-      });
-    }
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      video?.pause();
-    };
-  }, [guideVideoOpen]);
 
   if (hidden) return null;
 
@@ -294,7 +273,7 @@ export function TemplateStarterCard() {
           }}
         >
           <PlayCircle className="h-4 w-4 shrink-0" style={{ color: VIOLET }} aria-hidden />
-          ดูคลิปสรุปวิธีใช้ 34 วิ
+          ดูคลิปสอนวิธีใช้ 3 นาที
         </button>
         <Link href="/templates" className="inline-flex min-h-10 items-center gap-1 text-[12px] underline underline-offset-4"
           style={{ color: "var(--ui-text-secondary)" }}>
@@ -302,52 +281,7 @@ export function TemplateStarterCard() {
         </Link>
       </div>
 
-      {guideVideoOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="คลิปสรุปวิธีใช้งาน AI Templates 34 วินาที"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
-          onClick={() => setGuideVideoOpen(false)}
-        >
-          <div
-            className="relative flex w-full max-w-[360px] flex-col gap-3 rounded-2xl border border-border bg-card p-3 text-foreground shadow-2xl"
-            onClick={event => event.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2 px-1">
-              <span className="text-sm font-semibold">AI Templates จบใน 3 ขั้น (34 วิ)</span>
-              <button
-                type="button"
-                onClick={() => setGuideVideoOpen(false)}
-                aria-label="ปิดหน้าต่างวิดีโอ"
-                className="inline-flex size-9 items-center justify-center rounded-lg border border-border text-foreground/80 hover:bg-muted"
-              >
-                <X aria-hidden className="size-4" />
-              </button>
-            </div>
-            <div className="relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-zinc-950">
-              <video
-                ref={guideVideoRef}
-                src="/showcase/ai-templates-guide-9x16.mp4"
-                poster="/showcase/ai-templates-guide-9x16.jpg"
-                controls
-                playsInline
-                className="size-full object-cover"
-              />
-            </div>
-            <div className="flex items-center justify-between gap-2 px-1 text-xs text-foreground/75">
-              <span>คลิปนี้ทำจากชุด 04 Three Tips จริง</span>
-              <Link
-                href="/docs/ai-templates"
-                onClick={() => setGuideVideoOpen(false)}
-                className="font-semibold text-primary underline underline-offset-4"
-              >
-                อ่านคู่มือเต็ม
-              </Link>
-            </div>
-          </div>
-        </div>
-      )}
+      <AiTemplatesHowtoModal open={guideVideoOpen} onClose={() => setGuideVideoOpen(false)} />
     </section>
   );
 }
