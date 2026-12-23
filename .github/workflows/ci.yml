@@ -255,6 +255,9 @@ jobs:
       - name: Verify Conversion Trial first-clip path
         run: npm run verify:trial-first-clip-path
 
+      - name: Verify what the jobs route answers for a first clip (Create page)
+        run: npm run verify:create-first-clip
+
       - name: Verify first-clip day-one dashboard
         run: npm run verify:first-clip-dashboard
 
