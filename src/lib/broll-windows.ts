@@ -932,6 +932,10 @@ export function buildNarrativeAlignedBrollWindows(
       : 0,
   );
   if (audioEndMs < narrativeWindows.length) return null;
+  // HERO-214: Fail closed when multi-window narrative alignment would compress average
+  // beat duration below 1s (e.g. 8 beats on a 2.4s clip -> 0.07s–0.73s strobe flashes),
+  // letting the caller fall back to standard cadence B-roll instead of burning AI/stock slots.
+  if (narrativeWindows.length >= 2 && audioEndMs < narrativeWindows.length * 1_000) return null;
 
   const boundaryTimes = [0];
   let visibleOffset = 0;

@@ -142,6 +142,9 @@ jobs:
       - name: Verify daily audit 2026-12-22 hybridFallbackReason telemetry & loanword ชินจูกุ (HERO-213)
         run: npm run verify:hero-213
 
+      - name: Verify daily audit 2026-12-23 export line budget, motion beat & short-clip pacing, and travel loanwords (HERO-214)
+        run: npm run verify:hero-214
+
       - name: Verify AI Templates funnel UX upgrades (HERO-208)
         run: npm run verify:hero-208
 

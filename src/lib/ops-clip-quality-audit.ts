@@ -1584,9 +1584,22 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
         ? markedShots
         : 1;
       const shotSec = Math.round((durSec / shotCount) * 100) / 100;
+      // HERO-214: When the entire clip is shorter than `pacingRange.minSec` (e.g. a 2.07s–2.2s
+      // hook/test clip) and a single B-roll segment covers the whole clip, a shot cannot
+      // physically reach `pacingRange.minSec`. Do not emit a false-positive `< minSec` defect
+      // (multi-segment rapid flashes on short clips and any `> maxSec` still flag normally).
+      const clipDurationSec = durationInFrames !== null && durationInFrames > 0
+        ? durationInFrames / fps
+        : null;
+      const singleFullShortClip =
+        visibleBroll.length === 1
+        && shotCount === 1
+        && clipDurationSec !== null
+        && clipDurationSec < pacingRange.minSec
+        && shotSec >= Math.max(0.1, clipDurationSec - 0.15);
       for (let shot = 0; shot < shotCount; shot++) {
         brollDurationsSec.push(shotSec);
-        if (shotSec < pacingRange.minSec || shotSec > pacingRange.maxSec) {
+        if ((shotSec < pacingRange.minSec && !singleFullShortClip) || shotSec > pacingRange.maxSec) {
           defects.push({
             code: "broll_pacing_out_of_range",
             severity: "low",

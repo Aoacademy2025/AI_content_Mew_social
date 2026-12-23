@@ -311,7 +311,30 @@ function rebalanceTargetsForPacing(
   while (idx < targets.length) {
     const current = targets[idx]!;
     if (isProtectedBrollSegment(current.preferred)) {
-      out.push(current);
+      // HERO-214: Auto Mix synthesized `smart_viral_motion_beat` slots stay protected against
+      // replacement, but on long clips (e.g. 60-window cap on a 6-minute clip -> 9.8s window)
+      // holding one kinetic beat past `pacing.maxSec` causes `broll_pacing_out_of_range`.
+      // Split excess tail back to standard stock/photo slots while keeping the motion beat
+      // at the window start within `[minSec, maxSec]`. User/scripted motion beats stay untouched.
+      const isAutoMixMotionBeat =
+        current.preferred?.provider === "motion"
+        && current.preferred?.selectionReason === "smart_viral_motion_beat";
+      const curStartF = Math.round(current.start * fps);
+      const curEndF = Math.round(current.end * fps);
+      const curSpanF = curEndF - curStartF;
+      if (isAutoMixMotionBeat && standardPool.length > 0 && curSpanF > maxFrames && curSpanF >= minFrames * 2) {
+        const pieces = splitFrameRange(curStartF, curEndF, [current.preferred], maxFrames);
+        for (let pIdx = 0; pIdx < pieces.length; pIdx += 1) {
+          const piece = pieces[pIdx]!;
+          out.push({
+            start: pIdx === 0 ? current.start : piece.startF / fps,
+            end: pIdx === pieces.length - 1 ? current.end : piece.endF / fps,
+            preferred: piece.preferred,
+          });
+        }
+      } else {
+        out.push(current);
+      }
       idx += 1;
       continue;
     }
