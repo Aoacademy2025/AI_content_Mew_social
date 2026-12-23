@@ -5,7 +5,7 @@
  *
  * This file is heavy (the drawings are inline): the old dashboard must not import it.
  */
-import { useId, type ComponentType, type CSSProperties } from "react";
+import { useId, useMemo, type ComponentType, type CSSProperties } from "react";
 import { PrinterMan } from "./printer-man";
 import { POUR_VIEW_BOX, THING_ART } from "./things-art";
 import "./things.css";
@@ -14,10 +14,10 @@ export { PrinterMan };
 
 export type ThingProps = { className?: string; style?: CSSProperties };
 
-/** The drawing with its ids made its own. */
+/** The drawing with its ids made its own. The same object each render, so the drawing is left alone. */
 function useArt(name: keyof typeof THING_ART) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  return { __html: THING_ART[name].replaceAll("__ID__", `${id}-`) };
+  return useMemo(() => ({ __html: THING_ART[name].replaceAll("__ID__", `${id}-`) }), [name, id]);
 }
 
 function Figure({ art, kind, className, style }: ThingProps & { art: keyof typeof THING_ART; kind: string }) {
