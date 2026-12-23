@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRe
 import { fetchMe, resolveBrandLibraryClientAccess, resolveBrandVisualClientAccess, type MeData } from "@/lib/use-me";
 import { DEFAULT_AUTO_MIX_PROVIDERS, type AutoMixImageProvider, type KieImageModel } from "../_components/types";
 import { PRESET_PROVIDERS, presetBrollSource, type MixPreset } from "./mix-presets";
+import { parseCreateTile, type CreateTile } from "./create-job-body";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
 import { DEFAULT_GEMINI_VOICE, resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
@@ -156,6 +157,9 @@ interface V2Draft {
    *  ever accepted; any other value is dropped so an untrusted local/legacy draft can
    *  never forge the Agent-created Project label. */
   createdVia?: "mcp";
+  /** ADR 0072: set once by the Create page, says which tile this project was made with. Never a
+   *  user edit here, only carried along. Unknown values are dropped. */
+  createTile?: CreateTile;
 }
 
 type ProjectStatus = "draft" | "rendering" | "post" | "exporting" | "exported" | "archived";
@@ -635,6 +639,9 @@ export function useV2Project() {
     effectiveDraftRef,
     canAcceptUserMutation,
     markUserDraftMutation,
+  );
+  const [createTile, , setCreateTileRaw] = useUserDraftState<CreateTile | undefined>(
+    parseCreateTile(d.createTile), "createTile", effectiveDraftRef, canAcceptUserMutation, markUserDraftMutation,
   );
   // Handoff metadata is hydrated/reset with the project, never edited by a public setter.
   const [scriptTargetDurationSec, setScriptTargetDurationSecState] = useState<number | null>(null);
@@ -1206,6 +1213,7 @@ export function useV2Project() {
       // setter), so the field this hook never edits still rides every autosave/new-project
       // payload exactly as applyDraft() last hydrated it.
       ...(effectiveDraftRef.current.createdVia === "mcp" ? { createdVia: "mcp" as const } : {}),
+      ...(createTile ? { createTile } : {}),
     };
   }
 
@@ -1219,6 +1227,7 @@ export function useV2Project() {
       "createdVia",
       next.createdVia === "mcp" ? "mcp" : undefined,
     );
+    setCreateTileRaw(parseCreateTile(next.createTile));
     if (next.projectTitle !== undefined) setProjectTitleRaw(next.projectTitle || DEFAULT_PROJECT.projectTitle);
     if (next.mode) setModeRaw(next.mode);
     if (next.narrativeSourceKind) setNarrativeSourceKindRaw(next.narrativeSourceKind);
@@ -1965,6 +1974,7 @@ export function useV2Project() {
     // above and would otherwise survive this reset from an open Agent-created Project
     // into the brand-new web project, autosaving createdVia:"mcp" forever.
     effectiveDraftRef.current = withUserDraftField(effectiveDraftRef.current, "createdVia", undefined);
+    setCreateTileRaw(undefined);
     setSaveStatus("idle");
     return await createServerProject(nextDraft, {
       isCurrent: isCurrentReset,
@@ -3010,7 +3020,7 @@ export function useV2Project() {
 
   return {
     projectTitle, setProjectTitle,
-    mode, setMode, narrativeSourceKind, scriptTargetDurationSec,
+    mode, setMode, narrativeSourceKind, scriptTargetDurationSec, createTile,
     script, setScript,
     clipUrl, setClipUrl, clipUrls, setClipUrls, clipNames, setClipNames, presenterFit, setPresenterFit, clipDurationSec, setClipDurationSec,
     templateId: templateIdState ?? null, selectVideoTemplate, setTemplateId: setTemplateIdFromUser,

@@ -3,12 +3,21 @@
 // `scripts/fixtures/create-job-bodies.json` holds those requests as they were recorded from the editor
 // before the building of the request moved out of `useV2Job` (redesign step 3, task 2). Each case is a
 // stored draft that goes through the two real hooks: open the project (`useV2Project`), press create
-// (`useV2Job`), keep the posted text.
+// (`useV2Job`), keep the posted text. The same draft must give the same request without the hooks, through
+// `createJobInputFromDraft` and `buildCreateJobBody`: that is how the Create page and the waiting page do it.
 //
 // The fixture is the promise that customers' requests did not change. Record it again only for a change
 // that is meant to change them: npx tsx scripts/verify-create-job-body.ts --record
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import ts from "typescript";
+import {
+  buildCreateJobBody,
+  CREATE_TILES,
+  createJobInputFromDraft,
+  type CreateJobContext,
+} from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
 import { captureCreateRequest, type CapturedCreateRequest } from "./editor-project-job-runtime-harness";
 import { openStoredProject } from "./editor-project-recovery-hook-runtime-harness";
@@ -17,15 +26,14 @@ type Json = Record<string, unknown>;
 
 const FIXTURE = "scripts/fixtures/create-job-bodies.json";
 const PROJECT_ID = "project-1";
+const BUILDER = "src/app/(dashboard)/video-editor/_v2/create-job-body.ts";
 
-/** What the request takes from outside the draft: the account, and the project row. */
-type CaseAccount = {
-  isAdmin: boolean;
-  brandVisualAllowed: boolean;
-  hasPersistedVisualPin: boolean;
-  hasAdmittedVisualPin: boolean;
-  brandContentPreflightId: string | null;
-};
+/** What the request takes from outside the draft: the account, and the project row. The admitted pin only
+ *  decides whether the editor asks how many AI pictures can be kept. */
+type CaseAccount = Required<Pick<
+  CreateJobContext,
+  "isAdmin" | "brandVisualAllowed" | "hasPersistedVisualPin" | "brandContentPreflightId"
+>> & { hasAdmittedVisualPin: boolean };
 
 type RequestCase = {
   name: string;
@@ -34,7 +42,9 @@ type RequestCase = {
   /** false: the hook is handed a project that has no row on the server yet. */
   stored: boolean;
   confirmedMeteredMinutes?: number;
+  /** The server's answer to that question, and how many of the planned AI pictures it covers. */
   reusableAiSceneIndices?: number[];
+  reusableAiImages?: number;
 };
 
 const CUSTOMER: CaseAccount = {
@@ -123,6 +133,7 @@ const CASES: RequestCase[] = [
   request("automix, brand account, two pictures kept from before", automix("full"), {
     account: { brandVisualAllowed: true, brandContentPreflightId: "preflight-1" },
     reusableAiSceneIndices: [0, 1, 2, 3, 4],
+    reusableAiImages: 2,
   }),
   request("automix, pinned look that may use AI, nothing to keep", automix("recommended"), {
     account: { hasPersistedVisualPin: true, hasAdmittedVisualPin: true, brandContentPreflightId: "preflight-1" },
@@ -301,6 +312,89 @@ async function pressCreate(input: RequestCase): Promise<{ recorded: RecordedRequ
   };
 }
 
+/** The same request without any hook. The key gets a fixed value and is taken off again. */
+function buildFromDraft(input: RequestCase): { text: string; body: Json } {
+  const { hasAdmittedVisualPin: _onlyTheHookAsks, ...account } = input.account;
+  const before = JSON.stringify(input.draft);
+  const body = buildCreateJobBody(createJobInputFromDraft(input.draft, {
+    ...account,
+    idempotencyKey: "fixed-key",
+    projectId: input.stored ? PROJECT_ID : null,
+    confirmedMeteredMinutes: input.confirmedMeteredMinutes,
+    reusableAiImages: input.reusableAiImages,
+  }));
+  assert.equal(JSON.stringify(input.draft), before, `${input.name}: the stored draft is only read`);
+  const start = '{"idempotencyKey":"fixed-key",';
+  const text = JSON.stringify(body);
+  assert.ok(text.startsWith(start), `${input.name}: the key comes first`);
+  return { text: `{${text.slice(start.length)}`, body };
+}
+
+/** `createTile` says that the Create page made the project. It adds one field to the request, nothing else. */
+async function verifyCreateTile(): Promise<void> {
+  assert.deepEqual([...CREATE_TILES], [
+    "unboxing", "ayutthaya", "first-100k", "rainy-chat", "chaophraya", "coffee-comic",
+    "news", "doodle", "compare", "tips", "last",
+  ]);
+  const byName = (name: string) => {
+    const found = CASES.find((input) => input.name === name);
+    assert.ok(found, `case ${name}`);
+    return found;
+  };
+  const withTile = (input: RequestCase, createTile: unknown): RequestCase => ({ ...input, draft: { ...input.draft, createTile } });
+  const plain = [byName("automix recommended"), byName("upload, one clip")];
+
+  for (const input of plain) {
+    const without = buildFromDraft(input);
+    assert.equal(Object.hasOwn(without.body, "startedFrom"), false, `${input.name}: no tile, no startedFrom`);
+    for (const tile of CREATE_TILES) {
+      const { text } = buildFromDraft(withTile(input, tile));
+      assert.equal(text, `${without.text.slice(0, -1)},"startedFrom":"create"}`, `${input.name}, tile ${tile}`);
+    }
+    for (const unknown of ["", "gone", "Unboxing", " last", true, 1, null, ["last"], { id: "last" }]) {
+      const { text, body } = buildFromDraft(withTile(input, unknown));
+      assert.equal(text, without.text, `${input.name}: ${JSON.stringify(unknown)} is not a tile`);
+      assert.equal(Object.hasOwn(body, "startedFrom"), false);
+    }
+    // The editor reads the same mark from the project it has open.
+    const fromEditor = await pressCreate(withTile(input, "unboxing"));
+    assert.equal(fromEditor.text, buildFromDraft(withTile(input, "unboxing")).text, `${input.name}: editor and builder agree`);
+    assert.equal(fromEditor.recorded.body.startedFrom, "create");
+    assert.equal((await pressCreate(withTile(input, "gone"))).text, without.text, `${input.name}: the editor drops an unknown tile`);
+  }
+}
+
+/** The builder runs on the server, on the Create page and on the waiting page, so nothing it loads may
+ *  belong to one of them. `tsc` does not see that; this follows the real imports. */
+function verifyBuilderRunsAnywhere(): void {
+  const seen = new Set<string>();
+  const outside = new Set<string>();
+  const visit = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.ES2022);
+    for (const statement of source.statements) {
+      if (ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression)) {
+        assert.doesNotMatch(statement.expression.text, /^use (client|server)$/, `${file} runs in both places`);
+      }
+      const from = ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly
+        || ts.isExportDeclaration(statement) && !statement.isTypeOnly
+        ? statement.moduleSpecifier
+        : undefined;
+      if (!from || !ts.isStringLiteral(from)) continue;
+      const base = from.text.startsWith("@/")
+        ? path.join("src", from.text.slice(2))
+        : from.text.startsWith(".") ? path.join(path.dirname(file), from.text) : null;
+      const target = base && [`${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")].find((candidate) => existsSync(candidate));
+      if (target) visit(target);
+      else outside.add(`${from.text} (from ${file})`);
+    }
+  };
+  visit(BUILDER);
+  assert.deepEqual([...outside], [], "the builder needs no React, no package and no server module");
+  assert.ok(seen.size > 5, "the imports were followed");
+}
+
 async function main(): Promise<void> {
   assert.equal(new Set(CASES.map(({ name }) => name)).size, CASES.length, "every case has its own name");
 
@@ -327,8 +421,14 @@ async function main(): Promise<void> {
     const { recorded, text } = await pressCreate(input);
     assert.equal(text, JSON.stringify(expected.body), `${input.name}: the editor posts what it posted before`);
     assert.deepEqual(recorded, expected, `${input.name}: same questions first, same absent and undefined keys`);
+
+    const built = buildFromDraft(input);
+    assert.equal(built.text, text, `${input.name}: the stored draft alone gives the same request`);
+    assert.deepEqual(undefinedKeys(built.body), expected.undefinedKeys ?? [], `${input.name}: and the same undefined keys`);
   }
-  console.log(`verify-create-job-body: PASS ${CASES.length} requests, byte for byte`);
+  await verifyCreateTile();
+  verifyBuilderRunsAnywhere();
+  console.log(`verify-create-job-body: PASS ${CASES.length} requests, byte for byte, from the editor and from the stored draft`);
 }
 
 main().catch((error) => {
