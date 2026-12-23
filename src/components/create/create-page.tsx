@@ -153,8 +153,9 @@ export default function CreatePage() {
   const attempt = useRef<Attempt | null>(null);
   /** Whose page this is, as soon as that is known. */
   const owner = useRef<string | null>(null);
-  /** The last thing the person changed: a load that comes after it does not put older inputs in its place. */
-  const changed = useRef<CreateInputs | null>(null);
+  /** What the person chose and typed, also on an earlier visit; null while the page only shows what the server gave.
+   *  A load does not put older inputs in its place, and it is what this browser keeps. */
+  const own = useRef<CreateInputs | null>(null);
   /** Set at once by a press: a second one can come before the page is drawn again. */
   const busy = useRef(false);
   /** How often in a row the server counted other minutes than this page. */
@@ -215,8 +216,8 @@ export default function CreatePage() {
         ownWords: back.script !== answer?.tiles.find((candidate) => candidate.id === back.tileId)?.script,
       };
     }
-    if (firstTime && changed.current) {
-      earlier = { ...changed.current, tileId: changed.current.tileId ?? earlier?.tileId ?? null };
+    if (firstTime && own.current) {
+      earlier = { ...own.current, tileId: own.current.tileId ?? earlier?.tileId ?? null };
       if (account?.id) keepInputs(account.id, earlier);
     }
     if (!answer) {
@@ -224,6 +225,7 @@ export default function CreatePage() {
       return;
     }
     opened.current = true;
+    if (!back) own.current ??= kept;
     setInputs((now) => fitInputs(earlier ?? now, answer));
     if (!firstTime) return;
     if (from) {
@@ -264,7 +266,7 @@ export default function CreatePage() {
   function change(what: string, part: Partial<CreateInputs>): CreateInputs {
     engage(what);
     const next = { ...inputs, ...part };
-    changed.current = next;
+    own.current = next;
     setInputs(next);
     setRefusal(null);
     setPressedEmpty(false);
@@ -306,8 +308,8 @@ export default function CreatePage() {
     busy.current = true;
     const { id } = attempt.current;
     const request = requestOf(next, tile.id);
-    // The clip that starts takes these with it, and only these (see `forgetInputs`).
-    if (me?.id) keepInputs(me.id, next);
+    // As they are sent, so that the clip that starts takes them with it (see `forgetInputs`).
+    if (me?.id && own.current) keepInputs(me.id, next);
     setQuestion(null);
     setRefusal(null);
     setPressed(true);

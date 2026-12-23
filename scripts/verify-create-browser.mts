@@ -1260,6 +1260,22 @@ check("what was chosen and typed survives a reload, per account, until a clip st
   await close();
 });
 
+check("kept words whose example is not there any more go with their clip all the same", async () => {
+  const { page, world, close } = await open();
+  await ready(page);
+  await choose(page, "rainy-chat");
+  await write(page, "คำที่ต้องอยู่");
+  world.data = free;
+  world.draft = draftOf(free);
+  await page.reload();
+  await ready(page);
+  assert.deepEqual([await chosen(page), await words(page)], ["news", "คำที่ต้องอยู่"]);
+  await press(page);
+  await elsewhere(page);
+  assert.equal(await kept(page), null);
+  await close();
+});
+
 check("?from= brings an earlier clip back and wins over what was remembered; after that the person's changes win", async () => {
   const back = { projectId: "project-old", script: "สคริปต์เก่า", tileId: "rainy-chat" as const };
   const { page, world, close } = await open({ data: (from) => ({ ...trial, aiImages: { paidBy: "none" }, resume: from === "project-old" ? back : null }) });
@@ -1277,6 +1293,7 @@ check("?from= brings an earlier clip back and wins over what was remembered; aft
   await press(page);
   await elsewhere(page);
   assert.equal(posts(world, "/api/create-page/prepare")[0].body!.projectId, "project-old", "the same project is filled again");
+  assert.equal((await kept(page))?.script, "แก้แล้ว", "what was kept is not of this clip, so it stays");
   await close();
 });
 
