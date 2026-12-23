@@ -1334,6 +1334,7 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       const outcomeRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, outcomeQuery], { encoding: "utf8" }));
       check("mature 24h cohort excludes immature, team and synthetic jobs and counts distinct projects", outcomeRows[0].eligible === 2 && outcomeRows[0].converted === 2, JSON.stringify(outcomeRows));
       check("new-project 7d cohort counts a creator once and ignores original re-exports", outcomeRows[1].eligible === 1 && outcomeRows[1].converted === 1);
+      check("nobody is left out when there are no misses", outcomeRows[2]?.outcome === "previewToExport24hWithoutMostStuck" && outcomeRows[2].eligible === 2 && outcomeRows[2].converted === 2, JSON.stringify(outcomeRows));
       check("outcome result never emits owner/project ids", !JSON.stringify(outcomeRows).includes("user_secret") && !JSON.stringify(outcomeRows).includes("project-a"));
       // A separate owner with only re-exports and a future/immature conversion must not convert.
       execFileSync("sqlite3", [dbPath], { input: `INSERT INTO User VALUES ('isolated', 'never-output@example.test', 'USER');\n` + [
@@ -1350,7 +1351,35 @@ INSERT INTO SiteConfig VALUES ('thaiLoanwordsAuto', '{"words":["เอไอ"],"
       check("outcome SQL emits exactly aggregate keys and no raw identifiers", isolationRows.every(row =>
         Object.keys(row).sort().join(",") === "converted,eligible,outcome"
         && typeof row.eligible === "number" && typeof row.converted === "number"
-        && ["previewToExport24h", "creatorNewProject7d"].includes(String(row.outcome))));
+        && ["previewToExport24h", "creatorNewProject7d", "previewToExport24hWithoutMostStuck"].includes(String(row.outcome))));
+      // "busy" has the most projects (4, one miss); "stuck" has the most misses (2 of 3).
+      const ownerJobs = (owner: string, projects: number, misses: number) => [
+        `INSERT INTO User VALUES ('${owner}', 'never-output@example.test', 'USER');`,
+        ...Array.from({ length: projects }, (_, i) => [
+          outcomeJob(`${owner}-preview-${i}`, owner, `${owner}-${i}`, "create", nowMs - 20 * day),
+          ...(i < misses ? [] : [outcomeJob(`${owner}-export-${i}`, owner, `${owner}-${i}`, "export", nowMs - 19.5 * day)]),
+        ].join("\n")),
+      ].join("\n");
+      execFileSync("sqlite3", [dbPath], { input: `${ownerJobs("busy", 4, 1)}\n${ownerJobs("stuck", 3, 2)}`, encoding: "utf8" });
+      const stuckRows = parseJsonObjectLines(execFileSync("sqlite3", ["-readonly", dbPath, outcomeQuery], { encoding: "utf8" }));
+      check("the second 24h figure leaves out the account with the most misses, not the busiest one",
+        stuckRows[0].eligible === 11 && stuckRows[0].converted === 7 && stuckRows[2].eligible === 8 && stuckRows[2].converted === 6, JSON.stringify(stuckRows));
+      const stuckReport = await runDailyClipQualityAudit({ ...sqliteOpts, writeTrend: false });
+      const stuckMd = renderMarkdownReport(stuckReport);
+      check("report shows both 24h figures and how much one account holds",
+        stuckMd.includes("**Preview to export in 24h**: 7/11 eligible (63.6%).")
+        && stuckMd.includes("6/8 eligible (75%). That account holds 2 of 4 misses (50%)."), stuckMd.split("\n").filter((l) => l.includes("Preview to export")).join("\n"));
+      check("the account left out stays anonymous", !/\b(busy|stuck)\b/.test(stuckMd + JSON.stringify(stuckReport)));
+      // A big account can hold the most misses and still convert better than everyone else.
+      check("the second figure may be the lower one", renderMarkdownReport({
+        ...stuckReport,
+        layer1: { ...stuckReport.layer1, openingOutcomes: { ...stuckReport.layer1.openingOutcomes!, previewToExport24h: { eligible: 104, converted: 92, ratePct: 88.5 }, previewToExport24hWithoutMostStuck: { eligible: 4, converted: 2, ratePct: 50 } } },
+      }).includes("2/4 eligible (50%). That account holds 10 of 12 misses (83.3%)."));
+      const allExported = { eligible: 2, converted: 2, ratePct: 100 };
+      check("report has no second figure when there are no misses", !renderMarkdownReport({
+        ...stuckReport,
+        layer1: { ...stuckReport.layer1, openingOutcomes: { ...stuckReport.layer1.openingOutcomes!, previewToExport24h: allExported, previewToExport24hWithoutMostStuck: allExported } },
+      }).includes("That account holds"));
       const readOnlyAttempt = spawnSync("sqlite3", ["-readonly", dbPath], { input: "PRAGMA query_only=ON; DELETE FROM VideoJob;", encoding: "utf8" });
       check("SQLite query-only fixture rejects mutation", readOnlyAttempt.status !== 0 && /readonly/i.test(readOnlyAttempt.stderr));
 
