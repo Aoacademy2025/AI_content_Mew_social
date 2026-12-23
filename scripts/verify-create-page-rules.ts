@@ -157,8 +157,12 @@ function numbersShown() {
   assert.deepEqual([chosen.targetClipCount, chosen.aiImages, chosen.receipt.estCredits], [12, 12, 24]);
   const empty = createReceipt({ data: data(), tile: tile(AI_ONLY), script: "  ", adjust: {} });
   assert.deepEqual([empty.targetClipCount, empty.aiImages, empty.receipt.estCredits], [0, 0, 0], "no words, no numbers");
+  const emptyChosen = createReceipt({ data: trial(5), tile: tile(AI_ONLY), script: "", adjust: { pictureCount: 16 } });
+  assert.equal(emptyChosen.targetClipCount, 5, "a chosen number stays inside the trial, also without words");
   const drawnCount = createReceipt({ data: data(), tile: tile(DRAWN), script: LONG_SCRIPT, adjust: { pictureCount: 12 } });
   assert.equal(drawnCount.targetClipCount, 0, "a chosen number does nothing while the pictures are drawn");
+  const drawnOwn = createReceipt({ data: data(), tile: tile(DRAWN, { pictureCount: 5 }), script: LONG_SCRIPT, adjust: { pictureCount: 12 } });
+  assert.deepEqual([drawnOwn.targetClipCount, drawnOwn.aiImages], [5, 0], "a drawn last clip keeps its own number of scenes");
   const slower = createReceipt({ data: data(), tile: tile(STOCK, { voiceSpeed: 1.2 }), script: LONG_SCRIPT, adjust: { voiceSpeed: 0.9 } });
   const faster = createReceipt({ data: data(), tile: tile(STOCK, { voiceSpeed: 1.2 }), script: LONG_SCRIPT, adjust: {} });
   assert.ok(slower.estSec > faster.estSec, "the chosen speed wins over the one of the tile");

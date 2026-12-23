@@ -61,25 +61,25 @@ export const CREATE_EXAMPLES: Record<CreateExampleTile, {
     name: "ข่าวสรุปไว",
     short: "ข่าว",
     styleSlug: "clip-news-fast",
-    script: "ด่วน ปรับเกณฑ์ใหม่วันนี้\nเกณฑ์ใหม่เริ่มใช้ทั่วประเทศ",
+    script: "ด่วน ปรับเกณฑ์ใหม่วันนี้\nเกณฑ์ใหม่เริ่มใช้ทั่วประเทศ\nข้อแรก มีผลบังคับใช้ทันที\nข้อสอง ผู้ประกอบการมีเวลาปรับตัว 30 วัน\nข้อสาม เช็กสิทธิ์ลดหย่อนให้ครบก่อนยื่น",
   },
   "doodle": {
     name: "การ์ตูน Doodle",
     short: "Doodle",
     styleSlug: "clip-faceless-doodle-explainer",
-    script: "ย่อยเรื่องยากใน 30 วินาที\nเรื่องซับซ้อนก็เข้าใจง่าย",
+    script: "ย่อยเรื่องยากใน 30 วินาที\nเรื่องซับซ้อนก็เข้าใจง่าย\nข้อแรก เปิดด้วยคำถามชวนสงสัย\nข้อสอง วาดลำดับทีละขั้นให้เห็นภาพ\nข้อสาม เทียบผลก่อนกับหลัง\nแค่นี้คนดูก็จำได้ทันที",
   },
   "compare": {
     name: "เทียบสองรุ่น",
     short: "เทียบ",
     styleSlug: "clip-value-vs-price-battle",
-    script: "ตัวถูก VS ตัวท็อป เลือกไหนดี\nรุ่นเริ่มต้นจ่ายเบากว่างบเยอะ",
+    script: "ตัวถูก VS ตัวท็อป เลือกไหนดี\nรุ่นเริ่มต้น จ่ายเบากว่าเยอะ\nส่วนตัวท็อป วัสดุทนกว่า รับประกันยาวกว่า\nใช้แค่บางวัน ตัวเริ่มต้นก็พอ\nแต่ถ้าใช้หนักทุกวัน จบที่ตัวท็อปคุ้มกว่า",
   },
   "tips": {
     name: "ช่างบอกเคล็ดลับ",
     short: "เคล็ดลับ",
     styleSlug: "clip-technician-3-tips-authority",
-    script: "ช่างแอร์บอก 3 เรื่อง\nที่ลูกค้าถามทุกวัน",
+    script: "ช่างแอร์บอก 3 เรื่องที่ลูกค้าถามทุกวัน\nเรื่องแรก แอร์ไม่เย็น ให้ถอดฟิลเตอร์มาดูก่อน\nเรื่องที่สอง ล้างแอร์ทุก 6 เดือน เครื่องไม่ทำงานหนัก\nเรื่องที่สาม เปิดพัดลมช่วย แอร์เย็นทั่วห้องไวขึ้น",
   },
 };
 
@@ -134,6 +134,7 @@ export function canUseAiImages(images: CreateAiImages): boolean {
 // ── ปรับเพิ่ม ────────────────────────────────────────────────────────────────
 
 export const CREATE_PICTURE_CHOICES = ["stock", "mix", "ai"] as const;
+export const CREATE_PICTURE_COUNTS = [4, 6, 8, 12, 16] as const;
 export const CREATE_TRANSITION_CHOICES = ["dissolve", "cut"] as const;
 
 /** What the person changed. A row left on its first choice is not in here. */
@@ -161,7 +162,10 @@ export const CREATE_PICTURES = {
   drawn: { source: "drawn", weights: { video: 0, photo: 0, ai: 0 } },
 } as const satisfies Record<string, CreatePictures>;
 
-/** The pictures of a clip after ปรับเพิ่ม. The number is null for "ตามจังหวะเสียง". */
+/**
+ * The pictures of a clip after ปรับเพิ่ม. The number is null for "ตามจังหวะเสียง". A motion theme has no row for
+ * the number, so a clip with drawn pictures keeps its own.
+ */
 export function chosenPictures(
   tile: Pick<CreateTileData, "pictures" | "pictureCount">,
   adjust: CreateAdjust,
@@ -169,7 +173,7 @@ export function chosenPictures(
   const pictures = adjust.pictures ? CREATE_PICTURES[adjust.pictures] : tile.pictures;
   return {
     pictures,
-    pictureCount: pictures.source === "drawn" ? null : adjust.pictureCount ?? tile.pictureCount,
+    pictureCount: pictures.source === "drawn" ? tile.pictureCount : adjust.pictureCount ?? tile.pictureCount,
   };
 }
 
@@ -284,8 +288,9 @@ export function createReceipt(input: {
   });
   let targetClipCount = pictureCount ?? 0;
   let receipt = receiptFor(targetClipCount);
-  if (pictures.source === "kie-image" && estSec > 0) {
-    targetClipCount = Math.min(receipt.estimatedAiImages, 60, trial?.left ?? Infinity);
+  if (pictures.source === "kie-image") {
+    // Without words there is no length to count from; a chosen number still stays inside the trial.
+    targetClipCount = Math.min(estSec > 0 ? receipt.estimatedAiImages : targetClipCount, 60, trial?.left ?? Infinity);
     receipt = receiptFor(targetClipCount);
   }
   return {
