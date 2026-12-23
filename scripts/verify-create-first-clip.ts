@@ -36,7 +36,7 @@ Object.assign(process.env, {
   // Internal testers may see the new look but still get a customer's First-Clip Path and trial rules.
   INTERNAL_AI_ALLOWED_DOMAINS: "sees-new-look.example.test",
 });
-for (const name of ["MANAGED_KIE", "BRAND_VISUAL_TEST_EMAILS", "INTERNAL_AI_ALLOWED_EMAILS", "TREATMENT_EMERGENCY_STOP"]) {
+for (const name of ["MANAGED_KIE", "STUDIO_NEW_LOOK_ACCOUNTS", "BRAND_VISUAL_TEST_EMAILS", "INTERNAL_AI_ALLOWED_EMAILS", "TREATMENT_EMERGENCY_STOP"]) {
   delete process.env[name];
 }
 globalThis.fetch = async () => { throw new Error("this check must not use the network"); };
@@ -211,7 +211,7 @@ async function main() {
   const now = new Date();
   let serial = 0;
 
-  async function makeUser(account: Account, options: { seesNewLook?: boolean } = {}) {
+  async function makeUser(account: Account, options: { seesNewLook?: boolean; named?: boolean } = {}) {
     serial += 1;
     const id = `account-${serial}`;
     const domain = options.seesNewLook ? "sees-new-look.example.test" : "customer.example.test";
@@ -251,6 +251,8 @@ async function main() {
       },
     });
     await prisma.creditBalance.create({ data: { userId: id, granted: 0, purchased: 100 } });
+    // A named test account: a customer in every way, listed by its account id.
+    if (options.named) process.env.STUDIO_NEW_LOOK_ACCOUNTS = ` ${id} ,`;
     return id;
   }
 
@@ -305,7 +307,7 @@ async function main() {
 
   /** One request, written as one line: answer, job, and what became of the look of the project. */
   async function outcome(account: Account, source: Record<string, unknown>, options: {
-    style?: StyleKind; seesNewLook?: boolean; extra?: Record<string, unknown>;
+    style?: StyleKind; seesNewLook?: boolean; named?: boolean; extra?: Record<string, unknown>;
   } = {}): Promise<string> {
     const style = options.style ?? "noPack";
     const userId = await makeUser(account, options);
@@ -392,6 +394,23 @@ async function main() {
     }
     process.env.STUDIO_NEW_LOOK = "team";
     console.log("PASS /api/user/me: only the team, and only with STUDIO_NEW_LOOK=team");
+  }
+
+  // -- A named test account: the menu and the jobs route give the same answer ----------------------
+  {
+    const me = await import("../src/app/api/user/me/route");
+    const asked = { named: true, extra: { startedFrom: "create" } };
+    const account = ACCOUNTS["trial, 8 left"];
+    assert.equal(await outcome(account, SOURCES.stock, asked), FROM_CREATE["trial, 8 left"].stock);
+    actingUserId = process.env.STUDIO_NEW_LOOK_ACCOUNTS!.replace(",", "").trim();
+    const answer = await (await me.GET()).json() as { newLookAvailable?: unknown; internalAiTester?: unknown };
+    assert.deepEqual([answer.newLookAvailable, answer.internalAiTester], [true, false], "the look, and nothing else");
+
+    process.env.STUDIO_NEW_LOOK = "off";
+    assert.equal(await outcome(account, SOURCES.stock, asked), TODAY["trial, 8 left"].stock, "the off switch wins");
+    process.env.STUDIO_NEW_LOOK = "team";
+    delete process.env.STUDIO_NEW_LOOK_ACCOUNTS;
+    console.log("PASS a named test account: new look and the example's own look, only while the switch says team");
   }
 
   // -- 3. The open doors to a PRO style stay shut for a trial, whatever the request says -----------
