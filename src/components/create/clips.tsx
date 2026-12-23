@@ -28,21 +28,30 @@ function Still({ tile, size, className }: { tile: CreateTileData; size: "small" 
 
 // ── The row ────────────────────────────────────────────────────────────────
 
-/** On a phone the row scrolls sideways: a name that the edge would cut waits until it fits. */
+/** A name that would be cut waits until it fits: on a phone the row scrolls out of the window, on a small computer
+ *  screen the next print can lie over it. */
 function useWholeNames(chosenId: string | null) {
   const row = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const wall = row.current;
     if (!wall) return;
     const fit = () => {
-      const sideways = window.innerWidth <= 760 && getComputedStyle(wall).display !== "grid";
-      const left = wall.getBoundingClientRect().left;
+      const phone = window.innerWidth <= 760;
+      const row = wall.getBoundingClientRect().left;
       for (const pick of wall.querySelectorAll<HTMLElement>(".cr-pick")) {
         const name = pick.querySelector<HTMLElement>(".n");
         if (!name) continue;
+        // The chosen print lies on top of its neighbours, every other one under the next.
+        const chosen = pick.hasAttribute("data-chosen");
+        const before = pick.previousElementSibling;
+        const after = pick.nextElementSibling;
+        const start = phone ? row : before?.hasAttribute("data-chosen") ? before.getBoundingClientRect().right : 0;
+        const end = phone ? window.innerWidth - 2 : after?.getBoundingClientRect().left ?? Infinity;
         const box = name.getBoundingClientRect();
-        const cut = box.right > window.innerWidth - 2 || (pick.getAttribute("aria-checked") !== "true" && box.left < left);
-        name.style.visibility = sideways && cut ? "hidden" : "";
+        // The paper around the letters may be cut, the letters may not.
+        const edge = phone ? 0 : parseFloat(getComputedStyle(name).paddingLeft);
+        const cut = (chosen ? phone && box.right > end : box.left + edge < start || box.right - edge > end);
+        name.style.visibility = cut ? "hidden" : "";
       }
     };
     fit();

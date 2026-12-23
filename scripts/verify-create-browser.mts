@@ -299,7 +299,7 @@ const land = (page: Page) => page.evaluate(async () => {
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 });
 const button = (page: Page) => page.evaluate(() => document.querySelector(".cr-go .pk-go")?.textContent ?? "");
-const cost = (page: Page) => page.evaluate(() => document.querySelector("#create-cost")?.textContent ?? "");
+const cost = (page: Page) => page.evaluate(() => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").trim() ?? "");
 const words = (page: Page) => page.evaluate(() => (document.querySelector("#create-script") as HTMLTextAreaElement).value);
 const chosen = (page: Page) => page.evaluate(() => document.querySelector(".cr-pick[aria-checked=true]")?.getAttribute("data-tile"));
 const press = (page: Page) => page.evaluate(() => (document.querySelector(".cr-go .pk-go") as HTMLElement).click());
@@ -360,6 +360,10 @@ async function fits(page: Page, name: string) {
     for (const node of root.querySelectorAll<HTMLElement>("button, a, textarea")) {
       if (shown(node) && (node.offsetHeight < 44 || node.offsetWidth < 44)) wrong.push(`${node.className || node.id} is ${node.offsetWidth} x ${node.offsetHeight}`);
     }
+    const box = document.querySelector<HTMLTextAreaElement>("#create-script")!;
+    const style = getComputedStyle(box);
+    const lines = (box.clientHeight - parseFloat(style.paddingTop)) / parseFloat(style.lineHeight);
+    if (Math.abs(lines - Math.round(lines)) > .05 || lines < 1.95) wrong.push(`the script box shows ${lines.toFixed(2)} lines`);
     const split = new Intl.Segmenter("th", { granularity: "word" });
     const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let text = texts.nextNode(); text; text = texts.nextNode()) {
@@ -374,7 +378,12 @@ async function fits(page: Page, name: string) {
       if (!parent.closest(".cr-wall") && all.width && (all.right > window.innerWidth + 1 || all.left < -1)) wrong.push(`"${content}" leaves the window`);
       for (let box = parent as HTMLElement | null; box && box !== root; box = box.parentElement) {
         // A line that is cut with an ellipsis loses words. Only the name of a brand may be too long.
-        if (getComputedStyle(box).textOverflow === "ellipsis" && !box.matches(".nm") && box.scrollWidth > box.clientWidth) wrong.push(`"${content}" is cut (${box.scrollWidth} in ${box.clientWidth})`);
+        if (getComputedStyle(box).textOverflow === "ellipsis" && !box.matches(".nm")) {
+          range.selectNodeContents(box);
+          const room = box.getBoundingClientRect().width - range.getBoundingClientRect().width;
+          if (room < -.1) wrong.push(`"${content}" is cut by ${-room}px`);
+          range.selectNodeContents(text);
+        }
       }
       for (const word of split.segment(content)) {
         range.setStart(text, word.index);
@@ -416,7 +425,7 @@ function state(name: string, options: Options, expected: { button: string; cost:
     if (options.dataAfter !== Infinity && name !== "loading") await ready(page);
     await act?.(page, world);
     await page.waitForFunction((text) => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").trim() === text, { timeout: 8_000 }, expected.cost)
-      .catch(async () => assert.equal((await cost(page)).replace(/\s+/g, " ").trim(), expected.cost));
+      .catch(async () => assert.equal(await cost(page), expected.cost));
     assert.equal(await button(page), expected.button);
     if (!act) await wait(1_200);
     await picture(page, name);

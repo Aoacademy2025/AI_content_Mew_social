@@ -34,8 +34,8 @@ import { newAttempt, startClip, startedClip, type Attempt, type ClipRequest } fr
 import { Box, TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 
-/** So many letters of the cost line fit on one line of a phone, and on two of a computer. */
-const ONE_LINE = 44;
+/** A number stays on one line with its unit: "30 วัน", "และ 2 เครดิต". */
+const whole = (text: string) => text.replace(/ (?=\d)|(?<=\d) /g, "\u00a0");
 const drawnWord = { __html: HEADLINE_WORD };
 
 async function readPageData(from: string | null): Promise<CreatePageData | null> {
@@ -361,7 +361,6 @@ export default function CreatePage() {
           data-state={state}
           data-press={line.press}
           data-pressed={pressed || undefined}
-          data-long={line.bold.length + line.rest.length > ONE_LINE || undefined}
           aria-busy={state === "loading"}
         >
           <Ground tile={tile} from={touched} stamp={stamp} playing={playing} />
@@ -436,7 +435,7 @@ export default function CreatePage() {
                   {line.button}
                 </GoButton>
               </div>
-              <p className="cr-cost pk-pp" id="create-cost" aria-live="polite"><b>{line.bold}</b>{line.rest && <> <span>{line.rest}</span></>}</p>
+              <p className="cr-cost pk-pp" id="create-cost" aria-live="polite"><b>{whole(line.bold)}</b>{line.rest && <> <span>{whole(line.rest)}</span></>}</p>
             </div>
           </div>
         </div>

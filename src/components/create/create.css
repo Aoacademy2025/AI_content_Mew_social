@@ -107,7 +107,7 @@
 .cr-brand .lo .pk-ic { width: 1.05em; height: 1.05em; }
 .cr-brand .lo img { width: 100%; height: 100%; object-fit: contain; }
 .cr-brand.has .lo { border: 0; border-radius: 0; }
-.cr-brand .nm { max-width: calc(220 * var(--u)); overflow: hidden; text-overflow: ellipsis; }
+.cr-brand .nm { max-width: max(160px, 220 * var(--u)); overflow: hidden; text-overflow: ellipsis; }
 .cr-brand.has { padding-left: .85em; }
 .cr-brand:hover { transform: rotate(-.6deg) translateY(-3px) scale(1.04); }
 .cr-stage.first .cr-brand { animation: cr-pin .38s cubic-bezier(.2, 1.5, .4, 1) 1.5s both; }
@@ -137,8 +137,13 @@
 .cr-act:last-child { margin-right: calc(-8 * var(--u)); }
 .cr-act:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
 .cr-act .ch { width: .9em; height: .9em; }
-.cr-write { position: relative; flex: 1; min-height: 0; display: flex; }
-.cr-write textarea { display: block; flex: 1; width: 100%; min-height: 0; margin: 0; padding: calc(6 * var(--u)) 0 0; resize: none; outline: 0; box-shadow: none; border: solid var(--pk-ink); border-width: 3px 0; border-radius: 0; background: none; color: inherit; font-size: max(16px, 18 * var(--u)); line-height: 1.54; font-weight: 500; scrollbar-color: var(--pk-ink) transparent; }
+.cr-write { --pad: calc(6 * var(--u)); position: relative; flex: 1; min-height: 0; border: solid var(--pk-ink); border-width: 3px 0; }
+.cr .cr-write textarea { display: block; width: 100%; height: 100%; margin: 0; padding: var(--pad) 0 0; resize: none; outline: 0; box-shadow: none; border: 0; border-radius: 0; background: none; color: inherit; font-size: max(16px, 18 * var(--u)); line-height: 1.54; font-weight: 500; }
+/* whole lines only: no line of the script is cut in half at the lower edge. The bar at the side says that there is more */
+@supports (height: round(down, 100px, 1lh)) { .cr .cr-write textarea { height: calc(round(down, 100% - var(--pad), 1lh) + var(--pad)); } }
+.cr-write textarea::-webkit-scrollbar { width: 6px; }
+.cr-write textarea::-webkit-scrollbar-thumb { background: var(--pk-ink); }
+@supports not selector(::-webkit-scrollbar) { .cr-write textarea { scrollbar-width: thin; scrollbar-color: var(--pk-ink) transparent; } }
 .cr-write textarea::placeholder { color: #5b524a; opacity: 1; }
 /* an empty box invites, and the script of the example is one press away */
 .cr .cr-use { position: absolute; right: 4px; bottom: calc(16 * var(--u)); min-height: 44px; padding: 0 16px; font-size: max(16px, 16 * var(--u)); }
@@ -147,20 +152,18 @@
 .cr-hear .pk-ic { width: 26px; height: 26px; }
 
 /* The button, the only big piece of the second colour, and what the clip costs */
-.cr-launch .cr-go { position: absolute; z-index: 15; left: calc(674 * var(--u) + var(--e)); top: calc(664 * var(--u)); width: calc(333 * var(--u)); height: calc(124 * var(--u)); }
+.cr-launch { position: absolute; left: calc(674 * var(--u) + var(--e)); top: calc(664 * var(--u)); height: calc(224 * var(--u)); display: flex; flex-direction: column; align-items: flex-start; }
+/* a third line under it takes its room from the button */
+.cr-go { position: relative; z-index: 15; flex: 0 1 calc(124 * var(--u)); min-height: calc(100 * var(--u)); width: calc(333 * var(--u)); }
 .cr .cr-go .pk-go { display: flex; width: 100%; height: 100%; min-height: 0; padding: calc(12 * var(--u)) 0 0 calc(18 * var(--u)); font-size: calc(47 * var(--u)); }
-.cr .cr-cost { position: absolute; z-index: 15; left: calc(674 * var(--u) + var(--e)); top: calc(815 * var(--u)); max-width: max(290px, 304 * var(--u)); margin: 0; padding: .25em .8em .3em; font-size: max(16px, 16 * var(--u)); line-height: 1.5; font-weight: 600; --cp: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); }
+.cr .cr-cost { z-index: 15; flex: none; max-width: max(290px, 304 * var(--u)); margin: calc(27 * var(--u)) 0 0; padding: .25em .8em .3em; font-size: max(16px, 16 * var(--u)); line-height: 1.5; font-weight: 600; --cp: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); }
 .cr-cost b { display: block; font-weight: 700; }
 .cr-cost span { display: block; text-wrap: balance; }
-.cr-no.last { position: absolute; z-index: 17; pointer-events: none; left: calc(674 * var(--u) + var(--e) - .5em); top: calc(664 * var(--u) - .55em); width: 2em; height: 2em; font-size: max(17px, 21 * var(--u)); outline: 3px solid var(--pk-paper); }
+.cr-no.last { position: absolute; z-index: 17; pointer-events: none; left: -.5em; top: -.55em; width: 2em; height: 2em; font-size: max(17px, 21 * var(--u)); outline: 3px solid var(--pk-paper); }
 .cr-stage:not([data-press=create], [data-press=write]):not([data-pressed]) .cr-no.last { display: none; }
 @media (min-width: 761px) {
   /* a turquoise thing stands on a turquoise button: the ink line keeps them two things */
   .cr-go .fc { stroke: var(--pk-ink); stroke-width: max(3px, 4 * var(--u)); stroke-linejoin: round; vector-effect: non-scaling-stroke; paint-order: stroke; }
-  /* three lines instead of two: the button gives them the room */
-  .cr-stage[data-long] .cr-go { height: calc(103 * var(--u)); }
-  .cr .cr-stage[data-long] .cr-go .pk-go { font-size: calc(43 * var(--u)); }
-  .cr .cr-stage[data-long] .cr-cost { top: calc(792 * var(--u)); line-height: 1.42; }
 }
 /* pressed: the page holds still, only the button speaks */
 .cr-stage[data-pressed] { cursor: progress; }
@@ -180,13 +183,25 @@
   .cr-slab .wide { display: none; }
   .cr-slab .nar { display: inline; }
   .cr-act + .cr-act { margin-left: 10px; }
+  /* smaller prints: names and tags get narrower, and two tags keep out of each other's way */
+  .cr-pick .n, .cr-pick .lk { padding-inline: .2em; }
+  .cr-pick .lk { left: -2px; transform: none; }
+  .cr-pick:not([data-chosen]):has(.lk):not(:last-child) { z-index: 1; }
+  .cr-pick:last-child .lk { left: auto; right: -2px; }
 }
 @media (min-width: 761px) and (max-width: 1060px) {
   .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
   .cr-act + .cr-act { margin-left: 0; }
 }
+@media (min-width: 761px) and (max-width: 900px) {
+  .cr .cr-slab { padding-inline: 10px 8px; }
+  .cr-row { gap: 0; }
+  .cr-act { padding: 0 4px; gap: 3px; }
+}
 @media (min-width: 761px) {
   @container create (max-aspect-ratio: 3/2) {
+    /* the bar does not get lower than 56px: the page starts under it */
+    .cr-box { top: calc(var(--bar) - 64 * var(--u)); }
     .cr .cr-slab { height: calc(218 * var(--u) + min(40px, max(var(--H), 600px) - 900 * var(--u))); }
   }
   /* a low computer screen: letters may not shrink under 16, so the headline and the row give 66u to the script */
@@ -196,10 +211,8 @@
     .cr-wall { top: calc(382 * var(--u)); }
     .cr .cr-slab { top: calc(590 * var(--u)); height: calc(284 * var(--u)); }
   }
-  @container create (max-height: 660px) {
-    .cr-stage[data-long] .cr-go { height: calc(90 * var(--u)); }
-    .cr .cr-stage[data-long] .cr-cost { top: calc(774 * var(--u)); }
-  }
+  /* no room for a third line: it lies further over the clip instead */
+  @container create (max-height: 700px) { .cr .cr-cost { max-width: 380px; } }
   /* a low window: the big things get small, so the row, the script and the button stand on one screen */
   @container create (max-height: 599px) {
     .cr-stage { --low: calc(778 * var(--u)); }
@@ -216,10 +229,8 @@
     /* the button and the cost line stand where there is room for them, and stick to the lower edge where there is not */
     .cr-box { --go: 504; }
     .cr-box::before { content: ""; flex: none; height: calc(var(--go) * var(--u)); }
-    .cr-launch { position: sticky; bottom: 6px; z-index: 15; margin-left: calc(674 * var(--u) + var(--e)); }
-    .cr-launch .cr-go { position: relative; left: 0; top: 0; }
-    .cr .cr-cost, .cr .cr-stage[data-long] .cr-cost { position: relative; left: 0; top: 0; width: max-content; margin-top: calc(16 * var(--u)); }
-    .cr-no.last { left: -.5em; top: -.55em; }
+    .cr-launch { position: sticky; z-index: 15; left: 0; top: auto; bottom: 6px; height: auto; margin-left: calc(674 * var(--u) + var(--e)); }
+    .cr .cr-cost { margin-top: calc(16 * var(--u)); }
   }
   @container create (max-height: 439px) {
     .cr-stage { --low: calc(642 * var(--u)); }
@@ -267,7 +278,7 @@
   .cr-pick .v { outline-width: 3px; }
   .cr-pick .pl { inset: -3px; transform: translate(-3px, 5px); }
   .cr-pick .n { bottom: -14px; }
-  .cr-pick .lk { top: -9px; padding-inline: .3em; }
+  .cr-pick .lk { top: -9px; padding-inline: .14em; }
   .cr-pick .cr-words { padding: 4px 2px; }
   .cr-pick[data-chosen] { position: absolute; left: -156px; top: 88px; z-index: 12; display: flex; align-items: center; width: max-content; height: 44px; margin: 0; aspect-ratio: auto; transform: rotate(-1.6deg); }
   .cr-pick[data-chosen] :is(.v, .pl, .lk) { display: none; }
@@ -294,22 +305,19 @@
   .cr-vo, .cr-more { position: relative; padding: 0 9px 0 13px; }
   .cr-more { padding-right: 4px; }
   :is(.cr-vo, .cr-more)::before { content: ""; position: absolute; left: 0; top: 12px; width: 3px; height: 20px; background: var(--pk-ink); }
-  .cr-write textarea { padding-top: 3px; font-size: 16px; line-height: 1.44; }
+  .cr-write { --pad: 1px; }
+  .cr .cr-write textarea { font-size: 16px; line-height: 1.44; }
   .cr .cr-use { left: 0; right: auto; bottom: 4px; padding: 0 12px; }
   .cr .cr-use::before { inset: 4px 0; }
   .cr .cr-use::after { display: none; }
 
-  .cr-launch { --go: 58px; position: sticky; z-index: 15; bottom: var(--foot); flex: none; margin: 9px 10px calc(var(--foot) + 3px) 16px; }
-  .cr-launch .cr-go { position: relative; left: 0; top: 0; width: auto; height: var(--go); margin: 0 2px; }
+  .cr-launch { position: sticky; z-index: 15; left: 0; top: auto; bottom: var(--foot); flex: none; height: auto; min-height: 91px; align-items: stretch; justify-content: space-between; margin: 7px 10px calc(var(--foot) + 3px) 16px; }
+  .cr-go { flex: 1 0 46px; min-height: 0; max-height: 58px; width: auto; margin: 0 2px; }
   .cr .cr-go .pk-go { padding: 0; font-size: 30px; }
-  .cr .cr-cost { position: static; max-width: none; margin-top: 9px; padding: 0; line-height: 24px; text-align: center; }
+  .cr .cr-cost { max-width: none; margin-top: 5px; padding: 0; line-height: 23px; text-align: center; }
   .cr .cr-cost::before, .cr .cr-cost::after { display: none; }
   .cr-cost b, .cr-cost span { display: inline-block; }
   .cr-no.last { left: -8px; top: -20px; width: 32px; height: 32px; font-size: 17px; }
-  /* two lines instead of one: the button gets a little lower, the script keeps its lines */
-  .cr-stage[data-long] .cr-launch { --go: 47px; }
-  .cr .cr-stage[data-long] .cr-go .pk-go { font-size: 27px; }
-  .cr .cr-stage[data-long] .cr-cost { margin-top: 7px; line-height: 23px; }
 
   /* the page does not fit: the button lies over what scrolls under it */
   @container create (max-height: 639px) { .cr-launch { background: var(--pk-red); box-shadow: 0 0 0 9px var(--pk-red); } }
@@ -332,11 +340,11 @@
     .cr-pick[data-chosen] .n .f { display: inline; }
     .cr-pick[data-chosen] .n .s { display: none; }
     .cr .cr-slab { margin-top: var(--shelf); }
-    .cr-write textarea { padding-top: 4px; line-height: 1.5; }
-    .cr-launch { --go: 62px; margin: 12px 10px calc(var(--foot) + 4px) 16px; }
-    .cr .cr-cost { margin-top: 12px; }
-    .cr-stage[data-long] .cr-launch { --go: 52px; margin-bottom: calc(var(--foot) + 2px); }
-    .cr .cr-stage[data-long] .cr-go .pk-go { font-size: 30px; }
+    .cr-write { --pad: 4px; }
+    .cr .cr-write textarea { line-height: 1.5; }
+    .cr-launch { min-height: 96px; margin: 12px 10px calc(var(--foot) + 4px) 16px; }
+    .cr-go { flex-basis: 50px; max-height: 62px; }
+    .cr .cr-cost { margin-top: 7px; }
 
     /* what comes out of the clip: mirrored, small, on the top edge of the panel. every clip has its own thing for that place */
     .cr .cr-thing { display: block; right: auto; bottom: auto; left: var(--lx); top: calc(var(--shelf) + var(--ly, 4px)); width: calc(var(--lw) + var(--g)); transform: translateY(-100%); scale: -1 1; translate: none; --px: 2.4%; --fx: 60%; }
@@ -354,9 +362,9 @@
   }
 }
 /* a narrow phone */
-@media (max-width: 384px) { .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; } }
-@media (max-width: 374px) {
-  .cr-brand, .cr-brand.has { left: calc(var(--W) - 75px); width: 56px; }
+@media (max-width: 374px) { .cr-brand, .cr-brand.has { left: calc(var(--W) - 75px); width: 56px; } }
+@media (max-width: 384px) {
+  .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
   .cr-row { gap: 0; }
   .cr-vo { padding: 0 6px 0 9px; }
   .cr-more { padding: 0 0 0 9px; }
