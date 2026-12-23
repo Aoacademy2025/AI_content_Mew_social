@@ -1,0 +1,103 @@
+/* The new look, set 1b "โปสเตอร์กระโดดออกมา". Colours and shapes come from the approved kit.
+   Everything is scoped to .pk, so a page that has not been redrawn yet keeps its old look. */
+.pk {
+  --pk-red: #ff3d1f; /* brand: the record lamp, a mark under the present page. Never text on cream */
+  --pk-red-deep: #d92c10; /* small badges with cream letters */
+  --pk-action: #00d5c8; /* the one main button of a screen, and the plate behind icons */
+  --pk-ink: #0b0b0b;
+  --pk-paper: #fff8ee;
+  --pk-paper-shade: #f6ead9;
+  --pk-u: min(100vw / 1440, max(100svh, 600px) / 900);
+  color: var(--pk-ink);
+  font-family: var(--font-anuphan), sans-serif;
+  font-feature-settings: normal;
+  letter-spacing: normal;
+  /* Shared parts that still carry the old violet utilities turn red inside the new frame. */
+  --color-violet-400: #ff8a70;
+  --color-violet-500: var(--pk-red-deep);
+  --color-purple-400: #ff8a70;
+}
+.pk :focus-visible,
+.pk:focus-visible {
+  outline: 3px solid var(--pk-ink);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--pk-paper);
+}
+.pk-ic { width: 1.35em; height: 1.35em; flex: none; overflow: visible; fill: currentColor; }
+.pk-ic path { stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.pk-ic .pk-ic-plate { fill: var(--pk-action); stroke: var(--pk-action); transform: translate(-2px, 2.4px); }
+
+/* Top bar */
+.pk-top { position: relative; z-index: 40; flex: none; background: var(--pk-paper); }
+.pk-bar { display: flex; align-items: center; height: max(56px, 64 * var(--pk-u)); padding: 0 max(20px, 30 * var(--pk-u)) 0 max(24px, 40 * var(--pk-u)); }
+.pk-logo { display: flex; align-items: center; min-height: 44px; flex: none; }
+.pk-logo img { height: max(20px, 23 * var(--pk-u)); width: auto; }
+.pk-nav { margin-left: auto; display: flex; gap: max(2px, 4 * var(--pk-u)); }
+.pk-nav a,
+.pk-me {
+  position: relative; isolation: isolate; display: flex; align-items: center; gap: .55em;
+  min-height: 44px; padding: 0 max(11px, 14 * var(--pk-u));
+  font-weight: 600; font-size: 16px; white-space: nowrap; cursor: pointer;
+}
+.pk-nav a[aria-current] { color: var(--pk-paper); }
+.pk-nav a[aria-current]::before { content: ""; position: absolute; inset: 4px 0; z-index: -1; background: var(--pk-ink); clip-path: polygon(2% 6%, 100% 0, 97% 94%, 0 100%); }
+.pk-nav a:not([aria-current]):hover::after,
+.pk-me:hover::after { content: ""; position: absolute; left: 14%; right: 14%; bottom: 5px; height: 4px; background: var(--pk-ink); clip-path: polygon(0 20%, 100% 0, 96% 100%, 3% 80%); }
+.pk-bell button[aria-label="การแจ้งเตือน"] { width: 44px; height: 44px; color: var(--pk-ink); }
+.pk-dot { position: absolute; top: 8px; left: calc(max(11px, 14 * var(--pk-u)) + 17px); width: 11px; height: 11px; border-radius: 50%; background: var(--pk-red); box-shadow: 0 0 0 2px var(--pk-ink); }
+.pk-tag { flex: none; padding: .1em .5em .15em; background: var(--pk-red-deep); color: var(--pk-paper); font-weight: 700; font-size: 14px; line-height: 1.4; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
+
+/* Pages of the present section, until each section has become one page */
+.pk-strip { display: flex; gap: 24px; padding: 0 max(24px, 40 * var(--pk-u)); overflow-x: auto; scrollbar-width: none; }
+.pk-strip::-webkit-scrollbar { display: none; }
+.pk-strip a { position: relative; display: flex; align-items: center; gap: 8px; flex: none; min-height: 44px; font-weight: 500; font-size: 16px; white-space: nowrap; }
+.pk-strip a[aria-current] { font-weight: 700; }
+.pk-strip a[aria-current]::after,
+.pk-strip a:hover::after { content: ""; position: absolute; left: 0; right: 0; bottom: 4px; height: 4px; background: var(--pk-ink); clip-path: polygon(0 20%, 100% 0, 98% 100%, 1% 80%); }
+.pk-strip a[aria-current]::after { background: var(--pk-red); }
+
+/* Profile menu. It is drawn outside the frame, so it carries .pk itself */
+.pk-menu { z-index: 60; width: 286px; max-height: var(--radix-dropdown-menu-content-available-height); overflow-y: auto; padding: 14px 18px 10px; background: var(--pk-paper); border: 3px solid var(--pk-ink); box-shadow: -5px 7px 0 var(--pk-ink); font-size: 16px; line-height: 1.5; }
+.pk-menu:focus-visible { outline: none; box-shadow: -5px 7px 0 var(--pk-ink); }
+.pk-menu-left { padding: 2px 0 10px; margin-bottom: 6px; border-bottom: 3px solid var(--pk-ink); }
+.pk-menu-left b { display: block; font-weight: 700; }
+.pk-menu-left span { display: block; font-weight: 500; }
+.pk-menu [role="menuitem"] { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 44px; font-weight: 600; cursor: pointer; outline: none; box-shadow: none; }
+.pk-menu [role="menuitem"][data-highlighted] { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
+.pk-menu-rule { height: 2px; margin: 6px 0; background: var(--pk-paper-shade); }
+
+/* A narrow computer window: the menu keeps its words, the icons go */
+@media (min-width: 761px) and (max-width: 1060px) {
+  .pk-bar { padding: 0 10px 0 20px; }
+  .pk-logo img { height: 18px; }
+  .pk-nav { gap: 0; }
+  .pk-nav a { padding: 0 9px; }
+  .pk-nav a > .pk-ic { display: none; }
+  .pk-strip { padding: 0 20px; }
+}
+@media (max-width: 1060px) {
+  .pk-me { min-width: 44px; justify-content: center; padding: 0 10px; }
+  .pk-me > span:not(.pk-dot) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pk-me .pk-ic { width: 24px; height: 24px; }
+  .pk-dot { top: 5px; left: 29px; }
+}
+/* Phone: the four sections move to the bottom edge */
+@media (max-width: 760px) {
+  .pk-bar { height: 52px; padding: 0 8px 0 14px; }
+  .pk-logo img { height: 17px; }
+  .pk-bell { margin-left: auto; }
+  .pk-strip { padding: 0 14px; gap: 20px; }
+  .pk-nav {
+    position: fixed; left: 0; right: 0; bottom: 0; margin: 0; gap: 0;
+    height: calc(60px + env(safe-area-inset-bottom)); padding: 4px 4px calc(2px + env(safe-area-inset-bottom));
+    background: var(--pk-ink); clip-path: polygon(0 5px, 100% 0, 100% 100%, 0 100%);
+  }
+  .pk-nav::before { content: ""; position: absolute; inset: 0; background: var(--pk-paper); clip-path: polygon(0 8px, 100% 3px, 100% 100%, 0 100%); }
+  .pk-nav a { flex: 1 1 auto; flex-direction: column; justify-content: center; gap: 2px; padding: 3px 5px 0; font-size: clamp(14px, 4.11vw, 16px); line-height: 1.35; }
+  .pk-nav a .pk-ic { width: 21px; height: 21px; }
+  .pk-nav a[aria-current]::before { inset: 4px 0 3px; }
+}
+
+/* See LOOK_BEFORE_PAINT_SCRIPT: the old frame is in the page HTML, do not show it first */
+html[data-look-pending="poster"] [data-classic-frame] { visibility: hidden; }
+html[data-look-pending="poster"] aside[data-classic-frame] { display: none; }

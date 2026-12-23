@@ -1,0 +1,48 @@
+/**
+ * Which frame (menu, colours, logo) a signed-in person sees while the redesign
+ * is being built. See docs/ops/studio-new-look.md.
+ *
+ * The server decides who MAY see the new look; the browser remembers that answer
+ * so the next page load does not start with the old frame, and remembers when a
+ * person chose to go back. The look never decides access to anything.
+ */
+export type StudioLook = "classic" | "poster";
+
+export const LOOK_AVAILABLE_KEY = "studio-look-available";
+export const LOOK_PREFERENCE_KEY = "studio-look-preference";
+
+/** `STUDIO_NEW_LOOK=team` is the only value that opens it, and only for the team.
+ *  Any other value, or none, keeps the old frame for everyone. */
+export function isNewLookAvailable(switchValue: string | undefined, isTeam: boolean): boolean {
+  return switchValue?.trim() === "team" && isTeam;
+}
+
+type ReadableStorage = Pick<Storage, "getItem">;
+type WritableStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export function readStudioLook(storage: ReadableStorage | null): StudioLook {
+  if (!storage || storage.getItem(LOOK_AVAILABLE_KEY) !== "1") return "classic";
+  return storage.getItem(LOOK_PREFERENCE_KEY) === "classic" ? "classic" : "poster";
+}
+
+/** The choice to stay on the old look survives the switch being off for a while. */
+export function rememberLookAvailable(storage: WritableStorage | null, available: boolean) {
+  if (!storage) return;
+  if (available) storage.setItem(LOOK_AVAILABLE_KEY, "1");
+  else storage.removeItem(LOOK_AVAILABLE_KEY);
+}
+
+export function rememberLookPreference(storage: WritableStorage | null, look: StudioLook) {
+  if (!storage) return;
+  if (look === "classic") storage.setItem(LOOK_PREFERENCE_KEY, "classic");
+  else storage.removeItem(LOOK_PREFERENCE_KEY);
+}
+
+/** Admin pages are not part of the redesign and keep the old frame. */
+export function lookForPath(look: StudioLook, pathname: string): StudioLook {
+  return pathname === "/admin" || pathname.startsWith("/admin/") ? "classic" : look;
+}
+
+/** Runs before the first paint: the page HTML is the same for everyone and carries
+ *  the old frame, so hide that frame for a person who is about to get the new one. */
+export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-look-pending","poster")}catch(e){}`;

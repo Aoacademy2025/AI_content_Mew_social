@@ -9,7 +9,11 @@ import { TopNav } from "./top-nav";
 import { TrialBanner } from "./trial-banner";
 import { PastDueBanner } from "./past-due-banner";
 import { ProductUpdateBanner } from "./product-update-banner";
+import { PosterHeader } from "./poster/poster-header";
 import { FirstClipConvertPrompt } from "@/components/convert/first-clip-convert-prompt";
+import { cn } from "@/lib/utils";
+import { LOOK_BEFORE_PAINT_SCRIPT, lookForPath } from "@/lib/studio-look";
+import { useStudioLook } from "@/lib/use-studio-look";
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -27,6 +31,9 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  // The two looks share ONE tree below: only the frame parts swap in place. A page
+  // must never remount (and lose work or refetch) because the look changed.
+  const isPoster = lookForPath(useStudioLook(), pathname) === "poster";
 
   useEffect(() => {
     const saved = browserStorage()?.getItem("sidebar-collapsed");
@@ -60,19 +67,23 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
     </div>
   ) : (
     <div className="flex h-screen flex-col overflow-hidden bg-background">
-      <TopNav onMenuClick={() => setMobileMenuOpen(true)} />
+      {isPoster ? <PosterHeader /> : <TopNav onMenuClick={() => setMobileMenuOpen(true)} />}
       <PastDueBanner />
       <TrialBanner />
 
       <div className="flex flex-1 overflow-hidden">
-        <aside className="hidden lg:block shrink-0">
-          <Sidebar collapsed={collapsed} onToggle={toggleCollapsed} />
-        </aside>
+        {!isPoster && (
+          <aside data-classic-frame className="hidden lg:block shrink-0">
+            <Sidebar collapsed={collapsed} onToggle={toggleCollapsed} />
+          </aside>
+        )}
 
-        <MobileSidebar
-          open={mobileMenuOpen}
-          onOpenChange={setMobileMenuOpen}
-        />
+        {!isPoster && (
+          <MobileSidebar
+            open={mobileMenuOpen}
+            onOpenChange={setMobileMenuOpen}
+          />
+        )}
 
         <div className="flex flex-1 flex-col overflow-hidden min-w-0">
           <ProductUpdateBanner />
@@ -82,19 +93,26 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
           <main className={
             noPadding
               ? "flex-1 overflow-hidden flex flex-col"
-              : "flex-1 overflow-y-auto px-4 pt-4 pb-[calc(64px+env(safe-area-inset-bottom))] md:px-6 md:pt-6 lg:pb-6 has-[.ve-no-padding]:p-0 has-[.ve-no-padding]:pb-[calc(64px+env(safe-area-inset-bottom))] has-[.ve-no-padding]:lg:pb-0 has-[.ve-no-padding]:overflow-hidden has-[.ve-no-padding]:flex has-[.ve-no-padding]:flex-col"
+              : cn(
+                "flex-1 overflow-y-auto px-4 pt-4 pb-[calc(64px+env(safe-area-inset-bottom))] md:px-6 md:pt-6 has-[.ve-no-padding]:p-0 has-[.ve-no-padding]:pb-[calc(64px+env(safe-area-inset-bottom))] has-[.ve-no-padding]:overflow-hidden has-[.ve-no-padding]:flex has-[.ve-no-padding]:flex-col",
+                // The new phone bar ends at 760px, the old one at lg.
+                isPoster
+                  ? "min-[761px]:pb-6 has-[.ve-no-padding]:min-[761px]:pb-0"
+                  : "lg:pb-6 has-[.ve-no-padding]:lg:pb-0",
+              )
           }>
             {children}
           </main>
         </div>
       </div>
 
-      {!mobileMenuOpen && <BottomTabs />}
+      {!isPoster && !mobileMenuOpen && <BottomTabs />}
     </div>
   );
 
   return (
     <>
+      <script dangerouslySetInnerHTML={{ __html: LOOK_BEFORE_PAINT_SCRIPT }} />
       {shell}
       <FirstClipConvertPrompt />
     </>
