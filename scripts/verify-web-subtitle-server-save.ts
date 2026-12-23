@@ -8,11 +8,13 @@
 //     `webOnly` draft, on the web and for the agent;
 //  C) an agent draft (window edits, headline, sound effects) survives a web save;
 //  D) an agent edit after a web save keeps the web text and drops `webOnly`;
-//  E) an export at the current revision clears the draft; a save made while it ran survives;
+//  E) an export at the current revision clears the draft; a save made while it ran survives; an
+//     export that does not know the creator's saved edits is refused, nobody else's is;
 //  F) a B-roll re-render with a saved draft finishes and carries the draft to the new base;
 //  G) the client save queue, with a fake clock and a fake server;
 //  H) the editor itself: the real hooks in a real browser against the real routes — typing, layout
-//     switch, two devices, export, B-roll apply, offline, switched off;
+//     switch, two devices, export, B-roll apply, offline, switched off; then with a network that
+//     loses answers, fails reads and is slow (H11-H15);
 //  I) the Shell around it: which draft reaches the editor, when it is read again, the save hint.
 //
 // Self-contained: builds its own throwaway SQLite.
@@ -140,6 +142,7 @@ async function serverChecks() {
   }
   const { PUT } = loadRoute("src/app/api/editor-projects/[id]/subtitle-draft/route.ts");
   const { GET } = loadRoute("src/app/api/editor-projects/[id]/route.ts");
+  const jobsRoute = loadRoute("src/app/api/videos/jobs/route.ts") as unknown as Record<"GET" | "POST", (request: Request) => Promise<Response>>;
 
   async function put(projectId: string, body: unknown, raw?: string) {
     const response = await PUT(new Request(`https://example.test/api/editor-projects/${projectId}/subtitle-draft`, {
@@ -253,6 +256,11 @@ async function serverChecks() {
     check("after the re-render ended the save goes through",
       (await put(id, body("ระหว่างเรนเดอร์", { expectedRevision: 2 }))).status === 200);
 
+    const bare = await project();
+    await prisma.editorProject.update({ where: { id: bare.id }, data: { activeJobId: null } });
+    check("a project without an active job: 409 no_active_job",
+      refused(await put(bare.id, { baseJobId: bare.base.id, expectedRevision: null, ...subtitles("x") }), 409, "no_active_job"));
+
     const elsewhere = await project();
     const agentDraft = JSON.stringify({
       version: 1, rootJobId: elsewhere.base.id, baseJobId: "older-base", captions: BASE_CAPTIONS,
@@ -280,6 +288,43 @@ async function serverChecks() {
     check("a clip without any caption can still save the card the creator added",
       (await put(empty.id, { baseJobId: empty.base.id, expectedRevision: null, ...subtitles("การ์ดแรก") })).status === 200);
     check("and it opens on another browser", (await open(empty.id))?.draft.captions[0]?.text === "การ์ดแรก");
+  });
+
+  await section("A2) the write itself refuses when a render or another base got in after the check", async () => {
+    const projects = prisma.editorProject as unknown as { updateMany: (args: unknown) => Promise<{ count: number }> };
+    const real = projects.updateMany;
+    /** Runs `meanwhile` between the route's own checks and its write. */
+    async function crossed(projectId: string, body: Json, meanwhile: () => Promise<unknown>) {
+      let ran = false;
+      projects.updateMany = async (args) => {
+        if (!ran) { ran = true; await meanwhile(); }
+        return real.call(prisma.editorProject, args);
+      };
+      try {
+        const reply = await put(projectId, body);
+        check("fixture: something happened between the check and the write", ran);
+        return reply;
+      } finally {
+        projects.updateMany = real;
+      }
+    }
+    const one = await project();
+    const late = await crossed(one.id, { baseJobId: one.base.id, expectedRevision: null, ...subtitles("สวนทางกับ B-roll") }, () =>
+      prisma.videoJob.create({
+        data: {
+          userId: "owner", projectId: one.id, type: "create", status: "queued",
+          inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: one.base.id, webPendingEditRevision: 0 }),
+        },
+      }));
+    check("a B-roll re-render accepted in between: 409 render_in_flight", refused(late, 409, "render_in_flight"), JSON.stringify(late));
+    check("and the draft it will move is untouched", (await row(one.id)).pendingEditRevision === 0);
+    await prisma.videoJob.updateMany({ where: { projectId: one.id, status: "queued" }, data: { status: "failed" } });
+
+    const two = await project();
+    const moved = await crossed(two.id, { baseJobId: two.base.id, expectedRevision: null, ...subtitles("ฐานเพิ่งเปลี่ยน") }, () =>
+      prisma.editorProject.update({ where: { id: two.id }, data: { activeJobId: one.base.id } }));
+    check("another base became active in between: 409 base_changed", refused(moved, 409, "base_changed"), JSON.stringify(moved));
+    check("and nothing was saved for the old one", (await row(two.id)).pendingEditJson === null);
   });
 
   await section("B) saved edits open on another browser; the project's own headline, logo and music win", async () => {
@@ -441,13 +486,12 @@ async function serverChecks() {
       });
       check("the export is accepted at the saved revision", exported.ok, JSON.stringify(exported));
       if (!exported.ok) return;
-      const input = JSON.parse((await prisma.videoJob.findUniqueOrThrow({ where: { id: exported.job.id } })).inputJson) as Json;
       if (savedMeanwhile) {
         check("a save while the export runs is accepted",
           (await put(id, { baseJobId: base.id, expectedRevision: 1, ...subtitles("แก้ระหว่างส่งออก") })).body.revision === 2);
       }
-      // What the worker does once the export is done (orchestrator.ts, G12).
-      await draftLib.clearPendingEditDraftIfRevision("owner", id, input.mcpPendingEditRevision as number);
+      const finished = await run(exported.job.id);
+      check("the export finishes", finished.status === "done", finished.errorMessage ?? "");
       const view = await open(id);
       if (savedMeanwhile) check("the save made during the export is still there", view?.draft.captions[0]?.text === "แก้ระหว่างส่งออก");
       else {
@@ -456,6 +500,61 @@ async function serverChecks() {
           (await put(id, { baseJobId: base.id, expectedRevision: 1, ...subtitles("แก้หลังส่งออก") })).body.revision === 3);
       }
     }
+  });
+
+  await section("E2) an export that does not know the creator's saved edits is refused, and only that one", async () => {
+    const STALE_COPY = "คลิปนี้ถูกแก้จากที่อื่นระหว่างที่คุณกำลังแก้ กรุณาตรวจฉบับล่าสุดแล้วลองใหม่";
+    let keys = 0;
+    type Input = Parameters<typeof enqueueEditorExport>[0];
+    const snapshot = (fields: Json) => ({ version: 1, originalCaptions: BASE_CAPTIONS, ...fields });
+    const send = (sourceJobId: string, extra: Partial<Input>) => {
+      keys += 1;
+      return enqueueEditorExport({
+        user: { id: "owner", plan: "PRO" }, brandVisualAccess: { canUse: false }, sourceJobId, inflightCap: false,
+        subtitleOverlayConfig: { videoUrl: "/api/renders/base.mp4", durationInFrames: 30, voiceFile: "/api/audio/voice.wav" },
+        idempotencyKey: `guard-${keys}`, ...extra,
+      });
+    };
+    const jobs = (projectId: string) => prisma.videoJob.count({ where: { projectId, type: "export" } });
+    const { id, base } = await project({ hold: true });
+    await put(id, { baseJobId: base.id, expectedRevision: null, ...subtitles("แก้ไว้บนเซิร์ฟเวอร์") });
+    const old = snapshot(subtitles("ข้อความที่หน้าเว็บมี"));
+
+    const blind = await send(base.id, { editorSnapshot: old });
+    check("other text and no revision: 409 stale_revision",
+      !blind.ok && blind.status === 409 && blind.error === "stale_revision" && await jobs(id) === 0, JSON.stringify(blind));
+    check("in words that do not blame an AI agent", !blind.ok && blind.message === STALE_COPY);
+    for (const [field, change] of [
+      ["card colours", { captionOverrides: {} }], ["style", { subtitleConfig: { ...STYLE, fontSize: 71 } }],
+      ["card length", { cardLen: "3" }], ["tail hold", { tailHoldMs: 0 }],
+    ] as const) {
+      const reply = await send(base.id, { editorSnapshot: snapshot(subtitles("แก้ไว้บนเซิร์ฟเวอร์", change)) });
+      check(`only the ${field} differ: refused too`, !reply.ok && reply.error === "stale_revision");
+    }
+    check("the same text and no revision: accepted", (await send(base.id, { editorSnapshot: snapshot(subtitles("แก้ไว้บนเซิร์ฟเวอร์")) })).ok);
+    check("other text at the current revision (the creator saw the saved one): accepted",
+      (await send(base.id, { editorSnapshot: old, expectedPendingRevision: 1 })).ok);
+    check("a caller without a snapshot (v1, /video-creator): accepted", (await send(base.id, {})).ok);
+    check("an agent's export: accepted", (await send(base.id, { editorSnapshot: old, rootJobId: base.id, pendingEditRevision: 1 })).ok);
+    check("the server's own chained export: accepted", (await send(base.id, { editorSnapshot: old, mcpChainExport: true })).ok);
+
+    const stored = (await row(id)).pendingEditJson!;
+    const other = await project();
+    const write = (json: Json) => prisma.editorProject.update({ where: { id: other.id }, data: { pendingEditJson: JSON.stringify(json) } });
+    await write({ ...JSON.parse(stored), baseJobId: "older-base", rootJobId: "older-base" });
+    check("saved edits of another render: accepted", (await send(other.base.id, { editorSnapshot: old })).ok);
+    await write({ ...JSON.parse(stored), baseJobId: other.base.id, rootJobId: other.base.id, webOnly: undefined });
+    check("an agent's draft: accepted, as today", (await send(other.base.id, { editorSnapshot: old })).ok);
+    await write({ ...JSON.parse(stored), baseJobId: other.base.id, rootJobId: "a-job-that-is-gone" });
+    check("fixture: a draft no page can load", await open(other.id) === null);
+    check("it does not lock the export for ever", (await send(other.base.id, { editorSnapshot: old })).ok);
+
+    const apply = await enqueueBrollRerender({
+      user: { id: "owner", plan: "PRO" }, sourceJobId: base.id, windowEdits: [{ index: 0, transition: "cut" }],
+      idempotencyKey: "guard-apply", expectedPendingRevision: 0,
+    });
+    check("a B-roll apply at an old revision says the same", !apply.ok && apply.error === "stale_revision" && apply.message === STALE_COPY);
+    await prisma.videoJob.updateMany({ where: { status: "queued" }, data: { status: "canceled" } });
   });
 
   await section("F) a B-roll re-render with a saved draft finishes and carries it to the new base", async () => {
@@ -504,7 +603,12 @@ async function serverChecks() {
     /** Every save request the browsers made, with its answer (null = the connection was cut). */
     const saves: Array<{ project: string; body: Json; status: number | null }> = [];
     const applies: Json[] = [];
+    /** Every export the browsers asked for, with the real route's answer. */
+    const posts: Array<{ body: Json; status: number; reply: Json }> = [];
     let offline = false;
+    /** What the network does to the pages. The server itself has always done its part by then. */
+    const net = { saveAnswerMs: 0, readMs: 0, failReads: 0, holdApplies: 0 };
+    const nap = (ms: number) => new Promise((done) => setTimeout(done, ms));
     const http = createServer((request, response) => {
       void (async () => {
         const url = new URL(request.url ?? "/", "http://localhost");
@@ -522,27 +626,32 @@ async function serverChecks() {
             if (offline) { saves.push({ project: projectId, body, status: null }); request.socket.destroy(); return; }
             const reply = await put(projectId, null, raw);
             saves.push({ project: projectId, body, status: reply.status });
+            if (net.saveAnswerMs) await nap(net.saveAnswerMs);
             return send(reply.status, reply.body);
           }
+          if (net.readMs) await nap(net.readMs);
+          if (net.failReads > 0) { net.failReads -= 1; return send(502, { error: "bad_gateway" }); }
           const reply = await GET(new Request("https://example.test/"), { params: Promise.resolve({ id: projectId }) });
           return send(reply.status, await reply.json());
         }
-        if (url.pathname === "/api/videos/jobs" && request.method === "POST") {
-          const body = JSON.parse(raw) as Json;
-          applies.push(body);
-          const result = await enqueueBrollRerender({
-            user: { id: "owner", plan: "PRO" }, sourceJobId: body.sourceJobId as string, windowEdits: body.windowEdits,
-            idempotencyKey: body.idempotencyKey as string,
-            ...(body.expectedPendingRevision !== undefined ? { expectedPendingRevision: body.expectedPendingRevision as number } : {}),
-          });
-          return result.ok ? send(200, { jobId: result.job.id, idempotencyKey: body.idempotencyKey })
-            : send(result.status, { error: result.error, message: result.message });
+        if (url.pathname === "/api/videos/jobs") {
+          const answer = await jobsRoute[request.method as "GET" | "POST"](new Request(new URL(request.url!, "https://example.test"), {
+            method: request.method, ...(raw ? { headers: { "Content-Type": "application/json" }, body: raw } : {}),
+          }));
+          const reply = await answer.json() as Json;
+          const body = raw ? JSON.parse(raw) as Json : {};
+          if (body.mode === "export") posts.push({ body, status: answer.status, reply });
+          if (body.mode === "broll-rerender") {
+            applies.push(body);
+            if (net.holdApplies > 0) { net.holdApplies -= 1; return; }
+          }
+          return send(answer.status, reply);
         }
         const [, jobId] = /^\/api\/videos\/jobs\/([^/]+)$/.exec(url.pathname) ?? [];
         if (jobId) {
           const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: jobId } });
           return send(200, {
-            id: job.id, status: job.status, projectId: job.projectId, idempotencyKey: job.idempotencyKey,
+            id: job.id, type: job.type, status: job.status, projectId: job.projectId, idempotencyKey: job.idempotencyKey,
             progress: job.progress, output: job.outputJson ? JSON.parse(job.outputJson) : null,
           });
         }
@@ -557,7 +666,10 @@ async function serverChecks() {
           const output = JSON.parse(job.outputJson!);
           // Long enough for the headline the editor makes from the opening card.
           output.preview.audioDurationMs = 20_000;
-          const boot = { projectId: open.id, jobId: job.id, output, autoExport: url.searchParams.has("autoexport") };
+          const boot = {
+            projectId: open.id, jobId: job.id, output,
+            autoExport: url.searchParams.has("autoexport"), live: url.searchParams.has("live"),
+          };
           response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
           response.end(`<div id="root"></div><script>window.__boot = ${JSON.stringify(boot)}</script><script src="/bundle.js"></script>`);
           return;
@@ -581,6 +693,8 @@ async function serverChecks() {
     type Shown = {
       text: string; unsaved: boolean; restorable: string | null; banner: string | null; status: string; surface: string;
       revision: number | null; local: string | null; toasts: string[]; headline: string; staged: number; applying: boolean;
+      /** The live page only: what the Shell shows ("done" = the editor is on screen). */
+      phase: string | null;
       exports: Array<{ sourceJobId: string; expectedPendingRevision?: number; editorSnapshot: { captions: Array<{ text: string }> } }>; firstText: string;
     };
     const show = (page: Page) => page.evaluate(() => (window as unknown as { __show: () => unknown }).__show()) as Promise<Shown>;
@@ -594,6 +708,9 @@ async function serverChecks() {
         if (Date.now() > deadline) { patience = 2_000; check(name, false, JSON.stringify(shown)); return shown; }
         await new Promise((done) => setTimeout(done, 50));
       }
+    }
+    async function waitFor(ready: () => boolean, timeout = 10_000): Promise<void> {
+      for (const deadline = Date.now() + timeout; !ready() && Date.now() < deadline;) await nap(25);
     }
     const act = (page: Page, name: string, ...args: unknown[]) =>
       page.evaluate((action, values) => (window as unknown as { __act: Record<string, (...input: unknown[]) => void> }).__act[action]!(...values), name, args);
@@ -616,8 +733,17 @@ async function serverChecks() {
         await new Promise((done) => setTimeout(done, 50));
       }
     };
+    /** Puts an unsaved version into the browser's own copy. */
+    const keepLocally = (page: Page, { id, base }: { id: string; base: { id: string } }, text: string) => {
+      const { captions, captionOverrides, subtitleConfig, cardLen, tailHoldMs } = subtitles(text);
+      return page.evaluate((projectId, jobId, state) => {
+        localStorage.setItem(`editor-v2-subtitle-draft:account-a:${projectId}:${jobId}`, JSON.stringify({ version: 1, jobId, savedAt: Date.now(), ...state }));
+      }, id, base.id, { captions, overrides: captionOverrides, cfg: subtitleConfig, cardLen, tailHoldMs });
+    };
     const savedText = async (projectId: string) =>
       draftLib.parsePendingEditDraft((await row(projectId)).pendingEditJson)?.captions[0]?.text ?? null;
+    const BANNER_TITLE = "พบการแก้ไขซับที่ยังไม่ได้ส่งออก";
+    const STALE_TOAST = "คลิปนี้ถูกแก้จากที่อื่นระหว่างที่คุณกำลังแก้ กรุณาตรวจฉบับล่าสุดแล้วลองใหม่";
     const CONFLICT_TOAST = "ซับคลิปนี้ถูกแก้จากที่อื่น โหลดฉบับล่าสุดให้แล้ว ถ้าจะใช้ที่เพิ่งแก้ในหน้านี้ กด \"กู้คืนการแก้ไข\"";
 
     try {
@@ -669,12 +795,7 @@ async function serverChecks() {
       // ── an unanswered restore banner ──
       const nine = await project();
       const busy = await device(nine.id);
-      await busy.evaluate((projectId, jobId, state) => {
-        localStorage.setItem(`editor-v2-subtitle-draft:account-a:${projectId}:${jobId}`, JSON.stringify({ version: 1, jobId, savedAt: Date.now(), ...state }));
-      }, nine.id, nine.base.id, (() => {
-        const { captions, captionOverrides, subtitleConfig, cardLen, tailHoldMs } = subtitles("ฉบับเก่าในเครื่อง");
-        return { captions, overrides: captionOverrides, cfg: subtitleConfig, cardLen, tailHoldMs };
-      })());
+      await keepLocally(busy, nine, "ฉบับเก่าในเครื่อง");
       await busy.goto(`${origin}/editor/${nine.id}`);
       await until(busy, "H2 fixture: an older local version waits in the banner", (shown) => shown.restorable === "ฉบับเก่าในเครื่อง");
       await act(busy, "type", "พิมพ์โดยไม่ตอบแบนเนอร์");
@@ -688,10 +809,32 @@ async function serverChecks() {
       await act(busy, "export");
       await new Promise((done) => setTimeout(done, 500));
       check("H2 an export waits for the answer", (await show(busy)).exports.length === 0);
+      check("H2 and says what it waits for", (await show(busy)).toasts.includes(BANNER_TITLE), JSON.stringify((await show(busy)).toasts));
       await act(busy, "discard");
       const answered = await until(busy, "H2 once answered, the newer version loads", (shown) => shown.text === "อีกเครื่องแทรก");
       check("H2 and what was typed takes the banner's place", answered.restorable === "พิมพ์ต่อทั้งที่ยังไม่ตอบ" && answered.local === "พิมพ์ต่อทั้งที่ยังไม่ตอบ");
       await busy.close();
+
+      const eleven = await project();
+      await put(eleven.id, { baseJobId: eleven.base.id, expectedRevision: null, ...subtitles("ฉบับที่บันทึกแล้ว") });
+      const undoing = await device(eleven.id);
+      await keepLocally(undoing, eleven, "ฉบับเก่าในเครื่อง");
+      await undoing.goto(`${origin}/editor/${eleven.id}`);
+      await until(undoing, "H2 fixture: a banner over the saved version", (shown) => shown.restorable === "ฉบับเก่าในเครื่อง" && shown.text === "ฉบับที่บันทึกแล้ว");
+      await put(eleven.id, { baseJobId: eleven.base.id, expectedRevision: 1, ...subtitles("อีกเครื่องแทรก") });
+      await act(undoing, "type", "พิมพ์แล้วเปลี่ยนใจ");
+      await until(undoing, "H2 fixture: a conflict behind the banner", (shown) => shown.status === "error");
+      await act(undoing, "type", "ฉบับที่บันทึกแล้ว");
+      await until(undoing, "H2 fixture: the change is taken back", (shown) => !shown.unsaved);
+      const told = (await show(undoing)).toasts.length;
+      await act(undoing, "export");
+      await until(undoing, "H2 export says why nothing goes out, also with nothing unsaved", (shown) => shown.toasts.slice(told).includes(BANNER_TITLE));
+      const latest = await until(undoing, "H2 the newer version loads, the banner keeps the older one",
+        (shown) => shown.text === "อีกเครื่องแทรก" && shown.restorable === "ฉบับเก่าในเครื่อง");
+      check("H2 and nothing was exported", latest.exports.length === 0);
+      await act(undoing, "export");
+      await until(undoing, "H2 the next press exports it", (shown) => shown.exports.length === 1);
+      await undoing.close();
 
       // ── export ──
       await act(phone, "unstage");
@@ -837,6 +980,227 @@ async function serverChecks() {
         }
         await auto.close();
       }
+
+      // From here on the page is the live one: the real `useV2Job` submits to the real route, and
+      // the editor leaves the screen while an export is on its way, as in the Shell.
+      const live = (projectId: string, query = "") => device(projectId, `?live${query}`);
+      const exportsOf = (base: { id: string }) => posts.filter(({ body }) => body.sourceJobId === base.id);
+      const textOf = (body: Json | undefined) => (body?.editorSnapshot as { captions: Array<{ text: string }> } | undefined)?.captions[0]?.text;
+      /** Nothing renders here: free the account's three job places again. */
+      const settle = () => prisma.videoJob.updateMany({ where: { status: "queued" }, data: { status: "canceled" } });
+      const goOnline = (page: Page) => page.evaluate(() => { window.dispatchEvent(new Event("online")); });
+      await settle();
+
+      // ── the page reloads while a B-roll apply is being accepted ──
+      const reloads = await project();
+      await put(reloads.id, { baseJobId: reloads.base.id, expectedRevision: null, ...subtitles("แก้ไว้ก่อนอัปเดต") });
+      const reloading = await live(reloads.id);
+      await until(reloading, "H11 fixture: the saved edit is loaded", (shown) => shown.text === "แก้ไว้ก่อนอัปเดต");
+      const sentBefore = applies.length;
+      net.holdApplies = 1;
+      await act(reloading, "stage");
+      await act(reloading, "apply");
+      await waitFor(() => applies.length === sentBefore + 1);
+      net.readMs = 1_500; // the replay goes out before the draft has been read
+      await reloading.goto(`${origin}/editor/${reloads.id}?live`);
+      await waitFor(() => applies.length === sentBefore + 2);
+      check("H11 the same request is asked again, word for word",
+        applies.length === sentBefore + 2 && same(applies[sentBefore], applies[sentBefore + 1]) && applies[sentBefore]?.expectedPendingRevision === 1,
+        JSON.stringify(applies.slice(sentBefore)));
+      const resumed = await finishRender(reloads.id);
+      const free = await until(reloading, "H11 the render is picked up and the editor is free again",
+        (shown) => !shown.applying && shown.toasts.includes("อัปเดตวิดีโอแล้ว") && shown.text === "แก้ไว้ก่อนอัปเดต");
+      net.readMs = 0;
+      check("H11 with one render, and nothing left staged", free.staged === 0 && (await row(reloads.id)).activeJobId === resumed.id
+        && await prisma.videoJob.count({ where: { projectId: reloads.id } }) === 2);
+      await reloading.close();
+
+      const turned = await project();
+      const turning = await live(turned.id);
+      net.saveAnswerMs = 2_000;
+      const beforeTurn = applies.length;
+      await act(turning, "stage");
+      await act(turning, "type", "แก้แล้วหมุนจอ");
+      await until(turning, "H11 fixture: typed", (shown) => shown.unsaved && shown.staged === 1);
+      await act(turning, "apply");
+      await act(turning, "surface", "mobile"); // the save before the submit is still unanswered
+      net.holdApplies = 1;
+      await waitFor(() => applies.length === beforeTurn + 1);
+      net.saveAnswerMs = 0;
+      check("H11 fixture: submitted before it knew the draft", applies[beforeTurn] !== undefined && !("expectedPendingRevision" in applies[beforeTurn]!));
+      await until(turning, "H11 fixture: now it knows it", (shown) => shown.revision === 1);
+      await act(turning, "surface", "desktop"); // the submit is still unanswered
+      await waitFor(() => applies.length === beforeTurn + 2);
+      check("H11 an apply taken over by another editor before it was submitted is replayed word for word too",
+        applies.length === beforeTurn + 2 && same(applies[beforeTurn], applies[beforeTurn + 1]), JSON.stringify(applies.slice(beforeTurn)));
+      await finishRender(turned.id);
+      const kept = await until(turning, "H11 and finishes too", (shown) => !shown.applying && shown.toasts.includes("อัปเดตวิดีโอแล้ว"));
+      check("H11 with the text typed before it", kept.text === "แก้แล้วหมุนจอ" && await savedText(turned.id) === "แก้แล้วหมุนจอ", JSON.stringify(kept));
+      await turning.close();
+
+      const older = await project();
+      const journal = await live(older.id);
+      await journal.evaluate((projectId, sourceJobId) => {
+        localStorage.setItem(`editor-v2-broll-apply:account-a:${projectId}`, JSON.stringify({
+          version: 1, accountId: "account-a", projectId, sourceJobId, jobId: null,
+          idempotencyKey: "editor-v2-broll-rerender-00000000-0000-4000-8000-000000000001",
+          draftEdits: [[0, { transition: "cut" }]], windowEdits: [{ index: 0, transition: "cut" }],
+        }));
+      }, older.id, older.base.id);
+      const beforeOlder = applies.length;
+      await journal.goto(`${origin}/editor/${older.id}?live`);
+      await waitFor(() => applies.length === beforeOlder + 1);
+      check("H11 a journal from before this release is replayed as it was", applies[beforeOlder] !== undefined
+        && !("expectedPendingRevision" in applies[beforeOlder]!), JSON.stringify(applies[beforeOlder]));
+      await finishRender(older.id);
+      await until(journal, "H11 and finishes", (shown) => !shown.applying && shown.toasts.includes("อัปเดตวิดีโอแล้ว"));
+      await journal.close();
+
+      // ── the draft cannot be read ──
+      const flaky = await project();
+      await put(flaky.id, { baseJobId: flaky.base.id, expectedRevision: null, ...subtitles("แก้ไว้เมื่อวาน") });
+      net.failReads = 1;
+      const reopened = await live(flaky.id);
+      check("H12 fixture: the read failed", net.failReads === 0 && (await show(reopened)).text === "สวัสดีค่ะ");
+      await until(reopened, "H12 it is asked again and the saved text comes in by itself",
+        (shown) => shown.text === "แก้ไว้เมื่อวาน" && !shown.unsaved && shown.restorable === null);
+      await reopened.close();
+
+      net.failReads = 1_000;
+      const blind = await live(flaky.id);
+      await act(blind, "export");
+      await waitFor(() => exportsOf(flaky.base).length === 1);
+      const stopped = await until(blind, "H12 export meanwhile does not send the old text and says why",
+        (shown) => shown.phase === "done" && shown.toasts.includes(STALE_TOAST));
+      check("H12 the server refused it", exportsOf(flaky.base)[0]?.status === 409 && textOf(exportsOf(flaky.base)[0]?.body) === "สวัสดีค่ะ"
+        && stopped.exports.length === 1, JSON.stringify(exportsOf(flaky.base)));
+      net.failReads = 0;
+      await goOnline(blind);
+      await until(blind, "H12 back online: read at once", (shown) => shown.text === "แก้ไว้เมื่อวาน", 3_000);
+      await act(blind, "export");
+      await waitFor(() => exportsOf(flaky.base).length === 2);
+      check("H12 and the export goes out with it", exportsOf(flaky.base)[1]?.status === 200 && textOf(exportsOf(flaky.base)[1]?.body) === "แก้ไว้เมื่อวาน",
+        JSON.stringify(exportsOf(flaky.base)[1]));
+      await blind.close();
+      await settle();
+
+      net.failReads = 1;
+      const typing = await live(flaky.id);
+      await act(typing, "type", "พิมพ์ก่อนโหลดเสร็จ");
+      const both2 = await until(typing, "H12 text typed before the answer is kept beside the saved one",
+        (shown) => shown.text === "แก้ไว้เมื่อวาน" && shown.restorable === "พิมพ์ก่อนโหลดเสร็จ");
+      check("H12 and the creator is told", both2.toasts.includes(CONFLICT_TOAST) && await savedText(flaky.id) === "แก้ไว้เมื่อวาน");
+      await typing.close();
+
+      net.failReads = 1_000;
+      const gone = await live(flaky.id);
+      await act(gone, "type", "พิมพ์ทั้งที่โหลดไม่ได้");
+      await until(gone, "H12 as long as it cannot be read: shown as not saved, own text stays",
+        (shown) => shown.status === "error" && shown.text === "พิมพ์ทั้งที่โหลดไม่ได้" && shown.unsaved);
+      const asked = saves.length;
+      await nap(2_500);
+      check("H12 without asking every second", saves.length <= asked + 1, String(saves.length - asked));
+      await prisma.editorProject.update({ where: { id: flaky.id }, data: { pendingEditJson: null, pendingEditRevision: { increment: 1 } } });
+      net.failReads = 0;
+      await until(gone, "H12 the other version is gone meanwhile: the text here is saved",
+        (shown) => shown.status === "saved" && !shown.unsaved && shown.text === "พิมพ์ทั้งที่โหลดไม่ได้", 12_000);
+      check("H12 on the server", await savedText(flaky.id) === "พิมพ์ทั้งที่โหลดไม่ได้");
+      await gone.close();
+
+      // ── auto-export before the draft has been read ──
+      const eager = await project();
+      await put(eager.id, { baseJobId: eager.base.id, expectedRevision: null, ...subtitles("แก้ไว้จากมือถือ") });
+      net.readMs = 2_000;
+      const auto = await live(eager.id, "&autoexport=1");
+      await waitFor(() => exportsOf(eager.base).length === 1);
+      check("H13 fixture: it fired with the render's own text and was refused",
+        textOf(exportsOf(eager.base)[0]?.body) === "สวัสดีค่ะ" && exportsOf(eager.base)[0]?.status === 409, JSON.stringify(exportsOf(eager.base)));
+      await until(auto, "H13 it ends with the saved text on screen", (shown) => shown.phase === "done" && shown.text === "แก้ไว้จากมือถือ");
+      net.readMs = 0;
+      await nap(2_500);
+      check("H13 and does not fire again by itself", exportsOf(eager.base).length === 1);
+      await act(auto, "export");
+      await waitFor(() => exportsOf(eager.base).length === 2);
+      check("H13 export works from there", exportsOf(eager.base)[1]?.status === 200 && textOf(exportsOf(eager.base)[1]?.body) === "แก้ไว้จากมือถือ",
+        JSON.stringify(exportsOf(eager.base)[1]));
+      await auto.close();
+      await settle();
+
+      // ── the page's own save answers late ──
+      const slowExport = await project();
+      const slowApply = await project();
+      const pages: Page[] = [];
+      for (const { id, base } of [slowExport, slowApply]) {
+        await put(id, { baseJobId: base.id, expectedRevision: null, ...subtitles("ฉบับแรก") });
+        const page = await live(id);
+        await until(page, "H14 fixture: loaded", (shown) => shown.text === "ฉบับแรก");
+        pages.push(page);
+      }
+      const [exporting, applying] = pages as [Page, Page];
+      net.saveAnswerMs = 7_000;
+      const beforeSlow = applies.length;
+      const savedBefore = saves.length;
+      await act(applying, "stage");
+      await act(applying, "type", "แก้แล้วอัปเดตทันที");
+      await act(applying, "apply");
+      await act(exporting, "type", "แก้แล้วส่งออกทันที");
+      await act(exporting, "export");
+      await waitFor(() => exportsOf(slowExport.base).length === 2 && applies.length === beforeSlow + 2, 15_000);
+      net.saveAnswerMs = 0;
+      const [firstTry, secondTry, ...more] = exportsOf(slowExport.base);
+      check("H14 fixture: the export was refused because of our own save", firstTry?.status === 409 && firstTry.body.expectedPendingRevision === 1);
+      check("H14 it goes out once more by itself, on that save", secondTry?.status === 200 && secondTry.body.expectedPendingRevision === 2
+        && textOf(secondTry.body) === "แก้แล้วส่งออกทันที" && more.length === 0, JSON.stringify(exportsOf(slowExport.base)));
+      check("H14 after one save each", saves.length === savedBefore + 2, String(saves.length - savedBefore));
+      check("H14 as one job", await prisma.videoJob.count({ where: { projectId: slowExport.id, type: "export" } }) === 1);
+      check("H14 nobody is blamed", !(await show(exporting)).toasts.includes(STALE_TOAST));
+      check("H14 the B-roll apply too", applies[beforeSlow]?.expectedPendingRevision === 1 && applies[beforeSlow + 1]?.expectedPendingRevision === 2
+        && applies.length === beforeSlow + 2, JSON.stringify(applies.slice(beforeSlow)));
+      await finishRender(slowApply.id);
+      const updated = await until(applying, "H14 and it finishes with the text", (shown) => !shown.applying && shown.toasts.includes("อัปเดตวิดีโอแล้ว"));
+      check("H14 kept on the new video", updated.text === "แก้แล้วอัปเดตทันที" && await savedText(slowApply.id) === "แก้แล้วอัปเดตทันที"
+        && !updated.toasts.includes(STALE_TOAST));
+      await exporting.close(); await applying.close();
+      await settle();
+
+      const clash = await project();
+      await put(clash.id, { baseJobId: clash.base.id, expectedRevision: null, ...subtitles("ฉบับแรก") });
+      const unaware = await live(clash.id);
+      await until(unaware, "H14 fixture: loaded", (shown) => shown.text === "ฉบับแรก");
+      await put(clash.id, { baseJobId: clash.base.id, expectedRevision: 1, ...subtitles("อีกเครื่องแก้จริง") });
+      await act(unaware, "export");
+      await until(unaware, "H14 a real conflict still stops the export and loads the other version",
+        (shown) => shown.phase === "done" && shown.text === "อีกเครื่องแก้จริง" && shown.toasts.includes(STALE_TOAST));
+      check("H14 after one request", exportsOf(clash.base).length === 1 && exportsOf(clash.base)[0]?.status === 409);
+
+      net.saveAnswerMs = 7_000;
+      await act(unaware, "type", "พิมพ์ก่อนหมุนจอ");
+      await until(unaware, "H14 fixture: typed", (shown) => shown.unsaved);
+      await act(unaware, "surface", "mobile");
+      await until(unaware, "H14 fixture: the new editor does not have it yet",
+        (shown) => shown.surface === "mobile" && shown.text === "อีกเครื่องแก้จริง" && shown.restorable === "พิมพ์ก่อนหมุนจอ");
+      await act(unaware, "export");
+      await waitFor(() => exportsOf(clash.base).length === 2);
+      await until(unaware, "H14 our own save of other text is loaded, not exported over",
+        (shown) => shown.phase === "done" && shown.text === "พิมพ์ก่อนหมุนจอ" && !shown.unsaved, 15_000);
+      net.saveAnswerMs = 0;
+      check("H14 and it is still on the server", exportsOf(clash.base).length === 2 && exportsOf(clash.base)[1]?.status === 409
+        && await savedText(clash.id) === "พิมพ์ก่อนหมุนจอ", JSON.stringify(exportsOf(clash.base).slice(2)));
+      await unaware.close();
+
+      // ── no active job ──
+      const legacy = await project();
+      const plainPage = await live(legacy.id);
+      await prisma.editorProject.update({ where: { id: legacy.id }, data: { activeJobId: null } });
+      const start2 = saves.length;
+      await act(plainPage, "type", "โปรเจกต์เก่า");
+      await waitFor(() => saves.length === start2 + 1);
+      await act(plainPage, "type", "โปรเจกต์เก่า แก้ต่อ");
+      await nap(1_500);
+      const legacyShown = await show(plainPage);
+      check("H15 a project without an active job: no save error, no more requests, the browser's copy keeps the text",
+        legacyShown.status === "idle" && saves.length === start2 + 1 && legacyShown.local === "โปรเจกต์เก่า แก้ต่อ" && legacyShown.unsaved, JSON.stringify(legacyShown));
+      await plainPage.close();
       check("no page error", errors.length === 0, errors.join(" | "));
     } finally {
       delete process.env.EDITOR_SUBTITLE_SERVER_SAVE;
@@ -855,19 +1219,18 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { usePendingEditDraft } from ${JSON.stringify(join(hooks, "usePendingEditDraft.ts"))};
 import { usePostPhaseEditor } from ${JSON.stringify(join(hooks, "usePostPhaseEditor.ts"))};
+import { useV2Job } from ${JSON.stringify(join(hooks, "useV2Job.ts"))};
 
 const boot = window.__boot;
 const exports = [];
 let shell, ed, surfaceNow, firstText;
 
-function Editor({ surface, jobId, onAdoptJob, draft }) {
-  const job = { phase: "done", jobId, projectId: boot.projectId, contentPreflightId: null, output: boot.output, jobType: "preview",
-    currentStep: null, progress: 100, queuePosition: null, errorMessage: null, errorCode: null, errorProvider: null, mediaState: null };
+function Editor({ surface, job, onAdoptJob, draft, onExportJob, autoExportOnReady, onAutoExportTriggered }) {
   ed = usePostPhaseEditor(job, "", {
     projectId: boot.projectId, accountId: "account-a", narrativeSourceKind: "manual", surface,
-    onExportJob: async (input) => { exports.push(input); return { ok: true }; },
+    onExportJob: async (input) => { exports.push(input); return onExportJob(input); },
     onAdoptJob, onNewProject: () => {}, pendingEdit: draft.pendingEdit, onReloadPendingEdit: draft.reloadPendingEdit,
-    subtitleSave: draft.subtitleSave, autoExportOnReady: boot.autoExport,
+    subtitleSave: draft.subtitleSave, autoExportOnReady, onAutoExportTriggered,
   });
   if (surfaceNow !== surface) { surfaceNow = surface; firstText = ed.captions[0]?.text; }
   return null;
@@ -880,9 +1243,27 @@ function Shell() {
   // Like PostPhase, the editor opens with whatever draft is loaded by then.
   const [loaded, setLoaded] = useState(!boot.autoExport);
   if (!loaded && draft.pendingEdit) setLoaded(true);
-  return loaded ? <Editor key={surface} surface={surface} jobId={jobId} onAdoptJob={(next) => setJobId(next.id)} draft={draft} /> : null;
+  const job = { phase: "done", jobId, projectId: boot.projectId, contentPreflightId: null, output: boot.output, jobType: "preview",
+    currentStep: null, progress: 100, queuePosition: null, errorMessage: null, errorCode: null, errorProvider: null, mediaState: null };
+  return loaded ? <Editor key={surface} surface={surface} job={job} onAdoptJob={(next) => setJobId(next.id)} draft={draft}
+    onExportJob={async () => ({ ok: true })} autoExportOnReady={boot.autoExport} /> : null;
 }
-createRoot(document.getElementById("root")).render(<Shell />);
+/** The real submit path, and an editor that is off the screen while a job is submitted or runs. */
+function LiveShell() {
+  const [autoExport, setAutoExport] = useState(boot.autoExport);
+  const [surface, setSurface] = useState("desktop");
+  const [project] = useState({ projectReady: true, projectId: boot.projectId, projectStatus: "post", activeJobId: boot.jobId,
+    activeExportJobId: null, previewMediaState: null, canRunProjectOperation: () => true });
+  const { job, submitExport, adoptJob } = useV2Job(project);
+  const draft = usePendingEditDraft(boot.projectId, boot.jobId);
+  const pendingEdit = draft.pendingEdit?.baseJobId && draft.pendingEdit.baseJobId !== job.jobId ? null : draft.pendingEdit;
+  shell = { draft, setSurface, phase: job.phase };
+  return job.phase === "done" && job.output?.preview
+    ? <Editor key={surface} surface={surface} job={job} onAdoptJob={adoptJob} draft={{ ...draft, pendingEdit }} onExportJob={submitExport}
+        autoExportOnReady={autoExport} onAutoExportTriggered={() => setAutoExport(false)} />
+    : null;
+}
+createRoot(document.getElementById("root")).render(boot.live ? <LiveShell /> : <Shell />);
 
 const localText = () => {
   for (const key of Object.keys(localStorage)) {
@@ -894,7 +1275,7 @@ window.__show = () => ({
   text: ed.captions[0]?.text ?? "", unsaved: ed.hasUnsavedSubtitleEdits, restorable: ed.restorableSubtitleDraft?.captions[0].text ?? null,
   banner: ed.pendingEditBanner, status: shell.draft.subtitleSaveStatus, surface: surfaceNow, revision: shell.draft.pendingEdit?.revision ?? null,
   local: localText(), toasts: window.__toasts, headline: ed.headlineHook.enabled ? ed.headlineHook.headline : "", staged: ed.pendingBrollEditCount,
-  applying: ed.applyingWindows !== null, exports, firstText,
+  applying: ed.applyingWindows !== null, exports, firstText, phase: shell.phase ?? null,
 });
 window.__act = {
   type: (text) => { ed.setSelected(0); ed.handleCaptionsChange(ed.captions.map((card, index) => (index === 0 ? { ...card, text } : card)), true); },
@@ -998,6 +1379,12 @@ async function queueChecks() {
     await t.sent[0]!.reply(ok(5));
     check("then only the latest state is sent", t.sent.length === 2 && t.text(1) === "สาม");
     check("on top of the revision just saved", t.sent[1]!.expectedRevision === 5);
+    const last = t.item("สาม", { state: t.sent[1]!.state });
+    t.queue.push(last); void t.queue.flush(); await t.settle();
+    let done = false;
+    void t.queue.flush().then(() => { done = true; });
+    await t.sent[1]!.reply(ok(6));
+    check("the state that is already on its way is not sent a second time", done && t.sent.length === 2);
   });
 
   await section("G3) network errors, 5xx, render_in_flight and base_changed are retried after 3 s, 10 s, then every 30 s", async () => {
@@ -1072,6 +1459,22 @@ async function queueChecks() {
     check("flush does not hold anything up", settled);
   });
 
+  await section("G6b) a project without an active job: one question, then quiet", async () => {
+    const t = setup();
+    t.queue.openBase("base-1");
+    t.queue.push(t.item("ก")); await t.advance(1_000);
+    await t.sent[0]!.reply(refuse(409, "no_active_job"));
+    check("no save error is shown", t.statuses.at(-1) === "idle");
+    t.queue.push(t.item("ข")); await t.advance(120_000);
+    check("nothing more is queued for it", t.sent.length === 1 && !t.statuses.includes("error"));
+    let settled = false;
+    void t.queue.flush().then(() => { settled = true; }); await t.settle();
+    check("flush does not hold anything up", settled && t.sent.length === 1);
+    t.queue.openBase("base-2");
+    t.queue.push(t.item("ค", { baseJobId: "base-2" })); await t.advance(1_000);
+    check("the render it gets later is saved again", t.sent.length === 2 && t.text(1) === "ค");
+  });
+
   await section("G7) a refused draft waits for the next change or the creator's retry", async () => {
     const t = setup();
     t.queue.push(t.item("ก")); await t.advance(1_000);
@@ -1109,9 +1512,23 @@ async function queueChecks() {
 
     const down = setup();
     down.queue.push(down.item("ก"));
+    let refusedAt = -1;
+    void down.queue.flush().then(() => { refusedAt = down.sent.length; }); await down.settle();
+    await down.sent[0]!.fail();
+    check("a server that is down holds nothing up: resolved as soon as the attempt failed", refusedAt === 1);
+    await down.advance(2_999);
+    check("and it is not hammered", down.sent.length === 1);
+    await down.advance(1);
+    await down.sent[1]!.reply(refuse(502, "bad_gateway"));
+    await down.advance(4_000);
+    let tried = false;
+    void down.queue.flush().then(() => { tried = true; }); await down.settle();
+    check("flush does not wait out a retry delay: one attempt at once", down.sent.length === 3 && !tried);
+    await down.sent[2]!.reply(refuse(409, "render_in_flight"));
+    check("and it resolves with that attempt", tried && down.sent.length === 3);
     void down.queue.flush(); await down.settle();
-    await down.sent[0]!.fail(); await down.advance(2_999);
-    check("a server that is down is not hammered while flush waits", down.sent.length === 1);
+    await down.sent[3]!.reply(ok(1));
+    check("back up: the next flush saves it", same(down.saved, ["ก@1"]) && down.statuses.at(-1) === "saved");
 
     const c = setup();
     let stopped = false;
@@ -1119,6 +1536,65 @@ async function queueChecks() {
     void c.queue.flush().then(() => { stopped = true; }); await c.settle();
     await c.sent[0]!.reply(refuse(409, "stale_revision"));
     check("a conflict resolves it (the editor decides what to do)", stopped);
+  });
+
+  await section("G8b) a refused export asks whether the newer version is this page's own save", async () => {
+    const ask = async (t: ReturnType<typeof setup>, revision: number | null, base = "base-1") => {
+      const answer: { value?: number | null; text?: string } = {};
+      void t.queue.ownSaveAfter(base, revision).then((own) => {
+        answer.value = own?.revision ?? null;
+        answer.text = own?.state.captions[0]?.text;
+      });
+      await t.settle();
+      return answer;
+    };
+    const slow = setup();
+    slow.queue.push(slow.item("ของเราเอง", { expectedRevision: 1 }));
+    void slow.queue.flush(); await slow.advance(5_000);
+    const own = await ask(slow, 1);
+    await slow.advance(8_000);
+    check("it waits for the save that is still on its way", !("value" in own));
+    await slow.sent[0]!.reply(ok(2));
+    check("then names that save's revision, and what was in it", own.value === 2 && own.text === "ของเราเอง");
+    check("asked about the same revision again: no newer one of ours", (await ask(slow, 2)).value === null);
+    check("nor for another render", (await ask(slow, 1, "base-2")).value === null);
+
+    const lost = setup();
+    lost.queue.push(lost.item("คำตอบหาย")); void lost.queue.flush(); await lost.settle();
+    await lost.sent[0]!.fail(); // saved, but the answer was lost
+    const found = await ask(lost, null);
+    check("a save whose answer was lost is asked about at once", lost.sent.length === 2 && lost.text(1) === "คำตอบหาย");
+    await lost.sent[1]!.reply(ok(1));
+    check("and turns out to be ours", found.value === 1);
+
+    const theirs = setup();
+    theirs.queue.push(theirs.item("ชนกันจริง", { expectedRevision: 1 })); void theirs.queue.flush(); await theirs.settle();
+    const conflict = await ask(theirs, 1);
+    await theirs.sent[0]!.reply(refuse(409, "stale_revision"));
+    check("somebody else's version is never taken for ours", conflict.value === null);
+
+    const silent = setup();
+    silent.queue.push(silent.item("ไม่มีคำตอบ", { expectedRevision: 1 })); void silent.queue.flush(); await silent.settle();
+    const never = await ask(silent, 1);
+    await silent.advance(60_000);
+    check("a server that never answers does not hold it for ever", never.value === null);
+  });
+
+  await section("G8c) the newer version could not be loaded: asked again later, not every second", async () => {
+    const t = setup();
+    t.queue.push(t.item("ของฉัน")); await t.advance(1_000);
+    for (const delay of [3_000, 10_000, 30_000, 30_000]) {
+      const before = t.sent.length;
+      await t.sent.at(-1)!.reply(refuse(409, "stale_revision"));
+      t.queue.push(t.item("ของฉัน")); t.queue.retryLater();
+      check("still shown as not saved", t.statuses.at(-1) === "error");
+      await t.advance(delay - 1);
+      check(`nothing before ${delay / 1_000} s`, t.sent.length === before);
+      await t.advance(1);
+      check(`asked again at ${delay / 1_000} s`, t.sent.length === before + 1);
+    }
+    await t.sent.at(-1)!.reply(ok(4));
+    check("saved once the other version is gone", same(t.saved, ["ของฉัน@4"]) && t.statuses.at(-1) === "saved");
   });
 
   await section("G9) pause holds every save until all holders resume", async () => {

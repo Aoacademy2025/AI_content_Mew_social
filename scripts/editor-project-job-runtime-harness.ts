@@ -831,6 +831,7 @@ export async function verifySubtitleSaveShellWiring(): Promise<void> {
   const mount = (input: {
     job: Record<string, unknown>;
     pendingEdit: Record<string, unknown> | null;
+    pendingEditUnread?: boolean;
     saveStatus?: string;
     subtitleSaveStatus?: string;
   }) => {
@@ -855,6 +856,7 @@ export async function verifySubtitleSaveShellWiring(): Promise<void> {
       resumeExportEditSnapshot: () => { calls.resumed += 1; },
       pendingEditDraft: {
         pendingEdit: input.pendingEdit,
+        pendingEditUnread: input.pendingEditUnread ?? false,
         reloadPendingEdit,
         subtitleSave: { retry: () => { calls.subtitleRetry += 1; } },
         subtitleSaveStatus: input.subtitleSaveStatus ?? "idle",
@@ -885,6 +887,19 @@ export async function verifySubtitleSaveShellWiring(): Promise<void> {
   await settleShell(done.runner);
   assert.equal(done.calls.resumed, 1, "but not over another project opened meanwhile");
   done.runner.unmount();
+
+  const none = mount({ job: exported, pendingEdit: null });
+  (none.node("ExportedView")?.props.onEditPreview as () => void)();
+  assert.deepEqual([none.calls.reload, none.calls.resumed], [1, 1], "no draft: the editor opens at once");
+  none.runner.unmount();
+
+  const unread = mount({ job: exported, pendingEdit: null, pendingEditUnread: true });
+  (unread.node("ExportedView")?.props.onEditPreview as () => void)();
+  assert.deepEqual([unread.calls.reload, unread.calls.resumed], [2, 0], "a draft that could not be read is asked about first");
+  unread.reloads[1]!();
+  await settleShell(unread.runner);
+  assert.equal(unread.calls.resumed, 1, "the editor opens even when that fails again");
+  unread.runner.unmount();
 
   const failed = mount({ job: { phase: "failed", jobId: "export-job", jobType: "export", errorMessage: "x" }, pendingEdit: draft });
   assert.equal(failed.calls.reload, 1, "a failed export reads the draft again too");
