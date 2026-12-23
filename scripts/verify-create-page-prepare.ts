@@ -984,6 +984,67 @@ async function main() {
     say("PASS the last look: style, own choices, voice, music, subtitles, headline, and what is no longer there");
   }
 
+  // -- 11b. Every choice of every row of the sheets, to a started clip ------------------------------
+  {
+    const { GEMINI_VOICES } = await import("../src/lib/gemini-voices");
+    const { CREATE_PICTURE_CHOICES, CREATE_PICTURE_COUNTS, CREATE_TRANSITION_CHOICES } = await import("../src/lib/create-page");
+    const script = CREATE_EXAMPLES.unboxing.script;
+    const clip = async (kind: AccountKind, options: AccountOptions, adjust: CreateAdjust, more: Record<string, unknown> = {}) =>
+      press(await makeAccount(kind, options), "unboxing", script, adjust, more);
+    let clips = 0;
+    const stockSource = { stock: "stock", mix: "auto-mix", ai: "kie-image" } as const;
+    for (const [kind, options] of [["paid", {}], ["trial", { imagesLeft: 8, credits: 0 }]] as [AccountKind, AccountOptions][]) {
+      const plain = await clip(kind, options, {});
+      assert.deepEqual([plain.body.stockSource, plain.body.ttsSpeed ?? 1, plain.body.geminiVoiceName], ["auto-mix", plain.tile.voiceSpeed, "Aoede"], kind);
+      for (const pictures of CREATE_PICTURE_CHOICES) {
+        const { body, input, shown } = await clip(kind, options, { pictures });
+        assert.equal(body.stockSource, stockSource[pictures], `${kind}: ${pictures}`);
+        assert.equal((pictures === "ai" ? input.targetClipCount : pictures === "mix" ? input.maxAiImages : 0) ?? 0, shown.aiImages, `${kind}: ${pictures}, AI pictures`);
+        clips += 1;
+      }
+      // With AI pictures only, a trial is offered no more than it has left.
+      for (const pictureCount of CREATE_PICTURE_COUNTS.filter((count) => kind === "paid" || count <= 8)) {
+        const { body, input, shown } = await clip(kind, options, { pictures: "ai", pictureCount });
+        assert.deepEqual([body.targetClipCount, input.targetClipCount, shown.aiImages], [pictureCount, pictureCount, pictureCount], `${kind}: ${pictureCount} pictures`);
+        const stock = await clip(kind, options, { pictures: "stock", pictureCount });
+        assert.deepEqual([stock.body.targetClipCount, stock.input.targetClipCount], [pictureCount, pictureCount], `${kind}: ${pictureCount} stock pictures`);
+        clips += 2;
+      }
+      for (const voiceSpeed of [0.9, 1, 1.1, 1.2]) {
+        const { body, input } = await clip(kind, options, { voiceSpeed });
+        assert.deepEqual([body.ttsSpeed ?? 1, input.ttsSpeed ?? 1], [voiceSpeed, voiceSpeed], `${kind}: speed ${voiceSpeed}`);
+        clips += 1;
+      }
+      for (const transition of CREATE_TRANSITION_CHOICES) {
+        const { body, input } = await clip(kind, options, { transition });
+        assert.deepEqual([body.brollTransition, input.brollTransition], [transition, transition], `${kind}: ${transition}`);
+        clips += 1;
+      }
+      const owner = await makeAccount(kind, options);
+      const own = `mine-${kind}.mp3`;
+      await prisma.userMusic.create({ data: { userId: owner.id, title: "mine", filename: own } });
+      for (const [music, file] of [
+        [null, undefined],
+        [{ kind: "system", filename: "calm.mp3" }, "/music/calm.mp3"],
+        [{ kind: "system", filename: "epic.mp3" }, "/music/epic.mp3"],
+        [{ kind: "user", filename: own }, `/api/music/${own}`],
+      ] as const) {
+        const user = music?.kind === "user" ? owner : await makeAccount(kind, options);
+        const { body, input } = await press(user, "unboxing", script, { music });
+        assert.deepEqual([body.bgmFile, input.bgmFile], [file, file], `${kind}: music ${JSON.stringify(music)}`);
+        clips += 1;
+      }
+    }
+    for (const { id } of GEMINI_VOICES) {
+      const { body, input } = await clip("paid", {}, {}, { voice: id });
+      assert.deepEqual([body.geminiVoiceName, input.geminiVoiceName], [id, id], id);
+      clips += 1;
+    }
+    const account = await clip("paid", {}, {}, { voice: "account" });
+    assert.equal(account.body.geminiVoiceName, "Aoede", "the account's voice");
+    say(`PASS every choice of every row of the sheets: ${clips + 3} clips started with that choice in the job`);
+  }
+
   // -- 12. When something breaks -------------------------------------------------------------------
   {
     const user = await makeAccount("paid");
