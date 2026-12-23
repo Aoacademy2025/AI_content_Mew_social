@@ -341,6 +341,54 @@ export function regroupCaptions(
   return tagCards(enforceCardLineBudget(out, [], fallbackFullText, len, budgetSize));
 }
 
+/**
+ * HERO-214: Enforce the active Card Line Budget at export time (after any post-phase
+ * `fontSize` slider increases) while preserving per-card `overrides` cleanly across
+ * any card that splits into multiple pieces. Cards that already fit `subtitleSize` and
+ * `cardLen` are returned untouched without mutating overrides.
+ */
+export function enforceV2ExportCardLineBudget(
+  captions: V2Caption[],
+  overrides: V2CardOverrides,
+  words: readonly V2TimedWord[] | null | undefined,
+  fullText: string | null | undefined,
+  cardLen: V2CardLen,
+  subtitleSize: number,
+): { captions: V2Caption[]; overrides: V2CardOverrides } {
+  if (captions.length === 0) return { captions, overrides };
+  const budgetSize =
+    typeof subtitleSize === "number" && Number.isFinite(subtitleSize) && subtitleSize > 0
+      ? subtitleSize
+      : DEFAULT_V2_SUB.fontSize;
+  const effectiveFullText =
+    typeof fullText === "string" && fullText.trim().length > 0
+      ? fullText
+      : captions.map((c) => c.text).join(" ");
+  type IndexedV2Caption = V2Caption & { _srcIdx: number };
+  const indexed: IndexedV2Caption[] = captions.map((c, idx) => ({ ...c, _srcIdx: idx }));
+  const budgeted = enforceCardLineBudget(
+    indexed,
+    words ?? [],
+    effectiveFullText,
+    cardLen,
+    budgetSize,
+  );
+  if (budgeted === indexed) {
+    return { captions, overrides };
+  }
+  const nextCaptions: V2Caption[] = [];
+  const nextOverrides: V2CardOverrides = {};
+  const hasOverrides = Object.keys(overrides).length > 0;
+  for (let i = 0; i < budgeted.length; i++) {
+    const { _srcIdx, ...rest } = budgeted[i]!;
+    nextCaptions.push(rest);
+    if (hasOverrides && overrides[_srcIdx]) {
+      nextOverrides[i] = { ...overrides[_srcIdx] };
+    }
+  }
+  return { captions: nextCaptions, overrides: nextOverrides };
+}
+
 /** ต่อคำไทยไม่แทรกช่องว่าง แทรกเฉพาะรอยต่อที่มีละติน/ตัวเลข (เหมือน joinWords ของ v1) */
 function joinThaiWords(ws: string[]): string {
   let out = "";

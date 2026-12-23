@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   DEFAULT_V2_SUB, FONTS_LIST, buildV2BurnConfig, resolveSmartDefaultV2Sub,
-  mergeCaptionWithNext, splitCaption, regroupCaptions,
+  mergeCaptionWithNext, splitCaption, regroupCaptions, enforceV2ExportCardLineBudget,
   type V2CardLen, type V2SubConfig, type V2Caption, type V2CardOverrides,
 } from "./subtitle-style";
 import {
@@ -2192,13 +2192,24 @@ export function usePostPhaseEditor(
         && !exportMusic;
       const effectiveOverlaySfx =
         cfg.sfxMode === "subtle" && !baseAlreadyHasAudibleSfx ? "subtle" : "none";
+      // HERO-214: Enforce the active Card Line Budget at export time so increasing
+      // `cfg.fontSize` after choosing `cardLen` never leaks over-budget cards into
+      // the burned overlay or `editorSnapshot.captions`.
+      const { captions: exportCaptions, overrides: exportOverrides } = enforceV2ExportCardLineBudget(
+        captions,
+        overrides,
+        effectiveWords,
+        effectiveFullText,
+        cardLen,
+        cfg.fontSize,
+      );
       const baseOverlay = buildV2BurnConfig(
         exportVideoUrl,
-        captions,
+        exportCaptions,
         preview?.audioDurationMs ?? 0,
         cfg,
         30,
-        overrides,
+        exportOverrides,
         logoOverlay,
         effectiveLayerVisibility,
         resolvedHeadlineHook,
@@ -2222,15 +2233,15 @@ export function usePostPhaseEditor(
         subtitleOverlayConfig: overlay,
         editorSnapshot: {
           version: 1,
-          captions: cloneCaptions(captions),
+          captions: cloneCaptions(exportCaptions),
           originalCaptions: cloneCaptions(originalCapsRef.current),
           subtitleConfig: { ...cfg },
           cardLen,
-          captionOverrides: cloneOverrides(overrides),
+          captionOverrides: cloneOverrides(exportOverrides),
           tailHoldMs,
         },
         script: narrationMasterText || undefined,
-        sceneCount: captions.length,
+        sceneCount: exportCaptions.length,
         ...(pendingRevisionRef.current !== undefined ? { expectedPendingRevision: pendingRevisionRef.current } : {}),
         ...(exportMusic ? { backgroundMusic: exportMusic } : {}),
       });
