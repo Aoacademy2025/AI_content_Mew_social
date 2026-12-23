@@ -253,7 +253,7 @@ function main() {
   assert.match(cardSrc, /trackEvent\(MCP_COWORK_VIEWED_EVENT/, "McpCoworkCard emits mcp_cowork_nudge_viewed");
   assert.match(cardSrc, /trackEvent\(MCP_COWORK_CLICKED_EVENT/, "McpCoworkCard emits mcp_cowork_nudge_clicked");
 
-  const dashboardSrc = readRepo("src/app/(dashboard)/dashboard/page.tsx");
+  const dashboardSrc = readRepo("src/components/dashboard/classic-dashboard.tsx");
   assert.match(
     dashboardSrc,
     /!isAdmin\s*&&\s*showLegacyBlocks\s*&&\s*stats\s*&&\s*\(\s*<McpCoworkCard/,

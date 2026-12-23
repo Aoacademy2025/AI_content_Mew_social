@@ -103,7 +103,7 @@ check("card claims through the existing unlock endpoint at price 0",
   /"\/api\/templates\/" \+ item\.slug \+ "\/unlock"/.test(card) && /expectedPrice: 0/.test(card));
 check("card keeps a confirm step before claiming", /phase: "confirm"/.test(card) && /ยืนยันรับฟรี/.test(card));
 check("card is dismissible and remembers it", /STARTER_CARD_DISMISS_KEY/.test(card) && /localStorage\.setItem/.test(card));
-const dash = src("src/app/(dashboard)/dashboard/page.tsx");
+const dash = src("src/components/dashboard/classic-dashboard.tsx");
 check("dashboard mounts the card for non-admin accounts", /!isAdmin && showLegacyBlocks && <TemplateStarterCard \/>/.test(dash));
 const adminPage = src("src/app/(dashboard)/admin/templates/page.tsx");
 check("admin templates page reads the funnel only after the admin check",

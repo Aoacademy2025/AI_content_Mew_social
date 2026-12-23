@@ -10,7 +10,7 @@ import { join } from "node:path";
  */
 function main() {
   const source = readFileSync(
-    join(process.cwd(), "src/app/(dashboard)/dashboard/page.tsx"),
+    join(process.cwd(), "src/components/dashboard/classic-dashboard.tsx"),
     "utf8",
   );
 

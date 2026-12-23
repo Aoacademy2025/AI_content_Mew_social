@@ -38,7 +38,7 @@ async function main() {
 
     const pricingPageSource = readFileSync("src/app/(dashboard)/pricing/page.tsx", "utf8");
     const pricingClientSource = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
-    const dashboardPageSource = readFileSync("src/app/(dashboard)/dashboard/page.tsx", "utf8");
+    const dashboardPageSource = readFileSync("src/components/dashboard/classic-dashboard.tsx", "utf8");
     const bannerComponentSource = readFileSync("src/components/billing/grant-expiry-banner.tsx", "utf8");
     const editorShellSource = readFileSync("src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx", "utf8");
     const postPhaseSource = readFileSync("src/app/(dashboard)/video-editor/_v2/PostPhase.tsx", "utf8");
