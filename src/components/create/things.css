@@ -1,0 +1,49 @@
+/* How the drawn things move. Taken from the approved design; sizes and places belong to the pages.
+   A page may set --t (when a thing jumps out), --d (when the coffee starts) and --px/--py (where the plate sits). */
+.pk-thing { pointer-events: none; --t: .1s; --d: .55s; --fx: 60%; --fy: 10%; --fr: 18deg; }
+.pk-thing.sail { --fx: 60%; --fy: -40%; --fr: 9deg; }
+.pk-thing.kettle { --fr: 10deg; }
+.pk-thing.ship { --fr: 8deg; }
+.pk-thing.heap { --fx: 0%; --fy: -120%; --t: .36s; }
+
+.pk-thing > div { animation: pk-burst .62s cubic-bezier(.2,1.55,.4,1) var(--t,.5s) both; }
+.pk-thing .bo { position: relative; animation: pk-boil 1.5s steps(1) infinite; transform-origin: 50% 80%; }
+.pk-thing .pl2 { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: var(--pk-action); transform: translate(var(--px,-2.4%),var(--py,2.2%)); }
+.pk-thing .kt { position: relative; display: block; width: 100%; height: auto; overflow: visible; }
+@keyframes pk-burst { from { transform: translate(var(--fx,0%),var(--fy,60%)) scale(0) rotate(var(--fr,-16deg)); } }
+@keyframes pk-boil { 0% { transform: none; } 33% { transform: rotate(.7deg) translate(.2%,-.3%); } 66% { transform: rotate(-.6deg) translate(-.2%,.2%); } }
+
+.pk-thing.kettle .bo { transform-origin: 3.4% 97%; }
+.pk-thing.sail .bo { transform-origin: 50% 96%; animation: pk-swing 3.6s ease-in-out infinite; }
+@keyframes pk-swing { 0%, 100% { transform: rotate(1.6deg); } 50% { transform: rotate(-1.4deg); } }
+
+/* the parcel leaps, lands with its whole weight, and everything in it flies up */
+.pk-thing.box8 > div { transform-origin: 47% 92%; animation: pk-leap .66s linear var(--t) both; }
+.pk-thing.box8 .bo { transform-origin: 47% 92%; }
+@keyframes pk-leap { 0% { transform: translate(46%,-30%) scale(0) rotate(34deg); animation-timing-function: cubic-bezier(.2,.7,.5,1); } 42% { transform: translate(9%,-31%) scale(.94) rotate(9deg); animation-timing-function: cubic-bezier(.6,0,.9,.6); } 66% { transform: scale(1.12,.82); } 80% { transform: scale(.95,1.08); } 91% { transform: scale(1.02,.98); } 100% { transform: none; } }
+.pk-thing.box8 g { transform-box: view-box; }
+.pk-thing.box8 .du, .pk-thing.box8 .sd { transform-origin: 155px 344px; animation: pk-dust .42s cubic-bezier(.1,1.4,.4,1) calc(var(--t) + .42s) both; }
+@keyframes pk-dust { from { transform: scale(0); } }
+.pk-thing.box8 :is(.t1,.t2,.fo) { transform-origin: 170px 200px; animation: pk-out .5s cubic-bezier(.15,1.5,.4,1) calc(var(--t) + .42s) both, pk-bob 2.4s ease-in-out calc(var(--t) + 1s) infinite; }
+.pk-thing.box8 .t2 { animation-delay: calc(var(--t) + .46s), calc(var(--t) + 1.5s); }
+.pk-thing.box8 .fo { animation-duration: .5s, 1.9s; }
+.pk-thing.box8 :is(.f1,.f3) { animation-delay: calc(var(--t) + .44s), calc(var(--t) + 1.9s); }
+@keyframes pk-out { from { transform: translateY(74px) scale(0); } }
+@keyframes pk-bob { 50% { translate: 0 -5px; } }
+
+.pk-thing.pour { overflow: visible; }
+.pk-thing.pour .st { animation: pk-pour .26s ease-in var(--d) both; }
+.pk-thing.pour .sp { transform-origin: 715px 668px; animation: pk-splash .4s cubic-bezier(.2,1.7,.4,1) calc(var(--d) + .22s) both; }
+.pk-thing.pour .dr g { transform-origin: 715px 668px; animation: pk-fly .45s cubic-bezier(.1,.8,.3,1) calc(var(--d) + .26s) both, pk-drop .75s steps(3) calc(var(--d) + .8s) infinite; }
+.pk-thing.pour .dr g:nth-child(2n) { animation-delay: calc(var(--d) + .3s), calc(var(--d) + 1.05s); }
+.pk-thing.pour .dr g:nth-child(3) { animation-delay: calc(var(--d) + .28s), calc(var(--d) + .95s); }
+.pk-thing.pour .run { animation: pk-run .42s linear infinite; }
+@keyframes pk-pour { from { clip-path: inset(-4% -20% 104% -20%); } to { clip-path: inset(-4% -20% -4% -20%); } }
+@keyframes pk-splash { from { transform: scale(0); } }
+@keyframes pk-fly { from { transform: scale(0); } }
+@keyframes pk-drop { 50% { translate: 0 -7px; } }
+@keyframes pk-run { to { stroke-dashoffset: -48; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-thing, .pk-thing * { animation: none !important; transition: none !important; }
+}
