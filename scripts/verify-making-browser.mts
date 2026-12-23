@@ -104,6 +104,10 @@ function startJob(world: World, raw: string): Exclude<Answer, string> {
 function answer(world: World, method: string, pathname: string, raw: string): Answer | null {
   if (pathname === "/api/user/me") return { body: world.me };
   if (pathname === "/api/create-page") return { body: world.page };
+  if (pathname === "/api/create-page/prepare") {
+    const { attemptId, lookupOnly } = JSON.parse(raw) as Body;
+    return lookupOnly ? { body: { jobId: world.started.get(`create-${attemptId}`)?.id ?? null } } : { status: 400, body: { error: "invalid_request" } };
+  }
   if (pathname === "/api/videos/jobs" && method === "POST") {
     const plan = world.creates.shift() ?? "accept";
     if (typeof plan === "object") return plan;
@@ -646,6 +650,24 @@ for (const [when, first] of [["before", true], ["after", false]] as const) {
     await close();
   });
 }
+
+check("trying again: the clip did start, and the second request has other pictures: that one clip opens", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: aiPictures, page: paid(120), creates: ["accept and cut"], netErrors: true });
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  await click(page, "สร้างเลย");
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
+  // The project does not tell of the new clip yet.
+  world.activeJobId = null;
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  await click(page, "ใช้ภาพสต็อกแทน ไม่ใช้เครดิต");
+  await goes(page, "/making/job-2");
+  assert.deepEqual(posts(world).map((entry) => entry.body!.idempotencyKey), ["create-retry-job-1", "create-retry-job-1"]);
+  assert.deepEqual([world.started.size, bodyOf(world).stockSource], [1, "kie-image"]);
+  await close();
+});
 
 check("a clip that failed while its project makes a newer one: that one opens", async () => {
   const { page, world, close } = await open({ job: failed(), activeJobId: "job-9" });
