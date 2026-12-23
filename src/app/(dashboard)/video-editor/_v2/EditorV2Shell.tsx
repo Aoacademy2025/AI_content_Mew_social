@@ -52,6 +52,7 @@ import { Step2Elements } from "./Step2Elements";
 import { RenderingScreen } from "./RenderingScreen";
 import { FirstClipExportedViewSignal } from "@/components/convert/first-clip-exported-view-signal";
 import { emitFirstClipViewed } from "@/lib/first-clip-convert-events";
+import { trackClipDownload } from "@/lib/clip-download-telemetry";
 import { NarrationDurationReview } from "./NarrationDurationReview";
 import { PostPhase, SubtitleQaInlineBanner } from "./PostPhase";
 import { PostPhaseMobile } from "./PostPhaseMobile";
@@ -1514,7 +1515,7 @@ function ExportedView({ job, script, headline, onNewProject, onFollowUpProject, 
         )}
         <div className="flex flex-wrap items-center justify-center gap-3">
           {videoUrl && (
-            <a href={videoUrl} download={downloadFilename} onClick={emitFirstClipViewed}>
+            <a href={videoUrl} download={downloadFilename} onClick={() => { emitFirstClipViewed(); trackClipDownload({ surface: "exported_view", kind: "clip", jobId: job.jobId, videoId: job.output?.videoId }); }}>
               <BtnPrimary><span className="flex items-center gap-2"><Download size={14} /> ดาวน์โหลด</span></BtnPrimary>
             </a>
           )}
@@ -1522,7 +1523,7 @@ function ExportedView({ job, script, headline, onNewProject, onFollowUpProject, 
             <a
               href={job.output.tiktokSoundVideoUrl}
               download={downloadFilename.replace(/\.mp4$/i, "-forTikTokSound.mp4")}
-              onClick={emitFirstClipViewed}
+              onClick={() => { emitFirstClipViewed(); trackClipDownload({ surface: "exported_view", kind: "tiktok_sound", jobId: job.jobId, videoId: job.output?.videoId }); }}
             >
               <BtnSecondary>
                 <span className="flex items-center gap-2">

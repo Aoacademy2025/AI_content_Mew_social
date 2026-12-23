@@ -71,6 +71,7 @@ export { SubtitleQaInlineBanner } from "./SubtitleQaInlineBanner";
 import { FirstClipExportedViewSignal } from "@/components/convert/first-clip-exported-view-signal";
 import { GrantExpiryBanner } from "@/components/billing/grant-expiry-banner";
 import { emitFirstClipViewed } from "@/lib/first-clip-convert-events";
+import { trackClipDownload } from "@/lib/clip-download-telemetry";
 
 function fmtMs(ms: number) {
   const s = Math.floor(ms / 1000);
@@ -257,14 +258,14 @@ export function PostPhase({
         </div>
         <video src={exportedUrl} controls playsInline className="max-h-[52vh]" style={{ borderRadius: radius.cardLg, border: `1px solid ${color.cardBorder}`, aspectRatio: "9/16" }} />
         <div className="flex flex-wrap items-center justify-center gap-3">
-          <a href={exportedUrl} download={downloadFilename} onClick={emitFirstClipViewed}>
+          <a href={exportedUrl} download={downloadFilename} onClick={() => { emitFirstClipViewed(); trackClipDownload({ surface: "post_desktop", kind: "clip", jobId: job.jobId, videoId: job.output?.videoId }); }}>
             <BtnPrimary><span className="flex items-center gap-2"><Download size={14} /> ดาวน์โหลด</span></BtnPrimary>
           </a>
           {(ed.exp.tiktokSoundUrl || job.output?.tiktokSoundVideoUrl) ? (
             <a
               href={ed.exp.tiktokSoundUrl ?? job.output?.tiktokSoundVideoUrl ?? exportedUrl}
               download={downloadFilename.replace(/\.mp4$/i, "-forTikTokSound.mp4")}
-              onClick={emitFirstClipViewed}
+              onClick={() => { emitFirstClipViewed(); trackClipDownload({ surface: "post_desktop", kind: "tiktok_sound", jobId: job.jobId, videoId: job.output?.videoId }); }}
             >
               <BtnSecondary>
                 <span className="flex items-center gap-2">

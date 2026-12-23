@@ -72,6 +72,7 @@ import { SubtitleQaInlineBanner } from "./SubtitleQaInlineBanner";
 import { FirstClipExportedViewSignal } from "@/components/convert/first-clip-exported-view-signal";
 import { GrantExpiryBanner } from "@/components/billing/grant-expiry-banner";
 import { emitFirstClipViewed } from "@/lib/first-clip-convert-events";
+import { trackClipDownload } from "@/lib/clip-download-telemetry";
 
 function fmtMs(ms: number) {
   const s = Math.floor(ms / 1000);
@@ -405,7 +406,7 @@ export function PostPhaseMobile({
         </div>
         <video src={exportedUrl} controls playsInline style={{ maxHeight: "44vh", borderRadius: radius.cardLg, border: `1px solid ${color.cardBorder}`, aspectRatio: "9/16" }} />
         <div className="flex w-full max-w-[360px] flex-col gap-2.5" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
-          <a href={exportedUrl} download={downloadFilename} className="block" onClick={emitFirstClipViewed}>
+          <a href={exportedUrl} download={downloadFilename} className="block" onClick={() => { emitFirstClipViewed(); trackClipDownload({ surface: "post_mobile", kind: "clip", jobId: job.jobId, videoId: job.output?.videoId }); }}>
             <BtnPrimary style={{ width: "100%", minHeight: 46 }}><span className="flex items-center justify-center gap-2"><Download size={15} /> ดาวน์โหลด</span></BtnPrimary>
           </a>
           {(ed.exp.tiktokSoundUrl || job.output?.tiktokSoundVideoUrl) ? (
@@ -413,7 +414,7 @@ export function PostPhaseMobile({
               href={ed.exp.tiktokSoundUrl ?? job.output?.tiktokSoundVideoUrl ?? exportedUrl}
               download={downloadFilename.replace(/\.mp4$/i, "-forTikTokSound.mp4")}
               className="block"
-              onClick={emitFirstClipViewed}
+              onClick={() => { emitFirstClipViewed(); trackClipDownload({ surface: "post_mobile", kind: "tiktok_sound", jobId: job.jobId, videoId: job.output?.videoId }); }}
             >
               <BtnSecondary style={{ width: "100%", minHeight: 46 }}>
                 <span className="flex items-center justify-center gap-2">
