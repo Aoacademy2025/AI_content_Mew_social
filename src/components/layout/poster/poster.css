@@ -29,6 +29,7 @@
 
 /* Top bar */
 .pk-top { position: relative; z-index: 40; flex: none; background: var(--pk-paper); }
+.pk-top.pk-on-red { background: var(--pk-red); } /* Create and the waiting page */
 .pk-bar { display: flex; align-items: center; height: max(56px, 64 * var(--pk-u)); padding: 0 max(20px, 30 * var(--pk-u)) 0 max(24px, 40 * var(--pk-u)); }
 .pk-logo { display: flex; align-items: center; min-height: 44px; flex: none; }
 .pk-logo img { height: max(20px, 23 * var(--pk-u)); width: auto; }

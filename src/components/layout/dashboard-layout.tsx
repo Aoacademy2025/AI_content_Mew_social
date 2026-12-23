@@ -12,7 +12,7 @@ import { ProductUpdateBanner } from "./product-update-banner";
 import { PosterHeader } from "./poster/poster-header";
 import { FirstClipConvertPrompt } from "@/components/convert/first-clip-convert-prompt";
 import { cn } from "@/lib/utils";
-import { LOOK_BEFORE_PAINT_SCRIPT, lookForPath } from "@/lib/studio-look";
+import { isRedrawnPage, LOOK_BEFORE_PAINT_SCRIPT, lookForPath } from "@/lib/studio-look";
 import { useStudioLook } from "@/lib/use-studio-look";
 
 interface DashboardLayoutProps {
@@ -34,6 +34,8 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
   // The two looks share ONE tree below: only the frame parts swap in place. A page
   // must never remount (and lose work or refetch) because the look changed.
   const isPoster = lookForPath(useStudioLook(), pathname) === "poster";
+  // Create and the waiting page carry no promotion and no product news. The past-due strip stays.
+  const redrawn = isPoster && isRedrawnPage(pathname);
 
   useEffect(() => {
     const saved = browserStorage()?.getItem("sidebar-collapsed");
@@ -69,7 +71,7 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
     <div className="flex h-screen flex-col overflow-hidden bg-background">
       {isPoster ? <PosterHeader /> : <TopNav onMenuClick={() => setMobileMenuOpen(true)} />}
       <PastDueBanner />
-      <TrialBanner />
+      {!redrawn && <TrialBanner />}
 
       <div className="flex flex-1 overflow-hidden">
         {!isPoster && (
@@ -86,7 +88,7 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
         )}
 
         <div className="flex flex-1 flex-col overflow-hidden min-w-0">
-          <ProductUpdateBanner />
+          {!redrawn && <ProductUpdateBanner />}
           {/* Mobile (<lg) reserves bottom room for <BottomTabs>; the bar self-hides at lg.
               Directional padding (px/pt + pb-[calc]) is used so the pb clearance survives the
               `has-[.ve-no-padding]:p-0` reset on pages whose inner div owns the scroll. */}
@@ -114,7 +116,7 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
     <>
       <script dangerouslySetInnerHTML={{ __html: LOOK_BEFORE_PAINT_SCRIPT }} />
       {shell}
-      <FirstClipConvertPrompt />
+      <FirstClipConvertPrompt held={redrawn} />
     </>
   );
 }

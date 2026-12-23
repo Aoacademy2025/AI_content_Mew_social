@@ -10,6 +10,7 @@ import { SupportModal } from "@/components/ui/support-modal";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { cn } from "@/lib/utils";
 import { trackEvent } from "@/lib/client-telemetry";
+import { isRedrawnPage } from "@/lib/studio-look";
 import { chooseStudioLook } from "@/lib/use-studio-look";
 import { fetchMe, type MeData } from "@/lib/use-me";
 import { anuphan } from "./poster-font";
@@ -82,7 +83,8 @@ export function PosterHeader() {
   const access = accessOf(me);
   const present = sectionForPath(pathname);
   const presentTitle = MENU_SECTIONS.find((section) => section.id === present)?.title;
-  const strip = present ? pagesInSection(present, access) : [];
+  const redrawn = isRedrawnPage(pathname);
+  const strip = present && !redrawn ? pagesInSection(present, access) : [];
   const allowance = allowanceText(me);
 
   // On a phone the row scrolls sideways: bring the present page into view.
@@ -95,7 +97,7 @@ export function PosterHeader() {
 
   return (
     <>
-    <header className={cn("pk pk-top", anuphan.variable)}>
+    <header className={cn("pk pk-top", redrawn && "pk-on-red", anuphan.variable)}>
       <div className="pk-bar">
         <Link href="/dashboard" className="pk-logo">
           {/* eslint-disable-next-line @next/next/no-img-element */}

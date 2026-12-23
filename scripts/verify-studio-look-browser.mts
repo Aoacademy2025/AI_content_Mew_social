@@ -61,6 +61,18 @@ const team = {
 };
 let me: Record<string, unknown> = team;
 let ssr = "";
+/** Turns on everything the frame can put around a page: two strips, a piece of news and the upgrade ask. */
+let strips = false;
+const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const owing = { trialEndsAt: inDays(3), subStatus: "past_due", planExpiresAt: inDays(3) };
+const news = {
+  id: "news-1", version: "v1", title: "ประกาศทดสอบ", summary: "ข้อความทดสอบ", importance: "BANNER", isPinned: false,
+  targetPath: null, ctaLabel: null, ctaHref: null, publishedAt: inDays(-1), unread: true,
+};
+const ask = {
+  show: true, monthlyPriceThb: 599, annualMonthlyThb: 499, founding: null,
+  benefits: { storageDays: 30, minutesPerMonth: 100, monthlyCredits: 100 },
+};
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url ?? "/", "http://x");
   const send = (type: string, body: string | Buffer) => { res.writeHead(200, { "Content-Type": type }); res.end(body); };
@@ -68,7 +80,8 @@ const server = createServer((req, res) => {
   if (pathname === "/app.css") return send("text/css", appCss);
   if (pathname === "/brand/logo-row.svg") return send("image/svg+xml", readFileSync(`public${pathname}`));
   if (pathname === "/api/user/me") return send("application/json", JSON.stringify(me));
-  if (pathname === "/api/updates") return send("application/json", JSON.stringify({ currentVersion: "v1", unreadCount: 2, unreadStyleDropCount: 1, attentionUpdate: null }));
+  if (pathname === "/api/updates") return send("application/json", JSON.stringify({ currentVersion: "v1", unreadCount: 2, unreadStyleDropCount: 1, attentionUpdate: strips ? news : null }));
+  if (pathname === "/api/convert/first-clip") return send("application/json", JSON.stringify(strips ? ask : { show: false }));
   if (pathname === "/api/notifications") return send("application/json", "[]");
   if (pathname.startsWith("/api/")) return send("application/json", "{}");
   return send("text/html;charset=utf-8", `<!doctype html><html lang="th" class="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/app.css"><body><div id="root">${pathname === "/blank" ? "" : ssr}</div><script src="/app.js"></script></body></html>`);
@@ -83,8 +96,9 @@ let failure: unknown;
 let passed = 0;
 const ok = (name: string) => { passed += 1; console.log(`  ok  ${name}`); };
 try {
-  const open = async (pathname: string, options: { width?: number; height?: number; remembered?: boolean; me?: Record<string, unknown> } = {}) => {
-    me = options.me ?? team;
+  const open = async (pathname: string, options: { width?: number; height?: number; remembered?: boolean; me?: Record<string, unknown>; strips?: boolean } = {}) => {
+    strips = options.strips === true;
+    me = { ...(options.me ?? team), ...(strips ? owing : {}) };
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
     const problems: string[] = [];
@@ -96,6 +110,8 @@ try {
     // tsx wraps named functions in a helper the page does not have.
     await page.evaluateOnNewDocument("globalThis.__name = (fn) => fn");
     if (options.remembered) await page.evaluateOnNewDocument(() => localStorage.setItem("studio-look-available", "1"));
+    // The upgrade ask is due: an exported clip has been seen.
+    if (strips) await page.evaluateOnNewDocument(() => sessionStorage.setItem("hero-first-clip-convert-armed", "1"));
     await page.goto(base + pathname, { waitUntil: "load" });
     return { page, problems, close: () => context.close() };
   };
@@ -136,6 +152,100 @@ try {
     await close();
     ok("a customer keeps the old frame");
   }
+  /** What stands around the page. */
+  const around = (page: Page) => page.evaluate(() => ({
+    pastDue: Boolean(document.querySelector('[data-testid="past-due-banner"]')),
+    trial: document.body.innerText.includes("ทดลอง PRO เหลืออีก"),
+    news: document.body.innerText.includes("ประกาศทดสอบ"),
+    ask: Boolean(document.getElementById("first-clip-convert-title")),
+  }));
+  const everything = { pastDue: true, trial: true, news: true, ask: true };
+  const pastDueOnly = { pastDue: true, trial: false, news: false, ask: false };
+  const allAround = async (page: Page) => {
+    await page.waitForFunction(() => document.getElementById("first-clip-convert-title")
+      && document.body.innerText.includes("ประกาศทดสอบ") && document.body.innerText.includes("ทดลอง PRO เหลืออีก")
+      && document.querySelector('[data-testid="past-due-banner"]'), { timeout: 5_000 });
+  };
+  /** Waits until the upgrade ask has its answer, so "closed" is not just "not there yet". */
+  const settled = async (page: Page) => {
+    await page.waitForSelector('[data-testid="past-due-banner"]', { timeout: 5_000 });
+    await page.waitForFunction(() => performance.getEntriesByName(`${location.origin}/api/convert/first-clip`).length > 0, { timeout: 5_000 });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  };
+  const bar = (page: Page) => page.evaluate(() => ({
+    ground: getComputedStyle(document.querySelector(".pk-top")!).backgroundColor,
+    section: document.querySelector(".pk-nav [aria-current]")?.textContent,
+    row: [...document.querySelectorAll(".pk-strip a")].map((node) => node.textContent),
+  }));
+  const go = (page: Page, href: string) => page.evaluate((to) => (window as unknown as { __go: (href: string) => void }).__go(to), href);
+  const events = (page: Page) => page.evaluate(() => ((window as unknown as { __events?: [string][] }).__events ?? []).map(([name]) => name));
+  const red = { ground: "rgb(255, 61, 31)", section: "สร้าง", row: [] };
+
+  {
+    const customer = { ...team, role: "USER", newLookAvailable: false, internalAiTester: false };
+    const { page, problems, close } = await open("/dashboard", { me: customer, strips: true });
+    await allAround(page);
+    assert.equal(await page.$(".pk"), null);
+    assert.deepEqual(await around(page), everything, "the old look keeps every strip and the upgrade ask");
+    assert.equal(await mounts(page), 1);
+    assert.deepEqual(problems, []);
+    await close();
+    ok("a customer sees everything on /dashboard as before");
+  }
+  for (const pathname of ["/dashboard", "/making/job-1"]) {
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      for (const remembered of [true, false]) {
+        const { page, problems, close } = await open(pathname, { width, height, remembered, strips: true });
+        await poster(page);
+        await settled(page);
+        const at = `${pathname} ${width}x${height} ${remembered ? "next" : "first"} visit`;
+        assert.deepEqual(await bar(page), red, at);
+        assert.deepEqual(await around(page), pastDueOnly, at);
+        assert.ok(!(await events(page)).includes("paywall_shown"), `${at}: the ask is not counted as shown`);
+        assert.equal(await mounts(page), 1, `${at}: the page inside must not remount`);
+        assert.deepEqual(problems, [], at);
+        await close();
+      }
+    }
+    ok(`${pathname}: red bar, no row, no promotion, past-due strip kept, page mounted once`);
+  }
+  {
+    const { page, problems, close } = await open("/dashboard", { remembered: true, strips: true });
+    await poster(page);
+    await settled(page);
+    await go(page, "/hero-script");
+    await allAround(page);
+    assert.deepEqual(await around(page), everything, "the other pages keep theirs, the held ask comes");
+    assert.deepEqual(await bar(page), {
+      ground: "rgb(255, 248, 238)", section: "สร้าง", row: ["สร้างคลิป", "ตัดต่อแบบละเอียด", "เขียนสคริปต์"],
+    });
+    await go(page, "/dashboard");
+    await page.waitForSelector(".pk-on-red");
+    assert.deepEqual(await around(page), pastDueOnly);
+    await page.focus(".pk-me");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".pk-menu");
+    await pressText(page, ".pk-menu [role=menuitem]", "กลับไปหน้าตาเดิม");
+    await allAround(page);
+    assert.deepEqual(await around(page), everything, "back on the old look, /dashboard is as before");
+    assert.equal(await mounts(page), 1, "none of this remounts the page inside");
+    assert.deepEqual(problems, []);
+    await close();
+    ok("leaving and coming back to a redrawn page, and going back to the old look");
+  }
+  if (shots) {
+    for (const [name, pathname] of [["dashboard", "/dashboard"], ["making", "/making/job-1"]]) {
+      for (const [device, width, height] of [["computer", 1440, 900], ["phone", 390, 844]] as const) {
+        const { page, close } = await open(pathname, { width, height, remembered: true });
+        await poster(page);
+        await page.waitForSelector(".pk-dot");
+        await page.evaluate(() => document.fonts.ready);
+        await page.screenshot({ path: path.join(shots, `frame-${name}-${device}.png`) as `${string}.png` });
+        await close();
+      }
+    }
+  }
+
   {
     const { page, problems, close } = await open("/dashboard");
     await poster(page);

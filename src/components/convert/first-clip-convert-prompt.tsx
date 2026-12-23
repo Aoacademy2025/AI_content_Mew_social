@@ -61,8 +61,11 @@ function minutesLeftFrom(me: MeData | null): number | null {
  * the exported clip has to be on screen first (or downloaded / opened in the
  * Gallery), it never interrupts a render in flight, and "ไว้ทีหลัง" is stored
  * server-side with a 30-day cooldown instead of a sessionStorage flag.
+ *
+ * `held` keeps it closed on a page that carries no promotion. It stays mounted,
+ * so an ask that is due still comes on the next page.
  */
-export function FirstClipConvertPrompt() {
+export function FirstClipConvertPrompt({ held = false }: { held?: boolean }) {
   const pathname = usePathname();
   const [decision, setDecision] = useState<ShownDecision | null>(null);
   const [me, setMe] = useState<MeData | null>(null);
@@ -136,7 +139,7 @@ export function FirstClipConvertPrompt() {
     };
   }, [load]);
 
-  const visible = canRevealFirstClipConvertPrompt({
+  const visible = !held && canRevealFirstClipConvertPrompt({
     decisionShown: decision != null,
     exportedViewShown,
     renderActive,

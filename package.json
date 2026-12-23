@@ -235,7 +235,7 @@
     "verify:create-first-clip": "node --conditions=react-server --import tsx scripts/verify-create-first-clip.ts",
     "verify:create-job-body": "tsx scripts/verify-create-job-body.ts",
     "verify:editor-pending-draft": "node --conditions=react-server --import tsx scripts/verify-editor-pending-draft.ts",
-    "verify:studio-look": "tsx scripts/verify-studio-look.ts",
+    "verify:studio-look": "node --conditions=react-server --import tsx scripts/verify-studio-look.ts",
     "verify:studio-look-browser": "tsx scripts/verify-studio-look-browser.mts",
     "verify:web-subtitle-server-save": "node --conditions=react-server --import tsx scripts/verify-web-subtitle-server-save.ts",
     "verify:subtitle-draft-recovery": "tsx scripts/verify-subtitle-draft-recovery.ts",
