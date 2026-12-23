@@ -51,5 +51,6 @@ export function isRedrawnPage(pathname: string): boolean {
 }
 
 /** Runs before the first paint: the page HTML is the same for everyone and carries
- *  the old frame, so hide that frame for a person who is about to get the new one. */
-export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-look-pending","poster")}catch(e){}`;
+ *  the old frame, so hide that frame for a person who is about to get the new one.
+ *  "redrawn": the page in it is the old one as well (see `isRedrawnPage`). */
+export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-look-pending",/^\\/(dashboard$|making\\/)/.test(location.pathname)?"poster redrawn":"poster")}catch(e){}`;

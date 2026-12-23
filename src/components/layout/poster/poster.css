@@ -103,5 +103,10 @@
 }
 
 /* See LOOK_BEFORE_PAINT_SCRIPT: the old frame is in the page HTML, do not show it first */
-html[data-look-pending="poster"] [data-classic-frame] { visibility: hidden; }
-html[data-look-pending="poster"] aside[data-classic-frame] { display: none; }
+html[data-look-pending~="poster"] [data-classic-frame] { visibility: hidden; }
+html[data-look-pending~="poster"] aside[data-classic-frame] { display: none; }
+/* A page that is redrawn as a whole starts as its red ground */
+html[data-look-pending~="redrawn"] .bg-background { background: #ff3d1f; }
+html[data-look-pending~="redrawn"] main { visibility: hidden; }
+.pk-blank { flex: 1 1 0; background: var(--pk-red); }
+@media (max-width: 760px) { .pk-blank { margin-bottom: calc(-64px - env(safe-area-inset-bottom)); } }
