@@ -6,6 +6,8 @@
  * - nothing changed since: the same body goes out again, with the same key;
  * - something changed: a new project (the earlier `projectId` is left out, so a late first request cannot mix two
  *   clips) under the same key. When the server says the key is taken, the first request did start: that clip opens;
+ * - the same goes for `prepare`: one that names a project and has no answer may still write in it, so from then on this
+ *   attempt names none;
  * - a definite refusal leaves no job behind. Only when nothing is unanswered does the next press get a new key.
  */
 import {
@@ -156,6 +158,7 @@ export async function startClip(input: {
       telemetrySession: getTelemetrySessionId(),
     })]);
     const refused: StartResult = { kind: "refused", refusal: refusalOf(answer) };
+    if (!answer || answer.status >= 500) keep({ ...attempt, projectId: null });
     if (!answer?.ok || !me) {
       if (apiErrorCode(answer?.body) === "attempt_used_up" && !attempt.unansweredProjectId) keep(newAttempt());
       return refused;

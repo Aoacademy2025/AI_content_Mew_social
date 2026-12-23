@@ -11,13 +11,14 @@ import tailwindcss from "@tailwindcss/postcss";
 const STUBS: Record<string, string> = {
   "next/link": `import React from "react"; export default React.forwardRef(function Link({prefetch,...p},ref){return <a ref={ref} {...p} onClick={(e)=>{p.onClick?.(e);if(!e.defaultPrevented&&p.target!=="_blank"){e.preventDefault();window.__go(p.href)}}}/>})`,
   "next/navigation": `import {useSyncExternalStore} from "react"; const ls=new Set(); if(typeof window!=="undefined")window.__go=(href)=>{history.pushState(null,"",href);ls.forEach(l=>l())}; export const usePathname=()=>useSyncExternalStore(l=>{ls.add(l);return()=>ls.delete(l)},()=>location.pathname,()=>window.location.pathname); const router={push:(h)=>window.__go(h),prefetch(){}}; export const useRouter=()=>router; export const useSearchParams=()=>new URLSearchParams();`,
-  "next/font/google": `const face=(name)=>()=>({variable:"font-"+name}); export const Anuphan=face("anuphan"); export const Mitr=face("mitr"); export const Kanit=face("kanit");`,
+  "next/font/google": `const face=(name)=>()=>({variable:"face-"+name}); export const Anuphan=face("anuphan"); export const Mitr=face("mitr"); export const Kanit=face("kanit");`,
   "@clerk/nextjs": `export const getToken=async()=>null; export const useClerk=()=>({signOut(){window.__signedOut=true}})`,
   "@/lib/client-telemetry": `export const trackEvent=(name,o)=>(window.__events??=[]).push([name,o?.properties]); export const getTelemetrySessionId=()=>"session-1"`,
 };
 
-/** `entry` is a module (tsx) that makes a constant `tree`, the page as the server renders it. */
-export async function bundleStudio(entry: string): Promise<{ appJs: string; appCss: string }> {
+/** `entry` is a module (tsx) that makes a constant `tree`, the page as the server renders it. `more` are stubs for this check only. */
+export async function bundleStudio(entry: string, more: Record<string, string> = {}): Promise<{ appJs: string; appCss: string }> {
+  const stubs = { ...STUBS, ...more };
   const [bundle, css] = await Promise.all([
     build({
       stdin: {
@@ -36,8 +37,8 @@ if (document.getElementById("root").childElementCount) {
       tsconfig: "tsconfig.json",
       define: { "process.env": "{}", "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_AI_TEMPLATE_STORE": '"1"' },
       plugins: [{ name: "stubs", setup(b) {
-        b.onResolve({ filter: /.*/ }, (args) => args.path in STUBS ? { path: args.path, namespace: "stub" } : undefined);
-        b.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ loader: "tsx", resolveDir: process.cwd(), contents: STUBS[args.path] }));
+        b.onResolve({ filter: /.*/ }, (args) => args.path in stubs ? { path: args.path, namespace: "stub" } : undefined);
+        b.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ loader: "tsx", resolveDir: process.cwd(), contents: stubs[args.path] }));
       } }],
     }),
     postcss([tailwindcss()]).process(readFileSync("src/app/globals.css", "utf8"), { from: "src/app/globals.css" }),
@@ -46,7 +47,7 @@ if (document.getElementById("root").childElementCount) {
   return {
     appJs: output(".js"),
     appCss: `${css.css}\n${output(".css")}
-.font-anuphan{--font-anuphan:"Anuphan"}.font-mitr{--font-pk-title:"Mitr"}.font-kanit{--font-pk-cut:"Kanit"}`,
+.face-anuphan{--font-anuphan:"Anuphan"}.face-mitr{--font-pk-title:"Mitr"}.face-kanit{--font-pk-cut:"Kanit"}`,
   };
 }
 

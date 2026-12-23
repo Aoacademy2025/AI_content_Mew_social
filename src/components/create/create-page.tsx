@@ -34,7 +34,7 @@ import { newAttempt, startClip, startedClip, type Attempt, type ClipRequest } fr
 import { Box, TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 
-/** The letters of the cost line that fit beside each other on a phone. */
+/** So many letters of the cost line fit on one line of a phone, and on two of a computer. */
 const ONE_LINE = 44;
 const drawnWord = { __html: HEADLINE_WORD };
 
@@ -150,6 +150,8 @@ export default function CreatePage() {
   const opened = useRef(false);
   const engaged = useRef(false);
   const attempt = useRef<Attempt | null>(null);
+  /** Set at once by a press: a second one can come before the page is drawn again. */
+  const busy = useRef(false);
   /** How often in a row the server counted other minutes than this page. */
   const countChanged = useRef(0);
   const touched = useRef<HTMLElement | null>(null);
@@ -280,7 +282,8 @@ export default function CreatePage() {
   // ── The press ────────────────────────────────────────────────────────────
 
   async function start(request: ClipRequest, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
-    if (!data || !attempt.current) return;
+    if (!data || !attempt.current || busy.current) return;
+    busy.current = true;
     setQuestion(null);
     setRefusal(null);
     setPressed(true);
@@ -306,6 +309,7 @@ export default function CreatePage() {
     if (result.kind === "started") return open(me ?? {}, result);
     if (!alive.current) return;
     if (result.kind === "costs_more") {
+      busy.current = false;
       setPressed(false);
       return setQuestion(result.count);
     }
@@ -319,6 +323,7 @@ export default function CreatePage() {
       countChanged.current = 0;
       setRefusal(result.refusal);
     }
+    busy.current = false;
     setPressed(false);
   }
 
@@ -356,7 +361,7 @@ export default function CreatePage() {
           data-state={state}
           data-press={line.press}
           data-pressed={pressed || undefined}
-          data-two-lines={line.bold.length + line.rest.length > ONE_LINE || undefined}
+          data-long={line.bold.length + line.rest.length > ONE_LINE || undefined}
           aria-busy={state === "loading"}
         >
           <Ground tile={tile} from={touched} stamp={stamp} playing={playing} />

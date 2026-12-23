@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { CreateReceipt } from "@/lib/create-page";
 import "./credit-question.css";
 import { GoButton, Lettering } from "./kit";
@@ -19,7 +19,8 @@ export function CreditQuestion({ count, balance, onAgree, onStock, onPlans, onBa
   onBack: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Closed while it is still on the page: only then the focus goes back to where it was.
+  useLayoutEffect(() => {
     const node = dialog.current;
     node?.showModal();
     return () => node?.close();

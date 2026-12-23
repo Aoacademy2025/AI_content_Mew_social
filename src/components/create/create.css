@@ -149,7 +149,7 @@
 /* The button, the only big piece of the second colour, and what the clip costs */
 .cr-launch .cr-go { position: absolute; z-index: 15; left: calc(674 * var(--u) + var(--e)); top: calc(664 * var(--u)); width: calc(333 * var(--u)); height: calc(124 * var(--u)); }
 .cr .cr-go .pk-go { display: flex; width: 100%; height: 100%; min-height: 0; padding: calc(12 * var(--u)) 0 0 calc(18 * var(--u)); font-size: calc(47 * var(--u)); }
-.cr .cr-cost { position: absolute; z-index: 15; left: calc(674 * var(--u) + var(--e)); top: calc(815 * var(--u)); max-width: max(340px, 400 * var(--u)); margin: 0; padding: .25em .8em .3em; font-size: max(16px, 16 * var(--u)); line-height: 1.5; font-weight: 600; --cp: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); }
+.cr .cr-cost { position: absolute; z-index: 15; left: calc(674 * var(--u) + var(--e)); top: calc(815 * var(--u)); max-width: max(290px, 304 * var(--u)); margin: 0; padding: .25em .8em .3em; font-size: max(16px, 16 * var(--u)); line-height: 1.5; font-weight: 600; --cp: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); }
 .cr-cost b { display: block; font-weight: 700; }
 .cr-cost span { display: block; text-wrap: balance; }
 .cr-no.last { position: absolute; z-index: 17; pointer-events: none; left: calc(674 * var(--u) + var(--e) - .5em); top: calc(664 * var(--u) - .55em); width: 2em; height: 2em; font-size: max(17px, 21 * var(--u)); outline: 3px solid var(--pk-paper); }
@@ -157,10 +157,10 @@
 @media (min-width: 761px) {
   /* a turquoise thing stands on a turquoise button: the ink line keeps them two things */
   .cr-go .fc { stroke: var(--pk-ink); stroke-width: max(3px, 4 * var(--u)); stroke-linejoin: round; vector-effect: non-scaling-stroke; paint-order: stroke; }
-  /* three lines about the plan: the button gives them the room */
-  .cr-stage[data-state=ended] .cr-go { height: calc(103 * var(--u)); }
-  .cr .cr-stage[data-state=ended] .cr-go .pk-go { font-size: calc(43 * var(--u)); }
-  .cr .cr-stage[data-state=ended] .cr-cost { top: calc(792 * var(--u)); line-height: 1.42; }
+  /* three lines instead of two: the button gives them the room */
+  .cr-stage[data-long] .cr-go { height: calc(103 * var(--u)); }
+  .cr .cr-stage[data-long] .cr-go .pk-go { font-size: calc(43 * var(--u)); }
+  .cr .cr-stage[data-long] .cr-cost { top: calc(792 * var(--u)); line-height: 1.42; }
 }
 /* pressed: the page holds still, only the button speaks */
 .cr-stage[data-pressed] { cursor: progress; }
@@ -196,6 +196,10 @@
     .cr-wall { top: calc(382 * var(--u)); }
     .cr .cr-slab { top: calc(590 * var(--u)); height: calc(284 * var(--u)); }
   }
+  @container create (max-height: 660px) {
+    .cr-stage[data-long] .cr-go { height: calc(90 * var(--u)); }
+    .cr .cr-stage[data-long] .cr-cost { top: calc(774 * var(--u)); }
+  }
   /* a low window: the big things get small, so the row, the script and the button stand on one screen */
   @container create (max-height: 599px) {
     .cr-stage { --low: calc(778 * var(--u)); }
@@ -210,9 +214,11 @@
     .cr-pile { width: calc(350 * var(--u)); }
     .cr .cr-thing { display: none; }
     /* the button and the cost line stand where there is room for them, and stick to the lower edge where there is not */
-    .cr-launch { --go: 504; position: sticky; bottom: 6px; z-index: 15; width: max(340px, 400 * var(--u)); margin: calc(var(--go) * var(--u)) 0 0 calc(674 * var(--u) + var(--e)); }
+    .cr-box { --go: 504; }
+    .cr-box::before { content: ""; flex: none; height: calc(var(--go) * var(--u)); }
+    .cr-launch { position: sticky; bottom: 6px; z-index: 15; margin-left: calc(674 * var(--u) + var(--e)); }
     .cr-launch .cr-go { position: relative; left: 0; top: 0; }
-    .cr .cr-cost, .cr .cr-stage[data-state=ended] .cr-cost { position: relative; left: 0; top: 0; width: max-content; margin-top: calc(16 * var(--u)); }
+    .cr .cr-cost, .cr .cr-stage[data-long] .cr-cost { position: relative; left: 0; top: 0; width: max-content; margin-top: calc(16 * var(--u)); }
     .cr-no.last { left: -.5em; top: -.55em; }
   }
   @container create (max-height: 439px) {
@@ -221,7 +227,7 @@
     .cr-step { top: calc(84 * var(--u)); }
     .cr-wall { top: calc(144 * var(--u)); }
     .cr .cr-slab { top: calc(352 * var(--u)); }
-    .cr-launch { --go: 362; }
+    .cr-box { --go: 362; }
     .cr-pile { width: calc(270 * var(--u)); }
   }
 }
@@ -299,11 +305,11 @@
   .cr .cr-cost { position: static; max-width: none; margin-top: 9px; padding: 0; line-height: 24px; text-align: center; }
   .cr .cr-cost::before, .cr .cr-cost::after { display: none; }
   .cr-cost b, .cr-cost span { display: inline-block; }
-  .cr-no.last { z-index: 1; left: -8px; top: -20px; width: 32px; height: 32px; font-size: 17px; }
+  .cr-no.last { left: -8px; top: -20px; width: 32px; height: 32px; font-size: 17px; }
   /* two lines instead of one: the button gets a little lower, the script keeps its lines */
-  .cr-stage[data-two-lines] .cr-launch { --go: 47px; }
-  .cr .cr-stage[data-two-lines] .cr-go .pk-go { font-size: 27px; }
-  .cr .cr-stage[data-two-lines] .cr-cost { margin-top: 7px; line-height: 23px; }
+  .cr-stage[data-long] .cr-launch { --go: 47px; }
+  .cr .cr-stage[data-long] .cr-go .pk-go { font-size: 27px; }
+  .cr .cr-stage[data-long] .cr-cost { margin-top: 7px; line-height: 23px; }
 
   /* the page does not fit: the button lies over what scrolls under it */
   @container create (max-height: 639px) { .cr-launch { background: var(--pk-red); box-shadow: 0 0 0 9px var(--pk-red); } }
@@ -329,8 +335,8 @@
     .cr-write textarea { padding-top: 4px; line-height: 1.5; }
     .cr-launch { --go: 62px; margin: 12px 10px calc(var(--foot) + 4px) 16px; }
     .cr .cr-cost { margin-top: 12px; }
-    .cr-stage[data-two-lines] .cr-launch { --go: 52px; margin-bottom: calc(var(--foot) + 2px); }
-    .cr .cr-stage[data-two-lines] .cr-go .pk-go { font-size: 30px; }
+    .cr-stage[data-long] .cr-launch { --go: 52px; margin-bottom: calc(var(--foot) + 2px); }
+    .cr .cr-stage[data-long] .cr-go .pk-go { font-size: 30px; }
 
     /* what comes out of the clip: mirrored, small, on the top edge of the panel. every clip has its own thing for that place */
     .cr .cr-thing { display: block; right: auto; bottom: auto; left: var(--lx); top: calc(var(--shelf) + var(--ly, 4px)); width: calc(var(--lw) + var(--g)); transform: translateY(-100%); scale: -1 1; translate: none; --px: 2.4%; --fx: 60%; }
@@ -349,7 +355,13 @@
 }
 /* a narrow phone */
 @media (max-width: 384px) { .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; } }
-@media (max-width: 374px) { .cr-brand, .cr-brand.has { left: calc(var(--W) - 75px); width: 56px; } }
+@media (max-width: 374px) {
+  .cr-brand, .cr-brand.has { left: calc(var(--W) - 75px); width: 56px; }
+  .cr-row { gap: 0; }
+  .cr-vo { padding: 0 6px 0 9px; }
+  .cr-more { padding: 0 0 0 9px; }
+  .cr .cr-cost { margin-inline: -10px -4px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .cr :is(*, *::before, *::after) { animation: none !important; transition: none !important; }
