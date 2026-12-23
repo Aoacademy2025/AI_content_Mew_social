@@ -434,6 +434,11 @@ function state(name: string, options: Options, expected: { button: string; cost:
     for (const [width, height] of SIZES) {
       await page.setViewport({ width, height });
       await fits(page, `${name} at ${width}x${height}`);
+      // Only in a row that scrolls out of the window may a name wait.
+      const waiting = await page.$$eval(".cr-wall:not([aria-hidden])", (walls) => walls.filter((wall) => getComputedStyle(wall).overflowX === "visible")
+        .flatMap((wall) => [...wall.querySelectorAll(".n")].filter((node) => getComputedStyle(node).visibility === "hidden").map((node) => node.textContent)));
+      assert.deepEqual(waiting, [], `${name} at ${width}x${height}: names that are not shown`);
+      if (width === 390 && height === 844 && name === "ready") assert.equal(await page.$eval(".cr-wall", (wall) => getComputedStyle(wall).overflowX), "visible", "a tall phone shows all clips at once");
       if (width === 390 && height === 844) await picture(page, name);
       else if (width !== 1440 && process.env.CREATE_SHOTS) await picture(page, name);
     }

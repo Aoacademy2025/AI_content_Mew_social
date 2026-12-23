@@ -37,7 +37,8 @@ function useWholeNames(chosenId: string | null) {
     if (!wall) return;
     const fit = () => {
       const phone = window.innerWidth <= 760;
-      const row = wall.getBoundingClientRect().left;
+      // A tall phone shows all prints at once: nothing cuts them on the left.
+      const row = getComputedStyle(wall).overflowX === "visible" ? 0 : wall.getBoundingClientRect().left;
       for (const pick of wall.querySelectorAll<HTMLElement>(".cr-pick")) {
         const name = pick.querySelector<HTMLElement>(".n");
         if (!name) continue;
