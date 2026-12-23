@@ -123,6 +123,8 @@ async function main() {
       ["unknown voice", requestOf("unboxing", { voice: "Nobody" })],
       ["voice of another engine", requestOf("unboxing", { voice: { engine: "elevenlabs", id: "x" } })],
       ["project is a number", requestOf("unboxing", { projectId: 7 })],
+      ["project of 121 characters", requestOf("unboxing", { projectId: "a".repeat(121) })],
+      ["project with half a character", requestOf("unboxing", { projectId: "create_\ud83d" })],
       ["adjust is a list", adjust([])], ["adjust is null", adjust(null)],
       ["unknown pictures", adjust({ pictures: "kie-image" })],
       ["0 pictures", adjust({ pictureCount: 0 })], ["61 pictures", adjust({ pictureCount: 61 })],
@@ -133,6 +135,8 @@ async function main() {
       ["unknown kind of music", adjust({ music: { kind: "stranger", filename: "calm.mp3" } })],
       ["music without a file", adjust({ music: { kind: "system", filename: "" } })],
       ["music with a path", adjust({ music: { kind: "system", filename: "../../../etc/passwd" } })],
+      ["music with half a character", adjust({ music: { kind: "system", filename: "calm\udcdd.mp3" } })],
+      ["own music with half a character", adjust({ music: { kind: "user", filename: "\ud83dcalm.mp3" } })],
       ["music that is not there", adjust({ music: { kind: "system", filename: "gone.mp3" } })],
     ];
     for (const [name, request] of refused) {
@@ -364,7 +368,7 @@ async function main() {
       ["one with a clip", await make({ latestVideoId: "video" })],
       ["one that was put away", await make({ status: "archived" })],
       ["one that is being made", running], ["one that waits", waiting], ["one that is done", done],
-      ["unknown", "nothing"], ["empty", ""],
+      ["unknown", "nothing"], ["empty", ""], ["as long as it may be", "a".repeat(120)], ["with a whole emoji", "create_\u{1f4dd}"],
     ];
     for (const [name, projectId] of cases) {
       const before = projectId ? await prisma.editorProject.findUnique({ where: { id: projectId } }) : null;

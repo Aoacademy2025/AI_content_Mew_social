@@ -456,7 +456,10 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
 // ── POST /api/create-page/prepare: the request ─────────────────────────────
 
 const MAX_SCRIPT_CHARS = 20_000;
+const MAX_PROJECT_ID_CHARS = 120;
 const CREATE_TARGETS = ["job", "editor", "upload"] as const;
+/** Half of a character pair: the database refuses it, with an error instead of an answer. */
+const HALF_A_CHARACTER = /\p{Surrogate}/u;
 
 export type CreatePrepareRequest = {
   attemptId: string;
@@ -484,7 +487,8 @@ function parseMusic(value: unknown): CreateAdjust["music"] {
   if (value === null) return null;
   const music = asObject(value);
   if (!music || (music.kind !== "system" && music.kind !== "user")) throw invalidRequest("music");
-  if (typeof music.filename !== "string" || !music.filename || music.filename.length > 255) throw invalidRequest("music");
+  if (typeof music.filename !== "string" || !music.filename || music.filename.length > 255
+    || HALF_A_CHARACTER.test(music.filename)) throw invalidRequest("music");
   return { kind: music.kind, filename: music.filename };
 }
 
@@ -538,7 +542,10 @@ export function parsePrepareRequest(value: unknown): { attemptId: string; lookup
   if (body.voice !== undefined && body.voice !== "account" && !GEMINI_VOICES.some((voice) => voice.id === body.voice)) {
     throw invalidRequest("voice");
   }
-  if (body.projectId !== undefined && typeof body.projectId !== "string") throw invalidRequest("project");
+  const projectId = body.projectId;
+  if (projectId !== undefined && (
+    typeof projectId !== "string" || projectId.length > MAX_PROJECT_ID_CHARS || HALF_A_CHARACTER.test(projectId)
+  )) throw invalidRequest("project");
   return {
     lookupOnly: false,
     attemptId,
@@ -548,7 +555,7 @@ export function parsePrepareRequest(value: unknown): { attemptId: string; lookup
     scriptFromAi: body.scriptFromAi === true,
     voice: body.voice as string | undefined,
     adjust: parseAdjust(body.adjust),
-    projectId: body.projectId,
+    projectId,
     telemetrySession: body.telemetrySession,
   };
 }
