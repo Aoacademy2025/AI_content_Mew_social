@@ -105,6 +105,9 @@ export async function retryClip(input: {
   const started = answer?.ok ? (answer.body as { jobId?: unknown } | null)?.jobId : null;
   if (typeof started === "string" && started) return { kind: "started", jobId: started, projectId, notices: [] };
   // The key is taken by a request with other contents: an earlier press did start a clip.
-  if (answer && apiErrorCode(answer.body) === "idempotency_conflict") return await startedClip(attempt) ?? nothing();
+  if (answer && apiErrorCode(answer.body) === "idempotency_conflict") {
+    const earlier = await startedClip(attempt);
+    return earlier?.kind === "started" ? earlier : nothing();
+  }
   return nothing(refusalOf(answer));
 }

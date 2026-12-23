@@ -591,7 +591,7 @@ check("a question to stop that has no answer: it says so, and can be asked again
 });
 
 check("too late to stop, and it is finished: the page shows that", async () => {
-  const { page, world, close } = await open({ still: true, deletes: ["just finished"], netErrors: true });
+  const { page, close } = await open({ still: true, deletes: ["just finished"], netErrors: true });
   await named(page);
   await click(page, "ยกเลิก");
   await click(page, "หยุดเลย");
