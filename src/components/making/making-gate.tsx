@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { lazy, Suspense, useEffect } from "react";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
+import { onLeaving } from "@/lib/leaving";
 import { useStudioLook, useStudioLookSettled } from "@/lib/use-studio-look";
 import { editorHref } from "./editor-href";
 
@@ -14,13 +15,17 @@ function ToEditor({ jobId }: { jobId: string }) {
   const router = useRouter();
   useEffect(() => {
     const leaving = new AbortController();
+    const forget = onLeaving(() => leaving.abort());
     void authenticatedFetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, { signal: leaving.signal })
       .then((response) => response.ok ? response.json() : null)
       .catch(() => null)
       .then((job: { projectId?: string | null } | null) => {
         if (!leaving.signal.aborted) router.replace(editorHref(job?.projectId));
       });
-    return () => leaving.abort();
+    return () => {
+      forget();
+      leaving.abort();
+    };
   }, [jobId, router]);
   return null;
 }
