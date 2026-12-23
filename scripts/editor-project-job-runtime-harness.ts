@@ -470,6 +470,8 @@ function mountEditorShell(input: {
   resumeExportEditSnapshot?: () => void;
   creditsLive?: boolean;
   resetJob?: () => void;
+  /** What the `usePendingEditDraft` stub returns (default: no draft, nothing to save). */
+  pendingEditDraft?: Record<string, unknown>;
 }) {
   const markers = new Map<string, { displayName: string }>();
   const marker = (name: string) => {
@@ -586,7 +588,9 @@ function mountEditorShell(input: {
     // fetch itself (that's `scripts/verify-editor-pending-draft.ts`'s job) — the default "no
     // draft" posture here matches every test's fixtures, which predate this feature.
     if (specifier === "./usePendingEditDraft") {
-      return { usePendingEditDraft: () => ({ pendingEdit: null, reloadPendingEdit: async () => null }) };
+      return {
+        usePendingEditDraft: () => input.pendingEditDraft ?? ({ pendingEdit: null, reloadPendingEdit: async () => null }),
+      };
     }
     if (specifier === "./Step1Script") return { Step1Script: marker("Step1Script") };
     if (specifier === "./Step2Elements") return { Step2Elements: marker("Step2Elements") };
@@ -819,6 +823,102 @@ export async function verifyPostExportEditStateResume(): Promise<void> {
 
   await failedExportReturnsToLatestAdoptedBrollPreview(jobSource);
   await failedExportRecoverySurvivesProjectReopen(jobSource);
+}
+
+/** The Shell's part of saving subtitles on the server: which draft reaches the editor, when it is
+ *  read again, and the one save hint for project and subtitles. */
+export async function verifySubtitleSaveShellWiring(): Promise<void> {
+  const mount = (input: {
+    job: Record<string, unknown>;
+    pendingEdit: Record<string, unknown> | null;
+    saveStatus?: string;
+    subtitleSaveStatus?: string;
+  }) => {
+    const calls = { reload: 0, resumed: 0, projectRetry: 0, subtitleRetry: 0 };
+    const reloads: Array<() => void> = [];
+    const project = makeShellProject("subtitle-save-project", () => true);
+    Object.assign(project, {
+      activeJobId: "preview-job",
+      saveStatus: input.saveStatus ?? "idle",
+      retryProjectSave: () => { calls.projectRetry += 1; },
+    });
+    const reloadPendingEdit = () => {
+      calls.reload += 1;
+      return new Promise<null>((resolve) => { reloads.push(() => resolve(null)); });
+    };
+    const { runner, marker } = mountEditorShell({
+      getProject: () => project,
+      submit: async () => ({ ok: true }),
+      fetch: async () => ({ ok: true, json: async () => ({ projects: [] }) }),
+      navigations: [],
+      job: { projectId: project.projectId, progress: 100, ...input.job },
+      resumeExportEditSnapshot: () => { calls.resumed += 1; },
+      pendingEditDraft: {
+        pendingEdit: input.pendingEdit,
+        reloadPendingEdit,
+        subtitleSave: { retry: () => { calls.subtitleRetry += 1; } },
+        subtitleSaveStatus: input.subtitleSaveStatus ?? "idle",
+      },
+    });
+    const node = (name: string) => runtimeNodes(runner.current).find(({ type }) => (
+      type === marker(name) || (typeof type === "function" && type.name === name)
+    ));
+    return { runner, calls, reloads, project, node };
+  };
+  const draft = { revision: 3, baseJobId: "preview-job", draft: {} };
+  const exported = {
+    phase: "done", jobId: "export-job", jobType: "export",
+    output: { version: 2, videoUrl: "/api/videos/exported.mp4", sourceJobId: "preview-job", editSnapshot: {} },
+  };
+
+  const done = mount({ job: exported, pendingEdit: draft });
+  assert.equal(done.calls.reload, 1, "a finished export reads the draft again");
+  (done.node("ExportedView")?.props.onEditPreview as () => void)();
+  assert.deepEqual([done.calls.reload, done.calls.resumed], [2, 0], "a draft still held is checked before the editor opens");
+  done.reloads[1]!();
+  await settleShell(done.runner);
+  assert.equal(done.calls.resumed, 1, "the editor then opens");
+  (done.node("ExportedView")?.props.onEditPreview as () => void)();
+  done.project.projectId = "another-project";
+  done.runner.rerender();
+  done.reloads.at(-1)!();
+  await settleShell(done.runner);
+  assert.equal(done.calls.resumed, 1, "but not over another project opened meanwhile");
+  done.runner.unmount();
+
+  const failed = mount({ job: { phase: "failed", jobId: "export-job", jobType: "export", errorMessage: "x" }, pendingEdit: draft });
+  assert.equal(failed.calls.reload, 1, "a failed export reads the draft again too");
+  failed.runner.unmount();
+
+  const preview = { phase: "done", jobId: "preview-job", jobType: "create", output: { videoUrl: "/a.mp4", preview: { captions: [] } } };
+  for (const [name, pendingEdit, expected] of [
+    ["the draft of the render on screen reaches the editor", draft, draft],
+    ["the draft of an earlier render does not", { ...draft, baseJobId: "older-job" }, null],
+  ] as const) {
+    const open = mount({ job: preview, pendingEdit });
+    const editor = open.node("PostPhase") ?? open.node("PostPhaseMobile");
+    assert.ok(editor, "a finished preview opens the editor");
+    assert.equal(editor.props.pendingEdit, expected, name);
+    assert.equal(open.calls.reload, 0, "a preview does not count as a finished export");
+    open.runner.unmount();
+  }
+
+  for (const [saveStatus, subtitleSaveStatus, shown, retried] of [
+    ["idle", "idle", "idle", [0, 0]],
+    ["saved", "idle", "saved", [0, 0]],
+    ["idle", "saved", "saved", [0, 0]],
+    ["saved", "saving", "saving", [0, 0]],
+    ["saving", "error", "error", [0, 1]],
+    ["error", "saved", "error", [1, 0]],
+    ["error", "error", "error", [1, 1]],
+  ] as const) {
+    const topbar = mount({ job: preview, pendingEdit: null, saveStatus, subtitleSaveStatus });
+    const hint = topbar.node("SaveStatus");
+    assert.equal(hint?.props.status, shown, `project ${saveStatus} + subtitles ${subtitleSaveStatus}`);
+    (hint?.props.onRetry as () => void)();
+    assert.deepEqual([topbar.calls.projectRetry, topbar.calls.subtitleRetry], retried, "retry goes to whichever failed");
+    topbar.runner.unmount();
+  }
 }
 
 async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<void> {

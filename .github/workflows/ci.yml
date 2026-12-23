@@ -190,6 +190,9 @@ jobs:
       - name: Verify web Post phase loads the Pending Edit Draft + stale guard (ADR 0064, T8)
         run: npm run verify:editor-pending-draft
 
+      - name: Verify web subtitle edits are saved on the server (ADR 0064 amendment)
+        run: npm run verify:web-subtitle-server-save
+
       - name: Verify post-phase subtitle draft persistence, restore, and rebase guard (HERO-116)
         run: npm run verify:subtitle-draft-recovery
 
