@@ -137,6 +137,8 @@ export interface OpeningOutcomes {
   cohortStart: string;
   asOf: string;
   previewToExport24h: OutcomeMetric;
+  /** The same cohort minus the one account with the most misses (nobody, if there are none). */
+  previewToExport24hWithoutMostStuck: OutcomeMetric;
   creatorNewProject7d: OutcomeMetric;
 }
 
@@ -2735,9 +2737,17 @@ export function renderMarkdownReport(report: DailyClipQualityAuditReport): strin
   if (!outcomes) lines.push("- Preview to export in 24h / creator new distinct project in 7d: unknown (source unavailable).");
   else {
     lines.push(`- Cohort starts ${outcomes.cohortStart}; observed through ${outcomes.asOf}. Immature cohorts, team accounts and synthetic jobs excluded; first completion per project, one 7d anchor per creator.`);
-    for (const [label, metric] of [["Preview to export in 24h", outcomes.previewToExport24h], ["Creator new distinct project in 7d", outcomes.creatorNewProject7d]] as const) {
-      lines.push(`- **${label}**: ${metric.converted}/${metric.eligible} eligible (${fmtPct(metric.ratePct)}).`);
+    const outcomeLine = (label: string, metric: OutcomeMetric) =>
+      `- **${label}**: ${metric.converted}/${metric.eligible} eligible (${fmtPct(metric.ratePct)}).`;
+    lines.push(outcomeLine("Preview to export in 24h", outcomes.previewToExport24h));
+    const everyone = outcomes.previewToExport24h;
+    const rest = outcomes.previewToExport24hWithoutMostStuck;
+    const misses = everyone.eligible - everyone.converted;
+    if (misses > 0) {
+      const held = misses - (rest.eligible - rest.converted);
+      lines.push(`${outcomeLine("Preview to export in 24h, leaving out the one account with the most misses", rest)} That account holds ${held} of ${misses} misses (${Math.round(held / misses * 1000) / 10}%). A miss is a project not exported within 24h.`);
     }
+    lines.push(outcomeLine("Creator new distinct project in 7d", outcomes.creatorNewProject7d));
   }
   lines.push("");
 

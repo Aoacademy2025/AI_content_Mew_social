@@ -283,16 +283,26 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
       SELECT userId, projectId, export_ms,
         row_number() OVER (PARTITION BY userId ORDER BY export_ms, projectId) AS position
       FROM projects WHERE export_ms BETWEEN ${safeAsOfMs - 30 * 86400000} AND ${safeAsOfMs - 7 * 86400000}
+    ), previews AS (
+      SELECT userId, coalesce(export_ms BETWEEN preview_ms AND preview_ms + 86400000, 0) AS converted
+      FROM projects WHERE preview_ms BETWEEN ${safeAsOfMs - 30 * 86400000} AND ${safeAsOfMs - 86400000}
+    ), most_stuck AS (
+      SELECT userId FROM previews GROUP BY userId HAVING sum(converted) < count(*)
+      ORDER BY count(*) - sum(converted) DESC, count(*) DESC, userId LIMIT 1
     )
     SELECT json_object('outcome', 'previewToExport24h', 'eligible', count(*),
-      'converted', count(*) FILTER (WHERE export_ms BETWEEN preview_ms AND preview_ms + 86400000)) AS row_json
-    FROM projects WHERE preview_ms BETWEEN ${safeAsOfMs - 30 * 86400000} AND ${safeAsOfMs - 86400000}
+      'converted', count(*) FILTER (WHERE converted)) AS row_json
+    FROM previews
     UNION ALL
     SELECT json_object('outcome', 'creatorNewProject7d', 'eligible', count(*),
       'converted', count(*) FILTER (WHERE EXISTS (
         SELECT 1 FROM projects p WHERE p.userId = a.userId AND p.projectId <> a.projectId
           AND p.preview_ms > a.export_ms AND p.export_ms BETWEEN p.preview_ms AND a.export_ms + 604800000
-      ))) FROM anchors a WHERE position = 1;`,
+      ))) FROM anchors a WHERE position = 1
+    UNION ALL
+    SELECT json_object('outcome', 'previewToExport24hWithoutMostStuck', 'eligible', count(*),
+      'converted', count(*) FILTER (WHERE converted))
+    FROM previews WHERE userId NOT IN (SELECT userId FROM most_stuck);`,
     northStar: `SELECT json_object(
       'snapshotDate', snapshotDate,
       'activeRecurringPayers', activeRecurringPayers,
@@ -1069,10 +1079,11 @@ function parseOpeningOutcomes(rows: Record<string, unknown>[], asOfMs: number): 
     return { eligible, converted, ratePct: eligible > 0 ? Math.round(converted / eligible * 1000) / 10 : null };
   };
   const previewToExport24h = metric("previewToExport24h");
+  const previewToExport24hWithoutMostStuck = metric("previewToExport24hWithoutMostStuck");
   const creatorNewProject7d = metric("creatorNewProject7d");
-  return previewToExport24h && creatorNewProject7d ? {
+  return previewToExport24h && previewToExport24hWithoutMostStuck && creatorNewProject7d ? {
     cohortStart: new Date(asOfMs - 30 * 86400000).toISOString(), asOf: new Date(asOfMs).toISOString(),
-    previewToExport24h, creatorNewProject7d,
+    previewToExport24h, previewToExport24hWithoutMostStuck, creatorNewProject7d,
   } : null;
 }
 
