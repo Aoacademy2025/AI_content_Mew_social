@@ -232,6 +232,9 @@ export type CreatePageData = {
   resume: { projectId: string; script: string; tileId: CreateTile } | null;
 };
 
+/** What can change while the page is open. Every answer of `prepare` brings them, so a press never counts with old ones. */
+export type CreateNumbers = Pick<CreatePageData, "minutes" | "credits" | "aiImages">;
+
 /** `quota` = nothing left that can pay for a clip. `ended` = the trial is over and the account is on Free. */
 export function createPageState(facts: {
   minutesLeft: number;
@@ -244,6 +247,15 @@ export function createPageState(facts: {
   if (facts.minutesLeft <= 0 && !creditsCanPay) return "quota";
   if (facts.clips && facts.clips.left <= 0) return "quota";
   return facts.trialOverOnFree ? "ended" : "ready";
+}
+
+/** The page with the numbers of now. */
+export function withNumbers(data: CreatePageData, { minutes, credits, aiImages }: CreateNumbers): CreatePageData {
+  const state = createPageState({
+    minutesLeft: minutes.left, clips: data.clips, creditsLeft: credits?.left ?? null, minuteCreditRate: data.minuteCreditRate,
+    trialOverOnFree: data.state === "ended",
+  });
+  return { ...data, minutes, credits, aiImages, state };
 }
 
 // ── The numbers ────────────────────────────────────────────────────────────

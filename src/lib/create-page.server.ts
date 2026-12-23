@@ -26,6 +26,7 @@ import {
   type CreateAdjust,
   type CreateAiImages,
   type CreateExampleTile,
+  type CreateNumbers,
   type CreatePageData,
   type CreatePictures,
   type CreateTileData,
@@ -79,7 +80,7 @@ import {
 } from "@/lib/style-community.server";
 import type { MusicMood } from "@/lib/style-pack-catalog";
 import { parseTtsProvider } from "@/lib/tts-providers";
-import { checkClipQuota } from "@/lib/usage-limits";
+import { checkClipQuota, usageResetAt } from "@/lib/usage-limits";
 
 /**
  * The server side of the Create page (redesign step 3, ADR 0072): what the page needs, and the project of one
@@ -110,23 +111,24 @@ type Rights = {
   mixIsAlwaysRecommended: boolean;
 };
 
+async function readAiImages(user: User): Promise<CreateAiImages> {
+  const [heroImages, brandImages] = await Promise.all([resolveHeroAiImageAccess(user), resolveBrandVisualAccessByUserId(user)]);
+  // The jobs route opens AI pictures with either of the two. A trial only ever has its own eight.
+  return createAiImages({ ...heroImages, canUse: heroImages.canUse || brandImages.canUse }, STARTER_AI_IMAGE_ALLOWANCE_LIMIT);
+}
+
 async function readRights(user: User, now: Date): Promise<Rights> {
   const viewer = await resolveStyleCommunityViewerContext(user.id, now);
   if (!viewer) throw new CreatePageError(401, "unauthorized", "กรุณาเข้าสู่ระบบอีกครั้ง");
-  const [heroImages, brandImages, channel] = await Promise.all([
-    resolveHeroAiImageAccess(user),
-    resolveBrandVisualAccessByUserId(user),
+  const [aiImages, channel] = await Promise.all([
+    readAiImages(user),
     resolveBrandChannelInheritance({ userId: user.id, effectivePlan: viewer.effectivePlan }),
   ]);
   return {
     user,
     now,
     viewer,
-    // The jobs route opens AI pictures with either of the two. A trial only ever has its own eight.
-    aiImages: createAiImages(
-      { ...heroImages, canUse: heroImages.canUse || brandImages.canUse },
-      STARTER_AI_IMAGE_ALLOWANCE_LIMIT,
-    ),
+    aiImages,
     channel,
     voice: accountVoice(user, channel),
     mixIsAlwaysRecommended: user.role === "ADMIN" && isInternalAiTester(user),
@@ -341,7 +343,18 @@ async function lastTile(rights: Rights): Promise<CreateTileData | null> {
   };
 }
 
-// ── GET /api/create-page ───────────────────────────────────────────────────
+// ── The numbers of now ─────────────────────────────────────────────────────
+
+/** The limit of the plan, also when more was used than that (after a change of plan). */
+function minutesOf(limit: number, used: number): CreatePageData["minutes"] {
+  return { limit, left: Math.max(0, limit - used) };
+}
+
+/** Starts a new month first when one is due. */
+async function readMinutes(userId: string): Promise<CreatePageData["minutes"]> {
+  const window = await syncMinuteWindow(userId);
+  return minutesOf(window?.minutesLimit ?? 0, window?.minutesUsed ?? 0);
+}
 
 async function readCredits(userId: string): Promise<CreatePageData["credits"]> {
   if (process.env.CREDITS_LIVE !== "1") return null;
@@ -349,6 +362,33 @@ async function readCredits(userId: string): Promise<CreatePageData["credits"]> {
   const [balance, reserved] = await Promise.all([getBalance(userId), getReservedCredits(userId)]);
   return { left: balance.total, reserved };
 }
+
+/**
+ * The same numbers without writing anything. A month that is over counts as empty; the credits that a new month
+ * brings are not counted before they are there.
+ */
+async function peekNumbers(user: User): Promise<CreateNumbers> {
+  const now = new Date();
+  const [{ minutesLimit, minutesUsed, usagePeriodStartedAt }, balance, gifts, reserved, aiImages] = await Promise.all([
+    prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { minutesLimit: true, minutesUsed: true, usagePeriodStartedAt: true } }),
+    prisma.creditBalance.findUnique({ where: { userId: user.id }, select: { granted: true, purchased: true } }),
+    prisma.promotionalCreditGrant.aggregate({
+      where: { userId: user.id, expiresAt: { gt: now }, remainingAmount: { gt: 0 } }, _sum: { remainingAmount: true },
+    }),
+    getReservedCredits(user.id),
+    readAiImages(user),
+  ]);
+  const monthIsOver = !usagePeriodStartedAt || usageResetAt(usagePeriodStartedAt) <= now;
+  return {
+    minutes: minutesOf(minutesLimit, monthIsOver ? 0 : minutesUsed),
+    credits: process.env.CREDITS_LIVE === "1"
+      ? { left: (balance?.granted ?? 0) + (balance?.purchased ?? 0) + (gifts._sum.remainingAmount ?? 0), reserved }
+      : null,
+    aiImages,
+  };
+}
+
+// ── GET /api/create-page ───────────────────────────────────────────────────
 
 async function readScriptHelp(user: User, now: Date): Promise<CreatePageData["scriptHelp"]> {
   const access = await resolveHeroScriptAccess(user, now);
@@ -393,10 +433,10 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
   const now = new Date();
   const rights = await readRights(user, now);
   const { viewer } = rights;
-  const [examples, last, minuteWindow, clipQuota, credits, scriptHelp, firstClip, resume] = await Promise.all([
+  const [examples, last, minutes, clipQuota, credits, scriptHelp, firstClip, resume] = await Promise.all([
     exampleTiles(rights),
     lastTile(rights),
-    syncMinuteWindow(user.id),
+    readMinutes(user.id),
     process.env.MINUTE_QUOTA === "1" ? null : checkClipQuota(user.id),
     readCredits(user.id),
     readScriptHelp(user, now),
@@ -405,9 +445,6 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
   ]);
   const tiles = last ? [last, ...examples] : examples;
   const clips = clipQuota && { limit: clipQuota.usageLimit, left: Math.max(0, clipQuota.usageLimit - clipQuota.usageCount) };
-  // The limit of the plan, also when more was used than that (after a change of plan).
-  const minuteLimit = minuteWindow?.minutesLimit ?? 0;
-  const minutes = { limit: minuteLimit, left: Math.max(0, minuteLimit - (minuteWindow?.minutesUsed ?? 0)) };
   const minuteCreditRate = creditCostFor("minute");
   const { postTrialFree } = resolveCreditBalanceEntitlementMeta({
     rawPlan: user.plan,
@@ -874,18 +911,20 @@ function isLostRace(error: unknown): boolean {
     || (error as { code?: unknown })?.code === "P2002";
 }
 
-export type CreatePrepareAnswer =
+/** Always with the numbers of now: the page counts with them before it asks for a job. */
+export type CreatePrepareAnswer = CreateNumbers & (
   | { projectId: string; draft: Draft; notices: string[]; hasPersistedVisualPin: boolean }
-  /** This attempt already started a clip. */
+  /** The clip this attempt already started. Nothing was written. */
   | { projectId: string | null; jobId: string }
-  /** The answer to `lookupOnly`. */
-  | { jobId: string | null };
+  /** The answer to `lookupOnly` when none has started. */
+  | { projectId: null; jobId: null }
+);
 
 export async function prepareCreateProject(user: User, body: unknown): Promise<CreatePrepareAnswer> {
   const request = parsePrepareRequest(body);
   const started = await jobOfAttempt(prisma, user.id, request.attemptId);
-  if (request.lookupOnly) return { jobId: started?.id ?? null };
-  if (started) return { projectId: started.projectId, jobId: started.id };
+  if (started) return { projectId: started.projectId, jobId: started.id, ...await peekNumbers(user) };
+  if (request.lookupOnly) return { projectId: null, jobId: null, ...await peekNumbers(user) };
 
   const rights = await readRights(user, new Date());
   if (request.target === "upload" && requiresFirstClipScript(await resolveFirstClipPath(user))) {
@@ -900,7 +939,7 @@ export async function prepareCreateProject(user: User, body: unknown): Promise<C
       if (attempt >= 3 || !isLostRace(error)) throw error;
       continue;
     }
-    if ("jobId" in stored) return stored;
+    if ("jobId" in stored) return { ...stored, ...await peekNumbers(user) };
     if (stored.created && request.tileId !== "last") {
       await recordStyleApplied({
         userId: user.id,
@@ -909,7 +948,11 @@ export async function prepareCreateProject(user: User, body: unknown): Promise<C
         telemetrySession: request.telemetrySession,
       });
     }
+    const [minutes, credits] = await Promise.all([readMinutes(user.id), readCredits(user.id)]);
     return {
+      minutes,
+      credits,
+      aiImages: rights.aiImages,
       projectId: stored.projectId,
       draft: project.draft,
       notices: project.notices,

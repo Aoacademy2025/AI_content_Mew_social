@@ -11,6 +11,7 @@ import { trackEvent } from "@/lib/client-telemetry";
 import {
   createLine,
   createReceipt,
+  withNumbers,
   type CreatePageData,
   type CreateReceipt,
   type CreateRefusal,
@@ -298,6 +299,7 @@ export default function CreatePage() {
     });
     const result = await startClip({
       attempt: attempt.current,
+      accountId: me?.id ?? null,
       request,
       data,
       agreed,
@@ -305,9 +307,11 @@ export default function CreatePage() {
         attempt.current = now;
         if (me?.id) keepAttempt(me.id, now);
       },
+      learn: (numbers) => setData((now) => now && withNumbers(now, numbers)),
     });
     if (result.kind === "started") return open(me ?? {}, result);
     if (!alive.current) return;
+    if (result.kind === "other_account") return window.location.reload();
     if (result.kind === "costs_more") {
       busy.current = false;
       setPressed(false);
@@ -332,7 +336,8 @@ export default function CreatePage() {
     if (!data || !tile) return;
     const request = requestOf(next, tile);
     // The same request once more: it was agreed to before it was sent the first time.
-    if (attempt.current?.sent?.request === JSON.stringify(request)) return void start(request, { minutes: 0, credits: 0 }, null);
+    const { sent } = attempt.current ?? {};
+    if (sent?.request === JSON.stringify(request)) return void start(request, { minutes: 0, credits: sent.credits }, null);
     const count = createReceipt({ data, tile, script: next.script, adjust: next.adjust });
     if (data.credits && count.receipt.totalEstimatedCredits > 0) return setQuestion(count);
     void start(request, { minutes: count.receipt.estMinutes, credits: count.receipt.totalEstimatedCredits }, count);
