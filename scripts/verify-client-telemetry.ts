@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { getTelemetrySessionId, trackEvent, trackEventsBatch } from "../src/lib/client-telemetry";
+import { getTelemetrySessionId, telemetryPath, trackEvent, trackEventsBatch } from "../src/lib/client-telemetry";
 
 // HERO-86: storage access can throw at the getter, before getItem/setItem run.
 const saved = new Map(["window", "navigator", "fetch"].map((key) => [
@@ -44,6 +44,22 @@ async function main() {
         checks++;
       }
     }
+
+    // The address of a waiting page holds the id of a clip: every event is counted for the page, not for the clip.
+    browser(() => null, "/making/a-clip");
+    for (const send of [
+      () => trackEvent("making_viewed"), () => trackEvent("page_viewed", { path: "/making/a-clip" }),
+      () => trackEventsBatch([{ name: "web_vital", options: { path: "/making/a-clip" } }]),
+      () => trackEvent("frontend_error", { properties: { path: "/making/a-clip" } }),
+    ]) {
+      send();
+      const text = await payloads.pop()!.text();
+      const payload = JSON.parse(text);
+      assert.equal((payload.events?.[0] ?? payload).path, "/making");
+      assert.ok(!text.includes("a-clip"), "no id in the event");
+      checks++;
+    }
+    assert.deepEqual(["/making/a-clip", "/making", "/videos/a", "/video-editor"].map(telemetryPath), ["/making", "/making", "/videos/a", "/video-editor"]);
 
     const values = new Map<string, string>();
     let writes = 0;

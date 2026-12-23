@@ -78,18 +78,24 @@ export function sanitizeClientTelemetryProperties(properties?: Record<string, un
   return cleanValue(properties) as Record<string, unknown>;
 }
 
+/** The address as it is counted: a waiting page has the id of a clip in it, and every clip is the same page. */
+export function telemetryPath(path: string): string {
+  return path.startsWith("/making/") ? "/making" : path;
+}
+
 function buildClientTelemetryPayload(name: string, options: TelemetryOptions = {}) {
+  const where = options.properties?.path;
   return {
     sessionId: getTelemetrySessionId(),
     name,
     category: options.category ?? "product",
     source: "client",
-    path: options.path ?? window.location.pathname,
+    path: telemetryPath(options.path ?? window.location.pathname),
     step: options.step,
     status: options.status,
     durationMs: Number.isFinite(options.durationMs) ? Math.max(0, Math.round(options.durationMs ?? 0)) : undefined,
     value: Number.isFinite(options.value) ? options.value : undefined,
-    properties: sanitizeClientTelemetryProperties(options.properties),
+    properties: sanitizeClientTelemetryProperties(typeof where === "string" ? { ...options.properties, path: telemetryPath(where) } : options.properties),
   };
 }
 
