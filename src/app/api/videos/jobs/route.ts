@@ -104,6 +104,7 @@ import {
   resolveBrandVisualRenderAccess,
 } from "@/lib/brand-visual-job-acceptance.server";
 import { ensureFirstClipProjectSpine, resolveFirstClipPath } from "@/lib/first-clip-path.server";
+import { canSeeNewLook } from "@/lib/studio-look.server";
 import { requiresFirstClipScript } from "@/lib/first-clip-path";
 import { resolveManagedStockAccess } from "@/lib/managed-stock.server";
 import { isReservedMcpChainIdempotencyKey } from "@/lib/mcp/chain-key";
@@ -150,6 +151,8 @@ type Body = {
   brollRegionPreference?: unknown; brollVisualStyle?: unknown; sceneContentPolicy?: unknown;
   subtitleMode?: unknown; subtitlePosition?: unknown; idempotencyKey?: unknown; projectId?: unknown;
   confirmedMeteredMinutes?: unknown;
+  // "create" = the project was made on the Create page (ADR 0072); any other value counts as missing
+  startedFrom?: unknown;
   // Phase 2 free per-window re-render (mode: "broll-rerender")
   sourceJobId?: unknown; windowEdits?: unknown; brollTransition?: unknown;
   // Wave 1 backlog: TTS pace / length target, presenter tighten, presenter punch-in zoom
@@ -420,6 +423,10 @@ export async function POST(req: Request) {
       : null;
     const firstClip = await resolveFirstClipPath({ id: user.id, email: user.email, role: user.role });
     const onFirstClipPath = firstClip.onPath;
+    // The Create page lets the person choose an example with its own look and picture source, so its first
+    // clip keeps both (ADR 0072). This is a wish, not a right: every check on plan, trial and AI pictures
+    // below still applies, and the reservation in the database has the last word on a trial's eight pictures.
+    const startedFromCreate = body.startedFrom === "create" && canSeeNewLook(user);
     if (onFirstClipPath && !projectId) {
       return NextResponse.json(
         { error: "project_required", message: "คลิปแรกต้องมีโปรเจกต์ก่อนสร้าง" },
@@ -522,7 +529,7 @@ export async function POST(req: Request) {
         { status: 400 },
       );
     }
-    if (onFirstClipPath && projectId) {
+    if (onFirstClipPath && projectId && !startedFromCreate) {
       try {
         await ensureFirstClipProjectSpine({ userId: user.id, projectId });
       } catch (error) {
@@ -581,8 +588,11 @@ export async function POST(req: Request) {
     let requestedImageEngine = body.imageEngine === "runpod" ? "runpod" : undefined;
     let requestedImageModel = str(body.imageModel, 60);
     // Conversion Trial sample clip spends the 8-image Hero AI Image allowance.
-    // GRANT/paid First-Clip Path keeps the caller's stock/AI choice (#267).
-    if (firstClip.reason === "conversion_trial" && !uploadMode && !hasMotionTheme && !hasStoryBgVideos) {
+    // GRANT/paid First-Clip Path keeps the caller's stock/AI choice (#267), and so does the Create page.
+    if (
+      firstClip.reason === "conversion_trial" && !uploadMode && !hasMotionTheme && !hasStoryBgVideos
+      && (!startedFromCreate || requestedSource === "kie-image")
+    ) {
       requestedSource = "kie-image";
       requestedImageEngine = "runpod";
       requestedImageModel = requestedImageModel || resolveHeroImageModelId();
@@ -892,14 +902,30 @@ export async function POST(req: Request) {
     // ขั้นสูง (P6c): จำนวนคลิป + ตัวเลือก AI-gen (Beta fields ผ่านได้เฉพาะเมื่อ source เป็น Beta
     // ซึ่งผ่าน admin gate ด้านบนแล้ว)
     let targetClipCount = num(body.targetClipCount, 1, 60);
-    if (firstClip.reason === "conversion_trial" && !uploadMode) {
+    // Disclosure ceiling: the exact NEW/affected AI-image count in the Render Receipt.
+    // Current retained assets are reused without consuming this ceiling.
+    let maxAiImages = requestedSource === "auto-mix"
+      ? parseAutoMixReceiptImageCeiling(body.maxAiImages)
+      : null;
+    const trialPicturesCapped = startedFromCreate
+      // From the Create page only AI pictures count, for every clip of the trial and not just the first.
+      ? (firstClip.reason === "conversion_trial" || heroAiImageAccess.mode === "trial")
+        && (requestedSource === "kie-image" || requestedSource === "auto-mix")
+      : firstClip.reason === "conversion_trial" && !uploadMode;
+    if (trialPicturesCapped) {
       const trialImageCap = Math.max(0, heroAiImageAccess.remainingTrialImages);
       if (trialImageCap < 1) {
         return NextResponse.json(HERO_AI_IMAGE_ALLOWANCE_EXHAUSTED_RESPONSE.body, {
           status: HERO_AI_IMAGE_ALLOWANCE_EXHAUSTED_RESPONSE.status,
         });
       }
-      targetClipCount = Math.min(targetClipCount ?? trialImageCap, trialImageCap);
+      if (startedFromCreate && requestedSource === "auto-mix") {
+        // A mix is mostly footage: fewer AI pictures, not a shorter list of scenes. Without a ceiling
+        // (null) the mix is refused below, or gets no AI picture in fetch-stock.
+        if (maxAiImages !== null) maxAiImages = Math.min(maxAiImages, trialImageCap);
+      } else {
+        targetClipCount = Math.min(targetClipCount ?? trialImageCap, trialImageCap);
+      }
     }
     const brollRegionPreference = normalizeBrollRegionPreference(body.brollRegionPreference);
     const brollVisualStyle = normalizeBrollVisualStyle(body.brollVisualStyle);
@@ -909,11 +935,6 @@ export async function POST(req: Request) {
     const kieModel = stockSource && !useHeroRunpodImage ? str(body.kieModel, 60) : undefined;
     // Mix-preset weights (D5.1): only well-formed {video,photo,ai} ints 0–9 are stored;
     // fetch-stock re-validates + gates them behind MANAGED_KIE authoritatively.
-    // Disclosure ceiling: the exact NEW/affected AI-image count in the Render Receipt.
-    // Current retained assets are reused without consuming this ceiling.
-    const maxAiImages = requestedSource === "auto-mix"
-      ? parseAutoMixReceiptImageCeiling(body.maxAiImages)
-      : null;
     if (requestedSource === "auto-mix" && autoMixRequestsAi && !isAdmin && maxAiImages === null) {
       return NextResponse.json({
         error: "render_receipt_required",
@@ -971,7 +992,9 @@ export async function POST(req: Request) {
       // The First-Clip Path already snapshots below, and its auto-spine pins
       // every project it touches — routing it through here instead would change
       // the sample clip's behaviour for no gain, so it keeps its own branch.
-      && !onFirstClipPath
+      // A Create page project skipped the auto-spine and still has the look
+      // of its example, so it is read here like on any later clip.
+      && (!onFirstClipPath || startedFromCreate)
       // M-5: fail open like every other read in this seam (ADR 0023) — a
       // project that vanished between ownership checks must not turn this
       // Boolean(...) into an unhandled ProjectLookError("NOT_FOUND").

@@ -164,6 +164,38 @@ const TODAY: Record<AccountName, Record<SourceName, string>> = {
   "free": { ...LATER_CLIP, ...refusedAi(PLAN) },
 };
 
+/** From the Create page: a trial gets the source it asked for and never more AI pictures than it has left. */
+function trialFromCreate(left: number, firstClip: boolean): Record<SourceName, string> {
+  const aiOnly = (asked: number) => (
+    left === 0
+      ? `${NONE_LEFT} | look kept`
+      : `200 kie-image engine=runpod pictures=${Math.min(asked, left)} | ${KEPT}`
+  );
+  return {
+    ...LATER_CLIP,
+    ...(left === 0 ? refusedAi(NONE_LEFT) : {
+      "mix with AI": `200 auto-mix pictures=6 ai<=${Math.min(5, left)} | ${KEPT}`,
+    }),
+    "AI only, 5": aiOnly(5),
+    "AI only, no number": aiOnly(8),
+    // Existing rules, both unchanged: a first trial clip always gets the engine and cannot be an upload.
+    ...(firstClip ? {
+      "AI only, no engine": aiOnly(5),
+      "own upload": "400 first_clip_script_required | look kept",
+    } : {}),
+  };
+}
+const FROM_CREATE: Record<AccountName, Record<SourceName, string>> = {
+  "trial, 8 left": trialFromCreate(8, true),
+  "trial, 3 left": trialFromCreate(3, true),
+  "trial, 0 left": trialFromCreate(0, true),
+  "trial, 3 left, finished clip": trialFromCreate(3, false),
+  "trial, 0 left, finished clip": trialFromCreate(0, false),
+  "new paid": LATER_CLIP,
+  "paid, finished clip": TODAY["paid, finished clip"],
+  "free": TODAY.free,
+};
+
 /** Everything that is not exactly the text "create". */
 const NOT_FROM_CREATE = ["Create", "CREATE", " create", "create ", "editor", "", true, 1, null, ["create"], { value: "create" }];
 /** Everything that is not exactly the one value that opens the new look. */
@@ -316,7 +348,7 @@ async function main() {
         }
       }
     }
-    assert.deepEqual(different, [], `${name}:\n  ${different.join("\n  ")}`);
+    assert.ok(different.length === 0, `${name}:\n  ${different.join("\n  ")}`);
     console.log(`PASS ${name} (${requests} requests)`);
   }
 
@@ -401,6 +433,196 @@ async function main() {
     assert.ok(openCode.length > 40, "the search looks at the real files");
     assert.deepEqual(openCode.filter((file) => readFileSync(file, "utf8").includes("exampleClip")), []);
     console.log("PASS a trial that sends exampleClip itself is still refused by the public apply route and by MCP");
+  }
+
+  // -- 4. From the Create page --------------------------------------------------------------------
+  await compare("from the Create page, style without a pack", FROM_CREATE, {
+    style: "noPack", seesNewLook: true, startedFrom: () => "create",
+  });
+  await compare("from the Create page, style with a pack", FROM_CREATE, {
+    style: "pack", seesNewLook: true, startedFrom: () => "create",
+  });
+
+  // -- 5. A trial that sends anything it likes ----------------------------------------------------
+  async function jobInput(jobId: string | undefined) {
+    const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: jobId } });
+    return { job, input: JSON.parse(job.inputJson) as Record<string, unknown> };
+  }
+  const aiOnly = { ...SOURCES["AI only, no number"], startedFrom: "create" };
+  const mix = { ...SOURCES["mix with AI"], startedFrom: "create" };
+  {
+    const values = [-1, 0, 0.4, 2.5, 3.6, 9, 60, 61, 1e9, -1e9, "8", "1e3", "abc", null, true, [], [60], { valueOf: 60 }];
+    const bodies: Record<string, unknown>[] = [
+      ...values.flatMap((value) => [
+        { ...aiOnly, targetClipCount: value },
+        { ...mix, maxAiImages: value },
+        { ...mix, targetClipCount: value, maxAiImages: 60 },
+      ]),
+      // No list of picture providers means all of them, AI pictures included.
+      ...[undefined, [], ["video"], ["kie-ai"], "kie-ai", [1, null], ["KIE-AI"]].map((autoMixProviders) => (
+        { ...mix, autoMixProviders, maxAiImages: 60 }
+      )),
+      ...[undefined, null, {}, { video: 0, photo: 0, ai: 9 }, { video: 3, photo: 2, ai: 0 }, { video: 3, photo: 2, ai: -1 }, { video: 3, photo: 2, ai: 1e9 }]
+        .map((autoMixWeights) => ({ ...mix, autoMixWeights, maxAiImages: 60 })),
+      { ...aiOnly, targetClipCount: 60, remainingTrialImages: 60, exampleClip: true, plan: "BUSINESS", role: "ADMIN" },
+      { ...mix, maxAiImages: 60, mode: "script", imageEngine: "runpod", kieModel: "anything" },
+      { ...aiOnly, stockSource: "KIE-IMAGE", targetClipCount: 60 },
+      { ...aiOnly, stockSource: ["kie-image"], targetClipCount: 60 },
+    ];
+    for (const account of [ACCOUNTS["trial, 3 left"], ACCOUNTS["trial, 3 left, finished clip"]]) {
+      const left = account.imagesLeft;
+      let accepted = 0;
+      for (const body of bodies) {
+        const userId = await makeUser(account, { seesNewLook: true });
+        const project = await makeProject(userId, "pack");
+        const answer = await post(userId, await jobBody(userId, project.id, "pack", body));
+        const name = JSON.stringify(body);
+        if (answer.status !== 200) {
+          assert.deepEqual([answer.status, answer.body.error], [400, "render_receipt_required"], name);
+          assert.equal(await prisma.videoJob.count({ where: { userId } }), 0, name);
+          continue;
+        }
+        accepted += 1;
+        const { input } = await jobInput(answer.body.jobId);
+        const pictures = input.targetClipCount as number | undefined;
+        const aiPictures = input.maxAiImages as number | undefined;
+        if (input.stockSource === "kie-image") {
+          assert.ok(Number.isInteger(pictures) && pictures! >= 1 && pictures! <= left, `${name} -> ${pictures} pictures`);
+        } else if (input.stockSource === "auto-mix") {
+          // Without a ceiling fetch-stock makes no AI picture at all: it refuses the request.
+          assert.ok(aiPictures === undefined || (Number.isInteger(aiPictures) && aiPictures >= 0 && aiPictures <= left), `${name} -> ${aiPictures} AI pictures`);
+        } else {
+          assert.equal(input.stockSource, undefined, `${name} -> stock`);
+        }
+      }
+      assert.ok(accepted > 30, "most of these are answered with a job, so the ceiling is what is tested");
+    }
+    console.log(`PASS a trial with 3 left never gets a job for more than 3 AI pictures (${bodies.length * 2} requests)`);
+  }
+
+  {
+    // The older AI switch lets a paid-plan tester through the mix gate; the trial rule must still hold.
+    process.env.MANAGED_KIE = "1";
+    for (const account of ["trial, 0 left", "trial, 0 left, finished clip"] as const) {
+      const line = await outcome(ACCOUNTS[account], mix, { seesNewLook: true });
+      assert.equal(line, `${NONE_LEFT} | look kept`, account);
+    }
+    delete process.env.MANAGED_KIE;
+    // After the first clip a trial may bring its own recording; the pictures on top of it count the same.
+    const upload = { mode: "upload", clipUrl: "/uploads/test.mp4" };
+    const later = ACCOUNTS["trial, 3 left, finished clip"];
+    assert.equal(
+      await outcome(later, { ...aiOnly, ...upload, targetClipCount: 8 }, { seesNewLook: true }),
+      `200 kie-image engine=runpod pictures=3 | ${KEPT}`,
+    );
+    assert.equal(
+      await outcome(later, { ...mix, ...upload }, { seesNewLook: true }),
+      `200 auto-mix pictures=6 ai<=3 | ${KEPT}`,
+    );
+    console.log("PASS a trial with none left is refused a mix with AI, also when MANAGED_KIE is on, and an own recording counts the same");
+  }
+
+  // -- 6. Two requests at the same moment ---------------------------------------------------------
+  {
+    const { reserveHeroImageForVideo } = await import("../src/lib/video-hero-image.server");
+    const { parseBrandVisualJobAcceptance } = await import("../src/lib/brand-visual-job-acceptance.server");
+    for (const [name, first, second] of [
+      ["AI only twice", { ...aiOnly, targetClipCount: 8 }, { ...aiOnly, targetClipCount: 8 }],
+      ["mix twice", { ...mix, maxAiImages: 60 }, { ...mix, maxAiImages: 60 }],
+      ["AI only and mix", { ...aiOnly, targetClipCount: 60 }, { ...mix, maxAiImages: 8 }],
+    ] as const) {
+      const userId = await makeUser(ACCOUNTS["trial, 8 left"], { seesNewLook: true });
+      const projects = [await makeProject(userId, "pack"), await makeProject(userId, "noPack")];
+      const bodies = [await jobBody(userId, projects[0].id, "pack", first), await jobBody(userId, projects[1].id, "noPack", second)];
+      const answers = await Promise.all(bodies.map((body) => post(userId, body)));
+      assert.deepEqual(answers.map((answer) => answer.status), [200, 200], `${name}: both start`);
+
+      // What the worker does for each scene of both clips, all at once and with more scenes than allowed.
+      // The scene text comes from an analysis this check does not run, so the prompt is a plain one.
+      const reserveAll = async (round: number) => {
+        const attempts = [];
+        for (const { body } of answers) {
+          const { job, input } = await jobInput(body.jobId);
+          assert.ok(Number(input.stockSource === "kie-image" ? input.targetClipCount : input.maxAiImages) <= 8, name);
+          await prisma.videoJob.update({ where: { id: job.id }, data: { projectVisualContextJson: null } });
+          for (let sceneIndex = 0; sceneIndex < 8; sceneIndex += 1) {
+            attempts.push(reserveHeroImageForVideo({
+              userId,
+              plan: "PRO",
+              prompt: "a quiet street in the morning",
+              idempotencyKey: `video:${job.id}:scene:${sceneIndex}:provider-attempt:${round}`,
+              videoJobId: job.id,
+              sceneIndex,
+              brandVisualAcceptance: parseBrandVisualJobAcceptance(job.brandVisualAcceptanceJson) ?? undefined,
+              productSurface: "hero_video",
+            }));
+          }
+        }
+        return Promise.allSettled(attempts);
+      };
+      const results = [...await reserveAll(1), ...await reserveAll(2)];
+      const made = await prisma.aiGenerationJob.findMany({ where: { userId } });
+      const allowance = await prisma.conversionTrialAiImageAllowance.findUniqueOrThrow({ where: { userId } });
+      const wallet = await prisma.creditBalance.findUniqueOrThrow({ where: { userId } });
+      assert.equal(results.length, 32);
+      assert.equal(results.filter((result) => result.status === "fulfilled").length, 8, `${name}: eight of 32 get a picture`);
+      assert.equal(made.length, 8, `${name}: eight pictures`);
+      assert.deepEqual([...new Set(made.map((job) => job.fundingSource))], ["starter_allowance"], `${name}: paid from the trial`);
+      assert.equal(allowance.reservedImages + allowance.usedImages, 8, `${name}: the counter stands at eight`);
+      assert.deepEqual([wallet.granted, wallet.purchased], [0, 100], `${name}: no credit is touched`);
+
+      const next = await makeProject(userId, "noPack");
+      const refused = await post(userId, await jobBody(userId, next.id, "noPack", mix));
+      assert.deepEqual([refused.status, refused.body.error], [403, "trial_allowance_exhausted"], `${name}: nothing left for a third clip`);
+      const stock = await post(userId, await jobBody(userId, next.id, "noPack", { stockSource: "stock", startedFrom: "create" }));
+      assert.equal(stock.status, 200, `${name}: a clip from stock footage still starts`);
+    }
+    console.log("PASS two clips at the same moment use eight AI pictures together, never nine, and no credits");
+  }
+
+  // -- 7. The whole way: example, draft, request, job ---------------------------------------------
+  {
+    const { buildCreateJobBody, createJobInputFromDraft } = await import("../src/app/(dashboard)/video-editor/_v2/create-job-body");
+    for (const slug of [
+      "clip-comic-story", "clip-3d-diorama-world-history", "clip-2d-chronicle-legend", "clip-news-fast", "clip-faceless-doodle-explainer",
+    ]) {
+      for (const [kind, account] of [["trial", ACCOUNTS["trial, 3 left"]], ["new paid", ACCOUNTS["new paid"]]] as const) {
+        const userId = await makeUser(account, { seesNewLook: true });
+        // The team may use every style, so ask as a customer would: not as a tester.
+        const testers = process.env.INTERNAL_AI_ALLOWED_DOMAINS;
+        delete process.env.INTERNAL_AI_ALLOWED_DOMAINS;
+        const applied = await applyStyleCommunityItemToProject({ userId, slug, exampleClip: true });
+        process.env.INTERNAL_AI_ALLOWED_DOMAINS = testers;
+        const before = await prisma.editorProject.findUniqueOrThrow({ where: { id: applied.projectId } });
+        const draft = { ...JSON.parse(before.draftJson!) as Record<string, unknown>, script: SCRIPT, createTile: "coffee-comic" };
+        const body = buildCreateJobBody(createJobInputFromDraft(draft, {
+          idempotencyKey: `whole-way-${userId}`,
+          confirmedMeteredMinutes: 1,
+          projectId: before.id,
+          hasPersistedVisualPin: true,
+          brandVisualAllowed: true,
+          isAdmin: false,
+        }));
+        assert.equal(body.startedFrom, "create");
+        const answer = await post(userId, body);
+        assert.equal(answer.status, 200, `${slug}, ${kind}: ${JSON.stringify(answer.body)}`);
+        const { job, input } = await jobInput(answer.body.jobId);
+        const after = await prisma.editorProject.findUniqueOrThrow({ where: { id: before.id } });
+        assert.equal(input.stockSource ?? "stock", body.stockSource, `${slug}, ${kind}: the source of the example`);
+        assert.equal(input.templateId, draft.templateId ?? undefined, `${slug}, ${kind}: the template of the example`);
+        assert.deepEqual(
+          [after.projectLookJson, after.draftJson, after.brandProfileRevisionId],
+          [before.projectLookJson, before.draftJson, before.brandProfileRevisionId],
+          `${slug}, ${kind}: look, subtitles and voice of the example`,
+        );
+        const context = JSON.parse(job.projectVisualContextJson!) as { source?: string; visualFormatId?: string };
+        assert.equal(context.source, "project-look", `${slug}, ${kind}: the clip is drawn with the example`);
+        if (kind === "trial") {
+          assert.ok(Number((input.stockSource === "kie-image" ? input.targetClipCount : input.maxAiImages) ?? 0) <= 3, slug);
+        }
+      }
+    }
+    console.log("PASS five examples, for a trial and a new paid account: the first clip is made in the style that was chosen");
   }
 
   await prisma.$disconnect();

@@ -52,6 +52,11 @@ async function main() {
   const jobsRoute = readFileSync("src/app/api/videos/jobs/route.ts", "utf8");
   assert.match(jobsRoute, /firstClip\.reason === "conversion_trial"/, "trial first clip is a distinct jobs path");
   assert.match(jobsRoute, /requestedSource = "kie-image"/, "trial first clip spends Hero AI Image allowance");
+  assert.match(
+    jobsRoute,
+    /const startedFromCreate = body\.startedFrom === "create" && canSeeNewLook\(user\);/,
+    "only the Create page of an account that may see the new look keeps its own source; `verify:create-first-clip` sends the requests",
+  );
   const heroLayout = readFileSync("src/app/(dashboard)/hero-script/layout.tsx", "utf8");
   assert.doesNotMatch(
     heroLayout,
@@ -94,6 +99,8 @@ async function main() {
 
   const { prisma } = await import("../src/lib/prisma");
   const { resolveFirstClipPath } = await import("../src/lib/first-clip-path.server");
+  const { resolveHeroAiImageAccess } = await import("../src/lib/internal-ai-access");
+  const { canSeeNewLook } = await import("../src/lib/studio-look.server");
   const {
     createReservedImageJob,
     failAndRefundAiJob,
@@ -160,6 +167,24 @@ async function main() {
   const afterClip = await resolveFirstClipPath({ id: trial.id, email: trial.email, role: trial.role });
   assert.equal(afterClip.onPath, false);
   assert.equal(afterClip.reason, "has_completed_video");
+
+  // The ceiling for clips from the Create page rests on this: a trial with a finished clip, also one with
+  // no picture left, is still answered as a trial with its own count.
+  process.env.HERO_AI_IMAGE_PUBLIC = "1";
+  const imageAccess = async () => {
+    const { canUse, mode, remainingTrialImages } = await resolveHeroAiImageAccess(trial);
+    return { canUse, mode, remainingTrialImages };
+  };
+  assert.deepEqual(await imageAccess(), { canUse: true, mode: "trial", remainingTrialImages: 8 });
+  await prisma.conversionTrialAiImageAllowance.update({ where: { userId: trial.id }, data: { usedImages: 6, reservedImages: 1 } });
+  assert.deepEqual(await imageAccess(), { canUse: true, mode: "trial", remainingTrialImages: 1 });
+  await prisma.conversionTrialAiImageAllowance.update({ where: { userId: trial.id }, data: { usedImages: 7 } });
+  assert.deepEqual(await imageAccess(), { canUse: false, mode: "trial", remainingTrialImages: 0 });
+  delete process.env.HERO_AI_IMAGE_PUBLIC;
+
+  process.env.STUDIO_NEW_LOOK = "team";
+  assert.equal(canSeeNewLook(trial), false, "a customer's trial may not see the new look");
+  delete process.env.STUDIO_NEW_LOOK;
 
   const grantor = await prisma.user.create({
     data: { id: "grantor-269", name: "Grantor", email: "grantor-269@example.invalid", role: "USER", plan: "PRO" },

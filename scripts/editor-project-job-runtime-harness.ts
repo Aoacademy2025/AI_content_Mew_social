@@ -2759,6 +2759,8 @@ async function runExactReplayRouteScenario(input: {
         ensureFirstClipProjectSpine: async () => ({ profileId: "p", revisionId: "r" }),
       };
     }
+    // The accounts of this harness are customers: no new look, so `startedFrom` never counts.
+    if (specifier === "@/lib/studio-look.server") return { canSeeNewLook: () => false };
     if (specifier === "@/lib/first-clip-path") return firstClipPathModule;
     // Zero-import leaf (ADR 0063 reserved key namespace) — run the real predicate.
     if (specifier === "@/lib/mcp/chain-key") return mcpChainKeyModule;

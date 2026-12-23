@@ -353,6 +353,8 @@ async function invokeRealJobsPostRoute(body: Record<string, unknown>) {
       };
     }
     if (specifier === "@/lib/first-clip-path") return firstClipPathModule;
+    // The accounts of this harness are customers: no new look, so `startedFrom` never counts.
+    if (specifier === "@/lib/studio-look.server") return { canSeeNewLook: () => false };
     if (specifier === "@/lib/managed-stock.server") {
       return { resolveManagedStockAccess: async () => ({ eligible: false }) };
     }
