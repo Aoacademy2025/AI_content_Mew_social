@@ -1,6 +1,6 @@
-import { recordTelemetryEventOnce } from "@/lib/telemetry";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/clerk-auth";
+import { recordStyleApplied } from "@/lib/style-applied-telemetry.server";
 import { applyStyleCommunityItemToProject, StyleCommunityAccessError } from "@/lib/style-community.server";
 
 export async function POST(req: Request) {
@@ -27,22 +27,13 @@ export async function POST(req: Request) {
         typeof body.replaceScriptWithStarter === "boolean" ? body.replaceScriptWithStarter : undefined,
     });
 
-    // Link only successful new projects to the browser's existing telemetry session.
-    // Project keys stay server-side. A client event cannot set a database dedupe key.
-    const session = body.telemetrySession;
-    if (
-      result.createdNewProject &&
-      user &&
-      typeof session === "string" &&
-      /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|sess_[0-9a-z]+_[0-9a-z]+)$/i.test(session)
-    ) {
-      await recordTelemetryEventOnce(user.id, `style_apply:${result.projectId}`, {
-        name: "style_applied",
-        source: "server",
-        sessionId: session,
-        status: "done",
-        properties: { slug: result.itemSlug },
-      }).catch(() => null);
+    if (result.createdNewProject && user) {
+      await recordStyleApplied({
+        userId: user.id,
+        projectId: result.projectId,
+        slug: result.itemSlug,
+        telemetrySession: body.telemetrySession,
+      });
     }
 
     const redirectUrl = `/video-editor?projectId=${encodeURIComponent(result.projectId)}&appliedStyle=${encodeURIComponent(result.itemSlug)}`;

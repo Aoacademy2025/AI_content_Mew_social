@@ -307,6 +307,13 @@ function storedList(value: unknown): unknown[] | undefined {
   return Array.isArray(value) && value.length > 0 ? value : undefined;
 }
 
+/** The voice speed a clip gets from a stored `ttsSpeed`: outside the range, or no number, is normal speed. */
+export function storedVoiceSpeed(speed: unknown): number {
+  return typeof speed === "number" && Number.isFinite(speed) && speed >= 0.85 && speed <= 1.25
+    ? Math.round(speed * 1000) / 1000
+    : 1;
+}
+
 /**
  * The same input the editor would have after opening this stored draft, for callers without the hook.
  * It follows `applyDraft` and the first values in `useV2Project` field by field, also where those pass a
@@ -323,7 +330,6 @@ export function createJobInputFromDraft(draft: object, context: CreateJobContext
   /** `applyDraft` sets these only when there is something in the field. */
   const filled = <Value>(value: unknown, fallback: Value) => (value ? value as Value : fallback);
   const clipDurationSec = stored.clipDurationSec;
-  const speed = stored.ttsSpeed;
   return {
     ...context,
     mode: filled(stored.mode, defaults.mode),
@@ -339,9 +345,7 @@ export function createJobInputFromDraft(draft: object, context: CreateJobContext
     presenterFit: stored.presenterFit === "contain" ? "contain" : "crop",
     tighten: stored.tighten === true,
     punchZoom: stored.punchZoom === true,
-    ttsSpeed: typeof speed === "number" && Number.isFinite(speed) && speed >= 0.85 && speed <= 1.25
-      ? Math.round(speed * 1000) / 1000
-      : 1,
+    ttsSpeed: storedVoiceSpeed(stored.ttsSpeed),
     templateId: isActiveStylePackId(stored.templateId) ? stored.templateId : null,
     sfxMode: isSfxMode(stored.sfxMode) ? stored.sfxMode : undefined,
     brollTransition: isBrollTransition(stored.brollTransition) ? stored.brollTransition : undefined,

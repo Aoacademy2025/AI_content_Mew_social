@@ -351,6 +351,8 @@ function parseJsonObject(raw: string | null | undefined): Record<string, unknown
 }
 
 export type BrandChannelInheritance = {
+  /** The brand everything below comes from; null when the account has none. */
+  profile: { name: string; niche: string } | null;
   channelDefaults: BrandChannelInheritanceInput;
   accountFallbackVoice: {
     voiceEngine: "gemini" | "elevenlabs" | "omnivoice";
@@ -429,6 +431,7 @@ export async function resolveBrandChannelInheritance(input: {
   const logoPref = allowLogoOverlay ? await getDefaultBrandPreference(input.userId) : null;
 
   return {
+    profile: profile ? { name: profile.name, niche: profile.niche } : null,
     channelDefaults: {
       voiceProvider,
       voiceId,

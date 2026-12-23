@@ -14,7 +14,7 @@ import { stylePackSnapshotOf } from "./style-pack-snapshot";
 import { normalizeHexPalette } from "./hex-color";
 import { parseProjectLook, parseRevision, recipeFor } from "./project-visual-context";
 
-function parseDraft(value: string | null): Record<string, unknown> | null {
+export function parseDraft(value: string | null): Record<string, unknown> | null {
   try {
     const parsed: unknown = JSON.parse(value ?? "{}");
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;

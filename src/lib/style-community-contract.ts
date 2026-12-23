@@ -761,7 +761,7 @@ function normalizeValidBrandPalette(
  * inherit from แบรนด์ของฉัน without ever mutating the saved Brand Profile.
  */
 export function resolveAppliedClipStyleProjectDefaults(input: {
-  snapshot: AppliedStyleSnapshot;
+  snapshot: Pick<AppliedStyleSnapshot, "recipe" | "useBrandColorsOverride">;
   brandChannelDefaults?: BrandChannelInheritanceInput | null;
 }): ResolvedClipStyleProjectDefaults {
   const { snapshot, brandChannelDefaults } = input;
