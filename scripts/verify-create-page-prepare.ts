@@ -389,7 +389,21 @@ async function main() {
     assert.deepEqual([again.projectId, again.draft], [first.projectId, first.draft], "the same attempt, the same project");
     const other = await prepared(stranger, request);
     assert.notEqual(other.projectId, first.projectId, "the same attempt id of another person");
-    const changed = await prepared(user, { ...request, script: "เปลี่ยนใจ\nเขียนใหม่" });
+    // A changed request gets a project of its own, always the same one; only the page can say "fill the earlier one".
+    const adjust = { pictures: "mix", transition: "cut" };
+    const others = [
+      { script: "เปลี่ยนใจ\nเขียนใหม่" }, { tileId: "news" }, { scriptFromAi: true }, { voice: "Puck" }, { target: "editor" }, { adjust }, { adjust: { ...adjust, pictureCount: 6 } },
+    ];
+    const ids = new Set([first.projectId]);
+    for (const other of others) {
+      const { projectId } = await prepared(user, { ...request, ...other });
+      assert.ok(!ids.has(projectId), `${JSON.stringify(other)}: another project`);
+      ids.add(projectId);
+      assert.equal((await prepared(user, { ...request, ...other, telemetrySession: randomUUID(), projectId: "nothing" })).projectId, projectId, "the session and an unknown project do not count");
+    }
+    assert.ok(ids.has((await prepared(user, { ...request, adjust: { transition: "cut", pictures: "mix" } })).projectId), "nor does the order of the choices");
+    assert.deepEqual(await storedDraft(first.projectId), first.draft, "the first project is as it was");
+    const changed = await prepared(user, { ...request, script: "เปลี่ยนใจ\nเขียนใหม่", projectId: first.projectId });
     assert.deepEqual([changed.projectId, changed.draft.script], [first.projectId, "เปลี่ยนใจ\nเขียนใหม่"], "also when something changed");
 
     // Not started yet: nothing to find, and looking writes nothing.
@@ -444,6 +458,62 @@ async function main() {
       assert.equal(await prisma.telemetryEvent.count({ where: { userId: hasty.id } }), 1, "and one event");
     }
     say("PASS pressing twice: one attempt, one project, one clip; lookupOnly writes nothing");
+  }
+
+  // -- 8b. The first job request is still on its way when the person changes the clip --------------
+  {
+    const one = { tileId: "rainy-chat", script: "เรื่องแรกของฉัน\nประโยคที่สอง" };
+    const two = { tileId: "ayutthaya", script: "เรื่องใหม่ของฉัน\nประโยคที่สองที่เขียนใหม่" };
+    const styleOf = { "rainy-chat": "clip-comic-story", ayutthaya: "clip-3d-diorama-world-history" } as Record<string, string>;
+    /** The clip of this job and the project it opens are of the same request. */
+    const isWhole = async (user: User, jobId: string | undefined, clip: typeof one, project: { projectId: string }, name: string) => {
+      const jobs = await prisma.videoJob.findMany({ where: { userId: user.id } });
+      assert.deepEqual(jobs.map((job) => [job.id, job.projectId]), [[jobId, project.projectId]], `${name}: one job, for its own project`);
+      const row = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
+      const draft = JSON.parse(row.draftJson ?? "null") as Draft;
+      assert.equal(JSON.parse(jobs[0].inputJson).script, clip.script, name);
+      assert.deepEqual(
+        [draft.script, draft.headlineHook?.headline, draft.createTile, row.appliedStyleSlug],
+        [clip.script, clip.script.split("\n")[0], clip.tileId, styleOf[clip.tileId]],
+        `${name}: the words and the look of the request that started`,
+      );
+    };
+    for (const kind of ["paid", "trial"] as const) {
+      for (const winner of [0, 1]) {
+        const name = `${kind}, job ${winner + 1} first`;
+        const user = await makeAccount(kind);
+        const attemptId = randomUUID();
+        const clips = [one, two];
+        const projects = [await prepared(user, requestOf(one.tileId, { ...one, attemptId })), await prepared(user, requestOf(two.tileId, { ...two, attemptId }))];
+        const bodies = projects.map((project) => jobBody(user, attemptId, project, 1, kind === "paid"));
+        const started = await postJob(user, bodies[winner]);
+        assert.equal(started.status, 200, `${name}: ${JSON.stringify(started.body)}`);
+        assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).minutesUsed, 1, `${name}: charged`);
+        const before = await everything();
+        const late = await postJob(user, bodies[1 - winner]);
+        assert.deepEqual([late.status, late.body.error], [409, "idempotency_conflict"], name);
+        assert.equal(await everything(), before, `${name}: the other one makes, changes and charges nothing`);
+        await isWhole(user, started.body.jobId, clips[winner], projects[winner], name);
+        assert.deepEqual(
+          (await postPrepare(user, { attemptId, lookupOnly: true })).body, { jobId: started.body.jobId }, `${name}: the page finds the clip that started`,
+        );
+      }
+    }
+
+    // Changed before anything was sent, so the page filled the first project again; then sent without an answer,
+    // and changed back. The first request must not take that project from the job that is on its way.
+    const user = await makeAccount("paid");
+    const attemptId = randomUUID();
+    const first = await prepared(user, requestOf(one.tileId, { ...one, attemptId }));
+    const second = await prepared(user, requestOf(two.tileId, { ...two, attemptId, projectId: first.projectId }));
+    assert.equal(second.projectId, first.projectId);
+    const back = await prepared(user, requestOf(one.tileId, { ...one, attemptId }));
+    assert.notEqual(back.projectId, second.projectId, "that project holds another clip now");
+    assert.equal((await prepared(user, requestOf(one.tileId, { ...one, attemptId }))).projectId, back.projectId, "always the same next one");
+    const started = await postJob(user, jobBody(user, attemptId, second, 1, true));
+    assert.equal(started.status, 200);
+    await isWhole(user, started.body.jobId, two, second, "changed back");
+    say("PASS a job request that comes late: one clip, one charge, and its project has its own words and look");
   }
 
   // -- 9. The count of applied styles --------------------------------------------------------------

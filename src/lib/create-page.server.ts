@@ -784,9 +784,18 @@ export function createJobKey(attemptId: string): string {
   return `create-${attemptId}`;
 }
 
-/** The same attempt of the same person always gives the same project. A later index follows one that is in use. */
-function createProjectId(userId: string, attemptId: string, index: number): string {
-  return `create_${createHash("sha256").update(JSON.stringify([userId, attemptId, index])).digest("hex").slice(0, 32)}`;
+/** Nobody comes near this: every step is a project that made a clip, holds another one or was put away. */
+const MOST_PROJECTS_OF_ONE_REQUEST = 50;
+
+/**
+ * The project ids of one request, in the order they are tried. The same request of the same attempt and person
+ * always gives the same project and a changed one gives another, so a job request that comes late still finds its
+ * own words and look. `projectId` and the telemetry session say nothing about the clip and do not count.
+ */
+function createProjectIds(userId: string, request: CreatePrepareRequest): string[] {
+  const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const clip = hash([userId, { ...request, projectId: undefined, telemetrySession: undefined }]);
+  return Array.from({ length: MOST_PROJECTS_OF_ONE_REQUEST }, (_, index) => `create_${hash([clip, index]).slice(0, 32)}`);
 }
 
 function jobOfAttempt(client: Prisma.TransactionClient, userId: string, attemptId: string) {
@@ -817,9 +826,6 @@ const EMPTY_PROJECT = {
   appliedStyleSlug: null, appliedStyleVersion: null, appliedStyleSnapshotJson: null, appliedStyleAt: null,
 } as const;
 
-/** One person cannot come near this: every step is a project that made a clip or was put away. */
-const MOST_PROJECTS_OF_ONE_ATTEMPT = 50;
-
 type StoredProject = { projectId: string; created: boolean } | { projectId: string | null; jobId: string };
 
 /** One transaction: the job of this attempt is looked for once more, then one project is filled or made. */
@@ -831,7 +837,7 @@ async function storeProject(rights: Rights, request: CreatePrepareRequest, proje
     lastOpenedAt: rights.now,
     ...project.columns,
   };
-  const ownIds = Array.from({ length: MOST_PROJECTS_OF_ONE_ATTEMPT }, (_, index) => createProjectId(userId, request.attemptId, index));
+  const ownIds = createProjectIds(userId, request);
   return withTransientSqliteRetry(() => prisma.$transaction(async (tx) => {
     const job = await jobOfAttempt(tx, userId, request.attemptId);
     if (job) return { projectId: job.projectId, jobId: job.id };
@@ -845,6 +851,9 @@ async function storeProject(rights: Rights, request: CreatePrepareRequest, proje
       });
       if (existing) {
         if (!await canBeFilledAgain(tx, userId, existing)) continue;
+        // The page names a project only while no job request can be on its way to it. One that it did not name and
+        // that was filled with another clip since may be waiting for exactly that: it is left alone.
+        if (id !== request.projectId && existing.draftJson !== data.draftJson) continue;
         await tx.editorProject.update({ where: { id }, data: { ...EMPTY_PROJECT, ...data, draftRevision: { increment: 1 } } });
         return stored(id, false);
       }
