@@ -106,6 +106,8 @@ import {
 import { PENDING_EDIT_BANNER_TEXT, type WebPendingEdit, type WebPendingEditDraft } from "./pending-edit-view";
 import {
   SUBTITLE_DRAFT_DEBOUNCE_MS,
+  SUBTITLE_DRAFT_RESTORE_COPY,
+  SUBTITLE_DRAFT_VERSION,
   clearSubtitleDraft,
   cloneSubtitleDraftState,
   decidePendingEditResyncAction,
@@ -119,6 +121,7 @@ import {
   type StoredSubtitleDraft,
   type SubtitleDraftState,
 } from "./subtitle-draft-storage";
+import type { SubtitleSaveItem, SubtitleSaveQueue } from "./subtitle-save-queue";
 import {
   applyObservedPreviewAudio,
   baseBackgroundMusicEdit,
@@ -163,6 +166,8 @@ export type WindowEdit = {
 };
 
 export type PendingBrollIntent = "export" | "new-project";
+
+const SUBTITLE_CONFLICT_TEXT = 'ซับคลิปนี้ถูกแก้จากที่อื่น โหลดฉบับล่าสุดให้แล้ว ถ้าจะใช้ที่เพิ่งแก้ในหน้านี้ กด "กู้คืนการแก้ไข"';
 
 type CaptionEditSnapshot = {
   captions: V2Caption[];
@@ -254,6 +259,8 @@ export type UsePostPhaseEditorOptions = {
   /** Re-fetch the draft after a `stale_revision` export refusal, or after the initial async
    *  load resolves late. Omitted = no pending-draft support (defaults to a no-op). */
   onReloadPendingEdit?: () => Promise<WebPendingEdit | null>;
+  /** Saves subtitle edits on the server (`usePendingEditDraft`). Omitted = this browser only. */
+  subtitleSave?: SubtitleSaveQueue | null;
   /** HERO-137: opt-in client auto-export when a First-Clip / Express preview reaches `post` phase. */
   autoExportOnReady?: boolean;
   /** Disarms the opt-in auto-export flag once fired so "แก้ซับต่อ" never loops. */
@@ -347,6 +354,7 @@ export function usePostPhaseEditor(
     brollEditAvailable = false,
     pendingEdit = null,
     onReloadPendingEdit = ignoreReloadPendingEdit,
+    subtitleSave = null,
     autoExportOnReady = false,
     onAutoExportTriggered,
   } = options;
@@ -361,11 +369,15 @@ export function usePostPhaseEditor(
   const [activeTemplateId, setActiveTemplateId] = useState<ActiveStylePackId | null>(initialActiveTemplateId);
   // T8 (ADR 0064, G21): when the Shell already loaded a draft for this exact base job, it wins
   // over the normal source (editSnapshot / the raw preview) for every field it carries. The web
-  // never writes back to this draft — only a successful export clears it (G12, server-side).
+  // writes its subtitle edits back through `subtitleSave`; a successful export clears it (G12,
+  // server-side).
   const pendingDraft = pendingEdit?.draft ?? null;
+  // The creator's own saved subtitles (`webOnly`) are not an agent's work to review.
+  const agentDraft = pendingDraft?.webOnly ? null : pendingDraft;
   const pendingRevisionRef = useRef<number | undefined>(pendingEdit?.revision);
   const appliedPendingRevisionRef = useRef<number | null>(null);
   const appliedPendingMediaRef = useRef<Map<number, WindowEdit>>(new Map());
+  const appliedPendingTransitionRef = useRef<BrollTransition | null>(null);
   const brollRebasePendingRef = useRef(false);
   const forceApplyNextPendingEditRef = useRef(false);
   const effectiveFullText = pendingDraft?.fullText ?? preview?.fullText;
@@ -431,6 +443,13 @@ export function usePostPhaseEditor(
   const activeDraftJobIdRef = useRef<string | null>(job.jobId);
   const draftOwnerRef = useRef({ accountId, projectId });
   const draftDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const subtitleSaveRef = useRef<SubtitleSaveQueue | null>(subtitleSave);
+  subtitleSaveRef.current = subtitleSave;
+  /** The last state this editor handed to the queue (null = nothing of its own is there). */
+  const queuedSubtitleStateRef = useRef<SubtitleDraftState | null>(null);
+  const mountedRef = useRef(false);
+  // "open": the server holds a newer version than this page has seen. "loading": it is on its way.
+  const saveConflictRef = useRef<"none" | "open" | "loading">("none");
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const pendingVideoSourceSwapRef = useRef<{ time: number; resume: boolean } | null>(null);
   const windowApplyInFlightRef = useRef<PendingBrollApply | null>(null);
@@ -469,7 +488,7 @@ export function usePostPhaseEditor(
       resolveInitialPostPhaseHeadlineHook({
         headlineOverride,
         initialHeadlineHook: headlineHook,
-        hasSavedSnapshot: Boolean(editSnapshot || pendingDraft),
+        hasSavedSnapshot: Boolean(editSnapshot || agentDraft),
         activeTemplateHookPreset:
           activeTemplateId && isActiveStylePackId(activeTemplateId)
             ? stylePack(activeTemplateId).headlineHookPreset
@@ -484,7 +503,7 @@ export function usePostPhaseEditor(
       headlineOverride,
       headlineHook,
       editSnapshot,
-      pendingDraft,
+      agentDraft,
       activeTemplateId,
       captions,
       headlineSourceText,
@@ -776,6 +795,79 @@ export function usePostPhaseEditor(
     }
   }
 
+  /** What is on screen, on top of the draft revision this page knows. */
+  function subtitleSaveItem(): SubtitleSaveItem | null {
+    const baseJobId = activeDraftJobIdRef.current;
+    if (!baseJobId) return null;
+    const state = currentSubtitleStateRef.current;
+    return {
+      baseJobId,
+      expectedRevision: pendingRevisionRef.current ?? null,
+      state,
+      originalCaptions: originalCapsRef.current,
+      onSaved: ({ revision }) => {
+        if (!mountedRef.current) return;
+        saveConflictRef.current = "none";
+        pendingRevisionRef.current = revision;
+        appliedPendingRevisionRef.current = revision;
+        subtitleBaselineRef.current = state;
+        hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, state);
+        setSubtitleBaseline(state);
+      },
+      onConflict: (error) => {
+        if (!mountedRef.current) return false;
+        // An agent's draft on another render: it stays untouched, and so does the text here.
+        if (error === "stale_revision") {
+          saveConflictRef.current = "open";
+          void loadNewerSubtitles();
+        }
+        return true;
+      },
+    };
+  }
+
+  function queueSubtitleSave() {
+    const item = subtitleSaveItem();
+    if (!item || !subtitleSave) return;
+    queuedSubtitleStateRef.current = item.state;
+    subtitleSave.push(item);
+  }
+
+  /** Somebody else saved a newer version. Load it; the resync effect below then keeps what was
+   *  typed here in the restore banner. */
+  async function loadNewerSubtitles() {
+    if (saveConflictRef.current !== "open") return;
+    if (hasUnsavedSubtitleEditsRef.current && restorableSubtitleDraftRef.current) {
+      // The banner still offers an older version and can hold only one. Nothing is replaced on
+      // screen until the creator has answered it.
+      toast.error(SUBTITLE_DRAFT_RESTORE_COPY.title);
+      return;
+    }
+    saveConflictRef.current = "loading";
+    forceApplyNextPendingEditRef.current = true;
+    const latest = await onReloadPendingEdit();
+    if (latest || !mountedRef.current) return;
+    // Offline, or that version is gone (exported): keep what is on screen and ask once more. A
+    // version that is still there answers with the same conflict, so nothing is written over it.
+    forceApplyNextPendingEditRef.current = false;
+    saveConflictRef.current = "none";
+    pendingRevisionRef.current = undefined;
+    appliedPendingRevisionRef.current = null;
+    if (hasUnsavedSubtitleEditsRef.current) queueSubtitleSave();
+  }
+
+  /** Before an export or a B-roll render: the server gets the text on screen first. False = a
+   *  newer version is on the server and is being loaded, so nothing may go out yet. */
+  async function saveSubtitlesFirst(): Promise<boolean> {
+    if (!subtitleSave) return true;
+    // The effect that queues an edit may not have run yet.
+    if (hasUnsavedSubtitleEditsRef.current
+      && queuedSubtitleStateRef.current !== currentSubtitleStateRef.current) queueSubtitleSave();
+    if (saveConflictRef.current === "open") subtitleSave.retry();
+    await subtitleSave.flush();
+    return saveConflictRef.current === "none";
+  }
+
   // Load any stored local subtitle draft on mount / job change (including reopen after reload,
   // B-roll recovery, or "แก้ซับต่อ" via resumeExportEditSnapshot). Keep restore explicit via
   // banner rather than silently overwriting the loaded baseline or server pendingEdit.
@@ -879,10 +971,36 @@ export function usePostPhaseEditor(
     }
   }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft]);
 
+  // Save the same edits on the server. An unanswered restore banner does not hold this up: it
+  // only protects the browser's own copy.
+  useEffect(() => {
+    if (job.jobId) subtitleSave?.openBase(job.jobId);
+  }, [subtitleSave, job.jobId]);
+  useEffect(() => {
+    if (!subtitleSave || !job.jobId) return;
+    if (hasUnsavedSubtitleEdits) {
+      queueSubtitleSave();
+    } else if (queuedSubtitleStateRef.current) {
+      queuedSubtitleStateRef.current = null;
+      subtitleSave.drop(subtitleSaveItem() ?? undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
+  }, [subtitleSave, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits]);
+  // A conflict that waited for the creator to answer the restore banner.
+  useEffect(() => {
+    if (restorableSubtitleDraft === null) void loadNewerSubtitles();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the answer drives this
+  }, [restorableSubtitleDraft]);
+
   // Flush any pending debounced subtitle write if the component unmounts while dirty (e.g.,
   // responsive desktop/mobile switch or transient export-submit unmount).
-  useEffect(() => () => {
-    flushSubtitleDraftNow();
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      flushSubtitleDraftNow();
+      void subtitleSaveRef.current?.flush();
+    };
   }, []);
 
   // Unsaved-changes guard: staged B-roll edits OR local subtitle/style edits that differ from
@@ -1159,6 +1277,7 @@ export function usePostPhaseEditor(
     setSelectedWindow(null);
     const growthSummary = summarizeBrollGrowthEdits(operation.windowEdits);
     const owner = { accountId, projectId };
+    const saveHold = {};
     const ownsContext = () => !windowPollStop.current
       && currentApplyOwnerRef.current.accountId === owner.accountId
       && currentApplyOwnerRef.current.projectId === owner.projectId
@@ -1170,6 +1289,22 @@ export function usePostPhaseEditor(
       // Flush any debounced subtitle edits under sourceJobId before B-roll submission starts
       // so a reload during B-roll render can recover them cleanly.
       flushSubtitleDraftNow(operation.sourceJobId);
+      if (!operation.jobId) {
+        const saved = await saveSubtitlesFirst();
+        if (!ownsContext()) return null;
+        if (!saved) {
+          // A newer version of the subtitles is loading. The staged B-roll edits stay.
+          if (!clearPendingBrollApply(storage, operation)) {
+            throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
+          }
+          pendingApplyRef.current = null;
+          setApplyingWindows(null);
+          return null;
+        }
+      }
+      // A save during the render would move the draft from under it. The browser keeps what is
+      // typed meanwhile; it is saved on the new video afterwards.
+      subtitleSave?.pause(saveHold);
       if (!operation.jobId) {
         // Once the project has advanced, replaying a POST could create stale work if the
         // original request never reached the server. Look up only the saved key instead.
@@ -1191,12 +1326,17 @@ export function usePostPhaseEditor(
         } else {
           // These validation/ownership refusals are definitive: no job was accepted.
           // Keep the draft, release this attempt, and let the creator correct/retry it.
-          if ([400, 403, 404, 422].includes(res.status)) {
+          const staleRevision = res.status === 409 && d?.error === "stale_revision";
+          if ([400, 403, 404, 422].includes(res.status) || staleRevision) {
             if (!clearPendingBrollApply(storage, operation)) {
               throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
             }
             pendingApplyRef.current = null;
             setApplyingWindows(null);
+            if (staleRevision) {
+              saveConflictRef.current = "open";
+              void loadNewerSubtitles();
+            }
             trackEvent("editor_broll_edit_applied", {
               status: "error", properties: { surface, ...growthSummary },
             });
@@ -1273,7 +1413,10 @@ export function usePostPhaseEditor(
           // Adopt the NEW job: repoint jobId + localStorage resume key so a refresh resumes
           // this result and the NEXT apply chains onto it (sourceJobId = job.jobId). Caption/
           // style state is untouched — only the source job identity moves forward.
-          brollRebasePendingRef.current = true;
+          // A page that never loaded the draft shows older subtitles than the new video carries
+          // (saved on another device): let the resync effect bring them in.
+          const knewDraft = pendingRevisionRef.current !== undefined;
+          if (knewDraft) brollRebasePendingRef.current = true;
           const draftStorage = safeSubtitleDraftStorage();
           const previousDraftJobId = activeDraftJobIdRef.current;
           if (hasUnsavedSubtitleEditsRef.current && !restorableSubtitleDraftRef.current) {
@@ -1326,12 +1469,15 @@ export function usePostPhaseEditor(
           if (onReloadPendingEdit) {
             try {
               const latest = await onReloadPendingEdit();
-              pendingRevisionRef.current = latest?.revision;
-              // Applying media must not replace the user's local caption/style edits.
-              if (latest) {
-                appliedPendingRevisionRef.current = latest.revision;
-                appliedPendingMediaRef.current = webPendingWindowEdits(latest.draft);
+              if (knewDraft) {
+                pendingRevisionRef.current = latest?.revision;
+                // Applying media must not replace the user's local caption/style edits.
+                if (latest) {
+                  appliedPendingRevisionRef.current = latest.revision;
+                  appliedPendingMediaRef.current = webPendingWindowEdits(latest.draft);
+                }
               }
+              if (hasUnsavedSubtitleEditsRef.current) queueSubtitleSave();
             } finally {
               brollRebasePendingRef.current = false;
             }
@@ -1380,6 +1526,7 @@ export function usePostPhaseEditor(
       return null;
     } finally {
       if (windowApplyInFlightRef.current === operation) windowApplyInFlightRef.current = null;
+      subtitleSave?.resume(saveHold);
     }
   }
 
@@ -1629,6 +1776,7 @@ export function usePostPhaseEditor(
       pendingRevisionRef.current = undefined;
       appliedPendingRevisionRef.current = null;
       forceApplyNextPendingEditRef.current = false;
+      if (saveConflictRef.current === "loading") saveConflictRef.current = "none";
       return;
     }
     const incomingMedia = webPendingWindowEdits(pendingEdit.draft);
@@ -1670,15 +1818,25 @@ export function usePostPhaseEditor(
     }
     forceApplyNextPendingEditRef.current = false;
     brollRebasePendingRef.current = false;
+    saveConflictRef.current = "none";
+    const previousMedia = appliedPendingMediaRef.current;
+    const previousTransition = appliedPendingTransitionRef.current;
     appliedPendingMediaRef.current = incomingMedia;
+    appliedPendingTransitionRef.current = pendingEdit.draft.brollTransition ?? null;
     appliedPendingRevisionRef.current = pendingEdit.revision;
     pendingRevisionRef.current = pendingEdit.revision;
     const draft = pendingEdit.draft;
     const nextCaptions = cloneCaptions(draft.captions);
     const nextOverrides = cloneOverrides(draft.captionOverrides);
     const nextTailHoldMs = clampTailHoldMs(draft.tailHoldMs ?? 0);
-    setWindowEditsState(webPendingWindowEdits(draft));
-    setBrollTransitionDraft(draft.brollTransition ?? null);
+    // B-roll changes staged on this page are not part of the subtitles being replaced.
+    const keepStagedBroll = Boolean(draft.webOnly) || resyncAction === "apply-forced";
+    setWindowEditsState((current) => keepStagedBroll
+      ? refreshPendingWindowMedia(current, previousMedia, incomingMedia)
+      : incomingMedia);
+    setBrollTransitionDraft((current) => keepStagedBroll && current !== previousTransition
+      ? current
+      : draft.brollTransition ?? null);
     setCaptions(nextCaptions);
     originalCapsRef.current = cloneCaptions(draft.originalCaptions);
     committedRef.current = cloneCaptions(nextCaptions);
@@ -1707,25 +1865,49 @@ export function usePostPhaseEditor(
     subtitleBaselineRef.current = nextBaseline;
     setSubtitleBaseline(nextBaseline);
     if (resyncAction === "apply-forced") {
+      const own = keepOwnSubtitles(nextBaseline);
       hasUnsavedSubtitleEditsRef.current = false;
+      // Undo would bring back text from before the version that is loaded now.
+      historyRef.current = { past: [], future: [] };
+      syncHistoryCounts(historyRef.current);
       setRestorableSubtitleDraft((current) => {
-        const next = current && !subtitleDraftEquals(current, nextBaseline) ? current : null;
+        const kept = own ?? current;
+        const next = kept && !subtitleDraftEquals(kept, nextBaseline) ? kept : null;
         restorableSubtitleDraftRef.current = next;
         return next;
       });
     } else if (!dismissedRestorableDraftRef.current) {
       const owner = currentApplyOwnerRef.current;
-      const stored = readSubtitleDraft(safeSubtitleDraftStorage(), {
+      const scope = {
         accountId: owner.accountId,
         projectId: owner.projectId,
         jobId: activeDraftJobIdRef.current ?? owner.jobId,
-      });
+      };
+      const stored = readSubtitleDraft(safeSubtitleDraftStorage(), scope);
       const nextRestorable = stored && !subtitleDraftEquals(stored, nextBaseline) ? stored : null;
+      // The server has this copy: nothing is left to restore.
+      if (stored && !nextRestorable) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
       restorableSubtitleDraftRef.current = nextRestorable;
       setRestorableSubtitleDraft(nextRestorable);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the draft identity drives this
   }, [pendingEdit]);
+
+  /** The creator's unsaved version, before the one on the server replaces it on screen. */
+  function keepOwnSubtitles(incoming: SubtitleDraftState): StoredSubtitleDraft | null {
+    const own = currentSubtitleStateRef.current;
+    if (!hasUnsavedSubtitleEditsRef.current || restorableSubtitleDraftRef.current
+      || subtitleDraftEquals(own, incoming)) return null;
+    // Without room in the browser's storage the banner still holds it while this page is open.
+    flushSubtitleDraftNow();
+    toast(SUBTITLE_CONFLICT_TEXT);
+    return {
+      ...cloneSubtitleDraftState(own),
+      version: SUBTITLE_DRAFT_VERSION,
+      jobId: activeDraftJobIdRef.current ?? job.jobId ?? "",
+      savedAt: Date.now(),
+    };
+  }
 
   function syncHistoryCounts(history: CaptionHistoryState<CaptionEditSnapshot>) {
     setHistoryLen(history.past.length);
@@ -1776,6 +1958,8 @@ export function usePostPhaseEditor(
       setRestorableSubtitleDraft(null);
       if (!hasUnsavedSubtitleEditsRef.current) {
         hasEditedSubtitlesInSessionRef.current = false;
+        // The same version may still be waiting to be saved from before this editor opened.
+        subtitleSave?.drop(subtitleSaveItem() ?? undefined);
       }
       toast("ทิ้งฉบับร่างซับแล้ว");
       return;
@@ -2139,17 +2323,19 @@ export function usePostPhaseEditor(
     }
 
     const narrationMasterText = effectiveFullText?.trim() || script.trim();
-    const captionPreflight = captionExportPreflight(
-      captions,
-      effectiveLayerVisibility.subtitles,
-      narrationMasterText,
-      narrativeSourceKind,
-    );
-    if (!captionPreflight.ok) {
+    const captionsReady = (cards: V2Caption[]) => {
+      const captionPreflight = captionExportPreflight(
+        cards,
+        effectiveLayerVisibility.subtitles,
+        narrationMasterText,
+        narrativeSourceKind,
+      );
+      if (captionPreflight.ok) return true;
       editCaptionFromTimeline(captionPreflight.index);
       toast.error(`กล่องซับ #${captionPreflight.index + 1} ยังไม่มีข้อความ — กรุณาพิมพ์ข้อความหรือลบกล่องซับนี้ก่อนส่งออก`);
-      return;
-    }
+      return false;
+    };
+    if (!captionsReady(captions)) return;
 
     if (pendingBrollEditCount > 0 && !pendingConfirmed) {
       setPendingBrollIntent("export");
@@ -2184,6 +2370,14 @@ export function usePostPhaseEditor(
         avatarVisible: effectiveLayerVisibility.avatar,
       });
       setExp({ phase: "saving" });
+      const saved = await saveSubtitlesFirst();
+      // What is on screen now is what was saved, also when it changed while a B-roll render or the
+      // save was running. The export clears the draft, so it has to carry exactly that text.
+      const { captions, overrides, cfg, cardLen, tailHoldMs } = currentSubtitleStateRef.current;
+      if (!saved || (currentSubtitleStateRef.current !== currentSubtitleState && !captionsReady(captions))) {
+        setExp({ phase: "idle" });
+        return;
+      }
       const exportMusic = changedMusic && musicVoiceSrc ? changedMusic : undefined;
       const baseConfigSfx = (preview?.config as { sfxMode?: unknown } | undefined)?.sfxMode;
       const baseAlreadyHasAudibleSfx =
@@ -2317,7 +2511,8 @@ export function usePostPhaseEditor(
     if (!job.jobId || autoExportFiredJobIdRef.current === job.jobId) return;
     // Never auto-export when resuming a previously exported clip via "แก้ซับต่อ" (`editSnapshot`)
     // or when an MCP pending edit / unfilled external windows need manual review.
-    if (editSnapshot || pendingDraft) return;
+    // The creator's own saved subtitles are neither: they are what should be exported.
+    if (editSnapshot || agentDraft) return;
     if (!baseUrl || captions.length === 0 || exp.phase !== "idle" || applyingWindows) return;
     const unfilledExternal = externalWindowStates(previewConfig, previewConfig).some(
       (w) => w.required && w.state !== "ready",
@@ -2439,10 +2634,10 @@ export function usePostPhaseEditor(
     preview,
     logo,
     stylePresets,
-    // T8 (ADR 0064, G21): the exact Thai banner text when a draft was loaded, else null.
-    pendingEditBanner: pendingDraft ? [PENDING_EDIT_BANNER_TEXT,
-      ...(pendingDraft.windowMedia ?? []).filter(w => w.status !== "ready").map(w => `ช่วง ${w.index + 1}: ${w.status === "pending" ? "กำลังนำเข้าสื่อ" : "นำเข้าสื่อไม่สำเร็จ กรุณาเปลี่ยนไฟล์"}`),
-      ...(pendingDraft.requiredWindows ?? externalWindowStates(previewConfig, previewConfig)).filter(w => w.required && w.state === "unfilled").map(w => `ช่วง ${w.index + 1}: ต้องใส่ภาพหรือวิดีโอก่อนส่งออก`),
+    // T8 (ADR 0064, G21): the exact Thai banner text when an agent's draft was loaded, else null.
+    pendingEditBanner: agentDraft ? [PENDING_EDIT_BANNER_TEXT,
+      ...(agentDraft.windowMedia ?? []).filter(w => w.status !== "ready").map(w => `ช่วง ${w.index + 1}: ${w.status === "pending" ? "กำลังนำเข้าสื่อ" : "นำเข้าสื่อไม่สำเร็จ กรุณาเปลี่ยนไฟล์"}`),
+      ...(agentDraft.requiredWindows ?? externalWindowStates(previewConfig, previewConfig)).filter(w => w.required && w.state === "unfilled").map(w => `ช่วง ${w.index + 1}: ต้องใส่ภาพหรือวิดีโอก่อนส่งออก`),
     ].join(" · ") : externalWindowStates(previewConfig, previewConfig).filter(w => w.required && w.state !== "ready")
       .map(w => `ช่วง ${w.index + 1}: ต้องใส่ภาพหรือวิดีโอก่อนส่งออก`).join(" · ") || null,
     layerVisibility: editorLayerVisibility,

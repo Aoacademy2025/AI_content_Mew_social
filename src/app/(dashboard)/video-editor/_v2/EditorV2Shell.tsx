@@ -104,7 +104,7 @@ export function EditorV2Shell() {
   // T8 (ADR 0064, G21): a standalone load of the project's Pending Edit Draft, scoped to the
   // job the Post phase currently opens. Kept independent of useV2Project's own bootstrap/autosave
   // state (see usePendingEditDraft's own comment for why).
-  const { pendingEdit, reloadPendingEdit } = usePendingEditDraft(p.projectId, p.activeJobId);
+  const { pendingEdit, reloadPendingEdit, subtitleSave, subtitleSaveStatus } = usePendingEditDraft(p.projectId, p.activeJobId);
   const downloadFilename = resolveVideoDownloadFilename({
     projectTitle: p.projectTitle,
     script: p.mode === "script" ? p.script : null,
@@ -125,6 +125,22 @@ export function EditorV2Shell() {
     resumeExportEditSnapshot,
     markPreviewMissing,
   } = useV2Job(p);
+  // A finished export clears the draft it exported: never open the editor with the old copy.
+  const exportEnded = job.jobType === "export" && (job.phase === "done" || job.phase === "failed");
+  useEffect(() => {
+    if (exportEnded) void reloadPendingEdit();
+  }, [exportEnded, reloadPendingEdit]);
+  /** The server clears it just after the export reports "done", so a copy still held here is
+   *  checked once more before the editor opens. */
+  const withLatestDraft = (openEditor: () => void) => {
+    if (!pendingEdit) return openEditor;
+    const projectId = p.projectId;
+    return () => {
+      void reloadPendingEdit().finally(() => {
+        if (activeProjectIdRef.current === projectId) openEditor();
+      });
+    };
+  };
   const recoveryConflict = p.recovery.status === "conflict" ? p.recovery : null;
   const localRevision = recoveryConflict?.local?.revision;
   const serverRevision = recoveryConflict?.server?.revision;
@@ -670,9 +686,11 @@ export function EditorV2Shell() {
     projectStylePack: p.projectStylePack,
     initialTemplateId: p.templateId,
     onTemplateSelect: p.setTemplateId,
-    // T8 (ADR 0064, G21): the agent's unexported draft for this project's current base job, if any.
-    pendingEdit,
+    // T8 (ADR 0064, G21): the unexported draft for this project's current base job, if any. One
+    // that belongs to an earlier render says nothing about the video on screen.
+    pendingEdit: pendingEdit?.baseJobId && pendingEdit.baseJobId !== job.jobId ? null : pendingEdit,
     onReloadPendingEdit: reloadPendingEdit,
+    subtitleSave,
     autoExportOnReady: Boolean(p.autoExportAfterPreview),
     onAutoExportTriggered: () => p.setAutoExportAfterPreview?.(false),
   };
@@ -913,7 +931,15 @@ export function EditorV2Shell() {
               />
             )}
             <div className="hidden items-center gap-1.5 lg:flex" style={{ fontSize: 10.5, color: color.textFaint }}>
-              {emptyProjectState ? <span>ระบบจะสร้างเมื่อมิวกดเริ่ม</span> : <SaveStatus status={p.saveStatus} onRetry={p.retryProjectSave} />}
+              {emptyProjectState ? <span>ระบบจะสร้างเมื่อมิวกดเริ่ม</span> : (
+                <SaveStatus
+                  status={worseSaveStatus(p.saveStatus, subtitleSaveStatus)}
+                  onRetry={() => {
+                    if (p.saveStatus === "error") p.retryProjectSave();
+                    if (subtitleSaveStatus === "error") subtitleSave?.retry();
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -1074,9 +1100,9 @@ export function EditorV2Shell() {
             onFollowUpProject={handleFollowUpProject}
             followUpPending={followUpPending}
             onEditPreview={(job.output?.sourceJobId ?? p.activeJobId)
-              ? job.output?.editSnapshot
+              ? withLatestDraft(job.output?.editSnapshot
                 ? resumeExportEditSnapshot
-                : () => resumeJob((job.output?.sourceJobId ?? p.activeJobId)!)
+                : () => resumeJob((job.output?.sourceJobId ?? p.activeJobId)!))
               : undefined}
             expiringGrant={expiringGrant}
             downloadFilename={downloadFilename}
@@ -1321,9 +1347,17 @@ function EmptyProjectView({ onCreate }: { onCreate: () => void }) {
   );
 }
 
-/** Autosave hint in the topbar subline — reflects useV2Project's debounced persist. */
+type SaveStatusValue = "idle" | "saving" | "saved" | "error";
+
+/** One hint for two saves (the project and its subtitles): the one that needs attention. */
+function worseSaveStatus(project: SaveStatusValue, subtitles: SaveStatusValue = "idle"): SaveStatusValue {
+  return (["error", "saving", "saved"] as const).find((status) => project === status || subtitles === status) ?? "idle";
+}
+
+/** Autosave hint in the topbar subline — reflects useV2Project's debounced persist and the
+ *  subtitle save. */
 function SaveStatus({ status, onRetry }: {
-  status: "idle" | "saving" | "saved" | "error";
+  status: SaveStatusValue;
   onRetry: () => void;
 }) {
   if (status === "saving") {
