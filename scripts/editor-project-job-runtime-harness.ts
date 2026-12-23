@@ -18,6 +18,8 @@ import * as exportEditStateModule from "../src/app/(dashboard)/video-editor/_v2/
 // HERO-42: the real module, not a hand-written stand-in — it is pure and has no
 // React or server dependency, so the harness exercises the actual source mapping.
 import * as brollSourceModule from "../src/app/(dashboard)/video-editor/_v2/broll-source";
+import * as mixPresetsModule from "../src/app/(dashboard)/video-editor/_v2/mix-presets";
+import type { V2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project";
 import * as brollFillYourselfModule from "../src/lib/broll-fill-yourself";
 import * as minuteRoundModule from "../src/lib/minute-round";
 import * as ttsPaceModule from "../src/lib/tts-pace";
@@ -245,7 +247,8 @@ function runtimeRequestFingerprint(
 }
 
 const jobPath = "src/app/(dashboard)/video-editor/_v2/useV2Job.ts";
-const jobSource = readFileSync(jobPath, "utf8");
+// A Windows checkout has CRLF; the mutants below are written with LF.
+const jobSource = readFileSync(jobPath, "utf8").replaceAll("\r\n", "\n");
 const shellPath = "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx";
 const shellSource = readFileSync(shellPath, "utf8");
 const jobsRoutePath = "src/app/api/videos/jobs/route.ts";
@@ -1346,6 +1349,7 @@ function mountAttemptJobHook(
   project: ReturnType<typeof makeJobRuntimeProject>,
   fetchImpl: (url: string, init?: Record<string, unknown>) => Promise<unknown>,
   storedJobId: string | null = null,
+  moduleOverrides: Record<string, unknown> = {},
 ): HookRunner<JobHook> {
   const evaluatedModule = { exports: {} as Record<string, unknown> };
   const fakeReact: Record<string, unknown> = {};
@@ -1362,6 +1366,7 @@ function mountAttemptJobHook(
   );
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
+    if (Object.hasOwn(moduleOverrides, specifier)) return moduleOverrides[specifier];
     if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
@@ -1435,6 +1440,68 @@ function mountAttemptJobHook(
   const runner = new HookRunner(() => useV2Job(project));
   runner.mount();
   return runner;
+}
+
+export type CapturedCreateRequest = {
+  /** The exact text that went over the wire. */
+  text: string;
+  /** The object it was written from. A key whose value is undefined is only visible here. */
+  body: Record<string, unknown>;
+  /** Everything the hook asked the server before it posted, in order. */
+  asked: string[];
+};
+
+/** Presses the editor's own "create" for a project and hands back what it posts. Only the network is
+ *  replaced: AutoMix weights, estimates and voices are the real ones, because the numbers count here. */
+export async function captureCreateRequest(
+  project: V2Project,
+  options: { confirmedMeteredMinutes?: number; reusableAiSceneIndices?: number[] } = {},
+): Promise<CapturedCreateRequest> {
+  const asked: string[] = [];
+  let text: string | null = null;
+  let body: Record<string, unknown> | null = null;
+  const answer = (payload: unknown) => ({ ok: true, status: 200, async json() { return payload; } });
+  const runner = mountAttemptJobHook(
+    jobSource,
+    project as unknown as ReturnType<typeof makeJobRuntimeProject>,
+    async (url, init = {}) => {
+      if (url === "/api/videos/jobs" && init.method === "POST") {
+        assert.equal(text, null, "one press posts one request");
+        text = String(init.body);
+        const posted = JSON.parse(text) as Record<string, unknown>;
+        return answer({
+          jobId: "captured-job",
+          idempotencyKey: posted.idempotencyKey,
+          idempotencyFingerprint: runtimeRequestFingerprint("preview", posted),
+        });
+      }
+      if (url === "/api/videos/jobs/captured-job") return answer({ id: "captured-job", status: "queued" });
+      asked.push(url);
+      if (url.includes("/visual-context?")) {
+        return answer({ reusableAiSceneIndices: options.reusableAiSceneIndices ?? [] });
+      }
+      throw new Error(`unexpected fetch while a create request is captured: ${url}`);
+    },
+    null,
+    {
+      "./mix-presets": mixPresetsModule,
+      "@/lib/video-job-idempotency": {
+        fingerprintVideoJobRequest: async (
+          operation: "preview" | "export" | "broll-rerender",
+          requestBody: Record<string, unknown>,
+        ) => {
+          body = requestBody;
+          return runtimeRequestFingerprint(operation, requestBody);
+        },
+      },
+    },
+  );
+  const submit = runner.current.submit as (minutes?: number) => Promise<{ ok: boolean; message?: string }>;
+  const result = await submit(options.confirmedMeteredMinutes);
+  assert.deepEqual(result, { ok: true, warning: undefined }, "the captured request is accepted");
+  runner.unmount();
+  assert.ok(text !== null && body !== null, "the press posted a request");
+  return { text, body, asked };
 }
 
 async function queuedPollSurfacesPosition(source: string): Promise<void> {

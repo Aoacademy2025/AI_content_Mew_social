@@ -29,6 +29,8 @@ import {
   type EditorProjectSaveInput,
 } from "../src/lib/editor-project-save-queue";
 
+import type { V2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project";
+
 type JsonRecord = Record<string, unknown>;
 type FetchInit = { method?: string; body?: string; signal?: AbortSignal; [key: string]: unknown };
 type FetchCall = { method: string; url: string; init: FetchInit };
@@ -460,7 +462,8 @@ type HarnessOptions = {
   server?: SharedEditorServer;
 };
 
-const hookSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Project.ts", "utf8");
+// A Windows checkout has CRLF; the replacements below are written with LF.
+const hookSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Project.ts", "utf8").replaceAll("\r\n", "\n");
 function compileHook(source: string): string {
   const instrumented = source.replace(
     `  return {
@@ -672,6 +675,33 @@ function recoveryJournalDraft(storage: MemoryStorage, projectId: string): JsonRe
 
 async function drainMicrotasksWithoutRender(turns = 24): Promise<void> {
   for (let index = 0; index < turns; index += 1) await Promise.resolve();
+}
+
+/** Opens a stored project in the real project hook and hands back what the editor works with once
+ *  loading is over: the value `useV2Job` gets. `project` is what the project route answers. */
+export async function openStoredProject(input: {
+  project: JsonRecord & { id: string; draft: JsonRecord };
+  me: JsonRecord;
+  contentPreflightId?: string | null;
+}): Promise<V2Project> {
+  const harness = createHarness({
+    search: `?projectId=${input.project.id}`,
+    fetchMe: Promise.resolve(input.me),
+  });
+  harness.fetchMock.enqueue("GET", editorUrl(input.project.id), response(200, {
+    project: { ...project(input.project.id, 1, input.project.draft), ...input.project },
+  }));
+  harness.runner.mount();
+  await settle(harness.runner);
+  const opened = () => harness.runner.current as unknown as V2Project;
+  if (input.contentPreflightId) {
+    opened().setBrandContentPreflightId(input.contentPreflightId);
+    await settle(harness.runner);
+  }
+  assert.equal(opened().canRunProjectOperation(), true, "the stored project is open and ready");
+  const value = opened();
+  harness.runner.unmount();
+  return value;
 }
 
 async function twoIndependentClientsCannotOverwrite(): Promise<void> {

@@ -232,6 +232,7 @@
     "verify:mcp-tool-gating": "node --conditions=react-server --import tsx scripts/verify-mcp-tool-gating.ts",
     "verify:editor-projects": "node --conditions=react-server --import tsx scripts/verify-editor-projects.ts",
     "verify:editor-job-runtime": "tsx scripts/verify-editor-project-recovery-hook.ts",
+    "verify:create-job-body": "tsx scripts/verify-create-job-body.ts",
     "verify:editor-pending-draft": "node --conditions=react-server --import tsx scripts/verify-editor-pending-draft.ts",
     "verify:studio-look": "tsx scripts/verify-studio-look.ts",
     "verify:studio-look-browser": "tsx scripts/verify-studio-look-browser.mts",

@@ -1,0 +1,1076 @@
+{
+  "stock": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "stock, short script, minutes confirmed": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ",
+      "confirmedMeteredMinutes": 1,
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "stock, admin": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix free": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 3,
+        "photo": 2,
+        "ai": 0
+      },
+      "maxAiImages": 0,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix recommended": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 3,
+        "photo": 2,
+        "ai": 1
+      },
+      "maxAiImages": 2,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix full": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 1,
+        "photo": 1,
+        "ai": 2
+      },
+      "maxAiImages": 5,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix full, 12 pictures": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "confirmedMeteredMinutes": 1,
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "targetClipCount": 12,
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 1,
+        "photo": 1,
+        "ai": 2
+      },
+      "maxAiImages": 6,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix, admin with a model": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "kieModel": "nano-banana-2",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "maxAiImages": 2,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix, brand account, two pictures kept from before": {
+    "asked": [
+      "/api/editor-projects/project-1/visual-context?preflightId=preflight-1"
+    ],
+    "body": {
+      "projectId": "project-1",
+      "narrativeSourceKind": "creator-script",
+      "contentPreflightId": "preflight-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 1,
+        "photo": 1,
+        "ai": 2
+      },
+      "maxAiImages": 3,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "automix, pinned look that may use AI, nothing to keep": {
+    "asked": [
+      "/api/editor-projects/project-1/visual-context?preflightId=preflight-1"
+    ],
+    "body": {
+      "projectId": "project-1",
+      "narrativeSourceKind": "creator-script",
+      "contentPreflightId": "preflight-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 3,
+        "photo": 2,
+        "ai": 1
+      },
+      "maxAiImages": 2,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "AI pictures": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "kie-image",
+      "imageEngine": "runpod",
+      "imageModel": "qwen-image-2512",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "AI pictures, 8 of them": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "kie-image",
+      "targetClipCount": 8,
+      "imageEngine": "runpod",
+      "imageModel": "qwen-image-2512",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "AI pictures, admin with a model": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "kie-image",
+      "imageEngine": "runpod",
+      "imageModel": "qwen-image-2512",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "AI video, not open yet": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "no pictures": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "none",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "motion theme": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "none",
+      "motionThemeId": "doodle-explainer",
+      "motionMascot": "stickman-scarf",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "motion theme over automix": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "none",
+      "motionThemeId": "apple-bento-glass",
+      "targetClipCount": 6,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "mascot without a theme": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "region, own windows and transition": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "brollTransition": "cut",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "styleCommunityWindowOverrides": {
+        "3": {
+          "motionTemplate": {
+            "templateId": "doodle.hook-character",
+            "themeId": "doodle-explainer",
+            "archetypeId": "hook-character",
+            "brandCi": {
+              "primaryColor": "#EF4444",
+              "accentColor": "#FACC15",
+              "backgroundColor": "#FDF8EC",
+              "fontFamily": "Kanit"
+            },
+            "props": {
+              "headerText": "ทำไมคนดูจนจบ?",
+              "title": "10 นาที",
+              "subtitle": "คนดูตามตัวละครที่เดินเรื่อง",
+              "badgeText": "?",
+              "backgroundVariant": "sky-desert"
+            },
+            "headerText": "ทำไมคนดูจนจบ?",
+            "title": "10 นาที",
+            "subtitle": "คนดูตามตัวละครที่เดินเรื่อง",
+            "badgeText": "?",
+            "backgroundVariant": "sky-desert"
+          }
+        },
+        "12": {
+          "motionTemplate": {
+            "templateId": "doodle.step-checklist",
+            "themeId": "doodle-explainer",
+            "archetypeId": "step-checklist",
+            "brandCi": {
+              "primaryColor": "#EF4444",
+              "accentColor": "#FACC15",
+              "backgroundColor": "#FDF8EC",
+              "fontFamily": "Kanit"
+            },
+            "props": {
+              "headerText": "E-book + Agent Skill",
+              "title": "สามขั้น",
+              "items": [
+                "วางซีรีส์",
+                "ตัวละครประจำช่อง",
+                "สูตร Hook",
+                "โครงตอน 8-15 นาที"
+              ],
+              "backgroundVariant": "cream-dots"
+            },
+            "headerText": "E-book + Agent Skill",
+            "title": "สามขั้น",
+            "items": [
+              "วางซีรีส์",
+              "ตัวละครประจำช่อง",
+              "สูตร Hook",
+              "โครงตอน 8-15 นาที"
+            ],
+            "backgroundVariant": "cream-dots"
+          },
+          "itemSlug": "motion-steps",
+          "version": "1.0.0"
+        }
+      },
+      "brollRegionPreference": "thai",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "own footage, real moments": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "none",
+      "storyBgVideos": [
+        {
+          "src": "/uploads/a.mp4",
+          "start": 0,
+          "end": 6.2,
+          "keepClipAudio": true
+        },
+        {
+          "src": "/uploads/b.mp4",
+          "start": 6.2,
+          "end": 18.7,
+          "keepClipAudio": true
+        }
+      ],
+      "storyVoiceMode": "real-moments",
+      "storyMomentCaptions": [
+        {
+          "text": "ถึงแล้ว",
+          "startMs": 0,
+          "endMs": 1800,
+          "tag": "hook"
+        },
+        {
+          "text": "วิวดีมาก",
+          "startMs": 6200,
+          "endMs": 8000
+        }
+      ],
+      "storyOverlays": [
+        {
+          "kind": "sticker",
+          "src": "/stickers/star.png",
+          "startSec": 1,
+          "endSec": 2.5
+        }
+      ],
+      "dualTikTokExport": true,
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 3,
+        "photo": 2,
+        "ai": 1
+      },
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "own footage, no voice mode stored": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "none",
+      "storyBgVideos": [
+        {
+          "src": "/uploads/a.mp4",
+          "start": 0,
+          "end": 6.2,
+          "keepClipAudio": true
+        },
+        {
+          "src": "/uploads/b.mp4",
+          "start": 6.2,
+          "end": 18.7,
+          "keepClipAudio": true
+        }
+      ],
+      "storyVoiceMode": "real-moments",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "own footage, spoken": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "none",
+      "storyBgVideos": [
+        {
+          "src": "/uploads/a.mp4",
+          "start": 0,
+          "end": 6.2,
+          "keepClipAudio": true
+        },
+        {
+          "src": "/uploads/b.mp4",
+          "start": 6.2,
+          "end": 18.7,
+          "keepClipAudio": true
+        }
+      ],
+      "storyVoiceMode": "tts",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload, one clip": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "confirmedMeteredMinutes": 1,
+      "stockSource": "stock",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload, several clips, everything on": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "clipUrls": [
+        "/uploads/clip-1.mp4",
+        "/uploads/clip-2.mp4",
+        "/uploads/clip-3.mp4"
+      ],
+      "presenterFit": "contain",
+      "tighten": true,
+      "punchZoom": true,
+      "templateId": "shop-review",
+      "sfxMode": "subtle",
+      "brollTransition": "dissolve",
+      "confirmedMeteredMinutes": 2,
+      "stockSource": "auto-mix",
+      "styleCommunityWindowOverrides": {
+        "3": {
+          "motionTemplate": {
+            "templateId": "doodle.hook-character",
+            "themeId": "doodle-explainer",
+            "archetypeId": "hook-character",
+            "brandCi": {
+              "primaryColor": "#EF4444",
+              "accentColor": "#FACC15",
+              "backgroundColor": "#FDF8EC",
+              "fontFamily": "Kanit"
+            },
+            "props": {
+              "headerText": "ทำไมคนดูจนจบ?",
+              "title": "10 นาที",
+              "subtitle": "คนดูตามตัวละครที่เดินเรื่อง",
+              "badgeText": "?",
+              "backgroundVariant": "sky-desert"
+            },
+            "headerText": "ทำไมคนดูจนจบ?",
+            "title": "10 นาที",
+            "subtitle": "คนดูตามตัวละครที่เดินเรื่อง",
+            "badgeText": "?",
+            "backgroundVariant": "sky-desert"
+          }
+        },
+        "12": {
+          "motionTemplate": {
+            "templateId": "doodle.step-checklist",
+            "themeId": "doodle-explainer",
+            "archetypeId": "step-checklist",
+            "brandCi": {
+              "primaryColor": "#EF4444",
+              "accentColor": "#FACC15",
+              "backgroundColor": "#FDF8EC",
+              "fontFamily": "Kanit"
+            },
+            "props": {
+              "headerText": "E-book + Agent Skill",
+              "title": "สามขั้น",
+              "items": [
+                "วางซีรีส์",
+                "ตัวละครประจำช่อง",
+                "สูตร Hook",
+                "โครงตอน 8-15 นาที"
+              ],
+              "backgroundVariant": "cream-dots"
+            },
+            "headerText": "E-book + Agent Skill",
+            "title": "สามขั้น",
+            "items": [
+              "วางซีรีส์",
+              "ตัวละครประจำช่อง",
+              "สูตร Hook",
+              "โครงตอน 8-15 นาที"
+            ],
+            "backgroundVariant": "cream-dots"
+          },
+          "itemSlug": "motion-steps",
+          "version": "1.0.0"
+        }
+      },
+      "targetClipCount": 15,
+      "brollRegionPreference": "asian",
+      "kieModel": "nano-banana-2",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 1,
+        "photo": 1,
+        "ai": 2
+      },
+      "maxAiImages": 7,
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload, admin automix": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "unsplash",
+        "pexels-photo",
+        "pixabay-photo",
+        "wikimedia",
+        "flickr",
+        "nasa",
+        "met",
+        "kie-ai"
+      ],
+      "maxAiImages": 2,
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload, length not known": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "stockSource": "auto-mix",
+      "targetClipCount": 5,
+      "autoMixProviders": [
+        "video",
+        "unsplash",
+        "pexels-photo",
+        "pixabay-photo",
+        "wikimedia",
+        "flickr",
+        "nasa",
+        "met",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 3,
+        "photo": 2,
+        "ai": 1
+      },
+      "maxAiImages": 1,
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload, AI pictures": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "stockSource": "kie-image",
+      "targetClipCount": 4,
+      "imageEngine": "runpod",
+      "imageModel": "qwen-image-2512",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload, motion theme": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "stockSource": "none",
+      "motionThemeId": "cue-step-board",
+      "motionMascot": "stickman-cap",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "upload with footage left over from the story director": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "unsplash",
+        "pexels-photo",
+        "pixabay-photo",
+        "wikimedia",
+        "flickr",
+        "nasa",
+        "met",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 3,
+        "photo": 2,
+        "ai": 1
+      },
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "presenter at the start": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "avatarMode": "bookend",
+      "avatarId": "avatar-1",
+      "avatarEngine": "avatar_iv",
+      "avatarIntroSecs": 5,
+      "avatarTailSecs": 5,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "presenter, whole clip": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "avatarMode": "full",
+      "avatarId": "avatar-1",
+      "avatarEngine": "avatar_v",
+      "avatarIntroSecs": 5,
+      "avatarTailSecs": 5,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "presenter at both ends, project from before engines": {
+    "undefinedKeys": [
+      "avatarEngine"
+    ],
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "avatarMode": "bookend-both",
+      "avatarId": "avatar-1",
+      "avatarIntroSecs": 8,
+      "avatarTailSecs": 4,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "presenter on without one chosen": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "Gemini voice with a mood": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Charon",
+      "geminiVoiceStyle": "warm",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "Gemini voice that no longer exists": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "ElevenLabs": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "elevenlabs",
+      "voiceId": "voice-1",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "ElevenLabs without a voice": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "elevenlabs",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "Hero Voice": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "omnivoice",
+      "omniVoiceId": "voice_03",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "slower": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "ttsSpeed": 0.9,
+      "confirmedMeteredMinutes": 1,
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 1,
+        "photo": 1,
+        "ai": 2
+      },
+      "maxAiImages": 6,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "faster": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "ttsSpeed": 1.2,
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "auto-mix",
+      "autoMixProviders": [
+        "video",
+        "pexels-photo",
+        "pixabay-photo",
+        "kie-ai"
+      ],
+      "autoMixWeights": {
+        "video": 1,
+        "photo": 1,
+        "ai": 2
+      },
+      "maxAiImages": 4,
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "own music": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/api/music/user-1-abc.mp3",
+      "bgmVolume": 0.3,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "no music": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "no music chosen yet": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "style from the gallery": {
+    "body": {
+      "projectId": "project-1",
+      "narrativeSourceKind": "creator-script",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "ttsSpeed": 1.05,
+      "punchZoom": true,
+      "templateId": "comic-story",
+      "sfxMode": "subtle",
+      "brollTransition": "cut",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "geminiVoiceStyle": "excited",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "brand account, words written by AI": {
+    "body": {
+      "projectId": "project-1",
+      "narrativeSourceKind": "ai-script",
+      "contentPreflightId": "preflight-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "draft with only a script": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "draft with only a clip": {
+    "body": {
+      "projectId": "project-1",
+      "mode": "upload",
+      "clipUrl": "/uploads/clip-1.mp4",
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "draft with values the editor does not know": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "draft with a speed of three decimals and more": {
+    "body": {
+      "projectId": "project-1",
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "ttsSpeed": 1.1,
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  },
+  "project that is not on the server yet": {
+    "body": {
+      "script": "กาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nกาแฟดริปแก้วนี้ขมไปไหมคะ\nลองพักน้ำเดือดสักสามสิบวินาที\nแล้วค่อยเทช้าๆ\nแกะกล่องของดีบนโต๊ะทำงาน แกะไวในไม่ถึง 2 นาที จัดเสร็จ โต๊ะโล่งขึ้นทันที",
+      "voiceProvider": "gemini",
+      "geminiVoiceName": "Aoede",
+      "bgmFile": "/music/calm-morning.mp3",
+      "bgmVolume": 0.12,
+      "stockSource": "stock",
+      "subtitleMode": "sentence",
+      "subtitlePosition": "bottom"
+    }
+  }
+}
