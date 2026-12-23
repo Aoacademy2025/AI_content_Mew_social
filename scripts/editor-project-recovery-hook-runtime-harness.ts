@@ -1981,6 +1981,56 @@ async function pendingUploadFlushesBeforeAuthoritativeBrandPin(): Promise<void> 
   }, "the rebased newer upload is durably autosaved above the Brand Revision snapshot");
 }
 
+/** After a failed save there is no new edit to hand over: Retry, and the flush before a Brand
+ *  or style change, rebuild the draft from state. An unset subtitle default must not be a key
+ *  there, or the autosave check refuses the whole draft. */
+async function savingAgainWithoutANewEditSendsTheDraft(): Promise<void> {
+  const brandSubtitleDefault = {
+    preset: "stroke", effect: "pop", cardLen: "sentence", fontFamily: "Kanit", bold: true, fontWeight: 900,
+    fontSize: 80, textColor: "#FFFFFF", accentColor: "#FFE500", shadow: true, outline: false,
+    outlineSize: 2, verticalPos: 82,
+  };
+  for (const [kind, stored] of [["plain", {}], ["brand", { brandSubtitleDefault }]] as const) {
+    for (const trigger of ["retry", "flush"] as const) {
+      const label = `${trigger}, ${kind} project`;
+      const projectId = `save-again-${trigger}-${kind}`;
+      const server = new SharedEditorServer();
+      server.setProject(projectId, 2, { script: "base", ...stored });
+      const harness = createHarness({ search: `?projectId=${projectId}`, server });
+      harness.fetchMock.enqueue("PATCH", editorUrl(projectId), response(503, { error: "unavailable" }));
+      harness.runner.mount();
+      await settle(harness.runner);
+      harness.runner.current.setScript("edited");
+      harness.runner.flush();
+      harness.clock.advance(1_000);
+      await settle(harness.runner);
+      assert.equal(harness.runner.current.saveStatus, "error", `${label}: the first save fails`);
+
+      const flushed = trigger === "flush" ? harness.runner.current.flushPendingProjectDraft() : null;
+      if (trigger === "retry") harness.runner.current.retryProjectSave();
+      await settle(harness.runner);
+      harness.clock.advance(1_000);
+      await settle(harness.runner);
+
+      const saved = server.read(projectId)?.draft as JsonRecord;
+      assert.deepEqual({
+        recovery: harness.runner.current.recovery.status,
+        saveStatus: harness.runner.current.saveStatus,
+        patches: autosavePatchCalls(harness.fetchMock, projectId).length,
+        script: saved.script,
+        brandSubtitleDefault: saved.brandSubtitleDefault,
+      }, {
+        recovery: "none",
+        saveStatus: "saved",
+        patches: 2,
+        script: "edited",
+        brandSubtitleDefault: kind === "brand" ? brandSubtitleDefault : undefined,
+      }, `${label}: saving again sends the edit`);
+      if (flushed) assert.equal(await flushed, true, `${label}: the flush reports a durable draft`);
+    }
+  }
+}
+
 async function failedJournalWriteStillAutosaves(): Promise<void> {
   const harness = createHarness({ search: "?projectId=journal-a" });
   harness.fetchMock.enqueue("GET", editorUrl("journal-a"), response(200, {
@@ -2957,6 +3007,7 @@ export async function verifyRuntimeHookContract(): Promise<void> {
     ["same-revision-different-draft", sameNumericRevisionWithDifferentDraftConflicts],
     ["coalesced-confirmed-base", suppressedIntermediateAcknowledgementAdvancesBase],
     ["pending-waits-for-reconcile", pendingDraftWaitsForReconciliationAndBecomesLatestConflict],
+    ["save-again-without-a-new-edit", savingAgainWithoutANewEditSendsTheDraft],
     ["setter-boundary-staging", explicitSetterStagesBeforePassiveEffects],
     ["raw-hydration-provenance", rawHydrationDoesNotStageExplicitLocal],
     ["newer-journal-survives-older-ack", olderAcknowledgementCannotClearNewerStagedJournal],
