@@ -628,6 +628,45 @@ async function main() {
     const drawnAgain = await press(drawn, "last", LONG_SCRIPT);
     assert.deepEqual([drawnAgain.project.notices, drawnAgain.project.draft.motionThemeId, drawnAgain.input.motionThemeId, drawnAgain.shown.aiImages], [[], "doodle-explainer", "doodle-explainer", 0]);
 
+    // The number of AI pictures belongs to the script it was counted for, and a trial cuts it to what is left.
+    // The next clip counts again: on stock footage, after an upgrade, and also from the clip on stock.
+    const grower = await makeAccount("trial", { imagesLeft: 8, credits: 0 });
+    const finish = async (projectId: string) => {
+      await prisma.editorProject.update({ where: { id: projectId }, data: { status: "post" } });
+      await prisma.videoJob.updateMany({ where: { projectId }, data: { status: "done" } });
+    };
+    const cut = await press(grower, "ayutthaya", LONG_SCRIPT);
+    assert.deepEqual([cut.project.draft.targetClipCount, cut.input.targetClipCount], [8, 8], "cut by the trial");
+    await finish(cut.project.projectId);
+    await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: grower.id }, data: { usedImages: 8 } });
+    const onStock = await press(grower, "last", LONG_SCRIPT);
+    assert.deepEqual(
+      [onStock.page.selectedId, onStock.tile.pictures.source, onStock.tile.pictureCount, onStock.project.draft.targetClipCount],
+      ["last", "stock", null, 0],
+      "none left: stock footage, by the voice",
+    );
+    const day = 86_400_000;
+    const upgraded = await prisma.user.update({
+      where: { id: grower.id },
+      data: {
+        stripeSubscriptionId: `sub_${grower.id}`, subStatus: "active", planExpiresAt: new Date(Date.now() + 30 * day), trialEndedAt: new Date(), minutesLimit: 80,
+        payments: { create: { stripeSessionId: `cs_${grower.id}`, plan: "PRO", amount: 59_900, status: "PAID", periodDays: 30, paidAt: new Date() } },
+      },
+    });
+    await prisma.creditBalance.update({ where: { userId: grower.id }, data: { purchased: 200 } });
+    const paidFromStart = await press(await makeAccount("paid", { credits: 200 }), "ayutthaya", LONG_SCRIPT);
+    const afterUpgrade = await press(upgraded, "last", LONG_SCRIPT);
+    assert.deepEqual([afterUpgrade.page.aiImages, afterUpgrade.tile.pictures.source, afterUpgrade.tile.pictureCount], [{ paidBy: "credits" }, "kie-image", null]);
+    assert.ok(paidFromStart.shown.aiImages > 8);
+    assert.deepEqual(
+      [afterUpgrade.shown.aiImages, afterUpgrade.input.targetClipCount],
+      [paidFromStart.shown.aiImages, paidFromStart.shown.aiImages],
+      "as many as the example gives an account that always paid",
+    );
+    await finish(onStock.project.projectId);
+    const { tiles: [fromStock] } = (await getPage(upgraded)).body;
+    assert.deepEqual([fromStock.id, fromStock.pictures.source, fromStock.pictureCount], ["last", "stock", null], "the 8 is not in the clip on stock either");
+
     // Hero Voice is kept while the account may use it, else the normal voice of the account.
     const heroVoice = await makeAccount("team", { user: { ttsProvider: "gemini", geminiVoiceName: "Puck" } });
     await finished(heroVoice, { voiceEngine: "omnivoice", omniVoiceId: "voice_07" });

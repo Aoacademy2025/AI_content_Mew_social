@@ -16,7 +16,6 @@ import {
   CREATE_EXAMPLES,
   CREATE_LAST_TILE,
   CREATE_PICTURE_CHOICES,
-  CREATE_PICTURE_COUNTS,
   CREATE_PICTURES,
   CREATE_TRANSITION_CHOICES,
   createAiImages,
@@ -307,7 +306,7 @@ async function findLastClip(rights: Rights): Promise<LastClip | null> {
       row,
       source,
       carried,
-      facts: { pictures, pictureCount: chosenPictureCount(source, carried), voiceSpeed: storedVoiceSpeed(carried.ttsSpeed) },
+      facts: { pictures, pictureCount: carriedPictureCount(source, carried), voiceSpeed: storedVoiceSpeed(carried.ttsSpeed) },
       voice: usableVoice(user, parseTtsProvider(source.voiceEngine), voiceIdOf(source))
         ?? (parseTtsProvider(source.voiceEngine) === "gemini" ? geminiVoice(source.geminiVoiceName) : rights.voice),
     };
@@ -321,22 +320,15 @@ function voiceIdOf(draft: Draft): unknown {
 }
 
 /**
- * The number of pictures the person chose for the last clip. Create writes the number it worked out for AI-only
- * pictures in the same field; that one belongs to the old script and is not carried.
+ * The number of pictures the next clip takes over, or null for "ตามจังหวะเสียง". For AI-only pictures Create always
+ * writes a number: what it counted for that script, cut to what a trial had left, or what the person chose. They
+ * look the same afterwards, so none of them is carried and the next clip is counted by its own voice.
  */
-function chosenPictureCount(source: Draft, carried: Draft): number | null {
+function carriedPictureCount(source: Draft, carried: Draft): number | null {
   const count = Math.min(Number(carried.targetClipCount) || 0, 60);
-  if (count < 1) return null;
   const writtenByCreate = parseCreateTile(source.createTile)
     && source.brollSource === "kie-image" && !isMotionThemeId(source.motionThemeId);
-  if (!writtenByCreate) return count;
-  const byTheVoice = countPictures({
-    aiImages: { paidBy: "credits" },
-    clip: { pictures: CREATE_PICTURES.ai, pictureCount: null, voiceSpeed: storedVoiceSpeed(source.ttsSpeed) },
-    script: typeof source.script === "string" ? source.script : "",
-    adjust: {},
-  });
-  return count !== byTheVoice && CREATE_PICTURE_COUNTS.some((choice) => choice === count) ? count : null;
+  return count < 1 || writtenByCreate ? null : count;
 }
 
 async function lastTile(rights: Rights): Promise<CreateTileData | null> {
