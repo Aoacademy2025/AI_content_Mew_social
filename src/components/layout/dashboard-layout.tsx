@@ -13,7 +13,7 @@ import { PosterHeader } from "./poster/poster-header";
 import { FirstClipConvertPrompt } from "@/components/convert/first-clip-convert-prompt";
 import { cn } from "@/lib/utils";
 import { isRedrawnPage, LOOK_BEFORE_PAINT_SCRIPT, lookForPath } from "@/lib/studio-look";
-import { useStudioLook } from "@/lib/use-studio-look";
+import { useStudioLook, useStudioLookSettled } from "@/lib/use-studio-look";
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -36,6 +36,8 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
   const isPoster = lookForPath(useStudioLook(), pathname) === "poster";
   // Create and the waiting page carry no promotion and no product news. The past-due strip stays.
   const redrawn = isPoster && isRedrawnPage(pathname);
+  // On a browser's first visit the look is not known yet: no news strip that goes away again.
+  const newsHeld = !useStudioLookSettled() && isRedrawnPage(pathname);
 
   useEffect(() => {
     const saved = browserStorage()?.getItem("sidebar-collapsed");
@@ -88,7 +90,7 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
         )}
 
         <div className="flex flex-1 flex-col overflow-hidden min-w-0">
-          {!redrawn && <ProductUpdateBanner />}
+          {!redrawn && <ProductUpdateBanner held={newsHeld} />}
           {/* Mobile (<lg) reserves bottom room for <BottomTabs>; the bar self-hides at lg.
               Directional padding (px/pt + pb-[calc]) is used so the pb clearance survives the
               `has-[.ve-no-padding]:p-0` reset on pages whose inner div owns the scroll. */}

@@ -7,60 +7,30 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
-import { build } from "esbuild";
-import postcss from "postcss";
 import puppeteer, { type Page } from "puppeteer";
-import tailwindcss from "@tailwindcss/postcss";
+import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
 
-const root = process.cwd();
 const shots = process.env.STUDIO_LOOK_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 
-const entry = `
-import React, { useEffect } from "react";
-import { hydrateRoot } from "react-dom/client";
-import { renderToString } from "react-dom/server.browser";
+const { appJs, appCss } = await bundleStudio(`
+import { useEffect } from "react";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 function Body() {
   useEffect(() => { window.__mounts = (window.__mounts ?? 0) + 1; }, []);
   return <div id="body"><h1 className="text-2xl font-bold">เนื้อหาเดิมของหน้า</h1>
     {Array.from({ length: 40 }, (_, i) => <p key={i} className="py-2 text-sm">บรรทัดที่ {i + 1}</p>)}<p id="last">บรรทัดสุดท้าย</p></div>;
 }
-const tree = <DashboardLayout><Body /></DashboardLayout>;
-window.__ssr = () => renderToString(tree);
-if (document.getElementById("root").childElementCount) {
-  hydrateRoot(document.getElementById("root"), tree, { onRecoverableError: (e) => (window.__hydration ??= []).push(String(e)) });
-}`;
-const stubs: Record<string, string> = {
-  "next/link": `import React from "react"; export default React.forwardRef(function Link({prefetch,...p},ref){return <a ref={ref} {...p} onClick={(e)=>{p.onClick?.(e);if(!e.defaultPrevented&&p.target!=="_blank"){e.preventDefault();window.__go(p.href)}}}/>})`,
-  "next/navigation": `import {useSyncExternalStore} from "react"; const ls=new Set(); if(typeof window!=="undefined")window.__go=(href)=>{history.pushState(null,"",href);ls.forEach(l=>l())}; export const usePathname=()=>useSyncExternalStore(l=>{ls.add(l);return()=>ls.delete(l)},()=>location.pathname,()=>window.location.pathname); export const useRouter=()=>({push:(h)=>window.__go(h),prefetch(){}}); export const useSearchParams=()=>new URLSearchParams();`,
-  "next/font/google": `export const Anuphan=()=>({variable:"font-anuphan"})`,
-  "@clerk/nextjs": `export const getToken=async()=>null; export const useClerk=()=>({signOut(){window.__signedOut=true}})`,
-  "@/lib/client-telemetry": `export const trackEvent=(name,o)=>(window.__events??=[]).push([name,o?.properties])`,
-};
-const [bundle, css] = await Promise.all([
-  build({
-    stdin: { contents: entry, resolveDir: root, loader: "tsx" },
-    bundle: true, write: false, outdir: "out", format: "iife", platform: "browser", jsx: "automatic",
-    tsconfig: "tsconfig.json",
-    define: { "process.env": "{}", "process.env.NODE_ENV": '"development"', "process.env.NEXT_PUBLIC_AI_TEMPLATE_STORE": '"1"' },
-    plugins: [{ name: "stubs", setup(b) {
-      b.onResolve({ filter: /.*/ }, (args) => args.path in stubs ? { path: args.path, namespace: "stub" } : undefined);
-      b.onLoad({ filter: /.*/, namespace: "stub" }, (args) => ({ loader: "tsx", resolveDir: root, contents: stubs[args.path] }));
-    } }],
-  }),
-  postcss([tailwindcss()]).process(readFileSync("src/app/globals.css", "utf8"), { from: "src/app/globals.css" }),
-]);
-const output = (ext: string) => bundle.outputFiles.find((file) => file.path.endsWith(ext))?.text ?? "";
-const appJs = output(".js");
-const appCss = `${css.css}\n${output(".css")}\n.font-anuphan{--font-anuphan:"Anuphan"}`;
+const tree = <DashboardLayout><Body /></DashboardLayout>;`);
 
 const team = {
   role: "ADMIN", name: "Fixture", plan: "PRO", effectivePlan: "PRO", minuteQuota: true, minutesLimit: 100, minutesUsed: 12,
   internalAiTester: true, templateTeam: true, heroScriptAllowed: true, newLookAvailable: true,
 };
 let me: Record<string, unknown> = team;
-let ssr = "";
+/** The server renders each path by itself; a page is hydrated from the HTML of its own path. */
+const PATHS = ["/dashboard", "/making/job-1", "/styles", "/brands"];
+let ssr: Record<string, string> = {};
 /** Turns on everything the frame can put around a page: two strips, a piece of news and the upgrade ask. */
 let strips = false;
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
@@ -73,18 +43,20 @@ const ask = {
   show: true, monthlyPriceThb: 599, annualMonthlyThb: 499, founding: null,
   benefits: { storageDays: 30, minutesPerMonth: 100, monthlyCredits: 100 },
 };
+const notes = [{ id: "note-1", type: "VIDEO_COMPLETED", title: "ทดสอบ", body: "ทดสอบ", read: false, createdAt: inDays(-1) }];
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url ?? "/", "http://x");
   const send = (type: string, body: string | Buffer) => { res.writeHead(200, { "Content-Type": type }); res.end(body); };
   if (pathname === "/app.js") return send("text/javascript", appJs);
   if (pathname === "/app.css") return send("text/css", appCss);
   if (pathname === "/brand/logo-row.svg") return send("image/svg+xml", readFileSync(`public${pathname}`));
-  if (pathname === "/api/user/me") return send("application/json", JSON.stringify(me));
+  // Slower than the news, so a strip that does not wait for the look is caught.
+  if (pathname === "/api/user/me") return setTimeout(() => send("application/json", JSON.stringify(me)), 300);
   if (pathname === "/api/updates") return send("application/json", JSON.stringify({ currentVersion: "v1", unreadCount: 2, unreadStyleDropCount: 1, attentionUpdate: strips ? news : null }));
   if (pathname === "/api/convert/first-clip") return send("application/json", JSON.stringify(strips ? ask : { show: false }));
-  if (pathname === "/api/notifications") return send("application/json", "[]");
+  if (pathname === "/api/notifications") return send("application/json", JSON.stringify(notes));
   if (pathname.startsWith("/api/")) return send("application/json", "{}");
-  return send("text/html;charset=utf-8", `<!doctype html><html lang="th" class="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap"><link rel="stylesheet" href="/app.css"><body><div id="root">${pathname === "/blank" ? "" : ssr}</div><script src="/app.js"></script></body></html>`);
+  return send("text/html;charset=utf-8", studioHtml(ssr[pathname] ?? ""));
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const address = server.address();
@@ -112,8 +84,18 @@ try {
     if (options.remembered) await page.evaluateOnNewDocument(() => localStorage.setItem("studio-look-available", "1"));
     // The upgrade ask is due: an exported clip has been seen.
     if (strips) await page.evaluateOnNewDocument(() => sessionStorage.setItem("hero-first-clip-convert-armed", "1"));
+    await page.evaluateOnNewDocument(() => {
+      new MutationObserver(() => {
+        if (document.body?.textContent?.includes("ประกาศทดสอบ")) (window as unknown as { __newsSeen: boolean }).__newsSeen = true;
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
     await page.goto(base + pathname, { waitUntil: "load" });
-    return { page, problems, close: () => context.close() };
+    const close = async () => {
+      assert.ok(pathname === "/blank" || ssr[pathname], `${pathname}: no server HTML to hydrate from`);
+      assert.deepEqual(await hydrationProblems(page), [], `${pathname}: React had to repair the server HTML`);
+      await context.close();
+    };
+    return { page, problems, close };
   };
   const mounts = (page: Page) => page.evaluate(() => (window as unknown as { __mounts: number }).__mounts);
   const poster = (page: Page) => page.waitForSelector(".pk-top", { timeout: 5_000 });
@@ -133,9 +115,9 @@ try {
   }, selector, text);
 
   const blank = await open("/blank");
-  ssr = await blank.page.evaluate(() => (window as unknown as { __ssr: () => string }).__ssr());
+  ssr = await serverHtml(blank.page, PATHS);
   await blank.close();
-  assert.ok(ssr.includes("data-classic-frame"), "the shared page HTML carries the old frame");
+  for (const pathname of PATHS) assert.ok(ssr[pathname].includes("data-classic-frame"), "the shared page HTML carries the old frame");
 
   {
     const { page, problems, close } = await open("/dashboard", { me: { ...team, role: "USER", newLookAvailable: false, internalAiTester: false } });
@@ -177,6 +159,11 @@ try {
     section: document.querySelector(".pk-nav [aria-current]")?.textContent,
     row: [...document.querySelectorAll(".pk-strip a")].map((node) => node.textContent),
   }));
+  /** The unread dot of the profile, and the ground and the number of the bell. */
+  const marks = (page: Page) => page.evaluate(() => {
+    const bell = getComputedStyle(document.querySelector(".pk-bell button span")!);
+    return { dot: getComputedStyle(document.querySelector(".pk-dot")!).backgroundColor, bell: [bell.backgroundColor, bell.color] };
+  });
   const go = (page: Page, href: string) => page.evaluate((to) => (window as unknown as { __go: (href: string) => void }).__go(to), href);
   const events = (page: Page) => page.evaluate(() => ((window as unknown as { __events?: [string][] }).__events ?? []).map(([name]) => name));
   const red = { ground: "rgb(255, 61, 31)", section: "สร้าง", row: [] };
@@ -201,6 +188,10 @@ try {
         const at = `${pathname} ${width}x${height} ${remembered ? "next" : "first"} visit`;
         assert.deepEqual(await bar(page), red, at);
         assert.deepEqual(await around(page), pastDueOnly, at);
+        assert.ok(!(await page.evaluate(() => (window as unknown as { __newsSeen?: boolean }).__newsSeen)), `${at}: the news strip flashed`);
+        await page.waitForSelector(".pk-dot");
+        await page.waitForSelector(".pk-bell button span");
+        assert.deepEqual(await marks(page), { dot: "rgb(255, 248, 238)", bell: ["rgb(11, 11, 11)", "rgb(255, 255, 255)"] }, `${at}: marks can be read on red`);
         assert.ok(!(await events(page)).includes("paywall_shown"), `${at}: the ask is not counted as shown`);
         assert.equal(await mounts(page), 1, `${at}: the page inside must not remount`);
         assert.deepEqual(problems, [], at);

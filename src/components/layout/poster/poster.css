@@ -46,6 +46,9 @@
 .pk-me:hover::after { content: ""; position: absolute; left: 14%; right: 14%; bottom: 5px; height: 4px; background: var(--pk-ink); clip-path: polygon(0 20%, 100% 0, 96% 100%, 3% 80%); }
 .pk-bell button[aria-label="การแจ้งเตือน"] { width: 44px; height: 44px; color: var(--pk-ink); }
 .pk-dot { position: absolute; top: 8px; left: calc(max(11px, 14 * var(--pk-u)) + 17px); width: 11px; height: 11px; border-radius: 50%; background: var(--pk-red); box-shadow: 0 0 0 2px var(--pk-ink); }
+/* red on red looks hollow */
+.pk-on-red .pk-dot { background: var(--pk-paper); }
+.pk-on-red .pk-bell button[aria-label="การแจ้งเตือน"] { --color-violet-500: var(--pk-ink); }
 .pk-tag { flex: none; padding: .1em .5em .15em; background: var(--pk-red-deep); color: var(--pk-paper); font-weight: 700; font-size: 14px; line-height: 1.4; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
 
 /* Pages of the present section, until each section has become one page */

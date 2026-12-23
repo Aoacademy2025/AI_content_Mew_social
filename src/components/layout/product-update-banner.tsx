@@ -37,7 +37,8 @@ function shouldSurface(pathname: string, update: AttentionUpdate) {
   return pathname === update.targetPath || pathname.startsWith(`${update.targetPath}/`);
 }
 
-export function ProductUpdateBanner() {
+/** `held`: it asks for the news at once but does not show it yet. */
+export function ProductUpdateBanner({ held = false }: { held?: boolean }) {
   const pathname = usePathname();
   const [update, setUpdate] = useState<AttentionUpdate | null>(null);
   const [hiddenId, setHiddenId] = useState<string | null>(null);
@@ -66,7 +67,7 @@ export function ProductUpdateBanner() {
     return shouldSurface(pathname, update);
   }, [hiddenId, pathname, update]);
 
-  if (!visible || !update) return null;
+  if (held || !visible || !update) return null;
 
   async function dismiss() {
     if (!update) return;
