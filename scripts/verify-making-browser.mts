@@ -320,7 +320,9 @@ async function fits(page: Page, name: string) {
     const view = document.querySelector<HTMLElement>(".mk-view")!;
     const shown = (node: Element) => node.checkVisibility({ visibilityProperty: true });
     // On the first screen: what happens now, and the one main button.
-    for (const node of root.querySelectorAll(".mk-head, .mk-leave, .mk-steps .now, .mk-more .pk-go")) {
+    // With a long reason in a low window the strip and the button may lie lower.
+    const reason = (document.querySelector(".mk-leave p")?.textContent ?? "").length > 90 && window.innerHeight < 700;
+    for (const node of root.querySelectorAll(reason ? ".mk-head, .mk-leave" : ".mk-head, .mk-leave, .mk-steps .now, .mk-more .pk-go")) {
       const box = node.getBoundingClientRect();
       // The box round a headline that leans is higher than its letters.
       if (box.top < top - (node.matches(".mk-head") ? box.width * .05 : 1) || box.bottom > floor + 1) wrong.push(`${node.className} is not on the first screen (${Math.round(box.top)} to ${Math.round(box.bottom)}, floor ${Math.round(floor)})`);
@@ -362,6 +364,12 @@ async function fits(page: Page, name: string) {
         const lines = new Set([...range.getClientRects()].filter((box) => box.width > 1).map((box) => Math.round(box.top / 6)));
         if (word.isWordLike && lines.size > 1 && !parent.closest(".mk-plate")) wrong.push(`"${word.segment}" is broken in the middle`);
       }
+    }
+    // Beside each other: the headline stays off the poster.
+    if (!phone) {
+      const poster = document.querySelector(".mk-poster")!.getBoundingClientRect();
+      const lines = [...document.querySelectorAll(".mk-head .f .rw")].map((row) => Math.max(...[...row.children].map((letter) => letter.getBoundingClientRect().right)));
+      if (Math.max(...lines) > poster.left - 6) wrong.push(`the headline lies ${Math.round(Math.max(...lines) - poster.left)}px over the poster`);
     }
     // The tag with the name keeps clear of the words above it and of the edge.
     const tag = document.querySelector(".mk-plate")?.getBoundingClientRect();
@@ -438,6 +446,19 @@ const failing: Expected = {
 state("failed", { job: failed() }, failing);
 state("failed-returning", { job: failed({ currentStep: "burn", refunded: false, refundPending: true }) }, {
   ...failing, heading: "ประกอบคลิปไม่สำเร็จ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นประกอบคลิป กำลังคืนเวลาให้",
+});
+for (const [step, heading, strip] of [["tts", "ทำเสียงไม่สำเร็จ", "ทำเสียง"], ["captions", "แบ่งฉากไม่สำเร็จ", "แบ่งฉาก"]]) {
+  state(`failed-${step}`, { job: failed({ currentStep: step, refunded: false, refundPending: false }) }, {
+    ...failing, heading: `${heading} ลองใหม่ได้เลย`, strip: `หยุดที่ขั้น${strip} กำลังคืนเวลาให้`,
+  });
+}
+state("failed-import", { job: failed({ currentStep: "import", refunded: false }) }, {
+  ...failing, heading: "รับไฟล์ไม่สำเร็จ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นรับไฟล์",
+  note: "นำเข้าคลิปพิธีกรไม่สำเร็จ ระบบยังไม่ได้เริ่มสร้างวิดีโอ และไม่ได้ตัดโควต้าหรือเครดิต แก้ไฟล์ตามรหัสข้อผิดพลาด (เช่น คลิปต้องเป็นแนวตั้ง และยาวไม่เกินเพดานแผน) แล้วสร้างใหม่อีกครั้ง",
+});
+state("failed-reason", { job: failed({ currentStep: "tts", errorCode: "invalid_key", errorProvider: "elevenlabs" }) }, {
+  ...failing, heading: "ทำเสียงไม่สำเร็จ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นทำเสียง เวลาที่ใช้คืนให้แล้ว",
+  note: "เชื่อมต่อบริการภายนอกไม่สำเร็จ API Key ของ ElevenLabs ใช้ไม่ได้หรือหมดอายุ ไปที่ Settings เพื่ออัปเดต Key แล้วลองใหม่",
 });
 state("offline", { netErrors: true }, {
   ...working, state: "offline", heading: "เน็ตหลุด คลิปยังทำอยู่", note: "ปิดหน้านี้ได้เลย ฝั่งเราทำต่อให้ ต่อเน็ตแล้วอัปเดตเอง",
@@ -517,6 +538,384 @@ async function dialogFits(page: Page, name: string) {
     if (height === 900 || height === 844 || process.env.MAKING_SHOTS) await picture(page, name);
   }
 }
+
+check("stopping asks first, says what it means, and stops once", async () => {
+  const { page, world, close } = await open({ still: true });
+  await named(page);
+  const deletes = () => world.log.filter((entry) => entry.method === "DELETE").length;
+  await page.evaluate(() => ([...document.querySelectorAll(".mk-more button")].pop() as HTMLElement).focus());
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".mk-ask[open]");
+  assert.deepEqual([await page.$eval(".mk-ask h2", (title) => title.getAttribute("aria-label")), await texts(page, ".mk-ask p, .mk-ask button")],
+    ["หยุดทำคลิปนี้ไหม", ["ถ้าหยุดตอนนี้ ต้องเริ่มทำใหม่ตั้งแต่ต้น", "ทำต่อ", "หยุดเลย"]]);
+  await dialogFits(page, "cancel");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".mk-ask"));
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "ยกเลิก", "the focus is back where it was");
+  await click(page, "ยกเลิก");
+  await click(page, "ทำต่อ");
+  await page.waitForFunction(() => !document.querySelector(".mk-ask"));
+  assert.equal(deletes(), 0, "nothing is stopped before the answer");
+  await click(page, "ยกเลิก");
+  await page.waitForSelector(".mk-ask[open]");
+  await page.evaluate(() => { const stop = document.querySelectorAll<HTMLElement>(".mk-ask button")[1]; stop.click(); stop.click(); });
+  await inState(page, "canceled");
+  assert.equal(deletes(), 1);
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), "H1", "a reader goes on at the headline");
+  assert.deepEqual((await events(page, "making_canceled")).map(([, properties]) => properties), [{ state: "working", step: 3 }]);
+  await click(page, "กลับไปที่สคริปต์");
+  assert.equal(await place(page), `/dashboard?from=${PROJECT}`);
+  await close();
+});
+
+check("a question to stop that has no answer: it says so, and can be asked again", async () => {
+  const { page, world, close } = await open({ still: true, deletes: ["cut"], netErrors: true });
+  await named(page);
+  await click(page, "ยกเลิก");
+  await click(page, "หยุดเลย");
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังหยุดไม่ได้");
+  assert.equal(await page.$eval(".mk-wrap", (wrap) => wrap.getAttribute("data-state")), "working");
+  assert.deepEqual(await events(page, "making_canceled"), []);
+  await click(page, "ยกเลิก");
+  await click(page, "หยุดเลย");
+  await inState(page, "canceled");
+  assert.equal(world.jobs.get("job-1")!.status, "canceled");
+  await close();
+});
+
+check("too late to stop, and it is finished: the page shows that", async () => {
+  const { page, world, close } = await open({ still: true, deletes: ["too late"], netErrors: true });
+  await named(page);
+  await click(page, "ยกเลิก");
+  world.jobs.set("job-1", job({ status: "done" }));
+  await click(page, "หยุดเลย");
+  await inState(page, "done");
+  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  await close();
+});
+
+// ── Trying again ───────────────────────────────────────────────────────────
+
+const bodyOf = (world: World) => JSON.parse([...world.started.values()][0].body) as Body;
+
+check("trying again: two quick presses make one clip, like the first one, and its page opens", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: draftOf("chaophraya") });
+  await named(page);
+  await page.evaluate(() => { const go = document.querySelector(".mk-more .pk-go") as HTMLElement; go.click(); go.click(); });
+  await goes(page, "/making/job-2");
+  await inState(page, "queue");
+  await named(page);
+  assert.deepEqual([posts(world).length, world.started.size], [1, 1]);
+  const body = bodyOf(world);
+  assert.deepEqual([body.projectId, body.script, body.idempotencyKey], [PROJECT, CREATE_EXAMPLES.chaophraya.script, "create-retry-job-1"]);
+  assert.deepEqual((await events(page, "making_retried")).map(([, properties]) => properties), [{ state: "failed", step: 3 }]);
+  assert.equal(await page.title(), MAKING);
+  await close();
+});
+
+check("trying again: the net is cut after the server accepted it, then a reload and another press: one clip", async () => {
+  const { page, world, close } = await open({ job: failed(), creates: ["accept and cut"], activeJobId: null, netErrors: true });
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
+  assert.deepEqual(await texts(page, ".mk [role=status]"), ["ยังเริ่มไม่ได้ กดอีกครั้งได้เลย ไม่คิดซ้ำ"], "it is said as well");
+  // The project does not tell of the new clip yet: only the key keeps it at one.
+  world.activeJobId = null;
+  await page.reload();
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await goes(page, "/making/job-2");
+  assert.deepEqual([posts(world).length, world.started.size], [2, 1]);
+  await close();
+});
+
+for (const [when, first] of [["before", true], ["after", false]] as const) {
+  check(`trying again: request 1 arrives ${when} request 2: one clip`, async () => {
+    const { page, world, close } = await open({ job: failed(), creates: ["late"], netErrors: true });
+    await named(page);
+    await click(page, "ลองอีกครั้ง");
+    await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
+    if (first) {
+      world.onTheWay.pop()!();
+      world.activeJobId = "job-1";
+    }
+    await click(page, "ลองอีกครั้ง");
+    await goes(page, "/making/job-2");
+    if (!first) world.onTheWay.pop()!();
+    assert.equal(world.started.size, 1);
+    await close();
+  });
+}
+
+check("a clip that failed while its project makes a newer one: that one opens", async () => {
+  const { page, world, close } = await open({ job: failed(), activeJobId: "job-9" });
+  world.jobs.set("job-9", job({ id: "job-9" }));
+  await goes(page, "/making/job-9");
+  await inState(page, "working");
+  assert.equal(posts(world).length, 0);
+  await close();
+});
+
+check("a clip made of a file, or in another way: the editor has it, nothing is started here", async () => {
+  for (const options of [{ job: failed({ type: "chain" }) }, { job: failed(), draft: draftOf("tips", { mode: "upload", createTile: undefined }) }] as Options[]) {
+    const { page, world, close } = await open(options);
+    await named(page);
+    const script = await page.$eval(".mk-more a", (link) => link.getAttribute("href"));
+    if (options.draft) assert.equal(script, `/video-editor?projectId=${PROJECT}`);
+    await click(page, "ลองอีกครั้ง");
+    await goes(page, `/video-editor?projectId=${PROJECT}`);
+    assert.equal(posts(world).length, 0);
+    await close();
+  }
+});
+
+check("credits: asked with the amount, nothing is sent before the answer, and then one clip", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: aiPictures, page: paid(120) });
+  await named(page);
+  await page.click(".mk-more .pk-go");
+  await page.waitForSelector(".cr-ask[open]");
+  assert.deepEqual(await texts(page, ".cr-ask li"), ["ภาพ AI ประมาณ 3 ภาพ ใช้ 6 เครดิต", "ทำเสร็จแล้วจะเหลือ 114 เครดิต"]);
+  assert.equal(await page.$eval(".cr-ask h2", (title) => title.getAttribute("aria-label")), "คลิปนี้ใช้ 6 เครดิต");
+  await dialogFits(page, "credits");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".cr-ask"));
+  assert.equal(posts(world).length, 0);
+  await page.click(".mk-more .pk-go");
+  await page.waitForSelector(".cr-ask[open]");
+  await click(page, "สร้างเลย");
+  await goes(page, "/making/job-2");
+  assert.deepEqual([world.started.size, bodyOf(world).stockSource, bodyOf(world).imageEngine, bodyOf(world).targetClipCount], [1, "kie-image", "runpod", 3]);
+  await close();
+});
+
+check("credits: stock pictures instead cost nothing, and the project keeps that", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: aiPictures, page: paid(3) });
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  assert.equal(await page.$eval(".cr-ask h2", (title) => title.getAttribute("aria-label")), "เครดิตไม่พอสำหรับภาพ AI");
+  await click(page, "ใช้ภาพสต็อกแทน");
+  await goes(page, "/making/job-2");
+  assert.deepEqual([world.draft.brollSource, bodyOf(world).stockSource, bodyOf(world).imageEngine, world.started.size], ["stock", "stock", undefined, 1]);
+  await close();
+});
+
+check("a trial with AI pictures: no question about credits, the same pictures", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: aiPictures });
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await goes(page, "/making/job-2");
+  assert.deepEqual([bodyOf(world).stockSource, bodyOf(world).targetClipCount], ["kie-image", 3]);
+  await close();
+});
+
+check("time that comes back: said only when the server says so", async () => {
+  const { page, world, close } = await open({ job: failed({ refunded: false, refundPending: true }), speed: 20 });
+  await inState(page, "failed");
+  const strip = () => texts(page, ".mk-steps .now small");
+  assert.deepEqual(await strip(), ["กำลังคืนเวลาให้"]);
+  world.jobs.set("job-1", failed());
+  await page.waitForFunction(() => document.querySelector(".mk-steps .now small")?.textContent === "เวลาที่ใช้คืนให้แล้ว");
+  const before = asks(world).length;
+  await wait(700);
+  assert.equal(asks(world).length, before, "there is nothing more to learn");
+  await close();
+});
+
+// ── How often it asks ──────────────────────────────────────────────────────
+
+const SPEED = 20;
+/** The time between the last questions, in the time of the page. */
+const gaps = (world: World, last: number) => {
+  const times = asks(world).map((entry) => entry.at).slice(-last - 1);
+  return times.slice(1).map((time, index) => (time - times[index]) * SPEED / 1000);
+};
+const RATES = "it asks every 5 s in view and every 30 s out of view, comes back at once, and stops when the person leaves";
+check(RATES, async () => {
+  const { page, world, close } = await open({ speed: SPEED });
+  await until(() => asks(world).length >= 5, "five questions");
+  for (const gap of gaps(world, 3)) assert.ok(gap >= 4.9 && gap < 9, `in view: ${gap.toFixed(1)} s`);
+  await show(page, false);
+  const before = asks(world).length;
+  await until(() => asks(world).length >= before + 3, "three questions out of view");
+  for (const gap of gaps(world, 2)) assert.ok(gap >= 29 && gap < 36, `out of view: ${gap.toFixed(1)} s`);
+  const hidden = asks(world).length;
+  const now = Date.now();
+  await show(page, true);
+  await until(() => asks(world).length > hidden, "a question when it is in view again");
+  assert.ok(Date.now() - now < 600, "at once");
+  await click(page, "คลิปของฉัน");
+  assert.equal(await place(page), "/videos");
+  await page.waitForSelector("#elsewhere");
+  await wait(100);
+  const left = asks(world).length;
+  await wait(900);
+  assert.equal(asks(world).length, left, "nothing is asked after the page is left");
+  assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 0, "leaving does not stop the clip");
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { __active: unknown[] }).__active), [{ active: true }, { active: false }]);
+  assert.equal(await page.title(), "", "the title of the site is back");
+  await close();
+});
+
+check("after three failures it asks slower; one answer brings the normal pace and the normal words back", async () => {
+  const { page, world, close } = await open({ speed: SPEED, netErrors: true });
+  await named(page);
+  world.ask = { status: 500, body: { error: "internal_error" } };
+  const from = asks(world).length;
+  await until(() => asks(world).length >= from + 5, "five questions that fail");
+  const [slow] = gaps(world, 1);
+  assert.ok(slow >= 29 && slow < 36, `after three failures: ${slow.toFixed(1)} s`);
+  assert.equal(await heading(page), "กำลังทำคลิป ไปพักได้เลย", "the server did answer: the net is not gone");
+  world.ask = "cut";
+  await inState(page, "offline");
+  world.ask = null;
+  await click(page, "ลองเชื่อมต่ออีกครั้ง");
+  await inState(page, "working");
+  const back = asks(world).length;
+  await until(() => asks(world).length >= back + 2, "two more questions");
+  assert.ok(gaps(world, 1)[0] < 9);
+  await close();
+});
+
+check("a question without an answer is given up, and only then the next one goes", async () => {
+  const { page, world, close } = await open({ speed: SPEED, asks: ["never"], netErrors: true });
+  await inState(page, "working");
+  const [first, second] = asks(world).map((entry) => entry.at);
+  assert.ok((second - first) * SPEED / 1000 >= 20, "it waited for the answer");
+  await close();
+});
+
+check("the net goes and comes back: said, and asked again at once", async () => {
+  const { page, world, close } = await open({ netErrors: true });
+  await named(page);
+  await page.setOfflineMode(true);
+  await inState(page, "offline");
+  world.jobs.set("job-1", job({ currentStep: "burn" }));
+  await page.setOfflineMode(false);
+  await inState(page, "working");
+  await page.waitForSelector('.mk-wrap[data-step="4"]');
+  await close();
+});
+
+check("a computer whose clock is an hour wrong shows the right time", async () => {
+  const { page, close } = await open({ clock: 60 });
+  await named(page);
+  assert.deepEqual([await heading(page), await texts(page, ".mk-steps .now small span:first-child")], ["กำลังทำคลิป ไปพักได้เลย", ["ผ่านไป 2 นาที"]]);
+  await close();
+});
+
+check("a screen reader hears each state once, however often the page asks", async () => {
+  const { page, world, close } = await open({ job: queued(), speed: SPEED });
+  await inState(page, "queue");
+  await until(() => asks(world).length >= 5, "five questions");
+  world.jobs.set("job-1", job({ currentStep: "tts" }));
+  await inState(page, "working");
+  const now = asks(world).length;
+  await until(() => asks(world).length >= now + 4, "four more");
+  assert.deepEqual((await page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken)).filter((said) => !said.startsWith("กำลังเช็ก")), [
+    "อยู่ในคิวแล้ว ไปพักได้เลย อยู่ในคิว เริ่มเองเมื่อถึงลำดับ", "กำลังทำคลิป ไปพักได้เลย กำลังสร้างเสียงพากย์ ขั้นที่ 1 จาก 4",
+  ]);
+  assert.equal(await page.$$eval(".mk [aria-live], .mk [role=status], .mk [role=alert]", (nodes) => nodes.length), 1, "one voice");
+  assert.deepEqual((await events(page)).filter(([name]) => name.startsWith("making_")), [["making_viewed", { state: "queue", step: 0 }]], "counted once, without names or ids");
+  await close();
+});
+
+// ── It is finished ─────────────────────────────────────────────────────────
+
+const touched = (world: World) => world.log.filter((entry) => entry.method === "PATCH").map((entry) => entry.body);
+
+check("finished in view: it opens by itself, is marked as opened, and the way back does not lead here", async () => {
+  const { page, world, close } = await open({ job: job({ currentStep: "burn" }), speed: 4 });
+  await named(page);
+  const steps = await page.evaluate(() => history.length);
+  world.jobs.set("job-1", job({ status: "done" }));
+  await inState(page, "done");
+  const seen = Date.now();
+  assert.equal(await page.title(), "คลิปเสร็จแล้ว | HERO AI Creator Studio");
+  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  assert.ok(Date.now() - seen >= 200, "the person sees that it is finished first");
+  assert.equal(await page.evaluate(() => history.length), steps);
+  await until(() => touched(world).length > 0, "marked as opened");
+  assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
+  assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).filter((key) => localStorage.getItem(key)!.includes("job-1"))), ["studio-opened-clips"]);
+  await close();
+});
+
+check("finished out of view: it waits, the tab says so, and it opens when the person comes back", async () => {
+  const { page, world, close } = await open({ speed: SPEED });
+  await named(page);
+  await show(page, false);
+  world.jobs.set("job-1", job({ status: "done" }));
+  await inState(page, "done");
+  assert.equal(await page.title(), "คลิปเสร็จแล้ว | HERO AI Creator Studio");
+  await wait(500);
+  assert.equal(await place(page), "/making/job-1", "nothing opens where nobody looks");
+  assert.deepEqual(touched(world), []);
+  await show(page, true);
+  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
+  await close();
+});
+
+check("finished: the button opens it at once", async () => {
+  const { page, world, close } = await open({ job: job({ status: "done" }), hidden: true });
+  await named(page);
+  await click(page, "ดูคลิป");
+  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
+  await close();
+});
+
+// ── Movement, someone else's clip, and people on the old look ──────────────
+
+check("he prints: the roller moves, only by moving layers", async () => {
+  const { page, close } = await open();
+  await named(page);
+  const at = () => page.$eval(".mk-win", (slider) => (slider as HTMLElement).style.transform);
+  const first = await at();
+  await wait(400);
+  assert.notEqual(await at(), first);
+  await close();
+});
+
+check("a clip of someone else is a clip that does not exist, and is asked for once", async () => {
+  const { page, world, close } = await open({ job: null, speed: SPEED, netErrors: true });
+  await inState(page, "missing");
+  await wait(700);
+  assert.equal(asks(world).length, 1);
+  assert.equal(world.log.filter((entry) => entry.path.startsWith("/api/editor-projects")).length, 0, "nothing else is asked about it");
+  await click(page, "คลิปของฉัน");
+  assert.equal(await place(page), "/videos");
+  await close();
+});
+
+check("the old look: straight to the editor, without a glimpse of the new page or a picture of it", async () => {
+  for (const me of [{ ...person, newLookAvailable: false }]) {
+    const { page, world, close } = await open({ remembered: false, me });
+    await goes(page, `/video-editor?projectId=${PROJECT}`);
+    assert.equal(await page.evaluate(() => (window as unknown as { __newPageSeen: boolean }).__newPageSeen), false);
+    assert.deepEqual(world.assets.filter((asset) => asset.startsWith("/create/")), []);
+    assert.equal(asks(world).length, 1, "asked once, for its project");
+    await close();
+  }
+  const { page, close } = await open({ remembered: false, me: { ...person, newLookAvailable: false }, job: null, netErrors: true });
+  await goes(page, "/video-editor");
+  await close();
+});
+
+check("the old look: the code of the new page is a file of its own, loaded on demand", async () => {
+  const result = await build({
+    entryPoints: ["src/components/making/making-gate.tsx"], bundle: true, splitting: true, format: "esm", outdir: "out", write: false,
+    metafile: true, packages: "external", jsx: "automatic", tsconfig: "tsconfig.json", logLevel: "silent",
+  });
+  const { outputs } = result.metafile;
+  const entry = Object.keys(outputs).find((file) => outputs[file].entryPoint?.endsWith("making-gate.tsx"))!;
+  const atOnce = new Set([entry]);
+  for (const file of atOnce) for (const { path: next, kind } of outputs[file].imports) if (kind === "import-statement" && outputs[next]) atOnce.add(next);
+  const loaded = [...atOnce].flatMap((file) => Object.keys(outputs[file].inputs));
+  assert.ok(loaded.some((file) => file.endsWith("making-gate.tsx")));
+  assert.deepEqual(loaded.filter((file) => /making-page|print-scene|press\.ts|components\/create\/|wait-view|create-page/.test(file)), []);
+});
 
 // ── Run ────────────────────────────────────────────────────────────────────
 

@@ -1,7 +1,7 @@
 "use client";
 
 /** The waiting page of the new look (ADR 0072). The design is `wait.html` of the approved set 1b. */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -70,6 +70,11 @@ function Strip({ view, mark }: { view: WaitView; mark: ReactNode }) {
       {view.count && <em className="of">{view.count}</em>}
     </li>
   );
+}
+
+/** A line turns between phrases, not inside one. */
+function Phrases({ text }: { text: string }) {
+  return text.split(" ").map((phrase, index) => <Fragment key={index}>{index > 0 && " "}<span>{phrase}</span></Fragment>);
 }
 
 /** Every way on except the main one: a link when it leads to another page. */
@@ -283,12 +288,12 @@ export default function MakingPage({ jobId }: { jobId: string }) {
               </h1>
               {(note || view.aside) && (
                 <div className="mk-leave">
-                  <p>{note && <><b>{note.bold}</b>{note.rest}</>}</p>
+                  <p>{note && <><b>{note.bold}</b><Phrases text={note.rest} /></>}</p>
                   {view.aside && <Way way={view.aside} className="pk-b2" href={hrefs[view.aside.does]} onPress={press} />}
                 </div>
               )}
               {!bare && (
-                <div className="mk-work pk-pp">
+                <div className="mk-work pk-pp" data-alone={view.steps.length === 0 || undefined}>
                   <ol className="mk-steps">
                     {step === 0 && <Strip view={view} mark={<Mark step={1} is={state === "failed" ? "failed" : "now"} />} />}
                     {view.steps.map(({ text, is }, index) => (is === "now" || is === "failed"

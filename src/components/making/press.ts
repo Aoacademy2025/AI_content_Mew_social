@@ -20,8 +20,8 @@ export type PressScene = {
 
 /** Places and sizes in units of the stage, for a computer and for a phone. */
 export const PRESS_SIZES = {
-  wide: { sw: 724, sh: 836, px: 10, py: 18, pw: 420, ph: 770, pad: 12, x: 392, y: 238, s: .96, hx: 462, hy: 640, len: 650, rest: -12, oops: -50 },
-  phone: { sw: 780, sh: 640, px: 52, py: 16, pw: 330, ph: 596, pad: 10, x: 404, y: 112, s: .88, hx: 462, hy: 470, len: 540, rest: 14, oops: -14 },
+  wide: { sw: 724, sh: 836, px: 10, py: 18, pw: 420, ph: 770, pad: 12, x: 392, y: 238, s: .96, hx: 462, hy: 640, len: 650, rest: -12, oops: -50, done: -48 },
+  phone: { sw: 780, sh: 640, px: 52, py: 16, pw: 330, ph: 596, pad: 10, x: 404, y: 112, s: .88, hx: 462, hy: 470, len: 540, rest: 14, oops: -14, done: 0 },
 };
 
 type LookKind = "blank" | "wait" | "one" | "two" | "col" | "fine" | "clear";
@@ -184,7 +184,7 @@ export function startPress(given: PressParts, options: { phone: boolean; still: 
     const unit = box.width / g.sw || 1;
     const cut = phone && parts.counter ? (parts.counter.getBoundingClientRect().top - box.top) / unit : Infinity;
     reach = Math.min(1, (cut + 8 - g.py - g.pad) / pictureHeight);
-    figureX = g.x + (scene.mode === "rest" ? g.rest : scene.mode === "oops" ? g.oops : 0);
+    figureX = g.x + (scene.mode === "work" ? 0 : g[scene.mode]);
     man = drawPrinterMan(parts.man, { x: figureX, y: g.y, s: g.s, tube: g.pw - 2 * g.pad, id: options.id });
     man.ink(...(INKS[scene.step] ?? INKS[1]));
     built = true;
@@ -234,10 +234,10 @@ export function startPress(given: PressParts, options: { phone: boolean; still: 
       h1: ["grip", figureX + 64 * g.s, g.y + 566 * g.s, 0], b1: [-40, 0], h2: ["scratch", figureX + (322 + b * 5) * g.s, g.y + (118 + b * 3) * g.s, -24], b2: [56, 44],
     });
   }
-  const PROUD: PrinterPose = {
+  const proud = (): PrinterPose => ({
     k1: 1, k2: 1, tube: 0, pole: 0, eye: "happy", hr: 4,
-    h1: ["open", g.x - 20 * g.s, g.y + 250 * g.s, -24], h2: ["open", g.x + (phone ? 368 : 318) * g.s, g.y + (phone ? 230 : 196) * g.s, phone ? 8 : 2, -1], b1: [-40, 60], b2: [40, 60],
-  };
+    h1: ["open", figureX - 20 * g.s, g.y + 250 * g.s, -24], h2: ["open", figureX + 368 * g.s, g.y + 230 * g.s, 8, -1], b1: [-40, 60], b2: [40, 60],
+  });
 
   /** Quick past the face at the top, slow over the rest. */
   const ease = (x: number) => {
@@ -297,7 +297,7 @@ export function startPress(given: PressParts, options: { phone: boolean; still: 
     }
     dressBoth();
     build();
-    if (scene.mode === "done") man.paint(PROUD);
+    if (scene.mode === "done") man.paint(proud());
     if (still) return stand();
     start = performance.now() / 1000;
     frame = requestAnimationFrame(tick);
@@ -320,7 +320,7 @@ export function startPress(given: PressParts, options: { phone: boolean; still: 
       if (!built) return;
       build();
       dressBoth();
-      if (scene.mode === "done") man.paint(PROUD);
+      if (scene.mode === "done") man.paint(proud());
       if (still) stand();
     },
     stop() {
@@ -341,7 +341,11 @@ function fitPhone({ wrap }: Pick<PressParts, "wrap">) {
   };
   const short = window.innerHeight < 760;
   const list = [...wrap.querySelectorAll(".mk-steps > li:not(.now)")].filter((row) => (row as HTMLElement).offsetHeight > 0);
-  const below = short && list.length ? list.slice(2).reduce((sum, row) => sum + height(row), 0) + height(wrap.querySelector(".mk-more-in")) : 0;
-  const words = [".mk-head", ".mk-leave", ".mk-work", ".mk-more-in"].reduce((sum, part) => sum + height(wrap.querySelector(part)), 0);
-  wrap.style.setProperty("--words", `${Math.ceil(words - below)}px`);
+  const more = wrap.querySelector(".mk-more");
+  const { paddingTop = "0", paddingBottom = "0" } = more ? getComputedStyle(more) : {};
+  const last = height(wrap.querySelector(".mk-more-in")) + parseFloat(paddingTop) + parseFloat(paddingBottom);
+  const below = short && list.length ? list.slice(2).reduce((sum, row) => sum + height(row), 0) + last : 0;
+  const words = [".mk-head", ".mk-leave", ".mk-work"].reduce((sum, part) => sum + height(wrap.querySelector(part)), 0) + last;
+  // 4: the air over the scene.
+  wrap.style.setProperty("--words", `${Math.ceil(words - below) + 4}px`);
 }

@@ -165,7 +165,7 @@ export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKe
         <p className="mk-plate">
           <span className="sr-only">คลิป </span>
           {/* On the tag the name turns between words, not inside one. */}
-          {name.split(" ").map((word, index) => <span key={index}>{index > 0 && " "}<i data-whole={word.length < 20 || undefined}>{word}</i></span>)}
+          <span className="mk-name">{name.split(" ").map((word, index) => <span key={index}>{index > 0 && " "}<i data-whole={word.length < 20 || undefined}>{word}</i></span>)}</span>
         </p>
       )}
       <svg className="mk-plug" viewBox={`0 0 ${size.sw} ${size.sh}`} aria-hidden="true">

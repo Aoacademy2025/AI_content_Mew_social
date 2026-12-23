@@ -106,7 +106,9 @@ function reasonOf(job: WaitJob): WaitView["note"] {
 
 function timeBack(job: WaitJob, failedForMs: number): string | null {
   if (job.refunded === true) return "เวลาที่ใช้คืนให้แล้ว";
-  return job.refundPending === true || failedForMs < REFUND_WATCH_MS ? "กำลังคืนเวลาให้" : null;
+  // Without a file nothing was made, and the reason says that nothing was taken: do not guess the opposite.
+  const mayCome = stepOf(job) > 0 && failedForMs < REFUND_WATCH_MS;
+  return job.refundPending === true || mayCome ? "กำลังคืนเวลาให้" : null;
 }
 
 /** These headings are one phrase over two lines: no space where the line ends. */
@@ -147,9 +149,10 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
     const note = reasonOf(job);
     const time = timeBack(job, failedForMs);
     return finish({
-      ...empty, state: "failed", step, rows: [[heading, step === 3 ? 1.08 : step === 4 ? .86 : 1], "ลองใหม่ได้เลย"], tab: "คลิปทำไม่สำเร็จ", note,
+      ...empty, state: "failed", step, rows: [[heading, step === 3 ? 1.08 : step === 4 ? .8 : 1], "ลองใหม่ได้เลย"], tab: "คลิปทำไม่สำเร็จ", note,
       strip: { text: `หยุดที่ขั้น${stopped}`, time, usual: null, presenter: null },
-      steps: WAIT_STEPS.map((text, index) => ({ text, is: index + 1 < step ? "done" : index + 1 === step ? "failed" : "next" })),
+      // Without a file no step has run: there is no list to show.
+      steps: step ? WAIT_STEPS.map((text, index) => ({ text, is: index + 1 < step ? "done" : index + 1 === step ? "failed" : "next" })) : [],
       count: countOf(step),
       say: [note?.bold, note?.rest, time].filter(Boolean).join(" "),
       main: { does: "retry", text: "ลองอีกครั้ง" }, second: { does: "script", text: "แก้สคริปต์" },

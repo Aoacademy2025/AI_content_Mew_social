@@ -128,10 +128,11 @@ function itFailed() {
   }
   // The file never came: no step of the clip has run, so none is blamed.
   const file = failed({ currentStep: "import" });
-  assert.equal(file.step, 0);
+  assert.deepEqual([file.step, file.steps], [0, []]);
   assert.ok(told(file)?.includes("แก้ไฟล์"));
   assert.ok(!file.heading.includes("ทำเสียง"));
   assert.equal(file.strip?.text, "หยุดที่ขั้นรับไฟล์");
+  assert.equal(failed({ currentStep: "import", refunded: false, refundPending: false }).strip?.time, null, "nothing was taken, so nothing is on its way back");
 
   // The reason, when there is a known one, in the words the editor already uses.
   const noKey = failed({ currentStep: "tts", errorCode: "invalid_key", errorProvider: "elevenlabs" });

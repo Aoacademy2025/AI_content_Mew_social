@@ -25,6 +25,7 @@
 /* You may leave: right under the headline */
 .mk-leave { display: flex; align-items: center; justify-content: space-between; gap: calc(24 * var(--u)); width: 100%; margin-top: calc(30 * var(--u)); }
 .mk-leave p { margin: 0; font-size: max(17px, 20 * var(--u)); line-height: 1.5; text-wrap: pretty; }
+.mk-leave p > span { display: inline-block; }
 .mk-leave b { display: block; font-size: max(20px, 26 * var(--u)); line-height: 1.4; }
 .mk-leave .pk-b2, .mk-more .pk-b2 { flex: none; font-size: max(16px, 17 * var(--u)); }
 
@@ -47,6 +48,10 @@
 @keyframes mk-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(.62); } }
 
 .mk-more { display: flex; width: 100%; margin-top: calc(26 * var(--u)); }
+/* a strip without a list needs no sheet under it */
+.mk-work[data-alone] { padding: 0; }
+.mk-work[data-alone]::before, .mk-work[data-alone]::after { display: none; }
+.mk-work[data-alone] .now { margin-block: 0; }
 .mk-more-in { display: flex; align-items: center; flex-wrap: wrap; gap: calc(14 * var(--u)) calc(34 * var(--u)); width: 100%; }
 .mk-more .pk-lk { font-size: max(16px, 17 * var(--u)); }
 .mk-more .pk-go { font-size: max(28px, 40 * var(--u)); }
@@ -117,17 +122,20 @@
   .mk-page { padding-bottom: var(--foot); }
   /* --words: everything on the first screen except the scene (measured, see press.ts). --see: what is left for the scene.
      --kk: how large it is drawn. What is too high goes behind the step that runs now, as behind a counter */
-  .mk-wrap { --see: calc(100cqh - var(--foot) - var(--words, 294px)); --kk: min(100vw / 790, (var(--see) + 46px) / 640); flex-direction: column; justify-content: flex-start; width: auto; min-height: calc(100cqh - var(--foot)); padding: 0; }
+  .mk-wrap { --see: max(176px, 100cqh - var(--foot) - var(--words, 294px)); --kk: min(100vw / 790, (var(--see) + 46px) / 640); flex-direction: column; justify-content: flex-start; width: auto; min-height: calc(100cqh - var(--foot)); padding: 0; }
   .mk-side { display: contents; }
-  .mk .mk-head { order: 1; z-index: 2; margin: 6px 0 0 16px; font-size: min(45px, 11.6vw); line-height: 1.16; }
+  .mk .mk-head { order: 1; z-index: 2; margin: 11px 0 0 16px; font-size: min(45px, 11.6vw); line-height: 1.16; }
+  /* these lines lean up to a high mark at their end: it stays under the bar */
+  .mk-wrap:is([data-state=failed], [data-state=done]) .mk-head { margin-top: 15px; }
   .mk-leave { order: 2; gap: 10px; width: auto; margin: 7px 0 0; padding: 0 16px; }
-  .mk-leave p { font-size: 16px; line-height: 1.45; text-wrap: balance; }
+  .mk-leave p { font-size: 16px; line-height: 1.45; }
   .mk-leave b { font-size: 18px; line-height: 1.4; }
   .mk-leave .pk-b2 { min-height: 46px; padding: 0 14px; }
   .mk-stage { --k: var(--kk); order: 3; margin: 4px auto min(-12px, var(--see) - 640 * var(--kk)); }
   /* the name of the clip: a flat paper label, no edge and no shadow, so it is no button. It sticks out from behind the
      poster, over his hat. Nothing is printed there and the roller never goes there */
   .mk-plate { position: absolute; z-index: 1; left: calc((var(--px) + var(--pw) - 12) * var(--k)); top: calc(22 * var(--k)); max-width: calc(50vw + (var(--sw) / 2 - var(--px) - var(--pw) + 12) * var(--k) - 12px); margin: 0; padding: 3px 14px 5px calc(12 * var(--k) + 13px); rotate: -1.4deg; background: var(--pk-paper); font-size: 17px; font-weight: 700; line-height: 1.35; clip-path: polygon(0 0, 98.5% 4%, 100% 94%, 0 100%); text-wrap: balance; }
+  .mk-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .mk-plate i { font-style: normal; }
   .mk-plate i[data-whole] { white-space: nowrap; }
   .mk-cap { display: none; }
@@ -168,10 +176,14 @@
   .mk-ask .pk-lk { font-size: 17px; }
 }
 /* a short phone: two steps of the list stand under the strip, the rest lies under the edge */
-@media (max-width: 760px) and (max-height: 759px) { .mk .mk-head { font-size: min(42px, 10.8vw); } }
+@media (max-width: 760px) and (max-height: 759px) {
+  .mk .mk-head { font-size: min(42px, 10.8vw); }
+  /* his hand is on his hat, right under the tag */
+  .mk-stage[data-mode=oops] .mk-name { -webkit-line-clamp: 1; }
+}
 @media (max-width: 760px) and (min-height: 760px) {
   .mk-wrap { --kk: min(100vw / 810, (var(--see) + 30px) / 640); }
-  .mk .mk-head { margin-top: 8px; }
+  .mk .mk-head { margin-top: 13px; }
   .mk-wrap[data-buttons] .mk-more-in { gap: 24px; }
 }
 /* a narrow phone: the step stays on one line, the count stands in the corner */
