@@ -234,6 +234,7 @@
     "verify:editor-job-runtime": "tsx scripts/verify-editor-project-recovery-hook.ts",
     "verify:create-first-clip": "node --conditions=react-server --import tsx scripts/verify-create-first-clip.ts",
     "verify:create-job-body": "tsx scripts/verify-create-job-body.ts",
+    "verify:create-media": "tsx scripts/verify-create-media.ts",
     "verify:editor-pending-draft": "node --conditions=react-server --import tsx scripts/verify-editor-pending-draft.ts",
     "verify:studio-look": "node --conditions=react-server --import tsx scripts/verify-studio-look.ts",
     "verify:studio-look-browser": "tsx scripts/verify-studio-look-browser.mts",

@@ -389,6 +389,9 @@ jobs:
       - name: Verify the new look's switch, menu and frame (redesign step 2)
         run: npm run verify:studio-look && npm run verify:studio-look-browser
 
+      - name: Verify the Create page's pictures and drawings (redesign step 3)
+        run: npm run verify:create-media
+
       - name: Verify Hero Script workspace scale and browser journey
         run: npm run verify:hero-script-workspace
 
