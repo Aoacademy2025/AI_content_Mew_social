@@ -127,6 +127,8 @@ async function main() {
       ["free", "free", { credits: 0 }, "on", "ready", [{ limit: 5, left: 5 }, null]],
       ["trial over", "ended", { credits: 0, user: used(2) }, "on", "ended", [{ limit: 5, left: 3 }, null]],
       ["trial over, all used", "ended", { credits: 0, user: used(5) }, "on", "quota", [{ limit: 5, left: 0 }, null]],
+      ["free, more used than Free has", "free", { credits: 0, user: used(12) }, "on", "quota", [{ limit: 5, left: 0 }, null]],
+      ["the same with credits", "free", { credits: 50, user: used(12) }, "on", "ready", [{ limit: 5, left: 0 }, null]],
       ["paid after a trial", "paid", { user: { trialEndedAt: new Date(Date.now() - DAY_MS) } }, "on", "ready", [{ limit: 80, left: 80 }, null]],
       ["grant after a trial", "grant", { user: { trialEndsAt: new Date(Date.now() - DAY_MS) } }, "on", "ready", [{ limit: 80, left: 80 }, null]],
       ["free, clips counted", "free", { credits: 0 }, "off", "ready", [{ limit: 5, left: 5 }, { limit: 2, left: 2 }]],
@@ -278,14 +280,17 @@ async function main() {
       ["stock", null, 1, "elevenlabs", "mine"],
     );
     assert.deepEqual(await lastOf("paid", {}, { voiceEngine: "omnivoice", omniVoiceId: "voice_01" }), ["stock", null, 1, "gemini", "Aoede"], "Hero Voice is not open to it");
-    // Create writes the number of AI pictures it worked out. That is not a number the person chose.
+    // For AI pictures only, Create always writes a number itself, and a chosen one looks the same: neither is carried.
     const script = "ประโยคแรกของคลิปเดิม\nประโยคที่สองของคลิปเดิม";
     const { page: paid } = await pageOf("paid");
     const counted = createReceipt({ data: paid, tile: paid.tiles[1], script, adjust: {} }).targetClipCount;
     const made = { brollSource: "kie-image", createTile: "ayutthaya", script };
     assert.ok(counted > 0);
     assert.deepEqual((await lastOf("paid", {}, { ...made, targetClipCount: counted }))[1], null, "worked out by Create");
-    assert.deepEqual((await lastOf("paid", {}, { ...made, targetClipCount: 12 }))[1], 12, "chosen under ปรับเพิ่ม");
+    assert.deepEqual((await lastOf("paid", {}, { ...made, targetClipCount: 8 }))[1], null, "cut to what a trial had left");
+    assert.deepEqual((await lastOf("paid", {}, { ...made, targetClipCount: 12 }))[1], null, "chosen under ปรับเพิ่ม: by the voice again");
+    assert.deepEqual((await lastOf("paid", {}, { ...made, brollSource: "stock", targetClipCount: 12 }))[1], 12, "chosen for stock footage");
+    assert.deepEqual((await lastOf("paid", {}, { ...made, brollSource: "automix", mixPreset: "recommended", targetClipCount: 12 }))[1], 12, "chosen for the mix");
     assert.deepEqual((await lastOf("paid", {}, { ...made, createTile: undefined, targetClipCount: counted }))[1], counted, "chosen in the editor");
     console.log("PASS the person's own last clip: whose, which one, and what it carries");
   }

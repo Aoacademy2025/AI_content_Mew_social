@@ -16,7 +16,6 @@ import {
   CREATE_EXAMPLES,
   CREATE_LAST_TILE,
   CREATE_PICTURE_CHOICES,
-  CREATE_PICTURE_COUNTS,
   CREATE_PICTURES,
   CREATE_TRANSITION_CHOICES,
   createAiImages,
@@ -36,7 +35,7 @@ import { creditCostFor, HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { resolveCreditBalanceEntitlementMeta } from "@/lib/credit-packs";
 import { ensureMonthlyGrant, getBalance, getReservedCredits } from "@/lib/credits";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
-import { buildFollowUpDraft } from "@/lib/editor-follow-up";
+import { buildFollowUpDraft, LOGO_NOT_COPIED } from "@/lib/editor-follow-up";
 import { carryOverFromProject, FOLLOW_UP_SOURCE_SELECT, parseDraft } from "@/lib/editor-follow-up.server";
 import {
   advanceEditorProjectBrandAsset,
@@ -54,7 +53,7 @@ import { heroScriptGenerationLimit, SCRIPT_WINDOW_DAYS } from "@/lib/hero-script
 import { isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
 import { parsePendingEditDraft } from "@/lib/mcp/pending-edit-draft";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
-import { checkMinuteQuota } from "@/lib/minute-limits";
+import { syncMinuteWindow } from "@/lib/minute-limits";
 import { isMotionThemeId } from "@/lib/motion-broll-catalog";
 import { pickDefaultMusicTrack } from "@/lib/music-mood";
 import { isValidOmniVoiceId } from "@/lib/omnivoice-core";
@@ -209,7 +208,7 @@ const EXAMPLE_STYLES: ReadonlySet<string> = new Set(Object.values(CREATE_EXAMPLE
 const missingStylesLogged = new Set<string>();
 
 /** What the page shows of each example style: read from the style, never from a list in the code. */
-async function readExampleStyles(slugs: string[], { viewer, channel, now }: Rights) {
+async function readExampleStyles(slugs: string[], { viewer, channel, now, mixIsAlwaysRecommended }: Rights) {
   await ensureFoundingStyleCommunitySeeded(prisma, now);
   const rows = await prisma.styleCommunityItem.findMany({
     where: { slug: { in: slugs }, status: "published" },
@@ -224,7 +223,7 @@ async function readExampleStyles(slugs: string[], { viewer, channel, now }: Righ
       brandChannelDefaults: channel.channelDefaults,
     });
     styles.set(row.slug, {
-      pictures: picturesOf(applied, false),
+      pictures: picturesOf(applied, mixIsAlwaysRecommended),
       pictureCount: null,
       voiceSpeed: storedVoiceSpeed(styleVoiceSpeed(applied.ttsSpeed, channel.channelDefaults.ttsSpeed)),
       open: evaluateStyleCommunityItemAccess({
@@ -307,7 +306,7 @@ async function findLastClip(rights: Rights): Promise<LastClip | null> {
       row,
       source,
       carried,
-      facts: { pictures, pictureCount: chosenPictureCount(source, carried), voiceSpeed: storedVoiceSpeed(carried.ttsSpeed) },
+      facts: { pictures, pictureCount: Math.min(Number(carried.targetClipCount), 60) || null, voiceSpeed: storedVoiceSpeed(carried.ttsSpeed) },
       voice: usableVoice(user, parseTtsProvider(source.voiceEngine), voiceIdOf(source))
         ?? (parseTtsProvider(source.voiceEngine) === "gemini" ? geminiVoice(source.geminiVoiceName) : rights.voice),
     };
@@ -318,25 +317,6 @@ async function findLastClip(rights: Rights): Promise<LastClip | null> {
 function voiceIdOf(draft: Draft): unknown {
   const engine = parseTtsProvider(draft.voiceEngine);
   return engine === "elevenlabs" ? draft.voiceId : engine === "omnivoice" ? draft.omniVoiceId : draft.geminiVoiceName;
-}
-
-/**
- * The number of pictures the person chose for the last clip. Create writes the number it worked out for AI-only
- * pictures in the same field; that one belongs to the old script and is not carried.
- */
-function chosenPictureCount(source: Draft, carried: Draft): number | null {
-  const count = Math.min(Number(carried.targetClipCount) || 0, 60);
-  if (count < 1) return null;
-  const writtenByCreate = parseCreateTile(source.createTile)
-    && source.brollSource === "kie-image" && !isMotionThemeId(source.motionThemeId);
-  if (!writtenByCreate) return count;
-  const byTheVoice = countPictures({
-    aiImages: { paidBy: "credits" },
-    clip: { pictures: CREATE_PICTURES.ai, pictureCount: null, voiceSpeed: storedVoiceSpeed(source.ttsSpeed) },
-    script: typeof source.script === "string" ? source.script : "",
-    adjust: {},
-  });
-  return count !== byTheVoice && CREATE_PICTURE_COUNTS.some((choice) => choice === count) ? count : null;
 }
 
 async function lastTile(rights: Rights): Promise<CreateTileData | null> {
@@ -413,10 +393,10 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
   const now = new Date();
   const rights = await readRights(user, now);
   const { viewer } = rights;
-  const [examples, last, minutes, clipQuota, credits, scriptHelp, firstClip, resume] = await Promise.all([
+  const [examples, last, minuteWindow, clipQuota, credits, scriptHelp, firstClip, resume] = await Promise.all([
     exampleTiles(rights),
     lastTile(rights),
-    checkMinuteQuota(user.id),
+    syncMinuteWindow(user.id),
     process.env.MINUTE_QUOTA === "1" ? null : checkClipQuota(user.id),
     readCredits(user.id),
     readScriptHelp(user, now),
@@ -425,6 +405,9 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
   ]);
   const tiles = last ? [last, ...examples] : examples;
   const clips = clipQuota && { limit: clipQuota.usageLimit, left: Math.max(0, clipQuota.usageLimit - clipQuota.usageCount) };
+  // The limit of the plan, also when more was used than that (after a change of plan).
+  const minuteLimit = minuteWindow?.minutesLimit ?? 0;
+  const minutes = { limit: minuteLimit, left: Math.max(0, minuteLimit - (minuteWindow?.minutesUsed ?? 0)) };
   const minuteCreditRate = creditCostFor("minute");
   const { postTrialFree } = resolveCreditBalanceEntitlementMeta({
     rawPlan: user.plan,
@@ -441,12 +424,12 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     ?? tiles[0];
   return {
     state: createPageState({
-      minutesLeft: minutes.remaining, clips, creditsLeft: credits?.left ?? null, minuteCreditRate, trialOverOnFree: postTrialFree,
+      minutesLeft: minutes.left, clips, creditsLeft: credits?.left ?? null, minuteCreditRate, trialOverOnFree: postTrialFree,
     }),
     plan: viewer.effectivePlan,
     tiles,
     selectedId: selected?.id ?? "",
-    minutes: { limit: minutes.used + minutes.remaining, left: minutes.remaining },
+    minutes,
     clips,
     maxClipMinutes: durationCapSecFor(viewer.effectivePlan) / 60,
     credits,
@@ -464,7 +447,10 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
 // ── POST /api/create-page/prepare: the request ─────────────────────────────
 
 const MAX_SCRIPT_CHARS = 20_000;
+const MAX_PROJECT_ID_CHARS = 120;
 const CREATE_TARGETS = ["job", "editor", "upload"] as const;
+/** Half of a character pair: the database refuses it, with an error instead of an answer. */
+const HALF_A_CHARACTER = /\p{Surrogate}/u;
 
 export type CreatePrepareRequest = {
   attemptId: string;
@@ -492,7 +478,8 @@ function parseMusic(value: unknown): CreateAdjust["music"] {
   if (value === null) return null;
   const music = asObject(value);
   if (!music || (music.kind !== "system" && music.kind !== "user")) throw invalidRequest("music");
-  if (typeof music.filename !== "string" || !music.filename || music.filename.length > 255) throw invalidRequest("music");
+  if (typeof music.filename !== "string" || !music.filename || music.filename.length > 255
+    || HALF_A_CHARACTER.test(music.filename)) throw invalidRequest("music");
   return { kind: music.kind, filename: music.filename };
 }
 
@@ -546,7 +533,10 @@ export function parsePrepareRequest(value: unknown): { attemptId: string; lookup
   if (body.voice !== undefined && body.voice !== "account" && !GEMINI_VOICES.some((voice) => voice.id === body.voice)) {
     throw invalidRequest("voice");
   }
-  if (body.projectId !== undefined && typeof body.projectId !== "string") throw invalidRequest("project");
+  const projectId = body.projectId;
+  if (projectId !== undefined && (
+    typeof projectId !== "string" || projectId.length > MAX_PROJECT_ID_CHARS || HALF_A_CHARACTER.test(projectId)
+  )) throw invalidRequest("project");
   return {
     lookupOnly: false,
     attemptId,
@@ -556,7 +546,7 @@ export function parsePrepareRequest(value: unknown): { attemptId: string; lookup
     scriptFromAi: body.scriptFromAi === true,
     voice: body.voice as string | undefined,
     adjust: parseAdjust(body.adjust),
-    projectId: body.projectId,
+    projectId,
     telemetrySession: body.telemetrySession,
   };
 }
@@ -614,10 +604,13 @@ async function lastSubtitles(userId: string, { row }: LastClip) {
   return asObject(parseDraft(job?.outputJson ?? null)?.editSnapshot);
 }
 
+/** Taken back when the person chooses the pictures. */
+const AI_PICTURES_GONE = "แบบเดิมใช้ภาพ AI ตอนนี้ใช้ภาพสต็อกแทน";
+
 async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draft): Promise<BuiltProject> {
   const { user } = rights;
   const { source } = last;
-  const { draft: carried, columns } = await carryOverFromProject(user.id, user, last.row, {
+  const { draft: carried, columns, fallbacks } = await carryOverFromProject(user.id, user, last.row, {
     subtitles: await lastSubtitles(user.id, last),
     aiImagesAllowed: canUseAiImages(rights.aiImages),
     keepAiImagesAndSpeed: true,
@@ -641,8 +634,10 @@ async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draf
   const usedAiImages = !isMotionThemeId(source.motionThemeId)
     && (source.brollSource === "kie-image" || source.brollSource === "automix");
   if (usedAiImages && last.facts.pictures.source === "stock") {
-    project.notices.push("แบบเดิมใช้ภาพ AI ตอนนี้ใช้ภาพสต็อกแทน");
+    project.notices.push(AI_PICTURES_GONE);
   }
+  // The style may have brought the logo of the brand.
+  if (fallbacks.includes(LOGO_NOT_COPIED) && !project.draft.logoOverlay) project.notices.push(LOGO_NOT_COPIED);
   return project;
 }
 
@@ -768,7 +763,7 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
   if (pictures.weights.ai > 0) requireAiImages(rights);
   if (adjust.pictures) {
     setPictures(draft, adjust.pictures);
-    project.notices = [];
+    project.notices = project.notices.filter((notice) => notice !== AI_PICTURES_GONE);
   }
 
   setVoice(draft, request.voice === undefined ? last?.voice ?? rights.voice
@@ -792,9 +787,18 @@ export function createJobKey(attemptId: string): string {
   return `create-${attemptId}`;
 }
 
-/** The same attempt of the same person always gives the same project. A later index follows one that is in use. */
-function createProjectId(userId: string, attemptId: string, index: number): string {
-  return `create_${createHash("sha256").update(JSON.stringify([userId, attemptId, index])).digest("hex").slice(0, 32)}`;
+/** Nobody comes near this: every step is a project that made a clip, holds another one or was put away. */
+const MOST_PROJECTS_OF_ONE_REQUEST = 50;
+
+/**
+ * The project ids of one request, in the order they are tried. The same request of the same attempt and person
+ * always gives the same project and a changed one gives another, so a job request that comes late still finds its
+ * own words and look. `projectId` and the telemetry session say nothing about the clip and do not count.
+ */
+function createProjectIds(userId: string, request: CreatePrepareRequest): string[] {
+  const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const clip = hash([userId, { ...request, projectId: undefined, telemetrySession: undefined }]);
+  return Array.from({ length: MOST_PROJECTS_OF_ONE_REQUEST }, (_, index) => `create_${hash([clip, index]).slice(0, 32)}`);
 }
 
 function jobOfAttempt(client: Prisma.TransactionClient, userId: string, attemptId: string) {
@@ -825,9 +829,6 @@ const EMPTY_PROJECT = {
   appliedStyleSlug: null, appliedStyleVersion: null, appliedStyleSnapshotJson: null, appliedStyleAt: null,
 } as const;
 
-/** One person cannot come near this: every step is a project that made a clip or was put away. */
-const MOST_PROJECTS_OF_ONE_ATTEMPT = 50;
-
 type StoredProject = { projectId: string; created: boolean } | { projectId: string | null; jobId: string };
 
 /** One transaction: the job of this attempt is looked for once more, then one project is filled or made. */
@@ -839,7 +840,7 @@ async function storeProject(rights: Rights, request: CreatePrepareRequest, proje
     lastOpenedAt: rights.now,
     ...project.columns,
   };
-  const ownIds = Array.from({ length: MOST_PROJECTS_OF_ONE_ATTEMPT }, (_, index) => createProjectId(userId, request.attemptId, index));
+  const ownIds = createProjectIds(userId, request);
   return withTransientSqliteRetry(() => prisma.$transaction(async (tx) => {
     const job = await jobOfAttempt(tx, userId, request.attemptId);
     if (job) return { projectId: job.projectId, jobId: job.id };
@@ -853,6 +854,9 @@ async function storeProject(rights: Rights, request: CreatePrepareRequest, proje
       });
       if (existing) {
         if (!await canBeFilledAgain(tx, userId, existing)) continue;
+        // The page names a project only while no job request can be on its way to it. One that it did not name and
+        // that was filled with another clip since may be waiting for exactly that: it is left alone.
+        if (id !== request.projectId && existing.draftJson !== data.draftJson) continue;
         await tx.editorProject.update({ where: { id }, data: { ...EMPTY_PROJECT, ...data, draftRevision: { increment: 1 } } });
         return stored(id, false);
       }

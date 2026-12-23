@@ -363,16 +363,18 @@ export function createLine(input: {
     };
   }
   const uses = `ใช้ประมาณ ${receipt.estMinutes} นาที`;
+  const left = `เหลือ ${data.minutes.left} นาที`;
+  // A trial that goes over its minutes can use all three: minutes, its pictures and credits.
+  const trialImages = data.aiImages.paidBy === "trial" && aiImages > 0
+    ? { used: `ภาพ AI ${aiImages} ภาพ`, left: ` ภาพ AI ${data.aiImages.left} ภาพ` } : null;
   if (data.credits && receipt.totalEstimatedCredits > 0) {
     const credits = (value: number) => `${value.toLocaleString("en-US")} เครดิต`;
     return start(
-      `${uses} และ ${credits(receipt.totalEstimatedCredits)}`,
-      `เหลือ ${data.minutes.left} นาที ${credits(data.credits.left)}`,
+      `${uses}${trialImages ? ` ${trialImages.used}` : ""} และ ${credits(receipt.totalEstimatedCredits)}`,
+      `${left}${trialImages?.left ?? ""} ${credits(data.credits.left)}`,
     );
   }
-  if (data.aiImages.paidBy === "trial" && aiImages > 0) {
-    return start(`${uses} และภาพ AI ${aiImages} ภาพ`, `เหลือ ${data.minutes.left} นาที ภาพ AI ${data.aiImages.left} ภาพ`);
-  }
+  if (trialImages) return start(`${uses} และ${trialImages.used}`, `${left}${trialImages.left}`);
   if (data.state === "ended") {
     return start(
       "ครบ 7 วันแล้ว ตอนนี้เป็นแผน Free",
@@ -386,17 +388,19 @@ export function createLine(input: {
 
 // ── The headline ───────────────────────────────────────────────────────────
 
+/** More than any headline needs; a last clip can hold a line without end. */
+const HEADLINE_READS_CHARS = 400;
+
 /**
  * The headline of a clip: the first line of its script that has words, whole when it fits, else cut at the end of
  * a word. The editor's own first headline runs on into the next line, which cuts these short scripts in odd places.
  */
 export function createHeadline(script: string): string {
-  for (const line of script.split("\n")) {
-    const words = line.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
-    if (!words) continue;
-    return Array.from(words).length <= MAX_AUTO_HEADLINE_HOOK_CHARS
-      ? words
-      : truncateAtWordBoundary(words, MAX_AUTO_HEADLINE_HOOK_CHARS);
-  }
-  return "";
+  const firstWord = script.search(/[^\s#*_`>]/);
+  if (firstWord < 0) return "";
+  const [line] = script.slice(firstWord, firstWord + HEADLINE_READS_CHARS).split("\n", 1);
+  const words = line.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
+  return Array.from(words).length <= MAX_AUTO_HEADLINE_HOOK_CHARS
+    ? words
+    : truncateAtWordBoundary(words, MAX_AUTO_HEADLINE_HOOK_CHARS);
 }

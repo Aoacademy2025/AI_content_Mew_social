@@ -89,6 +89,25 @@ function headline() {
   assert.ok(long.startsWith(cut) && cut.length > 10 && Array.from(cut).length <= MAX_AUTO_HEADLINE_HOOK_CHARS, "cut at a word");
   const segments = [...new Intl.Segmenter("th", { granularity: "word" }).segment(long)];
   assert.ok(segments.some((part) => part.index + part.segment.length === cut.length), "cut at the end of a word");
+
+  // An endless line is not read to its end: the word splitter only ever gets a few hundred characters.
+  assert.equal(createHeadline(long.repeat(20)), createHeadline(long.repeat(2)), "what comes later does not change the first words");
+  assert.equal(createHeadline(`${" ".repeat(5_000)}\n${"# ".repeat(2_000)}\n${" *".repeat(2_000)}ลองดู ก่อน`), "ลองดู ก่อน", "however much comes before the first word");
+  const splitter = Intl.Segmenter.prototype;
+  const { segment } = splitter;
+  let longest = 0;
+  splitter.segment = function (text) {
+    longest = Math.max(longest, text.length);
+    return segment.call(this, text);
+  };
+  try {
+    const endless = createHeadline("ก".repeat(600_000));
+    assert.ok(Array.from(endless).length <= MAX_AUTO_HEADLINE_HOOK_CHARS);
+    createHeadline(`${long.repeat(5_000)}\nบรรทัดสอง`);
+  } finally {
+    splitter.segment = segment;
+  }
+  assert.ok(longest > 0 && longest <= 500, `the longest text it was given: ${longest} characters`);
 }
 
 const AI_ONLY = { source: "kie-image", weights: { video: 0, photo: 0, ai: 1 } } as const;
@@ -215,6 +234,13 @@ function line() {
   assert.equal(say({ tile: tile(AI_ONLY) }), `สร้างคลิป | create | ใช้ประมาณ 1 นาที และ ${images * 2} เครดิต | เหลือ 47 นาที 120 เครดิต`);
   assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: null }) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที | จากที่เหลือ 47 นาที", "credits are not live");
   assert.equal(say({ data: data({ minutes: { limit: 80, left: 0 } }) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 120 เครดิต");
+  const trialOver = { ...trial, minutes: { limit: 15, left: 0 }, credits: { left: 12, reserved: 0 } };
+  assert.equal(
+    say({ data: trialOver, tile: tile(AI_ONLY) }),
+    `สร้างคลิป | create | ใช้ประมาณ 1 นาที ภาพ AI ${images} ภาพ และ 2 เครดิต | เหลือ 0 นาที ภาพ AI 8 ภาพ 12 เครดิต`,
+    "a trial over its minutes: its pictures are named beside the credits",
+  );
+  assert.equal(say({ data: trialOver, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 12 เครดิต", "over its minutes without AI pictures");
   assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: { left: 12_300, reserved: 0 } }) }).endsWith("เหลือ 47 นาที 12,300 เครดิต"), true);
   assert.equal(say({ script: " \n " }), "สร้างคลิป | write | ยังไม่มีสคริปต์ | เหลือ 47 นาที");
   assert.equal(say({ script: "", pressedEmpty: true }), "สร้างคลิป | write | ใส่สคริปต์ก่อนนะ | แล้วกดสร้างคลิปได้เลย");
