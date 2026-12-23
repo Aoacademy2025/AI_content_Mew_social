@@ -1,19 +1,22 @@
 /**
- * Makes public/create/<tileId>/{small,big}.{mp4,jpg} for the Create page (redesign step 3).
- * The source clips live outside the repo, one file per tile, named <tileId>.mp4.
+ * Makes public/create/<tileId>/{small,big}.{mp4,jpg} and public/create/voices/<voiceId>.mp3 for the
+ * Create page (redesign step 3). The source clips live outside the repo, one file per tile named
+ * <tileId>.mp4 and one per voice named <voiceId>.mp4.
  *
  *   node scripts/build-create-media.mjs --clean <folder> [--words <folder>] [tileId ...]
+ *   node scripts/build-create-media.mjs --voices <folder> [voiceId ...]
  *
  *   --clean  clips without words on them. Makes small.*, and big.* when there is no clip with words.
  *            Repeatable: the first folder that has the file wins.
  *   --words  the same clips with their words on. Makes big.*. Repeatable.
  *   CREATE_MEDIA_CLEAN and CREATE_MEDIA_WORDS say the same from the environment
  *   (several folders: separated the way PATH is).
- *   No tileId: all ten tiles. FFMPEG_PATH and FFPROBE_PATH override the two programs on PATH.
+ *   --voices clips of the voices of src/lib/gemini-voices.ts; only their sound is used.
+ *   No names: all ten tiles and all voices, as far as their folder is given. FFMPEG_PATH and
+ *   FFPROBE_PATH override the two programs on PATH.
  *
  * To change one example, put the new <tileId>.mp4 in the clean folder (and in the words folder, or
- * take the old one out of it) and run the script for that tile alone. Then look at the tile's `end`
- * below: it belongs to the tile, not to the clip, and a new clip may want another one or none.
+ * take the old one out of it) and run the script for that tile alone. Then look at its two stills.
  *
  * A words clip is taken for an old one, and left out with a warning, when it is not as long as the
  * clean one, or when it has not changed since it was last used and the clean one has. The second is
@@ -23,7 +26,7 @@
  * Then: npm run verify:create-media, and `git add -f public/create` (.jpg files are ignored).
  */
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs, promisify } from "node:util";
@@ -35,26 +38,19 @@ const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 const OUT = path.join(import.meta.dirname, "..", "public", "create");
 const RECORDS = path.join(import.meta.dirname, "create-media-sources.json");
 
-/**
- * The ten tiles. `end` cuts the clip there; without it the whole clip is kept.
- * The four for Free show a motion card (on one of them nearly black) from about second 3 to 6,
- * so they stop before it; "tips" has none and is cut only to keep it light.
- */
-const TILES = {
-  unboxing: {},
-  ayutthaya: {},
-  "first-100k": {},
-  "rainy-chat": {},
-  chaophraya: {},
-  "coffee-comic": {},
-  news: { end: 2.7 },
-  doodle: { end: 2.7 },
-  compare: { end: 2.7 },
-  tips: { end: 6 },
-};
+const TILE_IDS = [
+  "unboxing", "ayutthaya", "first-100k", "rainy-chat", "chaophraya", "coffee-comic",
+  "news", "doodle", "compare", "tips",
+];
 /** The second the two pictures are taken at: on the first frame the words are still fading in. */
 const STILL_AT = 0.5;
-
+/** The voices the product offers, read from its own list. */
+const VOICE_IDS = [
+  ...readFileSync(path.join(import.meta.dirname, "..", "src", "lib", "gemini-voices.ts"), "utf8").matchAll(/\bid: "(\w+)"/g),
+].map((match) => match[1]);
+/** Every voice sample is set to this loudness, in LUFS, with this much quiet before and after, in ms. */
+const VOICE_LUFS = -18;
+const VOICE_QUIET_MS = 100;
 /** Tried in this order; the first that fits its limit is kept. Limits are in bytes. */
 const ladder = (sizes, values) => sizes.flatMap((width) => values.map((value) => ({ width, value })));
 const SMALL_CLIP = { limit: 200_000, tries: [...ladder([360], [28, 30, 32]), ...ladder([270], [30, 32, 34, 36])] };
@@ -64,20 +60,31 @@ const BIG_STILL = { limit: 40_000, tries: [...ladder([720, 540, 450], [3, 4, 5, 
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { clean: { type: "string", multiple: true }, words: { type: "string", multiple: true } },
+  options: {
+    clean: { type: "string", multiple: true },
+    words: { type: "string", multiple: true },
+    voices: { type: "string" },
+  },
 });
 const folders = (given, env) => given ?? (env ? env.split(path.delimiter).filter(Boolean) : []);
 const cleanFolders = folders(values.clean, process.env.CREATE_MEDIA_CLEAN);
 const wordsFolders = folders(values.words, process.env.CREATE_MEDIA_WORDS);
-const wanted = positionals.length ? positionals : Object.keys(TILES);
+const voicesFolder = values.voices;
+/** The names given, or all of them; none when their folder is not given. */
+const pick = (all, given) => (!given ? [] : positionals.length ? positionals.filter((name) => all.includes(name)) : all);
+const wanted = pick(TILE_IDS, cleanFolders.length);
+const voices = pick(VOICE_IDS, voicesFolder);
 
-const unknown = wanted.filter((id) => !Object.hasOwn(TILES, id));
-if (unknown.length || !cleanFolders.length) {
-  console.error(unknown.length ? `Unknown tile: ${unknown.join(", ")}` : "Give the folder of source clips with --clean.");
-  console.error(`Tiles: ${Object.keys(TILES).join(" ")}`);
+const unknown = positionals.filter((name) => !wanted.includes(name) && !voices.includes(name));
+const nothing = !cleanFolders.length && !voicesFolder;
+if (unknown.length || nothing) {
+  console.error(nothing ? "Give the folder of source clips with --clean, or of voice clips with --voices." : `Unknown name, or its folder is not given: ${unknown.join(", ")}`);
+  console.error(`Tiles: ${TILE_IDS.join(" ")}\nVoices: ${VOICE_IDS.join(" ")}`);
   process.exit(1);
 }
-const missing = [...cleanFolders, ...wordsFolders].filter((folder) => !statSync(folder, { throwIfNoEntry: false })?.isDirectory());
+const missing = [...cleanFolders, ...wordsFolders, ...(voicesFolder ? [voicesFolder] : [])].filter(
+  (folder) => !statSync(folder, { throwIfNoEntry: false })?.isDirectory(),
+);
 if (missing.length) {
   console.error(`No such folder: ${missing.join(", ")}`);
   process.exit(1);
@@ -116,7 +123,6 @@ async function fit(rule, sourceWidth, target, args) {
 }
 
 async function build(id, work) {
-  const { end } = TILES[id];
   const clean = find(cleanFolders, id);
   if (!clean) throw new Error(`no ${id}.mp4 in ${cleanFolders.join(", ")}`);
   const cleanInfo = await probe(clean);
@@ -141,7 +147,7 @@ async function build(id, work) {
   // stay full range, as every JPEG is read. Four reference frames keep 720x1280 at H.264 level 3.1
   // (the preset's sixteen ask for 5.0, which older phones do not decode).
   const clip = (source) => (filter, crf) => [
-    "-i", source, ...(end ? ["-t", String(end)] : []),
+    "-i", source,
     "-map", "0:v:0", "-an", "-vf", `${filter},scale=out_range=tv,format=yuv420p`,
     "-c:v", "libx264", "-preset", "veryslow", "-refs", "4", "-crf", crf,
     "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart",
@@ -167,19 +173,51 @@ async function build(id, work) {
   if (record?.words && !words) console.warn(`  !! ${id}: had words on big.* at the last build, has none now`);
   await saveRecord(RECORDS, id, nextRecord(record, cleanHash, wordsHash));
   console.log(`${id}\n  small from ${clean}\n  big from   ${big}\n  ${sizes.join(" | ")}`);
-  if (end && cleanInfo.seconds > end) {
-    console.log(`  ${id}: cut at ${end} s of ${cleanInfo.seconds.toFixed(1)} s (\`end\` in this script; look at it if the source is new)`);
-  }
+}
+
+/** Loudness in LUFS and true peak in dB of a file's sound, taken as one channel. */
+async function measure(file) {
+  const { stderr } = await run(FFMPEG, [
+    "-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-ac", "1", "-af", "ebur128=peak=true", "-f", "null", "-",
+  ]);
+  const summary = stderr.slice(stderr.lastIndexOf("Summary:"));
+  return { lufs: Number(summary.match(/I:\s+(-?[\d.]+) LUFS/)[1]), peak: Number(summary.match(/Peak:\s+(-?[\d.]+) dBFS/)[1]) };
+}
+
+/**
+ * The sound of one voice clip as a small mono MP3: brought to VOICE_LUFS by level alone, its own
+ * silence cut off both ends and VOICE_QUIET_MS put there instead. No tags.
+ */
+async function buildVoice(id, work) {
+  const source = path.join(voicesFolder, `${id}.mp4`);
+  if (!existsSync(source)) throw new Error(`no ${id}.mp4 in ${voicesFolder}`);
+  const gain = VOICE_LUFS - (await measure(source)).lufs;
+  // Cuts the silence at the start, then eases the new edge in. Run backwards, it does the end.
+  const edge = "silenceremove=start_periods=1:start_threshold=-60dB:detection=peak,afade=t=in:d=0.005";
+  const target = path.join(work, `${id}.mp3`);
+  await run(FFMPEG, [
+    "-v", "error", "-y", "-i", source, "-map", "0:a:0", "-vn",
+    "-af", `aformat=channel_layouts=mono,volume=${gain.toFixed(2)}dB,${edge},areverse,${edge},areverse,` +
+      `adelay=${VOICE_QUIET_MS},apad=pad_dur=${VOICE_QUIET_MS / 1000}`,
+    "-c:a", "libmp3lame", "-b:a", "96k", "-ar", "48000", "-ac", "1",
+    "-map_metadata", "-1", "-id3v2_version", "0", "-write_xing", "0", "-fflags", "+bitexact", "-flags:a", "+bitexact", target,
+  ]);
+  const made = await measure(target);
+  if (made.peak > -0.5) throw new Error(`${id}: too peaky to be set to ${VOICE_LUFS} LUFS without clipping (${made.peak} dB)`);
+  mkdirSync(path.join(OUT, "voices"), { recursive: true });
+  copyFileSync(target, path.join(OUT, "voices", `${id}.mp3`));
+  console.log(`${id}: ${statSync(target).size} bytes, ${made.lufs} LUFS, peak ${made.peak} dB (gain ${gain.toFixed(1)} dB)`);
 }
 
 const work = mkdtempSync(path.join(os.tmpdir(), "create-media-"));
-const queue = [...wanted];
+const queue = [...wanted.map((id) => [build, id]), ...voices.map((id) => [buildVoice, id])];
 const failed = [];
 await Promise.all(
   Array.from({ length: 3 }, async () => {
-    for (let id = queue.shift(); id; id = queue.shift()) {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const [make, id] = job;
       try {
-        await build(id, work);
+        await make(id, work);
       } catch (error) {
         failed.push(id);
         console.error(`${id}: ${error.message}`);

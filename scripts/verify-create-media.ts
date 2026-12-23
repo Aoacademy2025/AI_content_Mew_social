@@ -1,18 +1,16 @@
 /**
  * Pictures, drawings and voice samples of the Create page (redesign step 3, task 6).
- * The pictures are made by scripts/build-create-media.mjs from clips kept outside the repo.
- * No ffmpeg here: the files are read directly, so the check runs anywhere.
+ * They are made by scripts/build-create-media.mjs from clips kept outside the repo.
+ * The files are read directly; only the loudness of the voice samples needs ffmpeg (the one npm installs).
  * Run: npm run verify:create-media
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createElement, Fragment, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { GEMINI_VOICES } from "../src/lib/gemini-voices";
-
-/** Turn on in the commit that adds the voice samples. */
-const VOICE_SAMPLES_MADE: boolean = false;
 
 const TILE_IDS = [
   "unboxing", "ayutthaya", "first-100k", "rainy-chat", "chaophraya", "coffee-comic",
@@ -26,6 +24,10 @@ const TILE_FILES: Record<string, number> = {
   "big.jpg": 40_000,
 };
 const VOICE_LIMIT = 60_000;
+/** Shortest and longest a voice sample may be, in seconds. */
+const VOICE_SECONDS = [2, 6] as const;
+/** The loudest and the quietest sample may be this far apart, in LU. */
+const VOICE_SPREAD = 2;
 /** H.264 level 4.0, as the parameter set writes it: older phones decode no higher. */
 const TOP_LEVEL = 40;
 const ROOT = "public/create";
@@ -183,17 +185,60 @@ for (const id of TILE_IDS) {
   });
 }
 
+/** Seconds of a mono MP3 that is nothing but frames: no tag, no cover picture, no other track. */
+function monoMp3Seconds(data: Buffer) {
+  const KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+  const RATES = [44_100, 48_000, 32_000, 0];
+  let frames = 0;
+  let rate = 0;
+  let at = 0;
+  while (at + 4 <= data.length) {
+    // MPEG-1 layer III, with or without a checksum.
+    assert.ok(data[at] === 0xff && (data[at + 1] & 0xfe) === 0xfa, `something else than an MP3 frame at byte ${at}`);
+    const kbps = KBPS[data[at + 2] >> 4];
+    rate = RATES[(data[at + 2] >> 2) & 3];
+    assert.ok(kbps && rate, `broken MP3 frame at byte ${at}`);
+    assert.equal(data[at + 3] >> 6, 3, "the sound is not mono");
+    at += Math.floor((144_000 * kbps) / rate) + ((data[at + 2] >> 1) & 1);
+    frames += 1;
+  }
+  assert.ok(frames > 0 && at === data.length, "the MP3 ends in the middle of a frame");
+  return (frames * 1152) / rate;
+}
+
+/** Integrated loudness in LUFS. */
+function loudness(file: string) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { path: ffmpeg } = require("@ffmpeg-installer/ffmpeg") as { path: string };
+  const run = spawnSync(ffmpeg, ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128", "-f", "null", "-"], { encoding: "utf8" });
+  const found = run.stderr?.slice(run.stderr.lastIndexOf("Summary:")).match(/I:\s+(-?[\d.]+) LUFS/);
+  assert.ok(run.status === 0 && found, `ffmpeg cannot measure ${file}`);
+  return Number(found[1]);
+}
+
 console.log("voice samples");
 {
-  const files = GEMINI_VOICES.map((voice) => path.join(ROOT, "voices", `${voice.id}.mp3`));
-  const made = files.filter((file) => existsSync(file));
-  if (VOICE_SAMPLES_MADE) {
-    check("every voice has its sample", () => assert.deepEqual(files.filter((file) => !existsSync(file)), []));
-  } else {
-    console.log(`  --  ${files.length - made.length} of ${files.length} voice samples not made yet`);
+  const folder = path.join(ROOT, "voices");
+  const files = GEMINI_VOICES.map((voice) => path.join(folder, `${voice.id}.mp3`));
+  check("every voice has its sample, and nothing else lies there", () => {
+    assert.ok(existsSync(folder), `${folder} is missing`);
+    assert.deepEqual(readdirSync(folder).sort(), files.map((file) => path.basename(file)).sort());
+  });
+  for (const file of files) {
+    check(`${path.basename(file)}: size, length, one mono sound track and no picture`, () => {
+      const size = statSync(file).size;
+      assert.ok(size <= VOICE_LIMIT, `${file} is ${size} bytes, limit ${VOICE_LIMIT}`);
+      const seconds = monoMp3Seconds(readFileSync(file));
+      assert.ok(seconds >= VOICE_SECONDS[0] && seconds <= VOICE_SECONDS[1], `${file} is ${seconds.toFixed(2)} s long`);
+    });
   }
-  check("a voice sample that exists is inside its size", () => {
-    for (const file of made) assert.ok(statSync(file).size <= VOICE_LIMIT, `${file} is above ${VOICE_LIMIT} bytes`);
+  check(`all samples are equally loud, within ${VOICE_SPREAD} LU`, () => {
+    const levels = files.map((file) => ({ name: path.basename(file), lufs: loudness(file) })).sort((a, b) => a.lufs - b.lufs);
+    const [quietest, loudest] = [levels[0], levels[levels.length - 1]];
+    assert.ok(
+      loudest.lufs - quietest.lufs <= VOICE_SPREAD,
+      `${quietest.name} is ${quietest.lufs} LUFS, ${loudest.name} ${loudest.lufs} LUFS`,
+    );
   });
 }
 
