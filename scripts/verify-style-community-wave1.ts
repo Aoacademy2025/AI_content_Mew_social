@@ -480,6 +480,48 @@ async function main() {
       !expiredOnProZero.canApply && expiredOnProZero.reason === "locked_pro_preview",
     );
 
+    // The Create page's fixed examples (ADR 0072). Only an active trial gets something from the mark.
+    const asExample = (item: typeof freeItem | typeof proAiCost, viewer: typeof trialViewer) =>
+      evaluateStyleCommunityItemAccess({ item, viewer, exampleClip: true });
+    const trialExample = asExample(proAiCost, trialViewer);
+    check(
+      "Active Trial may use an external-cost PRO style as an example clip (allowed_trial_example_clip)",
+      trialExample.canApply && trialExample.canBrowse && trialExample.reason === "allowed_trial_example_clip"
+        && !trialExample.admitsFreeUserToEditor,
+      JSON.stringify(trialExample),
+    );
+    for (const mark of [undefined, false, "true", 1, {}]) {
+      const decision = evaluateStyleCommunityItemAccess({ item: proAiCost, viewer: trialViewer, exampleClip: mark as never });
+      check(
+        `exampleClip ${JSON.stringify(mark) ?? "missing"} changes nothing for the Trial`,
+        decision.reason === "locked_trial_external_cost" && !decision.canApply,
+        JSON.stringify(decision),
+      );
+    }
+    const unpublished = { ...proAiCost, status: "draft" };
+    for (const [name, viewer] of [
+      ["signed out", anonViewer],
+      ["suspended", suspendedViewer],
+      ["FREE", freeViewer],
+      ["expired Trial", expiredTrialViewer],
+      ["paid PRO", proViewer],
+      ["paid BUSINESS", bizViewer],
+      ["AdministratorGrant PRO", grantViewer],
+      ["suspended Trial", trialViewer && { ...trialViewer, suspended: true }],
+    ] as const) {
+      check(
+        `exampleClip changes nothing for ${name}`,
+        [freeItem, proZeroCost, proAiCost, unpublished].every((item) =>
+          JSON.stringify(asExample(item, viewer)) === JSON.stringify(evaluateStyleCommunityItemAccess({ item, viewer }))),
+      );
+    }
+    check(
+      "exampleClip changes nothing for a Trial on a FREE, a zero-cost PRO or an unpublished style",
+      [freeItem, proZeroCost, unpublished].every((item) =>
+        JSON.stringify(asExample(item, trialViewer)) === JSON.stringify(evaluateStyleCommunityItemAccess({ item, viewer: trialViewer })))
+        && asExample(unpublished, trialViewer).reason === "item_unavailable",
+    );
+
     for (const [name, v] of [
       ["Paid PRO", proViewer],
       ["Paid BUSINESS", bizViewer],
@@ -529,6 +571,26 @@ async function main() {
       "appliedStyleSnapshotJson persisted on project",
       parseAppliedStyleSnapshot(projectRow?.appliedStyleSnapshotJson)?.itemSlug === "clip-finance-clear",
     );
+    // The Create page's fixed examples: `exampleClip` reaches the access decision, and only a trial gains.
+    const applyExample = async (userId: string | null, exampleClip?: boolean) => {
+      try {
+        return (await applyStyleCommunityItemToProject({ userId, slug: "clip-comic-story", exampleClip, now })).itemSlug;
+      } catch (error) {
+        if (error instanceof StyleCommunityAccessError) return error.code;
+        throw error;
+      }
+    };
+    for (const [name, userId, exampleClip, expected] of [
+      ["Trial, no mark", users.activeTrial.id, undefined, "locked_trial_external_cost"],
+      ["Trial, example clip", users.activeTrial.id, true, "clip-comic-story"],
+      ["FREE, example clip", users.free.id, true, "locked_pro_preview"],
+      ["expired Trial, example clip", users.expiredTrial.id, true, "locked_pro_preview"],
+      ["suspended, example clip", users.suspended.id, true, "account_suspended"],
+      ["signed out, example clip", null, true, "login_required"],
+    ] as const) {
+      const answer = await applyExample(userId, exampleClip);
+      check(`apply an external-cost PRO style: ${name} -> ${expected}`, answer === expected, answer);
+    }
     // Ensure pin admission helper sanity also agrees
     check("brandVisualPinAdmissionFields(null) writes null", brandVisualPinAdmissionFields(null).brandVisualPinAdmittedCohort === null);
   });

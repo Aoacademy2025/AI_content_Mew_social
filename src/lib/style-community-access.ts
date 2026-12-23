@@ -32,6 +32,12 @@ export function evaluateStyleCommunityItemAccess(input: {
     hasExternalProviderCost: boolean;
   };
   viewer: StyleCommunityViewerContext | null;
+  /**
+   * The Create page prepares one of its fixed examples (ADR 0072): an active trial may then use a PRO style
+   * whose pictures cost money. The pictures still come out of the trial's own eight. Server code decides
+   * this; it is never read from a request, and the public apply route and MCP do not pass it.
+   */
+  exampleClip?: boolean;
 }): StyleCommunityAccessDecision {
   const { item, viewer } = input;
   const isPublished = item.status === "published";
@@ -104,6 +110,14 @@ export function evaluateStyleCommunityItemAccess(input: {
         canBrowse: true,
         canApply: true,
         reason: "allowed_trial_zero_external_cost",
+        admitsFreeUserToEditor: false,
+      };
+    }
+    if (input.exampleClip === true) {
+      return {
+        canBrowse: true,
+        canApply: true,
+        reason: "allowed_trial_example_clip",
         admitsFreeUserToEditor: false,
       };
     }

@@ -524,6 +524,8 @@ export type ApplyStyleCommunityItemInput = {
   targetWindowIndex?: number;
   useBrandColorsOverride?: boolean;
   replaceScriptWithStarter?: boolean;
+  /** Only for the Create page's fixed examples. See `evaluateStyleCommunityItemAccess`. */
+  exampleClip?: boolean;
   now?: Date;
 };
 
@@ -579,6 +581,7 @@ export async function applyStyleCommunityItemToProject(
       hasExternalProviderCost: row.hasExternalProviderCost,
     },
     viewer,
+    exampleClip: input.exampleClip,
   });
   if (!access.canApply || !viewer) {
     throw new StyleCommunityAccessError(

@@ -407,6 +407,7 @@ export type StyleCommunityAccessDecision = {
     | "allowed_free"
     | "allowed_paid_equivalent"
     | "allowed_trial_zero_external_cost"
+    | "allowed_trial_example_clip"
     | "allowed_internal_team"
     | "login_required"
     | "account_suspended"
