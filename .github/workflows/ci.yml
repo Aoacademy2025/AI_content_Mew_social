@@ -196,6 +196,12 @@ jobs:
       - name: Verify the rules and the words of the Create page
         run: npm run verify:create-page-rules
 
+      - name: Verify what the Create page gets from the server
+        run: npm run verify:create-page
+
+      - name: Verify the project and the clip that the Create page makes
+        run: npm run verify:create-page-prepare
+
       - name: Verify web Post phase loads the Pending Edit Draft + stale guard (ADR 0064, T8)
         run: npm run verify:editor-pending-draft
 

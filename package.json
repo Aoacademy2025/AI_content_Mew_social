@@ -236,6 +236,8 @@
     "verify:create-job-body": "tsx scripts/verify-create-job-body.ts",
     "verify:follow-up-today": "node --conditions=react-server --import tsx scripts/verify-editor-follow-up-today.ts",
     "verify:create-page-rules": "tsx scripts/verify-create-page-rules.ts",
+    "verify:create-page": "node --conditions=react-server --import tsx scripts/verify-create-page.ts",
+    "verify:create-page-prepare": "node --conditions=react-server --import tsx scripts/verify-create-page-prepare.ts",
     "verify:editor-pending-draft": "node --conditions=react-server --import tsx scripts/verify-editor-pending-draft.ts",
     "verify:studio-look": "tsx scripts/verify-studio-look.ts",
     "verify:studio-look-browser": "tsx scripts/verify-studio-look-browser.mts",

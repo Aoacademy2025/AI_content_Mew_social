@@ -1,0 +1,7 @@
+import { answerCreatePage } from "@/lib/create-page-request.server";
+import { readCreatePage } from "@/lib/create-page.server";
+
+/** What the Create page needs to know about this account. `?from=` is a project to go back to. */
+export async function GET(req: Request) {
+  return answerCreatePage("api/create-page", (user) => readCreatePage(user, new URL(req.url).searchParams.get("from")));
+}
