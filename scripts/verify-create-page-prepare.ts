@@ -805,6 +805,34 @@ async function main() {
     const { tiles: [fromStock] } = (await getPage(upgraded)).body;
     assert.deepEqual([fromStock.id, fromStock.pictures.source, fromStock.pictureCount], ["last", "stock", null], "the 8 is not in the clip on stock either");
 
+    // The same by way of the old button "สร้างคลิปตอนต่อไป": its clip is on stock footage and has no mark of Create.
+    const { POST: followUp } = await import("../src/app/api/editor-projects/[id]/follow-up/route");
+    for (const imagesLeft of [8, 3]) {
+      const owner = await makeAccount("trial", { imagesLeft, credits: 0 });
+      const fromCreate = await press(owner, "ayutthaya", LONG_SCRIPT);
+      assert.equal(fromCreate.project.draft.targetClipCount, imagesLeft, "cut by the trial");
+      await finish(fromCreate.project.projectId);
+      const oldButton = async (sourceId: string) => {
+        const { id } = await prisma.videoJob.create({ data: { userId: owner.id, projectId: sourceId, type: "export", status: "done", inputJson: "{}", outputJson: "{}" } });
+        await prisma.editorProject.update({ where: { id: sourceId }, data: { status: "exported", activeExportJobId: id } });
+        state.actingUserId = owner.id;
+        const response = await followUp(new Request("http://localhost"), { params: Promise.resolve({ id: sourceId }) });
+        assert.equal(response.status, 201);
+        const { projectId } = await response.json() as { projectId: string };
+        return { projectId, draft: await storedDraft(projectId) };
+      };
+      const next = await oldButton(fromCreate.project.projectId);
+      assert.deepEqual([next.draft.brollSource, next.draft.targetClipCount, next.draft.createTile], ["stock", 0, undefined], `${imagesLeft} left: the old button takes no number over`);
+      await finish(next.projectId);
+      const again = await press(owner, "last", LONG_SCRIPT);
+      assert.deepEqual([again.tile.pictures.source, again.tile.pictureCount, again.project.draft.targetClipCount], ["stock", null, 0], `${imagesLeft} left: nor does the last look after it`);
+      // A clip that Create did not make keeps its number, as today.
+      const { createTile, ...without } = fromCreate.project.draft;
+      assert.equal(createTile, "ayutthaya");
+      const byHand = await oldButton((await finished(owner, without)).id);
+      assert.equal(byHand.draft.targetClipCount, imagesLeft, "chosen in the editor");
+    }
+
     // Hero Voice is kept while the account may use it, else the normal voice of the account.
     const heroVoice = await makeAccount("team", { user: { ttsProvider: "gemini", geminiVoiceName: "Puck" } });
     await finished(heroVoice, { voiceEngine: "omnivoice", omniVoiceId: "voice_07" });

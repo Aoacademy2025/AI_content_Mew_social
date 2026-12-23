@@ -9,6 +9,7 @@ import { isBrollTransition } from "./broll-window-style";
 import { resolveGeminiVoiceId } from "./gemini-voices";
 import { resolveGeminiVoiceStyle } from "./gemini-voice-styles";
 import { AUTO_MIX_PROVIDER_OPTIONS } from "@/app/(dashboard)/video-editor/_components/types";
+import { parseCreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
 import { PRESET_PROVIDERS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 
 type FollowUpDraft = Record<string, unknown>;
@@ -45,6 +46,14 @@ export function revalidateFollowUpChoices(source: unknown, entitlement: {
     fallbacks.push("แหล่งภาพเดิมใช้ซ้ำไม่ได้ จึงเริ่มด้วยภาพสต็อก กรุณาตรวจสอบก่อนสร้างคลิป");
   }
   return { draft, fallbacks };
+}
+
+/**
+ * For AI-only pictures Create always writes a number: what it counted for that script, cut to what a trial had
+ * left, or what the person chose. They look the same afterwards, so no next clip takes one over: it goes by its own voice.
+ */
+function pictureCountIsFromCreate(old: Record<string, unknown>): boolean {
+  return Boolean(parseCreateTile(old.createTile)) && old.brollSource === "kie-image" && !isMotionThemeId(old.motionThemeId);
 }
 
 export function buildFollowUpDraft(source: unknown, entitlement: {
@@ -84,7 +93,7 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
   if (isSfxMode(old.sfxMode)) draft.sfxMode = old.sfxMode;
   if (BROLL_REGION_OPTIONS.some((option) => option.value === old.brollRegionPreference)) draft.brollRegionPreference = old.brollRegionPreference;
   if (BROLL_STYLE_OPTIONS.some((option) => option.value === old.brollVisualStyle)) draft.brollVisualStyle = old.brollVisualStyle;
-  if (typeof old.targetClipCount === "number" && Number.isInteger(old.targetClipCount) && old.targetClipCount >= 0 && old.targetClipCount <= 100) draft.targetClipCount = old.targetClipCount;
+  if (!pictureCountIsFromCreate(old) && typeof old.targetClipCount === "number" && Number.isInteger(old.targetClipCount) && old.targetClipCount >= 0 && old.targetClipCount <= 100) draft.targetClipCount = old.targetClipCount;
   if (old.brollSource === "automix" && entitlement.automixAllowed) {
     draft.brollSource = "automix";
     draft.mixPreset = old.mixPreset === "full" || old.mixPreset === "recommended" ? old.mixPreset : "recommended";

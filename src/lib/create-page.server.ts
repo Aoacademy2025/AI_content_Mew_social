@@ -306,7 +306,7 @@ async function findLastClip(rights: Rights): Promise<LastClip | null> {
       row,
       source,
       carried,
-      facts: { pictures, pictureCount: carriedPictureCount(source, carried), voiceSpeed: storedVoiceSpeed(carried.ttsSpeed) },
+      facts: { pictures, pictureCount: Math.min(Number(carried.targetClipCount), 60) || null, voiceSpeed: storedVoiceSpeed(carried.ttsSpeed) },
       voice: usableVoice(user, parseTtsProvider(source.voiceEngine), voiceIdOf(source))
         ?? (parseTtsProvider(source.voiceEngine) === "gemini" ? geminiVoice(source.geminiVoiceName) : rights.voice),
     };
@@ -317,18 +317,6 @@ async function findLastClip(rights: Rights): Promise<LastClip | null> {
 function voiceIdOf(draft: Draft): unknown {
   const engine = parseTtsProvider(draft.voiceEngine);
   return engine === "elevenlabs" ? draft.voiceId : engine === "omnivoice" ? draft.omniVoiceId : draft.geminiVoiceName;
-}
-
-/**
- * The number of pictures the next clip takes over, or null for "ตามจังหวะเสียง". For AI-only pictures Create always
- * writes a number: what it counted for that script, cut to what a trial had left, or what the person chose. They
- * look the same afterwards, so none of them is carried and the next clip is counted by its own voice.
- */
-function carriedPictureCount(source: Draft, carried: Draft): number | null {
-  const count = Math.min(Number(carried.targetClipCount) || 0, 60);
-  const writtenByCreate = parseCreateTile(source.createTile)
-    && source.brollSource === "kie-image" && !isMotionThemeId(source.motionThemeId);
-  return count < 1 || writtenByCreate ? null : count;
 }
 
 async function lastTile(rights: Rights): Promise<CreateTileData | null> {
