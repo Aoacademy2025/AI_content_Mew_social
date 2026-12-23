@@ -28,7 +28,7 @@ if you need it for longer.
 
 ## Running it
 
-On the server, from the app directory, with `sqlite3` 3.38 or newer. The query only reads.
+On the server, from the app directory. The query only reads.
 
 ```bash
 sqlite3 -readonly -header -column prisma/dev.db < scripts/clip-download-funnel.sql
