@@ -57,7 +57,7 @@ export function Sheet({ title, opener, holds, onClose, children }: {
     >
       <div className="cr-sh-paper pk-pp">
         <div className="cr-sh-head">
-          <h2 className="pk-tt red sm"><Lettering rows={[title]} /></h2>
+          <h2 className="pk-tt red sm" aria-label={title}><Lettering rows={[title]} /></h2>
           <button type="button" className="pk-lk cr-sh-close" onClick={onClose}>ปิด</button>
         </div>
         <div className="cr-sh-body">{children}</div>

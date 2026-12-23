@@ -119,7 +119,6 @@ export function ScriptHelp({ help, scriptHelp, onExample, onPlans }: {
         />
       </label>
       <fieldset className="cr-sh-pick" disabled={help.waiting}>
-        <legend className="sr-only">ความยาว</legend>
         {LENGTHS.map((length) => (
           <label key={length}>
             <input type="radio" name="seconds" value={length} checked={help.seconds === length} onChange={() => help.setSeconds(length)} />

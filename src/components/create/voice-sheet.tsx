@@ -55,8 +55,7 @@ export function VoiceSheet({ voice, tile, data, onChoose }: {
 }) {
   const checked = chosenVoice(voice, tile, data);
   return (
-    <fieldset>
-      <legend className="sr-only">เสียง</legend>
+    <fieldset aria-label="เปลี่ยนเสียง">
       {voiceRows(tile, data).map(({ value, label, name, sample, choice }) => (
         <div key={value} className="cr-sh-opt">
           <label>
