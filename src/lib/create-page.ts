@@ -364,17 +364,17 @@ export function createLine(input: {
   }
   const uses = `ใช้ประมาณ ${receipt.estMinutes} นาที`;
   const left = `เหลือ ${data.minutes.left} นาที`;
-  // Minutes, then the pictures of a trial, then credits: a trial that goes over its minutes can use all three.
+  // A trial that goes over its minutes can use all three: minutes, its pictures and credits.
   const trialImages = data.aiImages.paidBy === "trial" && aiImages > 0
-    ? { used: ` และภาพ AI ${aiImages} ภาพ`, left: ` ภาพ AI ${data.aiImages.left} ภาพ` } : null;
+    ? { used: `ภาพ AI ${aiImages} ภาพ`, left: ` ภาพ AI ${data.aiImages.left} ภาพ` } : null;
   if (data.credits && receipt.totalEstimatedCredits > 0) {
     const credits = (value: number) => `${value.toLocaleString("en-US")} เครดิต`;
     return start(
-      `${uses}${trialImages?.used ?? ""} และ ${credits(receipt.totalEstimatedCredits)}`,
+      `${uses}${trialImages ? ` ${trialImages.used}` : ""} และ ${credits(receipt.totalEstimatedCredits)}`,
       `${left}${trialImages?.left ?? ""} ${credits(data.credits.left)}`,
     );
   }
-  if (trialImages) return start(`${uses}${trialImages.used}`, `${left}${trialImages.left}`);
+  if (trialImages) return start(`${uses} และ${trialImages.used}`, `${left}${trialImages.left}`);
   if (data.state === "ended") {
     return start(
       "ครบ 7 วันแล้ว ตอนนี้เป็นแผน Free",

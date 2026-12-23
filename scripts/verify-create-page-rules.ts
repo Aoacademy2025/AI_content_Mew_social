@@ -237,7 +237,7 @@ function line() {
   const trialOver = { ...trial, minutes: { limit: 15, left: 0 }, credits: { left: 12, reserved: 0 } };
   assert.equal(
     say({ data: trialOver, tile: tile(AI_ONLY) }),
-    `สร้างคลิป | create | ใช้ประมาณ 1 นาที และภาพ AI ${images} ภาพ และ 2 เครดิต | เหลือ 0 นาที ภาพ AI 8 ภาพ 12 เครดิต`,
+    `สร้างคลิป | create | ใช้ประมาณ 1 นาที ภาพ AI ${images} ภาพ และ 2 เครดิต | เหลือ 0 นาที ภาพ AI 8 ภาพ 12 เครดิต`,
     "a trial over its minutes: its pictures are named beside the credits",
   );
   assert.equal(say({ data: trialOver, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 12 เครดิต", "over its minutes without AI pictures");
