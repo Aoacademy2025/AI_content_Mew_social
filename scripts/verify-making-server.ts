@@ -193,7 +193,7 @@ async function main() {
     await breakIt(secondId, "render");
     const third = await retryClip({ jobId: secondId, projectId: clip.projectId, agreedCredits: 0 });
     assert.ok(third.kind === "started" && third.jobId !== secondId && third.jobId !== clip.jobId);
-    assert.deepEqual(await retryClip({ jobId: clip.jobId, projectId: clip.projectId, agreedCredits: 0 }), { kind: "started", jobId: third.jobId, projectId: clip.projectId, notices: [] },
+    assert.deepEqual(await retryClip({ jobId: clip.jobId, projectId: clip.projectId, agreedCredits: 0 }), { kind: "started", jobId: third.jobId },
       "from the page of the first one the newest clip opens");
     console.log("PASS one retry makes one clip: lost answers, reload, two tabs, three presses at once, a changed draft");
   }
