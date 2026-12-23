@@ -44,7 +44,8 @@ type RecoveryHookSeams = {
 };
 
 const hookPath = "src/app/(dashboard)/video-editor/_v2/useV2Project.ts";
-const source = readFileSync(hookPath, "utf8");
+// A Windows checkout has CRLF; the mutants below are written with LF.
+const source = readFileSync(hookPath, "utf8").replaceAll("\r\n", "\n");
 const shellPath = "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx";
 const shellSource = readFileSync(shellPath, "utf8");
 

@@ -245,7 +245,8 @@ function runtimeRequestFingerprint(
 }
 
 const jobPath = "src/app/(dashboard)/video-editor/_v2/useV2Job.ts";
-const jobSource = readFileSync(jobPath, "utf8");
+// A Windows checkout has CRLF; the mutants below are written with LF.
+const jobSource = readFileSync(jobPath, "utf8").replaceAll("\r\n", "\n");
 const shellPath = "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx";
 const shellSource = readFileSync(shellPath, "utf8");
 const jobsRoutePath = "src/app/api/videos/jobs/route.ts";

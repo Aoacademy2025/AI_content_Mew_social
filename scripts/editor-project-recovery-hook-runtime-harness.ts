@@ -460,7 +460,8 @@ type HarnessOptions = {
   server?: SharedEditorServer;
 };
 
-const hookSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Project.ts", "utf8");
+// A Windows checkout has CRLF; the replacements below are written with LF.
+const hookSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Project.ts", "utf8").replaceAll("\r\n", "\n");
 function compileHook(source: string): string {
   const instrumented = source.replace(
     `  return {
