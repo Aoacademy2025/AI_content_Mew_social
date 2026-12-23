@@ -39,6 +39,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         idempotencyFingerprint: true,
         createdAt: true,
         startedAt: true,
+        finishedAt: true,
         reservationRefundPending: true,
         fundingState: true,
         videoId: true,
@@ -76,7 +77,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
     // What the waiting page may say about the minutes of a clip that will not be finished.
     const settlement = job.status === "failed" || job.status === "canceled"
-      ? await deriveSettlementFields([{ ...job, userId: user.id }], [job.id])
+      ? { finishedAt: job.finishedAt?.toISOString() ?? null, ...await deriveSettlementFields([{ ...job, userId: user.id }], [job.id]) }
       : null;
 
     return NextResponse.json({

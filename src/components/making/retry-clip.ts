@@ -9,22 +9,27 @@ import { buildCreateJobBody, createJobInputFromDraft, storedVoiceSpeed } from "@
 import { picturesOfDraft, post, refusalOf, startedClip } from "@/components/create/start-clip";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createReceipt, setPictures, type CreatePageData, type CreateReceipt, type CreateRefusal } from "@/lib/create-page";
-import { apiErrorCode } from "@/lib/quota-error";
+import { apiErrorCode, QUOTA_EXCEEDED_CODE } from "@/lib/quota-error";
 import { fetchMe, resolveBrandVisualClientAccess } from "@/lib/use-me";
+import { failedAgoMs, isComingBack, type WaitJob } from "@/lib/wait-view";
 
 export type RetryResult =
   | { kind: "started"; jobId: string }
   | { kind: "refused"; refusal: CreateRefusal }
   /** Nothing was sent. `balance` = the credits there are. */
   | { kind: "costs_more"; count: CreateReceipt; balance: number }
-  /** The length of this clip is that of a file: the editor counts it and asks there. */
+  /** It could not be paid, and the time or the pictures of the clip that failed are still on their way back. */
+  | { kind: "returning" }
+  /** The length of this clip is that of a file, or it has a presenter: the editor counts it and asks there. */
   | { kind: "editor" };
 
 const READ_WAIT_MS = 30_000;
 const JOB_WAIT_MS = 60_000;
+/** The server's words for "there is not enough left". */
+const UNPAID: readonly string[] = [QUOTA_EXCEEDED_CODE, "trial_allowance_exhausted"];
 
 /** null = no answer. Never one that the browser kept: what it says about minutes and credits is counted. */
-async function ask(method: "GET" | "PATCH", path: string, body?: unknown): Promise<{ status: number; ok: boolean; body: unknown } | null> {
+async function ask(method: "GET" | "PATCH", path: string, body?: unknown): Promise<{ status: number; ok: boolean; body: unknown; now: number } | null> {
   try {
     const response = await authenticatedFetch(path, {
       method,
@@ -32,10 +37,40 @@ async function ask(method: "GET" | "PATCH", path: string, body?: unknown): Promi
       ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(READ_WAIT_MS),
     });
-    return { status: response.status, ok: response.ok, body: await response.json().catch(() => null) };
+    // The server's clock: the one on this computer may be wrong.
+    const now = Date.parse(response.headers.get("date") ?? "") || Date.now();
+    return { status: response.status, ok: response.ok, body: await response.json().catch(() => null), now };
   } catch {
     return null;
   }
+}
+
+/** Who is asking, read anew. null = no answer in time. */
+function askWho(): ReturnType<typeof fetchMe> {
+  return new Promise((resolve) => {
+    const late = setTimeout(() => resolve(null), READ_WAIT_MS);
+    void fetchMe(true).catch(() => null).then((me) => {
+      clearTimeout(late);
+      resolve(me);
+    });
+  });
+}
+
+const jobPath = (jobId: string) => `/api/videos/jobs/${encodeURIComponent(jobId)}`;
+
+/** Was this other clip of the project asked for later? An older one that is finished becomes the clip of the project too. null = no answer. */
+export async function isNewer(otherJobId: string, createdAt: string): Promise<boolean | null> {
+  const other = await ask("GET", jobPath(otherJobId));
+  if (other?.status === 404) return false;
+  return other?.ok ? Date.parse((other.body as WaitJob).createdAt) > Date.parse(createdAt) : null;
+}
+
+/** Is what this clip took still on its way back? Asked anew: the page may have heard of it some time ago. */
+async function comesBack(jobId: string): Promise<boolean> {
+  const answer = await ask("GET", jobPath(jobId));
+  if (!answer?.ok) return false;
+  const job = answer.body as WaitJob;
+  return isComingBack(job, failedAgoMs(job, answer.now, Infinity));
 }
 
 type StoredProject = {
@@ -52,8 +87,15 @@ export function madeFromScript(draft: Record<string, unknown> | null): boolean {
     && !(Array.isArray(draft.storyBgVideos) && draft.storyBgVideos.length > 0));
 }
 
+/** An AI presenter is paid with the person's own credits at another service: the editor says so first. */
+export function hasPresenter(draft: Record<string, unknown> | null): boolean {
+  return draft?.useAvatar === true && Boolean(draft.avatarId);
+}
+
 export async function retryClip(input: {
   jobId: string;
+  /** When this clip was asked for. */
+  createdAt: string;
   projectId: string;
   /** What the person agreed to; 0 before the question. */
   agreedCredits: number;
@@ -65,14 +107,16 @@ export async function retryClip(input: {
   const nothing = (refusal: CreateRefusal = {}): RetryResult => ({ kind: "refused", refusal });
 
   // Read at each press, also at the one after a lost answer: minutes, credits and AI pictures may have changed.
-  const [stored, page, me] = await Promise.all([ask("GET", path), ask("GET", "/api/create-page"), fetchMe()]);
+  const [stored, page, me] = await Promise.all([ask("GET", path), ask("GET", "/api/create-page"), askWho()]);
   if (!stored?.ok) return nothing(refusalOf(stored));
   const project = (stored.body as { project: StoredProject }).project;
-  // A newer clip of this project is there already.
   if (project.activeJobId && project.activeJobId !== jobId) {
-    return { kind: "started", jobId: project.activeJobId };
+    const newer = await isNewer(project.activeJobId, input.createdAt);
+    if (newer === null) return nothing();
+    // A newer clip of this project is there already.
+    if (newer) return { kind: "started", jobId: project.activeJobId };
   }
-  if (!madeFromScript(project.draft)) return { kind: "editor" };
+  if (!madeFromScript(project.draft) || hasPresenter(project.draft)) return { kind: "editor" };
   if (!page?.ok || !me) return nothing(refusalOf(page));
   const data = page.body as CreatePageData;
 
@@ -100,7 +144,9 @@ export async function retryClip(input: {
     adjust: {},
   });
   // Without credits there is nothing to ask about: the server says no by itself.
-  if (data.credits && count.receipt.totalEstimatedCredits > input.agreedCredits) {
+  const total = count.receipt.totalEstimatedCredits;
+  if (data.credits && total > input.agreedCredits) {
+    if (total > data.credits.left && await comesBack(jobId)) return { kind: "returning" };
     return { kind: "costs_more", count, balance: data.credits.left };
   }
 
@@ -120,5 +166,7 @@ export async function retryClip(input: {
     const earlier = await startedClip(attempt);
     return earlier?.kind === "started" ? { kind: "started", jobId: earlier.jobId } : nothing();
   }
-  return nothing(refusalOf(answer));
+  const refusal = refusalOf(answer);
+  if (refusal.error && UNPAID.includes(refusal.error) && await comesBack(jobId)) return { kind: "returning" };
+  return nothing(refusal);
 }

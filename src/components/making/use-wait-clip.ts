@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { parseCreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createHeadline, type CreateExampleTile } from "@/lib/create-page";
-import { madeFromScript } from "./retry-clip";
+import { hasPresenter, madeFromScript } from "./retry-clip";
 
 /** What the page tells about the clip itself, from its project. */
 export type WaitClip = {
@@ -28,7 +28,7 @@ function readClip(project: { draft?: Record<string, unknown> | null; activeJobId
   return {
     tile: tile && tile !== "last" ? tile : null,
     name: (typeof draft.script === "string" && createHeadline(draft.script)) || NAMELESS,
-    presenter: draft.useAvatar === true && Boolean(draft.avatarId),
+    presenter: hasPresenter(draft),
     inCreate: Boolean(tile) && madeFromScript(draft),
     activeJobId: project.activeJobId ?? null,
   };

@@ -54,6 +54,7 @@
 .mk-work[data-alone] .now { margin-block: 0; }
 .mk-more-in { display: flex; align-items: center; flex-wrap: wrap; gap: calc(14 * var(--u)) calc(34 * var(--u)); width: 100%; }
 .mk-more .pk-lk { font-size: max(16px, 17 * var(--u)); }
+.mk-more .pk-lk[aria-disabled] { text-decoration: none; cursor: default; }
 .mk-more .pk-go { font-size: max(28px, 40 * var(--u)); }
 
 /* ── The scene ───────────────────────────────────────────────────────────── */

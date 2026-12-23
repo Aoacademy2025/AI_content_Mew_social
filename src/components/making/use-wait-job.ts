@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
-import { askAgainAfterMs, type WaitJob } from "@/lib/wait-view";
+import { askAgainAfterMs, failedAgoMs, type WaitJob } from "@/lib/wait-view";
 
 export type KnownJob = WaitJob & { type: string; projectId: string | null };
 type Seen = {
@@ -11,6 +11,7 @@ type Seen = {
   job: KnownJob | "missing" | null;
   /** The server's clock at the last question. */
   now: number;
+  /** How long ago it failed. */
   failedForMs: number;
   /** Counts the answers. */
   answers: number;
@@ -20,6 +21,8 @@ type Seen = {
 const ANSWER_WAIT_MS = 20_000;
 /** So many lost questions in a row: the net is gone, whatever the browser says about it. */
 const LOST_AFTER = 3;
+/** However often the window comes back: at most one question in this time. */
+const ASK_APART_MS = 1_000;
 
 /**
  * Asks about one clip as long as there is something to learn: every 5 s in view, every 30 s out of view or after three
@@ -30,27 +33,36 @@ export function useWaitJob(jobId: string) {
   const [lost, setLost] = useState(() => !navigator.onLine);
   const poller = useRef<ClientPoller | null>(null);
   const known = useRef<Seen["job"]>(null);
+  /** Asked for by a press: this question goes also when there was nothing more to learn. */
+  const wanted = useRef(false);
 
   useEffect(() => {
     let clock = 0;
-    let failedSince = 0;
+    let failureSeen = 0;
     let failedForMs = 0;
     let unanswered = 0;
     let answers = 0;
+    let askedAt = 0;
+    let soon = 0;
     const note = (job: Seen["job"], answered: boolean) => {
       known.current = job;
       if (answered) answers += 1;
-      if (job !== "missing" && job?.status === "failed") failedSince ||= Date.now();
-      failedForMs = failedSince ? Date.now() - failedSince : 0;
-      setSeen({ job, now: Date.now() + clock, failedForMs, answers });
+      const now = Date.now() + clock;
+      if (job !== "missing" && job?.status === "failed") {
+        failureSeen ||= Date.now();
+        failedForMs = failedAgoMs(job, now, Date.now() - failureSeen);
+      }
+      setSeen({ job, now, failedForMs, answers });
     };
     const isLost = () => !navigator.onLine || unanswered >= LOST_AFTER;
 
     const asking = createClientPoller({
-      isActive: () => askAgainAfterMs(known.current, { visible: true, failures: 0, failedForMs }) !== null,
+      isActive: () => wanted.current || askAgainAfterMs(known.current, { visible: true, failures: 0, failedForMs }) !== null,
       isVisible: () => document.visibilityState === "visible",
       nextDelayMs: ({ isVisible, failures }) => askAgainAfterMs(known.current, { visible: isVisible, failures, failedForMs }),
       task: async (signal) => {
+        wanted.current = false;
+        askedAt = Date.now();
         const question = new AbortController();
         const giveUp = () => question.abort();
         signal.addEventListener("abort", giveUp);
@@ -60,9 +72,9 @@ export function useWaitJob(jobId: string) {
           unanswered = 0;
           const said = Date.parse(response.headers.get("date") ?? "");
           if (Number.isFinite(said)) clock = said - Date.now();
-          if (response.status === 404) return note("missing", true);
-          if (!response.ok) throw new Error(`job answer ${response.status}`);
-          const job = await response.json() as KnownJob;
+          if (!response.ok && response.status !== 404) throw new Error(`job answer ${response.status}`);
+          const job = response.ok ? await response.json() as KnownJob : "missing";
+          // Asked before the clip was stopped, or before the page was left: it is about the past.
           if (!signal.aborted) note(job, true);
         } catch (error) {
           if (signal.aborted) return;
@@ -82,27 +94,40 @@ export function useWaitJob(jobId: string) {
       setLost(isLost());
       if (navigator.onLine && document.visibilityState === "visible") asking.wake();
     };
+    const comesBack = () => {
+      const early = Math.min(ASK_APART_MS, askedAt + ASK_APART_MS - Date.now());
+      if (early <= 0) return wake();
+      soon ||= window.setTimeout(() => {
+        soon = 0;
+        wake();
+      }, early);
+    };
     const gone = () => setLost(true);
     window.addEventListener("online", wake);
     window.addEventListener("offline", gone);
-    window.addEventListener("focus", wake);
-    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", comesBack);
+    document.addEventListener("visibilitychange", comesBack);
     asking.start();
     return () => {
       asking.stop();
       poller.current = null;
+      window.clearTimeout(soon);
       window.removeEventListener("online", wake);
       window.removeEventListener("offline", gone);
-      window.removeEventListener("focus", wake);
-      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", comesBack);
+      document.removeEventListener("visibilitychange", comesBack);
     };
   }, [jobId]);
 
   /** Ask now, not at the next turn. */
-  const askNow = useCallback(() => poller.current?.wake(), []);
-  /** The server just said that the clip is stopped: no need to wait for the next answer. */
+  const askNow = useCallback(() => {
+    wanted.current = true;
+    poller.current?.wake();
+  }, []);
+  /** The server just said that the clip is stopped. That is the last word: a question that is on its way is dropped. */
   const markStopped = useCallback(() => {
     if (!known.current || known.current === "missing") return;
+    poller.current?.stop();
     const job = { ...known.current, status: "canceled" };
     known.current = job;
     setSeen((before) => ({ ...before, job }));

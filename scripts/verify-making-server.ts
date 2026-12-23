@@ -45,6 +45,7 @@ async function main() {
       const response = pathname === "/api/create-page" ? await pageRoute.GET(request)
         : pathname === "/api/create-page/prepare" ? await prepareRoute.POST(request)
         : pathname === "/api/videos/jobs" ? await jobsRoute.POST(request)
+        : pathname.startsWith("/api/videos/jobs/") && method === "GET" ? await jobRoute.GET(request, params(4))
         : pathname.startsWith("/api/editor-projects/") ? await (method === "PATCH" ? projectRoute.PATCH : projectRoute.GET)(request, params(3))
         : null;
       assert.ok(response, `not a request of this page: ${pathname}`);
@@ -58,7 +59,10 @@ async function main() {
   });
   standIn("../src/lib/client-telemetry", { getTelemetrySessionId: () => "fixture-session", trackEvent: () => {} });
   const { startClip, newAttempt } = await import("../src/components/create/start-clip");
-  const { retryClip } = await import("../src/components/making/retry-clip");
+  const making = await import("../src/components/making/retry-clip");
+  /** As the page does it: with the time its clip was asked for. */
+  const retryClip = async (input: { jobId: string; projectId: string; agreedCredits: number; stock?: boolean }) =>
+    making.retryClip({ ...input, createdAt: (await row(input.jobId)).createdAt.toISOString() });
 
   const as = (user: Pick<User, "id"> | null) => { state.actingUserId = user?.id ?? null; };
   async function ask(user: Pick<User, "id"> | null, id: string): Promise<{ status: number; body: Body }> {
@@ -125,13 +129,21 @@ async function main() {
       assert.deepEqual(await settled({ fundingState: "settled" }), [false, false], `${status}: paid`);
       assert.deepEqual(await settled({ fundingState: "refunded" }), [true, false], `${status}: came back`);
       const answer = await ask(owner, jobId);
-      assert.deepEqual(Object.keys(answer.body).sort(), [...BEFORE, "refunded", "refundPending", "startedAt"].sort());
+      assert.deepEqual(Object.keys(answer.body).sort(), [...BEFORE, "finishedAt", "refunded", "refundPending", "startedAt"].sort());
+      assert.equal(answer.body.finishedAt, null, "a time that is not known");
+      const finishedAt = new Date("2026-12-24T09:03:00.000Z");
+      await prisma.videoJob.update({ where: { id: jobId }, data: { finishedAt } });
+      assert.equal((await ask(owner, jobId)).body.finishedAt, finishedAt.toISOString(), `${status}: when it ended`);
+      await prisma.videoJob.update({ where: { id: jobId }, data: { finishedAt: null } });
     }
     const render = await prisma.renderJob.create({ data: { userId: owner.id, parentJobId: jobId, reservedQuota: true, type: "render", payload: "{}" } });
     assert.deepEqual(await settled({ status: "failed", fundingState: "refunded" }), [false, false], "a render that still holds the minutes");
     await prisma.renderJob.delete({ where: { id: render.id } });
     for (const status of ["queued", "processing", "done"]) assert.deepEqual(await settled({ status }), [undefined, undefined], `${status}: nothing about money`);
-    console.log("PASS the answer about a job: one new field, two more when it failed or was stopped, nothing for others");
+    await prisma.videoJob.update({ where: { id: jobId }, data: { status: "processing", finishedAt: null } });
+    await breakIt(jobId, "stock");
+    assert.ok(Math.abs(Date.now() - Date.parse(String((await ask(owner, jobId)).body.finishedAt))) < 60_000, "written by the server when it fails");
+    console.log("PASS the answer about a job: one new field, three more when it failed or was stopped, nothing for others");
   }
 
   // -- 2. A new account's first clip failed: tried again it keeps its look and its pictures -----------
@@ -253,6 +265,98 @@ async function main() {
     }
     assert.equal(await prisma.videoJob.count({ where: { userId: user.id } }), 1);
     console.log("PASS someone else's clip starts nothing; a clip from a file goes to the editor");
+  }
+
+  // -- 6. The other clip of the project is newer only when it was asked for later ------------------------
+  {
+    const user = await makeAccount("paid");
+    const first = await firstClip(user, "unboxing");
+    await breakIt(first.jobId, "render");
+    as(user);
+    const again = (jobId: string) => retryClip({ jobId, projectId: first.projectId, agreedCredits: 0 });
+    const second = await again(first.jobId);
+    assert.ok(second.kind === "started");
+    await breakIt(second.jobId, "render");
+    // The older one is finished after all, and with that it is the clip of the project.
+    await prisma.videoJob.update({ where: { id: first.jobId }, data: { status: "done" } });
+    await prisma.editorProject.update({ where: { id: first.projectId }, data: { activeJobId: first.jobId } });
+
+    // It cannot be told whether it is newer: nothing is started and nothing opens.
+    net.drop = (path) => path === `/api/videos/jobs/${first.jobId}`;
+    net.asked = [];
+    assert.deepEqual(await again(second.jobId), { kind: "refused", refusal: {} });
+    assert.ok(!net.asked.includes("POST /api/videos/jobs"));
+    net.drop = null;
+    const third = await again(second.jobId);
+    assert.ok(third.kind === "started" && ![first.jobId, second.jobId].includes(third.jobId), `an older clip is no answer to "ลองอีกครั้ง": ${JSON.stringify(third)}`);
+    assert.equal(await prisma.videoJob.count({ where: { userId: user.id } }), 3);
+    console.log("PASS an older clip of the same project is never opened in place of a new one");
+  }
+
+  // -- 7. Its time or its pictures are still on their way back ---------------------------------------------
+  {
+    const coming = { fundingState: "transferred", reservationRefundPending: true };
+    const longAgo = new Date(Date.now() - 3 * 60_000);
+    const images = (user: User, usedImages: number, reservedImages: number) =>
+      prisma.conversionTrialAiImageAllowance.update({ where: { userId: user.id }, data: { usedImages, reservedImages } as never });
+    for (const [name, kind, tile, hold, giveBack, held] of [
+      // Counted here: it would take credits, and there are none.
+      ["credits", "paid", "unboxing",
+        (user: User) => prisma.user.update({ where: { id: user.id }, data: { minutesUsed: 80 } }),
+        (user: User) => prisma.user.update({ where: { id: user.id }, data: { minutesUsed: 10 } }), "costs_more"],
+      // Said by the server.
+      ["pictures", "trial", "rainy-chat", (user: User) => images(user, 0, 8), (user: User) => images(user, 0, 0), "refused"],
+    ] as const) {
+      const user = await makeAccount(kind);
+      const first = await firstClip(user, tile);
+      await breakIt(first.jobId, "stock");
+      await prisma.creditBalance.update({ where: { userId: user.id }, data: { purchased: 0 } });
+      await hold(user);
+      as(user);
+      const again = () => retryClip({ jobId: first.jobId, projectId: first.projectId, agreedCredits: 0 });
+      const set = (data: object) => prisma.videoJob.update({ where: { id: first.jobId }, data: data as never });
+
+      await set(coming);
+      assert.deepEqual(await again(), { kind: "returning" }, `${name}: on its way back`);
+      await set({ ...coming, finishedAt: longAgo });
+      assert.deepEqual(await again(), { kind: "returning" }, `${name}: on its way back for longer than usual`);
+      // It only just failed: the mark is written a moment later.
+      await set({ fundingState: "reserved", reservationRefundPending: false, finishedAt: new Date() });
+      assert.deepEqual(await again(), { kind: "returning" }, `${name}: it only just failed`);
+      net.drop = (path) => path === `/api/videos/jobs/${first.jobId}`;
+      assert.equal((await again()).kind, held, `${name}: without an answer about it, what is known is said`);
+      net.drop = null;
+      // Nothing is coming any more: now it is a matter of buying.
+      for (const settled of [
+        { fundingState: "refunded", finishedAt: new Date() }, { fundingState: "settled", finishedAt: longAgo }, { fundingState: "settled", finishedAt: null },
+      ]) {
+        await set({ reservationRefundPending: false, ...settled });
+        const answer = await again();
+        assert.equal(answer.kind, held, `${name}: ${settled.fundingState}`);
+        if (answer.kind === "refused") assert.equal(answer.refusal.error, "trial_allowance_exhausted");
+      }
+      assert.equal(await prisma.videoJob.count({ where: { userId: user.id } }), 1, `${name}: nothing was started`);
+      await giveBack(user);
+      assert.equal((await again()).kind, "started", `${name}: it is back`);
+    }
+    console.log("PASS no offer to buy while the time or the pictures of this clip are on their way back");
+  }
+
+  // -- 8. An AI presenter costs the person's own credits elsewhere: the editor says so before it starts --------
+  {
+    const user = await makeAccount("paid");
+    const first = await firstClip(user, "unboxing");
+    await breakIt(first.jobId, "render");
+    as(user);
+    const kept = await draftOf(first.projectId);
+    const again = async (more: Body) => {
+      await prisma.editorProject.update({ where: { id: first.projectId }, data: { draftJson: JSON.stringify({ ...kept, ...more }) } });
+      return retryClip({ jobId: first.jobId, projectId: first.projectId, agreedCredits: 0 });
+    };
+    assert.deepEqual(await again({ useAvatar: true, avatarId: "fixture-presenter" }), { kind: "editor" });
+    assert.equal(await prisma.videoJob.count({ where: { userId: user.id } }), 1);
+    assert.equal((await again({ useAvatar: false, avatarId: "fixture-presenter" })).kind, "started", "chosen once, not used now");
+    console.log("PASS a clip with a presenter goes to the editor");
   }
 
   await harness.close();

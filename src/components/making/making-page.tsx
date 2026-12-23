@@ -13,6 +13,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackEvent } from "@/lib/client-telemetry";
 import { refusalWords, type CreateReceipt } from "@/lib/create-page";
 import { emitFirstClipRenderActive } from "@/lib/first-clip-convert-events";
+import { onLeaving } from "@/lib/leaving";
 import { rememberClipOpened } from "@/lib/opened-clips";
 import { cn } from "@/lib/utils";
 import { CANCEL_QUESTION, STEP_DONE, waitView, type WaitAction, type WaitState, type WaitView } from "@/lib/wait-view";
@@ -20,15 +21,23 @@ import { editorHref } from "./editor-href";
 import "./making.css";
 import type { PressScene } from "./press";
 import { PrintScene } from "./print-scene";
-import { retryClip } from "./retry-clip";
+import { isNewer, retryClip } from "./retry-clip";
 import { useWaitClip } from "./use-wait-clip";
 import { useWaitJob } from "./use-wait-job";
 
 /** A finished clip opens by itself after this time in view. */
 const OPENS_AFTER_MS = 1_200;
+const STOP_WAIT_MS = 30_000;
 const CLIPS_HREF = "/videos";
 const CREATE_HREF = "/dashboard";
 const ICONS: Partial<Record<WaitAction, KitIconName>> = { retry: "again", script: "pen", clips: "clips", open: "play" };
+
+/** Counted for the page, never for one clip, also when the answer comes after the person has left. */
+const track = (name: string, properties: { state: WaitState; step: number }) => trackEvent(name, { path: "/making", properties });
+const makingHref = (jobId: string) => `/making/${encodeURIComponent(jobId)}`;
+
+/** The clip whose page takes over the focus: a retry opens another page, and the button that had it is gone. */
+let takesFocus: string | null = null;
 
 /** 1, 4, 9 and 16 dots for the four steps: the same dots that the picture is made of. */
 function Mark({ step, is }: { step: number; is: WaitView["steps"][number]["is"] }) {
@@ -78,7 +87,7 @@ function Phrases({ text }: { text: string }) {
 
 /** Every way on except the main one: a link when it leads to another page. */
 function Way({ way, className, href, onPress }: {
-  way: { does: WaitAction; text: string };
+  way: { does: WaitAction; text: string; busy?: true };
   className: "pk-b2" | "pk-lk";
   href: string | undefined;
   onPress: (does: WaitAction) => void;
@@ -87,7 +96,7 @@ function Way({ way, className, href, onPress }: {
   const inside = <>{icon && <KitIcon name={icon} />}{way.text}</>;
   return href
     ? <Link className={className} href={href}>{inside}</Link>
-    : <button type="button" className={className} onClick={() => onPress(way.does)}>{inside}</button>;
+    : <button type="button" className={className} aria-disabled={way.busy} onClick={() => { if (!way.busy) onPress(way.does); }}>{inside}</button>;
 }
 
 /** A low vowel in the first line, or a high one with a tone mark in the second: the lines need more room. */
@@ -134,9 +143,10 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   const clip = useWaitClip(projectId, answers);
 
   const [asksToStop, setAsksToStop] = useState(false);
-  const [stop, setStop] = useState<"tooLate" | "unheard" | null>(null);
+  const [stop, setStop] = useState<"asked" | "tooLate" | "unheard" | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [refused, setRefused] = useState<{ bold: string; rest: string } | null>(null);
+  const [returning, setReturning] = useState(false);
   const [credits, setCredits] = useState<{ count: CreateReceipt; balance: number } | null>(null);
   /** The picture of the example did not load. Without the net that says nothing about the picture. */
   const [broken, setBroken] = useState<"gone" | "no net" | null>(null);
@@ -144,27 +154,43 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   /** Set at once by a press: a second one can come before the page is drawn again. */
   const busy = useRef(false);
   const alive = useRef(false);
+  /** The person is on the way to another page. This one still stands until that is loaded: it opens nothing by itself any more. */
+  const gone = useRef(false);
+  const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  /** The part of this page that has the focus. */
+  const focused = useRef<Element | null>(null);
   const phone = useMedia("(max-width: 760px)");
   const still = useMedia("(prefers-reduced-motion: reduce)");
 
   const view = waitView(job, {
-    now, online, failedForMs, presenter: clip?.presenter, tooLate: stop === "tooLate", stopFailed: stop === "unheard",
+    now, online, failedForMs, presenter: clip?.presenter,
+    tooLate: stop === "tooLate", stopFailed: stop === "unheard", stopping: stop === "asked", returning,
   });
   const { state, step } = view;
   const note = refused ?? view.note;
 
   useEffect(() => {
     alive.current = true;
+    const forget = onLeaving(() => { gone.current = true; });
+    if (takesFocus === jobId) heading.current?.focus();
+    takesFocus = null;
     // As long as this page is open the offer to upgrade waits, as on the old waiting screen.
     emitFirstClipRenderActive(true);
     const before = document.title;
     return () => {
       alive.current = false;
+      forget();
       emitFirstClipRenderActive(false);
       document.title = before;
     };
-  }, []);
+  }, [jobId]);
+  // What had the focus is gone with the state it belonged to: go on at the new main button, not at the top of the site.
+  useLayoutEffect(() => {
+    if (!focused.current || focused.current.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
+    focused.current = null;
+    (page.current?.querySelector<HTMLElement>(".mk-more .pk-go") ?? heading.current)?.focus();
+  });
   // Written again with each answer: what loads after the page may have set the title of the site.
   useEffect(() => { document.title = view.tab; }, [view.tab, answers]);
 
@@ -172,7 +198,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   useEffect(() => {
     if (viewed.current || state === "loading" || answers === 0) return;
     viewed.current = true;
-    trackEvent("making_viewed", { properties: { state, step } });
+    track("making_viewed", { state, step });
   }, [state, step, answers]);
 
   // ── It is finished ───────────────────────────────────────────────────────
@@ -193,7 +219,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     let timer = 0;
     const inView = () => {
       window.clearTimeout(timer);
-      if (document.visibilityState === "visible" && online) timer = window.setTimeout(open, OPENS_AFTER_MS);
+      if (document.visibilityState === "visible" && online) timer = window.setTimeout(() => { if (!gone.current) open(); }, OPENS_AFTER_MS);
     };
     inView();
     document.addEventListener("visibilitychange", inView);
@@ -206,29 +232,45 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   // ── It failed ────────────────────────────────────────────────────────────
 
   // The project has a newer clip: this page is about the past.
-  const newer = state === "failed" && clip?.activeJobId && clip.activeJobId !== jobId ? clip.activeJobId : null;
+  const other = state === "failed" && clip?.activeJobId && clip.activeJobId !== jobId ? clip.activeJobId : null;
+  const createdAt = known?.createdAt;
   useEffect(() => {
-    if (newer) router.replace(`/making/${encodeURIComponent(newer)}`);
-  }, [newer, router]);
+    if (!other || !createdAt) return;
+    let stays = true;
+    void isNewer(other, createdAt).then((newer) => {
+      if (newer && stays && !gone.current) router.replace(makingHref(other));
+    });
+    return () => { stays = false; };
+  }, [other, createdAt, router]);
 
   async function retry(agreedCredits = 0, stock = false) {
     if (!known || busy.current) return;
     setCredits(null);
     setRefused(null);
+    setReturning(false);
     // Only a clip made from its script can be asked for from here. The editor has the rest.
     if (!known.projectId || known.type !== "create") return router.push(editorHref(known.projectId));
     busy.current = true;
+    // The last press counts: whoever presses here wants to stay here.
+    gone.current = false;
     setRetrying(true);
-    const result = await retryClip({ jobId, projectId: known.projectId, agreedCredits, stock });
+    const result = await retryClip({ jobId, createdAt: known.createdAt, projectId: known.projectId, agreedCredits, stock });
+    // Started is started, also when nobody waits for it here any more: the clip is in คลิปของฉัน.
+    if (result.kind === "started") track("making_retried", { state, step });
     if (!alive.current) return;
-    if (result.kind === "started") {
-      trackEvent("making_retried", { properties: { state, step } });
-      return router.replace(`/making/${encodeURIComponent(result.jobId)}`);
+    if (result.kind === "started" && !gone.current) {
+      if (focused.current) takesFocus = result.jobId;
+      return router.replace(makingHref(result.jobId));
     }
-    if (result.kind === "editor") return router.push(editorHref(known.projectId));
+    if (result.kind === "editor" && !gone.current) return router.push(editorHref(known.projectId));
     busy.current = false;
     setRetrying(false);
+    if (gone.current || result.kind === "started" || result.kind === "editor") return;
     if (result.kind === "costs_more") return setCredits(result);
+    if (result.kind === "returning") {
+      setReturning(true);
+      return askNow();
+    }
     // A message of the server can be three sentences long: the first one says why.
     const [words, more] = refusalWords(result.refusal);
     const [bold, ...rest] = words.split(" — ");
@@ -241,15 +283,14 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     if (busy.current) return;
     busy.current = true;
     setAsksToStop(false);
-    setStop(null);
-    const response = await authenticatedFetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, { method: "DELETE" }).catch(() => null);
+    setStop("asked");
+    const response = await authenticatedFetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, {
+      method: "DELETE", signal: AbortSignal.timeout(STOP_WAIT_MS),
+    }).catch(() => null);
     busy.current = false;
+    if (response?.ok) track("making_canceled", { state, step });
     if (!alive.current) return;
-    if (response?.ok) {
-      trackEvent("making_canceled", { properties: { state, step } });
-      markStopped();
-      return heading.current?.focus();
-    }
+    if (response?.ok) return markStopped();
     setStop(response?.status === 409 ? "tooLate" : "unheard");
     askNow();
   }
@@ -273,7 +314,12 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   const buttons = Boolean(view.main || view.second);
 
   return (
-    <div className={cn("ve-no-padding pk mk", anuphan.variable, createFonts)}>
+    <div
+      ref={page} className={cn("ve-no-padding pk mk", anuphan.variable, createFonts)}
+      onFocus={(event) => { focused.current = event.target; }}
+      // When the whole window loses the focus, the page keeps its own.
+      onBlur={(event) => { if (document.activeElement !== event.target) focused.current = null; }}
+    >
       <p className="sr-only" role="status">{refused ? `${refused.bold} ${refused.rest}` : view.spoken}</p>
       <div className="mk-view">
         <div className="mk-page">
@@ -307,7 +353,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
                   <div className="mk-more-in">
                     {view.main && (
                       <GoButton
-                        icon={ICONS[view.main.does]} aria-disabled={retrying || undefined} data-pressed={retrying || undefined}
+                        icon={ICONS[view.main.does]} aria-disabled={retrying || stop === "asked" || undefined} data-pressed={retrying || undefined}
                         onClick={() => view.main && press(view.main.does)}
                       >
                         {view.main.text}
