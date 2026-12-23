@@ -114,13 +114,14 @@
   /* the page also lies under the menu at the bottom edge */
   .mk { --foot: calc(60px + env(safe-area-inset-bottom)); margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
   .mk-ground { --at: 70% 100%; opacity: .6; }
+  .mk-page { padding-bottom: var(--foot); }
   /* --words: everything on the first screen except the scene (measured, see press.ts). --see: what is left for the scene.
      --kk: how large it is drawn. What is too high goes behind the step that runs now, as behind a counter */
-  .mk-wrap { --see: calc(100cqh - var(--foot) - var(--words, 294px)); --kk: min(100vw / 790, (var(--see) + 46px) / 640); flex-direction: column; justify-content: flex-start; width: auto; min-height: calc(100cqh - var(--foot)); margin-bottom: var(--foot); padding: 0; }
+  .mk-wrap { --see: calc(100cqh - var(--foot) - var(--words, 294px)); --kk: min(100vw / 790, (var(--see) + 46px) / 640); flex-direction: column; justify-content: flex-start; width: auto; min-height: calc(100cqh - var(--foot)); padding: 0; }
   .mk-side { display: contents; }
   .mk .mk-head { order: 1; z-index: 2; margin: 6px 0 0 16px; font-size: min(45px, 11.6vw); line-height: 1.16; }
   .mk-leave { order: 2; gap: 10px; width: auto; margin: 7px 0 0; padding: 0 16px; }
-  .mk-leave p { font-size: 16px; line-height: 1.45; }
+  .mk-leave p { font-size: 16px; line-height: 1.45; text-wrap: balance; }
   .mk-leave b { font-size: 18px; line-height: 1.4; }
   .mk-leave .pk-b2 { min-height: 46px; padding: 0 14px; }
   .mk-stage { --k: var(--kk); order: 3; margin: 4px auto min(-12px, var(--see) - 640 * var(--kk)); }

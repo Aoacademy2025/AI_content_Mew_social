@@ -45,16 +45,16 @@ const PASS_SECONDS = 7;
  * rest: where the roller stands in the still picture. fast: how quickly it passes the top (smaller = quicker).
  */
 const PRINTS: Record<CreateExampleTile, { light: number; face?: [number, number, number, number]; photo?: boolean; rest?: number; fast?: number }> = {
-  "unboxing": { light: 1.02, face: [51, 10, 25, 18], photo: true },
+  "unboxing": { light: 1.9, face: [51, 10, 25, 18], photo: true },
   "ayutthaya": { light: 1.35 },
-  "first-100k": { light: 1.25 },
+  "first-100k": { light: 1.6 },
   "rainy-chat": { light: 2.1, face: [62, 41, 17, 11], rest: .61, fast: .45 },
   "chaophraya": { light: 1.6 },
   "coffee-comic": { light: 1.6, face: [68, 37, 17, 11], rest: .57, fast: .5 },
   "news": { light: 3.4, face: [67, 43, 15, 11], photo: true, rest: .62, fast: .45 },
   "doodle": { light: 1, face: [43, 31, 14, 8] },
   "compare": { light: 2.6 },
-  "tips": { light: 1.3 },
+  "tips": { light: 1.6 },
 };
 
 function box(className: string, ...inside: HTMLElement[]): HTMLElement {
@@ -101,15 +101,15 @@ function dress(layer: HTMLElement, look: Look, clip: PrintClip | null, scale: nu
     return [pale, box("mk-ly mk-dw", picture(filter))];
   };
   const light = `brightness(${(1 + ((print?.light ?? 1) - 1) * .6).toFixed(2)})`;
-  const full = clip?.tile ? "url(#mk-lift) saturate(1.3)" : "";
+  const full = `${print && print.light > 1.5 ? `${light} ` : ""}${clip?.tile ? "url(#mk-lift) saturate(1.3)" : ""}`.trim();
   const empty = box("mk-ly mk-mt");
   const layers: Record<LookKind, () => HTMLElement[]> = {
     blank: () => [empty],
     wait: () => [empty, box("mk-org", picture())],
     one: () => printed(`${light} url(#mk-one)`, .62),
     two: () => [...printed(`${light} url(#mk-two)`, .66), ...(print?.photo ? [box("mk-ly mk-fc", picture(full))] : [])],
-    col: () => printed(`${print && print.light > 1.5 ? `${light} ` : ""}${full}`.trim(), .66),
-    fine: () => printed(`${print && print.light > 1.5 ? `${light} ` : ""}${full}`.trim(), .86),
+    col: () => printed(full, .66),
+    fine: () => printed(full, .86),
     clear: () => [picture()],
   };
   layer.replaceChildren(...layers[kind]());
@@ -236,7 +236,7 @@ export function startPress(given: PressParts, options: { phone: boolean; still: 
   }
   const PROUD: PrinterPose = {
     k1: 1, k2: 1, tube: 0, pole: 0, eye: "happy", hr: 4,
-    h1: ["open", g.x - 20 * g.s, g.y + 250 * g.s, -24], h2: ["open", g.x + 420 * g.s, g.y + 230 * g.s, 20, -1], b1: [-40, 60], b2: [40, 60],
+    h1: ["open", g.x - 20 * g.s, g.y + 250 * g.s, -24], h2: ["open", g.x + (phone ? 368 : 318) * g.s, g.y + (phone ? 230 : 196) * g.s, phone ? 8 : 2, -1], b1: [-40, 60], b2: [40, 60],
   };
 
   /** Quick past the face at the top, slow over the rest. */

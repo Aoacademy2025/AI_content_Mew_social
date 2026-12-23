@@ -85,7 +85,10 @@ function Plug({ phone, place }: { phone: boolean; place: RefObject<SVGGElement |
   );
 }
 
-export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKey, wrap, onBroken }: {
+/** The page around the scene: its words take room on a phone. A `ref` of the page is not there yet when the scene starts. */
+const pageOf = (stage: HTMLElement | null) => stage?.closest<HTMLElement>(".mk-wrap") ?? null;
+
+export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKey, onBroken }: {
   scene: PressScene;
   /** The first words of the clip; "" = not known. */
   name: string;
@@ -96,7 +99,6 @@ export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKe
   still: boolean;
   /** Changes when words that take room come or go. */
   layoutKey: string;
-  wrap: RefObject<HTMLElement | null>;
   /** The picture of the example cannot be loaded. */
   onBroken: () => void;
 }) {
@@ -112,7 +114,7 @@ export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKe
   useEffect(() => { broken.current = onBroken; });
 
   useLayoutEffect(() => {
-    const page = wrap.current;
+    const page = pageOf(stage.current);
     if (!page || !stage.current || !under.current || !slider.current || !over.current || !man.current) return;
     const moving = () => ({
       plug: plug.current,
@@ -139,7 +141,7 @@ export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKe
       running.stop();
       press.current = null;
     };
-  }, [wrap, phone, still, id]);
+  }, [phone, still, id]);
 
   const { mode, step, sweat, clip } = scene;
   const tile = clip?.tile ?? null;
@@ -148,9 +150,9 @@ export function PrintScene({ scene, name, inked, plugOut, phone, still, layoutKe
     press.current?.show({ mode, step, sweat, clip: words === null ? null : { tile, words } });
   }, [mode, step, sweat, tile, words, phone, still]);
   useLayoutEffect(() => {
-    const page = wrap.current;
+    const page = pageOf(stage.current);
     if (page) press.current?.fit({ plug: plug.current, counter: page.querySelector<HTMLElement>(".mk-work") });
-  }, [wrap, layoutKey, plugOut, phone, still]);
+  }, [layoutKey, plugOut, phone, still]);
 
   const size = PRESS_SIZES[phone ? "phone" : "wide"];
   const { pw: w, ph: h } = size;

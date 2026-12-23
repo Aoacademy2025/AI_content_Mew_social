@@ -147,7 +147,7 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
     const note = reasonOf(job);
     const time = timeBack(job, failedForMs);
     return finish({
-      ...empty, state: "failed", step, rows: [[heading, step === 3 ? 1.08 : 1], "ลองใหม่ได้เลย"], tab: "คลิปทำไม่สำเร็จ", note,
+      ...empty, state: "failed", step, rows: [[heading, step === 3 ? 1.08 : step === 4 ? .86 : 1], "ลองใหม่ได้เลย"], tab: "คลิปทำไม่สำเร็จ", note,
       strip: { text: `หยุดที่ขั้น${stopped}`, time, usual: null, presenter: null },
       steps: WAIT_STEPS.map((text, index) => ({ text, is: index + 1 < step ? "done" : index + 1 === step ? "failed" : "next" })),
       count: countOf(step),

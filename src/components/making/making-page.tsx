@@ -134,12 +134,12 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   const [retrying, setRetrying] = useState(false);
   const [refused, setRefused] = useState<{ bold: string; rest: string } | null>(null);
   const [credits, setCredits] = useState<{ count: CreateReceipt; balance: number } | null>(null);
-  const [broken, setBroken] = useState(false);
+  /** The picture of the example did not load. Without the net that says nothing about the picture. */
+  const [broken, setBroken] = useState<"gone" | "no net" | null>(null);
 
   /** Set at once by a press: a second one can come before the page is drawn again. */
   const busy = useRef(false);
   const alive = useRef(false);
-  const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const phone = useMedia("(max-width: 760px)");
   const still = useMedia("(prefers-reduced-motion: reduce)");
@@ -274,7 +274,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
         <div className="mk-page">
           <div className="mk-ground" aria-hidden="true"><i /></div>
           <div
-            ref={page} className="mk-wrap" data-state={state} data-step={step}
+            className="mk-wrap" data-state={state} data-step={step}
             data-bare={bare || undefined} data-buttons={buttons || undefined} aria-busy={state === "loading" || undefined}
           >
             <section className="mk-side">
@@ -315,15 +315,14 @@ export default function MakingPage({ jobId }: { jobId: string }) {
               )}
             </section>
             <PrintScene
-              scene={{ ...sceneOf(view), clip: blank ? null : { tile: broken ? null : clip.tile, words: name } }}
+              scene={{ ...sceneOf(view), clip: blank ? null : { tile: broken === "gone" || (broken && !online) ? null : clip.tile, words: name } }}
               name={blank ? "" : name}
               inked={bare && state !== "done" ? null : Math.max(0, state === "failed" ? step - 1 : step)}
               plugOut={state === "offline"}
               phone={phone}
               still={still}
               layoutKey={[state, step, note?.bold, note?.rest, view.strip?.presenter].join("|")}
-              wrap={page}
-              onBroken={() => setBroken(true)}
+              onBroken={() => setBroken(online ? "gone" : "no net")}
             />
           </div>
         </div>
