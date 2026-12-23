@@ -19,13 +19,34 @@ const only = process.env.MAKING_ONLY ? new RegExp(process.env.MAKING_ONLY) : nul
 
 const { appJs, appCss } = await bundleStudio(`
 import { usePathname } from "next/navigation";
+import { onRouterTransitionStart } from "./src/instrumentation-client";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import { MakingGate } from "./src/components/making/making-gate";
 function Body() {
   const clip = /^\\/making\\/([^/]+)$/.exec(usePathname());
   return clip ? <MakingGate jobId={decodeURIComponent(clip[1])} /> : <p id="elsewhere">another page</p>;
 }
-const tree = <DashboardLayout><Body /></DashboardLayout>;`);
+window.__transition = onRouterTransitionStart;
+const tree = <DashboardLayout><Body /></DashboardLayout>;`, {
+  "@sentry/nextjs": `export const init=()=>{}; export const replayIntegration=()=>({}); export const captureRouterTransitionStart=(...change)=>(window.__sentry??=[]).push(change.slice(0,2))`,
+  "@/lib/client-telemetry": `export const trackEvent=(name,o)=>(window.__events??=[]).push([name,o?.properties,o?.path]); export const getTelemetrySessionId=()=>"session-1"`,
+  // As in Next: a change of page is announced at once, the old page stands until the next one is loaded, and the last one asked for wins.
+  "next/navigation": `
+import { useSyncExternalStore } from "react";
+const all = new Set();
+let last = 0;
+const go = (how, type, href) => {
+  window.__transition(href, type);
+  const turn = ++last;
+  const load = () => { if (turn === last) { history[how](null, "", href); all.forEach((one) => one()); } };
+  if (window.__loads) setTimeout(load, window.__loads); else load();
+};
+window.__go = (href) => go("pushState", "push", href);
+const router = { push: window.__go, replace: (href) => go("replaceState", "replace", href), prefetch() {} };
+export const useRouter = () => router;
+export const usePathname = () => useSyncExternalStore((one) => { all.add(one); return () => all.delete(one); }, () => location.pathname, () => location.pathname);
+export const useSearchParams = () => new URLSearchParams();`,
+});
 
 // ── The fixed answers ──────────────────────────────────────────────────────
 
@@ -33,7 +54,7 @@ type Body = Record<string, unknown>;
 type Answer = { status?: number; body: unknown } | "cut" | "never";
 type Job = {
   id: string; type: string; status: string; currentStep: string | null; createdAt: string; startedAt: string | null; projectId: string | null;
-  errorCode: string | null; errorMessage: string | null; errorProvider: string | null; refunded?: boolean; refundPending?: boolean;
+  errorCode: string | null; errorMessage: string | null; errorProvider: string | null; refunded?: boolean; refundPending?: boolean; finishedAt?: string | null;
 };
 const PROJECT = "project-1";
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -71,16 +92,24 @@ type World = {
   /** The answer to every question that has no other. */
   ask: Answer | null;
   draft: Body;
+  revision: number;
+  /** The project has a look of its own. */
+  pinned: boolean;
   projectAnswers: Answer[];
   activeJobId: string | null;
   page: CreatePageData;
   creates: ("accept" | "accept and cut" | "late" | { status: number; body: Body })[];
-  deletes: ("stop" | "too late" | "just finished" | "cut")[];
+  deletes: ("stop" | "too late" | "just finished" | "cut" | "never")[];
+  /** These answers are made at once and sent only when `letGo` is called. */
+  hold: ((method: string, path: string) => boolean) | null;
+  held: (() => void)[];
   log: { at: number; method: string; path: string; body: Body | null }[];
   assets: string[];
-  /** Questions about a job that have no answer yet, now and at most. */
-  open: number;
+  /** Questions about each job that have no answer yet, and the most there were at the same time. */
+  open: Map<string, number>;
   mostOpen: number;
+  /** A retry may ask about the clip while the page does. */
+  mayOpen: number;
   started: Map<string, { id: string; body: string }>;
   onTheWay: (() => void)[];
 };
@@ -123,7 +152,7 @@ function answer(world: World, method: string, pathname: string, raw: string): An
     const asked = world.jobs.get(decodeURIComponent(one[1]));
     if (method === "DELETE") {
       const plan = world.deletes.shift() ?? "stop";
-      if (plan === "cut") return "cut";
+      if (plan === "cut" || plan === "never") return plan;
       if (plan === "just finished" && asked) asked.status = "done";
       if (plan !== "stop" || !asked) return { status: 409, body: { error: "not_cancelable", message: "งานจบไปแล้ว ยกเลิกไม่ได้" } };
       asked.status = "canceled";
@@ -134,10 +163,15 @@ function answer(world: World, method: string, pathname: string, raw: string): An
   if (pathname === `/api/editor-projects/${PROJECT}`) {
     if (method === "PATCH") {
       const change = JSON.parse(raw) as Body;
-      if (change.draft) world.draft = change.draft as Body;
+      if (change.draft) {
+        if (change.expectedDraftRevision !== world.revision) return { status: 409, body: { error: "stale_draft" } };
+        world.draft = change.draft as Body;
+        world.revision = Number(change.draftRevision);
+      }
       return { body: { project: {} } };
     }
-    return world.projectAnswers.shift() ?? { body: { project: { id: PROJECT, draft: world.draft, draftRevision: 1, activeJobId: world.activeJobId, hasPersistedVisualPin: false } } };
+    return world.projectAnswers.shift()
+      ?? { body: { project: { id: PROJECT, draft: world.draft, draftRevision: world.revision, activeJobId: world.activeJobId, hasPersistedVisualPin: world.pinned } } };
   }
   if (pathname === "/api/updates") return { body: { currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null } };
   if (pathname === "/api/convert/first-clip") return { body: { show: false } };
@@ -149,7 +183,7 @@ const TYPES: Record<string, string> = { ".jpg": "image/jpeg", ".svg": "image/svg
 async function serve(req: IncomingMessage, res: ServerResponse) {
   const { pathname } = new URL(req.url ?? "/", "http://x");
   const method = req.method ?? "GET";
-  const send = (type: string, body: string | Buffer, status = 200) => { res.writeHead(status, { "Content-Type": type }); res.end(body); };
+  const send = (type: string, body: string | Buffer, status = 200, more = {}) => { res.writeHead(status, { "Content-Type": type, ...more }); res.end(body); };
   const world = worlds.get(/case=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "");
   if (pathname === "/app.css") return send("text/css", appCss);
   if (pathname === "/app.js") return send("text/javascript", appJs);
@@ -160,14 +194,17 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const raw = Buffer.concat(chunks).toString("utf8");
   if (world && pathname.startsWith("/api/")) world.log.push({ at: Date.now(), method, path: pathname, body: raw ? JSON.parse(raw) as Body : null });
   if (world && isAsk(method, pathname)) {
-    world.open += 1;
-    world.mostOpen = Math.max(world.mostOpen, world.open);
-    res.once("close", () => { world.open -= 1; });
+    const open = (change: number) => world.open.set(pathname, (world.open.get(pathname) ?? 0) + change);
+    open(1);
+    world.mostOpen = Math.max(world.mostOpen, world.open.get(pathname)!);
+    res.once("close", () => open(-1));
   }
   const reply = world ? answer(world, method, pathname, raw) : pathname.startsWith("/api/") ? { body: {} } : null;
+  if (reply && world?.hold?.(method, pathname)) await new Promise<void>((resolve) => world.held.push(resolve));
   if (reply === "never") return;
   if (reply === "cut") return void res.destroy();
-  if (reply) return send("application/json", JSON.stringify(reply.body), reply.status);
+  // An answer the browser may keep: whoever counts with it has to ask for a new one.
+  if (reply) return send("application/json", JSON.stringify(reply.body), reply.status, method === "GET" && (reply.status ?? 200) === 200 ? { "Cache-Control": "private, max-age=600" } : {});
   const type = TYPES[path.extname(pathname)];
   if (type) {
     world?.assets.push(pathname);
@@ -186,8 +223,10 @@ const browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", 
 
 // ── Opening the page ───────────────────────────────────────────────────────
 
-type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "projectAnswers" | "page" | "creates" | "deletes">> & {
+type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "pinned" | "projectAnswers" | "page" | "creates" | "deletes" | "mayOpen">> & {
   job?: Job | null;
+  /** The other clips there are from the start. */
+  others?: Job[];
   activeJobId?: string | null;
   width?: number;
   height?: number;
@@ -196,25 +235,32 @@ type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "projectAns
   remembered?: boolean;
   still?: boolean;
   hidden?: boolean;
-  offline?: boolean;
+  holdFromTheStart?: World["hold"];
   /** The clock of this computer is wrong by so many minutes. */
   clock?: number;
   netErrors?: boolean;
 };
 let count = 0;
+/** For what has to happen. It says nothing about how fast: a machine with four busy cores needs long for everything. */
+const PATIENCE_MS = 60_000;
+type Note = { at: number; what: string };
+type Notes = [delays: number[], asked: Note[], places: Note[], states: (Note & { title: string })[]];
 
 async function open(options: Options = {}) {
   const id = String(count += 1);
   const first = options.job === undefined ? job() : options.job;
   const world: World = {
-    me: person, asks: [], ask: null, draft: draftOf("unboxing"), projectAnswers: [], page: data(), creates: [], deletes: [], ...options,
+    me: person, asks: [], ask: null, draft: draftOf("unboxing"), revision: 1, pinned: false, projectAnswers: [], page: data(), creates: [], deletes: [],
+    mayOpen: 1, ...options,
     activeJobId: options.activeJobId === undefined ? first?.id ?? null : options.activeJobId,
-    jobs: new Map(first ? [[first.id, first]] : []), log: [], assets: [], open: 0, mostOpen: 0, started: new Map(), onTheWay: [],
+    jobs: new Map([...first ? [first] : [], ...options.others ?? []].map((one) => [one.id, one])),
+    log: [], assets: [], hold: options.holdFromTheStart ?? null, held: [], open: new Map(), mostOpen: 0, started: new Map(), onTheWay: [],
   };
   worlds.set(id, world);
   const context = await browser.createBrowserContext();
   await context.setCookie({ name: "case", value: id, domain: "127.0.0.1", path: "/" });
   const page = await context.newPage();
+  page.setDefaultTimeout(PATIENCE_MS);
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(String(error)));
   page.on("console", (message) => {
@@ -235,9 +281,27 @@ async function open(options: Options = {}) {
     Object.defineProperty(document, "hidden", { get: () => Boolean(state.__hidden) });
     state.__active = [];
     window.addEventListener("hero-first-clip-render-active", (event) => (state.__active as unknown[]).push((event as CustomEvent).detail));
-    if (given.speed > 1) {
-      const real = window.setTimeout.bind(window);
-      window.setTimeout = ((run: TimerHandler, ms = 0, ...more: unknown[]) => real(run, ms >= 1000 ? ms / given.speed : ms, ...more)) as typeof window.setTimeout;
+    // What happened is noted in the page, with its own clock: looked at from outside, a busy machine misses it or sees it late.
+    const [delays, asked, places, states]: Notes = [[], [], [], []];
+    state.__notes = [delays, asked, places, states];
+    const timer = window.setTimeout.bind(window);
+    window.setTimeout = ((run: TimerHandler, ms = 0, ...more: unknown[]) => {
+      if (ms >= 1000) delays.push(ms);
+      return timer(run, ms >= 1000 ? ms / given.speed : ms, ...more);
+    }) as typeof window.setTimeout;
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) => limit(ms / given.speed);
+    const request = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      asked.push({ at: performance.now(), what: `${init?.method ?? "GET"} ${String(input)}` });
+      return request(input, init);
+    };
+    for (const how of ["pushState", "replaceState"] as const) {
+      const real = history[how].bind(history);
+      history[how] = (data, unused, url) => {
+        places.push({ at: performance.now(), what: String(url) });
+        real(data, unused, url);
+      };
     }
     if (given.clock) {
       const now = Date.now.bind(Date);
@@ -250,7 +314,10 @@ async function open(options: Options = {}) {
       const voice = document.querySelector(".mk [role=status]");
       const written = voice && changes.some(({ target, addedNodes }) => voice.contains(target) || [...addedNodes].some((node) => node.contains(voice)));
       if (written && voice.textContent) (state.__spoken as string[]).push(voice.textContent);
-    }).observe(document, { subtree: true, childList: true, characterData: true });
+      const now = document.querySelector(".mk-wrap")?.getAttribute("data-state") ?? "";
+      const last = states[states.length - 1];
+      if (now !== last?.what || document.title !== last?.title) states.push({ at: performance.now(), what: now, title: document.title });
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-state"] });
     const look = () => {
       if (document.querySelector(".mk")) state.__newPageSeen = true;
       requestAnimationFrame(look);
@@ -262,7 +329,7 @@ async function open(options: Options = {}) {
   const close = async () => {
     assert.deepEqual(problems, [], "errors in the browser");
     assert.deepEqual(await hydrationProblems(page), [], "React had to repair the server HTML");
-    assert.ok(world.mostOpen <= 1, `${world.mostOpen} questions about the clip at the same time`);
+    assert.ok(world.mostOpen <= world.mayOpen, `${world.mostOpen} questions about one clip at the same time`);
     worlds.delete(id);
     await context.close();
   };
@@ -270,33 +337,52 @@ async function open(options: Options = {}) {
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(true_: () => boolean, what: string) {
-  for (let tries = 0; tries < 800; tries += 1) {
-    if (true_()) return;
+async function until(true_: () => boolean | Promise<boolean>, what: string) {
+  for (const end = Date.now() + PATIENCE_MS; Date.now() < end;) {
+    if (await true_()) return;
     await wait(25);
   }
   assert.fail(`did not happen: ${what}`);
 }
+/** Every answer that was sent before this has been read by the page. */
+const settle = (page: Page) => page.evaluate(async () => {
+  for (let turn = 0; turn < 3; turn += 1) await fetch(`/api/quiet?${Math.random()}`).then((answer) => answer.text());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+});
+const letGo = (world: World) => {
+  world.hold = null;
+  for (const send of world.held.splice(0)) send();
+};
+const notes = (page: Page) => page.evaluate(() => {
+  const [delays, asked, places, states] = (window as unknown as { __notes: Notes }).__notes;
+  return { delays, asked, places, states };
+});
+/** Where the page went, one after the other. */
+const wentTo = async (page: Page) => (await notes(page)).places.map((one) => one.what);
 const heading = (page: Page) => page.evaluate(() => document.querySelector(".mk h1")?.getAttribute("aria-label") ?? "");
-const inState = (page: Page, state: string) => page.waitForFunction((wanted) => document.querySelector(".mk-wrap")?.getAttribute("data-state") === wanted, { timeout: 20_000 }, state);
+const inState = (page: Page, state: string) => page.waitForFunction((wanted) => document.querySelector(".mk-wrap")?.getAttribute("data-state") === wanted, { timeout: PATIENCE_MS }, state);
 /** The clip itself is known too: its name is on the page. */
-const named = (page: Page) => page.waitForSelector(".mk-plate", { timeout: 20_000 });
+const named = (page: Page) => page.waitForSelector(".mk-plate", { timeout: PATIENCE_MS });
 const click = (page: Page, text: string) => page.evaluate((wanted) => {
   const found = [...document.querySelectorAll<HTMLElement>(".mk button, .mk a")].filter((node) => node.textContent === wanted);
   if (!found.length) throw new Error(`nothing to press says ${wanted}`);
   found[found.length - 1].click();
 }, text);
 const texts = (page: Page, selector: string) => page.$$eval(selector, (nodes) => nodes.map((node) => (node as HTMLElement).innerText.replace(/\s+/g, " ").trim()));
-const events = (page: Page, name?: string) => page.evaluate((wanted) => ((window as unknown as { __events?: [string, Body][] }).__events ?? [])
-  .filter(([event]) => !wanted || event === wanted), name ?? null);
+/** What was counted. Each one is for the page, never for one clip. */
+const events = async (page: Page, name?: string) => {
+  const all = await page.evaluate(() => (window as unknown as { __events?: [string, Body, string?][] }).__events ?? []);
+  for (const [event, , where] of all) if (event.startsWith("making_")) assert.equal(where, "/making", event);
+  return all.filter(([event]) => !name || event === name).map(([event, properties]) => [event, properties] as const);
+};
 const place = (page: Page) => page.evaluate(() => location.pathname + location.search);
-const goes = (page: Page, where: string) => page.waitForFunction((wanted) => location.pathname + location.search === wanted, { timeout: 20_000 }, where)
+const goes = (page: Page, where: string) => page.waitForFunction((wanted) => location.pathname + location.search === wanted, { timeout: PATIENCE_MS }, where)
   .catch(async () => assert.equal(await place(page), where));
 const show = (page: Page, visible: boolean) => page.evaluate((now) => {
   (window as unknown as { __hidden: boolean }).__hidden = !now;
   document.dispatchEvent(new Event("visibilitychange"));
 }, visible);
-const asks = (world: World) => world.log.filter((entry) => isAsk(entry.method, entry.path));
+const asks = (world: World, id = "job-1") => world.log.filter((entry) => isAsk(entry.method, entry.path) && entry.path.endsWith(`/${id}`));
 const posts = (world: World) => world.log.filter((entry) => entry.method === "POST" && entry.path === "/api/videos/jobs");
 /** Everything has landed: pictures of a page that still moves are all different. */
 const land = (page: Page) => page.evaluate(async () => {
@@ -409,8 +495,9 @@ const RUNNING = ["คลิปของฉัน", "ทำอีกคลิป�
 const MAKING = "กำลังทำคลิป | HERO AI Creator Studio";
 
 /** A state: its words, what can be pressed, its tab, a picture on a computer and on a phone, and all nine windows. */
-function state(name: string, options: Options, expected: Expected, act?: (page: Page, world: World) => Promise<void>) {
+function state(name: string, made: () => Options, expected: Expected, act?: (page: Page, world: World) => Promise<void>) {
   check(`state: ${name}`, async () => {
+    const options = made();
     const { page, world, close } = await open({ still: true, ...options });
     await act?.(page, world);
     await inState(page, expected.state);
@@ -435,14 +522,14 @@ function state(name: string, options: Options, expected: Expected, act?: (page: 
 const working: Expected = {
   state: "working", heading: "กำลังทำคลิป ไปพักได้เลย", note: LEAVE, strip: "กำลังหาภาพให้แต่ละฉาก ผ่านไป 2 นาที ปกติใช้ 3 ถึง 6 นาที", press: RUNNING, title: MAKING, mode: "work",
 };
-state("working", {}, working);
-state("queue", { job: queued() }, {
+state("working", () => ({}), working);
+state("queue", () => ({ job: queued() }), {
   ...working, state: "queue", heading: "อยู่ในคิวแล้ว ไปพักได้เลย", strip: "อยู่ในคิว เริ่มเองเมื่อถึงลำดับ ผ่านไป 1 นาที ปกติใช้ 3 ถึง 6 นาที", mode: "rest",
 });
-state("queue-file", { job: queued({ currentStep: "import" }) }, {
+state("queue-file", () => ({ job: queued({ currentStep: "import" }) }), {
   ...working, state: "queue", heading: "อยู่ในคิวแล้ว ไปพักได้เลย", strip: "กำลังรับไฟล์คลิปของคุณ ผ่านไป 1 นาที ปกติใช้ 3 ถึง 6 นาที", mode: "rest",
 });
-state("long", { job: job({ createdAt: minutesAgo(13), startedAt: minutesAgo(12.2) }), draft: draftOf("unboxing", { useAvatar: true, avatarId: "a" }) }, {
+state("long", () => ({ job: job({ createdAt: minutesAgo(13), startedAt: minutesAgo(12.2) }), draft: draftOf("unboxing", { useAvatar: true, avatarId: "a" }) }), {
   ...working, state: "long", heading: "คลิปนี้นานกว่าปกติ", note: "ยังทำอยู่ ไม่ต้องรอหน้านี้ คลิปจะไปรอที่คลิปของฉัน",
   strip: "กำลังหาภาพให้แต่ละฉาก ผ่านไป 12 นาที ปกติใช้ 3 ถึง 6 นาที คลิปที่มีพิธีกร AI ใช้ 15 ถึง 25 นาที",
 });
@@ -450,54 +537,68 @@ const failing: Expected = {
   state: "failed", heading: "หาภาพไม่ครบ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นหาภาพ เวลาที่ใช้คืนให้แล้ว", press: ["ลองอีกครั้ง", "แก้สคริปต์"],
   title: "คลิปทำไม่สำเร็จ | HERO AI Creator Studio", mode: "oops",
 };
-state("failed", { job: failed() }, failing);
-state("failed-returning", { job: failed({ currentStep: "burn", refunded: false, refundPending: true }) }, {
+state("failed", () => ({ job: failed() }), failing);
+state("failed-returning", () => ({ job: failed({ currentStep: "burn", refunded: false, refundPending: true }) }), {
   ...failing, heading: "ประกอบคลิปไม่สำเร็จ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นประกอบคลิป กำลังคืนเวลาให้",
 });
 for (const [step, heading, strip] of [["tts", "ทำเสียงไม่สำเร็จ", "ทำเสียง"], ["captions", "แบ่งฉากไม่สำเร็จ", "แบ่งฉาก"]]) {
-  state(`failed-${step}`, { job: failed({ currentStep: step, refunded: false, refundPending: false }) }, {
+  state(`failed-${step}`, () => ({ job: failed({ currentStep: step, refunded: false, refundPending: false }) }), {
     ...failing, heading: `${heading} ลองใหม่ได้เลย`, strip: `หยุดที่ขั้น${strip} กำลังคืนเวลาให้`,
   });
 }
-state("failed-import", { job: failed({ currentStep: "import", refunded: false }) }, {
+state("failed-import", () => ({ job: failed({ currentStep: "import", refunded: false }) }), {
   ...failing, heading: "รับไฟล์ไม่สำเร็จ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นรับไฟล์",
   note: "นำเข้าคลิปพิธีกรไม่สำเร็จ ระบบยังไม่ได้เริ่มสร้างวิดีโอ และไม่ได้ตัดโควต้าหรือเครดิต แก้ไฟล์ตามรหัสข้อผิดพลาด (เช่น คลิปต้องเป็นแนวตั้ง และยาวไม่เกินเพดานแผน) แล้วสร้างใหม่อีกครั้ง",
 });
-state("failed-reason", { job: failed({ currentStep: "tts", errorCode: "invalid_key", errorProvider: "elevenlabs" }) }, {
+state("failed-reason", () => ({ job: failed({ currentStep: "tts", errorCode: "invalid_key", errorProvider: "elevenlabs" }) }), {
   ...failing, heading: "ทำเสียงไม่สำเร็จ ลองใหม่ได้เลย", strip: "หยุดที่ขั้นทำเสียง เวลาที่ใช้คืนให้แล้ว",
   note: "เชื่อมต่อบริการภายนอกไม่สำเร็จ API Key ของ ElevenLabs ใช้ไม่ได้หรือหมดอายุ ไปที่ Settings เพื่ออัปเดต Key แล้วลองใหม่",
 });
-state("offline", { netErrors: true }, {
+state("offline", () => ({ netErrors: true }), {
   ...working, state: "offline", heading: "เน็ตหลุด คลิปยังทำอยู่", note: "ปิดหน้านี้ได้เลย ฝั่งเราทำต่อให้ ต่อเน็ตแล้วอัปเดตเอง",
   strip: "ล่าสุด: หาภาพให้แต่ละฉาก ผ่านไป 2 นาที ปกติใช้ 3 ถึง 6 นาที", press: ["คลิปของฉัน", "ลองเชื่อมต่ออีกครั้ง"],
 }, async (page) => {
   await named(page);
   await page.setOfflineMode(true);
 });
-state("offline-from-the-start", { ask: "cut", speed: 50, netErrors: true }, {
+state("offline-from-the-start", () => ({ ask: "cut", speed: 50, netErrors: true }), {
   state: "offline", heading: "เน็ตหลุด คลิปยังทำอยู่", note: "ปิดหน้านี้ได้เลย ฝั่งเราทำต่อให้ ต่อเน็ตแล้วอัปเดตเอง",
   press: ["คลิปของฉัน", "ลองเชื่อมต่ออีกครั้ง"], title: MAKING, mode: "rest",
 });
-state("canceled", { job: job({ status: "canceled", refunded: true, refundPending: false }) }, {
+state("canceled", () => ({ job: job({ status: "canceled", refunded: true, refundPending: false }) }), {
   state: "canceled", heading: "หยุดทำคลิปนี้แล้ว", note: "สคริปต์ยังอยู่", press: ["กลับไปที่สคริปต์"], title: "หยุดทำคลิปนี้แล้ว | HERO AI Creator Studio", mode: "rest",
 });
-state("missing", { job: null, netErrors: true }, {
+state("missing", () => ({ job: null, netErrors: true }), {
   state: "missing", heading: "ไม่พบคลิปนี้", press: ["คลิปของฉัน"], title: "ไม่พบคลิปนี้ | HERO AI Creator Studio", mode: "oops",
 });
-state("done", { job: job({ status: "done" }), hidden: true }, {
+state("done", () => ({ job: job({ status: "done" }), hidden: true }), {
   state: "done", heading: "คลิปเสร็จแล้ว", press: ["ดูคลิป"], title: "คลิปเสร็จแล้ว | HERO AI Creator Studio", mode: "done",
 });
-state("loading", { ask: "never" }, { state: "loading", heading: "กำลังเช็กคลิปนี้", press: [], title: MAKING, mode: "rest" });
-state("no-example", { draft: draftOf("tips", { createTile: "last", script: "รีวิวร้านก๋วยเตี๋ยวเรือหน้าปากซอย ที่คนต่อแถวตั้งแต่เช้า" }) }, working);
-state("too-late-to-stop", { deletes: ["too late"], netErrors: true }, {
-  ...working, note: "หยุดไม่ทันแล้ว คลิปใกล้เสร็จแล้ว", press: ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง"],
-}, async (page) => {
+state("loading", () => ({ ask: "never" }), { state: "loading", heading: "กำลังเช็กคลิปนี้", press: [], title: MAKING, mode: "rest" });
+state("no-example", () => ({ draft: draftOf("tips", { createTile: "last", script: "รีวิวร้านก๋วยเตี๋ยวเรือหน้าปากซอย ที่คนต่อแถวตั้งแต่เช้า" }) }), working);
+const askToStop = async (page: Page) => {
   await named(page);
   await click(page, "ยกเลิก");
   await click(page, "หยุดเลย");
+};
+state("too-late-to-stop", () => ({ deletes: ["too late"], netErrors: true }), {
+  ...working, note: "หยุดไม่ทันแล้ว คลิปใกล้เสร็จแล้ว", press: ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง"],
+}, async (page) => {
+  await askToStop(page);
   await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "หยุดไม่ทันแล้ว");
 });
-state("retry-refused", { job: failed(), creates: [{ status: 429, body: { error: "too_many_jobs", message: "มีงานค้างอยู่หลายชิ้นแล้ว" } }], netErrors: true }, {
+state("stopping", () => ({ deletes: ["never"], speed: .05 }), { ...working, press: ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง", "กำลังหยุด"] }, askToStop);
+/** Three AI pictures cost 6 credits; there are 3, and what the first clip took is not back yet. */
+const COMING = { refunded: false, refundPending: true };
+const returning = (more: Options = {}): Options => ({ job: failed(COMING), draft: aiPictures, page: paid(3), mayOpen: 2, ...more });
+state("retry-returning", () => returning(), {
+  ...failing, strip: "หยุดที่ขั้นหาภาพ กำลังคืนเวลาให้", note: "กำลังคืนเวลาให้ รอสักครู่แล้วลองอีกครั้ง",
+}, async (page) => {
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".mk-leave b");
+});
+state("retry-refused", () => ({ job: failed(), creates: [{ status: 429, body: { error: "too_many_jobs", message: "มีงานค้างอยู่หลายชิ้นแล้ว" } }], netErrors: true }), {
   ...failing, note: "ทำพร้อมกันได้ 3 คลิป รอให้เสร็จสักคลิปก่อน",
 }, async (page) => {
   await named(page);
@@ -507,7 +608,7 @@ state("retry-refused", { job: failed(), creates: [{ status: 429, body: { error: 
 
 /** The longest words the server has for this press. */
 const NO_AUDIO = "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว (Free: 15 นาที/30 วัน) — เรนเดอร์วิดีโอที่ทำไว้ หรือรอรอบถัดไป — อัปเกรดแพ็กเกจ หรือรอรอบถัดไป";
-state("retry-refused-long", { job: failed(), creates: [{ status: 403, body: { error: "ai_audio_ceiling", message: NO_AUDIO } }], netErrors: true }, {
+state("retry-refused-long", () => ({ job: failed(), creates: [{ status: 403, body: { error: "ai_audio_ceiling", message: NO_AUDIO } }], netErrors: true }), {
   ...failing, note: NO_AUDIO.replaceAll(" — ", " "),
 }, async (page) => {
   await named(page);
@@ -521,7 +622,7 @@ check("every example has its own print, in all four steps, and he prints the wor
     const { page, world, close } = await open({ still: true, draft: draftOf(tile), job: job({ currentStep: STEPS[0] }) });
     for (const [index, currentStep] of STEPS.entries()) {
       world.jobs.set("job-1", job({ currentStep }));
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
       await page.waitForSelector(`.mk-wrap[data-step="${index + 1}"]`);
       await named(page);
       await land(page);
@@ -578,7 +679,7 @@ check("stopping asks first, says what it means, and stops once", async () => {
   await page.evaluate(() => { const stop = document.querySelectorAll<HTMLElement>(".mk-ask button")[1]; stop.click(); stop.click(); });
   await inState(page, "canceled");
   assert.equal(deletes(), 1);
-  assert.equal(await page.evaluate(() => document.activeElement?.tagName), "H1", "a reader goes on at the headline");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "กลับไปที่สคริปต์", "what had the focus is gone: a reader goes on at the main button");
   assert.deepEqual((await events(page, "making_canceled")).map(([, properties]) => properties), [{ state: "working", step: 3 }]);
   await click(page, "กลับไปที่สคริปต์");
   assert.equal(await place(page), `/dashboard?from=${PROJECT}`);
@@ -600,18 +701,87 @@ check("a question to stop that has no answer: it says so, and can be asked again
   await close();
 });
 
-check("too late to stop, and it is finished: the page shows that", async () => {
-  const { page, close } = await open({ still: true, deletes: ["just finished"], netErrors: true });
-  await named(page);
-  await click(page, "ยกเลิก");
-  await click(page, "หยุดเลย");
+check("too late to stop, and it is finished: the page asks again at once and shows that", async () => {
+  // Out of view it would ask again only after 30 s.
+  const { page, world, close } = await open({ still: true, deletes: ["just finished"], hidden: true, netErrors: true });
+  await askToStop(page);
   await inState(page, "done");
+  const [first, second, ...more] = (await notes(page)).asked.filter((one) => one.what === "GET /api/videos/jobs/job-1");
+  assert.equal(more.length, 0);
+  assert.ok(second.at - first.at < 28_000, "at once, not at the next turn");
+  await show(page, true);
   await goes(page, `/video-editor?projectId=${PROJECT}`);
+  assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 1);
   await close();
+});
+
+check("stopping: the button says at once that it was pressed, and after 30 s without an answer that it did not work", async () => {
+  const { page, world, close } = await open({ still: true, deletes: ["never"], speed: 10 });
+  await askToStop(page);
+  await page.waitForFunction(() => [...document.querySelectorAll(".mk-more button")].pop()?.textContent === "กำลังหยุด");
+  assert.ok((await texts(page, ".mk [role=status]"))[0].endsWith("กำลังหยุด"), "and it is said");
+  // It is no button any more until there is an answer: no second question, no second request.
+  await page.evaluate(() => {
+    const stop = [...document.querySelectorAll<HTMLElement>(".mk-more button")].pop()!;
+    if (stop.getAttribute("aria-disabled") !== "true" || getComputedStyle(stop).textDecorationLine !== "none") throw new Error("it looks as if it can be pressed");
+    stop.click();
+    stop.click();
+  });
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังหยุดไม่ได้");
+  assert.equal(await page.$$eval(".mk-ask", (dialogs) => dialogs.length), 0);
+  assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 1);
+  assert.deepEqual(await texts(page, ".mk-more button"), ["ยกเลิก"]);
+  await askToStop(page);
+  await inState(page, "canceled");
+  await close();
+});
+
+check("stopped is the last word: an answer that was asked for before does not bring the clip back", async () => {
+  const { page, world, close } = await open({ still: true, speed: 10 });
+  await named(page);
+  world.hold = isAsk;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await until(() => world.held.length > 0, "a question that is on its way");
+  await askToStop(page);
+  await inState(page, "canceled");
+  const before = asks(world).length;
+  letGo(world);
+  await settle(page);
+  await wait(1_000);
+  assert.deepEqual((await notes(page)).states.map((one) => one.what).slice(-1), ["canceled"]);
+  assert.equal(await page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken.at(-1)), "หยุดทำคลิปนี้แล้ว สคริปต์ยังอยู่");
+  assert.equal(asks(world).length, before, "there is nothing more to learn");
+  await close();
+});
+
+check("the focus goes on where the reader was: at the new main button, and never from somewhere else", async () => {
+  const { page, world, close } = await open({ still: true });
+  await named(page);
+  const focus = () => page.evaluate(() => document.activeElement === document.body ? "nothing" : document.activeElement?.tagName === "H1" ? "H1" : document.activeElement?.textContent);
+  await page.evaluate(() => ([...document.querySelectorAll(".mk-more button")].pop() as HTMLElement).focus());
+  world.jobs.set("job-1", failed());
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await inState(page, "failed");
+  assert.equal(await focus(), "ลองอีกครั้ง");
+  await page.keyboard.press("Enter");
+  await goes(page, "/making/job-2");
+  await inState(page, "queue");
+  assert.equal(await focus(), "H1", "the next page has no main button yet: its headline");
+  await close();
+
+  const other = await open({ still: true });
+  await named(other.page);
+  other.world.jobs.set("job-1", failed());
+  await other.page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await inState(other.page, "failed");
+  assert.equal(await other.page.evaluate(() => document.activeElement === document.body), true, "nobody was in the page: nothing is taken");
+  await other.close();
 });
 
 // ── Trying again ───────────────────────────────────────────────────────────
 
+/** Of twelve times the words of the example. */
+const LONG_MINUTES = 2;
 const bodyOf = (world: World) => JSON.parse([...world.started.values()][0].body) as Body;
 
 check("trying again: two quick presses make one clip, like the first one, and its page opens", async () => {
@@ -683,16 +853,102 @@ check("trying again: the clip did start, and the second request has other pictur
 });
 
 check("a clip that failed while its project makes a newer one: that one opens", async () => {
-  const { page, world, close } = await open({ job: failed(), activeJobId: "job-9" });
-  world.jobs.set("job-9", job({ id: "job-9" }));
+  // It is there before the page opens: a page that asks for it too early hears that there is no such clip, and asks no more.
+  const { page, world, close } = await open({ job: failed(), activeJobId: "job-9", others: [job({ id: "job-9", createdAt: minutesAgo(1) })] });
   await goes(page, "/making/job-9");
   await inState(page, "working");
   assert.equal(posts(world).length, 0);
   await close();
 });
 
+check("a clip that failed after an older one of its project was finished: the older one never opens, and trying again makes a new one", async () => {
+  const { page, world, close } = await open({ job: failed(), activeJobId: "job-0", others: [job({ id: "job-0", status: "done", createdAt: minutesAgo(9) })] });
+  await named(page);
+  await until(() => asks(world, "job-0").length > 0, "the question how old it is");
+  await settle(page);
+  assert.deepEqual(await wentTo(page), []);
+  await click(page, "ลองอีกครั้ง");
+  await goes(page, "/making/job-2");
+  assert.equal(world.started.size, 1);
+  await close();
+});
+
+check("what is sent: all minutes of a long script, and the look of its own that a project has", async () => {
+  const script = Array.from({ length: 12 }, () => CREATE_EXAMPLES.chaophraya.script).join(" ");
+  for (const pinned of [true, false]) {
+    const { page, world, close } = await open({ job: failed(), draft: draftOf("chaophraya", { script }), pinned });
+    await named(page);
+    await click(page, "ลองอีกครั้ง");
+    await goes(page, "/making/job-2");
+    assert.equal(bodyOf(world).confirmedMeteredMinutes, LONG_MINUTES);
+    assert.equal("narrativeSourceKind" in bodyOf(world), pinned, "named only when there is one");
+    await close();
+  }
+});
+
+check("stock pictures instead, but the project was changed somewhere else: nothing starts, the newer words stay and are taken next time", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: aiPictures, page: paid(3), netErrors: true });
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  world.hold = (method, path) => method === "GET" && path.startsWith("/api/editor-projects/");
+  await click(page, "ใช้ภาพสต็อกแทน");
+  await until(() => world.held.length > 0, "the project is read");
+  const words = "คำที่เพิ่งแก้ในอีกหน้าต่างหนึ่ง";
+  world.draft = { ...aiPictures, script: words };
+  world.revision = 7;
+  letGo(world);
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
+  assert.deepEqual([posts(world).length, world.draft.script, world.draft.brollSource], [0, words, "kie-image"]);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  await click(page, "ใช้ภาพสต็อกแทน");
+  await goes(page, "/making/job-2");
+  assert.deepEqual([bodyOf(world).script, bodyOf(world).stockSource, world.draft.brollSource], [words, "stock", "stock"]);
+  await close();
+});
+
+check("trying again while its time is on the way back: no offer to buy, and when it is back the words go", async () => {
+  const { page, world, close } = await open(returning());
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "กำลังคืนเวลาให้");
+  assert.deepEqual([await page.$$eval(".cr-ask", (dialogs) => dialogs.length), posts(world).length], [0, 0]);
+  world.jobs.set("job-1", failed());
+  await page.waitForFunction(() => !document.querySelector(".mk-leave b") && document.querySelector(".mk-steps .now small")?.textContent === "เวลาที่ใช้คืนให้แล้ว");
+  world.page = paid(9);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  await click(page, "สร้างเลย");
+  await goes(page, "/making/job-2");
+  await close();
+
+  // It failed long ago, and nothing is coming any more: then it is a matter of credits.
+  const late = await open(returning({ job: failed({ refunded: false, finishedAt: minutesAgo(5) }) }));
+  await named(late.page);
+  await click(late.page, "ลองอีกครั้ง");
+  await late.page.waitForSelector(".cr-ask[open]");
+  await late.close();
+});
+
+check("trying again without an answer about the account: given up after 30 s, and the next press works", async () => {
+  const { page, world, close } = await open({ job: failed(), speed: 20 });
+  await named(page);
+  world.hold = (method, path) => path === "/api/user/me";
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
+  assert.equal(posts(world).length, 0);
+  world.hold = null;
+  await click(page, "ลองอีกครั้ง");
+  await goes(page, "/making/job-2");
+  letGo(world);
+  await close();
+});
+
 check("a clip made of a file, or in another way: the editor has it, nothing is started here", async () => {
-  for (const options of [{ job: failed({ type: "chain" }) }, { job: failed(), draft: draftOf("tips", { mode: "upload", createTile: undefined }) }] as Options[]) {
+  for (const options of [{ job: failed({ type: "chain" }) }, { job: failed(), draft: draftOf("tips", { mode: "upload", createTile: undefined }) },
+    // An AI presenter is paid at another service: the editor says so first.
+    { job: failed(), draft: draftOf("tips", { useAvatar: true, avatarId: "a", createTile: undefined }) }] as Options[]) {
     const { page, world, close } = await open(options);
     await named(page);
     const script = await page.$eval(".mk-more a", (link) => link.getAttribute("href"));
@@ -781,6 +1037,15 @@ check("a trial with AI pictures: no question about credits, the same pictures", 
   await close();
 });
 
+check("a clip that failed long ago: nothing is promised, and it is asked for once", async () => {
+  const { page, world, close } = await open({ job: failed({ refunded: false, finishedAt: minutesAgo(60) }), speed: 20 });
+  await named(page);
+  assert.deepEqual([await texts(page, ".mk-steps .now small"), await heading(page)], [[""], "หาภาพไม่ครบ ลองใหม่ได้เลย"]);
+  await wait(700);
+  assert.equal(asks(world).length, 1);
+  await close();
+});
+
 check("time that comes back: said only when the server says so", async () => {
   const { page, world, close } = await open({ job: failed({ refunded: false, refundPending: true }), speed: 20 });
   await inState(page, "failed");
@@ -797,35 +1062,65 @@ check("time that comes back: said only when the server says so", async () => {
 // ── How often it asks ──────────────────────────────────────────────────────
 
 const SPEED = 20;
-/** The time between the last questions, in the time of the page. */
-const gaps = (world: World, last: number) => {
-  const times = asks(world).map((entry) => entry.at).slice(-last - 1);
-  return times.slice(1).map((time, index) => (time - times[index]) * SPEED / 1000);
-};
-const RATES = "it asks every 5 s in view and every 30 s out of view, comes back at once, and stops when the person leaves";
+/**
+ * The time between the last questions, in the time of the page, and how long the page meant to wait before each. A busy
+ * machine is late: the measured time has a lower limit only, and what was meant is exact.
+ */
+async function pace(page: Page, last: number) {
+  const { asked, delays } = await notes(page);
+  const times = asked.filter((one) => one.what === "GET /api/videos/jobs/job-1").map((one) => one.at).slice(-last - 1);
+  return {
+    gaps: times.slice(1).map((time, index) => (time - times[index]) * SPEED / 1000),
+    meant: delays.filter((ms) => ms === 5_000 || ms === 30_000).slice(-last),
+  };
+}
+async function asksEvery(page: Page, seconds: number, last: number, what: string) {
+  const { gaps, meant } = await pace(page, last);
+  assert.deepEqual(meant, Array(last).fill(seconds * 1000), what);
+  assert.equal(gaps.length, last);
+  for (const gap of gaps) assert.ok(gap >= seconds * .98, `${what}: ${gap.toFixed(1)} s`);
+}
+const RATES = "it asks every 5 s in view and every 30 s out of view, and stops when the person leaves";
 check(RATES, async () => {
   const { page, world, close } = await open({ speed: SPEED });
   await until(() => asks(world).length >= 5, "five questions");
-  for (const gap of gaps(world, 3)) assert.ok(gap >= 4.9 && gap < 9, `in view: ${gap.toFixed(1)} s`);
+  await asksEvery(page, 5, 3, "in view");
   await show(page, false);
   const before = asks(world).length;
   await until(() => asks(world).length >= before + 3, "three questions out of view");
-  for (const gap of gaps(world, 2)) assert.ok(gap >= 29 && gap < 36, `out of view: ${gap.toFixed(1)} s`);
-  const hidden = asks(world).length;
-  const now = Date.now();
-  await show(page, true);
-  await until(() => asks(world).length > hidden, "a question when it is in view again");
-  assert.ok(Date.now() - now < 600, "at once");
+  await asksEvery(page, 30, 2, "out of view");
   await click(page, "คลิปของฉัน");
-  assert.equal(await place(page), "/videos");
+  await goes(page, "/videos");
   await page.waitForSelector("#elsewhere");
-  await wait(100);
+  await settle(page);
   const left = asks(world).length;
-  await wait(900);
+  await wait(1_800);
   assert.equal(asks(world).length, left, "nothing is asked after the page is left");
   assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 0, "leaving does not stop the clip");
   assert.deepEqual(await page.evaluate(() => (window as unknown as { __active: unknown[] }).__active), [{ active: true }, { active: false }]);
   assert.equal(await page.title(), "", "the title of the site is back");
+  await close();
+});
+
+check("back in view it asks at once, and however often the window comes back, at most once a second", async () => {
+  // At the real pace: out of view the next question would come after 30 s.
+  const { page, world, close } = await open({ hidden: true });
+  await named(page);
+  const times = async () => (await notes(page)).asked.filter((one) => one.what === "GET /api/videos/jobs/job-1").map((one) => one.at);
+  const [first] = await times();
+  await show(page, true);
+  await until(() => asks(world).length >= 2, "a question when it is in view again");
+  assert.ok((await times())[1] - first < 28_000, "at once, not at the next turn");
+  await page.evaluate(async () => {
+    for (let turn = 0; turn < 50; turn += 1) {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((resolve) => setTimeout(resolve, 28));
+    }
+  });
+  await until(() => asks(world).length >= 3, "the window came back: a new answer");
+  const all = await times();
+  for (const [index, time] of all.slice(1).entries()) assert.ok(time - all[index] >= 980, `${Math.round(time - all[index])} ms after the last one`);
   await close();
 });
 
@@ -835,8 +1130,7 @@ check("after three failures it asks slower; one answer brings the normal pace an
   world.ask = { status: 500, body: { error: "internal_error" } };
   const from = asks(world).length;
   await until(() => asks(world).length >= from + 5, "five questions that fail");
-  const [slow] = gaps(world, 1);
-  assert.ok(slow >= 29 && slow < 36, `after three failures: ${slow.toFixed(1)} s`);
+  await asksEvery(page, 30, 1, "after three failures");
   assert.equal(await heading(page), "กำลังทำคลิป ไปพักได้เลย", "the server did answer: the net is not gone");
   world.ask = "cut";
   await inState(page, "offline");
@@ -845,15 +1139,15 @@ check("after three failures it asks slower; one answer brings the normal pace an
   await inState(page, "working");
   const back = asks(world).length;
   await until(() => asks(world).length >= back + 2, "two more questions");
-  assert.ok(gaps(world, 1)[0] < 9);
+  await asksEvery(page, 5, 1, "with an answer");
   await close();
 });
 
 check("a question without an answer is given up, and only then the next one goes", async () => {
-  const { page, world, close } = await open({ speed: SPEED, asks: ["never"], netErrors: true });
+  const { page, close } = await open({ speed: SPEED, asks: ["never"], netErrors: true });
   await inState(page, "working");
-  const [first, second] = asks(world).map((entry) => entry.at);
-  assert.ok((second - first) * SPEED / 1000 >= 20, "it waited for the answer");
+  const [first, second] = (await notes(page)).asked.filter((one) => one.what === "GET /api/videos/jobs/job-1").map((one) => one.at);
+  assert.ok((second - first) * SPEED / 1000 >= 19.9, "it waited for the answer");
   await close();
 });
 
@@ -896,16 +1190,20 @@ check("a screen reader hears each state once, however often the page asks", asyn
 
 const touched = (world: World) => world.log.filter((entry) => entry.method === "PATCH").map((entry) => entry.body);
 
+const EDITOR = `/video-editor?projectId=${PROJECT}`;
+const DONE = "คลิปเสร็จแล้ว | HERO AI Creator Studio";
 check("finished in view: it opens by itself, is marked as opened, and the way back does not lead here", async () => {
   const { page, world, close } = await open({ job: job({ currentStep: "burn" }), speed: 4 });
   await named(page);
   const steps = await page.evaluate(() => history.length);
   world.jobs.set("job-1", job({ status: "done" }));
-  await inState(page, "done");
-  const seen = Date.now();
-  assert.equal(await page.title(), "คลิปเสร็จแล้ว | HERO AI Creator Studio");
-  await goes(page, `/video-editor?projectId=${PROJECT}`);
-  assert.ok(Date.now() - seen >= 200, "the person sees that it is finished first");
+  await goes(page, EDITOR);
+  // Looked at from outside, this state may be over before it is seen.
+  const { states, places } = await notes(page);
+  const done = states.find((one) => one.what === "done");
+  assert.ok(done && states.some((one) => one.what === "done" && one.title === DONE), JSON.stringify(states));
+  assert.deepEqual(places.map((one) => one.what), [EDITOR]);
+  assert.ok(places[0].at - done.at >= 1_200 / 4 - 20, "the person sees that it is finished first");
   assert.equal(await page.evaluate(() => history.length), steps);
   await until(() => touched(world).length > 0, "marked as opened");
   assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
@@ -919,12 +1217,12 @@ check("finished out of view: it waits, the tab says so, and it opens when the pe
   await show(page, false);
   world.jobs.set("job-1", job({ status: "done" }));
   await inState(page, "done");
-  assert.equal(await page.title(), "คลิปเสร็จแล้ว | HERO AI Creator Studio");
+  await page.waitForFunction((title) => document.title === title, {}, DONE);
   await wait(500);
-  assert.equal(await place(page), "/making/job-1", "nothing opens where nobody looks");
-  assert.deepEqual(touched(world), []);
+  assert.deepEqual([await wentTo(page), touched(world)], [[], []], "nothing opens where nobody looks");
   await show(page, true);
-  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  await goes(page, EDITOR);
+  await until(() => touched(world).length > 0, "marked as opened");
   assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
   await close();
 });
@@ -933,8 +1231,87 @@ check("finished: the button opens it at once", async () => {
   const { page, world, close } = await open({ job: job({ status: "done" }), hidden: true });
   await named(page);
   await click(page, "ดูคลิป");
-  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  await goes(page, EDITOR);
+  await until(() => touched(world).length > 0, "marked as opened");
   assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
+  await close();
+});
+
+// ── Whoever leaves is not called back ──────────────────────────────────────
+
+/** A link of the site's own menu. */
+const menu = (page: Page, href: string) => page.evaluate((to) => {
+  const link = document.querySelector<HTMLElement>(`.pk-nav a[href="${to}"]`);
+  if (!link) throw new Error(`no link to ${to}`);
+  link.click();
+}, href);
+/** How long the next page needs to load. Until then the old one stands there and goes on, as in Next. */
+const LOADS = [["at once", 0], ["slowly", 2_500]] as const;
+
+for (const [how, ms] of LOADS) {
+  check(`finished, and the person leaves (the next page loads ${how}): the clip does not open`, async () => {
+    const { page, world, close } = await open({ job: job({ status: "done" }), hidden: true });
+    await named(page);
+    // Back in view and away in one moment: the clip would open 1.2 s later.
+    await page.evaluate((loads) => {
+      const state = window as unknown as Record<string, unknown>;
+      state.__loads = loads;
+      state.__hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+      document.querySelector<HTMLElement>('.pk-nav a[href="/videos"]')!.click();
+    }, ms);
+    await goes(page, "/videos");
+    await page.waitForSelector("#elsewhere");
+    await wait(1_600);
+    assert.deepEqual([await wentTo(page), touched(world)], [["/videos"], []]);
+    assert.deepEqual(await page.evaluate(() => (window as unknown as { __sentry: unknown }).__sentry), [["/videos", "push"]], "Sentry still hears of it");
+    await close();
+  });
+
+  check(`trying again, and the person leaves before the answer (the next page loads ${how}): the clip is made, nothing opens`, async () => {
+    const { page, world, close } = await open({ job: failed() });
+    await named(page);
+    await page.evaluate((loads) => { (window as unknown as Record<string, unknown>).__loads = loads; }, ms);
+    world.hold = (method, path) => method === "POST" && path === "/api/videos/jobs";
+    await click(page, "ลองอีกครั้ง");
+    await until(() => world.held.length > 0, "the request");
+    await menu(page, "/videos");
+    letGo(world);
+    await until(async () => (await events(page, "making_retried")).length > 0, "it is counted: the clip did start");
+    await goes(page, "/videos");
+    await page.waitForSelector("#elsewhere");
+    await settle(page);
+    assert.deepEqual([await wentTo(page), world.started.size], [["/videos"], 1]);
+    assert.deepEqual((await events(page, "making_retried")).map(([, properties]) => properties), [{ state: "failed", step: 3 }]);
+    await close();
+  });
+
+  check(`the old look: the person leaves before the answer (the next page loads ${how}): the editor does not open`, async () => {
+    const { page, world, close } = await open({ remembered: false, me: { ...person, newLookAvailable: false }, holdFromTheStart: isAsk });
+    await until(() => world.held.length > 0, "the question for its project");
+    await page.evaluate((loads) => {
+      const state = window as unknown as Record<string, unknown> & { __go: (href: string) => void };
+      state.__loads = loads;
+      state.__go("/videos");
+    }, ms);
+    letGo(world);
+    await settle(page);
+    await goes(page, "/videos");
+    await page.waitForSelector("#elsewhere");
+    await settle(page);
+    assert.deepEqual(await wentTo(page), ["/videos"]);
+    await close();
+  });
+}
+
+check("left for another page that does not come: the page still works, and the last press counts", async () => {
+  const { page, close } = await open({ job: failed() });
+  await named(page);
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__loads = 1_000_000; });
+  await menu(page, "/videos");
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__loads = 0; });
+  await click(page, "ลองอีกครั้ง");
+  await goes(page, "/making/job-2");
   await close();
 });
 
@@ -943,10 +1320,8 @@ check("finished: the button opens it at once", async () => {
 check("he prints: the roller moves, only by moving layers", async () => {
   const { page, close } = await open();
   await named(page);
-  const at = () => page.$eval(".mk-win", (slider) => (slider as HTMLElement).style.transform);
-  const first = await at();
-  await wait(400);
-  assert.notEqual(await at(), first);
+  const first = await page.$eval(".mk-win", (slider) => (slider as HTMLElement).style.transform);
+  await page.waitForFunction((before) => document.querySelector<HTMLElement>(".mk-win")!.style.transform !== before, {}, first);
   await close();
 });
 
