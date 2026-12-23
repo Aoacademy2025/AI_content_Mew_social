@@ -271,7 +271,7 @@ async function main() {
   // reach the render for a library user with a pin regardless of admission,
   // so this ONE call site stays on the bare pin.
   assert.match(
-    editorJobSource,
+    readFileSync("src/app/(dashboard)/video-editor/_v2/create-job-body.ts", "utf8"),
     /\(p\.brandVisualAllowed \|\| p\.hasPersistedVisualPin\) && p\.projectId \? \{\s*\n\s*narrativeSourceKind: p\.narrativeSourceKind/,
     "submitting the pinned pack's context (D2) must stay on the bare pin so an unadmitted pin still renders styled",
   );

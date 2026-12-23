@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import * as bgmSelectionModule from "../src/lib/bgm-selection";
 import * as brollPreferencesModule from "../src/lib/broll-preferences";
 import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import * as quotaErrorModule from "../src/lib/quota-error";
@@ -13,12 +12,12 @@ import * as sceneContentPolicyModule from "../src/lib/scene-content-policy";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
 import * as geminiVoiceStylesModule from "../src/lib/gemini-voice-styles";
-import * as geminiVoicesModule from "../src/lib/gemini-voices";
 import * as exportEditStateModule from "../src/app/(dashboard)/video-editor/_v2/export-edit-state";
 // HERO-42: the real module, not a hand-written stand-in — it is pure and has no
 // React or server dependency, so the harness exercises the actual source mapping.
 import * as brollSourceModule from "../src/app/(dashboard)/video-editor/_v2/broll-source";
-import * as mixPresetsModule from "../src/app/(dashboard)/video-editor/_v2/mix-presets";
+// The real module for the same reason: what the hook posts is what this file builds.
+import * as createJobBodyModule from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import type { V2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project";
 import * as brollFillYourselfModule from "../src/lib/broll-fill-yourself";
 import * as minuteRoundModule from "../src/lib/minute-round";
@@ -999,7 +998,7 @@ async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<vo
   };
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
-    if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
       return {
@@ -1008,7 +1007,6 @@ async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<vo
       };
     }
     if (specifier === "./export-edit-state") return exportEditStateModule;
-    if (specifier === "./broll-source") return brollSourceModule;
     if (specifier === "@/lib/video-job-idempotency") {
       return {
         fingerprintVideoJobRequest: async (
@@ -1035,10 +1033,7 @@ async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<vo
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
     if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
     if (specifier === "@/lib/quota-error") return quotaErrorModule;
-    if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
     if (specifier === "@/lib/broll-preferences") return brollPreferencesModule;
-    if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
-    if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
     throw new Error(`unhandled job hook import: ${specifier}`);
   };
   Object.assign(fakeReact, {
@@ -1188,7 +1183,7 @@ async function recoveryCannotDuplicateOwnedBillableSubmit(source: string): Promi
   };
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
-    if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
       return {
@@ -1197,7 +1192,6 @@ async function recoveryCannotDuplicateOwnedBillableSubmit(source: string): Promi
       };
     }
     if (specifier === "./export-edit-state") return exportEditStateModule;
-    if (specifier === "./broll-source") return brollSourceModule;
     if (specifier === "@/lib/video-job-idempotency") {
       return {
         fingerprintVideoJobRequest: async (
@@ -1220,10 +1214,7 @@ async function recoveryCannotDuplicateOwnedBillableSubmit(source: string): Promi
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
     if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
     if (specifier === "@/lib/quota-error") return quotaErrorModule;
-    if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
     if (specifier === "@/lib/broll-preferences") return brollPreferencesModule;
-    if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
-    if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
     throw new Error(`unhandled job hook import: ${specifier}`);
   };
   Object.assign(fakeReact, {
@@ -1367,7 +1358,7 @@ function mountAttemptJobHook(
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
     if (Object.hasOwn(moduleOverrides, specifier)) return moduleOverrides[specifier];
-    if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
       return {
@@ -1397,12 +1388,8 @@ function mountAttemptJobHook(
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
     if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
     if (specifier === "@/lib/quota-error") return quotaErrorModule;
-    if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
     if (specifier === "@/lib/broll-preferences") return brollPreferencesModule;
-    if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
     if (specifier === "./export-edit-state") return exportEditStateModule;
-    if (specifier === "./broll-source") return brollSourceModule;
-    if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
     throw new Error(`unhandled attempt job hook import: ${specifier}`);
   };
   Object.assign(fakeReact, {
@@ -1484,7 +1471,6 @@ export async function captureCreateRequest(
     },
     null,
     {
-      "./mix-presets": mixPresetsModule,
       "@/lib/video-job-idempotency": {
         fingerprintVideoJobRequest: async (
           operation: "preview" | "export" | "broll-rerender",

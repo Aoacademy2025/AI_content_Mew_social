@@ -1,7 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiStockSource } from "./broll-source";
+import {
+  buildCreateJobBody,
+  disclosedAiSlotsForCreateJob,
+  storyRealMomentsSec,
+} from "./create-job-body";
 import type { V2Project } from "./useV2Project";
 import type { ParsedVideoJobOutput } from "@/lib/mcp/video-job";
 import type { SceneRerollCapability } from "@/lib/scene-reroll-capability";
@@ -13,13 +17,7 @@ import type {
   EditorExportDraft,
   FailedEditorExportRecovery,
 } from "@/lib/editor-export-snapshot";
-import { PRESET_WEIGHTS } from "./mix-presets";
-import {
-  disclosedAutoMixAiSlotIndices,
-  estimateClipSecV2,
-  estimateScriptPacedDurationSec,
-  reusableAutoMixAiSlotCount,
-} from "./estimate";
+import { estimateClipSecV2, reusableAutoMixAiSlotCount } from "./estimate";
 import { mediaStateFromJobPoll, previewMediaStateAfterVideoError } from "./ExpiredPreviewView";
 import {
   fingerprintVideoJobRequest,
@@ -34,17 +32,11 @@ import {
   quotaExceededText,
   type QuotaExceededInfo,
 } from "@/lib/quota-error";
-import { buildBgmSelectionInput } from "@/lib/bgm-selection";
 import { avatarFullDurationViolation } from "@/lib/avatar-duration";
 import { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE } from "@/lib/heygen-avatar-engine";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
-import {
-  effectiveManualCutawayPieceCount,
-  estimatedCutawayPieceCount,
-} from "@/lib/cutaway-plan";
 import { restorePostExportEditorState } from "./export-edit-state";
 import type { BackgroundMusicEdit } from "@/lib/background-music";
-import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 
 /**
  * Editor v2 background-render job (P4b) — submit → poll → done/failed + resume.
@@ -399,22 +391,10 @@ export function useV2Job(p: V2Project) {
     if (p.mode === "script" && p.useAvatar && p.avatarId && p.avatarEngine === "") {
       return { ok: false, message: HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE };
     }
-    const hasStoryBgVideos = Array.isArray(p.storyBgVideos) && p.storyBgVideos.length > 0;
-    const isStoryRealMoments = p.mode === "script" && hasStoryBgVideos && p.storyVoiceMode === "real-moments";
-    const storyPlannedSec = isStoryRealMoments
-      ? Math.max(
-          2,
-          Math.round(
-            (p.storyBgVideos as Array<{ end?: unknown }>).reduce(
-              (mx, v) => Math.max(mx, Number(v?.end) || 0),
-              0,
-            ),
-          ),
-        )
-      : 0;
+    const realMomentsSec = storyRealMomentsSec(p);
     const fullAvatarDurationViolation = avatarFullDurationViolation({
-      mode: p.mode === "script" && p.useAvatar && !isStoryRealMoments ? p.avatarMode : null,
-      durationSec: isStoryRealMoments ? storyPlannedSec : estimateClipSecV2(p.mode === "script" ? p.script : "", p.ttsSpeed),
+      mode: p.mode === "script" && p.useAvatar && realMomentsSec === null ? p.avatarMode : null,
+      durationSec: realMomentsSec ?? estimateClipSecV2(p.mode === "script" ? p.script : "", p.ttsSpeed),
     });
     if (fullAvatarDurationViolation) {
       return {
@@ -423,27 +403,7 @@ export function useV2Job(p: V2Project) {
       };
     }
     const idempotencyKey = existingAttempt?.idempotencyKey ?? createSubmitIdempotencyKey("create");
-    // Disclose-then-charge: send the EXACT affected/new AutoMix AI-image count the
-    // Render Receipt showed as a hard server-side ceiling. The server plans with the source families
-    // it can actually serve, which can raise the AI share above the quoted one — the
-    // ceiling keeps the charge inside the number the user approved. Mirrors
-    // RenderReceiptDialog's inputs exactly (same weights, same duration estimate).
-    const receiptWeights = p.isAdmin ? PRESET_WEIGHTS.recommended : PRESET_WEIGHTS[p.mixPreset];
-    const receiptEstSec = p.mode === "upload" && p.clipDurationSec > 0
-      ? p.clipDurationSec
-      : isStoryRealMoments
-        ? storyPlannedSec
-        : estimateScriptPacedDurationSec(p.mode === "upload" ? "" : p.script, { ttsSpeed: p.ttsSpeed });
-    const quotedTargetClipCount = p.mode === "upload" && p.clipDurationSec > 0
-      ? estimatedCutawayPieceCount(p.targetClipCount, p.clipDurationSec * 1_000)
-      : p.targetClipCount;
-    const submittedTargetClipCount = p.mode === "upload" && p.clipDurationSec > 0 && p.targetClipCount > 0
-      ? effectiveManualCutawayPieceCount(p.targetClipCount, p.clipDurationSec * 1_000)
-      : p.targetClipCount;
-    const hasMotionTheme = Boolean(p.motionThemeId);
-    const disclosedAiSlots = !hasMotionTheme && !hasStoryBgVideos && p.brollSource === "automix"
-      ? disclosedAutoMixAiSlotIndices(receiptEstSec, receiptWeights, quotedTargetClipCount)
-      : null;
+    const disclosedAiSlots = disclosedAiSlotsForCreateJob(p);
     let reusableAiImages = 0;
     // R7: this fetch exists ONLY to size an AI-image-cost disclosure (how many
     // reusable AI images offset maxAiImages) — an unadmitted pin renders stock
@@ -474,110 +434,11 @@ export function useV2Job(p: V2Project) {
         return { ok: false, message: "ยืนยันจำนวนฉากที่ต้องสร้างใหม่ไม่สำเร็จ กรุณาลองอีกครั้ง" };
       }
     }
-    const maxAiImages = disclosedAiSlots === null
-      ? null
-      : Math.max(0, disclosedAiSlots.length - reusableAiImages);
-    const bgmInput = buildBgmSelectionInput(p.musicTrack, p.musicTrackKind, p.bgmVolume);
-    // โหมดอัปคลิปเอง (cutaway): เสียงพูดมาจากคลิป ส่วนเพลงใช้ตัวเลือกเดียวกับโหมดสคริปต์
-    const body: Record<string, unknown> = existingAttempt?.body ?? (p.mode === "upload" ? {
+    const body = existingAttempt?.body ?? buildCreateJobBody({
+      ...p,
       idempotencyKey,
-      ...(p.projectId ? { projectId: p.projectId } : {}),
-      mode: "upload",
-      clipUrl: p.clipUrl,
-      ...(Array.isArray(p.clipUrls) && p.clipUrls.length > 1 ? { clipUrls: p.clipUrls } : {}),
-      ...(p.presenterFit === "contain" ? { presenterFit: "contain" } : {}),
-      ...(p.tighten ? { tighten: true } : {}),
-      ...(p.punchZoom ? { punchZoom: true } : {}),
-      ...(p.templateId ? { templateId: p.templateId } : {}),
-      ...(p.sfxMode ? { sfxMode: p.sfxMode } : {}),
-      ...(p.brollTransition ? { brollTransition: p.brollTransition } : {}),
-      ...(confirmedMeteredMinutes ? { confirmedMeteredMinutes } : {}),
-      stockSource: hasMotionTheme ? "none" : apiStockSource(p.brollSource),
-      ...(hasMotionTheme && p.motionThemeId ? { motionThemeId: p.motionThemeId } : {}),
-      ...(hasMotionTheme && p.motionMascot ? { motionMascot: p.motionMascot } : {}),
-      ...(p.styleCommunityWindowOverrides && Object.keys(p.styleCommunityWindowOverrides).length > 0
-        ? { styleCommunityWindowOverrides: p.styleCommunityWindowOverrides }
-        : {}),
-      ...(submittedTargetClipCount > 0 ? { targetClipCount: submittedTargetClipCount } : {}),
-      ...(p.brollRegionPreference !== "auto" ? { brollRegionPreference: p.brollRegionPreference } : {}),
-      // ADR 0057: the footage style now comes from the project's pinned Style
-      // Pack, resolved server-side inside the worker. The client no longer has
-      // a style menu, so it submits no legacy style field at all. (The API
-      // still accepts that field for drafts saved before wave 1.)
-      ...(!hasMotionTheme && p.brollSource === "kie-image" ? { imageEngine: "runpod", imageModel: "qwen-image-2512" } : {}),
-      ...(!hasMotionTheme && p.kieModel && p.brollSource === "automix" ? { kieModel: p.kieModel } : {}),
-      ...(!hasMotionTheme && p.brollSource === "automix" ? { autoMixProviders: p.autoMixProviders } : {}),
-      // Mix preset weights (D5.1) — non-admins only; admins keep env weights. Server
-      // (fetch-stock) honors these ONLY under MANAGED_KIE and force-zeros ai for the
-      // unauthorized. brollSource is already "automix" for any preset ≠ ฟรีล้วน.
-      ...(!hasMotionTheme && !p.isAdmin && p.brollSource === "automix" ? { autoMixWeights: PRESET_WEIGHTS[p.mixPreset] } : {}),
-      ...(maxAiImages !== null ? { maxAiImages } : {}),
-      ...bgmInput,
-      subtitleMode: "sentence",
-      subtitlePosition: "bottom",
-    } : {
-      idempotencyKey,
-      ...(p.projectId ? { projectId: p.projectId } : {}),
-      // NOT an AI-image affordance (R7 exception, by design — do not migrate
-      // to hasAdmittedVisualPin): D2 carries the pinned pack's stock mood,
-      // subtitles, pacing and music into the render for EVERY library user
-      // with a pin, admitted or not. `POST /api/videos/jobs`'s unadmitted
-      // library-pin branch (`snapshotForLibraryPin`) reads these exact
-      // `narrativeSourceKind`/`contentPreflightId` body fields to materialize
-      // that snapshot — dropping them here for an unadmitted pin would silently
-      // lose the pinned pack instead of only skipping AI images.
-      ...((p.brandVisualAllowed || p.hasPersistedVisualPin) && p.projectId ? {
-        narrativeSourceKind: p.narrativeSourceKind,
-        ...(p.brandContentPreflightId ? { contentPreflightId: p.brandContentPreflightId } : {}),
-      } : {}),
-      script: p.script,
-      ...(typeof p.ttsSpeed === "number" && p.ttsSpeed !== 1 ? { ttsSpeed: p.ttsSpeed } : {}),
-      ...(p.punchZoom ? { punchZoom: true } : {}),
-      ...(p.templateId ? { templateId: p.templateId } : {}),
-      ...(p.sfxMode ? { sfxMode: p.sfxMode } : {}),
-      ...(p.brollTransition ? { brollTransition: p.brollTransition } : {}),
-      ...(confirmedMeteredMinutes ? { confirmedMeteredMinutes } : {}),
-      voiceProvider: p.voiceEngine,
-      ...(p.voiceEngine === "gemini" ? { geminiVoiceName: resolveGeminiVoiceId(p.geminiVoiceName) } : {}),
-      ...(p.voiceEngine === "gemini" && p.geminiVoiceStyle && p.geminiVoiceStyle !== "neutral" ? { geminiVoiceStyle: p.geminiVoiceStyle } : {}),
-      ...(p.voiceEngine === "elevenlabs" && p.voiceId ? { voiceId: p.voiceId } : {}),
-      ...(p.voiceEngine === "omnivoice" ? { omniVoiceId: p.omniVoiceId } : {}),
-      ...bgmInput,
-      // b-roll source ที่เลือกจริง (storyBgVideos = ผู้กำกับฟุตเทจ 0 เครดิตภาพ · motionThemeId = Motion B-Roll 0 เครดิต · kie-image/auto-mix = Beta, server เช็ค admin ซ้ำ)
-      stockSource: (Array.isArray(p.storyBgVideos) && p.storyBgVideos.length > 0) || hasMotionTheme
-        ? "none"
-        : apiStockSource(p.brollSource),
-      ...(Array.isArray(p.storyBgVideos) && p.storyBgVideos.length > 0 ? {
-        storyBgVideos: p.storyBgVideos,
-        storyVoiceMode: p.storyVoiceMode,
-        ...(Array.isArray(p.storyMomentCaptions) && p.storyMomentCaptions.length > 0
-          ? { storyMomentCaptions: p.storyMomentCaptions }
-          : {}),
-      } : {}),
-      ...(Array.isArray(p.storyOverlays) && p.storyOverlays.length > 0 ? { storyOverlays: p.storyOverlays } : {}),
-      ...(p.dualTikTokExport ? { dualTikTokExport: true } : {}),
-      ...(hasMotionTheme && p.motionThemeId ? { motionThemeId: p.motionThemeId } : {}),
-      ...(hasMotionTheme && p.motionMascot ? { motionMascot: p.motionMascot } : {}),
-      ...(p.styleCommunityWindowOverrides && Object.keys(p.styleCommunityWindowOverrides).length > 0
-        ? { styleCommunityWindowOverrides: p.styleCommunityWindowOverrides }
-        : {}),
-      // อวตาร: โหมด/วินาทีจากขั้นสูง (default bookend 5 วิ — ประหยัด HeyGen)
-      ...(p.useAvatar && p.avatarId
-        ? { avatarMode: p.avatarMode, avatarId: p.avatarId, avatarEngine: p.avatarEngine, avatarIntroSecs: p.avatarIntroSecs, avatarTailSecs: p.avatarTailSecs }
-        : {}),
-      ...(submittedTargetClipCount > 0 ? { targetClipCount: submittedTargetClipCount } : {}),
-      ...(p.brollRegionPreference !== "auto" ? { brollRegionPreference: p.brollRegionPreference } : {}),
-      // ADR 0057: the footage style now comes from the project's pinned Style
-      // Pack, resolved server-side inside the worker. The client no longer has
-      // a style menu, so it submits no legacy style field at all. (The API
-      // still accepts that field for drafts saved before wave 1.)
-      ...(!hasMotionTheme && p.brollSource === "kie-image" ? { imageEngine: "runpod", imageModel: "qwen-image-2512" } : {}),
-      ...(!hasMotionTheme && p.kieModel && p.brollSource === "automix" ? { kieModel: p.kieModel } : {}),
-      ...(!hasMotionTheme && p.brollSource === "automix" ? { autoMixProviders: p.autoMixProviders } : {}),
-      ...(!hasMotionTheme && !p.isAdmin && p.brollSource === "automix" ? { autoMixWeights: PRESET_WEIGHTS[p.mixPreset] } : {}),
-      ...(maxAiImages !== null ? { maxAiImages } : {}),
-      subtitleMode: "sentence",
-      subtitlePosition: "bottom",
+      confirmedMeteredMinutes,
+      reusableAiImages,
     });
     const attempt: OwnedSubmitAttempt = existingAttempt ?? {
       kind: "create",

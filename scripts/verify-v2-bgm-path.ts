@@ -16,7 +16,7 @@ eq("none (null)", buildBgmSelectionInput(null, "system", 0.12), {});
 eq("none (empty)", buildBgmSelectionInput("", "system", 0.12), {});
 eq("volume clamp", buildBgmSelectionInput("calm.mp3", "system", 2), { bgmFile: "/music/calm.mp3", bgmVolume: 1 });
 
-const submitSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Job.ts", "utf8");
+const submitSource = readFileSync("src/app/(dashboard)/video-editor/_v2/create-job-body.ts", "utf8");
 eq("script + upload submit include selected BGM", submitSource.match(/\.\.\.bgmInput/g)?.length, 2);
 
 const step2Source = readFileSync("src/app/(dashboard)/video-editor/_v2/Step2Elements.tsx", "utf8");

@@ -155,10 +155,10 @@ assert(
 );
 const step2Source = readFileSync("src/app/(dashboard)/video-editor/_v2/Step2Elements.tsx", "utf8");
 const receiptSource = readFileSync("src/app/(dashboard)/video-editor/_v2/RenderReceiptDialog.tsx", "utf8");
-const useV2JobSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Job.ts", "utf8");
+const createJobBodySource = readFileSync("src/app/(dashboard)/video-editor/_v2/create-job-body.ts", "utf8");
 assert(step2Source.includes("effectiveManualCutawayPieceCount"), "Step 2 duration-clamps the visible custom count");
 assert(receiptSource.includes("estimatedCutawayPieceCount"), "receipt quotes only visible upload cutaways");
-assert(useV2JobSource.includes("estimatedCutawayPieceCount"), "submission ceiling matches visible upload cutaways");
+assert(createJobBodySource.includes("estimatedCutawayPieceCount"), "submission ceiling matches visible upload cutaways");
 
 // 7) small-window behavior is intentional (product ruling): short clips get fewer cutaways
 {

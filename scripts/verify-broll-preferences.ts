@@ -579,6 +579,7 @@ check(
   // request may carry a style the creator can neither see nor change.
   for (const file of [
     "src/app/(dashboard)/video-editor/_v2/useV2Job.ts",
+    "src/app/(dashboard)/video-editor/_v2/create-job-body.ts",
     "src/app/(dashboard)/video-editor/_v2/BrollWindowInspector.tsx",
     "src/app/(dashboard)/video-editor/_v2/PostPhase.tsx",
     "src/app/(dashboard)/video-editor/_v2/PostPhaseMobile.tsx",
