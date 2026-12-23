@@ -548,15 +548,19 @@ const noAudioLeft = (message?: string): Body => {
   const refusal = aiAudioCeilingRefusal({ allowed: false, remaining: 0, message }, "FREE")!;
   return { error: refusal.code, message: `${refusal.message} — ${refusal.userAction}` };
 };
+const mostWords = "คลอง ถนน ตลาด ทะเล สนาม รถราง ตะวันออก ตะวันตก ทางหลวง สะพาน ลานจอดรถ ตลาด";
+assert.equal(mostWords.replace(/\p{M}/gu, "").length, 72);
 for (const [name, body, line] of [
   ["long-words", noAudioLeft(), "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว"],
   ["longer-words", noAudioLeft("ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว (Free: 15 นาที/30 วัน) — เรนเดอร์วิดีโอที่ทำไว้ หรือรอรอบถัดไป"),
     "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว (Free: 15 นาที/30 วัน)"],
+  // As many letters as may be shown, hardly a mark among them.
+  ["most-words", { error: "plan_feature_required", message: `${mostWords} — ${mostWords}` }, mostWords],
 ] as const) {
-  assert.ok(String(body.message).length >= 170);
+  assert.ok(String(body.message).length >= 145);
   state(name, { jobs: [{ status: 429, body }], netErrors: true }, { button: "สร้างคลิป", cost: line }, async (page) => {
     await press(page);
-    await says(page, "ครบเพดาน");
+    await says(page, line.slice(0, 12));
   }, async (page) => {
     assert.deepEqual(await page.evaluate(() => {
       const line = document.querySelector("#create-cost")!;
@@ -1071,7 +1075,11 @@ check("someone else has signed in by the time the page counts again", async () =
 });
 
 check("no answer: a press, the account and the page data each give up", async () => {
-  const { page, world, close } = await open({ hurry: 60, jobs: [receiptChanged], netErrors: true });
+  const { page, world, close } = await open({ hurry: 15, netErrors: true });
+  world.jobs.push(() => {
+    world.silent = "/api/create-page";
+    return receiptChanged;
+  });
   await ready(page);
   await write(page, "คำที่ต้องอยู่");
   world.silent = "/api/user/me";
@@ -1080,8 +1088,6 @@ check("no answer: a press, the account and the page data each give up", async ()
   assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0, "nothing is sent before the account is known");
   world.silent = undefined;
   await press(page);
-  await until(() => posts(world, "/api/videos/jobs").length === 1);
-  world.silent = "/api/create-page";
   await says(page, "โหลดหน้านี้ไม่สำเร็จ");
   assert.equal(await words(page), "คำที่ต้องอยู่");
   world.silent = undefined;
@@ -1093,7 +1099,7 @@ check("no answer: a press, the account and the page data each give up", async ()
 });
 
 check("the first load gets no answer: the page says so", async () => {
-  const { page, world, close } = await open({ hurry: 20, dataAfter: 60_000, netErrors: true });
+  const { page, world, close } = await open({ hurry: 15, dataAfter: 60_000, netErrors: true });
   await says(page, "โหลดหน้านี้ไม่สำเร็จ");
   world.dataAfter = 0;
   world.silent = "/api/user/me";

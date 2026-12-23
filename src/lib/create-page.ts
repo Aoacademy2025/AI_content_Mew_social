@@ -323,7 +323,7 @@ export type CreateLine = { button: string; press: CreatePress; bold: string; res
 /** What the server said when a clip did not start; empty when no answer came. */
 export type CreateRefusal = { error?: string; message?: string };
 
-/** More letters than this push the button out of the smallest window. */
+/** The line has room for this many letters in every window. */
 const REFUSAL_LETTERS = 72;
 
 /** As much of a server message as has room: whole sentences, else whole words. */
