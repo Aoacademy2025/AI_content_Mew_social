@@ -18,6 +18,9 @@ import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/ba
 import { clampTailHoldMs } from "@/lib/tail-hold";
 
 export type WebPendingEditDraft = {
+  /** The creator's own web edits, not an agent's: no AI-agent banner, and the project's headline,
+   *  logo and music apply. */
+  webOnly?: true;
   captions: V2Caption[];
   originalCaptions: V2Caption[];
   words?: NonNullable<VideoJobPreviewData["words"]>;
@@ -37,6 +40,8 @@ export type WebPendingEditDraft = {
 
 export type WebPendingEdit = {
   revision: number;
+  /** The render these edits were made on. */
+  baseJobId?: string;
   draft: WebPendingEditDraft;
 };
 
@@ -68,9 +73,12 @@ export function normalizeWebPendingEdit(value: unknown): WebPendingEdit | null {
   if (typeof d.cardLen !== "string") return null;
   if (!d.subtitleConfig || typeof d.subtitleConfig !== "object") return null;
   if (!d.captionOverrides || typeof d.captionOverrides !== "object") return null;
+  const baseJobId = (value as { baseJobId?: unknown }).baseJobId;
   return {
     revision,
+    ...(typeof baseJobId === "string" && baseJobId ? { baseJobId } : {}),
     draft: {
+      ...(d.webOnly === true ? { webOnly: true as const } : {}),
       windowEdits: Array.isArray(d.windowEdits) && !("error" in validateWindowEdits(d.windowEdits)) ? validateWindowEdits(d.windowEdits) as WindowEdit[] : [],
       windowMedia: Array.isArray(d.windowMedia) ? d.windowMedia as PendingWindowMedia[] : [],
       requiredWindows: Array.isArray(d.requiredWindows) ? d.requiredWindows as ExternalWindowState[] : [],

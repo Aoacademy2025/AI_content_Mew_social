@@ -110,6 +110,10 @@ export type PendingEditDraft = {
   punchZoom?: boolean;
   /** EP5 #3: transition sound effects mode ("none" | "subtle"). */
   sfxMode?: SfxMode;
+  /** The draft exists only because the creator edited subtitles on the web (ADR 0064 amendment).
+   *  Headline, logo and music then come from the project, never from this draft. Any agent edit
+   *  removes it (`updatePendingEditDraft`). */
+  webOnly?: true;
 };
 
 /** True when the next export must re-render the B-roll/base (window edits, project transition, or punchZoom). */
@@ -228,6 +232,25 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const editor = normalizeEditorExportDraft({ ...input, version: 1 });
   const windowEdits = parseWindowEdits(input.windowEdits);
   if (!editor || !windowEdits) return null;
+  if (input.webOnly === true && windowEdits.length === 0
+    && input.brollTransition === undefined && input.punchZoom === undefined) {
+    // Whatever else is stored is ignored: the project's own headline, logo and music, and the
+    // render's own words and full text, are always newer than a copy of them would be.
+    return {
+      version: 1,
+      rootJobId: input.rootJobId,
+      baseJobId: input.baseJobId,
+      captions: editor.captions,
+      originalCaptions: editor.originalCaptions,
+      cardLen: editor.cardLen,
+      subtitleConfig: editor.subtitleConfig as V2SubConfig,
+      captionOverrides: editor.captionOverrides,
+      tailHoldMs: clampTailHoldMs(editor.tailHoldMs),
+      windowEdits,
+      ...(isSfxMode(input.sfxMode) ? { sfxMode: input.sfxMode } : {}),
+      webOnly: true,
+    };
+  }
   const words = Array.isArray(input.words) ? input.words as PendingEditDraft["words"] : undefined;
   const fullText = typeof input.fullText === "string" ? input.fullText : undefined;
   const headlineHook = input.headlineHook === undefined
@@ -271,6 +294,9 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
  *    the headline and music it applied there, #7 — see `clearPendingEditDraftIfRevision`; the web
  *    autosaves its own values there);
  *  - windowEdits: empty (replacements an export already rendered live in the base itself).
+ *
+ * `webDraft` (a `webOnly` draft of this base) stands in for the export snapshot in every field it
+ * carries: the result is what the web shows, ready for the agent.
  */
 export function seedPendingEditDraft(input: {
   rootJobId: string;
@@ -278,17 +304,19 @@ export function seedPendingEditDraft(input: {
   base: PendingEditBase;
   latestExportSnapshot: EditorExportSnapshot | null;
   projectDraftJson: string | null;
+  webDraft?: PendingEditDraft;
 }): PendingEditDraft {
   const snapshot = input.latestExportSnapshot;
+  const edits = input.webDraft ?? snapshot;
   const preview = input.base.preview;
   const rootInput = (record(parseJson(input.rootInputJson)) ?? {}) as ResolvedMcpSubtitleJobInput;
   const design = resolvedMcpSubtitleDesignFromInput(rootInput);
-  const captions = (snapshot?.captions ?? preview.captions).map((caption) => ({ ...caption }));
-  const originalCaptions = (snapshot?.originalCaptions ?? preview.captions).map((caption) => ({ ...caption }));
+  const captions = (edits?.captions ?? preview.captions).map((caption) => ({ ...caption }));
+  const originalCaptions = (edits?.originalCaptions ?? preview.captions).map((caption) => ({ ...caption }));
   const words = snapshot?.preview.words ?? preview.words;
   const fullText = snapshot?.preview.fullText ?? preview.fullText;
   const projectDraft = record(parseJson(input.projectDraftJson)) ?? {};
-  const subtitleConfig = (snapshot?.subtitleConfig as V2SubConfig | undefined) ?? { ...design.design };
+  const subtitleConfig = (edits?.subtitleConfig as V2SubConfig | undefined) ?? { ...design.design };
   const totalDurationMs = draftDurationMs(preview, captions);
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
@@ -315,14 +343,16 @@ export function seedPendingEditDraft(input: {
     originalCaptions,
     ...(Array.isArray(words) ? { words } : {}),
     ...(typeof fullText === "string" ? { fullText } : {}),
-    cardLen: snapshot?.cardLen ?? design.cardLen,
+    cardLen: edits?.cardLen ?? design.cardLen,
     subtitleConfig,
-    captionOverrides: snapshot?.captionOverrides ?? {},
+    captionOverrides: edits?.captionOverrides ?? {},
     ...(headlineHook ? { headlineHook } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
-    tailHoldMs: clampTailHoldMs(snapshot?.tailHoldMs),
+    tailHoldMs: clampTailHoldMs(edits?.tailHoldMs),
     windowEdits: [],
+    ...(input.webDraft?.sfxMode ? { sfxMode: input.webDraft.sfxMode } : {}),
+    ...(input.webDraft ? { webOnly: true as const } : {}),
   };
 }
 
@@ -370,6 +400,10 @@ async function resolveProjectAndBase(
 /**
  * Owner-scoped load of the draft for a held root's project. The base is the project's current
  * `activeJobId` (G9), which must be a finished render of this project with a preview.
+ *
+ * A `webOnly` draft counts whenever it is for the current base, whatever root it was saved under:
+ * a base the web re-rendered carries no link to the Held Preview, and an agent that did not see
+ * the creator's saved subtitles would write over them. For another base it is not a live draft.
  */
 export async function loadPendingEditState(
   userId: string,
@@ -380,7 +414,8 @@ export async function loadPendingEditState(
   const { project, base } = resolved;
 
   const stored = parsePendingEditDraft(project.pendingEditJson);
-  if (stored && stored.rootJobId === root.id) {
+  const webDraft = stored?.webOnly && stored.baseJobId === base.id ? stored : undefined;
+  if (stored && !stored.webOnly && stored.rootJobId === root.id) {
     return { ok: true, state: { projectId: project.id, revision: project.pendingEditRevision, draft: stored, stored: true, base } };
   }
   const draft = seedPendingEditDraft({
@@ -389,8 +424,9 @@ export async function loadPendingEditState(
     base,
     latestExportSnapshot: await latestExportSnapshot(userId, project.id),
     projectDraftJson: project.draftJson,
+    webDraft,
   });
-  return { ok: true, state: { projectId: project.id, revision: project.pendingEditRevision, draft, stored: false, base } };
+  return { ok: true, state: { projectId: project.id, revision: project.pendingEditRevision, draft, stored: Boolean(webDraft), base } };
 }
 
 /**
@@ -447,6 +483,7 @@ export async function savePendingEditDraft(
 /**
  * Load → mutate → CAS save, retried once on a lost CAS (G10). A second loss returns
  * `stale_revision`; a mutation refusal is returned unchanged and writes nothing.
+ * Every caller is an agent edit, so the saved draft is never `webOnly`.
  */
 export async function updatePendingEditDraft(
   userId: string,
@@ -459,6 +496,7 @@ export async function updatePendingEditDraft(
     const { state } = loaded;
     const mutation = mutate(structuredClone(state.draft), state);
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
+    delete mutation.draft.webOnly;
     if (await savePendingEditDraft(userId, state.projectId, state.revision, mutation.draft)) {
       return { ok: true, state: { ...state, revision: state.revision + 1, draft: mutation.draft, stored: true } };
     }
@@ -680,7 +718,11 @@ export function toEditorSnapshotDraft(draft: PendingEditDraft): EditorExportDraf
 /** Shared client-safe caption/style projection. Async owner-resolved media is added below. */
 export type PendingEditForWeb = {
   revision: number;
+  /** The render these edits were made on. */
+  baseJobId: string;
   draft: {
+    /** Saved by the creator on the web, not by an agent (no AI-agent banner). */
+    webOnly?: true;
     captions: V2Caption[];
     originalCaptions: V2Caption[];
     words?: NonNullable<VideoJobPreviewData["words"]>;
@@ -710,7 +752,9 @@ export function pendingEditForWeb(project: {
   if (!draft || draft.baseJobId !== project.activeJobId) return null;
   return {
     revision: project.pendingEditRevision,
+    baseJobId: draft.baseJobId,
     draft: {
+      ...(draft.webOnly ? { webOnly: true as const } : {}),
       captions: draft.captions,
       originalCaptions: draft.originalCaptions,
       ...(draft.words ? { words: draft.words } : {}),

@@ -385,6 +385,9 @@ export async function enqueueBrollRerender(input: {
     if ((pending?.windowEdits.length || input.expectedPendingRevision !== undefined)
       && project?.pendingEditRevision !== input.expectedPendingRevision) return refuse(409, "stale_revision", STALE_PENDING_REVISION_MESSAGE);
     if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
+    // Subtitles the creator saved on the web follow the project to the new base even when this
+    // page never loaded them (saved on another device since it opened).
+    else if (pending?.webOnly && pending.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;
   }
   if (await inflightCapReached(user.id)) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
 
