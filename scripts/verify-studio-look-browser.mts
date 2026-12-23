@@ -265,6 +265,8 @@ try {
     await page.focus(".pk-me");
     await page.keyboard.press("Enter");
     await page.waitForSelector(".pk-menu");
+    // The minutes come with their own request, which a busy computer answers after the menu is open.
+    await page.waitForFunction(() => document.querySelector(".pk-menu")?.textContent?.includes("เหลือ 88 นาที"), { timeout: 5_000 });
     const menu = await page.$eval(".pk-menu", (node) => (node as HTMLElement).innerText);
     for (const words of ["เหลือ 88 นาที", "แพ็กเกจ PRO", "แพ็กเกจและราคา", "ตั้งค่า", "วิธีใช้งาน", "อัปเดต", "ใหม่ 2", "AI Studio", "แอดมิน", "ติดต่อทีมช่วยเหลือ", "Affiliate", "กลับไปหน้าตาเดิม", "ออกจากระบบ"]) {
       assert.ok(menu.includes(words), `profile menu says ${words}`);
