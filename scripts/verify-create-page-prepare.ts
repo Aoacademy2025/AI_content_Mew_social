@@ -242,6 +242,20 @@ async function main() {
     say("PASS a draft without autoMixProviders asks for the same nine sources");
   }
 
+  // -- 3b. The team always gets the recommended mix, whatever the style says -----------------------
+  {
+    const { PRESET_WEIGHTS } = await import("../src/app/(dashboard)/video-editor/_v2/mix-presets");
+    state.stylesHaveHeavyMix = true;
+    for (const [kind, weights] of [["team", PRESET_WEIGHTS.recommended], ["paid", PRESET_WEIGHTS.full]] as const) {
+      const { tile, shown, project, input } = await press(await makeAccount(kind), "unboxing", LONG_SCRIPT);
+      assert.equal(project.draft.mixPreset, "full", kind);
+      assert.equal(shown.aiImages, input.maxAiImages, `${kind}: AI pictures shown and AI pictures in the job`);
+      assert.deepEqual(tile.pictures.weights, weights, kind);
+    }
+    state.stylesHaveHeavyMix = false;
+    say("PASS the page counts the mix of a team account as the job does");
+  }
+
   // -- 4. AI pictures: only for who can have them --------------------------------------------------
   {
     const refusals: [string, AccountKind, AccountOptions, string, CreateAdjust, string][] = [

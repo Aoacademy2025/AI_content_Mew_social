@@ -208,7 +208,7 @@ const EXAMPLE_STYLES: ReadonlySet<string> = new Set(Object.values(CREATE_EXAMPLE
 const missingStylesLogged = new Set<string>();
 
 /** What the page shows of each example style: read from the style, never from a list in the code. */
-async function readExampleStyles(slugs: string[], { viewer, channel, now }: Rights) {
+async function readExampleStyles(slugs: string[], { viewer, channel, now, mixIsAlwaysRecommended }: Rights) {
   await ensureFoundingStyleCommunitySeeded(prisma, now);
   const rows = await prisma.styleCommunityItem.findMany({
     where: { slug: { in: slugs }, status: "published" },
@@ -223,7 +223,7 @@ async function readExampleStyles(slugs: string[], { viewer, channel, now }: Righ
       brandChannelDefaults: channel.channelDefaults,
     });
     styles.set(row.slug, {
-      pictures: picturesOf(applied, false),
+      pictures: picturesOf(applied, mixIsAlwaysRecommended),
       pictureCount: null,
       voiceSpeed: storedVoiceSpeed(styleVoiceSpeed(applied.ttsSpeed, channel.channelDefaults.ttsSpeed)),
       open: evaluateStyleCommunityItemAccess({

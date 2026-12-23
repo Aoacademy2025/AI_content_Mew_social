@@ -56,7 +56,7 @@ export async function startCreatePageHarness(name: string) {
   globalThis.fetch = async () => { throw new Error("this check must not use the network"); };
   execSync("npx prisma db push --skip-generate", { stdio: "ignore", env: process.env });
 
-  const state = { actingUserId: null as string | null, everyoneSeesNewLook: true };
+  const state = { actingUserId: null as string | null, everyoneSeesNewLook: true, stylesHaveHeavyMix: false };
   const standIn = (file: string, exports: object) => {
     const id = require.resolve(file);
     require.cache[id] = { id, filename: id, loaded: true, exports } as never;
@@ -71,6 +71,15 @@ export async function startCreatePageHarness(name: string) {
   const realLook = require("../src/lib/studio-look.server") as typeof import("../src/lib/studio-look.server");
   standIn("../src/lib/studio-look.server", {
     canSeeNewLook: (user: Pick<User, "id" | "email">) => state.everyoneSeesNewLook || realLook.canSeeNewLook(user),
+  });
+  // No style asks for the heavy mix today. A check can say that every style with a mix does.
+  const realContract = require("../src/lib/style-community-contract") as typeof import("../src/lib/style-community-contract");
+  standIn("../src/lib/style-community-contract", {
+    ...realContract,
+    resolveAppliedClipStyleProjectDefaults: (input: Parameters<typeof realContract.resolveAppliedClipStyleProjectDefaults>[0]) => {
+      const defaults = realContract.resolveAppliedClipStyleProjectDefaults(input);
+      return state.stylesHaveHeavyMix && defaults.mixPreset === "recommended" ? { ...defaults, mixPreset: "full" } : defaults;
+    },
   });
 
   const { prisma } = await import("../src/lib/prisma");
