@@ -20,7 +20,7 @@ import {
 } from "@/lib/create-page";
 import { GEMINI_VOICES } from "@/lib/gemini-voices";
 import { QUOTA_PRICING_HREF } from "@/lib/quota-error";
-import { fetchMe, type MeData } from "@/lib/use-me";
+import type { MeData } from "@/lib/use-me";
 import { cn } from "@/lib/utils";
 import { afterStart } from "./after-start";
 import { ClipPile, ClipRow, Ground } from "./clips";
@@ -30,8 +30,10 @@ import { CreditQuestion } from "./credit-question";
 import { GrantStrip } from "./grant-strip";
 import { HEADLINE_WORD, HEADLINE_WORD_VIEW_BOX } from "./headline-word";
 import { GoButton, KitIcon, Lettering } from "./kit";
-import { fitInputs, keepAttempt, keepInputs, NO_INPUTS, readAttempt, readInputs, type CreateInputs } from "./remembered";
-import { newAttempt, startClip, startedClip, type Attempt, type ClipRequest } from "./start-clip";
+import {
+  fitInputs, forgetInputs, keepAttempt, keepInputs, NO_INPUTS, readAttempt, readInputs, requestOf, withTile, type CreateInputs,
+} from "./remembered";
+import { ANSWER_WAIT_MS, newAttempt, readAccount, startClip, startedClip, type Attempt, type StartResult } from "./start-clip";
 import { Box, TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 
@@ -41,17 +43,15 @@ const drawnWord = { __html: HEADLINE_WORD };
 
 async function readPageData(from: string | null): Promise<CreatePageData | null> {
   try {
-    const response = await authenticatedFetch(`/api/create-page${from ? `?from=${encodeURIComponent(from)}` : ""}`, { cache: "no-store" });
+    const response = await authenticatedFetch(`/api/create-page${from ? `?from=${encodeURIComponent(from)}` : ""}`, {
+      cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS),
+    });
     if (!response.ok) return null;
     const data = await response.json() as CreatePageData;
     return data.tiles.length ? data : null;
   } catch {
     return null;
   }
-}
-
-function requestOf(inputs: CreateInputs, tile: CreateTileData): ClipRequest {
-  return { tileId: tile.id, script: inputs.script, scriptFromAi: inputs.scriptFromAi, voice: inputs.voice, adjust: inputs.adjust };
 }
 
 function voiceOf(inputs: CreateInputs, tile: CreateTileData | null, data: CreatePageData | null): CreateVoice | null {
@@ -151,6 +151,10 @@ export default function CreatePage() {
   const opened = useRef(false);
   const engaged = useRef(false);
   const attempt = useRef<Attempt | null>(null);
+  /** Whose page this is, as soon as that is known. */
+  const owner = useRef<string | null>(null);
+  /** The last thing the person changed: a load that comes after it does not put older inputs in its place. */
+  const changed = useRef<CreateInputs | null>(null);
   /** Set at once by a press: a second one can come before the page is drawn again. */
   const busy = useRef(false);
   /** How often in a row the server counted other minutes than this page. */
@@ -172,13 +176,13 @@ export default function CreatePage() {
 
   // ── The clip that has started ────────────────────────────────────────────
 
-  const open = useCallback((account: MeData, clip: { jobId: string; projectId: string | null; notices: string[] }) => {
-    if (account.id) {
-      keepInputs(account.id, null);
-      keepAttempt(account.id, null);
+  const open = useCallback((attemptId: string, clip: Extract<StartResult, { kind: "started" }>) => {
+    if (owner.current) {
+      if (clip.request) forgetInputs(owner.current, clip.request);
+      keepAttempt(owner.current, attemptId, null, alive.current);
     }
-    attempt.current = newAttempt();
     if (!alive.current) return;
+    attempt.current = newAttempt();
     setPressed(true);
     clip.notices.forEach((notice) => toast(notice));
     router.push(afterStart(clip));
@@ -186,27 +190,41 @@ export default function CreatePage() {
 
   // ── What the page needs ──────────────────────────────────────────────────
 
-  const load = useCallback(async () => {
+  /** `again`: the page is counted anew, so the account is asked for anew as well. */
+  const load = useCallback(async (again: boolean) => {
     const from = new URLSearchParams(window.location.search).get("from");
-    const [account, answer] = await Promise.all([fetchMe(), readPageData(from)]);
+    const [account, answer] = await Promise.all([readAccount(again), readPageData(from)]);
     if (!alive.current) return;
-    setMe(account);
+    if (account?.id) {
+      // Someone else has signed in: this page is loaded again as theirs.
+      if (owner.current && account.id !== owner.current) return window.location.reload();
+      owner.current = account.id;
+      setMe(account);
+    }
     setData(answer);
     setLoadFailed(!answer);
     const firstTime = !opened.current;
+    const back = firstTime ? answer?.resume : null;
     const kept = firstTime && account?.id ? readInputs(account.id) : null;
+    let earlier = kept;
+    if (back) {
+      earlier = {
+        ...NO_INPUTS,
+        tileId: back.tileId,
+        script: back.script,
+        ownWords: back.script !== answer?.tiles.find((candidate) => candidate.id === back.tileId)?.script,
+      };
+    }
+    if (firstTime && changed.current) {
+      earlier = { ...changed.current, tileId: changed.current.tileId ?? earlier?.tileId ?? null };
+      if (account?.id) keepInputs(account.id, earlier);
+    }
     if (!answer) {
-      if (kept) setInputs(kept);
+      if (earlier) setInputs(earlier);
       return;
     }
     opened.current = true;
-    const back = firstTime ? answer.resume : null;
-    setInputs((now) => fitInputs(back ? {
-      ...NO_INPUTS,
-      tileId: back.tileId,
-      script: back.script,
-      ownWords: back.script !== answer.tiles.find((candidate) => candidate.id === back.tileId)?.script,
-    } : kept ?? now, answer));
+    setInputs((now) => fitInputs(earlier ?? now, answer));
     if (!firstTime) return;
     if (from) {
       // From now on what the person changes here wins, also after a reload.
@@ -223,15 +241,15 @@ export default function CreatePage() {
     });
     const unanswered = !back && account?.id ? readAttempt(account.id) : null;
     attempt.current = unanswered ?? newAttempt(back?.projectId);
-    if (account && unanswered) {
+    if (unanswered) {
       const clip = await startedClip(unanswered);
-      if (clip?.kind === "started" && attempt.current.id === unanswered.id) open(account, clip);
+      if (clip?.kind === "started" && attempt.current.id === unanswered.id) open(unanswered.id, clip);
     }
   }, [open]);
 
   useEffect(() => {
     alive.current = true;
-    void load();
+    void load(false);
     return () => { alive.current = false; };
   }, [load]);
 
@@ -246,6 +264,7 @@ export default function CreatePage() {
   function change(what: string, part: Partial<CreateInputs>): CreateInputs {
     engage(what);
     const next = { ...inputs, ...part };
+    changed.current = next;
     setInputs(next);
     setRefusal(null);
     setPressedEmpty(false);
@@ -258,7 +277,7 @@ export default function CreatePage() {
     touched.current = from;
     setFirst(false);
     const next = data?.tiles.find((candidate) => candidate.id === id);
-    change("tile", { tileId: id, ...(inputs.ownWords ? {} : { script: next?.script ?? "" }) });
+    if (next) change("tile", withTile(inputs, next));
   }
 
   function openSheet(sheet: Sheet) {
@@ -282,9 +301,13 @@ export default function CreatePage() {
 
   // ── The press ────────────────────────────────────────────────────────────
 
-  async function start(request: ClipRequest, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
-    if (!data || !attempt.current || busy.current) return;
+  async function start(next: CreateInputs, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
+    if (!data || !tile || !attempt.current || busy.current) return;
     busy.current = true;
+    const { id } = attempt.current;
+    const request = requestOf(next, tile.id);
+    // The clip that starts takes these with it, and only these (see `forgetInputs`).
+    if (me?.id) keepInputs(me.id, next);
     setQuestion(null);
     setRefusal(null);
     setPressed(true);
@@ -299,17 +322,17 @@ export default function CreatePage() {
     });
     const result = await startClip({
       attempt: attempt.current,
-      accountId: me?.id ?? null,
+      accountId: owner.current,
       request,
       data,
       agreed,
       keep: (now) => {
         attempt.current = now;
-        if (me?.id) keepAttempt(me.id, now);
+        if (owner.current) keepAttempt(owner.current, id, now, alive.current);
       },
       learn: (numbers) => setData((now) => now && withNumbers(now, numbers)),
     });
-    if (result.kind === "started") return open(me ?? {}, result);
+    if (result.kind === "started") return open(id, result);
     if (!alive.current) return;
     if (result.kind === "other_account") return window.location.reload();
     if (result.kind === "costs_more") {
@@ -321,7 +344,7 @@ export default function CreatePage() {
     if (result.refusal.error === "render_receipt_changed") {
       // Load, count again, ask for one more press. The same answer again is a clip that does not start.
       countChanged.current += 1;
-      await load();
+      await load(true);
       if (countChanged.current > 1) setRefusal({});
     } else {
       countChanged.current = 0;
@@ -334,13 +357,12 @@ export default function CreatePage() {
   /** Straight on, or first the question when the clip spends credits. */
   function startOrAsk(next: CreateInputs) {
     if (!data || !tile) return;
-    const request = requestOf(next, tile);
-    // The same request once more: it was agreed to before it was sent the first time.
+    // The same request once more: what it may cost was agreed to before it was sent the first time.
     const { sent } = attempt.current ?? {};
-    if (sent?.request === JSON.stringify(request)) return void start(request, { minutes: 0, credits: sent.credits }, null);
+    if (sent?.request === JSON.stringify(requestOf(next, tile.id))) return void start(next, { minutes: 0, credits: sent.credits }, null);
     const count = createReceipt({ data, tile, script: next.script, adjust: next.adjust });
     if (data.credits && count.receipt.totalEstimatedCredits > 0) return setQuestion(count);
-    void start(request, { minutes: count.receipt.estMinutes, credits: count.receipt.totalEstimatedCredits }, count);
+    void start(next, { minutes: count.receipt.estMinutes, credits: count.receipt.totalEstimatedCredits }, count);
   }
 
   function press() {
@@ -352,7 +374,7 @@ export default function CreatePage() {
     }
     if (line.press === "reload") {
       setLoadFailed(false);
-      void load();
+      void load(true);
     }
   }
 
@@ -431,8 +453,9 @@ export default function CreatePage() {
               <div className="cr-go" ref={goPlace}>
                 <GoButton
                   aria-describedby="create-cost"
-                  disabled={line.press === "wait" && !pressed}
-                  aria-disabled={pressed || undefined}
+                  // While the page loads the button only says that it does not work yet: a real `disabled` drops the focus.
+                  disabled={line.press === "wait" && state !== "loading" && !pressed}
+                  aria-disabled={pressed || state === "loading" || undefined}
                   data-pressed={pressed || undefined}
                   icon={line.press === "plans" ? "plus" : undefined}
                   onClick={press}
@@ -440,7 +463,11 @@ export default function CreatePage() {
                   {line.button}
                 </GoButton>
               </div>
-              <p className="cr-cost pk-pp" id="create-cost" aria-live="polite"><b>{whole(line.bold)}</b>{line.rest && <> <span>{whole(line.rest)}</span></>}</p>
+              <p className="cr-cost pk-pp" id="create-cost" aria-live="polite">
+                <b aria-hidden={line.full ? true : undefined}>{whole(line.bold)}</b>
+                {line.rest && <> <span>{whole(line.rest)}</span></>}
+                {line.full && <span className="sr-only">{line.full}</span>}
+              </p>
             </div>
           </div>
         </div>
@@ -452,10 +479,10 @@ export default function CreatePage() {
         <CreditQuestion
           count={question}
           balance={data.credits.left}
-          onAgree={() => void start(requestOf(inputs, tile), { minutes: question.receipt.estMinutes, credits: question.receipt.totalEstimatedCredits }, question)}
+          onAgree={() => void start(inputs, { minutes: question.receipt.estMinutes, credits: question.receipt.totalEstimatedCredits }, question)}
           onStock={() => {
             setQuestion(null);
-            startOrAsk(change("pictures", { adjust: { ...inputs.adjust, pictures: "stock" } }));
+            startOrAsk(change("pictures", { adjust: { ...inputs.adjust, pictures: "stock" }, stockForTile: true }));
           }}
           onPlans={() => router.push("/pricing")}
           onBack={() => setQuestion(null)}

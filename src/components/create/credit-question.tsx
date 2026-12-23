@@ -54,9 +54,8 @@ export function CreditQuestion({ count, balance, onAgree, onStock, onPlans, onBa
           {enough && estCredits > 0 && overflowCredits === 0 && (
             <button type="button" className="pk-lk" onClick={onStock}>ใช้ภาพสต็อกแทน ไม่ใช้เครดิต</button>
           )}
-          {!enough && stockHelps
-            ? <button type="button" className="pk-lk" onClick={onPlans}>ดูแพ็กเกจ</button>
-            : <button type="button" className="pk-lk" onClick={onBack}>กลับไปแก้</button>}
+          {!enough && stockHelps && <button type="button" className="pk-lk" onClick={onPlans}>ดูแพ็กเกจ</button>}
+          <button type="button" className="pk-lk" onClick={onBack}>กลับไปแก้</button>
         </div>
       </div>
     </dialog>

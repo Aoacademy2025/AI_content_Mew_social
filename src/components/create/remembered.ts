@@ -9,15 +9,21 @@ import {
   CREATE_TRANSITION_CHOICES,
   type CreateAdjust,
   type CreatePageData,
+  type CreateTileData,
 } from "@/lib/create-page";
 import { GEMINI_VOICES } from "@/lib/gemini-voices";
 import type { Attempt, ClipRequest } from "./start-clip";
 
-/** `ownWords`: the script is the person's, so another example does not change it. */
-export type CreateInputs = Omit<ClipRequest, "tileId"> & { tileId: ClipRequest["tileId"] | null; ownWords: boolean };
+export type CreateInputs = Omit<ClipRequest, "tileId"> & {
+  tileId: ClipRequest["tileId"] | null;
+  /** The script is the person's, so another example does not change it. */
+  ownWords: boolean;
+  /** The stock pictures in `adjust` were taken in the credits question: they are for this example only. */
+  stockForTile: boolean;
+};
 
 export const NO_INPUTS: CreateInputs = {
-  tileId: null, script: "", ownWords: false, scriptFromAi: false, voice: null, adjust: {},
+  tileId: null, script: "", ownWords: false, scriptFromAi: false, voice: null, adjust: {}, stockForTile: false,
 };
 
 const inputsKey = (accountId: string) => `create-page:${accountId}`;
@@ -42,6 +48,7 @@ function write(storage: "localStorage" | "sessionStorage", key: string, value: o
   }
 }
 
+/** Always in the same order, so the same choices are the same JSON. */
 function readAdjust(value: unknown): CreateAdjust {
   if (!value || typeof value !== "object") return {};
   const { pictures, pictureCount, music, voiceSpeed, transition } = value as Record<string, unknown>;
@@ -68,11 +75,30 @@ export function readInputs(accountId: string): CreateInputs | null {
     scriptFromAi: kept.scriptFromAi === true,
     voice: kept.voice === "account" || GEMINI_VOICES.some((voice) => voice.id === kept.voice) ? kept.voice as string : null,
     adjust: readAdjust(kept.adjust),
+    stockForTile: kept.stockForTile === true,
   };
 }
 
-export function keepInputs(accountId: string, inputs: CreateInputs | null) {
+export function keepInputs(accountId: string, inputs: CreateInputs) {
   write("localStorage", inputsKey(accountId), inputs);
+}
+
+export function requestOf(inputs: CreateInputs, tileId: ClipRequest["tileId"]): ClipRequest {
+  return { tileId, script: inputs.script, scriptFromAi: inputs.scriptFromAi, voice: inputs.voice, adjust: readAdjust(inputs.adjust) };
+}
+
+/** The clip of this request has started. What the person wrote after it is for the next clip and stays. */
+export function forgetInputs(accountId: string, request: string) {
+  const kept = readInputs(accountId);
+  if (kept?.tileId && JSON.stringify(requestOf(kept, kept.tileId)) === request) write("localStorage", inputsKey(accountId), null);
+}
+
+/** Another example brings its words, unless the person has their own, and its own pictures. */
+export function withTile(inputs: CreateInputs, tile: CreateTileData): CreateInputs {
+  const next = { ...inputs, tileId: tile.id, script: inputs.ownWords ? inputs.script : tile.script };
+  return inputs.stockForTile && tile.id !== inputs.tileId
+    ? { ...next, stockForTile: false, adjust: { ...inputs.adjust, pictures: undefined } }
+    : next;
 }
 
 /** The inputs that fit this account today: a clip that is there and open, words, and pictures it may use. */
@@ -80,13 +106,11 @@ export function fitInputs(inputs: CreateInputs, data: CreatePageData): CreateInp
   const tile = data.tiles.find((candidate) => candidate.id === inputs.tileId && !candidate.locked)
     ?? data.tiles.find((candidate) => candidate.id === data.selectedId)
     ?? data.tiles[0];
-  const { pictures, ...others } = inputs.adjust;
-  return {
-    ...inputs,
-    tileId: tile.id,
-    script: inputs.ownWords ? inputs.script : tile.script,
-    adjust: pictures && pictures !== "stock" && !canUseAiImages(data.aiImages) ? others : inputs.adjust,
-  };
+  const fitted = withTile(inputs, tile);
+  const { pictures } = fitted.adjust;
+  return pictures && pictures !== "stock" && !canUseAiImages(data.aiImages)
+    ? { ...fitted, adjust: { ...fitted.adjust, pictures: undefined } }
+    : fitted;
 }
 
 /** Only an attempt that may have started a clip is worth keeping over a reload. */
@@ -94,14 +118,19 @@ export function readAttempt(accountId: string): Attempt | null {
   const kept = read("sessionStorage", attemptKey(accountId));
   if (!kept || typeof kept.id !== "string" || typeof kept.unansweredProjectId !== "string") return null;
   const sent = kept.sent as Attempt["sent"];
+  const whole = sent && typeof sent.body === "string" && typeof sent.request === "string" && typeof sent.projectId === "string"
+    && typeof sent.credits === "number" && sent.facts?.pictures?.weights;
   return {
     id: kept.id,
     projectId: typeof kept.projectId === "string" ? kept.projectId : null,
-    sent: sent && typeof sent.body === "string" && typeof sent.request === "string" && typeof sent.projectId === "string" ? sent : null,
+    sent: whole ? sent : null,
     unansweredProjectId: kept.unansweredProjectId,
   };
 }
 
-export function keepAttempt(accountId: string, attempt: Attempt | null) {
+/** `id` is the attempt this is about. A page that was left (`living` false) keeps off the attempt of the page after it. */
+export function keepAttempt(accountId: string, id: string, attempt: Attempt | null, living: boolean) {
+  const stored = living ? null : read("sessionStorage", attemptKey(accountId));
+  if (stored && stored.id !== id) return;
   write("sessionStorage", attemptKey(accountId), attempt?.unansweredProjectId ? attempt : null);
 }

@@ -23,8 +23,13 @@ interface DashboardLayoutProps {
 
 function browserStorage() {
   if (typeof window === "undefined") return null;
-  const storage = window.localStorage;
-  return storage && typeof storage.getItem === "function" ? storage : null;
+  try {
+    const storage = window.localStorage;
+    return storage && typeof storage.getItem === "function" ? storage : null;
+  } catch {
+    // A browser that keeps nothing refuses the name itself.
+    return null;
+  }
 }
 
 export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {

@@ -1,7 +1,8 @@
 /**
  * The Create page in a real browser, from fixed answers: every state, every window size, the press and its two
  * dangers (one clip however often it is pressed), and nothing of it for a person on the old look.
- * Run: npm run verify:create-browser   (CREATE_SHOTS=<dir> says where the pictures of the states go)
+ * Run: npm run verify:create-browser   (CREATE_SHOTS=<dir> says where the pictures of the states go, CREATE_ONLY=<words>
+ * runs some of the checks, CREATE_SLOW=<times> slows the browser down)
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -15,10 +16,13 @@ import {
   CREATE_LAST_TILE,
   CREATE_PICTURES,
   createReceipt,
+  withNumbers,
   type CreateExampleTile,
+  type CreateNumbers,
   type CreatePageData,
   type CreateTileData,
 } from "../src/lib/create-page";
+import { aiAudioCeilingRefusal } from "../src/lib/render-plan-preflight";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
 
 const shots = process.env.CREATE_SHOTS || path.join(tmpdir(), "create-page-shots");
@@ -90,16 +94,21 @@ type Body = Record<string, unknown>;
 type Answer = { status?: number; body: unknown } | "cut";
 /** One browser's own server: what it answers, what it was asked, and the clips it has started. */
 type World = {
-  me: Body;
+  /** null = the server cannot say who is signed in. */
+  me: Body | null;
   data: CreatePageData | null | ((from: string | null) => CreatePageData);
   /** Waits this long before it answers the page data. */
   dataAfter?: number;
   scriptAfter?: number;
+  /** What has changed on the server since the page was read: another tab used minutes or credits. */
+  numbers?: Partial<CreateNumbers>;
+  /** Requests to this path get no answer, and the connection stays open. */
+  silent?: string;
   draft: (request: Body) => Body;
   /** What happens to the job requests, one after the other; after that they are accepted. */
-  jobs: ("accept" | "accept and cut" | "late" | "hold" | { status: number; body: Body })[];
+  jobs: ("accept" | "accept and cut" | "late" | "hold" | { status: number; body: Body } | ((raw: string) => Exclude<Answer, "cut">))[];
   /** The same for `prepare`. */
-  prepares: ("answer" | "late")[];
+  prepares: ("answer" | "late" | "hold" | { status: number; body: Body })[];
   log: { method: string; path: string; body: Body | null }[];
   assets: string[];
   /** The words each project holds. */
@@ -125,25 +134,35 @@ function startJob(world: World, raw: string): Exclude<Answer, "cut"> {
   return { body: { jobId: world.started.get(key)!.id, status: "queued" } };
 }
 
+function dataOf(world: World, from: string | null): CreatePageData {
+  const data = typeof world.data === "function" ? world.data(from) : world.data ?? trial;
+  return world.numbers ? withNumbers(data, { ...data, ...world.numbers }) : data;
+}
+
 function prepareClip(world: World, request: Body): Exclude<Answer, "cut"> {
   const job = world.started.get(`create-${request.attemptId}`);
-  if (request.lookupOnly) return { body: { jobId: job?.id ?? null } };
-  if (job) return { body: { projectId: (JSON.parse(job.body) as Body).projectId, jobId: job.id } };
+  const { minutes, credits, aiImages } = dataOf(world, null);
+  const numbers = { minutes, credits, aiImages };
+  if (job) return { body: { projectId: (JSON.parse(job.body) as Body).projectId, jobId: job.id, ...numbers } };
+  if (request.lookupOnly) return { body: { projectId: null, jobId: null, ...numbers } };
   const projectId = String(request.projectId ?? `project-${world.projects.size + 1}`);
   world.projects.set(projectId, request.script);
-  return { body: { projectId, draft: world.draft(request), notices: [], hasPersistedVisualPin: false } };
+  return { body: { projectId, draft: world.draft(request), notices: [], hasPersistedVisualPin: false, ...numbers } };
 }
 
 async function answer(world: World, pathname: string, url: URL, raw: string): Promise<Answer | null> {
-  if (pathname === "/api/user/me") return { body: world.me };
+  if (pathname === world.silent) await new Promise(() => {});
+  if (pathname === "/api/user/me") return world.me ? { body: world.me } : { status: 500, body: { error: "internal" } };
   if (pathname === "/api/create-page") {
     if (world.dataAfter) await new Promise((resolve) => setTimeout(resolve, world.dataAfter));
-    const { data } = world;
-    return data ? { body: typeof data === "function" ? data(url.searchParams.get("from")) : data } : { status: 500, body: { error: "internal" } };
+    return world.data ? { body: dataOf(world, url.searchParams.get("from")) } : { status: 500, body: { error: "internal" } };
   }
   if (pathname === "/api/create-page/prepare") {
     const request = JSON.parse(raw) as Body;
-    if (request.lookupOnly || world.prepares.shift() !== "late") return prepareClip(world, request);
+    const plan = request.lookupOnly ? "answer" : world.prepares.shift() ?? "answer";
+    if (typeof plan === "object") return plan;
+    if (plan === "hold") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
+    if (plan !== "late") return prepareClip(world, request);
     world.onTheWay.push(() => prepareClip(world, request));
     return "cut";
   }
@@ -155,6 +174,7 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     }
     if (plan === "hold") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
     if (typeof plan === "object") return plan;
+    if (typeof plan === "function") return plan(raw);
     const result = startJob(world, raw);
     return plan === "accept and cut" ? "cut" : result;
   }
@@ -223,7 +243,7 @@ function draftOf(data: CreatePageData | null) {
   };
 }
 
-type Options = Partial<Pick<World, "me" | "data" | "dataAfter" | "scriptAfter" | "draft" | "jobs" | "prepares">> & {
+type Options = Partial<Pick<World, "me" | "data" | "dataAfter" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers">> & {
   width?: number;
   height?: number;
   query?: string;
@@ -232,6 +252,10 @@ type Options = Partial<Pick<World, "me" | "data" | "dataAfter" | "scriptAfter" |
   still?: boolean;
   saveData?: boolean;
   costLine?: { bold: string; rest: string };
+  /** The time limits of the page are this many times shorter. */
+  hurry?: number;
+  /** This browser refuses to keep anything. */
+  noStorage?: boolean;
   /** The server refuses or drops a request on purpose: the browser writes that down as an error. */
   netErrors?: boolean;
 };
@@ -262,8 +286,15 @@ async function open(options: Options = {}) {
   if (options.still) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   // tsx wraps named functions in a helper the page does not have.
   await page.evaluateOnNewDocument("globalThis.__name = (fn) => fn");
-  await page.evaluateOnNewDocument((remembered, saveData, costLine) => {
-    if (remembered) localStorage.setItem("studio-look-available", "1");
+  if (process.env.CREATE_SLOW) await page.emulateCPUThrottling(Number(process.env.CREATE_SLOW));
+  await page.evaluateOnNewDocument((remembered, saveData, costLine, hurry, noStorage) => {
+    if (noStorage) {
+      for (const name of ["localStorage", "sessionStorage"]) {
+        Object.defineProperty(window, name, { get() { throw new DOMException("denied", "SecurityError"); } });
+      }
+    } else if (remembered) localStorage.setItem("studio-look-available", "1");
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) => limit(ms / hurry);
     if (saveData) Object.defineProperty(navigator, "connection", { value: { saveData: true } });
     Object.assign(window, { __costLine: costLine, __oldPageSeen: false });
     const look = () => {
@@ -275,7 +306,7 @@ async function open(options: Options = {}) {
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
-  }, options.remembered !== false, options.saveData === true, options.costLine ?? null);
+  }, options.remembered !== false, options.saveData === true, options.costLine ?? null, options.hurry ?? 1, options.noStorage === true);
   await page.goto(`${base}/dashboard${options.query ?? ""}`, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   const close = async () => {
@@ -301,14 +332,23 @@ const land = (page: Page) => page.evaluate(async () => {
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 });
 const button = (page: Page) => page.evaluate(() => document.querySelector(".cr-go .pk-go")?.textContent ?? "");
-const cost = (page: Page) => page.evaluate(() => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").trim() ?? "");
+/** The line as it is seen: the words that are only for a screen reader are left out. */
+const cost = (page: Page) => page.evaluate(() => {
+  const line = document.querySelector("#create-cost")?.cloneNode(true) as HTMLElement | undefined;
+  line?.querySelector(".sr-only")?.remove();
+  return line?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+});
+async function costIs(page: Page, line: string) {
+  for (let tries = 0; tries < 200 && await cost(page) !== line; tries += 1) await wait(50);
+  assert.equal(await cost(page), line);
+}
 const words = (page: Page) => page.evaluate(() => (document.querySelector("#create-script") as HTMLTextAreaElement).value);
 const chosen = (page: Page) => page.evaluate(() => document.querySelector(".cr-pick[aria-checked=true]")?.getAttribute("data-tile"));
 const press = (page: Page) => page.evaluate(() => (document.querySelector(".cr-go .pk-go") as HTMLElement).click());
 const choose = (page: Page, id: string) => page.evaluate((tile) => (document.querySelector(`.cr-pick[data-tile="${tile}"]`) as HTMLElement).click(), id);
 const says = (page: Page, text: string) => page.waitForFunction(
-  (wanted) => document.querySelector("#create-cost")?.textContent?.includes(wanted), { timeout: 20_000 }, text,
-);
+  (wanted) => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").includes(wanted), { timeout: 20_000 }, text,
+).catch(async (error) => { throw new Error(`"${text}" is never said, only "${await cost(page)}"`, { cause: error }); });
 const pressable = (page: Page) => page.waitForFunction(() => document.querySelector(".cr-go .pk-go")?.textContent === "สร้างคลิป", { timeout: 20_000 });
 async function write(page: Page, text: string) {
   await page.focus("#create-script");
@@ -317,6 +357,19 @@ async function write(page: Page, text: string) {
   await page.keyboard.up("Control");
   await page.keyboard.press("Backspace");
   await page.keyboard.type(text);
+}
+/** What this browser keeps for an account. */
+const kept = (page: Page, account = "person-1") => page.evaluate((id) => JSON.parse(localStorage.getItem(`create-page:${id}`) ?? "null") as Body | null, account);
+const keptAttempt = (page: Page, account = "person-1") => page.evaluate((id) => JSON.parse(sessionStorage.getItem(`create-attempt:${id}`) ?? "null") as Body | null, account);
+const go = (page: Page, href: string) => page.evaluate((to) => (window as unknown as { __go: (href: string) => void }).__go(to), href);
+const asked = (page: Page, title: string) => page.waitForFunction((text) => document.querySelector(".cr-ask h2")?.getAttribute("aria-label") === text, { timeout: 20_000 }, title);
+const answerWith = (page: Page, text: string) => page.evaluate((wanted) => [...document.querySelectorAll<HTMLElement>(".cr-ask button")].find((node) => node.textContent === wanted)!.click(), text);
+async function until(what: () => boolean) {
+  const end = Date.now() + 20_000;
+  while (!what()) {
+    if (Date.now() > end) throw new Error(`waited too long for ${what}`);
+    await wait(20);
+  }
 }
 const posts = (world: World, where: string) => world.log.filter((entry) => entry.method === "POST" && entry.path === where && !entry.body?.lookupOnly);
 /** However often it was pressed: one clip, paid once, whose project holds the words it was made of. */
@@ -329,7 +382,7 @@ function oneClip(world: World): Body {
 const events = (page: Page, name?: string) => page.evaluate((wanted) => ((window as unknown as { __events?: [string, Body][] }).__events ?? [])
   .filter(([event]) => !wanted || event === wanted), name ?? null);
 const elsewhere = (page: Page) => page.waitForFunction(() => location.pathname !== "/dashboard" && location.pathname + location.search, { timeout: 20_000 })
-  .then((handle) => handle.jsonValue());
+  .then((handle) => handle.jsonValue(), async (error) => { throw new Error(`still here: "${await cost(page)}"`, { cause: error }); });
 
 // ── What must hold in every state and every window ─────────────────────────
 
@@ -371,7 +424,7 @@ async function fits(page: Page, name: string) {
     for (let text = texts.nextNode(); text; text = texts.nextNode()) {
       const parent = text.parentElement!;
       const content = text.textContent ?? "";
-      if (!content.trim() || !shown(parent) || parent.closest(".pk-tt, textarea")) continue;
+      if (!content.trim() || !shown(parent) || parent.closest(".pk-tt, textarea, .sr-only")) continue;
       const size = parseFloat(getComputedStyle(parent).fontSize);
       if (size < 16) wrong.push(`"${content}" is ${size}px`);
       const range = document.createRange();
@@ -426,8 +479,7 @@ function state(name: string, options: Options, expected: { button: string; cost:
     const { page, world, close } = await open(options);
     if (options.dataAfter !== Infinity && name !== "loading") await ready(page);
     await act?.(page, world);
-    await page.waitForFunction((text) => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").trim() === text, { timeout: 20_000 }, expected.cost)
-      .catch(async () => assert.equal(await cost(page), expected.cost));
+    await costIs(page, expected.cost);
     assert.equal(await button(page), expected.button);
     if (!act) await wait(1_200);
     await picture(page, name);
@@ -491,6 +543,27 @@ const refused = (name: string, status: number, body: Body, line: string) => stat
 refused("failed", 500, { error: "internal" }, "ยังเริ่มไม่ได้ กดอีกครั้งได้เลย ไม่คิดซ้ำ");
 refused("too-many-jobs", 429, { error: "too_many_jobs", message: "มีงานค้างอยู่หลายชิ้นแล้ว" }, "ทำพร้อมกันได้ 3 คลิป รอให้เสร็จสักคลิปก่อน");
 refused("maintenance", 503, { error: "render_maintenance", message: "ระบบกำลังอัปเดต" }, "กำลังอัปเดตระบบ อีกไม่กี่นาทีลองใหม่ได้เลย");
+/** The longest words the server has for this page, as the job route sends them. */
+const noAudioLeft = (message?: string): Body => {
+  const refusal = aiAudioCeilingRefusal({ allowed: false, remaining: 0, message }, "FREE")!;
+  return { error: refusal.code, message: `${refusal.message} — ${refusal.userAction}` };
+};
+for (const [name, body, line] of [
+  ["long-words", noAudioLeft(), "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว"],
+  ["longer-words", noAudioLeft("ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว (Free: 15 นาที/30 วัน) — เรนเดอร์วิดีโอที่ทำไว้ หรือรอรอบถัดไป"),
+    "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว (Free: 15 นาที/30 วัน)"],
+] as const) {
+  assert.ok(String(body.message).length >= 170);
+  state(name, { jobs: [{ status: 429, body }], netErrors: true }, { button: "สร้างคลิป", cost: line }, async (page) => {
+    await press(page);
+    await says(page, "ครบเพดาน");
+  }, async (page) => {
+    assert.deepEqual(await page.evaluate(() => {
+      const line = document.querySelector("#create-cost")!;
+      return [line.querySelector(".sr-only")?.textContent, [...line.children].filter((node) => !node.matches(".sr-only")).every((node) => node.ariaHidden === "true")];
+    }), [body.message, true], "a screen reader gets all of it, once");
+  });
+}
 state("last-clip", { data: { ...trial, tiles: [lastTile("/create/coffee-comic/big.jpg"), ...withAi] } }, twelve, async (page) => {
   assert.equal(await page.evaluate(() => document.querySelectorAll(".cr-pick").length), 6, "six beside each other on a computer");
   await wait(1_200);
@@ -503,7 +576,7 @@ state("last-clip-words", { data: { ...trial, tiles: [lastTile("/create/gone.jpg"
 state("brand", { data: { ...trial, brand: { name: "บ้านขนมคุณยายสมปองเบเกอรี่", logoUrl: "/logo.svg" } } }, twelve);
 state("pressed", { jobs: ["hold"] }, { button: "กำลังสร้าง", cost: "เริ่มทำคลิปให้แล้ว กำลังเปิดหน้าถัดไป" }, async (page, world) => {
   await press(page);
-  while (!world.onTheWay.length) await wait(20);
+  await until(() => world.onTheWay.length > 0);
 }, async (page, world) => {
   await press(page);
   world.onTheWay.pop()!();
@@ -554,7 +627,9 @@ question("ai-pictures", { ...paid, selectedId: "ayutthaya" }, "คลิปน�
 question("minutes", { ...paid, minutes: { limit: 100, left: 0 } }, "คลิปนี้ใช้ 2 เครดิต",
   ["นาทีเกินแพ็กเกจ 1 นาที ใช้ 2 เครดิต", "ทำเสร็จแล้วจะเหลือ 118 เครดิต"], ["สร้างเลย", "กลับไปแก้"]);
 question("not-enough", { ...paid, selectedId: "ayutthaya", credits: { left: 3, reserved: 0 } }, "เครดิตไม่พอสำหรับภาพ AI",
-  ["ต้องใช้ 6 เหลือ 3"], ["ใช้ภาพสต็อกแทน", "ดูแพ็กเกจ"]);
+  ["ต้องใช้ 6 เหลือ 3"], ["ใช้ภาพสต็อกแทน", "ดูแพ็กเกจ", "กลับไปแก้"]);
+question("not-enough-minutes", { ...paid, minutes: { limit: 100, left: 0 }, credits: { left: 1, reserved: 0 } }, "เครดิตไม่พอ",
+  ["ต้องใช้ 2 เหลือ 1"], ["ดูแพ็กเกจ", "กลับไปแก้"]);
 
 // ── The press ──────────────────────────────────────────────────────────────
 
@@ -646,7 +721,7 @@ for (const [when, first] of [["before", true], ["after", false]] as const) {
     await says(page, "ยังเริ่มไม่ได้");
     await write(page, "คำที่สอง");
     await press(page);
-    while (posts(world, "/api/videos/jobs").length < 2) await wait(20);
+    await until(() => posts(world, "/api/videos/jobs").length === 2);
     await pressable(page);
     if (first) world.onTheWay.pop()!();
     await press(page);
@@ -711,7 +786,7 @@ check("the server counts other minutes: load, count again, one more press; twice
   const { page, world, close } = await open({ jobs: [receiptChanged, receiptChanged], netErrors: true });
   await ready(page);
   await press(page);
-  while (posts(world, "/api/videos/jobs").length < 1) await wait(20);
+  await until(() => posts(world, "/api/videos/jobs").length === 1);
   await pressable(page);
   assert.equal(await cost(page), twelve.cost, "the count is back, no words about a failure");
   assert.equal(world.log.filter((entry) => entry.path === "/api/create-page").length, 2, "the page data is loaded again");
@@ -749,13 +824,369 @@ check("credits: stock pictures instead", async () => {
   await close();
 });
 
+check("credits: another tab has used the last minute, so the press asks first and the page shows the numbers of now", async () => {
+  const { page, world, close } = await open({ data: { ...paid, minutes: { limit: 100, left: 1 }, credits: { left: 50, reserved: 0 } } });
+  await ready(page);
+  await costIs(page, "ใช้ประมาณ 1 นาที จากที่เหลือ 1 นาที");
+  world.numbers = { minutes: { limit: 100, left: 0 } };
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 2 เครดิต");
+  assert.equal(posts(world, "/api/videos/jobs").length, 0, "nothing was started for credits that were not agreed to");
+  await answerWith(page, "กลับไปแก้");
+  await costIs(page, "ใช้ประมาณ 1 นาที และ 2 เครดิต เหลือ 0 นาที 50 เครดิต");
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 2 เครดิต");
+  await answerWith(page, "สร้างเลย");
+  await elsewhere(page);
+  oneClip(world);
+  await close();
+});
+
+const tooManyJobs = { status: 429, body: { error: "too_many_jobs", message: "มีงานค้างอยู่หลายชิ้นแล้ว" } };
+check("credits: the same request once more is counted again; agreed credits are not asked twice, more than agreed is", async () => {
+  const { page, world, close } = await open({
+    data: { ...paid, selectedId: "ayutthaya", minutes: { limit: 100, left: 1 } }, jobs: [tooManyJobs, tooManyJobs], netErrors: true,
+  });
+  await ready(page);
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 6 เครดิต");
+  await answerWith(page, "สร้างเลย");
+  await says(page, "ทำพร้อมกันได้ 3 คลิป");
+  await press(page);
+  await until(() => posts(world, "/api/videos/jobs").length === 2);
+  await says(page, "ทำพร้อมกันได้ 3 คลิป");
+  assert.equal(await page.$(".cr-ask"), null, "it was agreed to already");
+  world.numbers = { minutes: { limit: 100, left: 0 } };
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 8 เครดิต");
+  assert.equal(posts(world, "/api/videos/jobs").length, 2);
+  await answerWith(page, "สร้างเลย");
+  await elsewhere(page);
+  const bodies = posts(world, "/api/videos/jobs").map((entry) => JSON.stringify(entry.body));
+  assert.deepEqual([bodies.length, new Set(bodies).size], [3, 1], "the same request with the same key");
+  assert.equal(posts(world, "/api/create-page/prepare").length, 1);
+  oneClip(world);
+  await close();
+});
+
+check("credits: stock pictures from the question are for that clip only", async () => {
+  const { page, world, close } = await open({
+    data: { ...paid, selectedId: "ayutthaya" }, jobs: [{ status: 403, body: { error: "plan_feature_required", message: "ใช้ไม่ได้ในแผนนี้" } }], netErrors: true,
+  });
+  await ready(page);
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 6 เครดิต");
+  await answerWith(page, "ใช้ภาพสต็อกแทน ไม่ใช้เครดิต");
+  await says(page, "ใช้ไม่ได้ในแผนนี้");
+  await page.reload();
+  await ready(page);
+  await costIs(page, "ใช้ประมาณ 1 นาที จากที่เหลือ 88 นาที");
+  await choose(page, "rainy-chat");
+  await says(page, "เครดิต");
+  await press(page);
+  await page.waitForSelector(".cr-ask[open]");
+  await answerWith(page, "สร้างเลย");
+  await elsewhere(page);
+  assert.deepEqual(posts(world, "/api/create-page/prepare").map((entry) => entry.body!.adjust), [{ pictures: "stock" }, {}]);
+  await close();
+});
+
+// ── What a clip that has started takes with it ─────────────────────────────
+
+for (const [how, again] of [["pressed again", true], ["loaded again", false]] as const) {
+  check(`the next script stays when an earlier clip opens: ${how}`, async () => {
+    const { page, world, close } = await open({ jobs: ["accept and cut"], netErrors: true });
+    await ready(page);
+    await press(page);
+    await says(page, "ยังเริ่มไม่ได้");
+    await write(page, "เรื่องถัดไป");
+    await (again ? press(page) : page.reload());
+    assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "the clip that did start");
+    oneClip(world);
+    assert.equal((await kept(page))?.script, "เรื่องถัดไป");
+    await page.goto(`${base}/dashboard`);
+    await ready(page);
+    assert.equal(await words(page), "เรื่องถัดไป");
+    await press(page);
+    assert.notEqual(await elsewhere(page), "/video-editor?projectId=project-1", "and is a clip of its own");
+    assert.equal(world.charges, 2);
+    assert.equal(await kept(page), null, "a clip that started takes its own words with it");
+    await close();
+  });
+}
+
+check("the next script stays when the page was left during the press and the answer comes later", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"] });
+  await ready(page);
+  await press(page);
+  await until(() => world.onTheWay.length === 1);
+  await go(page, "/updates");
+  await page.waitForSelector("#elsewhere");
+  await go(page, "/dashboard");
+  await ready(page);
+  await write(page, "เรื่องถัดไป");
+  world.onTheWay.pop()!();
+  await page.waitForFunction(() => !sessionStorage.getItem("create-attempt:person-1"));
+  assert.deepEqual([await words(page), (await kept(page))?.script], ["เรื่องถัดไป", "เรื่องถัดไป"]);
+  await press(page);
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "one key, so the clip that did start opens");
+  oneClip(world);
+  assert.equal((await kept(page))?.script, "เรื่องถัดไป");
+  await close();
+});
+
+check("a page that was left does not forget the unanswered request of the page after it", async () => {
+  const { page, world, close } = await open({ prepares: ["hold"], jobs: ["accept and cut"], netErrors: true });
+  await ready(page);
+  await press(page);
+  await until(() => world.onTheWay.length === 1);
+  await go(page, "/updates");
+  await page.waitForSelector("#elsewhere");
+  await go(page, "/dashboard");
+  await ready(page);
+  await write(page, "เรื่องถัดไป");
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  const second = await keptAttempt(page);
+  world.onTheWay.pop()!();
+  await until(() => world.charges === 2);
+  await wait(300);
+  assert.deepEqual(await keptAttempt(page), second);
+  await page.reload();
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(world.projects.get("project-1"), "เรื่องถัดไป");
+  await close();
+});
+
+check("reloaded after two requests without an answer: the clip that did start opens, not the first one", async () => {
+  const { page, world, close } = await open({ jobs: ["late", "accept and cut"], netErrors: true });
+  await ready(page);
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  await write(page, "คำที่สอง");
+  await press(page);
+  await until(() => world.charges === 1);
+  await says(page, "ยังเริ่มไม่ได้");
+  await page.reload();
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-2");
+  assert.equal(oneClip(world).script, "คำที่สอง");
+  await close();
+});
+
+// ── What the server can say to a press ─────────────────────────────────────
+
+for (const status of [429, 500]) {
+  check(`${status} may have started a clip: the key stays, also for other words`, async () => {
+    const { page, world, close } = await open({ jobs: [{ status, body: { error: "too_many_jobs" } }], netErrors: true });
+    await ready(page);
+    await press(page);
+    await says(page, "ทำพร้อมกันได้ 3 คลิป");
+    await write(page, "คำใหม่");
+    await press(page);
+    await elsewhere(page);
+    const keys = posts(world, "/api/videos/jobs").map((entry) => entry.body!.idempotencyKey);
+    assert.deepEqual([keys.length, new Set(keys).size], [2, 1]);
+    await close();
+  });
+}
+
+check("a prepare that breaks may still write: its project is not named again", async () => {
+  const { page, world, close } = await open({
+    jobs: [{ status: 403, body: { error: "quota_exceeded", message: "นาทีไม่พอ" } }], prepares: ["answer", { status: 500, body: { error: "internal" } }], netErrors: true,
+  });
+  await ready(page);
+  await press(page);
+  await says(page, "นาทีไม่พอ");
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  await press(page);
+  await elsewhere(page);
+  assert.deepEqual(posts(world, "/api/create-page/prepare").map((entry) => entry.body!.projectId), [undefined, "project-1", undefined]);
+  await close();
+});
+
+check("the key is taken: the clip that has it opens, and the next words stay", async () => {
+  const { page, world, close } = await open({ jobs: ["late"], netErrors: true });
+  world.jobs.push((raw) => {
+    world.onTheWay.pop()!();
+    return startJob(world, raw);
+  });
+  await ready(page);
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  await write(page, "คำใหม่");
+  await press(page);
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(oneClip(world).script, CREATE_EXAMPLES.unboxing.script);
+  assert.equal((await kept(page))?.script, "คำใหม่");
+  await close();
+});
+
+check("a request without an answer belongs to its account", async () => {
+  const { page, world, close } = await open({ jobs: ["accept and cut"], netErrors: true });
+  await ready(page);
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  world.me = { ...person, id: "person-2" };
+  await page.reload();
+  await ready(page);
+  await wait(300);
+  assert.equal(await page.evaluate(() => location.pathname), "/dashboard", "the clip of person 1 does not open");
+  await press(page);
+  await elsewhere(page);
+  assert.equal(new Set(posts(world, "/api/videos/jobs").map((entry) => entry.body!.idempotencyKey)).size, 2);
+  await close();
+});
+
+check("someone else has signed in: nothing is sent, and the page is theirs", async () => {
+  const { page, world, close } = await open();
+  await ready(page);
+  await write(page, "คำของคนแรก");
+  world.me = { ...person, id: "person-2" };
+  await page.evaluate(() => { (window as unknown as { __first: boolean }).__first = true; });
+  await press(page);
+  await page.waitForFunction(() => !(window as unknown as { __first?: boolean }).__first, { timeout: 20_000 });
+  await ready(page);
+  assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0);
+  assert.equal(await words(page), CREATE_EXAMPLES.unboxing.script);
+  assert.equal((await kept(page))?.script, "คำของคนแรก", "the first person finds it again");
+  assert.equal(await kept(page, "person-2"), null);
+  await close();
+});
+
+check("someone else has signed in by the time the page counts again", async () => {
+  const { page, world, close } = await open({ netErrors: true });
+  world.jobs.push(() => {
+    world.me = { ...person, id: "person-2" };
+    return receiptChanged;
+  });
+  await ready(page);
+  await write(page, "คำของคนแรก");
+  await press(page);
+  await until(() => world.log.filter((entry) => entry.path === "/api/create-page").length === 3);
+  await ready(page);
+  assert.equal(await words(page), CREATE_EXAMPLES.unboxing.script);
+  assert.equal(await kept(page, "person-2"), null);
+  await close();
+});
+
+check("no answer: a press, the account and the page data each give up", async () => {
+  const { page, world, close } = await open({ hurry: 60, jobs: [receiptChanged], netErrors: true });
+  await ready(page);
+  await write(page, "คำที่ต้องอยู่");
+  world.silent = "/api/user/me";
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0, "nothing is sent before the account is known");
+  world.silent = undefined;
+  await press(page);
+  await until(() => posts(world, "/api/videos/jobs").length === 1);
+  world.silent = "/api/create-page";
+  await says(page, "โหลดหน้านี้ไม่สำเร็จ");
+  assert.equal(await words(page), "คำที่ต้องอยู่");
+  world.silent = undefined;
+  await page.waitForFunction(() => !document.querySelector(".cr-stage")?.hasAttribute("data-pressed"));
+  await press(page);
+  await costIs(page, twelve.cost);
+  assert.equal(await words(page), "คำที่ต้องอยู่");
+  await close();
+});
+
+check("the first load gets no answer: the page says so", async () => {
+  const { page, world, close } = await open({ hurry: 20, dataAfter: 60_000, netErrors: true });
+  await says(page, "โหลดหน้านี้ไม่สำเร็จ");
+  world.dataAfter = 0;
+  world.silent = "/api/user/me";
+  await page.reload();
+  await costIs(page, twelve.cost);
+  await close();
+});
+
+check("words of the server are shown and go away with a change", async () => {
+  const no = { status: 403, body: { error: "quota_exceeded", message: "นาทีไม่พอ" } };
+  const { page, close } = await open({ jobs: [no, no], netErrors: true });
+  await ready(page);
+  await press(page);
+  await costIs(page, "นาทีไม่พอ");
+  await choose(page, "first-100k");
+  await costIs(page, twelve.cost);
+  await press(page);
+  await costIs(page, "นาทีไม่พอ");
+  await write(page, "สั้น");
+  await costIs(page, twelve.cost);
+  await close();
+});
+
+check("the minutes that are sent are the minutes that were shown", async () => {
+  const { page, world, close } = await open();
+  await ready(page);
+  await page.evaluate(() => {
+    const box = document.querySelector("#create-script") as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "เรื่องนี้ยาวกว่าที่คิดไว้มาก และยังมีอีกหลายอย่างที่ต้องเล่าให้ครบ\n".repeat(40));
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const shown = Number(/ใช้ประมาณ (\d+) นาที/.exec(await cost(page))?.[1]);
+  assert.ok(shown >= 3, String(shown));
+  await press(page);
+  await elsewhere(page);
+  assert.equal(posts(world, "/api/videos/jobs")[0].body!.confirmedMeteredMinutes, shown);
+  await close();
+});
+
+check("while a press is busy the words and the clip stay as they are", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"] });
+  await ready(page);
+  await press(page);
+  await until(() => world.onTheWay.length === 1);
+  await choose(page, "chaophraya");
+  await page.focus("#create-script");
+  await page.keyboard.type("แทรก");
+  assert.deepEqual([await chosen(page), await words(page)], ["unboxing", CREATE_EXAMPLES.unboxing.script]);
+  world.onTheWay.pop()!();
+  await elsewhere(page);
+  await close();
+});
+
+check("ways out: the plans, and the brand", async () => {
+  const { page, world, close } = await open({ data: { ...trial, state: "quota", minutes: { limit: 15, left: 0 } } });
+  const from = async (act: () => Promise<unknown>) => {
+    await ready(page);
+    await act();
+    const place = await elsewhere(page);
+    await page.goto(`${base}/dashboard`);
+    await ready(page);
+    return place;
+  };
+  assert.equal(await from(() => press(page)), "/pricing?source=quota_hit");
+  assert.equal(await from(() => page.evaluate(() => (document.querySelector(".cr-brand") as HTMLElement).click())), "/brands");
+  world.data = free;
+  await page.reload();
+  assert.equal(await from(async () => {
+    await choose(page, "ayutthaya");
+    await says(page, "แนวนี้ใช้ภาพ AI");
+    await press(page);
+  }), "/pricing");
+  world.data = { ...paid, selectedId: "ayutthaya", credits: { left: 3, reserved: 0 } };
+  await page.evaluate(() => localStorage.removeItem("create-page:person-1"));
+  await page.reload();
+  assert.equal(await from(async () => {
+    await press(page);
+    await asked(page, "เครดิตไม่พอสำหรับภาพ AI");
+    await answerWith(page, "ดูแพ็กเกจ");
+  }), "/pricing");
+  assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0);
+  await close();
+});
+
 // ── Choosing, typing, remembering ──────────────────────────────────────────
 
 check("choosing: words follow until they are the person's own; keyboard; only the chosen clip loads", async () => {
   const { page, world, close } = await open();
   await ready(page);
   const big = () => [...new Set(world.assets.filter((asset) => asset.endsWith("big.mp4")))];
-  await page.waitForFunction(() => document.querySelectorAll(".cr-pick video").length === 6, { timeout: 20_000 });
+  // The clips are on the page before the server has been asked for them.
+  await until(() => world.assets.filter((asset) => asset.endsWith("small.mp4")).length >= 6);
+  assert.equal(await page.evaluate(() => document.querySelectorAll(".cr-pick video").length), 6);
   assert.deepEqual(big(), ["/create/unboxing/big.mp4"]);
   assert.ok(world.assets.indexOf("/create/ayutthaya/small.mp4") > world.assets.indexOf("/create/unboxing/big.mp4"), "the small clips come after the large one");
   await page.focus(".cr-pick[aria-checked=true]");
@@ -767,7 +1198,7 @@ check("choosing: words follow until they are the person's own; keyboard; only th
   await page.keyboard.press("ArrowLeft");
   assert.equal(await chosen(page), "coffee-comic", "round the corner");
   assert.equal(await page.evaluate(() => document.querySelectorAll(".cr-pick[tabindex='0']").length), 1);
-  await wait(300);
+  await until(() => world.assets.includes("/create/coffee-comic/big.mp4") && world.assets.includes("/create/ayutthaya/big.mp4"));
   assert.deepEqual(big().sort(), ["/create/ayutthaya/big.mp4", "/create/coffee-comic/big.mp4", "/create/unboxing/big.mp4"]);
   assert.equal(await page.evaluate(() => document.querySelectorAll(".cr-thing").length > 0), true);
   await write(page, "คำของฉันเอง");
@@ -858,6 +1289,41 @@ check("load failed: the words that were typed are still there, and the button lo
   await close();
 });
 
+check("both first requests fail: what is typed then wins over what was kept before", async () => {
+  const { page, world, close } = await open({ netErrors: true });
+  await ready(page);
+  await choose(page, "chaophraya");
+  await write(page, "คำเก่า");
+  world.me = null;
+  world.data = null;
+  await page.reload();
+  await says(page, "โหลดหน้านี้ไม่สำเร็จ");
+  await write(page, "คำใหม่");
+  world.me = person;
+  world.data = trial;
+  await press(page);
+  await costIs(page, twelve.cost);
+  assert.deepEqual([await words(page), (await kept(page))?.script], ["คำใหม่", "คำใหม่"]);
+  await close();
+});
+
+check("load again with the keyboard: the focus stays on the button", async () => {
+  const { page, world, close } = await open({ data: null, netErrors: true });
+  await says(page, "โหลดหน้านี้ไม่สำเร็จ");
+  world.data = trial;
+  world.dataAfter = 400;
+  await page.focus(".cr-go .pk-go");
+  await page.keyboard.press("Enter");
+  await says(page, "กำลังเปิดคลิปตัวอย่าง");
+  await wait(150);
+  assert.equal(await page.evaluate(() => document.activeElement?.className), "pk-go", "while it loads");
+  await page.keyboard.press("Enter");
+  await costIs(page, twelve.cost);
+  assert.equal(await page.evaluate(() => document.activeElement?.className), "pk-go", "and after it");
+  assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0, "a press while it loads does nothing");
+  await close();
+});
+
 check("the voice plays only when it is asked for", async () => {
   const { page, world, close } = await open();
   await ready(page);
@@ -865,7 +1331,7 @@ check("the voice plays only when it is asked for", async () => {
   assert.equal(world.assets.some((asset) => asset.includes("/voices/")), false);
   await page.click(".cr-hear");
   await page.waitForFunction(() => document.querySelector(".cr-hear")?.getAttribute("aria-pressed") === "true");
-  while (!world.assets.includes("/create/voices/Aoede.mp3")) await wait(20);
+  await until(() => world.assets.includes("/create/voices/Aoede.mp3"));
   await page.click(".cr-hear");
   assert.equal(await page.evaluate(() => document.querySelector(".cr-hear")?.getAttribute("aria-pressed")), "false");
   await close();
@@ -898,12 +1364,22 @@ check("the old page never shows before the new one", async () => {
 
 check("the old look: the same page as before, and nothing of the new one is fetched", async () => {
   const { page, world, close } = await open({ remembered: false, me: { ...person, newLookAvailable: false } });
+  await until(() => world.log.some((entry) => entry.path === "/api/user/me"));
   await wait(900);
   assert.equal(await page.$(".pk"), null);
   assert.equal(await page.evaluate(() => document.querySelector("main")!.innerText.includes("วิดีโอ")), true, "today's dashboard is there");
   assert.deepEqual(world.assets.filter((asset) => asset.startsWith("/create/")), []);
   assert.deepEqual(world.log.filter((entry) => entry.path.startsWith("/api/create-page")), []);
   assert.equal(ssr["/dashboard"], classicOnly, "the server HTML is today's dashboard, letter for letter");
+  await close();
+});
+
+check("a browser that refuses to keep anything: the old look, whole", async () => {
+  const { page, world, problems, close } = await open({ noStorage: true });
+  await until(() => world.log.some((entry) => entry.path === "/api/user/me"));
+  await wait(900);
+  assert.deepEqual(problems, []);
+  assert.equal(await page.evaluate(() => document.querySelector("main")?.innerText.includes("วิดีโอ")), true);
   await close();
 });
 

@@ -25,9 +25,9 @@
 .pk-go .pk-ic-plate { display: none; }
 .pk-go:hover .fc, .pk-go:hover > span { transform: translate(-3px, 4px); }
 .pk-go:active .fc, .pk-go:active > span, .pk-go[data-pressed] .fc, .pk-go[data-pressed] > span { transform: translate(-7px, 10px); }
-.pk-go:disabled { cursor: default; }
-.pk-go:disabled .fc { fill: #d9cdbd; transform: none; }
-.pk-go:disabled > span { transform: none; }
+.pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) { cursor: default; }
+.pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) .fc { fill: #d9cdbd; transform: none; }
+.pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) > span { transform: none; }
 .pk-lamp { flex: none; position: relative; width: .8em; height: .8em; border-radius: 50%; background: var(--pk-red); box-shadow: 0 0 0 .13em var(--pk-ink), inset .12em .14em 0 -.02em #ff8a70; }
 .pk-lamp::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 42% 38%, #fff 0 16%, #ffd9c9 30%, #ff5a3a 62%); opacity: 0; transition: opacity .16s; animation: pk-lit 1.3s ease-in-out .8s 1; }
 @keyframes pk-lit { 0%, 100% { opacity: 0; } 30%, 60% { opacity: 1; } }
