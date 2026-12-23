@@ -175,11 +175,29 @@ function whatComesBack() {
   assert.ok(!all(view({ status: "canceled", refunded: false })).join(" ").includes("คืน"));
 }
 
+function besideTheNoteAndTheCount() {
+  const clips = { does: "clips", text: "คลิปของฉัน" };
+  for (const shown of [view({}), view({ status: "queued" }), view({}, { online: false }), view({ startedAt: "2026-01-01T00:00:00Z" })]) {
+    assert.deepEqual(shown.aside, clips, shown.state);
+  }
+  assert.equal(waitView(null, { now: NOW, online: false }).aside?.does, "clips");
+  for (const shown of [view({ status: "failed" }), view({ status: "canceled" }), view({ status: "done" }), waitView("missing", { now: NOW, online: true }), waitView(null, { now: NOW, online: true })]) {
+    assert.equal(shown.aside, null, shown.state);
+  }
+  assert.deepEqual([view({ currentStep: "stock" }).count, view({ status: "failed", currentStep: "stock" }).count], ["3 จาก 4", "3 จาก 4"]);
+  assert.deepEqual([view({ status: "queued" }).count, view({ status: "failed", currentStep: "import" }).count], [null, null]);
+}
+
 function tooLateToStop() {
   const shown = view({ currentStep: "burn" }, { tooLate: true });
   assert.deepEqual([shown.state, shown.note, shown.links.map((link) => link.does)], ["working", { bold: "หยุดไม่ทันแล้ว", rest: "คลิปใกล้เสร็จแล้ว" }, ["another"]]);
   assert.ok(shown.spoken.includes("หยุดไม่ทันแล้ว คลิปใกล้เสร็จแล้ว"), "it is said aloud too");
   assert.equal(view({ status: "done" }, { tooLate: true }).state, "done");
+  // No answer to the question at all: it says so, and it can be asked again.
+  const unheard = view({ currentStep: "stock" }, { stopFailed: true });
+  assert.deepEqual([unheard.state, unheard.note, unheard.links.map((link) => link.does)], ["working", { bold: "ยังหยุดไม่ได้", rest: "คลิปยังทำอยู่ ลองกดอีกครั้ง" }, ["another", "cancel"]]);
+  assert.ok(unheard.spoken.includes("ยังหยุดไม่ได้"));
+  assert.equal(view({ status: "canceled" }, { stopFailed: true }).note?.bold, "สคริปต์ยังอยู่");
   assert.deepEqual(CANCEL_QUESTION, { ask: "หยุดทำคลิปนี้ไหม", tell: "ถ้าหยุดตอนนี้ ต้องเริ่มทำใหม่ตั้งแต่ต้น", keep: "ทำต่อ", stop: "หยุดเลย" });
 }
 
@@ -233,7 +251,7 @@ function neverSaid() {
   }
 }
 
-for (const run of [everyRow, theSteps, theTime, itFailed, whatComesBack, tooLateToStop, theNetIsGone, theTabAndTheVoice, howOftenItAsks, neverSaid]) {
+for (const run of [everyRow, theSteps, theTime, itFailed, whatComesBack, besideTheNoteAndTheCount, tooLateToStop, theNetIsGone, theTabAndTheVoice, howOftenItAsks, neverSaid]) {
   run();
   console.log(`PASS ${run.name}`);
 }

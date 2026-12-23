@@ -28,6 +28,8 @@ export type WaitInput = {
   failedForMs?: number;
   /** The person asked to stop it and the server said that it was too late. */
   tooLate?: boolean;
+  /** The person asked to stop it and there was no answer. */
+  stopFailed?: boolean;
 };
 
 export type WaitState = "loading" | "queue" | "working" | "long" | "offline" | "failed" | "canceled" | "done" | "missing";
@@ -47,15 +49,21 @@ export type WaitView = {
   spoken: string;
   /** Under the heading. */
   note: { bold: string; rest: string } | null;
+  /** The button beside the note. */
+  aside: Pressable | null;
   /** What happens now. */
   strip: { text: string; time: string | null; usual: string | null; presenter: string | null } | null;
   steps: { text: string; is: "done" | "now" | "next" | "failed" }[];
+  /** On a phone, where the list lies lower: which of the four it is. */
+  count: string | null;
   main: Pressable | null;
   second: Pressable | null;
   links: Pressable[];
 };
 
 export const WAIT_STEPS = ["สร้างเสียงพากย์", "แบ่งฉากตามจังหวะเสียง", "หาภาพให้แต่ละฉาก", "ประกอบคลิป ใส่เพลงและซับ"] as const;
+/** Said after the name of a step that is done, for a reader who does not see its mark. */
+export const STEP_DONE = "เสร็จแล้ว";
 /** Before the first step, and the four steps, when the clip failed there. */
 const FAILED = [
   ["รับไฟล์ไม่สำเร็จ", "รับไฟล์"], ["ทำเสียงไม่สำเร็จ", "ทำเสียง"], ["แบ่งฉากไม่สำเร็จ", "แบ่งฉาก"],
@@ -114,8 +122,9 @@ function finish({ rows, tab, say, ...view }: Draft): WaitView {
 
 /** `null` = no answer yet; "missing" = the server does not know this job, or it is someone else's. */
 export function waitView(job: WaitJob | "missing" | null, input: WaitInput): WaitView {
-  const { now, online, presenter = false, failedForMs = 0, tooLate = false } = input;
-  const empty = { step: 0, note: null, strip: null, steps: [], main: null, second: null, links: [] };
+  const { now, online, presenter = false, failedForMs = 0, tooLate = false, stopFailed = false } = input;
+  const empty = { step: 0, note: null, aside: null, strip: null, steps: [], count: null, main: null, second: null, links: [] };
+  const countOf = (step: number) => step ? `${step} จาก 4` : null;
 
   if (job === "missing") return finish({ ...empty, state: "missing", rows: ["ไม่พบ", "คลิปนี้"], tab: "ไม่พบคลิปนี้", second: CLIPS });
   const status = job?.status;
@@ -141,6 +150,7 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
       ...empty, state: "failed", step, rows: [[heading, step === 3 ? 1.08 : 1], "ลองใหม่ได้เลย"], tab: "คลิปทำไม่สำเร็จ", note,
       strip: { text: `หยุดที่ขั้น${stopped}`, time, usual: null, presenter: null },
       steps: WAIT_STEPS.map((text, index) => ({ text, is: index + 1 < step ? "done" : index + 1 === step ? "failed" : "next" })),
+      count: countOf(step),
       say: [note?.bold, note?.rest, time].filter(Boolean).join(" "),
       main: { does: "retry", text: "ลองอีกครั้ง" }, second: { does: "script", text: "แก้สคริปต์" },
     });
@@ -157,7 +167,7 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
 
   if (!online) {
     return finish({
-      ...empty, state: "offline", step, steps, rows: ["เน็ตหลุด", ["คลิปยังทำอยู่", 1.1]], tab: "กำลังทำคลิป",
+      ...empty, state: "offline", step, steps, count: countOf(step), aside: CLIPS, rows: ["เน็ตหลุด", ["คลิปยังทำอยู่", 1.1]], tab: "กำลังทำคลิป",
       note: { bold: LEAVE.bold, rest: "ฝั่งเราทำต่อให้ ต่อเน็ตแล้วอัปเดตเอง" }, say: "ฝั่งเราทำต่อให้ ต่อเน็ตแล้วอัปเดตเอง",
       strip: job ? strip(`ล่าสุด: ${step ? WAIT_STEPS[step - 1] : file ? "รับไฟล์คลิปของคุณ" : "อยู่ในคิว"}`, null) : null,
       links: [{ does: "reconnect", text: "ลองเชื่อมต่ออีกครั้ง" }],
@@ -169,9 +179,11 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
     file ? "กำลังรับไฟล์คลิปของคุณ" : waiting ? "อยู่ในคิว เริ่มเองเมื่อถึงลำดับ" : `กำลัง${WAIT_STEPS[step - 1]}`,
     presenter ? "คลิปที่มีพิธีกร AI ใช้ 15 ถึง 25 นาที" : null,
   );
-  const note = tooLate ? { bold: "หยุดไม่ทันแล้ว", rest: "คลิปใกล้เสร็จแล้ว" } : null;
+  const note = tooLate
+    ? { bold: "หยุดไม่ทันแล้ว", rest: "คลิปใกล้เสร็จแล้ว" }
+    : stopFailed ? { bold: "ยังหยุดไม่ได้", rest: "คลิปยังทำอยู่ ลองกดอีกครั้ง" } : null;
   const shared = {
-    ...empty, step, steps, strip: usual, tab: "กำลังทำคลิป",
+    ...empty, step, steps, count: countOf(step), aside: CLIPS, strip: usual, tab: "กำลังทำคลิป",
     say: [note ? `${note.bold} ${note.rest}` : null, usual.text, step ? `ขั้นที่ ${step} จาก 4` : null].filter(Boolean).join(" "),
     links: [{ does: "another" as const, text: "ทำอีกคลิปหนึ่ง" }, ...(tooLate ? [] : [{ does: "cancel" as const, text: "ยกเลิก" }])],
   };

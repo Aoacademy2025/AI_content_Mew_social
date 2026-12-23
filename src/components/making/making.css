@@ -1,0 +1,184 @@
+/* The waiting page, taken from the approved design (wait.html and w-press.css, set 1b). Places and sizes are the design's.
+   1u = 1px on a screen of 1440 x 900. Sizes in the scene are in units of the stage, times --k. */
+.mk { --u: var(--pk-u); position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-red); }
+.mk-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: making / size; scrollbar-width: none; }
+.mk-view::-webkit-scrollbar { display: none; }
+
+/* The ground: red paper with a print of deeper red dots that swell towards the printer. No dots right under the bar */
+.mk-ground { --at: 88% 78%; position: absolute; inset: 0; overflow: hidden; pointer-events: none; isolation: isolate; mix-blend-mode: multiply; background: #fff; opacity: .95; -webkit-mask: linear-gradient(#0000, #000 max(40px, 56 * var(--u))); mask: linear-gradient(#0000, #000 max(40px, 56 * var(--u))); }
+.mk-ground > i { position: absolute; inset: 0; overflow: hidden; filter: contrast(13); background: #fff; isolation: isolate; }
+.mk-ground > i::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at var(--at), #7a7a7a, #bbb 40%, #fff 76%); }
+.mk-ground > i::after { content: ""; position: absolute; inset: -60%; opacity: .5; transform: rotate(18deg); background: #fff radial-gradient(circle closest-side, #000, #777 60%, #fff) 50% 50% / 14px 14px; }
+.mk-ground::after { content: ""; position: absolute; inset: 0; background: #d9b884; mix-blend-mode: lighten; }
+
+.mk-page { position: relative; min-height: 100cqh; overflow: clip; }
+/* x = what a wide screen has over 1440u */
+.mk-wrap { --x: max(0px, min(100vw, 1640 * var(--u)) - 1440 * var(--u)); position: relative; z-index: 2; display: flex; justify-content: space-between; width: calc(1440 * var(--u) + var(--x)); min-height: 100cqh; margin: 0 auto; padding: 0 calc(16 * var(--u)) 0 calc(48 * var(--u)); }
+.mk-side { display: flex; flex-direction: column; align-items: flex-start; width: calc(606 * var(--u) + var(--x) * .7); padding-top: calc(26 * var(--u)); }
+.mk .mk-head { margin: 0 0 0 calc(-4 * var(--u)); font-size: calc(90 * var(--u)); }
+.mk .mk-head:focus { outline: 0; box-shadow: none; }
+.mk-head i { animation: mk-land .42s cubic-bezier(.2, 1.5, .45, 1) calc(var(--i) * 26ms + .1s) both; }
+@keyframes mk-land { from { opacity: 0; transform: translateY(-.5em) scale(1.5) rotate(10deg); } 40% { opacity: 1; } }
+/* a vowel under the first line, or a high one with a tone mark over the second: the lines step apart */
+.mk-head[data-low] .rw:nth-child(1) { padding-bottom: .13em; }
+
+/* You may leave: right under the headline */
+.mk-leave { display: flex; align-items: center; justify-content: space-between; gap: calc(24 * var(--u)); width: 100%; margin-top: calc(30 * var(--u)); }
+.mk-leave p { margin: 0; font-size: max(17px, 20 * var(--u)); line-height: 1.5; text-wrap: pretty; }
+.mk-leave b { display: block; font-size: max(20px, 26 * var(--u)); line-height: 1.4; }
+.mk-leave .pk-b2, .mk-more .pk-b2 { flex: none; font-size: max(16px, 17 * var(--u)); }
+
+/* The four steps, on a sheet. The one that runs now is a strip that sticks out */
+.mk-work { width: 100%; margin-top: calc(30 * var(--u)); padding: calc(12 * var(--u)) 0 calc(14 * var(--u)); }
+.mk-steps { list-style: none; margin: 0; padding: 0; }
+.mk-steps li { position: relative; display: flex; align-items: center; gap: calc(18 * var(--u)); min-height: calc(50 * var(--u)); padding: 0 calc(26 * var(--u)); font-size: max(17px, 20 * var(--u)); line-height: 1.4; }
+.mk-mark { flex: none; width: calc(34 * var(--u)); height: calc(34 * var(--u)); overflow: visible; }
+.mk-steps .done { font-weight: 500; }
+.mk-steps .next { color: #5a5047; }
+.mk-steps .now { flex-wrap: wrap; margin: calc(8 * var(--u)) calc(-20 * var(--u)) calc(8 * var(--u)) calc(-22 * var(--u)); padding: calc(15 * var(--u)) calc(30 * var(--u)) calc(16 * var(--u)) calc(48 * var(--u)); background: var(--pk-ink); color: var(--pk-paper); clip-path: polygon(0 4%, 99.6% 0, 100% 97%, .6% 100%); }
+.mk-steps .now .mk-mark { width: calc(56 * var(--u)); height: calc(56 * var(--u)); }
+.mk-steps .now .w { flex: 1; }
+.mk-steps .now b { display: block; font-size: max(20px, 26 * var(--u)); font-weight: 700; line-height: 1.42; }
+.mk-steps .now small { display: flex; flex-wrap: wrap; gap: 0 calc(22 * var(--u)); font-size: max(16px, 17 * var(--u)); line-height: 1.5; }
+.mk-steps .now small span + span { color: #d9cdbd; }
+.mk-steps .now small .mk-foot { flex: 0 0 100%; color: var(--pk-paper); }
+.mk-steps .of { display: none; }
+.mk-dot { transform-box: fill-box; transform-origin: center; animation: mk-pulse 1.5s ease-in-out calc(var(--i) * 90ms) infinite; }
+@keyframes mk-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(.62); } }
+
+.mk-more { display: flex; width: 100%; margin-top: calc(26 * var(--u)); }
+.mk-more-in { display: flex; align-items: center; flex-wrap: wrap; gap: calc(14 * var(--u)) calc(34 * var(--u)); width: 100%; }
+.mk-more .pk-lk { font-size: max(16px, 17 * var(--u)); }
+.mk-more .pk-go { font-size: max(28px, 40 * var(--u)); }
+
+/* ── The scene ───────────────────────────────────────────────────────────── */
+.mk-filters { position: absolute; }
+.mk-stage { --k: var(--u); position: relative; flex: none; width: calc(var(--sw) * var(--k)); height: calc(var(--sh) * var(--k)); margin-top: auto; }
+.mk-man { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; overflow: visible; pointer-events: none; will-change: transform; }
+.mk-plug { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mk-sway { transform-box: view-box; transform-origin: 0 -190px; animation: mk-sway 3.4s ease-in-out infinite; }
+@keyframes mk-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(5deg); } }
+
+/* a sheet of poster paper, one corner lifts */
+.mk-poster { position: absolute; z-index: 2; left: calc(var(--px) * var(--k)); top: calc(var(--py) * var(--k)); width: calc(var(--pw) * var(--k)); height: calc(var(--ph) * var(--k)); rotate: -1.4deg; }
+.mk-stage[data-mode=oops] .mk-poster { transform-origin: 0 0; translate: 0 calc(24 * var(--k)); rotate: -4.6deg; }
+.mk-stage[data-mode=oops] .mk-inks { display: none; }
+.mk-sheet { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mk-pic { position: absolute; left: calc(var(--pad) * var(--k)); right: calc(var(--pad) * var(--k)); top: calc(var(--pad) * var(--k)); aspect-ratio: 9/16; overflow: hidden; background: var(--pk-paper); isolation: isolate; }
+/* a window that slides, and the print in it that slides back: only transforms move, so the dots are painted once in each pass */
+.mk-win { position: absolute; inset: 0; overflow: hidden; will-change: transform; }
+.mk-lay { position: absolute; inset: 0; overflow: hidden; background: var(--pk-paper); isolation: isolate; contain: strict; will-change: transform; }
+.mk-lay img { position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; object-fit: cover; }
+.mk-ly { position: absolute; inset: 0; overflow: hidden; }
+/* an empty sheet: small even dots, and the marks where the print will stand */
+.mk-mt { background: radial-gradient(circle closest-side, #e9d9bd 34%, #0000 calc(34% + 1px)) 0 0 / calc(var(--dot) * 1.4) calc(var(--dot) * 1.4); }
+.mk-org { position: absolute; left: 21%; top: 13%; width: 58%; aspect-ratio: 9/16; rotate: 2.4deg; border: calc(7 * var(--k)) solid #fff; box-shadow: calc(-6 * var(--k)) calc(8 * var(--k)) 0 var(--pk-ink), 0 0 0 max(2px, calc(3 * var(--k))) var(--pk-ink); }
+.mk-org::before, .mk-org::after { content: ""; position: absolute; z-index: 1; top: calc(-22 * var(--k)); width: 34%; height: calc(26 * var(--k)); background: var(--pk-action); }
+.mk-org::before { left: -16%; rotate: -32deg; }
+.mk-org::after { right: -16%; rotate: 30deg; }
+/* the colours come through round windows on cream paper */
+.mk-dw { -webkit-mask: var(--face, linear-gradient(#0000, #0000)), radial-gradient(circle closest-side, #000 84%, #0000) 0 0 / var(--dot) var(--dot); mask: var(--face, linear-gradient(#0000, #0000)), radial-gradient(circle closest-side, #000 84%, #0000) 0 0 / var(--dot) var(--dot); }
+.mk-fc { -webkit-mask: var(--face); mask: var(--face); }
+/* a clip without an example: its first words are the picture */
+.mk-words { position: absolute; inset: 0; display: grid; place-content: center; padding: 9%; overflow: hidden; background: var(--pk-paper-shade); color: var(--pk-ink); text-align: center; }
+.mk-words > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; font-family: var(--font-pk-title), sans-serif; font-weight: 700; font-size: calc(46 * var(--k)); line-height: 1.5; overflow-wrap: anywhere; }
+.mk-org .mk-words { padding: 6%; }
+.mk-org .mk-words > span { font-size: calc(27 * var(--k)); }
+.mk-cap { position: absolute; left: calc(var(--pad) * var(--k)); right: calc(var(--pad) * var(--k)); bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: calc((var(--ph) - var(--pad) - (var(--pw) - 2 * var(--pad)) * 16 / 9) * var(--k)); padding: 0 calc(54 * var(--k)) 0 calc(72 * var(--k)); font-size: max(16px, 20 * var(--k)); font-weight: 700; line-height: 1.4; white-space: nowrap; }
+.mk-cap > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.mk-inks { display: flex; gap: calc(7 * var(--k)); }
+.mk-inks i { width: calc(17 * var(--k)); height: calc(17 * var(--k)); border: max(2px, calc(2.6 * var(--k))) solid var(--pk-ink); border-radius: 50%; background: var(--pk-paper-shade); }
+
+/* One question before it stops: the paper of the credits question */
+.cr-ask.mk-ask { width: min(calc(660 * var(--pk-u)), 100vw); }
+.mk-ask .pk-tt { font-size: calc(58 * var(--pk-u)); }
+.mk-ask p { margin: calc(10 * var(--pk-u)) 0 calc(26 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); line-height: 1.6; }
+.mk-ask .pk-go { padding-inline: 1.5em; }
+.mk-ask .pk-lk { font-size: max(17px, 20 * var(--pk-u)); }
+
+/* ── Computers that are not high ─────────────────────────────────────────── */
+@media (min-width: 761px) {
+  /* a computer has the name on the poster; the tag is for phones, and for those who listen */
+  .mk-plate { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (min-width: 761px) and (max-height: 799px) { .mk-side { padding-bottom: 22px; } }
+/* a low window: a small headline, so the step that runs now is on the first screen */
+@media (min-width: 761px) and (max-height: 599px) {
+  .mk .mk-head { font-size: calc(58 * var(--u)); }
+  .mk-leave { margin-top: calc(14 * var(--u)); }
+  .mk-work { margin-top: calc(20 * var(--u)); }
+}
+
+/* ── Phones ──────────────────────────────────────────────────────────────── */
+@media (max-width: 760px) {
+  /* the page also lies under the menu at the bottom edge */
+  .mk { --foot: calc(60px + env(safe-area-inset-bottom)); margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
+  .mk-ground { --at: 70% 100%; opacity: .6; }
+  /* --words: everything on the first screen except the scene (measured, see press.ts). --see: what is left for the scene.
+     --kk: how large it is drawn. What is too high goes behind the step that runs now, as behind a counter */
+  .mk-wrap { --see: calc(100cqh - var(--foot) - var(--words, 294px)); --kk: min(100vw / 790, (var(--see) + 46px) / 640); flex-direction: column; justify-content: flex-start; width: auto; min-height: calc(100cqh - var(--foot)); margin-bottom: var(--foot); padding: 0; }
+  .mk-side { display: contents; }
+  .mk .mk-head { order: 1; z-index: 2; margin: 6px 0 0 16px; font-size: min(45px, 11.6vw); line-height: 1.16; }
+  .mk-leave { order: 2; gap: 10px; width: auto; margin: 7px 0 0; padding: 0 16px; }
+  .mk-leave p { font-size: 16px; line-height: 1.45; }
+  .mk-leave b { font-size: 18px; line-height: 1.4; }
+  .mk-leave .pk-b2 { min-height: 46px; padding: 0 14px; }
+  .mk-stage { --k: var(--kk); order: 3; margin: 4px auto min(-12px, var(--see) - 640 * var(--kk)); }
+  /* the name of the clip: a flat paper label, no edge and no shadow, so it is no button. It sticks out from behind the
+     poster, over his hat. Nothing is printed there and the roller never goes there */
+  .mk-plate { position: absolute; z-index: 1; left: calc((var(--px) + var(--pw) - 12) * var(--k)); top: calc(22 * var(--k)); max-width: calc(50vw + (var(--sw) / 2 - var(--px) - var(--pw) + 12) * var(--k) - 12px); margin: 0; padding: 3px 14px 5px calc(12 * var(--k) + 13px); rotate: -1.4deg; background: var(--pk-paper); font-size: 17px; font-weight: 700; line-height: 1.35; clip-path: polygon(0 0, 98.5% 4%, 100% 94%, 0 100%); text-wrap: balance; }
+  .mk-plate i { font-style: normal; }
+  .mk-plate i[data-whole] { white-space: nowrap; }
+  .mk-cap { display: none; }
+
+  .mk-work { order: 4; z-index: 7; margin: 0; padding: 0 0 2px; }
+  .mk-work.pk-pp::before { clip-path: none; }
+  .mk-work.pk-pp::after { display: none; }
+  .mk-steps { display: flex; flex-direction: column; }
+  .mk-steps li { gap: 12px; min-height: 36px; padding: 0 18px; font-size: 17px; }
+  .mk-mark { width: 24px; height: 24px; }
+  .mk-steps .now { order: -1; flex-wrap: nowrap; gap: 14px; margin: 0 0 5px; padding: 10px 16px 12px; clip-path: polygon(0 5%, 100% 0, 100% 100%, 0 100%); }
+  .mk-steps .now .mk-mark { width: 42px; height: 42px; }
+  .mk-steps .now b { font-size: 20px; }
+  .mk-steps .now small { gap: 0 14px; font-size: 16px; }
+  .mk-steps .of { display: block; flex: none; align-self: flex-start; padding-top: 3px; font-size: 16px; font-style: normal; font-weight: 600; line-height: 1.5; }
+
+  .mk-more { position: relative; order: 5; z-index: 6; flex: 1; margin: 0; padding: 0 18px 6px; background: var(--pk-paper); }
+  .mk-more-in { align-items: center; align-self: flex-start; gap: 0 26px; }
+  /* the menu has a slanted top: no red shows between it and the paper above it */
+  .mk-wrap:not([data-buttons])::after { content: ""; position: absolute; z-index: 1; top: 100%; left: 0; right: 0; height: 15px; background: var(--pk-paper); }
+
+  /* something to do: buttons as wide as the screen, in the middle of what is left */
+  .mk-wrap[data-buttons] .mk-more { flex-direction: column; justify-content: center; padding: 12px 16px 16px 22px; background: none; }
+  .mk-wrap[data-buttons] .mk-more-in { flex-direction: column; flex-wrap: nowrap; align-items: stretch; align-self: auto; gap: 17px; }
+  .mk-more .pk-b2 { min-height: 50px; font-size: 17px; }
+  .mk-more .pk-go { min-height: 60px; font-size: 30px; }
+  .mk-wrap[data-state=failed] .mk-steps li:not(.now) { display: none; }
+  .mk-wrap[data-state=failed] .mk-work { padding: 0; }
+  .mk-wrap[data-state=failed] .mk-steps .now { margin: 0; }
+  /* no step to stand behind: he stands behind the menu, and what can be pressed comes before him */
+  .mk-wrap[data-bare] .mk-stage { order: 6; margin-top: auto; }
+  .mk-wrap[data-bare] .mk-more { flex: none; background: none; }
+  .mk-wrap[data-bare]::after { display: none; }
+
+  .cr-ask.mk-ask { width: auto; }
+  .mk-ask .pk-tt { font-size: min(37px, 9.4vw); }
+  .mk-ask p { margin: 8px 0 18px; }
+  .mk-ask .pk-lk { font-size: 17px; }
+}
+/* a short phone: two steps of the list stand under the strip, the rest lies under the edge */
+@media (max-width: 760px) and (max-height: 759px) { .mk .mk-head { font-size: min(42px, 10.8vw); } }
+@media (max-width: 760px) and (min-height: 760px) {
+  .mk-wrap { --kk: min(100vw / 810, (var(--see) + 30px) / 640); }
+  .mk .mk-head { margin-top: 8px; }
+  .mk-wrap[data-buttons] .mk-more-in { gap: 24px; }
+}
+/* a narrow phone: the step stays on one line, the count stands in the corner */
+@media (max-width: 389px) {
+  .mk-steps .now b { padding-right: 56px; font-size: 18px; }
+  .mk-steps .of { position: absolute; right: 16px; top: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mk :is(*, *::before, *::after) { animation: none !important; transition: none !important; }
+}

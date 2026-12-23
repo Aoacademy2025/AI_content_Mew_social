@@ -11,6 +11,8 @@ const SHAPES = {
   stop: "M6.500 4H9V20H6.500zM15 4H17.500V20H15z",
   chev: "M4.500 8.500L7 6.500l5 5.200 5-5.200 2.500 2L12 17z",
   plus: "M10 3.500h4V10h6.500v4H14v6.500H10V14H3.500V10H10z",
+  clips: "M8.500 2.800H20.700V16.500H18.900V5H8.500zM3 8H15.700V21.200H3zM6.200 9.300v10.600l8-5.300z",
+  again: "M12 4.500a7.500 7.500 0 1 1-7.200 5.400l2.500.7A4.900 4.900 0 1 0 12 7.100V10L6.500 5.800 12 1.500z",
 } as const;
 export type KitIconName = keyof typeof SHAPES;
 
@@ -36,9 +38,10 @@ function letters(text: string): string[] {
 
 /**
  * A line of the headline lettering. It is drawn three times on top of itself, so the words are given to readers
- * once, by the caller (an `aria-label` or hidden text).
+ * once, by the caller (an `aria-label` or hidden text). `k`: how large a line is beside the others.
  */
-export function Lettering({ rows }: { rows: string[] }) {
+export function Lettering({ rows: given }: { rows: (string | { text: string; k?: number })[] }) {
+  const rows = given.map((row) => typeof row === "string" ? { text: row, k: undefined } : row);
   return (
     <span aria-hidden="true">
       {["b", "m", "f"].map((layer) => {
@@ -46,8 +49,8 @@ export function Lettering({ rows }: { rows: string[] }) {
         return (
           <span key={layer} className={`ly ${layer}`}>
             {rows.map((row, line) => (
-              <span key={line} className="rw">
-                {letters(row).map((letter, index) => {
+              <span key={line} className="rw" style={row.k ? { "--k": row.k } as CSSProperties : undefined}>
+                {letters(row.text).map((letter, index) => {
                   count += 1;
                   if (letter === " ") return <Fragment key={index}> </Fragment>;
                   const style = { "--i": count, "--y": RISE[count % 6], "--r": TURN[count % 6] } as CSSProperties;
