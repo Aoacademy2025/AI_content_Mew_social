@@ -2185,6 +2185,7 @@ check("to the old editor: a refusal is shown in the sheet, and another account s
   await page.click(".cr-own");
   await page.waitForSelector(SHEET);
   await sheetSays(page, "กำลังเปิดหน้าถัดไป");
+  await until(() => posts(world, PREPARE).length === 2);
   await closeSheet(page);
   world.silent = undefined;
   world.me = { ...person, id: "person-2" };
