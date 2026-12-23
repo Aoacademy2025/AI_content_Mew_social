@@ -127,6 +127,8 @@ async function main() {
       ["free", "free", { credits: 0 }, "on", "ready", [{ limit: 5, left: 5 }, null]],
       ["trial over", "ended", { credits: 0, user: used(2) }, "on", "ended", [{ limit: 5, left: 3 }, null]],
       ["trial over, all used", "ended", { credits: 0, user: used(5) }, "on", "quota", [{ limit: 5, left: 0 }, null]],
+      ["free, more used than Free has", "free", { credits: 0, user: used(12) }, "on", "quota", [{ limit: 5, left: 0 }, null]],
+      ["the same with credits", "free", { credits: 50, user: used(12) }, "on", "ready", [{ limit: 5, left: 0 }, null]],
       ["paid after a trial", "paid", { user: { trialEndedAt: new Date(Date.now() - DAY_MS) } }, "on", "ready", [{ limit: 80, left: 80 }, null]],
       ["grant after a trial", "grant", { user: { trialEndsAt: new Date(Date.now() - DAY_MS) } }, "on", "ready", [{ limit: 80, left: 80 }, null]],
       ["free, clips counted", "free", { credits: 0 }, "off", "ready", [{ limit: 5, left: 5 }, { limit: 2, left: 2 }]],

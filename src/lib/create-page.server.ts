@@ -53,7 +53,7 @@ import { heroScriptGenerationLimit, SCRIPT_WINDOW_DAYS } from "@/lib/hero-script
 import { isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
 import { parsePendingEditDraft } from "@/lib/mcp/pending-edit-draft";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
-import { checkMinuteQuota } from "@/lib/minute-limits";
+import { syncMinuteWindow } from "@/lib/minute-limits";
 import { isMotionThemeId } from "@/lib/motion-broll-catalog";
 import { pickDefaultMusicTrack } from "@/lib/music-mood";
 import { isValidOmniVoiceId } from "@/lib/omnivoice-core";
@@ -405,10 +405,10 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
   const now = new Date();
   const rights = await readRights(user, now);
   const { viewer } = rights;
-  const [examples, last, minutes, clipQuota, credits, scriptHelp, firstClip, resume] = await Promise.all([
+  const [examples, last, minuteWindow, clipQuota, credits, scriptHelp, firstClip, resume] = await Promise.all([
     exampleTiles(rights),
     lastTile(rights),
-    checkMinuteQuota(user.id),
+    syncMinuteWindow(user.id),
     process.env.MINUTE_QUOTA === "1" ? null : checkClipQuota(user.id),
     readCredits(user.id),
     readScriptHelp(user, now),
@@ -417,6 +417,9 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
   ]);
   const tiles = last ? [last, ...examples] : examples;
   const clips = clipQuota && { limit: clipQuota.usageLimit, left: Math.max(0, clipQuota.usageLimit - clipQuota.usageCount) };
+  // The limit of the plan, also when more was used than that (after a change of plan).
+  const minuteLimit = minuteWindow?.minutesLimit ?? 0;
+  const minutes = { limit: minuteLimit, left: Math.max(0, minuteLimit - (minuteWindow?.minutesUsed ?? 0)) };
   const minuteCreditRate = creditCostFor("minute");
   const { postTrialFree } = resolveCreditBalanceEntitlementMeta({
     rawPlan: user.plan,
@@ -433,12 +436,12 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     ?? tiles[0];
   return {
     state: createPageState({
-      minutesLeft: minutes.remaining, clips, creditsLeft: credits?.left ?? null, minuteCreditRate, trialOverOnFree: postTrialFree,
+      minutesLeft: minutes.left, clips, creditsLeft: credits?.left ?? null, minuteCreditRate, trialOverOnFree: postTrialFree,
     }),
     plan: viewer.effectivePlan,
     tiles,
     selectedId: selected?.id ?? "",
-    minutes: { limit: minutes.used + minutes.remaining, left: minutes.remaining },
+    minutes,
     clips,
     maxClipMinutes: durationCapSecFor(viewer.effectivePlan) / 60,
     credits,
