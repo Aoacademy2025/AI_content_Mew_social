@@ -1,6 +1,7 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
-import { normalizeEditorExportDraft, type EditorExportDraft } from "@/lib/editor-export-snapshot";
+import { normalizeEditorExportDraft, sameSubtitleFields, subtitleFields } from "@/lib/editor-export-snapshot";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES } from "@/lib/editor-projects";
 import { resolveMcpChain } from "@/lib/mcp/chain-export";
 import {
@@ -11,7 +12,6 @@ import {
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
 import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
-import type { V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 
 /**
  * The web editor as a second writer of the Pending Edit Draft (ADR 0064 amendment, 2026-12-23).
@@ -29,6 +29,7 @@ export type SaveWebSubtitleDraftError =
   | "invalid_draft"
   | "draft_too_large"
   | "not_found"
+  | "no_active_job"
   | "base_changed"
   | "render_in_flight"
   | "draft_elsewhere"
@@ -50,16 +51,6 @@ type SubtitleFields = Pick<
   "captions" | "captionOverrides" | "subtitleConfig" | "cardLen" | "tailHoldMs"
 >;
 
-function subtitleFields(draft: EditorExportDraft | PendingEditDraft): SubtitleFields {
-  return {
-    captions: draft.captions,
-    captionOverrides: draft.captionOverrides,
-    subtitleConfig: draft.subtitleConfig as V2SubConfig,
-    cardLen: draft.cardLen,
-    tailHoldMs: draft.tailHoldMs ?? 0,
-  };
-}
-
 type ParsedInput = { baseJobId: string; expectedRevision: number | null; fields: SubtitleFields };
 
 function parseInput(value: unknown): ParsedInput | null {
@@ -79,24 +70,17 @@ function parseInput(value: unknown): ParsedInput | null {
     captionOverrides: input.captionOverrides,
     tailHoldMs: input.tailHoldMs,
   });
-  return draft ? { baseJobId, expectedRevision, fields: subtitleFields(draft) } : null;
+  return draft ? { baseJobId, expectedRevision, fields: subtitleFields(draft) as SubtitleFields } : null;
 }
 
-/** A B-roll re-render of this project that has not ended. When it finishes it moves the draft to
- *  its own output by compare-and-swap, so a save landing meanwhile would make it fail. */
-async function brollRerenderInFlight(userId: string, projectId: string): Promise<boolean> {
-  const jobs = await prisma.videoJob.findMany({
-    where: { userId, projectId, type: "create", status: { in: [...VIDEO_JOB_INFLIGHT_STATUSES] } },
-    select: { inputJson: true },
-  });
-  return jobs.some((job) => {
-    try {
-      return (JSON.parse(job.inputJson) as { mode?: unknown } | null)?.mode === "broll-rerender";
-    } catch {
-      return false;
-    }
-  });
-}
+/** A B-roll re-render that has not ended. When it finishes it moves the draft to its own output by
+ *  compare-and-swap, so a save landing meanwhile would make it fail. (`inputJson` is compact JSON:
+ *  inside a text value these quotes would be escaped.) */
+const BROLL_RERENDER_IN_FLIGHT = {
+  type: "create",
+  status: { in: [...VIDEO_JOB_INFLIGHT_STATUSES] },
+  inputJson: { contains: '"mode":"broll-rerender"' },
+} satisfies Prisma.VideoJobWhereInput;
 
 export async function saveWebSubtitleDraft(
   userId: string,
@@ -117,6 +101,7 @@ export async function saveWebSubtitleDraft(
       select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
     });
     if (!project) return refuse(404, "not_found");
+    if (!project.activeJobId) return refuse(409, "no_active_job");
     if (project.activeJobId !== baseJobId) return refuse(409, "base_changed");
     const base = await prisma.videoJob.findFirst({
       where: { id: baseJobId, userId, projectId, status: "done" },
@@ -130,10 +115,12 @@ export async function saveWebSubtitleDraft(
     // Nothing to write. Over an agent's draft only when this page knows its latest revision:
     // the agent may have changed something other than the subtitles, which the page must load.
     if (live && (live.webOnly || expectedRevision === project.pendingEditRevision)
-      && JSON.stringify(subtitleFields(live)) === JSON.stringify(fields)) {
+      && sameSubtitleFields(live, fields)) {
       return { ok: true, revision: project.pendingEditRevision, webOnly: live.webOnly === true };
     }
-    if (await brollRerenderInFlight(userId, projectId)) return refuse(409, "render_in_flight");
+    if (await prisma.videoJob.count({ where: { ...BROLL_RERENDER_IN_FLIGHT, userId, projectId } })) {
+      return refuse(409, "render_in_flight");
+    }
     if (stored && !live && !stored.webOnly) return refuse(409, "draft_elsewhere");
     if (live && expectedRevision !== project.pendingEditRevision) return refuse(409, "stale_revision");
 
@@ -167,7 +154,12 @@ export async function saveWebSubtitleDraft(
     if (Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return refuse(413, "draft_too_large");
     // Never report "saved" for a draft no reader would accept back.
     if (!parsePendingEditDraft(json)) return refuse(400, "invalid_draft");
-    if (await withTransientSqliteRetry(() => savePendingEditDraft(userId, projectId, project.pendingEditRevision, next))) {
+    // A render or another base that got in since the checks above makes the write itself fail.
+    const written = await withTransientSqliteRetry(() => savePendingEditDraft(
+      userId, projectId, project.pendingEditRevision, next,
+      { activeJobId: baseJobId, status: { not: "archived" }, jobs: { none: BROLL_RERENDER_IN_FLIGHT } },
+    ));
+    if (written) {
       return { ok: true, revision: project.pendingEditRevision + 1, webOnly: next.webOnly === true };
     }
   }

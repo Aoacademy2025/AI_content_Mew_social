@@ -461,12 +461,14 @@ export async function discardPendingEditDraft(
 /**
  * CAS write: stores `draft` at `expectedRevision + 1` only if the row is still at
  * `expectedRevision`. `false` = another writer won (or the draft is too large to store).
+ * `onlyIf` adds conditions on the project, checked in the same statement.
  */
 export async function savePendingEditDraft(
   userId: string,
   projectId: string,
   expectedRevision: number,
   draft: PendingEditDraft,
+  onlyIf: Prisma.EditorProjectWhereInput = {},
 ): Promise<boolean> {
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0 || expectedRevision > MAX_PENDING_EDIT_REVISION) {
     return false;
@@ -474,7 +476,7 @@ export async function savePendingEditDraft(
   const json = JSON.stringify(draft);
   if (Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return false;
   const written = await prisma.editorProject.updateMany({
-    where: { id: projectId, userId, pendingEditRevision: expectedRevision },
+    where: { ...onlyIf, id: projectId, userId, pendingEditRevision: expectedRevision },
     data: { pendingEditJson: json, pendingEditRevision: expectedRevision + 1 },
   });
   return written.count === 1;
