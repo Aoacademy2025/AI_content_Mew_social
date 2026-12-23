@@ -468,6 +468,28 @@ async function main() {
     assert.notEqual(next.projectId, refusedProject.projectId);
     assert.equal((await prepared(user, refused)).projectId, next.projectId);
 
+    // The job of this attempt starts after `prepare` looked for it, just before it writes: it is seen there too.
+    const hurried = requestOf("rainy-chat");
+    const ready = await prepared(user, hurried);
+    const transaction = prisma.$transaction;
+    let startedBetween = "";
+    let afterStart = "";
+    Object.defineProperty(prisma, "$transaction", {
+      configurable: true,
+      value: async (...args: unknown[]) => {
+        Object.defineProperty(prisma, "$transaction", { configurable: true, value: transaction });
+        const answer = await postJob(user, jobBody(user, hurried.attemptId, ready, 1, true));
+        assert.equal(answer.status, 200, JSON.stringify(answer.body));
+        startedBetween = String(answer.body.jobId);
+        afterStart = await everything();
+        return Reflect.apply(transaction, prisma, args);
+      },
+    });
+    const late = await postPrepare(user, hurried);
+    assert.ok(startedBetween, "the job did start in between");
+    assert.deepEqual([late.status, late.body], [200, { projectId: ready.projectId, jobId: startedBetween }]);
+    assert.equal(await everything(), afterStart, "and nothing is written for it any more");
+
     // Two presses at the same moment.
     for (const kind of ["paid", "free"] as const) {
       const hasty = await makeAccount(kind);
