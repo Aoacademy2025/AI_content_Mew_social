@@ -13,11 +13,14 @@ import {
   brandVisualPinAdmissionFields,
   renderTimePinAdmissionFields,
   resolveOwnerPinAdmission,
+  type BrandVisualPinAdmissionFields,
+  type PersistedPinAdmissionFields,
 } from "@/lib/brand-visual-pin-admission.server";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
 import {
   advanceEditorProjectBrandAsset,
   prepareEditorProjectBrandAsset,
+  type EditorProjectBrandAssetFence,
 } from "@/lib/editor-project-brand-asset.server";
 import { sanitizeEditorProjectTitle } from "@/lib/editor-project-title";
 import { encodeEditorProjectDraft } from "@/lib/editor-projects";
@@ -347,10 +350,9 @@ function parseJsonObject(raw: string | null | undefined): Record<string, unknown
   }
 }
 
-async function resolveBrandChannelInheritance(input: {
-  userId: string;
-  effectivePlan: string;
-}): Promise<{
+export type BrandChannelInheritance = {
+  /** The brand everything below comes from; null when the account has none. */
+  profile: { name: string; niche: string } | null;
   channelDefaults: BrandChannelInheritanceInput;
   accountFallbackVoice: {
     voiceEngine: "gemini" | "elevenlabs" | "omnivoice";
@@ -358,7 +360,12 @@ async function resolveBrandChannelInheritance(input: {
     voiceId: string;
     avatarId: string;
   };
-}> {
+};
+
+export async function resolveBrandChannelInheritance(input: {
+  userId: string;
+  effectivePlan: string;
+}): Promise<BrandChannelInheritance> {
   const [userRow, brandProfiles] = await Promise.all([
     prisma.user.findUnique({
       where: { id: input.userId },
@@ -424,6 +431,7 @@ async function resolveBrandChannelInheritance(input: {
   const logoPref = allowLogoOverlay ? await getDefaultBrandPreference(input.userId) : null;
 
   return {
+    profile: profile ? { name: profile.name, niche: profile.niche } : null,
     channelDefaults: {
       voiceProvider,
       voiceId,
@@ -544,10 +552,23 @@ export type ApplyStyleCommunityItemResult = {
   starterScriptApplied: boolean;
 };
 
-export async function applyStyleCommunityItemToProject(
-  input: ApplyStyleCommunityItemInput,
-): Promise<ApplyStyleCommunityItemResult> {
-  const now = input.now ?? new Date();
+/** One style this viewer may use, frozen as it is now. */
+export type StyleToApply = {
+  viewer: StyleCommunityViewerContext;
+  detail: PublicStyleCommunityDetail;
+  snapshot: AppliedStyleSnapshot;
+};
+
+/** Finds the style and decides whether this person may use it. Writes nothing in the person's account. */
+export async function openStyleToApply(input: {
+  userId: string | null;
+  slug: string;
+  /** Only for the Create page's fixed examples. See `evaluateStyleCommunityItemAccess`. */
+  exampleClip?: boolean;
+  useBrandColorsOverride?: boolean;
+  now: Date;
+}): Promise<StyleToApply> {
+  const now = input.now;
   await ensureFoundingStyleCommunitySeeded(prisma, now);
 
   if (!input.userId) {
@@ -612,9 +633,29 @@ export async function applyStyleCommunityItemToProject(
     );
   }
 
+  const snapshot: AppliedStyleSnapshot = {
+    schemaVersion: 1,
+    itemSlug: detail.slug,
+    itemKind: detail.kind,
+    version: detail.version,
+    accessTier: detail.accessTier,
+    useBrandColorsOverride: Boolean(input.useBrandColorsOverride),
+    recipe: recipeParsed.data,
+    appliedAt: now.toISOString(),
+  };
+  return { viewer, detail, snapshot };
+}
+
+export async function applyStyleCommunityItemToProject(
+  input: ApplyStyleCommunityItemInput,
+): Promise<ApplyStyleCommunityItemResult> {
+  const now = input.now ?? new Date();
+  const style = await openStyleToApply({ ...input, now });
+  const { viewer: { userId }, detail, snapshot } = style;
+
   const existingProject = input.projectId
     ? await prisma.editorProject.findFirst({
-        where: { id: input.projectId, userId: input.userId, status: { not: "archived" } },
+        where: { id: input.projectId, userId, status: { not: "archived" } },
         select: {
           id: true,
           title: true,
@@ -637,17 +678,6 @@ export async function applyStyleCommunityItemToProject(
   if (input.projectId && !existingProject) {
     throw new StyleCommunityAccessError("project_not_found", 404, "ไม่พบโปรเจกต์");
   }
-
-  const snapshot: AppliedStyleSnapshot = {
-    schemaVersion: 1,
-    itemSlug: detail.slug,
-    itemKind: detail.kind,
-    version: detail.version,
-    accessTier: detail.accessTier,
-    useBrandColorsOverride: Boolean(input.useBrandColorsOverride),
-    recipe: recipeParsed.data,
-    appliedAt: now.toISOString(),
-  };
 
   if (detail.kind === "motion_insert" && snapshot.recipe.kind === "motion_insert") {
     const baseDraft = existingProject
@@ -762,7 +792,7 @@ export async function applyStyleCommunityItemToProject(
 
     const created = await prisma.editorProject.create({
       data: {
-        userId: input.userId,
+        userId,
         title: sanitizeEditorProjectTitle(detail.thaiTitle),
         status: "draft",
         draftJson: encodedDraft ?? null,
@@ -788,6 +818,123 @@ export async function applyStyleCommunityItemToProject(
   }
 
   // Clip Style application (whole-clip blueprint + Brand Profile voice/logo inheritance).
+  const built = await buildClipStyleProject({
+    userId,
+    style,
+    baseDraft: existingProject
+      ? parseJsonObject(existingProject.draftJson)
+      : { ...EDITOR_DEFAULT_DRAFT, autoMixProviders: [...EDITOR_DEFAULT_DRAFT.autoMixProviders] },
+    existingProject,
+    starterScript: !existingProject || input.replaceScriptWithStarter === true ? "always" : "when_empty",
+    now,
+  });
+
+  const encodedDraft = encodeEditorProjectDraft(built.draft);
+  const projectId = await prisma.$transaction(async (tx) => {
+    if (existingProject) {
+      await tx.editorProject.update({
+        where: { id: existingProject.id },
+        data: {
+          draftJson: encodedDraft ?? null,
+          draftRevision: { increment: 1 },
+          lastOpenedAt: now,
+          ...built.styleFields,
+          ...built.lookFields,
+        },
+      });
+      await advanceEditorProjectBrandAsset(tx, userId, built.assetFence);
+      return existingProject.id;
+    }
+
+    const created = await tx.editorProject.create({
+      data: {
+        userId,
+        title: sanitizeEditorProjectTitle(built.draft.projectTitle),
+        status: "draft",
+        draftJson: encodedDraft ?? null,
+        lastOpenedAt: now,
+        ...built.styleFields,
+        ...built.lookFields,
+      },
+      select: { id: true },
+    });
+    await advanceEditorProjectBrandAsset(tx, userId, built.assetFence);
+    return created.id;
+  });
+
+  return {
+    projectId,
+    createdNewProject: !existingProject,
+    itemSlug: detail.slug,
+    itemKind: detail.kind,
+    version: detail.version,
+    snapshot,
+    appliedUseBrandColorsOverride: built.useBrandColorsOverride,
+    ...(built.inheritedVoiceProvider ? { inheritedVoiceProvider: built.inheritedVoiceProvider } : {}),
+    ...(built.inheritedVoiceId ? { inheritedVoiceId: built.inheritedVoiceId } : {}),
+    ...(built.inheritedLogoAssetId ? { inheritedLogoAssetId: built.inheritedLogoAssetId } : {}),
+    starterScriptApplied: built.starterScriptApplied,
+  };
+}
+
+/**
+ * How fast a clip style's voice speaks. Same order as an MCP job (video-quote.server.ts): the style's pacing
+ * decides when it has one, otherwise the brand voice's own speed, otherwise normal. The Create page shows its
+ * minutes from the same answer.
+ */
+export function styleVoiceSpeed(stylePace: number, brandVoiceSpeed: number | null | undefined): number {
+  if (stylePace !== 1) return stylePace;
+  return typeof brandVoiceSpeed === "number" ? brandVoiceSpeed : 1;
+}
+
+/** What a clip style is applied on: the columns the pin rules need, and the title the person may have given. */
+export type ClipStyleTargetProject = { title: string } & PersistedPinAdmissionFields;
+
+/** One clip style worked out on one draft. Nothing is written yet. */
+export type ClipStyleProject = {
+  draft: Record<string, unknown>;
+  /** Fences the brand logo in the draft; advance it in the transaction that stores the draft. */
+  assetFence: EditorProjectBrandAssetFence | null;
+  /** The style, frozen: written together with the draft. */
+  styleFields: {
+    appliedStyleSlug: string;
+    appliedStyleVersion: string;
+    appliedStyleSnapshotJson: string;
+    appliedStyleAt: Date;
+  };
+  /** The look and its pin with the admission stamp; empty for a style without a look. */
+  lookFields: ClipStyleLookFields | Record<string, never>;
+  useBrandColorsOverride: boolean;
+  inheritedVoiceProvider?: string;
+  inheritedVoiceId?: string;
+  inheritedLogoAssetId?: string;
+  starterScriptApplied: boolean;
+};
+
+type ClipStyleLookFields = {
+  projectLookJson: string;
+  projectLookUpdatedAt: Date;
+  treatmentPresetId: string | null;
+  treatmentPresetVersion: string | null;
+  treatmentPinSource: string;
+  treatmentPinnedAt: Date;
+} & BrandVisualPinAdmissionFields;
+
+/**
+ * Everything a clip style puts in a project, worked out in memory. The public apply button and the Create page
+ * both build here, so one style gives one result; the caller stores it.
+ */
+export async function buildClipStyleProject(input: {
+  userId: string;
+  style: StyleToApply;
+  baseDraft: Record<string, unknown>;
+  /** null for a new project: its pin then takes the owner's admission of now, and no older one. */
+  existingProject: ClipStyleTargetProject | null;
+  /** Whether the style's sample script goes in the draft. */
+  starterScript: "always" | "when_empty" | "never";
+  now: Date;
+}): Promise<ClipStyleProject> {
+  const { style: { viewer, detail, snapshot }, existingProject, now } = input;
   const [{ channelDefaults, accountFallbackVoice }, livePinAdmission] = await Promise.all([
     resolveBrandChannelInheritance({
       userId: input.userId,
@@ -801,12 +948,8 @@ export async function applyStyleCommunityItemToProject(
     brandChannelDefaults: channelDefaults,
   });
 
-  const baseDraft: Record<string, unknown> = existingProject
-    ? parseJsonObject(existingProject.draftJson)
-    : { ...EDITOR_DEFAULT_DRAFT, autoMixProviders: [...EDITOR_DEFAULT_DRAFT.autoMixProviders] };
-
   const nextDraft: Record<string, unknown> = {
-    ...baseDraft,
+    ...input.baseDraft,
     projectTitle:
       existingProject && existingProject.title !== "New Project"
         ? existingProject.title
@@ -825,10 +968,8 @@ export async function applyStyleCommunityItemToProject(
   if (resolvedDefaults.punchZoom) nextDraft.punchZoom = true;
   else delete nextDraft.punchZoom;
 
-  // Same order as an MCP job (video-quote.server.ts): the style's pacing decides the voice
-  // speed when it has one, otherwise the brand voice's own speed, otherwise normal.
-  const appliedTtsSpeed = resolvedDefaults.ttsSpeed !== 1 ? resolvedDefaults.ttsSpeed : channelDefaults.ttsSpeed;
-  if (typeof appliedTtsSpeed === "number" && appliedTtsSpeed !== 1) nextDraft.ttsSpeed = appliedTtsSpeed;
+  const appliedTtsSpeed = styleVoiceSpeed(resolvedDefaults.ttsSpeed, channelDefaults.ttsSpeed);
+  if (appliedTtsSpeed !== 1) nextDraft.ttsSpeed = appliedTtsSpeed;
   else delete nextDraft.ttsSpeed;
 
   if (resolvedDefaults.stylePackId) nextDraft.templateId = resolvedDefaults.stylePackId;
@@ -876,7 +1017,7 @@ export async function applyStyleCommunityItemToProject(
   let starterScriptApplied = false;
   if (
     starterScript
-    && (!existingProject || existingScript.length === 0 || input.replaceScriptWithStarter === true)
+    && (input.starterScript === "always" || (input.starterScript === "when_empty" && existingScript.length === 0))
   ) {
     nextDraft.script = starterScript;
     nextDraft.narrativeSourceKind = "creator-script";
@@ -914,15 +1055,13 @@ export async function applyStyleCommunityItemToProject(
     if (normalizedHook) nextDraft.headlineHook = normalizedHook;
   }
 
-  let encodedDraft = encodeEditorProjectDraft(nextDraft);
-  let assetFence: Awaited<ReturnType<typeof prepareEditorProjectBrandAsset>> = null;
+  let assetFence: EditorProjectBrandAssetFence | null = null;
   if (nextDraft.logoOverlay) {
     try {
-      assetFence = await prepareEditorProjectBrandAsset(input.userId, encodedDraft);
+      assetFence = await prepareEditorProjectBrandAsset(input.userId, encodeEditorProjectDraft(nextDraft));
       inheritedLogoAssetId = assetFence?.assetId;
     } catch {
       delete nextDraft.logoOverlay;
-      encodedDraft = encodeEditorProjectDraft(nextDraft);
       assetFence = null;
     }
   }
@@ -957,52 +1096,17 @@ export async function applyStyleCommunityItemToProject(
       }
     : {};
 
-  const projectId = await prisma.$transaction(async (tx) => {
-    if (existingProject) {
-      await tx.editorProject.update({
-        where: { id: existingProject.id },
-        data: {
-          draftJson: encodedDraft ?? null,
-          draftRevision: { increment: 1 },
-          appliedStyleSlug: detail.slug,
-          appliedStyleVersion: detail.version,
-          appliedStyleSnapshotJson: JSON.stringify(snapshot),
-          appliedStyleAt: now,
-          lastOpenedAt: now,
-          ...lookFields,
-        },
-      });
-      await advanceEditorProjectBrandAsset(tx, input.userId!, assetFence);
-      return existingProject.id;
-    }
-
-    const created = await tx.editorProject.create({
-      data: {
-        userId: input.userId!,
-        title: sanitizeEditorProjectTitle(nextDraft.projectTitle),
-        status: "draft",
-        draftJson: encodedDraft ?? null,
-        appliedStyleSlug: detail.slug,
-        appliedStyleVersion: detail.version,
-        appliedStyleSnapshotJson: JSON.stringify(snapshot),
-        appliedStyleAt: now,
-        lastOpenedAt: now,
-        ...lookFields,
-      },
-      select: { id: true },
-    });
-    await advanceEditorProjectBrandAsset(tx, input.userId!, assetFence);
-    return created.id;
-  });
-
   return {
-    projectId,
-    createdNewProject: !existingProject,
-    itemSlug: detail.slug,
-    itemKind: detail.kind,
-    version: detail.version,
-    snapshot,
-    appliedUseBrandColorsOverride: resolvedDefaults.useBrandColorsOverride,
+    draft: nextDraft,
+    assetFence,
+    styleFields: {
+      appliedStyleSlug: detail.slug,
+      appliedStyleVersion: detail.version,
+      appliedStyleSnapshotJson: JSON.stringify(snapshot),
+      appliedStyleAt: now,
+    },
+    lookFields,
+    useBrandColorsOverride: resolvedDefaults.useBrandColorsOverride,
     ...(inheritedVoiceProvider ? { inheritedVoiceProvider } : {}),
     ...(inheritedVoiceId ? { inheritedVoiceId } : {}),
     ...(inheritedLogoAssetId ? { inheritedLogoAssetId } : {}),

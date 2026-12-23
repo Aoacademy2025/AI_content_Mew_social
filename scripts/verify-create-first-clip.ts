@@ -444,13 +444,19 @@ async function main() {
       } as Parameters<typeof resolveMcpStyleForQuote>[0]);
       assert.equal("error" in quote ? quote.error : "allowed", "style_plan_required", `MCP quote with ${slug}`);
     }
-    // The rest of the public routes and MCP tools: none of them knows the word.
-    const openCode = ["src/app/api/style-community", "src/app/api/[transport]", "src/lib/mcp"]
-      .flatMap((folder) => readdirSync(folder, { recursive: true, encoding: "utf8" })
-        .filter((file) => /\.tsx?$/.test(file))
-        .map((file) => join(folder, file)));
-    assert.ok(openCode.length > 40, "the search looks at the real files");
-    assert.deepEqual(openCode.filter((file) => readFileSync(file, "utf8").includes("exampleClip")), []);
+    // Every route and MCP tool: none of them knows the word. Only the server side of the Create page opens an
+    // example, and only its two routes go there.
+    const code = readdirSync("src", { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file))
+      .map((file) => ({ file: file.replaceAll("\\", "/"), text: readFileSync(join("src", file), "utf8") }));
+    const openCode = code.filter(({ file }) => file.startsWith("app/") || file.startsWith("lib/mcp/"));
+    assert.ok(openCode.length > 200, "the search looks at the real files");
+    assert.deepEqual(openCode.filter(({ text }) => text.includes("exampleClip")).map(({ file }) => file), []);
+    const files = (word: string) => code.filter(({ text }) => text.includes(word)).map(({ file }) => file).sort();
+    assert.deepEqual(files("exampleClip"), ["lib/create-page.server.ts", "lib/style-community-access.ts", "lib/style-community.server.ts"]);
+    assert.deepEqual(files("/create-page.server\""), [
+      "app/api/create-page/prepare/route.ts", "app/api/create-page/route.ts", "lib/create-page-request.server.ts",
+    ]);
     console.log("PASS a trial that sends exampleClip itself is still refused by the public apply route and by MCP");
   }
 
