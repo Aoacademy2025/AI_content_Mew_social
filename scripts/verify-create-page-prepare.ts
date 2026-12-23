@@ -469,7 +469,29 @@ async function main() {
     const quiet = await prepared(user, requestOf("news"));
     await prepared(user, requestOf("news", { projectId: quiet.projectId, telemetrySession: session }));
     assert.equal((await events()).length, 1, "and not later, when that project is filled again");
-    say("PASS style_applied: once per project, and only for a new one");
+
+    // How long a session may be, for both doors to this event: here and the public apply button.
+    const { POST: applyStyle } = await import("../src/app/api/style-community/apply/route");
+    const doors: [string, (telemetrySession: string) => Promise<number>][] = [
+      ["prepare", async (telemetrySession) => (await postPrepare(user, requestOf("news", { telemetrySession }))).status],
+      ["the apply button", async (telemetrySession) => {
+        state.actingUserId = user.id;
+        return (await applyStyle(new Request("http://localhost/api/style-community/apply", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ slug: "clip-news-fast", telemetrySession }),
+        }))).status;
+      }],
+    ];
+    for (const [door, send] of doors) {
+      const sessionOf = (length: number) => `sess_${"a".repeat(length - 7)}_b`;
+      const before = (await events()).length;
+      assert.equal(await send(sessionOf(120)), 200, door);
+      assert.equal((await events()).length, before + 1, `${door}: 120 characters are counted`);
+      for (const length of [121, 100_000]) {
+        assert.equal(await send(sessionOf(length)), 200, `${door}: the person is not stopped`);
+        assert.equal((await events()).length, before + 1, `${door}: a session of ${length} characters is not stored`);
+      }
+    }
+    say("PASS style_applied: once per project, only for a new one, and never with an endless session");
   }
 
   // -- 10. For the old editor: with or without words, and for an own clip --------------------------

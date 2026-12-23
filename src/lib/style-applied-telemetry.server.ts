@@ -3,6 +3,8 @@ import "server-only";
 import { recordTelemetryEventOnce } from "@/lib/telemetry";
 
 const TELEMETRY_SESSION = /^(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|sess_[0-9a-z]+_[0-9a-z]+)$/i;
+/** As the client event route keeps it. The pattern alone has no end. */
+const MAX_TELEMETRY_SESSION_CHARS = 120;
 
 /**
  * Counts one new project that was made with a style, for the public apply button and the Create page.
@@ -18,7 +20,7 @@ export async function recordStyleApplied(input: {
   telemetrySession: unknown;
 }): Promise<void> {
   const session = input.telemetrySession;
-  if (typeof session !== "string" || !TELEMETRY_SESSION.test(session)) return;
+  if (typeof session !== "string" || session.length > MAX_TELEMETRY_SESSION_CHARS || !TELEMETRY_SESSION.test(session)) return;
   await recordTelemetryEventOnce(input.userId, `style_apply:${input.projectId}`, {
     name: "style_applied",
     source: "server",
