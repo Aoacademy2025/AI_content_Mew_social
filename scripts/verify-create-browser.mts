@@ -1124,6 +1124,31 @@ check("reloaded after two requests without an answer: the clip that did start op
   await close();
 });
 
+check("one request without an answer, then a definite no: the key stays and no project is named", async () => {
+  const { page, world, close } = await open({ jobs: [no, "late", no], netErrors: true });
+  await ready(page);
+  await press(page);
+  await says(page, "นาทีไม่พอ");
+  await write(page, "คำที่สอง");
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  await write(page, "คำที่สาม");
+  await press(page);
+  await says(page, "นาทีไม่พอ");
+  world.onTheWay.pop()!();
+  await until(() => world.charges === 1);
+  await press(page);
+  const place = await elsewhere(page);
+  const keys = posts(world, "/api/videos/jobs").map((entry) => entry.body!.idempotencyKey);
+  assert.deepEqual([keys.length, keys[0] === keys[1], keys[1] === keys[2]], [3, false, true]);
+  const named = posts(world, "/api/create-page/prepare").map((entry) => entry.body!.projectId);
+  assert.deepEqual(named, [undefined, "project-1", undefined, undefined]);
+  const job = oneClip(world);
+  assert.deepEqual([place, job.script], [`/video-editor?projectId=${job.projectId}`, "คำที่สอง"]);
+  assert.equal((await kept(page))?.script, "คำที่สาม", "the words of the refused request stay");
+  await close();
+});
+
 // ── What the server can say to a press ─────────────────────────────────────
 
 for (const status of [408, 429, 500]) {
