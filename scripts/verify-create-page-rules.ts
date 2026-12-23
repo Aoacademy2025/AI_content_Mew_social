@@ -89,6 +89,25 @@ function headline() {
   assert.ok(long.startsWith(cut) && cut.length > 10 && Array.from(cut).length <= MAX_AUTO_HEADLINE_HOOK_CHARS, "cut at a word");
   const segments = [...new Intl.Segmenter("th", { granularity: "word" }).segment(long)];
   assert.ok(segments.some((part) => part.index + part.segment.length === cut.length), "cut at the end of a word");
+
+  // An endless line is not read to its end: the word splitter only ever gets a few hundred characters.
+  assert.equal(createHeadline(long.repeat(20)), createHeadline(long.repeat(2)), "what comes later does not change the first words");
+  assert.equal(createHeadline(`${" ".repeat(5_000)}\n${"# ".repeat(2_000)}\n${" *".repeat(2_000)}ลองดู ก่อน`), "ลองดู ก่อน", "however much comes before the first word");
+  const splitter = Intl.Segmenter.prototype;
+  const { segment } = splitter;
+  let longest = 0;
+  splitter.segment = function (text) {
+    longest = Math.max(longest, text.length);
+    return segment.call(this, text);
+  };
+  try {
+    const endless = createHeadline("ก".repeat(600_000));
+    assert.ok(Array.from(endless).length <= MAX_AUTO_HEADLINE_HOOK_CHARS);
+    createHeadline(`${long.repeat(5_000)}\nบรรทัดสอง`);
+  } finally {
+    splitter.segment = segment;
+  }
+  assert.ok(longest > 0 && longest <= 500, `the longest text it was given: ${longest} characters`);
 }
 
 const AI_ONLY = { source: "kie-image", weights: { video: 0, photo: 0, ai: 1 } } as const;

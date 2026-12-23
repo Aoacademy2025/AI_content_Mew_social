@@ -386,17 +386,19 @@ export function createLine(input: {
 
 // ── The headline ───────────────────────────────────────────────────────────
 
+/** More than any headline needs; a last clip can hold a line without end. */
+const HEADLINE_READS_CHARS = 400;
+
 /**
  * The headline of a clip: the first line of its script that has words, whole when it fits, else cut at the end of
  * a word. The editor's own first headline runs on into the next line, which cuts these short scripts in odd places.
  */
 export function createHeadline(script: string): string {
-  for (const line of script.split("\n")) {
-    const words = line.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
-    if (!words) continue;
-    return Array.from(words).length <= MAX_AUTO_HEADLINE_HOOK_CHARS
-      ? words
-      : truncateAtWordBoundary(words, MAX_AUTO_HEADLINE_HOOK_CHARS);
-  }
-  return "";
+  const firstWord = script.search(/[^\s#*_`>]/);
+  if (firstWord < 0) return "";
+  const [line] = script.slice(firstWord, firstWord + HEADLINE_READS_CHARS).split("\n", 1);
+  const words = line.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
+  return Array.from(words).length <= MAX_AUTO_HEADLINE_HOOK_CHARS
+    ? words
+    : truncateAtWordBoundary(words, MAX_AUTO_HEADLINE_HOOK_CHARS);
 }
