@@ -12,8 +12,13 @@
  *   No tileId: all ten tiles. FFMPEG_PATH and FFPROBE_PATH override the two programs on PATH.
  *
  * To change one example, put the new <tileId>.mp4 in the clean folder (and in the words folder, or
- * take the old one out of it) and run the script for that tile alone. A words clip that is not as
- * long as the clean one is taken for an old one and left out; one of the same length is not noticed.
+ * take the old one out of it) and run the script for that tile alone. Then look at the tile's `end`
+ * below: it belongs to the tile, not to the clip, and a new clip may want another one or none.
+ *
+ * A words clip is taken for an old one, and left out with a warning, when it is not as long as the
+ * clean one, or when it has not changed since it was last used and the clean one has. The second is
+ * read from scripts/create-media-sources.json (hashes of the sources, written by this script; commit
+ * it with the pictures). If such a words clip is right after all, delete the tile's entry there.
  *
  * Then: npm run verify:create-media, and `git add -f public/create` (.jpg files are ignored).
  */
@@ -22,11 +27,13 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } fr
 import os from "node:os";
 import path from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { hashFile, isOldWords, nextRecord, readRecords, saveRecord } from "./create-media-record.mjs";
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
 const OUT = path.join(import.meta.dirname, "..", "public", "create");
+const RECORDS = path.join(import.meta.dirname, "create-media-sources.json");
 
 /**
  * The ten tiles. `end` cuts the clip there; without it the whole clip is kept.
@@ -70,6 +77,11 @@ if (unknown.length || !cleanFolders.length) {
   console.error(`Tiles: ${Object.keys(TILES).join(" ")}`);
   process.exit(1);
 }
+const missing = [...cleanFolders, ...wordsFolders].filter((folder) => !statSync(folder, { throwIfNoEntry: false })?.isDirectory());
+if (missing.length) {
+  console.error(`No such folder: ${missing.join(", ")}`);
+  process.exit(1);
+}
 
 const find = (list, id) => list.map((folder) => path.join(folder, `${id}.mp4`)).find((file) => existsSync(file));
 
@@ -108,18 +120,31 @@ async function build(id, work) {
   const clean = find(cleanFolders, id);
   if (!clean) throw new Error(`no ${id}.mp4 in ${cleanFolders.join(", ")}`);
   const cleanInfo = await probe(clean);
+  const record = readRecords(RECORDS)[id];
+  const cleanHash = hashFile(clean);
   let words = find(wordsFolders, id);
-  if (words && Math.abs((await probe(words)).seconds - cleanInfo.seconds) > 0.25) {
-    console.warn(`  !! ${id}: ${words} is not as long as ${clean}; taken for an old clip, big.* made without words`);
-    words = undefined;
+  let wordsHash = words ? hashFile(words) : null;
+  if (words) {
+    const why =
+      (Math.abs((await probe(words)).seconds - cleanInfo.seconds) > 0.25 && `is not as long as ${clean}`) ||
+      (isOldWords(record, cleanHash, wordsHash) && `is unchanged although ${clean} is new`);
+    if (why) {
+      console.warn(`  !! ${id}: ${words} ${why}; taken for an old clip, big.* made without words`);
+      words = undefined;
+      wordsHash = null;
+    }
   }
   const big = words ?? clean;
   const bigInfo = words ? await probe(words) : cleanInfo;
 
+  // Clips are tv range: some players ignore the full-range flag and crush the contrast. The pictures
+  // stay full range, as every JPEG is read. Four reference frames keep 720x1280 at H.264 level 3.1
+  // (the preset's sixteen ask for 5.0, which older phones do not decode).
   const clip = (source) => (filter, crf) => [
     "-i", source, ...(end ? ["-t", String(end)] : []),
-    "-map", "0:v:0", "-an", "-vf", filter,
-    "-c:v", "libx264", "-preset", "veryslow", "-crf", crf, "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+    "-map", "0:v:0", "-an", "-vf", `${filter},scale=out_range=tv,format=yuv420p`,
+    "-c:v", "libx264", "-preset", "veryslow", "-refs", "4", "-crf", crf,
+    "-pix_fmt", "yuv420p", "-color_range", "tv", "-movflags", "+faststart",
   ];
   const picture = (source) => (filter, q) => [
     "-ss", String(STILL_AT), "-i", source, "-frames:v", "1", "-vf", filter, "-q:v", q, "-f", "image2", "-update", "1",
@@ -139,7 +164,12 @@ async function build(id, work) {
   // Only a whole set replaces the old one.
   mkdirSync(path.join(OUT, id), { recursive: true });
   for (const [name] of made) copyFileSync(path.join(scratch, name), path.join(OUT, id, name));
+  if (record?.words && !words) console.warn(`  !! ${id}: had words on big.* at the last build, has none now`);
+  await saveRecord(RECORDS, id, nextRecord(record, cleanHash, wordsHash));
   console.log(`${id}\n  small from ${clean}\n  big from   ${big}\n  ${sizes.join(" | ")}`);
+  if (end && cleanInfo.seconds > end) {
+    console.log(`  ${id}: cut at ${end} s of ${cleanInfo.seconds.toFixed(1)} s (\`end\` in this script; look at it if the source is new)`);
+  }
 }
 
 const work = mkdtempSync(path.join(os.tmpdir(), "create-media-"));

@@ -26,6 +26,8 @@ const TILE_FILES: Record<string, number> = {
   "big.jpg": 40_000,
 };
 const VOICE_LIMIT = 60_000;
+/** H.264 level 4.0, as the parameter set writes it: older phones decode no higher. */
+const TOP_LEVEL = 40;
 const ROOT = "public/create";
 
 let passed = 0;
@@ -56,18 +58,69 @@ function boxes(data: Buffer, start = 0, end = data.length) {
   return found;
 }
 
-function mp4Tracks(data: Buffer) {
-  const child = (parent: { from: number; to: number }, type: string) => {
-    const box = boxes(data, parent.from, parent.to).find((b) => b.type === type);
-    assert.ok(box, `MP4 has no ${type} box`);
-    return box;
+function child(data: Buffer, parent: { from: number; to: number }, type: string) {
+  const box = boxes(data, parent.from, parent.to).find((b) => b.type === type);
+  assert.ok(box, `MP4 has no ${type} box`);
+  return box;
+}
+
+/** Level and colour range, from the H.264 parameter set inside the MP4. */
+function h264(data: Buffer) {
+  let box = { from: 0, to: data.length };
+  for (const type of ["moov", "trak", "mdia", "minf", "stbl", "stsd"]) box = child(data, box, type);
+  // Before the boxes: 8 bytes in stsd, 78 in the avc1 entry.
+  const avc1 = child(data, { from: box.from + 8, to: box.to }, "avc1");
+  const avcC = child(data, { from: avc1.from + 78, to: avc1.to }, "avcC");
+  const nal = data.subarray(avcC.from + 8, avcC.from + 8 + data.readUInt16BE(avcC.from + 6));
+  // Without the NAL header byte and the bytes that only keep start codes apart (00 00 03).
+  const sps = [...nal].filter((byte, i) => i > 0 && !(i >= 3 && byte === 3 && nal[i - 1] === 0 && nal[i - 2] === 0));
+  let at = 24; // after profile, constraints and level
+  const bit = () => {
+    assert.ok(at < sps.length * 8, "broken H.264 parameter set");
+    const value = (sps[at >> 3] >> (7 - (at & 7))) & 1;
+    at += 1;
+    return value;
   };
-  const moov = child({ from: 0, to: data.length }, "moov");
+  const bits = (count: number) => {
+    let value = 0;
+    for (let i = 0; i < count; i += 1) value = value * 2 + bit();
+    return value;
+  };
+  const golomb = () => {
+    let zeros = 0;
+    while (!bit()) zeros += 1;
+    return 2 ** zeros - 1 + bits(zeros);
+  };
+  golomb(); // parameter set id
+  if (sps[0] >= 100) { // High profiles
+    if (golomb() === 3) bit();
+    golomb(); golomb(); bit();
+    assert.equal(bit(), 0, "scaling matrices are not read by this check");
+  }
+  golomb(); // frame number size
+  const order = golomb();
+  if (order === 0) golomb();
+  if (order === 1) { bit(); golomb(); golomb(); for (let n = golomb(); n > 0; n -= 1) golomb(); }
+  golomb(); bit(); golomb(); golomb(); // references, gaps, width, height
+  if (!bit()) bit();
+  bit();
+  if (bit()) { golomb(); golomb(); golomb(); golomb(); } // cropping
+  let fullRange = 0;
+  if (bit()) { // display information
+    if (bit() && bits(8) === 255) bits(32);
+    if (bit()) bit();
+    if (bit()) { bits(3); fullRange = bit(); }
+  }
+  return { level: sps[2], fullRange };
+}
+
+function mp4Tracks(data: Buffer) {
+  const moov = child(data, { from: 0, to: data.length }, "moov");
   return boxes(data, moov.from, moov.to)
     .filter((b) => b.type === "trak")
     .map((trak) => {
-      const hdlr = child(child(trak, "mdia"), "hdlr");
-      const tkhd = child(trak, "tkhd");
+      const hdlr = child(data, child(data, trak, "mdia"), "hdlr");
+      const tkhd = child(data, trak, "tkhd");
       return {
         kind: data.toString("latin1", hdlr.from + 8, hdlr.from + 12),
         width: data.readUInt32BE(tkhd.to - 8) / 65536,
@@ -116,6 +169,20 @@ check("nothing else lies in public/create", () => {
   assert.deepEqual(readdirSync(ROOT).filter((name) => !known.has(name)), []);
 });
 
+for (const id of TILE_IDS) {
+  check(`${id}: clips start at once, level 4.0 at most, tv range`, () => {
+    for (const name of ["small.mp4", "big.mp4"]) {
+      const file = path.join(ROOT, id, name);
+      const data = readFileSync(file);
+      const order = boxes(data).map((b) => b.type);
+      assert.ok(order.indexOf("moov") < order.indexOf("mdat"), `${file}: moov must lie before mdat`);
+      const { level, fullRange } = h264(data);
+      assert.ok(level <= TOP_LEVEL, `${file} is H.264 level ${level / 10}`);
+      assert.equal(fullRange, 0, `${file} is full range`);
+    }
+  });
+}
+
 console.log("voice samples");
 {
   const files = GEMINI_VOICES.map((voice) => path.join(ROOT, "voices", `${voice.id}.mp3`));
@@ -130,11 +197,49 @@ console.log("voice samples");
   });
 }
 
-console.log("drawings");
-check("no private path in the script that makes the pictures", () => {
-  const script = readFileSync("scripts/build-create-media.mjs", "utf8");
-  assert.doesNotMatch(script, /\.heroai-ops|[A-Za-z]:[\\/]Users|\/Users\/|claude\.ai/);
+check("no private path in the scripts that make the pictures, nor in their record", () => {
+  for (const name of ["build-create-media.mjs", "create-media-record.mjs", "create-media-sources.json"]) {
+    const file = path.join("scripts", name);
+    if (!existsSync(file)) continue;
+    assert.doesNotMatch(readFileSync(file, "utf8"), /\.heroai-ops|[A-Za-z]:[\\/]Users|\/Users\/|claude\.ai/, name);
+  }
 });
+
+type Pair = { clean: string; words: string };
+type Record_ = { clean: string; words: string | null; earlier?: Pair };
+
+/** The rule that keeps an old clip with words out of big.* (scripts/create-media-record.mjs). */
+async function sources() {
+  console.log("sources of the pictures");
+  const { isOldWords, nextRecord } = (await import("../scripts/create-media-record.mjs")) as {
+    isOldWords: (record: Record_ | undefined, clean: string, words: string) => boolean;
+    nextRecord: (record: Record_ | undefined, clean: string, words: string | null) => Record_;
+  };
+  check("a new clean clip beside an unchanged words clip leaves the words clip out, every time", () => {
+    const first = nextRecord(undefined, "c1", "w1");
+    assert.deepEqual(first, { clean: "c1", words: "w1" });
+    assert.equal(isOldWords(first, "c1", "w1"), false, "the same pair again");
+    assert.equal(isOldWords(first, "c2", "w1"), true, "another clean clip alone");
+    assert.equal(isOldWords(first, "c2", "w2"), false, "both new");
+    assert.equal(isOldWords(first, "c1", "w2"), false, "only the words clip new");
+    assert.equal(isOldWords(undefined, "c1", "w1"), false, "nothing known");
+    const after = nextRecord(first, "c2", null);
+    assert.equal(isOldWords(after, "c2", "w1"), true, "the second run after the swap");
+    assert.equal(isOldWords(nextRecord(after, "c3", null), "c3", "w1"), true, "a second swap");
+    assert.equal(isOldWords(nextRecord(first, "c1", null), "c1", "w1"), false, "--words forgotten once");
+  });
+  check("the record holds every tile, hashes only", () => {
+    const records = JSON.parse(readFileSync("scripts/create-media-sources.json", "utf8")) as Record<string, Record_>;
+    assert.deepEqual(Object.keys(records).sort(), [...TILE_IDS].sort());
+    for (const [id, record] of Object.entries(records)) {
+      const { earlier, ...last } = record;
+      for (const pair of earlier ? [last, earlier] : [last]) {
+        assert.deepEqual(Object.keys(pair).sort(), ["clean", "words"], id);
+        for (const value of Object.values(pair)) assert.match(value ?? "0".repeat(64), /^[0-9a-f]{64}$/, id);
+      }
+    }
+  });
+}
 
 async function drawings() {
   // Node cannot read a style sheet; the components are drawn here without it.
@@ -182,7 +287,9 @@ async function drawings() {
   });
 }
 
-drawings()
+sources()
+  .catch((error) => check("sources load", () => { throw error; }))
+  .then(() => { console.log("drawings"); return drawings(); })
   .catch((error) => check("drawings load", () => { throw error; }))
   .finally(() => {
     console.log(`\n${passed} passed, ${failures.length} failed`);

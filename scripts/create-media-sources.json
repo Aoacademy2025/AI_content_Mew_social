@@ -1,0 +1,42 @@
+{
+  "ayutthaya": {
+    "clean": "126ff51c59dfdb68f10cf05cf3d2ab225857bc3c0817327352419f08dae6c1b9",
+    "words": "9ab55712fbc50e7e6dea2c67d3a1fface40e112c810f63de834da0db9a2f20fc"
+  },
+  "chaophraya": {
+    "clean": "1a745343d5908f9c56cb3ef8ed99c09a4c22cc83995c91a88ca49e72a0f6aea0",
+    "words": null
+  },
+  "coffee-comic": {
+    "clean": "d4a996b9159641fb7adcbc79a7601e8edd9d11e99c209d909d6f9f5d12d38b36",
+    "words": "d6e8701bac456d60a714004ffe8ab24931fe5237c8b0f1f60892e45c38e5fc04"
+  },
+  "compare": {
+    "clean": "cc1acc86e4a617a173986ec3f9c7b2681c7e52c4af98f4f5322b6f0dbfb64d63",
+    "words": null
+  },
+  "doodle": {
+    "clean": "2c0e33d87ebb5beece4d9ba6be869445ddeb42508bc12dafcafebea2ec7a6867",
+    "words": null
+  },
+  "first-100k": {
+    "clean": "8b31a5bb3246bbb122e4c6fc6f4676a57d62a7f53d6bbb7edffb502ae114de26",
+    "words": "d18a3316f85e0cc695feb29a0d5d60f785790238a5581ec902639170ca2c09ce"
+  },
+  "news": {
+    "clean": "c9bcb92413f51f687cd125cf2403efed6b1d5daf65c06cbfd1ae7dc9462e16ab",
+    "words": null
+  },
+  "rainy-chat": {
+    "clean": "d48931a4467af191da51769b8eda2b6e5368e531712d406f25c2fc57032e2e5b",
+    "words": "ed9b56e79e55c14b1ab4f61f58629fc2e4518ed6463b2692d3e69023750cc6f9"
+  },
+  "tips": {
+    "clean": "193328bc0eade66fef3ab23b2752efd5af0ffc9205683dbcd6061235f566509a",
+    "words": null
+  },
+  "unboxing": {
+    "clean": "fdc271be25d7017459a9749d2f9f809c271c4a388f57dfbf24e01be3a30ddb93",
+    "words": "9fa8a699144d8842f27695ebc07694cedaa0cf179585de3f75d48cac4db6bac8"
+  }
+}
