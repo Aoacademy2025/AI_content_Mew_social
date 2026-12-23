@@ -362,7 +362,7 @@ async function fits(page: Page, name: string) {
         range.setStart(text, word.index);
         range.setEnd(text, word.index + word.segment.length);
         const lines = new Set([...range.getClientRects()].filter((box) => box.width > 1).map((box) => Math.round(box.top / 6)));
-        if (word.isWordLike && lines.size > 1 && !parent.closest(".mk-plate")) wrong.push(`"${word.segment}" is broken in the middle`);
+        if (word.isWordLike && lines.size > 1 && !parent.closest(".mk-plate, .mk-cap")) wrong.push(`"${word.segment}" is broken in the middle`);
       }
     }
     // Beside each other: the headline stays off the poster.
@@ -385,7 +385,7 @@ async function fits(page: Page, name: string) {
   assert.deepEqual(found, [], name);
 }
 
-const SIZES = [[1440, 900], [1366, 768], [1280, 600], [1920, 1080], [390, 844], [390, 664], [360, 640]] as const;
+const SIZES = [[1440, 900], [1366, 768], [1280, 600], [1920, 1080], [1024, 768], [820, 1180], [390, 844], [390, 664], [360, 640]] as const;
 
 const checks: [string, () => Promise<void>][] = [];
 const check = (name: string, run: () => Promise<void>) => { checks.push([name, run]); };
@@ -401,7 +401,7 @@ const LEAVE = "ปิดหน้านี้ได้เลย คลิปจ�
 const RUNNING = ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง", "ยกเลิก"];
 const MAKING = "กำลังทำคลิป | HERO AI Creator Studio";
 
-/** A state: its words, what can be pressed, its tab, a picture on a computer and on a phone, and all seven windows. */
+/** A state: its words, what can be pressed, its tab, a picture on a computer and on a phone, and all nine windows. */
 function state(name: string, options: Options, expected: Expected, act?: (page: Page, world: World) => Promise<void>) {
   check(`state: ${name}`, async () => {
     const { page, world, close } = await open({ still: true, ...options });

@@ -1,6 +1,6 @@
 /**
  * The Create page in a real browser, from fixed answers: every state, every window size, the press and its two
- * dangers (one clip however often it is pressed), and nothing of it for a person on the old look.
+ * dangers (one clip however often it is pressed), the waiting page it opens, and nothing of it for the old look.
  * Run: npm run verify:create-browser   (CREATE_SHOTS=<dir> says where the pictures of the states go)
  */
 import assert from "node:assert/strict";
@@ -30,8 +30,12 @@ import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import DashboardPage from "./src/app/(dashboard)/dashboard/page";
 import ClassicDashboard from "./src/components/dashboard/classic-dashboard";
+import { MakingGate } from "./src/components/making/making-gate";
 function Body() {
-  return usePathname() === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
+  const path = usePathname();
+  const clip = /^\\/making\\/([^/]+)$/.exec(path);
+  if (clip) return <MakingGate jobId={decodeURIComponent(clip[1])} />;
+  return path === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
 }
 const tree = <DashboardLayout><Body /></DashboardLayout>;
 window.__classicOnly = () => renderToString(<DashboardLayout><ClassicDashboard /></DashboardLayout>);`, {
@@ -157,6 +161,18 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     if (typeof plan === "object") return plan;
     const result = startJob(world, raw);
     return plan === "accept and cut" ? "cut" : result;
+  }
+  // The waiting page asks for the clip that was started, and for its project.
+  const asked = /^\/api\/videos\/jobs\/([^/]+)$/.exec(pathname)?.[1];
+  if (asked) {
+    const job = [...world.started.values()].find((entry) => entry.id === asked);
+    if (!job) return { status: 404, body: { error: "not_found" } };
+    return { body: { id: asked, type: "create", status: "queued", currentStep: null, createdAt: new Date().toISOString(), startedAt: null, projectId: (JSON.parse(job.body) as Body).projectId } };
+  }
+  const project = /^\/api\/editor-projects\/([^/]+)$/.exec(pathname)?.[1];
+  if (project) {
+    const job = [...world.started.values()].find((entry) => (JSON.parse(entry.body) as Body).projectId === project);
+    return { body: { project: { id: project, draft: { mode: "script", script: world.projects.get(project), createTile: "unboxing" }, draftRevision: 1, activeJobId: job?.id ?? null, hasPersistedVisualPin: false } } };
   }
   if (pathname === "/api/updates") return { body: { currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null } };
   if (pathname === "/api/convert/first-clip") return { body: { show: false } };
@@ -328,6 +344,11 @@ function oneClip(world: World): Body {
 }
 const events = (page: Page, name?: string) => page.evaluate((wanted) => ((window as unknown as { __events?: [string, Body][] }).__events ?? [])
   .filter(([event]) => !wanted || event === wanted), name ?? null);
+/** The page where the one clip that was started can be waited for. */
+function itsPage(world: World): string {
+  assert.equal(world.started.size, 1);
+  return `/making/${[...world.started.values()][0].id}`;
+}
 const elsewhere = (page: Page) => page.waitForFunction(() => location.pathname !== "/dashboard" && location.pathname + location.search, { timeout: 20_000 })
   .then((handle) => handle.jsonValue());
 
@@ -507,8 +528,11 @@ state("pressed", { jobs: ["hold"] }, { button: "กำลังสร้าง",
 }, async (page, world) => {
   await press(page);
   world.onTheWay.pop()!();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world));
   assert.equal(posts(world, "/api/videos/jobs").length, 1, "a second press while it is busy does nothing");
+  oneClip(world);
+  await page.waitForFunction(() => document.querySelector("h1")?.getAttribute("aria-label") === "อยู่ในคิวแล้ว ไปพักได้เลย", { timeout: 20_000 });
+  assert.equal(await page.evaluate(() => (window as unknown as { __oldPageSeen: boolean }).__oldPageSeen), false, "nothing else is seen on the way");
 });
 state("grant-ends", { me: { ...person, expiringGrant: { plan: "PRO", daysLeft: 3, expiresAt: inDays(3) } } }, twelve, async (page) => {
   await page.waitForSelector(".cr-grant");
@@ -576,7 +600,7 @@ check(PRESS, async () => {
   assert.equal(world.log.filter((entry) => entry.method !== "GET").length, 0, "nothing is written before a press");
   assert.equal(world.log.filter((entry) => entry.path === "/api/create-page").length, 1, "the page is mounted once");
   const times = [await doubleClick(page)];
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world));
   const [prepared] = posts(world, "/api/create-page/prepare");
   const { attemptId, ...request } = prepared.body!;
   assert.deepEqual(request, { target: "job", tileId: "unboxing", script: CREATE_EXAMPLES.unboxing.script, scriptFromAi: false, adjust: {}, telemetrySession: "session-1" });
@@ -585,9 +609,11 @@ check(PRESS, async () => {
   assert.equal(job.body!.confirmedMeteredMinutes, 1);
   assert.equal(job.body!.projectId, "project-1");
   assert.equal(world.charges, 1);
+  await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "making_viewed"));
   assert.deepEqual(await events(page), [
     ["create_page_viewed", { state: "ready", tiles: "with_ai_images", lastClip: false }],
     ["editor_create_pressed", { tile: "unboxing", aiImages: false, asksCredits: false }],
+    ["making_viewed", { state: "queue", step: 0 }],
   ]);
   await close();
   // A computer that was busy for a moment may try again on a new page; a page that is slow is slow each time.
@@ -608,7 +634,7 @@ check("one clip: the net is cut after the job was accepted, then pressed again",
   await says(page, "ยังเริ่มไม่ได้");
   assert.equal(world.charges, 1, "the server did accept it");
   await press(page);
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world));
   assert.equal(posts(world, "/api/create-page/prepare").length, 1, "the same request goes out again as it was");
   oneClip(world);
   await close();
@@ -631,7 +657,7 @@ for (const [when, first] of [["before", true], ["after", false]] as const) {
     assert.deepEqual(prepared.map((body) => "projectId" in body), [false, false], "request 2 gets its own project");
     assert.equal(prepared[0].attemptId, prepared[1].attemptId);
     const job = oneClip(world);
-    assert.equal(place, `/video-editor?projectId=${job.projectId}`, "the clip that opens is the clip that was started");
+    assert.equal(place, itsPage(world), "the clip that opens is the clip that was started");
     assert.equal(job.script, first ? CREATE_EXAMPLES.unboxing.script : "คำใหม่ทั้งหมด");
     await close();
   });
@@ -654,7 +680,8 @@ for (const [when, first] of [["before", true], ["after", false]] as const) {
     if (!first) world.onTheWay.pop()!();
     const keys = new Set(posts(world, "/api/videos/jobs").map((entry) => entry.body!.idempotencyKey));
     assert.equal(keys.size, 1, "one key until every request has had an answer");
-    assert.equal(place, `/video-editor?projectId=${oneClip(world).projectId}`);
+    assert.equal(place, itsPage(world));
+    oneClip(world);
     await close();
   });
 }
@@ -665,7 +692,7 @@ check("one clip: reloaded while the answer was missing", async () => {
   await press(page);
   await says(page, "ยังเริ่มไม่ได้");
   await page.reload();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "the clip that did start opens by itself");
+  assert.equal(await elsewhere(page), itsPage(world), "the clip that did start opens by itself");
   oneClip(world);
   await close();
 });
@@ -688,7 +715,7 @@ check("one clip: a prepare that names a project has no answer, and arrives after
   assert.deepEqual(named, [undefined, "project-1", undefined]);
   const job = oneClip(world);
   assert.equal(job.script, "คำที่สาม");
-  assert.equal(place, `/video-editor?projectId=${job.projectId}`);
+  assert.equal(place, itsPage(world));
   await close();
 });
 
