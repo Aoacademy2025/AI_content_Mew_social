@@ -12,6 +12,10 @@ export type PendingBrollApply = {
   windowEdits: Record<string, unknown>[];
   /** EP5 #11 staged project default; with one, the edit lists may be empty. */
   brollTransition?: BrollTransition;
+  /** The Pending Edit Draft revision the first submit carried (null = none): a replay must be the
+   *  same request, or the server refuses its key. "unsent" = nothing was submitted yet. Absent in
+   *  journals written before this field existed. */
+  expectedPendingRevision?: number | null | "unsent";
 };
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -40,6 +44,9 @@ function validEdits(value: unknown, allowEmpty = false): value is Record<string,
 function parse(value: unknown, accountId: string, projectId: string): PendingBrollApply | null {
   if (!record(value)) return null;
   if (value.brollTransition !== undefined && !isBrollTransition(value.brollTransition)) return null;
+  const revision = value.expectedPendingRevision;
+  if (revision !== undefined && revision !== null && revision !== "unsent"
+    && !(Number.isSafeInteger(revision) && (revision as number) >= 0)) return null;
   const defaultOnly = value.brollTransition !== undefined;
   if (value.version !== 1 || value.accountId !== accountId
     || value.projectId !== projectId || typeof value.sourceJobId !== "string"

@@ -38,6 +38,7 @@ import { V2CaptionOverlay } from "./V2CaptionOverlay";
 import { AvatarAdjustOverlay } from "./AvatarAdjustOverlay";
 import { usePostPhaseEditor } from "./usePostPhaseEditor";
 import type { WebPendingEdit } from "./pending-edit-view";
+import type { SubtitleSaveQueue } from "./subtitle-save-queue";
 import { LogoOverlayControls } from "./LogoOverlayControls";
 import type { LogoEntitlementState } from "@/lib/logo-entitlement";
 import { LogoOverlayPreview } from "./LogoOverlayPreview";
@@ -124,6 +125,7 @@ export function PostPhaseMobile({
   onTemplateSelect,
   pendingEdit,
   onReloadPendingEdit,
+  subtitleSave,
   autoExportOnReady,
   onAutoExportTriggered,
 }: {
@@ -167,6 +169,7 @@ export function PostPhaseMobile({
   onTemplateSelect?: (next: ActiveStylePackId | undefined) => void;
   pendingEdit?: WebPendingEdit | null;
   onReloadPendingEdit?: () => Promise<WebPendingEdit | null>;
+  subtitleSave?: SubtitleSaveQueue | null;
   autoExportOnReady?: boolean;
   onAutoExportTriggered?: () => void;
 }) {
@@ -198,6 +201,7 @@ export function PostPhaseMobile({
     brollEditAvailable: brollEditEnabled,
     pendingEdit,
     onReloadPendingEdit,
+    subtitleSave,
     autoExportOnReady,
     onAutoExportTriggered,
   });

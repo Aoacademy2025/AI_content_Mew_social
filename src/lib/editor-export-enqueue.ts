@@ -1,4 +1,4 @@
-import { parsePendingEditDraft } from "@/lib/mcp/pending-edit-draft";
+import { parsePendingEditDraft, pendingEditForWebResolved } from "@/lib/mcp/pending-edit-draft";
 import { validateExternalMediaExport, validateExternalWindowEdits } from "@/lib/external-media.server";
 import type { VideoJob } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -10,7 +10,12 @@ import {
 import { assertCurrentEditorExportSource } from "@/lib/editor-projects";
 import { validateBrollRerenderRequest } from "@/lib/broll-rerender";
 import { createDurableExportWithStagedLogo } from "@/lib/logo-export.server";
-import { createEditorExportSnapshot } from "@/lib/editor-export-snapshot";
+import {
+  createEditorExportSnapshot,
+  EDITOR_STALE_REVISION_MESSAGE,
+  sameSubtitleFields,
+  type EditorExportSnapshot,
+} from "@/lib/editor-export-snapshot";
 import { normalizeHeadlineHook } from "@/lib/headline-hook";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { isInternalAiBetaEnabledFor } from "@/lib/internal-ai-access";
@@ -58,11 +63,28 @@ function refuse(status: number, error: string, message?: string): EditorEnqueueR
 
 const SOURCE_NOT_FOUND_MESSAGE = "ไม่พบวิดีโอต้นฉบับ";
 const TOO_MANY_JOBS_MESSAGE = "มีงานค้างอยู่หลายชิ้นแล้ว — รอให้เสร็จก่อนค่อยสั่งใหม่";
-const STALE_PENDING_REVISION_MESSAGE = "AI agent แก้ไขคลิปนี้ไปแล้วระหว่างที่คุณกำลังแก้ — กรุณาโหลดฉบับล่าสุดแล้วลองใหม่";
 
 async function inflightCapReached(userId: string): Promise<boolean> {
   const inflight = await prisma.videoJob.count({ where: { userId, status: { in: [...VIDEO_JOB_INFLIGHT_STATUSES] } } });
   return inflight >= MAX_INFLIGHT_JOBS;
+}
+
+/** Subtitles saved for this render, other than the ones being exported. An agent's draft counts
+ *  too: the web saves the creator's text into it. */
+async function otherSubtitlesSaved(
+  userId: string,
+  projectId: string,
+  sourceJobId: string,
+  exported: EditorExportSnapshot,
+): Promise<boolean> {
+  const project = await prisma.editorProject.findFirst({
+    where: { id: projectId, userId },
+    select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
+  });
+  const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
+  if (!project || !draft || draft.baseJobId !== sourceJobId || sameSubtitleFields(draft, exported)) return false;
+  // Only for a draft the page can load: otherwise every export would be refused for good.
+  return (await pendingEditForWebResolved(userId, project)) !== null;
 }
 
 /** G7: the root must be this user's job on the same project as the job being spawned. */
@@ -226,9 +248,16 @@ export async function enqueueEditorExport(input: {
       select: { pendingEditRevision: true },
     });
     if (!currentProject || currentProject.pendingEditRevision !== input.expectedPendingRevision) {
-      return refuse(409, "stale_revision", STALE_PENDING_REVISION_MESSAGE);
+      return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
     }
     effectivePendingEditRevision = input.expectedPendingRevision;
+  } else if (
+    // A web page that has not loaded the draft (the read failed, or an auto-export was faster)
+    // must not export around the edits saved in it. The agent paths name their root or revision.
+    editSnapshot && !input.rootJobId && !input.mcpChainExport && input.pendingEditRevision === undefined
+    && await otherSubtitlesSaved(user.id, sourceProjectId, sourceJobId, editSnapshot)
+  ) {
+    return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
   }
   if (input.inflightCap !== false && (await inflightCapReached(user.id))) {
     return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
@@ -383,8 +412,11 @@ export async function enqueueBrollRerender(input: {
     const project = await prisma.editorProject.findFirst({ where: { id: srcJob.projectId, userId: user.id }, select: { pendingEditJson: true, pendingEditRevision: true } });
     const pending = parsePendingEditDraft(project?.pendingEditJson ?? null);
     if ((pending?.windowEdits.length || input.expectedPendingRevision !== undefined)
-      && project?.pendingEditRevision !== input.expectedPendingRevision) return refuse(409, "stale_revision", STALE_PENDING_REVISION_MESSAGE);
+      && project?.pendingEditRevision !== input.expectedPendingRevision) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
     if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
+    // Saved subtitles follow the project to the new base even when this page never loaded them
+    // (the read failed, or they were saved on another device since it opened).
+    else if (pending?.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;
   }
   if (await inflightCapReached(user.id)) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
 

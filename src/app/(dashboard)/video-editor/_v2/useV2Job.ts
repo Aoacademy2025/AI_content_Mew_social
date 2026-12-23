@@ -121,6 +121,9 @@ export type SubmitExportInput = {
   /** T8 (ADR 0064, G21): the Pending Edit Draft revision the Post phase loaded, if any —
    *  omitted when no draft was loaded. A mismatch on the server comes back as `staleRevision`. */
   expectedPendingRevision?: number;
+  /** Asked once after a `stale_revision` refusal: the newer revision, when it is the page's own
+   *  save of exactly this text. The export then goes out once more with it. */
+  newerOwnRevision?: () => Promise<number | null>;
   /** EP5 U7: music changed in the Post phase — omitted = the base render's own audio. */
   backgroundMusic?: BackgroundMusicEdit;
 };
@@ -667,7 +670,7 @@ export function useV2Job(p: V2Project) {
     if (!p.canRunProjectOperation()) return { ok: false, message: PROJECT_OPERATION_BLOCKED_MESSAGE };
     if (!input.sourceJobId) return { ok: false, message: "ไม่พบวิดีโอต้นฉบับ" };
     const idempotencyKey = existingAttempt?.idempotencyKey ?? createSubmitIdempotencyKey("export");
-    const body: Record<string, unknown> = existingAttempt?.body ?? {
+    const exportBody = (expectedPendingRevision: number | undefined): Record<string, unknown> => ({
       idempotencyKey,
       mode: "export",
       sourceJobId: input.sourceJobId,
@@ -675,11 +678,10 @@ export function useV2Job(p: V2Project) {
       ...(input.editorSnapshot ? { editorSnapshot: input.editorSnapshot } : {}),
       ...(input.script ? { script: input.script } : {}),
       ...(typeof input.sceneCount === "number" ? { exportSceneCount: input.sceneCount } : {}),
-      ...(typeof input.expectedPendingRevision === "number"
-        ? { expectedPendingRevision: input.expectedPendingRevision }
-        : {}),
+      ...(typeof expectedPendingRevision === "number" ? { expectedPendingRevision } : {}),
       ...(input.backgroundMusic ? { backgroundMusic: input.backgroundMusic } : {}),
-    };
+    });
+    const body = existingAttempt?.body ?? exportBody(input.expectedPendingRevision);
     const attempt: OwnedSubmitAttempt = existingAttempt ?? {
       kind: "export",
       projectId: p.projectId ?? null,
@@ -701,12 +703,27 @@ export function useV2Job(p: V2Project) {
         lastPreviewJobIdRef.current = typeof attempt.body.sourceJobId === "string"
           ? attempt.body.sourceJobId
           : input.sourceJobId;
-        const res = await authenticatedFetch("/api/videos/jobs", {
+        const post = () => authenticatedFetch("/api/videos/jobs", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(attempt.body),
         });
-        const d = await res.json().catch(() => null);
+        let res = await post();
+        let d = await res.json().catch(() => null);
+        if (!res.ok && apiErrorCode(d) === "stale_revision") {
+          // Our own save may have been answered too late to be in this request.
+          const revision = await input.newerOwnRevision?.();
+          if (typeof revision === "number") {
+            // The refused request created nothing, so its key is still free. The body is that of
+            // this call: a replayed older attempt would export older text.
+            attempt.body = exportBody(revision);
+            attempt.fingerprintPromise = fingerprintVideoJobRequest(operationForAttempt("export"), attempt.body);
+            attempt.idempotencyFingerprint = await attempt.fingerprintPromise;
+            lastPreviewJobIdRef.current = input.sourceJobId;
+            res = await post();
+            d = await res.json().catch(() => null);
+          }
+        }
         if (!res.ok || !d?.jobId) {
           const errorCode = apiErrorCode(d);
           const quota = parseQuotaExceeded(d);

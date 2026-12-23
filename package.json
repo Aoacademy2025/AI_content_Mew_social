@@ -233,6 +233,7 @@
     "verify:editor-projects": "node --conditions=react-server --import tsx scripts/verify-editor-projects.ts",
     "verify:editor-job-runtime": "tsx scripts/verify-editor-project-recovery-hook.ts",
     "verify:editor-pending-draft": "node --conditions=react-server --import tsx scripts/verify-editor-pending-draft.ts",
+    "verify:web-subtitle-server-save": "node --conditions=react-server --import tsx scripts/verify-web-subtitle-server-save.ts",
     "verify:subtitle-draft-recovery": "tsx scripts/verify-subtitle-draft-recovery.ts",
     "verify:editor-background-music": "tsx scripts/verify-editor-background-music.ts",
     "verify:editor-script-loop": "tsx scripts/verify-editor-script-loop.tsx",

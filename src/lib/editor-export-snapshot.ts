@@ -49,6 +49,31 @@ export type FailedEditorExportRecovery = {
   editSnapshot: EditorExportSnapshot;
 };
 
+/** The subtitle fields the web editor owns in a Pending Edit Draft (ADR 0064 amendment). */
+export function subtitleFields(
+  draft: Pick<EditorExportDraft, "captions" | "captionOverrides" | "subtitleConfig" | "cardLen" | "tailHoldMs">,
+) {
+  return {
+    captions: draft.captions,
+    captionOverrides: draft.captionOverrides,
+    subtitleConfig: draft.subtitleConfig,
+    cardLen: draft.cardLen,
+    tailHoldMs: draft.tailHoldMs ?? 0,
+  };
+}
+
+/** Both sides must have passed `normalizeEditorExportDraft`. */
+export function sameSubtitleFields(
+  a: Parameters<typeof subtitleFields>[0],
+  b: Parameters<typeof subtitleFields>[0],
+): boolean {
+  return JSON.stringify(subtitleFields(a)) === JSON.stringify(subtitleFields(b));
+}
+
+/** A web export or B-roll apply refused with `stale_revision`. */
+export const EDITOR_STALE_REVISION_MESSAGE =
+  "คลิปนี้ถูกแก้จากที่อื่นระหว่างที่คุณกำลังแก้ กรุณาตรวจฉบับล่าสุดแล้วลองใหม่";
+
 const CARD_LENS = new Set<EditorExportCardLen>(["sentence", "1", "2", "3", "4"]);
 const FONT_WEIGHTS = new Set([400, 600, 900]);
 
