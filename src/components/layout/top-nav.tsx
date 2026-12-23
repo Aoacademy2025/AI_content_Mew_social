@@ -11,6 +11,7 @@ export function TopNav({ onMenuClick }: { onMenuClick?: () => void }) {
 
   return (
     <div
+      data-classic-frame
       className="flex h-16 w-full shrink-0 items-center justify-between px-4 sm:px-8"
       style={{
         background: "var(--ui-nav-bg)",

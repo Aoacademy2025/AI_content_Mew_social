@@ -8,6 +8,7 @@ import { useClerk } from "@clerk/nextjs";
 import { cn } from "@/lib/utils";
 import { fetchMe } from "@/lib/use-me";
 import { trackEvent } from "@/lib/client-telemetry";
+import { chooseStudioLook, useCanReturnToNewLook } from "@/lib/use-studio-look";
 import { deriveFirstClipState, shouldShowFirstClipHero } from "@/lib/first-clip-dashboard";
 import {
   Settings, Users, Lock, Terminal,
@@ -141,6 +142,7 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
   const pathname = usePathname();
   const router = useRouter();
   const { signOut } = useClerk();
+  const canReturnToNewLook = useCanReturnToNewLook();
   const prefetchedRef = useRef<Set<string>>(new Set());
 
   function prefetchOnce(href: string) {
@@ -475,6 +477,12 @@ export function Sidebar({ role: roleProp = "USER", collapsed = false, onToggle, 
                 Affiliate — รับค่าคอม 25%
               </a>
             </DropdownMenuItem>
+            {canReturnToNewLook && (
+              <DropdownMenuItem className="cursor-pointer" onSelect={() => chooseStudioLook("poster")}>
+                <SwatchBook className="mr-2 h-4 w-4" />
+                ใช้หน้าตาใหม่
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator style={{ background: "var(--ui-divider)" }} />
             <DropdownMenuItem
               className="cursor-pointer text-red-500 focus:text-red-500 focus:bg-red-500/10"

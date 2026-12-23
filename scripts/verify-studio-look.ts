@@ -1,0 +1,202 @@
+/**
+ * The new look (redesign step 2): who may see it, how the choice is remembered,
+ * and that the four-item menu still reaches every page the old sidebar reached.
+ * Run: npm run verify:studio-look
+ */
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  isNewLookAvailable,
+  LOOK_AVAILABLE_KEY,
+  LOOK_BEFORE_PAINT_SCRIPT,
+  LOOK_PREFERENCE_KEY,
+  lookForPath,
+  readStudioLook,
+  rememberLookAvailable,
+  rememberLookPreference,
+} from "../src/lib/studio-look";
+import {
+  MENU_SECTIONS,
+  pagesInSection,
+  profilePages,
+  sectionForPath,
+  type MenuAccess,
+} from "../src/components/layout/poster/poster-menu";
+import { allowanceText, planText } from "../src/components/layout/poster/poster-account";
+
+const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+let passed = 0;
+const check = (name: string, run: () => void) => { run(); passed += 1; console.log(`  ok  ${name}`); };
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
+  };
+}
+
+console.log("switch");
+check("only STUDIO_NEW_LOOK=team opens it, and only for the team", () => {
+  assert.equal(isNewLookAvailable("team", true), true);
+  assert.equal(isNewLookAvailable(" team ", true), true);
+  for (const value of [undefined, "", "off", "0", "1", "all", "public", "TEAM"]) {
+    assert.equal(isNewLookAvailable(value, true), false, `value ${value}`);
+  }
+  assert.equal(isNewLookAvailable("team", false), false, "a customer never gets it from this switch");
+});
+check("the server answers per account and the browser never sees the switch itself", () => {
+  const route = read("src/app/api/user/me/route.ts");
+  assert.match(route, /newLookAvailable: isNewLookAvailable\(process\.env\.STUDIO_NEW_LOOK, internalAiTester\)/);
+  assert.doesNotMatch(route, /NEXT_PUBLIC_STUDIO_NEW_LOOK/);
+});
+
+console.log("what the browser remembers");
+check("unknown person, blocked storage and switched-off all give the old look", () => {
+  assert.equal(readStudioLook(null), "classic");
+  assert.equal(readStudioLook(memoryStorage()), "classic");
+  assert.equal(readStudioLook(memoryStorage({ [LOOK_PREFERENCE_KEY]: "poster" })), "classic");
+});
+check("going back is remembered, also while the switch is off for a while", () => {
+  const storage = memoryStorage();
+  rememberLookAvailable(storage, true);
+  assert.equal(readStudioLook(storage), "poster");
+  rememberLookPreference(storage, "classic");
+  assert.equal(readStudioLook(storage), "classic");
+  rememberLookAvailable(storage, false);
+  rememberLookAvailable(storage, true);
+  assert.equal(readStudioLook(storage), "classic");
+  rememberLookPreference(storage, "poster");
+  assert.equal(readStudioLook(storage), "poster");
+});
+check("admin pages keep the old frame", () => {
+  assert.equal(lookForPath("poster", "/admin"), "classic");
+  assert.equal(lookForPath("poster", "/admin/revenue"), "classic");
+  assert.equal(lookForPath("poster", "/administrator"), "poster");
+  assert.equal(lookForPath("poster", "/dashboard"), "poster");
+  assert.equal(lookForPath("classic", "/dashboard"), "classic");
+});
+check("the before-paint script agrees with readStudioLook + lookForPath", () => {
+  for (const available of ["1", null]) {
+    for (const preference of ["classic", null]) {
+      for (const pathname of ["/dashboard", "/admin", "/admin/users", "/administrator"]) {
+        const storage = memoryStorage();
+        if (available) storage.setItem(LOOK_AVAILABLE_KEY, available);
+        if (preference) storage.setItem(LOOK_PREFERENCE_KEY, preference);
+        let marked = false;
+        new Function("localStorage", "location", "document", LOOK_BEFORE_PAINT_SCRIPT)(
+          storage, { pathname }, { documentElement: { setAttribute: () => { marked = true; } } },
+        );
+        assert.equal(marked, lookForPath(readStudioLook(storage), pathname) === "poster", `${available} ${preference} ${pathname}`);
+      }
+    }
+  }
+});
+
+console.log("menu");
+const nobody: MenuAccess = {
+  isAdmin: false, internalAiTester: false, templateTeam: false, heroScriptAllowed: false, heroScriptPreview: false,
+};
+const everything: MenuAccess = {
+  isAdmin: true, internalAiTester: true, templateTeam: true, heroScriptAllowed: true, heroScriptPreview: true,
+};
+const reachable = (access: MenuAccess, storeOpen: boolean) => new Set([
+  ...MENU_SECTIONS.flatMap((section) => pagesInSection(section.id, access, storeOpen)),
+  ...profilePages(access),
+].map((page) => page.href));
+
+check("four sections with the approved words", () => {
+  assert.deepEqual(MENU_SECTIONS.map((section) => section.title), ["สร้าง", "คลิปของฉัน", "สไตล์และแบรนด์", "เชื่อม AI"]);
+});
+check("every page of the old sidebar is still reachable", () => {
+  const sidebar = read("src/components/layout/sidebar.tsx");
+  const start = sidebar.indexOf("const userNavItems: SidebarNavItem[] = [");
+  const old = [...sidebar.slice(start, sidebar.indexOf("\n];", start)).matchAll(/href:\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(old.length >= 14, `expected the old menu's 14 entries, found ${old.length}`);
+  const now = reachable(everything, true);
+  assert.deepEqual(old.filter((href) => !now.has(href)), []);
+});
+check("every entry opens a page that exists", () => {
+  const roots = ["src/app/(dashboard)", "src/app/(styles)", "src/app/(docs)"];
+  for (const href of reachable(everything, true)) {
+    const found = roots.some((root) => {
+      try { return readdirSync(path.join(root, href)).includes("page.tsx"); } catch { return false; }
+    });
+    assert.ok(found, `${href} has no page`);
+  }
+});
+check("access rules are the old sidebar's", () => {
+  const plain = reachable(nobody, false);
+  for (const href of ["/ai-studio", "/admin", "/hero-script", "/templates", "/my-templates"]) {
+    assert.equal(plain.has(href), false, `${href} must stay hidden`);
+  }
+  for (const href of ["/dashboard", "/video-editor", "/videos", "/styles", "/brands", "/mcp", "/pricing", "/settings", "/docs", "/updates"]) {
+    assert.equal(plain.has(href), true, `${href} must be there for everyone`);
+  }
+  assert.equal(reachable({ ...nobody, templateTeam: true }, false).has("/templates"), true);
+  assert.equal(reachable({ ...nobody, templateTeam: true }, false).has("/my-templates"), false);
+  assert.equal(reachable(nobody, true).has("/my-templates"), true);
+  const script = (access: MenuAccess) => pagesInSection("make", access, true).find((page) => page.href === "/hero-script");
+  assert.equal(script({ ...nobody, heroScriptPreview: true })?.tag, "PRO");
+  assert.equal(script({ ...nobody, heroScriptAllowed: true })?.tag, undefined);
+});
+check("old and deep addresses light the right section", () => {
+  const cases: Array<[string, string | null]> = [
+    ["/dashboard", "make"], ["/video-editor", "make"], ["/hero-script", "make"], ["/video-creator", "make"], ["/content", "make"],
+    ["/videos", "clips"],
+    ["/styles", "brand"], ["/styles/some-style", "brand"], ["/style", "brand"], ["/templates/x", "brand"], ["/my-templates", "brand"], ["/brands", "brand"],
+    ["/mcp", "plug"], ["/mcp/confirm/abc", "plug"],
+    ["/pricing", null], ["/settings", null], ["/updates", null], ["/ai-studio", null], ["/stylesheet", null],
+  ];
+  for (const [pathname, section] of cases) assert.equal(sectionForPath(pathname), section, pathname);
+});
+
+console.log("account line");
+check("what is left, in minutes or clips, never below zero", () => {
+  assert.equal(allowanceText({ minuteQuota: true, minutesLimit: 15, minutesUsed: 2.4 }), "เหลือ 12 นาที");
+  assert.equal(allowanceText({ minuteQuota: true, minutesLimit: 15, minutesUsed: 99 }), "เหลือ 0 นาที");
+  assert.equal(allowanceText({ usageLimit: 2, usageCount: 1 }), "เหลือ 1 คลิป");
+  assert.equal(allowanceText({ minuteQuota: true }), null, "no limit known: say nothing");
+  assert.equal(allowanceText(null), null);
+});
+check("plan words", () => {
+  const now = Date.parse("2026-12-23T00:00:00Z");
+  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-25T00:00:00Z" }, now), "ทดลองใช้ PRO");
+  assert.equal(planText({ plan: "FREE", trialEndsAt: "2026-12-20T00:00:00Z" }, now), "แพ็กเกจฟรี");
+  assert.equal(planText({ plan: "FREE", effectivePlan: "BUSINESS" }, now), "แพ็กเกจ BUSINESS");
+});
+
+console.log("brand rules");
+const css = read("src/components/layout/poster/poster.css");
+const token = (name: string) => {
+  const value = css.match(new RegExp(`--pk-${name}:\\s*(#[0-9a-f]{6})`))?.[1];
+  assert.ok(value, `token --pk-${name}`);
+  return value;
+};
+const luminance = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+check("letters stand at least 4.5:1 against their ground", () => {
+  for (const [text, ground] of [["ink", "paper"], ["paper", "ink"], ["paper", "red-deep"], ["ink", "action"], ["ink", "paper-shade"]]) {
+    const ratio = contrast(token(text), token(ground));
+    assert.ok(ratio >= 4.5, `${text} on ${ground} is ${ratio.toFixed(2)}`);
+  }
+});
+check("no violet and no emoji in the new frame", () => {
+  const dir = "src/components/layout/poster";
+  for (const file of readdirSync(dir)) {
+    const source = read(path.join(dir, file));
+    assert.doesNotMatch(source, /(?:bg|text|border|ring|from|to|via)-(?:violet|purple|indigo|fuchsia)-|8b5cf6|6c4cf4/i, file);
+    assert.doesNotMatch(source, /\p{Extended_Pictographic}/u, file);
+  }
+});
+
+console.log(`verify-studio-look: PASS (${passed} checks)`);

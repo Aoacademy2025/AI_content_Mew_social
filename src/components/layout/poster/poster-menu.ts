@@ -1,0 +1,99 @@
+import { templateStoreEnabled } from "@/lib/ai-template-contract";
+
+/** What the menu needs to know about a person. Same rules as the old sidebar. */
+export type MenuAccess = {
+  isAdmin: boolean;
+  internalAiTester: boolean;
+  templateTeam: boolean;
+  heroScriptAllowed: boolean;
+  heroScriptPreview: boolean;
+};
+
+export type SectionId = "make" | "clips" | "brand" | "plug";
+
+export type MenuPage = {
+  title: string;
+  href: string;
+  tag?: string;
+};
+
+type MenuSection = {
+  id: SectionId;
+  title: string;
+  /** Pages of this section. The first one opens when the section is pressed. */
+  pages: MenuPage[];
+  /** Older addresses that still open and belong here, without their own entry. */
+  alsoHere?: string[];
+};
+
+export const MENU_SECTIONS: MenuSection[] = [
+  {
+    id: "make",
+    title: "สร้าง",
+    pages: [
+      { title: "หน้าแรก", href: "/dashboard" },
+      { title: "ทำคลิป", href: "/video-editor" },
+      { title: "เขียนสคริปต์", href: "/hero-script" },
+    ],
+    alsoHere: ["/video-creator", "/content"],
+  },
+  { id: "clips", title: "คลิปของฉัน", pages: [{ title: "คลิปของฉัน", href: "/videos" }] },
+  {
+    id: "brand",
+    title: "สไตล์และแบรนด์",
+    pages: [
+      { title: "คลังสไตล์", href: "/styles" },
+      { title: "เทมเพลต", href: "/templates" },
+      { title: "เทมเพลตของฉัน", href: "/my-templates" },
+      { title: "แบรนด์ของฉัน", href: "/brands" },
+    ],
+    alsoHere: ["/style"],
+  },
+  { id: "plug", title: "เชื่อม AI", pages: [{ title: "เชื่อม AI", href: "/mcp" }] },
+];
+
+const PROFILE_PAGES: MenuPage[] = [
+  { title: "แพ็กเกจและราคา", href: "/pricing" },
+  { title: "ตั้งค่า", href: "/settings" },
+  { title: "วิธีใช้งาน", href: "/docs" },
+  { title: "อัปเดต", href: "/updates" },
+];
+
+export function isOnPage(pathname: string, href: string): boolean {
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+export function sectionForPath(pathname: string): SectionId | null {
+  const found = MENU_SECTIONS.find((section) =>
+    [...section.pages.map((page) => page.href), ...(section.alsoHere ?? [])]
+      .some((href) => isOnPage(pathname, href)));
+  return found?.id ?? null;
+}
+
+function canSee(href: string, access: MenuAccess, storeOpen: boolean): boolean {
+  switch (href) {
+    case "/hero-script": return access.heroScriptAllowed || access.heroScriptPreview;
+    case "/templates": return storeOpen || access.templateTeam;
+    case "/my-templates": return storeOpen;
+    default: return true;
+  }
+}
+
+export function pagesInSection(
+  id: SectionId,
+  access: MenuAccess,
+  storeOpen: boolean = templateStoreEnabled,
+): MenuPage[] {
+  const section = MENU_SECTIONS.find((item) => item.id === id);
+  return (section?.pages ?? [])
+    .filter((page) => canSee(page.href, access, storeOpen))
+    .map((page) => page.href === "/hero-script" && !access.heroScriptAllowed ? { ...page, tag: "PRO" } : page);
+}
+
+export function profilePages(access: MenuAccess): MenuPage[] {
+  return [
+    ...PROFILE_PAGES,
+    ...(access.internalAiTester ? [{ title: "AI Studio", href: "/ai-studio" }] : []),
+    ...(access.isAdmin ? [{ title: "แอดมิน", href: "/admin" }] : []),
+  ];
+}
