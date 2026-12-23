@@ -300,6 +300,16 @@ async function main() {
     };
     assert.deepEqual(look(row), look(freshRow));
 
+    // The last look without a style, on a project that had one: no style, no look and no pin of it is left.
+    await prisma.editorProject.create({ data: { userId: user.id, status: "post", draftJson: JSON.stringify({ ...EDITOR_DEFAULT_DRAFT, script: "เดิม" }) } });
+    const plain = await prepared(user, requestOf("last", { projectId: first.projectId }));
+    assert.deepEqual([plain.projectId, plain.pinned], [first.projectId, false]);
+    const plainRow = await prisma.editorProject.findUniqueOrThrow({ where: { id: plain.projectId } });
+    const kept = Object.entries(plainRow).filter(([column, value]) => (
+      value !== null && /^(appliedStyle|projectLook|treatment|brand|active|pending.*Json)/.test(column)
+    ));
+    assert.deepEqual(kept, []);
+
     // ปรับเพิ่ม: any choice of pictures takes the motion theme out.
     for (const [pictures, expected] of [
       ["stock", ["stock", "free"]], ["mix", ["automix", "recommended"]], ["ai", ["kie-image", "full_ai"]],
@@ -404,6 +414,14 @@ async function main() {
     assert.deepEqual((await postPrepare(stranger, lookup)).body, { jobId: null }, "a job of someone else is not told");
     assert.equal(await everything(), before, "an attempt that started changes nothing any more");
 
+    // Its clip is found first, also when the account could not start it again.
+    const trial = await makeAccount("trial", { imagesLeft: 8, credits: 0 });
+    const used = await press(trial, "ayutthaya", "ประโยคแรก");
+    await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: trial.id }, data: { usedImages: 8 } });
+    const attemptId = String(used.job.idempotencyKey).replace(/^create-/, "");
+    assert.deepEqual((await postPrepare(trial, requestOf("ayutthaya", { attemptId }))).body, { projectId: used.project.projectId, jobId: used.job.id });
+    assert.equal((await postPrepare(trial, requestOf("ayutthaya"))).status, 403, "a new attempt is refused");
+
     // After a refusal: a new attempt with the earlier project leaves no second project behind.
     const refused = requestOf("news");
     const refusedProject = await prepared(user, refused);
@@ -448,6 +466,9 @@ async function main() {
       await prepared(user, requestOf("news", { telemetrySession }));
     }
     assert.equal((await events()).length, 1, "without a well-formed session nothing is written");
+    const quiet = await prepared(user, requestOf("news"));
+    await prepared(user, requestOf("news", { projectId: quiet.projectId, telemetrySession: session }));
+    assert.equal((await events()).length, 1, "and not later, when that project is filled again");
     say("PASS style_applied: once per project, and only for a new one");
   }
 
