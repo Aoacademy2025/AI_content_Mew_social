@@ -69,7 +69,8 @@ async function inflightCapReached(userId: string): Promise<boolean> {
   return inflight >= MAX_INFLIGHT_JOBS;
 }
 
-/** Subtitles the creator saved for this render, other than the ones being exported. */
+/** Subtitles saved for this render, other than the ones being exported. An agent's draft counts
+ *  too: the web saves the creator's text into it. */
 async function otherSubtitlesSaved(
   userId: string,
   projectId: string,
@@ -81,7 +82,7 @@ async function otherSubtitlesSaved(
     select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
   });
   const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
-  if (!project || !draft?.webOnly || draft.baseJobId !== sourceJobId || sameSubtitleFields(draft, exported)) return false;
+  if (!project || !draft || draft.baseJobId !== sourceJobId || sameSubtitleFields(draft, exported)) return false;
   // Only for a draft the page can load: otherwise every export would be refused for good.
   return (await pendingEditForWebResolved(userId, project)) !== null;
 }
@@ -413,9 +414,9 @@ export async function enqueueBrollRerender(input: {
     if ((pending?.windowEdits.length || input.expectedPendingRevision !== undefined)
       && project?.pendingEditRevision !== input.expectedPendingRevision) return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
     if (pending && input.expectedPendingRevision !== undefined) webPendingEditRevision = input.expectedPendingRevision;
-    // Subtitles the creator saved on the web follow the project to the new base even when this
-    // page never loaded them (saved on another device since it opened).
-    else if (pending?.webOnly && pending.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;
+    // Saved subtitles follow the project to the new base even when this page never loaded them
+    // (the read failed, or they were saved on another device since it opened).
+    else if (pending?.baseJobId === sourceJobId) webPendingEditRevision = project?.pendingEditRevision;
   }
   if (await inflightCapReached(user.id)) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
 

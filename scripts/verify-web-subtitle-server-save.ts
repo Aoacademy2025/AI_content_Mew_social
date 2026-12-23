@@ -544,7 +544,11 @@ async function serverChecks() {
     await write({ ...JSON.parse(stored), baseJobId: "older-base", rootJobId: "older-base" });
     check("saved edits of another render: accepted", (await send(other.base.id, { editorSnapshot: old })).ok);
     await write({ ...JSON.parse(stored), baseJobId: other.base.id, rootJobId: other.base.id, webOnly: undefined });
-    check("an agent's draft: accepted, as today", (await send(other.base.id, { editorSnapshot: old })).ok);
+    const overAgent = await send(other.base.id, { editorSnapshot: old });
+    check("other text in an agent's draft (web saves land there too): refused as well",
+      !overAgent.ok && overAgent.error === "stale_revision", JSON.stringify(overAgent));
+    check("the agent draft's own text: accepted",
+      (await send(other.base.id, { editorSnapshot: snapshot(subtitles("แก้ไว้บนเซิร์ฟเวอร์")) })).ok);
     await write({ ...JSON.parse(stored), baseJobId: other.base.id, rootJobId: "a-job-that-is-gone" });
     check("fixture: a draft no page can load", await open(other.id) === null);
     check("it does not lock the export for ever", (await send(other.base.id, { editorSnapshot: old })).ok);
@@ -558,15 +562,22 @@ async function serverChecks() {
   });
 
   await section("F) a B-roll re-render with a saved draft finishes and carries it to the new base", async () => {
-    for (const sendsRevision of [true, false]) {
+    for (const [name, sendsRevision, webOnly] of [
+      ["with the draft's revision", true, true],
+      ["from a page that never loaded the draft", false, true],
+      ["from a page that never loaded an agent's draft", false, false],
+    ] as const) {
       const { id, base } = await project();
       await put(id, { baseJobId: base.id, expectedRevision: null, ...subtitles("ซับที่แก้ไว้") });
+      if (!webOnly) {
+        const agent = { ...JSON.parse((await row(id)).pendingEditJson!), webOnly: undefined };
+        await prisma.editorProject.update({ where: { id }, data: { pendingEditJson: JSON.stringify(agent) } });
+      }
       const apply = await enqueueBrollRerender({
         user: { id: "owner", plan: "PRO" }, sourceJobId: base.id,
         windowEdits: [{ index: 0, transition: "cut" }], idempotencyKey: `apply-${id}`,
         ...(sendsRevision ? { expectedPendingRevision: 1 } : {}),
       });
-      const name = sendsRevision ? "with the draft's revision" : "from a page that never loaded the draft";
       check(`${name}: accepted`, apply.ok, JSON.stringify(apply));
       if (!apply.ok) continue;
       check(`${name}: a save while it renders is refused, not applied`,
@@ -575,7 +586,8 @@ async function serverChecks() {
       check(`${name}: the re-render finishes`, done.status === "done", done.errorMessage ?? "");
       const view = await open(id);
       check(`${name}: the saved text is on the new base`,
-        view?.baseJobId === apply.job.id && view.draft.captions[0]?.text === "ซับที่แก้ไว้" && view.draft.webOnly === true,
+        view?.baseJobId === apply.job.id && view.draft.captions[0]?.text === "ซับที่แก้ไว้"
+          && (view.draft.webOnly === true) === webOnly,
         JSON.stringify(view));
       const next = await put(id, { baseJobId: apply.job.id, expectedRevision: view?.revision ?? null, ...subtitles("แก้ต่อบนฐานใหม่") });
       check(`${name}: editing goes on from the new base`, next.status === 200, JSON.stringify(next));
