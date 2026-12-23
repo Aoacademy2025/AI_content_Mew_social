@@ -234,6 +234,13 @@ function line() {
   assert.equal(say({ tile: tile(AI_ONLY) }), `สร้างคลิป | create | ใช้ประมาณ 1 นาที และ ${images * 2} เครดิต | เหลือ 47 นาที 120 เครดิต`);
   assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: null }) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที | จากที่เหลือ 47 นาที", "credits are not live");
   assert.equal(say({ data: data({ minutes: { limit: 80, left: 0 } }) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 120 เครดิต");
+  const trialOver = { ...trial, minutes: { limit: 15, left: 0 }, credits: { left: 12, reserved: 0 } };
+  assert.equal(
+    say({ data: trialOver, tile: tile(AI_ONLY) }),
+    `สร้างคลิป | create | ใช้ประมาณ 1 นาที และภาพ AI ${images} ภาพ และ 2 เครดิต | เหลือ 0 นาที ภาพ AI 8 ภาพ 12 เครดิต`,
+    "a trial over its minutes: its pictures are named beside the credits",
+  );
+  assert.equal(say({ data: trialOver, tile: tile(STOCK) }), "สร้างคลิป | create | ใช้ประมาณ 1 นาที และ 2 เครดิต | เหลือ 0 นาที 12 เครดิต", "over its minutes without AI pictures");
   assert.equal(say({ tile: tile(AI_ONLY), data: data({ credits: { left: 12_300, reserved: 0 } }) }).endsWith("เหลือ 47 นาที 12,300 เครดิต"), true);
   assert.equal(say({ script: " \n " }), "สร้างคลิป | write | ยังไม่มีสคริปต์ | เหลือ 47 นาที");
   assert.equal(say({ script: "", pressedEmpty: true }), "สร้างคลิป | write | ใส่สคริปต์ก่อนนะ | แล้วกดสร้างคลิปได้เลย");

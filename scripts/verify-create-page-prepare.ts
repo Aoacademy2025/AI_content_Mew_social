@@ -1,7 +1,7 @@
 /**
  * What `POST /api/create-page/prepare` makes (redesign step 3, ADR 0072), up to the job the jobs route accepts:
- * the numbers shown against the numbers asked for, who may use which pictures, one attempt = one project = one
- * job, and what a hostile request cannot do.
+ * the numbers shown against the numbers asked for, who may use which pictures, one request = one project, one
+ * attempt = one job, and what a hostile request cannot do.
  * The real routes on a throwaway database.
  * Run: npm run verify:create-page-prepare
  */

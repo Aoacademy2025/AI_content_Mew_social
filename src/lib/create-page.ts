@@ -363,16 +363,18 @@ export function createLine(input: {
     };
   }
   const uses = `ใช้ประมาณ ${receipt.estMinutes} นาที`;
+  const left = `เหลือ ${data.minutes.left} นาที`;
+  // Minutes, then the pictures of a trial, then credits: a trial that goes over its minutes can use all three.
+  const trialImages = data.aiImages.paidBy === "trial" && aiImages > 0
+    ? { used: ` และภาพ AI ${aiImages} ภาพ`, left: ` ภาพ AI ${data.aiImages.left} ภาพ` } : null;
   if (data.credits && receipt.totalEstimatedCredits > 0) {
     const credits = (value: number) => `${value.toLocaleString("en-US")} เครดิต`;
     return start(
-      `${uses} และ ${credits(receipt.totalEstimatedCredits)}`,
-      `เหลือ ${data.minutes.left} นาที ${credits(data.credits.left)}`,
+      `${uses}${trialImages?.used ?? ""} และ ${credits(receipt.totalEstimatedCredits)}`,
+      `${left}${trialImages?.left ?? ""} ${credits(data.credits.left)}`,
     );
   }
-  if (data.aiImages.paidBy === "trial" && aiImages > 0) {
-    return start(`${uses} และภาพ AI ${aiImages} ภาพ`, `เหลือ ${data.minutes.left} นาที ภาพ AI ${data.aiImages.left} ภาพ`);
-  }
+  if (trialImages) return start(`${uses}${trialImages.used}`, `${left}${trialImages.left}`);
   if (data.state === "ended") {
     return start(
       "ครบ 7 วันแล้ว ตอนนี้เป็นแผน Free",
