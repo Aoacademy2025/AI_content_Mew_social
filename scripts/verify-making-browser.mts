@@ -75,7 +75,7 @@ type World = {
   activeJobId: string | null;
   page: CreatePageData;
   creates: ("accept" | "accept and cut" | "late" | { status: number; body: Body })[];
-  deletes: ("stop" | "too late" | "cut")[];
+  deletes: ("stop" | "too late" | "just finished" | "cut")[];
   log: { at: number; method: string; path: string; body: Body | null }[];
   assets: string[];
   /** Questions about a job that have no answer yet, now and at most. */
@@ -124,7 +124,8 @@ function answer(world: World, method: string, pathname: string, raw: string): An
     if (method === "DELETE") {
       const plan = world.deletes.shift() ?? "stop";
       if (plan === "cut") return "cut";
-      if (plan === "too late" || !asked) return { status: 409, body: { error: "not_cancelable", message: "งานจบไปแล้ว ยกเลิกไม่ได้" } };
+      if (plan === "just finished" && asked) asked.status = "done";
+      if (plan !== "stop" || !asked) return { status: 409, body: { error: "not_cancelable", message: "งานจบไปแล้ว ยกเลิกไม่ได้" } };
       asked.status = "canceled";
       return { body: { ok: true, settlementPending: false } };
     }
@@ -243,13 +244,15 @@ async function open(options: Options = {}) {
       Date.now = () => now() + given.clock * 60_000;
     }
     state.__newPageSeen = false;
-    // Every sentence the page gives to a screen reader, once for each time it changes.
+    // Every sentence the page gives to a screen reader, each time it is written: the same words again are read again.
     state.__spoken = [];
+    new MutationObserver((changes) => {
+      const voice = document.querySelector(".mk [role=status]");
+      const written = voice && changes.some(({ target, addedNodes }) => voice.contains(target) || [...addedNodes].some((node) => node.contains(voice)));
+      if (written && voice.textContent) (state.__spoken as string[]).push(voice.textContent);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
     const look = () => {
       if (document.querySelector(".mk")) state.__newPageSeen = true;
-      const spoken = document.querySelector(".mk [role=status]")?.textContent ?? "";
-      const said = state.__spoken as string[];
-      if (spoken && said[said.length - 1] !== spoken) said.push(spoken);
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
@@ -268,7 +271,7 @@ async function open(options: Options = {}) {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(true_: () => boolean, what: string) {
-  for (let tries = 0; tries < 400; tries += 1) {
+  for (let tries = 0; tries < 800; tries += 1) {
     if (true_()) return;
     await wait(25);
   }
@@ -588,10 +591,9 @@ check("a question to stop that has no answer: it says so, and can be asked again
 });
 
 check("too late to stop, and it is finished: the page shows that", async () => {
-  const { page, world, close } = await open({ still: true, deletes: ["too late"], netErrors: true });
+  const { page, world, close } = await open({ still: true, deletes: ["just finished"], netErrors: true });
   await named(page);
   await click(page, "ยกเลิก");
-  world.jobs.set("job-1", job({ status: "done" }));
   await click(page, "หยุดเลย");
   await inState(page, "done");
   await goes(page, `/video-editor?projectId=${PROJECT}`);
@@ -612,6 +614,7 @@ check("trying again: two quick presses make one clip, like the first one, and it
   assert.deepEqual([posts(world).length, world.started.size], [1, 1]);
   const body = bodyOf(world);
   assert.deepEqual([body.projectId, body.script, body.idempotencyKey], [PROJECT, CREATE_EXAMPLES.chaophraya.script, "create-retry-job-1"]);
+  assert.equal(body.startedFrom, "create", "the server keeps the look of the example only for a clip of the Create page");
   assert.deepEqual((await events(page, "making_retried")).map(([, properties]) => properties), [{ state: "failed", step: 3 }]);
   assert.equal(await page.title(), MAKING);
   await close();
@@ -710,6 +713,32 @@ check("credits: asked with the amount, nothing is sent before the answer, and th
   await close();
 });
 
+check("credits: counted with what there is at the press, not with what there was when the page opened", async () => {
+  const none = { minutes: { limit: 100, left: 0 } };
+  const { page, world, close } = await open({ job: failed(), page: paid(120), creates: ["accept and cut"], netErrors: true });
+  await named(page);
+  // The first press costs nothing, and its answer is lost.
+  await click(page, "ลองอีกครั้ง");
+  await until(() => posts(world).length === 1, "the first request");
+  await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
+  // Meanwhile the minutes are used up: the same press would now take credits.
+  world.activeJobId = null;
+  world.page = { ...paid(120), ...none };
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".cr-ask[open]");
+  assert.deepEqual(await texts(page, ".cr-ask li"), ["นาทีเกินแพ็กเกจ 1 นาที ใช้ 2 เครดิต", "ทำเสร็จแล้วจะเหลือ 118 เครดิต"]);
+  assert.equal(posts(world).length, 1, "not sent again without the question");
+  // Between the question and the answer the pictures get dearer: more than was agreed, so it is asked again.
+  world.draft = aiPictures;
+  await click(page, "สร้างเลย");
+  await page.waitForFunction(() => document.querySelector(".cr-ask h2")?.getAttribute("aria-label") === "คลิปนี้ใช้ 8 เครดิต");
+  assert.equal(posts(world).length, 1, "more than was agreed is not sent");
+  await click(page, "สร้างเลย");
+  await goes(page, "/making/job-2");
+  assert.deepEqual([posts(world).length, world.started.size], [2, 1], "and it is still one clip");
+  await close();
+});
+
 check("credits: stock pictures instead cost nothing, and the project keeps that", async () => {
   const { page, world, close } = await open({ job: failed(), draft: aiPictures, page: paid(3) });
   await named(page);
@@ -718,6 +747,8 @@ check("credits: stock pictures instead cost nothing, and the project keeps that"
   assert.equal(await page.$eval(".cr-ask h2", (title) => title.getAttribute("aria-label")), "เครดิตไม่พอสำหรับภาพ AI");
   await click(page, "ใช้ภาพสต็อกแทน");
   await goes(page, "/making/job-2");
+  const [saved] = world.log.filter((entry) => entry.method === "PATCH" && entry.body?.draft).map((entry) => entry.body!);
+  assert.deepEqual([(saved.draft as Body).script, saved.draftRevision, saved.expectedDraftRevision], [aiPictures.script, 2, 1], "the words stay, and newer ones are never written over");
   assert.deepEqual([world.draft.brollSource, bodyOf(world).stockSource, bodyOf(world).imageEngine, world.started.size], ["stock", "stock", undefined, 1]);
   await close();
 });
@@ -727,7 +758,7 @@ check("a trial with AI pictures: no question about credits, the same pictures", 
   await named(page);
   await click(page, "ลองอีกครั้ง");
   await goes(page, "/making/job-2");
-  assert.deepEqual([bodyOf(world).stockSource, bodyOf(world).targetClipCount], ["kie-image", 3]);
+  assert.deepEqual([bodyOf(world).stockSource, bodyOf(world).targetClipCount, bodyOf(world).startedFrom], ["kie-image", 3, "create"]);
   await close();
 });
 

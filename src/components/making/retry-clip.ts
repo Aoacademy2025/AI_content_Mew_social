@@ -5,9 +5,12 @@
  * that failed, so it need not be remembered: after a lost answer, a reload, in another tab or with two presses at
  * once, the server gets the same key and makes one clip. When that one fails, its own page has its own key.
  */
-import { refusalOf, requestOfDraft, send, sendJob, type StartResult } from "@/components/create/start-clip";
+import { buildCreateJobBody, createJobInputFromDraft } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
+import { countDraft, post, refusalOf, startedClip, type StartResult } from "@/components/create/start-clip";
+import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { setPictures, type CreatePageData, type CreateReceipt, type CreateRefusal } from "@/lib/create-page";
-import { fetchMe } from "@/lib/use-me";
+import { apiErrorCode } from "@/lib/quota-error";
+import { fetchMe, resolveBrandVisualClientAccess } from "@/lib/use-me";
 
 export type RetryResult =
   | Exclude<StartResult, { kind: "costs_more" }>
@@ -16,7 +19,23 @@ export type RetryResult =
   /** The length of this clip is that of a file: the editor counts it and asks there. */
   | { kind: "editor" };
 
-const WAIT_MS = 30_000;
+const READ_WAIT_MS = 30_000;
+const JOB_WAIT_MS = 60_000;
+
+/** null = no answer. Never one that the browser kept: what it says about minutes and credits is counted. */
+async function ask(method: "GET" | "PATCH", path: string, body?: unknown): Promise<{ status: number; ok: boolean; body: unknown } | null> {
+  try {
+    const response = await authenticatedFetch(path, {
+      method,
+      cache: "no-store",
+      ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(READ_WAIT_MS),
+    });
+    return { status: response.status, ok: response.ok, body: await response.json().catch(() => null) };
+  } catch {
+    return null;
+  }
+}
 
 type StoredProject = {
   draft: Record<string, unknown> | null;
@@ -44,9 +63,8 @@ export async function retryClip(input: {
   const path = `/api/editor-projects/${encodeURIComponent(projectId)}`;
   const nothing = (refusal: CreateRefusal = {}): RetryResult => ({ kind: "refused", refusal });
 
-  const [stored, page, me] = await Promise.all([
-    send("GET", path, null, WAIT_MS), send("GET", "/api/create-page", null, WAIT_MS), fetchMe(),
-  ]);
+  // Read at each press, also at the one after a lost answer: minutes, credits and AI pictures may have changed.
+  const [stored, page, me] = await Promise.all([ask("GET", path), ask("GET", "/api/create-page"), fetchMe()]);
   if (!stored?.ok) return nothing(refusalOf(stored));
   const project = (stored.body as { project: StoredProject }).project;
   // A newer clip of this project is there already.
@@ -64,17 +82,29 @@ export async function retryClip(input: {
     if (draft.brollSource === "kie-image") draft.targetClipCount = 0;
     setPictures(draft, "stock");
     const { draftRevision } = project;
-    const saved = await send("PATCH", path, JSON.stringify({ draft, draftRevision: draftRevision + 1, expectedDraftRevision: draftRevision }), WAIT_MS);
+    // Refused when the project was changed since it was read: nothing a person wrote is lost.
+    const saved = await ask("PATCH", path, { draft, draftRevision: draftRevision + 1, expectedDraftRevision: draftRevision });
     if (!saved?.ok) return nothing();
   }
 
-  const attempt = { id: `retry-${jobId}`, projectId, sent: null, unansweredProjectId: null };
-  const { count, body } = requestOfDraft({
-    attempt, draft, projectId, hasPersistedVisualPin: project.hasPersistedVisualPin, data, me,
-  });
+  const isAdmin = me.role === "ADMIN" && me.internalAiTester === true;
+  const count = countDraft(data, draft, isAdmin);
   if (count.receipt.totalEstimatedCredits > input.agreedCredits) {
     return { kind: "costs_more", count, balance: data.credits?.left ?? 0 };
   }
-  const result = await sendJob(attempt, { body, request: "", projectId }, () => {});
-  return result.kind === "costs_more" ? nothing() : result;
+
+  const attempt = { id: `retry-${jobId}`, projectId, sent: null, unansweredProjectId: projectId };
+  const answer = await post("/api/videos/jobs", JSON.stringify(buildCreateJobBody(createJobInputFromDraft(draft, {
+    idempotencyKey: `create-${attempt.id}`,
+    confirmedMeteredMinutes: count.receipt.estMinutes,
+    projectId,
+    hasPersistedVisualPin: project.hasPersistedVisualPin,
+    brandVisualAllowed: resolveBrandVisualClientAccess(me),
+    isAdmin,
+  }))), JOB_WAIT_MS);
+  const started = answer?.ok ? (answer.body as { jobId?: unknown } | null)?.jobId : null;
+  if (typeof started === "string" && started) return { kind: "started", jobId: started, projectId, notices: [] };
+  // The key is taken by a request with other contents: an earlier press did start a clip.
+  if (answer && apiErrorCode(answer.body) === "idempotency_conflict") return await startedClip(attempt) ?? nothing();
+  return nothing(refusalOf(answer));
 }

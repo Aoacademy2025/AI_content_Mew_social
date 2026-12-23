@@ -30,7 +30,7 @@ import {
 } from "@/lib/create-page";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import { apiErrorCode, apiErrorMessage } from "@/lib/quota-error";
-import { fetchMe, resolveBrandVisualClientAccess, type MeData } from "@/lib/use-me";
+import { fetchMe, resolveBrandVisualClientAccess } from "@/lib/use-me";
 
 /** What the person has on the page. */
 export type ClipRequest = {
@@ -68,11 +68,12 @@ const JOB_WAIT_MS = 60_000;
 type Answer = { status: number; ok: boolean; body: unknown };
 
 /** null = no answer: the net was cut, or it took too long. */
-export async function send(method: "GET" | "POST" | "PATCH", path: string, body: string | null, waitMs: number): Promise<Answer | null> {
+export async function post(path: string, body: string, waitMs: number): Promise<Answer | null> {
   try {
     const response = await authenticatedFetch(path, {
-      method,
-      ...(body === null ? {} : { headers: { "Content-Type": "application/json" }, body }),
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
       signal: AbortSignal.timeout(waitMs),
     });
     return { status: response.status, ok: response.ok, body: await response.json().catch(() => null) };
@@ -96,7 +97,7 @@ export function refusalOf(answer: Answer | null): CreateRefusal {
 }
 
 function prepare(body: Record<string, unknown>): Promise<Answer | null> {
-  return send("POST", "/api/create-page/prepare", JSON.stringify(body), PREPARE_WAIT_MS);
+  return post("/api/create-page/prepare", JSON.stringify(body), PREPARE_WAIT_MS);
 }
 
 /** The clip of an attempt whose job request had no answer: null when none has started (or no answer again). */
@@ -116,7 +117,7 @@ function picturesOfDraft(draft: Record<string, unknown>, isAdmin: boolean): Crea
 }
 
 /** The numbers of the clip that the draft really makes. */
-function countDraft(data: CreatePageData, draft: Record<string, unknown>, isAdmin: boolean): CreateReceipt {
+export function countDraft(data: CreatePageData, draft: Record<string, unknown>, isAdmin: boolean): CreateReceipt {
   return createReceipt({
     data,
     tile: {
@@ -129,55 +130,6 @@ function countDraft(data: CreatePageData, draft: Record<string, unknown>, isAdmi
   });
 }
 
-/** The job request of a stored draft, and what its clip costs. */
-export function requestOfDraft(input: {
-  attempt: Attempt;
-  draft: Record<string, unknown>;
-  projectId: string;
-  hasPersistedVisualPin: boolean;
-  data: CreatePageData;
-  me: MeData;
-  /** The minutes the person saw; left out = those of the draft. */
-  minutes?: number;
-}): { count: CreateReceipt; body: string } {
-  const { draft, me } = input;
-  const isAdmin = me.role === "ADMIN" && me.internalAiTester === true;
-  const count = countDraft(input.data, draft, isAdmin);
-  const body = JSON.stringify(buildCreateJobBody(createJobInputFromDraft(draft, {
-    idempotencyKey: `create-${input.attempt.id}`,
-    confirmedMeteredMinutes: input.minutes ?? count.receipt.estMinutes,
-    projectId: input.projectId,
-    hasPersistedVisualPin: input.hasPersistedVisualPin,
-    brandVisualAllowed: resolveBrandVisualClientAccess(me),
-    isAdmin,
-  })));
-  return { count, body };
-}
-
-/** Sends the job request of an attempt, under the rules at the top of this file. */
-export async function sendJob(
-  attempt: Attempt,
-  sent: NonNullable<Attempt["sent"]>,
-  keep: (attempt: Attempt) => void,
-  notices: string[] = [],
-): Promise<StartResult> {
-  const earlier = attempt.unansweredProjectId;
-  // From here on a clip may have started, whatever happens to this page.
-  attempt = { ...attempt, sent, unansweredProjectId: earlier ?? sent.projectId };
-  keep(attempt);
-
-  const answer = await send("POST", "/api/videos/jobs", sent.body, JOB_WAIT_MS);
-  const jobId = answer?.ok ? text(answer.body, "jobId") : null;
-  if (jobId) return { kind: "started", jobId, projectId: sent.projectId, notices };
-  const refused: StartResult = { kind: "refused", refusal: refusalOf(answer) };
-  if (!answer || answer.ok || answer.status >= 500 || answer.status === 429 || answer.status === 408) return refused;
-  if (apiErrorCode(answer.body) === "idempotency_conflict") return await startedClip(attempt) ?? { kind: "refused", refusal: {} };
-
-  // A definite no: this request left no job behind. An earlier one may still have.
-  keep(earlier ? { ...attempt, sent: null } : newAttempt(sent.projectId));
-  return refused;
-}
-
 export async function startClip(input: {
   attempt: Attempt;
   request: ClipRequest;
@@ -187,7 +139,8 @@ export async function startClip(input: {
   /** Called before a job request goes out and after its answer, so a reload in between loses nothing. */
   keep: (attempt: Attempt) => void;
 }): Promise<StartResult> {
-  const { attempt, request, data, agreed, keep } = input;
+  const { request, data, agreed, keep } = input;
+  let { attempt } = input;
   const wanted = JSON.stringify(request);
 
   let sent = attempt.sent?.request === wanted ? attempt.sent : null;
@@ -219,12 +172,33 @@ export async function startClip(input: {
     if (!projectId || !draft) return refused;
     notices = said ?? [];
 
-    const { count, body } = requestOfDraft({
-      attempt, draft, projectId, hasPersistedVisualPin: hasPersistedVisualPin === true, data, me, minutes: agreed.minutes,
-    });
+    const isAdmin = me.role === "ADMIN" && me.internalAiTester === true;
+    const count = countDraft(data, draft, isAdmin);
     if (count.receipt.totalEstimatedCredits > agreed.credits) return { kind: "costs_more", count };
+    const body = JSON.stringify(buildCreateJobBody(createJobInputFromDraft(draft, {
+      idempotencyKey: `create-${attempt.id}`,
+      confirmedMeteredMinutes: agreed.minutes,
+      projectId,
+      hasPersistedVisualPin: hasPersistedVisualPin === true,
+      brandVisualAllowed: resolveBrandVisualClientAccess(me),
+      isAdmin,
+    })));
     sent = { body, request: wanted, projectId };
   }
 
-  return sendJob(attempt, sent, keep, notices);
+  const earlier = attempt.unansweredProjectId;
+  // From here on a clip may have started, whatever happens to this page.
+  attempt = { ...attempt, sent, unansweredProjectId: earlier ?? sent.projectId };
+  keep(attempt);
+
+  const answer = await post("/api/videos/jobs", sent.body, JOB_WAIT_MS);
+  const jobId = answer?.ok ? text(answer.body, "jobId") : null;
+  if (jobId) return { kind: "started", jobId, projectId: sent.projectId, notices };
+  const refused: StartResult = { kind: "refused", refusal: refusalOf(answer) };
+  if (!answer || answer.ok || answer.status >= 500 || answer.status === 429 || answer.status === 408) return refused;
+  if (apiErrorCode(answer.body) === "idempotency_conflict") return await startedClip(attempt) ?? { kind: "refused", refusal: {} };
+
+  // A definite no: this request left no job behind. An earlier one may still have.
+  keep(earlier ? { ...attempt, sent: null } : newAttempt(sent.projectId));
+  return refused;
 }
