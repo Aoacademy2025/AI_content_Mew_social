@@ -5,8 +5,9 @@
 
 import type { CreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
 import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_v2/estimate";
-import { PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
+import { PRESET_PROVIDERS, PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { buildReceipt, type ReceiptModel } from "@/app/(dashboard)/video-editor/_v2/receipt";
+import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
 import { MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "@/lib/headline-hook";
 import type { TtsProvider } from "@/lib/tts-providers";
 
@@ -177,6 +178,18 @@ export function chosenPictures(
   };
 }
 
+/** Writes a choice of pictures in the draft of a project. */
+export function setPictures(draft: Record<string, unknown>, choice: NonNullable<CreateAdjust["pictures"]>) {
+  // A motion theme would win over any other choice.
+  delete draft.motionThemeId;
+  delete draft.motionMascot;
+  draft.brollSource = CREATE_PICTURES[choice].source;
+  draft.mixPreset = choice === "stock" ? "free" : choice === "mix" ? "recommended" : "full_ai";
+  draft.autoMixProviders = choice === "mix"
+    ? [...PRESET_PROVIDERS.recommended!]
+    : [...EDITOR_DEFAULT_DRAFT.autoMixProviders];
+}
+
 // ── What the page gets from the server ─────────────────────────────────────
 
 export type CreateVoice = {
@@ -310,7 +323,8 @@ export type CreateLine = { button: string; press: CreatePress; bold: string; res
 /** What the server said when a clip did not start; empty when no answer came. */
 export type CreateRefusal = { error?: string; message?: string };
 
-function refusalWords(refusal: CreateRefusal): [string, string] {
+/** Why it did not start, in two parts. */
+export function refusalWords(refusal: CreateRefusal): [string, string] {
   if (refusal.error === "too_many_jobs") return ["ทำพร้อมกันได้ 3 คลิป", "รอให้เสร็จสักคลิปก่อน"];
   if (refusal.error === "render_maintenance") return ["กำลังอัปเดตระบบ", "อีกไม่กี่นาทีลองใหม่ได้เลย"];
   if (refusal.message) return [refusal.message, ""];

@@ -7,7 +7,7 @@ import {
   storedVoiceSpeed,
   type CreateTile,
 } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
-import { PRESET_PROVIDERS, PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
+import { PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { backgroundMusicTrackFilename, normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { resolveBrandVisualAccessByUserId } from "@/lib/brand-visual-rollout.server";
 import {
@@ -23,6 +23,7 @@ import {
   createPageState,
   createReceipt,
   exampleTilesFor,
+  setPictures,
   type CreateAdjust,
   type CreateAiImages,
   type CreateExampleTile,
@@ -677,17 +678,6 @@ function requireAiImages({ aiImages }: Rights) {
   throw aiImages.paidBy === "trial"
     ? new CreatePageError(403, "trial_allowance_exhausted", "ใช้ภาพ AI ของช่วงทดลองครบแล้ว เลือกแนวอื่นหรือใช้ภาพสต็อกได้")
     : new CreatePageError(403, "plan_required", "แนวนี้ใช้ภาพ AI ใช้ได้ในแผน Pro");
-}
-
-function setPictures(draft: Draft, choice: NonNullable<CreateAdjust["pictures"]>) {
-  // A motion theme would win over any other choice.
-  delete draft.motionThemeId;
-  delete draft.motionMascot;
-  draft.brollSource = CREATE_PICTURES[choice].source;
-  draft.mixPreset = choice === "stock" ? "free" : choice === "mix" ? "recommended" : "full_ai";
-  draft.autoMixProviders = choice === "mix"
-    ? [...PRESET_PROVIDERS.recommended!]
-    : [...EDITOR_DEFAULT_DRAFT.autoMixProviders];
 }
 
 /** A track that is there today: a system track, or one of this person's own. */
