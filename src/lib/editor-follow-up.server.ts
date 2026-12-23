@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { backgroundMusicTrackFilename } from "./background-music";
 import { archivedFollowUpProjectId, buildFollowUpDraft, followUpProjectId, revalidateFollowUpChoices } from "./editor-follow-up";
@@ -20,54 +21,46 @@ function parseDraft(value: string | null): Record<string, unknown> | null {
   } catch { return null; }
 }
 
-/** Creates one empty, independently editable project per owned successful export. */
-export async function createEditorFollowUp(userId: string, sourceId: string): Promise<{
-  projectId: string;
-  fallbacks: string[];
-} | null> {
-  const source = await prisma.editorProject.findFirst({
-    where: { id: sourceId, userId, status: "exported" },
-    select: { id: true, draftJson: true, activeExportJobId: true, brandProfileRevisionId: true, projectLookJson: true, appliedStyleSnapshotJson: true },
-  });
-  if (!source?.activeExportJobId) return null;
-  const [exportJob, user] = await Promise.all([
-    prisma.videoJob.findFirst({
-      where: { id: source.activeExportJobId, userId, projectId: source.id, type: "export", status: "done" },
-      select: { id: true, outputJson: true },
-    }),
-    prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, plan: true, elevenlabsKey: true, email: true, role: true, suspended: true, trialStartedAt: true },
-    }),
-  ]);
-  if (!exportJob || !user || user.suspended) return null;
-  const projectId = followUpProjectId(userId, source.id, exportJob.id);
+/** The account columns that decide what a new clip may take over. */
+export const FOLLOW_UP_ACCOUNT_SELECT = {
+  id: true, plan: true, elevenlabsKey: true, email: true, role: true, suspended: true, trialStartedAt: true,
+} as const;
+export type FollowUpAccount = Prisma.UserGetPayload<{ select: typeof FOLLOW_UP_ACCOUNT_SELECT }>;
+
+/** The columns of the old clip that a new one can take something from. */
+export const FOLLOW_UP_SOURCE_SELECT = {
+  draftJson: true, brandProfileRevisionId: true, projectLookJson: true, appliedStyleSnapshotJson: true,
+} as const;
+export type FollowUpSource = Prisma.EditorProjectGetPayload<{ select: typeof FOLLOW_UP_SOURCE_SELECT }>;
+
+/**
+ * What a new clip takes over from an old one of the same person. Nothing is written. The project may be
+ * exported or only have a finished preview: the caller says which of its subtitle edits counts.
+ */
+export async function carryOverFromProject(userId: string, user: FollowUpAccount, source: FollowUpSource, options: {
+  /** The subtitles as the person last had them: of the export, or edits not exported yet. */
+  subtitles: { subtitleConfig?: unknown; cardLen?: unknown } | null;
+  aiImagesAllowed: boolean;
+  /** Off for the button "สร้างคลิปตอนต่อไป". See `buildFollowUpDraft`. */
+  keepAiImagesAndSpeed?: boolean;
+}) {
   const sourceDraft = parseDraft(source.draftJson) ?? {};
-  let exportSnapshot: Record<string, unknown> | null = null;
-  try {
-    const output = JSON.parse(exportJob.outputJson ?? "{}");
-    if (output?.editSnapshot && typeof output.editSnapshot === "object" && !Array.isArray(output.editSnapshot)) {
-      exportSnapshot = output.editSnapshot;
-    }
-  } catch {}
   const editedMusic = sourceDraft.backgroundMusic && typeof sourceDraft.backgroundMusic === "object"
     ? (sourceDraft.backgroundMusic as Record<string, unknown>).track : null;
   const oldMusic = sourceDraft.musicTrack === null ? null : typeof editedMusic === "string" ? editedMusic : sourceDraft.musicTrack;
   const parsedMusic = backgroundMusicTrackFilename(oldMusic);
-  const [systemTrack, imageAccess] = await Promise.all([
-    parsedMusic?.kind === "system"
-      ? prisma.music.findFirst({ where: { filename: parsedMusic.filename }, select: { mood: true } }) : Promise.resolve(null),
-    resolveHeroAiImageAccess(user),
-  ]);
+  const systemTrack = parsedMusic?.kind === "system"
+    ? await prisma.music.findFirst({ where: { filename: parsedMusic.filename }, select: { mood: true } }) : null;
   const choices = {
     elevenlabsAllowed: user.plan !== "FREE" && Boolean(user.elevenlabsKey),
-    automixAllowed: imageAccess.canUse,
+    automixAllowed: options.aiImagesAllowed,
   };
   const { draft, fallbacks } = buildFollowUpDraft(sourceDraft, {
     ...choices,
     systemMusicMood: sourceDraft.musicTrack === null ? null : systemTrack?.mood ?? sourceDraft.musicMoodDefault ?? null,
-    exportSubtitleConfig: exportSnapshot?.subtitleConfig,
-    exportCardLen: exportSnapshot?.cardLen,
+    exportSubtitleConfig: options.subtitles?.subtitleConfig,
+    exportCardLen: options.subtitles?.cardLen,
+    keepAiImagesAndSpeed: options.keepAiImagesAndSpeed,
   });
 
   let brandProfileRevisionId: string | null = null;
@@ -129,7 +122,55 @@ export async function createEditorFollowUp(userId: string, sourceId: string): Pr
   if (source.appliedStyleSnapshotJson) fallbacks.push("สไตล์ที่ใช้กับคลิปเดิมไม่ได้ถูกคัดลอก กรุณาเลือกสไตล์ที่ใช้ได้ในคลิปใหม่");
   const admission = brandProfileRevisionId || projectLookJson
     ? pinAdmissionFromDecision(await resolveBrandVisualAccessByUserId(user)) : null;
-  const pinFields = brandVisualPinAdmissionFields(admission);
+  return {
+    draft,
+    fallbacks,
+    choices,
+    /** The brand, the look and its pin for the new project row. */
+    columns: {
+      brandProfileRevisionId, projectLookJson,
+      treatmentPresetId: treatmentPin?.presetId ?? null,
+      treatmentPresetVersion: treatmentPin?.version ?? null,
+      treatmentPinSource: treatmentPin?.source ?? null,
+      ...(treatmentPin ? { treatmentPinnedAt: new Date() } : {}),
+      ...brandVisualPinAdmissionFields(admission),
+    },
+  };
+}
+
+/** Creates one empty, independently editable project per owned successful export. */
+export async function createEditorFollowUp(userId: string, sourceId: string): Promise<{
+  projectId: string;
+  fallbacks: string[];
+} | null> {
+  const source = await prisma.editorProject.findFirst({
+    where: { id: sourceId, userId, status: "exported" },
+    select: { id: true, activeExportJobId: true, ...FOLLOW_UP_SOURCE_SELECT },
+  });
+  if (!source?.activeExportJobId) return null;
+  const [exportJob, user] = await Promise.all([
+    prisma.videoJob.findFirst({
+      where: { id: source.activeExportJobId, userId, projectId: source.id, type: "export", status: "done" },
+      select: { id: true, outputJson: true },
+    }),
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: FOLLOW_UP_ACCOUNT_SELECT,
+    }),
+  ]);
+  if (!exportJob || !user || user.suspended) return null;
+  const projectId = followUpProjectId(userId, source.id, exportJob.id);
+  let exportSnapshot: Record<string, unknown> | null = null;
+  try {
+    const output = JSON.parse(exportJob.outputJson ?? "{}");
+    if (output?.editSnapshot && typeof output.editSnapshot === "object" && !Array.isArray(output.editSnapshot)) {
+      exportSnapshot = output.editSnapshot;
+    }
+  } catch {}
+  const { draft, fallbacks, choices, columns } = await carryOverFromProject(userId, user, source, {
+    subtitles: exportSnapshot,
+    aiImagesAllowed: (await resolveHeroAiImageAccess(user)).canUse,
+  });
   for (let index = 0; ; index += 1) {
     const candidateId = index === 0 ? projectId : archivedFollowUpProjectId(projectId, index);
     const existing = await prisma.editorProject.findUnique({
@@ -168,12 +209,7 @@ export async function createEditorFollowUp(userId: string, sourceId: string): Pr
       await prisma.editorProject.create({
         data: {
           id: candidateId, userId, title: String(draft.projectTitle), draftJson: JSON.stringify(draft), status: "draft", lastOpenedAt: new Date(),
-          brandProfileRevisionId, projectLookJson,
-          treatmentPresetId: treatmentPin?.presetId ?? null,
-          treatmentPresetVersion: treatmentPin?.version ?? null,
-          treatmentPinSource: treatmentPin?.source ?? null,
-          ...(treatmentPin ? { treatmentPinnedAt: new Date() } : {}),
-          ...pinFields,
+          ...columns,
         },
       });
       return { projectId: candidateId, fallbacks };

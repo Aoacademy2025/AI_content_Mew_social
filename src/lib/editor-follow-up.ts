@@ -50,6 +50,9 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
   systemMusicMood: unknown;
   exportSubtitleConfig?: unknown;
   exportCardLen?: unknown;
+  /** The Create page's "แบบล่าสุดของฉัน": pictures that are all AI stay so, and the voice keeps its speed.
+   *  The button "สร้างคลิปตอนต่อไป" does not carry either of them. */
+  keepAiImagesAndSpeed?: boolean;
 }): { draft: FollowUpDraft; fallbacks: string[] } {
   const old = source && typeof source === "object" && !Array.isArray(source)
     ? source as Record<string, unknown> : {};
@@ -86,6 +89,9 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
       ? old.autoMixProviders.filter((value): value is string => typeof value === "string" && AUTO_MIX_PROVIDER_OPTIONS.some((option) => option.value === value))
       : [];
     draft.autoMixProviders = providers.length > 0 ? [...new Set(providers)] : [...(PRESET_PROVIDERS[draft.mixPreset as "full" | "recommended"] ?? EDITOR_DEFAULT_DRAFT.autoMixProviders)];
+  } else if (entitlement.keepAiImagesAndSpeed && old.brollSource === "kie-image" && entitlement.automixAllowed) {
+    draft.brollSource = "kie-image";
+    draft.mixPreset = "full_ai";
   } else if (old.brollSource && old.brollSource !== "stock") {
     fallbacks.push("แหล่งภาพเดิมใช้ซ้ำไม่ได้ จึงเริ่มด้วยภาพสต็อก กรุณาตรวจสอบก่อนสร้างคลิป");
   }
@@ -103,6 +109,9 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
   if (old.musicTrack !== null && (old.musicTrack || old.backgroundMusic)) fallbacks.push(draft.musicMoodDefault
     ? "เพลงเดิมไม่ได้ถูกคัดลอก ระบบจะเลือกเพลงตามอารมณ์เดิม กรุณาตรวจสอบก่อนสร้างคลิป"
     : "เพลงเดิมไม่ได้ถูกคัดลอก กรุณาเลือกเพลงใหม่");
+  if (entitlement.keepAiImagesAndSpeed && typeof old.ttsSpeed === "number" && old.ttsSpeed >= 0.85 && old.ttsSpeed <= 1.25 && old.ttsSpeed !== 1) {
+    draft.ttsSpeed = old.ttsSpeed;
+  }
   if (old.logoOverlay) fallbacks.push("โลโก้เดิมไม่ได้ถูกคัดลอก กรุณาเลือกโลโก้ที่ใช้งานได้ในบัญชีนี้");
   return { draft, fallbacks };
 }
