@@ -235,6 +235,7 @@
     "verify:create-first-clip": "node --conditions=react-server --import tsx scripts/verify-create-first-clip.ts",
     "verify:create-job-body": "tsx scripts/verify-create-job-body.ts",
     "verify:create-media": "tsx scripts/verify-create-media.ts",
+    "verify:create-browser": "tsx scripts/verify-create-browser.mts",
     "verify:follow-up-today": "node --conditions=react-server --import tsx scripts/verify-editor-follow-up-today.ts",
     "verify:create-page-rules": "tsx scripts/verify-create-page-rules.ts",
     "verify:create-page": "node --conditions=react-server --import tsx scripts/verify-create-page.ts",

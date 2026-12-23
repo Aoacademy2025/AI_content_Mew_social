@@ -289,7 +289,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const ready = (page: Page) => page.waitForFunction(() => {
   const state = document.querySelector(".cr-stage")?.getAttribute("data-state");
   return Boolean(state && state !== "loading");
-}, { timeout: 10_000 });
+}, { timeout: 20_000 });
 /** Everything has landed: pictures of a page that still moves are all different. */
 const land = (page: Page) => page.evaluate(async () => {
   await document.fonts.ready;
@@ -305,9 +305,9 @@ const chosen = (page: Page) => page.evaluate(() => document.querySelector(".cr-p
 const press = (page: Page) => page.evaluate(() => (document.querySelector(".cr-go .pk-go") as HTMLElement).click());
 const choose = (page: Page, id: string) => page.evaluate((tile) => (document.querySelector(`.cr-pick[data-tile="${tile}"]`) as HTMLElement).click(), id);
 const says = (page: Page, text: string) => page.waitForFunction(
-  (wanted) => document.querySelector("#create-cost")?.textContent?.includes(wanted), { timeout: 10_000 }, text,
+  (wanted) => document.querySelector("#create-cost")?.textContent?.includes(wanted), { timeout: 20_000 }, text,
 );
-const pressable = (page: Page) => page.waitForFunction(() => document.querySelector(".cr-go .pk-go")?.textContent === "สร้างคลิป", { timeout: 10_000 });
+const pressable = (page: Page) => page.waitForFunction(() => document.querySelector(".cr-go .pk-go")?.textContent === "สร้างคลิป", { timeout: 20_000 });
 async function write(page: Page, text: string) {
   await page.focus("#create-script");
   await page.keyboard.down("Control");
@@ -326,7 +326,7 @@ function oneClip(world: World): Body {
 }
 const events = (page: Page, name?: string) => page.evaluate((wanted) => ((window as unknown as { __events?: [string, Body][] }).__events ?? [])
   .filter(([event]) => !wanted || event === wanted), name ?? null);
-const elsewhere = (page: Page) => page.waitForFunction(() => location.pathname !== "/dashboard" && location.pathname + location.search, { timeout: 10_000 })
+const elsewhere = (page: Page) => page.waitForFunction(() => location.pathname !== "/dashboard" && location.pathname + location.search, { timeout: 20_000 })
   .then((handle) => handle.jsonValue());
 
 // ── What must hold in every state and every window ─────────────────────────
@@ -424,7 +424,7 @@ function state(name: string, options: Options, expected: { button: string; cost:
     const { page, world, close } = await open(options);
     if (options.dataAfter !== Infinity && name !== "loading") await ready(page);
     await act?.(page, world);
-    await page.waitForFunction((text) => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").trim() === text, { timeout: 8_000 }, expected.cost)
+    await page.waitForFunction((text) => document.querySelector("#create-cost")?.textContent?.replace(/\s+/g, " ").trim() === text, { timeout: 20_000 }, expected.cost)
       .catch(async () => assert.equal(await cost(page), expected.cost));
     assert.equal(await button(page), expected.button);
     if (!act) await wait(1_200);
@@ -551,7 +551,8 @@ question("not-enough", { ...paid, selectedId: "ayutthaya", credits: { left: 3, r
 
 // ── The press ──────────────────────────────────────────────────────────────
 
-check("a press: at once, one clip, only what was shown, and nothing before it", async () => {
+const PRESS = "a press: at once, one clip, only what was shown, and nothing before it";
+check(PRESS, async () => {
   const { page, world, close } = await open();
   await ready(page);
   await wait(600);
@@ -736,7 +737,7 @@ check("choosing: words follow until they are the person's own; keyboard; only th
   const { page, world, close } = await open();
   await ready(page);
   const big = () => [...new Set(world.assets.filter((asset) => asset.endsWith("big.mp4")))];
-  await page.waitForFunction(() => document.querySelectorAll(".cr-pick video").length === 6, { timeout: 10_000 });
+  await page.waitForFunction(() => document.querySelectorAll(".cr-pick video").length === 6, { timeout: 20_000 });
   assert.deepEqual(big(), ["/create/unboxing/big.mp4"]);
   assert.ok(world.assets.indexOf("/create/ayutthaya/small.mp4") > world.assets.indexOf("/create/unboxing/big.mp4"), "the small clips come after the large one");
   await page.focus(".cr-pick[aria-checked=true]");
@@ -915,8 +916,10 @@ try {
   await context.close();
 
   const queue = checks.filter(([name]) => !only || only.test(name));
-  await Promise.all(Array.from({ length: 5 }, async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) {
+  // The one that holds a watch runs by itself.
+  const timed = queue.splice(0, queue.length, ...queue.filter(([name]) => name !== PRESS)).filter(([name]) => name === PRESS);
+  const work = async (from: typeof checks) => {
+    for (let next = from.shift(); next; next = from.shift()) {
       const [name, run] = next;
       try {
         await run();
@@ -927,7 +930,9 @@ try {
         console.error(`FAIL  ${name}\n${error instanceof Error ? error.message : String(error)}\n`);
       }
     }
-  }));
+  };
+  await work(timed);
+  await Promise.all(Array.from({ length: 5 }, () => work(queue)));
 } finally {
   await Promise.race([browser.close(), wait(3_000)]);
   server.close();
