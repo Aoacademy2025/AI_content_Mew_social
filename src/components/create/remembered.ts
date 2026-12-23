@@ -143,10 +143,10 @@ export function keptWords(old: string, next: string): boolean {
   return Boolean(next) && !(kept < old.length / 4 && next.length - kept >= kept);
 }
 
-/** Only an attempt that may have started a clip is worth keeping over a reload. */
+/** The attempt under which a clip may still start (see `keepAttempt`). */
 export function readAttempt(accountId: string): Attempt | null {
   const kept = read("sessionStorage", attemptKey(accountId));
-  if (!kept || typeof kept.id !== "string" || typeof kept.unansweredProjectId !== "string") return null;
+  if (!kept || typeof kept.id !== "string" || kept.unanswered !== true) return null;
   const sent = kept.sent as Attempt["sent"];
   const whole = sent && typeof sent.body === "string" && typeof sent.request === "string" && typeof sent.projectId === "string"
     && typeof sent.credits === "number" && sent.facts?.pictures?.weights;
@@ -154,13 +154,16 @@ export function readAttempt(accountId: string): Attempt | null {
     id: kept.id,
     projectId: typeof kept.projectId === "string" ? kept.projectId : null,
     sent: whole ? sent : null,
-    unansweredProjectId: kept.unansweredProjectId,
+    unanswered: true,
   };
 }
 
-/** `id` is the attempt this is about. A page that was left (`living` false) keeps off the attempt of the page after it. */
-export function keepAttempt(accountId: string, id: string, attempt: Attempt | null, living: boolean) {
-  const stored = living ? null : read("sessionStorage", attemptKey(accountId));
-  if (stored && stored.id !== id) return;
-  write("sessionStorage", attemptKey(accountId), attempt?.unansweredProjectId ? attempt : null);
+/**
+ * Only an attempt under which a clip may still start is worth keeping for the next page. A page that was left (`living`
+ * false) still brings its own note up to date, but keeps off one that the page after it has written.
+ */
+export function keepAttempt(accountId: string, attempt: Attempt | null, page: { id: string; living: boolean }) {
+  const key = attemptKey(accountId);
+  if (!page.living && read("sessionStorage", key)?.page !== page.id) return;
+  write("sessionStorage", key, attempt?.unanswered ? { ...attempt, page: page.id } : null);
 }

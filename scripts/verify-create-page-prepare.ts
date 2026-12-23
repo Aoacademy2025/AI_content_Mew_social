@@ -587,6 +587,8 @@ async function main() {
     assert.equal(await everything(), before, "not the new month, not the gift that ran out");
     assert.deepEqual([body.minutes, body.credits], [{ limit: 80, left: 80 }, { left: 7, reserved: 0 }]);
     assert.deepEqual({ minutes: body.minutes, credits: body.credits, aiImages: body.aiImages }, await numbersOf(user), "and it is what the page then shows");
+    await prisma.promotionalCreditGrant.updateMany({ where: { userId: user.id }, data: { remainingAmount: 11, expiresAt: new Date(Date.now() + 86_400_000) } });
+    assert.deepEqual((await postPrepare(user, { attemptId: randomUUID(), lookupOnly: true })).body.credits, { left: 18, reserved: 0 }, "a gift that is still good can be spent");
     say("PASS looking for a clip writes nothing, also when a month or a gift of credits is over");
   }
 
@@ -673,6 +675,48 @@ async function main() {
     assert.ok(clip?.kind === "started", JSON.stringify(clip));
     assert.deepEqual([clip.jobId, clip.projectId, clip.request], [started.id, started.projectId, JSON.stringify(clipOf("คำที่สอง"))]);
     say("PASS every press counts with the numbers of now: no credits without the question, and not asked twice");
+  }
+
+  // -- 8e. Left during a press, come back, pressed again: the page after it has the key from the press on ---
+  {
+    const { newAttempt, startClip } = await import("../src/components/create/start-clip");
+    const words = (script: string): ClipRequest => ({ tileId: "unboxing", script, scriptFromAi: false, voice: null, adjust: {} });
+    const mine = words("คำของฉัน\nประโยคที่สอง");
+    for (const [path, where] of [["/api/create-page/prepare", "before its project is made"], ["/api/videos/jobs", "before its job is asked for"], [null, "before its answer is read"]] as const) {
+      for (const next of [mine, words("เรื่องถัดไป\nประโยคที่สอง")]) {
+        const name = `${where}, ${next === mine ? "the same" : "other"} words`;
+        const user = await makeAccount("paid");
+        const { body: data } = await getPage(user);
+        let stored: string | null = null;
+        const pressOn = (attempt: Attempt, request: ClipRequest, keep: (now: Attempt) => void) => {
+          state.actingUserId = user.id;
+          return startClip({ attempt, accountId: user.id, request, data, agreed: { minutes: 1, credits: 0 }, keep, learn: () => {} });
+        };
+        let second: Awaited<ReturnType<typeof pressOn>> | null = null;
+        const pressAgain = async () => {
+          assert.ok(stored, `${name}: the attempt is kept from the press on`);
+          const attempt = JSON.parse(stored) as Attempt;
+          assert.equal(attempt.unanswered, true, name);
+          second = await pressOn(attempt, next, () => {});
+        };
+        state.before = path && { path, run: pressAgain };
+        const first = await pressOn(newAttempt(), mine, (now) => { stored ??= JSON.stringify(now); });
+        if (!path) await pressAgain();
+        const jobs = await prisma.videoJob.findMany({ where: { userId: user.id } });
+        assert.equal(jobs.length, 1, `${name}: one clip`);
+        const winner = path ? next : mine;
+        const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: jobs[0].projectId! } });
+        assert.deepEqual(
+          [JSON.parse(jobs[0].inputJson).script, (JSON.parse(project.draftJson ?? "null") as Draft).script], [winner.script, winner.script], name,
+        );
+        for (const result of [first, second as typeof first | null]) {
+          assert.ok(result?.kind === "started", `${name}: ${JSON.stringify(result)}`);
+          assert.deepEqual([result.jobId, result.projectId], [jobs[0].id, jobs[0].projectId], `${name}: both pages open it`);
+        }
+        assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).minutesUsed, 1, `${name}: paid once`);
+      }
+    }
+    say("PASS left during a press and pressed again: one key, one clip, paid once");
   }
 
   // -- 9. The count of applied styles --------------------------------------------------------------

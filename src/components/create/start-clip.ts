@@ -2,7 +2,9 @@
  * One press on "สร้างคลิป": the project is made (`prepare`), then the job is asked for. No React.
  *
  * The danger is a request whose answer never came: it may have started a clip. So an attempt keeps its key until
- * every job request that was sent under it has had an answer, and the server can then never make two clips of it:
+ * every job request that was sent under it has had an answer, and the server can then never make two clips of it.
+ * It is kept for the next page from the press on: a page that was left goes on and sends its job, and the page after it
+ * must not start the same clip under another key.
  * - nothing changed since: the same body goes out again, with the same key;
  * - something changed: a new project (the earlier `projectId` is left out, so a late first request cannot mix two
  *   clips) under the same key. When the server says the key is taken, the first request did start: that clip opens;
@@ -37,7 +39,7 @@ import {
 } from "@/lib/create-page";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import { apiErrorCode, apiErrorMessage } from "@/lib/quota-error";
-import { fetchMe, resolveBrandVisualClientAccess, type MeData } from "@/lib/use-me";
+import { askMe, fetchMe, resolveBrandVisualClientAccess, type MeData } from "@/lib/use-me";
 
 /** What the person has on the page. */
 export type ClipRequest = {
@@ -68,12 +70,13 @@ export type Attempt = {
   projectId: string | null;
   /** The last job request, when no answer came. It is sent again exactly as it was. */
   sent: JobRequest | null;
-  /** The project of the first job request without an answer; null = every request has had one. */
-  unansweredProjectId: string | null;
+  /** Under this key a clip may still start: a job request has had no answer, or a page that was left is about to send
+   *  one. No project is named then, because that request may still be on its way to it. */
+  unanswered: boolean;
 };
 
 export function newAttempt(projectId: string | null = null): Attempt {
-  return { id: crypto.randomUUID(), projectId, sent: null, unansweredProjectId: null };
+  return { id: crypto.randomUUID(), projectId, sent: null, unanswered: false };
 }
 
 export type StartResult =
@@ -89,11 +92,11 @@ export type StartResult =
 export const ANSWER_WAIT_MS = 30_000;
 const JOB_WAIT_MS = 60_000;
 
-/** Who is signed in; null = no answer in time. `now`: ask the server, also when the answer of a moment ago is still here. */
+/** Who is signed in; null = no answer in time. `now`: only what the server says at this moment, never the last known account. */
 export function readAccount(now: boolean): Promise<MeData | null> {
   const signal = AbortSignal.timeout(ANSWER_WAIT_MS);
   return Promise.race([
-    fetchMe(now),
+    now ? askMe() : fetchMe(),
     new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null))),
   ]);
 }
@@ -197,18 +200,24 @@ export async function startClip(input: {
   data: CreatePageData;
   /** What the person saw and agreed to. For a request that is sent again: `attempt.sent.credits`. */
   agreed: { minutes: number; credits: number };
-  /** Called before a job request goes out and after its answer, so a reload in between loses nothing. */
+  /** Called at the press, before a job request goes out and after its answer: a reload or another page loses nothing. */
   keep: (attempt: Attempt) => void;
   /** Called with the numbers of now as soon as they are read. */
   learn: (numbers: CreateNumbers) => void;
 }): Promise<StartResult> {
-  const { request, agreed, keep } = input;
-  let { attempt } = input;
+  const { attempt, request, agreed, keep } = input;
   const wanted = JSON.stringify(request);
+  /** No job request went out: the attempt is what it was before this press. */
+  const stop = (result: StartResult, now = attempt): StartResult => {
+    keep(now);
+    return result;
+  };
 
+  // From here on a clip may start, whatever happens to this page.
+  keep({ ...attempt, unanswered: true });
   const me = await readAccount(true);
-  if (!me) return { kind: "refused", refusal: {} };
-  if (input.accountId && me.id !== input.accountId) return { kind: "other_account" };
+  if (!me) return stop({ kind: "refused", refusal: {} });
+  if (input.accountId && me.id !== input.accountId) return stop({ kind: "other_account" });
 
   // The same request once more needs no new project, only what is true now: did it start, and what would it cost.
   const again = attempt.sent?.request === wanted ? attempt.sent : null;
@@ -220,40 +229,38 @@ export async function startClip(input: {
     scriptFromAi: request.scriptFromAi,
     ...(request.voice ? { voice: request.voice } : {}),
     adjust: request.adjust,
-    ...(attempt.projectId && !attempt.unansweredProjectId ? { projectId: attempt.projectId } : {}),
+    ...(attempt.projectId && !attempt.unanswered ? { projectId: attempt.projectId } : {}),
     telemetrySession: getTelemetrySessionId(),
   });
-  if (!again && (!ready || ready.status >= 500)) keep({ ...attempt, projectId: null });
   if (!ready?.ok) {
-    if (apiErrorCode(ready?.body) === "attempt_used_up" && !attempt.unansweredProjectId) keep(newAttempt());
-    return { kind: "refused", refusal: refusalOf(ready) };
+    const refused: StartResult = { kind: "refused", refusal: refusalOf(ready) };
+    if (!ready || ready.status >= 500) return stop(refused, { ...attempt, projectId: null });
+    return stop(refused, apiErrorCode(ready.body) === "attempt_used_up" && !attempt.unanswered ? newAttempt() : attempt);
   }
   const clip = clipOf(ready, attempt);
   if (clip) return clip;
   const numbers = numbersOf(ready);
-  if (!numbers) return { kind: "refused", refusal: {} };
+  if (!numbers) return stop({ kind: "refused", refusal: {} });
   input.learn(numbers);
 
   const sent = again ? { ...again, credits: agreed.credits } : jobRequestOf(ready.body, { attempt, request: wanted, agreed, me });
-  if (!sent) return { kind: "refused", refusal: {} };
+  if (!sent) return stop({ kind: "refused", refusal: {} });
   const count = createReceipt({ data: withNumbers(input.data, numbers), tile: sent.facts, script: request.script, adjust: {} });
-  if (numbers.credits && count.receipt.totalEstimatedCredits > agreed.credits) return { kind: "costs_more", count };
+  if (numbers.credits && count.receipt.totalEstimatedCredits > agreed.credits) return stop({ kind: "costs_more", count });
 
   const { projectId } = sent;
   const { notices } = ready.body as { notices?: string[] };
-  const earlier = attempt.unansweredProjectId;
-  // From here on a clip may have started, whatever happens to this page.
-  attempt = { ...attempt, sent, unansweredProjectId: earlier ?? projectId };
-  keep(attempt);
+  const pending: Attempt = { ...attempt, sent, unanswered: true };
+  keep(pending);
 
   const answer = await post("/api/videos/jobs", sent.body, JOB_WAIT_MS);
   const jobId = answer?.ok ? text(answer.body, "jobId") : null;
   if (jobId) return { kind: "started", jobId, projectId, notices: notices ?? [], request: wanted };
   const refused: StartResult = { kind: "refused", refusal: refusalOf(answer) };
   if (!answer || answer.ok || answer.status >= 500 || answer.status === 429 || answer.status === 408) return refused;
-  if (apiErrorCode(answer.body) === "idempotency_conflict") return await startedClip(attempt) ?? { kind: "refused", refusal: {} };
+  if (apiErrorCode(answer.body) === "idempotency_conflict") return await startedClip(pending) ?? { kind: "refused", refusal: {} };
 
   // A definite no: this request left no job behind. An earlier one may still have.
-  keep(earlier ? { ...attempt, sent: null } : newAttempt(projectId));
+  keep(attempt.unanswered ? { ...pending, sent: null } : newAttempt(projectId));
   return refused;
 }

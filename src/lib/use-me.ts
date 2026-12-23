@@ -129,24 +129,34 @@ export async function fetchMe(force = false): Promise<MeData | null> {
 
   inFlight = (async () => {
     try {
-      // Entitlements and rollout cohorts can change while a long-lived Editor
-      // tab is open. Never let the browser HTTP cache preserve an older shape
-      // across a production rollout; the short in-module TTL above is the only
-      // intended deduplication layer.
-      const res = await fetch("/api/user/me", { cache: "no-store" });
-      if (!res.ok) return cached; // คง cache เดิมไว้ถ้า fail
-      const data = (await res.json()) as MeData;
-      cached = data;
-      cachedAt = Date.now();
-      return data;
-    } catch {
-      return cached;
+      return await askMe() ?? cached; // คง cache เดิมไว้ถ้า fail
     } finally {
       inFlight = null;
     }
   })();
 
   return inFlight;
+}
+
+/**
+ * Who is signed in at this moment; null when the server does not say. `fetchMe` then gives the last known account,
+ * which is not good enough before something is sent and paid for.
+ */
+export async function askMe(): Promise<MeData | null> {
+  try {
+    // Entitlements and rollout cohorts can change while a long-lived Editor
+    // tab is open. Never let the browser HTTP cache preserve an older shape
+    // across a production rollout; the short in-module TTL above is the only
+    // intended deduplication layer.
+    const res = await fetch("/api/user/me", { cache: "no-store" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as MeData;
+    cached = data;
+    cachedAt = Date.now();
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 /**

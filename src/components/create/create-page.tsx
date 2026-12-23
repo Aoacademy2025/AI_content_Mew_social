@@ -146,6 +146,8 @@ export default function CreatePage() {
   const [stamp, setStamp] = useState(0);
   const [bigReady, setBigReady] = useState(false);
 
+  /** Which of the pages that follow each other in this tab wrote the attempt that is kept. */
+  const [pageId] = useState(() => crypto.randomUUID());
   const alive = useRef(false);
   const opened = useRef(false);
   const engaged = useRef(false);
@@ -180,17 +182,17 @@ export default function CreatePage() {
 
   // ── The clip that has started ────────────────────────────────────────────
 
-  const open = useCallback((attemptId: string, clip: Extract<StartResult, { kind: "started" }>) => {
+  const open = useCallback((clip: Extract<StartResult, { kind: "started" }>) => {
     if (owner.current) {
       if (clip.request) forgetInputs(owner.current, clip.request);
-      keepAttempt(owner.current, attemptId, null, alive.current);
+      keepAttempt(owner.current, null, { id: pageId, living: alive.current });
     }
     if (!alive.current) return;
     attempt.current = newAttempt();
     setPressed(true);
     clip.notices.forEach((notice) => toast(notice));
     router.push(afterStart(clip));
-  }, [router]);
+  }, [router, pageId]);
 
   // ── What the page needs ──────────────────────────────────────────────────
 
@@ -209,7 +211,9 @@ export default function CreatePage() {
     setLoadFailed(!answer);
     const firstTime = !opened.current;
     const back = firstTime ? answer?.resume : null;
-    const kept = firstTime && account?.id ? readInputs(account.id) : null;
+    // Also when the account could not be read again: the page is still of the one it was opened for.
+    const id = owner.current;
+    const kept = firstTime && id ? readInputs(id) : null;
     let earlier = kept;
     if (back) {
       earlier = {
@@ -221,7 +225,7 @@ export default function CreatePage() {
     }
     if (firstTime && own.current) {
       earlier = { ...own.current, tileId: own.current.tileId ?? earlier?.tileId ?? null };
-      if (account?.id) keepInputs(account.id, earlier);
+      if (id) keepInputs(id, earlier);
     }
     if (!answer) {
       if (earlier) setInputs(earlier);
@@ -244,11 +248,11 @@ export default function CreatePage() {
         lastClip: answer.tiles.some((candidate) => candidate.kind === "last"),
       },
     });
-    const unanswered = !back && account?.id ? readAttempt(account.id) : null;
+    const unanswered = !back && id ? readAttempt(id) : null;
     attempt.current = unanswered ?? newAttempt(back?.projectId);
     if (unanswered) {
       const clip = await startedClip(unanswered);
-      if (clip?.kind === "started" && attempt.current.id === unanswered.id) open(unanswered.id, clip);
+      if (clip?.kind === "started" && attempt.current.id === unanswered.id) open(clip);
     }
   }, [open]);
 
@@ -313,7 +317,7 @@ export default function CreatePage() {
     setHandoff({ waiting: true, words: null });
     // An attempt without an answer may still start a clip: it keeps its key. Any other one goes to the editor,
     // and the next press is a new one, with no project.
-    const mine = attempt.current.unansweredProjectId ? null : attempt.current;
+    const mine = attempt.current.unanswered ? null : attempt.current;
     if (mine) attempt.current = newAttempt();
     const result = await openEditor({
       target,
@@ -373,7 +377,6 @@ export default function CreatePage() {
     if (!data || !tile || !attempt.current || busy.current) return;
     busy.current = true;
     const next = fitted(chosen);
-    const { id } = attempt.current;
     const request = requestOf(next, tile.id);
     // As they are sent, so that the clip that starts takes them with it (see `forgetInputs`).
     if (me?.id && own.current) keepInputs(me.id, next);
@@ -397,11 +400,11 @@ export default function CreatePage() {
       agreed,
       keep: (now) => {
         attempt.current = now;
-        if (owner.current) keepAttempt(owner.current, id, now, alive.current);
+        if (owner.current) keepAttempt(owner.current, now, { id: pageId, living: alive.current });
       },
       learn: (numbers) => setData((now) => now && withNumbers(now, numbers)),
     });
-    if (result.kind === "started") return open(id, result);
+    if (result.kind === "started") return open(result);
     if (!alive.current) return;
     if (result.kind === "other_account") return window.location.reload();
     if (result.kind === "costs_more") {

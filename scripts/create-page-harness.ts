@@ -60,6 +60,8 @@ export async function startCreatePageHarness(name: string) {
     actingUserId: null as string | null, everyoneSeesNewLook: true, stylesHaveHeavyMix: false,
     /** The next answer of the jobs route does not reach the page. */
     loseJobAnswer: false,
+    /** Runs once, just before the next request of the page to this path. */
+    before: null as { path: string; run: () => Promise<void> } | null,
   };
   const standIn = (file: string, exports: object) => {
     const id = require.resolve(file);
@@ -89,6 +91,11 @@ export async function startCreatePageHarness(name: string) {
   // The press of the page itself (`start-clip.ts`) reaches the same routes.
   standIn("../src/lib/authenticated-fetch", {
     authenticatedFetch: async (path: string, init: { body: string }) => {
+      if (state.before?.path === path) {
+        const { run } = state.before;
+        state.before = null;
+        await run();
+      }
       if (path === "/api/create-page/prepare") return prepareRoute.POST(jsonRequest(path, init.body));
       const response = await jobsRoute.POST(jsonRequest(path, init.body));
       if (!state.loseJobAnswer) return response;
@@ -98,7 +105,7 @@ export async function startCreatePageHarness(name: string) {
   });
   const realMe = require("../src/lib/use-me") as typeof import("../src/lib/use-me");
   standIn("../src/lib/use-me", {
-    ...realMe, fetchMe: async () => ({ id: state.actingUserId, role: "USER", brandVisualAllowed: true }),
+    ...realMe, ...Object.fromEntries(["fetchMe", "askMe"].map((name) => [name, async () => ({ id: state.actingUserId, role: "USER", brandVisualAllowed: true })])),
   });
 
   const { prisma } = await import("../src/lib/prisma");
