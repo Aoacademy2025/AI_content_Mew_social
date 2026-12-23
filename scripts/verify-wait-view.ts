@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { failureViewCopy, type FailureKind } from "../src/app/(dashboard)/video-editor/_v2/failure-view";
-import { askAgainAfterMs, CANCEL_QUESTION, ONE_PHRASE, WAIT_STEPS, waitView, type WaitInput, type WaitJob, type WaitView } from "../src/lib/wait-view";
+import { askAgainAfterMs, CANCEL_QUESTION, failedAgoMs, isComingBack, ONE_PHRASE, WAIT_STEPS, waitView, type WaitInput, type WaitJob, type WaitView } from "../src/lib/wait-view";
 
 const NOW = Date.parse("2026-12-24T10:00:00Z");
 const ago = (minutes: number, seconds = 0) => new Date(NOW - minutes * 60_000 - seconds * 1000).toISOString();
@@ -189,6 +189,37 @@ function besideTheNoteAndTheCount() {
   assert.deepEqual([view({ status: "queued" }).count, view({ status: "failed", currentStep: "import" }).count], [null, null]);
 }
 
+/** The two minutes count from when the clip failed, whenever the page was opened. */
+function whenItFailed() {
+  const lost = (more: Partial<WaitJob> = {}) => job({ status: "failed", refunded: false, refundPending: false, ...more });
+  assert.equal(failedAgoMs(lost({ finishedAt: ago(1, 30) }), NOW, 0), 90_000);
+  assert.equal(failedAgoMs(lost({ finishedAt: ago(4_000) }), NOW, 0), 4_000 * 60_000, "opened days later");
+  assert.equal(failedAgoMs(lost({ finishedAt: ago(-1) }), NOW, 5_000), 0, "a clock that is behind");
+  for (const finishedAt of [null, undefined, "never"]) assert.equal(failedAgoMs(lost({ finishedAt }), NOW, 7_000), 7_000, "without a time: as long as the page knows it");
+
+  assert.deepEqual([119_999, 120_000].map((ms) => isComingBack(lost(), ms)), [true, false]);
+  assert.equal(isComingBack(lost({ refundPending: true }), 600_000), true);
+  assert.equal(isComingBack(lost({ refunded: true, refundPending: false }), 0), false);
+  assert.equal(isComingBack(lost({ currentStep: "import" }), 0), false, "nothing was taken");
+}
+
+/** Trying again cannot be paid before the time of the failed clip is back: wait, no offer to buy. */
+function firstTheTimeComesBack() {
+  const coming = { refunded: false, refundPending: true };
+  const shown = failed({ ...coming, errorCode: "invalid_key", errorProvider: "elevenlabs" }, { returning: true });
+  assert.deepEqual(shown.note, { bold: "กำลังคืนเวลาให้", rest: "รอสักครู่แล้วลองอีกครั้ง" });
+  assert.equal(shown.spoken, "หาภาพไม่ครบ ลองใหม่ได้เลย กำลังคืนเวลาให้ รอสักครู่แล้วลองอีกครั้ง", "said once");
+  assert.equal(shown.main?.does, "retry");
+  assert.equal(failed({}, { returning: true }).note, null, "it is back: the words go");
+}
+
+function whileItStops() {
+  const shown = view({}, { stopping: true });
+  assert.deepEqual([shown.state, shown.note, shown.links], ["working", LEAVE, [{ does: "another", text: "ทำอีกคลิปหนึ่ง" }, { does: "cancel", text: "กำลังหยุด", busy: true }]]);
+  assert.equal(shown.spoken, "กำลังทำคลิป ไปพักได้เลย กำลังหยุด");
+  assert.equal(view({}, { stopping: false }).links[1].busy, undefined);
+}
+
 function tooLateToStop() {
   const shown = view({ currentStep: "burn" }, { tooLate: true });
   assert.deepEqual([shown.state, shown.note, shown.links.map((link) => link.does)], ["working", { bold: "หยุดไม่ทันแล้ว", rest: "คลิปใกล้เสร็จแล้ว" }, ["another"]]);
@@ -241,6 +272,7 @@ function neverSaid() {
   }
   const shown = [
     ...jobs.flatMap((more) => [true, false].flatMap((online) => [true, false].map((presenter) => view(more, { online, presenter })))),
+    ...jobs.flatMap((more) => [view(more, { stopping: true }), view({ ...more, refundPending: true }, { returning: true })]),
     waitView(null, { now: NOW, online: true }), waitView("missing", { now: NOW, online: true }),
   ];
   for (const one of shown) {
@@ -252,7 +284,7 @@ function neverSaid() {
   }
 }
 
-for (const run of [everyRow, theSteps, theTime, itFailed, whatComesBack, besideTheNoteAndTheCount, tooLateToStop, theNetIsGone, theTabAndTheVoice, howOftenItAsks, neverSaid]) {
+for (const run of [everyRow, theSteps, theTime, itFailed, whatComesBack, besideTheNoteAndTheCount, whenItFailed, firstTheTimeComesBack, whileItStops, tooLateToStop, theNetIsGone, theTabAndTheVoice, howOftenItAsks, neverSaid]) {
   run();
   console.log(`PASS ${run.name}`);
 }

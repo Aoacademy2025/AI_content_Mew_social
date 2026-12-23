@@ -11,6 +11,8 @@ export type WaitJob = {
   currentStep: string | null;
   createdAt: string;
   startedAt: string | null;
+  /** When it failed or was stopped; only then in the answer. */
+  finishedAt?: string | null;
   errorCode: string | null;
   errorMessage: string | null;
   errorProvider: string | null;
@@ -24,17 +26,22 @@ export type WaitInput = {
   online: boolean;
   /** The clip has an AI presenter. */
   presenter?: boolean;
-  /** How long this page has known that the clip failed. */
+  /** How long ago the clip failed. */
   failedForMs?: number;
   /** The person asked to stop it and the server said that it was too late. */
   tooLate?: boolean;
   /** The person asked to stop it and there was no answer. */
   stopFailed?: boolean;
+  /** The person asked to stop it and the answer is on its way. */
+  stopping?: boolean;
+  /** Trying again could not be paid while the time of this clip was still on its way back. */
+  returning?: boolean;
 };
 
 export type WaitState = "loading" | "queue" | "working" | "long" | "offline" | "failed" | "canceled" | "done" | "missing";
 export type WaitAction = "retry" | "script" | "open" | "clips" | "another" | "cancel" | "reconnect";
-type Pressable = { does: WaitAction; text: string };
+/** `busy`: it was pressed and works on it, another press does nothing. */
+type Pressable = { does: WaitAction; text: string; busy?: true };
 
 export type WaitView = {
   state: WaitState;
@@ -74,7 +81,7 @@ export const CANCEL_QUESTION = {
 } as const;
 
 const LONG_AFTER_MS = 10 * 60_000;
-/** How long the page goes on asking whether the time of a failed clip has come back. */
+/** So long after a clip failed its time may still come back without a word about it. */
 const REFUND_WATCH_MS = 2 * 60_000;
 const SOON_MS = 5_000;
 const LATER_MS = 30_000;
@@ -104,12 +111,20 @@ function reasonOf(job: WaitJob): WaitView["note"] {
   return { bold: heading, rest: parts.join(" ") };
 }
 
-function timeBack(job: WaitJob, failedForMs: number): string | null {
-  if (job.refunded === true) return "เวลาที่ใช้คืนให้แล้ว";
-  // Without a file nothing was made, and the reason says that nothing was taken: do not guess the opposite.
-  const mayCome = stepOf(job) > 0 && failedForMs < REFUND_WATCH_MS;
-  return job.refundPending === true || mayCome ? "กำลังคืนเวลาให้" : null;
+/** How long ago it failed, by the server's clock. Without a time in the answer: as long as the page knows it. */
+export function failedAgoMs(job: WaitJob, now: number, knownForMs: number): number {
+  const at = Date.parse(job.finishedAt ?? "");
+  return Number.isFinite(at) ? Math.max(0, now - at) : knownForMs;
 }
+
+/** The time of a failed clip is not back yet, and it still can come. */
+export function isComingBack(job: WaitJob, failedForMs: number): boolean {
+  if (job.refunded === true) return false;
+  // Without a file nothing was made, and the reason says that nothing was taken: do not guess the opposite.
+  return job.refundPending === true || (stepOf(job) > 0 && failedForMs < REFUND_WATCH_MS);
+}
+
+const COMING_BACK = "กำลังคืนเวลาให้";
 
 /** These headings are one phrase over two lines: no space where the line ends. */
 export const ONE_PHRASE: readonly WaitState[] = ["long", "canceled", "missing", "loading"];
@@ -124,7 +139,7 @@ function finish({ rows, tab, say, ...view }: Draft): WaitView {
 
 /** `null` = no answer yet; "missing" = the server does not know this job, or it is someone else's. */
 export function waitView(job: WaitJob | "missing" | null, input: WaitInput): WaitView {
-  const { now, online, presenter = false, failedForMs = 0, tooLate = false, stopFailed = false } = input;
+  const { now, online, presenter = false, failedForMs = 0, tooLate = false, stopFailed = false, stopping = false, returning = false } = input;
   const empty = { step: 0, note: null, aside: null, strip: null, steps: [], count: null, main: null, second: null, links: [] };
   const countOf = (step: number) => step ? `${step} จาก 4` : null;
 
@@ -146,15 +161,17 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
   if (job && status === "failed") {
     const step = stepOf(job);
     const [heading, stopped] = FAILED[step];
-    const note = reasonOf(job);
-    const time = timeBack(job, failedForMs);
+    const coming = isComingBack(job, failedForMs);
+    const time = job.refunded === true ? "เวลาที่ใช้คืนให้แล้ว" : coming ? COMING_BACK : null;
+    const wait = returning && coming ? { bold: COMING_BACK, rest: "รอสักครู่แล้วลองอีกครั้ง" } : null;
+    const note = wait ?? reasonOf(job);
     return finish({
       ...empty, state: "failed", step, rows: [[heading, step === 3 ? 1.08 : step === 4 ? .8 : 1], "ลองใหม่ได้เลย"], tab: "คลิปทำไม่สำเร็จ", note,
       strip: { text: `หยุดที่ขั้น${stopped}`, time, usual: null, presenter: null },
       // Without a file no step has run: there is no list to show.
       steps: step ? WAIT_STEPS.map((text, index) => ({ text, is: index + 1 < step ? "done" : index + 1 === step ? "failed" : "next" })) : [],
       count: countOf(step),
-      say: [note?.bold, note?.rest, time].filter(Boolean).join(" "),
+      say: [note?.bold, note?.rest, wait ? null : time].filter(Boolean).join(" "),
       main: { does: "retry", text: "ลองอีกครั้ง" }, second: { does: "script", text: "แก้สคริปต์" },
     });
   }
@@ -185,10 +202,12 @@ export function waitView(job: WaitJob | "missing" | null, input: WaitInput): Wai
   const note = tooLate
     ? { bold: "หยุดไม่ทันแล้ว", rest: "คลิปใกล้เสร็จแล้ว" }
     : stopFailed ? { bold: "ยังหยุดไม่ได้", rest: "คลิปยังทำอยู่ ลองกดอีกครั้ง" } : null;
+  const cancel: Pressable = stopping ? { does: "cancel", text: "กำลังหยุด", busy: true } : { does: "cancel", text: "ยกเลิก" };
   const shared = {
     ...empty, step, steps, count: countOf(step), aside: CLIPS, strip: usual, tab: "กำลังทำคลิป",
-    say: [note ? `${note.bold} ${note.rest}` : null, usual.text, step ? `ขั้นที่ ${step} จาก 4` : null].filter(Boolean).join(" "),
-    links: [{ does: "another" as const, text: "ทำอีกคลิปหนึ่ง" }, ...(tooLate ? [] : [{ does: "cancel" as const, text: "ยกเลิก" }])],
+    say: stopping ? cancel.text
+      : [note ? `${note.bold} ${note.rest}` : null, usual.text, step ? `ขั้นที่ ${step} จาก 4` : null].filter(Boolean).join(" "),
+    links: [{ does: "another" as const, text: "ทำอีกคลิปหนึ่ง" }, ...(tooLate ? [] : [cancel])],
   };
   if (waiting) return finish({ ...shared, state: "queue", rows: ["อยู่ในคิวแล้ว", ["ไปพักได้เลย", 1.12]], note: note ?? LEAVE });
   if (passedMs >= LONG_AFTER_MS) {
