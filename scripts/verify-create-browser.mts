@@ -85,6 +85,13 @@ const free: CreatePageData = {
   ...trial, plan: "FREE", tiles: withoutAi, selectedId: "news", minutes: { limit: 5, left: 5 }, aiImages: { paidBy: "none" },
   maxClipMinutes: 1, scriptHelp: { allowed: false, left: null, heroScript: false },
 };
+/** As the script route answers, with the blank lines a model leaves. */
+const WRITTEN = { hookText: "เปิดด้วยคำถาม\n\n", bodyText: "เล่าเรื่องบรรทัดหนึ่ง\n  \nเล่าเรื่องบรรทัดสอง", ctaText: "", alternativeHooks: [] };
+const WRITTEN_WORDS = "เปิดด้วยคำถาม\nเล่าเรื่องบรรทัดหนึ่ง\nเล่าเรื่องบรรทัดสอง";
+const MUSIC = {
+  tracks: [{ id: "m1", title: "สบายๆ", filename: "calm.mp3" }, { id: "m2", title: "ยิ่งใหญ่", filename: "epic.mp3" }],
+  userTracks: [{ id: "u1", title: "เพลงของร้าน", filename: "mine.mp3" }],
+};
 const person = { id: "person-1", role: "USER", name: "Fixture", plan: "PRO", effectivePlan: "PRO", minuteQuota: true, minutesLimit: 15, minutesUsed: 3, newLookAvailable: true };
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 
@@ -105,6 +112,10 @@ type World = {
   /** Requests to this path get no answer, and the connection stays open. */
   silent?: string;
   draft: (request: Body) => Body;
+  /** What `/api/music` lists. */
+  music: { tracks: Body[]; userTracks: Body[] };
+  /** What the writing help does, one after the other; after that it answers. */
+  generates: ("answer" | "hold" | "cut" | { status: number; body: Body })[];
   /** What happens to the job requests, one after the other; after that they are accepted. */
   jobs: ("accept" | "accept and cut" | "late" | "hold" | { status: number; body: Body } | ((raw: string) => Exclude<Answer, "cut">))[];
   /** The same for `prepare`. */
@@ -166,6 +177,14 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     world.onTheWay.push(() => prepareClip(world, request));
     return "cut";
   }
+  if (pathname === "/api/music") return { body: world.music };
+  if (pathname === "/api/scripts/generate") {
+    const plan = world.generates.shift() ?? "answer";
+    if (plan === "cut") return "cut";
+    if (typeof plan === "object") return plan;
+    if (plan === "hold") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
+    return { body: WRITTEN };
+  }
   if (pathname === "/api/videos/jobs") {
     const plan = world.jobs.shift() ?? "accept";
     if (plan === "late") {
@@ -201,6 +220,8 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const raw = Buffer.concat(chunks).toString("utf8");
   if (world && pathname.startsWith("/api/")) world.log.push({ method: req.method ?? "GET", path: pathname, body: raw ? JSON.parse(raw) as Body : null });
+  // A track of the library: the sound of a voice sample stands in for it.
+  if (/^\/api\/music\/[^/]+\.mp3$/.test(pathname)) return send("audio/mpeg", readFileSync("public/create/voices/Aoede.mp3"));
   const reply = world ? await answer(world, pathname, url, raw) : pathname.startsWith("/api/") ? { body: {} } : null;
   if (reply === "cut") return void res.destroy();
   if (reply) return send("application/json", JSON.stringify(reply.body), reply.status);
@@ -243,7 +264,7 @@ function draftOf(data: CreatePageData | null) {
   };
 }
 
-type Options = Partial<Pick<World, "me" | "data" | "dataAfter" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers">> & {
+type Options = Partial<Pick<World, "me" | "data" | "dataAfter" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates">> & {
   width?: number;
   height?: number;
   query?: string;
@@ -265,7 +286,7 @@ async function open(options: Options = {}) {
   const id = String(count += 1);
   const data = options.data === undefined ? trial : options.data;
   const world: World = {
-    me: person, dataAfter: 0, jobs: [], prepares: [], ...options, data,
+    me: person, dataAfter: 0, jobs: [], prepares: [], music: MUSIC, generates: [], ...options, data,
     draft: options.draft ?? draftOf(typeof data === "function" ? data(null) : data),
     log: [], assets: [], projects: new Map(), started: new Map(), charges: 0, onTheWay: [],
   };
@@ -296,7 +317,12 @@ async function open(options: Options = {}) {
     const limit = AbortSignal.timeout.bind(AbortSignal);
     AbortSignal.timeout = (ms) => limit(ms / hurry);
     if (saveData) Object.defineProperty(navigator, "connection", { value: { saveData: true } });
-    Object.assign(window, { __costLine: costLine, __oldPageSeen: false });
+    Object.assign(window, { __costLine: costLine, __oldPageSeen: false, __sounds: [] });
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (this.tagName === "AUDIO") (window as unknown as { __sounds: HTMLMediaElement[] }).__sounds.push(this);
+      return play.call(this);
+    };
     const look = () => {
       const main = document.querySelector("main");
       const inside = main?.firstElementChild;
@@ -1357,6 +1383,671 @@ check("the voice plays only when it is asked for", async () => {
   await until(() => world.assets.includes("/create/voices/Aoede.mp3"));
   await page.click(".cr-hear");
   assert.equal(await page.evaluate(() => document.querySelector(".cr-hear")?.getAttribute("aria-pressed")), "false");
+  await close();
+});
+
+// ── The sheets: ปรับเพิ่ม, voices, writing help, own clip ────────────────────
+
+const SHEET = ".cr-sh[open]";
+const OPENERS = { more: ".cr-more", voice: ".cr-vo", help: ".cr-help", own: ".cr-own" } as const;
+async function openSheet(page: Page, which: keyof typeof OPENERS) {
+  await page.click(OPENERS[which]);
+  await page.waitForSelector(SHEET);
+}
+async function closeSheet(page: Page) {
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".cr-sh"));
+}
+const pick = (page: Page, row: string, value: string) => page.select(`${SHEET} select[name="${row}"]`, value);
+const choices = (page: Page, row: string) => page.$$eval(`${SHEET} select[name="${row}"] option`, (all) => all.map((node) => [(node as HTMLOptionElement).value, node.textContent]));
+const values = async (page: Page, row: string) => (await choices(page, row)).map(([value]) => value);
+const held = (page: Page, row: string) => page.$eval(`${SHEET} select[name="${row}"]`, (node) => (node as HTMLSelectElement).value);
+const radio = (page: Page, name: string, value: string) => page.evaluate((selector) => (document.querySelector(selector) as HTMLElement).click(), `${SHEET} input[name="${name}"][value="${value}"]`);
+const checkedRadio = (page: Page, name: string) => page.$eval(`${SHEET} input[name="${name}"]:checked`, (node) => (node as HTMLInputElement).value);
+const radioWords = (page: Page, name: string) => page.$$eval(`${SHEET} input[name="${name}"]`, (all) => all.map((node) => node.closest("label")!.textContent));
+const pressText = (page: Page, text: string) => page.evaluate(([selector, wanted]) => {
+  [...document.querySelectorAll<HTMLElement>(`${selector} button, ${selector} a`)].find((node) => node.textContent === wanted)!.click();
+}, [SHEET, text] as const);
+const sheetSays = (page: Page, text: string) => page.waitForFunction(
+  (selector, wanted) => document.querySelector(selector)?.textContent?.includes(wanted), { timeout: 20_000 }, SHEET, text,
+).catch(async (error) => { throw new Error(`the sheet never says "${text}": "${await page.$eval(".cr-sh", (node) => node.textContent).catch(() => "no sheet")}"`, { cause: error }); });
+const sounding = (page: Page) => page.evaluate(() => (window as unknown as { __sounds: HTMLAudioElement[] }).__sounds
+  .filter((audio) => !audio.paused).map((audio) => new URL(audio.src).pathname));
+const soundIs = async (page: Page, wanted: string[]) => {
+  for (let tries = 0; tries < 100 && String(await sounding(page)) !== String(wanted); tries += 1) await wait(30);
+  assert.deepEqual(await sounding(page), wanted);
+};
+const no = { status: 403, body: { error: "quota_exceeded", message: "นาทีไม่พอ" } };
+const PREPARE = "/api/create-page/prepare";
+/** One press that the server refuses for sure, so the page stays; the answer is what the press sent to `prepare`. */
+async function sentByPress(page: Page, world: World): Promise<Body> {
+  const jobs = posts(world, "/api/videos/jobs").length;
+  world.jobs.push(no);
+  await press(page);
+  await until(() => posts(world, "/api/videos/jobs").length > jobs);
+  await pressable(page);
+  return posts(world, PREPARE).at(-1)!.body!;
+}
+
+check("sheet ปรับเพิ่ม: every choice of every row goes out; the first choice sends nothing", async () => {
+  const { page, world, close } = await open({ data: { ...paid, credits: null }, netErrors: true });
+  await ready(page);
+  await openSheet(page, "more");
+  assert.deepEqual(await choices(page, "pictures"), [["", "ตามคลิปที่เลือก"], ["stock", "วิดีโอสต็อก"], ["mix", "ผสมสต็อกกับภาพ AI"], ["ai", "ภาพ AI ทั้งหมด"]]);
+  assert.deepEqual(await choices(page, "pictureCount"), [["", "ตามจังหวะเสียง"], ["4", "4"], ["6", "6"], ["8", "8"], ["12", "12"], ["16", "16"]]);
+  assert.deepEqual(await choices(page, "voiceSpeed"), [["", "ตามคลิปที่เลือก"], ["0.9", "ช้าลง 0.9"], ["1", "ปกติ 1"], ["1.1", "เร็วขึ้น 1.1"], ["1.2", "เร็ว 1.2"]]);
+  assert.deepEqual(await choices(page, "transition"), [["", "ตามคลิปที่เลือก"], ["dissolve", "ค่อยๆ เปลี่ยน"], ["cut", "ตัดทันที"]]);
+  await page.waitForSelector(`${SHEET} input[name="music"][value="user:mine.mp3"]`);
+  assert.deepEqual(await radioWords(page, "music"), ["ตามคลิปที่เลือก", "ไม่ใส่เพลง", "สบายๆ", "ยิ่งใหญ่", "เพลงของร้าน"]);
+  assert.deepEqual(await page.$$eval(`${SHEET} .cr-sh-label`, (all) => all.map((node) => node.textContent)), ["ภาพ", "จำนวนภาพ", "เพลง", "ความเร็วเสียง", "เปลี่ยนภาพ"]);
+  for (const row of ["pictures", "pictureCount", "voiceSpeed", "transition"]) assert.equal(await held(page, row), "", `${row} starts on its first choice`);
+  assert.equal(await checkedRadio(page, "music"), "");
+  await closeSheet(page);
+  assert.deepEqual((await sentByPress(page, world)).adjust, {}, "nothing chosen, nothing sent");
+
+  const rows: [string, string, unknown][] = [
+    ...(["stock", "mix", "ai"] as const).map((value): [string, string, unknown] => ["pictures", value, value]),
+    ...["4", "6", "8", "12", "16"].map((value): [string, string, unknown] => ["pictureCount", value, Number(value)]),
+    ...["0.9", "1", "1.1", "1.2"].map((value): [string, string, unknown] => ["voiceSpeed", value, Number(value)]),
+    ...["dissolve", "cut"].map((value): [string, string, unknown] => ["transition", value, value]),
+    ["music", "none", null],
+    ["music", "system:calm.mp3", { kind: "system", filename: "calm.mp3" }],
+    ["music", "system:epic.mp3", { kind: "system", filename: "epic.mp3" }],
+    ["music", "user:mine.mp3", { kind: "user", filename: "mine.mp3" }],
+  ];
+  const set = async (row: string, value: string) => {
+    await openSheet(page, "more");
+    if (row === "music") {
+      await page.waitForSelector(`${SHEET} input[name="music"][value="${value}"]`);
+      await radio(page, row, value);
+      assert.equal(await checkedRadio(page, row), value);
+    } else {
+      await pick(page, row, value);
+      assert.equal(await held(page, row), value);
+    }
+    await closeSheet(page);
+  };
+  for (const [index, [row, value, sent]] of rows.entries()) {
+    await set(row, value);
+    assert.deepEqual((await sentByPress(page, world)).adjust, { [row]: sent }, `${row} ${value}`);
+    // Back on the first choice before the next row.
+    if (rows[index + 1]?.[0] !== row) {
+      await set(row, "");
+      assert.deepEqual((await sentByPress(page, world)).adjust, {}, `${row} back on its first choice`);
+    }
+  }
+  const changed = await events(page, "create_more_changed");
+  assert.deepEqual([...new Set(changed.map(([, properties]) => String(properties.row)))], ["pictures", "pictureCount", "voiceSpeed", "transition", "music"]);
+  assert.ok((await events(page, "create_more_opened")).length > 0);
+  assert.ok(!JSON.stringify(await events(page)).match(/mine\.mp3|เพลงของร้าน/), "no file name or title in an event");
+  await close();
+});
+
+check("sheet ปรับเพิ่ม: AI pictures only where the account can use them, never more than a trial has left", async () => {
+  const drawn = withAi.map((tile) => tile.id === "first-100k" ? { ...tile, pictures: CREATE_PICTURES.drawn } : tile);
+  const { page, world, close } = await open({ data: { ...trial, tiles: drawn }, netErrors: true });
+  await ready(page);
+  const at = async (data: CreatePageData, tile: CreateExampleTile) => {
+    world.data = data;
+    await page.evaluate(() => localStorage.removeItem("create-page:person-1"));
+    await page.reload();
+    await ready(page);
+    await choose(page, tile);
+    await openSheet(page, "more");
+  };
+  await at({ ...trial, aiImages: { paidBy: "none" } }, "unboxing");
+  assert.deepEqual(await values(page, "pictures"), ["", "stock"]);
+  await at({ ...trial, aiImages: { paidBy: "trial", left: 0, limit: 8 } }, "unboxing");
+  assert.deepEqual(await values(page, "pictures"), ["", "stock"]);
+  for (const [left, counts] of [[3, [""]], [6, ["", "4", "6"]], [8, ["", "4", "6", "8"]]] as const) {
+    await at({ ...trial, aiImages: { paidBy: "trial", left, limit: 8 } }, "ayutthaya");
+    assert.deepEqual(await values(page, "pictureCount"), counts, `an AI clip with ${left} left`);
+    await pick(page, "pictures", "stock");
+    assert.equal((await values(page, "pictureCount")).length, 6, "stock pictures have no such limit");
+    await pick(page, "pictures", "ai");
+    assert.deepEqual(await values(page, "pictureCount"), counts);
+  }
+  await at({ ...trial, tiles: drawn }, "first-100k");
+  assert.equal(await page.$(`${SHEET} select[name="pictureCount"]`), null, "drawn pictures have no number");
+  await pick(page, "pictures", "stock");
+  assert.equal((await values(page, "pictureCount")).length, 6);
+
+  // A number that was chosen on a stock clip is not sent with an AI clip of a trial that has less.
+  await at(trial, "unboxing");
+  await pick(page, "pictureCount", "12");
+  await closeSheet(page);
+  await choose(page, "ayutthaya");
+  await says(page, "ภาพ AI 3 ภาพ");
+  await openSheet(page, "more");
+  assert.equal(await held(page, "pictureCount"), "");
+  await closeSheet(page);
+  assert.deepEqual((await sentByPress(page, world)).adjust, {});
+  await choose(page, "unboxing");
+  await openSheet(page, "more");
+  assert.equal(await held(page, "pictureCount"), "12", "the choice comes back with a clip that can have it");
+  await close();
+});
+
+check("sheet ปรับเพิ่ม: the cost line changes at once", async () => {
+  const data = { ...trial, selectedId: "unboxing" };
+  const { page, close } = await open({ data });
+  await ready(page);
+  const script = "เรื่องนี้ยาวกว่าที่คิดไว้มาก และยังมีอีกหลายอย่างที่ต้องเล่าให้ครบ\n".repeat(36);
+  await page.evaluate((text) => {
+    const box = document.querySelector("#create-script") as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }, script);
+  const counted = (adjust: Parameters<typeof createReceipt>[0]["adjust"]) => createReceipt({ data, tile: data.tiles[0], script, adjust });
+  const line = (adjust: Parameters<typeof createReceipt>[0]["adjust"]) => {
+    const { receipt, aiImages } = counted(adjust);
+    return aiImages
+      ? `ใช้ประมาณ ${receipt.estMinutes} นาที และภาพ AI ${aiImages} ภาพ เหลือ 12 นาที ภาพ AI 8 ภาพ`
+      : `ใช้ประมาณ ${receipt.estMinutes} นาที จากที่เหลือ 12 นาที`;
+  };
+  assert.notEqual(line({}), line({ voiceSpeed: 1.2 }), "the words must be long enough to tell the speeds apart");
+  await openSheet(page, "more");
+  await pick(page, "pictures", "ai");
+  await costIs(page, line({ pictures: "ai" }));
+  await pick(page, "pictureCount", "4");
+  await costIs(page, line({ pictures: "ai", pictureCount: 4 }));
+  await pick(page, "pictures", "");
+  await pick(page, "voiceSpeed", "1.2");
+  await costIs(page, line({ voiceSpeed: 1.2 }));
+  await pick(page, "voiceSpeed", "");
+  await costIs(page, line({}));
+  await close();
+});
+
+check("sheet ปรับเพิ่ม: stock pictures from the credits question are shown there and can be undone", async () => {
+  const { page, world, close } = await open({ data: { ...paid, selectedId: "ayutthaya" }, jobs: [no], netErrors: true });
+  await ready(page);
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 6 เครดิต");
+  await answerWith(page, "ใช้ภาพสต็อกแทน ไม่ใช้เครดิต");
+  await until(() => posts(world, "/api/videos/jobs").length === 1);
+  await pressable(page);
+  await openSheet(page, "more");
+  assert.equal(await held(page, "pictures"), "stock");
+  await pick(page, "pictures", "");
+  await closeSheet(page);
+  await press(page);
+  await asked(page, "คลิปนี้ใช้ 6 เครดิต");
+  await answerWith(page, "สร้างเลย");
+  await elsewhere(page);
+  assert.deepEqual(posts(world, PREPARE).at(-1)!.body!.adjust, {});
+  await close();
+});
+
+check("sheet voices: the brand's own voice first and chosen; samples are free; one sound at a time", async () => {
+  const brand: CreatePageData = { ...trial, voice: { engine: "gemini", id: "Kore", label: "เสียงแบรนด์ของฉัน" } };
+  const { page, world, close } = await open({ data: brand, netErrors: true });
+  await ready(page);
+  await page.click(".cr-hear");
+  await soundIs(page, ["/create/voices/Kore.mp3"]);
+  await openSheet(page, "voice");
+  await soundIs(page, []);
+  const names = await radioWords(page, "voice");
+  assert.equal(names.length, 16);
+  assert.deepEqual(names.slice(0, 3), ["เสียงแบรนด์ของฉัน", "Puck เสียงผู้ชาย", "Charon เสียงผู้ชาย"]);
+  assert.equal(await checkedRadio(page, "voice"), "account");
+  assert.equal(await page.$$eval(`${SHEET} .cr-sh-hear`, (all) => all.length), 16);
+  const before = world.log.length;
+  const listen = (name: string) => page.click(`${SHEET} .cr-sh-hear[aria-label="ฟังเสียง ${name}"]`);
+  await listen("Puck");
+  await soundIs(page, ["/create/voices/Puck.mp3"]);
+  await listen("Charon");
+  await soundIs(page, ["/create/voices/Charon.mp3"]);
+  await listen("Charon");
+  await soundIs(page, []);
+  await listen("Aoede");
+  await closeSheet(page);
+  await soundIs(page, []);
+  assert.deepEqual(world.log.slice(before).filter((entry) => entry.path !== "/api/user/me" && !entry.path.startsWith("/api/telemetry")), [], "listening calls no service");
+  assert.equal("voice" in await sentByPress(page, world), false, "the brand's voice is chosen: nothing is sent");
+
+  await openSheet(page, "voice");
+  await radio(page, "voice", "Puck");
+  assert.equal(await checkedRadio(page, "voice"), "Puck");
+  await closeSheet(page);
+  assert.equal(await page.$eval(".cr-slab .cr-row p", (node) => node.textContent), "Puck เสียงผู้ชาย");
+  assert.equal((await sentByPress(page, world)).voice, "Puck");
+  await openSheet(page, "voice");
+  await radio(page, "voice", "account");
+  await closeSheet(page);
+  assert.equal((await sentByPress(page, world)).voice, "account");
+  assert.equal(await page.$eval(".cr-slab .cr-row p", (node) => node.textContent), "เสียงแบรนด์ของฉัน");
+  await close();
+});
+
+check("sheet voices: without a brand the account's voice is chosen; a voice without a sample has no listen button", async () => {
+  const { page, world, close } = await open({ data: { ...trial, tiles: [lastTile(null), ...withAi], selectedId: "last" }, netErrors: true });
+  await ready(page);
+  await write(page, "เรื่องของวันนี้");
+  await openSheet(page, "voice");
+  // The clip of the last time had a voice of its own: it stands first and is chosen.
+  assert.equal((await radioWords(page, "voice"))[0], "Hero AI Voice");
+  assert.deepEqual([(await radioWords(page, "voice")).length, await checkedRadio(page, "voice")], [16, "clip"]);
+  assert.equal(await page.$$eval(`${SHEET} .cr-sh-hear`, (all) => all.length), 15);
+  await radio(page, "voice", "Zephyr");
+  await radio(page, "voice", "clip");
+  await closeSheet(page);
+  assert.equal("voice" in await sentByPress(page, world), false);
+  await choose(page, "unboxing");
+  await openSheet(page, "voice");
+  assert.deepEqual([(await radioWords(page, "voice")).length, await checkedRadio(page, "voice")], [15, "Aoede"]);
+  await close();
+});
+
+check("sheets: Esc, the close button and a tap beside close; focus goes back; focus and page stay still", async () => {
+  const { page, close } = await open({ width: 1366, height: 411 });
+  await ready(page);
+  for (const which of Object.keys(OPENERS) as (keyof typeof OPENERS)[]) {
+    for (const how of ["Esc", "button", "beside"] as const) {
+      await openSheet(page, which);
+      assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest(".cr-sh"))), true, `${which}: focus goes in`);
+      if (how === "Esc") {
+        for (let step = 0; step < 30; step += 1) {
+          await page.keyboard.press("Tab");
+          assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest(".cr-sh"))), true, `${which}: Tab ${step} stays inside`);
+        }
+        for (let step = 0; step < 8; step += 1) {
+          await page.keyboard.down("Shift");
+          await page.keyboard.press("Tab");
+          await page.keyboard.up("Shift");
+          assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest(".cr-sh"))), true, `${which}: Shift Tab stays inside`);
+        }
+        const before = await page.$eval(".cr-view", (node) => node.scrollTop);
+        await page.mouse.move(20, 200);
+        await page.mouse.wheel({ deltaY: before > 50 ? -600 : 600 });
+        await wait(300);
+        assert.deepEqual(await page.evaluate(() => [document.querySelector(".cr-view")!.scrollTop, window.scrollY]), [before, 0], `${which}: the page behind does not move`);
+        await page.keyboard.press("Escape");
+      } else if (how === "button") {
+        await page.click(`${SHEET} .cr-sh-close`);
+      } else {
+        await page.mouse.click(10, 10);
+      }
+      await page.waitForFunction(() => !document.querySelector(".cr-sh"));
+      assert.equal(await page.evaluate((selector) => document.activeElement === document.querySelector(selector), OPENERS[which]), true, `${which}, ${how}: focus is back`);
+    }
+  }
+  await close();
+});
+
+/** A sheet in all seven windows: in view, nothing small, nothing wider than the window, the last control within reach. */
+async function sheetFits(page: Page, name: string) {
+  for (const [width, height] of SIZES) {
+    await page.setViewport({ width, height });
+    await land(page);
+    const found = await page.evaluate(() => {
+      const wrong: string[] = [];
+      const dialog = document.querySelector(".cr-sh")!;
+      const paper = dialog.querySelector(".cr-sh-paper")!.getBoundingClientRect();
+      if (paper.top < -1 || paper.bottom > innerHeight + 1 || paper.left < -1 || paper.right > innerWidth + 1) {
+        wrong.push(`the paper is not in view (${Math.round(paper.left)},${Math.round(paper.top)} to ${Math.round(paper.right)},${Math.round(paper.bottom)})`);
+      }
+      const body = dialog.querySelector(".cr-sh-body")!;
+      if (body.scrollWidth > body.clientWidth + 1) wrong.push(`the sheet is wider than its paper by ${body.scrollWidth - body.clientWidth}`);
+      for (const node of dialog.querySelectorAll<HTMLElement>("button, a, select, input:not([type=radio]), label:has(input[type=radio])")) {
+        if (!node.checkVisibility()) continue;
+        if (node.offsetHeight < 44 || node.offsetWidth < 44) wrong.push(`${node.className || node.tagName} "${node.textContent}" is ${node.offsetWidth} x ${node.offsetHeight}`);
+      }
+      const texts = document.createTreeWalker(dialog, NodeFilter.SHOW_TEXT);
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const parent = text.parentElement!;
+        if (!text.textContent!.trim() || parent.closest(".pk-tt, option, .sr-only")) continue;
+        const size = parseFloat(getComputedStyle(parent).fontSize);
+        if (size < 16) wrong.push(`"${text.textContent}" is ${size}px`);
+      }
+      const controls = [...dialog.querySelectorAll<HTMLElement>("button, a, select, input")];
+      const last = controls[controls.length - 1];
+      last?.scrollIntoView({ block: "nearest" });
+      const box = last?.getBoundingClientRect();
+      if (box && (box.bottom > innerHeight + 1 || box.top < -1)) wrong.push("the last control cannot be reached");
+      body.scrollTop = 0;
+      return [...new Set(wrong)];
+    });
+    assert.deepEqual(found, [], `${name} at ${width}x${height}`);
+    if ((width === 1440 && height === 900) || (width === 390 && height === 844)) {
+      await page.screenshot({ path: path.join(shots, `${width}x${height}-sheet-${name}.png`) as `${string}.png` });
+    }
+  }
+}
+
+const SHEETS: [string, keyof typeof OPENERS, Options, string?][] = [
+  ["more", "more", { data: paid }],
+  ["voice", "voice", { data: { ...trial, voice: { engine: "gemini", id: "Kore", label: "เสียงแบรนด์ของฉัน" } } }],
+  ["script-help", "help", {}],
+  ["script-help-locked", "help", { data: free }, "ใช้ตัวช่วยเขียนได้ในแผน Pro"],
+  ["own-clip", "own", {}, "คลิปแรกเริ่มจากสคริปต์ก่อน คลิปต่อไปใช้คลิปของคุณได้"],
+];
+for (const [name, which, options, words] of SHEETS) {
+  check(`sheet in every window: ${name}`, async () => {
+    const { page, close } = await open(options);
+    await ready(page);
+    await openSheet(page, which);
+    if (words) await sheetSays(page, words);
+    if (which === "more") await page.waitForSelector(`${SHEET} input[value="user:mine.mp3"]`);
+    await sheetFits(page, name);
+    await close();
+  });
+}
+
+check("sheet ปรับเพิ่ม: a track can be heard, one at a time, and closing stops it", async () => {
+  const { page, close } = await open();
+  await ready(page);
+  await openSheet(page, "more");
+  await page.waitForSelector(`${SHEET} .cr-sh-hear`);
+  await page.click(`${SHEET} .cr-sh-hear[aria-label="ฟังเพลง สบายๆ"]`);
+  await soundIs(page, ["/api/music/calm.mp3"]);
+  await page.click(`${SHEET} .cr-sh-hear[aria-label="ฟังเพลง เพลงของร้าน"]`);
+  await soundIs(page, ["/api/music/mine.mp3"]);
+  assert.equal(await checkedRadio(page, "music"), "", "listening chooses nothing");
+  await page.click(`${SHEET} .cr-sh-close`);
+  await soundIs(page, []);
+  await close();
+});
+
+check("before the page data is there the four buttons cannot be pressed", async () => {
+  const { page, close } = await open({ dataAfter: 30_000 });
+  await page.waitForSelector(".cr-stage[data-state=loading]");
+  assert.deepEqual(await page.$$eval(".cr-help, .cr-own, .cr-vo, .cr-more", (all) => all.map((node) => (node as HTMLButtonElement).disabled)), [true, true, true, true]);
+  await close();
+});
+
+// ── ช่วยเขียนให้ ────────────────────────────────────────────────────────────
+
+const TOPIC = `${SHEET} input[name="topic"]`;
+const GENERATE = "/api/scripts/generate";
+const undoButton = (page: Page) => page.$(".cr-undo");
+async function askFor(page: Page, topic: string) {
+  await openSheet(page, "help");
+  await page.$eval(TOPIC, (node) => (node as HTMLInputElement).select());
+  await page.type(TOPIC, topic);
+  await pressText(page, "เขียนให้เลย");
+}
+const wordsAre = async (page: Page, text: string) => {
+  for (let tries = 0; tries < 200 && await words(page) !== text; tries += 1) await wait(30);
+  assert.equal(await words(page), text);
+};
+
+check("writing help: the parts joined, one undo, and the clip says who wrote it", async () => {
+  const { page, world, close } = await open({ netErrors: true });
+  await ready(page);
+  await openSheet(page, "help");
+  await sheetSays(page, "อยากเล่าเรื่องอะไร");
+  await sheetSays(page, "เหลือ 3 จาก 3 ครั้ง");
+  assert.equal(await page.$eval(`${SHEET} a[href="/hero-script"]`, (node) => node.textContent), "เขียนแบบละเอียด");
+  await pressText(page, "เขียนให้เลย");
+  assert.equal(await page.evaluate(() => (document.activeElement as HTMLInputElement).name), "topic", "without a topic the cursor goes to it");
+  assert.equal(posts(world, GENERATE).length, 0);
+  await page.type(TOPIC, "ร้านกาแฟเปิดใหม่");
+  await radio(page, "seconds", "60");
+  await pressText(page, "เขียนให้เลย");
+  await wordsAre(page, WRITTEN_WORDS);
+  assert.deepEqual(posts(world, GENERATE)[0].body, { mode: "quick", topic: "ร้านกาแฟเปิดใหม่", durationSec: 60 });
+  await page.waitForFunction(() => !document.querySelector(".cr-sh"));
+  assert.equal((await sentByPress(page, world)).scriptFromAi, true);
+  await openSheet(page, "help");
+  await sheetSays(page, "เหลือ 2 จาก 3 ครั้ง");
+  await closeSheet(page);
+
+  await page.click(".cr-undo");
+  assert.equal(await words(page), CREATE_EXAMPLES.unboxing.script);
+  assert.equal(await undoButton(page), null, "once");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "create-script");
+  assert.equal((await sentByPress(page, world)).scriptFromAi, false);
+  await choose(page, "first-100k");
+  assert.equal(await words(page), CREATE_EXAMPLES["first-100k"].script, "the words of an example again: another one brings its own");
+
+  // Small edits keep the mark; other words in their place do not.
+  await askFor(page, "ร้านกาแฟเปิดใหม่");
+  await wordsAre(page, WRITTEN_WORDS);
+  await page.focus("#create-script");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" นะ");
+  assert.equal(await undoButton(page), null, "the person has written on: nothing is taken back over their words");
+  assert.ok(await page.$(".cr-own"));
+  assert.equal((await sentByPress(page, world)).scriptFromAi, true);
+  await page.$eval("#create-script", (node) => (node as HTMLTextAreaElement).select());
+  await page.keyboard.type("เขียนเองทั้งหมดตั้งแต่ต้น");
+  assert.equal((await sentByPress(page, world)).scriptFromAi, false);
+  await askFor(page, "อีกเรื่อง");
+  await wordsAre(page, WRITTEN_WORDS);
+  await write(page, "พิมพ์ใหม่หลังลบทั้งหมด");
+  assert.equal((await sentByPress(page, world)).scriptFromAi, false);
+  assert.deepEqual((await events(page, "create_script_help_used")).map(([, properties]) => properties), [{ length: 60 }, { length: 60 }, { length: 60 }]);
+  assert.ok(!JSON.stringify(await events(page)).includes("ร้านกาแฟ"), "no topic in an event");
+  await close();
+});
+
+check("writing help: a slow answer changes nothing until it is there, and never eats what was typed", async () => {
+  const { page, world, close } = await open({ generates: ["hold", "hold"] });
+  await ready(page);
+  await write(page, "คำที่พิมพ์ไว้");
+  await askFor(page, "ร้านกาแฟ");
+  await until(() => world.onTheWay.length === 1);
+  await sheetSays(page, "กำลังสร้างสคริปต์");
+  await pressText(page, "กำลังสร้างสคริปต์…");
+  await page.mouse.click(5, 5);
+  assert.ok(await page.$(SHEET), "a tap beside does not throw the answer away");
+  assert.equal(await words(page), "คำที่พิมพ์ไว้");
+  await closeSheet(page);
+  await openSheet(page, "help");
+  assert.equal(await page.$eval(TOPIC, (node) => (node as HTMLInputElement).value), "ร้านกาแฟ");
+  await sheetSays(page, "กำลังสร้างสคริปต์");
+  assert.equal(posts(world, GENERATE).length, 1);
+  world.onTheWay.pop()!();
+  await wordsAre(page, WRITTEN_WORDS);
+  await page.click(".cr-undo");
+  assert.equal(await words(page), "คำที่พิมพ์ไว้");
+
+  // Closed before the answer: the box stays as it is, also when the person types on.
+  await openSheet(page, "help");
+  await pressText(page, "เขียนให้เลย");
+  await until(() => world.onTheWay.length === 1);
+  await closeSheet(page);
+  await write(page, "พิมพ์ต่อระหว่างรอ");
+  world.onTheWay.pop()!();
+  await wait(500);
+  assert.equal(await words(page), "พิมพ์ต่อระหว่างรอ");
+  await openSheet(page, "help");
+  await sheetSays(page, "เหลือ 1 จาก 3 ครั้ง");
+  await close();
+});
+
+check("writing help: a failed answer keeps the words and the topic, and says so", async () => {
+  const { page, close } = await open({
+    generates: [{ status: 502, body: { error: "AI ตอบผิดรูปแบบ ลองใหม่อีกครั้ง" } }, "cut", { status: 500, body: { error: "internal" } }], netErrors: true,
+  });
+  await ready(page);
+  await write(page, "คำที่พิมพ์ไว้");
+  await askFor(page, "ร้านกาแฟ");
+  await sheetSays(page, "AI ตอบผิดรูปแบบ ลองใหม่อีกครั้ง");
+  await pressText(page, "เขียนให้เลย");
+  await sheetSays(page, "เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง");
+  await pressText(page, "เขียนให้เลย");
+  await sheetSays(page, "สร้างสคริปต์ไม่สำเร็จ กรุณาลองอีกครั้ง");
+  assert.equal(await page.$eval(TOPIC, (node) => (node as HTMLInputElement).value), "ร้านกาแฟ");
+  assert.equal(await words(page), "คำที่พิมพ์ไว้");
+  await sheetSays(page, "เหลือ 3 จาก 3 ครั้ง");
+  await close();
+});
+
+check("writing help: used up or not in the plan", async () => {
+  const limit = { status: 403, body: { code: "SCRIPT_LIMIT", error: "ครบโควตาแล้ว" } };
+  const { page, world, close } = await open({ generates: [limit], netErrors: true });
+  await ready(page);
+  await write(page, "คำที่พิมพ์ไว้");
+  await askFor(page, "ร้านกาแฟ");
+  await sheetSays(page, "ใช้ตัวช่วยเขียนได้ในแผน Pro");
+  assert.equal(await page.$(TOPIC), null);
+  assert.equal(await words(page), "คำที่พิมพ์ไว้");
+  await pressText(page, "ใช้สคริปต์ตัวอย่าง");
+  await wordsAre(page, CREATE_EXAMPLES.unboxing.script);
+  await page.click(".cr-undo");
+  assert.equal(await words(page), "คำที่พิมพ์ไว้", "and back again");
+  await openSheet(page, "help");
+  await pressText(page, "ดูแพ็กเกจ");
+  assert.equal(await elsewhere(page), "/pricing");
+
+  world.data = { ...trial, scriptHelp: { allowed: false, left: 0, heroScript: true } };
+  await page.goto(`${base}/dashboard`);
+  await ready(page);
+  await openSheet(page, "help");
+  await sheetSays(page, "ใช้ตัวช่วยเขียนได้ในแผน Pro");
+  await pressText(page, "เขียนแบบละเอียด");
+  assert.equal(await elsewhere(page), "/hero-script");
+
+  world.data = free;
+  await page.goto(`${base}/dashboard`);
+  await ready(page);
+  await openSheet(page, "help");
+  await sheetSays(page, "ใช้ตัวช่วยเขียนได้ในแผน Pro");
+  assert.equal(await page.$(`${SHEET} a[href="/hero-script"]`), null);
+  await close();
+});
+
+check("writing help: the way back fits in every window", async () => {
+  const { page, close } = await open();
+  await ready(page);
+  await askFor(page, "ร้านกาแฟ");
+  await wordsAre(page, WRITTEN_WORDS);
+  for (const [width, height] of SIZES) {
+    await page.setViewport({ width, height });
+    await wait(200);
+    await fits(page, `with the way back at ${width}x${height}`);
+    assert.equal(await page.$eval(".cr-undo", (node) => node.scrollWidth <= node.clientWidth && node.offsetHeight >= 44), true);
+    if ((width === 1440 && height === 900) || (width === 390 && height === 844) || width === 360) await picture(page, "written");
+  }
+  await close();
+});
+
+// ── To the old editor ──────────────────────────────────────────────────────
+
+const editorOf = (n: number) => `/video-editor?projectId=project-${n}`;
+/** A link of ปรับเพิ่ม that goes to the old editor. */
+async function toEditor(page: Page, link = "ใส่พิธีกร AI") {
+  await openSheet(page, "more");
+  await pressText(page, link);
+}
+
+check("to the old editor: through prepare, also with an empty box; nothing is started and nothing typed is lost", async () => {
+  const { page, world, close } = await open({ data: paid });
+  await ready(page);
+  await write(page, "");
+  for (const [index, link] of (["ใส่พิธีกร AI", "ใช้เสียง ElevenLabs"] as const).entries()) {
+    await toEditor(page, link);
+    assert.equal(await elsewhere(page), editorOf(index + 1));
+    await page.goto(`${base}/dashboard`);
+    await ready(page);
+    assert.equal(await words(page), "");
+  }
+  const sent = posts(world, PREPARE).map((entry) => entry.body!);
+  const { attemptId, ...request } = sent[0];
+  assert.deepEqual(request, { target: "editor", tileId: "unboxing", script: "", scriptFromAi: false, adjust: {}, telemetrySession: "session-1" });
+  assert.notEqual(sent[1].attemptId, attemptId);
+  assert.equal("projectId" in sent[1], false);
+  assert.equal(posts(world, "/api/videos/jobs").length, 0);
+
+  await write(page, "คำของฉัน");
+  await page.click(".cr-own");
+  assert.equal(await elsewhere(page), editorOf(3));
+  assert.deepEqual([posts(world, PREPARE).at(-1)!.body!.target, posts(world, PREPARE).at(-1)!.body!.script], ["upload", "คำของฉัน"]);
+  assert.equal((await kept(page))?.script, "คำของฉัน");
+
+  await page.goto(`${base}/dashboard`);
+  await ready(page);
+  await openSheet(page, "more");
+  await pressText(page, "ดูสไตล์ทั้งหมด");
+  assert.equal(await elsewhere(page), "/styles");
+  assert.equal((await kept(page))?.script, "คำของฉัน");
+  await close();
+});
+
+check("to the old editor after a refused press: that project is filled; after it a new attempt and no project", async () => {
+  const { page, world, close } = await open({ data: paid, prepares: ["answer", "hold"], jobs: [no], netErrors: true });
+  await ready(page);
+  await press(page);
+  await says(page, "นาทีไม่พอ");
+  await toEditor(page);
+  await until(() => world.onTheWay.length === 1);
+  await sheetSays(page, "กำลังเปิดหน้าถัดไป");
+  await pressText(page, "ใช้เสียง ElevenLabs");
+  await closeSheet(page);
+  world.onTheWay.pop()!();
+  await wait(500);
+  assert.equal(await page.evaluate(() => location.pathname), "/dashboard", "closed while it was opening: the person stays");
+  const handed = posts(world, PREPARE).at(-1)!.body!;
+  assert.deepEqual([handed.target, handed.projectId, posts(world, PREPARE).length], ["editor", "project-1", 2]);
+  await press(page);
+  await elsewhere(page);
+  const next = posts(world, PREPARE).at(-1)!.body!;
+  assert.notEqual(next.attemptId, handed.attemptId);
+  assert.equal("projectId" in next, false);
+  await close();
+});
+
+check("to the old editor while a press has no answer: its key stays, and the next press makes no second clip", async () => {
+  const { page, world, close } = await open({ data: paid, jobs: ["accept and cut"], netErrors: true });
+  await ready(page);
+  await press(page);
+  await says(page, "ยังเริ่มไม่ได้");
+  const attempt = await keptAttempt(page);
+  await write(page, "คำใหม่");
+  await toEditor(page);
+  assert.equal(await elsewhere(page), editorOf(2));
+  const handed = posts(world, PREPARE).at(-1)!.body!;
+  assert.notEqual(handed.attemptId, attempt!.id);
+  assert.equal("projectId" in handed, false);
+  assert.deepEqual(await keptAttempt(page), attempt);
+  await page.goto(`${base}/dashboard`);
+  assert.equal(await elsewhere(page), editorOf(1), "the clip that did start opens");
+  oneClip(world);
+  await close();
+});
+
+check("to the old editor: a refusal is shown in the sheet, and another account sends nothing", async () => {
+  const refusal = { status: 403, body: { error: "plan_required", message: "แนวนี้ใช้ภาพ AI ใช้ได้ในแผน Pro" } };
+  const { page, world, close } = await open({ data: paid, prepares: [refusal, "answer"], netErrors: true });
+  await ready(page);
+  await toEditor(page);
+  await sheetSays(page, "แนวนี้ใช้ภาพ AI ใช้ได้ในแผน Pro");
+  assert.equal(await page.evaluate(() => location.pathname), "/dashboard");
+  await closeSheet(page);
+  world.prepares.unshift("hold");
+  world.silent = PREPARE;
+  await page.click(".cr-own");
+  await page.waitForSelector(SHEET);
+  await sheetSays(page, "กำลังเปิดหน้าถัดไป");
+  await closeSheet(page);
+  world.silent = undefined;
+  world.me = { ...person, id: "person-2" };
+  const before = world.log.filter((entry) => entry.method === "POST").length;
+  await page.evaluate(() => { (window as unknown as { __first: boolean }).__first = true; });
+  await toEditor(page);
+  await page.waitForFunction(() => !(window as unknown as { __first?: boolean }).__first, { timeout: 20_000 });
+  await ready(page);
+  assert.equal(world.log.filter((entry) => entry.method === "POST").length, before);
+  await close();
+});
+
+check("to the old editor: no answer says so", async () => {
+  const { page, close } = await open({ data: paid, prepares: ["late"], netErrors: true });
+  await ready(page);
+  await page.click(".cr-own");
+  await sheetSays(page, "เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง");
+  assert.equal(await page.evaluate(() => location.pathname), "/dashboard");
+  await close();
+});
+
+check("a trial that has not exported cannot start from its own clip", async () => {
+  const { page, world, close } = await open();
+  await ready(page);
+  await openSheet(page, "own");
+  await sheetSays(page, "คลิปแรกเริ่มจากสคริปต์ก่อน คลิปต่อไปใช้คลิปของคุณได้");
+  assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0);
   await close();
 });
 

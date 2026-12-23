@@ -1,0 +1,43 @@
+/* The sheets of Create: paper over the page, as the question about credits; rows as `.pop` of the approved design. */
+.cr-sh { margin: auto; padding: 14px; border: 0; background: none; width: min(560px, 100vw); max-width: none; max-height: 100dvh; overflow: hidden; color: var(--pk-ink); }
+.cr-sh::backdrop { background: rgba(255, 248, 238, .82); }
+.cr-sh-paper { display: flex; flex-direction: column; max-height: calc(100dvh - 28px); padding: 18px 26px 22px 30px; }
+.cr-sh-paper::after { inset: -3px -3px -11px -9px; transform: none; }
+.cr-sh-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+.cr-sh .pk-tt { --tilt: -2deg; margin: 0; font-size: 40px; line-height: 1.34; }
+.cr-sh .cr-sh-close { justify-content: center; min-width: 44px; font-size: 16px; }
+/* The way round the edge leaves room for the outline of the focus. */
+.cr-sh-body { min-height: 0; margin: 0 -6px; padding: 8px 6px 6px; overflow: hidden auto; overscroll-behavior: contain; font-size: 17px; line-height: 1.55; }
+.cr-sh-body p { margin: 0 0 10px; }
+.cr-sh fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.cr-sh-label { padding: 0; font-weight: 700; }
+.cr-sh-field { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; }
+.cr-sh select, .cr-sh-field input[type="text"] { min-width: 0; height: 46px; border: 0; border-bottom: 3px solid var(--pk-ink); border-radius: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; }
+.cr-sh select { width: 270px; max-width: 62%; cursor: pointer; }
+.cr-sh input[type="radio"] { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--pk-ink); }
+.cr-sh-opt { display: flex; align-items: center; gap: 6px; }
+.cr-sh-opt label, .cr-sh-pick label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.cr-sh-opt label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cr-sh-opt label:has(:checked), .cr-sh-pick label:has(:checked) { font-weight: 700; }
+.cr-sh-hear { flex: none; display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+.cr-sh-hear .pk-ic { width: 24px; height: 24px; }
+.cr-sh-music { max-height: 228px; margin: 2px 0 6px; padding: 0 6px 0 2px; overflow: hidden auto; border-block: 3px solid var(--pk-ink); }
+.cr-sh-links { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 10px; }
+.cr-sh .pk-lk { min-width: 44px; font-size: 16px; }
+.cr-sh .pk-lk:disabled { opacity: .45; cursor: default; }
+.cr-sh-pick { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 6px 0 14px; }
+.cr-sh .cr-sh-topic { display: block; margin: 0; }
+.cr-sh-topic input[type="text"] { display: block; width: 100%; font-size: 18px; }
+.cr-sh .pk-go { margin: 6px 0 16px 8px; padding-inline: 1.3em; font-size: 28px; }
+.cr-sh [role="alert"]:empty, .cr-sh [role="status"]:empty { margin: 0; }
+.cr-sh [role="alert"], .cr-sh [role="status"] { margin-top: 8px; font-weight: 700; }
+/* The page behind does not move */
+:root:has(.cr-sh[open]), .cr:has(.cr-sh[open]) .cr-view { overflow: hidden; }
+
+@media (max-width: 760px) {
+  .cr-sh { margin: auto 0 0; inset-inline: 0; width: auto; padding: 0; }
+  .cr-sh-paper { max-height: calc(100dvh - 28px); padding: 14px 18px calc(16px + env(safe-area-inset-bottom)) 22px; --cp: polygon(0 10px, 100% 0, 100% 100%, 0 100%); }
+  .cr-sh-paper::before { top: 3px; }
+  .cr-sh-paper::after { inset: -1px 0 0; }
+  .cr-sh .pk-tt { font-size: min(34px, 8.2vw); }
+}

@@ -339,7 +339,7 @@ function partWithRoom(message: string): string {
   return shown.trim() || `${truncateAtWordBoundary(message, REFUSAL_LETTERS)}…`;
 }
 
-function refusalWords(refusal: CreateRefusal): [string, string] {
+export function refusalWords(refusal: CreateRefusal): [string, string] {
   if (refusal.error === "too_many_jobs") return ["ทำพร้อมกันได้ 3 คลิป", "รอให้เสร็จสักคลิปก่อน"];
   if (refusal.error === "render_maintenance") return ["กำลังอัปเดตระบบ", "อีกไม่กี่นาทีลองใหม่ได้เลย"];
   return refusal.message ? [refusal.message, ""] : ["ยังเริ่มไม่ได้", "กดอีกครั้งได้เลย ไม่คิดซ้ำ"];

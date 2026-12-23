@@ -9,6 +9,8 @@ import { anuphan } from "@/components/layout/poster/poster-font";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackEvent } from "@/lib/client-telemetry";
 import {
+  canUseAiImages,
+  chosenPictures,
   createLine,
   createReceipt,
   withNumbers,
@@ -16,6 +18,7 @@ import {
   type CreateReceipt,
   type CreateRefusal,
   type CreateTileData,
+  type CreateAdjust,
   type CreateVoice,
 } from "@/lib/create-page";
 import { GEMINI_VOICES } from "@/lib/gemini-voices";
@@ -30,12 +33,21 @@ import { CreditQuestion } from "./credit-question";
 import { GrantStrip } from "./grant-strip";
 import { HEADLINE_WORD, HEADLINE_WORD_VIEW_BOX } from "./headline-word";
 import { GoButton, KitIcon, Lettering } from "./kit";
+import { MoreSheet, useMusic } from "./more-sheet";
+import { EditorStatus, NO_HANDOFF, openEditor, type Handoff } from "./open-editor";
 import {
-  fitInputs, forgetInputs, keepAttempt, keepInputs, NO_INPUTS, readAttempt, readInputs, requestOf, withTile, type CreateInputs,
+  fitAdjust, fitInputs, forgetInputs, keepAttempt, keepInputs, keptWords, mostPictures, NO_INPUTS, readAttempt, readInputs, requestOf, withTile,
+  type CreateInputs,
 } from "./remembered";
+import { ScriptHelp, useScriptHelp } from "./script-help";
+import { Sheet } from "./sheet";
+import { SoundButton, stopSound } from "./sound";
 import { ANSWER_WAIT_MS, newAttempt, readAccount, startClip, startedClip, type Attempt, type StartResult } from "./start-clip";
 import { Box, TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
+import { geminiLabel, voiceSample, VoiceSheet } from "./voice-sheet";
+
+const SHEET_TITLES = { "script-help": "ช่วยเขียนให้", "own-clip": "มีคลิปอยู่แล้ว", voice: "เปลี่ยนเสียง", more: "ปรับเพิ่ม" } as const;
 
 /** A number stays on one line with its unit: "30 วัน", "และ 2 เครดิต". */
 const whole = (text: string) => text.replace(/ (?=\d)|(?<=\d) /g, "\u00a0");
@@ -56,33 +68,15 @@ async function readPageData(from: string | null): Promise<CreatePageData | null>
 
 function voiceOf(inputs: CreateInputs, tile: CreateTileData | null, data: CreatePageData | null): CreateVoice | null {
   const chosen = GEMINI_VOICES.find((voice) => voice.id === inputs.voice);
-  if (chosen) return { engine: "gemini", id: chosen.id, label: `${chosen.id} ${chosen.gender === "Male" ? "เสียงผู้ชาย" : "เสียงผู้หญิง"}` };
+  if (chosen) return { engine: "gemini", id: chosen.id, label: geminiLabel(chosen) };
   return (inputs.voice === "account" ? null : tile?.voice) ?? data?.voice ?? null;
 }
 
 /** The voice button plays the stored sample; only the Gemini voices have one. */
-function ListenButton({ voice }: { voice: CreateVoice }) {
-  const [playing, setPlaying] = useState(false);
-  const sound = useRef<HTMLAudioElement | null>(null);
-  const stop = useCallback(() => {
-    sound.current?.pause();
-    sound.current = null;
-    setPlaying(false);
-  }, []);
-  useEffect(() => stop, [stop]);
-  const listen = () => {
-    if (playing) return stop();
-    const audio = new Audio(`/create/voices/${voice.id}.mp3`);
-    sound.current = audio;
-    audio.onended = stop;
-    setPlaying(true);
-    void audio.play().catch(stop);
-  };
-  return (
-    <button type="button" className="cr-hear" aria-pressed={playing} aria-label={`ฟังเสียง ${voice.id}`} onClick={listen}>
-      <KitIcon name={playing ? "stop" : "play"} />
-    </button>
-  );
+function ListenButton({ id }: { id: string }) {
+  const url = voiceSample(id);
+  useEffect(() => () => stopSound(url), [url]);
+  return <SoundButton className="cr-hear" url={url} label={`ฟังเสียง ${id}`} />;
 }
 
 function BrandSticker({ brand }: { brand: CreatePageData["brand"] }) {
@@ -130,7 +124,9 @@ function usePointerDepth(moves: boolean) {
   return stage;
 }
 
-type Sheet = "script-help" | "own-clip" | "voice" | "more";
+type SheetName = "script-help" | "own-clip" | "voice" | "more";
+/** The words that "ช่วยเขียนให้" or the example took the place of. */
+type Earlier = Pick<CreateInputs, "script" | "ownWords" | "scriptFromAi">;
 
 export default function CreatePage() {
   const router = useRouter();
@@ -142,7 +138,10 @@ export default function CreatePage() {
   const [pressedEmpty, setPressedEmpty] = useState(false);
   const [refusal, setRefusal] = useState<CreateRefusal | null>(null);
   const [question, setQuestion] = useState<CreateReceipt | null>(null);
-  const [, setSheet] = useState<Sheet | null>(null);
+  const [sheet, setSheet] = useState<{ name: SheetName; opener: HTMLElement } | null>(null);
+  const [handoff, setHandoff] = useState<Handoff>(NO_HANDOFF);
+  const [undo, setUndo] = useState<Earlier | null>(null);
+  const [tracks, readMusic] = useMusic();
   const [first, setFirst] = useState(true);
   const [stamp, setStamp] = useState(0);
   const [bigReady, setBigReady] = useState(false);
@@ -163,6 +162,8 @@ export default function CreatePage() {
   const touched = useRef<HTMLElement | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const goPlace = useRef<HTMLDivElement>(null);
+  /** Counts the ways to the old editor: an answer for one that was closed is left alone. */
+  const handoffs = useRef(0);
 
   const mayPlay = useClipsMayPlay();
   const playing = useQuiet(bigReady) && mayPlay;
@@ -171,7 +172,9 @@ export default function CreatePage() {
 
   const tile = data?.tiles.find((candidate) => candidate.id === inputs.tileId) ?? null;
   const voice = voiceOf(inputs, tile, data);
-  const line = createLine({ data, tile, script: inputs.script, adjust: inputs.adjust, loadFailed, pressed, pressedEmpty, refusal });
+  const adjust = fitAdjust(inputs.adjust, tile, data);
+  const fitted = (next: CreateInputs): CreateInputs => ({ ...next, adjust: fitAdjust(next.adjust, tile, data) });
+  const line = createLine({ data, tile, script: inputs.script, adjust, loadFailed, pressed, pressedEmpty, refusal });
   const state = data ? data.state : loadFailed ? "failed" : "loading";
   const grant = me?.expiringGrant && me.expiringGrant.daysLeft > 0 ? me.expiringGrant : null;
 
@@ -282,10 +285,73 @@ export default function CreatePage() {
     if (next) change("tile", withTile(inputs, next));
   }
 
-  function openSheet(sheet: Sheet) {
-    engage(sheet);
-    setSheet(sheet);
+  // ── The sheets ───────────────────────────────────────────────────────────
+
+  function openSheet(name: SheetName, opener: HTMLElement) {
+    engage(name);
+    stopSound();
+    setHandoff(NO_HANDOFF);
+    setSheet({ name, opener });
+    if (name === "more") {
+      trackEvent("create_more_opened");
+      void readMusic();
+    }
+    // The first clip of an account starts from a script: the sheet says so and nothing is sent.
+    if (name === "own-clip" && data?.ownClipAllowed) void toEditor("upload");
   }
+
+  function closeSheet() {
+    handoffs.current += 1;
+    setHandoff(NO_HANDOFF);
+    setSheet(null);
+  }
+
+  async function toEditor(target: "editor" | "upload") {
+    if (!tile || !attempt.current) return;
+    handoffs.current += 1;
+    const ticket = handoffs.current;
+    setHandoff({ waiting: true, words: null });
+    // An attempt without an answer may still start a clip: it keeps its key. Any other one goes to the editor,
+    // and the next press is a new one, with no project.
+    const mine = attempt.current.unansweredProjectId ? null : attempt.current;
+    if (mine) attempt.current = newAttempt();
+    const result = await openEditor({
+      target,
+      accountId: owner.current,
+      attemptId: mine?.id ?? newAttempt().id,
+      projectId: mine?.projectId ?? null,
+      request: requestOf(fitted(inputs), tile.id),
+    });
+    if (!alive.current || ticket !== handoffs.current) return;
+    if (result.kind === "other_account") return window.location.reload();
+    if (result.kind === "refused") return setHandoff({ waiting: false, words: result.words });
+    result.notices.forEach((notice) => toast(notice));
+    router.push(result.href);
+  }
+
+  function changeRow<K extends keyof CreateAdjust>(row: K, value: CreateAdjust[K] | undefined) {
+    trackEvent("create_more_changed", { properties: { row } });
+    change("more", { adjust: { ...inputs.adjust, [row]: value }, ...(row === "pictures" ? { stockForTile: false } : {}) });
+  }
+
+  /** Other words go into the box; the ones that were there can be taken back once. */
+  function replaceWords(words: Earlier) {
+    const { script, ownWords, scriptFromAi } = inputs;
+    if (script !== words.script) setUndo({ script, ownWords, scriptFromAi });
+    change("script-help", words);
+    closeSheet();
+  }
+
+  const help = useScriptHelp({
+    open: sheet?.name === "script-help",
+    onWords: (script) => replaceWords({ script, ownWords: true, scriptFromAi: true }),
+    onUsed: () => setData((now) => {
+      if (!now || now.scriptHelp.left === null) return now;
+      const left = Math.max(0, now.scriptHelp.left - 1);
+      return { ...now, scriptHelp: { ...now.scriptHelp, left, allowed: left > 0 } };
+    }),
+    onLocked: () => setData((now) => now && { ...now, scriptHelp: { ...now.scriptHelp, allowed: false, left: 0 } }),
+  });
 
   // The button takes the weight of the parcel that lands on it.
   const lands = Boolean(tile && TILE_THINGS[tile.id]?.[0] === Box);
@@ -303,9 +369,10 @@ export default function CreatePage() {
 
   // ── The press ────────────────────────────────────────────────────────────
 
-  async function start(next: CreateInputs, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
+  async function start(chosen: CreateInputs, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
     if (!data || !tile || !attempt.current || busy.current) return;
     busy.current = true;
+    const next = fitted(chosen);
     const { id } = attempt.current;
     const request = requestOf(next, tile.id);
     // As they are sent, so that the clip that starts takes them with it (see `forgetInputs`).
@@ -357,8 +424,9 @@ export default function CreatePage() {
   }
 
   /** Straight on, or first the question when the clip spends credits. */
-  function startOrAsk(next: CreateInputs) {
+  function startOrAsk(chosen: CreateInputs) {
     if (!data || !tile) return;
+    const next = fitted(chosen);
     // The same request once more: what it may cost was agreed to before it was sent the first time.
     const { sent } = attempt.current ?? {};
     if (sent?.request === JSON.stringify(requestOf(next, tile.id))) return void start(next, { minutes: 0, credits: sent.credits }, null);
@@ -411,28 +479,55 @@ export default function CreatePage() {
               <div className="cr-row">
                 <label htmlFor="create-script">
                   <i className="cr-no" aria-hidden="true">2</i>
-                  <span className="wide">สคริปต์ของคุณ{inputs.script && " แก้ได้เลย"}</span>
+                  <span className="wide">สคริปต์ของคุณ{inputs.script && !undo && " แก้ได้เลย"}</span>
                   <span className="nar">{inputs.script ? "แก้สคริปต์ได้" : "สคริปต์"}</span>
                 </label>
-                <button type="button" className="cr-act" onClick={() => openSheet("script-help")}><KitIcon name="pen" /><span>ช่วยเขียนให้</span></button>
-                <button type="button" className="cr-act" onClick={() => openSheet("own-clip")}><KitIcon name="up" /><span>มีคลิปอยู่แล้ว</span></button>
+                <button type="button" className="cr-act cr-help" disabled={!tile || pressed} onClick={(event) => openSheet("script-help", event.currentTarget)}>
+                  <KitIcon name="pen" /><span>ช่วยเขียนให้</span>
+                </button>
+                {undo ? (
+                  <button
+                    type="button"
+                    className="cr-act cr-undo"
+                    disabled={pressed}
+                    onClick={() => {
+                      change("typing", undo);
+                      setUndo(null);
+                      box.current?.focus();
+                    }}
+                  >
+                    <span>เอาของเดิมกลับมา</span>
+                  </button>
+                ) : (
+                  <button type="button" className="cr-act cr-own" disabled={!tile || pressed} onClick={(event) => openSheet("own-clip", event.currentTarget)}>
+                    <KitIcon name="up" /><span>มีคลิปอยู่แล้ว</span>
+                  </button>
+                )}
               </div>
               <div className="cr-write">
                 <textarea
                   id="create-script"
+                  // On a narrow screen the way back takes the place of the label's words.
+                  aria-label={undo ? "สคริปต์ของคุณ" : undefined}
                   ref={box}
                   value={inputs.script}
                   maxLength={20_000}
                   spellCheck={false}
                   readOnly={pressed || state === "loading"}
                   placeholder={state === "loading" ? "" : "วางสคริปต์ หรือเล่าเรื่องของคุณตรงนี้"}
-                  onChange={(event) => change("typing", { script: event.target.value, ownWords: event.target.value !== tile?.script })}
+                  onChange={(event) => {
+                    const script = event.target.value;
+                    const ownWords = script !== tile?.script;
+                    setUndo(null);
+                    change("typing", { script, ownWords, scriptFromAi: inputs.scriptFromAi && ownWords && keptWords(inputs.script, script) });
+                  }}
                 />
                 {tile?.script && !inputs.script && (
                   <button
                     type="button"
                     className="pk-b2 cr-use"
                     onClick={() => {
+                      setUndo(null);
                       change("typing", { script: tile.script, ownWords: false, scriptFromAi: false });
                       box.current?.focus();
                     }}
@@ -443,10 +538,14 @@ export default function CreatePage() {
                 {state === "loading" && <div className="cr-bars" aria-hidden="true"><i /><i /><i /></div>}
               </div>
               <div className="cr-row">
-                {voice?.engine === "gemini" && voice.id && <ListenButton key={`${voice.id}-${tile?.id}-${pressed}`} voice={voice} />}
+                {voice?.engine === "gemini" && voice.id && <ListenButton key={`${voice.id}-${tile?.id}-${pressed}`} id={voice.id} />}
                 <p>{voice?.label}</p>
-                <button type="button" className="cr-act cr-vo" aria-label="เปลี่ยนเสียง" onClick={() => openSheet("voice")}><span>เปลี่ยน<span className="wide">เสียง</span></span></button>
-                <button type="button" className="cr-act cr-more" onClick={() => openSheet("more")}><span>ปรับเพิ่ม</span><KitIcon name="chev" className="ch" /></button>
+                <button type="button" className="cr-act cr-vo" aria-label="เปลี่ยนเสียง" disabled={!tile || pressed} onClick={(event) => openSheet("voice", event.currentTarget)}>
+                  <span>เปลี่ยน<span className="wide">เสียง</span></span>
+                </button>
+                <button type="button" className="cr-act cr-more" disabled={!tile || pressed} onClick={(event) => openSheet("more", event.currentTarget)}>
+                  <span>ปรับเพิ่ม</span><KitIcon name="chev" className="ch" />
+                </button>
               </div>
             </div>
 
@@ -475,7 +574,40 @@ export default function CreatePage() {
         </div>
       </div>
 
-      {/* The sheets of task 8 go here, one for each value of `sheet`. */}
+      {sheet && data && tile && (
+        <Sheet
+          key={sheet.name}
+          title={SHEET_TITLES[sheet.name]}
+          opener={sheet.opener}
+          holds={sheet.name === "script-help" && help.waiting}
+          onClose={closeSheet}
+        >
+          {sheet.name === "more" && (
+            <MoreSheet
+              adjust={adjust}
+              drawn={chosenPictures(tile, adjust).pictures.source === "drawn"}
+              ai={canUseAiImages(data.aiImages)}
+              most={mostPictures(adjust, tile, data)}
+              tracks={tracks}
+              handoff={handoff}
+              onChange={changeRow}
+              onEditor={() => void toEditor("editor")}
+            />
+          )}
+          {sheet.name === "voice" && <VoiceSheet voice={inputs.voice} tile={tile} data={data} onChoose={(chosen) => change("voice", { voice: chosen })} />}
+          {sheet.name === "script-help" && (
+            <ScriptHelp
+              help={help}
+              scriptHelp={data.scriptHelp}
+              onExample={tile.script ? () => replaceWords({ script: tile.script, ownWords: false, scriptFromAi: false }) : null}
+              onPlans={() => router.push("/pricing")}
+            />
+          )}
+          {sheet.name === "own-clip" && (data.ownClipAllowed
+            ? <EditorStatus handoff={handoff} />
+            : <p>คลิปแรกเริ่มจากสคริปต์ก่อน คลิปต่อไปใช้คลิปของคุณได้</p>)}
+        </Sheet>
+      )}
 
       {question && data?.credits && tile && (
         <CreditQuestion

@@ -5,6 +5,7 @@
 import { parseCreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
 import {
   canUseAiImages,
+  chosenPictures,
   CREATE_PICTURE_CHOICES,
   CREATE_TRANSITION_CHOICES,
   type CreateAdjust,
@@ -111,6 +112,35 @@ export function fitInputs(inputs: CreateInputs, data: CreatePageData): CreateInp
   return pictures && pictures !== "stock" && !canUseAiImages(data.aiImages)
     ? { ...fitted, adjust: { ...fitted.adjust, pictures: undefined } }
     : fitted;
+}
+
+/** The pictures a trial can still make are counted: a clip of AI pictures has no more than are left. */
+export function mostPictures(adjust: CreateAdjust, tile: CreateTileData, data: CreatePageData): number {
+  return data.aiImages.paidBy === "trial" && chosenPictures(tile, adjust).pictures.source === "kie-image" ? data.aiImages.left : Infinity;
+}
+
+/** The choices as they hold for this clip and account: what is shown, counted and sent. What was chosen is kept. */
+export function fitAdjust(adjust: CreateAdjust, tile: CreateTileData | null, data: CreatePageData | null): CreateAdjust {
+  if (!tile || !data) return adjust;
+  const fitted = { ...adjust };
+  if (fitted.pictures && fitted.pictures !== "stock" && !canUseAiImages(data.aiImages)) delete fitted.pictures;
+  const drawn = chosenPictures(tile, fitted).pictures.source === "drawn";
+  if (fitted.pictureCount && (drawn || fitted.pictureCount > mostPictures(fitted, tile, data))) delete fitted.pictureCount;
+  return fitted;
+}
+
+/**
+ * Small edits of written words keep their mark; other words in their place do not. What stayed is what the old and
+ * the new text share at their start and their end.
+ */
+export function keptWords(old: string, next: string): boolean {
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start += 1;
+  let end = 0;
+  while (end < old.length - start && end < next.length - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end += 1;
+  // One letter that happens to match is not a word that stayed.
+  const kept = (start >= 2 ? start : 0) + (end >= 2 ? end : 0);
+  return Boolean(next) && !(kept < old.length / 4 && next.length - kept >= kept);
 }
 
 /** Only an attempt that may have started a clip is worth keeping over a reload. */
