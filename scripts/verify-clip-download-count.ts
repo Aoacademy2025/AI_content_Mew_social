@@ -176,6 +176,8 @@ async function main() {
 
   await section("C) scripts/clip-download-funnel.sql", async () => {
     const sql = readFileSync("scripts/clip-download-funnel.sql", "utf8");
+    // The production server has sqlite3 3.37; unixepoch() arrived in 3.38.
+    check("no function newer than the server's sqlite3", !/\bunixepoch\s*\(/.test(sql));
     const code = sql.replace(/--.*$/gm, "").trim().replace(/;$/, "");
     const keywords = code.replace(/'[^']*'/g, "''"); // 'create' is a job type, not a statement
     check("one read-only statement", /^WITH\b/i.test(keywords) && !keywords.includes(";")

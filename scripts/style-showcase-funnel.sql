@@ -3,7 +3,7 @@
 -- Never add these rows together for an overall unique-user count.
 WITH events AS (
   SELECT name, sessionId, userId, dedupeKey,
-    CASE WHEN typeof(createdAt)='integer' THEN createdAt ELSE unixepoch(createdAt)*1000 END AS ms,
+    CASE WHEN typeof(createdAt)='integer' THEN createdAt ELSE strftime('%s',createdAt)*1000 END AS ms,
     json_extract(properties,'$.slug') AS slug,
     json_extract(properties,'$.example') AS example
   FROM TelemetryEvent
@@ -24,7 +24,7 @@ LEFT JOIN applied a ON a.sessionId=v.sessionId AND a.slug=v.slug
   AND a.ms BETWEEN v.ms AND v.ms+604800000
 LEFT JOIN VideoJob j ON j.projectId=a.project AND j.userId=a.userId
   AND j.status='done' AND j.type='export' AND j.videoId IS NOT NULL
-  AND (CASE WHEN typeof(j.createdAt)='integer' THEN j.createdAt ELSE unixepoch(j.createdAt)*1000 END)
+  AND (CASE WHEN typeof(j.createdAt)='integer' THEN j.createdAt ELSE strftime('%s',j.createdAt)*1000 END)
       BETWEEN a.ms AND a.ms+604800000
 WHERE v.name='style_preview_played' AND length(v.slug) BETWEEN 1 AND 100
   AND length(v.example) BETWEEN 1 AND 64 AND v.slug NOT GLOB '*[^a-z0-9-]*'
