@@ -14,6 +14,8 @@ import type { V2Caption } from "./subtitle-style";
 export const SUBTITLE_SAVE_DELAY_MS = 1_000;
 export const SUBTITLE_SAVE_RETRY_MS = [3_000, 10_000, 30_000] as const;
 export const SUBTITLE_SAVE_FLUSH_MS = 5_000;
+/** How long a refused export waits for the answer to a save that was still on its way. */
+export const SUBTITLE_SAVE_ANSWER_MS = 20_000;
 /** Browsers refuse a keepalive body of 64 KB or more. */
 export const SUBTITLE_SAVE_KEEPALIVE_MAX_BYTES = 60 * 1024;
 
@@ -62,6 +64,7 @@ type Outcome =
   /** Worth asking again later. `unsure`: the server may have saved it before the answer got lost. */
   | { kind: "retry"; unsure: boolean; waiting: boolean }
   | { kind: "disabled" }
+  | { kind: "inactive" }
   | { kind: "rejected" };
 
 function outcomeOf(reply: SubtitleSaveReply): Outcome {
@@ -72,6 +75,7 @@ function outcomeOf(reply: SubtitleSaveReply): Outcome {
       : { kind: "retry", unsure: true, waiting: false };
   }
   if (body.error === "disabled") return { kind: "disabled" };
+  if (body.error === "no_active_job") return { kind: "inactive" };
   if (body.error === "stale_revision" || body.error === "draft_elsewhere") return { kind: "conflict", error: body.error };
   if (body.error === "render_in_flight") return { kind: "retry", unsure: false, waiting: true };
   if (body.error === "base_changed") return { kind: "retry", unsure: false, waiting: false };
@@ -103,12 +107,13 @@ export function createSubtitleSaveQueue(options: {
   /** The typing pause (or the retry delay) is over; send as soon as nothing is in the way. */
   let due = false;
   let retries = 0;
-  /** What stands in the way of sending, if anything. `refused` ends with the next change. */
-  let stopped: null | "conflict" | "refused" | "disabled" = null;
+  /** What stands in the way of sending, if anything. `refused` ends with the next change,
+   *  `inactive` (the project has no current render to save for) with the next render. */
+  let stopped: null | "conflict" | "refused" | "disabled" | "inactive" = null;
   let conflictRevision: number | null = null;
   /** The render the editor has open (null = not told yet). */
   let openJobId: string | null = null;
-  let lastSaved: { baseJobId: string; revision: number } | null = null;
+  let lastSaved: { baseJobId: string; revision: number; state: SubtitleDraftState } | null = null;
   let failing = false;
   let closed = false;
   let status: SubtitleSaveStatus = "idle";
@@ -136,9 +141,25 @@ export function createSubtitleSaveQueue(options: {
     }, ms);
   }
 
+  /** Nothing is saved and nobody is told: the browser's own copy is all there is. */
+  function isOff() {
+    return stopped === "disabled" || stopped === "inactive";
+  }
+
+  function endFlushes() {
+    const waiting = flushing;
+    flushing = [];
+    for (const resolve of waiting) resolve();
+  }
+
+  function scheduleRetry() {
+    schedule(SUBTITLE_SAVE_RETRY_MS[Math.min(retries, SUBTITLE_SAVE_RETRY_MS.length - 1)]!);
+    retries += 1;
+  }
+
   function update() {
     const unsaved = Boolean(pending || unanswered || sending);
-    const next: SubtitleSaveStatus = stopped === "disabled" ? "idle"
+    const next: SubtitleSaveStatus = isOff() ? "idle"
       : stopped || failing ? "error"
         : unsaved ? "saving"
           : lastSaved ? "saved" : "idle";
@@ -146,17 +167,12 @@ export function createSubtitleSaveQueue(options: {
       status = next;
       if (!closed) options.onStatus?.(next);
     }
-    if (!sending && (stopped || holders.size > 0 || !unsaved)) {
-      const waiting = flushing;
-      flushing = [];
-      for (const resolve of waiting) resolve();
-    }
+    if (!sending && (stopped || holders.size > 0 || !unsaved)) endFlushes();
   }
 
   function pump() {
     const item = unanswered ?? pending;
-    // A flush skips the typing pause, but not the delay after a failed attempt.
-    if (item && !sending && !stopped && holders.size === 0 && (due || closed || (flushing.length > 0 && retries === 0))) {
+    if (item && !sending && !stopped && holders.size === 0 && (due || closed || flushing.length > 0)) {
       if (item === unanswered) unanswered = null;
       else pending = null;
       due = false;
@@ -180,7 +196,7 @@ export function createSubtitleSaveQueue(options: {
     if (outcome.kind === "saved") {
       retries = 0;
       failing = false;
-      lastSaved = { baseJobId, revision: outcome.revision };
+      lastSaved = { baseJobId, revision: outcome.revision, state };
       const saved = { revision: outcome.revision, webOnly: outcome.webOnly };
       item.onSaved?.(saved);
       if (!closed) options.onSaved?.(item, saved);
@@ -199,15 +215,16 @@ export function createSubtitleSaveQueue(options: {
       else pending ??= item;
       failing = !outcome.waiting;
       if (closed) { pending = null; unanswered = null; }
-      else schedule(SUBTITLE_SAVE_RETRY_MS[Math.min(retries, SUBTITLE_SAVE_RETRY_MS.length - 1)]!);
-      retries += 1;
+      else scheduleRetry();
+      // An export must not wait for a server that is down.
+      endFlushes();
     } else if (outcome.kind === "rejected") {
       if (!pending) {
         pending = item;
         stopped = "refused";
       }
     } else {
-      stopped = "disabled";
+      stopped = outcome.kind;
       pending = null;
       unanswered = null;
       clearTimer();
@@ -233,7 +250,12 @@ export function createSubtitleSaveQueue(options: {
 
   /** Save this state. Replaces whatever was still waiting. */
   function push(item: SubtitleSaveItem) {
-    if (stopped === "disabled") return;
+    if (isOff()) return;
+    if (sending?.baseJobId === item.baseJobId && sending.state === item.state) {
+      // On its way already.
+      pending = null;
+      return;
+    }
     pending = item;
     if (stopped === "refused" || (stopped === "conflict" && revisionFor(item) !== conflictRevision)) {
       stopped = null;
@@ -262,8 +284,9 @@ export function createSubtitleSaveQueue(options: {
     pump();
   }
 
-  /** Send now and resolve when nothing is left to do, or after five seconds. */
-  function flush(): Promise<void> {
+  /** Send now, also while a retry is waiting. Resolves when everything is saved, when an attempt
+   *  fails, or after `limitMs`. */
+  function flush(limitMs: number = SUBTITLE_SAVE_FLUSH_MS): Promise<void> {
     return new Promise((resolve) => {
       const done = () => {
         clock.clearTimeout(limit);
@@ -272,11 +295,23 @@ export function createSubtitleSaveQueue(options: {
       const limit = clock.setTimeout(() => {
         flushing = flushing.filter((waiting) => waiting !== done);
         resolve();
-      }, SUBTITLE_SAVE_FLUSH_MS);
+      }, limitMs);
       flushing.push(done);
       due = true;
       pump();
     });
+  }
+
+  /** The server holds a newer revision than `revision`. Our own last save, if that is what it is:
+   *  its answer may still be on its way, or have got lost. */
+  async function ownSaveAfter(
+    baseJobId: string,
+    revision: number | null,
+  ): Promise<{ revision: number; state: SubtitleDraftState } | null> {
+    await flush(SUBTITLE_SAVE_ANSWER_MS);
+    if (unanswered) await flush(SUBTITLE_SAVE_ANSWER_MS);
+    if (stopped === "conflict" || lastSaved?.baseJobId !== baseJobId || lastSaved.revision <= (revision ?? -1)) return null;
+    return lastSaved;
   }
 
   /** Hold every save until each holder has resumed. A request already sent is not called back. */
@@ -299,10 +334,19 @@ export function createSubtitleSaveQueue(options: {
 
   /** The creator asked to try again. */
   function retry() {
-    if (stopped === "disabled") return;
+    if (isOff()) return;
     stopped = null;
     due = true;
     pump();
+  }
+
+  /** The newer version behind a conflict could not be loaded: ask again after the retry delay. */
+  function retryLater() {
+    if (isOff()) return;
+    stopped = null;
+    failing = true;
+    scheduleRetry();
+    update();
   }
 
   /** The page is closing: one last request that outlives it, if it is small enough. */
@@ -328,5 +372,5 @@ export function createSubtitleSaveQueue(options: {
     closed = false;
   }
 
-  return { openBase, push, drop, flush, pause, resume, wake, retry, pageHide, open, close };
+  return { openBase, push, drop, flush, ownSaveAfter, pause, resume, wake, retry, retryLater, pageHide, open, close };
 }

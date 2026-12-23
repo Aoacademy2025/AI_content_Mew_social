@@ -104,7 +104,7 @@ export function EditorV2Shell() {
   // T8 (ADR 0064, G21): a standalone load of the project's Pending Edit Draft, scoped to the
   // job the Post phase currently opens. Kept independent of useV2Project's own bootstrap/autosave
   // state (see usePendingEditDraft's own comment for why).
-  const { pendingEdit, reloadPendingEdit, subtitleSave, subtitleSaveStatus } = usePendingEditDraft(p.projectId, p.activeJobId);
+  const { pendingEdit, pendingEditUnread, reloadPendingEdit, subtitleSave, subtitleSaveStatus } = usePendingEditDraft(p.projectId, p.activeJobId);
   const downloadFilename = resolveVideoDownloadFilename({
     projectTitle: p.projectTitle,
     script: p.mode === "script" ? p.script : null,
@@ -131,9 +131,10 @@ export function EditorV2Shell() {
     if (exportEnded) void reloadPendingEdit();
   }, [exportEnded, reloadPendingEdit]);
   /** The server clears it just after the export reports "done", so a copy still held here is
-   *  checked once more before the editor opens. */
+   *  checked once more before the editor opens. So is one that could not be read; if that fails
+   *  again the editor opens all the same, and the draft follows when it arrives. */
   const withLatestDraft = (openEditor: () => void) => {
-    if (!pendingEdit) return openEditor;
+    if (!pendingEdit && !pendingEditUnread) return openEditor;
     const projectId = p.projectId;
     return () => {
       void reloadPendingEdit().finally(() => {

@@ -27,6 +27,7 @@ import { loanwordSpans } from "@/lib/thai-loanwords";
 import { trackEvent } from "@/lib/client-telemetry";
 import { startPlayback } from "@/lib/media-playback";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
+import { EDITOR_STALE_REVISION_MESSAGE } from "@/lib/editor-export-snapshot";
 import {
   captionExportPreflight,
   commitCaptionHistory,
@@ -168,6 +169,8 @@ export type WindowEdit = {
 export type PendingBrollIntent = "export" | "new-project";
 
 const SUBTITLE_CONFLICT_TEXT = 'ซับคลิปนี้ถูกแก้จากที่อื่น โหลดฉบับล่าสุดให้แล้ว ถ้าจะใช้ที่เพิ่งแก้ในหน้านี้ กด "กู้คืนการแก้ไข"';
+/** One toast at a time says what stops a save or an export. */
+const SUBTITLE_NOTICE = { id: "editor-subtitle-notice" };
 
 type CaptionEditSnapshot = {
   captions: V2Caption[];
@@ -808,6 +811,7 @@ export function usePostPhaseEditor(
       onSaved: ({ revision }) => {
         if (!mountedRef.current) return;
         saveConflictRef.current = "none";
+        forceApplyNextPendingEditRef.current = false;
         pendingRevisionRef.current = revision;
         appliedPendingRevisionRef.current = revision;
         subtitleBaselineRef.current = state;
@@ -840,32 +844,54 @@ export function usePostPhaseEditor(
     if (hasUnsavedSubtitleEditsRef.current && restorableSubtitleDraftRef.current) {
       // The banner still offers an older version and can hold only one. Nothing is replaced on
       // screen until the creator has answered it.
-      toast.error(SUBTITLE_DRAFT_RESTORE_COPY.title);
+      toast.error(SUBTITLE_DRAFT_RESTORE_COPY.title, SUBTITLE_NOTICE);
       return;
     }
     saveConflictRef.current = "loading";
     forceApplyNextPendingEditRef.current = true;
     const latest = await onReloadPendingEdit();
     if (latest || !mountedRef.current) return;
-    // Offline, or that version is gone (exported): keep what is on screen and ask once more. A
+    // Offline, or that version is gone (exported): keep what is on screen and ask again later. A
     // version that is still there answers with the same conflict, so nothing is written over it.
     forceApplyNextPendingEditRef.current = false;
     saveConflictRef.current = "none";
     pendingRevisionRef.current = undefined;
     appliedPendingRevisionRef.current = null;
-    if (hasUnsavedSubtitleEditsRef.current) queueSubtitleSave();
+    if (hasUnsavedSubtitleEditsRef.current) {
+      queueSubtitleSave();
+      subtitleSave?.retryLater();
+    }
   }
 
   /** Before an export or a B-roll render: the server gets the text on screen first. False = a
-   *  newer version is on the server and is being loaded, so nothing may go out yet. */
+   *  newer version is on the server, so nothing may go out yet; the creator is told why. */
   async function saveSubtitlesFirst(): Promise<boolean> {
     if (!subtitleSave) return true;
     // The effect that queues an edit may not have run yet.
     if (hasUnsavedSubtitleEditsRef.current
       && queuedSubtitleStateRef.current !== currentSubtitleStateRef.current) queueSubtitleSave();
-    if (saveConflictRef.current === "open") subtitleSave.retry();
+    if (saveConflictRef.current === "open") {
+      if (hasUnsavedSubtitleEditsRef.current) subtitleSave.retry();
+      else void loadNewerSubtitles();
+    }
     await subtitleSave.flush();
-    return saveConflictRef.current === "none";
+    if (saveConflictRef.current === "none") return true;
+    toast.error(
+      restorableSubtitleDraftRef.current ? SUBTITLE_DRAFT_RESTORE_COPY.title : EDITOR_STALE_REVISION_MESSAGE,
+      SUBTITLE_NOTICE,
+    );
+    return false;
+  }
+
+  /** After a `stale_revision` refusal: the newer revision, when it is this page's own save of
+   *  `state`. Anything else, also an older editor's save of other text, is a real conflict. */
+  async function ownNewerRevision(
+    baseJobId: string,
+    sentRevision: number | undefined,
+    state: () => SubtitleDraftState,
+  ): Promise<number | null> {
+    const own = await subtitleSave?.ownSaveAfter(baseJobId, sentRevision ?? null);
+    return own && subtitleDraftEquals(own.state, state()) ? own.revision : null;
   }
 
   // Load any stored local subtitle draft on mount / job change (including reopen after reload,
@@ -1265,6 +1291,7 @@ export function usePostPhaseEditor(
         draftEdits: Array.from(windowEdits.entries()),
         windowEdits: edits,
         ...(brollTransitionDraft ? { brollTransition: brollTransitionDraft } : {}),
+        expectedPendingRevision: "unsent",
       };
       if (!writePendingBrollApply(storage, operation)) {
         toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
@@ -1278,6 +1305,12 @@ export function usePostPhaseEditor(
     const growthSummary = summarizeBrollGrowthEdits(operation.windowEdits);
     const owner = { accountId, projectId };
     const saveHold = {};
+    const updateOperation = (next: PendingBrollApply): boolean => {
+      operation = next;
+      pendingApplyRef.current = next;
+      windowApplyInFlightRef.current = next;
+      return writePendingBrollApply(storage, next);
+    };
     const ownsContext = () => !windowPollStop.current
       && currentApplyOwnerRef.current.accountId === owner.accountId
       && currentApplyOwnerRef.current.projectId === owner.projectId
@@ -1289,7 +1322,9 @@ export function usePostPhaseEditor(
       // Flush any debounced subtitle edits under sourceJobId before B-roll submission starts
       // so a reload during B-roll render can recover them cleanly.
       flushSubtitleDraftNow(operation.sourceJobId);
-      if (!operation.jobId) {
+      // A submit that may have reached the server is asked again word for word.
+      const submitted = operation.expectedPendingRevision !== undefined && operation.expectedPendingRevision !== "unsent";
+      if (!operation.jobId && !submitted) {
         const saved = await saveSubtitlesFirst();
         if (!ownsContext()) return null;
         if (!saved) {
@@ -1309,16 +1344,46 @@ export function usePostPhaseEditor(
         // Once the project has advanced, replaying a POST could create stale work if the
         // original request never reached the server. Look up only the saved key instead.
         const sourceStillCurrent = currentApplyOwnerRef.current.jobId === operation.sourceJobId;
-        const res = sourceStillCurrent ? await fetch("/api/videos/jobs", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ idempotencyKey: operation.idempotencyKey,
-            mode: "broll-rerender", sourceJobId: operation.sourceJobId,
-            windowEdits: operation.windowEdits,
-            ...(pendingRevisionRef.current !== undefined ? { expectedPendingRevision: pendingRevisionRef.current } : {}),
-            ...(operation.brollTransition ? { brollTransition: operation.brollTransition } : {}) }),
-        }) : await fetch(`/api/videos/jobs?idempotencyKey=${encodeURIComponent(operation.idempotencyKey)}&sourceJobId=${encodeURIComponent(operation.sourceJobId)}`);
-        const d = await res.json().catch(() => null);
+        let sentRevision: number | undefined;
+        const submit = () => {
+          // A journal from before the field cannot say what it sent: the revision known now.
+          const { expectedPendingRevision: stored = pendingRevisionRef.current } = operation;
+          sentRevision = typeof stored === "number" ? stored : undefined;
+          return fetch("/api/videos/jobs", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idempotencyKey: operation.idempotencyKey,
+              mode: "broll-rerender", sourceJobId: operation.sourceJobId,
+              windowEdits: operation.windowEdits,
+              ...(sentRevision !== undefined ? { expectedPendingRevision: sentRevision } : {}),
+              ...(operation.brollTransition ? { brollTransition: operation.brollTransition } : {}) }),
+          });
+        };
+        if (operation.expectedPendingRevision === "unsent" && !(sourceStillCurrent
+          && updateOperation({ ...operation, expectedPendingRevision: pendingRevisionRef.current ?? null }))) {
+          // Nothing was sent, and there is no journal to ask for the result with, or no longer
+          // the video these edits were made on.
+          clearPendingBrollApply(storage, operation);
+          pendingApplyRef.current = null;
+          setApplyingWindows(null);
+          toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
+          return null;
+        }
+        let res = sourceStillCurrent ? await submit()
+          : await fetch(`/api/videos/jobs?idempotencyKey=${encodeURIComponent(operation.idempotencyKey)}&sourceJobId=${encodeURIComponent(operation.sourceJobId)}`);
+        let d = await res.json().catch(() => null);
         if (!ownsContext()) return null;
+        if (sourceStillCurrent && res.status === 409 && d?.error === "stale_revision") {
+          // Our own save may have been answered too late to be in this request: once more with it.
+          subtitleSave?.resume(saveHold);
+          const own = await ownNewerRevision(operation.sourceJobId, sentRevision, () => subtitleBaselineRef.current);
+          if (!ownsContext()) return null;
+          subtitleSave?.pause(saveHold);
+          if (own !== null && updateOperation({ ...operation, expectedPendingRevision: own })) {
+            res = await submit();
+            d = await res.json().catch(() => null);
+            if (!ownsContext()) return null;
+          }
+        }
         if (!sourceStillCurrent) {
           if (!res.ok || typeof d?.jobId !== "string" || d.projectId !== projectId) {
             throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
@@ -1349,12 +1414,9 @@ export function usePostPhaseEditor(
             throw new Error(customerApiErrorMessage(d, "กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll"));
           }
         }
-        operation = { ...operation, jobId: d.jobId };
-        pendingApplyRef.current = operation;
-        windowApplyInFlightRef.current = operation;
         // The original key remains durable if this update fails; refresh can replay
         // against the source or look up the accepted job after the project advances.
-        writePendingBrollApply(storage, operation);
+        updateOperation({ ...operation, jobId: d.jobId });
         if (!owns()) throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
       }
       const newJobId = operation.jobId;
@@ -1814,6 +1876,8 @@ export function usePostPhaseEditor(
       setWindowEditsState(current => refreshPendingWindowMedia(current, previousMedia, incomingMedia));
       appliedPendingMediaRef.current = incomingMedia;
       appliedPendingRevisionRef.current = pendingEdit.revision;
+      // A save that failed until now is answered against this version at once.
+      subtitleSave?.wake();
       return;
     }
     forceApplyNextPendingEditRef.current = false;
@@ -1900,7 +1964,7 @@ export function usePostPhaseEditor(
       || subtitleDraftEquals(own, incoming)) return null;
     // Without room in the browser's storage the banner still holds it while this page is open.
     flushSubtitleDraftNow();
-    toast(SUBTITLE_CONFLICT_TEXT);
+    toast(SUBTITLE_CONFLICT_TEXT, SUBTITLE_NOTICE);
     return {
       ...cloneSubtitleDraftState(own),
       version: SUBTITLE_DRAFT_VERSION,
@@ -2373,7 +2437,9 @@ export function usePostPhaseEditor(
       const saved = await saveSubtitlesFirst();
       // What is on screen now is what was saved, also when it changed while a B-roll render or the
       // save was running. The export clears the draft, so it has to carry exactly that text.
-      const { captions, overrides, cfg, cardLen, tailHoldMs } = currentSubtitleStateRef.current;
+      const exported = currentSubtitleStateRef.current;
+      const sentRevision = pendingRevisionRef.current;
+      const { captions, overrides, cfg, cardLen, tailHoldMs } = exported;
       if (!saved || (currentSubtitleStateRef.current !== currentSubtitleState && !captionsReady(captions))) {
         setExp({ phase: "idle" });
         return;
@@ -2436,15 +2502,17 @@ export function usePostPhaseEditor(
         },
         script: narrationMasterText || undefined,
         sceneCount: exportCaptions.length,
-        ...(pendingRevisionRef.current !== undefined ? { expectedPendingRevision: pendingRevisionRef.current } : {}),
+        ...(sentRevision !== undefined ? { expectedPendingRevision: sentRevision } : {}),
+        newerOwnRevision: () => ownNewerRevision(exportSource.jobId, sentRevision, () => exported),
         ...(exportMusic ? { backgroundMusic: exportMusic } : {}),
       });
       if (!result.ok) {
-        // T8 (ADR 0064, G21): the AI agent changed the draft while the web was editing. Reload
-        // it (it becomes the new baseline, via the resync effect above) and tell the user in
-        // Thai, rather than treating this as a generic export failure.
+        // T8 (ADR 0064, G21): the draft was changed elsewhere (an AI agent, another device), or
+        // holds saved edits this page has not loaded. Reload it (it becomes the new baseline, via
+        // the resync effect above) and tell the user in Thai, rather than treating this as a
+        // generic export failure.
         if (result.staleRevision) {
-          toast.error("AI agent แก้ไขคลิปนี้ไปแล้วระหว่างที่คุณกำลังแก้ — กำลังโหลดฉบับล่าสุดให้ใหม่");
+          toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
           setExp({ phase: "idle" });
           forceApplyNextPendingEditRef.current = true;
           const latest = await onReloadPendingEdit();
