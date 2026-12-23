@@ -73,10 +73,12 @@ export type Attempt = {
   /** Under this key a clip may still start: a job request has had no answer, or a page that was left is about to send
    *  one. No project is named then, because that request may still be on its way to it. */
   unanswered: boolean;
+  /** What the press under way asks for, as JSON, until `sent` says it; null when a clip of an earlier one may start too. */
+  pressed: string | null;
 };
 
 export function newAttempt(projectId: string | null = null): Attempt {
-  return { id: crypto.randomUUID(), projectId, sent: null, unanswered: false };
+  return { id: crypto.randomUUID(), projectId, sent: null, unanswered: false, pressed: null };
 }
 
 export type StartResult =
@@ -142,11 +144,11 @@ function numbersOf(answer: Answer): CreateNumbers | null {
 }
 
 /** The clip that `prepare` says this attempt has already started. */
-function clipOf(answer: Answer, { sent }: Attempt): StartResult | null {
+function clipOf(answer: Answer, { sent, pressed }: Attempt): StartResult | null {
   const jobId = text(answer.body, "jobId");
   if (!jobId) return null;
   const projectId = text(answer.body, "projectId");
-  return { kind: "started", jobId, projectId, notices: [], request: sent && sent.projectId === projectId ? sent.request : null };
+  return { kind: "started", jobId, projectId, notices: [], request: sent?.projectId === projectId ? sent.request : pressed };
 }
 
 /** The clip of an attempt whose job request had no answer: null when none has started (or no answer again). */
@@ -214,7 +216,7 @@ export async function startClip(input: {
   };
 
   // From here on a clip may start, whatever happens to this page.
-  keep({ ...attempt, unanswered: true });
+  keep({ ...attempt, unanswered: true, pressed: attempt.unanswered ? null : wanted });
   const me = await readAccount(true);
   if (!me) return stop({ kind: "refused", refusal: {} });
   if (input.accountId && me.id !== input.accountId) return stop({ kind: "other_account" });
@@ -250,7 +252,7 @@ export async function startClip(input: {
 
   const { projectId } = sent;
   const { notices } = ready.body as { notices?: string[] };
-  const pending: Attempt = { ...attempt, sent, unanswered: true };
+  const pending: Attempt = { ...attempt, sent, unanswered: true, pressed: null };
   keep(pending);
 
   const answer = await post("/api/videos/jobs", sent.body, JOB_WAIT_MS);

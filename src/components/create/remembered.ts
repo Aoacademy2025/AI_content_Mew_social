@@ -155,6 +155,7 @@ export function readAttempt(accountId: string): Attempt | null {
     projectId: typeof kept.projectId === "string" ? kept.projectId : null,
     sent: whole ? sent : null,
     unanswered: true,
+    pressed: typeof kept.pressed === "string" ? kept.pressed : null,
   };
 }
 
