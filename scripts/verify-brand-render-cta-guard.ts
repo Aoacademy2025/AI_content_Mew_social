@@ -1036,6 +1036,7 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
       return { GrantExpiryBanner: marker("GrantExpiryBanner") };
     }
     if (specifier === "@/lib/first-clip-convert-events") return { emitFirstClipViewed: () => {} };
+    if (specifier === "@/lib/clip-download-telemetry") return { trackClipDownload: () => {} };
     if (specifier === "@/lib/style-pack-catalog") return { isActiveStylePackId: () => false };
     if (specifier === "@/lib/first-clip-starter") {
       return { findFirstClipStarter: () => undefined, shouldApplyFirstClipStarterScript: () => false };

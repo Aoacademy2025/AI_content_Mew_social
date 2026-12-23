@@ -489,6 +489,9 @@ jobs:
       - name: Verify telemetry tolerates browser storage access denial (HERO-86)
         run: npm run verify:client-telemetry
 
+      - name: Verify the clip download count (buttons, event and funnel query)
+        run: npm run verify:clip-download-count
+
       - name: Verify the dashboard stats fetch never becomes an unhandled rejection
         run: npm run verify:dashboard-stats-fetch-catch
 

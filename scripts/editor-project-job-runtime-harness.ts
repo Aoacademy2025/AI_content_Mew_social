@@ -647,6 +647,7 @@ function mountEditorShell(input: {
     if (specifier === "@/components/billing/grant-expiry-banner") {
       return { GrantExpiryBanner: marker("GrantExpiryBanner") };
     }
+    if (specifier === "@/lib/clip-download-telemetry") return { trackClipDownload: () => undefined };
     if (specifier === "@/lib/first-clip-convert-events") {
       return {
         emitFirstClipExportedView: () => undefined,

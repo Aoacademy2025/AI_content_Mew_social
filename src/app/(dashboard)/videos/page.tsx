@@ -23,6 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { resolveVideoDisplayName, resolveVideoDownloadFilename } from "@/lib/video-export-name";
+import { trackClipDownload } from "@/lib/clip-download-telemetry";
 import {
   buildHeroSocialHandoffUrl,
   buildSocialPostCaptionPack,
@@ -802,7 +803,8 @@ function VideoCard({
               <Play className="h-4 w-4 fill-white ml-0.5" />
             </button>
             {downloadSrc && (
-              <a href={downloadSrc} download={downloadFilename} rel="noreferrer" onClick={e => e.stopPropagation()}
+              <a href={downloadSrc} download={downloadFilename} rel="noreferrer"
+                onClick={e => { e.stopPropagation(); trackClipDownload({ surface: "gallery_desktop", kind: "clip", videoId: video.id }); }}
                 className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-all hover:scale-110"
                 style={{ background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.25)" }}>
                 <Download className="h-4 w-4" />
@@ -887,6 +889,7 @@ function VideoCard({
         )}
         {isReady && downloadSrc && (
           <a href={downloadSrc} download={downloadFilename} aria-label="ดาวน์โหลด"
+            onClick={() => trackClipDownload({ surface: "gallery_mobile", kind: "clip", videoId: video.id })}
             className="flex h-11 w-11 items-center justify-center rounded-full text-white"
             style={{ background: "rgba(0,0,0,0.55)", border: "1px solid rgba(255,255,255,0.2)" }}>
             <Download className="h-4 w-4" />
