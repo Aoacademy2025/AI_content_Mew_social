@@ -23,6 +23,9 @@ export function archivedFollowUpProjectId(baseId: string, index: number): string
   return `followup_${createHash("sha256").update(JSON.stringify([baseId, index])).digest("hex").slice(0, 32)}`;
 }
 
+/** Said by the old "ทำคลิปต่อ" and by Create. */
+export const LOGO_NOT_COPIED = "โลโก้เดิมไม่ได้ถูกคัดลอก กรุณาเลือกโลโก้ที่ใช้งานได้ในบัญชีนี้";
+
 export function revalidateFollowUpChoices(source: unknown, entitlement: {
   elevenlabsAllowed: boolean;
   automixAllowed: boolean;
@@ -112,6 +115,6 @@ export function buildFollowUpDraft(source: unknown, entitlement: {
   if (entitlement.keepAiImagesAndSpeed && typeof old.ttsSpeed === "number" && old.ttsSpeed >= 0.85 && old.ttsSpeed <= 1.25 && old.ttsSpeed !== 1) {
     draft.ttsSpeed = old.ttsSpeed;
   }
-  if (old.logoOverlay) fallbacks.push("โลโก้เดิมไม่ได้ถูกคัดลอก กรุณาเลือกโลโก้ที่ใช้งานได้ในบัญชีนี้");
+  if (old.logoOverlay) fallbacks.push(LOGO_NOT_COPIED);
   return { draft, fallbacks };
 }

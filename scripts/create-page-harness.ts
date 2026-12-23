@@ -5,7 +5,7 @@
  * No network: every request to the outside throws.
  */
 import { execSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,6 +28,7 @@ export async function startCreatePageHarness(name: string) {
   const directory = mkdtempSync(join(tmpdir(), `${name}-`));
   Object.assign(process.env, {
     DATABASE_URL: `file:${join(directory, "test.db")}`,
+    BRAND_ASSET_ROOT: join(directory, "brand-assets"),
     KEY_ENC_SECRET: "test-only-create-page",
     MANAGED_GEMINI: "1",
     GEMINI_SERVER_KEY: "test-only",
@@ -51,6 +52,7 @@ export async function startCreatePageHarness(name: string) {
     "MANAGED_KIE", "BRAND_VISUAL_TEST_EMAILS", "INTERNAL_AI_ALLOWED_EMAILS", "TREATMENT_EMERGENCY_STOP", "HERO_SCRIPT_ALLOWED_EMAILS",
     "OMNIVOICE_ENABLED", "OMNIVOICE_ALLOWED_USER_IDS",
   ]) delete process.env[variable];
+  mkdirSync(process.env.BRAND_ASSET_ROOT!);
   globalThis.fetch = async () => { throw new Error("this check must not use the network"); };
   execSync("npx prisma db push --skip-generate", { stdio: "ignore", env: process.env });
 

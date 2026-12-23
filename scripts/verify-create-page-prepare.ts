@@ -7,6 +7,8 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { User } from "@prisma/client";
 import { startCreatePageHarness, type AccountKind, type AccountOptions } from "./create-page-harness";
 import type { CreateAdjust, CreatePageData, CreateTileData } from "../src/lib/create-page";
@@ -61,7 +63,7 @@ async function main() {
     assert.equal(status, 200, JSON.stringify(body));
     assert.ok(body.projectId && body.draft && body.notices, JSON.stringify(body));
     assert.deepEqual(await storedDraft(body.projectId), body.draft, "the answer is what is stored");
-    return { projectId: body.projectId, draft: body.draft as Draft, notices: body.notices, pinned: body.hasPersistedVisualPin === true };
+    return { projectId: body.projectId, draft: body.draft as Draft, notices: body.notices as string[], pinned: body.hasPersistedVisualPin === true };
   }
   /** What the page then posts to the jobs route. */
   function jobBody(user: User, attemptId: unknown, project: Awaited<ReturnType<typeof prepared>>, minutes: number, brandVisualAllowed: boolean) {
@@ -701,6 +703,32 @@ async function main() {
     await finished(drawn, { motionThemeId: "doodle-explainer", brollSource: "kie-image", targetClipCount: 5 });
     const drawnAgain = await press(drawn, "last", LONG_SCRIPT);
     assert.deepEqual([drawnAgain.project.notices, drawnAgain.project.draft.motionThemeId, drawnAgain.input.motionThemeId, drawnAgain.shown.aiImages], [[], "doodle-explainer", "doodle-explainer", 0]);
+
+    // The logo of that clip is not copied. That is said, unless the brand's own logo comes with the style.
+    const noLogo = "โลโก้เดิมไม่ได้ถูกคัดลอก กรุณาเลือกโลโก้ที่ใช้งานได้ในบัญชีนี้";
+    const logoOverlay = { assetId: "old-logo", enabled: true, position: "top-right", sizePct: 18, opacity: 0.9 };
+    const withStyle = { appliedStyleSlug: "clip-tiktok-affiliate-unboxing", appliedStyleSnapshotJson: "{}" };
+    const marked = await makeAccount("paid");
+    const logoOf = async (more: Record<string, unknown> = {}) => {
+      const { draft: made, notices } = await prepared(marked, last(more));
+      return [(made.logoOverlay as { assetId?: string } | undefined)?.assetId, notices];
+    };
+    await finished(marked, {});
+    assert.deepEqual(await logoOf(), [undefined, []], "it had no logo");
+    await finished(marked, { logoOverlay });
+    assert.deepEqual(await logoOf(), [undefined, [noLogo]], "without a style");
+    await finished(marked, { logoOverlay }, withStyle);
+    assert.deepEqual(await logoOf(), [undefined, [noLogo]], "the style is applied again, the brand has no logo");
+    writeFileSync(join(process.env.BRAND_ASSET_ROOT!, "brand-logo.webp"), "logo");
+    await prisma.brandAsset.create({
+      data: { id: "brand-logo", userId: marked.id, storageKey: "brand-logo.webp", originalName: "logo.png", mimeType: "image/webp", sizeBytes: 12, width: 120, height: 80 },
+    });
+    await prisma.brandPreference.create({ data: { userId: marked.id, defaultAssetId: "brand-logo" } });
+    assert.deepEqual(await logoOf(), ["brand-logo", []], "the logo of the brand comes with the style");
+    const both = await makeAccount("free", { credits: 0 });
+    await finished(both, { logoOverlay, brollSource: "kie-image" });
+    assert.deepEqual((await prepared(both, last())).notices.sort(), [notice[0], noLogo].sort());
+    assert.deepEqual((await prepared(both, last({ adjust: { pictures: "stock" } }))).notices, [noLogo], "chosen pictures take back only what was said about pictures");
 
     // The number of AI pictures belongs to the script it was counted for, and a trial cuts it to what is left.
     // The next clip counts again: on stock footage, after an upgrade, and also from the clip on stock.

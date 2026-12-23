@@ -35,7 +35,7 @@ import { creditCostFor, HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { resolveCreditBalanceEntitlementMeta } from "@/lib/credit-packs";
 import { ensureMonthlyGrant, getBalance, getReservedCredits } from "@/lib/credits";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
-import { buildFollowUpDraft } from "@/lib/editor-follow-up";
+import { buildFollowUpDraft, LOGO_NOT_COPIED } from "@/lib/editor-follow-up";
 import { carryOverFromProject, FOLLOW_UP_SOURCE_SELECT, parseDraft } from "@/lib/editor-follow-up.server";
 import {
   advanceEditorProjectBrandAsset,
@@ -613,10 +613,12 @@ async function lastSubtitles(userId: string, { row }: LastClip) {
   return asObject(parseDraft(job?.outputJson ?? null)?.editSnapshot);
 }
 
+const AI_PICTURES_GONE = "แบบเดิมใช้ภาพ AI ตอนนี้ใช้ภาพสต็อกแทน";
+
 async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draft): Promise<BuiltProject> {
   const { user } = rights;
   const { source } = last;
-  const { draft: carried, columns } = await carryOverFromProject(user.id, user, last.row, {
+  const { draft: carried, columns, fallbacks } = await carryOverFromProject(user.id, user, last.row, {
     subtitles: await lastSubtitles(user.id, last),
     aiImagesAllowed: canUseAiImages(rights.aiImages),
     keepAiImagesAndSpeed: true,
@@ -640,8 +642,10 @@ async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draf
   const usedAiImages = !isMotionThemeId(source.motionThemeId)
     && (source.brollSource === "kie-image" || source.brollSource === "automix");
   if (usedAiImages && last.facts.pictures.source === "stock") {
-    project.notices.push("แบบเดิมใช้ภาพ AI ตอนนี้ใช้ภาพสต็อกแทน");
+    project.notices.push(AI_PICTURES_GONE);
   }
+  // The style may have brought the logo of the brand.
+  if (fallbacks.includes(LOGO_NOT_COPIED) && !project.draft.logoOverlay) project.notices.push(LOGO_NOT_COPIED);
   return project;
 }
 
@@ -767,7 +771,7 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
   if (pictures.weights.ai > 0) requireAiImages(rights);
   if (adjust.pictures) {
     setPictures(draft, adjust.pictures);
-    project.notices = [];
+    project.notices = project.notices.filter((notice) => notice !== AI_PICTURES_GONE);
   }
 
   setVoice(draft, request.voice === undefined ? last?.voice ?? rights.voice
