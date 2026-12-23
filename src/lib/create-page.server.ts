@@ -616,6 +616,7 @@ async function lastSubtitles(userId: string, { row }: LastClip) {
   return asObject(parseDraft(job?.outputJson ?? null)?.editSnapshot);
 }
 
+/** Taken back when the person chooses the pictures. */
 const AI_PICTURES_GONE = "แบบเดิมใช้ภาพ AI ตอนนี้ใช้ภาพสต็อกแทน";
 
 async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draft): Promise<BuiltProject> {
