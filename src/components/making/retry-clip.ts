@@ -5,15 +5,16 @@
  * that failed, so it need not be remembered: after a lost answer, a reload, in another tab or with two presses at
  * once, the server gets the same key and makes one clip. When that one fails, its own page has its own key.
  */
-import { buildCreateJobBody, createJobInputFromDraft } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
-import { countDraft, post, refusalOf, startedClip, type StartResult } from "@/components/create/start-clip";
+import { buildCreateJobBody, createJobInputFromDraft, storedVoiceSpeed } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
+import { picturesOfDraft, post, refusalOf, startedClip } from "@/components/create/start-clip";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
-import { setPictures, type CreatePageData, type CreateReceipt, type CreateRefusal } from "@/lib/create-page";
+import { createReceipt, setPictures, type CreatePageData, type CreateReceipt, type CreateRefusal } from "@/lib/create-page";
 import { apiErrorCode } from "@/lib/quota-error";
 import { fetchMe, resolveBrandVisualClientAccess } from "@/lib/use-me";
 
 export type RetryResult =
-  | Exclude<StartResult, { kind: "costs_more" }>
+  | { kind: "started"; jobId: string }
+  | { kind: "refused"; refusal: CreateRefusal }
   /** Nothing was sent. `balance` = the credits there are. */
   | { kind: "costs_more"; count: CreateReceipt; balance: number }
   /** The length of this clip is that of a file: the editor counts it and asks there. */
@@ -69,7 +70,7 @@ export async function retryClip(input: {
   const project = (stored.body as { project: StoredProject }).project;
   // A newer clip of this project is there already.
   if (project.activeJobId && project.activeJobId !== jobId) {
-    return { kind: "started", jobId: project.activeJobId, projectId, notices: [] };
+    return { kind: "started", jobId: project.activeJobId };
   }
   if (!madeFromScript(project.draft)) return { kind: "editor" };
   if (!page?.ok || !me) return nothing(refusalOf(page));
@@ -88,9 +89,19 @@ export async function retryClip(input: {
   }
 
   const isAdmin = me.role === "ADMIN" && me.internalAiTester === true;
-  const count = countDraft(data, draft, isAdmin);
-  if (count.receipt.totalEstimatedCredits > input.agreedCredits) {
-    return { kind: "costs_more", count, balance: data.credits?.left ?? 0 };
+  const count = createReceipt({
+    data,
+    tile: {
+      pictures: picturesOfDraft(draft, isAdmin),
+      pictureCount: typeof draft.targetClipCount === "number" && draft.targetClipCount > 0 ? draft.targetClipCount : null,
+      voiceSpeed: storedVoiceSpeed(draft.ttsSpeed),
+    },
+    script: draft.script as string,
+    adjust: {},
+  });
+  // Without credits there is nothing to ask about: the server says no by itself.
+  if (data.credits && count.receipt.totalEstimatedCredits > input.agreedCredits) {
+    return { kind: "costs_more", count, balance: data.credits.left };
   }
 
   const attempt = { id: `retry-${jobId}`, projectId, sent: null, unansweredProjectId: projectId };
@@ -103,11 +114,11 @@ export async function retryClip(input: {
     isAdmin,
   }))), JOB_WAIT_MS);
   const started = answer?.ok ? (answer.body as { jobId?: unknown } | null)?.jobId : null;
-  if (typeof started === "string" && started) return { kind: "started", jobId: started, projectId, notices: [] };
+  if (typeof started === "string" && started) return { kind: "started", jobId: started };
   // The key is taken by a request with other contents: an earlier press did start a clip.
   if (answer && apiErrorCode(answer.body) === "idempotency_conflict") {
     const earlier = await startedClip(attempt);
-    return earlier?.kind === "started" ? earlier : nothing();
+    return earlier?.kind === "started" ? { kind: "started", jobId: earlier.jobId } : nothing();
   }
   return nothing(refusalOf(answer));
 }

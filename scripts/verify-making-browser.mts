@@ -505,6 +505,16 @@ state("retry-refused", { job: failed(), creates: [{ status: 429, body: { error: 
   await page.waitForSelector(".mk-leave b");
 });
 
+/** The longest words the server has for this press. */
+const NO_AUDIO = "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว (Free: 15 นาที/30 วัน) — เรนเดอร์วิดีโอที่ทำไว้ หรือรอรอบถัดไป — อัปเกรดแพ็กเกจ หรือรอรอบถัดไป";
+state("retry-refused-long", { job: failed(), creates: [{ status: 403, body: { error: "ai_audio_ceiling", message: NO_AUDIO } }], netErrors: true }, {
+  ...failing, note: NO_AUDIO.replaceAll(" — ", " "),
+}, async (page) => {
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await page.waitForSelector(".mk-leave b");
+});
+
 const STEPS = ["tts", "captions", "keywords", "burn"];
 check("every example has its own print, in all four steps, and he prints the words of a clip without one", async () => {
   for (const tile of Object.keys(CREATE_EXAMPLES) as CreateExampleTile[]) {
@@ -750,6 +760,15 @@ check("credits: stock pictures instead cost nothing, and the project keeps that"
   const [saved] = world.log.filter((entry) => entry.method === "PATCH" && entry.body?.draft).map((entry) => entry.body!);
   assert.deepEqual([(saved.draft as Body).script, saved.draftRevision, saved.expectedDraftRevision], [aiPictures.script, 2, 1], "the words stay, and newer ones are never written over");
   assert.deepEqual([world.draft.brollSource, bodyOf(world).stockSource, bodyOf(world).imageEngine, world.started.size], ["stock", "stock", undefined, 1]);
+  await close();
+});
+
+check("credits are not live: there is nothing to ask about", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: aiPictures, page: { ...paid(0), credits: null } });
+  await named(page);
+  await click(page, "ลองอีกครั้ง");
+  await goes(page, "/making/job-2");
+  assert.equal(world.started.size, 1);
   await close();
 });
 

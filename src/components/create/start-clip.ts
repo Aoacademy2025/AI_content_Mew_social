@@ -107,7 +107,7 @@ export async function startedClip(attempt: Attempt): Promise<StartResult | null>
   return jobId ? { kind: "started", jobId, projectId: attempt.unansweredProjectId, notices: [] } : null;
 }
 
-function picturesOfDraft(draft: Record<string, unknown>, isAdmin: boolean): CreatePictures {
+export function picturesOfDraft(draft: Record<string, unknown>, isAdmin: boolean): CreatePictures {
   if (draft.motionThemeId) return CREATE_PICTURES.drawn;
   if (draft.brollSource === "kie-image") return CREATE_PICTURES.ai;
   if (draft.brollSource !== "automix") return CREATE_PICTURES.stock;
@@ -117,7 +117,7 @@ function picturesOfDraft(draft: Record<string, unknown>, isAdmin: boolean): Crea
 }
 
 /** The numbers of the clip that the draft really makes. */
-export function countDraft(data: CreatePageData, draft: Record<string, unknown>, isAdmin: boolean): CreateReceipt {
+function countDraft(data: CreatePageData, draft: Record<string, unknown>, isAdmin: boolean): CreateReceipt {
   return createReceipt({
     data,
     tile: {

@@ -4,7 +4,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import { createFonts } from "@/components/create/create-font";
 import { CreditQuestion } from "@/components/create/credit-question";
 import { GoButton, KitIcon, Lettering, type KitIconName } from "@/components/create/kit";
@@ -224,15 +223,16 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     if (!alive.current) return;
     if (result.kind === "started") {
       trackEvent("making_retried", { properties: { state, step } });
-      result.notices.forEach((notice) => toast(notice));
       return router.replace(`/making/${encodeURIComponent(result.jobId)}`);
     }
     if (result.kind === "editor") return router.push(editorHref(known.projectId));
     busy.current = false;
     setRetrying(false);
     if (result.kind === "costs_more") return setCredits(result);
-    const [bold, rest] = refusalWords(result.refusal);
-    setRefused({ bold, rest });
+    // A message of the server can be three sentences long: the first one says why.
+    const [words, more] = refusalWords(result.refusal);
+    const [bold, ...rest] = words.split(" — ");
+    setRefused({ bold, rest: [...rest, more].filter(Boolean).join(" ") });
   }
 
   // ── It has to stop ───────────────────────────────────────────────────────
