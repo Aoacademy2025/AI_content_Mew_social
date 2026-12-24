@@ -250,7 +250,7 @@ export function useV2Job(p: V2Project) {
     if (d.status === "done") {
       stopPolling();
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new Event("hero-first-clip-completed"));
+        window.dispatchEvent(new CustomEvent("hero-first-clip-completed", { detail: { jobId: d.id, projectId: d.projectId, type: d.type } }));
       }
       setJob({
         phase: "done", jobId: d.id, jobType: d.type ?? null, projectId: d.projectId ?? null, contentPreflightId: d.contentPreflightId ?? null, sceneRerollCapability: d.sceneRerollCapability ?? null,
