@@ -100,6 +100,10 @@ export function resolveDownloadConcurrency(opts?: {
 
 export const NORMALIZE_CONCURRENCY = resolveNormalizeConcurrency();
 export const DOWNLOAD_CONCURRENCY = resolveDownloadConcurrency();
+// HERO-215: B-roll segments are cut to 2.5-8s shots; unconditionally capping stock
+// normalization at 12s prevents 30-60s cached or missing-duration clips from stalling
+// fetch-stock p95 latency while remaining a zero-cost no-op on clips <= 12s.
+export const STOCK_NORMALIZE_MAX_DURATION_SEC = 12;
 // 300s default: long 4K source clips legitimately take minutes to re-encode;
 // a SIGKILL'd encode must not be the common case (override via env, max 600s).
 export const NORMALIZE_TIMEOUT_MS = readIntEnv("STOCK_NORMALIZE_TIMEOUT_MS", 300_000, 30_000, 600_000);

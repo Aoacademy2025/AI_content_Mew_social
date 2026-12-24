@@ -417,14 +417,35 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
     LIMIT 2000;`,
 
     // templateId (Style Pack) lives on the create job a RENDER hangs off; it sets the B-roll
-    // shot target the linter applies.
+    // shot target the linter applies. HERO-215: When a customer exports (`BURN`) a project
+    // whose preview `RENDER` ran before `safeSinceMs`, fall back to that project's/video's
+    // latest companion `DONE` `RENDER` for `shortConfigJson` and `templateId` so cross-window
+    // exports retain complete B-roll/BGM/audio evidence without querying any owner/PII fields.
     clipSamplesRenderJobs: `SELECT json_object(
       'id', r.id,
       'videoId', r.videoId,
       'parentJobId', r.parentJobId,
       'projectId', j.projectId,
       'type', r.type,
-      'templateId', json_extract(j.inputJson, '$.templateId'),
+      'templateId', COALESCE(
+        json_extract(j.inputJson, '$.templateId'),
+        CASE WHEN r.type = 'BURN' THEN (
+          SELECT json_extract(j2.inputJson, '$.templateId')
+          FROM RenderJob r2
+          LEFT JOIN VideoJob j2 ON j2.id = r2.parentJobId
+          WHERE r2.status = 'DONE'
+            AND r2.type = 'RENDER'
+            AND r2.id NOT LIKE 'hero%-%'
+            AND j2.inputJson IS NOT NULL
+            AND json_extract(j2.inputJson, '$.templateId') IS NOT NULL
+            AND (
+              (r.videoId IS NOT NULL AND r2.videoId = r.videoId)
+              OR (j.projectId IS NOT NULL AND j2.projectId = j.projectId)
+            )
+          ORDER BY r2.createdAt DESC
+          LIMIT 1
+        ) END
+      ),
       'inputHeadlineHookJson', json_extract(j.inputJson, '$.headlineHook'),
       'subtitleCardLen', COALESCE(json_extract(j.inputJson, '$.editSnapshot.cardLen'), json_extract(j.inputJson, '$.subtitleCardLen')),
       'fps', json_extract(r.payload, '$.fps'),
@@ -432,7 +453,25 @@ export function buildReadOnlyAuditSql(sinceMs: number, sampleLimit: number, asOf
       'positionY', json_extract(r.payload, '$.positionY'),
       'fontSizeOverride', json_extract(r.payload, '$.fontSizeOverride'),
       'subtitleConfigJson', json_extract(r.payload, '$.resolvedSubtitleConfig'),
-      'shortConfigJson', json_extract(r.payload, '$.resolvedShortConfig'),
+      'shortConfigJson', COALESCE(
+        json_extract(r.payload, '$.resolvedShortConfig'),
+        CASE WHEN r.type = 'BURN' THEN (
+          SELECT json_extract(r2.payload, '$.resolvedShortConfig')
+          FROM RenderJob r2
+          LEFT JOIN VideoJob j2 ON j2.id = r2.parentJobId
+          WHERE r2.status = 'DONE'
+            AND r2.type = 'RENDER'
+            AND r2.id NOT LIKE 'hero%-%'
+            AND r2.payload IS NOT NULL
+            AND json_extract(r2.payload, '$.resolvedShortConfig') IS NOT NULL
+            AND (
+              (r.videoId IS NOT NULL AND r2.videoId = r.videoId)
+              OR (j.projectId IS NOT NULL AND j2.projectId = j.projectId)
+            )
+          ORDER BY r2.createdAt DESC
+          LIMIT 1
+        ) END
+      ),
       'videoUrl', json_extract(r.payload, '$.resolvedSubtitleConfig.videoUrl'),
       'jobVideoUrl', json_extract(j.outputJson, '$.videoUrl')
     ) AS row_json

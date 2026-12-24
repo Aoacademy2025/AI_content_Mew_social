@@ -1184,7 +1184,10 @@ export function useV2Project() {
       musicMoodDefault: musicMoodDefaultHint,
       targetClipCount, avatarMode, avatarIntroSecs, avatarTailSecs,
       kieModel, autoMixProviders, mixPreset, brollRegionPreference, brollVisualStyle,
-      logoOverlay, brandSubtitleDefault, layerVisibility,
+      logoOverlay,
+      // Left out when unset: the autosave check refuses a key that holds undefined.
+      ...(brandSubtitleDefault ? { brandSubtitleDefault } : {}),
+      layerVisibility,
       ...headlineHookDraftFragment(headlineHook),
       ...(backgroundMusic ? { backgroundMusic } : {}),
       ...(ttsSpeedState !== undefined ? { ttsSpeed: ttsSpeedState } : {}),
