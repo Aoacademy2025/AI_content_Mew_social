@@ -44,6 +44,6 @@ Sentry.init({
 });
 
 export function onRouterTransitionStart(...change: Parameters<typeof Sentry.captureRouterTransitionStart>) {
-  announceLeaving();
+  announceLeaving(change[0]);
   Sentry.captureRouterTransitionStart(...change);
 }

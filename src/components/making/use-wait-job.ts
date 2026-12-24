@@ -94,7 +94,7 @@ export function useWaitJob(jobId: string) {
       setLost(isLost());
       if (navigator.onLine && document.visibilityState === "visible") asking.wake();
     };
-    const comesBack = () => {
+    const inFront = () => {
       const early = Math.min(ASK_APART_MS, askedAt + ASK_APART_MS - Date.now());
       if (early <= 0) return wake();
       soon ||= window.setTimeout(() => {
@@ -105,8 +105,8 @@ export function useWaitJob(jobId: string) {
     const gone = () => setLost(true);
     window.addEventListener("online", wake);
     window.addEventListener("offline", gone);
-    window.addEventListener("focus", comesBack);
-    document.addEventListener("visibilitychange", comesBack);
+    window.addEventListener("focus", inFront);
+    document.addEventListener("visibilitychange", inFront);
     asking.start();
     return () => {
       asking.stop();
@@ -114,8 +114,8 @@ export function useWaitJob(jobId: string) {
       window.clearTimeout(soon);
       window.removeEventListener("online", wake);
       window.removeEventListener("offline", gone);
-      window.removeEventListener("focus", comesBack);
-      document.removeEventListener("visibilitychange", comesBack);
+      window.removeEventListener("focus", inFront);
+      document.removeEventListener("visibilitychange", inFront);
     };
   }, [jobId]);
 

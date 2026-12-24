@@ -5,8 +5,9 @@
 const LEAVING = "hero-leaving";
 
 /** Called by `instrumentation-client.ts` for every change of page: a link, a button, the way back. */
-export function announceLeaving(): void {
-  window.dispatchEvent(new Event(LEAVING));
+export function announceLeaving(to: string): void {
+  // Only another page: a change behind the ? or the # stays on this one.
+  if (new URL(to, window.location.href).pathname !== window.location.pathname) window.dispatchEvent(new Event(LEAVING));
 }
 
 export function onLeaving(run: () => void): () => void {

@@ -1317,6 +1317,15 @@ for (const [how, ms] of LOADS) {
   });
 }
 
+check("the address of the same page changes: that is not leaving, the finished clip still opens", async () => {
+  const { page, close } = await open({ job: job({ status: "done" }), hidden: true });
+  await named(page);
+  await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/making/job-1?from=mail"));
+  await show(page, true);
+  await goes(page, EDITOR);
+  await close();
+});
+
 check("left for another page that does not come: the page still works, and the last press counts", async () => {
   const { page, close } = await open({ job: failed() });
   await named(page);
