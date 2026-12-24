@@ -360,11 +360,17 @@ harness.check("a row without any words asks nothing until something is typed", a
 });
 harness.check("the newest search wins, also when an older one is answered later", async () => {
   let letGo = () => {};
+  let letGoNew = () => {};
   const held = new Promise<void>((resolve) => { letGo = resolve; });
-  const server = studio({ search: async ({ body }) => (body as { keyword: string }).keyword === "ทะเล" ? found(["news"], 50) : held.then(() => found(["tips"], 90)) });
+  const heldNew = new Promise<void>((resolve) => { letGoNew = resolve; });
+  const server = studio({ search: async ({ body }) => (body as { keyword: string }).keyword === "ทะเล" ? heldNew.then(() => found(["news"], 50)) : held.then(() => found(["tips"], 90)) });
   const { page, tiles, pictures, asked, close } = await open("ready", server);
   await page.type(".pic input[placeholder]", "ทะเล");
   await page.keyboard.press("Enter");
+  await land(page);
+  // The one that was given up is no failure.
+  assert.deepEqual(await page.evaluate(() => [document.querySelector(".pic-strip")!.getAttribute("aria-busy"), document.querySelector(".pic-top [role=status]")!.textContent]), ["true", ""]);
+  letGoNew();
   await pictures();
   letGo();
   await land(page);
@@ -387,7 +393,7 @@ harness.check("the limits of the search, in the plan's words or the server's own
   await close();
 });
 harness.check("a press puts the picture into the row at once, and the same one is not fetched twice", async () => {
-  const { press, picked, pictures, asked, tiles, now, close } = await open("ready");
+  const { page, press, picked, pictures, asked, tiles, now, close } = await open("ready");
   await pictures();
   const { keyword } = (await now()).session.rows[2];
   await press("stock tips");
@@ -400,6 +406,11 @@ harness.check("a press puts the picture into the row at once, and the same one i
   await picked(2);
   await press("stock tips");
   assert.deepEqual((await picked(3))[2], stock);
+  // Closed and opened again: it is still marked.
+  await press("เปลี่ยนภาพ");
+  await page.waitForFunction(() => !document.querySelector(".pic"));
+  await press("เปลี่ยนภาพ");
+  await page.waitForSelector("[aria-label='stock tips'][aria-checked=true]");
   await press(WORDS.first);
   assert.deepEqual((await picked(4))[3], { kind: "original" });
   assert.deepEqual([asked("select").length, (await tiles())[0], (await picked(4)).length], [2, `✓ ${WORDS.first}`, 4]);

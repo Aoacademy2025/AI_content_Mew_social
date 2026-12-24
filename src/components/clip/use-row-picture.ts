@@ -122,8 +122,9 @@ const NOTHING: Under = { work: null, trouble: null, stop: null };
 const under = new Map<string, Under>();
 const takers = new Map<string, Taker>();
 const listeners = new Set<() => void>();
-/** The file a stock picture became here: it is not fetched twice, and is marked again when the picker opens. */
+/** The file a stock picture became for a row: it is not fetched twice, and is marked again when the picker opens. */
 const fetched = new Map<string, { src: string; clipDuration: number }>();
+const fetchedKey = (row: string, id: string) => `${row} ${id}`;
 
 function put(row: string, now: Partial<Under>) {
   const next = { ...NOTHING, ...now };
@@ -156,7 +157,7 @@ const chooseStock = (row: string, picture: StockPicture, keyword: string) => beg
   const { status, body } = await ask("select", { videoUrl: picture.videoUrl, provider: picture.provider, keyword });
   if (status === 200 && typeof body?.src === "string") {
     const file = { src: body.src, clipDuration: seconds(body.clipDuration, 0) };
-    fetched.set(picture.id, file);
+    fetched.set(fetchedKey(row, picture.id), file);
     hand(row, { kind: "stock", keyword, ...file });
     return NOTHING;
   }
@@ -283,9 +284,11 @@ export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLEl
     find,
     work, trouble, stop,
     /** The stock picture that is in the row. */
-    chosen: span.edit?.kind === "stock" ? [...fetched].find(([, file]) => file.src === span.edit?.src)?.[0] ?? null : null,
+    chosen: span.edit?.kind === "stock"
+      ? found.pictures?.find(({ id }) => { const file = fetched.get(fetchedKey(key, id)); return file && file.src === span.edit?.src; })?.id ?? null
+      : null,
     choose: (picture: StockPicture) => {
-      const file = fetched.get(picture.id);
+      const file = fetched.get(fetchedKey(key, picture.id));
       if (!file) return chooseStock(key, picture, found.words);
       if (work) return;
       put(key, NOTHING);
