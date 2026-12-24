@@ -4,6 +4,7 @@
  * Run: npm run verify:making-browser   (MAKING_SHOTS=<dir> says where the pictures go, MAKING_ONLY=<words> which checks run)
  */
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -245,6 +246,8 @@ type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "pinned" | 
   netErrors?: boolean;
 };
 let count = 0;
+/** What went wrong in the browser during the check that runs: told when it fails. */
+const troubles = new AsyncLocalStorage<string[]>();
 /** For what has to happen. It says nothing about how fast: a machine with four busy cores needs long for everything. */
 const PATIENCE_MS = 60_000;
 type Note = { at: number; what: string };
@@ -266,11 +269,14 @@ async function open(options: Options = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(PATIENCE_MS);
   const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(String(error)));
+  const trouble = troubles.getStore();
+  const note = (problem: string) => { problems.push(problem); trouble?.push(problem); };
+  page.on("pageerror", (error) => note(String(error)));
+  page.on("error", (error) => note(`the page crashed: ${String(error)}`));
   page.on("console", (message) => {
     if (message.type() !== "error" && message.type() !== "warn") return;
     if (options.netErrors && message.text().startsWith("Failed to load resource")) return;
-    problems.push(message.text());
+    note(message.text());
   });
   await page.setViewport({ width: options.width ?? 1440, height: options.height ?? 900 });
   await (await page.createCDPSession()).send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -1415,13 +1421,15 @@ try {
   const work = async () => {
     for (let next = queue.shift(); next; next = queue.shift()) {
       const [name, run] = next;
+      const trouble: string[] = [];
       try {
-        await run();
+        await troubles.run(trouble, run);
         passed += 1;
         console.log(`  ok  ${name}`);
       } catch (error) {
         failures.push(name);
-        console.error(`FAIL  ${name}\n${error instanceof Error ? error.message : String(error)}\n`);
+        const said = error instanceof Error ? [error.message, error.cause instanceof Error ? error.cause.message : ""] : [String(error)];
+        console.error([`FAIL  ${name}`, ...said, ...trouble.slice(0, 5).map((one) => `in the browser: ${one}`)].filter(Boolean).join("\n") + "\n");
       }
     }
   };
