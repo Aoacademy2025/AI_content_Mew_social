@@ -213,6 +213,8 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     if (plan === "hold") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
     return { body: WRITTEN };
   }
+  // The lamp in the top bar asks this on every page. What it does is checked in verify-studio-look-browser.
+  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: [], failed: [] } };
   if (pathname === "/api/videos/jobs") {
     const plan = world.jobs.shift() ?? "accept";
     if (plan === "late") {

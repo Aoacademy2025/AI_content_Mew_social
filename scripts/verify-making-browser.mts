@@ -142,6 +142,8 @@ function answer(world: World, method: string, pathname: string, raw: string): An
     const { attemptId, lookupOnly } = JSON.parse(raw) as Body;
     return lookupOnly ? { body: { jobId: world.started.get(`create-${attemptId}`)?.id ?? null } } : { status: 400, body: { error: "invalid_request" } };
   }
+  // The lamp in the top bar asks this on every page. What it does is checked in verify-studio-look-browser.
+  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: [], failed: [] } };
   if (pathname === "/api/videos/jobs" && method === "POST") {
     const plan = world.creates.shift() ?? "accept";
     if (typeof plan === "object") return plan;
@@ -220,7 +222,7 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   }
   return send("text/html;charset=utf-8", studioHtml(pathname.startsWith("/making/") ? ssr : ""));
 }
-const isAsk = (method: string, pathname: string) => method === "GET" && /^\/api\/videos\/jobs\/[^/]+$/.test(pathname);
+const isAsk = (method: string, pathname: string) => method === "GET" && pathname !== "/api/videos/jobs/active" && /^\/api\/videos\/jobs\/[^/]+$/.test(pathname);
 const server = createServer((req, res) => { void serve(req, res).catch(() => res.destroy()); });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const address = server.address();
