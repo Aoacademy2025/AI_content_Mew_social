@@ -234,6 +234,8 @@ type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "pinned" | 
   height?: number;
   /** Everything that waits a second or more waits this many times shorter. */
   speed?: number;
+  /** The same for the time a question has to be answered in. Not with `speed`: a busy machine needs that time. */
+  limits?: number;
   remembered?: boolean;
   still?: boolean;
   hidden?: boolean;
@@ -289,10 +291,10 @@ async function open(options: Options = {}) {
     const timer = window.setTimeout.bind(window);
     window.setTimeout = ((run: TimerHandler, ms = 0, ...more: unknown[]) => {
       if (ms >= 1000) delays.push(ms);
-      return timer(run, ms >= 1000 ? ms / given.speed : ms, ...more);
+      return timer(run, ms === 20_000 ? ms / given.limits : ms >= 1000 ? ms / given.speed : ms, ...more);
     }) as typeof window.setTimeout;
     const limit = AbortSignal.timeout.bind(AbortSignal);
-    AbortSignal.timeout = (ms) => limit(ms / given.speed);
+    AbortSignal.timeout = (ms) => limit(ms / given.limits);
     const request = window.fetch.bind(window);
     window.fetch = (input, init) => {
       asked.push({ at: performance.now(), what: `${init?.method ?? "GET"} ${String(input)}` });
@@ -325,7 +327,7 @@ async function open(options: Options = {}) {
       requestAnimationFrame(look);
     };
     requestAnimationFrame(look);
-  }, { remembered: options.remembered !== false, hidden: options.hidden === true, speed: options.speed ?? 1, clock: options.clock ?? 0 });
+  }, { remembered: options.remembered !== false, hidden: options.hidden === true, speed: options.speed ?? 1, limits: options.limits ?? 1, clock: options.clock ?? 0 });
   await page.goto(`${base}/making/${first?.id ?? "job-1"}`, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
   const close = async () => {
@@ -589,7 +591,7 @@ state("too-late-to-stop", () => ({ deletes: ["too late"], netErrors: true }), {
   await askToStop(page);
   await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "หยุดไม่ทันแล้ว");
 });
-state("stopping", () => ({ deletes: ["never"], speed: .05 }), { ...working, press: ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง", "กำลังหยุด"] }, askToStop);
+state("stopping", () => ({ deletes: ["never"], limits: .05 }), { ...working, press: ["คลิปของฉัน", "ทำอีกคลิปหนึ่ง", "กำลังหยุด"] }, askToStop);
 /** Three AI pictures cost 6 credits; there are 3, and what the first clip took is not back yet. */
 const COMING = { refunded: false, refundPending: true };
 const returning = (more: Options = {}): Options => ({ job: failed(COMING), draft: aiPictures, page: paid(3), mayOpen: 2, ...more });
@@ -718,7 +720,7 @@ check("too late to stop, and it is finished: the page asks again at once and sho
 });
 
 check("stopping: the button says at once that it was pressed, and after 30 s without an answer that it did not work", async () => {
-  const { page, world, close } = await open({ still: true, deletes: ["never"], speed: 10 });
+  const { page, world, close } = await open({ still: true, deletes: ["never"], limits: 6 });
   await askToStop(page);
   await page.waitForFunction(() => [...document.querySelectorAll(".mk-more button")].pop()?.textContent === "กำลังหยุด");
   assert.ok((await texts(page, ".mk [role=status]"))[0].endsWith("กำลังหยุด"), "and it is said");
@@ -945,7 +947,7 @@ check("trying again while its time is on the way back: no offer to buy, and when
 });
 
 check("trying again without an answer about the account: given up after 30 s, and the next press works", async () => {
-  const { page, world, close } = await open({ job: failed(), speed: 20 });
+  const { page, world, close } = await open({ job: failed(), speed: 6 });
   await named(page);
   world.hold = (method, path) => path === "/api/user/me";
   await click(page, "ลองอีกครั้ง");
@@ -1157,10 +1159,10 @@ check("after three failures it asks slower; one answer brings the normal pace an
 });
 
 check("a question without an answer is given up, and only then the next one goes", async () => {
-  const { page, close } = await open({ speed: SPEED, asks: ["never"], netErrors: true });
+  const { page, close } = await open({ limits: 5, asks: ["never"], netErrors: true });
   await inState(page, "working");
   const [first, second] = (await notes(page)).asked.filter((one) => one.what === "GET /api/videos/jobs/job-1").map((one) => one.at);
-  assert.ok((second - first) * SPEED / 1000 >= 19.9, "it waited for the answer");
+  assert.ok(second - first >= 20_000 / 5 - 20, "it waited for the answer");
   await close();
 });
 
