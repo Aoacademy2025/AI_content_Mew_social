@@ -2918,14 +2918,24 @@ for (const [name, how] of [["throws", true], ["is refused", false]] as const) {
 
 for (const [name, options] of [["reduced motion", { still: true }], ["a data saver", { saveData: true }]] as const) {
   check(`${name}: still pictures only`, async () => {
-    const { page, world, close } = await open(options);
+    const { page, world, close } = await open({ ...options, holdData: true });
+    // A change of .01 ms, the site-wide rule for less motion, is over before anybody sees it. One that never ends is not.
+    const moving = () => page.evaluate(() => document.getAnimations().flatMap((one) => {
+      const { duration, iterations } = one.effect!.getComputedTiming();
+      const { target, pseudoElement } = one.effect as KeyframeEffect;
+      return Number(duration) > 1 || iterations === Infinity ? [`${(target as Element).outerHTML.slice(0, 60)} ${pseudoElement ?? ""}`] : [];
+    }));
+    await page.waitForSelector(".cr-stage[data-state=loading]");
+    await wait(200);
+    if ("still" in options) assert.deepEqual(await moving(), [], "nothing moves while the page waits for its data");
+    letDataGo(world);
     await ready(page);
     await choose(page, "first-100k");
     await wait(2_600);
     assert.equal(await page.evaluate(() => document.querySelectorAll("video").length), 0);
     assert.deepEqual(world.assets.filter((asset) => asset.endsWith(".mp4")), []);
     if ("still" in options) {
-      assert.equal(await page.evaluate(() => document.getAnimations().length), 0, "nothing moves");
+      assert.deepEqual(await moving(), [], "nothing moves");
       await picture(page, "still");
     }
     await close();

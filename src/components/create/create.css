@@ -376,5 +376,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cr :is(*, *::before, *::after) { animation: none !important; transition: none !important; }
+  /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
+  .cr *, .cr *::before, .cr *::after { animation: none !important; transition: none !important; }
 }

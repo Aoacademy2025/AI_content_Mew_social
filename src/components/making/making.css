@@ -198,5 +198,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mk :is(*, *::before, *::after) { animation: none !important; transition: none !important; }
+  /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
+  .mk *, .mk *::before, .mk *::after { animation: none !important; transition: none !important; }
 }
