@@ -131,6 +131,20 @@ async function main() {
     same("the server stores the person and every key", JSON.parse(row?.properties ?? "null"), {
       surface: "post_desktop", kind: "clip", videoId: "video-1", jobId: "job-1",
     });
+
+    // The clip pages of the new look (redesign step 4): new surfaces and the kind "share" come through the same way.
+    const fromClipPages = (["finished_desktop", "finished_mobile", "edit_desktop", "edit_mobile"] as const).flatMap((surface) =>
+      (["clip", "tiktok_sound", "share"] as const).map((kind) => ({ surface, kind, videoId: "video-3", jobId: "job-3" })));
+    await prisma.telemetryEvent.deleteMany();
+    beacons.length = 0;
+    for (const download of fromClipPages) trackClipDownload(download);
+    for (const { blob } of beacons) {
+      await recordTelemetryBatch(user.id, filterTelemetryBatchForIngest(normalizeTelemetryBatch(JSON.parse(await blob.text()))));
+    }
+    const kept = await prisma.telemetryEvent.findMany({ where: { name: CLIP_DOWNLOAD_EVENT, userId: user.id } });
+    const inOrder = (rows: unknown[]) => rows.map((one) => JSON.stringify(one, ["surface", "kind", "videoId", "jobId"])).sort();
+    same("every surface and kind of the clip pages is stored as it was sent",
+      inOrder(kept.map(({ properties }) => JSON.parse(properties ?? "null"))), inOrder(fromClipPages));
     await prisma.telemetryEvent.deleteMany();
     await prisma.user.deleteMany();
 
@@ -271,6 +285,27 @@ async function main() {
     same("the week the first event landed in is NULL, not 0", week(3), [0, 0, 0, null, 0, null, 1]);
     same("an earlier week is NULL even though someone later pressed", week(4), [1, 0, 0, null, 0, null, 1]);
     same("last_30_days counts people whatever their signup date", recent(), [9, 2, 1, 7, 2, 8, null]);
+
+    // The clip pages: a file that was handed over, given again and shared is one person, beside those of the old surfaces.
+    await person("clip-page", cohort);
+    for (const properties of [
+      { surface: "finished_mobile", kind: "clip" }, { surface: "finished_mobile", kind: "share" }, { surface: "edit_mobile", kind: "clip" },
+    ]) {
+      await prisma.telemetryEvent.create({
+        data: { userId: "clip-page", name: "clip_download_clicked", properties: JSON.stringify(properties), createdAt: new Date(cohort + DAY) },
+      });
+    }
+    await person("only-shared", cohort);
+    await prisma.telemetryEvent.create({
+      data: { userId: "only-shared", name: "clip_download_clicked", properties: JSON.stringify({ surface: "edit_mobile", kind: "share" }), createdAt: new Date(cohort + DAY) },
+    });
+    rows = await run();
+    same("new surfaces and kinds count each person once, and the old ones still count", week(2), [9, 1, 1, 5, 2, 6, 1]);
+    same("the same in last_30_days", recent(), [11, 2, 1, 9, 2, 10, null]);
+    for (const key of ["clip-page", "only-shared"]) {
+      await prisma.telemetryEvent.deleteMany({ where: { userId: key } });
+      await prisma.user.delete({ where: { id: key } });
+    }
 
     await prisma.telemetryEvent.deleteMany();
     rows = await run();
