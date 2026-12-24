@@ -5,11 +5,11 @@ change words, pictures, subtitles, headline, logo and music on one calm page, an
 `docs/plans/2026-12-22-studio-redesign.md` (section 3 "คลิปเสร็จ" and "แก้คลิป", section 8). Words used here are defined in
 `CONTEXT.md`; decisions in ADR 0064, 0066 and 0073.
 
-Two deliveries, each merged and deployed only when Mew says so: **delivery 1** is the finished-clip page (tasks 1 to 7),
-**delivery 2** is the edit page (tasks 8 to 14). Everything is behind the new look switch (`docs/ops/studio-new-look.md`).
-No customer sees any of it when it ships.
+**One delivery.** Mew's word at the approval (2026-12-24): many agents side by side, not one task after the other, and the work is looked at together when it is
+done. This replaces the earlier choice of the finished-clip page first and the edit page later. Merge and deploy only when Mew says so. Everything is behind the new
+look switch (`docs/ops/studio-new-look.md`). No customer sees any of it when it ships.
 
-Decided by Mew on 2026-12-24: finished-clip page first; four tools and a small link to the old editor; stock pictures free, AI
+Decided by Mew on 2026-12-24: four tools and a small link to the old editor; stock pictures free, AI
 pictures 2 credits with a question before every charge; the text field changes subtitles only; a slip when a file is ready and the
 page was closed; a share button on phones; a yellow strip instead of the pop-up; marks on rows an AI changed; at most ฿50 and 40
 credits for tests.
@@ -51,7 +51,7 @@ word or a rule, this plan wins; about position, size, shape and movement the des
 | Address | New look | Old look |
 |---|---|---|
 | `/clip/<projectId>` | finished-clip page | goes to `/video-editor?projectId=<projectId>` |
-| `/clip/<projectId>/edit`, optional `?t=<seconds>` | edit page (until delivery 2: goes to `/video-editor?projectId=<projectId>&detail=1`) | goes to `/video-editor?projectId=<projectId>` |
+| `/clip/<projectId>/edit`, optional `?t=<seconds>` | edit page | goes to `/video-editor?projectId=<projectId>` |
 | `/video-editor?projectId=<projectId>` | finished clip: `/clip/<projectId>`, or its edit page when an AI agent's changes wait. Everything else: the editor | today's editor, unchanged |
 | `/video-editor?projectId=<projectId>&detail=1` | the editor, always | today's editor |
 
@@ -183,20 +183,45 @@ its words, with "แก้ข้อความ" and "เปลี่ยนภ�
   old editor and both pages. The file is made by the same `exportVideo()`, so what the old editor can do right, these pages do right.
 - On a clip page the session always works on the base job plus the saved `editSnapshot`, and knows the last export job only as "latest file", **also after an export
   was sent from that page**: today the export becomes the session's job and a second press does nothing until the page is opened again. `autoExportOnReady` is off.
-- **One picture of a clip**: base video, `V2CaptionOverlay`, headline, logo, stat card and music preview of the editor, in one component used by both pages.
+- **One picture of a clip**: base video, `V2CaptionOverlay`, headline, logo, stat card, music preview and the changed pictures that wait (`StagedBrollPreview`) of the editor, in one component used by both pages.
 - **Rows** are a pure function of picture windows, captions and presenter stretches (`src/lib/clip-rows.ts`).
 - **Pictures are saved** in the Pending Edit Draft (ADR 0073).
 - Nothing of the old editor's screen is loaded on the clip pages, and nothing of the clip pages in the old look.
 
 ## Tasks
 
-Worktrees through Orca from the latest `origin/main`. Four PRs: **A** tasks 1, 1b, 2 (nothing visible); **B** tasks 3 to 6 (finished-clip page);
-**C** tasks 8, 9 (nothing visible); **D** tasks 10 to 13 (edit page). **B and C both start from A's branch** (or from `main` once A is merged). **D starts from B and C
-merged together**: `main` when both are in, else a branch from B with C merged into it. All work on `usePostPhaseEditor.ts` for the first page is in task 1b, so B and C
-never change that file at the same time. Each PR: CI green, then Mew decides about merge and deploy.
+**How the work runs side by side.** Task 0 fixes the types, the props and the sample data first. After it every task builds on those types and that sample data, not on the unfinished
+work of another task. Tasks 15a and 15b put the real parts together.
 
-Every task that adds a check registers it in `package.json` and `.github/workflows/ci.yml`; those two files are part of each task. Tasks that share a
-worktree run one after the other. Reports go to the private note folder, not into the repo.
+- Two PRs: **A** what lies under the pages (tasks 0, 1, 1b, 2, 8a, 8b; nothing visible), **B** the pages (tasks 3 to 6, 9 to 13, 15a, 15b), stacked on A.
+- One Orca worktree for each task that runs, never two agents in one. Branch `mew/clip-engine` (A) starts from the latest `origin/main` and takes task 0 first; `mew/clip-pages` (B) starts from that
+  commit. Tasks 1, 2 and 8a may start beside task 0, from `origin/main`. The session merges each finished task into A or B, and A into B before 15a and 15b start.
+- The "Files" of a task are its own. **No two tasks that can run at the same time have a file in common.** A worker who needs a file of another task asks the session.
+- `package.json` and `.github/workflows/ci.yml` are touched only by 8b (for A) and 15a (for B). Every other worker writes the lines for its check into its report.
+- At most **6** agents at a time. This PC has 32 GB of memory and the owner's own programs on it: whole `tsc`, `next dev` with a browser, and builds run at most **two** at a time, behind a lock file in the private
+  note folder. The session looks at the free memory before it sends another one out, and sends none under 4 GB.
+- Reports go to the private note folder, not into the repo.
+
+### 0. The contract (first)
+
+Files: new `_v2/clip-session-types.ts`, `src/components/clip/clip-props.ts`, `src/components/clip/clip-href.ts`, `src/components/clip/clip-page.tsx` and `edit-page.tsx` (empty frames with their props),
+`src/lib/asked-files.ts`, `scripts/fixtures/clip-session.ts`, `scripts/clip-browser-harness.mts`, `scripts/verify-asked-files.ts`; `src/components/create/kit.tsx` (icons only).
+
+- [ ] Types, no logic. `ClipSession` holds: project, name, base job, own upload or not, `mediaState` with its dates; rows, captions, card colours, tail hold, picture windows with waiting edits, presenter
+  stretches; look, headline, logo, music; draft revision, `AgentChanges`, save state; subtitle note, restore banner with its two choices, `expiringGrant`; rights (logo, own file, AI picture with price and
+  balance, music, changing pictures on or off); `latestFile`, "then make the file", `exportNow` with the result codes of task 1b; the setters the pages need.
+- [ ] Also typed: `ClipRow`, the web's window entry and `overlays` of task 8a, one history step of task 9, and the signatures of `clipRows`, `applyRowText`, `useClipFile`, and of request and answers of
+  `DELETE /api/editor-projects/:id/pending-edit`.
+- [ ] Props of the parts more than one task touches: player, name, rows list, file status, offer strip, picture picker, the four tools, timing strip, AI marks, save sign. `clip-page.tsx` and `edit-page.tsx`
+  **receive** the parts of other tasks as props, so 4 and 10 import nothing that does not exist yet.
+- [ ] Sample sessions for every state in the tables above, one of them with a changed picture that waits, with small pictures that are in the repo already. Tasks 4, 5, 6, 10, 11, 12, 13 are built and checked
+  on these.
+- [ ] One browser harness for the sample sessions, built like `scripts/verify-making-browser.mts`: opens one part or one page in the four sizes, checks sideways scroll, target size, contrast and focus.
+  The browser checks of 4, 10, 11, 12 and 13 use it.
+- [ ] Every icon the two designs need and `kit.tsx` does not have (sound, download, search, undo and so on).
+- [ ] `clip-href.ts`: the address of a clip, of its edit page with `?t=`, and of the detailed editor.
+- [ ] `asked-files.ts`: job id, project id, `asked | handed`, per account, dropped after 24 hours; without storage the page still works, only the memory is missing.
+- [ ] A change of the contract later is a decision of the session, told to every running task that uses it.
 
 ### 1. One clip session for every page (no behaviour change)
 
@@ -209,9 +234,9 @@ Files: new `_v2/use-clip-session.ts`, `_v2/EditorV2Shell.tsx`, `_v2/useV2Project
 - [ ] The recorded traffic is the same after the change. `verify:editor-job-runtime`, `verify:editor-pending-draft`, `verify:web-subtitle-server-save`,
   `verify:subtitle-draft-recovery`, `verify:post-export-edit-state`, `verify:broll-apply-recovery` pass without a changed assertion.
 
-### 1b. A session for the clip pages: press again and again, and the rows
+### 1b. A session for the clip pages: press again and again
 
-Files: `_v2/use-clip-session.ts`, `_v2/usePostPhaseEditor.ts`, `_v2/useV2Job.ts`, `_v2/useV2Project.ts`, new `src/lib/clip-rows.ts`, new `scripts/verify-clip-rows.ts`, `scripts/verify-clip-session.ts`.
+Files: `_v2/use-clip-session.ts`, `_v2/usePostPhaseEditor.ts`, `_v2/useV2Job.ts`, `_v2/useV2Project.ts`, `src/lib/broll-apply-recovery.ts`, `scripts/verify-clip-session.ts`.
 
 All of it only with the option `forClip: true`, which nobody uses yet. The recording of task 1 stays the same.
 
@@ -223,20 +248,20 @@ All of it only with the option `forClip: true`, which nobody uses yet. The recor
   with a code for: empty row, 429 `too_many_jobs`, 403, 409 `stale_revision`, picture render failed, picture render stopped, no net, anything else.
 - [ ] After a lost answer, a 5xx or a 429, `submitExport` keeps the attempt and today sends its **old** body again, so a headline, logo or music changed in between is missing from the file. Under
   `forClip` the old attempt is sent again only when the new body is the same apart from its key; otherwise it is a new attempt with a new key.
-- [ ] A picture render that was recovered after a reload can be followed by the export: one callback, called once, only when the caller says "then make the file" is on.
-- [ ] After an own export has ended, the pending revision is read again before the next save or press. When a press still gets `stale_revision` and only the own export moved the
+- [ ] A picture render that was recovered after a reload can be followed by the export: one callback, called once, only when "then make the file" is on. That mark
+  stands beside the sent picture change in the browser's journal (`usePostPhaseEditor` writes and clears it); the session offers a setter, and it is dropped when the person changes something or stops it.
+- [ ] After an own export has ended, **or was answered `reused`** (task 2 clears the draft then), the pending revision is read again before the next save or press. When a press still gets `stale_revision` and only the own export moved the
   revision (no draft, or the draft holds what this page saved), it goes out once more with the new one. Anything else is "changed elsewhere".
-- [ ] `clipRows({ windows, captions, durationMs, presenterSpans })` as described in `CONTEXT.md` ("Clip Row"). Tests: words over a border, a window without words (its row
-  shows "ไม่มีคำพูด"), no windows at all, presenter at both ends, one very long clip, empty captions.
+- [ ] Under `forClip` the request carries `reuseUnchanged: true` (task 2), and the result says `reused`.
 - [ ] Tests without a remount between the steps: export, change a word, export again; export, press again while it runs; export twice where the first failed; an own export that ends just before
-  the second press; an agent that writes in between; an empty row; 429, change the headline, press again: the new headline is in the request; a recovered picture render with and without "then make the file".
+  the second press; an agent that writes in between; an empty row; 429, change the headline, press again: the new headline is in the request; a recovered picture render with and without "then make the file"; a reused file, change a word, press again.
 
 ### 2. The same file is not made twice (high risk)
 
 Files: new `src/lib/export-reuse.ts`, `src/lib/editor-export-enqueue.ts`, `src/app/api/videos/jobs/route.ts`, new `scripts/verify-export-reuse.ts`.
 
 - [ ] `POST /api/videos/jobs` with `mode: "export"` takes an optional `reuseUnchanged: true`. Any other value, or none: as today, byte for byte. Only the clip
-  pages send it (task 5).
+  pages send it (task 1b).
 - [ ] With it, look for the newest usable export **of this content** in the same project and from the same source job (not only the newest export: A, then B, then A again finds A). Content is: base video, final subtitle config after the
   server's own changes to it, card texts and times, headline, logo and the account's right to it, audio mix, tail hold, sound effects, transition, and anything the
   server adds by plan. Same, and the file still exists: answer with that job, `reused: true`, status 200. No new job, video row, count or notice.
@@ -248,6 +273,8 @@ Files: new `src/lib/export-reuse.ts`, `src/lib/editor-export-enqueue.ts`, `src/a
 - [ ] The answer carries the idempotency key and fingerprint **of this request**, not those of the older job: the page checks both (`responseMatchesAttempt`) and would refuse the answer otherwise.
 - [ ] Any difference, a missing field, an unreadable older job, a file that is gone or expires within an hour: a normal export. Never the other way round.
 - [ ] A waiting or running export of the same content: answer with that one instead of a second.
+- [ ] With `reuseUnchanged: true` the export also refuses with `stale_revision` when the draft holds picture changes that the page has not loaded (`windowEdits` not empty and no `expectedPendingRevision`): today
+  `otherSubtitlesSaved` looks at subtitles only. Without that field, so for the old look and for agents: as today.
 - [ ] Two presses at the same time make one export. With `reuseUnchanged` the job is stored under a key the server makes: source job, hash of the compared content, and a number. The number
   is how many earlier jobs of that content the rules above refuse (failed, canceled, file gone, expires within the hour, unreadable), so a new try always gets a free key. The database's own
   unique key (`[userId, idempotencyKey]`) decides who is first. The one that loses is answered with that job **inside** `enqueueEditorExport`: the route's own P2002 answer looks for the key of the
@@ -258,25 +285,24 @@ Files: new `src/lib/export-reuse.ts`, `src/lib/editor-export-enqueue.ts`, `src/a
 
 ### 3. Addresses, gate and links
 
-Files: new `src/app/(dashboard)/clip/[projectId]/page.tsx`, `src/app/(dashboard)/clip/[projectId]/edit/page.tsx`, `src/components/clip/clip-gate.tsx`,
-`src/components/clip/clip-href.ts`, `src/components/clip/clip-page.tsx` (frame only); `src/lib/studio-look.ts`, `src/components/layout/dashboard-layout.tsx`,
-`poster/poster-menu.ts`, `video-editor/page.tsx`, `making/making-page.tsx`, `making/making-gate.tsx`, `poster/clip-slip.tsx`, `videos/page.tsx`, `brands/_components/BrandLibraryClient.tsx`,
-`docs/ops/studio-new-look.md`, `scripts/verify-studio-look.ts`, `scripts/verify-studio-look-browser.mts`.
+Files: new `src/app/(dashboard)/clip/[projectId]/page.tsx`, `src/app/(dashboard)/clip/[projectId]/edit/page.tsx`, `src/components/clip/clip-gate.tsx`; `src/lib/studio-look.ts`, `src/components/layout/dashboard-layout.tsx`,
+`poster/poster-menu.ts`, `video-editor/page.tsx`, `making/making-page.tsx`, `making/making-gate.tsx`, `videos/page.tsx`, `brands/_components/BrandLibraryClient.tsx`,
+`docs/ops/studio-new-look.md`, `scripts/verify-studio-look.ts`, `scripts/verify-studio-look-browser.mts` (also the lines about the slip's address, for task 6), `scripts/verify-making-browser.mts`.
 
 - [ ] The table of addresses above, in both looks. `isRedrawnPage` and the pattern in `LOOK_BEFORE_PAINT_SCRIPT` both get `/clip/`; the finished page stands on red, the
   edit page on cream, menu "คลิปของฉัน" marked.
 - [ ] Gate in `video-editor/page.tsx`. Old look: the editor is mounted in the same commit as today, no wait, no extra request. New look: a person who is led on
   never sees the old editor, and it writes nothing. A project that cannot be read, or a slow answer (over 3 seconds): the editor.
-- [ ] Links in the new look: waiting page and slip open `/clip/<projectId>`; cards in "คลิปของฉัน" with a project and a finished clip too. In the old look every link stays.
-- [ ] In the new look `detail=1` opens the editor as it is; the clip page itself is an empty frame with "กำลังเปิดคลิป" and a link to the editor. Task 4 fills it. B is merged only as a whole.
+- [ ] Links in the new look: the waiting page opens `/clip/<projectId>` (the slip: task 6); cards in "คลิปของฉัน" with a project and a finished clip too. In the old look every link stays.
+- [ ] In the new look `detail=1` opens the editor as it is. The two routes show the frames of task 0; B is merged only as a whole.
 - [ ] `opened-clips` is told, so the slip for this clip goes away.
 
 ### 4. The finished-clip page
 
-Files: `src/components/clip/clip-page.tsx`, `src/lib/create-page.server.ts`, `src/lib/create-page.ts`, `src/components/create/create-page.tsx`, `scripts/verify-create-page.ts`, new `clip-player.tsx`, `clip-rows-list.tsx`, `clip-name.tsx`, `clip.css`, `confetti.tsx`, the poses of the shopkeeper for done, failed and thumb up,
+Files: `src/components/clip/clip-page.tsx`, `src/lib/create-page.server.ts`, `src/lib/create-page.ts`, `src/components/create/create-page.tsx`, `scripts/verify-create-page.ts`, new `clip-player.tsx`, `clip-rows-list.tsx`, `clip-name.tsx`, `clip.css`, `confetti.tsx`, `clip-poses.js` with `clip-poses.d.ts` (the poses of the shopkeeper for done, failed and thumb up),
 new `scripts/verify-clip-browser.mts`.
 
-- [ ] `clip-page.tsx` on `useClipSession({ projectId, forClip: true })`: the clip playing with its overlays, rows, name, and every state of the page.
+- [ ] `clip-page.tsx` takes a `ClipSession`: the clip playing with its overlays, a changed picture that waits (as `StagedBrollPreview` of the editor shows it), rows, name, and every state of the page, on the sample sessions. `clip-player.tsx` and `clip-name.tsx` are used by the edit page too.
 - [ ] `/dashboard?from=<projectId>` works for every own clip, not only for those Create made (`readResume`): script of the project, else the words of the clip joined; the tile only when it is known,
   else the page's usual first one. It hands over no project id for a finished clip, and a test shows that the finished project is not written to and a new one is made. No words at all:
   the page opens empty. The state "กลับไปแก้สคริปต์" of the waiting page works as today.
@@ -284,51 +310,35 @@ new `scripts/verify-clip-browser.mts`.
 - [ ] Every state of "The finished-clip page" with exactly the words above. Name: `PATCH` title, at most 80 letters, empty goes back to the old one; the name of the file follows it.
 - [ ] No picture or script of the page is loaded in the old look. The page has one main button in every state that has one.
 - [ ] Browser checks at 1440x900, 1366x768, 390x844, 390x664: main button on the first screen without scrolling, no sideways scroll, targets of 44 px, contrast, keyboard, words of every state.
-- [ ] The session model compares screenshots with the design before the review.
 
 ### 5. One press gives the file
 
-Files: new `src/components/clip/use-clip-file.ts`, `clip-file-status.tsx`, `share-clip.ts`, `src/lib/asked-files.ts`; `_v2/useV2Job.ts` (passes `reuseUnchanged` through), `src/lib/broll-apply-recovery.ts`,
-`src/lib/clip-download-telemetry.ts`, `scripts/clip-download-funnel.sql`, `docs/ops/clip-download-metric.md`, `scripts/verify-clip-download-count.ts`, new `scripts/verify-clip-file.ts`, `scripts/verify-clip-browser.mts`.
+Files: new `src/components/clip/use-clip-file.ts`, `clip-file-status.tsx`, `share-clip.ts`;
+`src/lib/clip-download-telemetry.ts`, `scripts/clip-download-funnel.sql`, `docs/ops/clip-download-metric.md`, `scripts/verify-clip-download-count.ts`, new `scripts/verify-clip-file.ts`.
 
 - [ ] The five steps and all states of the first table, on `exportNow` and `latestFile` of task 1b. A failed job with code `duration_exceeded` shows "not in the plan". One press, one file, also after a double press, a reload while it is being made, and the net dropping between press and answer.
-- [ ] `asked-files.ts`: job id, project id, `asked | handed`, per account, dropped after 24 hours; without storage the page still works, only the memory is missing.
-- [ ] "Then make the file" beside a sent picture change, in the browser's journal; it is dropped when the person changes something or stops it. Test: reload while the pictures are put in,
-  and the file comes without a press.
-- [ ] Without a remount: download, change the name, download again; download twice on the finished page; an AI agent changes the clip between two presses.
+- [ ] Sets "then make the file" through the session (1b keeps it). After a press it calls `clipStarted()` of `use-active-clips.ts`, so the list is asked for the file too.
 - [ ] Download count: surfaces `finished_desktop`, `finished_mobile`, `edit_desktop`, `edit_mobile`; kinds `clip`, `tiktok_sound`, new `share`. Written when the file is handed over,
   not at the press, because a press may end in "failed". The document and the query say so and still count the old surfaces.
 - [ ] Share as described. Tests with a browser that can, one that cannot, and a file that does not load.
-- [ ] "ตั้งเวลาโพสต์" and "ไฟล์สำหรับใส่เสียงใน TikTok" call the same helpers as the editor.
+- [ ] "ตั้งเวลาโพสต์" and "ไฟล์สำหรับใส่เสียงใน TikTok" call the same helpers as the editor. What the editor does on a click stands inline in `PostPhase.tsx`; it is written
+  anew here, and that file is not touched.
 
 ### 6. Slip for files, and the offer strip
 
-Files: `src/lib/active-clips.ts`, `src/app/api/videos/jobs/active/route.ts`, `src/lib/use-active-clips.ts`, `poster/clip-slip.tsx`, new `src/components/clip/offer-strip.tsx`, `scripts/verify-active-clips.ts`,
-`scripts/verify-clip-browser.mts`.
+Files: `src/lib/active-clips.ts`, `src/app/api/videos/jobs/active/route.ts`, `src/lib/use-active-clips.ts`, `poster/clip-slip.tsx`, `poster/poster-header.tsx` (hides the slip on the clip's own page), new `src/components/clip/offer-strip.tsx`, `scripts/verify-active-clips.ts`,
+new `scripts/verify-clip-slip-browser.mts`.
 
 - [ ] The answer gets `files: { jobId, projectId, title, state: "making" | "ready" | "failed", at }[]` of the last day for the signed-in person. `making`, `ready` and `failed` for clips stay
   exactly as they are. No output address in it.
-- [ ] Slip as described; a clip that is ready goes before a file. The list is asked for only while something runs, as today, and a file being made counts as running.
+- [ ] Slip as described, and the present slip "ดูคลิป" opens `/clip/<projectId>`; a clip that is ready goes before a file. The list is asked for only while something runs, as today, and a file being made counts as running.
 - [ ] Strip as described, with `paywall_shown` and `paywall_dismissed` and its own surface name. The clip pages never emit the event that arms the pop-up.
 - [ ] Tests: an internal account, a payer, a trial with seats left, a trial without, a person who said "not now" 10 days ago, no answer from the server.
 
-After task 6: whole-branch review and security review over PR A and B.
+### 8a. Picture changes are saved: the server (high risk)
 
-### 7. Real clips, delivery 1 (session model)
-
-After Mew has merged and deployed.
-
-- [ ] On the team account in the real browser: one press on a clip without a file; again without a change (no new row in the Gallery); a clip exported before; a clip with a presenter; an
-  uploaded clip; a clip made by an AI agent; a clip that is gone; close the page while the file is made and take the slip. Use clips that are there already.
-- [ ] Open the file and compare it with the page at three moments: words, headline, logo, music.
-- [ ] Mew presses the button once on a real phone, and "แชร์หรือเก็บลงรูปภาพ" once.
-- [ ] The strip on the named test account. An ordinary account on the old look sees no change.
-
-### 8. Picture changes are saved (high risk)
-
-Files: `src/lib/mcp/pending-edit-draft.ts`, `src/lib/editor-export-enqueue.ts`, `src/lib/web-subtitle-draft.server.ts`, `src/app/api/editor-projects/[id]/subtitle-draft/route.ts`, `src/lib/pending-broll-media*.ts`, `src/lib/broll-rerender.ts` (shared check only),
-`src/lib/media-reference-graph.ts`, `_v2/use-clip-session.ts`, `_v2/pending-edit-view.ts`, `_v2/usePendingEditDraft.ts`, `_v2/subtitle-save-queue.ts`, `_v2/subtitle-draft-storage.ts`, `_v2/usePostPhaseEditor.ts`,
-new `scripts/verify-web-picture-save.ts`; ADR 0064 (note), ADR 0073 (accepted), `CONTEXT.md` ("Pending Edit Draft").
+Files: `src/lib/mcp/pending-edit-draft.ts`, `src/lib/web-subtitle-draft.server.ts`, new `src/app/api/editor-projects/[id]/pending-edit/route.ts` (`DELETE`), `src/app/api/editor-projects/[id]/subtitle-draft/route.ts`, `src/lib/pending-broll-media*.ts`, `src/lib/broll-rerender.ts` (shared check only),
+`src/lib/media-reference-graph.ts`, new `scripts/verify-web-picture-save.ts`; ADR 0064 (note), `CONTEXT.md` ("Pending Edit Draft").
 
 - [ ] The body may carry `windows: { index: number; edit: WindowEdit | null }[]`, `null` = back to the clip's own picture. Without the field: as today. Merged by index into the stored list. Entries
   the web did not send stay, also those with an `importId`.
@@ -356,87 +366,119 @@ new `scripts/verify-web-picture-save.ts`; ADR 0064 (note), ADR 0073 (accepted), 
   draft that is not `webOnly`, in the same write and revision, and ignores them for a `webOnly` draft or none. The page sends a field when the person changed it; taking something away is sent as `null`. (An agent's logo is burned from the draft but not
   shown on the web today; the page shows the logo that will be in the file.) Tests: agent sets a headline, the person
   changes it, page closed and opened: the person's; then an agent's export: the person's, in the file and in the project. The same for music and logo.
-- [ ] With `reuseUnchanged: true` (the clip pages) the export also refuses with `stale_revision` when the draft holds picture changes that the page has not loaded (no `expectedPendingRevision`): today
-  `otherSubtitlesSaved` looks at subtitles only. Without that field, so for the old look and for agents: as today, also in a test with the recording of task 1.
 - [ ] `agentChanges { windows: number[]; text: { startMs, endMs }[]; other: ("headline" | "music" | "look")[] }`, kept by one pure function that both writers go through: an agent's change adds, a change of the
   same row or field by the web removes. Older drafts without it: worked out from the difference to what a fresh draft of this project would hold (`seedPendingEditDraft`: last export, else the clip as
   made), not to `originalCaptions`, which would call the person's own exported edits an agent's. Not in any MCP answer.
-- [ ] The page's hook sends picture changes with the same queue and revision, holds what was saved, and no longer throws them away when the draft is loaded again. The browser's own copy holds
-  them too, for the time without a net or while a render runs. The shortcut "nothing to write" of `saveWebSubtitleDraft` looks at windows and overlays too, not at subtitles only.
+- [ ] The shortcut "nothing to write" of `saveWebSubtitleDraft` looks at windows and overlays too, not at subtitles only.
 - [ ] The files named in `pendingEditJson` are protected from the clean-up as long as the draft is there.
-- [ ] `EDITOR_PICTURE_SERVER_SAVE=0` refuses the field with `disabled`. After that, or after any other refusal of the pictures, the page sends the words once more **without** `windows`, so words are never
-  held back by a picture. The sign stays "ยังไม่ได้บันทึก" and the pictures stay in the browser.
-- [ ] `useClipSession` gets the option `savePictures`, off by default and used by nobody in this PR; task 10 turns it on. Without it the editor sends what it sends today and only shows picture changes that are
-  already in a draft as waiting changes.
-- [ ] The warning when leaving the page counts only what the server does not have.
+- [ ] `EDITOR_PICTURE_SERVER_SAVE=0` refuses the field with `disabled`.
+- [ ] `DELETE /api/editor-projects/:id/pending-edit` goes back to before the agent. Owner only; it takes the revision the page knows; 409 when something newer is there; refused while a render runs.
+- [ ] `discardPendingEditDraft` gets two options that its present caller does not use: `expectedRevision` (one try, no retry on a newer one) and `leaveNoDraft` (the stored draft becomes null, revision
+  plus one). As it is today it takes the newest revision whatever it is, and stores a full draft without `webOnly`, which the page would show as an agent's changes again. The MCP call `discard_edits`
+  answers and stores as today. Tests: after going back the page shows no strip and no tags, also after opening it again; headline and music are the project's; an agent's write between question and press: 409,
+  nothing lost.
 - [ ] Tests on a throwaway database: web only; web over an agent's draft with an import that is still running; agent after web; two devices; a save during a render; apply, then what is left; a foreign
   `src`; joints that do not fit; discard; the switch; the size limit. `verify:mcp-edit-draft`, `verify:mcp-edit-tools`, `verify:mcp-chain-export`, `verify:web-subtitle-server-save`,
   the checks of the media graph (`scripts/verify-hero-153-media-graph-depth.ts`, `scripts/verify-media-r2-orphan-gc.ts`), `verify:broll-rerender` pass without a changed assertion.
 
-### 9. Changing a row, and one "ย้อนกลับ"
+### 8b. Picture changes are saved: the page's hooks (high risk)
 
-Files: `src/lib/clip-rows.ts`, new `src/lib/clip-row-edit.ts`, new `src/components/clip/use-clip-history.ts`, `scripts/verify-clip-rows.ts`, new `scripts/verify-clip-row-edit.ts`.
+Files: `_v2/use-clip-session.ts`, `_v2/pending-edit-view.ts`, `_v2/usePendingEditDraft.ts`, `_v2/subtitle-save-queue.ts`, `_v2/subtitle-draft-storage.ts`, `_v2/usePostPhaseEditor.ts`, `scripts/verify-clip-session.ts`,
+`package.json`, `.github/workflows/ci.yml`.
 
+- [ ] `useClipSession` gets the option `savePictures`, off by default; 15b turns it on. Without it the editor sends what it sends today and only shows picture changes that are already in a draft as waiting changes.
+- [ ] The hooks send picture changes and `overlays` with the same queue and revision, hold what was saved, and no longer throw them away when the draft is loaded again. The browser's own copy holds them too, for
+  the time without a net or while a render runs.
+- [ ] After `disabled`, or after any other refusal of the pictures, the page sends the words once more **without** `windows`, so words are never held back by a picture. The sign stays "ยังไม่ได้บันทึก" and the
+  pictures stay in the browser.
+- [ ] The warning when leaving the page counts only what the server does not have.
+- [ ] Every new check of tasks 0, 1, 1b, 2, 8a and 8b is in `package.json` and in CI.
+- [ ] Tests: close and open again; two devices; no net; a refusal; a save during a render; an agent that writes in between; the recording of task 1 is unchanged without the option.
+
+### 9. The rows, changing a row, and one "ย้อนกลับ"
+
+Files: new `src/lib/clip-rows.ts`, `src/lib/clip-row-edit.ts`, `src/components/clip/use-clip-history.ts`, `scripts/verify-clip-rows.ts`, `scripts/verify-clip-row-edit.ts`.
+
+- [ ] `clipRows({ windows, captions, durationMs, presenterSpans })` as described in `CONTEXT.md` ("Clip Row"). Tests: words over a border, a window without words (its row
+  shows "ไม่มีคำพูด"), no windows at all, presenter at both ends, one very long clip, empty captions.
 - [ ] `applyRowText({ rows, captions, overrides, rowIndex, text })` gives new captions and card colours: unchanged words keep card and time, a changed stretch goes into the cards it touches, a card that
   becomes empty joins its neighbour, no card overlaps or leaves the row's time. The words of the other rows never change.
 - [ ] Tests, Thai and mixed: one letter, a word in the middle, everything new, much longer, much shorter, emptied (stays an empty row, see "an empty row"), a line break, numbers and English names, pasted
   text with odd spaces, a row that shares a card with the next one. 1,000 random edits: other rows equal, times in order.
 - [ ] History of this visit: words, pictures, joints, subtitle tool, headline, logo, music. One press, one step back; typing in one row counts as one step until another row or tool is touched. A step back is saved like
-  any change. It never undoes what an AI agent did.
+  any change. It never undoes what an AI agent did, and it stops at pictures that a download has already put into the clip (test: swap, download, change a word,
+  two presses: only the word goes back).
 
 ### 10. The edit page
 
-Files: new `src/components/clip/edit-page.tsx`, `edit-row.tsx`, `edit-save-sign.tsx`, `edit.css`; `clip-gate.tsx`, `_v2/EditorV2Shell.tsx`, `video-editor/page.tsx`, `scripts/verify-clip-edit-browser.mts`.
+Files: `src/components/clip/edit-page.tsx`, new `edit-row.tsx`, `edit-save-sign.tsx`, `edit.css`, `scripts/verify-clip-edit-browser.mts`.
 
-- [ ] Port `edit.html` for computer and phone with its rows, open row, tools bar (panels empty until task 12), name, sign, "ย้อนกลับ", download (task 5), "ปรับแบบละเอียด". `?t=` opens at that row.
-- [ ] `savePictures` on for this page, and for the old editor when it was opened in the new look with `detail=1`: else a picture swapped there would be lost on the way back. Never in the old look.
+- [ ] Port `edit.html` for computer and phone with its rows, open row, tools bar, the places for picker, tools, timing strip and AI marks (tasks 11 to 13), name, sign, "ย้อนกลับ", download (task 5), "ปรับแบบละเอียด". `?t=` opens at that row.
+- [ ] Player, name, file status, picker, tools, strip and marks belong to other tasks. Until 15b they are plain stand-ins with the props of task 0, in this task's own test file and not in `src/`.
 - [ ] Words can be changed and are in the clip at once. Save sign, offline, loading, refused save, pictures being put in, as in the tables. Leaving with something unsaved: the browser copy is there on return.
 - [ ] Phone: typing keeps clip and open row in view above the keyboard; "อีก {n} ประโยค"; black "เสร็จแล้ว" while a tool or the picker is open; back arrow to "คลิปของฉัน".
 - [ ] A clip of 10 minutes (about 150 rows) opens and scrolls without a stall: no input waits longer than 200 ms on this PC at 4 times slower processor.
-- [ ] From here `/clip/<projectId>/edit` no longer goes to the old editor, the offer strip stands here too, and an agent's waiting changes open here.
-- [ ] Browser checks as in task 4, for every state. The session model compares screenshots with the design.
+- [ ] Browser checks as in task 4, for every state, on the sample sessions.
 
 ### 11. เปลี่ยนภาพ
 
-Files: new `src/components/clip/picture-picker.tsx`, `use-row-picture.ts`, `ai-picture-question.tsx`; `edit-page.tsx`, `scripts/verify-clip-edit-browser.mts`.
+Files: new `src/components/clip/picture-picker.tsx`, `use-row-picture.ts`, `ai-picture-question.tsx`, `scripts/verify-clip-picture-browser.mts`.
 
 - [ ] As described above, on the routes that exist (`broll-window/search`, `select`, `upload`, `generate`). The first search starts when the picker opens, not before.
-- [ ] A chosen picture shows in the clip and in the row at once and is saved (task 8).
+- [ ] A chosen picture is given to the page at once (`onChange` of the contract); showing and saving it is 15b.
 - [ ] AI picture: nothing is asked of the server before the question is answered. A double press, a reload or a lost answer never pays twice: the same attempt id goes again. It is kept in the
   browser per project and row from before the request until an answer is there. Failed: no credit used, and the page says so only when the server does.
-- [ ] Download with changed pictures goes through step 2 of the press; the clip on screen before equals the file after.
 - [ ] Refusals in the words above. No route, limit or price is changed.
 
 ### 12. The four tools
 
-Files: new `src/components/clip/tools/{subtitle,headline,logo,music}-tool.tsx`; `edit-page.tsx`, the listening list of Create (shared, not copied), `scripts/verify-clip-edit-browser.mts`.
+Files: new `src/components/clip/tools/{subtitle,headline,logo,music}-tool.tsx`, `scripts/verify-clip-tools-browser.mts`, `src/components/create/music-list.tsx`; `src/components/create/more-sheet.tsx`.
 
 - [ ] As described above; each tool shows its present setting on its button. A setting that is none of the choices is shown as it is and stays until the person picks another.
-- [ ] A changed setting is in the clip at once, saved, and undone by "ย้อนกลับ".
+- [ ] The listening list stands inside `MoreSheet` today. It moves to `music-list.tsx` and is used by both; `useMusic` stays exported from `more-sheet.tsx`, and Create behaves as before (`verify:create-browser`).
+- [ ] A changed setting is given to the page at once (`onChange` of the contract).
 - [ ] `verify:subtitle-preview-parity` covers the three looks in three sizes: page and file show the same.
 
 ### 13. Timing strip and AI marks
 
-Files: new `src/components/clip/timing-strip.tsx`, `ai-changes.tsx`; `src/lib/mcp/pending-edit-draft.ts`; new `src/app/api/editor-projects/[id]/pending-edit/route.ts` (`DELETE`), `scripts/verify-clip-edit-browser.mts`, `scripts/verify-web-picture-save.ts`.
+Files: new `src/components/clip/timing-strip.tsx`, `ai-changes.tsx`, `scripts/verify-clip-timing-browser.mts`.
 
 - [ ] Strip as described, with `moveBrollBoundary` of the editor. Arrow keys work and are announced.
-- [ ] Marks and strip from `agentChanges`; "กลับไปก่อน AI แก้" asks and calls `DELETE` with the revision the page knows. Owner only; 409 when something newer is there; refused while a render runs.
-- [ ] `discardPendingEditDraft` gets two options that its present caller does not use: `expectedRevision` (one try, no retry on a newer one) and `leaveNoDraft` (the stored draft becomes null, revision
-  plus one). As it is today it takes the newest revision whatever it is, and stores a full draft without `webOnly`, which the page would show as an agent's changes again. The MCP call `discard_edits`
-  answers and stores as today. Tests: after going back the page shows no strip and no tags, also after opening it again; headline and music are the project's; an agent's write between question and press: 409,
-  nothing lost.
+- [ ] Marks and strip from `agentChanges`; "กลับไปก่อน AI แก้" asks first and then calls the route of task 8a.
 
-After task 13: whole-branch review and security review over PR C and D.
+### 15a. Put together: the finished-clip page
 
-### 14. Real clips, delivery 2 (session model)
+Files: `src/app/(dashboard)/clip/[projectId]/page.tsx`, `src/components/clip/clip-page.tsx`, `use-clip-file.ts`, new `scripts/verify-clip-flow.mts`, `package.json`, `.github/workflows/ci.yml`.
 
-After Mew has merged and deployed. Limit for tasks 7 and 14 together: ฿50 and 40 credits. Note the balance before and after.
+- [ ] The page on `useClipSession({ projectId, forClip: true })`, `clipRows`, the file hook, the strip and the slip. Every state again, now with the real hooks and a throwaway database.
+- [ ] Without a remount: download, change the name, download again; download twice; an AI agent changes the clip between two presses. Reload while the pictures are put in: the file comes without a press.
+- [ ] Nothing of the old editor's screen is loaded on the clip pages (checked in the built page, as for the waiting page).
+- [ ] Every new check of tasks 3 to 15a is in `package.json` and in CI (those of A: task 8b). The session has 15b's lines added when 15b is merged.
 
-- [ ] On the team account: change words, one stock picture, one own file, one AI picture, a joint, all four tools; close the page; open it on another device: all of it is there. Download; compare the file
-  with the page at each changed place.
-- [ ] The same shorter with a clip with a presenter, an uploaded clip and a clip an AI agent changed.
-- [ ] Mew changes one row on a real phone and downloads.
-- [ ] An ordinary account on the old look sees no change.
+### 15b. Put together: the edit page
+
+Files: `src/app/(dashboard)/clip/[projectId]/edit/page.tsx`, `src/components/clip/edit-page.tsx`, `clip-gate.tsx`, `_v2/EditorV2Shell.tsx`, `video-editor/page.tsx`, new `scripts/verify-clip-edit-flow.mts`.
+
+- [ ] The page on the real session with rows, picker, tools, timing strip, AI marks, one history, one save sign, the download and the offer strip.
+- [ ] `savePictures` on for this page, and for the old editor when it was opened in the new look with `detail=1`: else a picture swapped there would be lost on the way back. Never in the old look.
+- [ ] An agent's waiting changes open here (`/video-editor?projectId=` in the new look).
+- [ ] Every kind of change: seen in the clip at once, saved, still there after opening it in a second browser, undone by "ย้อนกลับ". Download with changed pictures goes through step 2 of the press, and
+  what the export is told equals what is on screen.
+- [ ] The old look: the recording of task 1 is unchanged.
+
+After 15a and 15b the work is looked at **together**: whole-branch review and security review over A and over B, side by side, and the session model compares screenshots of both pages with the designs. Then
+the PRs go to Mew.
+
+### 14. Real clips (session model)
+
+After Mew has merged and deployed, once for everything. Limit: ฿50 and 40 credits. Note the balance before and after.
+
+- [ ] Finished-clip page, on the team account in the real browser: one press on a clip without a file; again without a change (no new row in the Gallery); a clip exported before; a clip with a presenter; an
+  uploaded clip; a clip made by an AI agent; a clip that is gone; close the page while the file is made and take the slip. Use clips that are there already.
+- [ ] Edit page: change words, one stock picture, one own file, one AI picture, a joint, all four tools; close the page; open it on another device: all of it is there. Download; compare the file with the page at
+  each changed place: words, pictures, headline, logo, music. The same shorter with a clip with a presenter, an uploaded clip and a clip an AI agent changed.
+- [ ] Mew, once on a real phone: download, "แชร์หรือเก็บลงรูปภาพ", change one row, download again.
+- [ ] The strip on the named test account. An ordinary account on the old look sees no change.
 
 ## Global Constraints
 
@@ -452,41 +494,46 @@ After Mew has merged and deployed. Limit for tasks 7 and 14 together: ฿50 and 
 - Colours: `--pk-red #ff3d1f` (never text on cream), `--pk-red-deep #d92c10`, `--pk-action #00d5c8` (one main button per screen), `--pk-ink #0b0b0b`, `--pk-paper #fff8ee`. Heading Mitr 700, reading Anuphan.
   No violet inside `.pk`. Text at least 16 px, contrast at least 4.5:1, targets at least 44 px.
 - The repository is public: no customer data, account ids, job ids, keys or names in code, tests, plans or PR text.
-- Existing checks keep every assertion they have; tasks only add to them. A new import in the editor job routes can break CI's editor harnesses while `tsc` stays green: run
+- Existing checks keep every assertion they have; tasks only add to them. The one exception: assertions that name the new look's old address of a finished clip (`/video-editor?projectId=`) follow the table of addresses. A new import in the editor job routes can break CI's editor harnesses while `tsc` stays green: run
   `verify:editor-job-runtime` after every such change.
 - CI runs Node 22; the Windows PC has Node 24.
 
 ## Assurance and Budget
 
 - Profile: high-assurance
-- Risk: high, because tasks 2 and 8 decide what ends up in a customer's file and can lose edits, task 11 spends credits, task 13 deletes edits
+- Risk: high, because tasks 2, 8a and 8b decide what ends up in a customer's file and can lose edits, task 11 spends credits, task 8a also deletes edits
 - Automatic fix rounds per task: 5
 - Maximum subagent runs: 60
-- Concurrency: fill only live harness slots; never two tasks that share a file. The one exception is `package.json` and `ci.yml` between different worktrees, merged when the branches meet
+- Concurrency: as many as the table allows, at most 6 agents at a time (see "How the work runs side by side"); never two tasks that share a file
+- Reviews: at the end and together, as Mew asked. The one exception are tasks 2 and 8a, where a mistake ends up in a customer's file or loses edits: each gets its review when it is finished, **beside** the other work. Nothing waits for
+  it but the merge into `main`
 - Usage checkpoints: before execute, after each frontier wave, before final gate
-- Money: at most ฿50 and 40 credits, tasks 7 and 14 only
+- Money: at most ฿50 and 40 credits, task 14 only
 
 ## Execution Directive
 
 | # | Task | Agent | Mode | Blocked by | Review gates |
 |---|------|-------|------|-----------|--------------|
-| 1 | One clip session | mew-worker-heavy | subagent | — | build+test, code review |
-| 1b | Press again and again, rows | mew-worker-heavy | subagent | 1 | build+test, code review |
-| 2 | Same file not made twice | mew-worker-heavy | subagent | — | build+test, code review, security review |
-| 3 | Addresses, gate, links | mew-worker | subagent | 1b, 2 | build+test, code review |
-| 4 | Finished-clip page | mew-worker-heavy | subagent | 3 | build+test, code review, session model compares pictures with the design |
-| 5 | One press gives the file | mew-worker-heavy | subagent | 2, 4 | build+test, code review |
-| 6 | Slip for files, offer strip | mew-worker | subagent | 5 | build+test, code review |
-| 7 | Real clips, delivery 1 | (session model) | inline | 6, and Mew's deploy | Mew sees the result |
-| 8 | Picture changes are saved | mew-worker-heavy | subagent | 1b, 2 | build+test, code review, security review |
-| 9 | Changing a row, one undo | mew-worker-heavy | subagent | 1b, 2 | build+test, code review |
-| 10 | The edit page | mew-worker-heavy | subagent | 6, 8, 9 | build+test, code review, session model compares pictures with the design |
-| 11 | เปลี่ยนภาพ | mew-worker-heavy | subagent | 10 | build+test, code review, security review |
-| 12 | The four tools | mew-worker | subagent | 11 | build+test, code review |
-| 13 | Timing strip, AI marks | mew-worker-heavy | subagent | 12 | build+test, code review, security review |
-| 14 | Real clips, delivery 2 | (session model) | inline | 13, and Mew's deploy | Mew sees the result |
+| 0 | The contract | mew-worker-heavy | subagent | — | build+test, session model reads it |
+| 1 | One clip session | mew-worker-heavy | subagent | — | build+test |
+| 1b | Press again and again | mew-worker-heavy | subagent | 0, 1 | build+test |
+| 2 | Same file not made twice | mew-worker-heavy | subagent | — | build+test, code review and security review beside the other work |
+| 3 | Addresses, gate, links | mew-worker | subagent | 0 | build+test |
+| 4 | Finished-clip page | mew-worker-heavy | subagent | 0 | build+test |
+| 5 | One press gives the file | mew-worker-heavy | subagent | 0 | build+test |
+| 6 | Slip for files, offer strip | mew-worker | subagent | 0 | build+test |
+| 8a | Picture changes: the server | mew-worker-heavy | subagent | — | build+test, code review and security review beside the other work |
+| 8b | Picture changes: the hooks | mew-worker-heavy | subagent | 1b, 2, 8a | build+test |
+| 9 | Rows, changing a row, one undo | mew-worker-heavy | subagent | 0 | build+test |
+| 10 | The edit page | mew-worker-heavy | subagent | 0 | build+test |
+| 11 | เปลี่ยนภาพ | mew-worker-heavy | subagent | 0 | build+test |
+| 12 | The four tools | mew-worker | subagent | 0 | build+test |
+| 13 | Timing strip, AI marks | mew-worker | subagent | 0 | build+test |
+| 15a | Put together: finished-clip page | mew-worker-heavy | subagent | 1b, 2, 3, 4, 5, 6, 8b, 9 | build+test |
+| 15b | Put together: edit page | mew-worker-heavy | subagent | 2, 3, 4, 5, 6, 8b, 9, 10, 11, 12, 13 | build+test, then the reviews over A and B together |
+| 14 | Real clips | (session model) | inline | 15a, 15b, and Mew's deploy | Mew sees the result |
 
-Run in parallel where the table allows it: 1 beside 2 (own worktrees, both end in A); then 8 and 9 in C's worktree beside 3, 4, 5, 6 in B's. B and C start when A's branch holds 1, 1b and 2. Tasks 7 and 14 wait for Mew's deploy; task 7 does not hold up 8 to 13.
+Order when there are more tasks than places: 0, 1, 2, 8a first; then 1b, 4, 10, 5, 9, 11; then 3, 6, 12, 13, 8b; 15a and 15b side by side at the end.
 
 ## Acceptance Criteria
 
@@ -517,7 +564,7 @@ Run in parallel where the table allows it: 1 beside 2 (own worktrees, both end i
 - Phones held sideways, and the browsers inside LINE and Facebook, where a download depends on that app.
 - Opening the new look to customers: section 9 of the redesign plan, not before 2 January 2027.
 
-## Small choices made while planning, for Mew's yes at the approval
+## Small choices made while planning (accepted by Mew, 2026-12-24)
 
 1. After a download the page says "เริ่มดาวน์โหลดแล้ว", not that the file is in the device: a page cannot know that.
 2. A headline stays at most 20 seconds, so a longer clip gets "20 วินาทีแรก" where the design says "ตลอดคลิป".
@@ -528,5 +575,5 @@ Run in parallel where the table allows it: 1 beside 2 (own worktrees, both end i
 
 ## Status
 
-Pre-flight critic: 2026-12-24, two rounds (23 findings, then 7), all written into the tasks above.
-interviewed 2026-12-24 | approved: pending | executed: - | delivered: -
+Pre-flight critic: 2026-12-24, two rounds (23 findings, then 7), all written into the tasks above. The split for work side by side was made after that, at Mew's word, and checked once more (its findings are in the tasks).
+interviewed 2026-12-24 | approved: 2026-12-24 | executed: - | delivered: -

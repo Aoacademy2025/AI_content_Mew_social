@@ -1,6 +1,6 @@
 # ADR 0073: Picture changes made on the web live in the Pending Edit Draft
 
-Status: proposed 2026-12-24, accepted when the plan `docs/plans/2026-12-24-finished-clip-and-edit-pages.md` is approved
+Status: accepted 2026-12-24 (plan `docs/plans/2026-12-24-finished-clip-and-edit-pages.md`)
 (amends ADR 0064, carries out point 4 of ADR 0066)
 
 Someone who swaps a picture on the web loses the swap when the page is closed before the clip is rendered again: it lives only
