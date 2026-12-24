@@ -200,11 +200,13 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     res.once("close", () => open(-1));
   }
   const reply = world ? answer(world, method, pathname, raw) : pathname.startsWith("/api/") ? { body: {} } : null;
+  // Written now: what changes while the answer is held is not in it.
+  const written = reply && typeof reply === "object" ? JSON.stringify(reply.body) : "";
   if (reply && world?.hold?.(method, pathname)) await new Promise<void>((resolve) => world.held.push(resolve));
   if (reply === "never") return;
   if (reply === "cut") return void res.destroy();
   // An answer the browser may keep: whoever counts with it has to ask for a new one.
-  if (reply) return send("application/json", JSON.stringify(reply.body), reply.status, method === "GET" && (reply.status ?? 200) === 200 ? { "Cache-Control": "private, max-age=600" } : {});
+  if (reply) return send("application/json", written, reply.status, method === "GET" && (reply.status ?? 200) === 200 ? { "Cache-Control": "private, max-age=600" } : {});
   const type = TYPES[path.extname(pathname)];
   if (type) {
     world?.assets.push(pathname);
@@ -748,7 +750,9 @@ check("stopped is the last word: an answer that was asked for before does not br
   letGo(world);
   await settle(page);
   await wait(1_000);
-  assert.deepEqual((await notes(page)).states.map((one) => one.what).slice(-1), ["canceled"]);
+  const { states } = await notes(page);
+  const since = states.slice(states.findIndex((one) => one.what === "canceled"));
+  assert.deepEqual([...new Set(since.map((one) => one.what))], ["canceled"], "never back, not for a moment");
   assert.equal(await page.evaluate(() => (window as unknown as { __spoken: string[] }).__spoken.at(-1)), "หยุดทำคลิปนี้แล้ว สคริปต์ยังอยู่");
   assert.equal(asks(world).length, before, "there is nothing more to learn");
   await close();
@@ -929,6 +933,15 @@ check("trying again while its time is on the way back: no offer to buy, and when
   await click(late.page, "ลองอีกครั้ง");
   await late.page.waitForSelector(".cr-ask[open]");
   await late.close();
+
+  // The page asks no more, and what it knows is old: the press brings the news.
+  const old = await open(returning({ job: failed({ refunded: false, finishedAt: minutesAgo(5) }) }));
+  await named(old.page);
+  assert.deepEqual(await texts(old.page, ".mk-steps .now small"), [""]);
+  old.world.jobs.set("job-1", failed({ ...COMING, finishedAt: minutesAgo(5) }));
+  await click(old.page, "ลองอีกครั้ง");
+  await old.page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "กำลังคืนเวลาให้");
+  await old.close();
 });
 
 check("trying again without an answer about the account: given up after 30 s, and the next press works", async () => {
