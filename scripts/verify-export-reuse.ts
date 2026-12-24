@@ -88,7 +88,10 @@ async function main() {
   const { PrismaClient } = createRequire(join(ROOT, "package.json"))("@prisma/client") as typeof import("@prisma/client");
   const sql: string[] = [];
   const logged = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
-  logged.$on("query", (event) => { sql.push(event.query); });
+  logged.$on("query", (event) => {
+    // The connection pool's own ping, sent whenever it likes.
+    if (event.query !== "SELECT 1") sql.push(event.query);
+  });
   (globalThis as unknown as { prisma: unknown }).prisma = logged;
 
   const realRequire = createRequire(join(ROOT, "scripts/verify-export-reuse.ts"));
@@ -407,6 +410,7 @@ async function main() {
       ["the render's data cannot be read", (id) => prisma.renderJob.updateMany({ where: { parentJobId: id }, data: { payload: "{" } })],
       ["nobody knows if it has our mark", (id) => burnPayload(id, (value) => { delete value.watermark; })],
       ["it has our mark and the account pays now", (id) => burnPayload(id, (value) => { value.watermark = true; })],
+      ["it was burned more than three days ago", (id) => prisma.renderJob.updateMany({ where: { parentJobId: id }, data: { createdAt: new Date(Date.now() - 72 * HOUR) } })],
       ["it failed", (id) => prisma.videoJob.update({ where: { id }, data: { status: "failed" } })],
       ["it was canceled", (id) => prisma.videoJob.update({ where: { id }, data: { status: "canceled" } })],
     ];
@@ -425,6 +429,8 @@ async function main() {
     await prisma.videoJob.update({ where: { id: fineId }, data: { mediaExpiresAt: later() } });
     await prisma.video.update({ where: { id: (await jobRow(fineId)).videoId! }, data: { expiresAt: later() } });
     check("a file with more than an hour left is used", isReuseOf(await post(request(fine)), fineId));
+    await prisma.renderJob.updateMany({ where: { parentJobId: fineId }, data: { createdAt: new Date(Date.now() - 71 * HOUR) } });
+    check("a file burned almost three days ago is used", isReuseOf(await post(request(fine)), fineId));
 
     const music = { body: { backgroundMusic: { track: "/music/calm.mp3", volume: 0.2, ducking: false } } };
     const silent = await clip();
@@ -513,7 +519,12 @@ async function main() {
       check(`${name}: refused as today, not answered with a file`, reply.status === 400 && reply.body.reused === undefined, reply.text);
     }
     await prisma.user.update({ where: { id: "owner" }, data: { plan: "FREE" } });
+    // With the free plan's mark in the older file, only the right to the logo is different.
+    const burned = await prisma.renderJob.findFirstOrThrow({ where: { parentJobId: id } });
+    const marked = JSON.stringify({ ...JSON.parse(burned.payload), watermark: true });
+    await prisma.renderJob.update({ where: { id: burned.id }, data: { payload: marked } });
     const lost = await post(request(one, withLogo(red)));
+    await prisma.renderJob.update({ where: { id: burned.id }, data: { payload: burned.payload } });
     check("the right to a logo is gone: refused as today, not answered with a file", lost.status === 403 && lost.body.reused === undefined, lost.text);
     await prisma.user.update({ where: { id: "owner" }, data: { plan: "PRO" } });
     actorId = "stranger";

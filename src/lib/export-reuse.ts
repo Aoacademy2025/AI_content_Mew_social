@@ -29,6 +29,11 @@ import { LOANWORD_STORE_KEY, parseLoanwordStore } from "@/lib/thai-loanwords-run
 
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_CANDIDATES = 50;
+/**
+ * A deploy may change how the same content looks when it is burned, and nothing stored says so.
+ * Paid files live up to 14 days; after three days the file is made again.
+ */
+const MAX_BURN_AGE_MS = 72 * HOUR_MS;
 const REUSE_KEY_PREFIX = "export-reuse:";
 /** Everything a stored export input may hold (see `enqueueEditorExport`). */
 const KNOWN_INPUT_KEYS = new Set([
@@ -200,7 +205,8 @@ async function usable(job: VideoJob, content: ExportContent, today: { watermark:
     const output = parseVideoJobOutput(job.outputJson);
     if (!output?.videoUrl) return false;
     const burn = await prisma.renderJob.findFirst({ where: { ...burnOf, status: "DONE", videoUrl: output.videoUrl } });
-    return !!burn && burnedAsToday(burn, stored, today)
+    return !!burn && Date.now() - burn.createdAt.getTime() < MAX_BURN_AGE_MS
+      && burnedAsToday(burn, stored, today)
       && await fileStays(job, { ...output, videoUrl: output.videoUrl }, content.overlay.dualTikTokExport === true);
   }
   const burn = await prisma.renderJob.findFirst({ where: burnOf, orderBy: { createdAt: "desc" } });
