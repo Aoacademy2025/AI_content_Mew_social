@@ -607,7 +607,7 @@ async function main() {
     const target = await clip();
     const file = await mediaImport({ status: "processing", source: "url" });
     await tools.replaceBrollWindowTool(owner, { jobId: target.root.id, windowIndex: 1, uploadId: file.id });
-    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "ของ agent" });
+    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "ของ agent" } as never);
     const before = (await stored(target.id))!.windowEdits;
     check("fixture: an import is running", before[0]?.importId === file.id);
     const own = { src: stockSrc("owner", 50), clipDuration: 6, replacementKind: "stock", enabled: true };
@@ -646,7 +646,7 @@ async function main() {
     const kept = await clip();
     await save(kept.id, { windows: [{ index: 1, edit: { ...own, end: 4.5 } }, { index: 2, edit: { start: 4.5, enabled: false } }] });
     await tools.replaceBrollWindowTool(owner, { jobId: kept.root.id, windowIndex: 1, uploadId: (await mediaImport()).id });
-    await tools.setBrollStyleTool(owner, { jobId: kept.root.id, windowIndex: 2, transition: "cut" });
+    await tools.setBrollStyleTool(owner, { jobId: kept.root.id, windowIndex: 2, transition: "cut" } as never);
     let edits = (await open(kept.id)).page!.draft.windowEdits!;
     check("an agent's new picture keeps the joint, its transition keeps the window off",
       edits.find((edit) => edit.index === 1)?.end === 4.5 && edits.find((edit) => edit.index === 1)?.replacementKind === "upload"
@@ -661,8 +661,8 @@ async function main() {
     await prisma.music.create({ data: { title: "A", filename: "sys-a.mp3", mood: "chill" } });
     await prisma.music.create({ data: { title: "B", filename: "sys-b.mp3", mood: "chill" } });
     const brandAssets = fromSrc("lib/brand-assets.server") as typeof import("../src/lib/brand-assets.server");
-    const sharpModule = realRequire("sharp") as { default?: typeof import("sharp") };
-    const sharp = (sharpModule.default ?? sharpModule) as typeof import("sharp");
+    const sharpModule = realRequire("sharp") as { default?: unknown };
+    const sharp = (sharpModule.default ?? sharpModule) as typeof import("sharp").default;
     sharp.cache(false); // Windows: a cached file cannot be removed again below.
     const logoAsset = async (red: number) => {
       const png = await sharp({ create: { width: 64, height: 32, channels: 4, background: { r: red, g: 20, b: 30, alpha: 1 } } }).png().toBuffer();
@@ -672,7 +672,7 @@ async function main() {
     const MUSIC = (name: string) => ({ track: `/music/sys-${name}.mp3`, volume: 0.2, ducking: true });
     const [oldLogo, newLogo] = [await logoAsset(10), await logoAsset(200)];
     const over = await clip({ draft: { logoOverlay: LOGO(oldLogo) } });
-    await tools.setHeadlineHookTool("owner", { jobId: over.root.id, enabled: true, headline: "ของ agent" });
+    await tools.setHeadlineHookTool("owner", { jobId: over.root.id, enabled: true, headline: "ของ agent" } as never);
     await agent(over, (draft) => { draft.backgroundMusic = MUSIC("a"); });
     check("the page is shown the logo that will be in the file", same((await open(over.id)).raw?.draft.logoOverlay, LOGO(oldLogo)));
     const mine = { headlineHook: HEADLINE("ของคนทำ"), backgroundMusic: MUSIC("b"), logoOverlay: LOGO(newLogo) };
@@ -695,7 +695,7 @@ async function main() {
     const project = JSON.parse((await row(over.id)).draftJson ?? "{}") as Json;
     check("and in the project", (project.headlineHook as Json).headline === "ของคนทำ" && same(project.backgroundMusic, MUSIC("b")), project);
 
-    await tools.setHeadlineHookTool("owner", { jobId: over.root.id, enabled: true, headline: "อีกครั้ง" });
+    await tools.setHeadlineHookTool("owner", { jobId: over.root.id, enabled: true, headline: "อีกครั้ง" } as never);
     await save(over.id, { overlays: { headlineHook: null, backgroundMusic: null, logoOverlay: null } });
     const bare = (await stored(over.id))!;
     check("taken away: none of them is in the draft", !["headlineHook", "backgroundMusic", "logoOverlay"].some((key) => key in bare), Object.keys(bare));
@@ -722,7 +722,7 @@ async function main() {
     check("only what the agent changed, not what the creator had changed before",
       same(await changes(), { windows: [], text: [span(2), span(3), span(6)], other: [] }), await changes());
     await tools.replaceBrollWindowTool(owner, { jobId: target.root.id, windowIndex: 2, uploadId: (await mediaImport()).id });
-    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "พาดหัว" });
+    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "พาดหัว" } as never);
     await agent(target, (draft) => { draft.backgroundMusic = { track: null, volume: 0, ducking: false }; draft.subtitleConfig = { ...draft.subtitleConfig, fontSize: 60 }; });
     check("picture, headline, music and look are added",
       same(await changes(), { windows: [2], text: [span(2), span(3), span(6)], other: ["headline", "music", "look"] }), await changes());
@@ -763,7 +763,7 @@ async function main() {
     const older = await clip();
     const root = await prisma.videoJob.findUniqueOrThrow({ where: { id: older.root.id } });
     await agent(older, (next) => {
-      next.captions[4]!.text = "agent"; next.headlineHook = HEADLINE("พาดหัว") as typeof next.headlineHook;
+      next.captions[4]!.text = "agent"; next.headlineHook = HEADLINE("พาดหัว") as unknown as typeof next.headlineHook;
       next.windowEdits = [{ index: 3, src: null, replacementKind: "style", fit: "contain" }];
     });
     const strip = async () => {
@@ -899,7 +899,7 @@ async function main() {
     check("DELETE on the creator's own draft takes nothing away", same(mine.body, { ok: true, revision: project.pendingEditRevision })
       && (await row(target.id)).pendingEditJson === project.pendingEditJson, mine);
 
-    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "ของ agent" });
+    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "ของ agent" } as never);
     await tools.replaceBrollWindowTool(owner, { jobId: target.root.id, windowIndex: 2, uploadId: (await mediaImport()).id });
     const asked = (await row(target.id)).pendingEditRevision;
     await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 1, text: "ระหว่างถาม" });
@@ -988,7 +988,7 @@ async function main() {
     // Whatever else the pointer names: the newest finished export, as before.
     const other = await clip();
     const file = await prisma.videoJob.findUniqueOrThrow({ where: { id: a } });
-    const job = async (data: { status?: string; userId?: string; projectId?: string; type?: string; outputJson?: string | null }) =>
+    const job = async (data: { status?: string; userId?: string; projectId?: string; type?: string; outputJson?: string | null; createdAt?: Date }) =>
       (await prisma.videoJob.create({ data: {
         userId: "owner", projectId: target.id, type: "export", status: "done", inputJson: "{}", outputJson: file.outputJson, createdAt: new Date(0), ...data,
       } })).id;
