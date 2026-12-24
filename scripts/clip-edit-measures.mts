@@ -2,6 +2,7 @@
  * What must be right on the edit page (`edit-page.tsx`), measured with the harness: for `verify-clip-edit-browser.mts`
  * (made-up parts, every state) and `verify-clip-edit-flow.mts` (the real parts on the real routes).
  */
+import assert from "node:assert/strict";
 import type { Page } from "puppeteer";
 import { contrast, firstScreen, focusOrder, land, lettering, sidewaysScroll, targets } from "./clip-browser-harness.mts";
 
@@ -10,6 +11,7 @@ export const overTheMenu = (page: Page) => page.evaluate(() => {
   const { room } = window.__look;
   window.__look.room = () => getComputedStyle(document.querySelector("[data-clip-page]")!).position === "fixed" ? { top: 0, floor: window.innerHeight } : room();
 });
+export const present = (page: Page) => page.$eval("[data-row][aria-current=true]", (line) => Number((line as HTMLElement).dataset.row));
 export const seen = (page: Page, selector: string) => page.evaluate((what) => window.__look.within(what).length, selector);
 /** Stands wholly inside the window, and nothing lies over its middle. */
 export const inView = (page: Page, selector: string) => page.evaluate((what) => {
@@ -76,4 +78,63 @@ export async function whole(page: Page, edit: Edit) {
     focus: (await focusOrder(page, skip)).problems,
   }));
   return wrong(found);
+}
+
+// ── 150 rows on a slow computer ────────────────────────────────────────────
+
+/** No press and no letter waits longer than this for its picture, with a processor four times slower than the one here. */
+const LONGEST_WAIT_MS = 200;
+/** The computers of the CI are about half as fast as those this is worked on. */
+const SLOWER = process.env.CI ? 2 : 4;
+/** React as a customer gets it. The one for development, that finds mistakes in all other checks, takes several times as long. */
+export const PRODUCTION = {
+  ...Object.fromEntries(Object.entries({
+    react: "react/cjs/react.production.js", "react/jsx-runtime": "react/cjs/react-jsx-runtime.production.js", scheduler: "scheduler/cjs/scheduler.production.js",
+    "react-dom": "react-dom/cjs/react-dom.production.js", "react-dom/client": "react-dom/cjs/react-dom-client.production.js",
+  }).map(([name, file]) => [name, `module.exports = require("./node_modules/${file}");`])),
+  "react-dom/server.browser": "export const renderToString = () => '';",
+};
+/** The page has 150 rows and stands at the first one. */
+export async function answersInTime(page: Page, name: string, phone: boolean) {
+  // The time the page itself works, not the time on the clock: other checks and other programs run beside this one.
+  const processor = await page.createCDPSession();
+  await processor.send("Performance.enable", { timeDomain: "threadTicks" });
+  const worked = async () => (await processor.send("Performance.getMetrics")).metrics.find((one) => one.name === "TaskDuration")!.value * 1_000;
+  const waits: [string, number][] = [];
+  const time = async (what: string, does: () => Promise<unknown>) => {
+    const before = await worked();
+    await does();
+    await page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => { setTimeout(resolve); }); }));
+    waits.push([what, (await worked() - before) * SLOWER]);
+    await land(page);
+  };
+  const middle = async (selector: string) => {
+    const box = (await (await page.$(selector))!.boundingBox())!;
+    return [box.x + box.width / 2, box.y + box.height / 2] as const;
+  };
+  const click = async (what: string, selector: string) => {
+    const [x, y] = await middle(selector);
+    await time(what, () => page.mouse.click(x, y));
+  };
+  for (const row of [1, 2, 3]) {
+    await click("open the words", "[data-pen]");
+    for (const letter of "กาแฟ") await time("a letter", () => page.keyboard.type(letter));
+    await time("end the writing", () => page.keyboard.press("Enter"));
+    await click("open a tool", "[data-tool=subtitle]");
+    await time("close it", () => page.keyboard.press("Escape"));
+    await click("another row", `[data-row="${row}"] .ed-hit`);
+    assert.equal(await present(page), row);
+  }
+  const list = phone ? ".ed-col" : ".ed-sheet";
+  for (let turn = 0; turn < 3; turn += 1) await time("wind the list", () => page.$eval(list, (node) => { node.scrollTop += 900; }));
+  await page.focus(".ed-track");
+  for (const key of ["End", "Home", "End"] as const) await time("through the whole clip", () => page.keyboard.press(key));
+  assert.equal(await present(page), 149);
+  // Other programs beside this one make a press slower and never faster: the least of three is what the page itself needs.
+  const kinds = [...new Set(waits.map(([what]) => what))].map((what) => {
+    const all = waits.filter((one) => one[0] === what).map(([, ms]) => ms).sort((one, other) => one - other);
+    return { what, ms: Math.round(all[0]), most: Math.round(all.at(-1)!) };
+  });
+  console.log(`      150 rows, ${name}: ${kinds.map(({ what, ms, most }) => `${what} ${ms} ms (${most})`).join(", ")}`);
+  assert.deepEqual(kinds.filter(({ ms }) => ms > LONGEST_WAIT_MS), []);
 }

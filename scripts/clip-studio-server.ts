@@ -317,7 +317,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
 
     const row = () => prisma.editorProject.findUniqueOrThrow({ where: { id: project.id } });
     return {
-      id: project.id, userId, root, answer, paid,
+      id: project.id, userId, root, durationMs, answer, paid,
       row,
       /** What waits in the draft, as it is stored. */
       draft: async () => JSON.parse((await row()).pendingEditJson ?? "null") as PendingEditDraft | null,

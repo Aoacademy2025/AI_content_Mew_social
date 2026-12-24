@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import type { ElementHandle, Page } from "puppeteer";
 import { CLIP_SIZES, PATIENCE_MS, everySize, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
-import { inView, overTheMenu, whole } from "./clip-edit-measures.mts";
+import { PRODUCTION, answersInTime, inView, overTheMenu, present, whole } from "./clip-edit-measures.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 import { SAMPLE_OFFERS } from "./fixtures/clip-session.ts";
 import { autoHeadlineHookDurationMs } from "../src/lib/headline-hook.ts";
@@ -18,7 +18,6 @@ declare global {
   interface Window { __go: (href: string) => void; __files: string[]; __said: Set<string> }
 }
 
-const [PC, , PHONE, LOW_PHONE] = CLIP_SIZES;
 const LINES = ["แมวขี้เกียจ นอนทั้งวัน", "หมาขยัน เฝ้าบ้าน", "กาแฟแก้วแรก ตอนเช้า", "ฝนตก รถติด", "กลับถึงบ้าน แล้วนอน", "พรุ่งนี้ เจอกันใหม่"];
 const CLIP: StudioClipOptions = { lines: LINES, durationMs: 18_000 };
 /** Two Thai words stand together: the cards of a row are joined without a space. */
@@ -71,7 +70,10 @@ export const useRouter = () => router;`,
 };
 
 const opening = openHarness({ frame: true, view, stubs });
-const studio = await openStudio(opening);
+/** For the check of the speed: React as a customer gets it, and nobody notes the words. Built now, before the server has its own folder. */
+const NOTED = view.slice(view.indexOf("// Every word that stood"), view.indexOf("const View ="));
+const quick = openHarness({ frame: true, view: view.replace(NOTED, ""), stubs: { ...stubs, ...PRODUCTION } });
+const studio = await openStudio(Promise.all([opening, quick]));
 const harness = await opening;
 const { check } = harness;
 
@@ -96,10 +98,16 @@ const ready = async (page: Page) => {
 };
 type Visit = OpenClip & { again: () => Promise<void> };
 /** One browser with the clip open. A second visit is a second browser. */
-async function visit(clip: StudioClip, { search = "", answer, ...options }: { search?: string; answer?: Answerer; size?: readonly [number, number]; netErrors?: boolean } = {}): Promise<Visit> {
-  const opened = await harness.open("ready", { answer: answer ?? clip.answer, ...options });
+async function visit(clip: StudioClip, { search = "", answer, within = harness, ...options }: { search?: string; answer?: Answerer; size?: readonly [number, number]; netErrors?: boolean; within?: typeof harness } = {}): Promise<Visit> {
+  const opened = await within.open("ready", { answer: answer ?? clip.answer, ...options });
   const { page } = opened;
   await studio.serveMedia(page);
+  // Longer than the little film: it keeps the time it is given.
+  if (clip.durationMs > 60_000) await page.evaluate((seconds) => {
+    const at = new WeakMap<object, number>();
+    Object.defineProperty(HTMLMediaElement.prototype, "duration", { get: () => seconds });
+    Object.defineProperty(HTMLMediaElement.prototype, "currentTime", { get() { return at.get(this) ?? 0; }, set(to: number) { at.set(this, to); } });
+  }, clip.durationMs / 1_000);
   await page.evaluate((to) => window.__go(to), `/clip/${clip.id}/edit${search}`);
   await ready(page);
   return { ...opened, again: async () => { await page.reload(); await ready(page); } };
@@ -184,7 +192,6 @@ async function another(page: Page, row: number, act: () => Promise<unknown>) {
 const fileState = (page: Page, state: string) => until(page, (wanted) => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === wanted, state);
 const download = (page: Page) => press(page, ".ed-file .pk-go");
 const files = (page: Page) => page.evaluate(() => window.__files);
-const present = (page: Page) => page.$eval("[data-row][aria-current=true]", (line) => Number((line as HTMLElement).dataset.row));
 const address = (page: Page) => page.evaluate(() => location.pathname + location.search);
 const goTo = (page: Page, href: string) => page.evaluate((to) => window.__go(to), href);
 const writes = ({ requests }: OpenClip) => requests.filter(({ method }) => method !== "GET").map(({ method, path }) => `${method} ${path}`);
@@ -688,6 +695,20 @@ for (const size of SIZES) for (const row of [0, 3]) {
     assert.deepEqual([await inView(page, ".of"), (await wholeRows(page)).length > 0, await present(page)], ["", true, row], at);
     if (!row) assert.deepEqual(await whole(page, { main: true, skip: FILM }), {}, at);
     await close();
+  });
+}
+
+// ── 150 rows ───────────────────────────────────────────────────────────────
+
+let slowOnes = 2;
+for (const [name, size] of [["computer", CLIP_SIZES[0]], ["phone", CLIP_SIZES[2]]] as const) {
+  check(`150 rows with the real parts: every press is answered in time (${name})`, async () => {
+    const within = await quick;
+    const clip = await studio.clip({ lines: Array.from({ length: 150 }, (_, row) => `${LINES[row % LINES.length]} ${row + 1}`), durationMs: 600_000 });
+    const { page, close } = await visit(clip, { size, within });
+    await answersInTime(page, `${name}, real parts`, size === CLIP_SIZES[2]);
+    await close();
+    if (!(slowOnes -= 1)) await page.browser().close();
   });
 }
 
