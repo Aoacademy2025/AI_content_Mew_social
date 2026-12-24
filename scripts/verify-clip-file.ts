@@ -140,6 +140,8 @@ async function main() {
       assert.equal(page.told(), 1, "the menu asks for the file too");
       assert.equal(page.state(), "making", "the job is not known yet");
       page.change({ latestFile: making() });
+      page.change({ latestFile: making({ percent: 0 }) });
+      assert.equal(page.now().percent, null, "0 is no news");
       page.change({ latestFile: making({ percent: 40 }) });
       assert.deepEqual([page.state(), page.now().percent], ["making", 40]);
       assert.deepEqual([page.given, page.counted], [[], []], "nothing is counted at the press");
@@ -158,8 +160,10 @@ async function main() {
       const { press } = page.now();
       press(); press();
       page.press();
+      page.recover();
       await page.answer(OK());
       page.press(); press();
+      page.recover();
       page.change({ latestFile: making({ percent: 10 }) });
       page.press();
       assert.equal(page.exports(), 1);
@@ -247,6 +251,11 @@ async function main() {
       page.close();
       await page.answer(OK());
       assert.deepEqual([askedFiles(ACCOUNT)[0].state, page.told()], ["asked", 1]);
+      const there = openPage({ latestFile: file({ jobId: "file-3" }) });
+      there.press();
+      there.close();
+      await there.answer(OK("file-3", true));
+      assert.deepEqual(there.given, [], "also when the file is there already");
       page.change({ latestFile: file() });
       assert.deepEqual(page.given, []);
       assert.equal(openPage({ latestFile: file() }).given.length, 1, "the next page hands it over");
@@ -596,7 +605,7 @@ async function main() {
       /** What is seen, piece by piece. What is read out by itself stands apart from it. */
       const TOLD = /<p class="sr-only" role="status">([^<]*)<\/p>/;
       const words = (one: ClipFile, over: Partial<ClipFileStatusProps> = {}) =>
-        html(one, over).replace(TOLD, "").replace(/<svg[\s\S]*?<\/svg>/g, "").split(/<[^>]+>/).map((piece) => piece.trim()).filter(Boolean).join(" ");
+        html(one, over).replace(TOLD, "").replace(/<svg[\s\S]*?<\/svg>/g, "").replaceAll("\u00a0", " ").split(/<[^>]+>/).map((piece) => piece.trim()).filter(Boolean).join(" ");
       const of = (name: ClipSampleName, over: Partial<ClipFileStatusProps> = {}) => words(CLIP_SAMPLES[name]().file, over);
       const EDIT = { surface: "edit_desktop" } as const;
       const FAILED = "ทำไฟล์ไม่ได้ ลองอีกครั้งนะ คลิปยังอยู่ครบ";
@@ -643,9 +652,10 @@ async function main() {
           if (name === "emptyRow") { assert.match(seen, /แก้คลิป/); continue; }
           assert.match(seen, /<button[^>]*class="pk-go"[^>]*aria-disabled="true"[^>]*>[\s\S]*รอเน็ตกลับมา/, name);
           assert.equal(pressMain, null, `${name}: a quiet button does nothing`);
-          assert.ok(!/ดาวน์โหลดคลิป|>ลองอีกครั้ง|ทำคลิปถัดไป|ดาวน์โหลดอีกครั้ง|ตั้งเวลาโพสต์/.test(seen), name);
+          assert.ok(!/ดาวน์โหลดคลิป|>ลองอีกครั้ง(?!นะ)|ทำคลิปถัดไป|ดาวน์โหลดอีกครั้ง|ตั้งเวลาโพสต์/.test(seen), name);
         }
       }
+      assert.equal(of("ready", { offline: true }), "รอเน็ตกลับมา เก็บไว้ให้ถึง 26 ธ.ค. โหลดเก็บไว้ในเครื่องได้เลย", "only the button changes");
       assert.match(of("startedWithAllLinks", { offline: true, surface: "edit_mobile" }), /แชร์หรือเก็บลงรูปภาพ/, "the file for it is here already");
 
       // Every main button does what it says.
@@ -664,7 +674,7 @@ async function main() {
 
       // The bar has a number only when the job said one.
       assert.match(html(CLIP_SAMPLES.makingFile().file), /role="progressbar"[^>]*aria-valuenow="40"/);
-      assert.ok(!/aria-valuenow|%/.test(html(CLIP_SAMPLES.makingFileNoNumber().file)));
+      assert.ok(!/progressbar|cf-line|%/.test(html(CLIP_SAMPLES.makingFileNoNumber().file)));
       assert.ok(!/ในเครื่องแล้ว/.test(Object.values(CLIP_SAMPLES).map((make) => html(make().file)).join("")), "never that the file is in the device");
     }],
   ];

@@ -5,7 +5,7 @@
  * after it. The words are those of the plan's table, line by line. What a press does is `use-clip-file.ts`.
  */
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, type CSSProperties } from "react";
+import { Fragment, useEffect, useRef, type CSSProperties } from "react";
 import { GoButton, KitIcon, type KitIconName } from "@/components/create/kit";
 import { clipDay, type ClipFile, type ClipFileState, type ClipFileStatusProps, type ClipFileSurface } from "./clip-props";
 import "./clip-file-status.css";
@@ -37,17 +37,21 @@ function saidOf({ state, message }: ClipFile, surface: ClipFileSurface): Said | 
 
 const ON_THE_WAY = "กำลังเตรียมไฟล์";
 
-/** The black strip. It moves without a number until the job says one. */
+/** A narrow place breaks between phrases first, and never between a number and its unit. */
+const phrases = (text: string) => text.replace(/(\d) /g, "$1\u00a0").split(" ").map((phrase, place) => (
+  <Fragment key={place}>{place > 0 && " "}<i>{phrase}</i></Fragment>
+));
+
+/** The black strip. It gets its bar with the first number the job says. */
 function Strip({ percent }: { percent: number | null }) {
   return (
     <div className="cf-band">
       <p><span>{ON_THE_WAY}</span>{percent !== null && <span className="cf-n">{percent}%</span>}</p>
-      <div
-        className="cf-line" role="progressbar" aria-label={ON_THE_WAY} aria-valuemin={0} aria-valuemax={100}
-        aria-valuenow={percent ?? undefined} data-unknown={percent === null ? "" : undefined}
-      >
-        <b style={percent === null ? undefined : { "--f": percent } as CSSProperties} />
-      </div>
+      {percent !== null && (
+        <div className="cf-line" role="progressbar" aria-label={ON_THE_WAY} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+          <b style={{ "--f": percent } as CSSProperties} />
+        </div>
+      )}
     </div>
   );
 }
@@ -86,8 +90,8 @@ export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: 
   // Read out once by the line above it, so not a second time here.
   const words = said && (
     <p className="cf-say" aria-hidden="true">
-      {said.bold && !inHeading && <b>{said.bold}</b>}
-      {said.rest && (inHeading ? <b>{said.rest}</b> : <span>{said.rest}</span>)}
+      {said.bold && !inHeading && <b>{phrases(said.bold)}</b>}
+      {said.rest && (inHeading ? <b>{phrases(said.rest)}</b> : <span>{phrases(said.rest)}</span>)}
     </p>
   );
   // What was loaded for the share sheet is here already. The others need the net.
