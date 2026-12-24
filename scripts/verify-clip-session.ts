@@ -15,6 +15,7 @@
  *   npx tsx scripts/verify-clip-session.ts            compare with scripts/fixtures/clip-session-traffic.json
  *   npx tsx scripts/verify-clip-session.ts --record   write that file again (only when the traffic is meant to change)
  *   npx tsx scripts/verify-clip-session.ts --clip=…   only the clip pages with these words in their name
+ *   npx tsx scripts/verify-clip-session.ts --plain    only what needs no browser
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -23,7 +24,15 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { build, type Plugin } from "esbuild";
 import puppeteer, { type Browser, type Page } from "puppeteer";
-import type { ClipExportResult, ClipSessionFromHook } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
+import type { ClipExportResult, ClipSessionFromHook, WebDraftAdditions } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
+import {
+  applyPicturesPatch, draftAdditions, mergePictures, picturesDiff, savedPictures, type DraftPictures,
+} from "@/app/(dashboard)/video-editor/_v2/pending-edit-view";
+import { hasUnsavedSubtitleChanges, readSubtitleDraft, rekeySubtitleDraft, writeSubtitleDraft } from "@/app/(dashboard)/video-editor/_v2/subtitle-draft-storage";
+import { createSubtitleSaveQueue, subtitleSaveBody } from "@/app/(dashboard)/video-editor/_v2/subtitle-save-queue";
+import { normalizeHeadlineHookDraft } from "@/lib/headline-hook";
+import { DEFAULT_V2_SUB } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import type { WindowEdit } from "@/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 
 type Json = Record<string, unknown>;
 type Card = { text: string; startMs: number; endMs: number };
@@ -39,8 +48,13 @@ type Seed = {
   jobs: Record<string, Job>;
   /** The export comes back failed. */
   failExports?: boolean;
-  /** Saves of the subtitles fail for as long as this stands. */
-  failSaves?: boolean;
+  /** Saves of the subtitles fail for as long as this stands. "no net": they do not get there. "pictures": only those
+   *  with pictures in them, as if the server broke on one. "answers": they arrive, but nobody hears of it. */
+  failSaves?: boolean | "no net" | "pictures" | "answers";
+  /** What the server says to a save with pictures in it, for as long as this stands. */
+  refusesPictures?: { status: number; body: Json } | null;
+  /** The files of these first pictures are gone. */
+  filesGone?: string[];
   /** The project this browser remembers. */
   lastOpened?: string;
   /** What meets the next orders of a job, one after the other. "lost": it is done, but the answer never arrives.
@@ -395,7 +409,298 @@ const newPicture = (clip: Clip, src = "/renders/new.mp4") => clip.on((session, _
 
 /** Long enough for a job to be made and heard of. */
 const MADE = 17_000;
-const CLIP_PAGE: Array<{ name: string; seed: Seed; run: (clip: Clip) => Promise<void> }> = [
+// ── Without a browser: what a save carries, and what comes of two versions ────────────────────
+
+const WORDS = { captions: [{ text: "one", startMs: 0, endMs: 4_000 }], overrides: {}, cfg: DEFAULT_V2_SUB, cardLen: "sentence" as const, tailHoldMs: 0 };
+const pictures = (windows: Array<[number, WindowEdit]>, overlays: DraftPictures["overlays"] = null): DraftPictures => ({ windows: new Map(windows), overlays });
+const NO_OVERLAYS = { headlineHook: null, logoOverlay: null, backgroundMusic: null };
+const STOCK = (name: string): WindowEdit => ({ src: `/api/stocks/${name}.mp4`, keyword: name, clipDuration: 9, kind: "stock" });
+const AGENT_HEADLINE = normalizeHeadlineHookDraft({ enabled: true, headline: "Agent headline", subheadline: "", preset: "impact" }, 8_000)!;
+const MUSIC = (track: string) => ({ track, volume: 0.2, ducking: true });
+
+/** A queue with its own clock and a server that answers with `reply`. */
+function queueWith(reply: (body: Json, turn: number) => { status: number; body: Json } | "no net") {
+  let now = 0;
+  let timers: Array<{ at: number; run: () => void }> = [];
+  const sent: Array<{ at: number; body: Json; keepalive: boolean }> = [];
+  const saves: Array<{ words: string; additions: unknown }> = [];
+  let status = "idle";
+  const queue = createSubtitleSaveQueue({
+    clock: {
+      setTimeout: (run, ms) => { const timer = { at: now + ms, run }; timers.push(timer); return timer; },
+      clearTimeout: (timer) => { timers = timers.filter((other) => other !== timer); },
+    },
+    transport: async (request, { keepalive }) => {
+      const body = JSON.parse(subtitleSaveBody(request)) as Json;
+      sent.push({ at: now, body, keepalive });
+      const answer = reply(body, sent.length);
+      if (answer === "no net") throw new TypeError("Failed to fetch");
+      return answer;
+    },
+    onStatus: (next) => { status = next; },
+    onSaved: ({ state }, _saved, additions) => { saves.push({ words: state.captions[0]!.text, additions }); },
+  });
+  const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };
+  return {
+    queue, sent, saves, status: () => status,
+    push(text: string, additions?: WebDraftAdditions) {
+      queue.push({
+        baseJobId: "job", expectedRevision: null, originalCaptions: [], state: { ...WORDS, captions: [{ ...WORDS.captions[0]!, text }] },
+        ...(additions ? { additions: () => additions } : {}),
+      });
+    },
+    async wait(ms: number) {
+      const end = now + ms;
+      await settle();
+      for (;;) {
+        const next = timers.filter(({ at }) => at <= end).sort((left, right) => left.at - right.at)[0];
+        if (!next) break;
+        now = next.at;
+        timers = timers.filter((timer) => timer !== next);
+        next.run();
+        await settle();
+      }
+      now = end;
+    },
+  };
+}
+const yes = (revision: number) => ({ status: 200, body: { ok: true, revision, webOnly: true } });
+const withPicture = (name: string): WebDraftAdditions => ({ windows: [{ index: 1, edit: { src: `/api/stocks/${name}.mp4`, replacementKind: "stock" } }] });
+const said = (sent: Array<{ body: Json }>) => sent.map(({ body }) => [
+  (body.captions as Array<{ text: string }>)[0]!.text, ...("windows" in body ? ["windows"] : []), ...("overlays" in body ? ["overlays"] : []),
+].join(" + "));
+
+const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
+  {
+    name: "a save without pictures is byte for byte what it always was",
+    async run() {
+      assert.equal(subtitleSaveBody({ baseJobId: "job", expectedRevision: 4, state: { ...WORDS, pictures: pictures([[1, STOCK("new")]]) } }), JSON.stringify({
+        baseJobId: "job", expectedRevision: 4, captions: WORDS.captions, captionOverrides: {}, subtitleConfig: WORDS.cfg, cardLen: "sentence", tailHoldMs: 0,
+      }));
+    },
+  },
+  {
+    name: "pictures switched off on the server: the words go once more without them, and it is not called saved",
+    async run() {
+      const q = queueWith((body, turn) => ("windows" in body ? { status: 503, body: { error: "disabled" } } : yes(turn)));
+      q.push("typed", { ...withPicture("new"), overlays: { backgroundMusic: null } });
+      await q.wait(1_000);
+      assert.deepEqual(said(q.sent), ["typed + windows + overlays", "typed + overlays"], "at once, and the overlays with it");
+      assert.deepEqual(q.saves.map(({ additions }) => additions), [{ overlays: { backgroundMusic: null } }], "it says what was saved");
+      assert.equal(q.status(), "error", "the pictures are not saved");
+      q.push("typed on", withPicture("new"));
+      await q.wait(60_000);
+      assert.deepEqual(said(q.sent).slice(2), ["typed on"], "and they are not offered again");
+      assert.equal(q.status(), "error");
+      assert.equal(q.queue.isOff(), false, "words are still saved");
+      q.push("no pictures any more", { windows: [] });
+      await q.wait(1_000);
+      assert.deepEqual([said(q.sent).at(-1), q.status()], ["no pictures any more", "saved"], "nothing is held back any more");
+    },
+  },
+  {
+    name: "all saving switched off",
+    async run() {
+      const q = queueWith(() => ({ status: 503, body: { error: "disabled" } }));
+      q.push("typed", withPicture("new"));
+      await q.wait(60_000);
+      assert.deepEqual([said(q.sent), q.status(), q.queue.isOff()], [["typed + windows", "typed"], "idle", true]);
+    },
+  },
+  {
+    name: "one picture is refused: the words are saved, the same pictures are not sent again, others are",
+    async run() {
+      const q = queueWith((body, turn) => (JSON.stringify(body).includes("bad") ? { status: 400, body: { error: "invalid_window_media" } } : yes(turn)));
+      q.push("typed", withPicture("bad"));
+      await q.wait(1_000);
+      q.push("typed on", withPicture("bad"));
+      await q.wait(1_000);
+      assert.deepEqual([said(q.sent), q.status()], [["typed + windows", "typed", "typed on"], "error"]);
+      q.push("typed on", withPicture("good"));
+      await q.wait(1_000);
+      assert.deepEqual([said(q.sent).slice(3), q.status()], [["typed on + windows"], "saved"]);
+    },
+  },
+  {
+    name: "a headline is refused: the pictures are saved all the same; a draft that is too large: the words alone",
+    async run() {
+      const q = queueWith((body, turn) => ("overlays" in body ? { status: 400, body: { error: "invalid_overlays" } } : yes(turn)));
+      q.push("typed", { ...withPicture("new"), overlays: { headlineHook: null } });
+      await q.wait(1_000);
+      assert.deepEqual([said(q.sent), q.status()], [["typed + windows + overlays", "typed + windows"], "error"]);
+      const large = queueWith((body, turn) => ("windows" in body || "overlays" in body ? { status: 413, body: { error: "draft_too_large" } } : yes(turn)));
+      large.push("typed", { ...withPicture("new"), overlays: { headlineHook: null } });
+      await large.wait(1_000);
+      assert.deepEqual([said(large.sent), large.status()], [["typed + windows + overlays", "typed"], "error"]);
+    },
+  },
+  {
+    name: "the words are what is refused: it stops, and the pictures are not blamed for it",
+    async run() {
+      const q = queueWith((body, turn) => (JSON.stringify(body).includes("wrong") ? { status: 400, body: { error: "invalid_draft" } } : yes(turn)));
+      q.push("wrong", withPicture("new"));
+      await q.wait(60_000);
+      assert.deepEqual([said(q.sent), q.status()], [["wrong + windows", "wrong"], "error"]);
+      q.push("right", withPicture("new"));
+      await q.wait(1_000);
+      assert.deepEqual([said(q.sent).slice(2), q.status()], [["right + windows"], "saved"]);
+    },
+  },
+  {
+    name: "the server breaks on the pictures: the words are saved next, the pictures are tried again later",
+    async run() {
+      let broken = true;
+      const q = queueWith((body, turn) => ("windows" in body && broken ? { status: 500, body: { error: "unknown" } } : yes(turn)));
+      q.push("typed", withPicture("new"));
+      await q.wait(4_500);
+      assert.deepEqual([said(q.sent), q.saves.length, q.status()], [["typed + windows", "typed"], 1, "error"], "within five seconds");
+      await q.wait(12_000);
+      assert.deepEqual(said(q.sent).slice(2, 3), ["typed + windows"], "once more by itself");
+      broken = false;
+      await q.wait(60_000);
+      assert.deepEqual([said(q.sent).at(-1), q.status()], ["typed + windows", "saved"]);
+    },
+  },
+  {
+    name: "no net is not the fault of a picture",
+    async run() {
+      let net = false;
+      const q = queueWith((_body, turn) => (net ? yes(turn) : "no net"));
+      q.push("typed", withPicture("new"));
+      await q.wait(20_000);
+      net = true;
+      q.queue.wake();
+      await q.wait(0);
+      assert.deepEqual([said(q.sent).at(-1), q.status()], ["typed + windows", "saved"]);
+    },
+  },
+  {
+    name: "the page closes: pictures that do not fit into the last request leave the words in it",
+    async run() {
+      const q = queueWith((_body, turn) => yes(turn));
+      q.push("typed", { windows: Array.from({ length: 900 }, (_, index) => ({ index, edit: { src: `/api/stocks/${"x".repeat(40)}${index}.mp4` } })) });
+      q.queue.pageHide();
+      assert.deepEqual([said(q.sent), q.sent[0]!.keepalive], [["typed"], true]);
+      const small = queueWith((_body, turn) => yes(turn));
+      small.push("typed", withPicture("new"));
+      small.queue.pageHide();
+      assert.deepEqual(said(small.sent), ["typed + windows"]);
+    },
+  },
+  {
+    name: "two versions of the pictures become one, and what is lost comes back",
+    run() {
+      const base = pictures([[1, STOCK("base")], [2, { fit: "contain" }]]);
+      const mine = pictures([[1, { ...STOCK("mine"), label: "Mine" }], [2, { fit: "contain" }], [3, { ...STOCK("three"), label: "Three" }], [4, { transition: "fade" }]]);
+      const theirs = pictures([[1, { ...STOCK("theirs"), enabled: false }], [4, { fit: "contain" }], [5, STOCK("five")]]);
+      const { merged, lost } = mergePictures(base, mine, theirs);
+      assert.deepEqual([...merged.windows].sort(([left], [right]) => left - right), [
+        [1, { ...STOCK("theirs"), enabled: false }], [3, { ...STOCK("three"), label: "Three" }], [4, { transition: "fade", fit: "contain" }], [5, STOCK("five")],
+      ], "what one of them changed is in it; what both changed is theirs; what they took away is gone");
+      assert.deepEqual(lost, { windows: [[1, { picture: { ...STOCK("mine"), label: "Mine" } }]], overlays: {} });
+      assert.deepEqual(applyPicturesPatch(merged, lost!).windows.get(1), { ...STOCK("mine"), label: "Mine", enabled: false }, "put back");
+      assert.equal(mergePictures(base, base, theirs).lost, null);
+      const arrived = mergePictures(base, mine, pictures([[1, STOCK("base")], [2, { fit: "contain" }], [6, STOCK("import")]]), { mineWins: true });
+      assert.deepEqual([[...arrived.merged.windows.keys()].sort(), arrived.lost], [[1, 2, 3, 4, 6], null], "an import that arrives takes nothing away");
+      assert.equal(arrived.merged.windows.get(1)!.label, "Mine");
+      assert.deepEqual(mergePictures(base, pictures([[2, { fit: "contain" }]]), base).merged.windows.get(1), undefined, "what I took away stays away");
+    },
+  },
+  {
+    name: "times that do not follow one another any more are all theirs",
+    run() {
+      const spans = ({ windows }: DraftPictures) => [0, 1, 2].map((index) => [windows.get(index)?.startSec ?? index * 4, windows.get(index)?.endSec ?? index * 4 + 4] as const);
+      const fits = (all: DraftPictures) => spans(all).every(([start, end], index, list) => end > start && (list[index + 1]?.[0] ?? end) === end);
+      const mine = pictures([[1, { endSec: 5, transition: "fade" }], [2, { startSec: 5 }]]);
+      const same = mergePictures(pictures([]), mine, pictures([[1, { endSec: 7 }], [2, { startSec: 7 }]]), { fits });
+      const beside = mergePictures(pictures([]), mine, pictures([[0, { endSec: 6 }], [1, { startSec: 6 }]]), { fits });
+      const free = mergePictures(pictures([]), mine, pictures([[0, { endSec: 3 }], [1, { startSec: 3 }]]), { fits });
+      const lost = { windows: [[1, { endSec: { endSec: 5 } }], [2, { startSec: { startSec: 5 } }]], overlays: {} };
+      assert.deepEqual([spans(same.merged), same.lost], [[[0, 4], [4, 7], [7, 12]], lost], "the same joint");
+      assert.deepEqual([spans(beside.merged), beside.lost], [[[0, 6], [6, 8], [8, 12]], lost], "the one beside it, moved past mine");
+      assert.deepEqual([spans(free.merged), free.lost], [[[0, 3], [3, 5], [5, 12]], null], "the one beside it, and there is room");
+      assert.equal(beside.merged.windows.get(1)!.transition, "fade", "only the times");
+    },
+  },
+  {
+    name: "headline, logo and music of an agent's draft, and when that draft begins or ends",
+    run() {
+      const agent = { ...NO_OVERLAYS, headlineHook: AGENT_HEADLINE, backgroundMusic: MUSIC("agent.mp3") };
+      const mine = { ...agent, backgroundMusic: MUSIC("mine.mp3") };
+      const newer = { ...agent, headlineHook: { ...AGENT_HEADLINE, headline: "Newer" } };
+      const { merged, lost } = mergePictures(pictures([], agent), pictures([], mine), pictures([], newer));
+      assert.deepEqual([merged.overlays, lost], [{ ...newer, backgroundMusic: MUSIC("mine.mp3") }, null]);
+      const both = mergePictures(pictures([], agent), pictures([], mine), pictures([], { ...agent, backgroundMusic: null }));
+      assert.deepEqual([both.merged.overlays!.backgroundMusic, both.lost!.overlays], [null, { backgroundMusic: MUSIC("mine.mp3") }]);
+      assert.deepEqual(mergePictures(pictures([]), pictures([]), pictures([], agent)).merged.overlays, agent, "it begins");
+      assert.equal(mergePictures(pictures([], agent), pictures([], mine), pictures([])).merged.overlays, null, "it ends");
+    },
+  },
+  {
+    name: "what a save names of the pictures",
+    run() {
+      const there = pictures([[1, STOCK("there")], [2, STOCK("two")]]);
+      const now = pictures([[2, STOCK("two")], [3, { src: "/api/stocks/first.mp4", stillImage: true, original: true, enabled: true, fit: "contain" }]]);
+      const two = { src: "/api/stocks/two.mp4", keyword: "two", clipDuration: 9, replacementKind: "stock" };
+      const first = { replacementKind: "original", enabled: true, fit: "contain" };
+      assert.deepEqual(draftAdditions(there, now), { windows: [{ index: 1, edit: null }, { index: 2, edit: two }, { index: 3, edit: first }] }, "the whole own draft");
+      assert.equal(draftAdditions(pictures([]), pictures([])), undefined, "nothing to say");
+      const agent = { ...NO_OVERLAYS, headlineHook: AGENT_HEADLINE };
+      assert.deepEqual(draftAdditions({ ...there, overlays: agent }, { ...now, overlays: { ...agent, headlineHook: null, backgroundMusic: MUSIC("mine.mp3") } }), {
+        windows: [{ index: 1, edit: null }, { index: 3, edit: first }], overlays: { headlineHook: null, backgroundMusic: MUSIC("mine.mp3") },
+      }, "of an agent's draft only what changed");
+      assert.deepEqual(draftAdditions({ ...there, overlays: agent }, { ...there, overlays: agent }), { windows: [] });
+    },
+  },
+  {
+    name: "what is known to be on the server after a save, and what still counts as not saved",
+    run() {
+      const there = pictures([[1, STOCK("there")]]);
+      const now = pictures([[2, STOCK("two")]]);
+      const agent = { ...NO_OVERLAYS, headlineHook: AGENT_HEADLINE };
+      const own = draftAdditions(there, now)!;
+      assert.deepEqual(savedPictures(there, now, own, true), now);
+      assert.deepEqual(savedPictures(there, now, undefined, true), there, "the pictures stayed behind: they are not on the server");
+      const mine = { ...now, overlays: { ...agent, headlineHook: null } };
+      assert.deepEqual(savedPictures({ ...there, overlays: agent }, mine, draftAdditions({ ...there, overlays: agent }, mine), false), mine);
+      assert.deepEqual(savedPictures({ ...there, overlays: agent }, mine, { windows: own.windows }, false), { ...now, overlays: agent }, "the headline stayed behind");
+      assert.equal(hasUnsavedSubtitleChanges({ ...WORDS, pictures: now }, { ...WORDS, pictures: there }), true);
+      assert.equal(hasUnsavedSubtitleChanges({ ...WORDS, pictures: now }, { ...WORDS, pictures: now }), false);
+      assert.equal(hasUnsavedSubtitleChanges({ ...WORDS, pictures: now }, WORDS), true, "nothing of them is on the server yet");
+      assert.equal(hasUnsavedSubtitleChanges(WORDS, { ...WORDS, pictures: there }), false, "without the option nobody asks");
+    },
+  },
+  {
+    name: "the browser's copy holds the pictures, and never at the cost of the words",
+    run() {
+      const kept = new Map<string, string>();
+      const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) };
+      const scope = (jobId: string) => ({ accountId: "a", projectId: "p", jobId });
+      const patch = picturesDiff(pictures([]), pictures([[1, STOCK("new")]]))!;
+      const read = () => readSubtitleDraft(storage, scope("one"));
+      assert.equal(writeSubtitleDraft(storage, scope("one"), { ...WORDS, unsavedPictures: patch, onlyPictures: true }, 5), true);
+      assert.deepEqual([read()?.unsavedPictures, read()?.onlyPictures, read()?.captions], [patch, true, WORDS.captions]);
+      assert.deepEqual(rekeySubtitleDraft(storage, { accountId: "a", projectId: "p" }, "one", "two")?.unsavedPictures, patch, "it moves with the clip");
+      assert.deepEqual(readSubtitleDraft(storage, scope("two"))?.unsavedPictures, patch);
+      const huge = picturesDiff(pictures([]), pictures(Array.from({ length: 1_400 }, (_, index): [number, WindowEdit] => [index, STOCK("x".repeat(100))])))!;
+      assert.equal(writeSubtitleDraft(storage, scope("one"), { ...WORDS, unsavedPictures: huge }, 5), true);
+      assert.deepEqual([read()?.unsavedPictures, read()?.captions], [undefined, WORDS.captions], "too much: the words alone");
+      const [key, text] = [...kept].find(([name]) => name.endsWith("one"))!;
+      const spoil = (more: Json) => kept.set(key, JSON.stringify({ ...JSON.parse(text) as Json, ...more }));
+      for (const windows of [[[1, { picture: { src: 5 } }]], [[-1, {}]], [[1, { other: {} }]], "none"]) {
+        spoil({ unsavedPictures: { windows, overlays: {} } });
+        assert.deepEqual([read()?.unsavedPictures, read()?.captions], [undefined, WORDS.captions], "pictures nobody can read");
+        spoil({ unsavedPictures: { windows, overlays: {} }, onlyPictures: true });
+        assert.equal(read(), null, "and nothing else in it");
+      }
+      writeSubtitleDraft(storage, scope("one"), WORDS, 5);
+      assert.equal(kept.get(key), JSON.stringify({ version: 1, jobId: "one", savedAt: 5, ...WORDS }), "words alone are kept as ever");
+    },
+  },
+];
+
+type ClipPageCheck = { name: string; seed: Seed; run: (clip: Clip) => Promise<void>; savePictures?: true };
+const CLIP_PAGE: ClipPageCheck[] = [
   {
     name: "a plain clip opens, and nothing is exported by itself",
     seed: plainSeed({}, { autoExportAfterPreview: true, logoOverlay: LOGO }),
@@ -1440,39 +1745,98 @@ function pretend(seed: Seed, firstStep: string) {
     }
     const bgVideos = output.preview.config.bgVideos.map((item, index) => {
       const edit = (asked.windowEdits as Json[]).find((change) => change.index === index);
-      return edit?.src ? { ...item, src: edit.src } : item;
+      const { index: _index, src, replacementKind: _kind, imageJobId: _made, enabled, ...beside } = edit ?? {};
+      return { ...item, ...(src ? { src, keyword: undefined, stillImage: undefined } : {}), ...(enabled === undefined ? {} : { brollEnabled: enabled }), ...beside };
     });
+    // The draft was changed under it: it would not fit the new film.
+    if (open.pendingEdit && open.revision !== job.atRevision) {
+      Object.assign(job, { status: "failed", errorMessage: null });
+      return;
+    }
     Object.assign(job, {
       status: "done", progress: 100, mediaState: source.mediaState,
       output: { version: 2, videoUrl: `/renders/${job.id}.mp4`, preview: { ...output.preview, config: { ...output.preview.config, bgVideos } } },
     });
     open.activeJobId = job.id;
-    if (open.pendingEdit) { open.pendingEdit.baseJobId = job.id; open.revision += 1; }
+    if (open.pendingEdit) {
+      const { draft } = open.pendingEdit;
+      // What was put in waits no longer.
+      Object.assign(draft, withWindows(draft, (asked.windowEdits as Json[]).map(({ index }) => ({ index: Number(index), edit: null }))));
+      open.pendingEdit.baseJobId = job.id;
+      open.revision += 1;
+    }
+  };
+  /** The pictures of the first render. */
+  const firstPictures = () => {
+    const first = server.jobs["preview-1"]?.output as { preview: { config: { bgVideos: Json[] } } } | undefined;
+    return (first?.preview.config.bgVideos ?? []).map(({ src, stillImage }, index) => (
+      { index, src: server.filesGone?.includes(String(src)) ? null : String(src), stillImage: stillImage === true }));
+  };
+  /** The changes of pictures as the server gives them back. Windows that were not sent stay. */
+  const withWindows = (draft: Json | undefined, sent: Array<{ index: number; edit: Json | null }>) => {
+    const others = (list: unknown) => ((list ?? []) as Json[]).filter((item) => !sent.some(({ index }) => index === item.index));
+    const [windowEdits, windowMedia] = [others(draft?.windowEdits), others(draft?.windowMedia)];
+    for (const { index, edit } of sent) {
+      if (!edit) continue;
+      const { replacementKind: kind, ...fields } = edit;
+      const isFirst = kind === "original";
+      windowEdits.push({
+        index, ...(isFirst || kind === "ai" ? { enabled: true } : {}), ...fields, ...(isFirst ? { src: firstPictures()[index]!.src } : kind ? { replacementKind: kind } : {}),
+      });
+      windowMedia.push({ index, status: "ready", ...(isFirst ? { original: true } : {}) });
+    }
+    const inOrder = (left: Json, right: Json) => Number(left.index) - Number(right.index);
+    return { windowEdits: windowEdits.sort(inOrder), windowMedia: windowMedia.sort(inOrder) };
   };
   const answer = async (method: string, path: string, body: Json): Promise<[status: number, body: unknown]> => {
     if (server.failReads && method === "GET" && /^\/api\/(editor-projects|videos\/jobs)\//.test(path)) return [500, { error: "unknown" }];
-    const [, projectId, part] = /^\/api\/editor-projects\/([^/?]+)(\/subtitle-draft)?$/.exec(path) ?? [];
+    const [, projectId, part] = /^\/api\/editor-projects\/([^/?]+)(\/subtitle-draft|\/pending-edit)?$/.exec(path) ?? [];
     if (projectId) {
       const open = server.projects[projectId];
       if (!open) return [404, { error: "not_found" }];
-      if (part && method === "PUT") {
-        if (server.failSaves) return [500, { error: "unknown" }];
+      if (part === "/subtitle-draft" && method === "PUT") {
+        const windows = body.windows as Array<{ index: number; edit: Json | null }> | undefined;
+        const overlays = body.overlays as Json | undefined;
+        if (server.failSaves === "no net") throw new TypeError("Failed to fetch");
+        if (server.failSaves === true || (server.failSaves === "pictures" && windows?.length)) return [500, { error: "unknown" }];
+        if (windows && server.refusesPictures) return [server.refusesPictures.status, server.refusesPictures.body];
         if (body.baseJobId !== open.activeJobId) return [409, { error: "base_changed" }];
         const live = open.pendingEdit?.baseJobId === open.activeJobId ? open.pendingEdit : null;
         if (open.pendingEdit && !live && !open.pendingEdit.draft.webOnly) return [409, { error: "draft_elsewhere" }];
-        if (live && body.expectedRevision !== open.revision) return [409, { error: "stale_revision" }];
         const { captions, captionOverrides, subtitleConfig, cardLen, tailHoldMs } = body;
         const source = server.jobs[String(body.baseJobId)]!.output as { preview: Json };
-        open.pendingEdit = {
-          baseJobId: String(body.baseJobId),
-          draft: {
-            ...(live?.draft ?? { webOnly: true, originalCaptions: source.preview.captions }),
-            captions, captionOverrides, subtitleConfig, cardLen, tailHoldMs,
-          },
+        const draft: Json = {
+          ...(live?.draft ?? { webOnly: true, originalCaptions: source.preview.captions }),
+          captions, captionOverrides, subtitleConfig, cardLen, tailHoldMs, ...(windows ? withWindows(live?.draft, windows) : {}),
         };
+        if (overlays && !draft.webOnly) {
+          for (const [name, value] of Object.entries(overlays)) { if (value === null) delete draft[name]; else draft[name] = value; }
+        }
+        // What the person changed is not the agent's any more.
+        const theirs = draft.agentChanges as { windows: number[]; text: unknown[]; other: string[] } | undefined;
+        if (theirs) {
+          const names: Record<string, string> = { headlineHook: "headline", backgroundMusic: "music" };
+          draft.agentChanges = {
+            ...theirs, windows: theirs.windows.filter((index) => !windows?.some((sent) => sent.index === index)),
+            other: theirs.other.filter((name) => !Object.keys(overlays ?? {}).some((sent) => names[sent] === name)),
+          };
+        }
+        const said = { webOnly: draft.webOnly === true, ...((windows || overlays) && theirs ? { agentChanges: draft.agentChanges } : {}) };
+        // Sent once more word for word, as after an answer that got lost.
+        const stored = (live?.draft.windowEdits as Json[] | undefined ?? []).every((edit) => windows?.some((sent) => sent.index === edit.index));
+        const known = live !== null && body.expectedRevision === open.revision;
+        const same = live !== null && JSON.stringify(live.draft) === JSON.stringify(draft);
+        if (windows && same && (known || (draft.webOnly && stored))) return [200, { ok: true, revision: open.revision, ...said }];
+        const making = Object.values(server.jobs).some((job) => (
+          job.projectId === projectId && ["queued", "processing"].includes(job.status) && (job.asked as Json | undefined)?.mode === "broll-rerender"));
+        if (making) return [409, { error: "render_in_flight" }];
+        if (live && !known) return [409, { error: "stale_revision" }];
+        open.pendingEdit = { baseJobId: String(body.baseJobId), draft };
         open.revision += 1;
-        return [200, { ok: true, revision: open.revision, webOnly: open.pendingEdit.draft.webOnly === true }];
+        if (server.failSaves === "answers") throw new TypeError("Failed to fetch");
+        return [200, { ok: true, revision: open.revision, ...said }];
       }
+      if (part === "/pending-edit" && method === "GET") return [200, { revision: open.revision, firstPictures: firstPictures() }];
       if (method === "GET") return [200, { project: shown(open) }];
       if (method === "PATCH") {
         if (body.draft) Object.assign(open, { draft: body.draft, draftRevision: body.draftRevision });
@@ -1600,7 +1964,8 @@ const ENTRY = `
   window.__clip.toasts = () => toast.getHistory().map((item) => String(item.title));
   const ran = () => { window.__clip.ran += 1; };
   function ClipPage({ projectId }) {
-    const session = useClipSession({ projectId, forClip: true });
+    const savePictures = location.search === "?save-pictures";
+    const session = useClipSession({ projectId, forClip: true, ...(savePictures ? { savePictures } : {}) });
     window.__clip.session = session;
     const { statuses } = window.__clip;
     if (statuses.at(-1) !== session.status) statuses.push(session.status);
@@ -1676,8 +2041,8 @@ async function open(browser: Browser, address: string, seed: Seed, firstStep: st
   return { context, page, errors };
 }
 
-async function checkClipPage(browser: Browser, origin: string, { seed, run }: (typeof CLIP_PAGE)[number]) {
-  const { context, page, errors } = await open(browser, `${origin}/clip-page#clip`, seed, "open");
+async function checkClipPage(browser: Browser, origin: string, { seed, run, savePictures }: ClipPageCheck) {
+  const { context, page, errors } = await open(browser, `${origin}/clip-page${savePictures ? "?save-pictures" : ""}#clip`, seed, "open");
   try {
     await run(new Clip(page));
     const { problems, toasts } = await page.evaluate(() => ({ problems: window.__clip.problems, toasts: window.__clip.toasts() }));
@@ -1744,6 +2109,20 @@ async function checkGiven(browser: Browser, origin: string, { id, lastOpened, se
 }
 
 async function main() {
+  let failed = 0;
+  for (const { name, run } of process.argv.some((word) => word.startsWith("--clip=")) ? [] : PLAIN) {
+    try {
+      await run();
+      console.log(`ok: ${name}`);
+    } catch (error) {
+      failed += 1;
+      console.error(`FAILED: ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (failed || process.argv.includes("--plain")) {
+    process.exitCode = failed ? 1 : 0;
+    return;
+  }
   const script = await bundle();
   // Films never arrive and never fail, so no player says that the clip is gone.
   const server = createServer((request, response) => {
@@ -1762,7 +2141,6 @@ async function main() {
       ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : await puppeteer.executablePath()),
     headless: true, args: ["--no-sandbox"],
   });
-  let failed = 0;
   try {
     const only = process.argv.find((word) => word.startsWith("--clip="))?.slice(7);
     const clipPages = CLIP_PAGE.filter(({ name }) => !only || name.includes(only));

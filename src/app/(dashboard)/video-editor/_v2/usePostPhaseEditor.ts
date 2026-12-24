@@ -166,6 +166,8 @@ export type WindowEdit = {
   fit?: BrollFit;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
+  /** `src` is the picture the clip was first made with. The draft takes it from the server's own record. */
+  original?: true;
 };
 
 export type PendingBrollIntent = "export" | "new-project";

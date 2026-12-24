@@ -1,3 +1,4 @@
+import type { WebDraftAdditions } from "./clip-session-types";
 import type { SubtitleDraftState } from "./subtitle-draft-storage";
 import type { V2Caption } from "./subtitle-style";
 
@@ -9,6 +10,10 @@ import type { V2Caption } from "./subtitle-style";
  * One request at a time, and only the latest state matters. The browser's own copy stays the
  * safety net for whatever this queue has not saved, so it may drop work but must never report a
  * state as saved that is not.
+ *
+ * Where pictures are saved too (`savePictures`), a request carries them beside the words
+ * (`additions`). The words never wait for them: what the server refuses of the pictures is left out
+ * of the next request, and the status stays "error" for as long as something is left out.
  */
 
 export const SUBTITLE_SAVE_DELAY_MS = 1_000;
@@ -23,13 +28,19 @@ export type SubtitleSaveRequest = {
   baseJobId: string;
   expectedRevision: number | null;
   state: SubtitleDraftState;
+  /** Absent: the words only. */
+  additions?: WebDraftAdditions;
 };
 export type SubtitleSaveConflict = "stale_revision" | "draft_elsewhere";
-export type SubtitleSaved = { revision: number; webOnly: boolean };
-export type SubtitleSaveItem = SubtitleSaveRequest & {
+/** `agentChanges`: what the server says is still the agent's, as it came. Absent: it said nothing. */
+export type SubtitleSaved = { revision: number; webOnly: boolean; agentChanges?: unknown };
+export type SubtitleSaveItem = Omit<SubtitleSaveRequest, "additions"> & {
   /** What the card-length control regroups from. Not sent: the server has the render's own. */
   originalCaptions: V2Caption[];
-  onSaved?: (saved: SubtitleSaved) => void;
+  /** Asked when the request goes out, so that it is measured against what is on the server by then. */
+  additions?: () => WebDraftAdditions | undefined;
+  /** `sent`: what went with the words. Anything else of the pictures is not saved. */
+  onSaved?: (saved: SubtitleSaved, sent: WebDraftAdditions | undefined) => void;
   /** `true` = the editor took it over. Otherwise the owner of the queue falls back to a reload. */
   onConflict?: (error: SubtitleSaveConflict) => boolean | void;
 };
@@ -55,23 +66,28 @@ export function subtitleSaveBody(request: SubtitleSaveRequest): string {
     subtitleConfig: cfg,
     cardLen,
     tailHoldMs,
+    ...request.additions,
   });
 }
 
 type Outcome =
   | ({ kind: "saved" } & SubtitleSaved)
   | { kind: "conflict"; error: SubtitleSaveConflict }
-  /** Worth asking again later. `unsure`: the server may have saved it before the answer got lost. */
-  | { kind: "retry"; unsure: boolean; waiting: boolean }
+  /** Worth asking again later. `unsure`: the server may have saved it before the answer got lost.
+   *  `broke`: it was the server that failed, not the way to it. */
+  | { kind: "retry"; unsure: boolean; waiting: boolean; broke?: true }
   | { kind: "disabled" }
   | { kind: "inactive" }
-  | { kind: "rejected" };
+  | { kind: "rejected"; error: unknown };
 
 function outcomeOf(reply: SubtitleSaveReply): Outcome {
   const body = (reply.body && typeof reply.body === "object" ? reply.body : {}) as Record<string, unknown>;
   if (reply.status >= 200 && reply.status < 300) {
     return typeof body.revision === "number"
-      ? { kind: "saved", revision: body.revision, webOnly: body.webOnly === true }
+      ? {
+          kind: "saved", revision: body.revision, webOnly: body.webOnly === true,
+          ...("agentChanges" in body ? { agentChanges: body.agentChanges } : {}),
+        }
       : { kind: "retry", unsure: true, waiting: false };
   }
   if (body.error === "disabled") return { kind: "disabled" };
@@ -79,8 +95,8 @@ function outcomeOf(reply: SubtitleSaveReply): Outcome {
   if (body.error === "stale_revision" || body.error === "draft_elsewhere") return { kind: "conflict", error: body.error };
   if (body.error === "render_in_flight") return { kind: "retry", unsure: false, waiting: true };
   if (body.error === "base_changed") return { kind: "retry", unsure: false, waiting: false };
-  if (reply.status >= 500) return { kind: "retry", unsure: true, waiting: false };
-  return { kind: "rejected" };
+  if (reply.status >= 500) return { kind: "retry", unsure: true, waiting: false, broke: true };
+  return { kind: "rejected", error: body.error };
 }
 
 const browserClock: SubtitleSaveClock = {
@@ -91,9 +107,9 @@ const browserClock: SubtitleSaveClock = {
 export function createSubtitleSaveQueue(options: {
   transport: SubtitleSaveTransport;
   clock?: SubtitleSaveClock;
-  // For the owner of the queue; not called once it is closed.
-  onStatus?: (status: SubtitleSaveStatus) => void;
-  onSaved?: (item: SubtitleSaveItem, saved: SubtitleSaved) => void;
+  // For the owner of the queue; not called once it is closed. `off`: nothing is saved at all.
+  onStatus?: (status: SubtitleSaveStatus, off: boolean) => void;
+  onSaved?: (item: SubtitleSaveItem, saved: SubtitleSaved, sent: WebDraftAdditions | undefined) => void;
   onConflict?: (error: SubtitleSaveConflict) => void;
 }) {
   const clock = options.clock ?? browserClock;
@@ -113,10 +129,19 @@ export function createSubtitleSaveQueue(options: {
   let conflictRevision: number | null = null;
   /** The render the editor has open (null = not told yet). */
   let openJobId: string | null = null;
-  let lastSaved: { baseJobId: string; revision: number; state: SubtitleDraftState } | null = null;
+  let lastSaved: { baseJobId: string; revision: number; state: SubtitleDraftState; withheld: boolean } | null = null;
   let failing = false;
   let closed = false;
   let status: SubtitleSaveStatus = "idle";
+  let wasOff = false;
+  /** The server takes no pictures. */
+  let picturesOff = false;
+  /** What the server refused, word for word: it is not sent again as it is. */
+  const refused: { windows?: string; overlays?: string } = {};
+  /** The server broke on a save with pictures. Until this timer ends the words go alone. */
+  let wordsAlone: { timer: unknown; tries: number } = { timer: null, tries: 0 };
+  /** The words are saved, but something of the pictures was left out. */
+  let withheld: SubtitleSaveItem | null = null;
   const holders = new Set<unknown>();
   let flushing: Array<() => void> = [];
 
@@ -146,6 +171,61 @@ export function createSubtitleSaveQueue(options: {
     return stopped === "disabled" || stopped === "inactive";
   }
 
+  /** What may go with the words now, and whether something has to stay behind. */
+  function additionsOf(item: SubtitleSaveItem): { sent?: WebDraftAdditions; left: boolean } {
+    const { windows, overlays } = item.additions?.() ?? {};
+    const alone = wordsAlone.timer !== null;
+    const noWindows = alone || picturesOff || JSON.stringify(windows) === refused.windows;
+    const noOverlays = alone || JSON.stringify(overlays) === refused.overlays;
+    const sent = { ...(windows && !noWindows ? { windows } : {}), ...(overlays && !noOverlays ? { overlays } : {}) };
+    return {
+      ...(Object.keys(sent).length > 0 ? { sent } : {}),
+      left: Boolean((noWindows && windows?.length) || (noOverlays && overlays)),
+    };
+  }
+
+  function forgetRefusals() {
+    delete refused.windows;
+    delete refused.overlays;
+  }
+
+  /** False: it was not the pictures. */
+  function leaveOut(sent: WebDraftAdditions | undefined, outcome: Outcome): boolean {
+    if (!sent) return false;
+    if (outcome.kind === "disabled") {
+      if (!sent.windows || picturesOff) return false;
+      picturesOff = true;
+      return true;
+    }
+    if (outcome.kind !== "rejected") return false;
+    const onlyOverlays = outcome.error === "invalid_overlays" && sent.overlays;
+    const onlyWindows = (outcome.error === "invalid_windows" || outcome.error === "invalid_window_media") && sent.windows;
+    if (sent.windows && !onlyOverlays) refused.windows = JSON.stringify(sent.windows);
+    if (sent.overlays && !onlyWindows) refused.overlays = JSON.stringify(sent.overlays);
+    return true;
+  }
+
+  function endWordsAlone() {
+    if (wordsAlone.timer !== null) clock.clearTimeout(wordsAlone.timer);
+    wordsAlone = { timer: null, tries: 0 };
+  }
+
+  function sendWordsAlone() {
+    if (wordsAlone.timer !== null) return;
+    const tries = wordsAlone.tries + 1;
+    const ms = SUBTITLE_SAVE_RETRY_MS[Math.min(tries, SUBTITLE_SAVE_RETRY_MS.length - 1)]!;
+    const timer = clock.setTimeout(() => {
+      wordsAlone = { timer: null, tries };
+      // Newer words that wait carry the pictures by themselves.
+      if (withheld && !pending && !unanswered && !sending) {
+        pending = withheld;
+        due = true;
+      }
+      pump();
+    }, ms);
+    wordsAlone = { timer, tries };
+  }
+
   function endFlushes() {
     const waiting = flushing;
     flushing = [];
@@ -159,13 +239,15 @@ export function createSubtitleSaveQueue(options: {
 
   function update() {
     const unsaved = Boolean(pending || unanswered || sending);
-    const next: SubtitleSaveStatus = isOff() ? "idle"
-      : stopped || failing ? "error"
+    const off = isOff();
+    const next: SubtitleSaveStatus = off ? "idle"
+      : stopped || failing || withheld ? "error"
         : unsaved ? "saving"
           : lastSaved ? "saved" : "idle";
-    if (next !== status) {
+    if (next !== status || off !== wasOff) {
       status = next;
-      if (!closed) options.onStatus?.(next);
+      wasOff = off;
+      if (!closed) options.onStatus?.(next, off);
     }
     if (!sending && (stopped || holders.size > 0 || !unsaved)) endFlushes();
   }
@@ -185,7 +267,8 @@ export function createSubtitleSaveQueue(options: {
 
   async function send(item: SubtitleSaveItem, expectedRevision: number | null) {
     const { baseJobId, state } = item;
-    const outcome = await options.transport({ baseJobId, expectedRevision, state }, { keepalive: false })
+    const { sent, left } = additionsOf(item);
+    const outcome = await options.transport({ baseJobId, expectedRevision, state, ...(sent ? { additions: sent } : {}) }, { keepalive: false })
       .then(outcomeOf, (): Outcome => ({ kind: "retry", unsure: true, waiting: false }));
     sending = null;
     if (openJobId !== null && baseJobId !== openJobId) {
@@ -193,13 +276,19 @@ export function createSubtitleSaveQueue(options: {
       pump();
       return;
     }
-    if (outcome.kind === "saved") {
+    if (leaveOut(sent, outcome)) {
+      // The words do not wait for the pictures: once more at once, without what was refused.
+      pending ??= item;
+      due = true;
+    } else if (outcome.kind === "saved") {
       retries = 0;
       failing = false;
-      lastSaved = { baseJobId, revision: outcome.revision, state };
-      const saved = { revision: outcome.revision, webOnly: outcome.webOnly };
-      item.onSaved?.(saved);
-      if (!closed) options.onSaved?.(item, saved);
+      lastSaved = { baseJobId, revision: outcome.revision, state, withheld: left };
+      withheld = left ? item : null;
+      if (sent) endWordsAlone();
+      const { kind: _saved, ...saved } = outcome;
+      item.onSaved?.(saved, sent);
+      if (!closed) options.onSaved?.(item, saved, sent);
       // Text typed while a retry was waiting has had its pause already.
       if (pending && timer === null) due = true;
     } else if (outcome.kind === "conflict") {
@@ -214,11 +303,14 @@ export function createSubtitleSaveQueue(options: {
       if (outcome.unsure) unanswered = item;
       else pending ??= item;
       failing = !outcome.waiting;
+      if (outcome.broke && (sent?.windows?.length || sent?.overlays)) sendWordsAlone();
       if (closed) { pending = null; unanswered = null; }
       else scheduleRetry();
       // An export must not wait for a server that is down.
       endFlushes();
     } else if (outcome.kind === "rejected") {
+      // The words themselves are refused, so nobody knows whether the pictures would be.
+      forgetRefusals();
       if (!pending) {
         pending = item;
         stopped = "refused";
@@ -238,6 +330,11 @@ export function createSubtitleSaveQueue(options: {
     openJobId = baseJobId;
     if (unanswered?.baseJobId !== baseJobId) unanswered = null;
     if (pending?.baseJobId !== baseJobId) pending = null;
+    if (withheld?.baseJobId !== baseJobId) {
+      withheld = null;
+      forgetRefusals();
+      endWordsAlone();
+    }
     if (!pending && !unanswered) {
       if (stopped !== "disabled") stopped = null;
       retries = 0;
@@ -272,6 +369,7 @@ export function createSubtitleSaveQueue(options: {
    *  state may have reached the server. */
   function drop(current?: SubtitleSaveItem) {
     pending = null;
+    withheld = null;
     if (stopped === "conflict" || stopped === "refused") stopped = null;
     if (sending || unanswered) {
       if (current) push(current);
@@ -307,7 +405,7 @@ export function createSubtitleSaveQueue(options: {
   async function ownSaveAfter(
     baseJobId: string,
     revision: number | null,
-  ): Promise<{ revision: number; state: SubtitleDraftState } | null> {
+  ): Promise<{ revision: number; state: SubtitleDraftState; withheld: boolean } | null> {
     await flush(SUBTITLE_SAVE_ANSWER_MS);
     if (unanswered) await flush(SUBTITLE_SAVE_ANSWER_MS);
     if (stopped === "conflict" || lastSaved?.baseJobId !== baseJobId || lastSaved.revision <= (revision ?? -1)) return null;
@@ -336,6 +434,7 @@ export function createSubtitleSaveQueue(options: {
   function retry() {
     if (isOff()) return;
     stopped = null;
+    forgetRefusals();
     due = true;
     pump();
   }
@@ -353,8 +452,11 @@ export function createSubtitleSaveQueue(options: {
   function pageHide() {
     const item = pending ?? unanswered ?? sending;
     if (!item || stopped || holders.size > 0) return;
-    const request = { baseJobId: item.baseJobId, expectedRevision: revisionFor(item), state: item.state };
-    if (new TextEncoder().encode(subtitleSaveBody(request)).byteLength >= SUBTITLE_SAVE_KEEPALIVE_MAX_BYTES) return;
+    const words = { baseJobId: item.baseJobId, expectedRevision: revisionFor(item), state: item.state };
+    const { sent } = additionsOf(item);
+    const request = [...(sent ? [{ ...words, additions: sent }] : []), words]
+      .find((body) => new TextEncoder().encode(subtitleSaveBody(body)).byteLength < SUBTITLE_SAVE_KEEPALIVE_MAX_BYTES);
+    if (!request) return;
     void options.transport(request, { keepalive: true }).catch(() => {});
     // A page restored from the back/forward cache cannot tell whether that arrived.
     if (item !== sending) {
@@ -372,5 +474,5 @@ export function createSubtitleSaveQueue(options: {
     closed = false;
   }
 
-  return { openBase, push, drop, flush, ownSaveAfter, pause, resume, wake, retry, retryLater, pageHide, open, close };
+  return { openBase, push, drop, flush, ownSaveAfter, pause, resume, wake, retry, retryLater, pageHide, open, close, isOff };
 }
