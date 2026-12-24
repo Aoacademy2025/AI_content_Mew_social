@@ -135,10 +135,11 @@ export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: 
         <>
           {words}
           {button}
-          {state === "ready" && (
+          {/* Without a date only the last file is left, and the page itself says until when. */}
+          {state === "ready" && keepUntil && (
             <p className="cf-keep">
-              {keepUntil && <KitIcon name="cal" />}
-              <span>{keepUntil && <b>เก็บไว้ให้ถึง {clipDay(keepUntil)}</b>}<span>โหลดเก็บไว้ในเครื่องได้เลย</span></span>
+              <KitIcon name="cal" />
+              <span><b>เก็บไว้ให้ถึง {clipDay(keepUntil)}</b><span>โหลดเก็บไว้ในเครื่องได้เลย</span></span>
             </p>
           )}
           {after}
