@@ -14,7 +14,7 @@ import { trackEvent } from "@/lib/client-telemetry";
 import { isRedrawnPage } from "@/lib/studio-look";
 import { chooseStudioLook } from "@/lib/use-studio-look";
 import { fetchMe, type MeData } from "@/lib/use-me";
-import { slipFor, useActiveClips } from "@/lib/use-active-clips";
+import { slipFor, tabTitleFor, useActiveClips } from "@/lib/use-active-clips";
 import { ClipLamp } from "./clip-lamp";
 import { ClipSlip } from "./clip-slip";
 import { useTabTitle } from "./use-tab-title";
@@ -97,7 +97,7 @@ export function PosterHeader() {
   const clips = useActiveClips();
   const making = clips.making.length > 0;
   const slip = slipFor(clips, waitsFor ? decodeURIComponent(waitsFor) : null);
-  useTabTitle(waitsFor ? null : slip?.kind === "ready" ? "คลิปเสร็จแล้ว" : making ? "กำลังทำคลิป" : null);
+  useTabTitle(waitsFor ? null : tabTitleFor(clips, slip));
 
   // On a phone the row scrolls sideways: bring the present page into view.
   // Again when the words get wider: the font arrives, or a "new" tag appears.

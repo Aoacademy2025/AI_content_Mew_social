@@ -40,7 +40,7 @@ let later = 0;
 /** The question that `later` stands for goes out whatever is being made. */
 let owed = false;
 
-/** The slip that hangs there now. It stays until it is pressed, closed or opened elsewhere, also when newer news comes. */
+/** The slip that hangs there now. It stays until it is pressed, closed, opened elsewhere, or newer news comes. */
 let standing: string | null = null;
 /** Slips of this page load: they are remembered as told, and may still come back after a page that hides them. */
 const mine = new Set<string>();
@@ -167,12 +167,21 @@ export function useActiveClips(): ActiveClips {
   return userId && userId === owner ? clips : NONE;
 }
 
-/** The one slip for this page. `here`: the clip whose waiting page is open, which needs no word about it. */
+/**
+ * The one slip for this page: the newest news that the person has not heard. Of the finished clips only the last one
+ * is news: older ones wait in "คลิปของฉัน" and never come up behind it. Every failure is told, it stands nowhere else.
+ * `here`: the clip whose waiting page is open, which needs no word about it.
+ */
 export function slipFor({ ready, failed }: ActiveClips, here: string | null): Slip | null {
-  const news = [...ready.map((clip) => ({ ...clip, kind: "ready" as const })), ...failed.map((clip) => ({ ...clip, kind: "failed" as const }))]
-    .sort((a, b) => b.at.localeCompare(a.at))
-    .filter(({ jobId, kind }) => jobId !== here && !closed.has(jobId) && !(kind === "ready" && wasClipOpened(jobId)) && (mine.has(jobId) || !wasClipTold(jobId)));
-  return news.find(({ jobId }) => jobId === standing) ?? news[0] ?? null;
+  const news = [...ready.slice(0, 1).map((clip) => ({ ...clip, kind: "ready" as const })), ...failed.map((clip) => ({ ...clip, kind: "failed" as const }))]
+    .sort((a, b) => b.at.localeCompare(a.at));
+  return news.find(({ jobId, kind }) => jobId !== here && !closed.has(jobId) && !(kind === "ready" && wasClipOpened(jobId)) && (mine.has(jobId) || !wasClipTold(jobId))) ?? null;
+}
+
+/** The title of the tab. A clip that was finished before the present one started is old news there. */
+export function tabTitleFor({ making }: ActiveClips, slip: Slip | null): string | null {
+  if (slip?.kind === "ready" && making.every(({ at }) => at < slip.at)) return "คลิปเสร็จแล้ว";
+  return making.length > 0 ? "กำลังทำคลิป" : null;
 }
 
 /** This slip hangs there now, or none. */

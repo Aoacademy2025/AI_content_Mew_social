@@ -7,6 +7,7 @@ import {
   storedVoiceSpeed,
   type CreateTile,
 } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
+import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_v2/estimate";
 import { PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { backgroundMusicTrackFilename, normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { resolveBrandVisualAccessByUserId } from "@/lib/brand-visual-rollout.server";
@@ -49,7 +50,7 @@ import { classifyEntitlement } from "@/lib/entitlements";
 import { requiresFirstClipScript } from "@/lib/first-clip-path";
 import { FIRST_CLIP_AUTOMATIC_BRAND, resolveFirstClipPath } from "@/lib/first-clip-path.server";
 import { GEMINI_VOICES, resolveGeminiVoiceId } from "@/lib/gemini-voices";
-import { normalizeHeadlineHook } from "@/lib/headline-hook";
+import { autoHeadlineHookDurationMs, normalizeHeadlineHook } from "@/lib/headline-hook";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
 import { heroScriptGenerationLimit, SCRIPT_WINDOW_DAYS } from "@/lib/hero-script.server";
 import { isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
@@ -803,9 +804,30 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
   // The number the page shows is the number that goes out. An own clip has no script to count from.
   draft.targetClipCount = countPictures({ aiImages: rights.aiImages, clip, adjust, script: target === "upload" ? "" : script });
   draft.createTile = tileId;
-  // Last: a style always opens on "script".
-  if (target === "upload") draft.mode = "upload";
+  if (target === "upload") {
+    // Last: a style always opens on "script".
+    draft.mode = "upload";
+  } else {
+    // Its own words, not the name of the style: many clips of one style are told apart in every list.
+    draft.projectTitle = createHeadline(script) || draft.projectTitle;
+    shortenHeadline(draft, script);
+  }
   return project;
+}
+
+/** From this length on, the time that a style or the last clip gives the headline stays as it is. */
+const SHORT_CLIP_MS = 30_000;
+
+/**
+ * No subtitles are drawn while the headline stands. Styles are applied before anybody knows how long the clip gets
+ * and count on a minute; on a short clip that would hide the subtitles for half of it.
+ */
+function shortenHeadline(draft: Draft, script: string) {
+  const hook = asObject(draft.headlineHook);
+  const clipMs = estimateScriptPacedDurationSec(script, { ttsSpeed: storedVoiceSpeed(draft.ttsSpeed) }) * 1000;
+  if (!hook || !(clipMs > 0) || clipMs >= SHORT_CLIP_MS) return;
+  const most = autoHeadlineHookDurationMs(clipMs);
+  draft.headlineHook = { ...hook, durationMs: typeof hook.durationMs === "number" ? Math.min(hook.durationMs, most) : most };
 }
 
 // ── Storing it ─────────────────────────────────────────────────────────────
