@@ -13,6 +13,7 @@
 // abuser is bounded to ~ceiling × ฿0.53/min ≈ heavy-normal cost.
 
 import { prisma } from "@/lib/prisma";
+import { withTransientDbRetry } from "@/lib/prisma-transient-retry";
 import { syncMinuteWindow } from "@/lib/minute-limits";
 import { getBalance, getReservedCredits } from "@/lib/credits";
 
@@ -93,9 +94,18 @@ export async function reserveAiAudioMinutes(
 }
 
 /** Give back AI-audio minutes (e.g. a TTS/transcribe call failed after reserve).
- *  Clamps at 0 — never goes negative. */
+ *  Clamps at 0 — never goes negative.
+ *  HERO-215: Run inside `prisma.$transaction` + `withTransientDbRetry` so the raw
+ *  UPDATE joins the FIFO TransactionQueue and rides out transient SQLITE_BUSY
+ *  contention instead of throwing HTTP 500 after a completed TTS generation. */
 export async function refundAiAudioMinutes(userId: string, minutes: number): Promise<void> {
-  await prisma.$executeRaw`UPDATE "User" SET "aiAudioMinutesUsed" = MAX(0, "aiAudioMinutesUsed" - ${minutes}) WHERE "id" = ${userId}`;
+  if (!(minutes > 0)) return;
+  await withTransientDbRetry(
+    () => prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "User" SET "aiAudioMinutesUsed" = MAX(0, "aiAudioMinutesUsed" - ${minutes}) WHERE "id" = ${userId}`;
+    }),
+    { label: "refundAiAudioMinutes" },
+  );
 }
 
 /** Read-only peek of the AI-audio ceiling — for gating BEFORE a TTS/transcribe
@@ -127,10 +137,13 @@ export async function recordAiAudioMinutes(
   opts: { enforce: boolean }
 ): Promise<void> {
   if (!opts.enforce || !(minutes > 0)) return;
-  await prisma.user.update({
-    where: { id: userId },
-    data: { aiAudioMinutesUsed: { increment: minutes } },
-  });
+  await withTransientDbRetry(
+    () => prisma.user.update({
+      where: { id: userId },
+      data: { aiAudioMinutesUsed: { increment: minutes } },
+    }),
+    { label: "recordAiAudioMinutes" },
+  );
 }
 
 // TTS audio length isn't known until AFTER generation, so the route can't reserve

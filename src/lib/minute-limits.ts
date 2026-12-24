@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { withTransientDbRetry } from "@/lib/prisma-transient-retry";
 import { syncSharedUsageCycle } from "@/lib/usage-limits";
 import { minutesPerMonthForPlan } from "@/lib/plan-limits";
 
@@ -84,5 +85,11 @@ export async function reserveMinutes(
 }
 
 export async function refundMinutes(userId: string, minutes: number): Promise<void> {
-  await prisma.$executeRaw`UPDATE "User" SET "minutesUsed" = MAX(0, "minutesUsed" - ${minutes}) WHERE "id" = ${userId}`;
+  if (!(minutes > 0)) return;
+  await withTransientDbRetry(
+    () => prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "User" SET "minutesUsed" = MAX(0, "minutesUsed" - ${minutes}) WHERE "id" = ${userId}`;
+    }),
+    { label: "refundMinutes" },
+  );
 }

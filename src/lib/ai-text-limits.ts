@@ -14,6 +14,7 @@
 // an abuser is bounded to ceiling calls / 30 days.
 
 import { prisma } from "@/lib/prisma";
+import { withTransientDbRetry } from "@/lib/prisma-transient-retry";
 import { syncMinuteWindow } from "@/lib/minute-limits";
 
 const DEFAULT_MULT = 25;
@@ -103,5 +104,10 @@ export async function reserveAiTextCall(
  *  reserveAiTextCall) — this exists for completeness / parity with the audio guard. */
 export async function refundAiTextCalls(userId: string, count: number): Promise<void> {
   if (!(count > 0)) return;
-  await prisma.$executeRaw`UPDATE "User" SET "aiTextCallsUsed" = MAX(0, "aiTextCallsUsed" - ${count}) WHERE "id" = ${userId}`;
+  await withTransientDbRetry(
+    () => prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "User" SET "aiTextCallsUsed" = MAX(0, "aiTextCallsUsed" - ${count}) WHERE "id" = ${userId}`;
+    }),
+    { label: "refundAiTextCalls" },
+  );
 }
