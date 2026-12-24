@@ -50,7 +50,7 @@ function Body() {
   return usePathname() === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
 }
 const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;
-window.__classicOnly = () => renderToString(<DashboardLayout><ClassicDashboard /></DashboardLayout>);`, {
+window.__classicOnly = () => renderToString(<><DashboardLayout><ClassicDashboard /></DashboardLayout>${toaster}</>);`, {
   // A cost line that the rules of this branch cannot make yet can still be looked at.
   "@/lib/create-page": `export * from "./src/lib/create-page"; import * as real from "./src/lib/create-page";
 export const createLine = (input) => ({ ...real.createLine(input), ...(input.data && window.__costLine) });`,
