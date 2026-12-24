@@ -899,8 +899,10 @@ async function main() {
     const before = await jobs();
     const told = (await agentExport(behind)).reply;
     check("an agent's export names the window before anything is rendered", told.code === "import_failed" && told.windowIndex === 2 && await jobs() === before, told);
-    check("the picture itself is refused now", refused(await save(behind.id, { windows: [ai] }), 400, "invalid_window_media"));
-    await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
+    check("the picture itself is refused now, also without its job", refused(await save(behind.id, { windows: [ai] }), 400, "invalid_window_media")
+      && refused(await save(behind.id, { windows: [{ index: 2, edit: { src: made.src, replacementKind: "ai", enabled: true, start: 4.5 } }] }), 400, "invalid_window_media"));
+    const beside = await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
+    check("what stands beside it can still be changed", beside.status === 200, beside);
     await run(await startWebApply(behind.id));
     const through = await presentWindows(behind.id);
     check("the rest is put in with the joint moved once more, and the page still says which picture is missing", through[1]?.end === 4.25 && through[2]?.src === FIRST_SRC[2] && through[3]?.brollEnabled === false

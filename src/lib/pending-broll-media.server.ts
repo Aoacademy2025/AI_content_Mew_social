@@ -161,7 +161,7 @@ export async function mergeSentWindows(input: {
     if (!src) return styled(index, edit);
     // What stands beside a picture that is saved already may change without asking for the picture again.
     if (stored?.src === src && kind !== "motion" && (kind ?? CLIP_PICTURE_REPLACEMENT_KIND) === stored.replacementKind
-      && (kind !== "ai" || stored.imageJobId === edit.imageJobId)) {
+      && (kind !== "ai" || (edit.imageJobId !== undefined && stored.imageJobId === edit.imageJobId))) {
       const { start: _start, end: _end, transition: _transition, fit: _fit, enabled: _enabled, ...picture } = stored;
       const needless = kind === "ai" && edit.enabled === true;
       return { ...picture, ...beside(edit), ...(edit.enabled === undefined || needless ? {} : { enabled: edit.enabled }) };
@@ -232,7 +232,9 @@ export async function mergeSentWindows(input: {
 
   const sentIndices = new Set(sent.flatMap((window) => (window.edit ? [window.index] : [])));
   const resolved = resolvePendingWindowMedia(firstPreview, windowEdits, imports);
-  if (resolved.some((media) => media.status === "failed" && sentIndices.has(media.index) && !entries.get(media.index)?.importId)) {
+  // Failed before this request, and only what stands beside it was sent.
+  const failedBefore = (edit: PendingEditWindowEdit | undefined) => Boolean(edit && (edit.importId || isPutAsideAiPicture(edit)));
+  if (resolved.some((media) => media.status === "failed" && sentIndices.has(media.index) && !failedBefore(entries.get(media.index)))) {
     return { ok: false, error: "invalid_window_media" };
   }
   const edits = resolved.flatMap((media) => (media.edit ? [media.edit] : []));
