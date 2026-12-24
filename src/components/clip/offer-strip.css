@@ -48,3 +48,16 @@
   .of .pk-b2 { padding: 0 8px; }
   .of-words span { font-size: 16px; }
 }
+
+/*
+ * The edit page has the strip in a box that cuts what reaches out of it: there the boy stays on the paper, and the
+ * shadow of the paper has its room.
+ */
+.of-box[data-page="edit"] { padding: 0 0 8px 6px; }
+.of-box[data-page="edit"] .of-boy svg { left: 2px; bottom: 2px; width: 84px; }
+@container (min-width: 880px) {
+  .pk .of-box[data-page="edit"] .of { grid-template-columns: 90px auto 1fr auto 52px; min-height: 104px; }
+}
+@container (max-width: 345px) {
+  .of-box[data-page="edit"] .of-boy svg { width: 60px; }
+}

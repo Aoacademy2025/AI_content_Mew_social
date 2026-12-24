@@ -431,6 +431,20 @@ check("strip, on the edit page: the same offer in a narrow and in a wide place, 
       };
     });
     assert.deepEqual(boxes, { outside: [], targets: true, covered: 0 }, `${width} wide`);
+    // The edit page has the strip in a box that cuts: the figure and the shadow of the paper stay inside its own box.
+    const cut = await page.evaluate(() => {
+      const own = document.querySelector(".of-box")!.getBoundingClientRect();
+      const paper = document.querySelector(".of")!.getBoundingClientRect();
+      const drawn = [...document.querySelectorAll(".of-boy svg path")].map((part) => part.getBoundingClientRect()).filter((box) => box.width);
+      return Object.entries({
+        "the figure, above": own.top - Math.min(...drawn.map((box) => box.top)),
+        "the figure, below": Math.max(...drawn.map((box) => box.bottom)) - own.bottom,
+        "the figure, left": own.left - Math.min(...drawn.map((box) => box.left)),
+        "the shadow, below": paper.bottom + 8 - own.bottom,
+        "the shadow, left": own.left - (paper.left - 6),
+      }).filter(([, over]) => over > 1).map(([what, over]) => `${what}: ${Math.round(over)}px`);
+    });
+    assert.deepEqual(cut, [], `${width} wide`);
     assert.deepEqual((await events(page)).at(-1), ["paywall_shown", { surface: "clip_page_offer", page: "edit" }]);
     await opened.close();
   }

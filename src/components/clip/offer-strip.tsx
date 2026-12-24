@@ -61,7 +61,7 @@ export function OfferStrip({ page }: OfferStripProps) {
   };
 
   return (
-    <div ref={box} className="of-box">
+    <div ref={box} className="of-box" data-page={page}>
       <aside className="of pk-pp" data-offer={founding ? "founding" : "usual"} aria-labelledby={titleId}>
         <span className="of-boy" aria-hidden="true">
           <svg viewBox={OFFER_BOY_BOX} dangerouslySetInnerHTML={{ __html: OFFER_BOY }} />
