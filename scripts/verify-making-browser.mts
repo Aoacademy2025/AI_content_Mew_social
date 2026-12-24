@@ -1157,6 +1157,35 @@ check("back in view it asks at once, and however often the window comes back, at
   await close();
 });
 
+check("the window comes back in the moment before the pause of a second is over: still one question a second", async () => {
+  const { page, close } = await open();
+  await named(page);
+  const times = async () => (await notes(page)).asked.filter((one) => one.what === "GET /api/videos/jobs/job-1").map((one) => one.at);
+  await wait(1_100);
+  const before = (await times()).length;
+  await page.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await until(async () => (await times()).length > before, "a question at once");
+  // The next one has to wait. The window comes to the front again just before that wait is over, and asks: then the wait ends.
+  await page.evaluate(() => {
+    const real = window.setTimeout;
+    window.setTimeout = ((run: () => void, ms: number) => real(() => {
+      window.dispatchEvent(new Event("focus"));
+      real(() => {
+        run();
+        (window as unknown as { __pauseOver: boolean }).__pauseOver = true;
+      }, 30);
+    }, ms + 5)) as typeof window.setTimeout;
+    window.dispatchEvent(new Event("focus"));
+    window.setTimeout = real;
+  });
+  await page.waitForFunction(() => (window as unknown as { __pauseOver?: boolean }).__pauseOver);
+  await until(async () => (await times()).length >= before + 2, "a question after the pause");
+  await wait(1_100);
+  const all = await times();
+  for (const [index, time] of all.slice(1).entries()) assert.ok(time - all[index] >= 980, `${Math.round(time - all[index])} ms after the last one`);
+  await close();
+});
+
 check("after three failures it asks slower; one answer brings the normal pace and the normal words back", async () => {
   const { page, world, close } = await open({ speed: SPEED, netErrors: true });
   await named(page);

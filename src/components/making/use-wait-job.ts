@@ -99,7 +99,8 @@ export function useWaitJob(jobId: string) {
       if (early <= 0) return wake();
       soon ||= window.setTimeout(() => {
         soon = 0;
-        wake();
+        // Not `wake`: the window can have come back, and asked, in the moment before this.
+        inFront();
       }, early);
     };
     const gone = () => setLost(true);
