@@ -211,6 +211,9 @@ jobs:
       - name: Verify what the waiting page gets from the server, and its retry
         run: npm run verify:making-server
 
+      - name: Verify the clips that the menu tells about
+        run: npm run verify:active-clips
+
       - name: Verify web Post phase loads the Pending Edit Draft + stale guard (ADR 0064, T8)
         run: npm run verify:editor-pending-draft
 
