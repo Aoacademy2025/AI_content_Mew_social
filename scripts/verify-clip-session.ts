@@ -9,8 +9,12 @@
  * A page that is given the id of its clip must do what the editor does with the id in its address. That is not
  * recorded but compared, one with the other.
  *
+ * The session of the clip pages (`forClip`) is not recorded either: `CLIP_PAGE` presses and types on it and says what
+ * must come of it. Nothing is mounted again between the steps, except where a reload is the point.
+ *
  *   npx tsx scripts/verify-clip-session.ts            compare with scripts/fixtures/clip-session-traffic.json
  *   npx tsx scripts/verify-clip-session.ts --record   write that file again (only when the traffic is meant to change)
+ *   npx tsx scripts/verify-clip-session.ts --clip=…   only the clip pages with these words in their name
  */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -19,6 +23,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { build, type Plugin } from "esbuild";
 import puppeteer, { type Browser, type Page } from "puppeteer";
+import type { ClipExportResult, ClipSessionFromHook } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 
 type Json = Record<string, unknown>;
 type Card = { text: string; startMs: number; endMs: number };
@@ -38,6 +43,15 @@ type Seed = {
   failSaves?: boolean;
   /** The project this browser remembers. */
   lastOpened?: string;
+  /** What meets the next orders of a job, one after the other. "lost": it is done, but the answer never arrives.
+   *  "no net": it does not even get there. Then the server answers by itself again. */
+  meets?: Array<"lost" | "no net" | { status: number; body: Json }>;
+  /** What becomes of a change of pictures. Default: it is made. */
+  renders?: { status: "failed" | "canceled"; errorMessage: string | null };
+  /** Jobs stay where they are for as long as this stands. */
+  held?: boolean;
+  /** Reading a job or a project fails for as long as this stands. */
+  failReads?: boolean;
 };
 type Entry = { step: string } | { at: number; props: Json }
   | { at: number; method: string; path: string; body?: unknown; cache?: string; keepalive?: true };
@@ -64,6 +78,19 @@ type ClipPage = {
   /** The server's side, for what happens on another device. */
   server: Seed;
   advance(ms: number): Promise<void>;
+  /** The latest session of a clip page, and every status it had. */
+  session: ClipSessionFromHook | null;
+  statuses: string[];
+  /** What the presses on "download" came to, in their order. Null while one is under way. */
+  answers: Array<ClipExportResult | { threw: string } | null>;
+  /** How often the run for recovered pictures was called. */
+  ran: number;
+  /** Toasts there were. */
+  toasts(): string[];
+  /** The server finishes a job by itself, without being asked about it. */
+  finish(jobId: string): void;
+  /** Keeps the server over a reload. */
+  keep(): void;
 };
 declare global { interface Window { __clip: ClipPage } }
 
@@ -300,6 +327,981 @@ const oneClipPage = (address: string, lastOpened: string): Scenario => ({
   steps: [["open", 4_000]],
 });
 
+// ── The session of a clip page ───────────────────────────────────────────────────────────────────────────────────
+
+/** A clip page and a person on it. */
+class Clip {
+  constructor(readonly page: Page) {}
+  wait(ms: number) { return this.page.evaluate((time) => window.__clip.advance(time), ms); }
+  /** Runs in the page: reads or uses the session, or changes something on the server. */
+  on<T>(run: (session: ClipSessionFromHook, server: Seed, given: never) => T | Promise<T>, given?: unknown): Promise<T> {
+    return this.page.evaluate(`(${run.toString()})(window.__clip.session, window.__clip.server, ${JSON.stringify(given ?? null)})`) as Promise<T>;
+  }
+  words(index: number, text: string) {
+    return this.on((session, _server, [at, words]: [number, string]) => session.setWords({
+      captions: session.captions.map((card, place) => (place === at ? { ...card, text: words } : card)), overrides: session.overrides,
+    }), [index, text]);
+  }
+  /** What `saveNow` says within this time. Null: nothing yet. */
+  saveNow(ms: number) {
+    return this.page.evaluate(async (time) => {
+      let all: boolean | null = null;
+      void window.__clip.session!.saveNow().then((saved) => { all = saved; });
+      await window.__clip.advance(time);
+      return all as boolean | null;
+    }, ms);
+  }
+  /** Presses "download". What comes of it stands in `answers`. */
+  press() {
+    return this.page.evaluate(() => {
+      const { answers, session } = window.__clip;
+      const place = answers.push(null) - 1;
+      session!.exportNow({ picturesConfirmed: true }).then(
+        (answer) => { answers[place] = answer; }, (error: unknown) => { answers[place] = { threw: String(error) }; },
+      );
+    });
+  }
+  async answers() { return this.page.evaluate(() => window.__clip.answers); }
+  /** The orders of jobs so far, as they were sent. */
+  async orders(mode?: "export" | "broll-rerender"): Promise<Json[]> {
+    const traffic = await this.page.evaluate(() => window.__clip.traffic);
+    return traffic.flatMap((entry) => ("method" in entry && entry.method === "POST" && entry.path === "/api/videos/jobs" ? [entry.body as Json] : []))
+      .filter((order) => !mode || order.mode === mode);
+  }
+  remembered() { return this.page.evaluate(() => localStorage.getItem("editor-v2-job:clip")); }
+  finish(jobId: string) { return this.page.evaluate((id) => window.__clip.finish(id), jobId); }
+  async reload() {
+    await this.page.evaluate(() => window.__clip.keep());
+    // The browser asks whether to leave while something is not saved.
+    this.page.once("dialog", (dialog) => void dialog.accept());
+    await this.page.reload({ waitUntil: "domcontentloaded" });
+  }
+}
+
+const TEXT = (order: Json | undefined) => (order!.editorSnapshot as { captions: Card[] }).captions.map((card) => card.text);
+const HEADLINE = (order: Json | undefined) => (order!.subtitleOverlayConfig as { headlineHook?: { headline?: string } }).headlineHook?.headline;
+const plainSeed = (more: Partial<Seed> = {}, draft: Json = {}): Seed => ({
+  projects: { clip: project(draft) }, jobs: { "preview-1": previewJob("preview-1") }, ...more,
+});
+const exportedSeed = (more: Json = {}, seed: Partial<Seed> = {}): Seed => ({
+  projects: { clip: project({}, { status: "exported", activeExportJobId: "export-0", latestVideoId: "video-0", ...more }) },
+  jobs: { "preview-1": previewJob("preview-1"), "export-0": exportedJob() }, ...seed,
+});
+const [FIRST, SECOND, THIRD] = CARDS.map((card) => card.text) as [string, string, string];
+const ok = (jobId: string, reused = false) => ({ ok: true, jobId, reused });
+const refused = (code: string, message: string | null = null, more: Json = {}) => ({ ok: false, code, message, ...more });
+const newPicture = (clip: Clip, src = "/renders/new.mp4") => clip.on((session, _server, given: string) => (
+  session.setPicture(1, { kind: "stock", src: given, keyword: "pour over", clipDuration: 9 })), src);
+
+/** Long enough for a job to be made and heard of. */
+const MADE = 17_000;
+const CLIP_PAGE: Array<{ name: string; seed: Seed; run: (clip: Clip) => Promise<void> }> = [
+  {
+    name: "a plain clip opens, and nothing is exported by itself",
+    seed: plainSeed({}, { autoExportAfterPreview: true, logoOverlay: LOGO }),
+    async run(clip) {
+      assert.deepEqual(await clip.on((s) => [s.status, s.name, s.baseJobId, s.captions, s.windows, s.durationMs, s.latestFile]), ["loading", "", null, [], [], 0, null]);
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => ({
+        status: s.status, name: s.name, base: s.baseJobId, uploaded: s.uploaded, media: s.media?.status, words: s.captions.map((card) => card.text),
+        windows: s.windows, ms: s.durationMs, file: s.latestFile, save: s.save, changes: s.changes, revision: s.draftRevision, film: s.player.previewVideoUrl,
+        logo: s.logo?.assetId, headline: s.headline.enabled, music: s.music, rights: s.rights, putting: s.puttingPicturesIn, then: s.thenMakeFile,
+        notes: [s.agentChanges, s.subtitleNote, s.restore, s.expiringGrant], tail: s.tailHoldMs, presenter: s.presenterSpans,
+      })), {
+        status: "ready", name: "กาแฟดริป", base: "preview-1", uploaded: false, media: "available", words: [FIRST, SECOND, THIRD],
+        windows: [
+          { index: 0, startMs: 0, endMs: 4_000, picture: { src: "/renders/one.mp4", still: false }, keyword: "coffee", enabled: true, edit: null, first: { state: "shown" } },
+          { index: 1, startMs: 4_000, endMs: 8_000, picture: { src: "/renders/two.mp4", still: false }, keyword: "kettle", enabled: true, edit: null, first: { state: "shown" } },
+        ],
+        ms: 8_000, file: null, save: "saved", changes: 0, revision: null, film: "/renders/preview-1.mp4",
+        logo: "logo-1", headline: true, music: { value: { track: "/music/calm.mp3", volume: 0.12, ducking: false }, changed: false, baseHasMusic: true },
+        rights: { pictures: true, logo: true, ownFile: true, music: true, aiPicture: null }, putting: false, then: false,
+        notes: [null, null, null, null], tail: 0, presenter: [],
+      });
+      assert.deepEqual(await clip.page.evaluate(() => window.__clip.statuses), ["loading", "ready"]);
+      assert.deepEqual(await clip.orders(), []);
+    },
+  },
+  {
+    name: "an exported clip opens on its base job with the words that were exported",
+    seed: exportedSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.captions[2]!.text, s.player.previewVideoUrl, s.save, s.media?.status]),
+        ["ready", "preview-1", "แล้วค่อยเทช้าๆ เป็นวง", "/renders/preview-1.mp4", "saved", "available"]);
+      assert.deepEqual(await clip.on((s) => s.latestFile), {
+        jobId: "export-0", state: "ready", percent: null, videoId: "video-0", videoUrl: "/renders/export-0.mp4", tiktokSoundVideoUrl: null,
+        errorCode: null, message: null, expiresAt: AVAILABLE.expiresAt,
+      });
+      assert.equal(await clip.remembered(), "preview-1");
+      assert.deepEqual(await clip.page.evaluate(() => window.__clip.statuses), ["loading", "ready"]);
+    },
+  },
+  {
+    name: "an exported clip an agent has changed since opens with the agent's words",
+    seed: exportedSeed({ pendingEdit: AGENT_DRAFT }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[0]!.text, s.captions[2]!.text, s.headline.headline, s.tailHoldMs, s.draftRevision, s.save]),
+        ["ready", "กาแฟดริปแก้วนี้ขมเพราะอะไร", THIRD, "ขมเพราะน้ำร้อนไป", 500, 3, "saved"]);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      assert.equal((await clip.orders())[0]!.expectedPendingRevision, 3);
+    },
+  },
+  {
+    name: "export, change a word, export again",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.press();
+      await clip.wait(1_000);
+      // Accepted: the base stays, only the file is on its way.
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.latestFile?.jobId, s.latestFile?.state, s.latestFile?.percent]), ["ready", "preview-1", "export-1", "making", null]);
+      assert.equal(await clip.remembered(), "preview-1");
+      await clip.wait(6_000);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.latestFile?.percent]), ["making", 50]);
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.latestFile?.videoId, s.latestFile?.videoUrl, s.latestFile?.expiresAt]),
+        ["ready", "video-export-1", "/renders/export-1.mp4", AVAILABLE.expiresAt]);
+      await clip.words(1, "พักน้ำก่อน");
+      assert.equal(await clip.on((s) => s.changes), 1);
+      await clip.wait(3_000);
+      assert.equal(await clip.on((s) => s.save), "saved");
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-2")]);
+      const orders = await clip.orders();
+      assert.deepEqual(orders.map((order) => [order.sourceJobId, order.reuseUnchanged, TEXT(order)[1]]), [["preview-1", true, SECOND], ["preview-1", true, "พักน้ำก่อน"]]);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.jobId, s.latestFile?.state, s.captions[1]!.text]), ["export-2", "ready", "พักน้ำก่อน"]);
+      assert.equal(await clip.remembered(), "preview-1");
+    },
+  },
+  {
+    name: "a press while the file is made, with and without a change",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      // Twice at once: the second one waits and says the same.
+      await clip.press();
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-1")]);
+      assert.equal((await clip.orders()).length, 1);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual((await clip.answers())[2], ok("export-1", true));
+      await clip.words(0, "แก้วนี้ขมไหม");
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual((await clip.answers())[3], ok("export-2"));
+      assert.equal(TEXT((await clip.orders()).at(-1))[0], "แก้วนี้ขมไหม");
+      // A change between two quick presses is in the file too.
+      await clip.press();
+      await clip.words(0, "ขมไหม");
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual((await clip.answers()).at(-1), ok("export-3"));
+      assert.equal(TEXT((await clip.orders()).at(-1))[0], "ขมไหม");
+      assert.equal(await clip.on((s) => s.latestFile?.jobId), "export-3");
+    },
+  },
+  {
+    name: "export twice, where the first one failed",
+    seed: plainSeed({ failExports: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำไว้ก่อน");
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.latestFile?.state, s.latestFile?.message, s.latestFile?.videoId, s.captions[1]!.text]),
+        ["ready", "preview-1", "failed", "เบิร์นซับไม่สำเร็จ", null, "พักน้ำไว้ก่อน"]);
+      await clip.on((_s, server) => { server.failExports = false; });
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-2")]);
+      assert.equal(TEXT((await clip.orders()).at(-1))[1], "พักน้ำไว้ก่อน");
+      assert.equal(await clip.on((s) => s.latestFile?.state), "ready");
+    },
+  },
+  {
+    name: "the own export ends just before the second press",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.finish("export-1");
+      await clip.press();
+      await clip.wait(2_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-1", true)]);
+      // The draft it knew is gone with that file, so it went out once more without one.
+      const orders = await clip.orders();
+      assert.deepEqual(orders.map((order) => order.expectedPendingRevision), [4, 4, undefined]);
+      assert.equal(new Set(orders.map((order) => order.idempotencyKey)).size, 3);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.jobId, s.captions[1]!.text]), ["export-1", "พักน้ำก่อน"]);
+    },
+  },
+  {
+    name: "the own export ends just before a word is changed and saved",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.finish("export-1");
+      await clip.words(1, "พักน้ำสักครู่");
+      await clip.press();
+      await clip.wait(3_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-2")]);
+      assert.equal(TEXT((await clip.orders()).at(-1))[1], "พักน้ำสักครู่");
+      assert.equal(await clip.on((s) => s.save), "saved");
+    },
+  },
+  {
+    name: "an agent writes in between",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.press();
+      await clip.wait(MADE);
+      await clip.on((_s, server, draft: never) => { Object.assign(server.projects.clip!, { pendingEdit: draft, revision: server.projects.clip!.revision + 1 }); }, AGENT_DRAFT);
+      await clip.press();
+      await clip.wait(3_000);
+      assert.deepEqual((await clip.answers())[1], refused("stale_revision"));
+      // The newest is there already, so that it can be looked at and pressed again.
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[0]!.text, s.headline.headline, s.latestFile?.jobId]), ["ready", "กาแฟดริปแก้วนี้ขมเพราะอะไร", "ขมเพราะน้ำร้อนไป", "export-1"]);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual((await clip.answers())[2], ok("export-2"));
+      const last = (await clip.orders()).at(-1);
+      assert.deepEqual([TEXT(last)[0], HEADLINE(last)], ["กาแฟดริปแก้วนี้ขมเพราะอะไร", "ขมเพราะน้ำร้อนไป"]);
+    },
+  },
+  {
+    name: "somebody else has put pictures in meanwhile",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.on((_s, server, draft: never) => {
+        server.jobs["preview-7"] = JSON.parse(JSON.stringify({ ...server.jobs["preview-1"], id: "preview-7" }).replace("/renders/two.mp4", "/renders/seven.mp4"));
+        Object.assign(server.projects.clip!, { activeJobId: "preview-7", pendingEdit: Object.assign({}, draft, { baseJobId: "preview-7" }), revision: 6 });
+      }, AGENT_DRAFT);
+      await clip.press();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.answers(), [refused("stale_revision")]);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.captions[0]!.text, s.windows[1]!.picture?.src]), ["ready", "preview-7", "กาแฟดริปแก้วนี้ขมเพราะอะไร", "/renders/seven.mp4"]);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual((await clip.answers())[1], ok("export-1"));
+      assert.equal((await clip.orders()).at(-1)!.sourceJobId, "preview-7");
+    },
+  },
+  {
+    // The draft goes with the file. Known at once, so that the next order is right the first time.
+    name: "after a file, and after one that was used again, the draft is read again",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.equal(await clip.on((s) => s.draftRevision), 4);
+      await clip.finish("export-1");
+      await clip.wait(6_000);
+      assert.equal(await clip.on((s) => s.draftRevision), null);
+      await clip.on((s) => s.setHeadline({ enabled: true, headline: "พาดหัวใหม่" }));
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual((await clip.orders()).map((order) => order.expectedPendingRevision), [4, undefined]);
+      await clip.words(1, "พักน้ำ");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.equal(await clip.on((s) => typeof s.draftRevision), "number");
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-2"), ok("export-3"), ok("export-3", true)]);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.draftRevision]), ["making", null]);
+    },
+  },
+  {
+    // The words are the same as in the own file, so only the rest of the draft tells the two apart.
+    name: "an agent changes only the headline while the own export ends",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.on((_s, server, headlineHook: never) => {
+        const open = server.projects.clip!;
+        Object.assign(open.pendingEdit!.draft, { webOnly: false, headlineHook });
+        open.revision += 1;
+      }, AGENT_DRAFT.draft.headlineHook);
+      await clip.finish("export-1");
+      await clip.press();
+      await clip.wait(3_000);
+      assert.deepEqual((await clip.answers())[1], refused("stale_revision"));
+      assert.equal(await clip.on((s) => s.headline.headline), "ขมเพราะน้ำร้อนไป");
+    },
+  },
+  {
+    name: "an empty row, also with a picture that waits",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.words(1, "  ");
+      await clip.press();
+      await clip.wait(3_000);
+      assert.deepEqual(await clip.answers(), [refused("empty_row", null, { captionIndex: 1 })]);
+      assert.deepEqual(await clip.orders(), []);
+      await clip.words(1, SECOND);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.equal((await clip.answers())[1]?.hasOwnProperty("jobId"), true);
+    },
+  },
+  {
+    name: "three at once, change the headline, press again",
+    seed: plainSeed({ meets: [{ status: 429, body: { error: "too_many_jobs", message: "มีงานค้างอยู่หลายชิ้นแล้ว" } }] }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.on((s) => s.setHeadline({ enabled: true, headline: "พาดหัวเก่า" }));
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual(await clip.answers(), [refused("too_many_jobs", "มีงานค้างอยู่หลายชิ้นแล้ว")]);
+      assert.deepEqual(await clip.on((s) => [s.status, s.latestFile]), ["ready", null]);
+      await clip.on((s) => s.setHeadline({ headline: "พาดหัวใหม่" }));
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual((await clip.answers())[1], ok("export-1"));
+      const orders = await clip.orders();
+      assert.deepEqual(orders.map(HEADLINE), ["พาดหัวเก่า", "พาดหัวใหม่"]);
+      assert.notEqual(orders[0]!.idempotencyKey, orders[1]!.idempotencyKey);
+    },
+  },
+  {
+    name: "an answer that got lost: the same press goes out as the same order",
+    seed: plainSeed({ meets: ["no net", "lost"], held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual(await clip.answers(), [refused("offline"), refused("offline")]);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual((await clip.answers())[2], ok("export-1", true));
+      const orders = await clip.orders();
+      assert.equal(new Set(orders.map((order) => JSON.stringify(order))).size, 1);
+    },
+  },
+  {
+    name: "an answer that got lost, and the file is ready before the next press",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.on((_s, server) => { server.meets = ["lost"]; });
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.finish("export-1");
+      await clip.press();
+      await clip.wait(2_000);
+      assert.deepEqual(await clip.answers(), [refused("offline"), ok("export-1", true)]);
+      assert.equal(await clip.on((s) => s.latestFile?.state), "ready");
+    },
+  },
+  {
+    name: "not allowed, and an answer nobody knows",
+    seed: plainSeed({ meets: [
+      { status: 403, body: { error: "forbidden", message: "แผนนี้ใช้โลโก้ไม่ได้" } }, { status: 500, body: { error: "internal_error" } },
+      { status: 400, body: { error: "invalid_editor_snapshot" } },
+    ] }),
+    async run(clip) {
+      await clip.wait(4_000);
+      for (let time = 0; time < 4; time += 1) {
+        await clip.press();
+        await clip.wait(1_000);
+      }
+      // No English word of the server reaches the page.
+      assert.deepEqual(await clip.answers(), [refused("forbidden", "แผนนี้ใช้โลโก้ไม่ได้"), refused("failed"), refused("failed"), ok("export-1")]);
+    },
+  },
+  {
+    name: "a file that was used again, change a word, press again",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.press();
+      await clip.wait(MADE);
+      // Back and forth: the words are saved again, the file is the one that was there.
+      await clip.words(1, "พักน้ำ");
+      await clip.wait(3_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual((await clip.answers())[1], ok("export-1", true));
+      await clip.words(2, "เทช้าๆ");
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual((await clip.answers())[2], ok("export-2"));
+      const orders = await clip.orders();
+      // Each of them right the first time: the draft was read again after the one before.
+      assert.equal(orders.length, 3);
+      assert.deepEqual(TEXT(orders[2]).slice(1), ["พักน้ำก่อน", "เทช้าๆ"]);
+    },
+  },
+  {
+    name: "changed pictures go in first, then the file is made",
+    seed: exportedSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      assert.deepEqual(await clip.on((s) => [s.windows[1]!.picture, s.windows[1]!.keyword, s.windows[1]!.first, s.changes]),
+        [{ src: "/renders/new.mp4", still: false }, "pour over", { state: "there", picture: { src: "/renders/two.mp4", still: false } }, 1]);
+      await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.puttingPicturesIn, s.thenMakeFile]), ["ready", true, true]);
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      const orders = await clip.orders();
+      assert.deepEqual(orders.map((order) => [order.mode, order.sourceJobId]), [["broll-rerender", "preview-1"], ["export", "preview-2"]]);
+      assert.equal(TEXT(orders[1])[2], "แล้วค่อยเทช้าๆ เป็นวง");
+      assert.deepEqual(await clip.on((s) => [s.baseJobId, s.puttingPicturesIn, s.thenMakeFile, s.windows[1]!.picture?.src, s.windows[1]!.edit, s.latestFile?.state]),
+        ["preview-2", false, false, "/renders/new.mp4", null, "ready"]);
+      assert.equal(await clip.remembered(), "preview-2");
+      // The words of the last file are not lost when the page opens on the new base.
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.captions[2]!.text]), ["ready", "preview-2", "แล้วค่อยเทช้าๆ เป็นวง"]);
+    },
+  },
+  {
+    // Nothing else holds the words of the last file once there is a new base and no file of it.
+    name: "the page is closed between the pictures and the file",
+    seed: exportedSeed({}, { held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.finish("preview-2");
+      await clip.reload();
+      await clip.wait(MADE);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.captions[2]!.text, s.windows[1]!.picture?.src]), ["ready", "preview-2", "แล้วค่อยเทช้าๆ เป็นวง", "/renders/new.mp4"]);
+      assert.deepEqual((await clip.orders("export")), []);
+    },
+  },
+  {
+    name: "the pictures cannot be put in, or are stopped",
+    seed: plainSeed({ renders: { status: "failed", errorMessage: "ใส่ภาพไม่สำเร็จ ลองใหม่อีกครั้ง" } }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.answers(), [refused("pictures_failed", "ใส่ภาพไม่สำเร็จ ลองใหม่อีกครั้ง")]);
+      // The picture still waits: another press tries it again.
+      assert.deepEqual(await clip.on((s) => [s.puttingPicturesIn, s.windows[1]!.picture?.src, s.baseJobId]), [false, "/renders/new.mp4", "preview-1"]);
+      await clip.on((_s, server) => { server.renders = { status: "canceled", errorMessage: null }; });
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual((await clip.answers())[1], refused("pictures_stopped"));
+      await clip.on((_s, server) => { server.renders = undefined; });
+      await clip.press();
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual((await clip.answers())[2], ok("export-1"));
+      assert.equal((await clip.orders("export")).length, 1);
+    },
+  },
+  {
+    name: "the pictures are refused, or there is no net",
+    seed: plainSeed({ meets: [
+      { status: 429, body: { error: "too_many_jobs", message: "มีงานค้างอยู่หลายชิ้นแล้ว" } }, { status: 403, body: { error: "forbidden" } }, "no net",
+    ] }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.press();
+      await clip.wait(1_000);
+      assert.deepEqual(await clip.answers(), [refused("too_many_jobs", "มีงานค้างอยู่หลายชิ้นแล้ว"), refused("forbidden"), refused("offline")]);
+      // Whether that one arrived is not known. It is asked again by itself, and until then it stands as under way.
+      assert.equal(await clip.on((s) => s.puttingPicturesIn), true);
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.on((s) => [s.puttingPicturesIn, s.baseJobId]), [false, "preview-2"]);
+      const orders = await clip.orders();
+      assert.equal(orders[2]!.idempotencyKey, orders[3]!.idempotencyKey);
+      assert.equal(orders.length, 4);
+    },
+  },
+  {
+    // The file takes the draft with it, so the new video starts without one.
+    name: "the file before ends while the pictures go in",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.finish("export-1");
+      await clip.wait(3_000);
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), ok("export-2")]);
+      assert.deepEqual((await clip.orders()).map((order) => order.sourceJobId), ["preview-1", "preview-1", "preview-2"]);
+      assert.equal(TEXT((await clip.orders()).at(-1))[1], "พักน้ำก่อน");
+      assert.deepEqual(await clip.on((s) => [s.baseJobId, s.captions[1]!.text, s.save]), ["preview-2", "พักน้ำก่อน", "saved"]);
+    },
+  },
+  {
+    // The file takes the draft along, and no other file follows that could hold the words for the new video.
+    name: "the file before ends while the pictures go in, and no other file is wanted",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await newPicture(clip);
+      await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.finish("export-1");
+      await clip.wait(3_000);
+      await clip.on((s, server) => { s.setThenMakeFile(false); server.held = false; });
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1"), refused("pictures_stopped")]);
+      assert.equal((await clip.orders("export")).length, 1);
+      for (const again of [false, true]) {
+        if (again) { await clip.reload(); await clip.wait(4_000); }
+        assert.deepEqual(await clip.on((s) => [s.baseJobId, s.captions[1]!.text, s.save, s.windows[1]!.picture?.src]), ["preview-2", "พักน้ำก่อน", "saved", "/renders/new.mp4"]);
+      }
+    },
+  },
+  {
+    name: "the server is away for a while as the pictures go in",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.on((_s, server) => { server.failReads = true; });
+      await clip.wait(9_000);
+      // The job goes on, and so does the press.
+      assert.deepEqual([await clip.answers(), await clip.on((s) => s.puttingPicturesIn)], [[null], true]);
+      await clip.on((_s, server) => { server.failReads = false; });
+      await clip.wait(MADE + 16_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      assert.equal((await clip.orders("broll-rerender")).length, 1);
+    },
+  },
+  {
+    // The answer to the save of the name speaks of the new video before the page has asked about its pictures.
+    // Words that wait for those pictures must not be swept away by it.
+    name: "the clip gets another name while the pictures go in",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(2_200);
+      await clip.finish("preview-2");
+      await clip.words(0, "ขมไหม");
+      await clip.on((s) => s.setName("ชื่อใหม่"));
+      await clip.wait(1_700);
+      assert.deepEqual(await clip.on((s, server) => [s.name, server.projects.clip!.draft.projectTitle, s.puttingPicturesIn, s.captions[0]!.text]), ["ชื่อใหม่", "ชื่อใหม่", true, "ขมไหม"]);
+      await clip.wait(6_000);
+      // Nobody had set "then make the file", so nothing took it back either: the file has the words of now.
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      const last = (await clip.orders()).at(-1);
+      assert.deepEqual([last!.sourceJobId, TEXT(last)[0]], ["preview-2", "ขมไหม"]);
+      assert.deepEqual(await clip.on((s) => [s.baseJobId, s.windows[1]!.picture?.src, s.captions[0]!.text, s.save, s.restore]), ["preview-2", "/renders/new.mp4", "ขมไหม", "saved", null]);
+    },
+  },
+  {
+    name: "something is changed while the pictures go in",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.words(0, "ขมไหม");
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.thenMakeFile, s.puttingPicturesIn, s.save]), [false, true, "unsaved"]);
+      await clip.wait(MADE);
+      // The person is still at work: the pictures are in, the words are saved, no file is made.
+      assert.deepEqual(await clip.answers(), [refused("pictures_stopped")]);
+      assert.deepEqual(await clip.orders("export"), []);
+      assert.deepEqual(await clip.on((s) => [s.baseJobId, s.captions[0]!.text, s.save, s.puttingPicturesIn]), ["preview-2", "ขมไหม", "saved", false]);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual((await clip.answers())[1], ok("export-1"));
+    },
+  },
+  ...[true, false].map((then) => ({
+    name: `pictures found again after a reload, ${then ? "then make the file" : "and no file was asked for"}`,
+    seed: plainSeed({ held: true }),
+    async run(clip: Clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      if (then) await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(3_000);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.puttingPicturesIn, s.thenMakeFile, s.windows[1]!.picture?.src]), ["ready", true, then, "/renders/new.mp4"]);
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.on((s) => [s.baseJobId, s.puttingPicturesIn, s.thenMakeFile]), ["preview-2", false, false]);
+      assert.equal(await clip.page.evaluate(() => window.__clip.ran), then ? 1 : 0);
+      assert.equal(await clip.page.evaluate(() => localStorage.getItem("editor-v2-broll-apply:account-1:clip")), null);
+    },
+  })),
+  {
+    name: "pictures found again after a reload, but something was changed since",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(3_000);
+      await clip.reload();
+      await clip.wait(4_000);
+      await clip.words(0, "ขมไหม");
+      await clip.wait(100);
+      assert.equal(await clip.on((s) => s.thenMakeFile), false);
+      // Also for whoever opens the page after that.
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.puttingPicturesIn, s.thenMakeFile]), [true, false]);
+      await clip.on((s) => s.restore!.restore());
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.on((s) => [s.baseJobId, s.captions[0]!.text, s.save]), ["preview-2", "ขมไหม", "saved"]);
+      assert.equal(await clip.page.evaluate(() => window.__clip.ran), 0);
+    },
+  },
+  {
+    name: "the job of the pictures is gone, and a note in the browser that nobody can read",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.on((_s, server) => { delete server.jobs["preview-2"]; server.held = false; });
+      await clip.wait(3_000);
+      assert.deepEqual(await clip.answers(), [refused("pictures_failed")]);
+      assert.deepEqual(await clip.on((s) => [s.puttingPicturesIn, s.windows[1]!.picture?.src]), [false, "/renders/new.mp4"]);
+      await clip.page.evaluate(() => localStorage.setItem("editor-v2-broll-apply:account-1:clip", "{"));
+      await clip.press();
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual((await clip.answers())[1], ok("export-1"));
+      assert.equal(await clip.on((s) => s.baseJobId), "preview-3");
+    },
+  },
+  {
+    name: "pictures on their way for a video that is not the clip any more",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(3_000);
+      await clip.on((_s, server) => {
+        server.jobs["preview-7"] = { ...server.jobs["preview-1"]!, id: "preview-7" };
+        server.projects.clip!.activeJobId = "preview-7";
+      });
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.puttingPicturesIn, s.windows[1]!.edit]), ["ready", "preview-7", false, null]);
+      assert.equal(await clip.page.evaluate(() => localStorage.getItem("editor-v2-broll-apply:account-1:clip")), null);
+    },
+  },
+  {
+    name: "words, headline and music are chosen while the order is on its way",
+    seed: plainSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.on((s) => { s.setHeadline({ enabled: true, headline: "พาดหัวเก่า" }); s.setMusic({ volume: 0.3 }); });
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(20);
+      assert.equal((await clip.orders()).length, 1);
+      assert.deepEqual(await clip.answers(), [null]);
+      await clip.on((s) => { s.setHeadline({ headline: "พาดหัวใหม่" }); s.setMusic({ volume: 0.5 }); });
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(300);
+      // The answer sweeps the browser's copy of what is in the file. The words typed since are not in it.
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      assert.equal(await clip.on((_s, server) => JSON.stringify(server.projects.clip!.pendingEdit).includes("พักน้ำก่อน")), false);
+      assert.equal(await clip.page.evaluate(() => Object.values(localStorage).some((text) => String(text).includes("พักน้ำก่อน"))), true);
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s, server) => [
+        s.headline.headline, s.music.value.volume, s.captions[1]!.text, s.save, (server.projects.clip!.pendingEdit!.draft.captions as Card[])[1]!.text,
+        (server.projects.clip!.draft.headlineHook as { headline: string }).headline, (server.projects.clip!.draft.backgroundMusic as { volume: number }).volume,
+      ]), ["พาดหัวใหม่", 0.5, "พักน้ำก่อน", "saved", "พักน้ำก่อน", "พาดหัวใหม่", 0.5]);
+      await clip.press();
+      await clip.wait(1_000);
+      const last = (await clip.orders()).at(-1);
+      assert.deepEqual([(await clip.answers())[1], HEADLINE(last), TEXT(last)[1], (last!.backgroundMusic as { volume?: number }).volume], [ok("export-2"), "พาดหัวใหม่", "พักน้ำก่อน", 0.5]);
+    },
+  },
+  ...[null, "พาดหัวใหม่"].map((chosen) => ({
+    // It stood in the draft only, and the draft goes with the export.
+    name: `an agent's headline is exported${chosen ? ", and another one is chosen while the order is on its way" : ""}`,
+    seed: { projects: { clip: project({}, { pendingEdit: AGENT_DRAFT }) }, jobs: { "preview-1": previewJob("preview-1") } },
+    async run(clip: Clip) {
+      await clip.wait(4_000);
+      await clip.press();
+      await clip.wait(20);
+      assert.deepEqual(await clip.answers(), [null]);
+      if (chosen) await clip.on((s, _server, headline: string) => { s.setHeadline({ headline }); }, chosen);
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      assert.equal(HEADLINE((await clip.orders())[0]), "ขมเพราะน้ำร้อนไป");
+      const now = chosen ?? "ขมเพราะน้ำร้อนไป";
+      const seen = (s: ClipSessionFromHook, server: Seed) => [s.headline.headline, (server.projects.clip!.draft.headlineHook as { headline: string }).headline];
+      assert.deepEqual(await clip.on(seen), [now, now]);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on(seen), [now, now]);
+    },
+  })),
+  {
+    name: "the four tools, the pictures and the name",
+    seed: plainSeed({}, { logoOverlay: LOGO }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.on((s) => { s.setName("  ชื่อใหม่ "); });
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.name, s.changes, s.save]), ["ชื่อใหม่", 0, "saving"]);
+      await clip.wait(3_000);
+      assert.equal(await clip.on((s) => s.save), "saved");
+      await clip.on((s) => { s.setName("   "); s.setLook({ fontSize: 96, textColor: "#22D3EE" }); });
+      // For whoever leaves the page now: without waiting for the pause after typing.
+      assert.equal(await clip.saveNow(400), true);
+      assert.deepEqual(await clip.on((s) => [s.save, s.changes, s.draftRevision]), ["saved", 1, 4]);
+      await clip.on((s) => s.setMusic({ track: null }));
+      await clip.on((s) => s.setLogo(null));
+      await clip.on((s) => s.setPicture(0, { kind: "upload", src: "/renders/own.webp", clipDuration: 4, stillImage: true }));
+      const landed = await clip.on((s) => s.moveJoint(0, 5_000));
+      assert.equal(landed, 5_000);
+      await clip.wait(3_000);
+      assert.deepEqual(await clip.on((s) => [s.name, s.look.fontSize, s.madeLook.fontSize, s.music.value.track, s.music.changed, s.logo, s.windows.map((w) => [w.startMs, w.endMs, w.picture]), s.save]), [
+        "ชื่อใหม่", 96, 80, null, true, null,
+        [[0, 5_000, { src: "/renders/own.webp", still: true }], [5_000, 8_000, { src: "/renders/two.mp4", still: false }]],
+        "unsaved", // The pictures wait in this page only (task 8b).
+      ]);
+      // Back to its own picture, the joint stays. And one whole change put back, as "undo" does it.
+      await clip.on((s) => s.setPicture(0, { kind: "original" }));
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => s.windows.map((w) => [w.endMs, w.picture?.src, w.first])), [[5_000, "/renders/one.mp4", { state: "shown" }], [8_000, "/renders/two.mp4", { state: "shown" }]]);
+      await clip.on((s) => s.setWindowEdits([{ index: 0, edit: null }, { index: 1, edit: { src: "/renders/x.mp4", kind: "stock" } }]));
+      await clip.on((s) => s.setMusic(null));
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.windows[0]!.edit, s.windows[1]!.edit, s.music.changed]), [null, { src: "/renders/x.mp4", kind: "stock" }, false]);
+      assert.equal(await clip.saveNow(2_000), false);
+      // Nothing was changed: the lists stay the same ones while the film runs.
+      assert.deepEqual(await clip.page.evaluate(async () => {
+        const before = window.__clip.session!;
+        before.player.setTimeMs(1_234);
+        await window.__clip.advance(50);
+        const now = window.__clip.session!;
+        return [now.player.timeMs, now.windows === before.windows, now.captions === before.captions, now.shown === before.shown];
+      }), [1_234, true, true, true]);
+    },
+  },
+  {
+    name: "an agent's pictures, and the agent takes them back",
+    seed: plainSeed({ projects: { clip: project({}, { pendingEdit: {
+      ...AGENT_DRAFT, draft: { ...AGENT_DRAFT.draft, windowEdits: [{ index: 1, src: "/api/stocks/agent.mp4", keyword: "drip", replacementKind: "stock", clipDuration: 9 }] },
+    } }) } }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.windows.map((w) => w.picture?.src), s.save]), [["/renders/one.mp4", "/api/stocks/agent.mp4"], "saved"]);
+      await clip.on((s) => s.setPicture(0, { kind: "stock", src: "/renders/new.mp4", keyword: "pour over", clipDuration: 9 }));
+      await clip.on((s, server) => {
+        Object.assign(server.projects.clip!, { pendingEdit: null, revision: 4 });
+        s.reload();
+      });
+      await clip.wait(4_000);
+      // The agent's words and picture are gone, the one chosen here is not.
+      assert.deepEqual(await clip.on((s) => [s.captions[0]!.text, s.windows.map((w) => w.picture?.src), s.draftRevision]), [FIRST, ["/renders/new.mp4", "/renders/two.mp4"], null]);
+    },
+  },
+  {
+    name: "a save that fails, then leave the page",
+    seed: plainSeed({ failSaves: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำสักครู่");
+      await clip.wait(3_000);
+      assert.equal(await clip.on((s) => s.save), "unsaved");
+      await clip.reload();
+      await clip.wait(4_000);
+      // The words are in this browser and are offered.
+      assert.deepEqual(await clip.on((s) => [s.captions[1]!.text, Boolean(s.restore)]), [SECOND, true]);
+      await clip.on((s, server) => { server.failSaves = false; s.restore!.restore(); });
+      await clip.wait(3_000);
+      assert.deepEqual(await clip.on((s) => [s.captions[1]!.text, s.restore, s.save]), ["พักน้ำสักครู่", null, "saved"]);
+    },
+  },
+  {
+    name: "a file made elsewhere is on its way when the page opens",
+    seed: exportedSeed({ status: "exporting", activeExportJobId: "export-9" }, {
+      jobs: {
+        "preview-1": previewJob("preview-1"),
+        "export-9": { ...previewJob("export-9"), type: "export", status: "processing", progress: 0, output: null, mediaState: undefined, polls: 0, asked: { mode: "export", sourceJobId: "preview-1", editorSnapshot: exportedJob().output!.editSnapshot } },
+      },
+    }),
+    async run(clip) {
+      await clip.wait(3_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[2]!.text, s.latestFile?.state, s.latestFile?.percent]), ["ready", THIRD, "making", 50]);
+      await clip.wait(MADE);
+      // Its words are what the clip is now.
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[2]!.text, s.latestFile?.state, s.latestFile?.jobId]), ["ready", "แล้วค่อยเทช้าๆ เป็นวง", "ready", "export-9"]);
+      assert.deepEqual(await clip.page.evaluate(() => window.__clip.statuses), ["loading", "ready"]);
+    },
+  },
+  {
+    name: "a press at the moment a file made elsewhere ends",
+    seed: exportedSeed({ status: "exporting", activeExportJobId: "export-9" }, {
+      jobs: {
+        "preview-1": previewJob("preview-1"),
+        "export-9": { ...previewJob("export-9"), type: "export", status: "processing", progress: 0, output: null, mediaState: undefined, polls: 0, asked: { mode: "export", sourceJobId: "preview-1", editorSnapshot: exportedJob().output!.editSnapshot } },
+      },
+    }),
+    async run(clip) {
+      await clip.wait(3_000);
+      for (let step = 0; step < 1_000 && await clip.on((s) => s.latestFile?.state) === "making"; step += 1) await clip.wait(20);
+      // Its words are not on screen yet, but they are the newest.
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.captions[2]!.text]), ["ready", THIRD]);
+      await clip.press();
+      await clip.wait(2_000);
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      assert.equal(TEXT((await clip.orders())[0])[2], "แล้วค่อยเทช้าๆ เป็นวง");
+    },
+  },
+  ...[null, AGENT_DRAFT].map((pendingEdit) => ({
+    // Whoever is typing keeps the words on screen. The newer version is offered when they are saved, not before.
+    name: `an agent writes while somebody types, after the clip was read again ${pendingEdit ? "with" : "without"} a draft`,
+    seed: plainSeed({ held: true, projects: { clip: project({}, { pendingEdit }) } }),
+    async run(clip: Clip) {
+      await clip.wait(4_000);
+      await clip.on((s) => s.reload());
+      await clip.wait(4_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.on((_s, server, draft: never) => {
+        server.failSaves = true;
+        Object.assign(server.projects.clip!, { pendingEdit: draft, revision: server.projects.clip!.revision + 1 });
+      }, { ...AGENT_DRAFT, draft: { ...AGENT_DRAFT.draft, tailHoldMs: 900 } });
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.finish("export-1");
+      await clip.wait(6_000);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.draftRevision, s.captions[1]!.text, s.save]), ["ready", 4, "พักน้ำก่อน", "unsaved"]);
+    },
+  })),
+  {
+    name: "a clip that is not there",
+    seed: { projects: {}, jobs: {} },
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.name]), ["not_found", ""]);
+      await clip.press();
+      await clip.wait(100);
+      assert.deepEqual(await clip.answers(), [refused("failed")]);
+    },
+  },
+  {
+    name: "the server does not answer, then it does",
+    seed: exportedSeed({}, { failReads: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.equal(await clip.on((s) => s.status), "load_failed");
+      await clip.on((s, server) => { server.failReads = false; s.reload(); });
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[2]!.text]), ["ready", "แล้วค่อยเทช้าๆ เป็นวง"]);
+      // Read again while it is open: the page stays, and what an agent did meanwhile is there.
+      await clip.on((s, server, draft: never) => {
+        Object.assign(server.projects.clip!, { pendingEdit: draft, revision: 9 });
+        window.__clip.statuses = [];
+        s.reload();
+      }, AGENT_DRAFT);
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.captions[0]!.text, s.draftRevision]), ["กาแฟดริปแก้วนี้ขมเพราะอะไร", 9]);
+      assert.deepEqual(await clip.page.evaluate(() => window.__clip.statuses.filter((status) => status !== "ready")), []);
+    },
+  },
+  {
+    name: "the clip is no longer kept, its last file is",
+    seed: exportedSeed({}, { jobs: {
+      "preview-1": { ...previewJob("preview-1"), mediaState: { status: "expired", expiredAt: "2026-12-22T00:00:00.000Z", canRerender: true } }, "export-0": exportedJob(),
+    } }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.baseJobId, s.media?.status, s.player.previewVideoUrl, s.player.previewConfig, s.captions, s.windows, s.latestFile?.videoId]),
+        ["file_only", null, "expired", "/renders/export-0.mp4", null, [], [], "video-0"]);
+      await clip.press();
+      await clip.wait(100);
+      assert.deepEqual(await clip.answers(), [refused("failed")]);
+    },
+  },
+  {
+    name: "nothing is left of the clip",
+    seed: { projects: { clip: project() }, jobs: {} },
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.name, s.baseJobId, s.captions, s.latestFile]), ["gone", "กาแฟดริป", null, [], null]);
+    },
+  },
+  {
+    name: "the film does not load any more",
+    seed: exportedSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.on((s) => s.player.onVideoError());
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.status, s.player.previewVideoUrl]), ["file_only", "/renders/export-0.mp4"]);
+    },
+  },
+];
+
 // ── The page: our clock, our ids, our server ─────────────────────────────────────────────────────────────────────
 
 /** Runs in the page before any script of it. */
@@ -361,7 +1363,9 @@ function pretend(seed: Seed, firstStep: string) {
   };
 
   const copy = <T,>(value: T): T => (value === undefined ? value : JSON.parse(JSON.stringify(value)) as T);
-  const server = copy(seed);
+  const kept = JSON.parse(sessionStorage.getItem("kept") ?? "null") as { server: Seed; exports: number; renders: number; made: number; now: number } | null;
+  const server = kept?.server ?? copy(seed);
+  if (kept) ({ made, now } = kept);
   const handed: Json = {};
   const clip: ClipPage = {
     editor: null, fingerprint: () => Promise.reject(new Error("the bundle did not start")),
@@ -392,6 +1396,9 @@ function pretend(seed: Seed, firstStep: string) {
       }
       now = until;
     },
+    session: null, statuses: [], answers: [], ran: 0, toasts: () => [],
+    finish: (jobId) => finish(server.jobs[jobId]!),
+    keep: () => sessionStorage.setItem("kept", JSON.stringify({ server, exports, renders, made, now })),
   };
   window.__clip = clip;
   window.addEventListener("error", (event) => clip.problems.push(`error: ${event.message}`));
@@ -400,13 +1407,50 @@ function pretend(seed: Seed, firstStep: string) {
   if (seed.lastOpened) localStorage.setItem("editor-v2-project-id", seed.lastOpened);
 
   // The server: as much of each route as the editor can tell from outside.
-  let exports = 0;
-  let renders = 1;
+  let exports = kept?.exports ?? 0;
+  let renders = kept?.renders ?? 1;
   /** The project as the page may see it: a draft that belongs to another render is not shown. */
   const shown = ({ revision, pendingEdit, ...open }: Project) => ({
     ...open, pendingEdit: pendingEdit?.baseJobId === open.activeJobId ? { revision, ...pendingEdit } : null,
   });
+  const finish = (job: Job) => {
+    const asked = job.asked as Json;
+    const open = server.projects[String(job.projectId)]!;
+    const source = server.jobs[String(asked.sourceJobId)]!;
+    const output = source.output as { videoUrl: string; preview: Json & { config: { bgVideos: Json[] } } };
+    if (asked.mode === "export") {
+      const snapshot = { ...(asked.editorSnapshot as Json), videoUrl: output.videoUrl, preview: { ...output.preview, captions: (asked.editorSnapshot as Json).captions } };
+      if (server.failExports) {
+        Object.assign(job, { status: "failed", errorMessage: "เบิร์นซับไม่สำเร็จ", failedExportRecovery: { sourceJobId: source.id, editSnapshot: snapshot } });
+        open.status = "post";
+        return;
+      }
+      Object.assign(job, {
+        status: "done", progress: 100, mediaState: source.mediaState,
+        output: { version: 2, videoUrl: `/renders/${job.id}.mp4`, videoId: `video-${job.id}`, sourceJobId: source.id, editSnapshot: snapshot },
+      });
+      Object.assign(open, { status: "exported", latestVideoId: `video-${job.id}` });
+      // The draft it exported is gone from now on. One that was changed since is not that one.
+      if (open.revision === job.atRevision) Object.assign(open, { pendingEdit: null, revision: open.revision + 1 });
+      return;
+    }
+    if (server.renders) {
+      Object.assign(job, server.renders);
+      return;
+    }
+    const bgVideos = output.preview.config.bgVideos.map((item, index) => {
+      const edit = (asked.windowEdits as Json[]).find((change) => change.index === index);
+      return edit?.src ? { ...item, src: edit.src } : item;
+    });
+    Object.assign(job, {
+      status: "done", progress: 100, mediaState: source.mediaState,
+      output: { version: 2, videoUrl: `/renders/${job.id}.mp4`, preview: { ...output.preview, config: { ...output.preview.config, bgVideos } } },
+    });
+    open.activeJobId = job.id;
+    if (open.pendingEdit) { open.pendingEdit.baseJobId = job.id; open.revision += 1; }
+  };
   const answer = async (method: string, path: string, body: Json): Promise<[status: number, body: unknown]> => {
+    if (server.failReads && method === "GET" && /^\/api\/(editor-projects|videos\/jobs)\//.test(path)) return [500, { error: "unknown" }];
     const [, projectId, part] = /^\/api\/editor-projects\/([^/?]+)(\/subtitle-draft)?$/.exec(path) ?? [];
     if (projectId) {
       const open = server.projects[projectId];
@@ -440,63 +1484,53 @@ function pretend(seed: Seed, firstStep: string) {
       const source = server.jobs[String(body.sourceJobId)];
       const open = source && server.projects[String(source.projectId)];
       if (!open) return [404, { error: "not_found" }];
+      const meets = server.meets?.shift();
+      if (meets === "no net") throw new TypeError("Failed to fetch");
+      if (typeof meets === "object") return [meets.status, meets.body];
       const known = body.expectedPendingRevision;
       // Not even an export that knows of no draft may go around the one that is stored.
       if (known === undefined ? open.pendingEdit?.baseJobId === source.id && body.mode === "export" : known !== open.revision) {
         return [409, { error: "stale_revision" }];
       }
       const operation = body.mode === "export" ? "export" : "broll-rerender";
+      // Asked by a clip page: the same file is not made twice, and the draft it holds is gone then.
+      const contents = (from: Json) => JSON.stringify({ ...from, idempotencyKey: undefined, expectedPendingRevision: undefined });
+      const same = body.reuseUnchanged ? Object.values(server.jobs).reverse().find((job) => (
+        job.asked && job.type === "export" && job.status !== "failed" && contents(job.asked as Json) === contents(body)
+      )) : undefined;
+      if (same) {
+        if (open.pendingEdit) Object.assign(open, { pendingEdit: null, revision: open.revision + 1 });
+        if (meets === "lost") throw new TypeError("Failed to fetch");
+        return [200, {
+          jobId: same.id, status: same.status, reused: true,
+          idempotencyKey: body.idempotencyKey, idempotencyFingerprint: await clip.fingerprint(operation, body),
+        }];
+      }
       const id = operation === "export" ? `export-${++exports}` : `preview-${++renders}`;
       const job: Job = {
         ...source, id, status: "queued", progress: 0, queuePosition: 1, output: null, mediaState: undefined, polls: 0, asked: body,
         type: operation === "export" ? "export" : "create",
-        idempotencyKey: body.idempotencyKey, idempotencyFingerprint: await clip.fingerprint(operation, body),
+        idempotencyKey: body.idempotencyKey, idempotencyFingerprint: await clip.fingerprint(operation, body), atRevision: open.revision,
       };
+      const answered = { idempotencyKey: job.idempotencyKey, idempotencyFingerprint: job.idempotencyFingerprint };
+      // Such a file is kept under a key of the server.
+      if (body.reuseUnchanged) Object.assign(job, { idempotencyKey: `server-${id}`, idempotencyFingerprint: `server-print-${id}` });
       server.jobs[id] = job;
       if (operation === "export") Object.assign(open, { status: "exporting", activeExportJobId: id });
-      return [201, {
-        jobId: id, idempotencyKey: job.idempotencyKey, idempotencyFingerprint: job.idempotencyFingerprint, projectId: open.id, type: job.type,
-      }];
+      if (meets === "lost") throw new TypeError("Failed to fetch");
+      return [201, { jobId: id, ...answered, projectId: open.id, type: job.type }];
     }
     const [, jobId] = /^\/api\/videos\/jobs\/([^/?]+)$/.exec(path) ?? [];
     if (jobId && method === "GET") {
       const job = server.jobs[jobId];
       if (!job) return [404, { error: "not_found" }];
-      const asked = job.asked as Json | undefined;
       // Waits, works, is done: one step further with every question.
-      if (asked && ["queued", "processing"].includes(job.status)) {
+      if (job.asked && ["queued", "processing"].includes(job.status) && !server.held) {
         job.polls = Number(job.polls) + 1;
-        const open = server.projects[String(job.projectId)]!;
-        const source = server.jobs[String(asked.sourceJobId)]!;
-        const output = source.output as { videoUrl: string; preview: Json & { config: { bgVideos: Json[] } } };
         if (job.polls === 2) Object.assign(job, { status: "processing", progress: 50, queuePosition: null });
-        if (Number(job.polls) > 2 && asked.mode === "export") {
-          const snapshot = { ...(asked.editorSnapshot as Json), videoUrl: output.videoUrl, preview: { ...output.preview, captions: (asked.editorSnapshot as Json).captions } };
-          if (server.failExports) {
-            Object.assign(job, { status: "failed", errorMessage: "เบิร์นซับไม่สำเร็จ", failedExportRecovery: { sourceJobId: source.id, editSnapshot: snapshot } });
-            open.status = "post";
-          } else {
-            Object.assign(job, {
-              status: "done", progress: 100, mediaState: source.mediaState,
-              output: { version: 2, videoUrl: `/renders/${job.id}.mp4`, videoId: `video-${job.id}`, sourceJobId: source.id, editSnapshot: snapshot },
-            });
-            // The draft it exported is gone from now on.
-            Object.assign(open, { status: "exported", latestVideoId: `video-${job.id}`, pendingEdit: null, revision: open.revision + 1 });
-          }
-        } else if (Number(job.polls) > 2) {
-          const bgVideos = output.preview.config.bgVideos.map((item, index) => {
-            const edit = (asked.windowEdits as Json[]).find((change) => change.index === index);
-            return edit?.src ? { ...item, src: edit.src } : item;
-          });
-          Object.assign(job, {
-            status: "done", progress: 100, mediaState: source.mediaState,
-            output: { version: 2, videoUrl: `/renders/${job.id}.mp4`, preview: { ...output.preview, config: { ...output.preview.config, bgVideos } } },
-          });
-          open.activeJobId = job.id;
-          if (open.pendingEdit) { open.pendingEdit.baseJobId = job.id; open.revision += 1; }
-        }
+        if (Number(job.polls) > 2) finish(job);
       }
-      return [200, { ...job, asked: undefined, polls: undefined }];
+      return [200, { ...job, asked: undefined, polls: undefined, atRevision: undefined }];
     }
     const plain: Record<string, unknown> = {
       "/api/user/me": { id: "account-1", plan: "PRO", effectivePlan: "PRO", role: "USER", brandLibraryAllowed: true, canUseLogoOverlay: true },
@@ -554,6 +1588,7 @@ const ENTRY = `
   import { createRoot } from "react-dom/client";
   import { EditorV2Shell } from ${JSON.stringify(join(V2, "EditorV2Shell.tsx"))};
   import { useClipSession } from ${JSON.stringify(join(V2, "use-clip-session.ts"))};
+  import { toast } from "sonner";
   import { fingerprintVideoJobRequest } from ${JSON.stringify(join(ROOT, "src/lib/video-job-idempotency.ts"))};
   window.__clip.fingerprint = fingerprintVideoJobRequest;
   // A page of one clip: given the id behind the "#", or left to find it as the editor does.
@@ -562,8 +1597,21 @@ const ENTRY = `
     const state = project.recovery.status === "load-error" ? [project.recovery.message] : [project.projectTitle, project.projectInitialization];
     return <p>{[project.projectId, ...state].join(" | ")}</p>;
   }
+  window.__clip.toasts = () => toast.getHistory().map((item) => String(item.title));
+  const ran = () => { window.__clip.ran += 1; };
+  function ClipPage({ projectId }) {
+    const session = useClipSession({ projectId, forClip: true });
+    window.__clip.session = session;
+    const { statuses } = window.__clip;
+    if (statuses.at(-1) !== session.status) statuses.push(session.status);
+    const { afterPicturesAreIn } = session;
+    React.useEffect(() => { afterPicturesAreIn(ran); return () => afterPicturesAreIn(null); }, [afterPicturesAreIn]);
+    return <p>{session.status}</p>;
+  }
+  const given = location.hash.slice(1) || undefined;
   createRoot(document.getElementById("root")).render(
-    location.pathname === "/clip" ? <OneClip projectId={location.hash.slice(1) || undefined} /> : <EditorV2Shell />,
+    location.pathname === "/clip" ? <OneClip projectId={given} />
+      : location.pathname === "/clip-page" ? <React.StrictMode><ClipPage projectId={given} /></React.StrictMode> : <EditorV2Shell />,
   );
 `;
 
@@ -615,17 +1663,36 @@ async function bundle(): Promise<string> {
 
 // ── Playing a scenario ───────────────────────────────────────────────────────────────────────────────────────────
 
-async function play(browser: Browser, origin: string, scenario: Scenario): Promise<{ traffic: Entry[]; screen: string }> {
+async function open(browser: Browser, address: string, seed: Seed, firstStep: string, phone = false) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
+  await page.setViewport(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  // The compiler of this script wraps functions in a helper the page does not have.
+  await page.evaluateOnNewDocument("globalThis.__name = (fn) => fn");
+  await page.evaluateOnNewDocument(pretend, seed, firstStep);
+  const errors: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  await page.goto(address, { waitUntil: "domcontentloaded" });
+  return { context, page, errors };
+}
+
+async function checkClipPage(browser: Browser, origin: string, { seed, run }: (typeof CLIP_PAGE)[number]) {
+  const { context, page, errors } = await open(browser, `${origin}/clip-page#clip`, seed, "open");
   try {
-    await page.setViewport(scenario.phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    // The compiler of this script wraps functions in a helper the page does not have.
-    await page.evaluateOnNewDocument("globalThis.__name = (fn) => fn");
-    await page.evaluateOnNewDocument(pretend, scenario.seed, scenario.steps[0]![0]);
-    const errors: string[] = [];
-    page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`${origin}${scenario.address ?? "/video-editor?projectId=clip"}`, { waitUntil: "domcontentloaded" });
+    await run(new Clip(page));
+    const { problems, toasts } = await page.evaluate(() => ({ problems: window.__clip.problems, toasts: window.__clip.toasts() }));
+    assert.deepEqual([...problems, ...errors], [], "the page ran into problems");
+    assert.deepEqual(toasts, [], "no toasts");
+  } finally {
+    await context.close();
+  }
+}
+
+async function play(browser: Browser, origin: string, scenario: Scenario): Promise<{ traffic: Entry[]; screen: string }> {
+  const { context, page, errors } = await open(
+    browser, `${origin}${scenario.address ?? "/video-editor?projectId=clip"}`, scenario.seed, scenario.steps[0]![0], scenario.phone,
+  );
+  try {
     for (const [index, [name, wait, run]] of scenario.steps.entries()) {
       if (index > 0) await page.evaluate((step) => { window.__clip.traffic.push({ step }); }, name);
       try {
@@ -697,9 +1764,12 @@ async function main() {
   });
   let failed = 0;
   try {
-    const [played, given] = await Promise.all([
-      Promise.allSettled(SCENARIOS.map((scenario) => play(browser, origin, scenario))),
-      Promise.allSettled(GIVEN.map((page) => checkGiven(browser, origin, page))),
+    const only = process.argv.find((word) => word.startsWith("--clip="))?.slice(7);
+    const clipPages = CLIP_PAGE.filter(({ name }) => !only || name.includes(only));
+    const [played, given, pages] = await Promise.all([
+      Promise.allSettled(only ? [] : SCENARIOS.map((scenario) => play(browser, origin, scenario))),
+      Promise.allSettled(only ? [] : GIVEN.map((page) => checkGiven(browser, origin, page))),
+      Promise.allSettled(clipPages.map((page) => checkClipPage(browser, origin, page))),
     ]);
     const say = (error: unknown) => { failed += 1; console.error(`FAILED: ${error instanceof Error ? error.message : String(error)}`); };
     const recordings: Record<string, Entry[]> = {};
@@ -722,7 +1792,12 @@ async function main() {
       if (result.status === "rejected") say(result.reason);
       else console.log(`ok: "${id}" given to a page is the same as "${id}" in the address, after "${lastOpened}" was open`);
     });
-    if (RECORD && !failed) writeFileSync(FIXTURE, write(recordings));
+    pages.forEach((result, index) => {
+      const { name } = clipPages[index]!;
+      if (result.status === "rejected") say(new Error(`clip page, ${name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`));
+      else console.log(`ok: clip page, ${name}`);
+    });
+    if (RECORD && !only && !failed) writeFileSync(FIXTURE, write(recordings));
   } finally {
     await browser.close();
     server.closeAllConnections();

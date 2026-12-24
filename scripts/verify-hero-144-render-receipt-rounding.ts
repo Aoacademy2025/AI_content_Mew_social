@@ -851,6 +851,11 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         }).outputText)(requireMock, session, session.exports);
         return session.exports;
       }
+      // Its part for the clip pages (`scripts/verify-clip-session.ts`), which the Shell never runs.
+      if ([
+        "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
+        "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
+      ].includes(specifier)) return {};
       if (specifier === "./useV2Project") return { useV2Project: () => shellProject };
       if (specifier === "./useV2Job") return { useV2Job: () => shellJobApi };
       if (specifier === "./usePendingEditDraft") {
