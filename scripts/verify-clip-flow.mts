@@ -487,6 +487,9 @@ check("an address that is no finished clip: the waiting page or the editor, and 
     states.push(...await page.$$eval("[data-clip-state]", (all) => all.map((one) => one.getAttribute("data-clip-state")!)));
     assert.deepEqual(states.filter((state) => state !== "loading"), [], status);
     assert.deepEqual(requests.filter(({ method, path }) => method !== "GET" && path !== "/api/telemetry"), [], `${status}: nothing is written`);
+    const reads = requests.map(({ path }) => path).filter((path) => path.includes(clip.id) || path.includes(clip.baseJobId));
+    // On the editor's address this stage draws another frame around the same page, and the gate begins once more.
+    if (to === "/making/") assert.deepEqual(reads, [`/api/editor-projects/${clip.id}`, `/api/videos/jobs/${clip.baseJobId}`], `${status}: only the gate asks about it`);
     await close();
   }
 });
