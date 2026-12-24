@@ -424,7 +424,7 @@ function queueWith(reply: (body: Json, turn: number) => { status: number; body: 
   let timers: Array<{ at: number; run: () => void }> = [];
   const sent: Array<{ at: number; body: Json; keepalive: boolean }> = [];
   const saves: Array<{ words: string; additions: unknown }> = [];
-  let status = "idle";
+  let [status, isOff] = ["idle", false];
   const queue = createSubtitleSaveQueue({
     clock: {
       setTimeout: (run, ms) => { const timer = { at: now + ms, run }; timers.push(timer); return timer; },
@@ -437,12 +437,12 @@ function queueWith(reply: (body: Json, turn: number) => { status: number; body: 
       if (answer === "no net") throw new TypeError("Failed to fetch");
       return answer;
     },
-    onStatus: (next) => { status = next; },
+    onStatus: (next, off) => { [status, isOff] = [next, off]; },
     onSaved: ({ state }, _saved, additions) => { saves.push({ words: state.captions[0]!.text, additions }); },
   });
   const settle = async () => { for (let turn = 0; turn < 20; turn += 1) await Promise.resolve(); };
   return {
-    queue, sent, saves, status: () => status,
+    queue, sent, saves, status: () => status, isOff: () => isOff,
     push(text: string, additions?: WebDraftAdditions) {
       queue.push({
         baseJobId: "job", expectedRevision: null, originalCaptions: [], state: { ...WORDS, captions: [{ ...WORDS.captions[0]!, text }] },
@@ -492,7 +492,7 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
       await q.wait(60_000);
       assert.deepEqual(said(q.sent).slice(2), ["typed on"], "and they are not offered again");
       assert.equal(q.status(), "error");
-      assert.equal(q.queue.isOff(), false, "words are still saved");
+      assert.equal(q.isOff(), false, "words are still saved");
       q.push("no pictures any more", { windows: [] });
       await q.wait(1_000);
       assert.deepEqual([said(q.sent).at(-1), q.status()], ["no pictures any more", "saved"], "nothing is held back any more");
@@ -504,7 +504,7 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
       const q = queueWith(() => ({ status: 503, body: { error: "disabled" } }));
       q.push("typed", withPicture("new"));
       await q.wait(60_000);
-      assert.deepEqual([said(q.sent), q.status(), q.queue.isOff()], [["typed + windows", "typed"], "idle", true]);
+      assert.deepEqual([said(q.sent), q.status(), q.isOff()], [["typed + windows", "typed"], "idle", true]);
     },
   },
   {
@@ -591,11 +591,11 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
     name: "two versions of the pictures become one, and what is lost comes back",
     run() {
       const base = pictures([[1, STOCK("base")], [2, { fit: "contain" }]]);
-      const mine = pictures([[1, { ...STOCK("mine"), label: "Mine" }], [2, { fit: "contain" }], [3, { ...STOCK("three"), label: "Three" }], [4, { transition: "fade" }]]);
+      const mine = pictures([[1, { ...STOCK("mine"), label: "Mine" }], [2, { fit: "contain" }], [3, { ...STOCK("three"), label: "Three" }], [4, { transition: "dissolve" }]]);
       const theirs = pictures([[1, { ...STOCK("theirs"), enabled: false }], [4, { fit: "contain" }], [5, STOCK("five")]]);
       const { merged, lost } = mergePictures(base, mine, theirs);
       assert.deepEqual([...merged.windows].sort(([left], [right]) => left - right), [
-        [1, { ...STOCK("theirs"), enabled: false }], [3, { ...STOCK("three"), label: "Three" }], [4, { transition: "fade", fit: "contain" }], [5, STOCK("five")],
+        [1, { ...STOCK("theirs"), enabled: false }], [3, { ...STOCK("three"), label: "Three" }], [4, { transition: "dissolve", fit: "contain" }], [5, STOCK("five")],
       ], "what one of them changed is in it; what both changed is theirs; what they took away is gone");
       assert.deepEqual(lost, { windows: [[1, { picture: { ...STOCK("mine"), label: "Mine" } }]], overlays: {} });
       assert.deepEqual(applyPicturesPatch(merged, lost!).windows.get(1), { ...STOCK("mine"), label: "Mine", enabled: false }, "put back");
@@ -611,7 +611,7 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
     run() {
       const spans = ({ windows }: DraftPictures) => [0, 1, 2].map((index) => [windows.get(index)?.startSec ?? index * 4, windows.get(index)?.endSec ?? index * 4 + 4] as const);
       const fits = (all: DraftPictures) => spans(all).every(([start, end], index, list) => end > start && (list[index + 1]?.[0] ?? end) === end);
-      const mine = pictures([[1, { endSec: 5, transition: "fade" }], [2, { startSec: 5 }]]);
+      const mine = pictures([[1, { endSec: 5, transition: "dissolve" }], [2, { startSec: 5 }]]);
       const same = mergePictures(pictures([]), mine, pictures([[1, { endSec: 7 }], [2, { startSec: 7 }]]), { fits });
       const beside = mergePictures(pictures([]), mine, pictures([[0, { endSec: 6 }], [1, { startSec: 6 }]]), { fits });
       const free = mergePictures(pictures([]), mine, pictures([[0, { endSec: 3 }], [1, { startSec: 3 }]]), { fits });
@@ -619,7 +619,7 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
       assert.deepEqual([spans(same.merged), same.lost], [[[0, 4], [4, 7], [7, 12]], lost], "the same joint");
       assert.deepEqual([spans(beside.merged), beside.lost], [[[0, 6], [6, 8], [8, 12]], lost], "the one beside it, moved past mine");
       assert.deepEqual([spans(free.merged), free.lost], [[[0, 3], [3, 5], [5, 12]], null], "the one beside it, and there is room");
-      assert.equal(beside.merged.windows.get(1)!.transition, "fade", "only the times");
+      assert.equal(beside.merged.windows.get(1)!.transition, "dissolve", "only the times");
     },
   },
   {

@@ -474,5 +474,5 @@ export function createSubtitleSaveQueue(options: {
     closed = false;
   }
 
-  return { openBase, push, drop, flush, ownSaveAfter, pause, resume, wake, retry, retryLater, pageHide, open, close, isOff };
+  return { openBase, push, drop, flush, ownSaveAfter, pause, resume, wake, retry, retryLater, pageHide, open, close };
 }

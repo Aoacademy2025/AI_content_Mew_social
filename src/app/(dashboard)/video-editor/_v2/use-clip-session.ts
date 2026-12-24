@@ -6,6 +6,8 @@ import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import { isInlineFixableSubtitleCode, subtitleQualityInlineCopy } from "@/lib/mcp/subtitle-quality";
+import { isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
+import type { PendingWindowMedia } from "@/lib/pending-broll-media";
 import { fetchMe } from "@/lib/use-me";
 import type {
   AiPictureRight,
@@ -19,7 +21,7 @@ import type {
   ClipWindow,
   FirstPicture,
 } from "./clip-session-types";
-import { webPendingWindowEdits } from "./pending-edit-view";
+import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
 import { SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import { enforceV2ExportCardLineBudget, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
@@ -27,7 +29,8 @@ import { usePostPhaseEditor, type PostPhaseEditor, type WindowEdit } from "./use
 import { useV2Job } from "./useV2Job";
 import { useV2Project } from "./useV2Project";
 
-type ProjectOptions = Parameters<typeof useV2Project>[0];
+/** `savePictures`: picture changes go to the server too, with headline, logo and music over an agent's draft. */
+type EditorOptions = NonNullable<Parameters<typeof useV2Project>[0]> & { savePictures?: boolean };
 type ClipDraft = ReturnType<typeof usePendingEditDraft>;
 
 /**
@@ -38,8 +41,8 @@ type ClipDraft = ReturnType<typeof usePendingEditDraft>;
  * an export is only followed as `latestFile`, nothing is exported by itself and nothing is a toast.
  */
 export function useClipSession(options: ClipSessionOptions): ClipSessionFromHook;
-export function useClipSession(options?: ProjectOptions): ReturnType<typeof useSessionOfEditor>;
-export function useClipSession(options?: ProjectOptions | ClipSessionOptions) {
+export function useClipSession(options?: EditorOptions): ReturnType<typeof useSessionOfEditor>;
+export function useClipSession(options?: EditorOptions | ClipSessionOptions) {
   // A page is one or the other for as long as it stands, so the hooks below never change.
   /* eslint-disable react-hooks/rules-of-hooks */
   if (options && "forClip" in options && options.forClip) return useSessionOfClip(options);
@@ -47,7 +50,7 @@ export function useClipSession(options?: ProjectOptions | ClipSessionOptions) {
   /* eslint-enable react-hooks/rules-of-hooks */
 }
 
-function useSessionOfEditor(options: ProjectOptions) {
+function useSessionOfEditor(options?: EditorOptions) {
   const p = useV2Project(options);
   // T8 (ADR 0064, G21): a standalone load of the project's Pending Edit Draft, scoped to the
   // job the Post phase currently opens. Kept independent of useV2Project's own bootstrap/autosave
@@ -63,7 +66,7 @@ function useSessionOfEditor(options: ProjectOptions) {
   }, [exportEnded, reloadPendingEdit]);
 
   const postPhaseProjectProps = {
-    ...editorPropsOf(p, draft, job.jobId),
+    ...editorPropsOf(p, draft, job.jobId, options?.savePictures),
     autoExportOnReady: Boolean(p.autoExportAfterPreview),
     onAutoExportTriggered: () => p.setAutoExportAfterPreview?.(false),
   };
@@ -72,7 +75,7 @@ function useSessionOfEditor(options: ProjectOptions) {
 }
 
 /** What the editor on screen gets from the project and the draft. */
-function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, jobId: string | null) {
+function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, jobId: string | null, savePictures = false) {
   const { pendingEdit, reloadPendingEdit, subtitleSave } = draft;
   return {
     accountId: p.accountId,
@@ -116,6 +119,7 @@ function editorPropsOf(p: ReturnType<typeof useV2Project>, draft: ClipDraft, job
     pendingEdit: pendingEdit?.baseJobId && pendingEdit.baseJobId !== jobId ? null : pendingEdit,
     onReloadPendingEdit: reloadPendingEdit,
     subtitleSave,
+    ...(savePictures ? { savePictures, pendingEditUnread: draft.pendingEditUnread } : {}),
   };
 }
 
@@ -125,8 +129,6 @@ const NO_CAPTIONS: V2Caption[] = [];
 const NO_OVERRIDES = {};
 const NO_WINDOWS: ClipWindow[] = [];
 const NO_SPANS: ClipSpan[] = [];
-/** What a picture brings with it. The rest of a change (time, `fit`, `transition`, on or off) stays. */
-const PICTURE_KEYS = ["src", "keyword", "clipDuration", "stillImage", "kind", "label", "imageJobId", "motionTemplate"] as const;
 /** Holds the saves while the draft is read again. */
 const READING = {};
 
@@ -148,6 +150,8 @@ const changedElsewhere: ClipExportResult = { ok: false, code: "stale_revision", 
 const nothingToDo = () => {};
 
 type BaseWindow = { src?: unknown; keyword?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown };
+/** `src: null`: its file is no longer kept. */
+type KnownFirst = { src: string | null; stillImage: boolean };
 
 /** Null for a scene drawn by code: there is no file of it. */
 function pictureOf(from: BaseWindow | WindowEdit | undefined): ClipPicture | null {
@@ -199,7 +203,28 @@ function useAccountNotes(asksCredits: boolean) {
   return { expiringGrant, credits };
 }
 
-function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHook {
+/** The pictures the clip was first made with, by window, from the server's own record. Null until it has said them. */
+function useFirstPictures(projectId: string, ready: boolean, opening: number): ReadonlyMap<number, KnownFirst> | null {
+  const [found, setFound] = useState<{ projectId: string; pictures: ReadonlyMap<number, KnownFirst> } | null>(null);
+  const known = found?.projectId === projectId ? found.pictures : null;
+  // They never change, so one answer is enough. Without one it is asked again when the clip is read again.
+  const asks = ready && !known;
+  useEffect(() => {
+    if (!asks) return;
+    let gone = false;
+    void authenticatedFetch(`/api/editor-projects/${projectId}/pending-edit`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d: { firstPictures?: (KnownFirst & { index: number })[] } | null) => {
+        if (gone || !Array.isArray(d?.firstPictures)) return;
+        setFound({ projectId, pictures: new Map(d.firstPictures.map(({ index, src, stillImage }) => [index, { src, stillImage }])) });
+      })
+      .catch(nothingToDo);
+    return () => { gone = true; };
+  }, [asks, projectId, opening]);
+  return known;
+}
+
+function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOptions): ClipSessionFromHook {
   const p = useV2Project({ projectId });
   // Read together with the clip (`readDraft`), not by itself: the draft always fits the job on screen.
   const draft = usePendingEditDraft(p.projectId, null);
@@ -245,7 +270,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
 
   const canMakeAiPicture = job.sceneRerollCapability?.available === true;
   const canChangePictures = process.env.NEXT_PUBLIC_BROLL_WINDOW_EDIT === "1" || p.internalAiTester;
-  const editorProps = editorPropsOf(p, draft, job.jobId);
+  const editorProps = editorPropsOf(p, draft, job.jobId, savePictures);
   const { pendingEdit } = editorProps;
   const editor = usePostPhaseEditor(job, p.mode === "script" ? p.script : "", {
     ...editorProps,
@@ -292,12 +317,17 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
     () => presenterSpansOf(editor.preview, editor.presenterRanges, durationMs, brollTimelineSpans.length > 0),
     [editor.preview, editor.presenterRanges, durationMs, brollTimelineSpans.length],
   );
+  const firstPictures = useFirstPictures(projectId, ready, opening);
   const windows = useMemo<ClipWindow[]>(() => brollTimelineSpans.map(({ index, startMs, endMs }) => {
     const base = (previewConfig?.bgVideos as BaseWindow[] | undefined)?.[index];
     const edit = windowEdits.get(index) ?? null;
     const [inClip, waiting] = [pictureOf(base), edit?.src ? pictureOf(edit) : null];
-    // task 8b: the picture the clip was first made with, from the server's record.
-    const first: FirstPicture = !edit?.src ? { state: "shown" } : inClip ? { state: "there", picture: inClip } : { state: "gone" };
+    const made = firstPictures?.get(index);
+    const first: FirstPicture = firstPictures
+      ? !made || (made.src !== null && made.src === (edit?.src ?? base?.src)) ? { state: "shown" }
+        : made.src === null ? { state: "gone" } : { state: "there", picture: { src: made.src, still: made.stillImage } }
+      // Not known yet: the picture in the clip may be the first.
+      : !edit?.src ? { state: "shown" } : inClip ? { state: "there", picture: inClip } : { state: "gone" };
     return {
       index, startMs, endMs, edit, first,
       picture: edit?.src ? waiting : inClip,
@@ -305,7 +335,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
       enabled: editor.isBrollWindowEnabled(index),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isBrollWindowEnabled` reads what is listed here
-  }), [brollTimelineSpans, previewConfig, windowEdits, editor.presenterRanges]);
+  }), [brollTimelineSpans, previewConfig, windowEdits, editor.presenterRanges, firstPictures]);
 
   const { expiringGrant, credits } = useAccountNotes(canMakeAiPicture);
   const [aiPictureLeft, setAiPictureLeft] = useState<Pick<AiPictureRight, "balance" | "allowanceLeft"> | null>(null);
@@ -320,23 +350,25 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
   // ── What is saved ──
   const offline = useSyncExternalStore(NO_NET.subscribe, NO_NET.now, NO_NET.onServer);
   const puttingPicturesIn = editor.applyingWindows !== null;
-  // task 8b: pictures go to the server too. Until then only those of an agent's draft are there.
+  // Without `savePictures` only the pictures of an agent's draft are on the server.
   const picturesAreSaved = useMemo(() => {
     const there = webPendingWindowEdits(pendingEdit?.draft ?? null);
     return windowEdits.size === there.size
       && [...windowEdits].every(([index, edit]) => JSON.stringify(edit) === JSON.stringify(there.get(index)));
   }, [pendingEdit, windowEdits]);
-  const wordsWait = editor.hasUnsavedSubtitleEdits;
+  // With `savePictures` the pictures count among them.
+  const editWaits = editor.hasUnsavedSubtitleEdits;
   const saves = [draft.subtitleSaveStatus, p.saveStatus];
-  const save: ClipSaveState = saves.includes("error") || p.recovery.status === "conflict" || !picturesAreSaved || (puttingPicturesIn && wordsWait)
-    ? "unsaved" : wordsWait || saves.includes("saving") ? "saving" : "saved";
+  const save: ClipSaveState = saves.includes("error") || p.recovery.status === "conflict" || (!savePictures && !picturesAreSaved)
+    || (editWaits && (puttingPicturesIn || draft.subtitleSaveOff))
+    ? "unsaved" : editWaits || saves.includes("saving") ? "saving" : "saved";
 
   // ── What the person does ──
   const [changes, setChanges] = useState(0);
   const changesRef = useRef(0);
   /** The draft is being read again after an export. A press and a save wait for it. */
   const settlingRef = useRef<Promise<unknown>>(Promise.resolve());
-  const now = { p, clipJob, editor, status, windows, save, changes };
+  const now = { p, clipJob, editor, status, windows, save, changes, firstPictures, waiting: pendingEdit?.draft.windowMedia };
   const latest = useRef(now);
   useEffect(() => {
     latest.current = now;
@@ -379,7 +411,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
     if (!endedFile) return;
     settlingRef.current = (async () => {
       const { editor, changes, clipJob } = latest.current;
-      const untouched = changes === 0 && !runRef.current && editor.pendingBrollEditCount === 0
+      const untouched = changes === 0 && !runRef.current && (savePictures || editor.pendingBrollEditCount === 0)
         && !editor.applyingWindows && !editor.hasUnsavedSubtitleEdits && !editor.restorableSubtitleDraft;
       // Made on another page, and this one has nothing of its own: what is in the file is the newest.
       if (untouched && !ownFilesRef.current.has(endedFile.jobId)) {
@@ -390,7 +422,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
       subtitleSave?.pause(READING);
       try { await readDraft(); } finally { subtitleSave?.resume(READING); }
     })();
-  }, [endedFile, readDraft, subtitleSave]);
+  }, [endedFile, readDraft, savePictures, subtitleSave]);
 
   const actions = useMemo(() => {
     const makeNoFile = () => {
@@ -403,6 +435,25 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
       changesRef.current += 1;
       setChanges(changesRef.current);
       if (latest.current.editor.thenMakeFile) makeNoFile();
+    };
+
+    /** The first picture of a window as a change, or null when the clip shows it by itself. */
+    const firstPictureOf = (index: number, made: KnownFirst | undefined, waits: PendingWindowMedia | undefined): WindowEdit | "gone" | null => {
+      if (!made) return null;
+      if (made.src === null) return "gone";
+      const base = (latest.current.editor.previewConfig?.bgVideos as BaseWindow[] | undefined)?.[index];
+      // A file an agent asked for stays in the draft until another picture is named.
+      if (base?.src === made.src && (!waits || waits.original)) return null;
+      const motionTemplate = isMotionBrollUri(made.src)
+        ? normalizeMotionTemplateConfig(base?.src === made.src && base.motionTemplate ? base.motionTemplate : { templateId: parseMotionTemplateIdFromUri(made.src) })
+        : null;
+      return { src: made.src, original: true, ...(made.stillImage ? { stillImage: true } : {}), ...(motionTemplate ? { motionTemplate } : {}) };
+    };
+    const saveAndReadAgain = async () => {
+      await rendered();
+      await latest.current.editor.saveSubtitlesFirst();
+      subtitleSave?.pause(READING);
+      try { await readDraft(); } finally { subtitleSave?.resume(READING); }
     };
 
     const make = async (): Promise<ClipExportResult> => {
@@ -452,16 +503,20 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
         editor.setOverrides(next.overrides);
       }),
       setPicture: ((windowIndex, choice) => change((editor) => {
-        const window = latest.current.windows.find(({ index }) => index === windowIndex);
+        const { windows, firstPictures, waiting } = latest.current;
+        const window = windows.find(({ index }) => index === windowIndex);
         if (!window) return false;
-        const edit: WindowEdit = { ...window.edit };
+        const file = waiting?.find(({ index }) => index === windowIndex);
+        // What was chosen beside a file that is still on its way belongs to the window, not to that file.
+        const edit: WindowEdit = { ...file?.beside, ...window.edit };
         for (const key of PICTURE_KEYS) delete edit[key];
-        if (choice.kind !== "original") {
-          Object.assign(edit, choice);
-          // Somebody who chooses a picture wants to see it.
-          if (!window.enabled) edit.enabled = true;
-        }
+        const picture = choice.kind === "original" ? firstPictureOf(windowIndex, firstPictures?.get(windowIndex), file) : choice;
+        if (picture === "gone") return false;
+        // Somebody who chooses a picture wants to see it.
+        if (picture) Object.assign(edit, picture, window.enabled ? {} : { enabled: true });
         if (!editor.replaceWindowEdits([{ index: windowIndex, edit }])) return false;
+        // The words of a scene drawn by code are only in the server's record.
+        if (savePictures && edit.original && edit.motionTemplate) settlingRef.current = saveAndReadAgain();
         const film = editor.videoRef.current;
         if (film) {
           film.pause();
@@ -479,7 +534,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
       }) satisfies ClipSessionFromHook["moveJoint"],
       setLook: ((patch) => change((editor) => editor.setCfg((look) => ({ ...look, ...patch })))) satisfies ClipSessionFromHook["setLook"],
       setHeadline: ((patch) => change((editor) => editor.setHeadlineHook(patch))) satisfies ClipSessionFromHook["setHeadline"],
-      setLogo: ((next) => change(() => latest.current.p.setLogoOverlay(next ?? undefined))) satisfies ClipSessionFromHook["setLogo"],
+      setLogo: ((next) => change((editor) => editor.setLogoOverlay(next ?? undefined))) satisfies ClipSessionFromHook["setLogo"],
       upload: (async (file) => {
         const isOnClip = await latest.current.editor.logo.upload(file);
         if (isOnClip) change(nothingToDo);
@@ -512,7 +567,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
         return run.result;
       },
     };
-  }, [readDraft, refresh, rendered]);
+  }, [readDraft, refresh, rendered, savePictures, subtitleSave]);
 
   const { restorableSubtitleDraft } = editor;
   return {
@@ -562,7 +617,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
     setLook: actions.setLook,
     headline: editor.headlineHook,
     setHeadline: actions.setHeadline,
-    logo: p.logoOverlay ?? null,
+    logo: editor.logoOverlay ?? null,
     setLogo: actions.setLogo,
     logoFile: {
       asset: editor.logo.asset, loading: editor.logo.loading, saving: editor.logo.saving, error: editor.logo.error, upload: actions.upload,
@@ -574,7 +629,7 @@ function useSessionOfClip({ projectId }: ClipSessionOptions): ClipSessionFromHoo
     offline,
     saveNow: actions.saveNow,
     draftRevision: pendingEdit?.revision ?? null,
-    agentChanges: null, // task 8b
+    agentChanges: pendingEdit && !pendingEdit.draft.webOnly ? pendingEdit.draft.agentChanges ?? null : null,
 
     subtitleNote: ready ? subtitleNoteOf(job.output) : null,
     restore: ready && restorableSubtitleDraft ? { ...SUBTITLE_DRAFT_RESTORE_COPY, restore: actions.restore, discard: actions.discard } : null,
