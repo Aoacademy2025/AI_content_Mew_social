@@ -3,7 +3,8 @@
 /**
  * The yellow offer on the clip pages, shown after a file was handed over. Who sees it, the price, the minutes and the
  * founding seats are what `/api/convert/first-clip` decides for the pop-up of the other pages. Closing it is the same
- * "not now". It never arms that pop-up. The design is the strip of the approved set 1b.
+ * "not now". It never arms that pop-up. The design is the strip of the approved set 1b; on the edit page of a phone it
+ * is that set's thin bar, so that the list of lines stays in view.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
@@ -13,7 +14,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackEvent } from "@/lib/client-telemetry";
 import type { FirstClipConvertDecision } from "@/lib/first-clip-convert";
 import type { OfferStripProps } from "./clip-props";
-import { OFFER_BOY, OFFER_BOY_BOX } from "./offer-boy";
+import { OFFER_BOY, OFFER_BOY_BOX, OFFER_HEAD, OFFER_HEAD_BOX } from "./offer-boy";
 import "./offer-strip.css";
 
 const API = "/api/convert/first-clip";
@@ -64,11 +65,14 @@ export function OfferStrip({ page }: OfferStripProps) {
     <div ref={box} className="of-box" data-page={page}>
       <aside className="of pk-pp" data-offer={founding ? "founding" : "usual"} aria-labelledby={titleId}>
         <span className="of-boy" aria-hidden="true">
-          <svg viewBox={OFFER_BOY_BOX} dangerouslySetInnerHTML={{ __html: OFFER_BOY }} />
+          <svg className="of-jumps" viewBox={OFFER_BOY_BOX} dangerouslySetInnerHTML={{ __html: OFFER_BOY }} />
+          {page === "edit" && <svg className="of-small" viewBox={OFFER_HEAD_BOX} dangerouslySetInnerHTML={{ __html: OFFER_HEAD }} />}
         </span>
         {founding ? (
           <>
             <h2 id={titleId} className="of-name pk-tt" aria-label={FOUNDING_TITLE}><Lettering rows={[FOUNDING_TITLE]} /></h2>
+            {/* The thin bar has the same words in plain letters. */}
+            {page === "edit" && <b className="of-plain" aria-hidden="true">{FOUNDING_TITLE}</b>}
             <p className="of-words">
               <b>รายปีลด {founding.percentOff}%</b>
               {/* Where it is too long for one line it breaks between the two halves. */}

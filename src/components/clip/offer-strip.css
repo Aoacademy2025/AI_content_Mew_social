@@ -58,6 +58,36 @@
 @container (min-width: 880px) {
   .pk .of-box[data-page="edit"] .of { grid-template-columns: 90px auto 1fr auto 52px; min-height: 104px; }
 }
+.of-box .of-small, .of-box .of-plain { display: none; }
+
+/*
+ * The edit page in a narrow place (a phone): the thin bar of the design (`.fo.bar`), so that lines of the list stay in
+ * view under it. Plain yellow, no shadow, a small figure; the title in plain letters and the way on as a plain link.
+ */
+@container (max-width: 640px) {
+  .of-box[data-page="edit"] { padding: 0; }
+  .pk .of-box[data-page="edit"] .of { --cp: none; grid-template-columns: 40px minmax(0, 1fr) auto 44px; grid-template-rows: auto auto; align-content: center; column-gap: 8px; min-height: 60px; padding: 0 2px 0 0; }
+  .pk .of-box[data-page="edit"] .of::before { background: #ffc400; }
+  .pk .of-box[data-page="edit"] .of::after { display: none; }
+  .of-box[data-page="edit"] .of-boy { position: relative; grid-column: 1; grid-row: 1 / 3; width: auto; height: auto; }
+  .of-box[data-page="edit"] .of-boy .of-jumps { display: none; }
+  .of-box[data-page="edit"] .of-boy .of-small { display: block; position: absolute; left: 2px; bottom: 3px; width: 38px; }
+  /* The heading stays for readers; what is seen is the plain title. */
+  .of-box[data-page="edit"] .of-name.pk-tt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .of-box[data-page="edit"] .of-plain { display: block; grid-column: 2; grid-row: 1; font-size: 16px; font-weight: 700; line-height: 1.35; }
+  .of-box[data-page="edit"] .of-name:not(.pk-tt) { grid-column: 2; grid-row: 1; justify-self: start; margin: 0; padding: 0; font-size: 16px; line-height: 1.35; }
+  .of-box[data-page="edit"] .of-words { grid-column: 2; grid-row: 2; display: flex; flex-wrap: wrap; column-gap: .75em; padding: 0; line-height: 1.35; }
+  .of-box[data-page="edit"] .of-words :is(b, span) { font-size: 16px; font-weight: 500; }
+  .pk .of-box[data-page="edit"] .of .pk-b2 { grid-column: 3; grid-row: 1 / 3; min-height: 44px; margin: 0; padding: 0; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+  .of-box[data-page="edit"] .pk-b2::before, .of-box[data-page="edit"] .pk-b2::after { display: none; }
+  .of-box[data-page="edit"] .of-x { position: static; grid-column: 4; grid-row: 1 / 3; }
+  /* The seats do not fit: they are left out of the bar. */
+  .of-box[data-page="edit"] .of[data-offer="founding"] .of-words span { display: none; }
+}
+@container (min-width: 480px) and (max-width: 640px) {
+  .of-box[data-page="edit"] .of[data-offer="founding"] .of-words span { display: block; }
+}
 @container (max-width: 345px) {
-  .of-box[data-page="edit"] .of-boy svg { width: 60px; }
+  .pk .of-box[data-page="edit"] .of { grid-template-columns: 34px minmax(0, 1fr) auto 44px; column-gap: 6px; }
+  .of-box[data-page="edit"] .of-boy .of-small { left: 1px; width: 32px; }
 }

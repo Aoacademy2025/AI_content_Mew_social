@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import type { Page } from "puppeteer";
 import { decideFirstClipConvertPrompt, type FirstClipConvertDecision } from "../src/lib/first-clip-convert";
-import { CLIP_SIZES, everySize, land, openHarness, PATIENCE_MS, shoot, type Answerer, type OpenClip, type Request } from "./clip-browser-harness.mts";
+import { CLIP_SIZES, contrast, everySize, focusOrder, land, openHarness, PATIENCE_MS, shoot, type Answerer, type OpenClip, type Request } from "./clip-browser-harness.mts";
 
 const harness = await openHarness({
   frame: true,
@@ -19,9 +19,18 @@ const harness = await openHarness({
     import { ClipPage } from "./src/components/clip/clip-page";
     import { ClipFileStatus as FileStatus } from "./src/components/clip/clip-file-status";
     import { OfferStrip } from "./src/components/clip/offer-strip";
+    import { ClipName as Name } from "./src/components/clip/clip-name";
+    import { ClipPlayer as Player } from "./src/components/clip/clip-player";
+    import { EditPage } from "./src/components/clip/edit-page";
 
     const parts = { FileStatus, OfferStrip };
-    const View = ({ session, file, phone, props }) => props.only === "page" ? <div data-clip-page="other" />
+    // The real edit page with the real strip and the real file part. Its other parts are not what is looked at here.
+    const None = () => null;
+    const tool = { now: () => "แบบของคลิปนี้", Panel: None };
+    const editParts = { Player, Name, FileStatus, OfferStrip, PicturePicker: None, subtitle: tool, headline: tool, logo: tool, music: tool,
+      TimingStrip: None, AiChanges: None, AiTag: None, agentRows: () => new Set() };
+    const View = ({ session, file, history, phone, props }) => props.only === "page" ? <div data-clip-page="other" />
+      : props.only === "editPage" ? <EditPage session={session} file={file} history={history} surface={phone ? "edit_mobile" : "edit_desktop"} startMs={null} parts={editParts} />
       : props.only === "strip" ? <div data-clip-page="edit" className={"pk " + clipFace.variable + " " + clipFonts} style={{ minHeight: "100vh", background: "var(--pk-red)" }}>
           <div style={{ padding: "90px 16px", maxWidth: props.width }}><OfferStrip page="edit" /></div>
         </div>
@@ -440,8 +449,11 @@ check("strip, on the edit page: the same offer in a narrow and in a wide place, 
         "the figure, above": own.top - Math.min(...drawn.map((box) => box.top)),
         "the figure, below": Math.max(...drawn.map((box) => box.bottom)) - own.bottom,
         "the figure, left": own.left - Math.min(...drawn.map((box) => box.left)),
-        "the shadow, below": paper.bottom + 8 - own.bottom,
-        "the shadow, left": own.left - (paper.left - 6),
+        // The thin bar of a narrow place has no shadow.
+        ...(getComputedStyle(document.querySelector(".of")!, "::after").display === "none" ? {} : {
+          "the shadow, below": paper.bottom + 8 - own.bottom,
+          "the shadow, left": own.left - (paper.left - 6),
+        }),
       }).filter(([, over]) => over > 1).map(([what, over]) => `${what}: ${Math.round(over)}px`);
     });
     assert.deepEqual(cut, [], `${width} wide`);
@@ -449,6 +461,65 @@ check("strip, on the edit page: the same offer in a narrow and in a wide place, 
     await opened.close();
   }
 });
+
+/** All of the edit page but the lines and their notes, for the measures that are about the strip. */
+const AROUND = ".ed-bk, .ed-hd, .ed-sheet, .ed-more, .ed-win, .ed-clp, .ed-track, .ed-ctl, .ed-side, .cl-layers";
+/** The edit page of a phone after a download, with the strip at the head of the list. */
+async function editOnPhone(person: Person, size: readonly [number, number]) {
+  const server = offerServer(person);
+  const opened = await open("ready", { props: { only: "editPage" }, file: HANDED, size, answer: server.serve });
+  // On a phone this page lies over the menu: its first screen is the whole window.
+  await opened.page.evaluate(() => { window.__look.room = () => ({ top: 0, floor: window.innerHeight }); });
+  await offerIn(opened.page);
+  await land(opened.page);
+  return opened;
+}
+
+for (const [who, person] of [["founding seats", PEOPLE["a trial with seats left"]], ["no founding seats", PEOPLE["a trial without seats"]]] as const) {
+  check(`strip on the edit page of a phone, ${who}: a thin bar, and a whole line of the list stays in view`, async () => {
+    for (const size of [[390, 664], [390, 844], [360, 640]] as const) {
+      const opened = await editOnPhone(person, size);
+      const { page } = opened;
+      await shoot(page, `bar-${who === "founding seats" ? "founding" : "usual"}`);
+      const at = size.join("x");
+      const seen = await page.evaluate(() => {
+        const list = document.querySelector(".ed-col")!.getBoundingClientRect();
+        const floor = Math.min(list.bottom, document.querySelector(".ed-file")!.getBoundingClientRect().top);
+        const bar = document.querySelector(".of")!.getBoundingClientRect();
+        const node = document.querySelector<HTMLElement>(".of")!;
+        // The word "อีก n ประโยค" is not looked at: the edit page does not place it again when a note arrives late.
+        return {
+          barInView: bar.top >= list.top - 1 && bar.bottom <= floor,
+          height: Math.round(bar.height),
+          wholeLines: [...document.querySelectorAll(".ed-col [data-row]")].filter((line) => {
+            const box = line.getBoundingClientRect();
+            return !line.hasAttribute("data-cut") && box.top >= bar.bottom - 1 && box.bottom <= floor + 1;
+          }).length,
+          // Every word of the bar is inside it and not cut off by its own box.
+          cut: [...node.querySelectorAll<HTMLElement>("h2, b, span, i, a, button")].filter((part) => {
+            const box = part.getBoundingClientRect();
+            if (box.width <= 1 || part.closest("svg, .pk-tt, .of-boy")) return false;
+            return box.left < bar.left - 1 || box.right > bar.right + 1 || box.top < bar.top - 1 || box.bottom > bar.bottom + 1;
+          }).map((part) => part.textContent),
+          figure: [...node.querySelectorAll(".of-boy svg path")].map((part) => part.getBoundingClientRect()).filter((box) => box.width)
+            .every((box) => box.left >= bar.left - 1 && box.right <= bar.right + 1 && box.top >= bar.top - 1 && box.bottom <= bar.bottom + 1),
+          words: window.__look.texts().filter(({ parent }) => node.contains(parent)).map(({ content }) => content).join(" "),
+        };
+      });
+      assert.ok(seen.barInView, `${at}: the bar is in view`);
+      assert.ok(seen.wholeLines >= 1, `${at}: no whole line of the list is in view under the strip of ${seen.height}px`);
+      assert.ok(seen.height <= 70, `${at}: the bar is ${seen.height}px high`);
+      assert.deepEqual([seen.cut, seen.figure], [[], true], at);
+      // Seats that do not fit are left out of the bar.
+      assert.equal(tight(seen.words), tight(who === "founding seats" ? "ราคาผู้ก่อตั้ง รายปีลด 50% ดูแพ็กเกจ" : "ทำแบบนี้ได้อีก 80 นาทีทุกเดือน PRO เดือนละ 500 บาท ดูแพ็กเกจ"), at);
+      assert.deepEqual(await contrast(page, AROUND), [], at);
+      const { order, problems } = await focusOrder(page, AROUND);
+      assert.deepEqual(problems, [], at);
+      assert.ok(["ดูแพ็กเกจ", "ปิดข้อเสนอนี้"].every((name) => order.some((one) => one.startsWith(name))), `${at}: ${order.join(" | ")}`);
+      await opened.close();
+    }
+  });
+}
 
 check("strip and slip stand still for a person who asked for that", async () => {
   const server = offerServer({});
