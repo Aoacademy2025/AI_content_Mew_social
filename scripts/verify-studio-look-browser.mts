@@ -70,6 +70,8 @@ type World = {
   slow: number;
   /** Questions get no answer, and the connection stays open. */
   silent: boolean;
+  /** The sign-in has run out: 401, until the question comes with a new token. */
+  runOut: boolean;
 };
 const worlds = new Map<string, World>();
 const counted = eventReader();
@@ -85,7 +87,8 @@ const server = createServer((req, res) => {
   if (world && pathname === "/api/videos/jobs/active") {
     world.asked.push(Date.now());
     if (world.silent) return;
-    const [status, body] = [world.status, JSON.stringify(world.status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" })];
+    const status = world.runOut && !req.headers.authorization ? 401 : world.status;
+    const body = JSON.stringify(status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" });
     return void setTimeout(() => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(body); }, world.slow);
   }
   if (pathname === "/api/telemetry") {
@@ -437,7 +440,7 @@ try {
   const visit = async (pathname: string, options: Partial<World> & { width?: number; height?: number; newLook?: boolean; still?: boolean } = {}) => {
     const { width = 1440, height = 900, newLook = true, still = false, ...given } = options;
     const id = String(worldSerial += 1);
-    const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], slow: 0, silent: false, ...given };
+    const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], slow: 0, silent: false, runOut: false, ...given };
     worlds.set(id, world);
     const context = await browser.createBrowserContext();
     // Not a header: it would go out with the fonts as well, and their server refuses that.
@@ -718,6 +721,31 @@ try {
         assert.equal(await page.title(), BASE_TITLE);
         await close();
       }
+    },
+    "clips, the session ended and somebody signs in again: a sign-in that runs out is renewed as before": async () => {
+      const { page, world, close } = await visit("/styles", { making: [clip(1)] });
+      await lamp(page);
+      world.runOut = true;
+      await page.waitForFunction(() => !document.querySelector(".pk-rec"), { timeout: 5_000 });
+      world.ready = [clip(2)];
+      await page.evaluate(() => {
+        const tab = window as unknown as { __token: string; __signIn: (id: string) => void };
+        tab.__token = "fresh";
+        tab.__signIn("user-2");
+      });
+      await slip(page);
+      await close();
+    },
+    "clips, signing out in the menu: no toast of a clip stays on the sign-in page": async () => {
+      const { page, close } = await visit("/styles");
+      await page.evaluate(() => (window as unknown as { __tellStarted: (clip: object) => void }).__tellStarted({ jobId: "job-8", projectId: "project-8", notices: [] }));
+      await page.waitForSelector("[data-sonner-toast]");
+      await page.focus(".pk-me");
+      await page.keyboard.press("Enter");
+      await page.waitForSelector(".pk-menu");
+      await pressText(page, ".pk-menu [role=menuitem]", "ออกจากระบบ");
+      await page.waitForFunction(() => (window as unknown as { __signedOut?: boolean }).__signedOut && !document.querySelector("[data-sonner-toast]"), { timeout: 5_000 });
+      await close();
     },
     "slip, a very long title: whole letters of its beginning are read aloud": async () => {
       const { page, close } = await visit("/styles", { ready: [clip(1, "ที่นี่".repeat(500))] });

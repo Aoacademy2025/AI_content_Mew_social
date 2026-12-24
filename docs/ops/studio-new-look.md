@@ -14,7 +14,8 @@ There is no value for customers yet. The step that opens it to new sign-ups adds
 2 January 2027: AI Templates is being measured until then and its menu entry must not move for customers.
 
 Changing it: edit `.env`, then `pm2 restart ai-content --update-env`. No build. An open page follows on its
-next full load.
+next full load. After switching the look off, a Create or waiting page that is still open keeps its new look and
+its requests get 404: tell the tester to reload the page.
 
 The switch changes looks only. It never decides access to a page or a feature.
 
@@ -63,15 +64,18 @@ On the old look `/dashboard` is the page it always was, and `/making/…` sends 
 
 The report itself is unchanged. What the new pages do to it:
 
-- **Editor sessions** counts every event whose name starts with `editor_`. Somebody who only looks at Create sends
+- **Editor sessions** counts every event whose name starts with `editor_` or `pipeline_`, and every event on
+  `/video-editor`. Somebody who only looks at Create sends
   `create_page_viewed` and is not counted. The first real touch sends `editor_create_engaged` and is.
 - **เปิดหน้าตัดต่อ** in the funnel counts `editor_opened`, which only `/video-editor` sends, and everyone who started a
   job or finished a clip. People who touch Create and leave are missing there. That is accepted: never send
   `editor_opened` from Create.
 - `editor_create_refused` counts what the server refused and what the page itself refuses (no script, a locked
   example, no minutes left).
-- No event carries a script, topic, title, file name, address or id. `scripts/studio-events.mts` is the closed list
-  of names and values: a new event or a new value goes there too, or the browser checks fail.
+- No event of these pages carries a script, topic, title, file name, address or id. `scripts/studio-events.mts` is
+  the closed list of names and values: a new event or a new value goes there too, or the browser checks fail.
+- The older `auth_request_recovery`, which every page can send, does carry the address that answered 401. On the
+  waiting page that address has the id of the clip in it.
 
 ## Pictures and voices of Create
 
@@ -98,5 +102,5 @@ The words, look and voice of each example are in `src/lib/create-page.ts`. A cli
 - Checks: `npm run verify:studio-look` and `npm run verify:studio-look-browser`.
   `STUDIO_LOOK_SHOTS=<folder>` also saves a picture of each screen size.
 - Checks of the two pages: `verify:create-browser`, `verify:making-browser`, `verify:active-clips`, `verify:create-counting`,
-  `verify:create-media` and the others that `ci.yml` marks "redesign step 3". `CREATE_ONLY`, `MAKING_ONLY` and
+  `verify:create-media` and the other `verify:create-*` and `verify:making-*` scripts in `package.json`. `CREATE_ONLY`, `MAKING_ONLY` and
   `STUDIO_LOOK_ONLY` run the checks whose name fits a pattern.

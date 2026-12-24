@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useClerk } from "@clerk/nextjs";
 import * as Menu from "@radix-ui/react-dropdown-menu";
+import { forgetStarted } from "@/components/create/started-toast";
 import { SupportModal } from "@/components/ui/support-modal";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { cn } from "@/lib/utils";
@@ -167,7 +168,7 @@ export function PosterHeader() {
               </Menu.Item>
               <Menu.Separator className="pk-menu-rule" />
               <Menu.Item onSelect={() => chooseStudioLook("classic")}>กลับไปหน้าตาเดิม</Menu.Item>
-              <Menu.Item onSelect={() => { void signOut({ redirectUrl: "/login" }); }}>ออกจากระบบ</Menu.Item>
+              <Menu.Item onSelect={() => { forgetStarted(); void signOut({ redirectUrl: "/login" }); }}>ออกจากระบบ</Menu.Item>
             </Menu.Content>
           </Menu.Portal>
         </Menu.Root>

@@ -15,6 +15,7 @@ export async function GET() {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!canSeeNewLook(user)) return NextResponse.json({ error: "not_found" }, { status: 404 });
+  if (user.suspended) return NextResponse.json({ error: "account_suspended" }, { status: 403 });
   // Asked every 15 seconds: never the columns that hold a whole request or answer.
   const rows = await prisma.videoJob.findMany({
     where: {

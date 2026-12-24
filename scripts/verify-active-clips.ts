@@ -66,7 +66,12 @@ async function main() {
     assert.equal((await route.GET()).status, 200, "an account of the team");
     state.everyoneSeesNewLook = true;
     assert.deepEqual(await clipsOf(customer), { making: [], ready: [], failed: [] });
-    console.log("  ok  401 signed out, 404 on the old look, empty lists for an account without clips");
+    const suspended = await makeAccount("paid");
+    await makeClip(suspended, "คลิปของบัญชีที่ถูกระงับ");
+    await prisma.user.update({ where: { id: suspended.id }, data: { suspended: true } });
+    as(suspended);
+    assert.equal((await route.GET()).status, 403, "a suspended account");
+    console.log("  ok  401 signed out, 404 on the old look, 403 suspended, empty lists for an account without clips");
   }
 
   // -- 2. Being made ---------------------------------------------------------------------------------
