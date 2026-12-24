@@ -10,7 +10,8 @@
 //  F) what the agent changed (`agentChanges`);
 //  G) two devices, a save during a render, apply and what is left, nothing to write, the size limit;
 //  H) GET and DELETE /api/editor-projects/:id/pending-edit;
-//  I) the off switch, and files of a draft are kept from the clean-up.
+//  I) the off switch, and files of a draft are kept from the clean-up;
+//  J) which export a fresh draft starts from.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
 // Self-contained: builds its own throwaway SQLite.
@@ -936,6 +937,59 @@ async function main() {
     await prisma.editorProject.update({ where: { id: target.id }, data: { pendingEditJson: null } });
     const later = await buildMediaReferenceGraph(new Date(), { workspaceRoot: dir });
     check("only as long as the draft is there", !later.refs.has(`stocks/${stockSrc("owner", 80).split("/").pop()}` as never));
+  });
+
+  await section("J) which export a fresh draft starts from", async () => {
+    const target = await clip();
+    const start = async (of = target) => {
+      const loaded = await draftLib.loadPendingEditState("owner", of.root);
+      return loaded.ok ? loaded.state.draft.captions[0]!.text : loaded.code;
+    };
+    const exported = async (first: string) => {
+      await save(target.id, subtitles(first));
+      return (await webExport(target.id)).id;
+    };
+    const point = (activeExportJobId: string | null) => prisma.editorProject.update({ where: { id: target.id }, data: { activeExportJobId } });
+    check("no export yet: the clip as it was made", await start() === WORDS[0], await start());
+    const a = await exported("ไฟล์ A");
+    check("one export: that one", await start() === "ไฟล์ A" && (await row(target.id)).activeExportJobId === a, await start());
+    const b = await exported("ไฟล์ B");
+    check("the newest is the active one: that one", await start() === "ไฟล์ B" && (await row(target.id)).activeExportJobId === b, await start());
+
+    // A, then B, then the press for A again: the clip is answered with the older file.
+    await point(a);
+    check("A, B, then A again: the draft starts from A", await start() === "ไฟล์ A", await start());
+    await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 4, text: "agent" });
+    check("an agent's first edit is made on A", ((await stored(target.id))!.captions as Json[])[0]!.text === "ไฟล์ A", (await stored(target.id))!.captions);
+    const { agentChanges: _changes, ...older } = (await stored(target.id))!;
+    await prisma.editorProject.update({ where: { id: target.id }, data: { pendingEditJson: JSON.stringify(older) } });
+    check("what the agent changed is told from A, not from B",
+      same((await open(target.id)).raw?.draft.agentChanges, { windows: [], text: [{ startMs: 4_000, endMs: 5_000 }], other: [] }), (await open(target.id)).raw?.draft.agentChanges);
+    await tools.discardEditsTool("owner", target.root.id);
+    check("discard_edits goes back to A", ((await stored(target.id))!.captions as Json[])[0]!.text === "ไฟล์ A", (await stored(target.id))!.captions);
+    await prisma.editorProject.update({ where: { id: target.id }, data: { pendingEditJson: null } });
+
+    // Whatever else the pointer names: the newest finished export, as before.
+    const other = await clip();
+    const file = await prisma.videoJob.findUniqueOrThrow({ where: { id: a } });
+    const job = async (data: { status?: string; userId?: string; projectId?: string; type?: string; outputJson?: string | null }) =>
+      (await prisma.videoJob.create({ data: {
+        userId: "owner", projectId: target.id, type: "export", status: "done", inputJson: "{}", outputJson: file.outputJson, createdAt: new Date(0), ...data,
+      } })).id;
+    for (const [name, id] of [
+      ["the newest failed", await job({ status: "failed", outputJson: null, createdAt: new Date() })],
+      ["the newest is still running", await job({ status: "processing", outputJson: null, createdAt: new Date() })],
+      ["the newest was canceled", await job({ status: "canceled", createdAt: new Date() })],
+      ["an older one without a readable snapshot", await job({ outputJson: previewOutput("/api/renders/old.mp4") })],
+      ["an export of another clip", await job({ projectId: other.id })],
+      ["an export of another person", await job({ userId: "stranger" })],
+      ["a job that is no export", await job({ type: "create" })],
+      ["a job that is gone", "nope"],
+      ["nothing", null],
+    ] as const) {
+      await point(id);
+      check(`${name}: the newest finished one`, await start() === "ไฟล์ B", await start());
+    }
   });
 
   await prisma.$disconnect();

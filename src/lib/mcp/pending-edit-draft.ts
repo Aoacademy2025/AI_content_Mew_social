@@ -535,9 +535,20 @@ export function seedPendingEditDraft(input: {
   };
 }
 
+/**
+ * The edits of the export the clip stands at. A press for a file that was made before is answered
+ * with that older export, and the project then names it; else it is the newest finished one.
+ */
 async function latestExportSnapshot(userId: string, projectId: string): Promise<EditorExportSnapshot | null> {
+  const finished = { userId, projectId, type: "export", status: "done" };
+  const project = await prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { activeExportJobId: true } });
+  if (project?.activeExportJobId) {
+    const active = await prisma.videoJob.findFirst({ where: { ...finished, id: project.activeExportJobId }, select: { outputJson: true } });
+    const snapshot = parseVideoJobOutput(active?.outputJson ?? null)?.editSnapshot;
+    if (snapshot) return snapshot;
+  }
   const latest = await prisma.videoJob.findFirst({
-    where: { userId, projectId, type: "export", status: "done" },
+    where: finished,
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { outputJson: true },
   });
