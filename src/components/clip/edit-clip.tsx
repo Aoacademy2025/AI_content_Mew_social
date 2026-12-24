@@ -24,7 +24,7 @@ import { subtitleTool } from "./tools/subtitle-tool";
 import { useClipFile } from "./use-clip-file";
 import { useClipHistory } from "./use-clip-history";
 
-const PARTS: EditPageProps["parts"] = {
+export const PARTS: EditPageProps["parts"] = {
   Player: ClipPlayer, Name: ClipName, FileStatus: ClipFileStatus, OfferStrip, PicturePicker,
   subtitle: subtitleTool, headline: headlineTool, logo: logoTool, music: musicTool,
   TimingStrip, AiChanges, AiTag, agentRows,

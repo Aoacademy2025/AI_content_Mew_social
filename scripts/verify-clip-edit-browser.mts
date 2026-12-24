@@ -1,7 +1,8 @@
 /**
  * The edit page (`src/components/clip/edit-page.tsx`) in a real browser: every state of the sample clips on computer and
  * phone, typing with the keyboard of a phone up, rows, time, tools, pictures, timing, undo, leaving, and how fast it
- * answers with 150 rows. The picker, the tools, the strip and the marks are stand-ins of this file.
+ * answers with 150 rows. The states are drawn with the real parts of the page; elsewhere the picker, the tools, the
+ * strip and the marks are stand-ins of this file, which note what they are given.
  *
  * CLIP_SHOTS=<dir>, CLIP_ONLY=<words>: see `clip-browser-harness.mts`.
  */
@@ -89,12 +90,18 @@ const View = ({ session, file, history, phone, props, change }) => {
 
 // The faces of the subtitles are Google's and are fetched by the browser: no net in this check.
 const NO_NET = { "@/components/subtitle-fonts": "export const SubtitleFonts = () => null;" };
-const harness = await openHarness({ frame: true, view, stubs: NO_NET });
+const [harness, real] = await Promise.all([
+  openHarness({ frame: true, view, stubs: NO_NET }),
+  openHarness({
+    frame: true, stubs: NO_NET,
+    view: view.replace(/^const parts = .*$/m, "const parts = { ...PARTS, Player };").replace("import { EditPage }", 'import { PARTS } from "./src/components/clip/edit-clip";\nimport { EditPage }'),
+  }),
+]);
 const { check } = harness;
 /** The words over the film are the clip's own. */
 const skip = ".cl-layers";
-async function open(sample: ClipSampleName, options: OpenOptions = {}) {
-  const clip = await harness.open(sample, options);
+async function open(sample: ClipSampleName, options: OpenOptions = {}, within = harness) {
+  const clip = await within.open(sample, options);
   await overTheMenu(clip.page);
   return clip;
 }
@@ -131,7 +138,7 @@ const look = async (page: Page, main: boolean, height: number) =>
   height === PC[1] || height === LOW_PHONE[1] ? whole(page, { main, skip }) : wrong(await withoutMore(page, () => places(page, { main, skip })));
 async function sizes(page: Page, name: string, every: boolean) {
   const main = hasMain(name);
-  for (const [width, height] of CLIP_SIZES) {
+  for (const [width, height] of [...CLIP_SIZES, [360, 640]] as const) {
     await page.setViewport({ width, height });
     await shoot(page, name);
     assert.deepEqual(await look(page, main, every ? height : 0), {}, `${name} at ${width}x${height}`);
@@ -146,8 +153,8 @@ async function otherSizes(page: Page, name: string) {
   }
 }
 /** Opens the state, does something, looks at all of it, and fails on every error of the browser. */
-const state = (name: string, sample: ClipSampleName, does: (clip: OpenClip) => Promise<void>, options: OpenOptions = {}) =>
-  check(name, async () => { const clip = await open(sample, options); await does(clip); await clip.close(); });
+const state = (name: string, sample: ClipSampleName, does: (clip: OpenClip) => Promise<void>, options: OpenOptions = {}, within = harness) =>
+  check(name, async () => { const clip = await open(sample, options, within); await does(clip); await clip.close(); });
 
 // ── Every state ────────────────────────────────────────────────────────────
 
@@ -169,7 +176,7 @@ for (const [name] of samplesOf("edit")) {
     state(`state ${name}`, name, async ({ page }) => {
       await sizes(page, name, WHOLE.includes(name));
       if (["ready", "offline"].includes(name)) await otherSizes(page, name);
-    });
+    }, {}, real);
   }
 }
 for (const name of LEAVES) {
