@@ -1,0 +1,188 @@
+/* The finished clip, taken from the approved design (done.html and w-press.css, set 1b). Places and sizes are the design's.
+   1u = 1px on a screen of 1440 x 900. Sizes on the stage are in its own units, times --k. */
+
+/* ── The clip, for every page that shows it ──────────────────────────────── */
+.cl-film { position: relative; isolation: isolate; width: 100%; aspect-ratio: 9/16; overflow: hidden; container: cl-film / size; background: var(--pk-ink); }
+.cl-film > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* what will be in the file, only to be seen: the layers of the editor can be dragged there */
+.cl-layers { position: absolute; inset: 0; pointer-events: none; }
+
+/* ── Its name ────────────────────────────────────────────────────────────── */
+.cl-name { --line: max(2px, .115em); display: flex; align-items: center; gap: .46em; min-width: 0; max-width: 100%; min-height: 44px; cursor: text; font-weight: 700; line-height: 1.5; }
+.cl-name .pk-ic { width: max(20px, .92em); height: max(20px, .92em); }
+.cl-name .f { display: inline-grid; min-width: 0; }
+.cl-name .f > * { grid-area: 1/1; min-width: 3em; padding: 0 .1em; font: inherit; white-space: pre; }
+.cl-name .f > span { visibility: hidden; overflow: hidden; }
+.cl-name input { width: 100%; height: max(44px, 1.77em); border: 0; border-radius: 0; background: linear-gradient(var(--pk-ink), var(--pk-ink)) 0 100% / 100% var(--line) no-repeat; color: inherit; text-overflow: ellipsis; }
+.cl-name input:focus { outline: 0; background-color: var(--pk-paper); box-shadow: 0 0 0 6px var(--pk-paper), 0 0 0 9px var(--pk-ink); }
+
+/* ── What it says ────────────────────────────────────────────────────────── */
+.cl-rows { --u: var(--pk-u); width: 100%; padding: calc(9 * var(--u)) 0 calc(11 * var(--u)); }
+.cl-rows > div { position: relative; isolation: isolate; display: flex; align-items: stretch; }
+/* the row that is said now is the strip that sticks out */
+.cl-rows > div::before { content: ""; position: absolute; inset: 0 calc(-18 * var(--u)) 0 calc(-20 * var(--u)); z-index: -1; clip-path: polygon(0 5%, 99.6% 0, 100% 96%, .6% 100%); background: var(--pk-ink); opacity: 0; }
+.cl-rows > .on::before { opacity: 1; }
+.cl-rows > .on { color: var(--pk-paper); }
+.cl-rows button { flex: 1; display: flex; align-items: center; gap: calc(16 * var(--u)); min-width: 0; min-height: max(44px, 46 * var(--u)); padding: 0 calc(8 * var(--u)) 0 calc(24 * var(--u)); font-size: max(17px, 20 * var(--u)); line-height: 1.4; text-align: left; cursor: pointer; }
+.cl-rows .on button { font-weight: 700; }
+.cl-rows small { min-width: 2.3em; color: #5a5047; font-size: max(16px, 17 * var(--u)); font-weight: 600; font-variant-numeric: tabular-nums; }
+.cl-rows .on small { color: inherit; }
+.cl-rows button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cl-rows a { flex: none; display: flex; align-items: center; gap: .3em; min-width: 44px; padding: 0 calc(16 * var(--u)) 0 calc(10 * var(--u)); font-size: max(16px, 18 * var(--u)); font-weight: 700; }
+.cl-rows a .pk-ic { width: 1.15em; height: 1.15em; }
+.cl-rows > :not(.on) button:hover, .cl-rows a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+
+/* ── The page ────────────────────────────────────────────────────────────── */
+.cl { --u: var(--pk-u); color-scheme: light; position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-red); }
+.cl, .cl * { scrollbar-color: var(--pk-ink) transparent; }
+.cl-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: clip / size; scrollbar-width: none; }
+.cl-view::-webkit-scrollbar { display: none; }
+
+/* The ground: red paper with a print of deeper red dots that swell towards the printer. No dots right under the bar */
+.cl-ground { --at: 88% 78%; position: absolute; inset: 0; overflow: hidden; pointer-events: none; isolation: isolate; mix-blend-mode: multiply; background: #fff; opacity: .95; -webkit-mask: linear-gradient(#0000, #000 max(40px, 56 * var(--u))); mask: linear-gradient(#0000, #000 max(40px, 56 * var(--u))); }
+.cl-ground > i { position: absolute; inset: 0; overflow: hidden; filter: contrast(13); background: #fff; isolation: isolate; }
+.cl-ground > i::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at var(--at), #7a7a7a, #bbb 40%, #fff 76%); }
+.cl-ground > i::after { content: ""; position: absolute; inset: -60%; opacity: .5; transform: rotate(18deg); background: #fff radial-gradient(circle closest-side, #000, #777 60%, #fff) 50% 50% / 14px 14px; }
+.cl-ground::after { content: ""; position: absolute; inset: 0; background: #d9b884; mix-blend-mode: lighten; }
+
+.cl-page { position: relative; min-height: 100cqh; overflow: clip; }
+/* x = what a wide screen has over 1440u */
+.cl-wrap { --x: max(0px, min(100vw, 1640 * var(--u)) - 1440 * var(--u)); position: relative; z-index: 2; display: flex; justify-content: space-between; width: calc(1440 * var(--u) + var(--x)); min-height: 100cqh; margin: 0 auto; padding: 0 calc(16 * var(--u)) 0 calc(48 * var(--u)); }
+.cl-side { display: flex; flex-direction: column; align-items: flex-start; width: calc(580 * var(--u) + var(--x) * .7); padding: calc(20 * var(--u)) 0 max(22px, 24 * var(--u)); }
+.cl .cl-head { margin: 0 0 0 calc(-4 * var(--u)); font-size: calc(92 * var(--u)); }
+.cl .cl-head[data-long] { font-size: calc(62 * var(--u)); }
+.cl .cl-head:focus { outline: 0; box-shadow: none; }
+.cl-head i { animation: cl-land .42s cubic-bezier(.2, 1.5, .45, 1) calc(var(--i) * 26ms + .1s) both; }
+/* a vowel under the first line, or a high one with a tone mark over the second: the lines step apart */
+.cl-head[data-low] .rw:nth-child(1) { padding-bottom: .13em; }
+@keyframes cl-land { from { opacity: 0; transform: translateY(-.5em) scale(1.5) rotate(10deg); } 40% { opacity: 1; } }
+
+.cl-nr { display: flex; align-items: center; max-width: 100%; margin-top: calc(20 * var(--u)); font-size: max(20px, 26 * var(--u)); }
+.cl-file { width: 100%; margin-top: calc(22 * var(--u)); }
+.cl-say { margin: calc(22 * var(--u)) 0 0; font-size: max(20px, 26 * var(--u)); font-weight: 700; line-height: 1.5; text-wrap: pretty; }
+.cl-act { margin-top: calc(30 * var(--u)); }
+.cl-act .pk-go { font-size: max(30px, 49 * var(--u)); }
+.cl-keep, .cl-note { display: flex; gap: .5em; margin: calc(24 * var(--u)) 0 0; font-size: max(17px, 20 * var(--u)); line-height: 1.5; text-wrap: pretty; }
+.cl-keep .pk-ic { margin-top: .12em; }
+.cl-row { display: flex; flex-wrap: wrap; gap: calc(22 * var(--u)); margin-top: calc(24 * var(--u)); }
+.cl-row .pk-b2 { min-height: max(48px, 54 * var(--u)); padding: 0 calc(22 * var(--u)); font-size: max(17px, 20 * var(--u)); }
+.cl-words { width: 100%; margin-top: calc(34 * var(--u)); }
+.cl-words .cl-note { margin: 0 0 calc(18 * var(--u)); }
+.cl-offer { width: 100%; max-width: 556px; }
+.cl-offer:has(> *) { margin-top: calc(46 * var(--u)); }
+/* the offer takes the place of the words, and gives it back when it is closed */
+.cl-offer:has(> *) ~ .cl-words { display: none; }
+
+/* A strip over the page: the plan runs out, or this browser has newer subtitles */
+.cl .cr-grant, .cl-strip { flex: none; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 24px; padding: 4px 16px; background: var(--pk-ink); color: var(--pk-paper); font-size: 16px; line-height: 1.45; }
+.cl .cr-grant p, .cl-strip p { margin: 0; padding: 4px 0; text-wrap: balance; }
+.cl .cr-grant + .cl-strip { border-top: 2px solid #4b4642; }
+
+/* ── The stage: the finished print, on its paper everything that plays it, and the printer ── */
+.cl-stage { --k: var(--u); position: relative; flex: none; width: calc(var(--sw) * var(--k)); height: calc(var(--sh) * var(--k)); margin-top: auto; }
+.cl-man { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; overflow: visible; pointer-events: none; will-change: transform; }
+.cl-poster { position: absolute; z-index: 2; left: calc(var(--px) * var(--k)); top: calc(var(--py) * var(--k)); width: calc(var(--pw) * var(--k)); height: calc(var(--ph) * var(--k)); rotate: -1.2deg; }
+.cl-sheet { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cl-pic { position: absolute; left: calc(var(--pad) * var(--k)); right: calc(var(--pad) * var(--k)); top: calc(var(--pad) * var(--k)); }
+/* no clip (yet): an empty sheet with small even dots */
+.cl-empty { aspect-ratio: 9/16; background: radial-gradient(circle closest-side, #e9d9bd 34%, #0000 calc(34% + 1px)) 0 0 / calc(20 * var(--k)) calc(20 * var(--k)); }
+.cl-tap { position: absolute; inset: 0; z-index: 30; cursor: pointer; }
+.cl-big { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: calc(108 * var(--k)); height: calc(108 * var(--k)); min-width: 64px; min-height: 64px; translate: -50% -50%; border-radius: 50%; background: var(--pk-paper); box-shadow: calc(-5 * var(--k)) calc(7 * var(--k)) 0 var(--pk-ink); }
+.cl-big svg { width: 46%; height: 46%; }
+.cl-snd { position: absolute; right: calc(12 * var(--k)); top: calc(12 * var(--k)); z-index: 31; isolation: isolate; display: flex; align-items: center; gap: .45em; min-height: max(44px, 46 * var(--k)); padding: 0 max(12px, 16 * var(--k)); font-size: max(16px, 17 * var(--k)); font-weight: 700; white-space: nowrap; cursor: pointer; }
+.cl-snd::before, .cl-snd::after { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: polygon(0 4%, 99% 0, 100% 95%, 1.5% 100%); background: var(--pk-paper); }
+.cl-snd::after { z-index: -2; background: var(--pk-ink); transform: translate(-4px, 5px); }
+.cl-snd[data-on] { color: var(--pk-paper); }
+.cl-snd[data-on]::before { background: var(--pk-ink); }
+.cl-snd[data-on]::after { background: none; }
+.cl-ctl { position: absolute; left: calc((var(--pad) + 4) * var(--k)); right: calc((var(--pad) + 22) * var(--k)); bottom: 0; display: flex; align-items: center; gap: calc(14 * var(--k)); height: calc((var(--ph) - var(--pad) - (var(--pw) - 2 * var(--pad)) * 16 / 9) * var(--k)); }
+.cl-pl { flex: none; display: grid; place-items: center; width: max(44px, 56 * var(--k)); height: max(44px, 56 * var(--k)); border-radius: 50%; background: var(--pk-ink); cursor: pointer; }
+.cl-pl svg { width: 44%; height: 44%; fill: var(--pk-paper); }
+.cl-time { flex: none; font-size: max(16px, 17 * var(--k, 1px)); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-bar { --thick: max(6px, 8 * var(--k)); -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 44px; margin: 0; cursor: pointer; background: linear-gradient(var(--pk-red), var(--pk-red)) 0 50% / var(--p, 0%) var(--thick) no-repeat, linear-gradient(var(--pk-ink), var(--pk-ink)) 0 50% / 100% var(--thick) no-repeat; }
+.cl-bar::-webkit-slider-thumb { -webkit-appearance: none; width: max(18px, 24 * var(--k)); height: max(18px, 24 * var(--k)); border: max(3px, 4 * var(--k)) solid var(--pk-ink); border-radius: 50%; background: var(--pk-red); }
+.cl-bar::-moz-range-thumb { width: 16px; height: 16px; border: 3px solid var(--pk-ink); border-radius: 50%; background: var(--pk-red); }
+
+/* the dots the picture was printed with fly off */
+.cl-dots { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.cl-dots .o { transform: translate(var(--x), var(--y)); animation: cl-fly .95s cubic-bezier(.12, .9, .3, 1.12) calc(var(--i) * 16ms + .25s) both; }
+@keyframes cl-fly { from { transform: translate(230px, 430px) scale(.3); } }
+.cl-dots .o > g { animation: cl-bob calc(3.2s + var(--i) * 70ms) ease-in-out calc(var(--i) * -310ms) infinite; }
+@keyframes cl-bob { 0%, 100% { transform: translateY(-7px) rotate(-7deg); } 50% { transform: translateY(9px) rotate(8deg); } }
+
+/* a low window: a small headline, so the button is on the first screen */
+@media (min-width: 761px) and (max-height: 599px) {
+  .cl .cl-head { font-size: calc(60 * var(--u)); }
+  .cl .cl-head[data-long] { font-size: calc(46 * var(--u)); }
+  .cl-nr { margin-top: calc(8 * var(--u)); }
+  .cl-file, .cl-say, .cl-act { margin-top: calc(12 * var(--u)); }
+}
+
+/* ── Phones: the headline, the scene, then the player: a track as wide as the screen, the name and the time under it ── */
+@media (max-width: 760px) {
+  .cl-rows { padding: 6px 0 8px; }
+  .cl-rows.pk-pp::before { clip-path: none; }
+  .cl-rows.pk-pp::after { display: none; }
+  .cl-rows > div::before { inset: 0; clip-path: none; }
+  .cl-rows button { gap: 14px; padding: 0 6px 0 18px; }
+  .cl-rows a { padding: 0 16px 0 10px; }
+
+  /* the page also lies under the menu at the bottom edge */
+  .cl { --foot: calc(60px + env(safe-area-inset-bottom)); margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
+  .cl-ground { --at: 70% 100%; opacity: .6; }
+  .cl-view { scroll-padding: 8px 0 calc(var(--foot) + 12px); }
+  .cl-page { padding-bottom: var(--foot); }
+  .cl-wrap { flex-direction: column; justify-content: flex-start; align-items: stretch; width: auto; min-height: 0; padding: 0 0 28px; }
+  .cl-side { display: contents; }
+  .cl .cl-head { order: 0; --tilt: -2deg; margin: 5px 0 0 16px; font-size: 10.5vw; line-height: 1.16; }
+  .cl .cl-head[data-two] { --tilt: -3deg; font-size: min(45px, 11.6vw); }
+  .cl .cl-head[data-long] { --tilt: -2deg; font-size: 8.8vw; }
+  /* --rest: all that stands on the first screen besides the scene (measured, see useFirstScreen in clip-page.tsx) */
+  .cl-stage { --k: min(100vw / var(--sw), max(190px, 100cqh - var(--foot) - var(--rest, 300px)) / var(--sh)); order: 1; margin: 0 auto; }
+  .cl-track { --k: 1px; order: 2; position: relative; z-index: 6; height: 47px; padding: 0 18px; border-top: 3px solid var(--pk-ink); background: var(--pk-paper); }
+  .cl-track .cl-bar { display: block; width: 100%; touch-action: none; }
+  .cl-track .cl-bar::-webkit-slider-thumb { width: 28px; height: 28px; }
+  .cl-track .cl-bar::-moz-range-thumb { width: 20px; height: 20px; }
+  .cl-nr { order: 3; position: relative; z-index: 6; justify-content: space-between; gap: 12px; margin: 0; padding: 0 18px 4px; background: var(--pk-paper); font-size: 18px; }
+  .cl-nr .cl-name { gap: 9px; }
+  .cl-nr .cl-name input { background-position: 0 calc(100% - 5px); }
+  .cl-nr .cl-name input:focus { background-image: none; box-shadow: inset 0 0 0 3px var(--pk-ink); }
+  .cl-nr .cl-time { font-size: 16px; }
+  /* play and sound stand on the clip */
+  .cl-ctl { left: calc((var(--pad) + 14) * var(--k)); right: auto; bottom: calc((var(--pad) + 14) * var(--k)); z-index: 3; height: auto; }
+  .cl-pl { box-shadow: 0 0 0 3px var(--pk-paper); }
+  .cl-snd { top: auto; right: calc(14 * var(--k)); bottom: calc(14 * var(--k)); padding: 0 10px; }
+
+  /* these come one under the other over the red; the file part brings its own margins at the sides */
+  .cl-say { order: 4; position: relative; z-index: 6; margin: 0; padding: 8px 18px 10px; background: var(--pk-paper); font-size: 18px; }
+  .cl-file { order: 5; position: relative; z-index: 6; margin: 0; }
+  .cl-act { order: 5; position: relative; z-index: 6; margin: 0; padding: 14px 16px 14px 22px; }
+  .cl-act .pk-go { width: 100%; min-height: 56px; font-size: 30px; }
+  .cl-keep { order: 6; margin: 0; padding: 10px 18px 0; font-size: 17px; }
+  .cl-row { order: 7; flex-wrap: nowrap; gap: 16px; margin: 0; padding: 14px 16px 0 22px; }
+  .cl-row .pk-b2 { flex: 1 1 auto; padding: 0 12px; font-size: 17px; }
+  .cl-offer { order: 8; width: auto; max-width: none; margin: 0 16px 0 22px; }
+  .cl-offer:has(> *) { margin-top: 34px; }
+  .cl-words { order: 9; margin: 24px 0 0; }
+  .cl-words .cl-note { margin: 0 0 14px; padding: 0 18px; font-size: 17px; }
+  .cl-strip { flex-direction: column; gap: 0; padding: 6px 16px 2px; text-align: center; }
+  .cl-strip > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 24px; }
+}
+/* where the clip is small the sound is a round button, as big as play. Its words are still read out */
+@media (max-width: 760px) {
+  @container cl-film (max-width: 196px) {
+    .cl-snd { justify-content: center; width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; background: var(--pk-ink); color: var(--pk-paper); box-shadow: 0 0 0 3px var(--pk-paper); }
+    .cl-snd::before, .cl-snd::after, .cl-snd .pk-ic-plate { display: none; }
+    .cl-snd span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+}
+/* a short phone while the file is made or could not be made: the headline moves over the man, so the clip gets the whole height */
+@media (max-width: 760px) and (max-height: 759px) {
+  .cl-wrap[data-stage=low] .cl-head { position: absolute; z-index: 3; left: 14px; top: 4px; margin: 0; font-size: min(30px, 7.7vw); }
+  .cl-wrap[data-stage=low] .cl-stage { margin: 8px 0 0 auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
+  .cl *, .cl *::before, .cl *::after { animation: none !important; transition: none !important; }
+}
