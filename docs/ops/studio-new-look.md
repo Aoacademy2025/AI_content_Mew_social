@@ -45,14 +45,32 @@ tried with a customer's account (team accounts skip the First-Clip Path and the 
 | Top bar, phone bar, logo, menu words, profile menu | new |
 | Row under the top bar (สร้างคลิป, ตัดต่อแบบละเอียด, เขียนสคริปต์ and so on) | temporary, until each section has become one page |
 | Create (`/dashboard`) and the waiting page (`/making/…`) | new, inside and out: the bar stands on red, no row under it, no trial strip, no product-update strip, no upgrade ask. The past-due strip stays |
+| The finished clip (`/clip/…`) and its edit page (`/clip/…/edit`) | new, inside and out, like Create: the finished clip on red, the edit page on cream, คลิปของฉัน marked in the menu |
 | Lamp beside คลิปของฉัน, slip under the bar, words in the browser tab | new, on every page that has the menu |
-| คลิปของฉัน (`/videos`) | old, with one addition in the new look: "ยังไม่ได้ส่งออก", the finished clips that were not exported yet, and a filter for them |
+| คลิปของฉัน (`/videos`) | old, with one addition in the new look: "ยังไม่ได้ส่งออก", the finished clips that were not exported yet, and a filter for them. A card of a finished clip opens `/clip/…` |
 | Everything inside the other pages, including its violet | old, redrawn in steps 4 to 6 |
-| `/video-editor` | old, keeps its own full-screen bar, so no lamp and no slip there. New look only: a clip that is finished while its project is open counts as opened after 6 seconds |
+| `/video-editor` | old, keeps its own full-screen bar, so no lamp and no slip there. New look only: a finished clip opens its own page instead (below), and a clip that is finished while its project is open counts as opened after 6 seconds |
 | `/admin` | old on purpose, not part of the redesign |
 | `/docs`, the home page, sign-in, the browser-tab icon | old, changed for everyone in step 7 |
 
-On the old look `/dashboard` is the page it always was, and `/making/…` sends the person on to the editor.
+On the old look `/dashboard` is the page it always was, and `/making/…` and `/clip/…` send the person on to the editor.
+
+## The addresses of a clip
+
+"Finished" means the job of the project's `activeJobId` is done. All of this is `src/components/clip/clip-gate.tsx`.
+
+| Address | New look | Old look |
+|---|---|---|
+| `/clip/<projectId>` | the finished clip's page | the editor |
+| `/clip/<projectId>/edit` | the edit page | the editor |
+| `/video-editor?projectId=` | finished: `/clip/<projectId>`, or the edit page when an AI agent's changes wait. Anything else: the editor | the editor, as before |
+| `/video-editor?projectId=…&detail=1` | the editor, always | the editor |
+
+- In the new look, `/clip/…` of a clip that is still being made, or that failed, goes to `/making/<jobId>`. A project without a job goes to the editor.
+- While the new look asks about a clip nothing of the editor is mounted, because the editor writes. After 3 seconds,
+  or on an error, it is the editor.
+- A link inside the editor that comes back to it carries `detail=1`.
+- The clip pages are loaded on demand: the old look downloads none of their code.
 
 ## Known gaps
 
@@ -100,6 +118,7 @@ The words, look and voice of each example are in `src/lib/create-page.ts`. A cli
 - `src/components/layout/dashboard-layout.tsx`: both looks share one tree, so a page never remounts
   when the look changes. Keep it that way: a remount in the middle of an edit loses work.
 - `src/components/create/`, `src/components/making/`: the two pages. `src/lib/use-active-clips.ts`: lamp and slip.
+- `src/components/clip/`: the finished clip and the edit page. `clip-gate.tsx`: who gets which page.
 - Checks: `npm run verify:studio-look` and `npm run verify:studio-look-browser`.
   `STUDIO_LOOK_SHOTS=<folder>` also saves a picture of each screen size.
 - Checks of the two pages: `verify:create-browser`, `verify:making-browser`, `verify:active-clips`, `verify:create-counting`,
