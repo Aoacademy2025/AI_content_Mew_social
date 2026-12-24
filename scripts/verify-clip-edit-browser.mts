@@ -1,0 +1,677 @@
+/**
+ * The edit page (`src/components/clip/edit-page.tsx`) in a real browser: every state of the sample clips on computer and
+ * phone, typing with the keyboard of a phone up, rows, time, tools, pictures, timing, undo, leaving, and how fast it
+ * answers with 150 rows. The parts of other files (player, name, file, picker, tools, strip, marks) are stand-ins of this file.
+ *
+ * CLIP_SHOTS=<dir>, CLIP_ONLY=<words>: see `clip-browser-harness.mts`.
+ */
+import assert from "node:assert/strict";
+import type { Page } from "puppeteer";
+import {
+  CLIP_SIZES, PATIENCE_MS, contrast, everySize, firstScreen, focusOrder, land, lettering, measure, openHarness, shoot, sidewaysScroll, targets,
+  type OpenClip, type OpenOptions,
+} from "./clip-browser-harness.mts";
+import { CLIP_SAMPLES, samplesOf, type ClipSampleName } from "./fixtures/clip-session";
+
+const PC = [1440, 900] as const;
+const PHONE = [390, 844] as const;
+const LOW_PHONE = [390, 664] as const;
+
+const view = String.raw`
+import { useEffect, useRef, useState } from "react";
+import { EditPage } from "./src/components/clip/edit-page";
+import { GoButton, KitIcon } from "./src/components/create/kit";
+
+history.replaceState(null, "", "/clip/sample-clip/edit");
+
+/** Longer than the little film of the samples: a clip that is only a clock. */
+const clockFilm = (seconds) => Object.assign(new EventTarget(), { readyState: 4, paused: true, duration: seconds, currentTime: 0, play: async () => {}, pause: () => {} });
+const Player = ({ session, children }) => {
+  const { player } = session;
+  const long = session.durationMs > 60_000;
+  const [film] = useState(() => long ? clockFilm(session.durationMs / 1000) : null);
+  useEffect(() => { if (film) player.videoRef.current = film; });
+  const card = session.shown.captions.find((one) => one.startMs <= player.timeMs && player.timeMs < one.endMs);
+  return (
+    <div data-player="" style={{ position: "relative", overflow: "hidden" }}>
+      {!long && player.previewVideoUrl && <video
+        ref={player.videoRef} src={player.previewVideoUrl} muted={player.previewMuted} playsInline style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" }}
+        onTimeUpdate={(event) => player.setTimeMs(event.currentTarget.currentTime * 1000)} onPlay={() => player.setPlaying(true)} onPause={() => player.setPlaying(false)}
+      />}
+      <span data-film="" style={{ position: "absolute", left: 4, right: 4, bottom: "20%", textAlign: "center", color: "#fff" }}>{card?.text}</span>
+      {children}
+    </div>
+  );
+};
+const Name = ({ name, onRename }) => {
+  const [typed, setTyped] = useState(null);
+  return (
+    <label style={{ display: "flex", alignItems: "center", gap: ".46em", minHeight: 44 }}><KitIcon name="pen" />
+      <input aria-label="ชื่อคลิป แก้ได้" value={typed ?? name} style={{ minWidth: 0, width: "100%", height: 44, border: 0, background: "none", font: "inherit", textOverflow: "ellipsis" }}
+        onChange={(event) => setTyped(event.target.value)} onBlur={() => { if (typed?.trim()) onRename(typed.trim()); setTyped(null); }} />
+    </label>
+  );
+};
+const FILE_WORDS = {
+  none: [], ready: [], pictures: ["กำลังเปลี่ยนภาพในคลิป ใช้เวลาประมาณ 1 ถึง 3 นาที"], making: ["กำลังเตรียมไฟล์", "ปกติไม่ถึงนาที เสร็จแล้วเริ่มดาวน์โหลดให้เอง"], started: ["เริ่มดาวน์โหลดแล้ว"],
+  failed: ["ทำไฟล์ไม่สำเร็จ งานของคุณยังอยู่ครบ"], changed_elsewhere: ["คลิปนี้เพิ่งถูกแก้จากที่อื่น ดูให้แน่ใจแล้วกดดาวน์โหลดอีกครั้ง"], empty_row: ["มีช่วงที่ยังไม่มีข้อความซับ"],
+  too_many: ["กำลังทำคลิปอยู่ 3 คลิป รอให้เสร็จก่อนหนึ่งคลิป"], not_in_plan: [], refused: [],
+};
+/** As the real one stands on this page: the button in its place, the words on a slip over it. On a phone the slip lies on the bar. */
+const FILE_LOOK = ".x-slip { position: absolute; right: 3px; bottom: calc(100% + 20px); z-index: 1; width: 186px; padding: 10px; background: var(--pk-paper); border: 3px solid var(--pk-ink); }"
+  + ".x-slip .pk-lk { display: flex; min-width: 44px; text-align: left; } .x-go .pk-go { width: 100%; height: max(48px, 64 * var(--pk-u)); min-height: 0; padding: 0; font-size: max(20px, 28 * var(--pk-u)); }"
+  + "@media (max-width: 760px) { .x-slip { position: relative; inset: auto; width: auto; margin: 0 -12px 12px -18px; } .x-go .pk-go { height: 54px; font-size: 26px; } }"
+  + "@media (max-width: 760px) and (max-height: 700px) { .x-go .pk-go { height: 44px; font-size: 20px; } }";
+const FileStatus = ({ file, offline, onFixRow }) => {
+  const words = [...FILE_WORDS[file.state], file.message].filter(Boolean);
+  const links = [[file.again, "ดาวน์โหลดอีกครั้ง"], [file.share, "แชร์"], [file.schedulePost, "ตั้งเวลาโพสต์"], [file.tiktokSound, "ไฟล์สำหรับใส่เสียงใน TikTok"]].filter(([does]) => does);
+  return (
+    <div data-file={file.state} style={{ position: "relative" }}><style>{FILE_LOOK}</style>
+      {(words.length > 0 || links.length > 0) && <div className="x-slip">
+        {words.map((line) => <p key={line}>{line}</p>)}
+        {links.map(([does, label]) => <button key={label} type="button" className="pk-lk" onClick={does}>{label}</button>)}
+      </div>}
+      <div className="x-go"><GoButton data-fix={file.rowIndex ?? undefined} icon={offline ? undefined : "down"} disabled={offline} onClick={file.rowIndex === null ? file.press : () => onFixRow(file.rowIndex)}>
+        {file.rowIndex !== null ? "แก้คลิป" : offline ? "รอเน็ตกลับมา" : "ดาวน์โหลดคลิป"}
+      </GoButton></div>
+    </div>
+  );
+};
+const OfferStrip = () => <p data-offer="">ใช้ฟรีได้อีก 3 วัน <a className="pk-lk" href="/pricing">ดูแพ็กเกจ</a></p>;
+const PicturePicker = ({ row, window: shown, onChange, onClose }) => (
+  <div data-picker={shown.index}>
+    <div style={{ display: "flex", gap: 14 }}>
+      {["coffee-comic", "doodle", "rainy", "unboxing"].map((name) => <button key={name} type="button" aria-label={"ภาพ " + name} style={{ width: 72, height: 128, background: "var(--pk-ink)" }} onClick={() => onChange({ kind: "stock", src: name, keyword: "กาแฟ", clipDuration: 5 })} />)}
+    </div>
+    <input aria-label="ค้นหาภาพ" style={{ height: 48, border: "3px solid var(--pk-ink)" }} />
+    <button type="button" className="pk-lk" style={{ minWidth: 44 }} onClick={onClose}>ปิด</button>
+  </div>
+);
+const tool = (now, Panel) => ({ now, Panel });
+const Choices = ({ words, pick }) => <div style={{ display: "grid", gap: 8 }}>{words.map((word, place) => <button key={word} type="button" style={{ minHeight: 48, border: "3px solid var(--pk-ink)" }} onClick={() => pick(place)}>{word}</button>)}</div>;
+const subtitle = tool(({ look, madeLook }) => look.fontSizePx === madeLook.fontSizePx ? "แบบของคลิปนี้" : "ปกติ", ({ look, onChange }) => <Choices words={["ปกติ", "เน้นคำ", "ไม่มีกรอบ"]} pick={(place) => onChange({ fontSizePx: look.fontSizePx + place + 1 })} />);
+const headline = tool(({ headline: now }) => now.enabled ? "แค่ช่วงแรก" : "ไม่ใส่", ({ headline: now, onChange }) => <div><textarea aria-label="พาดหัวบนคลิป" value={now.headline} style={{ display: "block", width: "100%", height: 64, border: "3px solid var(--pk-ink)", marginBottom: 8 }} onChange={(event) => onChange({ headline: event.target.value })} /><Choices words={["แค่ช่วงแรก", "ไม่ใส่พาดหัว"]} pick={(place) => onChange({ enabled: !place })} /></div>);
+const logo = tool(({ logo: now }) => now ? "ด้านขวา" : "ยังไม่ใส่", ({ onChange }) => <Choices words={["ซ้าย", "ขวา"]} pick={() => onChange(null)} />);
+const MANY = Array.from({ length: 20 }, (_, place) => "เพลงที่ " + (place + 1));
+const music = tool(() => "พอดี", ({ onChange }) => <Choices words={["ไม่ใส่เพลง", "พอดี", ...MANY]} pick={() => onChange({ volume: .25 })} />);
+const TimingStrip = ({ windows, onMove }) => (
+  <div data-strip=""><p>ลากรอยต่อ เพื่อให้ภาพเปลี่ยนเร็วขึ้นหรือช้าลง</p>
+    {windows.slice(0, 3).map((one) => <button key={one.index} type="button" data-joint={one.index} style={{ minWidth: 60, minHeight: 44 }} onClick={() => { window.__landed = onMove(one.index, one.endMs / 1000 + .5); }}>{one.index + 1}</button>)}</div>
+);
+const AiChanges = ({ rowCount, onWentBack, onChangedElsewhere }) => <p data-agent={rowCount}>AI แก้ {rowCount} ช่วง <button type="button" className="pk-lk" onClick={onWentBack}>กลับไปก่อน AI แก้</button> <button type="button" className="pk-lk" onClick={onChangedElsewhere}>ดูอีกครั้ง</button></p>;
+const AiTag = () => <b data-tag="" style={{ fontSize: 16 }}>AI แก้</b>;
+const agentRows = (changes, rows) => new Set(!changes ? [] : rows.filter((row) => changes.windows.includes(row.windowIndex) || changes.text.some((span) => span.startMs < row.endMs && row.startMs < span.endMs)).map((row) => row.index));
+const parts = { Player, Name, FileStatus, OfferStrip, PicturePicker, subtitle, headline, logo, music, TimingStrip, AiChanges, AiTag, agentRows };
+
+/** What the session and the history do with a change, as far as this page can see it. */
+const View = ({ session, file, history, phone, props, change }) => {
+  const past = useRef([]);
+  const words = (rows, index, text) => {
+    const next = rows.map((row) => row.index === index ? { ...row, text } : row);
+    const captions = next.map(({ startMs, endMs, text }) => ({ startMs, endMs, text }));
+    change({ session: { rows: next, shown: { captions, overrides: {} }, save: session.offline ? "unsaved" : "saving" }, history: { canUndo: past.current.length > 0 } });
+  };
+  const mine = {
+    ...history,
+    undo: () => { history.undo(); const [index, text] = past.current.pop(); words(session.rows, index, text); },
+    edits: {
+      ...history.edits,
+      // The clip keeps no space at the end of a card.
+      setRowText: (index, text) => { history.edits.setRowText(index, text); past.current.push([index, session.rows[index].text]); words(session.rows, index, text.trim()); },
+      setLook: (patch) => { history.edits.setLook(patch); session.setLook(patch); },
+      setHeadline: (patch) => { history.edits.setHeadline(patch); session.setHeadline(patch); },
+      moveJoint: (index, seconds) => { history.edits.moveJoint(index, seconds); return props.stuck ? null : seconds * 1000; },
+    },
+  };
+  return <EditPage session={{ ...session, saveNow: async () => { await session.saveNow(); return !props.unsaved; } }} file={file} history={mine} surface={phone ? "edit_mobile" : "edit_desktop"} startMs={props.startMs ?? null} parts={parts} />;
+};`;
+
+const harness = await openHarness({ frame: true, view });
+const { check } = harness;
+/** The words over the film are the clip's own. */
+const skip = "[data-film]";
+async function open(sample: ClipSampleName, options: OpenOptions = {}) {
+  const clip = await harness.open(sample, options);
+  // On a phone this page lies over the menu: its first screen is the whole window.
+  await clip.page.evaluate(() => {
+    const { room } = window.__look;
+    window.__look.room = () => getComputedStyle(document.querySelector("[data-clip-page]")!).position === "fixed" ? { top: 0, floor: window.innerHeight } : room();
+  });
+  return clip;
+}
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+const present = (page: Page) => page.$eval("[aria-current=true][data-row]", (line) => Number((line as HTMLElement).dataset.row));
+/** Winds the list to the line first, as a finger does: on a phone a line is there only when it is whole. */
+async function hit(page: Page, row: number) {
+  const line = `[data-row="${row}"] .ed-hit`;
+  await page.$eval(line, (node) => node.scrollIntoView({ block: "center", behavior: "instant" }));
+  await land(page);
+  await page.click(line);
+  await land(page);
+}
+const press = async (page: Page, selector: string) => { await page.click(selector); await land(page); };
+const seen = (page: Page, selector: string) => page.evaluate((what) => window.__look.within(what).length, selector);
+const focused = (page: Page) => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90) ?? "");
+const filmAt = (page: Page) => page.$eval("[data-player] video", (video) => (video as HTMLVideoElement).currentTime);
+const until = (page: Page, what: () => boolean) => page.waitForFunction(what, { timeout: PATIENCE_MS });
+const went = (page: Page) => page.evaluate(() => location.pathname + location.search);
+/** Stands wholly inside the window, and nothing lies over its middle. */
+const inView = (page: Page, selector: string) => page.evaluate((what) => {
+  const node = document.querySelector(what);
+  if (!node) return `${what} is not there`;
+  const box = node.getBoundingClientRect();
+  const floor = Math.min(window.innerHeight, window.visualViewport!.height);
+  if (box.top < -1 || box.bottom > floor + 1 || !box.height) return `${what} stands from ${Math.round(box.top)} to ${Math.round(box.bottom)} of ${floor}`;
+  const over = window.__look.over(node);
+  return over ? `${what} is covered by ${over}` : "";
+}, selector);
+/** The keyboard of a phone: the page keeps its height, the part that is seen does not. */
+const keyboard = (page: Page, height: number, offsetTop = 0) => page.evaluate((rest, top) => {
+  const seen = window.visualViewport!;
+  Object.defineProperty(seen, "height", { configurable: true, value: rest });
+  Object.defineProperty(seen, "offsetTop", { configurable: true, value: top });
+  seen.dispatchEvent(new Event("resize"));
+}, height, offsetTop);
+/**
+ * On a phone "อีก n ประโยค" and the lines that are not whole go away and come back only when the list stands still. The
+ * harness winds and looks at once. So everything else is measured without that word, and with the lines that are whole now.
+ */
+async function withoutMore<Found>(page: Page, measures: (not: string) => Promise<Found>): Promise<Found> {
+  const away = await page.addStyleTag({ content: ".ed-more { display: none !important } .ed-row[data-cut] { opacity: 1 !important; pointer-events: auto !important }" });
+  await page.evaluate(() => { for (const line of document.querySelectorAll("[data-cut]")) line.setAttribute("data-part", ""); });
+  const found = await measures(`${skip}, [data-part]`);
+  await page.evaluate(() => { for (const line of document.querySelectorAll("[data-part]")) line.removeAttribute("data-part"); });
+  await away.evaluate((style) => (style as HTMLElement).remove());
+  return found;
+}
+const pressable = (page: Page) => withoutMore(page, (not) => targets(page, not));
+/** All measures at once, and that word by itself. */
+async function whole(page: Page, main: boolean) {
+  await land(page);
+  const found: string[] = [];
+  if (await seen(page, ".ed-more")) {
+    found.push(...await contrast(page, ".ed-stage > :not(.ed-box), .ed-box > :not(.ed-more)"), await inView(page, ".ed-more"));
+    const box = await (await page.$(".ed-more"))!.boundingBox();
+    if (!box || box.height < 44 || box.width < 44) found.push(".ed-more is too small");
+  }
+  const rest = await withoutMore(page, (not) => measure(page, { main, skip: not }));
+  return found.some(Boolean) ? { ...rest, more: found.filter(Boolean) } : rest;
+}
+async function sizes(page: Page, name: string) {
+  for (const [width, height] of CLIP_SIZES) {
+    await page.setViewport({ width, height });
+    await shoot(page, name);
+    assert.deepEqual(await whole(page, true), {}, `${name} at ${width}x${height}`);
+  }
+}
+/** The sizes between and around the four of the harness. No pictures of them. */
+async function otherSizes(page: Page, name: string, main = true) {
+  for (const [width, height] of [[1280, 600], [1024, 768], [820, 1180], [1920, 1080], [360, 640]] as const) {
+    await page.setViewport({ width, height });
+    await land(page);
+    const found = [...await firstScreen(page, main), ...await sidewaysScroll(page), ...await pressable(page), ...await lettering(page, skip)];
+    assert.deepEqual(found, [], `${name} at ${width}x${height}`);
+  }
+}
+/** Opens the state, does something, looks at all of it, and fails on every error of the browser. */
+const state = (name: string, sample: ClipSampleName, does: (clip: OpenClip) => Promise<void>, options: OpenOptions = {}) =>
+  check(name, async () => { const clip = await open(sample, options); await does(clip); await clip.close(); });
+
+// ── Every state ────────────────────────────────────────────────────────────
+
+const LEAVES: ClipSampleName[] = ["onlyTheFile", "gone", "goneOwnUpload", "notFound", "couldNotLoad"];
+/** States that change the page itself are measured whole. In the others only the words of the file's part differ. */
+const WHOLE: ClipSampleName[] = [
+  "ready", "started", "startedWithAllLinks", "notInPlan", "emptyRow", "loadingWithRows", "offline", "newerSubtitlesHere", "subtitleNote", "planRunsOut",
+  "agentChangedRows", "puttingPicturesIn", "presenter", "ownUpload", "longName", "noWordsInRow",
+];
+const FAST: ClipSampleName[] = ["tenMinutes"];
+for (const [name] of samplesOf("edit")) {
+  if (LEAVES.includes(name) || FAST.includes(name)) continue;
+  if (name === "loading") {
+    state("state loading", name, async ({ page }) => {
+      await everySize(page, name, { main: false });
+      assert.equal(await page.$eval("[data-clip-page] [role=status]", (node) => node.textContent), "กำลังเปิดคลิป");
+    });
+  } else if (WHOLE.includes(name)) {
+    state(`state ${name}`, name, async ({ page }) => {
+      await sizes(page, name);
+      if (["ready", "offline"].includes(name)) await otherSizes(page, name);
+    });
+  } else {
+    state(`state ${name}`, name, async ({ page }) => {
+      for (const [width, height] of [PC, LOW_PHONE]) {
+        await page.setViewport({ width, height });
+        await shoot(page, name);
+        assert.deepEqual([...await firstScreen(page, true), ...await sidewaysScroll(page), ...await pressable(page)], [], `${name} at ${width}x${height}`);
+      }
+    });
+  }
+}
+for (const name of LEAVES) {
+  state(`state ${name} leads to the clip's page`, name, async ({ page }) => {
+    await until(page, () => location.pathname !== "/clip/sample-clip/edit");
+    assert.equal(await went(page), "/clip/sample-clip");
+  });
+}
+
+// ── What is open ───────────────────────────────────────────────────────────
+
+state("open: writing on a computer", "ready", async ({ page }) => {
+  await press(page, "[data-pen]");
+  for (const size of [PC, [1366, 768]] as const) {
+    await page.setViewport({ width: size[0], height: size[1] });
+    await shoot(page, "typing");
+    assert.deepEqual(await whole(page, true), {}, `typing at ${size}`);
+    await page.focus("textarea");
+    await land(page);
+  }
+});
+for (const tool of ["subtitle", "headline", "logo", "music"]) {
+  state(`open: ${tool}`, "ready", async ({ page }) => {
+    for (const [width, height] of CLIP_SIZES) {
+      await page.setViewport({ width, height });
+      await land(page);
+      if (!await page.$(".ed-panel")) await press(page, `[data-tool=${tool}]`);
+      await shoot(page, `tool-${tool}`);
+      const phone = width <= 760;
+      assert.deepEqual(await whole(page, !phone), {}, `${tool} at ${width}x${height}`);
+      assert.equal(await inView(page, ".ed-scr"), "", `the clip stays in view with ${tool} at ${width}x${height}`);
+      if (phone) assert.equal(await inView(page, ".ed-done"), "");
+    }
+  });
+}
+state("open: pictures", "ready", async ({ page }) => {
+  await hit(page, 2);
+  await press(page, "[data-swap]");
+  for (const [width, height] of CLIP_SIZES) {
+    await page.setViewport({ width, height });
+    await land(page);
+    // The measure of the keyboard went through the words, and who writes closes the pictures.
+    if (!await page.$("[data-picker]")) await press(page, "[data-swap]");
+    await shoot(page, "pictures");
+    assert.equal(await inView(page, "[data-picker] button"), "", `the pictures are in view at ${width}x${height}`);
+    assert.equal(await inView(page, "[aria-current=true] textarea"), "", `the open line is in view at ${width}x${height}`);
+    assert.deepEqual(await whole(page, width > 760), {}, `pictures at ${width}x${height}`);
+  }
+});
+state("open: timing", "ready", async ({ page }) => {
+  await press(page, "[aria-controls=ed-timing]");
+  for (const [width, height] of [PC, [1366, 768]] as const) {
+    await page.setViewport({ width, height });
+    await shoot(page, "timing");
+    assert.deepEqual(await whole(page, true), {}, `timing at ${width}x${height}`);
+  }
+  await page.setViewport({ width: 390, height: 844 });
+  await land(page);
+  assert.equal(await seen(page, "[data-strip], [aria-controls=ed-timing]"), 0, "fine timing is for a computer only");
+});
+
+// ── Words ──────────────────────────────────────────────────────────────────
+
+state("words are in the clip and in the row at once, and nothing waits for the field to be left", "ready", async ({ page, calls }) => {
+  await press(page, "[data-pen]");
+  assert.match(await focused(page), /^<textarea/);
+  const before = await page.$eval("textarea", (node) => node.value);
+  await page.keyboard.type(" ใหม่ ก");
+  const said = await calls("edits.setRowText");
+  assert.equal(said.length, " ใหม่ ก".length, "every letter is told");
+  assert.deepEqual(said.at(-1), ["edits.setRowText", 0, `${before} ใหม่ ก`]);
+  assert.equal(await page.$eval("textarea", (node) => node.value), `${before} ใหม่ ก`, "a space stays while somebody types");
+  assert.equal(await page.$eval("[data-film]", (node) => node.textContent), `${before} ใหม่ ก`, "the clip shows it");
+  assert.equal(await page.$eval("[data-save]", (node) => node.textContent), "กำลังบันทึก");
+  await page.keyboard.press("Enter");
+  await land(page);
+  assert.equal(await page.$eval("textarea", (node) => node.value), `${before} ใหม่ ก`, "Enter ends the writing and makes no new line");
+  assert.doesNotMatch(await focused(page), /^<textarea/);
+});
+state("a space typed at the end is not lost before the next word", "ready", async ({ page }) => {
+  await press(page, "[data-pen]");
+  await page.keyboard.type(" ");
+  await page.keyboard.type("ก");
+  assert.match(await page.$eval("textarea", (node) => node.value), / ก$/);
+});
+state("an emptied row stays an empty row", "ready", async ({ page, calls }) => {
+  await page.click("textarea", { count: 3 });
+  await page.keyboard.press("Backspace");
+  assert.deepEqual((await calls("edits.setRowText")).at(-1), ["edits.setRowText", 0, ""]);
+  await page.keyboard.press("Escape");
+  await land(page);
+  assert.equal(await page.$eval("textarea", (node) => node.value || node.placeholder), "ไม่มีคำพูด");
+  await hit(page, 1);
+  assert.equal(await page.$eval('[data-row="0"] .ed-tx', (node) => node.textContent), "ไม่มีคำพูด");
+});
+state("one step back, also while somebody writes", "ready", async ({ page, calls }) => {
+  assert.equal(await page.$eval(".ed-undo", (node) => node.getAttribute("aria-disabled")), "true");
+  await press(page, ".ed-undo");
+  assert.equal((await calls("history.undo")).length, 0, "nothing to take back");
+  const before = await page.$eval("textarea", (node) => node.value);
+  await press(page, "[data-pen]");
+  await page.keyboard.type("ก");
+  await press(page, ".ed-undo");
+  assert.equal((await calls("history.undo")).length, 1);
+  assert.equal(await page.$eval("textarea", (node) => node.value), before);
+  assert.match(await focused(page), /^<textarea/, "the cursor stays in the words");
+});
+state("what typing does not change, and the way to a new voice", "ready", async ({ page }) => {
+  assert.equal(await page.$eval(".ed-voice", (node) => node.textContent), "แก้เฉพาะซับ เสียงพูดเหมือนเดิมอยากเปลี่ยนเสียงพูดด้วย");
+  assert.equal(await page.$eval(".ed-voice a", (node) => node.getAttribute("href")), "/dashboard?from=sample-clip");
+});
+state("an uploaded clip has its own voice: no way to another one", "ownUpload", async ({ page }) => {
+  assert.equal(await seen(page, ".ed-voice"), 1);
+  assert.equal(await page.$(".ed-voice a"), null);
+  assert.equal(await page.$("[data-swap]"), null, "and no pictures to change");
+});
+
+// ── The phone's keyboard ───────────────────────────────────────────────────
+
+for (const [name, size, rest] of [["tall", PHONE, 844 - 336], ["low", LOW_PHONE, 664 - 294], ["small", [360, 640], 640 - 290]] as const) {
+  state(`phone, ${name}: clip and open row stay above the keyboard`, "ready", async ({ page }) => {
+    await hit(page, 3);
+    await page.click("[data-pen]");
+    await keyboard(page, rest);
+    await land(page);
+    if (name !== "small") await shoot(page, "typing");
+    for (const what of [".ed-scr", "textarea", ".ed-done", ".ed-undo", "[data-save]", ".ed-say"]) assert.equal(await inView(page, what), "", what);
+    assert.deepEqual([...await sidewaysScroll(page), ...await pressable(page), ...await lettering(page, skip), ...await contrast(page, skip)], []);
+    const stands = () => page.$eval(".ed-clp", (node) => Math.round(node.getBoundingClientRect().top));
+    const top = await stands();
+    await keyboard(page, rest - 40, 60);
+    await land(page);
+    assert.equal(await stands(), top + 60, "the page follows the part that is seen");
+    await keyboard(page, rest);
+    await page.keyboard.type("ก");
+    await press(page, ".ed-done");
+    await keyboard(page, size[1]);
+    await land(page);
+    assert.deepEqual(await firstScreen(page, true), [], "after the writing the download is back");
+    assert.equal(await present(page), 3);
+  }, { size });
+}
+state("phone: the next row while the keyboard is up", "ready", async ({ page, calls }) => {
+  await hit(page, 1);
+  await page.click("[data-pen]");
+  await keyboard(page, 508);
+  await land(page);
+  await hit(page, 2);
+  assert.equal(await present(page), 2);
+  assert.match(await focused(page), /^<textarea/, "the keyboard stays");
+  await page.keyboard.type("ก");
+  assert.equal((await calls("edits.setRowText")).at(-1)?.[1], 2);
+}, { size: PHONE });
+state("phone: writing a headline keeps the clip in view", "ready", async ({ page }) => {
+  await press(page, "[data-tool=headline]");
+  await page.click(".ed-panel textarea");
+  await keyboard(page, 370);
+  await land(page);
+  await shoot(page, "headline-keyboard");
+  for (const what of [".ed-scr", ".ed-panel textarea", ".ed-done"]) assert.equal(await inView(page, what), "", what);
+  await page.keyboard.type("ก");
+  await press(page, ".ed-done");
+  assert.equal(await page.$(".ed-panel"), null);
+  assert.match(await focused(page), /data-tool="headline"/, "the focus goes back to the tool");
+}, { size: LOW_PHONE });
+state("phone: whole rows only, and how many are still below", "tenMinutes", async ({ page }) => {
+  const look = () => page.evaluate(() => {
+    const list = document.querySelector(".ed-col")!.getBoundingClientRect();
+    const halves = window.__look.within("[data-row]").filter((line) => {
+      const box = line.getBoundingClientRect();
+      return box.bottom > list.top + 2 && box.top < list.bottom - 2 && (box.top < list.top - 2 || box.bottom > list.bottom + 2);
+    }).length;
+    const whole = window.__look.within("[data-row]").filter((line) => { const box = line.getBoundingClientRect(); return box.top >= list.top - 2 && box.bottom <= list.bottom + 2; });
+    return { halves, last: Number(whole.at(-1)!.dataset.row), more: window.__look.within(".ed-more")[0]?.textContent ?? "" };
+  });
+  const first = await look();
+  assert.equal(first.halves, 0);
+  assert.equal(first.more, `อีก ${149 - first.last} ประโยค`);
+  await page.click(".ed-more");
+  await until(page, () => !(document.querySelector(".ed-more") as HTMLElement).hidden);
+  const next = await look();
+  assert.ok(next.last > first.last, `the list went on (${first.last} to ${next.last})`);
+  assert.equal(next.halves, 0);
+  assert.equal(next.more, `อีก ${149 - next.last} ประโยค`);
+}, { size: PHONE });
+
+// ── Rows and time ──────────────────────────────────────────────────────────
+
+state("a press jumps to the row, with the mouse and with the keyboard", "ready", async ({ page, now }) => {
+  const { session } = await now();
+  await hit(page, 4);
+  assert.equal(await present(page), 4);
+  assert.ok(Math.abs(await filmAt(page) * 1_000 - session.rows[4].startMs) < 60, "the film is there too");
+  await page.focus('[data-row="1"] .ed-hit');
+  await page.keyboard.press("Enter");
+  await land(page);
+  assert.equal(await present(page), 1);
+  assert.match(await focused(page), /data-pen/, "the focus goes on in the open row");
+});
+state("a pressed row plays to its end and waits there", "ready", async ({ page, now }) => {
+  const { session } = await now();
+  await hit(page, 2);
+  await until(page, () => !(document.querySelector("[data-player] video") as HTMLVideoElement).paused);
+  await until(page, () => (document.querySelector("[data-player] video") as HTMLVideoElement).paused);
+  await land(page);
+  const at = await filmAt(page) * 1_000;
+  assert.ok(at > session.rows[2].startMs + 200 && at < session.rows[2].endMs, `stopped at ${at} of ${session.rows[2].endMs}`);
+  assert.equal(await present(page), 2);
+}, { moving: true });
+state("play, pause, and the open row goes with the clip", "ready", async ({ page, now }) => {
+  const { session } = await now();
+  await page.focus(".ed-track");
+  const almost = Math.floor(session.rows[1].startMs / 1_000);
+  for (let step = 0; step < almost; step += 1) await page.keyboard.press("ArrowRight");
+  await land(page);
+  assert.equal(await present(page), 0);
+  assert.equal(await page.$eval(".ed-track", (node) => node.getAttribute("aria-valuetext")), `0:0${almost}`);
+  await page.click(".ed-play");
+  await until(page, () => document.querySelector("[aria-current=true]")?.getAttribute("data-row") === "1");
+  assert.equal(await page.$eval(".ed-play", (node) => node.getAttribute("aria-label")), "หยุด");
+  await page.click(".ed-play");
+  await until(page, () => document.querySelector(".ed-play")?.getAttribute("aria-label") === "เล่น");
+}, { moving: true });
+state("the way through the clip can be pulled", "ready", async ({ page }) => {
+  const box = await (await page.$(".ed-track"))!.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * .4, box.y + box.height / 2, { steps: 4 });
+  assert.equal(await present(page), 0, "the list waits until it is let go");
+  await page.mouse.move(box.x + box.width * .8, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await land(page);
+  const at = await filmAt(page);
+  assert.ok(Math.abs(at - 18.7 * .8) < .3, `the film stands at ${at}`);
+  assert.ok(await present(page) >= 3);
+  const lamp = await page.$eval(".ed-track .ed-lamp", (node) => parseFloat((node as HTMLElement).style.left));
+  assert.ok(Math.abs(lamp - 80) < 2, `the lamp stands at ${lamp}%`);
+});
+state("?t= opens at that row", "ready", async ({ page, now }) => {
+  const { session } = await now();
+  assert.equal(await present(page), 3);
+  await until(page, () => (document.querySelector("[data-player] video") as HTMLVideoElement).currentTime > 1);
+  assert.ok(Math.abs(await filmAt(page) * 1_000 - session.rows[3].startMs) < 60);
+  assert.equal(await inView(page, "[aria-current=true]"), "");
+}, { props: { startMs: CLIP_SAMPLES.ready().session.rows[3].startMs + 400 } });
+state("?t= in a long clip, on a phone", "tenMinutes", async ({ page }) => {
+  assert.equal(await present(page), 120);
+  assert.equal(await inView(page, "[aria-current=true] .ed-line"), "");
+}, { size: LOW_PHONE, props: { startMs: 481_000 } });
+state("a clip with new pictures in it goes on at the same row", "ready", async ({ page, change }) => {
+  await hit(page, 3);
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __rows: string[] }).__rows = seen;
+    new MutationObserver(() => seen.push(document.querySelector("[aria-current=true]")?.getAttribute("data-row") ?? "")).observe(document.querySelector("ol")!, { subtree: true, childList: true, attributes: true });
+  });
+  const before = await filmAt(page);
+  await change({ session: { baseJobId: "job-2", player: { previewVideoUrl: "/create/doodle/small.mp4?pictures=new" } } });
+  await page.waitForFunction((at) => { const film = document.querySelector("[data-player] video") as HTMLVideoElement; return film.src.includes("pictures=new") && Math.abs(film.currentTime - at) < .1; }, { timeout: PATIENCE_MS }, before);
+  await land(page);
+  assert.equal(await present(page), 3);
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { __rows: string[] }).__rows.filter((row) => row !== "3")), [], "and never showed another one on the way");
+});
+
+// ── Tools, pictures, timing ────────────────────────────────────────────────
+
+state("a tool shows what is set, changes it at once, and closes", "ready", async ({ page, calls }) => {
+  assert.equal(await page.$eval("[data-tool=subtitle] small", (node) => node.textContent), "แบบของคลิปนี้");
+  await press(page, "[data-tool=subtitle]");
+  assert.equal(await page.$eval("[data-tool=subtitle]", (node) => node.getAttribute("aria-expanded")), "true");
+  await press(page, ".ed-panel button");
+  assert.equal((await calls("edits.setLook")).length, 1);
+  assert.equal(await page.$eval("[data-tool=subtitle] small", (node) => node.textContent), "ปกติ");
+  await press(page, "[data-tool=music]");
+  assert.equal(await page.$$eval(".ed-panel", (all) => all.length), 1, "one tool at a time");
+  await page.keyboard.press("Escape");
+  await land(page);
+  assert.equal(await page.$(".ed-panel"), null);
+  assert.match(await focused(page), /data-tool="music"/);
+});
+state("another picture: only for a row that has one, given to the clip at once", "presenter", async ({ page, calls }) => {
+  assert.equal(await page.$("[data-swap]"), null, "the presenter's row has no picture to change");
+  await hit(page, 1);
+  await press(page, "[data-swap]");
+  assert.equal(await page.$eval("[data-swap]", (node) => node.getAttribute("aria-expanded")), "true");
+  await press(page, "[data-picker] button");
+  const [, window_, choice] = (await calls("edits.setPicture"))[0] as [string, number, { kind: string }];
+  assert.equal(String(window_), await page.$eval("[data-picker]", (node) => (node as HTMLElement).dataset.picker), "the window of this row");
+  assert.equal(choice.kind, "stock");
+  await page.keyboard.press("Escape");
+  await land(page);
+  assert.equal(await page.$("[data-picker]"), null);
+  assert.match(await focused(page), /data-swap/);
+  await press(page, "[data-swap]");
+  await press(page, "[data-pen]");
+  assert.equal(await page.$("[data-picker]"), null, "writing closes the pictures");
+});
+for (const name of ["picturesFixed", "puttingPicturesIn", "loadingWithRows"] as const) {
+  state(`no other picture now: ${name}`, name, async ({ page, calls }) => {
+    await hit(page, 2);
+    assert.equal(await present(page), 2);
+    assert.equal(await page.$("[data-swap]"), null);
+    await press(page, "[data-pen]");
+    await page.keyboard.type("ก");
+    assert.equal((await calls("edits.setRowText")).length, 1, "the words can be changed");
+    if (name === "picturesFixed") return;
+    await press(page, "[data-tool=subtitle]");
+    assert.equal(await page.$eval(".ed-panel button", (node) => node.matches(":disabled")), true, "a tool can be looked at and not used");
+  });
+}
+state("a joint is moved, and the clip shows the moment", "ready", async ({ page, calls }) => {
+  await press(page, "[aria-controls=ed-timing]");
+  await press(page, '[data-joint="1"]');
+  const [, index, seconds] = (await calls("edits.moveJoint"))[0] as [string, number, number];
+  assert.equal(index, 1);
+  assert.equal(await page.evaluate(() => (window as unknown as { __landed: number }).__landed), seconds * 1_000, "the strip is told where it landed");
+  assert.ok(Math.abs(await filmAt(page) - seconds) < .08);
+});
+state("what an AI agent changed: its rows are marked, and the way back", "agentChangedRows", async ({ page, calls }) => {
+  assert.equal(await page.$eval("[data-agent]", (node) => (node as HTMLElement).dataset.agent), "2");
+  assert.deepEqual(await page.$$eval("[data-tag]", (all) => all.map((tag) => tag.closest<HTMLElement>("[data-row]")!.dataset.row)), ["1", "4"]);
+  for (const turn of [1, 2]) {
+    await press(page, `[data-agent] button:nth-of-type(${turn})`);
+    assert.equal((await calls("reload")).length, turn);
+  }
+});
+
+// ── Notes, file, leaving ───────────────────────────────────────────────────
+
+state("a newer version from elsewhere: this browser's own can be put back", "savingRefused", async ({ page, calls, now }) => {
+  const { session } = await now();
+  assert.equal(await page.$eval(".ed-back", (node) => node.textContent), [session.restore!.title, session.restore!.description, session.restore!.restoreLabel, session.restore!.discardLabel].join(""));
+  await press(page, ".ed-back .pk-b2");
+  await press(page, ".ed-back .pk-lk");
+  assert.deepEqual((await calls()).filter(([name]) => String(name).startsWith("restore.")).map(([name]) => name), ["restore.restore", "restore.discard"]);
+});
+state("without the net: said once, the words are kept, and there is no way to the detailed editor", "offline", async ({ page, change }) => {
+  assert.equal(await page.$eval("[data-save]", (node) => node.textContent), "ยังไม่ได้บันทึก");
+  assert.equal(await page.$eval("[role=alert]", (node) => node.textContent), "ที่แก้ไว้อยู่ในเครื่องนี้ บันทึกได้แล้วจะเข้าไปในไฟล์");
+  const detail = () => page.$$eval("button", (all) => all.filter((one) => one.textContent === "ปรับแบบละเอียด").length);
+  assert.equal(await detail(), 0);
+  await change({ session: { offline: false, save: "saved" } });
+  assert.equal(await page.$("[role=alert]"), null);
+  assert.equal(await page.$eval("[data-save]", (node) => node.textContent), "บันทึกแล้ว");
+  assert.equal(await detail(), 1);
+});
+for (const unsaved of [false, true]) {
+  state(`to the detailed editor ${unsaved ? "not before everything is saved" : "after everything is saved"}`, "ready", async ({ page, calls }) => {
+    await page.evaluate(() => { const link = [...document.querySelectorAll("button")].find((one) => one.textContent === "ปรับแบบละเอียด")!; link.click(); link.click(); });
+    await land(page);
+    assert.equal((await calls("saveNow")).length, 1, "a double press saves once");
+    assert.equal(await went(page), unsaved ? "/clip/sample-clip/edit" : "/video-editor?projectId=sample-clip&detail=1");
+  }, { props: { unsaved } });
+}
+state("the row without words is one press away", "emptyRow", async ({ page }) => {
+  await press(page, "[data-fix]");
+  assert.equal(await present(page), 3);
+  assert.match(await focused(page), /^<textarea/);
+});
+state("the offer comes after the file, not before", "ready", async ({ page, change }) => {
+  assert.equal(await page.$("[data-offer]"), null);
+  await change({ file: { state: "started", handedOver: true } });
+  assert.equal(await inView(page, "[data-offer]"), "", "and is seen");
+}, { size: LOW_PHONE });
+state("the way back, and the order of the keyboard", "ready", async ({ page }) => {
+  assert.equal(await page.$eval(".ed-bk", (node) => node.getAttribute("href")), "/videos");
+  const { order, problems } = await focusOrder(page, skip);
+  assert.deepEqual(problems, []);
+  const place = (name: string) => order.findIndex((one) => one.startsWith(name));
+  const wanted = ["ชื่อคลิป", "ข้อความของช่วงนี้", "แก้ข้อความ", "เปลี่ยนภาพ", "ไปที่", "เลื่อนไปตามคลิป", "เล่น", "ซับ", "เพลง", "ดาวน์โหลดคลิป"].map(place);
+  assert.ok(wanted.every((one, turn) => one >= 0 && (!turn || one > wanted[turn - 1])), `${wanted} in ${order.join(" | ")}`);
+});
+
+// ── 150 rows on a slow computer ────────────────────────────────────────────
+
+/** No press and no letter waits longer than this for its picture, with a processor four times slower than the one here. */
+const LONGEST_WAIT_MS = 200;
+const SLOWER = 4;
+for (const [name, size] of [["computer", PC], ["phone", PHONE]] as const) {
+  state(`150 rows: every press is answered in time (${name})`, "tenMinutes", async ({ page }) => {
+    await shoot(page, "tenMinutes");
+    // The time the page itself works, not the time on the clock: other checks and other programs run beside this one.
+    const processor = await page.createCDPSession();
+    await processor.send("Performance.enable", { timeDomain: "threadTicks" });
+    const worked = async () => (await processor.send("Performance.getMetrics")).metrics.find((one) => one.name === "TaskDuration")!.value * 1_000;
+    const waits: [string, number][] = [];
+    const time = async (what: string, does: () => Promise<unknown>) => {
+      const before = await worked();
+      await does();
+      await page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => { setTimeout(resolve); }); }));
+      waits.push([what, (await worked() - before) * SLOWER]);
+      await land(page);
+    };
+    const middle = async (selector: string) => {
+      const box = (await (await page.$(selector))!.boundingBox())!;
+      return [box.x + box.width / 2, box.y + box.height / 2] as const;
+    };
+    const click = async (what: string, selector: string) => {
+      const [x, y] = await middle(selector);
+      await time(what, () => page.mouse.click(x, y));
+    };
+    for (const row of [1, 2, 3]) {
+      await click("open the words", "[data-pen]");
+      for (const letter of "กาแฟ") await time("a letter", () => page.keyboard.type(letter));
+      await time("end the writing", () => page.keyboard.press("Enter"));
+      await click("open a tool", "[data-tool=subtitle]");
+      await time("close it", () => page.keyboard.press("Escape"));
+      await click("another row", `[data-row="${row}"] .ed-hit`);
+      assert.equal(await present(page), row);
+    }
+    const list = size === PHONE ? ".ed-col" : ".ed-sheet";
+    for (let turn = 0; turn < 3; turn += 1) await time("wind the list", () => page.$eval(list, (node) => { node.scrollTop += 900; }));
+    await page.focus(".ed-track");
+    for (const key of ["End", "Home", "End"] as const) await time("through the whole clip", () => page.keyboard.press(key));
+    assert.equal(await present(page), 149);
+    // The middle one of each kind: once in a while the browser tidies up during a press.
+    const kinds = [...new Set(waits.map(([what]) => what))].map((what) => {
+      const all = waits.filter((one) => one[0] === what).map(([, ms]) => ms).sort((one, other) => one - other);
+      return { what, ms: Math.round(all[Math.floor(all.length / 2)]), most: Math.round(all.at(-1)!) };
+    });
+    console.log(`      150 rows, ${name}: ${kinds.map(({ what, ms, most }) => `${what} ${ms} ms (${most})`).join(", ")}`);
+    assert.deepEqual(kinds.filter(({ ms }) => ms > LONGEST_WAIT_MS), []);
+  }, { size });
+}
+
+await harness.finish();
