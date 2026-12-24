@@ -256,6 +256,7 @@ export async function buildMediaReferenceGraph(
         userId: true,
         status: true,
         draftJson: true,
+        pendingEditJson: true,
         activeJobId: true,
         activeExportJobId: true,
         latestVideoId: true,
@@ -431,6 +432,28 @@ export async function buildMediaReferenceGraph(
       expiresAt: job.mediaExpiresAt,
     };
     collectOwnerValue(job.outputUrl, reference, "outputUrl");
+  }
+
+  // Pictures waiting in a Pending Edit Draft are named nowhere else until they are rendered. They are
+  // kept as long as the draft is there; the draft of a clip that was thrown away opens nowhere.
+  const pendingWindows = projects.flatMap((project) => {
+    if (project.status === "archived" || !project.pendingEditJson) return [];
+    const reference: MediaReference = { ownerKind: "project-draft", ownerId: project.id, expiresAt: null, alwaysProtect: true };
+    const draft = parseJsonOwnerField(project.pendingEditJson, reference, "pendingEditJson") as { windowEdits?: unknown } | null;
+    const edits = Array.isArray(draft?.windowEdits) ? draft.windowEdits as Array<{ src?: unknown; importId?: unknown } | null> : [];
+    return edits.map((edit) => ({ userId: project.userId, reference, src: edit?.src, importId: edit?.importId }));
+  });
+  const pendingImportIds = [...new Set(pendingWindows.flatMap(({ importId }) => (typeof importId === "string" ? [importId] : [])))];
+  const pendingImports = new Map(pendingImportIds.length === 0 ? [] : (await safeSupplementalQuery(
+    "project-draft", "$pendingImportQuery", () => prisma.mediaImport.findMany({
+      where: { id: { in: pendingImportIds } },
+      select: { id: true, userId: true, resultSrc: true },
+    }),
+  )).map((row) => [row.id, row] as const));
+  for (const { userId, reference, src, importId } of pendingWindows) {
+    collectOwnerValue(src, reference, "pendingEditJson");
+    const row = typeof importId === "string" ? pendingImports.get(importId) : undefined;
+    if (row?.userId === userId) collectOwnerValue(row.resultSrc, reference, "pendingEditJson");
   }
 
   for (const project of projects) {

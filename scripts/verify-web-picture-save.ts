@@ -1,0 +1,957 @@
+// verify-web-picture-save.ts — picture changes made on the web are saved in the Pending Edit Draft
+// (ADR 0064, plan docs/plans/2026-12-24-finished-clip-and-edit-pages.md, task 8a).
+//
+//  A) every kind of picture change comes back whole when the clip is opened again, and lands in the
+//     clip both ways: applied by the web, and by an agent's export_video;
+//  B) what is refused: somebody else's file, joints that do not fit, bad shapes. Always whole;
+//  C) "the first picture" is the one of the clip's first render, also after a swap was downloaded;
+//  D) a creator's draft with pictures stays the creator's: project headline, agent opening it;
+//  E) over an agent's draft: an import still running, picture plus joint, headline, music and logo;
+//  F) what the agent changed (`agentChanges`);
+//  G) two devices, a save during a render, apply and what is left, nothing to write, the size limit;
+//  H) GET and DELETE /api/editor-projects/:id/pending-edit;
+//  I) the off switch, and files of a draft are kept from the clean-up.
+//
+// Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
+// Self-contained: builds its own throwaway SQLite.
+// Run: node --conditions=react-server --import tsx scripts/verify-web-picture-save.ts
+
+import { execSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import ts from "typescript";
+import type { PendingEditDraft, PendingEditWindowEdit } from "../src/lib/mcp/pending-edit-draft";
+import type { VideoJobPreviewData } from "../src/lib/mcp/video-job";
+
+const ROOT = process.cwd();
+const dir = mkdtempSync(join(tmpdir(), "web-picture-save-"));
+process.env.DATABASE_URL = `file:${join(dir, "test.db")}`;
+process.env.BRAND_ASSET_ROOT = join(dir, "brand-assets");
+process.env.RENDER_VIA_QUEUE = "1";
+process.env.NEXT_PUBLIC_BROLL_WINDOW_EDIT = "1";
+for (const key of [
+  "EDITOR_SUBTITLE_SERVER_SAVE", "EDITOR_PICTURE_SERVER_SAVE", "MINUTE_QUOTA", "CREDITS_LIVE", "RENDER_DEPLOY_DRAIN",
+]) delete process.env[key];
+execSync("npx prisma db push --skip-generate --accept-data-loss", { stdio: "ignore", env: process.env });
+
+let passed = 0;
+let failed = 0;
+function check(name: string, condition: boolean, detail: unknown = "") {
+  if (condition) { passed += 1; console.log(`  PASS  ${name}`); return; }
+  failed += 1;
+  const text = typeof detail === "string" ? detail : JSON.stringify(detail);
+  console.error(`  FAIL  ${name}${text ? `\n        ${text.slice(0, 1_200)}` : ""}`);
+}
+async function section(name: string, body: () => Promise<void>) {
+  console.log(name);
+  try {
+    await body();
+  } catch (error) {
+    failed += 1;
+    console.error(`  FAIL  ${name} threw: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+  }
+}
+
+type Json = Record<string, unknown>;
+/** Equal whatever the order of the keys. */
+function sorted(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sorted);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value as Json)
+    .filter(([, field]) => field !== undefined)
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([key, field]) => [key, sorted(field)]));
+}
+const same = (left: unknown, right: unknown) => JSON.stringify(sorted(left)) === JSON.stringify(sorted(right));
+
+const STYLE = {
+  preset: "stroke", effect: "pop", fontFamily: "Kanit", bold: true, fontWeight: 900 as const, fontSize: 80,
+  textColor: "#FFFFFF", accentColor: "#FFE500", shadow: true, outline: false, outlineSize: 2, verticalPos: 82,
+};
+/** Two cards of one second in each of the four windows of two seconds. */
+const WORDS = ["หนึ่ง", "สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด"];
+const CAPTIONS = WORDS.map((text, index) => ({ text, startMs: index * 1_000, endMs: (index + 1) * 1_000 }));
+const FIRST_SRC = ["a", "b", "c", "d"].map((name) => `/api/stocks/first-${name}.mp4`);
+const HEADLINE = (headline: string) => ({
+  enabled: true, headline, subheadline: "", preset: "black-highlight", durationMs: 3_000, verticalPos: 20,
+});
+const subtitles = (first = "แก้แล้ว", extra: Json = {}): Json => ({
+  captions: CAPTIONS.map((caption, index) => (index === 0 ? { ...caption, text: first } : caption)),
+  captionOverrides: {},
+  subtitleConfig: STYLE,
+  cardLen: "4",
+  tailHoldMs: 0,
+  ...extra,
+});
+function previewOutput(videoUrl: string, config: Json = {}, preview: Json = {}) {
+  return JSON.stringify({
+    version: 2,
+    mode: "preview",
+    videoUrl,
+    preview: {
+      captions: CAPTIONS,
+      words: CAPTIONS.map(({ text, startMs, endMs }) => ({ word: text, startMs, endMs })),
+      fullText: WORDS.join(" "),
+      voiceUrl: "/api/renders/voice.wav",
+      audioDurationMs: 8_000,
+      config: {
+        durationInFrames: 240,
+        voiceFile: "/api/renders/voice.wav",
+        bgVideos: FIRST_SRC.map((src, index) => ({
+          src, start: index * 2, end: (index + 1) * 2, sourceIndex: index, clipDuration: 5, keyword: `first ${index}`,
+        })),
+        ...config,
+      },
+      ...preview,
+    },
+  });
+}
+const hex = (seed: number) => seed.toString(16).padStart(16, "0");
+const stockSrc = (userId: string, seed: number) => `/api/stocks/stock-${userId}-window-pexels-${hex(seed)}.mp4`;
+
+async function main() {
+  const realRequire = createRequire(join(ROOT, "scripts/verify-web-picture-save.ts"));
+  const fromSrc = (path: string) => realRequire(join(ROOT, "src", path));
+  const { prisma } = fromSrc("lib/prisma") as typeof import("../src/lib/prisma");
+  const draftLib = fromSrc("lib/mcp/pending-edit-draft") as typeof import("../src/lib/mcp/pending-edit-draft");
+  const tools = fromSrc("lib/mcp/edit-tools") as typeof import("../src/lib/mcp/edit-tools");
+  const { resolvePendingWindowMedia } = fromSrc("lib/pending-broll-media") as typeof import("../src/lib/pending-broll-media");
+  const { enqueueBrollRerender, enqueueEditorExport } = fromSrc("lib/editor-export-enqueue") as typeof import("../src/lib/editor-export-enqueue");
+  const { runOrchestrator } = fromSrc("lib/mcp/orchestrator") as typeof import("../src/lib/mcp/orchestrator");
+  const { recordChargedClip } = fromSrc("lib/clip-charge") as typeof import("../src/lib/clip-charge");
+  const { parseVideoJobOutput } = fromSrc("lib/mcp/video-job") as typeof import("../src/lib/mcp/video-job");
+  const { normalizeMotionTemplateConfig } = fromSrc("lib/motion-broll-catalog") as typeof import("../src/lib/motion-broll-catalog");
+  const { normalizeWebPendingEdit } = fromSrc("app/(dashboard)/video-editor/_v2/pending-edit-view") as typeof import("../src/app/(dashboard)/video-editor/_v2/pending-edit-view");
+  const storage = fromSrc("lib/media-storage-rollout") as typeof import("../src/lib/media-storage-rollout");
+
+  // ── the real route handlers; only the Clerk session is stubbed ──
+  let actorId: string | null = "owner";
+  type Handler = (request: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  function loadRoute(path: string): Record<string, Handler> {
+    const compiled = ts.transpileModule(readFileSync(path, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+      fileName: path,
+    }).outputText;
+    const routeModule = { exports: {} as Record<string, never> };
+    new Function("require", "module", "exports", compiled)((specifier: string) => {
+      if (specifier === "@/lib/clerk-auth") {
+        return { getCurrentUser: async () => (actorId ? prisma.user.findUnique({ where: { id: actorId } }) : null) };
+      }
+      return specifier.startsWith("@/") ? fromSrc(specifier.slice(2)) : realRequire(specifier);
+    }, routeModule, routeModule.exports);
+    return routeModule.exports;
+  }
+  const projectRoute = loadRoute("src/app/api/editor-projects/[id]/route.ts");
+  const saveRoute = loadRoute("src/app/api/editor-projects/[id]/subtitle-draft/route.ts");
+  const pendingRoute = loadRoute("src/app/api/editor-projects/[id]/pending-edit/route.ts");
+  async function call(handler: Handler, method: string, projectId: string, body?: unknown, raw?: string) {
+    const response = await handler(new Request(`https://example.test/api/editor-projects/${projectId}`, {
+      method,
+      ...(body === undefined && raw === undefined ? {} : {
+        headers: { "Content-Type": "application/json" }, body: raw ?? JSON.stringify(body),
+      }),
+    }), { params: Promise.resolve({ id: projectId }) });
+    return { status: response.status, body: await response.json() as Json };
+  }
+  const refused = (reply: { status: number; body: Json }, status: number, error: string) =>
+    reply.status === status && same(reply.body, { error });
+
+  // ── fixtures ──
+  for (const id of ["owner", "stranger"]) {
+    await prisma.user.create({ data: { id, name: id, email: `${id}@example.test`, plan: "PRO", minutesLimit: 80 } });
+  }
+  const owner = await prisma.user.findUniqueOrThrow({ where: { id: "owner" } });
+  type Clip = { id: string; root: { id: string; inputJson: string; projectId: string | null } };
+  let clips = 0;
+  async function clip(options: { held?: boolean; draft?: Json; config?: Json; preview?: Json } = {}): Promise<Clip> {
+    clips += 1;
+    const created = await prisma.editorProject.create({
+      data: { userId: "owner", draftJson: options.draft ? JSON.stringify(options.draft) : null },
+    });
+    const videoUrl = `/api/renders/base-${clips}.mp4`;
+    const root = await prisma.videoJob.create({
+      data: {
+        userId: "owner", projectId: created.id, type: "create", status: "done",
+        inputJson: JSON.stringify({ previewMode: true, script: WORDS.join(" "), ...(options.held === false ? {} : { mcpHold: true }) }),
+        outputJson: previewOutput(videoUrl, options.config, options.preview),
+      },
+    });
+    // The one paid render of the clip: without it no later file may be handed over.
+    await prisma.renderJob.create({
+      data: {
+        id: `paid-${clips}`, userId: "owner", parentJobId: root.id, type: "RENDER", status: "DONE", payload: "{}",
+        videoUrl, reservedQuota: true, reservedMinutes: 1,
+      },
+    });
+    await recordChargedClip("owner", videoUrl, 1);
+    await prisma.editorProject.update({ where: { id: created.id }, data: { activeJobId: root.id } });
+    return { id: created.id, root };
+  }
+  const row = (projectId: string) => prisma.editorProject.findUniqueOrThrow({ where: { id: projectId } });
+  const stored = async (projectId: string) => JSON.parse((await row(projectId)).pendingEditJson ?? "null") as (Json & { windowEdits: Json[] }) | null;
+  /** What another browser gets when it opens the project: the answer itself, and what the page's reader keeps of it. */
+  async function open(projectId: string) {
+    const reply = await call(projectRoute.GET, "GET", projectId);
+    const raw = (reply.body.project as { pendingEdit?: { revision: number; draft: Json & { windowEdits: Json[]; windowMedia: Json[] } } | null }).pendingEdit ?? null;
+    return { raw, page: normalizeWebPendingEdit(raw) };
+  }
+  /** Saves at the revision that is there now, over the picture that is there now. */
+  async function save(projectId: string, body: Json = {}) {
+    const project = await row(projectId);
+    return call(saveRoute.PUT, "PUT", projectId, {
+      baseJobId: project.activeJobId, expectedRevision: project.pendingEditRevision, ...subtitles(), ...body,
+    });
+  }
+  const windowsOf = (config: unknown) => (config as { bgVideos: Json[] }).bgVideos;
+  async function presentWindows(projectId: string) {
+    const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: (await row(projectId)).activeJobId! } });
+    return windowsOf(parseVideoJobOutput(job.outputJson)!.preview!.config);
+  }
+  let imports = 0;
+  async function mediaImport(options: { userId?: string; image?: boolean; status?: string; source?: string } = {}) {
+    imports += 1;
+    const ready = (options.status ?? "ready") === "ready";
+    return prisma.mediaImport.create({
+      data: {
+        userId: options.userId ?? "owner", purpose: options.image ? "broll_image" : "broll_video",
+        source: options.source ?? "upload", status: options.status ?? "ready",
+        resultSrc: ready ? `/api/stocks/broll-upload-${imports}.mp4` : null,
+        durationMs: ready ? 4_500 : null, deadlineAt: new Date(Date.now() + 600_000),
+      },
+    });
+  }
+  const finishImport = (id: string) => prisma.mediaImport.update({
+    where: { id }, data: { status: "ready", resultSrc: `/api/stocks/broll-import-${id}.mp4`, durationMs: 4_500 },
+  });
+  let pictures = 0;
+  async function aiPicture(sourceVideoJobId: string, sceneIndex: number, options: { userId?: string; status?: string; chargeState?: string } = {}) {
+    pictures += 1;
+    const userId = options.userId ?? "owner";
+    const job = await prisma.aiGenerationJob.create({
+      data: {
+        userId, kind: "image", provider: "runpod", model: "z-image", productSurface: "scene_reroll",
+        status: options.status ?? "completed", chargeState: options.chargeState ?? "settled",
+        inputJson: JSON.stringify({ videoJobId: sourceVideoJobId, sceneIndex }), outputUrl: `/api/renders/ai-${pictures}.png`,
+      },
+    });
+    const src = `/api/stocks/broll-ai-window-${pictures}.mp4`;
+    await prisma.sceneRerollDerivative.create({ data: { userId, imageJobId: job.id, sourceVideoJobId, sceneIndex, src } });
+    return { src, imageJobId: job.id };
+  }
+
+  // ── a stub pipeline: every render finishes at once; the requests are kept ──
+  let renders = 0;
+  let lastBurn: Json = {};
+  const caller = {
+    async post(path: string, body: unknown) {
+      if (path === "/api/videos") return { id: `gallery-${renders}` };
+      if (path !== "/api/videos/render") throw new Error(`unexpected POST ${path}`);
+      renders += 1;
+      const request = body as { subtitleOverlayConfig?: Json; parentJobId?: string };
+      if (request.subtitleOverlayConfig) lastBurn = structuredClone(request.subtitleOverlayConfig);
+      const videoUrl = `/api/renders/out-${renders}.mp4`;
+      await prisma.renderJob.create({
+        data: {
+          id: `render-${renders}`, userId: "owner", parentJobId: request.parentJobId ?? null,
+          type: request.subtitleOverlayConfig ? "BURN" : "RENDER", status: "DONE", payload: "{}", videoUrl,
+        },
+      });
+      if (!request.subtitleOverlayConfig) await recordChargedClip("owner", videoUrl, 0);
+      return { jobId: `render-${renders}` };
+    },
+    async patch() { return {}; },
+    async get(path: string) {
+      if (path.startsWith("/api/videos/render-progress")) {
+        const id = decodeURIComponent(/jobId=([^&]+)/.exec(path)?.[1] ?? "");
+        const render = await prisma.renderJob.findUnique({ where: { id } });
+        return { progress: 100, videoUrl: render?.videoUrl ?? null, error: null, stage: "done" };
+      }
+      if (path === "/api/music") return { tracks: [], userTracks: [] };
+      throw new Error(`unexpected GET ${path}`);
+    },
+  };
+  async function run(jobId: string) {
+    await prisma.videoJob.update({ where: { id: jobId }, data: { status: "processing", startedAt: new Date() } });
+    await runOrchestrator(jobId, "owner", { caller: caller as never, sleep: async () => {}, refundOneClip: async () => {} } as never);
+    const done = await prisma.videoJob.findUniqueOrThrow({ where: { id: jobId } });
+    if (done.status !== "done") throw new Error(`fixture: job ended ${done.status}: ${done.errorMessage}`);
+    return done;
+  }
+  let keys = 0;
+  /** What the page does with loaded pictures: apply them for free, at the revision it knows. */
+  async function startWebApply(projectId: string, edits?: unknown) {
+    const { page } = await open(projectId);
+    const project = await row(projectId);
+    keys += 1;
+    const job = await enqueueBrollRerender({
+      user: owner, sourceJobId: project.activeJobId!, windowEdits: edits ?? page?.draft.windowEdits,
+      idempotencyKey: `apply-${keys}`, expectedPendingRevision: project.pendingEditRevision,
+    });
+    if (!job.ok) throw new Error(`fixture: apply refused: ${JSON.stringify(job)}`);
+    return job.job.id;
+  }
+  async function webExport(projectId: string) {
+    const project = await row(projectId);
+    const { page } = await open(projectId);
+    const draft = page?.draft;
+    keys += 1;
+    const fields = subtitles();
+    const job = await enqueueEditorExport({
+      user: owner, brandVisualAccess: { canUse: false }, sourceJobId: project.activeJobId!,
+      subtitleOverlayConfig: { videoUrl: "/api/renders/base.mp4", durationInFrames: 240, voiceFile: "/api/renders/voice.wav" },
+      editorSnapshot: {
+        version: 1, originalCaptions: CAPTIONS, captions: draft?.captions ?? fields.captions,
+        captionOverrides: draft?.captionOverrides ?? {}, subtitleConfig: draft?.subtitleConfig ?? STYLE,
+        cardLen: draft?.cardLen ?? "4", tailHoldMs: draft?.tailHoldMs ?? 0,
+      },
+      idempotencyKey: `export-${keys}`, expectedPendingRevision: project.pendingEditRevision,
+    });
+    if (!job.ok) throw new Error(`fixture: export refused: ${JSON.stringify(job)}`);
+    return run(job.job.id);
+  }
+  /** An agent's export_video: with picture changes it renders first, then the file. */
+  async function agentExport(target: Clip) {
+    const reply = await tools.exportVideoTool(owner, target.root.id) as Json;
+    let exportId = reply.exportJobId as string | undefined;
+    if (reply.status === "rerendering") {
+      const rerenderId = String(reply.rerenderJobId);
+      await run(rerenderId);
+      const next = await prisma.videoJob.findFirst({
+        where: { type: "export", projectId: target.id, inputJson: { contains: `"sourceJobId":"${rerenderId}"` } },
+      });
+      if (next?.status === "failed") throw new Error(`fixture: chained export refused: ${next.errorCode}`);
+      exportId = next?.id;
+    }
+    if (!exportId) return { reply, burn: null };
+    const job = await run(exportId);
+    return { reply, burn: lastBurn, input: JSON.parse(job.inputJson) as Json };
+  }
+  const agent = (target: Clip, edit: (draft: PendingEditDraft) => void) =>
+    draftLib.updatePendingEditDraft("owner", target.root, (draft) => { edit(draft); return { ok: true, draft }; });
+
+  const MOTION = normalizeMotionTemplateConfig({ templateId: "doodle-stat-pop", title: "ยอดขาย" })
+    ?? normalizeMotionTemplateConfig({ templateId: ((fromSrc("lib/motion-broll-catalog") as { MOTION_TEMPLATE_IDS: string[] }).MOTION_TEMPLATE_IDS)[0], title: "ยอดขาย" })!;
+  const MOTION_SRC = `motion://${MOTION.templateId}`;
+
+  // Each kind: what the page sends for window 1, what it gets back, what the window must become.
+  type Kind = { name: string; edit: (target: Clip) => Promise<Json>; back?: Json; window: (edit: Json) => Json };
+  const KINDS: Kind[] = [
+    {
+      name: "stock",
+      edit: async () => ({ src: stockSrc("owner", 1), keyword: "กาแฟ", clipDuration: 6.5, replacementKind: "stock", enabled: true }),
+      window: (edit) => ({ src: edit.src, keyword: "กาแฟ", clipDuration: 6.5, brollEnabled: true }),
+    },
+    {
+      name: "own video",
+      edit: async () => ({ src: (await mediaImport()).resultSrc, clipDuration: 4.5, stillImage: false, replacementKind: "upload", enabled: true }),
+      back: { stillImage: undefined },
+      window: (edit) => ({ src: edit.src, clipDuration: 4.5, stillImage: undefined, brollEnabled: true }),
+    },
+    {
+      name: "own picture",
+      edit: async () => ({ src: (await mediaImport({ image: true })).resultSrc, clipDuration: 4.5, stillImage: true, replacementKind: "upload", enabled: true }),
+      window: (edit) => ({ src: edit.src, clipDuration: 4.5, stillImage: true, brollEnabled: true }),
+    },
+    {
+      name: "AI picture",
+      edit: async (target) => ({ ...await aiPicture((await row(target.id)).activeJobId!, 1), clipDuration: 5, replacementKind: "ai", enabled: true }),
+      back: { stillImage: true },
+      window: (edit) => ({ src: edit.src, clipDuration: 5, stillImage: true, brollEnabled: true }),
+    },
+    {
+      name: "motion scene",
+      edit: async () => ({ src: MOTION_SRC, motionTemplate: MOTION, replacementKind: "motion", enabled: true }),
+      window: () => ({ src: MOTION_SRC, motionTemplate: MOTION, brollEnabled: true }),
+    },
+    {
+      name: "no new picture: switched off",
+      edit: async () => ({ enabled: false }),
+      window: () => ({ src: FIRST_SRC[1], brollEnabled: false }),
+    },
+    {
+      name: "no new picture: transition and fit",
+      edit: async () => ({ transition: "cut", fit: "contain" }),
+      window: () => ({ src: FIRST_SRC[1], transition: "cut", fit: "contain", brollEnabled: undefined }),
+    },
+  ];
+  const holds = (window: Json, expected: Json) => Object.entries(expected).every(([key, value]) => same(window[key], value));
+
+  await section("A) every kind comes back whole and lands in the clip, by the web and by an agent's export", async () => {
+    for (const kind of KINDS) {
+      for (const way of ["web", "agent"] as const) {
+        const target = await clip();
+        const edit = await kind.edit(target);
+        // Time, transition and fit stand beside every kind: the joint to window 2 moves half a second.
+        const beside = { start: 2, end: 4.5, transition: "cut", fit: "contain" };
+        const windows = [{ index: 1, edit: { ...edit, ...beside } }, { index: 2, edit: { start: 4.5, end: 6 } }];
+        const saved = await save(target.id, { windows });
+        const name = `${kind.name}, ${way}`;
+        check(`${name}: saved`, saved.status === 200 && same(saved.body, { ok: true, revision: 1, webOnly: true }), saved);
+        const { raw, page } = await open(target.id);
+        const expected = [
+          { index: 1, ...edit, ...kind.back, ...beside },
+          { index: 2, start: 4.5, end: 6 },
+        ];
+        check(`${name}: comes back whole when the clip is opened again`,
+          same(page?.draft.windowEdits, expected) && same(raw?.draft.windowEdits, expected) && page?.draft.webOnly === true,
+          { got: raw?.draft, expected });
+        const window = { ...kind.window(edit), start: 2, end: 4.5, transition: "cut", fit: "contain" };
+        if (way === "web") {
+          await run(await startWebApply(target.id));
+          const after = await open(target.id);
+          check(`${name}: nothing is left to apply, the subtitles are kept`,
+            same(after.page?.draft.windowEdits, []) && after.page?.draft.captions[0]?.text === "แก้แล้ว" && after.page.draft.webOnly === true, after.raw);
+        } else {
+          const exported = await agentExport(target);
+          check(`${name}: the export renders the pictures first, then the file with the creator's subtitles`,
+            exported.reply.status === "rerendering" && JSON.stringify(exported.burn ?? {}).includes("แก้แล้ว"), exported.reply);
+          check(`${name}: the draft is used up`, (await row(target.id)).pendingEditJson === null);
+        }
+        const now = await presentWindows(target.id);
+        check(`${name}: the window has it`, holds(now[1]!, window) && now[2]!.start === 4.5 && now[2]!.src === FIRST_SRC[2], { got: now[1], window });
+      }
+    }
+  });
+
+  await section("B) what is refused, always whole", async () => {
+    const target = await clip();
+    const base = target.root.id;
+    const good = { index: 3, edit: { src: stockSrc("owner", 2), replacementKind: "stock", enabled: true } };
+    const foreign = await mediaImport({ userId: "stranger" });
+    const waiting = await mediaImport({ status: "processing" });
+    const otherWindow = await aiPicture(base, 2);
+    const foreignAi = await aiPicture(base, 1, { userId: "stranger" });
+    const unpaid = await aiPicture(base, 1, { chargeState: "reserved" });
+    const unfinished = await aiPicture(base, 1, { status: "in_progress" });
+    const own = await aiPicture(base, 1);
+    const media: Array<[string, Json]> = [
+      ["stock another person selected", { src: stockSrc("stranger", 1), replacementKind: "stock" }],
+      ["stock without a kind that another person selected", { src: stockSrc("stranger", 1) }],
+      ["a stock name nobody's select makes", { src: "/api/stocks/stock-owner-window-other-1.mp4", replacementKind: "stock" }],
+      ["any other file of the site", { src: "/api/renders/base-999.mp4" }],
+      ["another person's upload", { src: foreign.resultSrc, replacementKind: "upload" }],
+      ["an upload called stock", { src: (await mediaImport()).resultSrc, replacementKind: "stock" }],
+      ["an upload that is not there yet", { src: `/api/stocks/broll-import-${waiting.id}.mp4`, replacementKind: "upload" }],
+      ["another person's AI picture", { ...foreignAi, replacementKind: "ai" }],
+      ["an AI picture of another window", { ...otherWindow, replacementKind: "ai" }],
+      ["an AI picture that is not paid", { ...unpaid, replacementKind: "ai" }],
+      ["an AI picture that is not done", { ...unfinished, replacementKind: "ai" }],
+      ["an AI picture under another job", { src: own.src, imageJobId: unpaid.imageJobId, replacementKind: "ai" }],
+      ["an AI picture without its job", { src: own.src, replacementKind: "ai" }],
+    ];
+    for (const [name, edit] of media) {
+      const reply = await save(target.id, { windows: [good, { index: 1, edit: { enabled: true, ...edit } }] });
+      check(`${name}: 400 invalid_window_media`, refused(reply, 400, "invalid_window_media"), reply);
+    }
+    const shapes: Array<[string, unknown]> = [
+      ["not a list", { index: 1 }],
+      ["no window number", [{ edit: { enabled: false } }]],
+      ["a window number below zero", [{ index: -1, edit: { enabled: false } }]],
+      ["a window the clip does not have", [{ index: 4, edit: { enabled: false } }]],
+      ["no edit", [{ index: 1 }]],
+      ["an edit without a change", [{ index: 1, edit: {} }]],
+      ["two different window numbers", [{ index: 1, edit: { index: 2, enabled: false } }]],
+      ["an unknown kind", [{ index: 1, edit: { src: stockSrc("owner", 2), replacementKind: "clip" } }]],
+      ["a file outside the site", [{ index: 1, edit: { src: "https://example.test/a.mp4", replacementKind: "stock" } }]],
+      ["a joint only one neighbour knows", [{ index: 1, edit: { end: 4.5 } }]],
+      ["a joint that leaves less than a second", [{ index: 1, edit: { end: 5.5 } }, { index: 2, edit: { start: 5.5 } }]],
+      ["the end of the clip moved", [{ index: 3, edit: { end: 9 } }]],
+      ["a joint that does not fit, beside the first picture", [{ index: 1, edit: { replacementKind: "original", end: 4.5 } }]],
+      ["a time that is no number beside the first picture", [{ index: 1, edit: { replacementKind: "original", end: "4" } }]],
+    ];
+    for (const [name, windows] of shapes) {
+      const reply = await save(target.id, { windows: Array.isArray(windows) ? [good, ...windows] : windows });
+      check(`${name}: 400 invalid_windows`, refused(reply, 400, "invalid_windows"), reply);
+    }
+    const project = await row(target.id);
+    check("nothing of any of them was written", project.pendingEditJson === null && project.pendingEditRevision === 0);
+    check("the same words without the pictures are saved", (await save(target.id)).status === 200);
+
+    // Joints are checked over the merged list: the second half of a move may come later only with its neighbour.
+    check("a joint is saved", (await save(target.id, { windows: [{ index: 1, edit: { end: 4.5 } }, { index: 2, edit: { start: 4.5 } }] })).status === 200);
+    const before = await stored(target.id);
+    check("taking back one side of it: 400 invalid_windows",
+      refused(await save(target.id, { windows: [{ index: 2, edit: null }] }), 400, "invalid_windows"));
+    check("nothing changed", same(await stored(target.id), before));
+    check("taking back both sides", (await save(target.id, { windows: [{ index: 1, edit: null }, { index: 2, edit: null }] })).status === 200
+      && same((await stored(target.id))?.windowEdits, []));
+    actorId = "stranger";
+    check("another person's clip: 404", refused(await save(target.id, { windows: [good] }), 404, "not_found"));
+    actorId = null;
+    check("not signed in: 401", (await save(target.id, { windows: [good] })).status === 401);
+    actorId = "owner";
+  });
+
+  await section("C) the first picture is the one of the clip's first render", async () => {
+    for (const held of [true, false]) {
+      const name = held ? "a clip of an agent" : "a clip of the web";
+      const target = await clip({ held });
+      const swapped = stockSrc("owner", 30);
+      await save(target.id, { windows: [{ index: 1, edit: { src: swapped, replacementKind: "stock", enabled: true } }] });
+      await run(await startWebApply(target.id));
+      await webExport(target.id);
+      // A second swap over it, so the picture before is not the first one either.
+      await save(target.id, { windows: [{ index: 1, edit: { src: stockSrc("owner", 31), replacementKind: "stock", enabled: true } }] });
+      await run(await startWebApply(target.id));
+      await webExport(target.id);
+      check(`${name}: fixture: two swaps were downloaded`,
+        (await presentWindows(target.id))[1]?.src === stockSrc("owner", 31) && (await row(target.id)).activeJobId !== target.root.id);
+      const saved = await save(target.id, { windows: [
+        // The file of the request is not believed.
+        { index: 1, edit: { replacementKind: "original", src: swapped, clipDuration: 99, enabled: true, end: 4.5 } },
+        { index: 2, edit: { start: 4.5 } },
+      ] });
+      check(`${name}: "ภาพเดิม" is saved`, saved.status === 200, saved);
+      const { raw, page } = await open(target.id);
+      check(`${name}: opened again it is the first picture, with the joint`,
+        same(page?.draft.windowEdits, [
+          { index: 1, src: FIRST_SRC[1], enabled: true, clipDuration: 5, end: 4.5 }, { index: 2, start: 4.5 },
+        ]), raw?.draft.windowEdits);
+      check(`${name}: the page can tell that it is the first picture`,
+        same(raw?.draft.windowMedia.map((media) => media.original ?? false), [true, false]), raw?.draft.windowMedia);
+      // The page sends back what it was given: nothing changes, nothing is refused.
+      const echoed = await save(target.id, { windows: page!.draft.windowEdits!.map(({ index, ...edit }) => ({ index, edit })) });
+      check(`${name}: sent back as it was loaded, nothing is written`, same(echoed.body, { ok: true, revision: saved.body.revision, webOnly: true }), echoed);
+      if (held) await agentExport(target);
+      else await run(await startWebApply(target.id));
+      const now = (await presentWindows(target.id))[1]!;
+      check(`${name}: the clip has the first picture again`, now.src === FIRST_SRC[1] && now.clipDuration === 5 && now.end === 4.5, now);
+      const again = await save(target.id, { windows: [{ index: 1, edit: { replacementKind: "original" } }] });
+      check(`${name}: "ภาพเดิม" where it already is changes no picture`,
+        again.status === 200 && same((await open(target.id)).page?.draft.windowEdits ?? [], []), again);
+    }
+    const target = await clip({ held: false });
+    await save(target.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", 32), replacementKind: "stock", enabled: true } }] });
+    await run(await startWebApply(target.id));
+    await prisma.videoJob.update({ where: { id: target.root.id }, data: { projectId: null } });
+    check("the first render is not on record: 400, never another picture",
+      refused(await save(target.id, { windows: [{ index: 0, edit: { replacementKind: "original" } }] }), 400, "invalid_window_media"));
+
+    // The reader itself, for windows without a picture of their own.
+    const preview = (config: Json, extra: Json = {}) => parseVideoJobOutput(previewOutput("/api/renders/x.mp4", config, extra))!.preview as VideoJobPreviewData;
+    const original = (extra: Partial<PendingEditWindowEdit> = {}) => [{ index: 0, src: null, replacementKind: "original", ...extra }];
+    const presenter = preview({ bgVideos: [{ src: "/api/stocks/under.mp4", start: 0, end: 8, brollEnabled: false }] }, { avatarModel: "upload-cutaway" });
+    check("a window of the presenter: the picture goes away",
+      same(resolvePendingWindowMedia(presenter, original(), new Map())[0]?.edit, { index: 0, enabled: false }));
+    check("unless the person switched the picture on",
+      same(resolvePendingWindowMedia(presenter, original({ enabled: true }), new Map())[0]?.edit, { index: 0, src: "/api/stocks/under.mp4", enabled: true }));
+    const scene = preview({ bgVideos: [{ src: MOTION_SRC, start: 0, end: 8, motionTemplate: MOTION }] });
+    check("a motion scene comes back with its words",
+      same(resolvePendingWindowMedia(scene, original(), new Map())[0]?.edit, { index: 0, src: MOTION_SRC, enabled: true, motionTemplate: MOTION }));
+  });
+
+  await section("D) a creator's draft with pictures stays the creator's", async () => {
+    const target = await clip({ draft: { headlineHook: HEADLINE("ของโปรเจกต์") } });
+    const pictures = [
+      { index: 1, edit: { src: stockSrc("owner", 40), keyword: "ทะเล", clipDuration: 7, replacementKind: "stock", enabled: true } },
+      { index: 2, edit: { enabled: false } },
+    ];
+    await save(target.id, { windows: pictures, overlays: { headlineHook: HEADLINE("ไม่เกี่ยว") } });
+    const json = await stored(target.id);
+    check("it is marked as the creator's and holds no headline, logo or music of its own",
+      json?.webOnly === true && !["headlineHook", "logoOverlay", "backgroundMusic", "agentChanges"].some((key) => key in json), json);
+    const { raw } = await open(target.id);
+    check("the page sees no agent in it", raw?.draft.webOnly === true && raw.draft.headlineHook === undefined && raw.draft.agentChanges === undefined);
+    // A stored draft with pictures and only the old mark is an agent's (older releases never wrote one).
+    const { webPictures: _mark, ...old } = json!;
+    check("the old mark alone is not believed beside pictures", draftLib.parsePendingEditDraft(JSON.stringify(old))?.webOnly === undefined);
+
+    const state = await tools.getEditStateTool("owner", target.root.id) as Json & { windows: Json[] };
+    check("an agent that opens it sees the changed windows, the creator's words and the project's headline",
+      state.windows[1]?.pending === true && state.windows[2]?.pending === true
+        && (state.captions as Json[])[0]?.text === "แก้แล้ว" && (state.headlineHook as Json)?.headline === "ของโปรเจกต์", state);
+    check("opening writes nothing", same(await stored(target.id), json));
+    check("no answer names the new fields", !/agentChanges|webPictures/.test(JSON.stringify(state)));
+
+    const edited = await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 4, text: "จาก agent" }) as Json;
+    check("an agent's edit keeps the pictures", edited.ok === true && same((await open(target.id)).page?.draft.windowEdits, [
+      { index: 1, ...pictures[0]!.edit }, { index: 2, enabled: false },
+    ]), (await open(target.id)).raw?.draft.windowEdits);
+    check("it is an agent's draft now, without the mark", !/webOnly|webPictures/.test((await row(target.id)).pendingEditJson ?? ""));
+    const exported = await agentExport(target);
+    const burn = JSON.stringify(exported.burn);
+    check("its export has the words of both and the project's headline",
+      burn.includes("แก้แล้ว") && burn.includes("จาก agent") && burn.includes("ของโปรเจกต์"), burn);
+    const windows = await presentWindows(target.id);
+    check("and the pictures", windows[1]?.src === stockSrc("owner", 40) && windows[2]?.brollEnabled === false, windows);
+
+    // Straight from the creator's draft to an agent's export, with nothing edited by the agent.
+    const direct = await clip({ draft: { headlineHook: HEADLINE("ของโปรเจกต์"), backgroundMusic: undefined } });
+    await save(direct.id, { ...subtitles("คำของเจ้าของ"), windows: pictures });
+    const reply = await tools.exportVideoTool(owner, direct.root.id) as Json;
+    await prisma.videoJob.update({ where: { id: String(reply.rerenderJobId) }, data: { status: "processing" } });
+    check("while it renders the creator's draft is still there", (await stored(direct.id))?.webOnly === true);
+    await prisma.videoJob.update({ where: { id: String(reply.rerenderJobId) }, data: { status: "queued" } });
+    const straight = await agentExport(direct);
+    check("the file has the creator's words and the project's headline",
+      JSON.stringify(straight.burn).includes("คำของเจ้าของ") && JSON.stringify(straight.burn).includes("ของโปรเจกต์"), straight.burn);
+
+    // The pictures stay when the words alone were exported (a page that never loaded them).
+    const words = await clip();
+    await save(words.id, { windows: pictures });
+    await webExport(words.id);
+    const left = await stored(words.id);
+    check("an export of the words alone keeps the pictures, still as the creator's",
+      left?.webOnly === true && left.windowEdits.length === 2 && (left.captions as Json[])[0]?.text === "แก้แล้ว"
+        && (await open(words.id)).page?.draft.windowEdits?.length === 2, left);
+    const reset = await tools.discardEditsTool("owner", words.root.id) as Json;
+    check("discard_edits answers and stores as today: a fresh draft without pictures",
+      reset.ok === true && same((await stored(words.id))?.windowEdits, []) && !("agentChanges" in (await stored(words.id))!), reset);
+  });
+
+  await section("E) over an agent's draft", async () => {
+    const target = await clip();
+    const file = await mediaImport({ status: "processing", source: "url" });
+    await tools.replaceBrollWindowTool(owner, { jobId: target.root.id, windowIndex: 1, uploadId: file.id });
+    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "ของ agent" });
+    const before = (await stored(target.id))!.windowEdits;
+    check("fixture: an import is running", before[0]?.importId === file.id);
+    const own = { src: stockSrc("owner", 50), clipDuration: 6, replacementKind: "stock", enabled: true };
+    const first = await save(target.id, { windows: [{ index: 3, edit: own }] });
+    check("a picture beside it is saved, the import stays", first.status === 200 && first.body.webOnly === false
+      && same((await stored(target.id))!.windowEdits[0], before[0]), first);
+    const joint = await save(target.id, { windows: [{ index: 1, edit: { end: 4.5 } }, { index: 2, edit: { start: 4.5 } }] });
+    check("moving a joint of the waiting window keeps the import", joint.status === 200
+      && same((await stored(target.id))!.windowEdits.find((edit) => edit.index === 1), { ...before[0], end: 4.5 }), await stored(target.id));
+    const waiting = (await open(target.id)).raw!;
+    check("the page gets the joint and that the file is on its way",
+      same(waiting.draft.windowEdits.find((edit) => edit.index === 1), { index: 1, end: 4.5 })
+        && waiting.draft.windowMedia.find((media) => media.index === 1)?.status === "pending", waiting.draft);
+    const early = await agentExport(target);
+    check("the agent's export still waits for the file", early.reply.code === "imports_pending", early.reply);
+
+    // Applied by the web before the file is there: the joint is in the clip, the import still waits.
+    await run(await startWebApply(target.id));
+    const rest = (await stored(target.id))!;
+    check("the waiting picture outlives an apply of its joint", same(rest.windowEdits, [{ ...before[0] }]), rest.windowEdits);
+    check("the joint is in the clip", (await presentWindows(target.id))[1]?.end === 4.5);
+    await finishImport(file.id);
+    const done = (await open(target.id)).page!.draft.windowEdits!;
+    check("when the file is there the page has it", same(done, [{
+      index: 1, src: `/api/stocks/broll-import-${file.id}.mp4`, enabled: true, replacementKind: "upload", clipDuration: 4.5,
+    }]), done);
+    const { index: _index, ...loaded } = done[0]!;
+    await save(target.id, { windows: [{ index: 1, edit: { ...loaded, transition: "cut" } }] });
+    check("a change beside it keeps it the agent's import", same((await stored(target.id))!.windowEdits, [{ ...before[0], transition: "cut" }]));
+    await save(target.id, { windows: [{ index: 1, edit: { transition: "cut" } }] });
+    check("an edit without a file never takes an import away", (await stored(target.id))!.windowEdits[0]?.importId === file.id);
+    await save(target.id, { windows: [{ index: 1, edit: { ...own, src: stockSrc("owner", 51) } }] });
+    check("another picture takes its place", same((await open(target.id)).page!.draft.windowEdits, [{ index: 1, ...own, src: stockSrc("owner", 51) }]));
+
+    // An agent's tools do not know time and visibility: they must not lose them.
+    const kept = await clip();
+    await save(kept.id, { windows: [{ index: 1, edit: { ...own, end: 4.5 } }, { index: 2, edit: { start: 4.5, enabled: false } }] });
+    await tools.replaceBrollWindowTool(owner, { jobId: kept.root.id, windowIndex: 1, uploadId: (await mediaImport()).id });
+    await tools.setBrollStyleTool(owner, { jobId: kept.root.id, windowIndex: 2, transition: "cut" });
+    let edits = (await open(kept.id)).page!.draft.windowEdits!;
+    check("an agent's new picture keeps the joint, its transition keeps the window off",
+      edits.find((edit) => edit.index === 1)?.end === 4.5 && edits.find((edit) => edit.index === 1)?.replacementKind === "upload"
+        && same(edits.find((edit) => edit.index === 2), { index: 2, start: 4.5, enabled: false, transition: "cut" }), edits);
+    await tools.replaceBrollWindowTool(owner, { jobId: kept.root.id, windowIndex: 1, source: "original" });
+    await tools.replaceBrollWindowTool(owner, { jobId: kept.root.id, windowIndex: 2, source: "original" });
+    edits = (await open(kept.id)).page!.draft.windowEdits!;
+    check("an agent's \"original\" takes picture and switch back, not the joint",
+      same([...edits].sort((left, right) => left.index - right.index), [{ index: 1, end: 4.5 }, { index: 2, start: 4.5, transition: "cut" }]), edits);
+
+    // Headline, music and logo: the person's word is the last one, in the draft, the project and the file.
+    await prisma.music.create({ data: { title: "A", filename: "sys-a.mp3", mood: "chill" } });
+    await prisma.music.create({ data: { title: "B", filename: "sys-b.mp3", mood: "chill" } });
+    const brandAssets = fromSrc("lib/brand-assets.server") as typeof import("../src/lib/brand-assets.server");
+    const sharpModule = realRequire("sharp") as { default?: typeof import("sharp") };
+    const sharp = (sharpModule.default ?? sharpModule) as typeof import("sharp");
+    sharp.cache(false); // Windows: a cached file cannot be removed again below.
+    const logoAsset = async (red: number) => {
+      const png = await sharp({ create: { width: 64, height: 32, channels: 4, background: { r: red, g: 20, b: 30, alpha: 1 } } }).png().toBuffer();
+      return (await brandAssets.saveBrandAsset({ userId: "owner", plan: "PRO", file: new File([new Uint8Array(png)], "logo.png", { type: "image/png" }) })).id;
+    };
+    const LOGO = (assetId: string) => ({ enabled: true, assetId, position: "top-right", sizePct: 15, opacity: 1 });
+    const MUSIC = (name: string) => ({ track: `/music/sys-${name}.mp3`, volume: 0.2, ducking: true });
+    const [oldLogo, newLogo] = [await logoAsset(10), await logoAsset(200)];
+    const over = await clip({ draft: { logoOverlay: LOGO(oldLogo) } });
+    await tools.setHeadlineHookTool("owner", { jobId: over.root.id, enabled: true, headline: "ของ agent" });
+    await agent(over, (draft) => { draft.backgroundMusic = MUSIC("a"); });
+    check("the page is shown the logo that will be in the file", same((await open(over.id)).raw?.draft.logoOverlay, LOGO(oldLogo)));
+    const mine = { headlineHook: HEADLINE("ของคนทำ"), backgroundMusic: MUSIC("b"), logoOverlay: LOGO(newLogo) };
+    const written = await save(over.id, { overlays: mine });
+    check("one save, one revision", written.status === 200 && written.body.revision === 3, written);
+    const reopened = (await open(over.id)).raw!.draft;
+    check("opened again: the person's", (reopened.headlineHook as Json).headline === "ของคนทำ"
+      && same(reopened.backgroundMusic, MUSIC("b")) && same(reopened.logoOverlay, LOGO(newLogo)), reopened);
+    check("the same again writes nothing", (await save(over.id, { overlays: mine })).body.revision === 3);
+    const file2 = await agentExport(over);
+    const burned = file2.burn as Json;
+    const logoInFile = basename(String((burned.logoOverlay as Json | undefined)?.src));
+    const logoBytes = async (id: string) => readFileSync((await brandAssets.getBrandAssetPath("owner", id))!);
+    check("the agent's export has the person's headline and music in the file",
+      (burned.headlineHook as Json).headline === "ของคนทำ" && JSON.stringify(file2.input).includes("sys-b.mp3")
+        && !JSON.stringify(file2.input).includes("sys-a.mp3"), file2.input);
+    const inFile = readFileSync(join(ROOT, "public", "renders", logoInFile));
+    rmSync(join(ROOT, "public", "renders", logoInFile), { force: true });
+    check("and the person's logo", inFile.equals(await logoBytes(newLogo)) && !inFile.equals(await logoBytes(oldLogo)), logoInFile);
+    const project = JSON.parse((await row(over.id)).draftJson ?? "{}") as Json;
+    check("and in the project", (project.headlineHook as Json).headline === "ของคนทำ" && same(project.backgroundMusic, MUSIC("b")), project);
+
+    await tools.setHeadlineHookTool("owner", { jobId: over.root.id, enabled: true, headline: "อีกครั้ง" });
+    await save(over.id, { overlays: { headlineHook: null, backgroundMusic: null, logoOverlay: null } });
+    const bare = (await stored(over.id))!;
+    check("taken away: none of them is in the draft", !["headlineHook", "backgroundMusic", "logoOverlay"].some((key) => key in bare), Object.keys(bare));
+    const without = await agentExport(over);
+    check("nor in the file", without.burn !== null && without.burn.headlineHook === undefined && without.burn.logoOverlay === undefined, without.burn);
+    await agent(over, (draft) => { draft.tailHoldMs = 300; });
+    const revision = (await row(over.id)).pendingEditRevision;
+    for (const [name, overlays] of [
+      ["no object", []], ["a headline that is no headline", { headlineHook: "x" }], ["a logo without a file", { logoOverlay: { enabled: true } }],
+      ["music that is no music", { backgroundMusic: { track: "https://example.test/a.mp3", volume: 1 } }],
+    ] as const) check(`${name}: 400 invalid_overlays`, refused(await save(over.id, { overlays }), 400, "invalid_overlays"));
+    check("nothing was written", (await row(over.id)).pendingEditRevision === revision);
+  });
+
+  await section("F) what the agent changed", async () => {
+    const target = await clip();
+    const changes = async (id = target.id) => (await open(id)).raw?.draft.agentChanges as Json | undefined;
+    const span = (index: number) => ({ startMs: index * 1_000, endMs: (index + 1) * 1_000 });
+    await save(target.id, { windows: [{ index: 0, edit: { enabled: false } }] });
+    check("a creator's draft has no such list", (await changes()) === undefined);
+    await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 2, text: "agent สอง" });
+    await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 3, text: "agent สาม" });
+    await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 6, text: "agent หก" });
+    check("only what the agent changed, not what the creator had changed before",
+      same(await changes(), { windows: [], text: [span(2), span(3), span(6)], other: [] }), await changes());
+    await tools.replaceBrollWindowTool(owner, { jobId: target.root.id, windowIndex: 2, uploadId: (await mediaImport()).id });
+    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "พาดหัว" });
+    await agent(target, (draft) => { draft.backgroundMusic = { track: null, volume: 0, ducking: false }; draft.subtitleConfig = { ...draft.subtitleConfig, fontSize: 60 }; });
+    check("picture, headline, music and look are added",
+      same(await changes(), { windows: [2], text: [span(2), span(3), span(6)], other: ["headline", "music", "look"] }), await changes());
+
+    const draft = (await open(target.id)).page!.draft;
+    const mine = (captions: unknown = draft.captions, extra: Json = {}): Json => ({
+      captions, captionOverrides: draft.captionOverrides, subtitleConfig: draft.subtitleConfig, cardLen: draft.cardLen, tailHoldMs: draft.tailHoldMs, ...extra,
+    });
+    const typed = (index: number, text: string) => draft.captions.map((card, at) => (at === index ? { ...card, text } : card));
+    const answer = await save(target.id, { ...mine(typed(2, "คน")), windows: [] });
+    check("a word in a row takes the tag off the whole row, and the answer says so",
+      same(answer.body.agentChanges, { windows: [2], text: [span(6)], other: ["headline", "music", "look"] }), answer.body);
+    const plain = await save(target.id, mine(typed(2, "คนอีกครั้ง")));
+    check("a save without the new fields answers exactly as today", same(plain.body, { ok: true, revision: plain.body.revision, webOnly: false }), plain.body);
+    await save(target.id, { ...mine(typed(2, "คนอีกครั้ง")), windows: [{ index: 2, edit: { enabled: false } }], overlays: { headlineHook: HEADLINE("คน") } });
+    check("so do the same picture and the same field", same(await changes(), { windows: [], text: [span(6)], other: ["music", "look"] }), await changes());
+    await save(target.id, { ...mine(typed(2, "คนอีกครั้ง"), { subtitleConfig: { ...draft.subtitleConfig, fontSize: 64 } }), windows: [{ index: 2, edit: null }] });
+    check("a picture taken back and a new look", same(await changes(), { windows: [], text: [span(6)], other: ["music"] }), await changes());
+    check("the tools never name the list", !JSON.stringify(await tools.getEditStateTool("owner", target.root.id)).includes("agentChanges"));
+
+    // Cards joined by the web: the words are the same, the tag stays where they were said.
+    const now = (await open(target.id)).page!.draft.captions;
+    const joined = [0, 2, 4, 6].map((at) => ({ text: `${now[at]!.text} ${now[at + 1]!.text}`, startMs: now[at]!.startMs, endMs: now[at + 1]!.endMs }));
+    await save(target.id, mine(joined, { cardLen: "2" }));
+    check("other cards with the same words keep the tag at its time",
+      same((await changes())?.text, [{ startMs: 6_000, endMs: 8_000 }]), await changes());
+
+    // After an export the list is about what is still waiting.
+    const waiting = await clip();
+    await agent(waiting, (next) => { next.captions[0]!.text = "agent"; next.windowEdits = [{ index: 1, src: null, replacementKind: "style", transition: "cut" }]; });
+    await webExport(waiting.id);
+    check("the exported words are no longer tagged, the waiting window is",
+      same(await changes(waiting.id), { windows: [1], text: [], other: [] }), await changes(waiting.id));
+    await run(await startWebApply(waiting.id));
+    check("an applied window keeps its tag while the draft lives", same((await changes(waiting.id))?.windows, [1]), await changes(waiting.id));
+
+    // A draft of an older release has no list: the difference to the clip as last exported, else as made.
+    const older = await clip();
+    const root = await prisma.videoJob.findUniqueOrThrow({ where: { id: older.root.id } });
+    await agent(older, (next) => {
+      next.captions[4]!.text = "agent"; next.headlineHook = HEADLINE("พาดหัว") as typeof next.headlineHook;
+      next.windowEdits = [{ index: 3, src: null, replacementKind: "style", fit: "contain" }];
+    });
+    const strip = async () => {
+      const { agentChanges: _changes, ...rest } = (await stored(older.id))!;
+      await prisma.editorProject.update({ where: { id: older.id }, data: { pendingEditJson: JSON.stringify(rest) } });
+    };
+    await strip();
+    const expected = { windows: [3], text: [span(4)], other: ["headline"] };
+    check("a draft without the list: worked out", same(await changes(older.id), expected), await changes(older.id));
+    const olderDraft = (await open(older.id)).page!.draft;
+    await save(older.id, {
+      captions: olderDraft.captions.map((card, at) => (at === 0 ? { ...card, text: "คน" } : card)), captionOverrides: {},
+      subtitleConfig: olderDraft.subtitleConfig, cardLen: olderDraft.cardLen, tailHoldMs: olderDraft.tailHoldMs,
+    });
+    check("the first web save on it writes it down, without the person's own word",
+      same((await stored(older.id))!.agentChanges, expected), (await stored(older.id))!.agentChanges);
+    await strip();
+    await tools.setCaptionTextTool("owner", { jobId: older.root.id, index: 7, text: "agent แปด" });
+    check("so does the first agent change", same(((await stored(older.id))!.agentChanges as Json).windows, [3])
+      && ((await stored(older.id))!.agentChanges as { text: unknown[] }).text.some((item) => same(item, span(7))), (await stored(older.id))!.agentChanges);
+    await tools.discardEditsTool("owner", root.id);
+    check("after discard_edits nothing is tagged", same(await changes(older.id), { windows: [], text: [], other: [] }), await changes(older.id));
+  });
+
+  await section("G) two devices, renders, nothing to write, the size limit", async () => {
+    const target = await clip();
+    const base = target.root.id;
+    const put = (expectedRevision: number | null, body: Json) =>
+      call(saveRoute.PUT, "PUT", target.id, { baseJobId: base, expectedRevision, ...subtitles(), ...body });
+    const one = { index: 1, edit: { src: stockSrc("owner", 60), replacementKind: "stock", enabled: true } };
+    const two = { index: 2, edit: { enabled: false } };
+    check("device one saves a picture", (await put(null, { windows: [one] })).body.revision === 1);
+    check("the answer got lost: the same again is answered with what is stored", same((await put(null, { windows: [one] })).body, { ok: true, revision: 1, webOnly: true }));
+    check("device two, which never saw it: 409 stale_revision", refused(await put(null, { windows: [two] }), 409, "stale_revision"));
+    check("also when it has the same words and no picture", refused(await put(null, {}), 409, "stale_revision"));
+    check("having loaded it: saved, and the first picture is still there", (await put(1, { windows: [two] })).body.revision === 2
+      && (await stored(target.id))!.windowEdits.length === 2);
+    check("the same pictures, only another word: written", (await put(2, { ...subtitles("อีกคำ"), windows: [one, two] })).body.revision === 3);
+    check("the same words, only another picture: written", (await put(3, { ...subtitles("อีกคำ"), windows: [{ ...two, edit: null }] })).body.revision === 4);
+    check("without the field the pictures stay", (await put(4, subtitles("ไม่มีภาพ"))).body.revision === 5 && (await stored(target.id))!.windowEdits.length === 1);
+
+    const applying = await startWebApply(target.id);
+    check("while a render runs: 409 render_in_flight, nothing written",
+      refused(await put(5, { windows: [two] }), 409, "render_in_flight") && (await row(target.id)).pendingEditRevision === 5);
+    await run(applying);
+    check("the page's old base: 409 base_changed", refused(await put(6, { windows: [two] }), 409, "base_changed"));
+
+    const partly = await clip();
+    await save(partly.id, { windows: [one, two] });
+    await run(await startWebApply(partly.id, [{ index: 1, ...one.edit }]));
+    const left = (await stored(partly.id))!;
+    check("one of two applied: the other is left, still the creator's",
+      left.webOnly === true && same((await open(partly.id)).page?.draft.windowEdits, [{ index: 2, enabled: false }]), left.windowEdits);
+    await run(await startWebApply(partly.id));
+    const windows = await presentWindows(partly.id);
+    check("then that one too", windows[1]?.src === one.edit.src && windows[2]?.brollEnabled === false && same((await stored(partly.id))!.windowEdits, []));
+
+    // Pictures already in the clip may go to another window (the old editor swaps two).
+    const swap = await save(partly.id, { windows: [
+      { index: 0, edit: { src: FIRST_SRC[3], clipDuration: 5, enabled: true } }, { index: 3, edit: { src: FIRST_SRC[0], clipDuration: 5, enabled: true } },
+    ] });
+    check("two windows of the clip swapped", swap.status === 200 && same((await open(partly.id)).page?.draft.windowEdits, [
+      { index: 0, src: FIRST_SRC[3], clipDuration: 5, enabled: true }, { index: 3, src: FIRST_SRC[0], clipDuration: 5, enabled: true },
+    ]), swap);
+
+    const big = await call(saveRoute.PUT, "PUT", target.id, undefined, JSON.stringify({ windows: "x".repeat(260 * 1024) }));
+    check("too large: 413 draft_too_large", refused(big, 413, "draft_too_large"), big);
+
+    const web = await save((await clip({ held: false })).id, { windows: [one] });
+    check("a clip of the web that no agent made: saved the same way", same(web.body, { ok: true, revision: 1, webOnly: true }), web);
+  });
+
+  await section("H) GET and DELETE pending-edit", async () => {
+    const target = await clip({ draft: { headlineHook: HEADLINE("ของโปรเจกต์"), backgroundMusic: { track: null, volume: 0, ducking: false } } });
+    const get = (id = target.id) => call(pendingRoute.GET, "GET", id);
+    const remove = (body: unknown, id = target.id) => call(pendingRoute.DELETE, "DELETE", id, body);
+
+    // The files of the test live in its own folder.
+    for (const area of ["stocks", join("public", "renders")]) mkdirSync(join(dir, area), { recursive: true });
+    for (const name of ["first-a.mp4", "first-c.mp4"]) writeFileSync(join(dir, "stocks", name), "video");
+    storage.resetRuntimeMediaStorageForTests();
+    process.chdir(dir);
+    try {
+      storage.runtimeMediaStorage();
+    } finally {
+      process.chdir(ROOT);
+    }
+    const pictures = [0, 1, 2, 3].map((index) => ({ index, src: index % 2 === 0 ? FIRST_SRC[index] : null, stillImage: false }));
+    check("GET: the first pictures, null where the file is gone", same((await get()).body, { revision: 0, firstPictures: pictures }), await get());
+    await save(target.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", 70), replacementKind: "stock", enabled: true } }] });
+    await run(await startWebApply(target.id));
+    check("GET: after a swap was put in they are the same", same((await get()).body, { revision: 2, firstPictures: pictures }), await get());
+    const special = await clip({
+      preview: { avatarModel: "upload-cutaway" },
+      config: { bgVideos: [
+        { src: "/api/stocks/under.mp4", start: 0, end: 2, brollEnabled: false },
+        { src: MOTION_SRC, motionTemplate: MOTION, start: 2, end: 4, brollEnabled: true },
+        { src: "/api/stocks/first-c.mp4", stillImage: true, start: 4, end: 8, brollEnabled: true },
+      ] },
+    });
+    check("GET: no picture for the presenter's window, a motion scene is never gone, a still is a still",
+      same((await get(special.id)).body, { revision: 0, firstPictures: [
+        { index: 1, src: MOTION_SRC, stillImage: false }, { index: 2, src: "/api/stocks/first-c.mp4", stillImage: true },
+      ] }), await get(special.id));
+
+    actorId = null;
+    check("not signed in: 401", (await get()).status === 401 && (await remove({ expectedRevision: 2 })).status === 401);
+    actorId = "stranger";
+    check("another person: 404", refused(await get(), 404, "not_found") && refused(await remove({ expectedRevision: 2 }), 404, "not_found"));
+    actorId = "owner";
+    check("no such clip: 404", refused(await get("nope"), 404, "not_found") && refused(await remove({ expectedRevision: 0 }, "nope"), 404, "not_found"));
+    for (const body of [{}, { expectedRevision: "2" }, { expectedRevision: -1 }, { expectedRevision: 1.5 }, null, []]) {
+      check(`DELETE with ${JSON.stringify(body)}: 400 invalid_request`, refused(await remove(body), 400, "invalid_request"));
+    }
+
+    const project = await row(target.id);
+    const mine = await remove({ expectedRevision: project.pendingEditRevision });
+    check("DELETE on the creator's own draft takes nothing away", same(mine.body, { ok: true, revision: project.pendingEditRevision })
+      && (await row(target.id)).pendingEditJson === project.pendingEditJson, mine);
+
+    await tools.setHeadlineHookTool("owner", { jobId: target.root.id, enabled: true, headline: "ของ agent" });
+    await tools.replaceBrollWindowTool(owner, { jobId: target.root.id, windowIndex: 2, uploadId: (await mediaImport()).id });
+    const asked = (await row(target.id)).pendingEditRevision;
+    await tools.setCaptionTextTool("owner", { jobId: target.root.id, index: 1, text: "ระหว่างถาม" });
+    const late = await row(target.id);
+    check("the agent wrote between the question and the press: 409, nothing is lost",
+      refused(await remove({ expectedRevision: asked }), 409, "stale_revision") && (await row(target.id)).pendingEditJson === late.pendingEditJson);
+    const inFlight = await prisma.videoJob.create({
+      data: { userId: "owner", projectId: target.id, type: "export", status: "queued", inputJson: "{}" },
+    });
+    check("while a render runs: 409 render_in_flight", refused(await remove({ expectedRevision: late.pendingEditRevision }), 409, "render_in_flight"));
+    await prisma.videoJob.delete({ where: { id: inFlight.id } });
+    const back = await remove({ expectedRevision: late.pendingEditRevision });
+    check("DELETE: back to before the agent", same(back.body, { ok: true, revision: late.pendingEditRevision + 1 }), back);
+    const after = await row(target.id);
+    check("no draft is left: no strip, no tags, also when opened again", after.pendingEditJson === null
+      && after.pendingEditRevision === late.pendingEditRevision + 1 && (await open(target.id)).raw === null);
+    const state = await tools.getEditStateTool("owner", target.root.id) as Json;
+    check("the headline and music are the project's again", (state.headlineHook as Json).headline === "ของโปรเจกต์" && same(JSON.parse(after.draftJson!), {
+      headlineHook: HEADLINE("ของโปรเจกต์"), backgroundMusic: { track: null, volume: 0, ducking: false },
+    }), state.headlineHook);
+    check("the old revision once more: 409", refused(await remove({ expectedRevision: late.pendingEditRevision }), 409, "stale_revision"));
+    check("nothing to go back from: ok, nothing is written", same((await remove({ expectedRevision: after.pendingEditRevision })).body, { ok: true, revision: after.pendingEditRevision }));
+    check("the next save works on", (await save(target.id, { windows: [] })).body.revision === after.pendingEditRevision + 1);
+  });
+
+  await section("I) the off switch, and the clean-up", async () => {
+    const target = await clip();
+    const windows = [{ index: 1, edit: { src: stockSrc("owner", 80), replacementKind: "stock", enabled: true } }];
+    process.env.EDITOR_PICTURE_SERVER_SAVE = "0";
+    check("switched off: pictures are refused, 503 disabled", refused(await save(target.id, { windows }), 503, "disabled") && (await row(target.id)).pendingEditJson === null);
+    check("words are still saved", (await save(target.id)).status === 200);
+    delete process.env.EDITOR_PICTURE_SERVER_SAVE;
+
+    const file = await mediaImport();
+    const foreign = await mediaImport({ userId: "stranger" });
+    await agent(target, (draft) => { draft.windowEdits = [
+      { index: 0, src: null, importId: file.id, replacementKind: "upload" }, { index: 2, src: null, importId: foreign.id, replacementKind: "upload" },
+    ]; });
+    await save(target.id, { windows });
+    const gone = await clip();
+    await save(gone.id, { windows: [{ index: 1, edit: { src: stockSrc("owner", 81), replacementKind: "stock", enabled: true } }] });
+    await prisma.editorProject.update({ where: { id: gone.id }, data: { status: "archived" } });
+    const { buildMediaReferenceGraph } = fromSrc("lib/media-reference-graph") as typeof import("../src/lib/media-reference-graph");
+    const graph = await buildMediaReferenceGraph(new Date(), { workspaceRoot: dir });
+    const kept = (src: string | null) => (graph.refs.get(`stocks/${src?.split("/").pop()}` as never) ?? []).some((ref) => ref.alwaysProtect === true);
+    check("the picture of a draft is kept", kept(stockSrc("owner", 80)));
+    check("so is the file behind an import", kept(file.resultSrc));
+    check("not another person's file named by its id", !kept(foreign.resultSrc));
+    check("not the pictures of a clip that was thrown away", !kept(stockSrc("owner", 81)));
+    check("the graph has no complaint about drafts", !graph.errors.some((error) => /pendingEdit|import/i.test(`${error.field}`)), graph.errors);
+    await prisma.editorProject.update({ where: { id: target.id }, data: { pendingEditJson: null } });
+    const later = await buildMediaReferenceGraph(new Date(), { workspaceRoot: dir });
+    check("only as long as the draft is there", !later.refs.has(`stocks/${stockSrc("owner", 80).split("/").pop()}` as never));
+  });
+
+  await prisma.$disconnect();
+}
+
+main()
+  .catch((error) => {
+    failed += 1;
+    console.error(error);
+  })
+  .finally(() => {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Windows keeps the database file open for a moment.
+    }
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed === 0 ? 0 : 1);
+  });
