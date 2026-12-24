@@ -579,9 +579,9 @@ const steps: [string, () => void | Promise<void>][] = [
     assert.equal(page.row(2), "ของเอเจนต์", "back to the words of the agent, not behind them");
   }],
   ["back to before the agent: no step is left that could write its values again", () => {
-    const page = visit({ draftRevision: 5, agentChanges: { windows: [], text: [], other: ["look"] }, look: { ...sampleSession().look, preset: "agent" } });
+    const page = visit({ draftRevision: 5, agentChanges: { windows: [], text: [], other: ["look"] }, look: { ...sampleSession().look, preset: "beast" } });
     page.type(0, "ของฉัน");
-    page.act((edits) => edits.setLook({ preset: "beast" }));
+    page.act((edits) => edits.setLook({ preset: "stroke" }));
     page.history.startAgain();
     page.outside({ look: sampleSession().look, agentChanges: null, draftRevision: 6 });
     assert.equal(page.history.canUndo, false);

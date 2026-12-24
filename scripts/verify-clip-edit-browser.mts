@@ -392,6 +392,32 @@ state("phone: the next row while the keyboard is up", "ready", async ({ page, ca
   await page.keyboard.type("ก");
   assert.equal((await calls("edits.setRowText")).at(-1)?.[1], 2);
 }, { size: PHONE });
+state("the subtitles of a very small clip stand in it as in a large one", "ready", async ({ page }) => {
+  /** The box of the words, in parts of the clip. */
+  const box = () => page.evaluate(() => {
+    const film = document.querySelector(".cl-film")!.getBoundingClientRect();
+    const words = [...document.querySelectorAll<HTMLElement>(".cl-layers div")].find((node) => getComputedStyle(node).display === "inline-block" && getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)")!.getBoundingClientRect();
+    return { film: Math.round(film.width), wide: words.width / film.width, high: words.height / film.height, middle: (words.top + words.height / 2 - film.top) / film.height };
+  });
+  await hit(page, 3);
+  const large = await box();
+  await page.setViewport({ width: LOW_PHONE[0], height: LOW_PHONE[1] });
+  await land(page);
+  await land(page);
+  const small = await box();
+  await press(page, "[data-pen]");
+  await keyboard(page, 330);
+  await land(page);
+  await land(page);
+  await shoot(page, "typing-row-3");
+  const smallest = await box();
+  assert.ok(large.film > 300 && smallest.film < small.film, `a computer (${large.film}), and a phone with its keyboard up (${smallest.film})`);
+  for (const now of [small, smallest]) {
+    for (const what of ["wide", "high", "middle"] as const) {
+      assert.ok(Math.abs(now[what] - large[what]) < .05, `${what} at ${now.film} px: ${now[what].toFixed(3)}, at ${large.film} px: ${large[what].toFixed(3)}`);
+    }
+  }
+});
 state("phone: writing a headline keeps the clip in view", "ready", async ({ page }) => {
   await press(page, "[data-tool=headline]");
   await page.click(".ed-panel textarea");

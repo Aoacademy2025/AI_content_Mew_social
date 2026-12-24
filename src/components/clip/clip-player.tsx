@@ -4,7 +4,7 @@
  * The clip with everything that will be in its file. The layers are those of the editor's preview, so this picture, the
  * editor and the file agree. They only show here: nothing on them can be dragged.
  */
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { HeadlineHookPreview } from "@/app/(dashboard)/video-editor/_v2/HeadlineHookPreview";
 import { LogoOverlayPreview } from "@/app/(dashboard)/video-editor/_v2/LogoOverlayPreview";
 import { StagedBrollPreview } from "@/app/(dashboard)/video-editor/_v2/StagedBrollPreview";
@@ -17,12 +17,24 @@ import type { ClipPlayerProps } from "./clip-props";
 import "./clip.css";
 
 const fixed = () => {};
+/** The air around the words in their box does not shrink with the clip: in a smaller one they are drawn at this width. */
+const WORDS_DRAWN_AT_PX = 340;
 const NO_WORDS: V2Caption[] = [];
 
 export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
   const { player, windows, shown, look } = session;
   const { videoRef, previewVideoUrl, previewMuted, togglePreviewMute, timeMs, playing } = player;
   const edits = useMemo(() => new Map(windows.flatMap(({ index, edit }) => edit ? [[index, edit] as const] : [])), [windows]);
+
+  const film = useRef<HTMLDivElement>(null);
+  /** How much smaller than that the clip is. */
+  const [small, setSmall] = useState(1);
+  useLayoutEffect(() => {
+    const box = film.current!;
+    const watch = new ResizeObserver(() => setSmall(Math.min(1, box.clientWidth / WORDS_DRAWN_AT_PX || 1)));
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
 
   const mayStart = useClipsMayPlay();
   /** Whose choice the sound is: ours until it was seen to be off, then that of the person. */
@@ -47,7 +59,7 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
   }, [autoPlay, mayStart, previewMuted, previewVideoUrl, togglePreviewMute, videoRef]);
 
   return (
-    <div className="cl-film">
+    <div className="cl-film" ref={film}>
       <SubtitleFonts />
       <video
         ref={videoRef}
@@ -74,10 +86,12 @@ export function ClipPlayer({ session, autoPlay, children }: ClipPlayerProps) {
             hook={session.headline} totalDurationMs={session.durationMs} videoRef={videoRef} playing={playing} onTopPercent={fixed}
           />
           <StatCardPreview cards={player.plannedStatCards} videoRef={videoRef} timeMs={timeMs} playing={playing} fontFamily={look.fontFamily} />
-          <V2CaptionOverlay
-            captions={player.layerVisibility.subtitles ? shown.captions : NO_WORDS} overrides={shown.overrides} cfg={look}
-            videoRef={videoRef} playing={playing} onVerticalPos={fixed} suppressUntilMs={player.subtitleSuppressionEndMs}
-          />
+          <div className="cl-subs" style={small < 1 ? { width: `${100 / small}%`, height: `${100 / small}%`, transform: `scale(${small})` } : undefined}>
+            <V2CaptionOverlay
+              captions={player.layerVisibility.subtitles ? shown.captions : NO_WORDS} overrides={shown.overrides} cfg={look}
+              videoRef={videoRef} playing={playing} onVerticalPos={fixed} suppressUntilMs={player.subtitleSuppressionEndMs}
+            />
+          </div>
         </div>
       )}
       {children}

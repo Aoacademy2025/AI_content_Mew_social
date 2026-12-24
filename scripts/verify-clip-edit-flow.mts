@@ -7,12 +7,12 @@
  * CLIP_SHOTS=<dir>, CLIP_ONLY=<words>: see `clip-browser-harness.mts`.
  */
 import assert from "node:assert/strict";
-import type { Page } from "puppeteer";
+import type { ElementHandle, Page } from "puppeteer";
 import { CLIP_SIZES, PATIENCE_MS, everySize, land, measure, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 
 declare global {
-  interface Window { __go: (href: string) => void; __files: string[] }
+  interface Window { __go: (href: string) => void; __files: string[]; __said: Set<string> }
 }
 
 const [PC, , PHONE, LOW_PHONE] = CLIP_SIZES;
@@ -20,12 +20,13 @@ const LINES = ["แมวขี้เกียจ นอนทั้งวัน
 const CLIP: StudioClipOptions = { lines: LINES, durationMs: 18_000 };
 /** Two Thai words stand together: the cards of a row are joined without a space. */
 const ROWS = LINES.map((line) => line.replace(" ", ""));
+const NO_WORDS = "ไม่มีคำพูด";
 
 // ── The page, at its own address ───────────────────────────────────────────
 
 const view = String.raw`
 import { usePathname } from "next/navigation";
-import { ClipGate } from "./src/components/clip/clip-gate";
+import { ClipGate, EditorGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
 for (const name of ["setTimeout", "setInterval"]) {
@@ -37,8 +38,15 @@ window.__files = [];
 const click = HTMLAnchorElement.prototype.click;
 HTMLAnchorElement.prototype.click = function () { if (this.download) window.__files.push(this.getAttribute("href")); else click.call(this); };
 
+// Every word that stood on the edit page, also for a moment.
+window.__said = new Set();
+new MutationObserver(() => document.querySelectorAll("[data-clip-page=edit] :is(p, button, textarea)").forEach((one) => window.__said.add(one.textContent || one.value)))
+  .observe(document, { subtree: true, childList: true, characterData: true });
+
 const View = () => {
-  const found = /^\/clip\/([^/]+)(\/edit)?$/.exec(usePathname());
+  const pathname = usePathname();
+  if (pathname === "/video-editor") return <EditorGate editor={<main data-clip-page="editor">the editor</main>} />;
+  const found = /^\/clip\/([^/]+)(\/edit)?$/.exec(pathname);
   if (!found || found[1] === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <ClipGate projectId={decodeURIComponent(found[1])} page={found[2] ? "edit" : "finished"} />;
 };`;
@@ -72,9 +80,14 @@ const until = <Given,>(page: Page, what: (given: Given) => boolean, given?: Give
   page.waitForFunction(what as (...all: unknown[]) => boolean, { timeout }, given);
 const ready = async (page: Page) => {
   await page.waitForSelector("[data-clip-page=edit][data-clip-state=ready]", { timeout });
-  // On a phone this page lies over the menu: its first screen is the whole window.
+  // On a phone this page lies over the menu: its first screen is the whole window. And the measures wind the list and look
+  // in the same moment, before the browser has told the page about it.
   await page.evaluate(() => {
-    const { room } = window.__look;
+    const { room, over } = window.__look;
+    window.__look.over = (node, x, y) => {
+      if (over(node, x, y).includes("ed-more")) document.querySelector(".ed-col")!.dispatchEvent(new Event("scroll"));
+      return over(node, x, y);
+    };
     window.__look.room = () => getComputedStyle(document.querySelector("[data-clip-page]")!).position === "fixed" ? { top: 0, floor: window.innerHeight } : room();
   });
   await land(page);
@@ -144,6 +157,7 @@ async function type(page: Page, field: string, words: string) {
   await page.keyboard.type(words);
   await land(page);
 }
+const give = async (page: Page, field: string) => (await page.waitForSelector(field) as ElementHandle<HTMLInputElement>).uploadFile("public/logo.png");
 /** "เปลี่ยนภาพ" of a row, with the pictures of the stock library in it. */
 async function pictures(page: Page, row: number) {
   await jump(page, row);
@@ -164,6 +178,81 @@ async function another(page: Page, row: number, act: () => Promise<unknown>) {
 const fileState = (page: Page, state: string) => until(page, (wanted) => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === wanted, state);
 const download = (page: Page) => press(page, ".ed-file .pk-go");
 const files = (page: Page) => page.evaluate(() => window.__files);
+const present = (page: Page) => page.$eval("[data-row][aria-current=true]", (line) => Number((line as HTMLElement).dataset.row));
+const address = (page: Page) => page.evaluate(() => location.pathname + location.search);
+const goTo = (page: Page, href: string) => page.evaluate((to) => window.__go(to), href);
+const writes = ({ requests }: OpenClip) => requests.filter(({ method }) => method !== "GET").map(({ method, path }) => `${method} ${path}`);
+
+// ── Coming to the page ─────────────────────────────────────────────────────
+
+check("the page and the way to it are read side by side, and ?t= opens the row that is said then", async () => {
+  const clip = await studio.clip(CLIP);
+  // An answer waits until nothing else is asked: so the turns are counted, whatever the speed of the machine.
+  let [turns, turn] = [0, Promise.withResolvers<void>()];
+  let quiet: ReturnType<typeof setTimeout>;
+  let counting = false;
+  const answer: Answerer = async (request) => {
+    // Who is signed in is known already, as for anybody who comes from another page.
+    if (!counting) return clip.answer(request);
+    clearTimeout(quiet);
+    const mine = turn;
+    quiet = setTimeout(() => { turns += 1; turn = Promise.withResolvers(); mine.resolve(); }, 400);
+    await mine.promise;
+    return clip.answer(request);
+  };
+  const opened = await harness.open("ready", { answer });
+  await studio.serveMedia(opened.page);
+  counting = true;
+  await goTo(opened.page, `/clip/${clip.id}/edit?t=6.5`);
+  await opened.page.waitForSelector(".cl-film video", { timeout });
+  assert.ok(turns <= 2, `the film stands after the project and its clip, not after ${turns} turns`);
+  await ready(opened.page);
+  assert.equal(await present(opened.page), 2);
+  await opened.close();
+});
+
+for (const [as, to] of [["making", /^\/making\/[^/]+$/], ["none", /^\/video-editor\?projectId=/]] as const) {
+  check(`a project that is no clip yet (${as}): the page leaves without a write and without a word of its own`, async () => {
+    const clip = await studio.clip({ ...CLIP, as });
+    const opened = await harness.open("ready", { answer: clip.answer });
+    const { page } = opened;
+    await studio.serveMedia(page);
+    await goTo(page, `/clip/${clip.id}/edit`);
+    await page.waitForFunction(() => !location.pathname.startsWith("/clip/"), { timeout });
+    await land(page);
+    assert.match(await address(page), to);
+    assert.deepEqual(await page.evaluate(() => [...window.__said].filter((words) => words !== "กำลังเปิดคลิป")), []);
+    assert.deepEqual(writes(opened), []);
+    await opened.close();
+  });
+}
+
+check("the old look keeps the editor, and nothing is asked on the way", async () => {
+  const clip = await studio.clip(CLIP);
+  const opened = await harness.open("ready", { answer: clip.answer });
+  const { page, requests } = opened;
+  await page.evaluate(() => localStorage.setItem("studio-look-preference", "classic"));
+  requests.length = 0;
+  await goTo(page, `/clip/${clip.id}/edit`);
+  await page.waitForSelector("[data-clip-page=editor]", { timeout });
+  assert.equal(await address(page), `/video-editor?projectId=${clip.id}`);
+  assert.deepEqual(requests.filter(({ path }) => /editor-projects|videos/.test(path)), []);
+  assert.equal(await page.evaluate(() => window.__said.size), 0);
+  await opened.close();
+});
+
+check("what an AI agent changed waits: the editor's address leads to the edit page", async () => {
+  const clip = await studio.clip(CLIP);
+  await clip.agent((draft) => { draft.captions = draft.captions.map((card, place) => place === 2 ? { ...card, text: "เอเจนต์แก้" } : card); });
+  const opened = await harness.open("ready", { answer: clip.answer });
+  const { page } = opened;
+  await studio.serveMedia(page);
+  await goTo(page, `/video-editor?projectId=${clip.id}`);
+  await ready(page);
+  assert.equal(await address(page), `/clip/${clip.id}/edit`);
+  assert.match((await shown(page)).rows[1]!, /^เอเจนต์แก้/, "with its words in it");
+  await opened.close();
+});
 
 // ── Every kind of change ───────────────────────────────────────────────────
 
@@ -208,7 +297,7 @@ check("look, headline, logo, music and name: in the clip at once, saved, in a se
   assert.ok((await film(page)).words.includes("อย่าเพิ่งเลื่อน"), "the headline is over the film");
 
   await press(page, "[data-tool=logo]");
-  await (await page.$<HTMLInputElement>(".tl-file input"))!.uploadFile("public/logo.png");
+  await give(page, ".tl-file input");
   await until(page, () => document.querySelector(".cl-layers img") !== null);
   await land(page);
   const right = (await film(page)).logo!;
@@ -270,7 +359,7 @@ check("pictures and joints: in the clip at once, saved, in a second browser, and
   await another(page, 1, () => page.click("[aria-label='stock news']"));
   assert.equal((await film(page)).picture, await pictureOf(page, 1), "the film shows it");
   await pictures(page, 2);
-  await another(page, 2, async () => (await page.$<HTMLInputElement>(".pic-more input[type=file]"))!.uploadFile("public/logo.png"));
+  await another(page, 2, async () => give(page, ".pic-more input[type=file]"));
   await pictures(page, 3);
   await press(page, ".pic-act:last-of-type");
   assert.equal(clip.paid.length, 0, "nothing is paid before the question is answered");
@@ -292,6 +381,92 @@ check("pictures and joints: in the clip at once, saved, in a second browser, and
   assert.deepEqual([(await shown(page)).pictures, await joints(page)], [first.pictures, before]);
   await saved(page);
   assert.deepEqual(await elsewhere(clip, both), { pictures: first.pictures, joints: before });
+  await close();
+});
+
+// ── Nothing is lost ────────────────────────────────────────────────────────
+
+check("without the net: said, kept, and saved by itself when it is back", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true });
+  await page.setOfflineMode(true);
+  await until(page, () => document.querySelector(".ed-note") !== null);
+  await write(page, 1, "หมาหลับแล้ว");
+  await press(page, "[data-tool=subtitle]");
+  await choice(page, "bare");
+  await until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "unsaved");
+  assert.equal(await page.$eval(".ed-note", (note) => note.textContent), "ที่แก้ไว้อยู่ในเครื่องนี้ บันทึกได้แล้วจะเข้าไปในไฟล์");
+  assert.deepEqual((await elsewhere(clip, shown)).rows, ROWS);
+  await page.setOfflineMode(false);
+  await saved(page);
+  assert.equal(await page.$(".ed-note"), null);
+  const now = await shown(page);
+  assert.deepEqual([now.rows, now.tools.subtitle], [ROWS.with(1, "หมาหลับแล้ว"), "ไม่มีกรอบ"]);
+  assert.deepEqual(await elsewhere(clip, shown), now);
+  await close();
+});
+
+check("closed right after the last letter: all of it is there again, here and in a second browser", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+  await press(page, "[data-pen]");
+  await page.click('[data-row="0"] textarea', { count: 3 });
+  await page.keyboard.type("แมวตื่นแล้ว");
+  const here = page.url();
+  // "Leave this page?" of the browser: yes.
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto(new URL("/app.css", here).href);
+  await page.goto(here);
+  await ready(page);
+  assert.equal((await shown(page)).rows[0], "แมวตื่นแล้ว");
+  await saved(page);
+  const read = async (of: Page) => { await press(of, "[data-tool=headline]"); return { ...await shown(of), headline: await of.$eval(".ed-panel textarea", (field) => field.value) }; };
+  const now = await read(page);
+  assert.equal(now.headline, "อย่าเพิ่งเลื่อน");
+  assert.deepEqual(await elsewhere(clip, read), now);
+  await close();
+});
+
+check("an AI picture whose answer was lost is there after a second press, and is paid once", async () => {
+  const clip = await studio.clip(CLIP);
+  let lost = 0;
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) => {
+    const answer = await clip.answer(request);
+    return request.path.endsWith("/generate") && (lost += 1) === 1 ? "cut" : answer;
+  } });
+  await pictures(page, 1);
+  await press(page, ".pic-act:last-of-type");
+  await page.click("dialog .pk-go");
+  await until(page, () => document.querySelector("dialog[open]") === null && document.querySelector(".pic-act:last-of-type:not(:disabled, [aria-disabled=true])") !== null);
+  await land(page);
+  assert.equal(clip.paid.length, 1, "the maker has it");
+  const before = await pictureOf(page, 1);
+  await another(page, 1, async () => {
+    await press(page, ".pic-act:last-of-type");
+    assert.equal(await page.$("dialog[open]"), null, "it is not asked again");
+  });
+  assert.notEqual(await pictureOf(page, 1), before);
+  assert.deepEqual([clip.paid.length, lost], [1, 2]);
+  await close();
+});
+
+check("changed in a second browser meanwhile: said after the press, with the newest loaded, and the next press gives the file", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true });
+  const second = await visit(clip);
+  await write(second.page, 2, "กาแฟหมดแล้ว");
+  await saved(second.page);
+  await second.close();
+  await download(page);
+  await fileState(page, "changed_elsewhere");
+  assert.match(await page.$eval(".ed-file", (node) => node.textContent!), /คลิปนี้ถูกแก้จากที่อื่น\s*โหลดอันล่าสุดให้แล้ว ดูแล้วกดอีกครั้ง/);
+  assert.equal((await shown(page)).rows[2], "กาแฟหมดแล้ว");
+  assert.equal(clip.burns().length, 0);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).rows, ROWS.with(2, "กาแฟหมดแล้ว"));
   await close();
 });
 
@@ -324,7 +499,7 @@ check("download with everything changed: the pictures go in first, and the file 
   await press(page, "[data-tool=headline]");
   await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
   await press(page, "[data-tool=logo]");
-  await (await page.$<HTMLInputElement>(".tl-file input"))!.uploadFile("public/logo.png");
+  await give(page, ".tl-file input");
   await until(page, () => document.querySelector(".cl-layers img") !== null);
   const wanted = await shown(page);
   clip.rest();
@@ -363,6 +538,46 @@ check("download without a change, and a second time: the file is told what is on
 });
 
 // ── How it looks ───────────────────────────────────────────────────────────
+
+check("a row without words: the press leads to it, and no file is made", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await jump(page, 2);
+  await page.click('[data-row="2"] textarea', { count: 3 });
+  await page.keyboard.press("Backspace");
+  await saved(page);
+  assert.equal((await shown(page)).rows[2], "");
+  await jump(page, 0);
+  await download(page);
+  await fileState(page, "empty_row");
+  await download(page);
+  assert.equal(await present(page), 2);
+  assert.equal(await page.evaluate(() => document.activeElement!.closest<HTMLElement>("[data-row]")?.dataset.row), "2", "the cursor is in it");
+  assert.equal(clip.burns().length, 0);
+  assert.deepEqual((await elsewhere(clip, shown)).rows, ROWS.with(2, NO_WORDS));
+  await page.keyboard.type("กาแฟหมดแล้ว");
+  await saved(page);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).rows, ROWS.with(2, "กาแฟหมดแล้ว"));
+  await close();
+});
+
+check("a clip the person brought: words and tools, no pictures and no joints", async () => {
+  const clip = await studio.clip({ ...CLIP, uploaded: true });
+  const { page, close } = await visit(clip);
+  assert.equal(await page.$("[aria-controls=ed-timing], [data-swap]"), null);
+  assert.equal((await shown(page)).rows.join(""), ROWS.join(""));
+  await write(page, 0, "แมวตื่นแล้ว");
+  await saved(page);
+  const { rows } = await shown(page);
+  assert.deepEqual((await elsewhere(clip, shown)).rows, rows);
+  await download(page);
+  await fileState(page, "started");
+  const { keywordPopups } = clip.burns().at(-1) as { keywordPopups: { text: string }[] };
+  assert.equal(keywordPopups.map(({ text }) => text).join(""), rows.join(""));
+  await close();
+});
 
 /** Words and buttons of the clip itself. */
 const FILM = ".cl-film";

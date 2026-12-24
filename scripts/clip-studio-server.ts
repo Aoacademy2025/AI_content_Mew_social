@@ -33,6 +33,8 @@ export type StudioClipOptions = {
   durationMs: number;
   /** One film the person brought: no pictures, no joints. */
   uploaded?: boolean;
+  /** `making`: its first film is not there yet. `none`: nothing was made of it. */
+  as?: "making" | "none";
   /** The project's own draft: name, headline, logo, music. */
   draft?: Json;
   /** What the render was told of (`preview.config`), beside the pictures. */
@@ -178,7 +180,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   let people = 0;
   await prisma.music.create({ data: { title: "Calm", filename: "calm.mp3" } });
 
-  async function clip({ lines, durationMs, uploaded = false, draft, config = {} }: StudioClipOptions) {
+  async function clip({ lines, durationMs, uploaded = false, as, draft, config = {} }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
     await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
@@ -225,7 +227,11 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       data: { userId, parentJobId: root.id, type: "RENDER", status: "DONE", payload: "{}", videoUrl, reservedQuota: true, reservedMinutes: 1 },
     });
     await recordChargedClip(userId, videoUrl, 1);
-    await prisma.editorProject.update({ where: { id: project.id }, data: { activeJobId: root.id, status: "post" } });
+    if (as !== "none") await prisma.editorProject.update({ where: { id: project.id }, data: { activeJobId: root.id, status: "post" } });
+    if (as === "making") {
+      resting.add(userId);
+      await prisma.videoJob.update({ where: { id: root.id }, data: { status: "processing", finishedAt: null, outputJson: null } });
+    }
 
     let files = 0;
     let credits = 40;

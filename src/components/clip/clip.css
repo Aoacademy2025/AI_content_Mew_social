@@ -6,6 +6,7 @@
 .cl-film > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 /* what will be in the file, only to be seen: the layers of the editor can be dragged there */
 .cl-layers { position: absolute; inset: 0; pointer-events: none; }
+.cl-subs { position: absolute; top: 0; left: 0; z-index: 20; width: 100%; height: 100%; transform-origin: 0 0; }
 
 /* ── Its name ────────────────────────────────────────────────────────────── */
 .cl-name { --line: max(2px, .115em); display: flex; align-items: center; gap: .46em; min-width: 0; max-width: 100%; min-height: 44px; cursor: text; font-weight: 700; line-height: 1.5; }
