@@ -792,6 +792,20 @@ check("a press: at once, one clip, only what was shown, and nothing before it", 
   await close();
 });
 
+check("a press: the lamp in the menu is asked for at once", async () => {
+  const { page, world, close } = await open();
+  await ready(page);
+  const where = "/api/videos/jobs/active";
+  await until(() => asks(world, where) === 1);
+  await press(page);
+  await elsewhere(page);
+  const started = Date.now();
+  // Nothing is being made as far as the menu knows, so nothing else makes it ask again so soon.
+  await until(() => asks(world, where) === 2);
+  assert.ok(Date.now() - started < 5_000, `${Date.now() - started} ms after the clip started`);
+  await close();
+});
+
 const WATCH = "a press: the button has its new words within 100 ms";
 check(WATCH, async () => {
   const context = await browser.createBrowserContext();

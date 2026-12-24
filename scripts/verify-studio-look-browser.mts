@@ -66,6 +66,10 @@ type World = {
   me: Record<string, unknown>; making: Clip[]; ready: Clip[]; failed: Clip[]; status: number;
   /** When each question about the clips came, and which projects were marked as opened. */
   asked: number[]; opened: string[];
+  /** Real milliseconds until the answer is sent. It says what was true when it was asked. */
+  slow: number;
+  /** Questions get no answer, and the connection stays open. */
+  silent: boolean;
 };
 const worlds = new Map<string, World>();
 const counted = eventReader();
@@ -80,8 +84,9 @@ const server = createServer((req, res) => {
   if (world && pathname === "/api/user/me") return send("application/json", JSON.stringify(world.me));
   if (world && pathname === "/api/videos/jobs/active") {
     world.asked.push(Date.now());
-    res.writeHead(world.status, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify(world.status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" }));
+    if (world.silent) return;
+    const [status, body] = [world.status, JSON.stringify(world.status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" })];
+    return void setTimeout(() => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(body); }, world.slow);
   }
   if (pathname === "/api/telemetry") {
     let body = "";
@@ -432,7 +437,7 @@ try {
   const visit = async (pathname: string, options: Partial<World> & { width?: number; height?: number; newLook?: boolean; still?: boolean } = {}) => {
     const { width = 1440, height = 900, newLook = true, still = false, ...given } = options;
     const id = String(worldSerial += 1);
-    const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], ...given };
+    const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], slow: 0, silent: false, ...given };
     worlds.set(id, world);
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
@@ -476,7 +481,7 @@ try {
     return { page, world, answered, close };
   };
   const until = async (holds: () => boolean, what: string) => {
-    for (let round = 0; round < 400; round += 1) {
+    for (let round = 0; round < 1_200; round += 1) {
       if (holds()) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -575,12 +580,153 @@ try {
       await answered(before + 1);
       await close();
     },
-    "clips, no answer: tried again after 15 seconds, and not for ever": async () => {
-      const { world, answered, close } = await visit("/styles", { status: 500 });
+    "clips, no answer: tried again after 15 seconds, after three times only once a minute": async () => {
+      const { page, world, answered, close } = await visit("/styles", { status: 500 });
+      await answered(5);
+      const gaps = world.asked.slice(1).map((at, index) => (at - world.asked[index]) * FAST);
+      assert.ok(gaps.every((gap, index) => gap >= (index < 2 ? 14_500 : 59_000)), `${gaps}`);
+      await look(page, false);
+      await pass(3);
+      const before = world.asked.length;
+      await pass(130);
+      assert.equal(world.asked.length, before, "nobody looks: nothing is asked");
+      await close();
+    },
+    "clips, the server is away for longer than three questions: the slip comes without a reload": async () => {
+      const { page, world, answered, close } = await visit("/dashboard", { making: [clip(1)] });
+      await lamp(page);
+      world.status = 502;
+      await answered(5);
+      assert.ok(await page.$(".pk-rec"), "as far as anyone knows it is still being made");
+      [world.status, world.making, world.ready] = [200, [], [clip(1)]];
+      await page.waitForSelector(".pk-slip", { timeout: 20_000 });
+      assert.equal(await page.$(".pk-rec"), null);
+      await title(page, `คลิปเสร็จแล้ว | ${BASE_TITLE}`);
+      await close();
+    },
+    "clips, the browser is back online: asked then, not a minute later": async () => {
+      const { page, world, answered, close } = await visit("/dashboard", { making: [clip(1)] });
+      await lamp(page);
+      world.status = 502;
+      await answered(4);
+      await pass(16);
+      [world.status, world.making, world.ready] = [200, [], [clip(1)]];
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await answered(5);
+      assert.ok((world.asked[4] - world.asked[3]) * FAST < 50_000, "sooner than the next slow question");
+      await slip(page);
+      await close();
+    },
+    "clips, a question without an end: it ends after 30 seconds and the next one is asked": async () => {
+      const { page, world, answered, close } = await visit("/dashboard", { making: [clip(1)] });
+      await lamp(page);
+      world.silent = true;
+      await answered(2);
+      [world.silent, world.making, world.ready] = [false, [], [clip(1)]];
       await answered(3);
-      await pass(60);
-      assert.equal(world.asked.length, 3);
-      assert.ok((world.asked[1] - world.asked[0]) * FAST >= 14_500);
+      const gap = (world.asked[2] - world.asked[1]) * FAST;
+      assert.ok(gap >= 44_000, `30 seconds, then the usual 15: ${gap}`);
+      await slip(page);
+      await close();
+    },
+    "clips, only 401, 403 and 404 mean that there is nothing to tell": async () => {
+      for (const status of [429, 400, 500]) {
+        const { page, world, answered, close } = await visit("/dashboard", { making: [clip(1)] });
+        await lamp(page);
+        world.status = status;
+        await answered(3);
+        await pass(3);
+        assert.ok(await page.$(".pk-rec"), `${status}: the lamp stays on`);
+        await close();
+      }
+      for (const status of [403, 404]) {
+        const { page, world, close } = await visit("/dashboard", { making: [clip(1)] });
+        await lamp(page);
+        world.status = status;
+        await page.waitForFunction(() => !document.querySelector(".pk-rec"), { timeout: 5_000 });
+        const before = world.asked.length;
+        await pass(40);
+        assert.equal(world.asked.length, before, `${status}: not asked again`);
+        await close();
+      }
+    },
+    "clips, somebody else signs in while the page stays: nothing of the last account, not for one frame": async () => {
+      const tell = (clip: object) => (window as unknown as { __tellStarted: (clip: object) => void }).__tellStarted(clip);
+      const [hers, his] = ["ความลับของคนแรก", "คลิปของคนที่สอง"];
+      type Way = { away: number | null; note: string };
+      for (const { away, note } of [{ away: 2, note: "back after 2 s" }, { away: 20, note: "back after 20 s" }, { away: null, note: "the menu never went away" }] as Way[]) {
+        const { page, world, answered, close } = await visit("/styles", { ready: [clip(1, hers)], making: [clip(2, hers)] });
+        await slip(page);
+        await lamp(page);
+        await page.evaluate(tell, { jobId: "job-8", projectId: "project-8", notices: [] });
+        await page.waitForSelector("[data-sonner-toast]");
+        // Her next question is still on its way when he comes.
+        await answered(2);
+        world.slow = 1_500;
+        await answered(3);
+        if (away !== null) {
+          await go(page, "/video-editor");
+          await page.waitForFunction(() => !document.querySelector(".pk-top"));
+          await pass(away);
+        }
+        const before = world.asked.length;
+        [world.making, world.ready, world.slow] = [[], [], 400];
+        await page.evaluate((title, menuStays) => {
+          const seen: string[] = [];
+          const told = /^(คลิปเสร็จแล้ว|กำลังทำคลิป)/;
+          const look = (part: Element) => {
+            if (part.outerHTML.includes(title)) seen.push("the title of her clip");
+            if (part.matches(".pk-rec") || part.querySelector(".pk-rec")) seen.push("the lamp");
+            if (part.matches(".pk-slip") || part.querySelector(".pk-slip")) seen.push("a slip");
+          };
+          const read = (changes: MutationRecord[]) => {
+            look(document.body);
+            if (told.test(document.title)) seen.push("words in the tab");
+            // Also what was put there and is gone again by now.
+            for (const node of changes.flatMap((change) => [...change.addedNodes, ...change.removedNodes])) {
+              if (node instanceof Element) look(node);
+              if (node.parentNode === document.querySelector("title") && told.test(node.textContent ?? "")) seen.push("words in the tab");
+            }
+          };
+          Object.assign(window, { __seen: seen });
+          (window as unknown as { __signIn: (id: string) => void }).__signIn("user-2");
+          const watch = () => new MutationObserver(read).observe(document, { childList: true, subtree: true, characterData: true, attributes: true });
+          if (!menuStays) return watch();
+          // From the first frame he sees.
+          requestAnimationFrame(() => { read([]); watch(); });
+        }, hers, away === null);
+        if (away !== null) await go(page, "/styles");
+        await answered(before + 1);
+        assert.ok((Date.now() - world.asked[before]) * FAST < 15_000, note);
+        // Longer than her answer needed.
+        await pass(20);
+        assert.deepEqual([...new Set(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen))], [], note);
+        assert.equal(world.asked.length, before + 1, `${note}: nothing is being made for him`);
+        assert.equal(await page.$("[data-sonner-toast]"), null, `${note}: no toast of her clip`);
+        // What this tab knew of her clips is forgotten too.
+        await page.evaluate(tell, { jobId: "job-8", projectId: "project-8", notices: [] });
+        await page.waitForSelector("[data-sonner-toast]");
+        // His own news does come.
+        [world.slow, world.ready] = [0, [clip(3, his)]];
+        await started(page);
+        await slip(page);
+        assert.equal((await slipOf(page))?.name, his);
+        // Nobody: nothing.
+        await page.evaluate(() => (window as unknown as { __signIn: (id: null) => void }).__signIn(null));
+        await noSlip(page);
+        assert.equal(await page.title(), BASE_TITLE);
+        await close();
+      }
+    },
+    "slip, a very long title: whole letters of its beginning are read aloud": async () => {
+      const { page, close } = await visit("/styles", { ready: [clip(1, "ที่นี่".repeat(500))] });
+      await slip(page);
+      await page.waitForFunction(() => (window as unknown as { __said: string[] }).__said.length > 0);
+      // Two letters with their marks, then one more: 80 letters of it.
+      const [said] = await told(page);
+      const letters = [...new Intl.Segmenter("th").segment("ที่นี่".repeat(500))].slice(0, 80).map(({ segment }) => segment).join("");
+      assert.equal(said, `คลิปเสร็จแล้ว ${letters}`);
+      assert.ok(said.length > 100, "marks are not counted");
       await close();
     },
     "slip, a clip is finished: says so once, opens the clip and does not come back": async () => {

@@ -78,12 +78,14 @@ async function main() {
     for (const [at, status] of ["queued", "processing", "waiting_provider", "waiting_import", "processing", "queued"].entries()) {
       jobs.push((await makeClip(user, `คลิป ${at}`, { status, createdAt: ago((10 - at) * MINUTE) })).jobId);
     }
+    const asking = await makeClip(user, "รอเจ้าของตอบตกลง", { status: "confirmation_required" });
     const old = await makeClip(user, "ค้างตั้งแต่เมื่อวาน", { status: "queued", createdAt: ago(30 * HOUR) });
     const exported = await makeClip(user, "ส่งออก", { type: "export" });
     await makeClip(user, "ยกเลิกแล้ว", { status: "canceled", finishedAt: new Date() });
     const clips = await clipsOf(user);
     assert.deepEqual(ids(clips.making), jobs.slice(1).reverse(), "his own, five at most, the newest first");
     assert.ok(!ids(clips.making).includes(exported.jobId), "an export is not a new clip");
+    assert.ok(!JSON.stringify(clips).includes(asking.jobId), "nothing is made while it waits for a yes");
     assert.deepEqual([clips.ready, clips.failed], [[], []], "a clip that was stopped is no news");
     assert.deepEqual(Object.keys(clips.making[0]).sort(), ["at", "jobId", "projectId", "title"]);
     assert.equal(clips.making[0].title, "คลิป 5");

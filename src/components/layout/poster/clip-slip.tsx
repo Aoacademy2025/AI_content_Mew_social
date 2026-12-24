@@ -15,8 +15,16 @@ const WORDS = {
 } as const;
 /** So long in view counts as told: it does not come back at the next visit. */
 const TOLD_AFTER_MS = 2_000;
+/** Longer titles are cut where they are read aloud. */
+const MOST_SPOKEN = 80;
 /** Read aloud once for a page load, also when a page hides the slip for a while. */
 const announced = new Set<string>();
+
+/** Whole characters: the marks above and below a Thai letter stay with it. */
+function spokenTitle(title: string): string {
+  const letters = Array.from(new Intl.Segmenter("th").segment(title), ({ segment }) => segment);
+  return letters.length > MOST_SPOKEN ? letters.slice(0, MOST_SPOKEN).join("") : title;
+}
 
 /** Hangs under "คลิปของฉัน" and says that a clip is finished, or that it failed. `slip` is null when there is no news. */
 export function ClipSlip({ slip }: { slip: Slip | null }) {
@@ -33,7 +41,7 @@ export function ClipSlip({ slip }: { slip: Slip | null }) {
     if (announced.has(jobId)) return;
     const timer = window.setTimeout(() => {
       announced.add(jobId);
-      setSpoken({ jobId, words: [says, title].filter(Boolean).join(" ") });
+      setSpoken({ jobId, words: [says, spokenTitle(title)].filter(Boolean).join(" ") });
     });
     return () => window.clearTimeout(timer);
   }, [jobId, says, title]);

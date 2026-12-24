@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
 import puppeteer, { type Page } from "puppeteer";
+import type { ActiveClip } from "../src/lib/active-clips";
 import { CREATE_EXAMPLES, CREATE_PICTURES, type CreateExampleTile, type CreatePageData } from "../src/lib/create-page";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
 import { eventReader } from "./studio-events.mts";
@@ -103,6 +104,8 @@ type World = {
   pinned: boolean;
   projectAnswers: Answer[];
   activeJobId: string | null;
+  /** What the menu is told about the clips that failed. */
+  failedClips: ActiveClip[];
   page: CreatePageData;
   creates: ("accept" | "accept and cut" | "late" | { status: number; body: Body })[];
   deletes: ("stop" | "too late" | "just finished" | "cut" | "never")[];
@@ -145,7 +148,7 @@ function answer(world: World, method: string, pathname: string, raw: string): An
     return lookupOnly ? { body: { jobId: world.started.get(`create-${attemptId}`)?.id ?? null } } : { status: 400, body: { error: "invalid_request" } };
   }
   // The lamp in the top bar asks this on every page. What it does is checked in verify-studio-look-browser.
-  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: [], failed: [] } };
+  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: [], failed: world.failedClips } };
   if (pathname === "/api/videos/jobs" && method === "POST") {
     const plan = world.creates.shift() ?? "accept";
     if (typeof plan === "object") return plan;
@@ -238,7 +241,7 @@ const browser = await puppeteer.launch({ headless: true, args: ["--no-sandbox", 
 
 // ── Opening the page ───────────────────────────────────────────────────────
 
-type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "pinned" | "projectAnswers" | "page" | "creates" | "deletes" | "mayOpen">> & {
+type Options = Partial<Pick<World, "me" | "asks" | "ask" | "draft" | "pinned" | "projectAnswers" | "failedClips" | "page" | "creates" | "deletes" | "mayOpen">> & {
   job?: Job | null;
   /** The other clips there are from the start. */
   others?: Job[];
@@ -269,7 +272,7 @@ async function open(options: Options = {}) {
   const id = String(count += 1);
   const first = options.job === undefined ? job() : options.job;
   const world: World = {
-    me: person, asks: [], ask: null, draft: draftOf("unboxing"), revision: 1, pinned: false, projectAnswers: [], page: data(), creates: [], deletes: [],
+    me: person, asks: [], ask: null, draft: draftOf("unboxing"), revision: 1, pinned: false, projectAnswers: [], failedClips: [], page: data(), creates: [], deletes: [],
     mayOpen: 1, ...options,
     activeJobId: options.activeJobId === undefined ? first?.id ?? null : options.activeJobId,
     jobs: new Map([...first ? [first] : [], ...options.others ?? []].map((one) => [one.id, one])),
@@ -833,6 +836,38 @@ check("trying again: two quick presses make one clip, like the first one, and it
   assert.deepEqual((await events(page, "making_retried")).map(([, properties]) => properties), [{ state: "failed", step: 3 }]);
   assert.equal(await page.title(), MAKING);
   await close();
+});
+
+check("trying again: the lamp in the menu is asked for at once", async () => {
+  const { page, world, close } = await open({ job: failed(), draft: draftOf("chaophraya") });
+  await named(page);
+  const lamp = () => world.log.filter((entry) => entry.path === "/api/videos/jobs/active");
+  await until(() => lamp().length === 1, "the first question of the menu");
+  await click(page, "ลองอีกครั้ง");
+  // Nothing is being made as far as the menu knows, so nothing else makes it ask again.
+  await until(() => lamp().length === 2, "the question about the clip that just started");
+  const started = world.log.find((entry) => entry.method === "POST" && entry.path === "/api/videos/jobs")!;
+  assert.ok(lamp()[1].at >= started.at && lamp()[1].at - started.at < 5_000, `${lamp()[1].at - started.at} ms after the clip started`);
+  await close();
+});
+
+check("a failure that was read here is not told again by a slip on another page; one that nobody saw is", async () => {
+  for (const hidden of [false, true]) {
+    const { page, world, close } = await open({
+      job: failed(), hidden, failedClips: [{ jobId: "job-1", projectId: PROJECT, title: "คลิปที่ไม่สำเร็จ", at: minutesAgo(1) }],
+    });
+    await inState(page, "failed");
+    await until(() => world.log.some((entry) => entry.path === "/api/videos/jobs/active"), "the question of the menu");
+    await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/styles"));
+    await page.waitForSelector("#elsewhere");
+    await show(page, true);
+    if (hidden) await page.waitForSelector('.pk-slip[data-kind="failed"]', { timeout: PATIENCE_MS });
+    else {
+      await wait(1_500);
+      assert.equal(await page.$(".pk-slip"), null, "told twice");
+    }
+    await close();
+  }
 });
 
 check("trying again: the net is cut after the server accepted it, then a reload and another press: one clip", async () => {

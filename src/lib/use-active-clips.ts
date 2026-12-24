@@ -2,10 +2,14 @@
 
 /**
  * What the menu of the new look knows about the person's clips. Kept outside React: it is asked for once for a page
- * load, not again for every page the person goes to. Nothing here runs on the old look, where the menu is not mounted.
+ * load, not again for every page the person goes to. All of it belongs to one account: the page stays loaded when
+ * somebody else signs in. Nothing here runs on the old look, where the menu is not mounted.
  */
+import { useAuth } from "@clerk/nextjs";
 import { useEffect, useSyncExternalStore } from "react";
+import { forgetStarted } from "@/components/create/started-toast";
 import type { ActiveClip, ActiveClips } from "@/lib/active-clips";
+import { clearAuthSessionEnded } from "@/lib/auth-session-ended";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
 import { rememberClipTold, wasClipOpened, wasClipTold } from "@/lib/opened-clips";
@@ -14,9 +18,15 @@ export type SlipKind = "ready" | "failed";
 export type Slip = ActiveClip & { kind: SlipKind };
 
 const ASK_EVERY_MS = 15_000;
+/** After three questions without an answer it goes on, but slowly. */
 const MOST_FAILURES = 3;
+const ASK_SLOWLY_MS = 60_000;
+/** A question that has no answer by then gets none. */
+const ANSWER_WITHIN_MS = 30_000;
 const NONE: ActiveClips = { making: [], ready: [], failed: [] };
 
+/** Whose clips these are. */
+let owner: string | null = null;
 let clips = NONE;
 /** Counts what changed, for React. */
 let version = 0;
@@ -54,10 +64,21 @@ async function ask(signal: AbortSignal) {
   wanted = owed = false;
   askedAt = Date.now();
   unanswered = true;
-  const response = await authenticatedFetch("/api/videos/jobs/active", { cache: "no-store", signal });
-  // Signed out, or not on the new look: an answer too, until the next page load.
-  if (response.status >= 500) throw new Error(`active clips ${response.status}`);
-  const answer = response.ok ? await response.json() as Partial<ActiveClips> : null;
+  const question = new AbortController();
+  const end = () => question.abort();
+  signal.addEventListener("abort", end);
+  const limit = window.setTimeout(end, ANSWER_WITHIN_MS);
+  let answer: Partial<ActiveClips> | null;
+  try {
+    const response = await authenticatedFetch("/api/videos/jobs/active", { cache: "no-store", signal: question.signal });
+    // Signed out, or not on the new look: an answer too, until the next page load.
+    const nothingToTell = [401, 403, 404].includes(response.status);
+    if (!response.ok && !nothingToTell) throw new Error(`active clips ${response.status}`);
+    answer = nothingToTell ? null : await response.json() as Partial<ActiveClips>;
+  } finally {
+    window.clearTimeout(limit);
+  }
+  // Also when somebody else has signed in since.
   if (signal.aborted) return;
   unanswered = false;
   clips = { making: answer?.making ?? [], ready: answer?.ready ?? [], failed: answer?.failed ?? [] };
@@ -79,15 +100,34 @@ function askWhenDue() {
   }, Math.max(0, askedAt + ASK_EVERY_MS - Date.now()));
 }
 
-function start(): () => void {
+/** Nothing of the last account stays, and the next one is asked for at once. */
+function belongsTo(account: string | null) {
+  if (account === owner) return;
+  // Not on the first one: the page of a clip says what it opened before the menu knows who is here.
+  if (owner) forgetStarted();
+  owner = account;
+  clips = NONE;
+  askedAt = 0;
+  wanted = true;
+  unanswered = owed = false;
+  standing = null;
+  mine.clear();
+  closed.clear();
+  changed();
+}
+
+function start(account: string): () => void {
+  belongsTo(account);
+  // Known from before somebody signed in again.
+  clearAuthSessionEnded();
   poller = createClientPoller({
     task: ask,
     isActive: () => wanted || (inView() && hasToAsk()),
     isVisible: inView,
     nextDelayMs: ({ isVisible, failures }) => {
       if (wanted) return 0;
-      if (!isVisible || failures >= MOST_FAILURES) return null;
-      return clips.making.length > 0 || unanswered ? ASK_EVERY_MS : null;
+      if (!isVisible || (clips.making.length === 0 && !unanswered)) return null;
+      return failures >= MOST_FAILURES ? ASK_SLOWLY_MS : ASK_EVERY_MS;
     },
   });
   // Not the first time: the person comes from the editor, where the menu is not. A clip may have been started or opened there.
@@ -96,6 +136,7 @@ function start(): () => void {
   else askWhenDue();
   const back = () => { if (inView() && hasToAsk()) askWhenDue(); };
   document.addEventListener("visibilitychange", back);
+  window.addEventListener("online", back);
   // Another tab opened a clip.
   window.addEventListener("storage", changed);
   return () => {
@@ -103,6 +144,7 @@ function start(): () => void {
     poller = null;
     window.clearTimeout(later);
     document.removeEventListener("visibilitychange", back);
+    window.removeEventListener("online", back);
     window.removeEventListener("storage", changed);
   };
 }
@@ -114,9 +156,15 @@ export function clipStarted() {
 }
 
 export function useActiveClips(): ActiveClips {
-  useEffect(start, []);
+  // undefined = not known yet, null = nobody.
+  const { userId } = useAuth();
+  useEffect(() => {
+    if (userId) return start(userId);
+    if (userId === null) belongsTo(null);
+  }, [userId]);
   useSyncExternalStore(subscribe, () => version, () => 0);
-  return clips;
+  // Before the effect above has run, what is known may still be somebody else's.
+  return userId && userId === owner ? clips : NONE;
 }
 
 /** The one slip for this page. `here`: the clip whose waiting page is open, which needs no word about it. */
