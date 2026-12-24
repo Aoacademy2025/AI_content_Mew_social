@@ -1,7 +1,8 @@
 /**
  * The new frame in a real browser: the page inside never remounts when the look
  * changes, the server HTML hydrates cleanly, and the menu fits every screen. Then what the menu
- * says about clips: the lamp, the slip and the title of the tab (redesign step 3).
+ * says about clips: the lamp, the slip and the title of the tab (redesign step 3). Then who gets
+ * which page for the addresses of a clip, the editor's gate included (redesign step 4).
  * Run: npm run verify:studio-look-browser   (STUDIO_LOOK_SHOTS=<dir> also saves pictures,
  * STUDIO_LOOK_ONLY=<pattern> runs only the checks of the clips with such a name)
  */
@@ -9,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
+import { build } from "esbuild";
 import puppeteer, { type Page } from "puppeteer";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
 import { eventReader } from "./studio-events.mts";
@@ -22,8 +24,10 @@ const toaster = /<Toaster\s[\s\S]*?\n {10}\/>/.exec(readFileSync("src/app/layout
 assert.ok(toaster, "the toast host is in the root layout");
 
 const { appJs, appCss } = await bundleStudio(`
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
+import { usePathname } from "next/navigation";
 import { Toaster } from "sonner";
+import { ClipGate, EditorGate } from "./src/components/clip/clip-gate";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import { tellStarted } from "./src/components/create/started-toast";
 import { rememberClipOpened, rememberClipTold } from "./src/lib/opened-clips";
@@ -37,7 +41,24 @@ function Body() {
   return <div id="body"><button type="button" id="first" className="h-11">ปุ่มบนสุดของหน้า</button><h1 className="text-2xl font-bold">เนื้อหาเดิมของหน้า</h1>
     {Array.from({ length: 40 }, (_, i) => <p key={i} className="py-2 text-sm">บรรทัดที่ {i + 1}</p>)}<p id="last">บรรทัดสุดท้าย</p></div>;
 }
-const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;`);
+/** Stands for the editor, which writes as soon as it is mounted: every mount is told to the server. */
+function Editor() {
+  useLayoutEffect(() => { window.__sameCommit = !window.__besideDone; }, []);
+  useEffect(() => { void fetch("/api/editor-mounted", { method: "POST" }); }, []);
+  return <div id="editor" className="p-6">ตัวตัดต่อ</div>;
+}
+/** Mounted with the editor's page: in the same commit its effect has not run when the editor's layout effect does. */
+function Beside() {
+  useEffect(() => { window.__besideDone = true; return () => { window.__besideDone = false; }; }, []);
+  return null;
+}
+function Page() {
+  const pathname = usePathname();
+  if (pathname === "/video-editor") return <><Beside /><EditorGate editor={<Editor />} /></>;
+  const clip = /^\\/clip\\/([^/]+?)(\\/edit)?$/.exec(pathname);
+  return clip ? <ClipGate projectId={clip[1]} page={clip[2] ? "edit" : "finished"} /> : <Body />;
+}
+const tree = <><DashboardLayout><Page /></DashboardLayout>${toaster}</>;`);
 
 const team = {
   role: "ADMIN", name: "Fixture", plan: "PRO", effectivePlan: "PRO", minuteQuota: true, minutesLimit: 100, minutesUsed: 12,
@@ -62,6 +83,7 @@ const ask = {
 const notes = [{ id: "note-1", type: "VIDEO_COMPLETED", title: "ทดสอบ", body: "ทดสอบ", read: false, createdAt: inDays(-1) }];
 /** What the server knows about the clips of one browser, and what that browser asked. */
 type Clip = { jobId: string; projectId: string | null; title: string; at: string };
+type Project = { activeJobId: string | null; pendingEdit: { draft: { webOnly?: true } } | null };
 type World = {
   me: Record<string, unknown>; making: Clip[]; ready: Clip[]; failed: Clip[]; status: number;
   /** When each question about the clips came, and which projects were marked as opened. */
@@ -72,6 +94,10 @@ type World = {
   silent: boolean;
   /** The sign-in has run out: 401, until the question comes with a new token. */
   runOut: boolean;
+  /** For the gate: what the projects and jobs are, which were read, and how often the editor was mounted. */
+  projects: Record<string, Project>; jobs: Record<string, { type: string; status: string }>; reads: string[]; mounted: number;
+  /** Real milliseconds until a project is read, and whether reading it fails. */
+  gateSlow: number; broken: boolean;
 };
 const worlds = new Map<string, World>();
 const counted = eventReader();
@@ -84,12 +110,26 @@ const server = createServer((req, res) => {
   // Slower than the news, so a strip that does not wait for the look is caught.
   const world = worlds.get(/case=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "");
   if (world && pathname === "/api/user/me") return send("application/json", JSON.stringify(world.me));
+  if (world && pathname === "/api/editor-mounted") {
+    world.mounted += 1;
+    return send("application/json", "{}");
+  }
+  const json = (status: number, body: unknown, after = 0) => void setTimeout(() => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); }, after);
   if (world && pathname === "/api/videos/jobs/active") {
     world.asked.push(Date.now());
     if (world.silent) return;
     const status = world.runOut && !req.headers.authorization ? 401 : world.status;
     const body = JSON.stringify(status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" });
     return void setTimeout(() => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(body); }, world.slow);
+  }
+  const read = req.method === "GET" && /^\/api\/(editor-projects|videos\/jobs)\/([^/]+)$/.exec(pathname);
+  if (world && read) {
+    const [, kind, id] = read;
+    world.reads.push(`${kind === "videos/jobs" ? "job" : "project"} ${id}`);
+    if (kind === "videos/jobs") return world.jobs[id] ? json(200, world.jobs[id]) : json(404, { error: "not_found" });
+    const project = world.projects[id];
+    if (world.broken) return json(500, { error: "internal_error" }, world.gateSlow);
+    return project ? json(200, { project }, world.gateSlow) : json(404, { error: "not_found" }, world.gateSlow);
   }
   if (pathname === "/api/telemetry") {
     let body = "";
@@ -172,7 +212,7 @@ try {
   }, selector, text);
 
   const blank = await open("/blank");
-  ssr = await serverHtml(blank.page, PATHS);
+  ssr = await serverHtml(blank.page, [...PATHS, "/video-editor", "/clip/p1", "/clip/p1/edit"]);
   await blank.close();
   for (const pathname of PATHS) assert.ok(ssr[pathname].includes("data-classic-frame"), "the shared page HTML carries the old frame");
 
@@ -437,10 +477,10 @@ try {
   const clip = (serial: number, title = `คลิปที่ ${serial}`): Clip => ({ jobId: `job-${serial}`, projectId: `project-${serial}`, title, at: new Date(Date.now() - 60_000 + serial).toISOString() });
   const LONG = "ทำไมคนรุ่นใหม่ถึงเลิกกินกาแฟตอนเช้าแล้วหันมาดื่มน้ำเปล่ากันทั้งเมืองในปีนี้";
   let worldSerial = 0;
-  const visit = async (pathname: string, options: Partial<World> & { width?: number; height?: number; newLook?: boolean; still?: boolean } = {}) => {
-    const { width = 1440, height = 900, newLook = true, still = false, ...given } = options;
+  const visit = async (pathname: string, options: Partial<World> & { width?: number; height?: number; newLook?: boolean; still?: boolean; fast?: number; bare?: boolean } = {}) => {
+    const { width = 1440, height = 900, newLook = true, still = false, fast = FAST, bare = false, ...given } = options;
     const id = String(worldSerial += 1);
-    const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], slow: 0, silent: false, runOut: false, ...given };
+    const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], slow: 0, silent: false, runOut: false, projects: {}, jobs: {}, reads: [], mounted: 0, gateSlow: 0, broken: false, ...given };
     worlds.set(id, world);
     const context = await browser.createBrowserContext();
     // Not a header: it would go out with the fonts as well, and their server refuses that.
@@ -473,9 +513,9 @@ try {
           last = words;
         }).observe(document.body, { childList: true, subtree: true, characterData: true });
       });
-    }, FAST, newLook, BASE_TITLE);
+    }, fast, newLook, BASE_TITLE);
     await page.goto(base + pathname, { waitUntil: "load" });
-    if (newLook) await poster(page);
+    if (newLook && !bare) await poster(page);
     const answered = (count = 1) => until(() => world.asked.length >= count, `question ${count}`);
     const close = async () => {
       assert.deepEqual(problems, []);
@@ -989,7 +1029,188 @@ try {
       await close();
     };
   }
-  const waiting = Object.entries(clipChecks).filter(([name]) => !only || only.test(name));
+  // ── Who gets which page (redesign step 4) ────────────────────────────────────────────────────────
+
+  const finished = { projects: { p1: { activeJobId: "job-1", pendingEdit: null } }, jobs: { "job-1": { type: "create", status: "done" } } };
+  const withJob = (status: string, type = "create") => ({ projects: finished.projects, jobs: { "job-1": { type, status } } });
+  const withDraft = (draft: { webOnly?: true }) => ({ projects: { p1: { activeJobId: "job-1", pendingEdit: { draft } } }, jobs: finished.jobs });
+  const EDITOR = "/video-editor?projectId=p1";
+  /** At the real speed: the gate's three seconds are three seconds. */
+  const at = (address: string, options: Parameters<typeof visit>[1] = {}) => visit(address, { fast: 1, bare: true, ...options });
+  const address = (page: Page) => page.evaluate(() => location.pathname + location.search);
+  const arrivedAt = (page: Page, wanted: string) => page.waitForFunction((to) => location.pathname + location.search === to, { timeout: 8_000 }, wanted);
+  const editorShown = async (page: Page, world: World) => {
+    await until(() => world.mounted === 1, "the editor");
+    assert.deepEqual(await page.evaluate(() => [
+      document.documentElement.hasAttribute("data-editor-held"), getComputedStyle(document.getElementById("editor")!).visibility,
+    ]), [false, "visible"]);
+  };
+  const clipPageShown = (page: Page, which: "finished" | "edit") => page.waitForSelector(`[data-clip-page="${which}"]`, { timeout: 8_000 });
+  const ground = (page: Page) => page.evaluate(() => [
+    getComputedStyle(document.querySelector(".pk-top")!).backgroundColor,
+    document.querySelector(".pk-nav [aria-current]")?.textContent, document.querySelectorAll(".pk-strip a").length,
+  ]);
+  const JOB_READS = ["project p1", "job job-1"];
+
+  const gateChecks: Record<string, () => Promise<void>> = {
+    "gate, the old look: the editor comes with the page as before, and nothing is asked": async () => {
+      const { page, world, close } = await at(EDITOR, { newLook: false, ...finished });
+      await editorShown(page, world);
+      assert.equal(await page.evaluate(() => (window as unknown as { __sameCommit: boolean }).__sameCommit), true, "a new page load: the first commit");
+      // And by a change of page inside the app.
+      await go(page, "/styles");
+      await page.waitForSelector("#body");
+      await go(page, EDITOR);
+      await until(() => world.mounted === 2, "the editor again");
+      assert.equal(await page.evaluate(() => (window as unknown as { __sameCommit: boolean }).__sameCommit), true, "a change of page: the first commit");
+      assert.deepEqual([world.reads, await address(page)], [[], EDITOR], "no request of the gate's own");
+      await close();
+    },
+    "gate, a finished clip: the clip's page, and nothing of the editor is ever mounted or seen": async () => {
+      const { page, world, close } = await at(EDITOR, { gateSlow: 800, ...finished });
+      await until(() => world.reads.length > 0, "the question");
+      // The server's HTML of the editor is there, nobody sees it and React has not touched it.
+      assert.deepEqual(await page.evaluate(() => [
+        Boolean(document.getElementById("editor")), getComputedStyle(document.getElementById("editor")!).visibility,
+        (window as unknown as { __hydration?: string[] }).__hydration ?? [],
+      ]), [true, "hidden", []]);
+      await arrivedAt(page, "/clip/p1");
+      await clipPageShown(page, "finished");
+      await until(() => world.opened.length > 0, "the clip counts as opened");
+      await pass(2);
+      assert.equal(world.mounted, 0, "the editor writes as soon as it is mounted");
+      assert.deepEqual(world.opened, ['p1 {"touchLastOpened":true}']);
+      assert.deepEqual(world.reads, [...JOB_READS, ...JOB_READS], "the gate asks, then the clip's page");
+      assert.deepEqual(await ground(page), ["rgb(255, 61, 31)", "คลิปของฉัน", 0], "on red, in คลิปของฉัน, without the row");
+      await close();
+    },
+    "gate, an agent's changes wait: the edit page, on cream": async () => {
+      const { page, world, close } = await at(EDITOR, withDraft({}));
+      await arrivedAt(page, "/clip/p1/edit");
+      await clipPageShown(page, "edit");
+      await poster(page);
+      assert.deepEqual(await ground(page), ["rgb(255, 248, 238)", "คลิปของฉัน", 0]);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".pk-dot") ?? document.body).backgroundColor), "rgb(255, 61, 31)", "the unread dot can be seen on cream");
+      assert.equal(world.mounted, 0);
+      await close();
+    },
+    "gate, a draft of the web's own is no agent waiting: the finished page": async () => {
+      const { page, world, close } = await at(EDITOR, withDraft({ webOnly: true }));
+      await arrivedAt(page, "/clip/p1");
+      assert.equal(world.mounted, 0);
+      await close();
+    },
+    "gate, anything but a finished clip: the editor": async () => {
+      const cases: [string, Parameters<typeof visit>[1], string[]][] = [
+        ["its job runs", withJob("processing"), JOB_READS],
+        ["its job failed", withJob("failed"), JOB_READS],
+        ["a project without a job", { projects: { p1: { activeJobId: null, pendingEdit: null } } }, ["project p1"]],
+        ["no such project", {}, ["project p1"]],
+        ["a project that cannot be read", { broken: true, ...finished }, ["project p1"]],
+      ];
+      for (const [what, options, reads] of cases) {
+        const { page, world, close } = await at(EDITOR, options);
+        await editorShown(page, world);
+        assert.deepEqual([await address(page), world.reads, world.opened], [EDITOR, reads, []], what);
+        await close();
+      }
+    },
+    "gate, a slow answer: the editor after three seconds, and the answer that comes later moves nobody": async () => {
+      const { page, world, close } = await at(EDITOR, { gateSlow: 4_500, ...finished });
+      await until(() => world.reads.length > 0, "the question");
+      const began = Date.now();
+      assert.equal(world.mounted, 0);
+      await editorShown(page, world);
+      const waited = Date.now() - began;
+      assert.ok(waited >= 2_700 && waited < 4_400, `waited ${waited} ms`);
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      assert.deepEqual([await address(page), world.mounted], [EDITOR, 1]);
+      await close();
+    },
+    "gate, detail=1 and no project: the editor at once, nothing is asked": async () => {
+      for (const wanted of [`${EDITOR}&detail=1`, "/video-editor", "/video-editor?empty=1"]) {
+        const { page, world, close } = await at(wanted, { gateSlow: 2_000, ...finished });
+        await editorShown(page, world);
+        assert.deepEqual([await address(page), world.reads], [wanted, []]);
+        await close();
+      }
+    },
+    "gate, a change of page inside the app: the same, and someone who goes on is left alone": async () => {
+      const { page, world, close } = await at("/styles", { gateSlow: 600, ...finished });
+      await poster(page);
+      await go(page, EDITOR);
+      await arrivedAt(page, "/clip/p1");
+      await clipPageShown(page, "finished");
+      assert.equal(world.mounted, 0, "the editor was never mounted");
+      // Gone before the answer.
+      await go(page, EDITOR);
+      await go(page, "/brands");
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      assert.deepEqual([await address(page), world.mounted], ["/brands", 0]);
+      // Not finished, and detail=1: the editor.
+      world.jobs["job-1"] = { type: "create", status: "processing" };
+      await go(page, EDITOR);
+      await until(() => world.mounted === 1, "the editor of a clip that is being made");
+      await go(page, "/styles");
+      world.reads = [];
+      await go(page, `${EDITOR}&detail=1`);
+      await until(() => world.mounted === 2, "the editor with detail=1");
+      assert.deepEqual(world.reads, []);
+      await close();
+    },
+    "gate, the clip's addresses in the old look: the editor of that project": async () => {
+      for (const wanted of ["/clip/p1", "/clip/p1/edit"]) {
+        const { page, world, close } = await at(wanted, { newLook: false, ...finished });
+        await arrivedAt(page, EDITOR);
+        await editorShown(page, world);
+        assert.deepEqual([world.reads, world.opened], [[], []], wanted);
+        assert.equal(await page.$("[data-clip-page]"), null);
+        await close();
+      }
+    },
+    "gate, the clip's addresses of a clip that is not finished": async () => {
+      const cases: [string, Parameters<typeof visit>[1], string][] = [
+        ["its job runs", withJob("processing"), "/making/job-1"],
+        ["its job waits", withJob("queued"), "/making/job-1"],
+        ["its job failed", withJob("failed"), "/making/job-1"],
+        ["a project without a job", { projects: { p1: { activeJobId: null, pendingEdit: null } } }, EDITOR],
+        ["its job was stopped", withJob("canceled"), EDITOR],
+      ];
+      for (const [what, options, wanted] of cases) {
+        for (const from of ["/clip/p1", "/clip/p1/edit"]) {
+          const { page, world, close } = await at(from, options);
+          await arrivedAt(page, wanted);
+          if (wanted === EDITOR) await editorShown(page, world);
+          assert.deepEqual(world.opened, [], what);
+          await close();
+        }
+      }
+    },
+    "gate, the clip's page of a project that cannot be read stays and says so itself": async () => {
+      const { page, world, close } = await at("/clip/p1", { broken: true, ...finished });
+      await clipPageShown(page, "finished");
+      await until(() => world.reads.length > 0, "the question");
+      await pass(5);
+      assert.deepEqual([await address(page), world.opened], ["/clip/p1", []]);
+      await close();
+    },
+    "gate, the code of the clip pages is loaded on demand, not with the editor": async () => {
+      const result = await build({
+        entryPoints: ["src/components/clip/clip-gate.tsx"], bundle: true, splitting: true, format: "esm", outdir: "out", write: false,
+        metafile: true, packages: "external", jsx: "automatic", tsconfig: "tsconfig.json", logLevel: "silent",
+      });
+      const { outputs } = result.metafile;
+      const entry = Object.keys(outputs).find((file) => outputs[file].entryPoint?.endsWith("clip-gate.tsx"))!;
+      const atOnce = new Set([entry]);
+      for (const file of atOnce) for (const { path: next, kind } of outputs[file].imports) if (kind === "import-statement" && outputs[next]) atOnce.add(next);
+      const loaded = [...atOnce].flatMap((file) => Object.keys(outputs[file].inputs));
+      assert.ok(loaded.some((file) => file.endsWith("clip-gate.tsx")));
+      assert.deepEqual(loaded.filter((file) => /clip-page|edit-page|clip\.css|components\/create\/|components\/making\/making-/.test(file)), []);
+      assert.ok(!Object.keys(outputs).some((file) => file.endsWith(".css") && atOnce.has(file)), "no style sheet comes with it");
+    },
+  };
+
+  const waiting = [...Object.entries(clipChecks), ...Object.entries(gateChecks)].filter(([name]) => !only || only.test(name));
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       const [name, check] = next;

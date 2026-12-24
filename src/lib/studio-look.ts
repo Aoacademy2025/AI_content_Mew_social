@@ -44,13 +44,20 @@ export function lookForPath(look: StudioLook, pathname: string): StudioLook {
   return pathname === "/admin" || pathname.startsWith("/admin/") ? "classic" : look;
 }
 
-/** Pages that are redrawn as a whole (Create and the waiting page). In the new look
- *  their bar stands on red, without the row under it, the strips or the upgrade ask. */
+/** Pages that are redrawn as a whole (Create, the waiting page, a finished clip and its edit page). In the new look
+ *  their bar has no row under it, no strips and no upgrade ask, and it stands on the page's own ground. */
 export function isRedrawnPage(pathname: string): boolean {
-  return pathname === "/dashboard" || pathname.startsWith("/making/");
+  return pathname === "/dashboard" || pathname.startsWith("/making/") || pathname.startsWith("/clip/");
+}
+
+/** The redrawn page whose ground is cream, not red: the edit page of a clip. */
+export function isCreamPage(pathname: string): boolean {
+  return /^\/clip\/[^/]+\/edit$/.test(pathname);
 }
 
 /** Runs before the first paint: the page HTML is the same for everyone and carries
  *  the old frame, so hide that frame for a person who is about to get the new one.
- *  "redrawn": the page in it is the old one as well (see `isRedrawnPage`). */
-export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-look-pending",/^\\/(dashboard$|making\\/)/.test(location.pathname)?"poster redrawn":"poster")}catch(e){}`;
+ *  "redrawn": the page in it is the old one as well (see `isRedrawnPage`); "cream": see `isCreamPage`.
+ *  "editor held": this editor's address may lead to the clip's own page, so nothing of the editor is shown
+ *  until `EditorGate` has asked. The same addresses as `gatedProject` there. */
+export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname)){var p=location.pathname,d=document.documentElement;d.setAttribute("data-look-pending","poster"+(/^\\/(dashboard$|making\\/|clip\\/)/.test(p)?" redrawn":"")+(/^\\/clip\\/[^\\/]+\\/edit$/.test(p)?" cream":""));if(p==="/video-editor"){var q=new URLSearchParams(location.search);if(q.get("projectId")&&q.get("detail")!=="1")d.setAttribute("data-editor-held","")}}}catch(e){}`;

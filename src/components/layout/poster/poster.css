@@ -29,7 +29,7 @@
 
 /* Top bar */
 .pk-top { position: relative; z-index: 40; flex: none; background: var(--pk-paper); }
-.pk-top.pk-on-red { background: var(--pk-red); } /* Create and the waiting page */
+.pk-top.pk-on-red { background: var(--pk-red); } /* the redrawn pages, see `isRedrawnPage` */
 .pk-bar { display: flex; align-items: center; height: max(56px, 64 * var(--pk-u)); padding: 0 max(20px, 30 * var(--pk-u)) 0 max(24px, 40 * var(--pk-u)); }
 .pk-logo { display: flex; align-items: center; min-height: 44px; flex: none; }
 .pk-logo img { height: max(20px, 23 * var(--pk-u)); width: auto; }
@@ -141,4 +141,11 @@ html[data-look-pending~="poster"] aside[data-classic-frame] { display: none; }
 html[data-look-pending~="redrawn"] .bg-background { background: #ff3d1f; }
 html[data-look-pending~="redrawn"] main { visibility: hidden; }
 .pk-blank { flex: 1 1 0; background: var(--pk-red); }
+/* The edit page of a clip stands on cream (`isCreamPage`): the same bar and waiting ground, in cream */
+html[data-look-pending~="cream"] .bg-background { background: #fff8ee; }
+[data-on-cream] .pk-top.pk-on-red,
+[data-on-cream] .pk-blank { background: var(--pk-paper); }
+[data-on-cream] .pk-on-red .pk-dot { background: var(--pk-red); }
+/* See `EditorGate`: nothing of the editor before it is known that the editor is the page */
+html[data-editor-held] body { visibility: hidden; }
 @media (max-width: 760px) { .pk-blank { margin-bottom: calc(-64px - env(safe-area-inset-bottom)); } }
