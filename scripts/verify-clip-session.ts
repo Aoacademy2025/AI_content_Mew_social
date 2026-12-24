@@ -345,7 +345,11 @@ const oneClipPage = (address: string, lastOpened: string): Scenario => ({
 
 /** A clip page and a person on it. */
 class Clip {
-  constructor(readonly page: Page) {}
+  /** How often the browser asked whether to leave: something is not saved. It is always left. */
+  warned = 0;
+  constructor(readonly page: Page) {
+    page.on("dialog", (dialog) => { this.warned += 1; void dialog.accept(); });
+  }
   wait(ms: number) { return this.page.evaluate((time) => window.__clip.advance(time), ms); }
   /** Runs in the page: reads or uses the session, or changes something on the server. */
   on<T>(run: (session: ClipSessionFromHook, server: Seed, given: never) => T | Promise<T>, given?: unknown): Promise<T> {
@@ -382,12 +386,47 @@ class Clip {
     return traffic.flatMap((entry) => ("method" in entry && entry.method === "POST" && entry.path === "/api/videos/jobs" ? [entry.body as Json] : []))
       .filter((order) => !mode || order.mode === mode);
   }
+  /** What was sent to be saved so far. */
+  async saves(): Promise<Json[]> {
+    const traffic = await this.page.evaluate(() => window.__clip.traffic);
+    return traffic.flatMap((entry) => ("method" in entry && entry.path.endsWith("/subtitle-draft") ? [entry.body as Json] : []));
+  }
+  /** The pictures, the words and the tools as they stand on the page. */
+  sees() {
+    return this.on((s) => ({
+      pictures: s.windows.map((w) => w.picture?.src.split("/").at(-1)), waits: s.windows.map((w) => w.edit !== null),
+      words: s.captions.map((card) => card.text), headline: s.headline.enabled ? s.headline.headline : null,
+      music: s.music.value.track, logo: s.logo?.assetId ?? null, save: s.save, offered: Boolean(s.restore),
+    }));
+  }
+  /** The draft as the server has it. */
+  stored() {
+    return this.on((_s, server) => {
+      const { pendingEdit, revision } = server.projects.clip!;
+      if (!pendingEdit) return null;
+      const draft = pendingEdit.draft as { captions: Card[]; windowEdits?: Json[] } & Json;
+      return {
+        revision, pictures: Object.fromEntries((draft.windowEdits ?? []).map(({ index, src }) => [index, String(src).split("/").at(-1)])),
+        words: draft.captions.map((card) => card.text),
+        headline: (draft.headlineHook as { headline?: string } | undefined)?.headline ?? null,
+      };
+    });
+  }
+  /** Something else writes the draft: an agent, or the same person on another device. */
+  elsewhere(pendingEdit: Project["pendingEdit"]) {
+    return this.on((_s, server, draft: never) => {
+      Object.assign(server.projects.clip!, { pendingEdit: draft, revision: server.projects.clip!.revision + 1 });
+    }, pendingEdit);
+  }
+  pick(index: number, name: string) {
+    return this.on((s, _server, [at, src]: [number, string]) => s.setPicture(at, { kind: "stock", src, keyword: "pour over", clipDuration: 9 }), [index, `/api/stocks/${name}.mp4`]);
+  }
+  /** The words and pictures this browser keeps for itself. */
+  kept() { return this.page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("editor-v2-subtitle-draft:"))); }
   remembered() { return this.page.evaluate(() => localStorage.getItem("editor-v2-job:clip")); }
   finish(jobId: string) { return this.page.evaluate((id) => window.__clip.finish(id), jobId); }
   async reload() {
     await this.page.evaluate(() => window.__clip.keep());
-    // The browser asks whether to leave while something is not saved.
-    this.page.once("dialog", (dialog) => void dialog.accept());
     await this.page.reload({ waitUntil: "domcontentloaded" });
   }
 }
@@ -406,6 +445,31 @@ const ok = (jobId: string, reused = false) => ({ ok: true, jobId, reused });
 const refused = (code: string, message: string | null = null, more: Json = {}) => ({ ok: false, code, message, ...more });
 const newPicture = (clip: Clip, src = "/renders/new.mp4") => clip.on((session, _server, given: string) => (
   session.setPicture(1, { kind: "stock", src: given, keyword: "pour over", clipDuration: 9 })), src);
+
+/** The films under the addresses the server gives back in a draft. */
+const FILMS = { bgmFile: "/music/calm.mp3", bgmVolume: 0.12, bgVideos: [
+  { start: 0, end: 4, src: "/api/renders/one.mp4", keyword: "coffee" }, { start: 4, end: 8, src: "/api/renders/two.mp4", keyword: "kettle" },
+] };
+const savingSeed = (more: Partial<Seed> = {}, clip: Json = {}, draft: Json = {}): Seed => ({
+  projects: { clip: project(draft, clip) }, jobs: { "preview-1": previewJob("preview-1", { config: FILMS }) }, ...more,
+});
+const storedPicture = (index: number, name: string, more: Json = {}): Json => (
+  { index, src: `/api/stocks/${name}.mp4`, keyword: name, replacementKind: "stock", clipDuration: 9, ...more });
+/** The person's own draft, as another device would have saved it. */
+const ownDraft = (windowEdits: Json[], words: string[] = [], more: Json = {}): NonNullable<Project["pendingEdit"]> => ({
+  baseJobId: "preview-1",
+  draft: {
+    webOnly: true, captions: CARDS.map((card, index) => ({ ...card, text: words[index] ?? card.text })), originalCaptions: CARDS,
+    cardLen: "sentence", subtitleConfig: LOOK, captionOverrides: {}, tailHoldMs: 0, windowEdits, ...more,
+  },
+});
+const agentDraft = (windowEdits: Json[], more: Json = {}): NonNullable<Project["pendingEdit"]> => ({
+  ...AGENT_DRAFT, draft: {
+    ...AGENT_DRAFT.draft, windowEdits,
+    agentChanges: { windows: windowEdits.map(({ index }) => index), text: [{ startMs: 0, endMs: 2_400 }], other: ["headline", "look"] }, ...more,
+  },
+});
+const AGENT_WORDS = "กาแฟดริปแก้วนี้ขมเพราะอะไร";
 
 /** Long enough for a job to be made and heard of. */
 const MADE = 17_000;
@@ -699,7 +763,8 @@ const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
   },
 ];
 
-type ClipPageCheck = { name: string; seed: Seed; run: (clip: Clip) => Promise<void>; savePictures?: true };
+/** `savePictures`: only with it, or only without. Left out: the same has to happen both ways. */
+type ClipPageCheck = { name: string; seed: Seed; run: (clip: Clip, savePictures: boolean) => Promise<void>; savePictures?: boolean };
 const CLIP_PAGE: ClipPageCheck[] = [
   {
     name: "a plain clip opens, and nothing is exported by itself",
@@ -1410,7 +1475,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
   {
     name: "the four tools, the pictures and the name",
     seed: plainSeed({}, { logoOverlay: LOGO }),
-    async run(clip) {
+    async run(clip, savePictures) {
       await clip.wait(4_000);
       await clip.on((s) => { s.setName("  ชื่อใหม่ "); });
       await clip.wait(100);
@@ -1430,7 +1495,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
       assert.deepEqual(await clip.on((s) => [s.name, s.look.fontSize, s.madeLook.fontSize, s.music.value.track, s.music.changed, s.logo, s.windows.map((w) => [w.startMs, w.endMs, w.picture]), s.save]), [
         "ชื่อใหม่", 96, 80, null, true, null,
         [[0, 5_000, { src: "/renders/own.webp", still: true }], [5_000, 8_000, { src: "/renders/two.mp4", still: false }]],
-        "unsaved", // The pictures wait in this page only (task 8b).
+        savePictures ? "saved" : "unsaved", // Without the option the pictures wait in this page only.
       ]);
       // Back to its own picture, the joint stays. And one whole change put back, as "undo" does it.
       await clip.on((s) => s.setPicture(0, { kind: "original" }));
@@ -1440,7 +1505,8 @@ const CLIP_PAGE: ClipPageCheck[] = [
       await clip.on((s) => s.setMusic(null));
       await clip.wait(100);
       assert.deepEqual(await clip.on((s) => [s.windows[0]!.edit, s.windows[1]!.edit, s.music.changed]), [null, { src: "/renders/x.mp4", kind: "stock" }, false]);
-      assert.equal(await clip.saveNow(2_000), false);
+      assert.equal(await clip.saveNow(2_000), savePictures);
+      assert.equal((await clip.saves()).some((body) => "windows" in body || "overlays" in body), savePictures);
       // Nothing was changed: the lists stay the same ones while the film runs.
       assert.deepEqual(await clip.page.evaluate(async () => {
         const before = window.__clip.session!;
@@ -1456,7 +1522,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
     seed: plainSeed({ projects: { clip: project({}, { pendingEdit: {
       ...AGENT_DRAFT, draft: { ...AGENT_DRAFT.draft, windowEdits: [{ index: 1, src: "/api/stocks/agent.mp4", keyword: "drip", replacementKind: "stock", clipDuration: 9 }] },
     } }) } }),
-    async run(clip) {
+    async run(clip, savePictures) {
       await clip.wait(4_000);
       assert.deepEqual(await clip.on((s) => [s.windows.map((w) => w.picture?.src), s.save]), [["/renders/one.mp4", "/api/stocks/agent.mp4"], "saved"]);
       await clip.on((s) => s.setPicture(0, { kind: "stock", src: "/renders/new.mp4", keyword: "pour over", clipDuration: 9 }));
@@ -1466,7 +1532,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
       });
       await clip.wait(4_000);
       // The agent's words and picture are gone, the one chosen here is not.
-      assert.deepEqual(await clip.on((s) => [s.captions[0]!.text, s.windows.map((w) => w.picture?.src), s.draftRevision]), [FIRST, ["/renders/new.mp4", "/renders/two.mp4"], null]);
+      assert.deepEqual(await clip.on((s) => [s.captions[0]!.text, s.windows.map((w) => w.picture?.src), s.draftRevision]), [FIRST, ["/renders/new.mp4", "/renders/two.mp4"], savePictures ? 5 : null]);
     },
   },
   {
@@ -1593,6 +1659,372 @@ const CLIP_PAGE: ClipPageCheck[] = [
     async run(clip) {
       await clip.wait(4_000);
       assert.deepEqual(await clip.on((s) => [s.status, s.name, s.baseJobId, s.captions, s.latestFile]), ["gone", "กาแฟดริป", null, [], null]);
+    },
+  },
+  // ── Pictures that are saved ──
+  {
+    name: "pictures and a joint are there when the page is opened again",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.on((s) => { s.moveJoint(0, 5_000); });
+      await clip.wait(100);
+      assert.equal(await clip.on((s) => s.save), "saving");
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.stored())!.pictures, await clip.on((s) => s.save), await clip.kept()], [{ 0: "undefined", 1: "new.mp4" }, "saved", []]);
+      const shown = (s: ClipSessionFromHook) => [s.windows.map((w) => [w.endMs, w.picture?.src, w.keyword, w.edit, w.first]), s.save, s.restore, s.puttingPicturesIn];
+      const before = await clip.on(shown);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on(shown), before);
+      assert.equal(clip.warned, 0, "nothing is lost, so nobody is asked");
+      // Nothing was changed, so nothing is sent: the one save is from before.
+      assert.equal((await clip.saves()).length, 0);
+      await clip.on((s) => s.setWindowEdits([{ index: 0, edit: null }, { index: 1, edit: null }]));
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.stored())!.pictures, await clip.on((s) => s.save)], [{}, "saved"]);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual((await clip.sees()).pictures, ["one.mp4", "two.mp4"], "what was taken back stays away");
+    },
+  },
+  {
+    name: "two devices, and each changes something else",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.elsewhere(ownDraft([storedPicture(0, "theirs")], [undefined!, "พักน้ำก่อน"]));
+      await clip.pick(1, "mine");
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.sees(), {
+        pictures: ["theirs.mp4", "mine.mp4"], waits: [true, true], words: [FIRST, "พักน้ำก่อน", THIRD], headline: FIRST,
+        music: "/music/calm.mp3", logo: null, save: "saved", offered: false,
+      });
+      const { pictures, words } = (await clip.stored())!;
+      assert.deepEqual([pictures, words], [{ 0: "theirs.mp4", 1: "mine.mp4" }, [FIRST, "พักน้ำก่อน", THIRD]]);
+    },
+  },
+  ...["the same person on another device", "an agent"].map((who, place) => ({
+    name: `the same picture is changed here and by ${who}`,
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip: Clip) {
+      await clip.wait(4_000);
+      await clip.elsewhere(place === 0 ? ownDraft([storedPicture(1, "theirs")]) : agentDraft([storedPicture(1, "theirs")]));
+      await clip.pick(1, "mine");
+      await clip.wait(4_000);
+      // The newer one stands, and the one chosen here is offered.
+      const now = await clip.sees();
+      assert.deepEqual([now.pictures, now.offered, now.save, (await clip.stored())!.pictures], [["one.mp4", "theirs.mp4"], true, "unsaved", { 1: "theirs.mp4" }]);
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      const then = await clip.sees();
+      assert.deepEqual([then.pictures, then.offered, then.save, (await clip.stored())!.pictures], [["one.mp4", "mine.mp4"], false, "saved", { 1: "mine.mp4" }]);
+      assert.deepEqual(await clip.kept(), []);
+    },
+  })),
+  {
+    name: "what another device took is offered and not wanted",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.elsewhere(ownDraft([storedPicture(1, "theirs")]));
+      await clip.pick(1, "mine");
+      await clip.wait(4_000);
+      await clip.on((s) => s.restore!.discard());
+      await clip.wait(3_000);
+      const now = await clip.sees();
+      assert.deepEqual([now.pictures, now.offered, now.save, (await clip.stored())!.pictures, await clip.kept()], [["one.mp4", "theirs.mp4"], false, "saved", { 1: "theirs.mp4" }, []]);
+    },
+  },
+  {
+    name: "no net: the pictures wait in the browser, also over a reload, and go out when it is back",
+    savePictures: true,
+    seed: savingSeed({ failSaves: "no net" }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.sees()).save, await clip.stored(), (await clip.kept()).length], ["unsaved", null, 1]);
+      await clip.reload();
+      assert.equal(clip.warned, 1, "it is not on the server");
+      await clip.wait(4_000);
+      const { pictures, words, offered } = await clip.sees();
+      assert.deepEqual([pictures, words[1], offered], [["one.mp4", "two.mp4"], SECOND, true]);
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.sees()).pictures, (await clip.sees()).words[1], (await clip.sees()).save], [["one.mp4", "new.mp4"], "พักน้ำก่อน", "unsaved"]);
+      await clip.on((_s, server) => { server.failSaves = false; });
+      await clip.wait(31_000);
+      const stored = (await clip.stored())!;
+      assert.deepEqual([stored.pictures, stored.words[1], (await clip.sees()).save, await clip.kept()], [{ 1: "new.mp4" }, "พักน้ำก่อน", "saved", []]);
+    },
+  },
+  {
+    name: "the answers get lost: the same picture is asked about, and it is no conflict",
+    savePictures: true,
+    seed: savingSeed({ failSaves: "answers" }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.wait(2_000);
+      assert.equal((await clip.sees()).save, "unsaved", "nobody knows yet");
+      await clip.on((_s, server) => { server.failSaves = false; });
+      await clip.wait(6_000);
+      const now = await clip.sees();
+      assert.deepEqual([now.pictures, now.save, now.offered, (await clip.stored())!.revision], [["one.mp4", "new.mp4"], "saved", false, 4]);
+    },
+  },
+  ...([
+    ["pictures are switched off", { refusesPictures: { status: 503, body: { error: "disabled" } } }],
+    ["a picture is refused", { refusesPictures: { status: 400, body: { error: "invalid_windows" } } }],
+    ["the server breaks on a picture", { failSaves: "pictures" }],
+  ] as Array<[string, Partial<Seed>]>).map(([what, seed]) => ({
+    name: `${what}: the words are saved, the pictures wait in the browser and are not called saved`,
+    savePictures: true,
+    seed: savingSeed(seed),
+    async run(clip: Clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(8_000);
+      const seen = async () => { const { save, pictures } = await clip.sees(); return [(await clip.stored())!.words[1], (await clip.stored())!.pictures, save, pictures, (await clip.kept()).length]; };
+      assert.deepEqual(await seen(), ["พักน้ำก่อน", {}, "unsaved", ["one.mp4", "new.mp4"], 1]);
+      await clip.words(0, "ขมไหม");
+      await clip.wait(8_000);
+      assert.deepEqual([(await clip.stored())!.words[0], ...await seen()], ["ขมไหม", "พักน้ำก่อน", {}, "unsaved", ["one.mp4", "new.mp4"], 1]);
+      await clip.reload();
+      assert.equal(clip.warned, 1);
+      await clip.on((_s, server) => { delete server.refusesPictures; server.failSaves = false; });
+      await clip.wait(4_000);
+      assert.deepEqual([(await clip.sees()).pictures, (await clip.sees()).words[0], (await clip.sees()).offered], [["one.mp4", "two.mp4"], "ขมไหม", true]);
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      assert.deepEqual(await seen(), ["พักน้ำก่อน", { 1: "new.mp4" }, "saved", ["one.mp4", "new.mp4"], 0]);
+    },
+  })),
+  {
+    // No picture can be changed meanwhile, everything else can.
+    name: "words and a headline are changed while the pictures go in",
+    savePictures: true,
+    seed: savingSeed({ held: true }, { pendingEdit: agentDraft([storedPicture(0, "agent")]) }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.wait(3_000);
+      await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.on((s) => s.setHeadline({ headline: "พาดหัวของฉัน" }));
+      await clip.pick(0, "ignored");
+      await clip.wait(3_000);
+      const during = await clip.sees();
+      assert.deepEqual([during.save, during.pictures, (await clip.stored())!.pictures, (await clip.stored())!.words[1], (await clip.kept()).length],
+        ["unsaved", ["agent.mp4", "new.mp4"], { 0: "agent.mp4", 1: "new.mp4" }, SECOND, 1]);
+      await clip.finish("preview-2");
+      await clip.wait(6_000);
+      assert.deepEqual(await clip.answers(), [refused("pictures_stopped")]);
+      const seen = async () => { const { pictures, waits, words, headline, save, offered } = await clip.sees(); return [await clip.on((s) => s.baseJobId), pictures, waits, words[1], headline, save, offered]; };
+      const all = ["preview-2", ["agent.mp4", "new.mp4"], [false, false], "พักน้ำก่อน", "พาดหัวของฉัน", "saved", false];
+      assert.deepEqual(await seen(), all);
+      const { pictures, words, headline } = (await clip.stored())!;
+      assert.deepEqual([pictures, words[1], headline, await clip.kept()], [{}, "พักน้ำก่อน", "พาดหัวของฉัน", []]);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual([clip.warned, ...await seen()], [0, ...all]);
+    },
+  },
+  {
+    name: "the page is closed while the pictures go in and words are changed",
+    savePictures: true,
+    seed: savingSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(100);
+      await clip.reload();
+      assert.equal(clip.warned, 1);
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.wait(MADE);
+      const now = await clip.sees();
+      assert.deepEqual([await clip.on((s) => s.baseJobId), now.pictures, now.waits, now.offered, now.save], ["preview-2", ["one.mp4", "new.mp4"], [false, false], true, "unsaved"]);
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      const then = await clip.sees();
+      assert.deepEqual([then.pictures, then.waits, then.words[1], then.save, (await clip.stored())!.words[1]], [["one.mp4", "new.mp4"], [false, false], "พักน้ำก่อน", "saved", "พักน้ำก่อน"]);
+    },
+  },
+  {
+    name: "the first picture comes back after another one went into the clip",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(0, "first");
+      await clip.pick(1, "new");
+      await clip.press();
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual([await clip.answers(), await clip.on((s) => [s.baseJobId, s.windows.map((w) => [w.picture?.src, w.edit, w.first]), s.save])], [[ok("export-1")], ["preview-2", [
+        ["/api/stocks/first.mp4", null, { state: "there", picture: { src: "/api/renders/one.mp4", still: false } }],
+        ["/api/stocks/new.mp4", null, { state: "there", picture: { src: "/api/renders/two.mp4", still: false } }],
+      ], "saved"]]);
+      await clip.on((s) => s.setPicture(1, { kind: "original" }));
+      await clip.wait(3_000);
+      assert.deepEqual([await clip.on((s) => [s.windows[1]!.picture?.src, s.windows[1]!.first.state, s.save]), (await clip.saves()).at(-1)!.windows],
+        [["/api/renders/two.mp4", "shown", "saved"], [{ index: 1, edit: { replacementKind: "original" } }]]);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual([(await clip.sees()).pictures, await clip.on((s) => s.windows[1]!.first.state), (await clip.sees()).save], [["first.mp4", "two.mp4"], "shown", "saved"]);
+      await clip.press();
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual([(await clip.answers()).at(-1), (await clip.sees()).pictures, (await clip.sees()).waits], [ok("export-2"), ["first.mp4", "two.mp4"], [false, false]]);
+    },
+  },
+  {
+    name: "an agent writes after the pictures were sent and before the page is opened again",
+    savePictures: true,
+    seed: savingSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "mine");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.on((_s, server) => { server.jobs["preview-2"]!.status = "failed"; });
+      await clip.reload();
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.elsewhere(agentDraft([storedPicture(1, "agent")]));
+      await clip.wait(MADE);
+      const [seen, stored] = [await clip.sees(), (await clip.stored())!];
+      assert.deepEqual([seen.pictures[1], stored.pictures], ["agent.mp4", { 1: "agent.mp4" }]);
+    },
+  },
+  {
+    name: "headline, logo and music over an agent's draft are the person's from then on",
+    savePictures: true,
+    seed: savingSeed({}, { pendingEdit: agentDraft([], { logoOverlay: LOGO, backgroundMusic: MUSIC("/music/agent.mp3") }) }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.headline.headline, s.logo?.assetId, s.music.value.track, s.agentChanges, s.save]),
+        ["ขมเพราะน้ำร้อนไป", "logo-1", "/music/agent.mp3", { windows: [], text: [{ startMs: 0, endMs: 2_400 }], other: ["headline", "look"] }, "saved"]);
+      await clip.on((s) => { s.setHeadline({ headline: "พาดหัวของฉัน" }); s.setLogo(null); s.setMusic({ track: "/music/mine.mp3" }); });
+      await clip.wait(3_000);
+      const seen = async () => { const { headline, logo, music, save } = await clip.sees(); return [headline, logo, music, save, await clip.on((s) => s.agentChanges?.other)]; };
+      const mine = ["พาดหัวของฉัน", null, "/music/mine.mp3", "saved", ["look"]];
+      assert.deepEqual(await seen(), mine);
+      // Nothing of the agent's was sent as if it were the person's.
+      assert.deepEqual((await clip.saves()).map(({ windows, overlays }) => [windows, Object.keys(overlays as Json).sort()]), [[[], ["backgroundMusic", "headlineHook", "logoOverlay"]]]);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await seen(), mine);
+      await clip.press();
+      await clip.wait(MADE);
+      const order = (await clip.orders("export"))[0]!;
+      assert.deepEqual([HEADLINE(order), (order.backgroundMusic as Json).track, "logoOverlay" in (order.subtitleOverlayConfig as Json)], ["พาดหัวของฉัน", "/music/mine.mp3", false]);
+      assert.deepEqual(await clip.answers(), [ok("export-1")]);
+      // The draft is gone with the file. What the person chose stays with the clip.
+      await clip.reload();
+      await clip.wait(4_000);
+      const { headline, logo, music } = await clip.sees();
+      assert.deepEqual([headline, logo, music], ["พาดหัวของฉัน", null, "/music/mine.mp3"]);
+    },
+  },
+  ...[false, true].map((both) => ({
+    name: `a headline is chosen here, then the page hears of an agent's draft ${both ? "with another one" : "that has the old one"}`,
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip: Clip) {
+      await clip.wait(4_000);
+      await clip.on((s) => s.setHeadline({ enabled: true, headline: "พาดหัวของฉัน" }));
+      await clip.wait(3_000);
+      await clip.elsewhere(agentDraft([storedPicture(0, "agent")], both ? {} : { agentChanges: { windows: [0], text: [], other: [] } }));
+      await clip.on((s) => s.reload());
+      await clip.wait(6_000);
+      const now = await clip.sees();
+      // Nobody can tell which of the two is newer. So the agent's stands, and the person is asked.
+      assert.deepEqual([now.headline, now.pictures, now.offered, now.save, (await clip.stored())!.headline], both
+        ? ["ขมเพราะน้ำร้อนไป", ["agent.mp4", "two.mp4"], true, "unsaved", "ขมเพราะน้ำร้อนไป"]
+        : ["พาดหัวของฉัน", ["agent.mp4", "two.mp4"], false, "saved", "พาดหัวของฉัน"]);
+      if (!both) return;
+      await clip.on((s) => s.restore!.restore());
+      await clip.wait(3_000);
+      const then = await clip.sees();
+      assert.deepEqual([then.headline, then.words[0], then.save, (await clip.stored())!.headline], ["พาดหัวของฉัน", AGENT_WORDS, "saved", "พาดหัวของฉัน"]);
+    },
+  })),
+  {
+    name: "back to before the agent: nothing of the agent's is written again",
+    savePictures: true,
+    seed: savingSeed({}, { pendingEdit: agentDraft([storedPicture(1, "agent")], { backgroundMusic: MUSIC("/music/agent.mp3"), logoOverlay: LOGO }) }, { headlineHook: { enabled: true, headline: "ของเดิม", subheadline: "", preset: "impact" } }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual((await clip.sees()).pictures, ["one.mp4", "agent.mp4"]);
+      await clip.on((s, server) => {
+        Object.assign(server.projects.clip!, { pendingEdit: null, revision: server.projects.clip!.revision + 1 });
+        s.reload();
+      });
+      await clip.wait(4_000);
+      const { pictures, words, headline, music, logo, save, offered } = await clip.sees();
+      assert.deepEqual([pictures, words[0], headline, music, logo, save, offered], [["one.mp4", "two.mp4"], FIRST, "ของเดิม", "/music/calm.mp3", null, "saved", false]);
+      assert.deepEqual([await clip.on((s) => [s.agentChanges, s.changes]), (await clip.saves()).length], [[null, 0], 0]);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      const [saved] = await clip.saves();
+      assert.deepEqual([(await clip.saves()).length, saved!.windows, saved!.overlays, (await clip.stored())!.words[0]], [1, undefined, undefined, FIRST]);
+    },
+  },
+  {
+    name: "an agent's file is still on its way: words are saved, it arrives, and another picture can be chosen",
+    savePictures: true,
+    seed: savingSeed({}, { pendingEdit: agentDraft([], { windowMedia: [{ index: 1, status: "pending" }] }) }),
+    async run(clip) {
+      await clip.wait(3_000);
+      await clip.words(1, "พักน้ำก่อน");
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.stored())!.words[1], (await clip.sees()).save], ["พักน้ำก่อน", "saved"]);
+      await clip.on((_s, server, edit: Json) => {
+        Object.assign(server.projects.clip!.pendingEdit!.draft, { windowEdits: [edit], windowMedia: [{ index: 1, status: "ready" }] });
+      }, { ...storedPicture(1, "import"), enabled: true });
+      await clip.wait(6_000);
+      assert.deepEqual([(await clip.sees()).pictures, (await clip.sees()).save], [["one.mp4", "import.mp4"], "saved"]);
+      // The picture of the clip has to be named, or the agent's file would stay.
+      await clip.on((s) => s.setPicture(1, { kind: "original" }));
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.sees()).pictures, (await clip.sees()).save, (await clip.saves()).at(-1)!.windows], [["one.mp4", "two.mp4"], "saved", [{ index: 1, edit: { enabled: true, replacementKind: "original" } }]]);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual([(await clip.sees()).pictures, await clip.on((s) => s.windows[1]!.first.state)], [["one.mp4", "two.mp4"], "shown"]);
+    },
+  },
+  {
+    name: "the first picture: there, gone, and not known",
+    seed: savingSeed({
+      filesGone: ["/api/renders/one.mp4"],
+      jobs: {
+        "preview-1": previewJob("preview-1", { config: FILMS }),
+        "preview-5": previewJob("preview-5", { config: { ...FILMS, bgVideos: FILMS.bgVideos.map((item, index) => ({ ...item, src: `/api/stocks/new-${index}.mp4` })) } }),
+      },
+    }, { activeJobId: "preview-5" }),
+    async run(clip) {
+      await clip.wait(4_000);
+      const first = (s: ClipSessionFromHook) => s.windows.map((w) => w.first);
+      assert.deepEqual(await clip.on(first), [{ state: "gone" }, { state: "there", picture: { src: "/api/renders/two.mp4", still: false } }]);
+      await clip.on((s) => { s.setPicture(0, { kind: "original" }); });
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.windows[0]!.picture?.src, s.windows[0]!.edit, s.changes]), ["/api/stocks/new-0.mp4", null, 0], "there is nothing to go back to");
+      await clip.on((s) => { s.setPicture(1, { kind: "original" }); });
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.windows[1]!.picture?.src, s.windows[1]!.first, s.changes]), ["/api/renders/two.mp4", { state: "shown" }, 1]);
     },
   },
   {
@@ -2044,7 +2476,7 @@ async function open(browser: Browser, address: string, seed: Seed, firstStep: st
 async function checkClipPage(browser: Browser, origin: string, { seed, run, savePictures }: ClipPageCheck) {
   const { context, page, errors } = await open(browser, `${origin}/clip-page${savePictures ? "?save-pictures" : ""}#clip`, seed, "open");
   try {
-    await run(new Clip(page));
+    await run(new Clip(page), savePictures === true);
     const { problems, toasts } = await page.evaluate(() => ({ problems: window.__clip.problems, toasts: window.__clip.toasts() }));
     assert.deepEqual([...problems, ...errors], [], "the page ran into problems");
     assert.deepEqual(toasts, [], "no toasts");
@@ -2143,7 +2575,9 @@ async function main() {
   });
   try {
     const only = process.argv.find((word) => word.startsWith("--clip="))?.slice(7);
-    const clipPages = CLIP_PAGE.filter(({ name }) => !only || name.includes(only));
+    const clipPages = CLIP_PAGE.flatMap((check) => (check.savePictures === undefined ? [false, true] : [check.savePictures]).map((savePictures) => (
+      { ...check, savePictures, name: `clip page${savePictures ? " that saves pictures" : ""}, ${check.name}` }
+    ))).filter(({ name }) => !only || name.includes(only));
     const [played, given, pages] = await Promise.all([
       Promise.allSettled(only ? [] : SCENARIOS.map((scenario) => play(browser, origin, scenario))),
       Promise.allSettled(only ? [] : GIVEN.map((page) => checkGiven(browser, origin, page))),
@@ -2172,8 +2606,8 @@ async function main() {
     });
     pages.forEach((result, index) => {
       const { name } = clipPages[index]!;
-      if (result.status === "rejected") say(new Error(`clip page, ${name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`));
-      else console.log(`ok: clip page, ${name}`);
+      if (result.status === "rejected") say(new Error(`${name}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`));
+      else console.log(`ok: ${name}`);
     });
     if (RECORD && !only && !failed) writeFileSync(FIXTURE, write(recordings));
   } finally {

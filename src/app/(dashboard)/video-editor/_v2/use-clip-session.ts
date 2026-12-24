@@ -360,7 +360,8 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   const editWaits = editor.hasUnsavedSubtitleEdits;
   const saves = [draft.subtitleSaveStatus, p.saveStatus];
   const save: ClipSaveState = saves.includes("error") || p.recovery.status === "conflict" || (!savePictures && !picturesAreSaved)
-    || (editWaits && (puttingPicturesIn || draft.subtitleSaveOff))
+    // What the banner offers is in this browser only, until the person has said what to do with it.
+    || (editWaits && (puttingPicturesIn || draft.subtitleSaveOff)) || editor.restorableSubtitleDraft !== null
     ? "unsaved" : editWaits || saves.includes("saving") ? "saving" : "saved";
 
   // ── What the person does ──
