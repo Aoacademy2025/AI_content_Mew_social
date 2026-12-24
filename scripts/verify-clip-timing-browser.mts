@@ -259,8 +259,8 @@ state("the presenter's stretches have no picture, and joints stand only where tw
   assert.equal(await count(page, JOINT), 1, "no joint across the gap");
 });
 
-state("a clip without pictures of its own has no strip to pull", "ownUpload", async ({ page }) => {
-  await openStrip(page);
+state("a clip without pictures of its own has no strip to pull, and no button that opens nothing", "ownUpload", async ({ page }) => {
+  assert.equal(await count(page, "[aria-controls=ed-timing]"), 0);
   assert.equal(await count(page, ".tm, .tm-piece, .tm-joint"), 0);
 });
 

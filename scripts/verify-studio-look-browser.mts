@@ -13,6 +13,7 @@ import path from "node:path";
 import { build } from "esbuild";
 import puppeteer, { type Page } from "puppeteer";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
+import { DEFAULT_V2_SUB } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { eventReader } from "./studio-events.mts";
 
 const shots = process.env.STUDIO_LOOK_SHOTS;
@@ -83,7 +84,7 @@ const ask = {
 const notes = [{ id: "note-1", type: "VIDEO_COMPLETED", title: "ทดสอบ", body: "ทดสอบ", read: false, createdAt: inDays(-1) }];
 /** What the server knows about the clips of one browser, and what that browser asked. */
 type Clip = { jobId: string; projectId: string | null; title: string; at: string };
-type Project = { activeJobId: string | null; pendingEdit: { draft: { webOnly?: true } } | null };
+type Project = { id?: string; draftRevision?: number; activeJobId: string | null; pendingEdit: { draft: { webOnly?: true } } | null };
 type World = {
   me: Record<string, unknown>; making: Clip[]; ready: Clip[]; failed: Clip[]; status: number;
   /** When each question about the clips came, and which projects were marked as opened. */
@@ -95,7 +96,7 @@ type World = {
   /** The sign-in has run out: 401, until the question comes with a new token. */
   runOut: boolean;
   /** For the gate: what the projects and jobs are, which were read, and how often the editor was mounted. */
-  projects: Record<string, Project>; jobs: Record<string, { type: string; status: string }>; reads: string[]; mounted: number;
+  projects: Record<string, Project>; jobs: Record<string, { id?: string; type: string; status: string; output?: object }>; reads: string[]; mounted: number;
   /** Real milliseconds until a project is read, and whether reading it fails. */
   gateSlow: number; broken: boolean;
 };
@@ -1035,6 +1036,21 @@ try {
   const finished = { projects: { p1: { activeJobId: "job-1", pendingEdit: null } }, jobs: { "job-1": { type: "create", status: "done" } } };
   const withJob = (status: string, type = "create") => ({ projects: finished.projects, jobs: { "job-1": { type, status } } });
   const withDraft = (draft: { webOnly?: true }) => ({ projects: { p1: { activeJobId: "job-1", pendingEdit: { draft } } }, jobs: finished.jobs });
+  /** The edit page opens the clip itself: this one has a film, and a draft that can be read. */
+  const captions = [{ text: "แมวขี้เกียจ", startMs: 0, endMs: 2_000 }];
+  const FROM_AN_AGENT = {
+    projects: { p1: { id: "p1", draftRevision: 0, activeJobId: "job-1", pendingEdit: {
+      revision: 1, baseJobId: "job-1",
+      draft: { captions, originalCaptions: captions, cardLen: "short", subtitleConfig: DEFAULT_V2_SUB, captionOverrides: {} },
+    } } },
+    jobs: { "job-1": { id: "job-1", type: "create", status: "done", output: {
+      videoUrl: "/film.mp4",
+      preview: {
+        captions, words: [{ word: "แมวขี้เกียจ", startMs: 0, endMs: 2_000 }], fullText: "แมวขี้เกียจ",
+        audioDurationMs: 2_000, config: { durationInFrames: 60, bgVideos: [] },
+      },
+    } } },
+  };
   const EDITOR = "/video-editor?projectId=p1";
   /** At the real speed: the gate's three seconds are three seconds. */
   const at = (address: string, options: Parameters<typeof visit>[1] = {}) => visit(address, { fast: 1, bare: true, ...options });
@@ -1086,9 +1102,9 @@ try {
       await close();
     },
     "gate, an agent's changes wait: the edit page, on cream": async () => {
-      const { page, world, close } = await at(EDITOR, withDraft({}));
+      const { page, world, close } = await at(EDITOR, FROM_AN_AGENT);
       await arrivedAt(page, "/clip/p1/edit");
-      await clipPageShown(page, "edit");
+      await page.waitForSelector('[data-clip-page="edit"][data-clip-state="ready"]', { timeout: 8_000 });
       await poster(page);
       assert.deepEqual(await ground(page), ["rgb(255, 248, 238)", "คลิปของฉัน", 0]);
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".pk-dot") ?? document.body).backgroundColor), "rgb(255, 61, 31)", "the unread dot can be seen on cream");
