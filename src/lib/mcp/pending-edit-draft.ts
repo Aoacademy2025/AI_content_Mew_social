@@ -1067,8 +1067,7 @@ export async function pendingEditForWebResolved(userId: string, project: Paramet
   if (!view || !draft) return null;
   const rows = await prisma.videoJob.findMany({ where: { userId, id: { in: [draft.rootJobId, draft.baseJobId] } }, select: { id: true, outputJson: true, projectId: true } });
   const base = rows.find(r => r.id === draft.baseJobId);
-  // The creator's own words never depend on a render from long ago.
-  const root = rows.find(r => r.id === draft.rootJobId) ?? (draft.webOnly ? base : undefined);
+  const root = rows.find(r => r.id === draft.rootJobId);
   if (!root || !base || root.projectId !== base.projectId) return null;
   const baseOutput = parseVideoJobOutput(base.outputJson);
   const basePreview = baseOutput?.preview;
