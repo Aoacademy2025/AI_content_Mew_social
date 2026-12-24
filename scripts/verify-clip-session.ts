@@ -31,6 +31,8 @@ type Seed = {
   jobs: Record<string, Job>;
   /** The export comes back failed. */
   failExports?: boolean;
+  /** Saves of the subtitles fail for as long as this stands. */
+  failSaves?: boolean;
 };
 type Entry = { step: string } | { at: number; props: Json }
   | { at: number; method: string; path: string; body?: unknown; cache?: string; keepalive?: true };
@@ -260,6 +262,18 @@ const SCENARIOS: Scenario[] = [
       })],
     ],
   },
+  {
+    name: "a save that fails",
+    seed: { projects: { clip: project() }, jobs: { "preview-1": previewJob("preview-1") }, failSaves: true },
+    steps: [
+      ["open", 4_000],
+      ["change a word", 1_500, say(1, "พักน้ำสักครู่")],
+      ["the server is back, try again", 4_000, async (page) => {
+        await page.evaluate(() => { window.__clip.server.failSaves = false; });
+        await press("ลองใหม่")(page);
+      }],
+    ],
+  },
 ];
 
 // ── The page: our clock, our ids, our server ─────────────────────────────────────────────────────────────────────
@@ -372,6 +386,7 @@ function pretend(seed: Seed, firstStep: string) {
       const open = server.projects[projectId];
       if (!open) return [404, { error: "not_found" }];
       if (part && method === "PUT") {
+        if (server.failSaves) return [500, { error: "unknown" }];
         if (body.baseJobId !== open.activeJobId) return [409, { error: "base_changed" }];
         const live = open.pendingEdit?.baseJobId === open.activeJobId ? open.pendingEdit : null;
         if (open.pendingEdit && !live && !open.pendingEdit.draft.webOnly) return [409, { error: "draft_elsewhere" }];

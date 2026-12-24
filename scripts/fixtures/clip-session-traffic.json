@@ -282,5 +282,28 @@
     {"at":11280,"method":"GET","path":"/api/videos/usage","cache":"no-store"},
     {"at":11280,"method":"GET","path":"/api/credits/balance","cache":"no-store"},
     {"at":11280,"method":"GET","path":"/api/editor-projects/clip","cache":"no-store"}
+  ],
+  "a save that fails": [
+    {"step":"open"},
+    {"at":0,"method":"GET","path":"/api/videos/usage","cache":"no-store"},
+    {"at":0,"method":"GET","path":"/api/credits/balance","cache":"no-store"},
+    {"at":0,"method":"GET","path":"/api/user/me","cache":"no-store"},
+    {"at":0,"method":"GET","path":"/api/thai-loanwords"},
+    {"at":0,"method":"GET","path":"/api/music"},
+    {"at":0,"method":"GET","path":"/api/user/video-settings"},
+    {"at":0,"method":"GET","path":"/api/editor-projects/clip","cache":"no-store"},
+    {"at":0,"method":"GET","path":"/api/notifications"},
+    {"at":40,"method":"GET","path":"/api/editor-projects/clip","cache":"no-store"},
+    {"at":40,"method":"GET","path":"/api/videos/jobs/preview-1"},
+    {"at":80,"props":{"accountId":"account-1","projectId":"clip","narrativeSourceKind":"creator-script","logoOverlay":"(undefined)","onLogoOverlayChange":"(function)","initialSubtitleConfig":"(undefined)","brandLibraryAllowed":true,"layerVisibility":"(avatar subtitles)","onLayerVisibilityChange":"(function)","headlineHook":"(undefined)","onHeadlineHookChange":"(function)","backgroundMusic":"(undefined)","onBackgroundMusicChange":"(function)","logoEligible":true,"logoEntitlement":"eligible","logoEntitlementStalled":false,"logoEntitlementRetrying":false,"retryEntitlement":"(function)","projectSaveStatus":"idle","onRetryProjectSave":"(function)","canRunProjectOperation":"(function)","brollRegionPreference":"auto","projectStylePack":null,"initialTemplateId":null,"onTemplateSelect":"(function)","pendingEdit":null,"onReloadPendingEdit":"(function)","subtitleSave":"(close drop flush open openBase ownSaveAfter pageHide pause push resume retry retryLater wake)","autoExportOnReady":false,"onAutoExportTriggered":"(function)","job":"(contentPreflightId currentStep errorCode errorMessage errorProvider jobId jobType mediaState output phase progress projectId queuePosition sceneRerollCapability)","script":"กาแฟดริปแก้วนี้ขมไปไหม\nลองพักน้ำเดือดสามสิบวินาที\nแล้วค่อยเทช้าๆ","onExportJob":"(function)","onAdoptJob":"(function)","onNewProject":"(function)","onPreviewError":"(function)","internalAiTester":false,"sceneRerollEnabled":false,"sceneRerollUnavailableReason":"(undefined)","starterImageAllowance":null,"expiringGrant":null,"downloadFilename":"กาแฟดริป.mp4"}},
+    {"at":80,"method":"GET","path":"/api/videos/jobs/preview-1","cache":"no-store"},
+    {"at":80,"method":"GET","path":"/renders/voice.mp3"},
+    {"at":80,"method":"GET","path":"/api/user/editor-style-presets","cache":"no-store"},
+    {"at":80,"method":"POST","path":"/api/telemetry","body":{"sessionId":"00000000-0000-4000-8000-000000000001","name":"editor_broll_edit_viewed","category":"product","source":"client","path":"/video-editor","status":"info","properties":{"surface":"desktop","windowCount":2}},"keepalive":true},
+    {"step":"change a word"},
+    {"at":5000,"method":"PUT","path":"/api/editor-projects/clip/subtitle-draft","body":{"baseJobId":"preview-1","expectedRevision":null,"captions":[{"text":"กาแฟดริปแก้วนี้ขมไปไหม","startMs":0,"endMs":2400},{"text":"พักน้ำสักครู่","startMs":2400,"endMs":5200},{"text":"แล้วค่อยเทช้าๆ","startMs":5200,"endMs":8000}],"captionOverrides":{},"subtitleConfig":{"preset":"stroke","effect":"pop","fontFamily":"Kanit","bold":true,"fontWeight":900,"fontSize":80,"textColor":"#FFFFFF","accentColor":"#FFE500","shadow":true,"outline":false,"outlineSize":2,"verticalPos":82,"highlightKeywords":true,"statCards":true,"sfxMode":"subtle"},"cardLen":"sentence","tailHoldMs":0}},
+    {"step":"the server is back, try again"},
+    {"at":5500,"method":"PUT","path":"/api/editor-projects/clip/subtitle-draft","body":{"baseJobId":"preview-1","expectedRevision":null,"captions":[{"text":"กาแฟดริปแก้วนี้ขมไปไหม","startMs":0,"endMs":2400},{"text":"พักน้ำสักครู่","startMs":2400,"endMs":5200},{"text":"แล้วค่อยเทช้าๆ","startMs":5200,"endMs":8000}],"captionOverrides":{},"subtitleConfig":{"preset":"stroke","effect":"pop","fontFamily":"Kanit","bold":true,"fontWeight":900,"fontSize":80,"textColor":"#FFFFFF","accentColor":"#FFE500","shadow":true,"outline":false,"outlineSize":2,"verticalPos":82,"highlightKeywords":true,"statCards":true,"sfxMode":"subtle"},"cardLen":"sentence","tailHoldMs":0}},
+    {"at":5540,"props":{"pendingEdit":"(baseJobId draft revision)"}}
   ]
 }
