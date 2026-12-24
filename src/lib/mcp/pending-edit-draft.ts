@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { externalWindowStates, mediaWindows, type ExternalWindowState } from "@/lib/external-media";
 import { ownedDraftImports, validateExternalMediaExport } from "@/lib/external-media.server";
-import { resolvePendingWindowMedia, type PendingWindowMedia } from "@/lib/pending-broll-media";
+import { isPutAsideAiPicture, resolvePendingWindowMedia, type PendingWindowMedia } from "@/lib/pending-broll-media";
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import { prisma } from "@/lib/prisma";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
@@ -165,8 +165,9 @@ export type PendingEditLoadResult =
   | { ok: true; state: PendingEditState }
   | { ok: false; code: "project_not_found" | "source_not_exportable" };
 
+/** `takenBack`: the window whose change was asked to be undone, the person's switch with it. */
 export type PendingEditMutation =
-  | { ok: true; draft: PendingEditDraft }
+  | { ok: true; draft: PendingEditDraft; takenBack?: number }
   | { ok: false; code: string; message: string };
 
 export type PendingEditUpdateResult =
@@ -733,14 +734,11 @@ export async function savePendingEditDraft(
 /**
  * The agent tools know a window's picture, transition and fit. What the creator changed beside
  * those stays when a tool replaces or removes the entry: the window's time always, and its switch
- * unless the tool put another picture there or took back this very entry (`source: "original"`).
+ * unless the tool put another picture there or says that it took the window back (`takenBack`).
  */
-function keepWebWindowFields(before: PendingEditDraft, after: PendingEditDraft): PendingEditWindowEdit[] {
+function keepWebWindowFields(before: PendingEditDraft, after: PendingEditDraft, takenBack?: number): PendingEditWindowEdit[] {
   const edits = after.windowEdits.map((edit) => ({ ...edit }));
   const byIndex = new Map(edits.map((edit) => [edit.index, edit]));
-  const gone = before.windowEdits.filter((edit) => !byIndex.has(edit.index));
-  const onlyThatEntry = gone.length === 1 && edits.length === before.windowEdits.length - 1
-    && sameJson({ ...before, windowEdits: before.windowEdits.filter((edit) => edit !== gone[0]) }, after);
   for (const earlier of before.windowEdits) {
     const time = {
       ...(earlier.start !== undefined ? { start: earlier.start } : {}),
@@ -752,7 +750,7 @@ function keepWebWindowFields(before: PendingEditDraft, after: PendingEditDraft):
       continue;
     }
     const keepSwitch = earlier.replacementKind === STYLE_ONLY_REPLACEMENT_KIND && earlier.enabled !== undefined
-      && Boolean(earlier.transition || earlier.fit || !onlyThatEntry);
+      && earlier.index !== takenBack;
     if ((Object.keys(time).length === 0 && !keepSwitch) || edits.length >= MAX_BROLL_WINDOW_EDITS) continue;
     edits.push({ index: earlier.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...time, ...(keepSwitch ? { enabled: earlier.enabled } : {}) });
   }
@@ -778,7 +776,7 @@ export async function updatePendingEditDraft(
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
     const { webOnly, ...before } = state.draft;
     delete mutation.draft.webOnly;
-    mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft);
+    mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft, mutation.takenBack);
     const current = state.stored && !webOnly
       ? await agentChangesOf(userId, state.projectId, before, state.base)
       : NO_AGENT_CHANGES;
@@ -1123,18 +1121,33 @@ export async function rebaseWebPendingMedia(tx: Prisma.TransactionClient, input:
   const project = await tx.editorProject.findFirst({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, select: { pendingEditJson: true } });
   const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
   if (!draft || draft.baseJobId !== input.sourceJobId) throw new StaleWebApplyError();
-  const job = draft.windowEdits.some(e => e.importId && input.indices.includes(e.index))
+  const waits = (e: PendingEditWindowEdit) => Boolean(e.importId) || isPutAsideAiPicture(e);
+  const job = draft.windowEdits.some(e => waits(e) && input.indices.includes(e.index))
     ? await tx.videoJob.findFirst({ where: { id: input.jobId, userId: input.userId }, select: { inputJson: true } })
     : null;
   const applied = record(parseJson(job?.inputJson))?.windowEdits;
-  const windowEdits = draft.windowEdits.flatMap(e => {
+  const left = draft.windowEdits.flatMap(e => {
     if (!input.indices.includes(e.index)) return [e];
-    // Only the time or switch beside an import that is not there yet was applied: the file still waits.
+    // Only what stands beside a file that is not there (yet) was applied: the file itself was not used.
     const edit = Array.isArray(applied) ? applied.map(record).find(item => item?.index === e.index) : undefined;
-    if (!e.importId || !edit || edit.src !== undefined || (e.start ?? e.end ?? e.enabled) === undefined) return [];
+    if (!waits(e) || !edit || edit.src !== undefined) return [];
     const rest = { ...e };
     for (const field of ["start", "end", "transition", "fit"] as const) if (edit[field] !== undefined) delete rest[field];
+    // The switch as it was applied, so the file does not come up by itself when it is there.
+    if (edit.enabled === false) rest.enabled = false;
+    else if (edit.enabled === true) delete rest.enabled;
     return [rest];
+  });
+  // An AI picture is made for the render that this one replaces. One that was not put in now can never
+  // be: every later apply would fail after its render. Without its job the page is told instead.
+  const unused = left.flatMap(e => e.replacementKind === "ai" && e.imageJobId && e.src ? [e.src] : []);
+  const outdated = new Set((unused.length === 0 ? [] : await tx.sceneRerollDerivative.findMany({
+    where: { userId: input.userId, src: { in: unused }, status: "ready", sourceVideoJobId: { not: input.jobId } }, select: { src: true },
+  })).map(picture => picture.src));
+  const windowEdits = left.map(e => {
+    if (!e.src || !outdated.has(e.src)) return e;
+    const { imageJobId: _imageJobId, ...aside } = e;
+    return aside;
   });
   const next = { ...draft, baseJobId: input.jobId, windowEdits };
   if (input.transitionApplied) delete next.brollTransition;

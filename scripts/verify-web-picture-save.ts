@@ -161,7 +161,8 @@ async function main() {
     reply.status === status && same(reply.body, { error });
 
   // ── fixtures ──
-  for (const id of ["owner", "stranger"]) {
+  // "rival": as long as "owner", so a file name cannot be told apart by its length.
+  for (const id of ["owner", "stranger", "rival"]) {
     await prisma.user.create({ data: { id, name: id, email: `${id}@example.test`, plan: "PRO", minutesLimit: 80 } });
   }
   const owner = await prisma.user.findUniqueOrThrow({ where: { id: "owner" } });
@@ -431,6 +432,8 @@ async function main() {
     const media: Array<[string, Json]> = [
       ["stock another person selected", { src: stockSrc("stranger", 1), replacementKind: "stock" }],
       ["stock without a kind that another person selected", { src: stockSrc("stranger", 1) }],
+      ["stock of a person whose id is as long", { src: stockSrc("rival", 1), replacementKind: "stock" }],
+      ["the same without a kind", { src: stockSrc("rival", 1) }],
       ["a stock name nobody's select makes", { src: "/api/stocks/stock-owner-window-other-1.mp4", replacementKind: "stock" }],
       ["any other file of the site", { src: "/api/renders/base-999.mp4" }],
       ["another person's upload", { src: foreign.resultSrc, replacementKind: "upload" }],
@@ -642,6 +645,49 @@ async function main() {
     await save(target.id, { windows: [{ index: 1, edit: { ...own, src: stockSrc("owner", 51) } }] });
     check("another picture takes its place", same((await open(target.id)).page!.draft.windowEdits, [{ index: 1, ...own, src: stockSrc("owner", 51) }]));
 
+    // What the agent set beside a file that is not there yet: the page is told, and nothing takes it away unasked.
+    const dressed = await clip();
+    const slow = await mediaImport({ status: "processing", source: "url" });
+    await tools.replaceBrollWindowTool(owner, { jobId: dressed.root.id, windowIndex: 1, uploadId: slow.id });
+    await tools.setBrollStyleTool(owner, { jobId: dressed.root.id, windowIndex: 1, transition: "cut", fit: "contain" } as never);
+    const set = (await stored(dressed.id))!.windowEdits[0]!;
+    const told = async () => (await open(dressed.id)).raw!.draft;
+    let view = await told();
+    check("the page is told the transition and fit beside a file that is on its way", same(view.windowEdits, [])
+      && same(view.windowMedia, [{ index: 1, status: "pending", beside: { transition: "cut", fit: "contain" } }]), view.windowMedia);
+    check("no answer to an agent changes by it", !JSON.stringify(await tools.getEditStateTool("owner", dressed.root.id)).includes("beside"));
+    const quiet = await save(dressed.id, { windows: [] });
+    const echoed = await save(dressed.id, { windows: [{ index: 1, edit: { transition: "cut", fit: "contain" } }] });
+    check("sent back as it was told: nothing to write", echoed.status === 200 && echoed.body.revision === quiet.body.revision, echoed);
+    const moved = [{ index: 1, edit: { end: 4.5 } }, { index: 2, edit: { start: 4.5 } }];
+    await save(dressed.id, { windows: moved });
+    check("a joint moved meanwhile keeps the transition and fit", same((await stored(dressed.id))!.windowEdits[0], { ...set, end: 4.5 }), (await stored(dressed.id))!.windowEdits);
+    await prisma.mediaImport.update({ where: { id: slow.id }, data: { status: "failed", errorCode: "fetch_failed" } });
+    view = await told();
+    check("a file that failed is told the same way", same(view.windowMedia.find((media) => media.index === 1), {
+      index: 1, status: "failed", error: "fetch_failed", beside: { transition: "cut", fit: "contain" }, edit: { index: 1, end: 4.5, transition: "cut", fit: "contain" },
+    }), view.windowMedia);
+    await save(dressed.id, { windows: [{ index: 1, edit: { end: 4.5, transition: "default" } }] });
+    check("one that is named is changed, the other stays", same((await stored(dressed.id))!.windowEdits.find((edit) => edit.index === 1), { ...set, end: 4.5, transition: "default" }), (await stored(dressed.id))!.windowEdits);
+    await finishImport(slow.id);
+    const there = (await open(dressed.id)).page!.draft.windowEdits!.find((edit) => edit.index === 1)!;
+    const { index: _at, transition: _transition, fit: _fit, ...bareEdit } = there;
+    await save(dressed.id, { windows: [{ index: 1, edit: bareEdit }] });
+    check("once the file is there, leaving them out takes them away", there.fit === "contain"
+      && same((await stored(dressed.id))!.windowEdits.find((edit) => edit.index === 1), { index: 1, src: null, importId: slow.id, replacementKind: "upload", end: 4.5 }), (await stored(dressed.id))!.windowEdits);
+
+    // An apply without the file never uses the file up, whatever stood beside it.
+    const unnamed = await clip();
+    const later = await mediaImport({ status: "processing", source: "url" });
+    await tools.replaceBrollWindowTool(owner, { jobId: unnamed.root.id, windowIndex: 1, uploadId: later.id });
+    await run(await startWebApply(unnamed.id, [{ index: 1, transition: "cut", enabled: false }]));
+    check("a style and a switch applied beside a waiting file: it still waits, and stays switched off", same((await stored(unnamed.id))!.windowEdits,
+      [{ index: 1, src: null, importId: later.id, replacementKind: "upload", enabled: false }]), (await stored(unnamed.id))!.windowEdits);
+    await finishImport(later.id);
+    await run(await startWebApply(unnamed.id));
+    check("then the file is put in, switched off as the person left it", (await presentWindows(unnamed.id))[1]?.src === `/api/stocks/broll-import-${later.id}.mp4`
+      && (await presentWindows(unnamed.id))[1]?.brollEnabled === false && same((await stored(unnamed.id))!.windowEdits, []), await presentWindows(unnamed.id));
+
     // An agent's tools do not know time and visibility: they must not lose them.
     const kept = await clip();
     await save(kept.id, { windows: [{ index: 1, edit: { ...own, end: 4.5 } }, { index: 2, edit: { start: 4.5, enabled: false } }] });
@@ -656,6 +702,23 @@ async function main() {
     edits = (await open(kept.id)).page!.draft.windowEdits!;
     check("an agent's \"original\" takes picture and switch back, not the joint",
       same([...edits].sort((left, right) => left.index - right.index), [{ index: 1, end: 4.5 }, { index: 2, start: 4.5, transition: "cut" }]), edits);
+
+    // "Make all pictures fill the frame" where they do already: a window the person switched off stays off.
+    const calls: Array<[string, (jobId: string) => Promise<unknown>]> = [
+      ["fit", (jobId) => tools.setBrollStyleTool(owner, { jobId, windowIndex: 2, fit: "cover" } as never)],
+      ["transition", (jobId) => tools.setBrollStyleTool(owner, { jobId, windowIndex: 2, transition: "default" } as never)],
+      ["fit, by the tool for many changes", (jobId) => tools.batchEditVideoTool(owner, { jobId, brollWindowIndex: 2, brollFit: "cover" } as never)],
+    ];
+    for (const [name, style] of calls) {
+      const off = await clip();
+      await save(off.id, { windows: [{ index: 2, edit: { enabled: false } }] });
+      const answer = await style(off.root.id) as Json;
+      const now = (await open(off.id)).raw!.draft;
+      check(`an agent's ${name} that was so already leaves the window switched off, and is no change`, answer.ok === true
+        && same(now.windowEdits, [{ index: 2, enabled: false }]) && same((now.agentChanges as Json).windows, []), { answer, now: now.windowEdits });
+      await tools.replaceBrollWindowTool(owner, { jobId: off.root.id, windowIndex: 2, source: "original" });
+      check("only \"original\" takes the switch back", same((await stored(off.id))!.windowEdits, []), (await stored(off.id))!.windowEdits);
+    }
 
     // Headline, music and logo: the person's word is the last one, in the draft, the project and the file.
     await prisma.music.create({ data: { title: "A", filename: "sys-a.mp3", mood: "chill" } });
@@ -821,6 +884,39 @@ async function main() {
     const windows = await presentWindows(partly.id);
     check("then that one too", windows[1]?.src === one.edit.src && windows[2]?.brollEnabled === false && same((await stored(partly.id))!.windowEdits, []));
 
+    // An AI picture is made for one render of the clip. Left behind by an apply, it can never be put in.
+    const behind = await clip();
+    const made = await aiPicture(behind.root.id, 2);
+    const ai = { index: 2, edit: { ...made, clipDuration: 5, replacementKind: "ai", enabled: true, start: 4.5 } };
+    await save(behind.id, { windows: [{ ...one, index: 0 }, { index: 1, edit: { end: 4.5 } }, ai] });
+    await run(await startWebApply(behind.id, [{ ...one.edit, index: 0 }]));
+    const aside = { index: 2, status: "failed", error: "import_missing" };
+    const seen = (await open(behind.id)).raw!.draft;
+    check("an AI picture left behind is put aside: the page is told, the joint beside it can still be used",
+      same(seen.windowMedia.find((media) => media.index === 2), { ...aside, edit: { index: 2, start: 4.5 } })
+        && same(seen.windowEdits, [{ index: 1, end: 4.5 }, { index: 2, start: 4.5 }]), seen.windowMedia);
+    const jobs = () => prisma.videoJob.count({ where: { projectId: behind.id } });
+    const before = await jobs();
+    const told = (await agentExport(behind)).reply;
+    check("an agent's export names the window before anything is rendered", told.code === "import_failed" && told.windowIndex === 2 && await jobs() === before, told);
+    check("the picture itself is refused now", refused(await save(behind.id, { windows: [ai] }), 400, "invalid_window_media"));
+    await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
+    await run(await startWebApply(behind.id));
+    const through = await presentWindows(behind.id);
+    check("the rest is put in with the joint moved once more, and the page still says which picture is missing", through[1]?.end === 4.25 && through[2]?.src === FIRST_SRC[2] && through[3]?.brollEnabled === false
+      && same((await open(behind.id)).raw!.draft.windowMedia, [aside]), through);
+    await save(behind.id, { windows: [{ index: 2, edit: null }] });
+    check("taken back: nothing is left of it, and the agent's export goes out", same((await open(behind.id)).raw!.draft.windowMedia, []) && (await agentExport(behind)).burn !== null);
+    // Once it has been in a clip it is an ordinary file, and may wait for the next apply.
+    const ordinary = await clip();
+    const used = await aiPicture(ordinary.root.id, 1);
+    await save(ordinary.id, { windows: [{ index: 1, edit: { ...used, clipDuration: 5, replacementKind: "ai", enabled: true } }] });
+    await run(await startWebApply(ordinary.id));
+    await save(ordinary.id, { windows: [{ index: 3, edit: { ...used, clipDuration: 5, replacementKind: "ai", enabled: true } }, two] });
+    await run(await startWebApply(ordinary.id, [{ index: 2, enabled: false }]));
+    await run(await startWebApply(ordinary.id));
+    check("one that was in the clip already is not put aside", (await presentWindows(ordinary.id))[3]?.src === used.src, await presentWindows(ordinary.id));
+
     // Pictures already in the clip may go to another window (the old editor swaps two).
     const swap = await save(partly.id, { windows: [
       { index: 0, edit: { src: FIRST_SRC[3], clipDuration: 5, enabled: true } }, { index: 3, edit: { src: FIRST_SRC[0], clipDuration: 5, enabled: true } },
@@ -862,6 +958,20 @@ async function main() {
       same(unsure.body, { revision: 0, firstPictures: pictures.map((picture) => ({ ...picture, src: FIRST_SRC[picture.index] })) }), unsure);
     await save(target.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", 70), replacementKind: "stock", enabled: true } }] });
     await run(await startWebApply(target.id));
+    // The way back to the first render never leaves the person or the clip.
+    const present = (await row(target.id)).activeJobId!;
+    const neighbour = await clip();
+    const first = (userId: string, projectId: string, jobId: string) => draftLib.firstCreateJob(userId, projectId, jobId);
+    check("the first render is found from a later one", (await first("owner", target.id, present))?.id === target.root.id);
+    check("not for another person, not for another clip", await first("stranger", target.id, present) === null && await first("owner", neighbour.id, present) === null);
+    for (const [name, data] of [["another clip", { userId: "owner", projectId: neighbour.id }], ["another person", { userId: "stranger", projectId: target.id }]] as const) {
+      const elsewhere = await prisma.videoJob.create({ data: { ...data, type: "create", status: "done", inputJson: "{}", outputJson: previewOutput("/api/renders/elsewhere.mp4") } });
+      const pointing = await prisma.videoJob.create({
+        data: { userId: "owner", projectId: target.id, type: "create", status: "done", inputJson: JSON.stringify({ sourceJobId: elsewhere.id }), outputJson: previewOutput("/api/renders/pointing.mp4") },
+      });
+      check(`a render that names one of ${name} as its source leads nowhere`, await first("owner", target.id, pointing.id) === null);
+      await prisma.videoJob.deleteMany({ where: { id: { in: [elsewhere.id, pointing.id] } } });
+    }
     check("GET: after a swap was put in they are the same", same((await get()).body, { revision: 2, firstPictures: pictures }), await get());
     const special = await clip({
       preview: { avatarModel: "upload-cutaway" },
@@ -911,6 +1021,31 @@ async function main() {
     });
     check("while a render runs: 409 render_in_flight", refused(await remove({ expectedRevision: late.pendingEditRevision }), 409, "render_in_flight"));
     await prisma.videoJob.delete({ where: { id: inFlight.id } });
+    // The same, and a clip thrown away, between DELETE's own look and its write.
+    const projects = prisma.editorProject as unknown as { updateMany: (args: unknown) => Promise<{ count: number }> };
+    const write = projects.updateMany;
+    async function crossed(meanwhile: () => Promise<unknown>) {
+      let ran = false;
+      projects.updateMany = async (args) => {
+        if (!ran) { ran = true; await meanwhile(); }
+        return write.call(prisma.editorProject, args);
+      };
+      try {
+        const reply = await remove({ expectedRevision: late.pendingEditRevision });
+        const now = await row(target.id);
+        return { ran, reply, kept: now.pendingEditJson === late.pendingEditJson && now.pendingEditRevision === late.pendingEditRevision };
+      } finally {
+        projects.updateMany = write;
+      }
+    }
+    const rendering = await crossed(() => prisma.videoJob.create({
+      data: { id: "started-meanwhile", userId: "owner", projectId: target.id, type: "create", status: "queued", inputJson: "{}" },
+    }));
+    check("a render that starts meanwhile: 409, the draft it uses is still there", rendering.ran && refused(rendering.reply, 409, "stale_revision") && rendering.kept, rendering);
+    await prisma.videoJob.delete({ where: { id: "started-meanwhile" } });
+    const archived = await crossed(() => prisma.editorProject.update({ where: { id: target.id }, data: { status: "archived" } }));
+    check("a clip thrown away meanwhile: 409, nothing is changed", archived.ran && refused(archived.reply, 409, "stale_revision") && archived.kept, archived);
+    await prisma.editorProject.update({ where: { id: target.id }, data: { status: project.status } });
     const back = await remove({ expectedRevision: late.pendingEditRevision });
     check("DELETE: back to before the agent", same(back.body, { ok: true, revision: late.pendingEditRevision + 1 }), back);
     const after = await row(target.id);

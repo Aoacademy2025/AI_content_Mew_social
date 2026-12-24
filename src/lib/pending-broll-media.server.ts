@@ -15,6 +15,7 @@ import { isMotionBrollUri } from "@/lib/motion-broll-catalog";
 import {
   CLIP_PICTURE_REPLACEMENT_KIND,
   firstWindowPicture,
+  isPutAsideAiPicture,
   resolvePendingWindowMedia,
 } from "@/lib/pending-broll-media";
 import { prisma } from "@/lib/prisma";
@@ -145,10 +146,15 @@ export async function mergeSentWindows(input: {
     if (original) return firstPicture(index, edit);
     const stored = entries.get(index);
     const { src, replacementKind: kind } = edit;
-    // An agent's import has no file to send back while it runs: an edit without one never removes it.
-    if (stored?.importId && (!src || (src === shownNow.get(index)?.src && (kind ?? "upload") === "upload"))) {
+    // An agent's import has no file to send back while it runs, nor has a picture that was put aside:
+    // an edit without one never removes it, and leaves its transition and fit unless it names them.
+    if (stored && (stored.importId
+      ? !src || (src === shownNow.get(index)?.src && (kind ?? "upload") === "upload")
+      : !src && isPutAsideAiPicture(stored))) {
+      const { start: _start, end: _end, transition, fit, enabled: _enabled, ...file } = stored;
       return {
-        index, src: stored.src, importId: stored.importId, replacementKind: stored.replacementKind,
+        ...file,
+        ...(!src && transition ? { transition } : {}), ...(!src && fit ? { fit } : {}),
         ...beside(edit), ...(edit.enabled === false ? { enabled: false } : {}),
       };
     }

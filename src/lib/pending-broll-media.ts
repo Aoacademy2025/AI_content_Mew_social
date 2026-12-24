@@ -4,12 +4,22 @@ import { isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdF
 import type { PendingEditWindowEdit } from "./mcp/pending-edit-draft";
 import type { VideoJobPreviewData } from "./mcp/video-job";
 export type OwnedImportView = { status: string; errorCode: string | null; resultSrc: string | null; durationMs: number | null; purpose: string | null };
-/** `original`: the edit puts the clip's first picture back (the edit itself names no such kind). */
-export type PendingWindowMedia = { index: number; status: "ready" | "pending" | "failed"; error?: string; edit?: WindowEdit; original?: true };
+/**
+ * `original`: the edit puts the clip's first picture back (the edit itself names no such kind).
+ * `beside`: transition and fit saved beside a file that is not there (yet). Shown only: `edit` is what can be applied now.
+ */
+export type PendingWindowMedia = {
+  index: number; status: "ready" | "pending" | "failed"; error?: string; edit?: WindowEdit; original?: true;
+  beside?: Pick<WindowEdit, "transition" | "fit">;
+};
 
 /** A picture this clip already has in another window (two windows swapped on the web). Stored only;
  *  the resolved edit carries no kind for it. */
 export const CLIP_PICTURE_REPLACEMENT_KIND = "clip";
+
+/** An AI picture belongs to one render of the clip. Without its job it was put aside when another
+ *  render took that one's place: it can never be put in, and the page asks for another picture. */
+export const isPutAsideAiPicture = (edit: PendingEditWindowEdit) => edit.replacementKind === "ai" && !edit.imageJobId;
 
 const STOCK_FILE_RE = /^\/api\/stocks\/[\w.-]+\.mp4$/;
 const CLIP_FILE_RE = /^\/api\/(renders|stocks)\/[\w.-]+\.mp4$/;
@@ -47,19 +57,25 @@ export function firstWindowPicture(firstPreview: VideoJobPreviewData | null, ind
 export function resolvePendingWindowMedia(rootPreview: VideoJobPreviewData | null, edits: PendingEditWindowEdit[], imports: Map<string, OwnedImportView>): PendingWindowMedia[] {
   return edits.map(edit => {
     // Time, transition and fit stand beside every kind of picture.
-    const beside = {
+    const style = {
       ...(edit.transition ? { transition: edit.transition } : {}),
       ...(edit.fit ? { fit: edit.fit } : {}),
+    };
+    const beside = {
+      ...style,
       ...(edit.start !== undefined ? { start: edit.start } : {}),
       ...(edit.end !== undefined ? { end: edit.end } : {}),
     };
     const enabled = edit.enabled ?? true;
     const storedEnabled = edit.enabled === undefined ? {} : { enabled: edit.enabled };
-    if (edit.importId) {
-      // What the web changed beside a file that is not there (yet) can be used without it.
-      const without = edit.start !== undefined || edit.end !== undefined || edit.enabled !== undefined
+    // What the web changed beside a file that is not there (yet) can be used without it.
+    const without = {
+      ...(Object.keys(style).length > 0 ? { beside: style } : {}),
+      ...(edit.start !== undefined || edit.end !== undefined || edit.enabled !== undefined
         ? { edit: { index: edit.index, ...storedEnabled, ...beside } }
-        : {};
+        : {}),
+    };
+    if (edit.importId) {
       const row = imports.get(edit.importId);
       if (!row || !["broll_image", "broll_video"].includes(row.purpose ?? "") || row.status === "failed") return { index: edit.index, status: "failed", error: row?.errorCode ?? "import_missing", ...without };
       if (row.status !== "ready") return { index: edit.index, status: "pending", ...without };
@@ -94,7 +110,7 @@ export function resolvePendingWindowMedia(rootPreview: VideoJobPreviewData | nul
         || typeof edit.imageJobId !== "string"
         || !edit.imageJobId
       ) {
-        return { index: edit.index, status: "failed", error: "import_missing" };
+        return { index: edit.index, status: "failed", error: "import_missing", ...without };
       }
       return {
         index: edit.index,
