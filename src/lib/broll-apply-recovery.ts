@@ -16,6 +16,9 @@ export type PendingBrollApply = {
    *  same request, or the server refuses its key. "unsent" = nothing was submitted yet. Absent in
    *  journals written before this field existed. */
   expectedPendingRevision?: number | null | "unsent";
+  /** Clip pages: the person asked for the file. Once these pictures are in, the export follows,
+   *  also after a reload. */
+  thenMakeFile?: true;
 };
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -47,6 +50,7 @@ function parse(value: unknown, accountId: string, projectId: string): PendingBro
   const revision = value.expectedPendingRevision;
   if (revision !== undefined && revision !== null && revision !== "unsent"
     && !(Number.isSafeInteger(revision) && (revision as number) >= 0)) return null;
+  if (value.thenMakeFile !== undefined && value.thenMakeFile !== true) return null;
   const defaultOnly = value.brollTransition !== undefined;
   if (value.version !== 1 || value.accountId !== accountId
     || value.projectId !== projectId || typeof value.sourceJobId !== "string"
@@ -81,7 +85,9 @@ export function writePendingBrollApply(storage: StorageLike | null, operation: P
   } catch { return false; }
 }
 
-export function clearPendingBrollApply(storage: StorageLike | null, operation: PendingBrollApply): boolean {
+export function clearPendingBrollApply(
+  storage: StorageLike | null, operation: Pick<PendingBrollApply, "accountId" | "projectId">,
+): boolean {
   if (!storage) return false;
   try {
     storage.removeItem(brollApplyKey(operation.accountId, operation.projectId));

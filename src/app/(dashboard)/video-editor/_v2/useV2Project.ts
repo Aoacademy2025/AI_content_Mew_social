@@ -175,7 +175,7 @@ export type RecoveryCandidate = {
 export type EditorProjectRecoveryState =
   | { status: "none" }
   | { status: "loading" }
-  | { status: "load-error"; message: string }
+  | { status: "load-error"; message: string; notFound?: true }
   | {
       status: "conflict";
       local: RecoveryCandidate;
@@ -2155,6 +2155,7 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
             message: response?.status === 404
               ? "ไม่พบโปรเจกต์นี้ กรุณาตรวจสอบลิงก์หรือลองใหม่"
               : "โหลดโปรเจกต์ไม่สำเร็จ กรุณาลองใหม่",
+            ...(response?.status === 404 ? { notFound: true as const } : {}),
           });
           return;
         }

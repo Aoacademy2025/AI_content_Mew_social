@@ -37,6 +37,7 @@ import { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE } from "@/lib/heygen-avatar-engine";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
 import { restorePostExportEditorState } from "./export-edit-state";
 import type { BackgroundMusicEdit } from "@/lib/background-music";
+import type { ClipLatestFile } from "./clip-session-types";
 
 /**
  * Editor v2 background-render job (P4b) — submit → poll → done/failed + resume.
@@ -114,8 +115,9 @@ export type SubmitExportInput = {
    *  omitted when no draft was loaded. A mismatch on the server comes back as `staleRevision`. */
   expectedPendingRevision?: number;
   /** Asked once after a `stale_revision` refusal: the newer revision, when it is the page's own
-   *  save of exactly this text. The export then goes out once more with it. */
-  newerOwnRevision?: () => Promise<number | null>;
+   *  save of exactly this text. The export then goes out once more with it. "none" (clip pages):
+   *  the page's own export has cleared the draft, so it goes out once more without a revision. */
+  newerOwnRevision?: () => Promise<number | "none" | null>;
   /** EP5 U7: music changed in the Post phase — omitted = the base render's own audio. */
   backgroundMusic?: BackgroundMusicEdit;
 };
@@ -146,7 +148,40 @@ export type SubmitResult = {
    * reloads the draft and tells the user, rather than treating this as a generic failure.
    */
   staleRevision?: boolean;
+  /** Clip pages: the job that was accepted, and whether that file was there already. */
+  jobId?: string;
+  reused?: boolean;
+  /** Clip pages: the status a refusal came with. 0 = there was no answer. */
+  status?: number;
 };
+
+/** One answer of `GET /api/videos/jobs/:id`. */
+type JobAnswer = {
+  id: string; projectId?: string | null; contentPreflightId?: string | null; sceneRerollCapability?: SceneRerollCapability | null; type?: string | null; status: string; currentStep: string | null; progress: number;
+  queuePosition?: number | null;
+  errorMessage: string | null; errorCode?: string | null; errorProvider?: string | null; output?: ParsedVideoJobOutput | null; failedExportRecovery?: FailedEditorExportRecovery | null; mediaState?: ProjectMediaState | null;
+  idempotencyKey?: string | null; idempotencyFingerprint?: string | null;
+};
+
+const hasEnded = (status: string) => status === "done" || status === "failed" || status === "canceled";
+
+/** The export as a clip page shows it. Null when its file is no longer kept. */
+function latestFileOf(d: JobAnswer): ClipLatestFile | null {
+  if (d.status === "done" && (d.mediaState?.status === "expired" || d.mediaState?.status === "missing")) return null;
+  const output = d.status === "done" ? d.output : null;
+  const failed = d.status !== "done" && hasEnded(d.status);
+  return {
+    jobId: d.id,
+    state: failed ? "failed" : output ? "ready" : "making",
+    percent: !failed && !output && d.progress > 0 ? Math.min(100, Math.round(d.progress)) : null,
+    videoId: output?.videoId ?? null,
+    videoUrl: output?.videoUrl ?? null,
+    tiktokSoundVideoUrl: output?.tiktokSoundVideoUrl ?? null,
+    errorCode: failed ? d.errorCode ?? null : null,
+    message: failed ? d.errorMessage : null,
+    expiresAt: output && d.mediaState?.status === "available" ? d.mediaState.expiresAt : null,
+  };
+}
 
 function isHeygenProviderAction(value: unknown): value is HeygenProviderAction {
   return value === "open_heygen" || value === "switch_faceless";
@@ -210,7 +245,16 @@ function storedJobId(projectId: string | null | undefined): string | null {
   catch { return null; }
 }
 
-export function useV2Job(p: V2Project) {
+/**
+ * `clip` (clip pages): the base job stays the job of the page, also of a clip that was exported and
+ * after an export was sent from here. The export is only followed, as `latestFile`.
+ */
+export function useV2Job(p: V2Project, clip?: {
+  /** Reads the draft of the edit. The clip opens with it, not a moment before. Never changes, never throws. */
+  readDraft: () => Promise<unknown>;
+}) {
+  const forClip = clip !== undefined;
+  const readDraft = clip?.readDraft;
   const [job, setJob] = useState<V2JobState>(IDLE);
   const pollRef = useRef<ClientPoller | null>(null);
   const jobIdRef = useRef<string | null>(null);
@@ -220,6 +264,8 @@ export function useV2Job(p: V2Project) {
   const lastAppliedPollRequestRef = useRef(0);
   const previewMediaStateRef = useRef(p.previewMediaState);
   const submitAttemptRef = useRef<OwnedSubmitAttempt | null>(null);
+  /** Clip pages: the jobs this page has read or made. A project that names another one was changed elsewhere. */
+  const openedRef = useRef<{ reopened: number; jobs: Set<string> } | null>(null);
 
   useEffect(() => {
     previewMediaStateRef.current = p.previewMediaState;
@@ -231,12 +277,7 @@ export function useV2Job(p: V2Project) {
     pollRef.current = null;
   }, []);
 
-  const applyStatus = useCallback((d: {
-    id: string; projectId?: string | null; contentPreflightId?: string | null; sceneRerollCapability?: SceneRerollCapability | null; type?: string | null; status: string; currentStep: string | null; progress: number;
-    queuePosition?: number | null;
-    errorMessage: string | null; errorCode?: string | null; errorProvider?: string | null; output?: ParsedVideoJobOutput | null; failedExportRecovery?: FailedEditorExportRecovery | null; mediaState?: ProjectMediaState | null;
-    idempotencyKey?: string | null; idempotencyFingerprint?: string | null;
-  }) => {
+  const applyStatus = useCallback((d: JobAnswer) => {
     // done/failed ห้ามลบ jobId ที่จำไว้ — ไม่งั้นออกจากหน้าแล้วกลับมา งาน "หาย" ทั้งที่
     // วิดีโอ+ซับยังอยู่ (บั๊กที่ Mew เจอตอน QA 07-03). ลบเฉพาะตอนผู้ใช้สั่งเอง (reset:
     // เริ่มโปรเจกต์ใหม่ / กลับไปตั้งค่า) หรือ Burn เสร็จใน P6.
@@ -348,7 +389,7 @@ export function useV2Job(p: V2Project) {
   // Resume from the server project row first. localStorage is only a per-project fallback
   // for older/in-flight rows that predate activeJobId/activeExportJobId wiring.
   useEffect(() => {
-    if (!p.projectReady) return;
+    if (!p.projectReady || forClip) return;
     const serverJobId =
       (p.projectStatus === "exporting" || p.projectStatus === "exported")
         ? p.activeExportJobId
@@ -375,7 +416,7 @@ export function useV2Job(p: V2Project) {
       setJob(IDLE);
     }
     return stopPolling;
-  }, [p.projectReady, p.projectId, p.projectStatus, p.activeJobId, p.activeExportJobId, startPolling, stopPolling]);
+  }, [forClip, p.projectReady, p.projectId, p.projectStatus, p.activeJobId, p.activeExportJobId, startPolling, stopPolling]);
 
   /** ยิงงานจริง (previewMode ฝั่ง server) จาก project state ปัจจุบัน */
   const submit = useCallback(async (confirmedMeteredMinutes?: number): Promise<SubmitResult> => {
@@ -520,7 +561,7 @@ export function useV2Job(p: V2Project) {
 
   /** ส่งออกแบบ background job: worker เป็นเจ้าของ burn + save Gallery + project status */
   const submitExport = useCallback(async (input: SubmitExportInput): Promise<SubmitResult> => {
-    const existingAttempt = submitAttemptRef.current;
+    let existingAttempt = submitAttemptRef.current;
     if (existingAttempt?.kind !== undefined && existingAttempt.kind !== "export") {
       return { ok: false, message: "มีคำขอเรนเดอร์ก่อนหน้าที่ยังยืนยันผลไม่ได้ กรุณาลองเรนเดอร์ซ้ำ" };
     }
@@ -530,9 +571,8 @@ export function useV2Job(p: V2Project) {
     if (existingAttempt?.promise) return existingAttempt.promise;
     if (!p.canRunProjectOperation()) return { ok: false, message: PROJECT_OPERATION_BLOCKED_MESSAGE };
     if (!input.sourceJobId) return { ok: false, message: "ไม่พบวิดีโอต้นฉบับ" };
-    const idempotencyKey = existingAttempt?.idempotencyKey ?? createSubmitIdempotencyKey("export");
-    const exportBody = (expectedPendingRevision: number | undefined): Record<string, unknown> => ({
-      idempotencyKey,
+    const exportBody = (key: string, expectedPendingRevision: number | undefined): Record<string, unknown> => ({
+      idempotencyKey: key,
       mode: "export",
       sourceJobId: input.sourceJobId,
       subtitleOverlayConfig: input.subtitleOverlayConfig,
@@ -541,8 +581,17 @@ export function useV2Job(p: V2Project) {
       ...(typeof input.sceneCount === "number" ? { exportSceneCount: input.sceneCount } : {}),
       ...(typeof expectedPendingRevision === "number" ? { expectedPendingRevision } : {}),
       ...(input.backgroundMusic ? { backgroundMusic: input.backgroundMusic } : {}),
+      ...(forClip ? { reuseUnchanged: true } : {}),
     });
-    const body = existingAttempt?.body ?? exportBody(input.expectedPendingRevision);
+    // An open order is sent again as it was. A clip page does so only while it still says the same:
+    // with anything changed since, the old order would make a file without the change.
+    if (forClip && existingAttempt
+      && JSON.stringify(existingAttempt.body) !== JSON.stringify(exportBody(existingAttempt.idempotencyKey, input.expectedPendingRevision))
+    ) existingAttempt = null;
+    const idempotencyKey = existingAttempt?.idempotencyKey ?? createSubmitIdempotencyKey("export");
+    const body = existingAttempt?.body ?? exportBody(idempotencyKey, input.expectedPendingRevision);
+    // On a clip page the base stays on screen: the export is not the job of the page.
+    const setExportJob: typeof setJob = forClip ? () => {} : setJob;
     const attempt: OwnedSubmitAttempt = existingAttempt ?? {
       kind: "export",
       projectId: p.projectId ?? null,
@@ -557,7 +606,7 @@ export function useV2Job(p: V2Project) {
     };
     let ownedPromise!: Promise<SubmitResult>;
     ownedPromise = (async () => {
-      setJob((j) => ({ ...j, phase: "submitting", errorMessage: null, errorCode: null, errorProvider: null }));
+      setExportJob((j) => ({ ...j, phase: "submitting", errorMessage: null, errorCode: null, errorProvider: null }));
       let retryAmbiguous = true;
       try {
         attempt.idempotencyFingerprint ??= await attempt.fingerprintPromise;
@@ -574,10 +623,13 @@ export function useV2Job(p: V2Project) {
         if (!res.ok && apiErrorCode(d) === "stale_revision") {
           // Our own save may have been answered too late to be in this request.
           const revision = await input.newerOwnRevision?.();
-          if (typeof revision === "number") {
+          if (revision !== null && revision !== undefined) {
             // The refused request created nothing, so its key is still free. The body is that of
             // this call: a replayed older attempt would export older text.
-            attempt.body = exportBody(revision);
+            // A clip page may have got here with an order whose answer was lost and which did create
+            // the file, so its key may be taken: a new one.
+            if (forClip) attempt.idempotencyKey = createSubmitIdempotencyKey("export");
+            attempt.body = exportBody(attempt.idempotencyKey, revision === "none" ? undefined : revision);
             attempt.fingerprintPromise = fingerprintVideoJobRequest(operationForAttempt("export"), attempt.body);
             attempt.idempotencyFingerprint = await attempt.fingerprintPromise;
             lastPreviewJobIdRef.current = input.sourceJobId;
@@ -593,27 +645,30 @@ export function useV2Job(p: V2Project) {
             || res.status === 429
             || errorCode === "too_many_jobs"
             || errorCode === QUOTA_EXCEEDED_CODE;
-          setJob((j) => ({ ...j, phase: jobIdRef.current ? "done" : "idle" }));
-          const fallback = `ส่งออกไม่สำเร็จ (${res.status})`;
+          setExportJob((j) => ({ ...j, phase: jobIdRef.current ? "done" : "idle" }));
+          // A clip page has its own words for what it is not told.
+          const fallback = forClip ? "" : `ส่งออกไม่สำเร็จ (${res.status})`;
           return {
             ok: false,
             message: quota ? quotaExceededText(quota, fallback) : apiErrorMessage(d, fallback),
             ...(quota ? { quota } : {}),
             ...(errorCode === "stale_revision" ? { staleRevision: true } : {}),
+            ...(forClip ? { status: res.status } : {}),
           };
         }
         if (!responseMatchesAttempt(d, attempt, false)) {
-          setJob((j) => ({ ...j, phase: jobIdRef.current ? "done" : "idle" }));
+          setExportJob((j) => ({ ...j, phase: jobIdRef.current ? "done" : "idle" }));
           return { ok: false, message: "ยังยืนยันตัวตนของงานส่งออกไม่ได้ กรุณาลองคำขอเดิมอีกครั้ง" };
         }
         retryAmbiguous = false;
+        if (forClip) return { ok: true, jobId: d.jobId, reused: d.reused === true };
         try { browserStorage()?.setItem(storageKey(attempt.projectId), d.jobId); } catch {}
         setJob({ phase: "rendering", jobId: d.jobId, jobType: "export", projectId: attempt.projectId, currentStep: null, progress: 0, queuePosition: null, errorMessage: null, errorCode: null, errorProvider: null, output: null, mediaState: null });
         startPolling(d.jobId);
         return { ok: true };
       } catch {
-        setJob((j) => ({ ...j, phase: jobIdRef.current ? "done" : "idle" }));
-        return { ok: false, message: "เครือข่ายมีปัญหา — ลองใหม่อีกครั้ง" };
+        setExportJob((j) => ({ ...j, phase: jobIdRef.current ? "done" : "idle" }));
+        return { ok: false, message: "เครือข่ายมีปัญหา — ลองใหม่อีกครั้ง", ...(forClip ? { status: 0 } : {}) };
       } finally {
         if (submitAttemptRef.current === attempt) {
           if (retryAmbiguous) attempt.promise = null;
@@ -624,7 +679,7 @@ export function useV2Job(p: V2Project) {
     attempt.promise = ownedPromise;
     submitAttemptRef.current = attempt;
     return ownedPromise;
-  }, [p.canRunProjectOperation, p.projectId, startPolling]);
+  }, [forClip, p.canRunProjectOperation, p.projectId, startPolling]);
 
   /** ยกเลิก — สำเร็จเฉพาะงานที่ยังอยู่ในคิว (ยังไม่เริ่มทำ) */
   const cancel = useCallback(async (): Promise<{ ok: boolean; message?: string }> => {
@@ -666,8 +721,9 @@ export function useV2Job(p: V2Project) {
    *  reads job.jobId as sourceJobId). The caller already holds the finished output and swapped
    *  the video/config in place, so this stays phase "done" without re-polling and does NOT
    *  touch caption/subtitle state. projectId is unchanged (the new job inherited the source's). */
-  const adoptJob = useCallback((next: { id: string; projectId?: string | null; contentPreflightId?: string | null }) => {
+  const adoptJob = useCallback((next: { id: string; projectId?: string | null; contentPreflightId?: string | null; mediaState?: ProjectMediaState | null }) => {
     stopPolling();
+    openedRef.current?.jobs.add(next.id);
     jobIdRef.current = next.id;
     lastPreviewJobIdRef.current = next.id;
     try { browserStorage()?.setItem(storageKey(next.projectId ?? p.projectId), next.id); } catch {}
@@ -677,8 +733,9 @@ export function useV2Job(p: V2Project) {
       jobType: j.jobType ?? "create",
       projectId: next.projectId ?? j.projectId,
       contentPreflightId: next.contentPreflightId ?? j.contentPreflightId ?? null,
+      ...(forClip && next.mediaState ? { mediaState: next.mediaState } : {}),
     }));
-  }, [p.projectId, stopPolling]);
+  }, [forClip, p.projectId, stopPolling]);
 
   const resumeJob = useCallback((jobId: string) => {
     if (!jobId) return;
@@ -731,6 +788,152 @@ export function useV2Job(p: V2Project) {
       : current);
   }, [stopPolling]);
 
+  // ── Clip pages ─────────────────────────────────────────────────────────────
+
+  const [latestFile, setLatestFile] = useState<ClipLatestFile | null>(null);
+  /** `failed`: it could not be read. It is asked again until it can. */
+  const [clipRead, setClipRead] = useState<"loading" | "failed" | "read">("loading");
+  /** Goes up with every reading of the clip: whatever shows it starts from `job` again. */
+  const [opening, setOpening] = useState(0);
+  /** The export that ended last while this page followed it. */
+  const [endedFile, setEndedFile] = useState<{ jobId: string } | null>(null);
+  const [reopened, setReopened] = useState(0);
+  const openPollRef = useRef<ClientPoller | null>(null);
+  const filePollRef = useRef<ClientPoller | null>(null);
+  /** Who waits for the clip to be read again. */
+  const openWaitersRef = useRef<((opened: boolean) => void)[]>([]);
+  const settleOpening = useCallback((opened: boolean) => {
+    for (const settle of openWaitersRef.current.splice(0)) settle(opened);
+  }, []);
+
+  const follow = useCallback((ref: { current: ClientPoller | null }, step: (signal: AbortSignal) => Promise<boolean>) => {
+    ref.current?.stop();
+    const poller = createClientPoller({
+      task: async (signal) => { if (await step(signal)) poller.stop(); },
+      isActive: () => ref.current === poller,
+      isVisible: () => document.visibilityState === "visible",
+      nextDelayMs: ({ isVisible, failures }) => (failures >= 3 || !isVisible ? 30_000 : POLL_MS),
+    });
+    ref.current = poller;
+    poller.start();
+  }, []);
+
+  const readJob = useCallback(async (jobId: string, signal: AbortSignal): Promise<JobAnswer | null> => {
+    const res = await authenticatedFetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, { signal });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`video_job_poll_${res.status}`);
+    return await res.json() as JobAnswer;
+  }, []);
+
+  /** Follows an export by its id. The key it is stored under may be the server's own. */
+  const followFile = useCallback((jobId: string) => {
+    openedRef.current?.jobs.add(jobId);
+    setLatestFile((file) => (file?.jobId === jobId ? file : {
+      jobId, state: "making", percent: null, videoId: null, videoUrl: null, tiktokSoundVideoUrl: null, errorCode: null, message: null, expiresAt: null,
+    }));
+    follow(filePollRef, async (signal) => {
+      const d = await readJob(jobId, signal);
+      if (signal.aborted) return false;
+      setLatestFile(d && latestFileOf(d));
+      if (d && !hasEnded(d.status)) return false;
+      setEndedFile({ jobId });
+      return true;
+    });
+  }, [follow, readJob]);
+
+  const openClip = useCallback((activeJobId: string | null, exportJobId: string | null) => {
+    const draftRead = readDraft?.();
+    follow(openPollRef, async (signal) => {
+      try {
+        const [active, file] = await Promise.all([
+          activeJobId ? readJob(activeJobId, signal) : null, exportJobId ? readJob(exportJobId, signal) : null, draftRead,
+        ]);
+        const snapshot = file?.output?.editSnapshot ?? file?.failedExportRecovery?.editSnapshot;
+        const madeFrom = file?.output?.sourceJobId ?? file?.failedExportRecovery?.sourceJobId ?? null;
+        const base = activeJobId || !madeFrom ? active : await readJob(madeFrom, signal);
+        if (signal.aborted) return false;
+        // Still made, or failed: the page of a clip that is not there yet shows it.
+        if (base && base.status !== "done") {
+          settleOpening(false);
+          return hasEnded(base.status);
+        }
+        jobIdRef.current = base?.id ?? null;
+        if (base) {
+          openedRef.current?.jobs.add(base.id);
+          try { browserStorage()?.setItem(storageKey(p.projectId), base.id); } catch {}
+        }
+        // What was exported from this base is how the clip was left. After that only the draft is newer.
+        const left = base?.output && snapshot && (madeFrom ?? base.id) === base.id ? snapshot : null;
+        setJob(base ? {
+          ...IDLE, phase: "done", jobId: base.id, jobType: base.type ?? null, projectId: base.projectId ?? null,
+          contentPreflightId: base.contentPreflightId ?? null, sceneRerollCapability: base.sceneRerollCapability ?? null, progress: 100,
+          output: left ? { ...base.output!, videoUrl: left.videoUrl, preview: left.preview, editSnapshot: left } : base.output ?? null,
+          mediaState: mediaStateFromJobPoll(base.mediaState, previewMediaStateRef.current),
+        } : IDLE);
+        // A clip made without a stop in between is its own file.
+        const made = file ?? (base?.output?.videoId ? base : null);
+        setLatestFile(made && latestFileOf(made));
+        setClipRead("read");
+        setOpening((count) => count + 1);
+        if (file && !hasEnded(file.status)) followFile(file.id);
+        settleOpening(true);
+        return true;
+      } catch (error) {
+        if (!signal.aborted) {
+          setClipRead((read) => (read === "read" ? read : "failed"));
+          settleOpening(false);
+        }
+        throw error;
+      }
+    });
+  }, [follow, followFile, p.projectId, readDraft, readJob, settleOpening]);
+
+  useEffect(() => {
+    if (!forClip) return;
+    if (!p.projectReady) {
+      settleOpening(false);
+      return;
+    }
+    const before = openedRef.current;
+    const again = before?.reopened !== reopened;
+    const isNew = (jobId: string | null | undefined): jobId is string => Boolean(jobId) && !before?.jobs.has(jobId!);
+    const [newBase, newFile] = [isNew(p.activeJobId), isNew(p.activeExportJobId)];
+    if (!again && !newBase && !newFile) return;
+    openedRef.current = {
+      reopened, jobs: new Set([...(before?.jobs ?? []), p.activeJobId, p.activeExportJobId].filter((id): id is string => Boolean(id))),
+    };
+    if (again || newBase) openClip(p.activeJobId ?? null, p.activeExportJobId ?? null);
+    else followFile(p.activeExportJobId!);
+  }, [followFile, forClip, openClip, p.activeExportJobId, p.activeJobId, p.projectReady, reopened, settleOpening]);
+
+  useEffect(() => {
+    if (!forClip) return;
+    const polls = [openPollRef, filePollRef];
+    const wake = () => {
+      if (document.visibilityState === "visible") for (const poll of polls) poll.current?.wake();
+    };
+    window.addEventListener("focus", wake);
+    window.addEventListener("online", wake);
+    document.addEventListener("visibilitychange", wake);
+    return () => {
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("online", wake);
+      document.removeEventListener("visibilitychange", wake);
+      for (const poll of polls) poll.current?.stop();
+      openedRef.current = null;
+      settleOpening(false);
+    };
+  }, [forClip, settleOpening]);
+
+  /** Reads the clip again, with the jobs the project names now. False: it could not be read, and is tried on. */
+  const reopenClip = useCallback(() => new Promise<boolean>((settle) => {
+    openWaitersRef.current.push(settle);
+    setReopened((count) => count + 1);
+  }), []);
+
+  /** This page made that job itself: that the project names it is no reason to read the clip again. */
+  const knowJob = useCallback((jobId: string) => { openedRef.current?.jobs.add(jobId); }, []);
+
   return {
     job,
     submit,
@@ -742,5 +945,12 @@ export function useV2Job(p: V2Project) {
     resumeFailedExportPreview,
     resumeExportEditSnapshot,
     markPreviewMissing,
+    latestFile,
+    clipRead,
+    opening,
+    endedFile,
+    followFile,
+    reopenClip,
+    knowJob,
   };
 }
