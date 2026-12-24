@@ -232,6 +232,9 @@ console.log("voice samples");
       assert.ok(seconds >= VOICE_SECONDS[0] && seconds <= VOICE_SECONDS[1], `${file} is ${seconds.toFixed(2)} s long`);
     });
   }
+  check("no two voices have the same sample", () => {
+    assert.equal(new Set(files.map((file) => readFileSync(file).toString("base64"))).size, files.length);
+  });
   check(`all samples are equally loud, within ${VOICE_SPREAD} LU`, () => {
     const levels = files.map((file) => ({ name: path.basename(file), lufs: loudness(file) })).sort((a, b) => a.lufs - b.lufs);
     const [quietest, loudest] = [levels[0], levels[levels.length - 1]];

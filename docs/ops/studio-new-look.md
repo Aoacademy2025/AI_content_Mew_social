@@ -43,11 +43,49 @@ tried with a customer's account (team accounts skip the First-Clip Path and the 
 |---|---|
 | Top bar, phone bar, logo, menu words, profile menu | new |
 | Row under the top bar (สร้างคลิป, ตัดต่อแบบละเอียด, เขียนสคริปต์ and so on) | temporary, until each section has become one page |
-| Frame of Create (`/dashboard`) and the waiting page (`/making/…`) | new: the bar stands on red, no row under it, no trial strip, no product-update strip, no upgrade ask. The past-due strip stays |
-| Everything inside a page, including its violet | old, redrawn in steps 3 to 6 |
-| `/video-editor` | old, keeps its own full-screen bar |
+| Create (`/dashboard`) and the waiting page (`/making/…`) | new, inside and out: the bar stands on red, no row under it, no trial strip, no product-update strip, no upgrade ask. The past-due strip stays |
+| Lamp beside คลิปของฉัน, slip under the bar, words in the browser tab | new, on every page that has the menu |
+| Everything inside the other pages, including its violet | old, redrawn in steps 4 to 6 |
+| `/video-editor` | old, keeps its own full-screen bar, so no lamp and no slip there. New look only: a clip that is finished while its project is open counts as opened after 6 seconds |
 | `/admin` | old on purpose, not part of the redesign |
 | `/docs`, the home page, sign-in, the browser-tab icon | old, changed for everyone in step 7 |
+
+On the old look `/dashboard` is the page it always was, and `/making/…` sends the person on to the editor.
+
+## Known gaps
+
+- When the database is so busy that finishing a job is tried again for more than 5 seconds, that clip gets no
+  slip. It is still in คลิปของฉัน. The finishing job writes "last opened" itself, and only what is written more
+  than 5 seconds after the end counts as a person.
+- The slip and the lamp know the last 24 hours.
+
+## Counting (`/admin/insights`)
+
+The report itself is unchanged. What the new pages do to it:
+
+- **Editor sessions** counts every event whose name starts with `editor_`. Somebody who only looks at Create sends
+  `create_page_viewed` and is not counted. The first real touch sends `editor_create_engaged` and is.
+- **เปิดหน้าตัดต่อ** in the funnel counts `editor_opened`, which only `/video-editor` sends, and everyone who started a
+  job or finished a clip. People who touch Create and leave are missing there. That is accepted: never send
+  `editor_opened` from Create.
+- `editor_create_refused` counts what the server refused and what the page itself refuses (no script, a locked
+  example, no minutes left).
+- No event carries a script, topic, title, file name, address or id. `scripts/studio-events.mts` is the closed list
+  of names and values: a new event or a new value goes there too, or the browser checks fail.
+
+## Pictures and voices of Create
+
+They lie in `public/create/` and are made by `scripts/build-create-media.mjs` from clips that are kept outside
+the repo. Its header has every option.
+
+1. One example: put the new `<tileId>.mp4` in the folder of clean clips, and in the folder of clips with words (or
+   take the old one out of there). Then `node scripts/build-create-media.mjs --clean <folder> --words <folder> <tileId>`.
+2. One voice: `node scripts/build-create-media.mjs --voices <folder> <voiceId>`.
+3. Look at the two stills of the example, or listen to the voice. When the script says that one failed, run it
+   again for that one before changing anything else.
+4. `npm run verify:create-media`, then `git add -f public/create scripts/create-media-sources.json` (`.jpg` files are ignored by git).
+
+The words, look and voice of each example are in `src/lib/create-page.ts`. A clip whose example changed there has to be made anew.
 
 ## Where the code is
 
@@ -56,5 +94,9 @@ tried with a customer's account (team accounts skip the First-Clip Path and the 
 - `src/components/layout/poster/`: the frame. Colours are the `--pk-*` variables in `poster.css`.
 - `src/components/layout/dashboard-layout.tsx`: both looks share one tree, so a page never remounts
   when the look changes. Keep it that way: a remount in the middle of an edit loses work.
+- `src/components/create/`, `src/components/making/`: the two pages. `src/lib/use-active-clips.ts`: lamp and slip.
 - Checks: `npm run verify:studio-look` and `npm run verify:studio-look-browser`.
   `STUDIO_LOOK_SHOTS=<folder>` also saves a picture of each screen size.
+- Checks of the two pages: `verify:create-browser`, `verify:making-browser`, `verify:active-clips`, `verify:create-counting`,
+  `verify:create-media` and the others that `ci.yml` marks "redesign step 3". `CREATE_ONLY`, `MAKING_ONLY` and
+  `STUDIO_LOOK_ONLY` run the checks whose name fits a pattern.

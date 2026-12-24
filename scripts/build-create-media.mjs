@@ -228,5 +228,7 @@ await Promise.all(
 rmSync(work, { recursive: true, force: true });
 if (failed.length) {
   console.error(`Failed: ${failed.join(", ")}`);
+  // Its pictures may be new already while the record still names the old clips: an old clip with words would then pass for a right one.
+  console.error("Run the script again for these alone, before any other source clip changes.");
   process.exit(1);
 }

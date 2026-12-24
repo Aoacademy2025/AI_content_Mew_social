@@ -57,6 +57,12 @@
 - ✅ **Customer support bug batch closed (06-09)** — deployed `161e393` + deploy hardening `6ba829a`/`4430835`; closed all 7 open tickets from bunchar/sumawadee; `/updates` has published `v0.4.3`
 - ⏳ **Customer backlog: `kapokja@gmail.com`** — paid annual PRO customer; not a payment issue. Tomorrow continue root fixes for avatar half-body, stale render jobs, and customer-specific recovery/backfill. Full audit notes in [docs/HANDOFF-2026-06-08.md](docs/HANDOFF-2026-06-08.md)
 
+## 🎨 Redesign step 3: หน้าสร้างคลิปและหน้ารอคลิป (2026-12-24, ยังไม่ deploy)
+- หน้า Create ใหม่ที่ `/dashboard`, หน้ารอ `/making/…`, ไฟแดงข้างคลิปของฉัน และแถบบอกเมื่อคลิปเสร็จ
+- อยู่หลังสวิตช์ `STUDIO_NEW_LOOK` ทั้งหมด ลูกค้าบนหน้าตาเดิมไม่เห็นอะไรเปลี่ยน
+- แผน: `docs/plans/2026-12-23-create-and-wait-pages.md` · วิธีเปิด ปิด และดูแล: `docs/ops/studio-new-look.md`
+- เหลือ: deploy แล้วลองด้วยบัญชี free trial จริง (งานข้อ 12 ของแผน)
+
 ## 🗺️ Roadmap (ย่อ)
 1. **Phase 1:** ราคา/subscription/PromptPay + หน้าราคาใหม่ + Quick Wins (CRO) — ✅ เสร็จ
 2. **Phase 2:** claim page + ส่วนลดกลุ่ม + trial + เตือนต่ออายุ — ✅ trial+เตือนต่ออายุเสร็จ · ⏸️ claim page รอ center DB API
