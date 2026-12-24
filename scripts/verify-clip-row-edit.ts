@@ -222,6 +222,12 @@ const words: [string, () => void][] = [
     assertRight(late, change(late, 2, "ตอนจบ"), 2, "ตอนจบ");
     const covered = clipOf(pictures(0, 1_000, 2_000, 4_000), [card(0, 3_000, "aaaaaaaaaaaa")]);
     assertRight(covered, change(covered, 1, "bbb"), 1, "bbb");
+    // "extraordinarily" begins in the first picture and ends in the third: nothing is said in the second.
+    const long = clipOf(pictures(0, 1_500, 2_000, 4_000), [card(0, 4_000, "an extraordinarily good day")]);
+    assert.deepEqual(texts(long), ["an extraordinarily", "", "good day"]);
+    const between = change(long, 1, "yes");
+    assertRight(long, between, 1, "yes");
+    assert.deepEqual(cards(between), [["an extraordinarily", 0, 1_500, "#0"], ["yes", 1_500, 2_000, "#0"], ["good day", 2_000, 4_000, "#0"]]);
     const nothing: Clip = { ...clipOf(pictures(0, 2_000), []), durationMs: 2_000 };
     assertRight(nothing, change(nothing, 0, "คำแรก"), 0, "คำแรก");
   }],
@@ -436,7 +442,7 @@ const steps: [string, () => void | Promise<void>][] = [
     while (seen.length > 1) {
       seen.pop();
       assert.equal(page.history.canUndo, true);
-      const calls = page.saved.length;
+      const calls: number = page.saved.length;
       page.undo();
       assert.equal(page.saved.length, calls + 1, "a step back is saved like any change");
       const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -463,7 +469,7 @@ const steps: [string, () => void | Promise<void>][] = [
 
     page.act((edits) => edits.setHeadline({ headline: "ก" }));
     page.act((edits) => edits.setHeadline({ headline: "กา" }));
-    page.act((edits) => edits.setHeadline({ preset: "kinetic" }));
+    page.act((edits) => edits.setHeadline({ preset: "banner" }));
     page.undo();
     assert.equal(page.now.headline.headline, "กา");
     page.undo();

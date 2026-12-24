@@ -122,14 +122,13 @@ const inside = (time: ClipSpan, row: ClipSpan): ClipSpan => {
 /** The cards as they stand in the list now, with the cards of this row as they should be. */
 function wordsWith(
   { captions, overrides }: { captions: readonly V2Caption[]; overrides: V2CardOverrides },
-  rows: readonly ClipRow[],
   /** Old cards that change, each with what it gives now. */
   changed: ReadonlyMap<number, V2Caption[]>,
-  added?: { before: number; card: V2Caption },
+  added?: { place: number; card: V2Caption },
 ) {
   const next = { captions: [] as V2Caption[], overrides: {} as V2CardOverrides };
   for (let place = 0; place <= captions.length; place += 1) {
-    if (added?.before === place) next.captions.push(added.card);
+    if (added?.place === place) next.captions.push(added.card);
     if (place === captions.length) break;
     for (const card of changed.get(place) ?? [captions[place]]) {
       if (overrides[place]) next.overrides[next.captions.length] = overrides[place];
@@ -139,8 +138,8 @@ function wordsWith(
   return next;
 }
 
-/** A card cut where the rows meet, each part in the time of its own row. `own` is what stands in one of them now. */
-const cutAtRows = (card: V2Caption, rows: readonly ClipRow[], rowIndex: number, own?: Own | null): V2Caption[] =>
+/** A card cut where the rows meet, each part in the time of its row. `own` is what stands in `rowIndex` now. */
+const cutAtRows = (card: V2Caption, rows: readonly ClipRow[], rowIndex: number, own?: Own): V2Caption[] =>
   cardParts(card, rows).flatMap(({ span, text }) => {
     if (span !== rowIndex) return [{ ...card, text, ...inside(card, rows[span]) }];
     return own ? [{ ...card, text: own.text, startMs: own.startMs, endMs: own.endMs }] : [];
@@ -203,7 +202,7 @@ export const applyRowText: ApplyRowTextFn = ({ captions, overrides, rows, rowInd
     const own = cards.find((card) => card.from === from);
     if (!own || own.changed) changed.set(from, cutAtRows(captions[from], rows, rowIndex, own));
   }
-  return wordsWith({ captions, overrides }, rows, changed);
+  return wordsWith({ captions, overrides }, changed);
 };
 
 /** Words for a row in which nothing was said: one card in the time that is free there. */
@@ -211,14 +210,15 @@ function firstWords({ captions, overrides, rows, row, text }: {
   captions: V2Caption[]; overrides: V2CardOverrides; rows: readonly ClipRow[]; row: ClipRow; text: string;
 }) {
   const later = captions.findIndex((card) => cardParts(card, rows)[0].span > row.index);
-  const before = later < 0 ? captions.length : later;
-  const changed = new Map<number, V2Caption[]>();
-  let startMs = Math.max(row.startMs, captions[before - 1]?.endMs ?? 0);
-  const endMs = Math.min(row.endMs, captions[before]?.startMs ?? row.endMs);
-  // The last word of the row before runs over this one: it gives the time back.
-  if (startMs > row.startMs && endMs - startMs < MIN_CAPTION_CARD_MS) {
-    changed.set(before - 1, cutAtRows(captions[before - 1], rows, row.index));
-    startMs = row.startMs;
+  const place = later < 0 ? captions.length : later;
+  const before = captions[place - 1];
+  const free = Math.max(row.startMs, before?.endMs ?? 0);
+  const endMs = Math.max(row.startMs, Math.min(row.endMs, captions[place]?.startMs ?? row.endMs));
+  if (free === row.startMs || endMs - free >= MIN_CAPTION_CARD_MS) {
+    return wordsWith({ captions, overrides }, new Map(), { place, card: { text, startMs: free, endMs, tag: "body" } });
   }
-  return wordsWith({ captions, overrides }, rows, changed, { before, card: { text, startMs, endMs: Math.max(startMs, endMs), tag: "body" } });
+  // A long word of the card before is still on screen here. That card is cut, and these words stand between its parts.
+  const cut = cutAtRows(before, rows, row.index);
+  cut.splice(cut.filter((card) => card.startMs < row.startMs).length, 0, { ...before, text, startMs: row.startMs, endMs });
+  return wordsWith({ captions, overrides }, new Map([[place - 1, cut]]));
 }
