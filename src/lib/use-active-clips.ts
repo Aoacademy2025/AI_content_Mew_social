@@ -51,7 +51,7 @@ const inView = () => document.visibilityState === "visible";
 const hasToAsk = () => clips.making.length > 0 || unanswered || (standing !== null && clips.ready.some(({ jobId }) => jobId === standing));
 
 async function ask(signal: AbortSignal) {
-  wanted = false;
+  wanted = owed = false;
   askedAt = Date.now();
   unanswered = true;
   const response = await authenticatedFetch("/api/videos/jobs/active", { cache: "no-store", signal });

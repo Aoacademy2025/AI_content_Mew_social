@@ -3160,6 +3160,7 @@ async function finishedClipCountsAsOpened(): Promise<void> {
   old.clock.advance(60_000);
   await settle(old.runner);
   assert.deepEqual(patchBodies(old.fetchMock), [], "the old look sends nothing more than before");
+  assert.equal(old.storage.getItem("studio-opened-clips"), null, "and keeps nothing");
   old.runner.unmount();
 
   const harness = await open(true);
@@ -3213,6 +3214,7 @@ async function finishedClipCountsAsOpened(): Promise<void> {
   left.clock.advance(60_000);
   await settle(left.runner);
   assert.deepEqual(patchBodies(left.fetchMock), [], "left at once: nothing is sent");
+  assert.equal(left.storage.getItem("studio-opened-clips"), '["clip-1"]', "but this browser knows that the clip was seen");
 }
 
 export async function verifyRuntimeHookContract(): Promise<void> {

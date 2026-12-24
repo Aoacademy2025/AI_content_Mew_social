@@ -56,6 +56,8 @@ export function watchForFinishedClip(projectId: string, saved: () => Promise<voi
     if (!clip?.jobId || clip.projectId !== projectId || clip.type !== "create") return;
     const { jobId } = clip;
     if (timers.has(jobId) || seen.has(jobId) || currentStudioLook() !== "poster") return;
+    // This browser knows it now: no slip about it for a person who goes on at once.
+    rememberClipOpened(jobId);
     timers.set(jobId, window.setTimeout(() => {
       void saved().then(() => {
         if (stopped || seen.has(jobId) || currentStudioLook() !== "poster") return;
