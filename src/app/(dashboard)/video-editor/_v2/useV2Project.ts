@@ -519,7 +519,10 @@ export type V2OmniVoice = OmniVoiceInfo;
  *  seeds the exact same draft this hook does — same object, no second copy. */
 const DEFAULT_PROJECT = EDITOR_DEFAULT_DRAFT;
 
-export function useV2Project() {
+/** `projectId`: the project of this page, for a page that knows it. It counts like the id in the
+ *  address: another project is never opened in its place. Read when the page mounts, so another
+ *  id needs another mount. */
+export function useV2Project({ projectId: givenProjectId }: { projectId?: string } = {}) {
   const [accountId, setAccountId] = useState<string | null>(null);
   // Keep the first client render byte-compatible with SSR. Local/server drafts are
   // applied after mount in ensureServerProject(); reading localStorage here causes
@@ -2015,7 +2018,7 @@ export function useV2Project() {
       } catch {}
       const storedLocalDraft = loadDraft();
       const searchParams = new URLSearchParams(window.location.search);
-      const urlProjectId = searchParams.get("projectId");
+      const urlProjectId = givenProjectId || searchParams.get("projectId");
       if (searchParams.get("empty") === "1" && !urlProjectId) {
         accountDraftDefaultsAllowedRef.current = false;
         trustedResumeDraftRef.current = null;

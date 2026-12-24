@@ -6,6 +6,9 @@
  * order, and the time since the page opened. Between them stand the props the Shell hands to the page of the finished
  * clip, whenever one of them changes. Not recorded: what `<video>` and `<img>` load by themselves.
  *
+ * A page that is given the id of its clip must do what the editor does with the id in its address. That is not
+ * recorded but compared, one with the other.
+ *
  *   npx tsx scripts/verify-clip-session.ts            compare with scripts/fixtures/clip-session-traffic.json
  *   npx tsx scripts/verify-clip-session.ts --record   write that file again (only when the traffic is meant to change)
  */
@@ -33,6 +36,8 @@ type Seed = {
   failExports?: boolean;
   /** Saves of the subtitles fail for as long as this stands. */
   failSaves?: boolean;
+  /** The project this browser remembers. */
+  lastOpened?: string;
 };
 type Entry = { step: string } | { at: number; props: Json }
   | { at: number; method: string; path: string; body?: unknown; cache?: string; keepalive?: true };
@@ -155,6 +160,8 @@ const press = (text: string) => async (page: Page) => {
 type Scenario = {
   name: string;
   seed: Seed;
+  /** Default: the editor, with the id of the clip in the address. */
+  address?: string;
   phone?: boolean;
   /** What happens, and how long the page is left alone afterwards. The first one is the page that opens. */
   steps: Array<[name: string, wait: number, run?: (page: Page) => Promise<unknown>]>;
@@ -276,6 +283,23 @@ const SCENARIOS: Scenario[] = [
   },
 ];
 
+/** The clip a page is given or finds in its address, the one this browser had open before, and what then stands on the
+ *  page. */
+const NOT_THERE = "gone | ไม่พบโปรเจกต์นี้ กรุณาตรวจสอบลิงก์หรือลองใหม่";
+const GIVEN = [
+  { id: "clip", lastOpened: "other", sees: "clip | กาแฟดริป | ready" },
+  { id: "gone", lastOpened: "other", sees: NOT_THERE },
+  { id: "gone", lastOpened: "gone", sees: NOT_THERE },
+];
+const oneClipPage = (address: string, lastOpened: string): Scenario => ({
+  name: address, address,
+  seed: {
+    projects: { clip: project(), other: project({}, { id: "other", title: "ชาไทย" }) }, jobs: { "preview-1": previewJob("preview-1") },
+    lastOpened,
+  },
+  steps: [["open", 4_000]],
+});
+
 // ── The page: our clock, our ids, our server ─────────────────────────────────────────────────────────────────────
 
 /** Runs in the page before any script of it. */
@@ -372,6 +396,8 @@ function pretend(seed: Seed, firstStep: string) {
   window.__clip = clip;
   window.addEventListener("error", (event) => clip.problems.push(`error: ${event.message}`));
   window.addEventListener("unhandledrejection", (event) => clip.problems.push(`unhandled: ${String(event.reason)}`));
+
+  if (seed.lastOpened) localStorage.setItem("editor-v2-project-id", seed.lastOpened);
 
   // The server: as much of each route as the editor can tell from outside.
   let exports = 0;
@@ -527,9 +553,18 @@ const ENTRY = `
   import React from "react";
   import { createRoot } from "react-dom/client";
   import { EditorV2Shell } from ${JSON.stringify(join(V2, "EditorV2Shell.tsx"))};
+  import { useClipSession } from ${JSON.stringify(join(V2, "use-clip-session.ts"))};
   import { fingerprintVideoJobRequest } from ${JSON.stringify(join(ROOT, "src/lib/video-job-idempotency.ts"))};
   window.__clip.fingerprint = fingerprintVideoJobRequest;
-  createRoot(document.getElementById("root")).render(<EditorV2Shell />);
+  // A page of one clip: given the id behind the "#", or left to find it as the editor does.
+  function OneClip({ projectId }) {
+    const { project } = useClipSession({ projectId });
+    const state = project.recovery.status === "load-error" ? [project.recovery.message] : [project.projectTitle, project.projectInitialization];
+    return <p>{[project.projectId, ...state].join(" | ")}</p>;
+  }
+  createRoot(document.getElementById("root")).render(
+    location.pathname === "/clip" ? <OneClip projectId={location.hash.slice(1) || undefined} /> : <EditorV2Shell />,
+  );
 `;
 
 /** The real modules, watched: what the Shell hands to the page of the finished clip, and the editor on it. */
@@ -580,7 +615,7 @@ async function bundle(): Promise<string> {
 
 // ── Playing a scenario ───────────────────────────────────────────────────────────────────────────────────────────
 
-async function play(browser: Browser, origin: string, scenario: Scenario): Promise<Entry[]> {
+async function play(browser: Browser, origin: string, scenario: Scenario): Promise<{ traffic: Entry[]; screen: string }> {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   try {
@@ -590,7 +625,7 @@ async function play(browser: Browser, origin: string, scenario: Scenario): Promi
     await page.evaluateOnNewDocument(pretend, scenario.seed, scenario.steps[0]![0]);
     const errors: string[] = [];
     page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-    await page.goto(`${origin}/video-editor?projectId=clip`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${origin}${scenario.address ?? "/video-editor?projectId=clip"}`, { waitUntil: "domcontentloaded" });
     for (const [index, [name, wait, run]] of scenario.steps.entries()) {
       if (index > 0) await page.evaluate((step) => { window.__clip.traffic.push({ step }); }, name);
       try {
@@ -601,9 +636,11 @@ async function play(browser: Browser, origin: string, scenario: Scenario): Promi
         throw new Error(`${scenario.name}, "${name}": ${String(error)}\non screen: ${text}`, { cause: error });
       }
     }
-    const { traffic, problems } = await page.evaluate(() => ({ traffic: window.__clip.traffic, problems: window.__clip.problems }));
+    const { traffic, problems, screen } = await page.evaluate(() => ({
+      traffic: window.__clip.traffic, problems: window.__clip.problems, screen: document.body.innerText.trim(),
+    }));
     assert.deepEqual([...problems, ...errors], [], `${scenario.name}: the page ran into problems`);
-    return traffic;
+    return { traffic, screen };
   } finally {
     await context.close();
   }
@@ -628,6 +665,17 @@ function compare(name: string, now: Entry[], before: Entry[]) {
   }
 }
 
+async function checkGiven(browser: Browser, origin: string, { id, lastOpened, sees }: (typeof GIVEN)[number]) {
+  const [address, given] = await Promise.all([
+    play(browser, origin, oneClipPage(`/clip?projectId=${id}`, lastOpened)),
+    play(browser, origin, oneClipPage(`/clip?projectId=other#${id}`, lastOpened)),
+  ]);
+  assert.equal(address.screen, sees, `"${id}" in the address`);
+  assert.equal(given.screen, sees, `"${id}" given to the page`);
+  compare(`"${id}" given to the page, against "${id}" in the address`, given.traffic, address.traffic);
+  assert.deepEqual(given.traffic.filter((entry) => "path" in entry && /other|editor-projects($|\?)/.test(entry.path)), [], "never another clip");
+}
+
 async function main() {
   const script = await bundle();
   // Films never arrive and never fail, so no player says that the clip is gone.
@@ -649,7 +697,11 @@ async function main() {
   });
   let failed = 0;
   try {
-    const played = await Promise.allSettled(SCENARIOS.map((scenario) => play(browser, origin, scenario)));
+    const [played, given] = await Promise.all([
+      Promise.allSettled(SCENARIOS.map((scenario) => play(browser, origin, scenario))),
+      Promise.allSettled(GIVEN.map((page) => checkGiven(browser, origin, page))),
+    ]);
+    const say = (error: unknown) => { failed += 1; console.error(`FAILED: ${error instanceof Error ? error.message : String(error)}`); };
     const recordings: Record<string, Entry[]> = {};
     const before = RECORD ? {} : JSON.parse(readFileSync(FIXTURE, "utf8")) as Record<string, Entry[]>;
     if (!RECORD) assert.deepEqual(Object.keys(before), SCENARIOS.map(({ name }) => name), "the recording has these clips");
@@ -657,13 +709,18 @@ async function main() {
       const { name } = SCENARIOS[index]!;
       try {
         if (result.status === "rejected") throw result.reason;
-        recordings[name] = result.value;
-        if (!RECORD) compare(name, result.value, before[name]!);
-        console.log(`ok: ${name}, ${result.value.filter((entry) => "method" in entry).length} requests${RECORD ? "" : " as recorded"}`);
+        const { traffic } = result.value;
+        recordings[name] = traffic;
+        if (!RECORD) compare(name, traffic, before[name]!);
+        console.log(`ok: ${name}, ${traffic.filter((entry) => "method" in entry).length} requests${RECORD ? "" : " as recorded"}`);
       } catch (error) {
-        failed += 1;
-        console.error(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
+        say(error);
       }
+    });
+    given.forEach((result, index) => {
+      const { id, lastOpened } = GIVEN[index]!;
+      if (result.status === "rejected") say(result.reason);
+      else console.log(`ok: "${id}" given to a page is the same as "${id}" in the address, after "${lastOpened}" was open`);
     });
     if (RECORD && !failed) writeFileSync(FIXTURE, write(recordings));
   } finally {

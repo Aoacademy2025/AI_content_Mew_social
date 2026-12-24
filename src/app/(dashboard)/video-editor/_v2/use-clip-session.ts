@@ -9,8 +9,8 @@ import { useV2Project } from "./useV2Project";
  * One clip on screen: its project, its job, and the draft of its edit. Every page that shows a clip
  * gets them here, so all of them ask the server for the same things and save in the same way.
  */
-export function useClipSession() {
-  const p = useV2Project();
+export function useClipSession(options?: Parameters<typeof useV2Project>[0]) {
+  const p = useV2Project(options);
   // T8 (ADR 0064, G21): a standalone load of the project's Pending Edit Draft, scoped to the
   // job the Post phase currently opens. Kept independent of useV2Project's own bootstrap/autosave
   // state (see usePendingEditDraft's own comment for why).
