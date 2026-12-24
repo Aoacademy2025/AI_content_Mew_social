@@ -11,7 +11,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ClipRow, ClipSession, ClipWords } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import { applyRowText } from "@/lib/clip-row-edit";
 import { clipRows } from "@/lib/clip-rows";
-import type { ClipEdits, ClipStep, UseClipHistory } from "./clip-props";
+import type { ClipEdits, ClipHistory, ClipStep } from "./clip-props";
 
 const same = (one: unknown, two: unknown): boolean => {
   if (Object.is(one, two)) return true;
@@ -44,7 +44,10 @@ type Typing =
   | { in: "row"; rowIndex: number; before: ClipWords; rows: readonly ClipRow[] }
   | { in: "headline" };
 
-export const useClipHistory: UseClipHistory = (session) => {
+export function useClipHistory(session: ClipSession): ClipHistory & {
+  /** Everything has gone back to before the agent. A step from this visit could write the agent's values again. */
+  startAgain: () => void;
+} {
   const [steps, setSteps] = useState<readonly ClipStep[]>([]);
   /** The newest of everything, for a press that comes before the page is drawn again. */
   const visit = useRef({
@@ -74,7 +77,7 @@ export const useClipHistory: UseClipHistory = (session) => {
     setSteps(left);
   }, [session]);
 
-  const { edits, undo } = useMemo(() => {
+  const { edits, undo, startAgain } = useMemo(() => {
     const keep = (next: readonly ClipStep[], typing: Typing | null = null) => {
       Object.assign(visit.current, { steps: next, typing, ours: true });
       setSteps(next);
@@ -151,7 +154,7 @@ export const useClipHistory: UseClipHistory = (session) => {
       },
     };
 
-    return { edits: own, undo() {
+    return { edits: own, startAgain: () => keep([]), undo() {
       const { session: now, steps: held } = visit.current;
       const step = held[held.length - 1];
       if (!step || (ofPictures(step) && now.puttingPicturesIn)) return;
@@ -171,5 +174,5 @@ export const useClipHistory: UseClipHistory = (session) => {
   }, []);
 
   // While pictures are being put into the clip they cannot go back any more, and they are in it a moment later.
-  return { edits, undo, canUndo: steps.length > 0 && !(ofPictures(steps[steps.length - 1]) && session.puttingPicturesIn) };
-};
+  return { edits, undo, startAgain, canUndo: steps.length > 0 && !(ofPictures(steps[steps.length - 1]) && session.puttingPicturesIn) };
+}

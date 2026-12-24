@@ -14,6 +14,7 @@ import { GrantStrip } from "@/components/create/grant-strip";
 import { KitIcon, Lettering, type KitIconName } from "@/components/create/kit";
 import { useMedia } from "@/components/create/use-calm";
 import { anuphan } from "@/components/layout/poster/poster-font";
+import { moveBrollBoundary } from "@/lib/broll-timeline-boundary";
 import { cn } from "@/lib/utils";
 import { clipHref, detailEditorHref } from "./clip-href";
 import type { ClipTool, EditPageProps } from "./clip-props";
@@ -83,7 +84,12 @@ function ToClipPage({ projectId }: { projectId: string }) {
   return <EditOpening />;
 }
 
-export function EditPage(props: EditPageProps) {
+type Props = EditPageProps & {
+  /** The clip is as it was before the agent. Without it the session is only read again. */
+  onWentBack?: () => void;
+};
+
+export function EditPage(props: Props) {
   const { status, rows, projectId } = props.session;
   if (status === "file_only" || status === "gone" || status === "not_found" || (status === "load_failed" && !rows.length)) {
     return <ToClipPage projectId={projectId} />;
@@ -203,7 +209,7 @@ function shownTool<Props extends object>(name: ToolName, icon: KitIconName, labe
   return { name, icon, label, now: now(props), panel: () => <Panel {...props} /> };
 }
 
-function Editing({ session, history, file, surface, startMs, parts }: EditPageProps) {
+function Editing({ session, history, file, surface, startMs, parts, onWentBack = session.reload }: Props) {
   const { Player, Name, FileStatus, OfferStrip, PicturePicker, TimingStrip, AiChanges, AiTag, agentRows } = parts;
   const { projectId, status, rows, windows, durationMs, player, rights, agentChanges, draftRevision, baseJobId } = session;
   const { videoRef, previewVideoUrl, timeMs, playing } = player;
@@ -226,6 +232,8 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
   /** The line whose pictures are open. */
   const [picking, setPicking] = useState<number | null>(null);
   const [timing, setTiming] = useState(false);
+  /** `session.changes` when the clip turned out to be changed elsewhere. Said until the person changes something here. */
+  const [elsewhere, setElsewhere] = useState<number | null>(null);
   /** The words of a tool have the cursor. */
   const [toolWriting, setToolWriting] = useState(false);
 
@@ -464,8 +472,12 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
     <button type="button" className="ed-a2" onClick={() => void toDetails()}><span>ปรับแบบละเอียด</span></button>
   );
   const few = rows.length > 0 && rows.length < FEW;
-  const strip = timing && !phone;
+  /** An uploaded clip and a clip of one picture have none. */
+  const joints = useMemo(() => windows.some(({ index, endMs }) => moveBrollBoundary(windows, index, endMs) !== null), [windows]);
+  const strip = joints && timing && !phone;
   const writing = typing !== null;
+  /** The strip of the agent says it itself as long as it is there. */
+  const saidElsewhere = elsewhere === session.changes && !agentChanges;
 
   // ── Fitting ──────────────────────────────────────────────────────────────
 
@@ -536,7 +548,9 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
   }, [phone, tool, session.offline]);
 
   /** Phone: something new stands above the lines, so the list begins there. */
-  const notes = [session.restore, session.subtitleNote, session.expiringGrant, agentChanges, file.handedOver || null].filter((one) => one !== null).length;
+  const notes = [
+    session.restore, saidElsewhere || null, session.subtitleNote, session.expiringGrant, agentChanges, file.handedOver || null,
+  ].filter((one) => one !== null).length;
   const hadNotes = useRef(startMs === null || hasNotes ? 0 : notes);
   useLayoutEffect(() => {
     if (phone && notes > hadNotes.current && !writing) column.current?.scrollTo({ top: 0, behavior: "instant" });
@@ -616,12 +630,13 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
                   </div>
                 </section>
               )}
+              {saidElsewhere && <p className="ed-tip" role="alert"><b>คลิปนี้ถูกแก้จากที่อื่น</b> โหลดอันล่าสุดให้แล้ว</p>}
               {session.subtitleNote && <p className="ed-tip">{session.subtitleNote}</p>}
               {session.expiringGrant && <GrantStrip grant={session.expiringGrant} />}
               {agentChanges && draftRevision !== null && (
                 <AiChanges
                   projectId={projectId} draftRevision={draftRevision} changes={agentChanges} rowCount={marked.size}
-                  onWentBack={session.reload} onChangedElsewhere={session.reload}
+                  onWentBack={onWentBack} onChangedElsewhere={() => { setElsewhere(session.changes); session.reload(); }}
                 />
               )}
               {file.handedOver && <OfferStrip page="edit" />}
@@ -685,9 +700,11 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
           </div>
 
           <div className="ed-low">
-            <button type="button" className="ed-a2" aria-expanded={strip} aria-controls="ed-timing" onClick={() => setTiming(!timing)}>
-              <KitIcon name="time" /><span>ปรับจังหวะละเอียด</span><KitIcon name="chev" className="ch" />
-            </button>
+            {joints && (
+              <button type="button" className="ed-a2" aria-expanded={strip} aria-controls="ed-timing" onClick={() => setTiming(!timing)}>
+                <KitIcon name="time" /><span>ปรับจังหวะละเอียด</span><KitIcon name="chev" className="ch" />
+              </button>
+            )}
             {!phone && detail}
           </div>
 

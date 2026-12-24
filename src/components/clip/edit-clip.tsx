@@ -40,5 +40,8 @@ export function EditClip({ projectId }: { projectId: string }) {
   const surface = useMedia("(max-width: 760px)") ? "edit_mobile" : "edit_desktop";
   const file = useClipFile({ session, surface });
   const startMs = startMsOf(useSearchParams().get("t"));
-  return <EditPage session={session} history={history} file={file} surface={surface} startMs={startMs} parts={PARTS} />;
+  const wentBack = () => { history.startAgain(); session.reload(); };
+  return (
+    <EditPage session={session} history={history} file={file} surface={surface} startMs={startMs} parts={PARTS} onWentBack={wentBack} />
+  );
 }

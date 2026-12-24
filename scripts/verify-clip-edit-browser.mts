@@ -601,6 +601,30 @@ state("what an AI agent changed: its rows are marked, and the way back", "agentC
     assert.equal((await calls("reload")).length, turn);
   }
 });
+state("a way back that was refused: the page keeps saying that the clip was changed elsewhere, until something is changed here", "agentChangedRows", async ({ page, change, now }) => {
+  const note = () => page.$$eval(".ed-notes > .ed-tip", (all) => all.map((one) => one.textContent));
+  await press(page, "[data-agent] button:nth-of-type(2)");
+  assert.deepEqual(await note(), [], "the strip of the agent says it as long as it is there");
+  await change({ session: { agentChanges: null } });
+  assert.equal(await page.$("[data-agent]"), null);
+  assert.deepEqual(await note(), ["คลิปนี้ถูกแก้จากที่อื่น โหลดอันล่าสุดให้แล้ว"]);
+  assert.equal(await inView(page, ".ed-notes > .ed-tip"), "");
+  await change({ session: { changes: (await now()).session.changes + 1 } });
+  assert.deepEqual(await note(), []);
+}, { size: LOW_PHONE });
+state("no joint to move, no button for it: an uploaded clip", "ownUpload", async ({ page }) => {
+  assert.equal(await page.$("[aria-controls=ed-timing]"), null);
+});
+state("no joint to move, no button for it: one picture, or none that is long enough", "ready", async ({ page, change, now }) => {
+  const { windows } = (await now()).session;
+  assert.ok(await page.$("[aria-controls=ed-timing]"));
+  await press(page, "[aria-controls=ed-timing]");
+  await change({ session: { windows: windows.slice(0, 1) } });
+  assert.equal(await page.$("[aria-controls=ed-timing]"), null);
+  assert.equal(await page.$("#ed-timing"), null, "and no strip without its button");
+  await change({ session: { windows: windows.slice(0, 2).map((one, place) => ({ ...one, startMs: place * 900, endMs: (place + 1) * 900 })) } });
+  assert.equal(await page.$("[aria-controls=ed-timing]"), null);
+});
 
 // ── Notes, file, leaving ───────────────────────────────────────────────────
 

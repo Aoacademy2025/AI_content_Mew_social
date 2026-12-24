@@ -399,7 +399,7 @@ function visit(over: Partial<ClipSession> = {}) {
   };
   const render = () => { state = { ...state, ...next, ...setters, ...("logoFile" in over ? { logoFile: over.logoFile } : {}) }; next = {}; state = { ...state, rows: clipRows(state) }; };
   render();
-  const view = mount<ClipSession, ClipHistory>(useClipHistory, () => state);
+  const view = mount(useClipHistory, () => state);
   /** What the browser does: the page calls, then everything is drawn again. */
   const act = <T,>(run: (edits: ClipHistory["edits"]) => T): T => { const answer = run(view.result.edits); render(); view.render(); return answer; };
   return {
@@ -475,6 +475,18 @@ const steps: [string, () => void | Promise<void>][] = [
     assert.equal(page.now.headline.headline, "กา");
     page.undo();
     assert.deepEqual([page.now.headline.headline, page.history.canUndo], ["พาดหัว", false], "typing the headline too");
+
+    // Without words the headline is off. The first letter switches it on again, in the same typing.
+    page.act((edits) => edits.setHeadline({ headline: "" }));
+    page.act((edits) => edits.setHeadline({ headline: "ก", enabled: true }));
+    page.act((edits) => edits.setHeadline({ headline: "กา" }));
+    page.undo();
+    page.undo();
+    assert.deepEqual([page.now.headline.headline, page.now.headline.enabled, page.history.canUndo], ["พาดหัว", true, false]);
+    page.act((edits) => edits.setHeadline({ headline: "ก" }));
+    page.act((edits) => edits.setHeadline({ enabled: false }));
+    page.undo();
+    assert.deepEqual([page.now.headline.headline, page.now.headline.enabled], ["ก", true], "switched off by its own choice: a step of its own");
   }],
   ["while a row is typed its words are measured against how it was, not against the last letter", () => {
     const page = visit();
@@ -565,6 +577,19 @@ const steps: [string, () => void | Promise<void>][] = [
     page.type(2, "ของฉันอีกที");
     page.undo();
     assert.equal(page.row(2), "ของเอเจนต์", "back to the words of the agent, not behind them");
+  }],
+  ["back to before the agent: no step is left that could write its values again", () => {
+    const page = visit({ draftRevision: 5, agentChanges: { windows: [], text: [], other: ["look"] }, look: { ...sampleSession().look, preset: "agent" } });
+    page.type(0, "ของฉัน");
+    page.act((edits) => edits.setLook({ preset: "beast" }));
+    page.history.startAgain();
+    page.outside({ look: sampleSession().look, agentChanges: null, draftRevision: 6 });
+    assert.equal(page.history.canUndo, false);
+    page.undo();
+    assert.equal(page.now.look.preset, sampleSession().look.preset);
+    page.type(0, "ของฉันอีกที");
+    page.undo();
+    assert.deepEqual([page.row(0), page.history.canUndo], ["ของฉัน", false], "typing begins a new step");
   }],
   ["an agent writes while a row is being typed: the next letter starts from its words", () => {
     const page = visit();
