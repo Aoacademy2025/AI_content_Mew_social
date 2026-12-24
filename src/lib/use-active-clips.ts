@@ -9,13 +9,15 @@ import { useAuth } from "@clerk/nextjs";
 import { useEffect, useSyncExternalStore } from "react";
 import { forgetStarted } from "@/components/create/started-toast";
 import type { ActiveClip, ActiveClips } from "@/lib/active-clips";
+import { askedFiles } from "@/lib/asked-files";
 import { clearAuthSessionEnded } from "@/lib/auth-session-ended";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
 import { rememberClipTold, wasClipOpened, wasClipTold } from "@/lib/opened-clips";
 
-export type SlipKind = "ready" | "failed";
-export type Slip = ActiveClip & { kind: SlipKind };
+/** The last two tell about a file of a clip, not about the clip. */
+export type SlipKind = "ready" | "failed" | "file_ready" | "file_failed";
+export type Slip = Pick<ActiveClip, "jobId" | "projectId" | "title" | "at"> & { kind: SlipKind };
 
 const ASK_EVERY_MS = 15_000;
 /** After three questions without an answer it goes on, but slowly. */
@@ -23,7 +25,7 @@ const MOST_FAILURES = 3;
 const ASK_SLOWLY_MS = 60_000;
 /** A question that has no answer by then gets none. */
 const ANSWER_WITHIN_MS = 30_000;
-const NONE: ActiveClips = { making: [], ready: [], failed: [] };
+const NONE: ActiveClips = { making: [], ready: [], failed: [], files: [] };
 
 /** Whose clips these are. */
 let owner: string | null = null;
@@ -57,8 +59,16 @@ function subscribe(listener: () => void) {
 }
 
 const inView = () => document.visibilityState === "visible";
+/** The files of the answer that this browser asked for and has not handed over: the only ones it has a word about. */
+function awaited(files: ActiveClips["files"]): ActiveClips["files"] {
+  if (!files.length) return files;
+  const asked = new Set(askedFiles(owner).filter(({ state }) => state === "asked").map(({ jobId }) => jobId));
+  return files.filter(({ jobId }) => asked.has(jobId));
+}
+/** Something is on its way that the person will be told about: a clip, or a file that was asked for here. */
+const running = () => clips.making.length > 0 || awaited(clips.files).some(({ state }) => state === "making");
 /** A slip that hangs there has to go when the clip was opened on another device. */
-const hasToAsk = () => clips.making.length > 0 || unanswered || (standing !== null && clips.ready.some(({ jobId }) => jobId === standing));
+const hasToAsk = () => running() || unanswered || (standing !== null && clips.ready.some(({ jobId }) => jobId === standing));
 
 async function ask(signal: AbortSignal) {
   wanted = owed = false;
@@ -81,7 +91,7 @@ async function ask(signal: AbortSignal) {
   // Also when somebody else has signed in since.
   if (signal.aborted) return;
   unanswered = false;
-  clips = { making: answer?.making ?? [], ready: answer?.ready ?? [], failed: answer?.failed ?? [] };
+  clips = { making: answer?.making ?? [], ready: answer?.ready ?? [], failed: answer?.failed ?? [], files: answer?.files ?? [] };
   changed();
 }
 
@@ -126,7 +136,7 @@ function start(account: string): () => void {
     isVisible: inView,
     nextDelayMs: ({ isVisible, failures }) => {
       if (wanted) return 0;
-      if (!isVisible || (clips.making.length === 0 && !unanswered)) return null;
+      if (!isVisible || (!running() && !unanswered)) return null;
       return failures >= MOST_FAILURES ? ASK_SLOWLY_MS : ASK_EVERY_MS;
     },
   });
@@ -182,12 +192,17 @@ export function useClipEnded(then: () => void) {
 /**
  * The one slip for this page: the newest news that the person has not heard. Of the finished clips only the last one
  * is news: older ones wait in "คลิปของฉัน" and never come up behind it. Every failure is told, it stands nowhere else.
- * `here`: the clip whose waiting page is open, which needs no word about it.
+ * A file that was asked for here and is ready or failed is news too; a finished clip goes before it.
+ * `here`: the clip whose waiting page is open, `hereProject`: the one whose own page is. They need no word about it.
  */
-export function slipFor({ ready, failed }: ActiveClips, here: string | null): Slip | null {
-  const news = [...ready.slice(0, 1).map((clip) => ({ ...clip, kind: "ready" as const })), ...failed.map((clip) => ({ ...clip, kind: "failed" as const }))]
-    .sort((a, b) => b.at.localeCompare(a.at));
-  return news.find(({ jobId, kind }) => jobId !== here && !closed.has(jobId) && !(kind === "ready" && wasClipOpened(jobId)) && (mine.has(jobId) || !wasClipTold(jobId))) ?? null;
+export function slipFor({ ready, failed, files }: ActiveClips, here: string | null, hereProject: string | null = null): Slip | null {
+  const newest = (news: Slip[]) => news.sort((a, b) => b.at.localeCompare(a.at)).find(({ jobId, projectId, kind }) =>
+    jobId !== here && !(hereProject && projectId === hereProject) && !closed.has(jobId) && !(kind === "ready" && wasClipOpened(jobId))
+    && (mine.has(jobId) || !wasClipTold(jobId))) ?? null;
+  const clip = newest([...ready.slice(0, 1).map((one) => ({ ...one, kind: "ready" as const })), ...failed.map((one) => ({ ...one, kind: "failed" as const }))]);
+  if (clip?.kind === "ready") return clip;
+  const file = newest(awaited(files).flatMap(({ state, ...one }) => state === "making" ? [] : [{ ...one, kind: `file_${state}` as const }]));
+  return file && !(clip && clip.at >= file.at) ? file : clip;
 }
 
 /** The title of the tab. A clip that was finished before the present one started is old news there. */

@@ -94,9 +94,11 @@ export function PosterHeader() {
 
   // The waiting page says itself how its clip is doing, also in the title of the tab.
   const waitsFor = /^\/making\/([^/]+)/.exec(pathname)?.[1];
+  // The pages of a clip say themselves how its file is doing.
+  const onClip = /^\/clip\/([^/]+)/.exec(pathname)?.[1];
   const clips = useActiveClips();
   const making = clips.making.length > 0;
-  const slip = slipFor(clips, waitsFor ? decodeURIComponent(waitsFor) : null);
+  const slip = slipFor(clips, waitsFor ? decodeURIComponent(waitsFor) : null, onClip ? decodeURIComponent(onClip) : null);
   useTabTitle(waitsFor ? null : tabTitleFor(clips, slip));
 
   // On a phone the row scrolls sideways: bring the present page into view.

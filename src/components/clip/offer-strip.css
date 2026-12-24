@@ -1,0 +1,63 @@
+/*
+ * The yellow offer strip of the clip pages. The design is `.fo` of the approved set 1b. It looks at its own width: under
+ * 880 px (a phone, and the column of the finished clip) the boy stands left of two rows, else all is in one row.
+ * The popcorn and the shoes step out of the paper: leave room above it and below it.
+ */
+.of-box { container-type: inline-size; width: 100%; }
+
+.pk .of { --cp: polygon(0 3%, 99.6% 0, 100% 98%, .4% 100%); display: grid; grid-template-columns: 158px auto 1fr auto 52px; align-items: center; column-gap: 18px; min-height: 88px; color: var(--pk-ink); }
+.pk .of::before { background: repeating-conic-gradient(from 3deg at 78px 60%, #ffc400 0 9.8deg, #ffda52 10deg 19.8deg, #ffc400 20deg); }
+.of i { display: inline-block; font-style: inherit; }
+
+.of-boy { align-self: stretch; position: relative; grid-column: 1; grid-row: 1 / 3; }
+.of-boy svg { position: absolute; left: 8px; bottom: -9px; display: block; width: 150px; height: auto; overflow: visible; pointer-events: none; }
+
+.of .of-name { grid-column: 2; grid-row: 1 / 3; margin: 0; font-size: 20px; font-weight: 700; line-height: 1.4; }
+.of .of-name.pk-tt { --tilt: -2deg; font-size: 43px; line-height: 1.2; }
+.of-words { grid-column: 3; grid-row: 1 / 3; margin: 0; line-height: 1.45; }
+.of-words b { display: block; font-size: 20px; font-weight: 700; }
+.of-words span { display: block; font-size: 17px; font-weight: 600; }
+.of .pk-b2 { grid-column: 4; grid-row: 1 / 3; min-height: 48px; font-size: 17px; }
+.of-x { grid-column: 5; grid-row: 1 / 3; display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+.of-x .pk-ic { width: 17px; height: 17px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .of-boy .jump { transform-origin: 50% 90%; animation: of-jump 1.5s cubic-bezier(.35, 0, .65, 1) infinite alternate; }
+  .of-boy .kk { animation: of-pop 1.5s cubic-bezier(.35, 0, .65, 1) calc(var(--k) * -.23s) infinite alternate; }
+}
+@keyframes of-jump { from { transform: translateY(3px) rotate(-1.5deg); } to { transform: translateY(-6px) rotate(1.5deg); } }
+@keyframes of-pop { from { transform: translateY(5px); } to { transform: translateY(-7px); } }
+
+@container (max-width: 879px) {
+  .pk .of { grid-template-columns: 88px 1fr auto; grid-template-rows: auto auto; align-content: center; column-gap: 8px; min-height: 128px; padding: 10px 12px 12px 0; }
+  .of-boy { position: absolute; left: 0; bottom: 0; width: 0; height: 0; }
+  .of-boy svg { left: -18px; width: 122px; }
+  /* The close button stands in the upper right corner: the first row ends before it. */
+  .of .of-name { grid-column: 2 / 4; grid-row: 1; justify-self: start; padding-right: 36px; font-size: 19px; }
+  .of .of-name.pk-tt { margin-top: 5px; padding-right: 0; font-size: 34px; }
+  .of-words { grid-column: 2; grid-row: 2; padding-top: 4px; }
+  .of-words b { font-size: 18px; }
+  .of .pk-b2 { grid-column: 3; grid-row: 2; margin-top: 4px; padding: 0 10px; }
+  .of-x { position: absolute; top: 0; right: 2px; }
+}
+/* Narrow phones: a smaller boy, so the button stays whole. */
+@container (max-width: 345px) {
+  .pk .of { grid-template-columns: 62px 1fr auto; column-gap: 6px; padding-right: 9px; }
+  .of-boy svg { left: -15px; width: 88px; }
+  .of .of-name.pk-tt { font-size: 31px; }
+  .of .pk-b2 { padding: 0 8px; }
+  .of-words span { font-size: 16px; }
+}
+
+/*
+ * The edit page has the strip in a box that cuts what reaches out of it: there the boy stays on the paper, and the
+ * shadow of the paper has its room.
+ */
+.of-box[data-page="edit"] { padding: 0 0 8px 6px; }
+.of-box[data-page="edit"] .of-boy svg { left: 2px; bottom: 2px; width: 84px; }
+@container (min-width: 880px) {
+  .pk .of-box[data-page="edit"] .of { grid-template-columns: 90px auto 1fr auto 52px; min-height: 104px; }
+}
+@container (max-width: 345px) {
+  .of-box[data-page="edit"] .of-boy svg { width: 60px; }
+}
