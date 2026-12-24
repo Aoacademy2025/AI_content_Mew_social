@@ -1,6 +1,7 @@
 /* The waiting page, taken from the approved design (wait.html and w-press.css, set 1b). Places and sizes are the design's.
    1u = 1px on a screen of 1440 x 900. Sizes in the scene are in units of the stage, times --k. */
 .mk { --u: var(--pk-u); color-scheme: light; position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-red); }
+.mk, .mk * { scrollbar-color: var(--pk-ink) transparent; }
 .mk-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: making / size; scrollbar-width: none; }
 .mk-view::-webkit-scrollbar { display: none; }
 
@@ -141,6 +142,8 @@
      poster, over his hat. Nothing is printed there and the roller never goes there */
   .mk-plate { position: absolute; z-index: 1; left: calc((var(--px) + var(--pw) - 12) * var(--k)); top: calc(22 * var(--k)); max-width: calc(50vw + (var(--sw) / 2 - var(--px) - var(--pw) + 12) * var(--k) - 12px); margin: 0; padding: 3px 14px 5px calc(12 * var(--k) + 13px); rotate: -1.4deg; background: var(--pk-paper); font-size: 17px; font-weight: 700; line-height: 1.35; clip-path: polygon(0 0, 98.5% 4%, 100% 94%, 0 100%); text-wrap: balance; }
   .mk-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  /* a slip above takes the room of the second line: his hat would stand on it */
+  .pk-top:has(.pk-slip) ~ div .mk-name { -webkit-line-clamp: 1; }
   .mk-plate i { font-style: normal; }
   .mk-plate i[data-whole] { white-space: nowrap; }
   .mk-cap { display: none; }

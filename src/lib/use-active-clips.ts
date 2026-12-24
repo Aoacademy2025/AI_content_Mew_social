@@ -167,6 +167,18 @@ export function useActiveClips(): ActiveClips {
   return userId && userId === owner ? clips : NONE;
 }
 
+/** For a page that lists clips: `then` runs when one of them is not being made any more. It asks for nothing itself, the menu does. */
+export function useClipEnded(then: () => void) {
+  useEffect(() => {
+    let { making } = clips;
+    return subscribe(() => {
+      const ended = making.some(({ jobId }) => !clips.making.some((clip) => clip.jobId === jobId));
+      making = clips.making;
+      if (ended) then();
+    });
+  }, [then]);
+}
+
 /**
  * The one slip for this page: the newest news that the person has not heard. Of the finished clips only the last one
  * is news: older ones wait in "คลิปของฉัน" and never come up behind it. Every failure is told, it stands nowhere else.
