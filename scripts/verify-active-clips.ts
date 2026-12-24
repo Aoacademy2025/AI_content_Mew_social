@@ -131,7 +131,10 @@ async function main() {
     assert.equal(await revision(edited.projectId), 1);
     console.log("  ok  finished with the real end of a job: news, until a touch or a save; the touch leaves the draft alone");
 
+  }
+  {
     // The edge between the finishing job and a person.
+    const user = await makeAccount("paid");
     const edge = await makeClip(user, "ขอบเวลา");
     const end = ago(10 * MINUTE);
     await finishJob(edge.jobId, VIDEO, { now: end });
@@ -154,7 +157,10 @@ async function main() {
     await makeJob(user, twice, { status: "done", createdAt: ago(30 * MINUTE), finishedAt: ago(20 * MINUTE) });
     const second = await makeJob(user, twice, { status: "done", createdAt: ago(10 * MINUTE), finishedAt: ago(5 * MINUTE) });
     assert.deepEqual(ids((await clipsOf(user)).ready).slice(0, 2), [second, jobs[5]], "a project is one piece of news");
-    console.log("  ok  finished: the last day, five at most, one for a project, none without a project");
+    const { projectId } = await prisma.videoJob.findUniqueOrThrow({ where: { id: jobs[4] } });
+    await save(user, projectId!, { touchLastOpened: true });
+    assert.deepEqual(ids((await clipsOf(user)).ready), [second, jobs[5]], "who opened a clip went past the older ones");
+    console.log("  ok  finished: the last day, five at most, one for a project, none without a project, none from before a clip that was opened");
   }
 
   // -- 4. Failed -------------------------------------------------------------------------------------

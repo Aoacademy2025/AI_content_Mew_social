@@ -848,7 +848,7 @@ try {
       await close();
     },
     "slip, the clip whose own page is open: not there, but on the page after it": async () => {
-      const { page, answered, close } = await visit("/making/job-1", { making: [clip(2)], ready: [clip(1)], width: 390, height: 844 });
+      const { page, answered, close } = await visit("/making/job-1", { making: [clip(0)], ready: [clip(1)], width: 390, height: 844 });
       await answered();
       await lamp(page);
       await pass(5);
@@ -865,22 +865,29 @@ try {
       await title(page, BASE_TITLE);
       await close();
     },
-    "slip, more than one piece of news: one at a time, the one that hangs there stays": async () => {
-      const { page, world, close } = await visit("/styles", { making: [clip(9)], ready: [clip(1)] });
-      await slip(page);
-      world.ready = [clip(5), clip(1)];
-      world.failed = [clip(4)];
-      await until(() => world.asked.length >= 3, "the next answers");
-      await pass(2);
-      assert.equal((await slipOf(page))!.name, "คลิปที่ 1");
-      for (const name of ["คลิปที่ 5", "คลิปที่ 4"]) {
-        await page.click(".pk-slip-x");
+    "slip, more than one piece of news: the newest one, and an older finished clip never comes up behind it": async () => {
+      const { page, world, close } = await visit("/styles", { making: [clip(3)], ready: [clip(1)] });
+      const named = async (name: string) => {
         await page.waitForFunction((words) => document.querySelector(".pk-slip p span")?.textContent === words, { timeout: 5_000 }, name);
         assert.equal((await page.$$(".pk-slip")).length, 1);
-      }
+      };
+      await named("คลิปที่ 1");
+      await title(page, `กำลังทำคลิป | ${BASE_TITLE}`);
+      world.ready = [clip(5), clip(2), clip(1)];
+      world.failed = [clip(4)];
+      await until(() => world.asked.length >= 3, "the next answers");
+      await named("คลิปที่ 5");
+      await title(page, `คลิปเสร็จแล้ว | ${BASE_TITLE}`);
+      // A failure stands nowhere else.
+      await page.click(".pk-slip-x");
+      await named("คลิปที่ 4");
       await page.click(".pk-slip-x");
       await noSlip(page);
       await title(page, `กำลังทำคลิป | ${BASE_TITLE}`);
+      await page.reload({ waitUntil: "load" });
+      await lamp(page);
+      await pass(5);
+      assert.equal(await slipOf(page), null, "nor at the next visit");
       await close();
     },
     "slip, what the browser remembers does not grow": async () => {

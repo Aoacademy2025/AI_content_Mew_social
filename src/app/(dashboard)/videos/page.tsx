@@ -10,6 +10,8 @@ import { toast } from "sonner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { markProjectOpened } from "@/lib/opened-clips";
+import { useStudioLook } from "@/lib/use-studio-look";
 import { useVideoPlaybackTelemetry } from "@/lib/use-video-playback-telemetry";
 import {
   filterProjectMenuItems,
@@ -60,21 +62,29 @@ type NavigatorConnection = {
   effectiveType?: string;
 };
 
-type StatusFilter = "all" | "ready" | "rendering" | "failed" | "drafts";
+/** `waiting`: finished clips that were not exported yet. In the new look only. */
+type StatusFilter = "all" | "waiting" | "ready" | "rendering" | "failed" | "drafts";
 
 const STATUS_FILTER_LABEL: Record<StatusFilter, string> = {
   all: "ทั้งหมด",
+  waiting: "ยังไม่ได้ส่งออก",
   ready: "เสร็จแล้ว",
   rendering: "กำลังเรนเดอร์",
   failed: "ล้มเหลว",
   drafts: "ฉบับร่าง",
 };
 
+/** More clips than this that wait for their export: the last place becomes the way to all of them. */
+const MOST_WAITING_SHOWN = 5;
+
+/** What the buttons of a project call it. */
+const projectNoun = (status: string | undefined) => status === "post" ? "คลิป" : "ฉบับร่าง";
+
 function matchesStatusFilter(video: VideoItem, filter: StatusFilter): boolean {
   if (filter === "all") return true;
   if (filter === "ready") return video.status === "COMPLETED";
   if (filter === "rendering") return video.status === "PROCESSING" || video.status === "PENDING";
-  if (filter === "drafts") return false;
+  if (filter === "drafts" || filter === "waiting") return false;
   return video.status === "FAILED";
 }
 
@@ -123,7 +133,9 @@ export default function VideosGalleryPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteProjectId, setDeleteProjectId] = useState<string | null>(null);
   const [sortLatest, setSortLatest] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const newLook = useStudioLook() === "poster";
+  const [chosenFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const statusFilter = chosenFilter === "waiting" && !newLook ? "all" : chosenFilter;
   const [renameSavingIds, setRenameSavingIds] = useState<Set<string>>(() => new Set());
 
   const closePreview = useCallback(() => {
@@ -189,12 +201,13 @@ export default function VideosGalleryPage() {
   }
 
   async function handleDeleteProject(id: string) {
+    const noun = projectNoun(projects.find(project => project.id === id)?.status);
     try {
       const res = await fetch(`/api/editor-projects/${encodeURIComponent(id)}`, { method: "DELETE" });
       if (!res.ok) throw new Error();
       setProjects(p => p.filter(project => project.id !== id));
-      toast.success("ลบฉบับร่างแล้ว");
-    } catch { toast.error("ลบฉบับร่างไม่สำเร็จ"); }
+      toast.success(`ลบ${noun}แล้ว`);
+    } catch { toast.error(`ลบ${noun}ไม่สำเร็จ`); }
     finally { setDeleteProjectId(null); }
   }
 
@@ -259,6 +272,21 @@ export default function VideosGalleryPage() {
     );
   const draftProjects = filterProjectMenuItems(projects, "draft");
   const showingDrafts = statusFilter === "drafts";
+  // Without these a finished clip could only be found in the project list of the editor.
+  const waitingProjects = newLook ? projects.filter(project => project.status === "post") : [];
+  const waitingShown = waitingProjects.length > MOST_WAITING_SHOWN ? waitingProjects.slice(0, MOST_WAITING_SHOWN - 1) : waitingProjects;
+  const projectCard = (project: ProjectMenuItem) => (
+    <ProjectCard
+      key={project.id}
+      project={project}
+      deleteConfirm={deleteProjectId === project.id}
+      onDelete={() => setDeleteProjectId(project.id)}
+      onDeleteConfirm={() => handleDeleteProject(project.id)}
+      onDeleteCancel={() => setDeleteProjectId(null)}
+      renameSaving={renameSavingIds.has(project.id)}
+      onRename={title => handleRenameProject(project.id, title)}
+    />
+  );
 
   const totalSize = videos.length * 47;
 
@@ -324,7 +352,7 @@ export default function VideosGalleryPage() {
                   align="end"
                   style={{ background: "var(--ui-card-bg)", border: "1px solid var(--ui-card-border)" }}
                 >
-                  {(Object.keys(STATUS_FILTER_LABEL) as StatusFilter[]).map(key => (
+                  {(Object.keys(STATUS_FILTER_LABEL) as StatusFilter[]).filter(key => key !== "waiting" || newLook).map(key => (
                     <DropdownMenuItem
                       key={key}
                       onClick={() => setStatusFilter(key)}
@@ -356,8 +384,44 @@ export default function VideosGalleryPage() {
             </div>
           </div>
 
+          {/* ── Finished, not exported yet (new look) ── */}
+          {statusFilter === "all" && waitingShown.length > 0 && (
+            <section className="ve-rise" style={{ animationDelay: "60ms" }} aria-labelledby="waiting-clips">
+              <h2 id="waiting-clips" className="text-lg font-bold" style={{ color: "var(--ui-text-primary)" }}>ยังไม่ได้ส่งออก</h2>
+              <p className="mb-3 text-sm" style={{ color: "var(--ui-text-secondary)" }}>คลิปที่ทำเสร็จแล้ว กดเพื่อเปิดดู แต่งต่อ หรือส่งออก</p>
+              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {waitingShown.map(projectCard)}
+                {waitingShown.length < waitingProjects.length && (
+                  <button
+                    type="button"
+                    onClick={() => setStatusFilter("waiting")}
+                    className="flex aspect-3/4 items-center justify-center rounded-2xl px-3 text-sm font-semibold transition-all hover:border-violet-500/40 hover:bg-violet-500/5"
+                    style={{ border: "2px dashed var(--ui-card-border)", color: "var(--ui-text-primary)" }}
+                  >
+                    ดูทั้งหมด ({waitingProjects.length})
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+          {statusFilter === "all" && waitingShown.length > 0 && !loading && (
+            <h2 className="ve-rise text-lg font-bold" style={{ color: "var(--ui-text-primary)" }}>วิดีโอที่ส่งออก</h2>
+          )}
+
           {/* ── Grid ── */}
-          {showingDrafts ? (
+          {statusFilter === "waiting" ? (
+            projectsLoading ? null : waitingProjects.length === 0 ? (
+              <div className="ve-rise flex flex-col items-center justify-center gap-2 rounded-2xl py-16 text-center"
+                style={{ border: "1px dashed var(--ui-card-border)" }}>
+                <FolderOpen className="h-6 w-6" style={{ color: "var(--ui-text-muted)" }} />
+                <p className="text-sm" style={{ color: "var(--ui-text-muted)" }}>ไม่มีคลิปที่รอส่งออก</p>
+              </div>
+            ) : (
+              <div className="ve-rise grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" style={{ animationDelay: "80ms" }}>
+                {waitingProjects.map(projectCard)}
+              </div>
+            )
+          ) : showingDrafts ? (
             projectsLoading ? null : draftProjects.length === 0 ? (
               <div className="ve-rise flex flex-col items-center justify-center gap-2 rounded-2xl py-16 text-center"
                 style={{ border: "1px dashed var(--ui-card-border)" }}>
@@ -370,18 +434,7 @@ export default function VideosGalleryPage() {
               </div>
             ) : (
               <div className="ve-rise grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" style={{ animationDelay: "80ms" }}>
-                {draftProjects.map(project => (
-                  <ProjectCard
-                    key={project.id}
-                    project={project}
-                    deleteConfirm={deleteProjectId === project.id}
-                    onDelete={() => setDeleteProjectId(project.id)}
-                    onDeleteConfirm={() => handleDeleteProject(project.id)}
-                    onDeleteCancel={() => setDeleteProjectId(null)}
-                    renameSaving={renameSavingIds.has(project.id)}
-                    onRename={title => handleRenameProject(project.id, title)}
-                  />
-                ))}
+                {draftProjects.map(projectCard)}
                 <Link href="/video-editor?ui=v2">
                   <div
                     className="group flex aspect-3/4 cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl transition-all hover:border-violet-500/40 hover:bg-violet-500/5"
@@ -398,7 +451,7 @@ export default function VideosGalleryPage() {
                 </Link>
               </div>
             )
-          ) : loading ? null : sorted.length === 0 && videos.length > 0 ? (
+          ) : loading || (newLook && projectsLoading) ? null : sorted.length === 0 && videos.length > 0 ? (
             <div className="ve-rise flex flex-col items-center justify-center gap-2 rounded-2xl py-16 text-center"
               style={{ border: "1px dashed var(--ui-card-border)" }}>
               <Filter className="h-6 w-6" style={{ color: "var(--ui-text-muted)" }} />
@@ -528,12 +581,16 @@ function ProjectCard({
   const editHref = `/video-editor?ui=v2&projectId=${encodeURIComponent(project.id)}`;
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
+  const noun = projectNoun(project.status);
+  // The menu of the new look stops telling that this clip is finished.
+  const seen = () => { if (project.status === "post") markProjectOpened(project.id); };
+  const open = () => { seen(); router.push(editHref); };
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={() => { if (!renaming) router.push(editHref); }}
-      onKeyDown={e => { if (!renaming && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); router.push(editHref); } }}
+      onClick={() => { if (!renaming) open(); }}
+      onKeyDown={e => { if (!renaming && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); } }}
       className="group relative aspect-3/4 cursor-pointer overflow-hidden rounded-2xl transition-all hover:scale-[1.02] hover:shadow-xl"
       style={{ background: "var(--ui-card-bg-2)", border: "1px solid var(--ui-card-border)" }}
     >
@@ -553,7 +610,8 @@ function ProjectCard({
               {projectStatusLabel(project.status)}
             </span>
           </div>
-          <div className="mt-auto">
+          {/* The name of a finished clip stands above the buttons for touch. */}
+          <div className={cn("mt-auto", project.status === "post" && "pb-10 md:pb-0")}>
             <p className="line-clamp-3 text-base font-semibold leading-snug" style={{ color: "var(--ui-text-primary)" }}>
               {project.title || "New Project"}
             </p>
@@ -578,11 +636,12 @@ function ProjectCard({
 
       {/* Desktop: hover overlay (pointer devices only). Touch devices get the always-visible action row below. */}
       <div className={cn("absolute inset-0 hidden items-center justify-center gap-2 opacity-0 transition-opacity group-hover:opacity-100 md:flex", renaming && "pointer-events-none")}
-        style={{ background: "rgba(0,0,0,0.54)" }} onClick={e => e.stopPropagation()}>
-        <Link href={editHref}
+        style={{ background: "rgba(0,0,0,0.54)" }}
+        onClick={e => { e.stopPropagation(); if (project.status === "post" && e.target === e.currentTarget) open(); }}>
+        <Link href={editHref} onClick={seen}
           className="flex h-10 w-10 items-center justify-center rounded-full text-white transition-all hover:scale-110"
           style={{ background: "rgba(139,92,246,.35)", border: `1px solid ${VIOLET_TILE_BORDER}` }}
-          title="เปิดฉบับร่าง">
+          title={`เปิด${noun}`}>
           <Pencil className="h-4 w-4" />
         </Link>
         <button
@@ -607,7 +666,7 @@ function ProjectCard({
           <button onClick={onDelete}
             className="flex h-10 w-10 items-center justify-center rounded-full text-white/70 transition-all hover:scale-110 hover:text-red-400"
             style={{ background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.25)" }}
-            title="ลบฉบับร่าง">
+            title={`ลบ${noun}`}>
             <Trash2 className="h-4 w-4" />
           </button>
         )}
@@ -620,7 +679,7 @@ function ProjectCard({
         {deleteConfirm ? (
           <div className="flex items-center gap-2 rounded-xl px-3 py-2"
             style={{ background: "rgba(0,0,0,0.85)", border: `1px solid ${STATUS_DANGER}66` }}>
-            <span className="text-xs" style={{ color: STATUS_DANGER }}>ลบฉบับร่าง?</span>
+            <span className="text-xs" style={{ color: STATUS_DANGER }}>ลบ{noun}?</span>
             <button onClick={onDeleteConfirm} className="min-h-11 px-2 text-xs font-semibold" style={{ color: STATUS_DANGER }}>ลบ</button>
             <button onClick={onDeleteCancel} className="min-h-11 px-2 text-xs text-white/60">ยกเลิก</button>
           </div>
@@ -636,7 +695,7 @@ function ProjectCard({
             >
               <TextCursorInput className="h-4 w-4" />
             </button>
-            <button onClick={onDelete} aria-label="ลบฉบับร่าง"
+            <button onClick={onDelete} aria-label={`ลบ${noun}`}
               className="flex h-11 w-11 items-center justify-center rounded-full text-white/80"
               style={{ background: "rgba(0,0,0,0.55)", border: "1px solid rgba(255,255,255,0.2)" }}>
               <Trash2 className="h-4 w-4" />

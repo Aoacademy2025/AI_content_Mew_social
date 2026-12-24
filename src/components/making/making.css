@@ -1,6 +1,6 @@
 /* The waiting page, taken from the approved design (wait.html and w-press.css, set 1b). Places and sizes are the design's.
    1u = 1px on a screen of 1440 x 900. Sizes in the scene are in units of the stage, times --k. */
-.mk { --u: var(--pk-u); position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-red); }
+.mk { --u: var(--pk-u); color-scheme: light; position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-red); }
 .mk-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: making / size; scrollbar-width: none; }
 .mk-view::-webkit-scrollbar { display: none; }
 

@@ -25,6 +25,7 @@ export function sortActiveClips(rows: readonly ActiveClipRow[], running: readonl
   const newest = new Map<string, string>();
   for (const { projectId, id } of rows) if (projectId && !newest.has(projectId)) newest.set(projectId, id);
   const told = new Set<string>();
+  let lastOpened = 0;
   for (const { id, type, status, createdAt, finishedAt, projectId, project } of rows) {
     if (type !== "create") continue;
     const clip = (at: Date): ActiveClip => ({ jobId: id, projectId, title: project?.title ?? "", at: at.toISOString() });
@@ -35,10 +36,13 @@ export function sortActiveClips(rows: readonly ActiveClipRow[], running: readonl
     if (status === "done" && project && projectId && !told.has(projectId)) {
       told.add(projectId);
       if ((project.lastOpenedAt?.getTime() ?? 0) <= finishedAt.getTime() + OPENED_AFTER_MS) clips.ready.push(clip(finishedAt));
+      else lastOpened = Math.max(lastOpened, finishedAt.getTime());
     }
     // Tried again, or gone on with an older clip: that failure is in the past.
     if (status === "failed" && (!projectId || newest.get(projectId) === id)) clips.failed.push(clip(finishedAt));
   }
+  // Who opened a clip went past the older ones: they are no news any more.
+  clips.ready = clips.ready.filter(({ at }) => Date.parse(at) >= lastOpened);
   const latest = (list: ActiveClip[]) => list.sort((a, b) => b.at.localeCompare(a.at)).slice(0, MOST_CLIPS);
   return { making: latest(clips.making), ready: latest(clips.ready), failed: latest(clips.failed) };
 }

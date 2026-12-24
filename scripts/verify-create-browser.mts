@@ -46,12 +46,14 @@ import { Toaster } from "sonner";
 import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import DashboardPage from "./src/app/(dashboard)/dashboard/page";
+import VideosPage from "./src/app/(dashboard)/videos/page";
 import ClassicDashboard from "./src/components/dashboard/classic-dashboard";
 import { MakingGate } from "./src/components/making/making-gate";
 function Body() {
   const path = usePathname();
   const clip = /^\\/making\\/([^/]+)$/.exec(path);
   if (clip) return <MakingGate jobId={decodeURIComponent(clip[1])} />;
+  if (path === "/videos") return <VideosPage />;
   return path === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
 }
 const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;
@@ -140,6 +142,10 @@ type World = {
   prepares: ("answer" | "late" | "hold" | { status: number; body: Body })[];
   /** What `prepare` has to say about the clip it made. */
   notices?: string[];
+  /** Finished clips the menu tells about. */
+  finished?: Body[];
+  /** What `/api/editor-projects` and `/api/videos` list. */
+  listed?: { projects: Body[]; videos: Body[] };
   log: { method: string; path: string; body: Body | null }[];
   assets: string[];
   /** The words each project holds. */
@@ -216,7 +222,7 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     return { body: WRITTEN };
   }
   // The lamp in the top bar asks this on every page. What it does is checked in verify-studio-look-browser.
-  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: [], failed: [] } };
+  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: world.finished ?? [], failed: [] } };
   if (pathname === "/api/videos/jobs") {
     const plan = world.jobs.shift() ?? "accept";
     if (plan === "late") {
@@ -242,6 +248,8 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     const job = [...world.started.values()].find((entry) => (JSON.parse(entry.body) as Body).projectId === project);
     return { body: { project: { id: project, draft: { mode: "script", script: world.projects.get(project), createTile: "unboxing" }, draftRevision: 1, activeJobId: job?.id ?? null, hasPersistedVisualPin: false } } };
   }
+  if (world.listed && pathname === "/api/editor-projects") return { body: { projects: world.listed.projects } };
+  if (world.listed && pathname === "/api/videos") return { body: world.listed.videos };
   if (pathname === "/api/updates") return { body: { currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null } };
   if (pathname === "/api/convert/first-clip") return { body: { show: false } };
   if (pathname === "/api/notifications") return { body: [] };
@@ -313,7 +321,7 @@ function draftOf(data: CreatePageData | null) {
   };
 }
 
-type Options = Partial<Pick<World, "me" | "data" | "holdData" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates" | "notices">> & {
+type Options = Partial<Pick<World, "me" | "data" | "holdData" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates" | "notices" | "finished" | "listed">> & {
   width?: number;
   height?: number;
   query?: string;
@@ -637,6 +645,31 @@ state("too-long", { data: free }, { button: "สร้างคลิป", cost:
   assert.equal(await page.evaluate(() => (document.querySelector(".cr-go .pk-go") as HTMLButtonElement).disabled), true, "it cannot be pressed");
 });
 state("load-failed", { data: null, netErrors: true }, { button: "ลองอีกครั้ง", cost: "โหลดหน้านี้ไม่สำเร็จ สคริปต์ที่พิมพ์ไว้ยังอยู่" });
+check("news of a finished clip hangs in the bar: the bar behind it is red, and the page still fits", async () => {
+  const { page, close } = await open({ finished: [{ jobId: "job-0", projectId: "project-0", title: "กาแฟแก้วละ 20 บาท", at: new Date().toISOString() }] });
+  await ready(page);
+  await page.waitForSelector(".pk-slip");
+  const bar = () => page.evaluate(() => {
+    const top = document.querySelector(".pk-top")!;
+    // On a computer the slip hangs over the page, and the ground of the page runs on under the bar.
+    return { slipInBar: top.getBoundingClientRect().bottom >= document.querySelector(".pk-slip")!.getBoundingClientRect().bottom, ground: getComputedStyle(top).backgroundColor };
+  });
+  for (const [width, height] of SIZES) {
+    await page.setViewport({ width, height });
+    const phone = width <= 760;
+    await becomes(bar, { slipInBar: phone, ground: phone ? "rgb(255, 61, 31)" : "rgba(0, 0, 0, 0)" }, `${width}x${height}`);
+    if (phone || width === 1440) await picture(page, "news");
+  }
+  await close();
+});
+check("choice buttons and scroll bars are drawn for light paper, though the site is dark", async () => {
+  const { page, close } = await open({ data: paid });
+  await page.evaluate(() => { document.documentElement.style.colorScheme = "dark"; });
+  await ready(page);
+  await openSheet(page, "more");
+  assert.deepEqual(await page.evaluate((sheet) => [".cr", "#create-script", sheet, `${sheet} input[type=radio]`].map((one) => getComputedStyle(document.querySelector(one)!).colorScheme), SHEET), ["light", "light", "light", "light"]);
+  await close();
+});
 const refused = (name: string, status: number, body: Body, line: string) => state(name, { jobs: [{ status, body }], netErrors: true },
   { button: "สร้างคลิป", cost: line }, async (page) => { await press(page); await says(page, line.split(" ")[0]); }, async (page) => {
     assert.equal(await words(page), CREATE_EXAMPLES.unboxing.script, "nothing on the page is lost");
@@ -2985,6 +3018,68 @@ check("the old look: the code of the new page is a file of its own, loaded on de
   const loaded = [...atOnce].flatMap((file) => Object.keys(outputs[file].inputs));
   assert.ok(loaded.some((file) => file.endsWith("classic-dashboard.tsx")));
   assert.deepEqual(loaded.filter((file) => /components\/create\/|lib\/create-page/.test(file)), []);
+});
+
+// ── "คลิปของฉัน" ───────────────────────────────────────────────────────────
+
+const listed = (clips: number) => ({
+  projects: [
+    ...Array.from({ length: clips }, (_, at) => ({ id: `done-${at + 1}`, title: `คลิปเสร็จ ${at + 1}`, status: "post", lastOpenedAt: new Date(Date.now() - at * 60_000).toISOString() })),
+    { id: "draft-1", title: "ร่างไว้", status: "draft" }, { id: "exported-1", title: "ส่งออกไปแล้ว", status: "exported" }, { id: "making-1", title: "กำลังทำ", status: "rendering" },
+  ],
+  videos: [{ id: "video-1", status: "FAILED", script: "ส่งออกไม่สำเร็จ", createdAt: new Date().toISOString(), expiresAt: null, videoUrl: null, avatarVideoUrl: null, project: { id: "exported-1", title: "ส่งออกไปแล้ว" } }],
+});
+const headings = (page: Page) => page.$$eval("main h2", (all) => all.map((node) => node.textContent));
+const cards = (page: Page) => page.$$eval("main [role=button] p.line-clamp-3", (all) => all.map((node) => node.textContent?.trim()));
+
+check("คลิปของฉัน: finished clips that were not exported stand first, all of them are one press away, and one opens", async () => {
+  const { page, world, close } = await open({ listed: listed(7) });
+  await ready(page);
+  await go(page, "/videos");
+  await becomes(() => headings(page), ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]);
+  await becomes(async () => (await cards(page)).filter((name) => name?.startsWith("คลิปเสร็จ")), [1, 2, 3, 4].map((at) => `คลิปเสร็จ ${at}`));
+  assert.ok(!(await cards(page)).includes("ร่างไว้"), "a draft is no clip");
+  await picture(page, "my-clips");
+  await page.setViewport({ width: 390, height: 844 });
+  await picture(page, "my-clips");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].find((node) => node.textContent === "ดูทั้งหมด (7)")!.click());
+  await becomes(() => cards(page), Array.from({ length: 7 }, (_, at) => `คลิปเสร็จ ${at + 1}`));
+  assert.deepEqual(await headings(page), []);
+  assert.deepEqual(await page.$$eval("main [aria-label^=ลบ]", (all) => [...new Set(all.map((node) => node.getAttribute("aria-label")))]), ["ลบคลิป"]);
+  // With the mouse the buttons lie over the whole card: beside them it opens too.
+  await page.setViewport({ width: 1440, height: 900 });
+  const card = await page.waitForSelector("main [role=button]");
+  await card!.click({ offset: { x: 12, y: 12 } });
+  await becomes(() => page.evaluate(() => location.pathname + location.search), "/video-editor?ui=v2&projectId=done-1");
+  await until(() => world.log.some((entry) => entry.method === "PATCH"));
+  assert.deepEqual(world.log.filter((entry) => entry.method === "PATCH").map(({ path: where, body }) => [where, body]), [["/api/editor-projects/done-1", { touchLastOpened: true }]]);
+  await close();
+});
+check("คลิปของฉัน: five fit without a way to all; without any the page is as before", async () => {
+  for (const [clips, shown] of [[5, ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]], [0, []]] as const) {
+    const { page, close } = await open({ listed: listed(clips) });
+    await ready(page);
+    await go(page, "/videos");
+    await page.waitForFunction(() => document.querySelector("main")?.textContent?.includes("New Video"));
+    assert.deepEqual(await headings(page), shown);
+    assert.equal((await cards(page)).filter((name) => name?.startsWith("คลิปเสร็จ")).length, clips);
+    assert.ok(!await page.evaluate(() => document.querySelector("main")!.textContent!.includes("ดูทั้งหมด")));
+    await close();
+  }
+});
+check("คลิปของฉัน on the old look: as before", async () => {
+  const { page, close } = await open({ me: { ...person, newLookAvailable: false }, remembered: false, listed: listed(7) });
+  await go(page, "/videos");
+  await page.waitForFunction(() => document.querySelector("main")?.textContent?.includes("New Video"));
+  await wait(500);
+  assert.deepEqual(await headings(page), []);
+  assert.ok(!await page.evaluate(() => document.querySelector("main")!.textContent!.includes("คลิปเสร็จ")));
+  await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].find((node) => node.textContent === "Filter")!.focus());
+  await page.keyboard.press("Enter");
+  await page.waitForSelector("[role=menuitem]");
+  assert.deepEqual(await page.$$eval("[role=menuitem]", (all) => all.map((node) => node.textContent)), ["ทั้งหมด", "เสร็จแล้ว", "กำลังเรนเดอร์", "ล้มเหลว", "ฉบับร่าง"]);
+  await close();
 });
 
 // ── Run ────────────────────────────────────────────────────────────────────

@@ -22,7 +22,7 @@
 ## Run / build / deploy
 - Dev: `npm run dev` · Build: `npm run build`
 - DB: `npm run db:migrate` · seed: `npm run db:seed`
-- Deploy (on the VPS): `bash deploy/deploy.sh` → `git pull main` + **`prisma db push`** (additive — syncs new columns/tables BEFORE restart, so column-adding features don't 500) + build (OOM-retry) + `pm2 restart ai-content`. Current safe low-heap deploy env used on prod: `BUILD_HEAP_MB=4096 BUILD_WORKER_HEAP_MB=512 BUILD_HEAP_MB_LOW=3072 BUILD_WORKER_HEAP_MB_LOW=512 BUILD_NO_LINT=1`.
+- Deploy (on the VPS): `bash deploy/deploy.sh` → `git pull main` + **`prisma db push`** (additive — syncs new columns/tables BEFORE restart, so column-adding features don't 500) + build (OOM-retry) + `pm2 restart ai-content`. Current safe low-heap deploy env used on prod: `BUILD_HEAP_MB=6144 BUILD_WORKER_HEAP_MB=512 BUILD_HEAP_MB_LOW=8192 BUILD_WORKER_HEAP_MB_LOW=512 BUILD_NO_LINT=1` (with 4096 the build ran out of memory twice on 2026-12-24).
 - **Deploy has a CI gate (step `[1b/6]`).** After pulling, `deploy.sh` reads the HEAD commit's
   GitHub check-runs (public repo → no token needed) and **aborts unless every check is green**.
   It also aborts when CI is still running, when the commit has no checks at all, or when GitHub

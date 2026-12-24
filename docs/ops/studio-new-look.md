@@ -46,6 +46,7 @@ tried with a customer's account (team accounts skip the First-Clip Path and the 
 | Row under the top bar (สร้างคลิป, ตัดต่อแบบละเอียด, เขียนสคริปต์ and so on) | temporary, until each section has become one page |
 | Create (`/dashboard`) and the waiting page (`/making/…`) | new, inside and out: the bar stands on red, no row under it, no trial strip, no product-update strip, no upgrade ask. The past-due strip stays |
 | Lamp beside คลิปของฉัน, slip under the bar, words in the browser tab | new, on every page that has the menu |
+| คลิปของฉัน (`/videos`) | old, with one addition in the new look: "ยังไม่ได้ส่งออก", the finished clips that were not exported yet, and a filter for them |
 | Everything inside the other pages, including its violet | old, redrawn in steps 4 to 6 |
 | `/video-editor` | old, keeps its own full-screen bar, so no lamp and no slip there. New look only: a clip that is finished while its project is open counts as opened after 6 seconds |
 | `/admin` | old on purpose, not part of the redesign |
@@ -58,7 +59,7 @@ On the old look `/dashboard` is the page it always was, and `/making/…` sends 
 - When the database is so busy that finishing a job is tried again for more than 5 seconds, that clip gets no
   slip. It is still in คลิปของฉัน. The finishing job writes "last opened" itself, and only what is written more
   than 5 seconds after the end counts as a person.
-- The slip and the lamp know the last 24 hours.
+- The slip and the lamp know the last 24 hours. Of the finished clips only the last one gets a slip.
 
 ## Counting (`/admin/insights`)
 

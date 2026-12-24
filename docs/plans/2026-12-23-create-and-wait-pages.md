@@ -190,12 +190,14 @@ yet cannot start from its own clip (existing rule): there "มีคลิปอ
 
 - A red lamp beside "คลิปของฉัน" in the menu while a clip is being made.
 - A slip under the bar when one is finished: "คลิปเสร็จแล้ว ดูคลิป". It opens `/video-editor?projectId=…` until step 4. It goes away when
-  pressed, closed, or when the clip was opened in any other way, also on another device.
+  pressed, closed, or when the clip was opened in any other way, also on another device. Changed after the test on the live site
+  (2026-12-24): only the clip that was finished last is news. An older one never comes up behind it; it stands in คลิปของฉัน under
+  "ยังไม่ได้ส่งออก". Failures are all told, one at a time.
 - **"Opened" means `lastOpenedAt` is more than 5 seconds after `finishedAt`** (the finishing job itself writes it within a moment).
   Three places send the existing `PATCH /api/editor-projects/:id` with `touchLastOpened: true`: the slip when pressed, the waiting page when it
   opens the clip, and, in the new look only, the editor, 6 seconds after both are true: the project is open and its clip is finished. The first two also
   remember the job id in this browser, which covers those first seconds.
-- Browser tab: "กำลังทำคลิป | HERO AI Creator Studio" and "คลิปเสร็จแล้ว | …". No e-mail.
+- Browser tab: "กำลังทำคลิป | HERO AI Creator Studio" and "คลิปเสร็จแล้ว | …"; the second only for a clip that was finished after every clip that is being made had started. No e-mail.
 - A failed clip: "คลิปทำไม่สำเร็จ ดูว่าเกิดอะไร", opens the waiting page.
 
 ## Architecture
@@ -569,4 +571,4 @@ Run in parallel where the table allows it: 1 beside 2, then 4; 3 beside 5; 6 onc
 
 ## Status
 
-interviewed 2026-12-23 | approved: 2026-12-23 | executed: - | delivered: -
+interviewed 2026-12-23 | approved: 2026-12-23 | executed: 2026-12-24 (#800, #801, #802, #804) | delivered: 2026-12-24 to the accounts of the team; the real free trial (task 12) is open

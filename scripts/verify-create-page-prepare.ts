@@ -14,7 +14,7 @@ import { startCreatePageHarness, type AccountKind, type AccountOptions } from ".
 import type { CreateAdjust, CreateNumbers, CreatePageData, CreateTileData } from "../src/lib/create-page";
 import type { Attempt, ClipRequest } from "../src/components/create/start-clip";
 
-type Draft = Record<string, unknown> & { headlineHook?: { headline?: string; enabled?: boolean; preset?: string; headlineFromScript?: boolean } };
+type Draft = Record<string, unknown> & { headlineHook?: { headline?: string; enabled?: boolean; preset?: string; durationMs?: number; headlineFromScript?: boolean } };
 const SECRET = "ข้อความลับของผู้ใช้";
 /** Long enough that a faster or slower voice changes the minutes. */
 const LONG_SCRIPT = Array.from({ length: 32 }, (_, index) => `ประโยคที่ ${index + 1} เล่าเรื่องการออมเงินให้คนทำงานฟังแบบง่ายๆ`).join("\n");
@@ -39,6 +39,8 @@ async function main() {
   const { buildCreateJobBody, createJobInputFromDraft } = await import("../src/app/(dashboard)/video-editor/_v2/create-job-body");
   const { EDITOR_DEFAULT_DRAFT } = await import("../src/lib/editor-default-draft");
   const { createJobKey } = await import("../src/lib/create-page.server");
+  const { estimateScriptPacedDurationSec } = await import("../src/app/(dashboard)/video-editor/_v2/estimate");
+  const { autoHeadlineHookDurationMs } = await import("../src/lib/headline-hook");
   const { DEFAULT_AUTO_MIX_PROVIDERS } = await import("../src/app/(dashboard)/video-editor/_components/types");
   const { isInternalAiTester } = await import("../src/lib/internal-ai-access");
 
@@ -216,6 +218,11 @@ async function main() {
           if (source === "automix") assert.deepEqual(body.autoMixProviders, providers, label);
           assert.equal(project.draft.headlineHook?.headline, createHeadline(script), label);
           assert.equal(project.draft.headlineHook?.enabled, true, label);
+          const clipMs = estimateScriptPacedDurationSec(script, { ttsSpeed: Number(project.draft.ttsSpeed ?? 1) }) * 1000;
+          assert.equal(project.draft.headlineHook?.durationMs, clipMs < 30_000 ? autoHeadlineHookDurationMs(clipMs) : 10_000, `${label}: the headline leaves room for the subtitles`);
+          if (clipMs < 30_000) assert.ok(project.draft.headlineHook!.durationMs! <= Math.max(3_000, clipMs / 4 + 1), `${label}: a quarter of a short clip`);
+          const { title } = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
+          assert.deepEqual([title, project.draft.projectTitle], [createHeadline(script), createHeadline(script)], `${label}: named after its own words`);
           assert.equal(project.draft.createTile, tileId, label);
           assert.equal(project.draft.script, script, label);
           assert.match(String(project.draft.musicTrack), /^[a-z]+\.mp3$/, `${label}: a real track is stored`);
@@ -781,7 +788,10 @@ async function main() {
     const empty = await prepared(user, requestOf("unboxing", { script: "", target: "editor" }));
     assert.deepEqual([empty.draft.script, empty.draft.mode], ["", "script"], "the sample script of the style does not come in");
     assert.deepEqual([empty.draft.headlineHook?.headline, empty.draft.headlineHook?.headlineFromScript], ["", true], "and the headline is not from it");
+    assert.equal(empty.draft.headlineHook?.durationMs, 10_000, "nothing is known about its length");
+    assert.ok(empty.draft.projectTitle && empty.draft.projectTitle !== SECRET, "without words it keeps the name of the style");
     const upload = await prepared(user, requestOf("ayutthaya", { script: SECRET, target: "upload" }));
+    assert.deepEqual([upload.draft.projectTitle === SECRET, upload.draft.headlineHook?.durationMs], [false, 10_000], "these are not the words of an own clip");
     assert.deepEqual([upload.draft.mode, upload.draft.script, upload.draft.targetClipCount, upload.draft.createTile], ["upload", SECRET, 0, "ayutthaya"], "an own clip has no number to count yet");
     const emptyUpload = await prepared(user, requestOf("doodle", { script: "", target: "upload", adjust: { pictures: "stock", pictureCount: 6 } }));
     assert.deepEqual([emptyUpload.draft.mode, emptyUpload.draft.script, emptyUpload.draft.targetClipCount], ["upload", "", 6]);
@@ -1031,6 +1041,13 @@ async function main() {
     await finished(quiet, { headlineHook: { enabled: false, headline: "พาดหัวเดิม", preset: "clean" } });
     const off = await prepared(quiet, last());
     assert.deepEqual([off.draft.headlineHook?.enabled, off.draft.headlineHook?.headline], [false, "คลิปใหม่ของฉัน"]);
+    assert.equal(off.draft.projectTitle, "คลิปใหม่ของฉัน", "not the name of the last clip");
+    // Its time: shorter on a short clip, never longer than the person had it.
+    const timed = await makeAccount("paid");
+    for (const [had, script, gets] of [[10_000, "คลิปใหม่ของฉัน", 3_000], [3_500, LONG_SCRIPT, 3_500], [15_000, LONG_SCRIPT, 15_000]] as const) {
+      await finished(timed, { headlineHook: { enabled: true, headline: "พาดหัวเดิม", durationMs: had } }, { lastOpenedAt: new Date() });
+      assert.equal((await prepared(timed, last({ script }))).draft.headlineHook?.durationMs, gets, `${had} ms before`);
+    }
     const offEmpty = await prepared(quiet, last({ script: "", target: "editor" }));
     assert.deepEqual([offEmpty.draft.headlineHook?.enabled, offEmpty.draft.headlineHook?.headlineFromScript], [false, undefined]);
     say("PASS the last look: style, own choices, voice, music, subtitles, headline, and what is no longer there");
