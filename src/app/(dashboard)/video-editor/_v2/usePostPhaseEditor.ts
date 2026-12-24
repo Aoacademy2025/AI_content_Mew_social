@@ -11,7 +11,7 @@
 import { externalWindowStates } from "@/lib/external-media";
 import {
   applyPicturesPatch, draftAdditions, draftPictures, mergePictures, picturesDiff, refreshPendingWindowMedia, savedPictures,
-  serverWindowEdit, webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
+  webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
 } from "./pending-edit-view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
@@ -1341,11 +1341,13 @@ export function usePostPhaseEditor(
   // Unsaved-changes guard: staged B-roll edits OR local subtitle/style edits that differ from
   // the loaded baseline trigger beforeunload, and flush the latest subtitle draft on unload /
   // mobile pagehide so edits made within the debounce window are never lost.
+  const hasUnsavedChanges = pendingBrollEditCount > 0 || hasUnsavedSubtitleEdits;
   // With `savePictures` the pictures count among `hasUnsavedSubtitleEdits` until the server has them.
-  const hasUnsavedChanges = hasUnsavedSubtitleEdits
-    || (savePictures ? brollTransitionDraft !== (pendingDraft?.brollTransition ?? null) : pendingBrollEditCount > 0);
+  const leavingLosesChanges = savePictures
+    ? hasUnsavedSubtitleEdits || brollTransitionDraft !== (pendingDraft?.brollTransition ?? null)
+    : hasUnsavedChanges;
   useEffect(() => {
-    if (!hasUnsavedChanges) return;
+    if (!leavingLosesChanges) return;
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
       flushSubtitleDraftNow();
       event.preventDefault();
@@ -1360,7 +1362,7 @@ export function usePostPhaseEditor(
       window.removeEventListener("beforeunload", warnAboutUnsavedChanges);
       window.removeEventListener("pagehide", persistOnPageHide);
     };
-  }, [hasUnsavedChanges]);
+  }, [leavingLosesChanges]);
 
   function commitWindowEdits(next: Map<number, WindowEdit>) {
     if (pendingApplyRef.current) return;
@@ -1623,7 +1625,21 @@ export function usePostPhaseEditor(
       const sourceJobId = job.jobId;
       applyRefusalRef.current = refusal("failed");
       if (!sourceJobId) { toast.error("ไม่พบวิดีโอต้นฉบับ"); return null; }
-      const edits = Array.from(windowEdits.entries()).map(([index, edit]) => ({ index, ...serverWindowEdit(edit) }));
+      const edits = Array.from(windowEdits.entries()).map(([index, e]) => ({
+        index,
+        ...(typeof e.startSec === "number" ? { start: e.startSec } : {}),
+        ...(typeof e.endSec === "number" ? { end: e.endSec } : {}),
+        ...(e.src ? { src: e.src } : {}),
+        ...(e.keyword ? { keyword: e.keyword } : {}),
+        ...(typeof e.clipDuration === "number" ? { clipDuration: e.clipDuration } : {}),
+        ...(typeof e.stillImage === "boolean" ? { stillImage: e.stillImage } : {}),
+        ...(typeof e.enabled === "boolean" ? { enabled: e.enabled } : {}),
+        ...(e.kind ? { replacementKind: e.kind } : {}),
+        ...(e.imageJobId ? { imageJobId: e.imageJobId } : {}),
+        ...(e.transition ? { transition: e.transition } : {}),
+        ...(e.fit ? { fit: e.fit } : {}),
+        ...(e.motionTemplate ? { motionTemplate: e.motionTemplate } : {}),
+      }));
       operation = {
         version: 1, accountId, projectId, sourceJobId,
         idempotencyKey: `editor-v2-broll-rerender-${globalThis.crypto.randomUUID()}`,
@@ -2345,8 +2361,8 @@ export function usePostPhaseEditor(
   // latest. The ref guard is keyed on revision, not object identity, so a re-render that hands
   // back an equal-revision draft is a no-op (never clobbers in-progress typing).
   useEffect(() => {
-    if (savePictures) { resyncWithPictures(); return; }
     if (!pendingEdit) {
+      if (savePictures) return;
       // Successful export retires the server draft while this editor stays mounted.
       // The next mutation must not carry the retired draft's CAS revision.
       pendingRevisionRef.current = undefined;
@@ -2363,6 +2379,7 @@ export function usePostPhaseEditor(
       }
       return;
     }
+    if (savePictures) return;
     const incomingMedia = webPendingWindowEdits(pendingEdit.draft);
     const resyncAction = decidePendingEditResyncAction({
       incomingRevision: pendingEdit.revision,
@@ -2426,6 +2443,12 @@ export function usePostPhaseEditor(
     setHeadlineOverrideState(draft.headlineHook);
     // EP5 U7: same rule — a draft without music falls back to the project's own choice.
     setMusicOverrideState(draft.backgroundMusic);
+    // Review B1 (PR #593): this effect is the ONLY place a draft that arrives after the lazy
+    // useState initializers (the normal case, and the 409 stale_revision reload) gets applied —
+    // tailHoldMs was missing here, so an agent-set hold silently read back as 0 in the web, and
+    // an unreviewed web export would then clear the agent's draft with tailHoldMs: 0. Set
+    // unconditionally, same reasoning as headlineHook above: absent/legacy reads as 0.
+    setTailHoldMsState(clampTailHoldMs(draft.tailHoldMs ?? 0));
     const nextBaseline = showDraftWords(draft);
     subtitleBaselineRef.current = nextBaseline;
     setSubtitleBaseline(nextBaseline);
@@ -2456,9 +2479,14 @@ export function usePostPhaseEditor(
       setRestorableSubtitleDraft(nextRestorable);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the draft identity drives this
+  }, [pendingEdit]);
+
+  useEffect(() => {
+    if (savePictures) resyncWithPictures();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the draft, whether it was read, and pictures that have gone in
   }, [pendingEdit, unread, applying]);
 
-  /** Puts the subtitles of a loaded draft on screen. */
+  /** Puts the subtitles of a loaded draft on screen, all but the held end: its callers set that themselves. */
   function showDraftWords(draft: WebPendingEditDraft): SubtitleDraftState {
     const nextCaptions = cloneCaptions(draft.captions);
     const nextOverrides = cloneOverrides(draft.captionOverrides);
@@ -2469,12 +2497,6 @@ export function usePostPhaseEditor(
     setCfg(draft.subtitleConfig);
     setCardLen(draft.cardLen);
     setOverrides(nextOverrides);
-    // Review B1 (PR #593): this is the ONLY place a draft that arrives after the lazy
-    // useState initializers (the normal case, and the 409 stale_revision reload) gets applied —
-    // tailHoldMs was missing here, so an agent-set hold silently read back as 0 in the web, and
-    // an unreviewed web export would then clear the agent's draft with tailHoldMs: 0. Set
-    // unconditionally, same reasoning as headlineHook above: absent/legacy reads as 0.
-    setTailHoldMsState(clampTailHoldMs(draft.tailHoldMs ?? 0));
     return cloneSubtitleDraftState({
       captions: nextCaptions,
       overrides: nextOverrides,
@@ -2534,6 +2556,7 @@ export function usePostPhaseEditor(
     const lost = takePictures(draft);
     appliedPendingTransitionRef.current = draft.brollTransition ?? null;
     setBrollTransitionDraft((current) => (current === previousTransition ? draft.brollTransition ?? null : current));
+    setTailHoldMsState(clampTailHoldMs(draft.tailHoldMs ?? 0));
     const words = showDraftWords(draft);
     subtitleBaselineRef.current = { ...words, pictures: subtitleBaselineRef.current.pictures };
     setSubtitleBaseline(subtitleBaselineRef.current);

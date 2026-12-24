@@ -305,8 +305,8 @@ function withLabels(pictures: DraftPictures, from: DraftPictures): DraftPictures
   return { ...pictures, windows };
 }
 
-/** A waiting change in the server's names, as a re-render takes it. */
-export function serverWindowEdit(e: HeldEdit): Omit<WindowEdit, "index"> {
+/** A waiting change in the server's names: the same ones `putPicturesIn` in usePostPhaseEditor.ts sends to a re-render. */
+function serverWindowEdit(e: HeldEdit): Omit<WindowEdit, "index"> {
   return {
     ...(typeof e.startSec === "number" ? { start: e.startSec } : {}),
     ...(typeof e.endSec === "number" ? { end: e.endSec } : {}),
