@@ -323,7 +323,7 @@ html:has(.sv3),.sv3{overflow-x:clip}
 .sv3 .abar .saved i{width:6px;height:6px;border-radius:50%;background:var(--tVoice)}
 .sv3 .abar .quota{margin-left:auto;color:var(--t2);font-size:12px;display:flex;align-items:center;gap:8px}
 .sv3 .abar .quota s{display:block;width:70px;height:5px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden;text-decoration:none}
-.sv3 .abar .quota s b{display:block;height:100%;width:12%;background:var(--p5)}
+.sv3 .abar .quota s b{display:block;height:100%;width:15%;background:var(--p5)}
 .sv3 .exportbtn{height:32px;padding:0 14px;border-radius:10px;background:linear-gradient(180deg,#8B66F8,#6C4CF4);box-shadow:0 8px 26px rgba(108,76,244,.35);font:500 13px "Kanit";color:#fff;display:flex;align-items:center;gap:7px}
 .sv3 .exportbtn.busy{background:#2a2540;box-shadow:none}
 

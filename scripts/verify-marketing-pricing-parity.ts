@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { canonicalPlanCapabilities, corePlanFacts, supplementalPlanFeatures } from "../src/lib/marketing-plan-facts";
 import { PLAN_CONFIG_DEFAULTS } from "../src/lib/plan-config";
 import { limitsForPlan, minutesPerMonthForPlan } from "../src/lib/plan-limits";
@@ -9,11 +10,32 @@ assert.equal(Number(PLAN_CONFIG_DEFAULTS.pro_price), PLANS.PRO.thb, "public Pro 
 assert.equal(Number(PLAN_CONFIG_DEFAULTS.business_price), PLANS.BUSINESS.thb, "public Business fallback price matches checkout");
 
 for (const [tier, plan] of [["free", "FREE"], ["pro", "PRO"], ["business", "BUSINESS"]] as const) {
+  // With MINUTE_QUOTA on, only minutes are metered: the clip-count cap is not checked
+  // (src/app/api/videos/jobs/route.ts). A clip costs at least one minute, so N minutes
+  // is about N clips. Naming limitsForPlan().clips here would promise a limit nobody has.
+  const minutes = minutesPerMonthForPlan(plan);
   const facts = corePlanFacts(tier, true).join(" | ");
-  assert.match(facts, new RegExp(String(limitsForPlan(plan).clips)), `${tier} exposes the enforced clip cap`);
-  assert.match(facts, new RegExp(String(minutesPerMonthForPlan(plan))), `${tier} exposes the enforced minute cap`);
-  assert.doesNotMatch(facts, /~/u, `${tier} uses exact limits, not approximate clip claims`);
+  assert.ok(
+    facts.includes(`${minutes} นาทีสร้างคลิปต่อ 30 วัน (ราว ${minutes} คลิป)`),
+    `${tier} states the metered minutes and about how many clips they make: ${facts}`,
+  );
+  assert.doesNotMatch(facts, /สูงสุด \d+ คลิป/u, `${tier} names no clip cap while minutes are the limit`);
+
+  const legacyFacts = corePlanFacts(tier, false).join(" | ");
+  assert.ok(
+    legacyFacts.includes(`สูงสุด ${limitsForPlan(plan).clips} คลิป/30 วัน`),
+    `${tier} exposes the clip cap where clips are the limit`,
+  );
 }
+
+// The same wrong cap was written by hand in these texts.
+for (const [name, value] of Object.entries(PLAN_CONFIG_DEFAULTS)) {
+  assert.doesNotMatch(value, /สูงสุด \d+ คลิป/u, `${name} names no clip cap`);
+}
+const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
+assert.doesNotMatch(pricingClient, /นาที\/เดือน \(สูงสุด \d+ คลิป\)/u, "signed-in pricing names no clip cap beside the minutes");
+const saleDemo = readFileSync("src/components/marketing/sale-v3/editor-demo.tsx", "utf8");
+assert.ok(saleDemo.includes(`12/${minutesPerMonthForPlan("PRO")} นาที`), "the demo quota counts minutes like the app");
 
 const freeCapabilities = canonicalPlanCapabilities("free").join(" | ");
 assert.match(freeCapabilities, /ไม่ต้องสมัครหรือใส่รหัสเชื่อมต่อ AI เอง/u, "Free explains managed AI without technical setup jargon");

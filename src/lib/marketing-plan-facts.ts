@@ -63,10 +63,12 @@ export function corePlanFacts(
   const limits = limitsForPlan(plan);
   const durationMinutes = durationCapSecFor(plan) / 60;
   const retentionDays = storageDaysForPlan(plan);
-  const clipLimit = Number(limits.clips);
+  // Only one meter is live. While minutes are counted the clip cap is not checked, and a
+  // clip costs at least one minute, so N minutes make about N clips.
+  const minutes = minutesPerMonthForPlan(plan);
   const usage = minuteQuotaEnabled
-    ? `${minutesPerMonthForPlan(plan)} นาทีสร้างคลิป + สูงสุด ${clipLimit} คลิป/30 วัน`
-    : `สูงสุด ${clipLimit} คลิป/30 วัน`;
+    ? `${minutes} นาทีสร้างคลิปต่อ 30 วัน (ราว ${minutes} คลิป)`
+    : `สูงสุด ${Number(limits.clips)} คลิป/30 วัน`;
 
   if (tier === "free") {
     return [

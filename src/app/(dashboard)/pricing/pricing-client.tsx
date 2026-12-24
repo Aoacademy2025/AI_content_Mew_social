@@ -626,7 +626,7 @@ export function PricingClient({
                 </div>
               )}
               <p className="mt-2 text-[13px] leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
-                หลังหมดทดลองจะกลับเป็น Free — เหลือ <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "5 นาที/เดือน (สูงสุด 2 คลิป)" : "สูงสุด 2 คลิป/เดือน"}</b> · เก็บวิดีโอ 3 วัน · ไม่มีเครดิตสร้างภาพ AI รายเดือน
+                หลังหมดทดลองจะกลับเป็น Free — เหลือ <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "5 นาที/เดือน (ราว 5 คลิป)" : "สูงสุด 2 คลิป/เดือน"}</b> · เก็บวิดีโอ 3 วัน · ไม่มีเครดิตสร้างภาพ AI รายเดือน
                 <b style={{ color: VIOLET_LIGHT }}> · อัปเกรด Pro รับ 80 นาที + ฟรี 50 เครดิตทุกเดือน</b>
               </p>
               {preserveTrialOnConvert && (
@@ -658,7 +658,7 @@ export function PricingClient({
                 </div>
               )}
               <p className="mt-2.5 text-[13px] leading-relaxed" style={{ color: "var(--ui-text-secondary)" }}>
-                อัปเกรด Pro ปลดล็อก <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "80 นาที/เดือน (สูงสุด 100 คลิป)" : "สูงสุด 100 คลิป/เดือน"} + รับฟรี 50 เครดิตทุกเดือน</b> · ส่งออก 1080p ไม่มีลายน้ำ · ผู้กำกับตัดต่อ AI ครบชุด
+                อัปเกรด Pro ปลดล็อก <b style={{ color: "var(--ui-text-primary)" }}>{me?.minuteQuota ? "80 นาที/เดือน (ราว 80 คลิป)" : "สูงสุด 100 คลิป/เดือน"} + รับฟรี 50 เครดิตทุกเดือน</b> · ส่งออก 1080p ไม่มีลายน้ำ · ผู้กำกับตัดต่อ AI ครบชุด
               </p>
             </>
           ) : (
