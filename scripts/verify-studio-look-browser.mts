@@ -568,7 +568,7 @@ try {
       await close();
     },
     "clips, no answer: tried again after 15 seconds, and not for ever": async () => {
-      const { page, world, answered, close } = await visit("/styles", { status: 500 });
+      const { world, answered, close } = await visit("/styles", { status: 500 });
       await answered(3);
       await pass(60);
       assert.equal(world.asked.length, 3);

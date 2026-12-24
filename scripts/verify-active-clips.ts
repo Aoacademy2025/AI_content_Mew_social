@@ -104,7 +104,7 @@ async function main() {
     await finishJobWithTransition(touched.jobId, VIDEO);
     const opened = (await prisma.editorProject.findUniqueOrThrow({ where: { id: touched.projectId } })).lastOpenedAt;
     assert.ok(opened && Date.now() - opened.getTime() < 5_000, "the finishing job itself writes lastOpenedAt");
-    let clips = await clipsOf(user);
+    const clips = await clipsOf(user);
     assert.deepEqual([ids(clips.making), ids(clips.ready)], [[], [touched.jobId]], "right after the end the clip is news");
 
     await later(touched.jobId);

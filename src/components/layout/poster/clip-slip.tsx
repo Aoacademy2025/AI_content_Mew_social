@@ -20,19 +20,22 @@ const announced = new Set<string>();
 
 /** Hangs under "คลิปของฉัน" and says that a clip is finished, or that it failed. `slip` is null when there is no news. */
 export function ClipSlip({ slip }: { slip: Slip | null }) {
-  const [spoken, setSpoken] = useState("");
+  const [spoken, setSpoken] = useState({ jobId: "", words: "" });
   const jobId = slip?.jobId ?? null;
   const says = slip ? WORDS[slip.kind].says : "";
   const title = slip?.title ?? "";
 
   useEffect(() => {
     slipHangs(jobId);
-    if (!jobId) return setSpoken("");
+    if (!jobId) return;
     // "It has started" is old news now.
     clipOpened(jobId);
     if (announced.has(jobId)) return;
-    announced.add(jobId);
-    setSpoken([says, title].filter(Boolean).join(" "));
+    const timer = window.setTimeout(() => {
+      announced.add(jobId);
+      setSpoken({ jobId, words: [says, title].filter(Boolean).join(" ") });
+    });
+    return () => window.clearTimeout(timer);
   }, [jobId, says, title]);
 
   useEffect(() => {
@@ -53,7 +56,7 @@ export function ClipSlip({ slip }: { slip: Slip | null }) {
   return (
     <>
       {/* It stands there before its words come: only then they are read aloud. */}
-      <p className="sr-only" role="status">{spoken}</p>
+      <p className="sr-only" role="status">{spoken.jobId === jobId ? spoken.words : ""}</p>
       {slip && <Paper key={slip.jobId} slip={slip} />}
     </>
   );
