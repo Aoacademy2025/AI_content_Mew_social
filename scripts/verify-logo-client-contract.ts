@@ -1376,10 +1376,9 @@ async function main() {
     assertPostPhaseEditorForwardingStructure(desktopSource);
   });
 
-  const shellSource = readFileSync(
-    "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx",
-    "utf8",
-  );
+  // The shell and the hook that holds its wiring.
+  const shellSource = ["EditorV2Shell.tsx", "use-clip-session.ts"]
+    .map((file) => readFileSync(`src/app/(dashboard)/video-editor/_v2/${file}`, "utf8")).join("\n");
   await check("editor shell supplies the project logo contract to desktop", () => {
     assert.match(shellSource, /projectId:\s*p\.projectId/);
     assert.match(shellSource, /logoOverlay:\s*p\.logoOverlay/);

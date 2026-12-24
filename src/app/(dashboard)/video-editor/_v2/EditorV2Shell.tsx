@@ -34,9 +34,9 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useV2Project, type V2VoiceEngine } from "./useV2Project";
-import { usePendingEditDraft } from "./usePendingEditDraft";
-import { useV2Job, type SubmitResult, type V2JobState } from "./useV2Job";
+import { useClipSession } from "./use-clip-session";
+import type { V2VoiceEngine } from "./useV2Project";
+import type { SubmitResult, V2JobState } from "./useV2Job";
 import { ApiKeyModal, type RequiredKeyType } from "@/components/ui/api-key-modal";
 import { UpgradeModal } from "@/components/ui/upgrade-modal";
 import { trackEvent } from "@/lib/client-telemetry";
@@ -100,19 +100,8 @@ export function EditorV2Shell() {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
   useDynamicThaiLoanwords();
-  const p = useV2Project();
-  // T8 (ADR 0064, G21): a standalone load of the project's Pending Edit Draft, scoped to the
-  // job the Post phase currently opens. Kept independent of useV2Project's own bootstrap/autosave
-  // state (see usePendingEditDraft's own comment for why).
-  const { pendingEdit, pendingEditUnread, reloadPendingEdit, subtitleSave, subtitleSaveStatus } = usePendingEditDraft(p.projectId, p.activeJobId);
-  const downloadFilename = resolveVideoDownloadFilename({
-    projectTitle: p.projectTitle,
-    script: p.mode === "script" ? p.script : null,
-  });
-  const router = useRouter();
-  const [step, setStep] = useState<0 | 1>(0);
-  const [firstClipPath, setFirstClipPath] = useState(false);
-  const [firstClipPathReason, setFirstClipPathReason] = useState<FirstClipPathDecision["reason"]>("not_paid_equivalent");
+  const { project: p, clipJob, draft, postPhaseProjectProps } = useClipSession();
+  const { pendingEdit, pendingEditUnread, reloadPendingEdit, subtitleSave, subtitleSaveStatus } = draft;
   const {
     job,
     submit,
@@ -124,12 +113,15 @@ export function EditorV2Shell() {
     resumeFailedExportPreview,
     resumeExportEditSnapshot,
     markPreviewMissing,
-  } = useV2Job(p);
-  // A finished export clears the draft it exported: never open the editor with the old copy.
-  const exportEnded = job.jobType === "export" && (job.phase === "done" || job.phase === "failed");
-  useEffect(() => {
-    if (exportEnded) void reloadPendingEdit();
-  }, [exportEnded, reloadPendingEdit]);
+  } = clipJob;
+  const downloadFilename = resolveVideoDownloadFilename({
+    projectTitle: p.projectTitle,
+    script: p.mode === "script" ? p.script : null,
+  });
+  const router = useRouter();
+  const [step, setStep] = useState<0 | 1>(0);
+  const [firstClipPath, setFirstClipPath] = useState(false);
+  const [firstClipPathReason, setFirstClipPathReason] = useState<FirstClipPathDecision["reason"]>("not_paid_equivalent");
   /** The server clears it just after the export reports "done", so a copy still held here is
    *  checked once more before the editor opens. So is one that could not be read; if that fails
    *  again the editor opens all the same, and the draft follows when it arrives. */
@@ -650,51 +642,6 @@ export function EditorV2Shell() {
   }
 
   const visibleProjects = filterProjectMenuItems(projects, projectFilter);
-  const postPhaseProjectProps = {
-    accountId: p.accountId,
-    projectId: p.projectId,
-    narrativeSourceKind: p.mode === "upload" ? "upload-transcript" as const : p.narrativeSourceKind,
-    logoOverlay: p.logoOverlay,
-    onLogoOverlayChange: p.setLogoOverlay,
-    initialSubtitleConfig: p.brandSubtitleDefault,
-    // "Save this look as a Brand" is a LIBRARY action, open to every plan
-    // since `from-project-look` moved to `requireBrandLibraryUser` (wave 1b
-    // D1) — not an AI-image affordance, so it follows library access.
-    brandLibraryAllowed: p.brandLibraryAllowed,
-    layerVisibility: p.layerVisibility,
-    onLayerVisibilityChange: p.setLayerVisibility,
-    headlineHook: p.headlineHook,
-    onHeadlineHookChange: p.setHeadlineHook,
-    backgroundMusic: p.backgroundMusic,
-    onBackgroundMusicChange: p.setBackgroundMusic,
-    logoEligible: p.canUseLogoOverlay,
-    logoEntitlement: p.logoEntitlement,
-    logoEntitlementStalled: p.logoEntitlementStalled,
-    logoEntitlementRetrying: p.logoEntitlementRetrying,
-    retryEntitlement: p.retryEntitlement,
-    projectSaveStatus: p.saveStatus,
-    onRetryProjectSave: p.retryProjectSave,
-    // M2: lets the style-preset "apply" toast check readiness before claiming success
-    // for a logo change that p.setLogoOverlay would otherwise drop silently.
-    canRunProjectOperation: p.canRunProjectOperation,
-    // Step-2 preferences follow the project into the editor so a per-window
-    // swap searches with the same qualifier the render used (F7 cause #3).
-    brollRegionPreference: p.brollRegionPreference,
-    // The pinned Style Pack follows the project into the post-render editor so a
-    // per-window swap searches with the SAME footage style Step 2 reported. The
-    // retired legacy style is deliberately NOT threaded: no surface can show or
-    // change it any more, so no surface may keep searching with it either.
-    projectStylePack: p.projectStylePack,
-    initialTemplateId: p.templateId,
-    onTemplateSelect: p.setTemplateId,
-    // T8 (ADR 0064, G21): the unexported draft for this project's current base job, if any. One
-    // that belongs to an earlier render says nothing about the video on screen.
-    pendingEdit: pendingEdit?.baseJobId && pendingEdit.baseJobId !== job.jobId ? null : pendingEdit,
-    onReloadPendingEdit: reloadPendingEdit,
-    subtitleSave,
-    autoExportOnReady: Boolean(p.autoExportAfterPreview),
-    onAutoExportTriggered: () => p.setAutoExportAfterPreview?.(false),
-  };
   // jobs/route.ts sends the identical { error: "missing_voice_id" } shape for
   // ElevenLabs (no voiceId, :514) and OmniVoice/Hero Voice (no omniVoiceId, :493) —
   // discriminate on the engine captured at failure time so the title/copy never
