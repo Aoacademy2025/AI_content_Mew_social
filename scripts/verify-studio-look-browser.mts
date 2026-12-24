@@ -1105,7 +1105,9 @@ try {
       await pass(2);
       assert.equal(world.mounted, 0, "the editor writes as soon as it is mounted");
       assert.deepEqual(world.opened, ['p1 {"touchLastOpened":true}']);
-      assert.deepEqual(world.reads, [...JOB_READS, ...JOB_READS], "the gate asks, then the clip's page");
+      const gates = [...JOB_READS, ...JOB_READS];
+      assert.deepEqual(world.reads.slice(0, gates.length), gates, "the gate asks, then the gate of the clip's page");
+      assert.deepEqual(world.reads.slice(gates.length).filter((read) => !JOB_READS.includes(read)), [], "then the page opens this clip and asks for no other");
       assert.deepEqual(await ground(page), ["rgb(255, 61, 31)", "คลิปของฉัน", 0], "on red, in คลิปของฉัน, without the row");
       await close();
     },
@@ -1231,7 +1233,7 @@ try {
       for (const file of atOnce) for (const { path: next, kind } of outputs[file].imports) if (kind === "import-statement" && outputs[next]) atOnce.add(next);
       const loaded = [...atOnce].flatMap((file) => Object.keys(outputs[file].inputs));
       assert.ok(loaded.some((file) => file.endsWith("clip-gate.tsx")));
-      assert.deepEqual(loaded.filter((file) => /clip-page|edit-page|clip\.css|components\/create\/|components\/making\/making-/.test(file)), []);
+      assert.deepEqual(loaded.filter((file) => /finished-clip|clip-page|edit-page|clip\.css|video-editor\/_v2\/use|components\/create\/|components\/making\/making-/.test(file)), []);
       assert.ok(!Object.keys(outputs).some((file) => file.endsWith(".css") && atOnce.has(file)), "no style sheet comes with it");
     },
   };

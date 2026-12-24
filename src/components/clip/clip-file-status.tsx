@@ -26,12 +26,13 @@ const SAID: Partial<Record<ClipFileState, Said>> = {
 const isPhone = (surface: ClipFileSurface) => surface.endsWith("mobile");
 const isEdit = (surface: ClipFileSurface) => surface.startsWith("edit");
 
-/** `ready` is not among them: nothing happened there. */
+/** `ready` says something only when it was given a sentence. */
 function saidOf({ state, message }: ClipFile, surface: ClipFileSurface): Said | null {
   if (state === "started") {
     return { bold: "เริ่มดาวน์โหลดแล้ว", rest: isPhone(surface) ? "อยู่ในแอปไฟล์ โฟลเดอร์ดาวน์โหลด" : "เสร็จแล้วหาได้ในโฟลเดอร์ดาวน์โหลด" };
   }
   if (state === "not_in_plan" || state === "refused") return message ? { bold: message, rest: null } : FAILED;
+  if (state === "ready") return message ? { bold: message, rest: null } : null;
   return SAID[state] ?? null;
 }
 
