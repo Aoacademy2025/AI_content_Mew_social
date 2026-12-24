@@ -182,14 +182,15 @@ check("slip, a file and a failed clip: the newer news", async () => {
 });
 
 check("slip, a file is being made: asked again until it is there, and nothing for one that nobody here waits for", async () => {
+  // Opened first: its next question, if it had one, would come before the one that is waited for below.
+  const quiet = await studio(world({ files: [file(3, "making")] }), []);
+  const quietBefore = asks(quiet);
   const now = world({ files: [file(1, "making")] });
   const opened = await studio(now, [file(1)]);
-  const quiet = await studio(world({ files: [file(3, "making")] }), []);
   const { page } = opened;
   assert.equal(await slipOf(page), null, "no slip before it is there");
   assert.equal(await page.$(".pk-rec"), null, "no lamp for a file");
   const before = asks(opened);
-  const quietBefore = asks(quiet);
   now.files = [file(1)];
   await slip(page);
   assert.equal((await slipOf(page))!.says, "ไฟล์พร้อมแล้ว");
