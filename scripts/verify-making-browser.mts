@@ -288,6 +288,7 @@ async function open(options: Options = {}) {
     // What happened is noted in the page, with its own clock: looked at from outside, a busy machine misses it or sees it late.
     const [delays, asked, places, states]: Notes = [[], [], [], []];
     state.__notes = [delays, asked, places, states];
+    state.__faster = given;
     const timer = window.setTimeout.bind(window);
     window.setTimeout = ((run: TimerHandler, ms = 0, ...more: unknown[]) => {
       if (ms >= 1000) delays.push(ms);
@@ -348,6 +349,8 @@ async function until(true_: () => boolean | Promise<boolean>, what: string) {
   }
   assert.fail(`did not happen: ${what}`);
 }
+/** From here on every answer has its real time again: what comes next must not depend on how fast this machine is. */
+const inRealTime = (page: Page) => page.evaluate(() => Object.assign((window as unknown as { __faster: Body }).__faster, { speed: 1, limits: 1 }));
 /** Every answer that was sent before this has been read by the page. */
 const settle = (page: Page) => page.evaluate(async () => {
   for (let turn = 0; turn < 3; turn += 1) await fetch(`/api/quiet?${Math.random()}`).then((answer) => answer.text());
@@ -721,20 +724,28 @@ check("too late to stop, and it is finished: the page asks again at once and sho
 
 check("stopping: the button says at once that it was pressed, and after 30 s without an answer that it did not work", async () => {
   const { page, world, close } = await open({ still: true, deletes: ["never"], limits: 6 });
-  await askToStop(page);
-  await page.waitForFunction(() => [...document.querySelectorAll(".mk-more button")].pop()?.textContent === "กำลังหยุด");
-  assert.ok((await texts(page, ".mk [role=status]"))[0].endsWith("กำลังหยุด"), "and it is said");
-  // It is no button any more until there is an answer: no second question, no second request.
-  await page.evaluate(() => {
-    const stop = [...document.querySelectorAll<HTMLElement>(".mk-more button")].pop()!;
-    if (stop.getAttribute("aria-disabled") !== "true" || getComputedStyle(stop).textDecorationLine !== "none") throw new Error("it looks as if it can be pressed");
-    stop.click();
-    stop.click();
-  });
+  await named(page);
+  // In one go inside the page: asked from outside, a busy machine looks when the time is over.
+  assert.deepEqual(await page.evaluate(async () => {
+    const button = (inside: string) => [...document.querySelectorAll<HTMLElement>(`${inside} button`)].pop()!;
+    const drawn = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+    button(".mk-more").click();
+    await drawn();
+    button(".mk-ask").click();
+    await drawn();
+    const pressed = button(".mk-more");
+    const seen = [pressed.textContent, pressed.getAttribute("aria-disabled"), getComputedStyle(pressed).textDecorationLine, document.querySelector(".mk [role=status]")!.textContent];
+    // It is no button any more until there is an answer: no second question, no second request.
+    pressed.click();
+    pressed.click();
+    await drawn();
+    return [...seen, document.querySelectorAll(".mk-ask").length];
+  }), ["กำลังหยุด", "true", "none", "กำลังทำคลิป ไปพักได้เลย กำลังหยุด", 0]);
   await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังหยุดไม่ได้");
   assert.equal(await page.$$eval(".mk-ask", (dialogs) => dialogs.length), 0);
   assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 1);
   assert.deepEqual(await texts(page, ".mk-more button"), ["ยกเลิก"]);
+  await inRealTime(page);
   await askToStop(page);
   await inState(page, "canceled");
   await close();
@@ -954,6 +965,7 @@ check("trying again without an answer about the account: given up after 30 s, an
   await page.waitForFunction(() => document.querySelector(".mk-leave b")?.textContent === "ยังเริ่มไม่ได้");
   assert.equal(posts(world).length, 0);
   world.hold = null;
+  await inRealTime(page);
   await click(page, "ลองอีกครั้ง");
   await goes(page, "/making/job-2");
   letGo(world);
