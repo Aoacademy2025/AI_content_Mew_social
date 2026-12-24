@@ -801,14 +801,14 @@ try {
     "slip, a clip is finished: says so once, opens the clip and does not come back": async () => {
       const { page, world, close } = await visit("/styles", { ready: [clip(1, LONG)] });
       await slip(page);
-      assert.deepEqual(await slipOf(page), { kind: "ready", says: "คลิปเสร็จแล้ว", name: LONG, button: "ดูคลิป", href: "/video-editor?projectId=project-1" });
+      assert.deepEqual(await slipOf(page), { kind: "ready", says: "คลิปเสร็จแล้ว", name: LONG, button: "ดูคลิป", href: "/clip/project-1" });
       await go(page, "/brands");
       await pass(5);
       assert.deepEqual(await told(page), [`คลิปเสร็จแล้ว ${LONG}`], "read aloud once");
       assert.deepEqual(await page.evaluate(() => (window as unknown as { __focused: string[] }).__focused), [], "the focus stays where it was");
       await page.click(".pk-slip a");
       await until(() => world.opened.length > 0, "the clip counts as opened");
-      assert.equal(await page.evaluate(() => location.pathname + location.search), "/video-editor?projectId=project-1");
+      assert.equal(await page.evaluate(() => location.pathname + location.search), "/clip/project-1");
       assert.deepEqual(world.opened, ['project-1 {"touchLastOpened":true}']);
       assert.deepEqual((await sent(page) as [string][]).filter(([name]) => name.startsWith("clip_")), [["clip_slip_pressed", { kind: "ready" }]]);
       assert.ok(!JSON.stringify(await sent(page)).includes(LONG.slice(0, 12)), "the name of a clip is in no event");
@@ -818,8 +818,9 @@ try {
       await go(page, "/styles");
       await pass(20);
       assert.equal(await slipOf(page), null);
+      const beforeReload = world.asked.length;
       await page.reload({ waitUntil: "load" });
-      await until(() => world.asked.length >= 3, "the question after a new page load");
+      await until(() => world.asked.length > beforeReload, "the question after a new page load");
       await pass(5);
       assert.equal(await slipOf(page), null);
       await close();
