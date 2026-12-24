@@ -8,8 +8,11 @@
  */
 import assert from "node:assert/strict";
 import type { ElementHandle, Page } from "puppeteer";
-import { CLIP_SIZES, PATIENCE_MS, everySize, land, measure, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
+import { CLIP_SIZES, PATIENCE_MS, everySize, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
+import { inView, overTheMenu, whole } from "./clip-edit-measures.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
+import { SAMPLE_OFFERS } from "./fixtures/clip-session.ts";
+import { autoHeadlineHookDurationMs } from "../src/lib/headline-hook.ts";
 
 declare global {
   interface Window { __go: (href: string) => void; __files: string[]; __said: Set<string> }
@@ -80,15 +83,14 @@ const until = <Given,>(page: Page, what: (given: Given) => boolean, given?: Give
   page.waitForFunction(what as (...all: unknown[]) => boolean, { timeout }, given);
 const ready = async (page: Page) => {
   await page.waitForSelector("[data-clip-page=edit][data-clip-state=ready]", { timeout });
-  // On a phone this page lies over the menu: its first screen is the whole window. And the measures wind the list and look
-  // in the same moment, before the browser has told the page about it.
+  await overTheMenu(page);
+  // The measures wind the list and look in the same moment, before the browser has told the page about it.
   await page.evaluate(() => {
-    const { room, over } = window.__look;
+    const { over } = window.__look;
     window.__look.over = (node, x, y) => {
       if (over(node, x, y).includes("ed-more")) document.querySelector(".ed-col")!.dispatchEvent(new Event("scroll"));
       return over(node, x, y);
     };
-    window.__look.room = () => getComputedStyle(document.querySelector("[data-clip-page]")!).position === "fixed" ? { top: 0, floor: window.innerHeight } : room();
   });
   await land(page);
 };
@@ -135,7 +137,11 @@ async function elsewhere<Found>(clip: StudioClip, read: (page: Page) => Promise<
 const press = async (page: Page, selector: string) => { await page.click(selector); await land(page); };
 const isOpen = (page: Page, row: number) => page.$(`[data-row="${row}"][aria-current=true]`).then(Boolean);
 async function jump(page: Page, row: number) {
-  if (!await isOpen(page, row)) await press(page, `[data-row="${row}"] .ed-hit`);
+  if (await isOpen(page, row)) return;
+  // Winds the list to the line first, as a finger does: on a phone a line is there only when it is whole.
+  await page.$eval(`[data-row="${row}"]`, (line) => line.scrollIntoView({ block: "center", behavior: "instant" }));
+  await until(page, (one) => !document.querySelector(`[data-row="${one}"][data-cut]`), row);
+  await press(page, `[data-row="${row}"] .ed-hit`);
 }
 async function write(page: Page, row: number, words: string) {
   await jump(page, row);
@@ -589,5 +595,100 @@ check("as it opens: right in every size, in the frame of the app", async () => {
   await everySize(page, "opened", { main: true, skip: FILM });
   await close();
 });
+
+// ── Every real part inside the page ────────────────────────────────────────
+
+const SIZES = [...CLIP_SIZES, [360, 640]] as const;
+/** The four tools with the longest words they can have: none runs into another one or out of its place. */
+const toolsInOneAnother = (page: Page) => page.evaluate(() => {
+  const all = [...document.querySelectorAll<HTMLElement>(".ed-tools > *")].map((tool) => {
+    const range = document.createRange();
+    range.selectNodeContents(tool);
+    const words = [...tool.querySelectorAll("small")].map((small) => small.scrollWidth - small.clientWidth);
+    return { name: tool.textContent!, box: range.getBoundingClientRect(), cut: Math.max(0, ...words) };
+  });
+  const place = document.querySelector(".ed-tools")!.getBoundingClientRect();
+  return [
+    ...all.filter(({ cut }) => cut > 0).map(({ name, cut }) => `${name}: ${cut} px of its words are cut off`),
+    ...all.filter(({ box }) => box.right > window.innerWidth || box.bottom > place.bottom + 1).map(({ name }) => `${name} stands out of the tools`),
+    ...all.flatMap(({ name, box }, at) => all.slice(at + 1)
+      .filter(({ box: other }) => box.left < other.right - 1 && other.left < box.right - 1 && box.top < other.bottom - 1 && other.top < box.bottom - 1)
+      .map((other) => `${name} runs into ${other.name}`)),
+  ];
+});
+const LONG_WORDS: StudioClipOptions = { ...CLIP, draft: { projectTitle: "แมวขี้เกียจ", headlineHook: { enabled: true, headline: "อย่าเพิ่งเลื่อน ฟังก่อน", durationMs: autoHeadlineHookDurationMs(CLIP.durationMs) } } };
+
+/** The part is opened again in every size, looked at, measured, and there is a picture of it. */
+function part(name: string, open: (page: Page) => Promise<void>, { there, sizes = SIZES, mayScroll }: { there: string; sizes?: readonly (readonly [number, number])[]; mayScroll?: string }) {
+  check(`open in every size: ${name}`, async () => {
+    const clip = await studio.clip(LONG_WORDS);
+    const { page, close } = await visit(clip);
+    for (const [width, height] of sizes) {
+      const size = `${name} at ${width}x${height}`;
+      const phone = width <= 760;
+      await page.setViewport({ width, height });
+      await land(page);
+      if (!await page.$(there)) await open(page);
+      await shoot(page, `real-${name}`);
+      assert.deepEqual([await inView(page, ".ed-scr"), phone ? await inView(page, ".ed-done") : ""], ["", ""], size);
+      assert.deepEqual(await whole(page, { main: !phone, skip: FILM, mayScroll }), {}, size);
+    }
+    await close();
+  });
+}
+for (const tool of ["subtitle", "headline", "logo", "music"]) {
+  part(tool, async (page) => {
+    await press(page, `[data-tool=${tool}]`);
+    if (tool === "music") await page.waitForSelector(".tl-music [aria-expanded]", { timeout });
+  }, { there: ".ed-panel" });
+}
+part("pictures", (page) => pictures(page, 2), { there: ".pic-tile", mayScroll: ".pic-strip" });
+part("timing", (page) => press(page, "[aria-controls=ed-timing]"), { there: "#ed-timing", mayScroll: ".tm-scroll", sizes: [CLIP_SIZES[0], CLIP_SIZES[1]] });
+
+check("the smallest phones: the tools have room for their longest words", async () => {
+  const clip = await studio.clip(LONG_WORDS);
+  const { page, close } = await visit(clip, { size: [360, 640] });
+  await press(page, "[data-tool=logo]");
+  await give(page, ".tl-file input");
+  await until(page, () => document.querySelector(".cl-layers img") !== null);
+  await press(page, "[data-tool=music]");
+  await page.waitForSelector(".tl-music [aria-expanded]", { timeout });
+  await press(page, ".tl-music [aria-expanded]");
+  await press(page, ".cr-sh-music label");
+  await choice(page, "loud");
+  await press(page, ".ed-done");
+  assert.deepEqual((await shown(page)).tools, { subtitle: "แบบของคลิปนี้", headline: "แค่ช่วงแรก", logo: "ด้านขวา", music: "ดังชัด" });
+  for (const [width, height] of SIZES) {
+    await page.setViewport({ width, height });
+    await shoot(page, "real-longest-tool-words");
+    assert.deepEqual(await toolsInOneAnother(page), [], `at ${width}x${height}`);
+  }
+  await close();
+});
+
+/** The lines that are wholly in the window, with nothing over them. */
+const wholeRows = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-row]")].filter((row) => {
+  const { top, bottom } = row.getBoundingClientRect();
+  const { top: from, bottom: to } = document.querySelector(".ed-col")!.getBoundingClientRect();
+  return top >= from - 1 && bottom <= to + 1 && !row.hasAttribute("data-cut");
+}).map((row) => Number(row.dataset.row)));
+// The higher one of the two offers over the open line.
+for (const size of SIZES) for (const row of [0, 3]) {
+  const at = `${size.join("x")}, line ${row + 1}`;
+  check(`the offer after the file is seen, and the open line below it: ${at}`, async () => {
+    const clip = await studio.clip(LONG_WORDS);
+    const { page, close } = await visit(clip, { size, answer: (request) => request.path === "/api/convert/first-clip" ? { body: row ? SAMPLE_OFFERS.founding : SAMPLE_OFFERS.usual } : clip.answer(request) });
+    if (row) await jump(page, row);
+    assert.equal(await page.$(".of"), null, "not before the file");
+    await download(page);
+    await fileState(page, "started");
+    await page.waitForSelector(".of", { timeout });
+    await land(page);
+    await shoot(page, `real-offer-line-${row + 1}`);
+    assert.deepEqual([await inView(page, ".of"), (await wholeRows(page)).length > 0, await present(page)], ["", true, row], at);
+    if (!row) assert.deepEqual(await whole(page, { main: true, skip: FILM }), {}, at);
+    await close();
+  });
+}
 
 await harness.finish();

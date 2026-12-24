@@ -151,7 +151,9 @@ function cut(list: HTMLElement, more: HTMLElement, quiet: boolean) {
   if (!lines.length) return;
   const from = list.scrollTop;
   const end = from + list.clientHeight;
-  const room = quiet || placeIn(list, lines[lines.length - 1]).bottom <= end + 1 ? end : end - 50;
+  const isWhole = (line: HTMLElement, to: number) => { const { top, bottom } = placeIn(list, line); return top >= from - 2 && bottom <= to + 1; };
+  // Below the notes there may be room for one line only: then it stands there and not the word.
+  const room = quiet || placeIn(list, lines[lines.length - 1]).bottom <= end + 1 || !lines.some((line) => isWhole(line, end - 50)) ? end : end - 50;
   let low = from;
   let left = 0;
   const parts: HTMLElement[] = [];
@@ -487,7 +489,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
   const quiet = tool !== null || choosing;
   /** Where the list stood when its lines were last looked at. The page winds it too, and that is told a moment later. */
   const cutAt = useRef(-1);
-  const arrange = (behavior: ScrollBehavior) => {
+  const arrange = (behavior: ScrollBehavior, atNotes = false) => {
     const list = column.current;
     const lines = sheet.current;
     const word = more.current;
@@ -497,6 +499,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     cutAt.current = -1;
     if (writing) { list.scrollTop = 0; return; }
     seat(list, behavior);
+    if (atNotes) list.scrollTop = 0;
     if (behavior !== "instant") return;
     cut(list, word, quiet);
     cutAt.current = list.scrollTop;
@@ -522,6 +525,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     const word = more.current;
     if (!page || !inside || !list || !lines || !word) return;
     let height = "";
+    let had = Infinity;
     const measure = () => {
       const set = (name: string, node: HTMLElement | null) => { if (node?.offsetHeight) page.style.setProperty(name, `${node.offsetHeight}px`); };
       set("--ed-gb", inside.querySelector(".ed-file"));
@@ -539,8 +543,14 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     const watch = new ResizeObserver(() => {
       measure();
       // The list itself became higher or lower, or its lines did, or a note came late (the offer).
-      const next = [list.clientHeight, lines.scrollHeight, inside.querySelector<HTMLElement>(".ed-notes")?.offsetHeight ?? 0].join();
-      if (next !== height) { height = next; settle.current("instant"); }
+      const above = inside.querySelector<HTMLElement>(".ed-notes")!;
+      const next = [list.clientHeight, lines.scrollHeight, above.offsetHeight].join();
+      if (next === height) return;
+      height = next;
+      const count = above.childElementCount;
+      // Phone: a list that begins at a new note, or stood at its notes, stays there.
+      settle.current("instant", phone && count > 0 && (count > had || list.scrollTop === 0));
+      had = count;
     });
     for (const node of [list, lines, ...inside.querySelectorAll(".ed-file, .ed-note, .ed-notes, .ed-panel > fieldset, ol")]) watch.observe(node);
     measure();

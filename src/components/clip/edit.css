@@ -198,12 +198,13 @@
 
 /* ── Phone: an editing screen of its own, over the menu. The words get half of the height, clip and present line stay,
    the other lines scroll. --hd height of the head. --ch height of the clip, --cm its most, so the tools beside it have
-   room. --gb where the lines end, counted from below: the height of what the file has to say ── */
+   room. --gb where the lines end, counted from below: the height of what the file has to say. --ls what the lines and the
+   row of the player have at least; with the offer above the lines it is more, and the clip is that much smaller ── */
 @media (max-width: 760px) {
   .ed { container: none; position: fixed; inset: 0; z-index: 45; }
   .ed-stage {
     --ed-u: 1px; --t1: 20px; --t2: 17px; --t3: 16px; --hd: 68px; --gb: var(--ed-gb, 80px);
-    --cm: calc((100vw - 194px) * 1.7778); --ch: max(130px, min(var(--cm), 74svh - 307px, 100svh - var(--hd) - 218px - var(--gb))); --cw: calc(var(--ch) * .5625);
+    --cm: calc((100vw - 194px) * 1.7778); --ls: 218px; --ch: max(130px, min(var(--cm), 74svh - 307px, 100svh - var(--hd) - var(--ls) - var(--gb))); --cw: calc(var(--ch) * .5625);
     --row-y: calc(var(--hd) + var(--ch) + 28px);
     height: 100%; min-height: 500px;
   }
@@ -250,6 +251,7 @@
   /* the notes scroll with the lines */
   .ed-col { top: calc(var(--hd) + var(--ch) + 66px); bottom: calc(var(--gb) + 3px); width: 100%; display: block; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
   .ed-notes { max-height: none; overflow: visible; margin: 10px 16px 12px; gap: 10px; }
+  .ed-stage:has(.of) { --ls: 276px; }
   .ed-back { padding: 10px 12px 14px; border-radius: 6px; }
   .ed-back p { flex-basis: 100%; }
   .ed-notes .cr-grant { border-radius: 6px; }
@@ -338,15 +340,18 @@
 @media (max-width: 760px) and (min-height: 761px) { .ed-stage { --hd: 70px; } }
 /* what a real phone browser leaves: the download is a slim bar, the tools stand in a square beside the small clip */
 @media (max-width: 760px) and (max-height: 760px) {
-  .ed-stage { --hd: 64px; --gb: var(--ed-gb, 58px); --ch: max(130px, min(var(--cm), 74svh - 306px, 100svh - var(--hd) - 218px - var(--gb))); --row-y: calc(var(--hd) + var(--ch) + 25px); }
+  .ed-stage { --hd: 64px; --gb: var(--ed-gb, 58px); --ch: max(130px, min(var(--cm), 74svh - 306px, 100svh - var(--hd) - var(--ls) - var(--gb))); --row-y: calc(var(--hd) + var(--ch) + 25px); }
   .ed-col { top: calc(var(--hd) + var(--ch) + 63px); }
   .ed-line { min-height: 48px; padding-top: 5px; padding-bottom: 5px; }
   .ed-tx { line-height: 1.45; }
   .ed-row.on { margin: 6px 0 12px; }
   .ed-row.on .ed-line { min-height: 109px; }
   .ed-row.on .ed-tx { line-height: 1.5; }
-  .ed-stage.po .ed-row.on .ed-line { min-height: 81px; padding-top: 6px; padding-bottom: 9px; }
-  .ed-stage.po .ed-row.on .ed-pic { height: 66px; }
+  .ed-stage:is(.po, :has(.of)) .ed-row.on .ed-line { min-height: 81px; padding-top: 6px; padding-bottom: 9px; }
+  .ed-stage:is(.po, :has(.of)) .ed-row.on .ed-pic { height: 66px; }
+  .ed-stage:has(.of) { --ls: 238px; }
+  .ed-stage:has(.of):not(.typing) .ed-row.on .ed-line { min-height: 81px; }
+  .ed-stage:has(.of) .ed-notes { margin-top: 8px; margin-bottom: 8px; }
   .ed-stage > .ed-panel { padding-top: 8px; padding-bottom: 75px; }
   .ed-stage:is(.po, .pick) .ed-done { bottom: calc(var(--ed-kb, 0px) + 13px); }
   .ed-tools { display: grid; grid-template-columns: 1fr minmax(0, 122px); left: calc(var(--cw) + 41px); right: 8px; align-content: space-evenly; justify-content: stretch; }
@@ -357,4 +362,13 @@
   .ed-file { padding: 3px 12px 11px 18px; }
   .ed-wait span { display: none; }
   .ed-wait b { flex-direction: column; gap: 10px; width: 4.6em; font-size: 16px; }
+}
+/* the narrowest phones: "แบบของคลิปนี้" has its line beside the smallest clip, where there is no height for two */
+@media (max-width: 375px) and (max-height: 760px) {
+  .ed-tools { grid-template-columns: 1fr auto; }
+  .ed-tool { padding-left: 4px; gap: 6px; }
+  .ed-tool .pk-ic { width: 22px; height: 22px; }
+  .ed-stage:has(.of) .ed-notes { margin-top: 4px; margin-bottom: 4px; }
+  .ed-stage:has(.of):not(.typing) .ed-row.on .ed-line { min-height: 74px; padding-top: 3px; padding-bottom: 7px; }
+  .ed-stage:has(.of):not(.typing) .ed-row.on .ed-pic { height: 60px; }
 }
