@@ -24,10 +24,13 @@ import * as videoTemplateApplyModule from "../src/lib/video-template-apply";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
 import * as styleCommunityContractModule from "../src/lib/style-community-contract";
 import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
+import * as createJobBodyModule from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import {
   createEditorProjectSaveQueue,
   type EditorProjectSaveInput,
 } from "../src/lib/editor-project-save-queue";
+
+import type { V2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project";
 
 type JsonRecord = Record<string, unknown>;
 type FetchInit = { method?: string; body?: string; signal?: AbortSignal; [key: string]: unknown };
@@ -412,6 +415,7 @@ type ProjectHook = {
   setClipUrl(url: string): void;
   clipDurationSec: number;
   scriptTargetDurationSec: number | null;
+  createTile: string | undefined;
   setClipDurationSec(value: number): void;
   brollSource: string;
   autoMixProviders: string[];
@@ -536,6 +540,8 @@ function createHarness(options: HarnessOptions = {}) {
         presetBrollSource: (preset: string) => preset === "free" ? "stock" : "automix",
       };
     }
+    // Pure module (the request body and the tile ids) — the harness drops a bad tile the way the page does.
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "@/lib/narration-target") return narrationTargetModule;
     if (specifier === "@/lib/editor-default-draft") return editorDefaultDraftModule;
     if (specifier === "@/lib/editor-project-save-queue") return { editorProjectSaveQueue: queue };
@@ -673,6 +679,33 @@ function recoveryJournalDraft(storage: MemoryStorage, projectId: string): JsonRe
 
 async function drainMicrotasksWithoutRender(turns = 24): Promise<void> {
   for (let index = 0; index < turns; index += 1) await Promise.resolve();
+}
+
+/** Opens a stored project in the real project hook and hands back what the editor works with once
+ *  loading is over: the value `useV2Job` gets. `project` is what the project route answers. */
+export async function openStoredProject(input: {
+  project: JsonRecord & { id: string; draft: JsonRecord };
+  me: JsonRecord;
+  contentPreflightId?: string | null;
+}): Promise<V2Project> {
+  const harness = createHarness({
+    search: `?projectId=${input.project.id}`,
+    fetchMe: Promise.resolve(input.me),
+  });
+  harness.fetchMock.enqueue("GET", editorUrl(input.project.id), response(200, {
+    project: { ...project(input.project.id, 1, input.project.draft), ...input.project },
+  }));
+  harness.runner.mount();
+  await settle(harness.runner);
+  const opened = () => harness.runner.current as unknown as V2Project;
+  if (input.contentPreflightId) {
+    opened().setBrandContentPreflightId(input.contentPreflightId);
+    await settle(harness.runner);
+  }
+  assert.equal(opened().canRunProjectOperation(), true, "the stored project is open and ready");
+  const value = opened();
+  harness.runner.unmount();
+  return value;
 }
 
 async function twoIndependentClientsCannotOverwrite(): Promise<void> {
@@ -2994,12 +3027,102 @@ async function resetProjectClearsCreatedVia(): Promise<void> {
   harness.runner.unmount();
 }
 
+/** The Create page marks its project with `createTile` (ADR 0072). The editor never changes the mark, so
+ *  an editor save has to carry it the way it carries createdVia. */
+async function createTileSurvivesEditingAndDropsUnknownTiles(): Promise<void> {
+  const editAndSave = async (server: SharedEditorServer, projectId: string, script: string): Promise<JsonRecord> => {
+    const harness = createHarness({ search: `?projectId=${projectId}`, server });
+    harness.runner.mount();
+    await settle(harness.runner);
+    harness.runner.current.setScript(script);
+    harness.runner.flush();
+    harness.clock.advance(1_000);
+    await settle(harness.runner);
+    harness.runner.unmount();
+    const bodies = patchBodies(harness.fetchMock);
+    assert.ok(bodies.length > 0, "the edit triggers at least one autosave PATCH");
+    return bodies[bodies.length - 1].draft as JsonRecord;
+  };
+
+  for (const tile of ["unboxing", "last"]) {
+    const server = new SharedEditorServer();
+    server.setProject("made-by-create", 0, { script: "original script", createTile: tile });
+    const first = await editAndSave(server, "made-by-create", "edited script");
+    assert.deepEqual([first.script, first.createTile], ["edited script", tile], "an editor save keeps createTile");
+    const second = await editAndSave(server, "made-by-create", "edited again after reload");
+    assert.equal(second.createTile, tile, "createTile survives a reload followed by another save");
+  }
+
+  for (const [projectId, stored] of [
+    ["unknown-tile", { script: "base", createTile: "gone" }],
+    ["no-tile", { script: "base" }],
+  ] as const) {
+    const server = new SharedEditorServer();
+    server.setProject(projectId, 0, stored);
+    const saved = await editAndSave(server, projectId, "edited");
+    assert.equal(Object.hasOwn(saved, "createTile"), false, `${projectId}: an editor save writes no createTile`);
+  }
+}
+
+/** A retried save has no fresh edit to send, so it goes through buildDraft() instead of the staged draft. */
+async function retriedSaveKeepsCreateTile(): Promise<void> {
+  const server = new SharedEditorServer();
+  server.setProject("made-by-create-retry", 0, {
+    script: "original script",
+    createTile: "news",
+    brandSubtitleDefault: videoTemplateApplyModule.resolveStep1TemplateDefaults("news-fast", { scriptText: "" }).subtitleDefault,
+  });
+  const harness = createHarness({ search: "?projectId=made-by-create-retry", server });
+  harness.runner.mount();
+  await settle(harness.runner);
+  harness.runner.current.retryProjectSave();
+  harness.runner.flush();
+  harness.clock.advance(1_000);
+  await settle(harness.runner);
+  const bodies = autosavePatchCalls(harness.fetchMock, "made-by-create-retry")
+    .map((call) => JSON.parse(call.init.body ?? "{}") as JsonRecord);
+  assert.equal(bodies.length, 1, "the retry sends one save");
+  assert.equal((bodies[0].draft as JsonRecord).createTile, "news", "a save without a fresh edit keeps createTile");
+  harness.runner.unmount();
+}
+
+async function resetProjectClearsCreateTile(): Promise<void> {
+  const server = new SharedEditorServer();
+  server.setProject("made-by-create-reset", 0, { script: "original script", createTile: "doodle" });
+  const harness = createHarness({ search: "?projectId=made-by-create-reset", server });
+  harness.runner.mount();
+  await settle(harness.runner);
+  assert.equal(harness.runner.current.createTile, "doodle", "the open project says which tile it came from");
+
+  const newProjectId = await harness.runner.current.resetProject();
+  harness.runner.flush();
+  await settle(harness.runner);
+  assert.ok(newProjectId && newProjectId !== "made-by-create-reset", "a new project is open");
+  assert.equal(harness.runner.current.createTile, undefined, "the new project came from no tile");
+  assert.equal(Object.hasOwn(postBodies(harness.fetchMock)[0].draft as JsonRecord, "createTile"), false,
+    "the new project is created without createTile");
+
+  harness.runner.current.setScript("edited after reset");
+  harness.runner.flush();
+  harness.clock.advance(1_000);
+  await settle(harness.runner);
+  const bodies = autosavePatchCalls(harness.fetchMock, newProjectId!)
+    .map((call) => JSON.parse(call.init.body ?? "{}") as JsonRecord);
+  assert.ok(bodies.length > 0, "the post-reset edit triggers at least one autosave PATCH");
+  assert.equal(Object.hasOwn(bodies[bodies.length - 1].draft as JsonRecord, "createTile"), false,
+    "and is saved without it");
+  harness.runner.unmount();
+}
+
 export async function verifyRuntimeHookContract(): Promise<void> {
   activeCompiledHook = compileHook(hookSource);
   const cases: Array<[string, () => Promise<void>]> = [
     ["narration-target-edit-reload-reset", narrationTargetSurvivesEditingAndReload],
     ["created-via-survives-editing-and-drops-invalid", createdViaSurvivesEditingAndDropsInvalidValues],
     ["reset-project-clears-created-via", resetProjectClearsCreatedVia],
+    ["create-tile-survives-editing-and-drops-unknown", createTileSurvivesEditingAndDropsUnknownTiles],
+    ["retried-save-keeps-create-tile", retriedSaveKeepsCreateTile],
+    ["reset-project-clears-create-tile", resetProjectClearsCreateTile],
     ["two-independent-clients", twoIndependentClientsCannotOverwrite],
     ["same-tick-conflict-mutation-gate", conflictBlocksSettersBeforeRecoveryRerender],
     ["timeout-committed", timeoutCommittedIsAcknowledgedByFingerprint],

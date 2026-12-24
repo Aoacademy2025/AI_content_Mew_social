@@ -17,12 +17,12 @@ import * as estimateModule from "../src/app/(dashboard)/video-editor/_v2/estimat
 import { buildReceipt, type ReceiptInput } from "../src/app/(dashboard)/video-editor/_v2/receipt";
 import { RenderReceiptDialog } from "../src/app/(dashboard)/video-editor/_v2/RenderReceiptDialog";
 import * as brollSourceModule from "../src/app/(dashboard)/video-editor/_v2/broll-source";
+import * as createJobBodyModule from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import * as exportEditStateModule from "../src/app/(dashboard)/video-editor/_v2/export-edit-state";
 import * as failureViewModule from "../src/app/(dashboard)/video-editor/_v2/failure-view";
 import type { V2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project";
 import * as avatarDurationModule from "../src/lib/avatar-duration";
 import * as automixPlanModule from "../src/lib/automix-plan";
-import * as bgmSelectionModule from "../src/lib/bgm-selection";
 import * as brandVisualPinAdmissionModule from "../src/lib/brand-visual-pin-admission";
 import * as brollFillYourselfModule from "../src/lib/broll-fill-yourself";
 import * as brollPreferencesModule from "../src/lib/broll-preferences";
@@ -30,7 +30,6 @@ import * as brollWindowStyleModule from "../src/lib/broll-window-style";
 import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
-import * as geminiVoicesModule from "../src/lib/gemini-voices";
 import * as geminiVoiceStylesModule from "../src/lib/gemini-voice-styles";
 import * as headlineHookModule from "../src/lib/headline-hook";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
@@ -354,6 +353,8 @@ async function invokeRealJobsPostRoute(body: Record<string, unknown>) {
       };
     }
     if (specifier === "@/lib/first-clip-path") return firstClipPathModule;
+    // The accounts of this harness are customers: no new look, so `startedFrom` never counts.
+    if (specifier === "@/lib/studio-look.server") return { canSeeNewLook: () => false };
     if (specifier === "@/lib/managed-stock.server") {
       return { resolveManagedStockAccess: async () => ({ eligible: false }) };
     }
@@ -603,7 +604,7 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
   jobFactory(
     (specifier: string): unknown => {
       if (specifier === "react") return fakeJobReact;
-      if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: { video: 1, photo: 0, ai: 0 } } };
+      if (specifier === "./create-job-body") return createJobBodyModule;
       if (specifier === "./estimate") return estimateModule;
       if (specifier === "./ExpiredPreviewView") {
         return {
@@ -612,7 +613,6 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         };
       }
       if (specifier === "./export-edit-state") return exportEditStateModule;
-      if (specifier === "./broll-source") return brollSourceModule;
       if (specifier === "@/lib/video-job-idempotency") {
         return {
           fingerprintVideoJobRequest: async (
@@ -629,11 +629,8 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         };
       }
       if (specifier === "@/lib/quota-error") return quotaErrorModule;
-      if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
       if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
       if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
-      if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
-      if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
       throw new Error(`unhandled useV2Job import in HERO-144 test: ${specifier}`);
     },
     jobExports,

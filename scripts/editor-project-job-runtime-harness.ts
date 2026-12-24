@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
-import * as bgmSelectionModule from "../src/lib/bgm-selection";
 import * as brollPreferencesModule from "../src/lib/broll-preferences";
 import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import * as quotaErrorModule from "../src/lib/quota-error";
@@ -13,11 +12,13 @@ import * as sceneContentPolicyModule from "../src/lib/scene-content-policy";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
 import * as geminiVoiceStylesModule from "../src/lib/gemini-voice-styles";
-import * as geminiVoicesModule from "../src/lib/gemini-voices";
 import * as exportEditStateModule from "../src/app/(dashboard)/video-editor/_v2/export-edit-state";
 // HERO-42: the real module, not a hand-written stand-in — it is pure and has no
 // React or server dependency, so the harness exercises the actual source mapping.
 import * as brollSourceModule from "../src/app/(dashboard)/video-editor/_v2/broll-source";
+// The real module for the same reason: what the hook posts is what this file builds.
+import * as createJobBodyModule from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
+import type { V2Project } from "../src/app/(dashboard)/video-editor/_v2/useV2Project";
 import * as brollFillYourselfModule from "../src/lib/broll-fill-yourself";
 import * as minuteRoundModule from "../src/lib/minute-round";
 import * as ttsPaceModule from "../src/lib/tts-pace";
@@ -997,7 +998,7 @@ async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<vo
   };
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
-    if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
       return {
@@ -1006,7 +1007,6 @@ async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<vo
       };
     }
     if (specifier === "./export-edit-state") return exportEditStateModule;
-    if (specifier === "./broll-source") return brollSourceModule;
     if (specifier === "@/lib/video-job-idempotency") {
       return {
         fingerprintVideoJobRequest: async (
@@ -1033,10 +1033,7 @@ async function sameTickConflictBlocksSubmitAndExport(source: string): Promise<vo
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
     if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
     if (specifier === "@/lib/quota-error") return quotaErrorModule;
-    if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
     if (specifier === "@/lib/broll-preferences") return brollPreferencesModule;
-    if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
-    if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
     throw new Error(`unhandled job hook import: ${specifier}`);
   };
   Object.assign(fakeReact, {
@@ -1186,7 +1183,7 @@ async function recoveryCannotDuplicateOwnedBillableSubmit(source: string): Promi
   };
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
-    if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
       return {
@@ -1195,7 +1192,6 @@ async function recoveryCannotDuplicateOwnedBillableSubmit(source: string): Promi
       };
     }
     if (specifier === "./export-edit-state") return exportEditStateModule;
-    if (specifier === "./broll-source") return brollSourceModule;
     if (specifier === "@/lib/video-job-idempotency") {
       return {
         fingerprintVideoJobRequest: async (
@@ -1218,10 +1214,7 @@ async function recoveryCannotDuplicateOwnedBillableSubmit(source: string): Promi
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
     if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
     if (specifier === "@/lib/quota-error") return quotaErrorModule;
-    if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
     if (specifier === "@/lib/broll-preferences") return brollPreferencesModule;
-    if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
-    if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
     throw new Error(`unhandled job hook import: ${specifier}`);
   };
   Object.assign(fakeReact, {
@@ -1347,6 +1340,7 @@ function mountAttemptJobHook(
   project: ReturnType<typeof makeJobRuntimeProject>,
   fetchImpl: (url: string, init?: Record<string, unknown>) => Promise<unknown>,
   storedJobId: string | null = null,
+  moduleOverrides: Record<string, unknown> = {},
 ): HookRunner<JobHook> {
   const evaluatedModule = { exports: {} as Record<string, unknown> };
   const fakeReact: Record<string, unknown> = {};
@@ -1363,7 +1357,8 @@ function mountAttemptJobHook(
   );
   const requireMock = (specifier: string): unknown => {
     if (specifier === "react") return fakeReact;
-    if (specifier === "./mix-presets") return { PRESET_WEIGHTS: { free: {} } };
+    if (Object.hasOwn(moduleOverrides, specifier)) return moduleOverrides[specifier];
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "./estimate") return estimateModule;
     if (specifier === "./ExpiredPreviewView") {
       return {
@@ -1393,12 +1388,8 @@ function mountAttemptJobHook(
     if (specifier === "@/lib/avatar-duration") return avatarDurationModule;
     if (specifier === "@/lib/heygen-avatar-engine") return { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE: "incompatible" };
     if (specifier === "@/lib/quota-error") return quotaErrorModule;
-    if (specifier === "@/lib/bgm-selection") return bgmSelectionModule;
     if (specifier === "@/lib/broll-preferences") return brollPreferencesModule;
-    if (specifier === "@/lib/cutaway-plan") return cutawayPlanModule;
     if (specifier === "./export-edit-state") return exportEditStateModule;
-    if (specifier === "./broll-source") return brollSourceModule;
-    if (specifier === "@/lib/gemini-voices") return geminiVoicesModule;
     throw new Error(`unhandled attempt job hook import: ${specifier}`);
   };
   Object.assign(fakeReact, {
@@ -1436,6 +1427,67 @@ function mountAttemptJobHook(
   const runner = new HookRunner(() => useV2Job(project));
   runner.mount();
   return runner;
+}
+
+export type CapturedCreateRequest = {
+  /** The exact text that went over the wire. */
+  text: string;
+  /** The object it was written from. A key whose value is undefined is only visible here. */
+  body: Record<string, unknown>;
+  /** Everything the hook asked the server before it posted, in order. */
+  asked: string[];
+};
+
+/** Presses the editor's own "create" for a project and hands back what it posts. Only the network is
+ *  replaced: AutoMix weights, estimates and voices are the real ones, because the numbers count here. */
+export async function captureCreateRequest(
+  project: V2Project,
+  options: { confirmedMeteredMinutes?: number; reusableAiSceneIndices?: number[] } = {},
+): Promise<CapturedCreateRequest> {
+  const asked: string[] = [];
+  let text: string | null = null;
+  let body: Record<string, unknown> | null = null;
+  const answer = (payload: unknown) => ({ ok: true, status: 200, async json() { return payload; } });
+  const runner = mountAttemptJobHook(
+    jobSource,
+    project as unknown as ReturnType<typeof makeJobRuntimeProject>,
+    async (url, init = {}) => {
+      if (url === "/api/videos/jobs" && init.method === "POST") {
+        assert.equal(text, null, "one press posts one request");
+        text = String(init.body);
+        const posted = JSON.parse(text) as Record<string, unknown>;
+        return answer({
+          jobId: "captured-job",
+          idempotencyKey: posted.idempotencyKey,
+          idempotencyFingerprint: runtimeRequestFingerprint("preview", posted),
+        });
+      }
+      if (url === "/api/videos/jobs/captured-job") return answer({ id: "captured-job", status: "queued" });
+      asked.push(url);
+      if (url.includes("/visual-context?")) {
+        return answer({ reusableAiSceneIndices: options.reusableAiSceneIndices ?? [] });
+      }
+      throw new Error(`unexpected fetch while a create request is captured: ${url}`);
+    },
+    null,
+    {
+      "@/lib/video-job-idempotency": {
+        fingerprintVideoJobRequest: async (
+          operation: "preview" | "export" | "broll-rerender",
+          requestBody: Record<string, unknown>,
+        ) => {
+          body = requestBody;
+          return runtimeRequestFingerprint(operation, requestBody);
+        },
+      },
+    },
+  );
+  const submit = runner.current.submit as (minutes?: number) => Promise<{ ok: boolean; message?: string }>;
+  const result = await submit(options.confirmedMeteredMinutes);
+  assert.deepEqual(result, { ok: true, warning: undefined }, "the captured request is accepted");
+  runner.unmount();
+  assert.ok(text !== null && body !== null, "the press posted a request");
+  return { text, body, asked };
 }
 
 async function queuedPollSurfacesPosition(source: string): Promise<void> {
@@ -2707,6 +2759,8 @@ async function runExactReplayRouteScenario(input: {
         ensureFirstClipProjectSpine: async () => ({ profileId: "p", revisionId: "r" }),
       };
     }
+    // The accounts of this harness are customers: no new look, so `startedFrom` never counts.
+    if (specifier === "@/lib/studio-look.server") return { canSeeNewLook: () => false };
     if (specifier === "@/lib/first-clip-path") return firstClipPathModule;
     // Zero-import leaf (ADR 0063 reserved key namespace) — run the real predicate.
     if (specifier === "@/lib/mcp/chain-key") return mcpChainKeyModule;

@@ -77,6 +77,9 @@ export async function resolveFirstClipProgress(userId: string): Promise<FirstCli
   return summarizeFirstClipProgress(rows.map((row) => row.status));
 }
 
+/** The brand that a first clip makes by itself. The person never named it, so no page shows it as theirs. */
+export const FIRST_CLIP_AUTOMATIC_BRAND = { name: "คลิปแรก", niche: "คลิปสั้น" } as const;
+
 export async function ensureFirstClipBrandRevision(userId: string) {
   const existing = await prisma.brandProfile.findFirst({
     where: { userId, archivedAt: null, activeRevisionNumber: { gt: 0 } },
@@ -96,8 +99,7 @@ export async function ensureFirstClipBrandRevision(userId: string) {
   const seed = createBlankBrandProfileSeed();
   const payload = brandProfilePayloadSchema.parse({
     ...seed,
-    name: "คลิปแรก",
-    niche: "คลิปสั้น",
+    ...FIRST_CLIP_AUTOMATIC_BRAND,
     audience: "",
   });
   const created = await createBrandProfileFromPayload({

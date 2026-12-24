@@ -190,6 +190,21 @@ jobs:
       - name: Verify editor job runtime (idempotency + project recovery)
         run: npm run verify:editor-job-runtime
 
+      - name: Verify the create request the editor posts, against the recorded ones
+        run: npm run verify:create-job-body
+
+      - name: Verify the follow-up clip of the old look, against the recorded ones
+        run: npm run verify:follow-up-today
+
+      - name: Verify the rules and the words of the Create page
+        run: npm run verify:create-page-rules
+
+      - name: Verify what the Create page gets from the server
+        run: npm run verify:create-page
+
+      - name: Verify the project and the clip that the Create page makes
+        run: npm run verify:create-page-prepare
+
       - name: Verify web Post phase loads the Pending Edit Draft + stale guard (ADR 0064, T8)
         run: npm run verify:editor-pending-draft
 
@@ -254,6 +269,9 @@ jobs:
 
       - name: Verify Conversion Trial first-clip path
         run: npm run verify:trial-first-clip-path
+
+      - name: Verify what the jobs route answers for a first clip (Create page)
+        run: npm run verify:create-first-clip
 
       - name: Verify first-clip day-one dashboard
         run: npm run verify:first-clip-dashboard

@@ -49,8 +49,11 @@ check("only STUDIO_NEW_LOOK=team opens it, and only for the team", () => {
 });
 check("the server answers per account and the browser never sees the switch itself", () => {
   const route = read("src/app/api/user/me/route.ts");
-  assert.match(route, /newLookAvailable: isNewLookAvailable\(process\.env\.STUDIO_NEW_LOOK, internalAiTester\)/);
-  assert.doesNotMatch(route, /NEXT_PUBLIC_STUDIO_NEW_LOOK/);
+  assert.match(route, /newLookAvailable: canSeeNewLook\(authUser\)/);
+  // The one place that reads the switch; `npm run verify:create-first-clip` asks the real route.
+  const access = read("src/lib/studio-look.server.ts");
+  assert.match(access, /isNewLookAvailable\(process\.env\.STUDIO_NEW_LOOK, isInternalAiTester\(user\)\)/);
+  for (const source of [route, access]) assert.doesNotMatch(source, /NEXT_PUBLIC_STUDIO_NEW_LOOK/);
 });
 
 console.log("what the browser remembers");

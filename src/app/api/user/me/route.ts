@@ -7,7 +7,7 @@ import { classifyEntitlement } from "@/lib/entitlements";
 import { checkMinuteQuota } from "@/lib/minute-limits";
 import { managedKieLaunchOn } from "@/lib/kie-image-guards";
 import { isHeroAiBetaUser, isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
-import { isNewLookAvailable } from "@/lib/studio-look";
+import { canSeeNewLook } from "@/lib/studio-look.server";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
 import { decideBrandLibraryAccess, resolveBrandVisualAccess } from "@/lib/brand-visual-rollout.server";
 import { getStarterAiImageAllowanceStatus } from "@/lib/starter-ai-image-allowance.server";
@@ -153,7 +153,7 @@ export async function GET() {
       internalAiTester,
       heroAiBeta,
       templateTeam: heroAiBeta && !authUser.suspended,
-      newLookAvailable: isNewLookAvailable(process.env.STUDIO_NEW_LOOK, internalAiTester),
+      newLookAvailable: canSeeNewLook(authUser),
       heroAiImageEligible,
       firstClipPath: firstClipPath.onPath,
       firstClipPathReason: firstClipPath.reason,

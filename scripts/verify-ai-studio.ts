@@ -213,7 +213,7 @@ const brollGenerateRoute = fs.readFileSync("src/app/api/videos/broll-window/gene
 const videoJobsRoute = fs.readFileSync("src/app/api/videos/jobs/route.ts", "utf8");
 const fetchStockRoute = fs.readFileSync("src/app/api/videos/fetch-stock/route.ts", "utf8");
 const heroVideoImage = fs.readFileSync("src/lib/video-hero-image.server.ts", "utf8");
-const editorJob = fs.readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Job.ts", "utf8");
+const editorJobBody = fs.readFileSync("src/app/(dashboard)/video-editor/_v2/create-job-body.ts", "utf8");
 check("server builds the artwork-only prompt", imageRoute.includes("buildArtworkOnlyPrompt(prompt, style)"));
 check("image generation API enforces the internal beta", imageRoute.includes("isInternalAiTester(user)"));
 check(
@@ -236,7 +236,7 @@ check(
 );
 check(
   "Video Editor submits Hero AI Image as an explicit RunPod product",
-  editorJob.includes('imageEngine: "runpod", imageModel: "qwen-image-2512"')
+  editorJobBody.includes('imageEngine: "runpod", imageModel: "qwen-image-2512"')
     && videoJobsRoute.includes('useHeroRunpodImage ? { imageEngine: "runpod", imageModel: resolveHeroImageModelId() }'),
 );
 check(

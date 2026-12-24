@@ -72,7 +72,7 @@ assert.equal(shouldDefaultToRecommendedAutoMix({
 
 const meRouteSource = readFileSync("src/app/api/user/me/route.ts", "utf8");
 const editorHookSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Project.ts", "utf8");
-const editorJobSource = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Job.ts", "utf8");
+const editorJobBodySource = readFileSync("src/app/(dashboard)/video-editor/_v2/create-job-body.ts", "utf8");
 const videoJobsRouteSource = readFileSync("src/app/api/videos/jobs/route.ts", "utf8");
 const stepTwoSource = readFileSync("src/app/(dashboard)/video-editor/_v2/Step2Elements.tsx", "utf8");
 const brandVisualSelectorSource = readFileSync("src/app/(dashboard)/video-editor/_v2/BrandVisualSelector.tsx", "utf8");
@@ -106,9 +106,9 @@ assert.match(editorHookSource, /fetchMe\(\)[\s\S]*initialPreset[\s\S]*createServ
   "the paid Mix Preset is resolved before a new project's durable POST");
 assert.doesNotMatch(stepTwoSource, /ฟรี · แนะนำ/,
   "Stock must not be labelled as the global recommendation for paid customers");
-assert.match(editorJobSource, /contentPreflightId:\s*p\.brandContentPreflightId/,
+assert.match(editorJobBodySource, /contentPreflightId:\s*p\.brandContentPreflightId/,
   "the render request carries the exact Content Preflight shown and quoted in Step 2");
-assert.match(editorJobSource, /narrativeSourceKind:\s*p\.narrativeSourceKind/,
+assert.match(editorJobBodySource, /narrativeSourceKind:\s*p\.narrativeSourceKind/,
   "the render request carries the exact Narrative Source kind used to hash that preflight");
 assert.match(videoJobsRouteSource, /preflightId:\s*requestedContentPreflightId/,
   "job acceptance must pin the caller's exact preflight instead of choosing the newest matching row");

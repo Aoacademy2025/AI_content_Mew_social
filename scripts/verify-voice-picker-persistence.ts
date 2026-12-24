@@ -46,6 +46,7 @@ import * as videoTemplateApplyModule from "../src/lib/video-template-apply";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
 import * as styleCommunityContractModule from "../src/lib/style-community-contract";
 import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
+import * as createJobBodyModule from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import {
   createEditorProjectSaveQueue,
   type EditorProjectSaveInput,
@@ -373,6 +374,7 @@ function createHarness(options: {
         presetBrollSource: (preset: string) => (preset === "free" ? "stock" : "automix"),
       };
     }
+    if (specifier === "./create-job-body") return createJobBodyModule;
     if (specifier === "@/lib/narration-target") return narrationTargetModule;
     if (specifier === "@/lib/editor-default-draft") return editorDefaultDraftModule;
     if (specifier === "@/lib/editor-project-save-queue") {

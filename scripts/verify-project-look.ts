@@ -1252,10 +1252,10 @@ async function main() {
       < selectorSource.indexOf("{visualSelectionEnabled && expanded &&"),
     "quick Brand selection stays visible before the optional detailed Look controls",
   );
-  const jobSource = readFileSync(
+  const jobSource = [
     "src/app/(dashboard)/video-editor/_v2/useV2Job.ts",
-    "utf8",
-  );
+    "src/app/(dashboard)/video-editor/_v2/create-job-body.ts",
+  ].map((file) => readFileSync(file, "utf8")).join("\n");
   // ADR 0057 replaced the per-clip legacy style menu with the brand's pinned
   // Style Pack, resolved server-side. The old conditional suppression for
   // Hero-only images is now unconditional: the client submits no style at all.

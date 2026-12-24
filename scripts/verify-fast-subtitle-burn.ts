@@ -362,6 +362,11 @@ function verifyPart2EditorUxInvariants() {
     /mcpChainExport/,
     "Web /video-editor useV2Job.ts must never set mcpChainExport (CLAUDE.md line 48)",
   );
+  assert.doesNotMatch(
+    readFileSync("src/app/(dashboard)/video-editor/_v2/create-job-body.ts", "utf8"),
+    /mcpChainExport/,
+    "the web request body must never set mcpChainExport (CLAUDE.md line 48)",
+  );
 
   const useV2ProjectSrc = readFileSync("src/app/(dashboard)/video-editor/_v2/useV2Project.ts", "utf8");
   assert.match(useV2ProjectSrc, /autoExportAfterPreview\?:\s*boolean/);

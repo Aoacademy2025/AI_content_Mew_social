@@ -402,7 +402,7 @@ export function normalizeHeadlineHookDraft(
 // Match whole tokens so words like "ทะเล" and "ตั้งแต่" are never trimmed by suffix.
 const CONNECTOR = /^(?:และ|หรือ|แต่|เพราะ|เพราะว่า|เพื่อ|เพื่อให้|ซึ่ง|โดย|ถ้า|ว่า|กับ|ของ|ที่|ใน|จาก|เมื่อ|จึง|เช่น|and|or|but|because)$/iu;
 
-function truncateAtWordBoundary(value: string, maxChars: number): string {
+export function truncateAtWordBoundary(value: string, maxChars: number): string {
   const segmenter = typeof Intl.Segmenter === "function"
     ? new Intl.Segmenter("th", { granularity: "word" })
     : null;
