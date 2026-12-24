@@ -1,0 +1,91 @@
+/* The main button of the clip pages, its words, the strip of a file being made and the links after it. Shapes and
+   sizes come from the approved finished-clip page (`cf-done`) and edit page (`cf-edit`). The page gives the place. */
+.cf { position: relative; min-width: 0; color: var(--pk-ink); }
+.cf b { font-weight: 700; }
+.cf-say b, .cf-say span, .cf-keep b, .cf-keep span span { display: block; }
+.cf-say { text-wrap: pretty; overflow-wrap: anywhere; }
+.cf-say i { display: inline-block; max-width: 100%; font-style: normal; }
+.cf .pk-lk { text-align: left; }
+.cf [tabindex="-1"] { outline: 0; }
+/* without the net: grey, and no picture that promises anything */
+.cf .pk-go[aria-disabled] { color: #5f574c; }
+.cf .pk-go[aria-disabled] .fc { fill: #e9dfce; stroke: #8f8678; stroke-width: 2; stroke-linejoin: round; }
+.cf .pk-go[aria-disabled] .un { fill: #a89d8c; }
+.cf .pk-go[aria-disabled] .pk-ic { display: none; }
+
+/* the strip: a flat bar that fills, with dots at its edge */
+.cf-band { background: var(--pk-ink); color: var(--pk-paper); }
+.cf-band p { display: flex; justify-content: space-between; gap: 12px; font-weight: 700; line-height: 1.5; white-space: nowrap; }
+.cf-n { font-variant-numeric: tabular-nums; }
+.cf-line { position: relative; overflow: hidden; background: #4b4642; }
+.cf-line b { --q: max(7px, 10 * var(--pk-u)); position: absolute; inset: 0; background: var(--pk-action); transform: translateX(calc(var(--f, 0) * 1% - 100%)); transition: transform .5s ease-out; }
+.cf-line b::after { content: ""; position: absolute; left: 100%; top: 0; bottom: 0; width: calc(var(--q) * 3); background: radial-gradient(circle closest-side, var(--pk-action) 92%, #0000 calc(92% + 1px)) calc(var(--q) * -.3) 0 / var(--q) var(--q) repeat-y, radial-gradient(circle closest-side, var(--pk-action) 66%, #0000 calc(66% + 1px)) calc(var(--q) * .6) calc(var(--q) * .5) / var(--q) var(--q) repeat-y, radial-gradient(circle closest-side, var(--pk-action) 40%, #0000 calc(40% + 1px)) calc(var(--q) * 1.5) 0 / var(--q) var(--q) repeat-y; }
+
+/* ── The finished-clip page ── */
+.cf-done { width: 100%; }
+.cf-done .cf-say { font-size: max(17px, 20 * var(--pk-u)); line-height: 1.5; }
+.cf-done .cf-say + .cf-main { margin-top: calc(22 * var(--pk-u)); }
+.cf-done .pk-go { font-size: max(30px, 49 * var(--pk-u)); }
+.cf-keep { display: flex; gap: .5em; margin-top: calc(24 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); line-height: 1.5; }
+.cf-keep .pk-ic { flex: none; margin-top: .12em; }
+.cf-done .cf-after { display: flex; flex-wrap: wrap; align-items: center; gap: calc(14 * var(--pk-u)) calc(26 * var(--pk-u)); margin-top: calc(34 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); }
+.cf-done .cf-after .pk-b2 { min-height: max(48px, 54 * var(--pk-u)); padding: 0 calc(22 * var(--pk-u)); font-size: inherit; }
+.cf-sheet { padding: calc(22 * var(--pk-u)) calc(28 * var(--pk-u)) calc(30 * var(--pk-u)); }
+.cf-sheet .cf-say b { font-size: max(20px, 26 * var(--pk-u)); line-height: 1.45; }
+.cf-sheet .cf-band { margin: calc(6 * var(--pk-u)) calc(-48 * var(--pk-u)) calc(24 * var(--pk-u)) calc(-50 * var(--pk-u)); padding: calc(20 * var(--pk-u)) calc(48 * var(--pk-u)) calc(30 * var(--pk-u)) calc(50 * var(--pk-u)); clip-path: polygon(0 4%, 99.6% 0, 100% 97%, .6% 100%); }
+.cf-sheet .cf-band p { font-size: max(20px, 26 * var(--pk-u)); }
+.cf-sheet .cf-line { height: max(12px, 20 * var(--pk-u)); margin-top: calc(10 * var(--pk-u)); }
+
+/* the print of the ground has no dots under words */
+@media (min-width: 761px) { .cf-done > .cf-say i, .cf-done .pk-lk { background: var(--pk-red); } }
+
+/* ── The edit page: the button in its place, the words on a slip over it ── */
+.cf-edit .cf-main .pk-go { display: flex; width: 100%; height: max(48px, 64 * var(--pk-u)); min-height: 0; padding: 0; font-size: max(20px, 28 * var(--pk-u)); }
+.cf-slip { position: absolute; right: calc(3 * var(--pk-u)); bottom: calc(100% + 25 * var(--pk-u)); z-index: 1; width: calc(186 * var(--pk-u)); padding: calc(13 * var(--pk-u)) calc(14 * var(--pk-u)) calc(15 * var(--pk-u)); font-size: max(16px, 17 * var(--pk-u)); line-height: 1.5; animation: cf-drops .24s cubic-bezier(.2, 1.1, .4, 1); }
+.cf-slip::before { clip-path: none; border-radius: calc(4 * var(--pk-u)); }
+.cf-slip::after { inset: calc(-3 * var(--pk-u)) calc(-3 * var(--pk-u)) calc(-8 * var(--pk-u)); clip-path: none; border-radius: calc(6 * var(--pk-u)); transform: none; }
+.cf-slip .cf-say span { margin-top: .25em; }
+.cf-slip .cf-after { margin-top: .4em; }
+.cf-slip .pk-lk { display: flex; padding: .3em 0; line-height: 1.4; }
+.cf-slip .pk-ic { flex: none; }
+@keyframes cf-drops { from { opacity: 0; transform: translateY(-14px); } }
+.cf-edit > .cf-band { display: grid; align-content: center; height: max(48px, 64 * var(--pk-u)); padding: 0 calc(16 * var(--pk-u)); clip-path: polygon(0 5%, 99.4% 0, 100% 95%, .6% 100%); }
+.cf-edit > .cf-band p { font-size: max(16px, 18 * var(--pk-u)); }
+.cf-edit > .cf-band .cf-line { height: max(9px, 11 * var(--pk-u)); margin-top: calc(3 * var(--pk-u)); }
+
+@media (max-width: 760px) {
+  /* words on the cream of the player, the button on the red */
+  .cf-done .cf-say { padding: 0 18px 10px; font-size: 16px; background: var(--pk-paper); }
+  .cf-done .cf-say b { font-size: 18px; }
+  .cf-done .cf-say + .cf-main { margin: 0; }
+  .cf-done .cf-main { padding: 10px 16px 14px 22px; }
+  .cf-done .pk-go { display: flex; width: 100%; min-height: 56px; font-size: 30px; }
+  .cf-keep { margin: 0; padding: 8px 18px 0; font-size: 17px; }
+  .cf-done .cf-after { gap: 8px 22px; margin: 0; padding: 10px 16px 0 22px; font-size: 17px; }
+  .cf-done .cf-after .pk-b2 { flex: 1 1 100%; min-height: 48px; }
+  .cf-sheet { padding: 0; background: var(--pk-paper); }
+  .cf-sheet::before, .cf-sheet::after { display: none; }
+  .cf-sheet .cf-band { margin: 0; padding: 9px 18px 15px; clip-path: none; }
+  .cf-sheet .cf-band p { font-size: 20px; }
+  .cf-sheet .cf-line { height: 14px; margin-top: 5px; }
+  .cf-sheet .cf-say { padding: 10px 18px 13px; }
+
+  /* the slip lies on the bar with the button, as wide as the screen */
+  .cf-edit .cf-main .pk-go { height: 54px; font-size: 26px; }
+  .cf-edit > .cf-band { height: 54px; padding: 0 14px; }
+  .cf-slip { position: relative; inset: auto; width: auto; margin: 0 -12px 12px -18px; padding: 12px 20px 10px; border-radius: 5px 5px 0 0; background: var(--pk-paper); box-shadow: 0 -3px 0 var(--pk-ink); font-size: 16px; animation-name: cf-rises; }
+  .cf-slip::before, .cf-slip::after { display: none; }
+  .cf-slip .cf-say span { margin-top: 0; }
+  .cf-slip .cf-after { display: flex; flex-wrap: wrap; column-gap: 20px; margin-top: 2px; }
+}
+@keyframes cf-rises { from { opacity: 0; transform: translateY(60px); } }
+/* a low phone: the clip above needs the height */
+@media (max-width: 760px) and (max-height: 700px) {
+  .cf-edit .cf-main .pk-go { height: 44px; font-size: 20px; }
+  .cf-edit > .cf-band { height: 44px; }
+  .cf-edit > .cf-band .cf-line { margin-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cf-slip { animation: none; }
+  .cf-line b { transition: none; }
+}

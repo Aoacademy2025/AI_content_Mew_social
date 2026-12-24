@@ -1,6 +1,8 @@
 -- Read-only. How many new people got their first file within 7 days of signing up.
 -- Counts only: no id, e-mail or name. Team accounts (role ADMIN) are excluded.
--- See docs/ops/clip-download-metric.md for what "downloaded" can and cannot see.
+-- "downloaded" is every surface and kind of the event: a press in the editor and the Gallery, and on the
+-- clip pages (finished_*, edit_*) a file that was handed to the browser or taken by the share sheet.
+-- See docs/ops/clip-download-metric.md for what it can and cannot see.
 -- Weeks start Monday, Asia/Bangkok (UTC+7).
 WITH RECURSIVE clock AS (
   SELECT strftime('%s','now')*1000 AS now_ms
@@ -31,7 +33,7 @@ WITH RECURSIVE clock AS (
   FROM ToolCallAudit
   WHERE toolName='download_video' AND status='ok' AND userId IS NOT NULL
 ), measured AS (
-  -- NULL until the first press is recorded.
+  -- NULL until the first download is recorded.
   SELECT MIN(CASE WHEN typeof(createdAt)='integer' THEN createdAt ELSE strftime('%s',createdAt)*1000 END) AS first_ms
   FROM TelemetryEvent
   WHERE name='clip_download_clicked'
