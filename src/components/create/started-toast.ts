@@ -4,6 +4,7 @@
  */
 import type { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { anuphan } from "@/components/layout/poster/poster-font";
 import { afterStart } from "./after-start";
 
 type Clip = { jobId: string; projectId: string | null; notices: string[] };
@@ -29,7 +30,9 @@ export function tellStarted(clip: Clip, router: Pick<ReturnType<typeof useRouter
     duration: Infinity,
     // At the bottom it would cover "สร้างคลิป"; here it hangs just under the top bar.
     position: "top-center",
-    style: { top: 48, padding: "8px 8px 8px 16px", fontSize: "16px" },
+    // The host is outside the page, so the page's own font is set here: a computer's own font can be so wide that the words take two lines.
+    className: anuphan.variable,
+    style: { top: 48, padding: "8px 8px 8px 16px", fontSize: "16px", fontFamily: "var(--font-anuphan), sans-serif" },
     classNames: { cancelButton: `${button} !bg-transparent !text-inherit`, actionButton: `${button} !ml-0 !bg-white !text-black` },
     cancel: { label: "ปิด", onClick: () => {} },
     action: {
