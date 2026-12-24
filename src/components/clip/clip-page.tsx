@@ -217,6 +217,7 @@ function PlayTime({ player, durationMs }: { player: ClipPlayback; durationMs: nu
 
 /** The shadow of a button and some air, between it and the menu at the bottom of a phone. */
 const UNDER_MAIN = 20;
+const UNDER_OTHERS = 14;
 /** The other buttons are on the first screen too, as long as the scene keeps this height. */
 const SCENE_KEEPS = 270;
 const PARTS = ".cl-head, .cl-track, .cl-nr, .cl-say, .cl-file, .cl-act, .cl-keep, .cl-row, .cl-offer, .cl-words";
@@ -239,14 +240,14 @@ function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, 
       const top = wrap.getBoundingClientRect().top;
       const line = box.clientHeight - parseFloat(getComputedStyle(wrap.parentElement!).paddingBottom);
       const scene = stage.getBoundingClientRect();
-      const restTo = (part: Element | null) => {
+      const restTo = (part: Element | null, under = 0) => {
         if (!part) return Infinity;
         const { top: up, bottom } = part.getBoundingClientRect();
-        return bottom - top - (up >= scene.bottom - 1 ? scene.height : 0) + UNDER_MAIN;
+        return bottom - top - (up >= scene.bottom - 1 ? scene.height : 0) + under;
       };
-      const all = restTo(wrap.querySelector(".cl-row"));
-      const main = restTo(wrap.querySelector(".cl-file .pk-go, .cl-act .pk-go"));
-      const words = restTo(wrap.querySelector(".cl-file:has(> *)") ?? wrap.querySelector(".cl-nr") ?? wrap.querySelector(".cl-head")) - UNDER_MAIN;
+      const all = restTo(wrap.querySelector(".cl-row"), UNDER_OTHERS);
+      const main = restTo(wrap.querySelector(".cl-file .pk-go, .cl-act .pk-go"), UNDER_MAIN);
+      const words = restTo(wrap.querySelector(".cl-file:has(> *)") ?? wrap.querySelector(".cl-nr") ?? wrap.querySelector(".cl-head"));
       const rest = line - all >= SCENE_KEEPS ? all : Number.isFinite(main) ? main : words;
       wrap.style.setProperty("--rest", `${Math.ceil(rest)}px`);
       for (const part of folds) {

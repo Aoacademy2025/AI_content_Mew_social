@@ -174,7 +174,7 @@
 }
 /* where the clip is small the sound is a round button, as big as play. Its words are still read out */
 @media (max-width: 760px) {
-  @container cl-film (max-width: 196px) {
+  @container cl-film (max-width: 184px) {
     .cl-snd { justify-content: center; width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; background: var(--pk-ink); color: var(--pk-paper); box-shadow: 0 0 0 3px var(--pk-paper); }
     .cl-snd::before, .cl-snd::after, .cl-snd .pk-ic-plate { display: none; }
     .cl-snd span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
