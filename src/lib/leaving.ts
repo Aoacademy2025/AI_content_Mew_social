@@ -6,16 +6,19 @@ const LEAVING = "hero-leaving";
 
 /** Called by `instrumentation-client.ts` for every change of page: a link, a button, the way back. */
 export function announceLeaving(to: string): void {
-  // Only another page: a change behind the ? or the # stays on this one.
-  if (new URL(to, window.location.href).pathname !== window.location.pathname) window.dispatchEvent(new Event(LEAVING));
+  window.dispatchEvent(new CustomEvent(LEAVING, { detail: new URL(to, window.location.href).pathname }));
 }
 
 export function onLeaving(run: () => void): () => void {
-  window.addEventListener(LEAVING, run);
+  // On the way back the address has changed before anyone hears of it, so the page remembers its own.
+  const own = window.location.pathname;
+  // Only another page: a change behind the ? or the # stays on this one.
+  const changes = (event: Event) => { if ((event as CustomEvent<string>).detail !== own) run(); };
+  window.addEventListener(LEAVING, changes);
   // A page outside this app, or a new document.
   window.addEventListener("beforeunload", run);
   return () => {
-    window.removeEventListener(LEAVING, run);
+    window.removeEventListener(LEAVING, changes);
     window.removeEventListener("beforeunload", run);
   };
 }

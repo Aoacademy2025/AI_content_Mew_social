@@ -36,16 +36,20 @@ const tree = <DashboardLayout><Body /></DashboardLayout>;`, {
 import { useSyncExternalStore } from "react";
 const all = new Set();
 let last = 0;
-const go = (how, type, href) => {
+/** The path of the page that stands there. */
+let shown = typeof window === "undefined" ? "" : location.pathname;
+const go = (type, href, move) => {
   window.__transition(href, type);
   const turn = ++last;
-  const load = () => { if (turn === last) { history[how](null, "", href); all.forEach((one) => one()); } };
+  const load = () => { if (turn === last) { move(); shown = location.pathname; all.forEach((one) => one()); } };
   if (window.__loads) setTimeout(load, window.__loads); else load();
 };
-window.__go = (href) => go("pushState", "push", href);
-const router = { push: window.__go, replace: (href) => go("replaceState", "replace", href), prefetch() {} };
+window.__go = (href) => go("push", href, () => history.pushState(null, "", href));
+// The way back: the browser has changed the address before Next hears of it.
+window.addEventListener("popstate", () => go("traverse", location.href, () => {}));
+const router = { push: window.__go, replace: (href) => go("replace", href, () => history.replaceState(null, "", href)), prefetch() {} };
 export const useRouter = () => router;
-export const usePathname = () => useSyncExternalStore((one) => { all.add(one); return () => all.delete(one); }, () => location.pathname, () => location.pathname);
+export const usePathname = () => useSyncExternalStore((one) => { all.add(one); return () => all.delete(one); }, () => shown, () => location.pathname);
 export const useSearchParams = () => new URLSearchParams();`,
 });
 
@@ -1327,6 +1331,24 @@ for (const [how, ms] of LOADS) {
     await wait(1_600);
     assert.deepEqual([await wentTo(page), touched(world)], [["/videos"], []]);
     assert.deepEqual(await page.evaluate(() => (window as unknown as { __sentry: unknown }).__sentry), [["/videos", "push"]], "Sentry still hears of it");
+    await close();
+  });
+
+  check(`finished, and the person goes back (the page before loads ${how}): the clip does not open`, async () => {
+    const { page, world, close } = await open({ job: job({ status: "done" }), hidden: true });
+    await named(page);
+    for (const href of ["/videos", "/making/job-1"]) await page.evaluate((to) => (window as unknown as { __go: (href: string) => void }).__go(to), href);
+    await named(page);
+    await page.evaluate((loads) => {
+      const state = window as unknown as Record<string, unknown>;
+      state.__loads = loads;
+      state.__hidden = false;
+      document.dispatchEvent(new Event("visibilitychange"));
+      history.back();
+    }, ms);
+    await page.waitForSelector("#elsewhere");
+    await wait(1_600);
+    assert.deepEqual([await place(page), await wentTo(page), touched(world)], ["/videos", ["/videos", "/making/job-1"], []]);
     await close();
   });
 
