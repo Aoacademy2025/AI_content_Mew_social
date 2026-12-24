@@ -1,7 +1,7 @@
 /**
  * The edit page (`src/components/clip/edit-page.tsx`) in a real browser: every state of the sample clips on computer and
  * phone, typing with the keyboard of a phone up, rows, time, tools, pictures, timing, undo, leaving, and how fast it
- * answers with 150 rows. The parts of other files (file, picker, tools, strip, marks) are stand-ins of this file.
+ * answers with 150 rows. The picker, the tools, the strip and the marks are stand-ins of this file.
  *
  * CLIP_SHOTS=<dir>, CLIP_ONLY=<words>: see `clip-browser-harness.mts`.
  */
@@ -19,10 +19,10 @@ const LOW_PHONE = [390, 664] as const;
 
 const view = String.raw`
 import { useEffect, useRef, useState } from "react";
+import { ClipFileStatus as FileStatus } from "./src/components/clip/clip-file-status";
 import { ClipName as Name } from "./src/components/clip/clip-name";
 import { ClipPlayer } from "./src/components/clip/clip-player";
 import { EditPage } from "./src/components/clip/edit-page";
-import { GoButton } from "./src/components/create/kit";
 
 history.replaceState(null, "", "/clip/sample-clip/edit");
 
@@ -36,31 +36,6 @@ const Player = (props) => {
   const own = useRef(null);
   useEffect(() => { if (film) player.videoRef.current = film; });
   return <ClipPlayer {...props} session={long ? { ...session, player: { ...player, videoRef: own } } : session} />;
-};
-const FILE_WORDS = {
-  none: [], ready: [], pictures: ["กำลังเปลี่ยนภาพในคลิป ใช้เวลาประมาณ 1 ถึง 3 นาที"], making: ["กำลังเตรียมไฟล์", "ปกติไม่ถึงนาที เสร็จแล้วเริ่มดาวน์โหลดให้เอง"], started: ["เริ่มดาวน์โหลดแล้ว"],
-  failed: ["ทำไฟล์ไม่สำเร็จ งานของคุณยังอยู่ครบ"], changed_elsewhere: ["คลิปนี้เพิ่งถูกแก้จากที่อื่น ดูให้แน่ใจแล้วกดดาวน์โหลดอีกครั้ง"], empty_row: ["มีช่วงที่ยังไม่มีข้อความซับ"],
-  too_many: ["กำลังทำคลิปอยู่ 3 คลิป รอให้เสร็จก่อนหนึ่งคลิป"], not_in_plan: [], refused: [],
-};
-/** As the real one stands on this page: the button in its place, the words on a slip over it. On a phone the slip lies on the bar. */
-const FILE_LOOK = ".x-slip { position: absolute; right: 3px; bottom: calc(100% + 20px); z-index: 1; width: 186px; padding: 10px; background: var(--pk-paper); border: 3px solid var(--pk-ink); }"
-  + ".x-slip .pk-lk { display: flex; min-width: 44px; text-align: left; } .x-go .pk-go { width: 100%; height: max(48px, 64 * var(--pk-u)); min-height: 0; padding: 0; font-size: max(20px, 28 * var(--pk-u)); }"
-  + "@media (max-width: 760px) { .x-slip { position: relative; inset: auto; width: auto; margin: 0 -12px 12px -18px; } .x-go .pk-go { height: 54px; font-size: 26px; } }"
-  + "@media (max-width: 760px) and (max-height: 700px) { .x-go .pk-go { height: 44px; font-size: 20px; } }";
-const FileStatus = ({ file, offline, onFixRow }) => {
-  const words = [...FILE_WORDS[file.state], file.message].filter(Boolean);
-  const links = [[file.again, "ดาวน์โหลดอีกครั้ง"], [file.share, "แชร์"], [file.schedulePost, "ตั้งเวลาโพสต์"], [file.tiktokSound, "ไฟล์สำหรับใส่เสียงใน TikTok"]].filter(([does]) => does);
-  return (
-    <div data-file={file.state} style={{ position: "relative" }}><style>{FILE_LOOK}</style>
-      {(words.length > 0 || links.length > 0) && <div className="x-slip">
-        {words.map((line) => <p key={line}>{line}</p>)}
-        {links.map(([does, label]) => <button key={label} type="button" className="pk-lk" onClick={does}>{label}</button>)}
-      </div>}
-      <div className="x-go"><GoButton data-fix={file.rowIndex ?? undefined} icon={offline ? undefined : "down"} disabled={offline} onClick={file.rowIndex === null ? file.press : () => onFixRow(file.rowIndex)}>
-        {file.rowIndex !== null ? "แก้คลิป" : offline ? "รอเน็ตกลับมา" : "ดาวน์โหลดคลิป"}
-      </GoButton></div>
-    </div>
-  );
 };
 const OfferStrip = () => <p data-offer="">ใช้ฟรีได้อีก 3 วัน <a className="pk-lk" href="/pricing">ดูแพ็กเกจ</a></p>;
 const PicturePicker = ({ row, window: shown, onChange, onClose }) => (
@@ -192,6 +167,14 @@ async function withoutMore<Found>(page: Page, measures: () => Promise<Found>): P
   return found;
 }
 const pressable = (page: Page) => withoutMore(page, () => targets(page, skip));
+/** What must be right in every state and size. */
+const places = async (page: Page, main: boolean) => ({
+  first: await firstScreen(page, main),
+  sideways: await sidewaysScroll(page),
+  targets: await targets(page, skip),
+  lettering: await lettering(page, skip),
+});
+const wrong = (found: Record<string, string[]>) => Object.fromEntries(Object.entries(found).filter(([, problems]) => problems.length));
 /** All that `measure` of the harness looks at, and that word by itself. */
 async function whole(page: Page, main: boolean) {
   await land(page);
@@ -203,29 +186,31 @@ async function whole(page: Page, main: boolean) {
   }
   const found = await withoutMore(page, async () => ({
     more: more.filter(Boolean),
-    first: await firstScreen(page, main),
-    sideways: await sidewaysScroll(page),
-    targets: await targets(page, skip),
-    lettering: await lettering(page, skip),
+    ...await places(page, main),
     contrast: await contrast(page, `${skip}, ${AWAY}`),
     focus: (await focusOrder(page, skip)).problems,
   }));
-  return Object.fromEntries(Object.entries(found).filter(([, problems]) => problems.length));
+  return wrong(found);
 }
-async function sizes(page: Page, name: string) {
+/** While the clip is opened, and while its file or its pictures are being made, there is nothing to press for the file. */
+const hasMain = (name: string) => !(name in CLIP_SAMPLES) || !["none", "making", "pictures"].includes(CLIP_SAMPLES[name as ClipSampleName]().file.state);
+/** Colours and the order of the keyboard are the same in the two sizes of a computer, and in those of a phone: looked at in one each. */
+const look = async (page: Page, main: boolean, height: number) =>
+  height === PC[1] || height === LOW_PHONE[1] ? whole(page, main) : wrong(await withoutMore(page, () => places(page, main)));
+async function sizes(page: Page, name: string, every: boolean) {
+  const main = hasMain(name);
   for (const [width, height] of CLIP_SIZES) {
     await page.setViewport({ width, height });
     await shoot(page, name);
-    assert.deepEqual(await whole(page, true), {}, `${name} at ${width}x${height}`);
+    assert.deepEqual(await look(page, main, every ? height : 0), {}, `${name} at ${width}x${height}`);
   }
 }
 /** The sizes between and around the four of the harness. No pictures of them. */
-async function otherSizes(page: Page, name: string, main = true) {
+async function otherSizes(page: Page, name: string) {
   for (const [width, height] of [[1280, 600], [1024, 768], [820, 1180], [1920, 1080], [360, 640]] as const) {
     await page.setViewport({ width, height });
     await land(page);
-    const found = [...await firstScreen(page, main), ...await sidewaysScroll(page), ...await pressable(page), ...await lettering(page, skip)];
-    assert.deepEqual(found, [], `${name} at ${width}x${height}`);
+    assert.deepEqual(wrong(await withoutMore(page, () => places(page, true))), {}, `${name} at ${width}x${height}`);
   }
 }
 /** Opens the state, does something, looks at all of it, and fails on every error of the browser. */
@@ -248,18 +233,10 @@ for (const [name] of samplesOf("edit")) {
       await everySize(page, name, { main: false });
       assert.equal(await page.$eval("[data-clip-page] [role=status]", (node) => node.textContent), "กำลังเปิดคลิป");
     });
-  } else if (WHOLE.includes(name)) {
-    state(`state ${name}`, name, async ({ page }) => {
-      await sizes(page, name);
-      if (["ready", "offline"].includes(name)) await otherSizes(page, name);
-    });
   } else {
     state(`state ${name}`, name, async ({ page }) => {
-      for (const [width, height] of [PC, LOW_PHONE]) {
-        await page.setViewport({ width, height });
-        await shoot(page, name);
-        assert.deepEqual([...await firstScreen(page, true), ...await sidewaysScroll(page), ...await pressable(page)], [], `${name} at ${width}x${height}`);
-      }
+      await sizes(page, name, WHOLE.includes(name));
+      if (["ready", "offline"].includes(name)) await otherSizes(page, name);
     });
   }
 }
@@ -277,7 +254,7 @@ state("open: writing on a computer", "ready", async ({ page }) => {
   for (const size of [PC, [1366, 768]] as const) {
     await page.setViewport({ width: size[0], height: size[1] });
     await shoot(page, "typing");
-    assert.deepEqual(await whole(page, true), {}, `typing at ${size}`);
+    assert.deepEqual(await look(page, true, size[1]), {}, `typing at ${size}`);
     await page.focus("textarea");
     await land(page);
   }
@@ -290,9 +267,10 @@ for (const tool of ["subtitle", "headline", "logo", "music"]) {
       if (!await page.$(".ed-panel")) await press(page, `[data-tool=${tool}]`);
       await shoot(page, `tool-${tool}`);
       const phone = width <= 760;
-      assert.deepEqual(await whole(page, !phone), {}, `${tool} at ${width}x${height}`);
       assert.equal(await inView(page, ".ed-scr"), "", `the clip stays in view with ${tool} at ${width}x${height}`);
       if (phone) assert.equal(await inView(page, ".ed-done"), "");
+      // Last: the measure of the keyboard goes through the words of the open line, and who writes there closes the tool.
+      assert.deepEqual(await look(page, !phone, height), {}, `${tool} at ${width}x${height}`);
     }
   });
 }
@@ -307,7 +285,7 @@ state("open: pictures", "ready", async ({ page }) => {
     await shoot(page, "pictures");
     assert.equal(await inView(page, "[data-picker] button"), "", `the pictures are in view at ${width}x${height}`);
     assert.equal(await inView(page, "[aria-current=true] textarea"), "", `the open line is in view at ${width}x${height}`);
-    assert.deepEqual(await whole(page, width > 760), {}, `pictures at ${width}x${height}`);
+    assert.deepEqual(await look(page, width > 760, height), {}, `pictures at ${width}x${height}`);
   }
 });
 state("open: timing", "ready", async ({ page }) => {
@@ -315,7 +293,7 @@ state("open: timing", "ready", async ({ page }) => {
   for (const [width, height] of [PC, [1366, 768]] as const) {
     await page.setViewport({ width, height });
     await shoot(page, "timing");
-    assert.deepEqual(await whole(page, true), {}, `timing at ${width}x${height}`);
+    assert.deepEqual(await look(page, true, height), {}, `timing at ${width}x${height}`);
   }
   await page.setViewport({ width: 390, height: 844 });
   await land(page);
@@ -617,7 +595,7 @@ for (const unsaved of [false, true]) {
   }, { props: { unsaved } });
 }
 state("the row without words is one press away", "emptyRow", async ({ page }) => {
-  await press(page, "[data-fix]");
+  await press(page, ".ed-file .pk-go");
   assert.equal(await present(page), 3);
   assert.match(await focused(page), /^<textarea/);
 });

@@ -23,7 +23,8 @@
 .ed-bk, .ed-done, .ed-say, .ed-more { display: none; }
 
 /* ── The head: what can be done, the clip's name, and whether it is saved ── */
-.ed-hd { position: absolute; left: calc(4.13 * var(--r)); top: calc(.5 * var(--r)); height: calc(6.4 * var(--r)); display: flex; align-items: center; gap: calc(1.7 * var(--r)); z-index: 6; }
+.ed-hd { position: absolute; left: calc(4.13 * var(--r)); top: calc(.5 * var(--r)); height: calc(6.4 * var(--r)); display: flex; align-items: center; gap: calc(1.7 * var(--r)); z-index: 6; pointer-events: none; }
+.ed-name, .ed-undo { pointer-events: auto; }
 /* the lettering is drawn for posters: at this size its outline and its side are thinner, so the tone marks stay open */
 .ed-let { flex: none; width: calc(20.4 * var(--r)); }
 .ed-let .pk-tt { font-size: calc(5.1 * var(--r)); margin: 0; }
@@ -209,7 +210,7 @@
   .ed-box { inset: 0; }
   .ed-bk { display: grid; place-items: center; position: absolute; left: 4px; top: calc(var(--hd) / 2 - 22px); z-index: 7; width: 44px; height: 44px; }
   .ed-bk .pk-ic { width: 24px; height: 24px; }
-  .ed-hd { display: contents; }
+  .ed-hd { display: contents; pointer-events: auto; }
   .ed-let { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ed-meta { position: absolute; left: 52px; right: 14px; top: calc(var(--hd) / 2 - 22px); z-index: 6; height: 44px; display: grid; grid-template: 25px 19px / minmax(0, 1fr) auto; gap: 0 10px; }
   .ed-name { position: relative; z-index: 1; grid-area: 1 / 1; max-width: none; align-self: center; line-height: 1.45; }

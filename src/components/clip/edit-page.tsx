@@ -153,7 +153,8 @@ function cut(list: HTMLElement, more: HTMLElement, quiet: boolean) {
     const { top, bottom, below } = placeIn(list, line);
     if (!isOpen(line) && ((top < from - 2 && bottom > from + 1) || (bottom > room + 1 && top < end))) parts.push(line);
     if (bottom > room + 1 && !isOpen(line)) left += 1;
-    else if (bottom <= room + 1) low = Math.max(low, below);
+    // The open line is there also when it does not fit. Nothing is written over it.
+    else if (top < end) low = Math.max(low, below);
   }
   for (const line of parts) line.setAttribute("data-cut", "");
   more.hidden = quiet || !left || end - low < 44;
