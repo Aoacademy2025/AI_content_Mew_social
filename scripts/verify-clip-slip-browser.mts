@@ -484,7 +484,9 @@ for (const [who, person] of [["founding seats", PEOPLE["a trial with seats left"
       const at = size.join("x");
       const seen = await page.evaluate(() => {
         const list = document.querySelector(".ed-col")!.getBoundingClientRect();
-        const floor = Math.min(list.bottom, document.querySelector(".ed-file")!.getBoundingClientRect().top);
+        // "อีก n ประโยค" may not lie over the line either.
+        const more = document.querySelector<HTMLElement>(".ed-more:not([hidden])")?.getBoundingClientRect().top;
+        const floor = Math.min(list.bottom, document.querySelector(".ed-file")!.getBoundingClientRect().top, more ?? Infinity);
         const bar = document.querySelector(".of")!.getBoundingClientRect();
         const node = document.querySelector<HTMLElement>(".of")!;
         // The word "อีก n ประโยค" is not looked at: the edit page does not place it again when a note arrives late.

@@ -509,7 +509,7 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
     const lines = sheet.current;
     const word = more.current;
     if (!page || !inside || !list || !lines || !word) return;
-    let height = -1;
+    let height = "";
     const measure = () => {
       const set = (name: string, node: HTMLElement | null) => { if (node?.offsetHeight) page.style.setProperty(name, `${node.offsetHeight}px`); };
       set("--ed-gb", inside.querySelector(".ed-file"));
@@ -526,8 +526,8 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
     };
     const watch = new ResizeObserver(() => {
       measure();
-      // The list itself became higher or lower, or its lines did.
-      const next = list.clientHeight + lines.scrollHeight;
+      // The list itself became higher or lower, or its lines did, or a note came late (the offer).
+      const next = [list.clientHeight, lines.scrollHeight, inside.querySelector<HTMLElement>(".ed-notes")?.offsetHeight ?? 0].join();
       if (next !== height) { height = next; settle.current("instant"); }
     });
     for (const node of [list, lines, ...inside.querySelectorAll(".ed-file, .ed-note, .ed-notes, .ed-panel > fieldset, ol")]) watch.observe(node);
