@@ -405,7 +405,7 @@ async function main() {
     );
   }
   const shellSourceForSavePrompt = readFileSync(
-    "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx",
+    "src/app/(dashboard)/video-editor/_v2/use-clip-session.ts",
     "utf8",
   );
   assert.match(

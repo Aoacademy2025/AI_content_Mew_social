@@ -171,6 +171,8 @@ type Body = {
   expectedPendingRevision?: unknown;
   // EP5 U7: music changed in the Post phase (validated by enqueueEditorExport).
   backgroundMusic?: unknown;
+  // Only exactly `true` counts: give the export that already holds this content (export-reuse.ts).
+  reuseUnchanged?: unknown;
 };
 
 // b-roll sources the v2 UI may request. kie-image / auto-mix = Beta, ADMIN only —
@@ -273,18 +275,21 @@ function editorEnqueueRefusalResponse(refusal: EditorEnqueueRefusal) {
   );
 }
 
-/** The accepted response of an export / B-roll re-render enqueue. */
+/** The accepted response of an export / B-roll re-render enqueue. The key and fingerprint are this
+ *  request's own, also when `reusedStatus` says that an older export is the answer. */
 function queuedJobResponse(
   jobId: string,
   idempotencyKey: string,
   idempotencyFingerprint: string,
   legacyClient: boolean,
+  reusedStatus?: string,
 ) {
   return NextResponse.json({
     jobId,
-    status: "queued",
+    status: reusedStatus ?? "queued",
     idempotencyKey,
     idempotencyFingerprint,
+    ...(reusedStatus ? { reused: true } : {}),
     ...(legacyClient
       ? {
           legacyClient: true,
@@ -403,9 +408,13 @@ export async function POST(req: Request) {
           exportSceneCount: num(body.exportSceneCount, 1, 1000),
           expectedPendingRevision: num(body.expectedPendingRevision, 0, MAX_PENDING_EDIT_REVISION),
           backgroundMusic: body.backgroundMusic,
+          reuseUnchanged: body.reuseUnchanged === true,
         });
         if (!result.ok) return editorEnqueueRefusalResponse(result);
-        return queuedJobResponse(result.job.id, idempotencyKey, idempotencyFingerprint, legacyClient);
+        return queuedJobResponse(
+          result.job.id, idempotencyKey, idempotencyFingerprint, legacyClient,
+          result.reused ? result.job.status : undefined,
+        );
       } catch (e) {
         if ((e as { code?: string })?.code === "P2002") {
           return (await replayIdempotentVideoJob(user.id, idempotencyKey, idempotencyFingerprint, legacyClient))

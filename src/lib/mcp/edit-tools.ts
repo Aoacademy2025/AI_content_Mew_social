@@ -1669,7 +1669,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       refused.failure = TOO_MANY_WINDOW_EDITS;
       return { ok: false, code: TOO_MANY_WINDOW_EDITS.code, message: TOO_MANY_WINDOW_EDITS.message };
     }
-    return { ok: true, draft };
+    return { ok: true, draft, ...(source === "original" ? { takenBack: index } : {}) };
   });
   if (!updated.ok) {
     // The import never made it into a draft: stop it before the lane spends a fetch on it.

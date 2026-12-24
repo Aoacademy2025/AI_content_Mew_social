@@ -5,10 +5,22 @@ import { normalizeEditorExportDraft, sameSubtitleFields, subtitleFields } from "
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES } from "@/lib/editor-projects";
 import { resolveMcpChain } from "@/lib/mcp/chain-export";
 import {
+  agentChangesOf,
+  discardPendingEditDraft,
+  firstCreateJob,
+  nextAgentChanges,
   parsePendingEditDraft,
+  pendingEditDraftJson,
+  sameJson,
   savePendingEditDraft,
+  windowRows,
+  type AgentChanges,
   type PendingEditDraft,
 } from "@/lib/mcp/pending-edit-draft";
+import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pending-broll-media.server";
+import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
+import { normalizeHeadlineHook } from "@/lib/headline-hook";
+import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
 import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
@@ -16,17 +28,41 @@ import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
 /**
  * The web editor as a second writer of the Pending Edit Draft (ADR 0064 amendment, 2026-12-23).
  *
- * It owns five fields only: captions, card colours, subtitle style, card length and tail hold.
- * Over an agent's draft it replaces those five and nothing else; with no draft for the current
+ * It owns five fields: captions, card colours, subtitle style, card length and tail hold. A save may
+ * also bring picture changes (`windows`, by window: the ones not sent stay) and, over an agent's
+ * draft, headline, logo and music (`overlays`; in the creator's own draft those are the project's).
+ * Over an agent's draft it replaces what it brings and nothing else; with no draft for the current
  * base it creates a `webOnly` one. Every write is a compare-and-swap on `pendingEditRevision`,
- * so a save never lands on top of an edit the browser has not seen.
+ * so a save never lands on top of an edit the browser has not seen, and is whole or not at all.
  */
 
 export const WEB_SUBTITLE_DRAFT_MAX_BYTES = 256 * 1024;
 
+/** The request body as text, or null once it passes the limit (nothing more is read then). */
+export async function readDraftBody(req: Request): Promise<string | null> {
+  if (Number(req.headers.get("content-length")) > WEB_SUBTITLE_DRAFT_MAX_BYTES) return null;
+  if (!req.body) return "";
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  const reader = req.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return Buffer.concat(chunks).toString("utf8");
+    bytes += value.byteLength;
+    if (bytes > WEB_SUBTITLE_DRAFT_MAX_BYTES) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+}
+
 export type SaveWebSubtitleDraftError =
   | "disabled"
   | "invalid_draft"
+  | "invalid_windows"
+  | "invalid_window_media"
+  | "invalid_overlays"
   | "draft_too_large"
   | "not_found"
   | "no_active_job"
@@ -36,7 +72,9 @@ export type SaveWebSubtitleDraftError =
   | "stale_revision";
 
 export type SaveWebSubtitleDraftResult =
-  | { ok: true; revision: number; webOnly: boolean }
+  // `agentChanges`: what is left of the agent's after this save, when `windows` or `overlays` were
+  // sent over an agent's draft.
+  | { ok: true; revision: number; webOnly: boolean; agentChanges?: AgentChanges }
   | { ok: false; status: 400 | 404 | 409 | 413 | 503; error: SaveWebSubtitleDraftError };
 
 function refuse(
@@ -51,9 +89,50 @@ type SubtitleFields = Pick<
   "captions" | "captionOverrides" | "subtitleConfig" | "cardLen" | "tailHoldMs"
 >;
 
-type ParsedInput = { baseJobId: string; expectedRevision: number | null; fields: SubtitleFields };
+type Overlays = Pick<PendingEditDraft, "headlineHook" | "logoOverlay" | "backgroundMusic">;
 
-function parseInput(value: unknown): ParsedInput | null {
+type ParsedInput = {
+  baseJobId: string;
+  expectedRevision: number | null;
+  fields: SubtitleFields;
+  windows: SentWindow[] | undefined;
+  /** Only the fields that were sent; undefined in one of them = taken away. */
+  overlays: Overlays | undefined;
+};
+
+/** Read by the same rules as a stored draft. Null when a field is there and is not what it says. */
+function parseOverlays(value: unknown, verticalPos: number): Overlays | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const read = {
+    headlineHook: (raw: unknown) => normalizeHeadlineHook(raw, 86_400_000, verticalPos),
+    logoOverlay: normalizeLogoOverlayConfig,
+    backgroundMusic: normalizeBackgroundMusicEdit,
+  };
+  const overlays: Record<string, unknown> = {};
+  for (const [name, normalize] of Object.entries(read)) {
+    const raw = (value as Record<string, unknown>)[name];
+    if (raw === undefined) continue;
+    const config = raw === null ? undefined : normalize(raw);
+    if (config === null) return null;
+    overlays[name] = config;
+  }
+  return overlays as Overlays;
+}
+
+function parseInput(value: unknown): ParsedInput | "invalid_draft" | "invalid_windows" | "invalid_overlays" {
+  const words = parseSubtitles(value);
+  if (!words) return "invalid_draft";
+  const input = value as Record<string, unknown>;
+  const windows = input.windows === undefined ? undefined : parseSentWindows(input.windows);
+  if (windows === null) return "invalid_windows";
+  const overlays = input.overlays === undefined
+    ? undefined
+    : parseOverlays(input.overlays, words.fields.subtitleConfig.verticalPos);
+  if (overlays === null) return "invalid_overlays";
+  return { ...words, windows, overlays };
+}
+
+function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields"> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   const { baseJobId, expectedRevision } = input;
@@ -90,8 +169,10 @@ export async function saveWebSubtitleDraft(
   // Off switch: the editor then keeps subtitle drafts in the browser only, as before.
   if (process.env.EDITOR_SUBTITLE_SERVER_SAVE === "0") return refuse(503, "disabled");
   const input = parseInput(body);
-  if (!input) return refuse(400, "invalid_draft");
-  const { baseJobId, expectedRevision, fields } = input;
+  if (typeof input === "string") return refuse(400, input);
+  const { baseJobId, expectedRevision, fields, windows, overlays } = input;
+  // Off switch for the pictures alone: the page then keeps those in the browser, the words are saved.
+  if (windows && process.env.EDITOR_PICTURE_SERVER_SAVE === "0") return refuse(503, "disabled");
 
   // Twice: a save that lost the compare-and-swap looks again, so it is answered by what is stored
   // now (often its own earlier attempt).
@@ -107,31 +188,34 @@ export async function saveWebSubtitleDraft(
       where: { id: baseJobId, userId, projectId, status: "done" },
       select: { outputJson: true },
     });
-    const preview = parseVideoJobOutput(base?.outputJson ?? null)?.preview;
+    const output = parseVideoJobOutput(base?.outputJson ?? null);
+    const preview = output?.preview;
     if (!preview || !Array.isArray(preview.captions)) return refuse(409, "base_changed");
 
     const stored = parsePendingEditDraft(project.pendingEditJson);
     const live = stored?.baseJobId === baseJobId ? stored : null;
-    // Nothing to write. Over an agent's draft only when this page knows its latest revision:
-    // the agent may have changed something other than the subtitles, which the page must load.
-    if (live && (live.webOnly || expectedRevision === project.pendingEditRevision)
-      && sameSubtitleFields(live, fields)) {
-      return { ok: true, revision: project.pendingEditRevision, webOnly: live.webOnly === true };
-    }
-    if (await prisma.videoJob.count({ where: { ...BROLL_RERENDER_IN_FLIGHT, userId, projectId } })) {
-      return refuse(409, "render_in_flight");
-    }
-    if (stored && !live && !stored.webOnly) return refuse(409, "draft_elsewhere");
-    if (live && expectedRevision !== project.pendingEditRevision) return refuse(409, "stale_revision");
+    const upToDate = expectedRevision === project.pendingEditRevision;
+    const agentDraft = live && !live.webOnly ? live : null;
+    const agentChanges = async (draft: PendingEditDraft): Promise<AgentChanges> => agentChangesOf(
+      userId, projectId, draft, { id: baseJobId, videoUrl: output.videoUrl ?? "", preview });
+    const answer = async (revision: number, draft: PendingEditDraft): Promise<SaveWebSubtitleDraftResult> => ({
+      ok: true,
+      revision,
+      webOnly: draft.webOnly === true,
+      ...((windows || overlays) && !draft.webOnly ? { agentChanges: await agentChanges(draft) } : {}),
+    });
 
-    let next: PendingEditDraft;
+    let start: PendingEditDraft;
     if (live) {
-      next = { ...live, ...fields };
+      start = live;
     } else {
       const chain = await resolveMcpChain(userId, baseJobId);
-      next = {
+      const rootJobId = chain?.kind === "held"
+        ? chain.root.id
+        : (await firstCreateJob(userId, projectId, baseJobId))?.id ?? baseJobId;
+      start = {
         version: 1,
-        rootJobId: chain?.kind === "held" ? chain.root.id : baseJobId,
+        rootJobId,
         baseJobId,
         originalCaptions: preview.captions,
         ...fields,
@@ -139,6 +223,39 @@ export async function saveWebSubtitleDraft(
         webOnly: true,
       };
     }
+    const merged = windows?.length
+      ? await mergeSentWindows({
+        userId,
+        baseJobId,
+        basePreview: preview,
+        firstPreview: (await firstCreateJob(userId, projectId, start.rootJobId))?.preview ?? null,
+        draft: start,
+        sent: windows,
+      })
+      : { ok: true as const, windowEdits: start.windowEdits };
+    const next: PendingEditDraft = {
+      ...start,
+      ...fields,
+      ...(merged.ok ? { windowEdits: merged.windowEdits } : {}),
+      ...(start.webOnly ? {} : overlays),
+    };
+
+    // Nothing to write. Over an agent's draft only when this page knows its latest revision:
+    // the agent may have changed something other than the subtitles, which the page must load. The
+    // same goes for a picture another device saved, which this request does not name.
+    const namesAllPictures = live?.windowEdits.every((edit) => windows?.some((window) => window.index === edit.index));
+    if (live && (upToDate || (live.webOnly && namesAllPictures))
+      && merged.ok && sameSubtitleFields(live, fields) && sameJson(live.windowEdits, next.windowEdits)
+      && (["headlineHook", "logoOverlay", "backgroundMusic"] as const).every((name) => sameJson(live[name], next[name]))) {
+      return answer(project.pendingEditRevision, live);
+    }
+    if (await prisma.videoJob.count({ where: { ...BROLL_RERENDER_IN_FLIGHT, userId, projectId } })) {
+      return refuse(409, "render_in_flight");
+    }
+    if (stored && !live && !stored.webOnly) return refuse(409, "draft_elsewhere");
+    if (live && !upToDate) return refuse(409, "stale_revision");
+    if (!merged.ok) return refuse(400, merged.error);
+
     // Sound effects live twice: the web exports `subtitleConfig.sfxMode`, an agent's export the
     // draft's own `sfxMode` (absent = the render's). Follow the web only when it changed the
     // setting, by the rule of the MCP edit tools, so an agent's choice is not undone by typing.
@@ -149,8 +266,13 @@ export async function saveWebSubtitleDraft(
       if (sfxMode === effectiveSfxMode(baseSfx)) delete next.sfxMode;
       else next.sfxMode = sfxMode;
     }
+    if (agentDraft) {
+      next.agentChanges = nextAgentChanges(
+        await agentChanges(agentDraft), agentDraft, next, "web", windowRows(preview, agentDraft.windowEdits),
+      );
+    }
 
-    const json = JSON.stringify(next);
+    const json = pendingEditDraftJson(next);
     if (Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return refuse(413, "draft_too_large");
     // Never report "saved" for a draft no reader would accept back.
     if (!parsePendingEditDraft(json)) return refuse(400, "invalid_draft");
@@ -159,9 +281,54 @@ export async function saveWebSubtitleDraft(
       userId, projectId, project.pendingEditRevision, next,
       { activeJobId: baseJobId, status: { not: "archived" }, jobs: { none: BROLL_RERENDER_IN_FLIGHT } },
     ));
-    if (written) {
-      return { ok: true, revision: project.pendingEditRevision + 1, webOnly: next.webOnly === true };
-    }
+    if (written) return answer(project.pendingEditRevision + 1, next);
   }
   return refuse(409, "stale_revision");
+}
+
+export type DiscardWebPendingEditResult =
+  | { ok: true; revision: number }
+  | { ok: false; status: 400; error: "invalid_request" }
+  | { ok: false; status: 404; error: "not_found" }
+  | { ok: false; status: 409; error: "stale_revision" | "render_in_flight" };
+
+/**
+ * "Back to before the agent": throws the agent's draft away and leaves none, so the page shows the
+ * project's own headline, logo and music and the last export's words again. Only the revision the
+ * person was asked about, and not under a running render, which may be using the draft. The
+ * creator's own draft is not an agent's: nothing happens to it.
+ */
+export async function discardWebPendingEdit(userId: string, projectId: string, body: unknown): Promise<DiscardWebPendingEditResult> {
+  const expectedRevision = (body as { expectedRevision?: unknown } | null)?.expectedRevision;
+  if (typeof expectedRevision !== "number" || !Number.isInteger(expectedRevision) || expectedRevision < 0) {
+    return { ok: false, status: 400, error: "invalid_request" };
+  }
+  const inFlight = { status: { in: [...VIDEO_JOB_INFLIGHT_STATUSES] } } satisfies Prisma.VideoJobWhereInput;
+  const project = await prisma.editorProject.findFirst({
+    where: { id: projectId, userId, status: { not: "archived" } },
+    select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
+  });
+  if (!project) return { ok: false, status: 404, error: "not_found" };
+  if (await prisma.videoJob.count({ where: { ...inFlight, userId, projectId } })) {
+    return { ok: false, status: 409, error: "render_in_flight" };
+  }
+  if (project.pendingEditRevision !== expectedRevision) return { ok: false, status: 409, error: "stale_revision" };
+  const draft = parsePendingEditDraft(project.pendingEditJson);
+  if (!draft || draft.webOnly) return { ok: true, revision: project.pendingEditRevision };
+
+  const root = await prisma.videoJob.findFirst({
+    where: { id: { in: [draft.rootJobId, project.activeJobId ?? ""] }, userId, projectId },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, inputJson: true, projectId: true },
+  });
+  if (!root) return { ok: false, status: 404, error: "not_found" };
+  const discarded = await withTransientSqliteRetry(() => discardPendingEditDraft(userId, root, {
+    expectedRevision,
+    leaveNoDraft: true,
+    onlyIf: { status: { not: "archived" }, jobs: { none: inFlight } },
+  }));
+  if (discarded.ok) return { ok: true, revision: discarded.state.revision };
+  return discarded.code === "stale_revision"
+    ? { ok: false, status: 409, error: "stale_revision" }
+    : { ok: false, status: 404, error: "not_found" };
 }

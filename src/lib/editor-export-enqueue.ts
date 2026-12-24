@@ -1,4 +1,4 @@
-import { parsePendingEditDraft, pendingEditForWebResolved } from "@/lib/mcp/pending-edit-draft";
+import { draftHasBrollChanges, parsePendingEditDraft, pendingEditForWebResolved } from "@/lib/mcp/pending-edit-draft";
 import { validateExternalMediaExport, validateExternalWindowEdits } from "@/lib/external-media.server";
 import type { VideoJob } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -53,9 +53,12 @@ export type EditorEnqueueRefusal = {
   windowIndices?: number[];
 };
 
-export type EditorEnqueueResult = { ok: true; job: VideoJob } | EditorEnqueueRefusal;
+/** `reused`: the job was there already and holds the same content (only with `reuseUnchanged`). */
+export type EditorEnqueueResult = { ok: true; job: VideoJob; reused?: true } | EditorEnqueueRefusal;
 
 const MAX_INFLIGHT_JOBS = 3;
+/** Each round lost means another press got its export in; after this many, a normal export. */
+const MAX_REUSE_ROUNDS = 5;
 
 function refuse(status: number, error: string, message?: string): EditorEnqueueRefusal {
   return { ok: false, status, error, ...(message ? { message } : {}) };
@@ -84,6 +87,18 @@ async function otherSubtitlesSaved(
   const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
   if (!project || !draft || draft.baseJobId !== sourceJobId || sameSubtitleFields(draft, exported)) return false;
   // Only for a draft the page can load: otherwise every export would be refused for good.
+  return (await pendingEditForWebResolved(userId, project)) !== null;
+}
+
+/** Picture changes that wait in the draft of this render, for a page that did not say it loaded them. */
+async function pictureChangesWait(userId: string, projectId: string, sourceJobId: string): Promise<boolean> {
+  const project = await prisma.editorProject.findFirst({
+    where: { id: projectId, userId },
+    select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
+  });
+  const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
+  if (!project || !draft || draft.baseJobId !== sourceJobId || !draftHasBrollChanges(draft)) return false;
+  // As above: only for a draft the page can load.
   return (await pendingEditForWebResolved(userId, project)) !== null;
 }
 
@@ -149,6 +164,12 @@ export async function enqueueEditorExport(input: {
    * `audioMix` from server-held data; a client-sent `audioMix` is never trusted.
    */
   backgroundMusic?: unknown;
+  /**
+   * The clip pages (plan 2026-12-24, section 2): answer with the export that already holds exactly
+   * this content instead of making the file again, and refuse to export around picture changes the
+   * page has not loaded. Without it nothing here changes: not the row, the key or the checks.
+   */
+  reuseUnchanged?: boolean;
 }): Promise<EditorEnqueueResult> {
   const { user, sourceJobId, brandVisualAccess } = input;
   if (!sourceJobId) return refuse(400, "invalid_source", SOURCE_NOT_FOUND_MESSAGE);
@@ -259,8 +280,11 @@ export async function enqueueEditorExport(input: {
   ) {
     return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
   }
-  if (input.inflightCap !== false && (await inflightCapReached(user.id))) {
-    return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
+  if (
+    input.reuseUnchanged && effectivePendingEditRevision === undefined
+    && await pictureChangesWait(user.id, sourceProjectId, sourceJobId)
+  ) {
+    return refuse(409, "stale_revision", EDITOR_STALE_REVISION_MESSAGE);
   }
 
   const projectVisualPin = srcJob.projectVisualContextJson
@@ -269,19 +293,20 @@ export async function enqueueEditorExport(input: {
         projectVisualContextJson: srcJob.projectVisualContextJson,
       }
     : null;
-  const job = await createDurableExportWithStagedLogo({
-    staging: {
-      userId: user.id,
-      plan: user.plan,
-      // R12: the logo overlay stays a PRO/BUSINESS-plan feature. Wave 1b
-      // opened PINNING to every plan, so the bare pin no longer implies
-      // funded logo use — this reads the ADMITTED predicate, exactly
-      // like the render path below.
-      brandVisualAllowed: brandVisualAccess.canUse
-        || await projectHasAdmittedPersistedPin({ userId: user.id, projectId: sourceProjectId }),
-      projectId: sourceProjectId,
-      rawLogoOverlay: rawLogoOverlay,
-    },
+  const logoStaging = async () => ({
+    userId: user.id,
+    plan: user.plan,
+    // R12: the logo overlay stays a PRO/BUSINESS-plan feature. Wave 1b
+    // opened PINNING to every plan, so the bare pin no longer implies
+    // funded logo use — this reads the ADMITTED predicate, exactly
+    // like the render path below.
+    brandVisualAllowed: brandVisualAccess.canUse
+      || await projectHasAdmittedPersistedPin({ userId: user.id, projectId: sourceProjectId }),
+    projectId: sourceProjectId,
+    rawLogoOverlay: rawLogoOverlay,
+  });
+  const createExport = async (idempotencyKey: string, exportWordList?: string) => createDurableExportWithStagedLogo({
+    staging: await logoStaging(),
     createDurableJob: async (trustedLogo) => {
       if (trustedLogo) subtitleOverlayConfig.logoOverlay = trustedLogo;
       return createVideoJob(
@@ -296,8 +321,9 @@ export async function enqueueEditorExport(input: {
           ...(input.mcpChainExport ? { mcpChainExport: true } : {}),
           ...rootLinkInput(input.rootJobId),
           ...(typeof effectivePendingEditRevision === "number" ? { mcpPendingEditRevision: effectivePendingEditRevision } : {}),
+          ...(exportWordList ? { exportWordList } : {}),
         },
-        input.idempotencyKey,
+        idempotencyKey,
         {
           projectId: sourceProjectId,
           type: "export",
@@ -315,6 +341,42 @@ export async function enqueueEditorExport(input: {
           });
         },
   });
+
+  const tooManyJobs = async () => input.inflightCap !== false && (await inflightCapReached(user.id));
+  // Loaded only when asked for: an old request never runs a line of it.
+  const reuse = input.reuseUnchanged ? await import("@/lib/export-reuse") : null;
+  const content = reuse
+    ? await reuse.describeRequestedExport({
+        logoStaging, sourceJobId, overlay: subtitleOverlayConfig, editSnapshot,
+      })
+    : null;
+  let job: VideoJob | null = null;
+  for (let round = 0; reuse && content && !job && round < MAX_REUSE_ROUNDS; round += 1) {
+    // The key and the count of running jobs come BEFORE the search. An export that another press
+    // starts in between is then found by the search or met at the unique key, never counted
+    // against this one or made a second time.
+    const reuseKey = await reuse.nextExportReuseKey(user.id, content);
+    const full = await tooManyJobs();
+    const found = await reuse.findReusableExport(user.id, sourceProjectId, content);
+    if (found) {
+      const handover = await reuse.giveExistingExport({
+        userId: user.id, projectId: sourceProjectId, job: found, draftRevision: effectivePendingEditRevision,
+      });
+      if (handover === "given") return { ok: true, job: found, reused: true };
+      if (handover === "changed") continue;
+    }
+    if (full) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
+    try {
+      job = await createExport(reuseKey, await reuse.exportWordListStamp(content));
+    } catch (error) {
+      // Another press was first with this content: the next round finds its export.
+      if ((error as { code?: string })?.code !== "P2002") throw error;
+    }
+  }
+  if (!job) {
+    if (await tooManyJobs()) return refuse(429, "too_many_jobs", TOO_MANY_JOBS_MESSAGE);
+    job = await createExport(input.idempotencyKey);
+  }
 
   if (input.projectTransition === "while_in_flight") {
     try {
