@@ -43,6 +43,7 @@ import { ScriptHelp, useScriptHelp } from "./script-help";
 import { Sheet } from "./sheet";
 import { SoundButton, stopSound } from "./sound";
 import { ANSWER_WAIT_MS, newAttempt, readAccount, startClip, startedClip, type Attempt, type StartResult } from "./start-clip";
+import { clipOpened, tellStarted } from "./started-toast";
 import { Box, TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 import { geminiLabel, voiceSample, VoiceSheet } from "./voice-sheet";
@@ -187,7 +188,8 @@ export default function CreatePage() {
       if (clip.request) forgetInputs(owner.current, clip.request);
       keepAttempt(owner.current, null, { id: pageId, living: alive.current });
     }
-    if (!alive.current) return;
+    if (!alive.current) return tellStarted(clip, router);
+    clipOpened(clip.jobId);
     attempt.current = newAttempt();
     setPressed(true);
     clip.notices.forEach((notice) => toast(notice));

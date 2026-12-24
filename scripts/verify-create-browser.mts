@@ -37,7 +37,11 @@ const PATIENCE = 60_000;
 const slow = Number(process.env.CREATE_SLOW ?? 1);
 const only = process.env.CREATE_ONLY ? new RegExp(process.env.CREATE_ONLY) : null;
 
+// The toast host as the root layout has it.
+const toaster = /<Toaster\s[\s\S]*?\n {10}\/>/.exec(readFileSync("src/app/layout.tsx", "utf8").replaceAll("\r\n", "\n"))?.[0];
+assert.ok(toaster, "the toast host is in the root layout");
 const { appJs, appCss } = await bundleStudio(`
+import { Toaster } from "sonner";
 import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import DashboardPage from "./src/app/(dashboard)/dashboard/page";
@@ -45,7 +49,7 @@ import ClassicDashboard from "./src/components/dashboard/classic-dashboard";
 function Body() {
   return usePathname() === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
 }
-const tree = <DashboardLayout><Body /></DashboardLayout>;
+const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;
 window.__classicOnly = () => renderToString(<DashboardLayout><ClassicDashboard /></DashboardLayout>);`, {
   // A cost line that the rules of this branch cannot make yet can still be looked at.
   "@/lib/create-page": `export * from "./src/lib/create-page"; import * as real from "./src/lib/create-page";
@@ -126,9 +130,11 @@ type World = {
   /** What the writing help does, one after the other; after that it answers. */
   generates: ("answer" | "hold" | "cut" | { status: number; body: Body })[];
   /** What happens to the job requests, one after the other; after that they are accepted. */
-  jobs: ("accept" | "accept and cut" | "late" | "hold" | { status: number; body: Body } | ((raw: string) => Exclude<Answer, "cut">))[];
+  jobs: ("accept" | "accept and cut" | "accept and hold the answer" | "late" | "hold" | { status: number; body: Body } | ((raw: string) => Exclude<Answer, "cut">))[];
   /** The same for `prepare`. */
   prepares: ("answer" | "late" | "hold" | { status: number; body: Body })[];
+  /** What `prepare` has to say about the clip it made. */
+  notices?: string[];
   log: { method: string; path: string; body: Body | null }[];
   assets: string[];
   /** The words each project holds. */
@@ -171,7 +177,7 @@ function prepareClip(world: World, request: Body): Exclude<Answer, "cut"> {
   const projectId = String(request.projectId ?? world.made.get(same) ?? `project-${world.projects.size + 1}`);
   if (!request.projectId) world.made.set(same, projectId);
   world.projects.set(projectId, request.script);
-  return { body: { projectId, draft: world.draft(request), notices: [], hasPersistedVisualPin: false, ...numbers } };
+  return { body: { projectId, draft: world.draft(request), notices: world.notices ?? [], hasPersistedVisualPin: false, ...numbers } };
 }
 
 function letDataGo(world: World) {
@@ -213,6 +219,7 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     if (typeof plan === "object") return plan;
     if (typeof plan === "function") return plan(raw);
     const result = startJob(world, raw);
+    if (plan === "accept and hold the answer") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
     return plan === "accept and cut" ? "cut" : result;
   }
   if (pathname === "/api/updates") return { body: { currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null } };
@@ -282,7 +289,7 @@ function draftOf(data: CreatePageData | null) {
   };
 }
 
-type Options = Partial<Pick<World, "me" | "data" | "holdData" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates">> & {
+type Options = Partial<Pick<World, "me" | "data" | "holdData" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates" | "notices">> & {
   width?: number;
   height?: number;
   query?: string;
@@ -1057,6 +1064,174 @@ for (const [who, first] of [["the page that was left", true], ["the page after i
     });
   }
 }
+
+// ── A clip that starts when its page is gone ───────────────────────────────
+
+const STARTED = "คลิปของคุณเริ่มทำแล้ว";
+const toasts = (page: Page) => page.$$eval("[data-sonner-toast]:not([data-removed=true]) [data-title]", (titles) => titles.map((title) => title.textContent));
+const told = (page: Page) => becomes(() => toasts(page), [STARTED]);
+const frames = (page: Page) => page.evaluate(async () => {
+  for (let frame = 0; frame < 10; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+});
+/** With the mouse, so a button that is covered is not pressed. */
+async function onToast(page: Page, label: string) {
+  await land(page);
+  const [node] = await page.$$(`xpath/.//li[@data-sonner-toast and not(@data-removed="true")]//button[text()="${label}"]`);
+  await node.click();
+}
+/** Press, and leave for another page of the app while the job request is on its way. */
+async function leaveDuringJob(page: Page, world: World, to = "/updates") {
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.fetch = async (...request) => {
+      const response = await real(...request);
+      if (!String(request[0]).endsWith("/api/videos/jobs")) return response;
+      const body: unknown = await response.json();
+      return Object.assign(response, { json: async () => { Object.assign(window, { __answerRead: true }); return body; } });
+    };
+  });
+  await press(page);
+  await until(() => world.onTheWay.length === 1);
+  await go(page, to);
+  await page.waitForSelector("#elsewhere");
+}
+/** The answer for the page that was left arrives, and that page has done with it what it does. */
+async function answerArrives(page: Page, world: World) {
+  // The toast host takes a toast away a few frames after it is told to: a new one must not go with it.
+  await frames(page);
+  world.onTheWay.pop()!();
+  await page.waitForFunction(() => "__answerRead" in window);
+  await frames(page);
+}
+
+check("left during the job request, the answer comes before the return: the person is told, and the button leads to the clip", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"] });
+  await ready(page);
+  await leaveDuringJob(page, world);
+  await answerArrives(page, world);
+  await told(page);
+  assert.equal(await page.evaluate(() => location.pathname), "/updates", "the person is not moved");
+  await go(page, "/dashboard");
+  await ready(page);
+  await told(page);
+  for (const [width, height] of [...SIZES, [1280, 800]] as const) {
+    const name = `the toast at ${width}x${height}`;
+    await page.setViewport({ width, height });
+    await fits(page, name);
+    await becomes(() => page.$eval("[data-sonner-toast]", (node) => {
+      const wrong: string[] = [];
+      const box = node.getBoundingClientRect();
+      if (box.left < 0 || box.right > window.innerWidth || box.bottom > window.innerHeight) wrong.push("it is not whole in the window");
+      if (box.top < document.querySelector(".pk-bar")!.getBoundingClientRect().bottom) wrong.push("it covers the top bar");
+      for (const part of node.querySelectorAll<HTMLElement>("[data-title], button")) {
+        if (parseFloat(getComputedStyle(part).fontSize) < 16) wrong.push(`"${part.textContent}" is too small to read`);
+        if (part.tagName === "BUTTON" && (part.offsetWidth < 44 || part.offsetHeight < 44)) wrong.push(`"${part.textContent}" is ${part.offsetWidth} x ${part.offsetHeight}`);
+        const line = document.createRange();
+        line.selectNodeContents(part);
+        if (new Set([...line.getClientRects()].map((piece) => Math.round(piece.top))).size > 1) wrong.push(`"${part.textContent}" takes more than one line`);
+      }
+      return wrong;
+    }), [], name);
+    if (`${width}x${height}` === "390x844" || width === 1280 && height === 800) await picture(page, "toast");
+  }
+  await onToast(page, "ดูคลิป");
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  await becomes(() => toasts(page), [], "a toast that was pressed is gone");
+  oneClip(world);
+  await close();
+});
+
+check("left during the job request, the answer comes after the return: the person is told, and the button leads to the clip", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"] });
+  await ready(page);
+  await write(page, "คำของฉัน");
+  await leaveDuringJob(page, world);
+  await go(page, "/dashboard");
+  await ready(page);
+  await answerArrives(page, world);
+  await told(page);
+  await choose(page, "coffee-comic");
+  await choose(page, "unboxing");
+  assert.equal(await words(page), "คำของฉัน");
+  await told(page);
+  await onToast(page, "ดูคลิป");
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(oneClip(world).script, "คำของฉัน");
+  await close();
+});
+
+check("told in the old editor: the button loads it anew, because it reads its project only then", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"] });
+  await ready(page);
+  await leaveDuringJob(page, world, "/video-editor?projectId=another");
+  await answerArrives(page, world);
+  await told(page);
+  await page.evaluate(() => Object.assign(window, { __sameLoad: true }));
+  await onToast(page, "ดูคลิป");
+  await page.waitForFunction(() => location.search === "?projectId=project-1" && !("__sameLoad" in window));
+  oneClip(world);
+  await close();
+});
+
+check("told with the notices of the clip; closed is closed", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"], notices: ["ใช้เพลงอื่นแทน"] });
+  await ready(page);
+  await leaveDuringJob(page, world);
+  // The notices do not stay, so they are looked for from before they come.
+  const both = page.waitForFunction((wanted) => {
+    const seen = [...document.querySelectorAll("[data-sonner-toast] [data-title]")].map((title) => title.textContent);
+    return wanted.every((text) => seen.includes(text));
+  }, {}, [STARTED, "ใช้เพลงอื่นแทน"]);
+  world.onTheWay.pop()!();
+  await both;
+  await onToast(page, "ปิด");
+  await becomes(async () => (await toasts(page)).includes(STARTED), false);
+  assert.equal(await page.evaluate(() => location.pathname), "/updates");
+  await close();
+});
+
+check("a press that finds the clip the person was told about: it opens and the toast goes", async () => {
+  const { page, world, close } = await open({ jobs: ["hold"] });
+  await ready(page);
+  await leaveDuringJob(page, world);
+  await go(page, "/dashboard");
+  await ready(page);
+  await answerArrives(page, world);
+  await told(page);
+  await press(page);
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  await becomes(() => toasts(page), []);
+  oneClip(world);
+  await close();
+});
+
+check("the page after it has opened the clip already: the answer for the page that was left brings no toast", async () => {
+  const { page, world, close } = await open({ jobs: ["accept and hold the answer"] });
+  await ready(page);
+  await leaveDuringJob(page, world);
+  await go(page, "/dashboard");
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "the clip opens by itself");
+  await answerArrives(page, world);
+  assert.deepEqual(await toasts(page), []);
+  oneClip(world);
+  await close();
+});
+
+check("three pages for one request: the words of the clip that opens are not offered again", async () => {
+  const { page, world, close } = await open({ prepares: ["hold", "hold"], jobs: ["accept and cut"], netErrors: true });
+  await leaveDuringPress(page, world, "คำของฉัน");
+  await press(page);
+  await until(() => world.onTheWay.length === 2);
+  world.onTheWay.shift()!();
+  await until(() => world.charges === 1);
+  // The page gets no time to write anything more, as when a phone stops it.
+  await page.evaluate(() => { Storage.prototype.setItem = () => {}; });
+  await page.reload();
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await kept(page), null, "they went with their clip");
+  oneClip(world);
+  await close();
+});
 
 check("a page that was left does not forget the unanswered request of the page after it", async () => {
   const { page, world, close } = await open({ prepares: ["hold"], jobs: ["accept and cut"], netErrors: true });
