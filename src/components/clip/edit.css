@@ -29,11 +29,11 @@
 .ed-let .pk-tt { font-size: calc(5.1 * var(--r)); margin: 0; }
 .ed-let .pk-tt .b { -webkit-text-stroke-width: .115em; text-shadow: -.02em .025em var(--edge), -.04em .05em var(--edge), -.055em .07em var(--edge); }
 .ed-let .pk-tt .m { text-shadow: -.015em .02em var(--side), -.03em .04em var(--side); }
-.ed-meta { display: flex; align-items: center; gap: calc(.4 * var(--r)); }
-.ed-name { min-width: 0; max-width: calc(calc(24.4 * var(--r)) + 44px); font-size: var(--t2); font-weight: 700; }
+.ed-meta { display: flex; align-items: center; gap: calc(2 * var(--r)); }
+.ed-name { min-width: 0; max-width: calc(calc(22.8 * var(--r)) + 44px); font-size: var(--t2); font-weight: 700; }
 .ed-st { display: flex; align-items: center; gap: calc(1 * var(--r)); font-weight: 600; white-space: nowrap; }
 .ed-saved, .ed-undo { display: flex; align-items: center; gap: .5em; min-height: 44px; }
-.ed-saved { min-width: 8.3em; }
+.ed-saved { min-width: 8.3em; min-height: 0; }
 .ed-saved .pk-ic, .ed-undo .pk-ic { flex: none; width: 1.15em; height: 1.15em; }
 .ed-undo { cursor: pointer; }
 .ed-undo:hover span { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
@@ -54,6 +54,8 @@
 .ed-notes .cr-grant p { padding: 4px 0; text-wrap: balance; }
 .ed-notes .cr-grant a:focus-visible { outline-color: var(--pk-paper); }
 .ed-sheet { flex: 1 1 0; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
+/* the lines use none of these. Stopped here, a change of them (a keyboard, a panel) does not go through all the lines */
+.ed-sheet { --hd: initial; --gb: initial; --cm: initial; --ch: initial; --cw: initial; --ed-gb: initial; --ed-nh: initial; --ed-ph: initial; --ed-vh: initial; --ed-vt: initial; --ed-kb: initial; }
 .ed-sheet::-webkit-scrollbar, .ed-col::-webkit-scrollbar { display: none; }
 .ed-row { --rh: max(44px, calc(5 * var(--r))); position: relative; display: grid; grid-template: auto auto / minmax(0, 1fr); isolation: isolate; }
 .ed-line { grid-area: 1 / 1; position: relative; display: flex; align-items: center; gap: calc(2 * var(--r)); min-height: var(--rh); padding: 0 calc(4 * var(--r)); }
@@ -69,11 +71,11 @@
 .ed-hit:hover ~ .ed-pic { outline: calc(.3 * var(--r)) solid var(--pk-action); }
 /* the present line: pulled out of the clip like a strip of paper. under it the sheet is cut open and the red poster shows */
 .ed-row.on { margin: calc(.7 * var(--r)) 0 calc(1.7 * var(--r)); z-index: 5; }
-.ed-row.on .ed-line { min-height: calc(calc(14.8 * var(--r)) - 10 * (var(--rh) - calc(5 * var(--r)))); padding: calc(.3 * var(--r)) calc(2.4 * var(--r)) calc(.7 * var(--r)) calc(4 * var(--r)); }
+.ed-row.on .ed-line { min-height: calc(calc(14.8 * var(--r)) - 10 * (var(--rh) - calc(5 * var(--r)))); padding: max(calc(.3 * var(--r)), 23px - calc(2.2 * var(--r))) calc(2.4 * var(--r)) calc(.7 * var(--r)) calc(4 * var(--r)); }
 .ed-row.on .ed-pic { height: calc(9.96 * var(--r)); }
 .ed-row.on .ed-tx { font-size: var(--t1); font-weight: 600; line-height: 1.46; }
-.ed-words { display: grid; margin-top: -14px; }
-.ed-words > * { grid-area: 1 / 1; min-width: 0; margin: 0; padding: 14px 0 0; border: 0; font: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ed-words { --up: max(14px, 44px - calc(4.38 * var(--r))); display: grid; margin-top: calc(-1 * var(--up)); }
+.ed-words > * { grid-area: 1 / 1; min-width: 0; margin: 0; padding: var(--up) 0 0; border: 0; font: inherit; letter-spacing: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ed-words > span { visibility: hidden; }
 .ed-words > textarea { display: block; width: 100%; height: 100%; overflow: hidden; resize: none; background: none; color: inherit; cursor: text; caret-color: var(--pk-red); }
 .ed .ed-words > textarea:focus-visible { outline: 0; }
@@ -170,6 +172,7 @@
 }
 /* the file under the tools: its button is wider than they are and reaches under the clip. Its words hang over it */
 .ed-file { flex: none; position: sticky; bottom: 14px; width: max(calc(25.4 * var(--r)), 154px); margin: auto max(4px, min(calc(4.4 * var(--r)), calc(24.4 * var(--r)) - 156px)) 0 0; }
+.ed-stage.off .ed-col { bottom: calc(calc(3 * var(--r)) + var(--ed-nh, max(calc(6.2 * var(--r)), 58px))); }
 /* not saved for want of the net: a black slip of its own, beside the timing. The way to the detailed editor is gone then */
 .ed-note { position: absolute; left: max(calc(26.8 * var(--r)), calc(4 * var(--r)) + 215px); right: calc(max(calc(25.4 * var(--r)), 154px) + calc(6.4 * var(--r))); bottom: calc(2.5 * var(--r)); z-index: 10; width: fit-content; min-height: max(calc(6.2 * var(--r)), 58px); display: flex; align-items: center; padding: calc(.6 * var(--r)) calc(2 * var(--r)); border-radius: calc(.6 * var(--r)); background: var(--pk-ink); color: var(--pk-paper); line-height: 1.5; animation: ed-drop2 .26s cubic-bezier(.2, 1.1, .4, 1); }
 
@@ -245,7 +248,7 @@
 
   /* the notes scroll with the lines */
   .ed-col { top: calc(var(--hd) + var(--ch) + 66px); bottom: calc(var(--gb) + 3px); width: 100%; display: block; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; }
-  .ed-notes { max-height: none; overflow: visible; margin: 0 16px 12px; gap: 10px; }
+  .ed-notes { max-height: none; overflow: visible; margin: 10px 16px 12px; gap: 10px; }
   .ed-back { padding: 10px 12px 14px; border-radius: 6px; }
   .ed-back p { flex-basis: 100%; }
   .ed-notes .cr-grant { border-radius: 6px; }
@@ -285,7 +288,7 @@
 
   /* a tool is open. a low panel leaves the present line in view above it; a tall one takes the place of the list.
      one black "done" stands where the download was, so nobody takes the download for it */
-  .ed-stage > .ed-panel { position: absolute; left: 0; right: 0; bottom: var(--ed-kb, 0px); z-index: 20; max-height: calc(100% - var(--hd) - var(--ch) - 77px); padding: 12px 20px 78px; border-top: 3px solid var(--pk-ink); background: var(--pk-paper); overflow: hidden auto; overscroll-behavior: contain; animation: ed-rise .22s cubic-bezier(.2, 1.1, .4, 1); }
+  .ed-stage > .ed-panel { position: absolute; left: 0; right: 0; bottom: var(--ed-kb, 0px); z-index: 20; max-height: calc(100% - var(--hd) - var(--ch) - 77px); padding: 12px 20px 78px; border-top: 3px solid var(--pk-ink); background: var(--pk-paper); overflow: hidden auto; overscroll-behavior: contain; animation: ed-rise .22s cubic-bezier(.2, 1.1, .4, 1); -webkit-mask-image: linear-gradient(#000 calc(100% - 78px), #0000 calc(100% - 64px)); mask-image: linear-gradient(#000 calc(100% - 78px), #0000 calc(100% - 64px)); }
   @keyframes ed-rise { from { transform: translateY(60px); opacity: 0; } }
   .ed-stage.po .ed-col { bottom: calc(var(--ed-ph, 0px) + 4px); }
   .ed-stage[data-full] .ed-col { visibility: hidden; }
@@ -304,8 +307,10 @@
   .ed-stage:is(.typing, [data-kb]) { min-height: 0; }
   .ed-stage.typing { --ch: max(110px, min(var(--cm), var(--ed-vh, 100svh) - 308px)); }
   .ed-stage[data-kb]:not(.typing) { --ch: max(90px, min(var(--cm), var(--ed-vh, 100svh) - var(--ed-ph, 200px) - 40px)); --ed-kb: 0px; }
-  .ed-stage:is(.typing, [data-kb]) :is(.ed-bk, .ed-name, .ed-tools, .ed-play, .ed-snd, .ed-time, .ed-track, .ed-file, .ed-note, .ed-acts, .ed-notes, .ed-more), .ed-stage.typing .ed-row, .ed-stage[data-kb]:not(.typing) .ed-col { display: none; }
-  .ed-stage.typing :is(.ed-row.on, .ed-row.on + .ed-row, .ed-row:has(+ .on)) { display: grid; opacity: 1; }
+  .ed-stage:is(.typing, [data-kb]) :is(.ed-bk, .ed-name, .ed-tools, .ed-play, .ed-snd, .ed-time, .ed-track, .ed-file, .ed-note, .ed-acts, .ed-notes, .ed-more), .ed-stage[data-kb]:not(.typing) .ed-col { display: none; }
+  /* the other lines keep their layout: with 150 of them, making it anew is the slowest thing on this page */
+  .ed-stage.typing .ed-row:not(.on, .on + .ed-row, :has(+ .on)) { height: 0; overflow: hidden; content-visibility: hidden; }
+  .ed-stage.typing .ed-row { opacity: 1; }
   .ed-stage:is(.typing, [data-kb]) .ed-win { top: 6px; }
   .ed-stage:is(.typing, [data-kb]) .ed-clp { top: 12.5px; }
   .ed-stage:is(.typing, [data-kb]) .ed-meta { left: calc(var(--cw) + 50px); right: 8px; top: 4px; height: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
@@ -332,7 +337,7 @@
 @media (max-width: 760px) and (min-height: 761px) { .ed-stage { --hd: 70px; } }
 /* what a real phone browser leaves: the download is a slim bar, the tools stand in a square beside the small clip */
 @media (max-width: 760px) and (max-height: 760px) {
-  .ed-stage { --hd: 64px; --gb: var(--ed-gb, 58px); --ch: max(130px, min(var(--cm), 74svh - 306px, 100svh - var(--hd) - 218px - var(--gb))); }
+  .ed-stage { --hd: 64px; --gb: var(--ed-gb, 58px); --ch: max(130px, min(var(--cm), 74svh - 306px, 100svh - var(--hd) - 218px - var(--gb))); --row-y: calc(var(--hd) + var(--ch) + 25px); }
   .ed-col { top: calc(var(--hd) + var(--ch) + 63px); }
   .ed-line { min-height: 48px; padding-top: 5px; padding-bottom: 5px; }
   .ed-tx { line-height: 1.45; }

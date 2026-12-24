@@ -44,19 +44,21 @@ function rowAt(rows: readonly ClipRow[], ms: number): number {
 }
 const startOf = (row: ClipRow) => row.startMs > 0 ? row.startMs + INSIDE_MS : 0;
 
-const Title = () => (
+// These never change, so nothing goes through them again when the page does.
+const TITLE = (
   <div className="ed-let"><h1 className="pk-tt red" aria-label="แก้ได้เลย"><Lettering rows={["แก้ได้เลย"]} /></h1></div>
 );
-const Back = () => (
+const BACK = (
   <Link className="ed-bk" href="/videos" aria-label="กลับไปคลิปของฉัน"><KitIcon name="back" /></Link>
 );
+const RED_FRAME = <div className="ed-win" aria-hidden="true"><i><FrameDots /></i></div>;
+const UNDO = <><KitIcon name="undo" /><span>ย้อนกลับ</span></>;
 const Opening = ({ wordsFirst }: { wordsFirst: boolean }) => (
   <p className="ed-wait" role="status">
     <b><i className="ed-dot" />กำลังเปิดคลิป</b>
     {wordsFirst && <span>แก้ข้อความไปก่อนได้</span>}
   </p>
 );
-const RedFrame = () => <div className="ed-win" aria-hidden="true"><i><FrameDots /></i></div>;
 
 /** Before the hooks have anything. With rows, `EditPage` itself shows its loading state: they can be changed already. */
 export function EditOpening() {
@@ -64,9 +66,9 @@ export function EditOpening() {
     <div className={FRAME} data-clip-page="edit" data-clip-state="loading">
       <div className="ed-stage loading">
         <div className="ed-box">
-          <Back />
-          <div className="ed-hd"><Title /></div>
-          <RedFrame />
+          {BACK}
+          <div className="ed-hd">{TITLE}</div>
+          {RED_FRAME}
           <div className="ed-clp"><div className="ed-scr"><Opening wordsFirst={false} /></div></div>
         </div>
       </div>
@@ -194,10 +196,10 @@ function useRoomAboveKeyboard(root: RefObject<HTMLElement | null>, stage: RefObj
 // ── The page ───────────────────────────────────────────────────────────────
 
 type ToolName = "subtitle" | "headline" | "logo" | "music";
-type Shown = { name: ToolName; icon: KitIconName; label: string; now: string; panel: ReactNode };
+type Shown = { name: ToolName; icon: KitIconName; label: string; now: string; panel: () => ReactNode };
 
 function shownTool<Props extends object>(name: ToolName, icon: KitIconName, label: string, { Panel, now }: ClipTool<Props>, props: Props): Shown {
-  return { name, icon, label, now: now(props), panel: <Panel {...props} /> };
+  return { name, icon, label, now: now(props), panel: () => <Panel {...props} /> };
 }
 
 function Editing({ session, history, file, surface, startMs, parts }: EditPageProps) {
@@ -239,9 +241,9 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
   /** Stops at the end of the line that was pressed. */
   const until = useRef<number | null>(null);
   const [held, setHeld] = useState<number | null>(null);
-  const [last, setLast] = useState(0);
-  const timed = film === previewVideoUrl ? rowAt(rows, timeMs) : Math.min(last, rows.length - 1);
-  if (film === previewVideoUrl && timed !== last) setLast(timed);
+  /** `place`, told again with every line: what counts while another film is not wound yet. */
+  const [stood, setStood] = useState(0);
+  const timed = rowAt(rows, film === previewVideoUrl ? timeMs : stood);
   const present = Math.min(typing ?? held ?? timed, rows.length - 1);
   const now = rows[present] as ClipRow | undefined;
 
@@ -250,6 +252,7 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
   const seek = (ms: number) => {
     const to = Math.max(0, Math.min(ms, durationMs ? durationMs - 50 : ms));
     place.current = to;
+    setStood(to);
     setFilm(previewVideoUrl);
     player.setTimeMs(to);
     if (videoRef.current) videoRef.current.currentTime = to / 1_000;
@@ -276,7 +279,7 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
       tell.current.setTimeMs(place.current);
       setFilm(previewVideoUrl);
     };
-    const again = () => { place.current = 0; video.currentTime = 0; };
+    const again = () => { place.current = 0; setStood(0); video.currentTime = 0; };
     if (video.readyState > 0) wind();
     video.addEventListener("loadedmetadata", wind);
     video.addEventListener("ended", again);
@@ -298,7 +301,9 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
     if (until.current !== null && ms >= until.current - 60) pause();
     place.current = ms;
     if (lamp.current) lamp.current.style.left = share(ms);
-    if (rowAt(rows, ms) !== timed) player.setTimeMs(ms);
+    if (rowAt(rows, ms) === timed) return;
+    setStood(ms);
+    player.setTimeMs(ms);
   };
 
   // ── What is pressed ──────────────────────────────────────────────────────
@@ -451,7 +456,7 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
       onFocus={(event) => setToolWriting(event.target.matches("textarea, input[type=text], input:not([type])"))}
       onBlur={() => setToolWriting(false)}
     >
-      <fieldset disabled={frozen}>{openPanel.panel}</fieldset>
+      <fieldset disabled={frozen}>{openPanel.panel()}</fieldset>
     </section>
   );
   const detail = !session.offline && (
@@ -576,9 +581,9 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
         }}
       >
         <div className="ed-box">
-          <Back />
+          {BACK}
           <div className="ed-hd">
-            <Title />
+            {TITLE}
             <div className="ed-meta">
               <div className="ed-name"><Name name={session.name} onRename={session.setName} /></div>
               <div className="ed-st">
@@ -587,7 +592,7 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
                   type="button" className="ed-undo" aria-disabled={!history.canUndo} {...keepWriting}
                   onClick={() => { if (history.canUndo) history.undo(); }}
                 >
-                  <KitIcon name="undo" /><span>ย้อนกลับ</span>
+                  {UNDO}
                 </button>
               </div>
             </div>
@@ -646,7 +651,7 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
           </div>
           <button type="button" className="ed-more" ref={more} hidden onClick={showMore}><span /><KitIcon name="chev" /></button>
 
-          <RedFrame />
+          {RED_FRAME}
           <div className="ed-clp">
             <div className="ed-scr" onClick={toggle}>
               <Player session={session} autoPlay={false}>{opening && <Opening wordsFirst />}</Player>
