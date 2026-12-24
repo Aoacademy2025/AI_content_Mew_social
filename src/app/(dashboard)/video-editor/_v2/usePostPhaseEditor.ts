@@ -1051,9 +1051,7 @@ export function usePostPhaseEditor(
       state,
       originalCaptions: originalCapsRef.current,
       ...(savePictures ? {
-        // Pictures that are being put in go with their own request.
-        additions: () => (pendingApplyRef.current && pendingApplyRef.current.expectedPendingRevision !== "unsent" ? undefined
-          : draftAdditions(subtitleBaselineRef.current.pictures ?? NO_PICTURES, state.pictures ?? NO_PICTURES)),
+        additions: () => draftAdditions(subtitleBaselineRef.current.pictures ?? NO_PICTURES, state.pictures ?? NO_PICTURES),
       } : {}),
       onSaved: ({ revision, webOnly }, sent) => {
         const saved = savePictures ? {
@@ -1705,21 +1703,16 @@ export function usePostPhaseEditor(
           });
         };
         const waiting = currentSubtitleStateRef.current.pictures?.windows;
-        const newlyWaiting = savePictures && waiting && operation.expectedPendingRevision === "unsent"
-          && picturesDiff(windowsAlone(new Map(operation.draftEdits as [number, WindowEdit][])), windowsAlone(waiting)) !== null;
-        // The server had something newer than this change. What is on screen since then goes in, nothing older.
-        if (newlyWaiting && waiting.size === 0 && !operation.brollTransition) {
+        // A change that was found again, and somebody has written since. Both are on screen (or offered) by now: the
+        // person looks at it first. The server itself writes that a window with such a picture is on.
+        if (savePictures && waiting && operation.expectedPendingRevision === "unsent"
+          && picturesDiff(windowsAlone(new Map(operation.draftEdits as [number, WindowEdit][])), windowsAlone(waiting))
+            ?.windows.some(([, parts]) => Object.entries(parts).some(([name, part]) => name !== "enabled" || !part?.enabled))) {
           toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
           return letGo(refusal("stale_revision"));
         }
         if (operation.expectedPendingRevision === "unsent" && !(sourceStillCurrent
-          && updateOperation({
-            ...operation, expectedPendingRevision: pendingRevisionRef.current ?? null,
-            ...(newlyWaiting ? {
-              idempotencyKey: `editor-v2-broll-rerender-${globalThis.crypto.randomUUID()}`,
-              draftEdits: [...waiting], windowEdits: [...waiting].map(([index, edit]) => ({ index, ...serverWindowEdit(edit) })),
-            } : {}),
-          }))) {
+          && updateOperation({ ...operation, expectedPendingRevision: pendingRevisionRef.current ?? null }))) {
           // Nothing was sent, and there is no journal to ask for the result with, or no longer
           // the video these edits were made on.
           clearPendingBrollApply(storage, operation);
@@ -1919,14 +1912,15 @@ export function usePostPhaseEditor(
             contentPreflightId: p.contentPreflightId ?? job.contentPreflightId ?? null,
             mediaState: p.mediaState,
           });
+          let changedSince = false;
           if (onReloadPendingEdit) {
             try {
               const latest = await onReloadPendingEdit();
               // The new video itself is one revision. After any other somebody else has written: that is a version to
               // load, in the effect that takes it over as soon as this has ended.
               const { expectedPendingRevision: sentOn } = operation;
-              const newer = savePictures && latest && !(typeof sentOn === "number" && latest.revision === sentOn + 1);
-              if (knewDraft && !newer) {
+              changedSince = savePictures && latest !== null && !(typeof sentOn === "number" && latest.revision === sentOn + 1);
+              if (knewDraft && !changedSince) {
                 pendingRevisionRef.current = latest?.revision;
                 // Applying media must not replace the user's local caption/style edits.
                 if (latest) {
@@ -1954,6 +1948,12 @@ export function usePostPhaseEditor(
             status: "done",
             properties: { surface, ...growthSummary },
           });
+          if (changedSince) {
+            // The pictures are in, but no file is made of a version the person has not seen.
+            toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
+            applyRefusalRef.current = refusal("stale_revision");
+            return null;
+          }
           return applied;
         }
         if (p.status === "failed" || p.status === "canceled") {
