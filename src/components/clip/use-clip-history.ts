@@ -123,7 +123,9 @@ export const useClipHistory: UseClipHistory = (session) => {
       setHeadline(patch) {
         const { session: now, typing } = visit.current;
         if (changesNothing(now.headline, patch)) return;
-        const letters = Object.keys(patch).every((key) => key === "headline" || key === "subheadline");
+        // Emptied, the headline is off: the first letter after that turns it on again and belongs to the same typing.
+        const letters = Object.entries(patch).every(([key, value]) =>
+          key === "headline" || key === "subheadline" || (key === "enabled" && value === true && patch.headline !== undefined));
         if (letters && typing?.in === "headline") visit.current.ours = true;
         else remember({ kind: "headline", before: now.headline }, letters ? { in: "headline" } : undefined);
         now.setHeadline(patch);

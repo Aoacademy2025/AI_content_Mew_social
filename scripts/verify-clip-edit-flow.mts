@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import type { Page } from "puppeteer";
-import { CLIP_SIZES, PATIENCE_MS, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
+import { CLIP_SIZES, PATIENCE_MS, everySize, land, measure, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 
 declare global {
@@ -66,10 +66,17 @@ const { check } = harness;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+/** CLIP_PATIENCE=<ms>: while something is being built, a check that cannot pass says so sooner. */
+const timeout = Number(process.env.CLIP_PATIENCE) || PATIENCE_MS;
 const until = <Given,>(page: Page, what: (given: Given) => boolean, given?: Given) =>
-  page.waitForFunction(what as (...all: unknown[]) => boolean, { timeout: PATIENCE_MS }, given);
+  page.waitForFunction(what as (...all: unknown[]) => boolean, { timeout }, given);
 const ready = async (page: Page) => {
-  await page.waitForSelector("[data-clip-page=edit][data-clip-state=ready]", { timeout: PATIENCE_MS });
+  await page.waitForSelector("[data-clip-page=edit][data-clip-state=ready]", { timeout });
+  // On a phone this page lies over the menu: its first screen is the whole window.
+  await page.evaluate(() => {
+    const { room } = window.__look;
+    window.__look.room = () => getComputedStyle(document.querySelector("[data-clip-page]")!).position === "fixed" ? { top: 0, floor: window.innerHeight } : room();
+  });
   await land(page);
 };
 type Visit = OpenClip & { again: () => Promise<void> };
@@ -90,14 +97,15 @@ const shown = (page: Page) => page.evaluate(() => ({
   pictures: [...document.querySelectorAll("[data-row] .ed-pic")].map((place) => place.querySelector("video, img")?.getAttribute("src")?.replace(/#.*/, "") ?? null),
   tools: Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-tool]")].map((tool) => [tool.dataset.tool!, tool.querySelector("small")!.textContent ?? ""])),
 }));
-/** What is over the film at this moment. */
+/** What is over the film at this moment. The player puts signs nobody sees between the letters. */
 const film = (page: Page) => page.evaluate(() => {
   const layers = document.querySelector(".cl-layers")!;
+  const all = [...layers.querySelectorAll("*")].filter((node) => node.childElementCount === 0 || node.matches("span"));
   return {
-    // The player holds the letters together with a sign nobody sees.
-    words: [...layers.querySelectorAll("span")].map((word) => word.textContent).join("").replace(/[\s\u2060]+/g, ""),
-    picture: layers.querySelector("[data-staged-broll-preview]")?.getAttribute("src") ?? null,
-    logo: layers.querySelector<HTMLElement>("img")?.getAttribute("src") ?? null,
+    words: all.map((node) => node.textContent).join("").replace(/[\s\u200b\u2060]+/g, ""),
+    letterPx: Math.max(0, ...[...layers.querySelectorAll("span")].map((word) => parseFloat(getComputedStyle(word).fontSize))),
+    picture: layers.querySelector("[data-staged-broll-preview]")?.getAttribute("src")?.replace(/#.*/, "") ?? null,
+    logo: layers.querySelector<HTMLImageElement>("img:not([data-staged-broll-preview])")?.getBoundingClientRect().left ?? null,
   };
 });
 const saved = async (page: Page) => {
@@ -112,9 +120,12 @@ async function elsewhere<Found>(clip: StudioClip, read: (page: Page) => Promise<
   return found;
 }
 const press = async (page: Page, selector: string) => { await page.click(selector); await land(page); };
-const jump = (page: Page, row: number) => press(page, `[data-row="${row}"] .ed-hit`);
+const isOpen = (page: Page, row: number) => page.$(`[data-row="${row}"][aria-current=true]`).then(Boolean);
+async function jump(page: Page, row: number) {
+  if (!await isOpen(page, row)) await press(page, `[data-row="${row}"] .ed-hit`);
+}
 async function write(page: Page, row: number, words: string) {
-  if (!await page.$(`[data-row="${row}"][aria-current=true]`)) await jump(page, row);
+  await jump(page, row);
   await page.click(`[data-row="${row}"] textarea`, { count: 3 });
   await page.keyboard.type(words);
   await page.keyboard.press("Enter");
@@ -122,6 +133,37 @@ async function write(page: Page, row: number, words: string) {
 }
 const undo = (page: Page) => press(page, ".ed-undo");
 const canUndo = (page: Page) => page.$eval(".ed-undo", (button) => button.getAttribute("aria-disabled") !== "true");
+async function undoAll(page: Page) {
+  let steps = 0;
+  for (; await canUndo(page); steps += 1) await undo(page);
+  return steps;
+}
+const choice = (page: Page, value: string) => press(page, `.ed-panel label[data-v=${value}]`);
+async function type(page: Page, field: string, words: string) {
+  await page.click(field, { count: 3 });
+  await page.keyboard.type(words);
+  await land(page);
+}
+/** "เปลี่ยนภาพ" of a row, with the pictures of the stock library in it. */
+async function pictures(page: Page, row: number) {
+  await jump(page, row);
+  await press(page, "[data-swap]");
+  await page.waitForSelector(".pic-tile[aria-label^=stock]", { timeout });
+}
+const pictureOf = async (page: Page, row: number) => (await shown(page)).pictures[row];
+/** Does something that brings another picture into the row, and waits for it. */
+async function another(page: Page, row: number, act: () => Promise<unknown>) {
+  const before = await pictureOf(page, row);
+  await act();
+  await until(page, ([at, was]) => {
+    const now = document.querySelectorAll("[data-row] .ed-pic")[at]!.querySelector("video, img")?.getAttribute("src")?.replace(/#.*/, "");
+    return now !== was;
+  }, [row, before] as const);
+  await land(page);
+}
+const fileState = (page: Page, state: string) => until(page, (wanted) => document.querySelector("[data-file-state]")?.getAttribute("data-file-state") === wanted, state);
+const download = (page: Page) => press(page, ".ed-file .pk-go");
+const files = (page: Page) => page.evaluate(() => window.__files);
 
 // ── Every kind of change ───────────────────────────────────────────────────
 
@@ -139,6 +181,197 @@ check("words: in the clip at once, saved, in a second browser, and back", async 
   assert.equal(await canUndo(page), false);
   await saved(page);
   assert.deepEqual((await elsewhere(clip, shown)).rows, ROWS);
+  await close();
+});
+
+check("look, headline, logo, music and name: in the clip at once, saved, in a second browser, and back", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  /** The first line has the headline over it, the fourth has subtitles. */
+  const both = async (of: Page) => {
+    await jump(of, 3);
+    const later = await film(of);
+    await jump(of, 0);
+    return { ...await shown(of), start: await film(of), later };
+  };
+  const first = await both(page);
+
+  await jump(page, 3);
+  await press(page, "[data-tool=subtitle]");
+  await choice(page, "bare");
+  await choice(page, "l");
+  assert.equal((await shown(page)).tools.subtitle, "ไม่มีกรอบ");
+  assert.ok((await film(page)).letterPx > first.later.letterPx, "larger letters over the film");
+
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+  assert.ok((await film(page)).words.includes("อย่าเพิ่งเลื่อน"), "the headline is over the film");
+
+  await press(page, "[data-tool=logo]");
+  await (await page.$<HTMLInputElement>(".tl-file input"))!.uploadFile("public/logo.png");
+  await until(page, () => document.querySelector(".cl-layers img") !== null);
+  await land(page);
+  const right = (await film(page)).logo!;
+  await choice(page, "top-left");
+  assert.ok((await film(page)).logo! < right, "the logo goes to the other side");
+
+  await press(page, "[data-tool=music]");
+  assert.equal(first.tools.music, "ไม่ใส่");
+  await page.waitForSelector(".tl-music [aria-expanded]");
+  await press(page, ".tl-music [aria-expanded]");
+  await press(page, ".cr-sh-music label");
+  await choice(page, "loud");
+  assert.equal((await shown(page)).tools.music, "ดังชัด");
+
+  await type(page, ".ed-name input", "แมวของฉัน");
+  await page.keyboard.press("Enter");
+  await saved(page);
+  const now = await both(page);
+  assert.equal(now.name, "แมวของฉัน");
+  assert.deepEqual(await elsewhere(clip, both), now);
+
+  await undoAll(page);
+  assert.deepEqual(await both(page), { ...first, name: "แมวของฉัน" });
+  await saved(page);
+  assert.deepEqual(await elsewhere(clip, both), { ...first, name: "แมวของฉัน" });
+  await close();
+});
+
+check("a headline that is emptied and written again comes back with one press", async () => {
+  const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "แมวขี้เกียจที่สุด", durationMs: 4_000 } } });
+  const { page, close } = await visit(clip);
+  const words = () => page.$eval(".ed-panel textarea", (field) => field.value);
+  await press(page, "[data-tool=headline]");
+  assert.equal(await words(), "แมวขี้เกียจที่สุด");
+  await page.click(".ed-panel textarea", { count: 3 });
+  await page.keyboard.press("Backspace");
+  await land(page);
+  assert.equal(await words(), "");
+  await page.keyboard.type("หมา");
+  await land(page);
+  assert.ok((await film(page)).words.includes("หมา"));
+  await undo(page);
+  assert.equal(await words(), "แมวขี้เกียจที่สุด");
+  assert.equal(await canUndo(page), false);
+  await close();
+});
+
+check("pictures and joints: in the clip at once, saved, in a second browser, and back", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  const first = await shown(page);
+  const joints = (of: Page) => of.$$eval(".tm-joint", (all) => all.map((joint) => joint.getAttribute("aria-valuenow")));
+  const both = async (of: Page) => {
+    await press(of, "[aria-controls=ed-timing][aria-expanded=false]");
+    return { pictures: (await shown(of)).pictures, joints: await joints(of) };
+  };
+
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  assert.equal((await film(page)).picture, await pictureOf(page, 1), "the film shows it");
+  await pictures(page, 2);
+  await another(page, 2, async () => (await page.$<HTMLInputElement>(".pic-more input[type=file]"))!.uploadFile("public/logo.png"));
+  await pictures(page, 3);
+  await press(page, ".pic-act:last-of-type");
+  assert.equal(clip.paid.length, 0, "nothing is paid before the question is answered");
+  await another(page, 3, () => page.click("dialog .pk-go"));
+  assert.equal(clip.paid.length, 1);
+  await press(page, "[aria-controls=ed-timing]");
+  const before = await joints(page);
+  await page.focus(".tm-joint");
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press("ArrowRight");
+  await land(page);
+  const moved = await joints(page);
+  assert.equal(Number(moved[0]), Number(before[0]) + .5);
+  await saved(page);
+  const now = (await shown(page)).pictures;
+  assert.equal(new Set([...now, ...first.pictures]).size, 9, "three pictures are new");
+  assert.deepEqual(await elsewhere(clip, both), { pictures: now, joints: moved });
+
+  await undoAll(page);
+  assert.deepEqual([(await shown(page)).pictures, await joints(page)], [first.pictures, before]);
+  await saved(page);
+  assert.deepEqual(await elsewhere(clip, both), { pictures: first.pictures, joints: before });
+  await close();
+});
+
+// ── The file ───────────────────────────────────────────────────────────────
+
+/** What the last file was told, in the words of the page. */
+async function inTheFile(clip: StudioClip) {
+  const told = clip.burns().at(-1) as {
+    keywordPopups: { text: string; start: number }[]; subtitleStylePreset: string; subtitleTextEffect: string; subtitleAccentColor: string;
+    headlineHook?: { enabled: boolean; headline: string }; logoOverlay?: { position: string };
+  };
+  const windows = await clip.windowsInClip() as { src: string; start: number; end: number }[];
+  return {
+    rows: windows.map(({ start, end }) => told.keywordPopups.filter((card) => card.start >= start * 30 && card.start < end * 30).map(({ text }) => text).join("")),
+    pictures: windows.map(({ src }) => src),
+    look: [told.subtitleStylePreset, told.subtitleTextEffect, told.subtitleAccentColor],
+    headline: told.headlineHook?.enabled ? told.headlineHook.headline : null,
+    logo: told.logoOverlay?.position ?? null,
+  };
+}
+
+check("download with everything changed: the pictures go in first, and the file is told what is on screen", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await write(page, 0, "แมวไม่ยอมตื่น");
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  await press(page, "[data-tool=subtitle]");
+  await choice(page, "words");
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+  await press(page, "[data-tool=logo]");
+  await (await page.$<HTMLInputElement>(".tl-file input"))!.uploadFile("public/logo.png");
+  await until(page, () => document.querySelector(".cl-layers img") !== null);
+  const wanted = await shown(page);
+  clip.rest();
+  await download(page);
+  await fileState(page, "pictures");
+  assert.equal(await page.$(".ed-file .pk-go"), null, "there is no second press");
+  clip.go();
+  await fileState(page, "started");
+  assert.equal((await files(page)).length, 1);
+  assert.deepEqual(await shown(page), wanted);
+  assert.equal(clip.burns().length, 1);
+  assert.deepEqual(await inTheFile(clip), {
+    rows: wanted.rows, pictures: wanted.pictures, look: ["stroke", "karaoke", "#FFA02E"], headline: "อย่าเพิ่งเลื่อน", logo: "top-right",
+  });
+  await close();
+});
+
+check("download without a change, and a second time: the file is told what is on screen, and is made once", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  const wanted = await shown(page);
+  const { words } = await film(page);
+  await download(page);
+  await fileState(page, "started");
+  const { headline, ...told } = await inTheFile(clip);
+  assert.ok(headline && words.includes(headline), `the headline of the file (${headline}) is over the film (${words})`);
+  assert.deepEqual([told.rows, told.pictures, told.logo], [wanted.rows, wanted.pictures, null]);
+  await write(page, 1, "หมาหลับแล้ว");
+  await saved(page);
+  await fileState(page, "ready");
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).rows, ROWS.with(1, "หมาหลับแล้ว"));
+  assert.deepEqual([clip.burns().length, (await files(page)).length], [2, 2]);
+  await close();
+});
+
+// ── How it looks ───────────────────────────────────────────────────────────
+
+/** Words and buttons of the clip itself. */
+const FILM = ".cl-film";
+
+check("as it opens: right in every size, in the frame of the app", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await saved(page);
+  await everySize(page, "opened", { main: true, skip: FILM });
   await close();
 });
 

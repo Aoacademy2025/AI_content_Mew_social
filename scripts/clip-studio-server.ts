@@ -39,10 +39,6 @@ export type StudioClipOptions = {
   config?: Json;
 };
 
-const LOOK = {
-  preset: "stroke", effect: "none", fontFamily: "Kanit", bold: true, fontWeight: 900, fontSize: 80,
-  textColor: "#FFFFFF", accentColor: "#FFE500", shadow: true, outline: false, outlineSize: 2, verticalPos: 82,
-};
 const TILES = ["ayutthaya", "coffee-comic", "chaophraya", "tips", "unboxing", "news", "compare", "first-100k", "rainy-chat", "doodle"];
 const hex = (seed: number) => seed.toString(16).padStart(16, "0");
 /** Two cards a line, as a clip of short cards has. */
@@ -129,8 +125,8 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   let made = 0;
   /** The last burn each project was made with: what the file is told. */
   const burns = new Map<string, Json[]>();
-  let resting: Promise<void> | null = null;
-  let goOn = () => {};
+  /** Whose jobs the worker does not take now. */
+  const resting = new Set<string>();
   async function runJob(id: string, userId: string, projectId: string) {
     const caller = {
       async post(path: string, body: Json) {
@@ -171,8 +167,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   /** Somebody asked how far a job is: the worker takes the next one. One at a time, as on the server. */
   const nudge = () => {
     work = work.then(async () => {
-      if (resting) return;
-      const job = await prisma.videoJob.findFirst({ where: { status: "queued" }, orderBy: { createdAt: "asc" } });
+      const job = await prisma.videoJob.findFirst({ where: { status: "queued", userId: { notIn: [...resting] } }, orderBy: { createdAt: "asc" } });
       if (!job) return;
       await prisma.videoJob.update({ where: { id: job.id }, data: { status: "processing", startedAt: new Date() } });
       await runJob(job.id, job.userId, job.projectId!);
@@ -186,7 +181,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   async function clip({ lines, durationMs, uploaded = false, draft, config = {} }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
-    const user = await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
+    await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
     const captions = cardsOf(lines, durationMs);
     const text = lines.join(" ");
     const seconds = (place: number) => Math.round(durationMs * place / lines.length) / 1_000;
@@ -333,7 +328,9 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
         if (!done.ok) throw new Error(`the agent's change was refused: ${done.code}`);
       },
       stock: (tile: string) => newStock(`stock-${userId}-window-pexels-${hex(files += 1)}.mp4`, tile),
-      user,
+      /** The worker takes no job of this person until `go()`. */
+      rest: () => { resting.add(userId); },
+      go: () => { resting.delete(userId); nudge(); },
     };
   }
 
@@ -341,20 +338,13 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   async function serveMedia(page: Page) {
     const wire = await page.createCDPSession();
     wire.on("Fetch.requestPaused", ({ requestId, request }) => {
-      const url = request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders)\//, "/$1/");
+      const url = request.url.replace(/\/api\/user\/brand-assets\/[^/]+\/image.*/, "/logo.png").replace(/\/api\/(stocks|renders|music)\//, "/$1/");
       void wire.send("Fetch.continueRequest", { requestId, url }).catch(() => { /* the page has gone on */ });
     });
-    await wire.send("Fetch.enable", { patterns: ["*/api/stocks/*", "*/api/renders/*", "*/api/user/brand-assets/*/image*"].map((urlPattern) => ({ urlPattern })) });
+    await wire.send("Fetch.enable", { patterns: ["*/api/stocks/*", "*/api/renders/*", "*/api/music/*", "*/api/user/brand-assets/*/image*"].map((urlPattern) => ({ urlPattern })) });
   }
 
-  return {
-    clip,
-    serveMedia,
-    /** The worker takes no job until `go()`. */
-    rest: () => { resting ??= new Promise((resolve) => { goOn = () => { resting = null; resolve(); nudge(); }; }); },
-    go: () => goOn(),
-    LOOK,
-  };
+  return { clip, serveMedia };
 }
 export type Studio = Awaited<ReturnType<typeof openStudio>>;
 export type StudioClip = Awaited<ReturnType<Studio["clip"]>>;
