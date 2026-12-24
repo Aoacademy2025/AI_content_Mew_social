@@ -668,6 +668,12 @@ check("choice buttons and scroll bars are drawn for light paper, though the site
   await ready(page);
   await openSheet(page, "more");
   assert.deepEqual(await page.evaluate((sheet) => [".cr", "#create-script", sheet, `${sheet} input[type=radio]`].map((one) => getComputedStyle(document.querySelector(one)!).colorScheme), SHEET), ["light", "light", "light", "light"]);
+  // The site gives every element a dark scroll bar of its own.
+  const bars = () => page.evaluate(() => [getComputedStyle(document.body).scrollbarColor, ...new Set([...document.querySelectorAll(".cr, .cr *")].map((one) => getComputedStyle(one).scrollbarColor))]);
+  const [site, ...here] = await bars();
+  assert.notEqual(site, "auto", "the styles of the site are loaded");
+  assert.deepEqual(here, ["rgb(11, 11, 11) rgba(0, 0, 0, 0)"]);
+  await picture(page, "sheet-scroll-bar");
   await close();
 });
 const refused = (name: string, status: number, body: Body, line: string) => state(name, { jobs: [{ status, body }], netErrors: true },
@@ -3030,21 +3036,30 @@ const listed = (clips: number) => ({
   videos: [{ id: "video-1", status: "FAILED", script: "ส่งออกไม่สำเร็จ", createdAt: new Date().toISOString(), expiresAt: null, videoUrl: null, avatarVideoUrl: null, project: { id: "exported-1", title: "ส่งออกไปแล้ว" } }],
 });
 const headings = (page: Page) => page.$$eval("main h2", (all) => all.map((node) => node.textContent));
-const cards = (page: Page) => page.$$eval("main [role=button] p.line-clamp-3", (all) => all.map((node) => node.textContent?.trim()));
+const cards = (page: Page) => page.$$eval("main [role=button] p.font-semibold", (all) => all.map((node) => node.textContent?.trim()));
 
 check("คลิปของฉัน: finished clips that were not exported stand first, all of them are one press away, and one opens", async () => {
-  const { page, world, close } = await open({ listed: listed(7) });
+  const long = listed(7);
+  long.projects[1].title = "สามวิธีเก็บเงินง่ายๆ สำหรับคนเพิ่งเริ่มทำงานปีแรก ที่ใช้ได้จริงทุกเดือน";
+  const { page, world, close } = await open({ listed: long });
   await ready(page);
   await go(page, "/videos");
   await becomes(() => headings(page), ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]);
-  await becomes(async () => (await cards(page)).filter((name) => name?.startsWith("คลิปเสร็จ")), [1, 2, 3, 4].map((at) => `คลิปเสร็จ ${at}`));
+  await becomes(async () => (await cards(page)).filter((name) => name?.startsWith("คลิปเสร็จ")), [1, 3, 4].map((at) => `คลิปเสร็จ ${at}`));
   assert.ok(!(await cards(page)).includes("ร่างไว้"), "a draft is no clip");
   await picture(page, "my-clips");
   await page.setViewport({ width: 390, height: 844 });
   await picture(page, "my-clips");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  // A long name neither presses the picture above it flat nor runs under the buttons below it.
+  const [icon, date, buttons] = await page.evaluate(() => {
+    const card = document.querySelectorAll("main [role=button]")[1];
+    return [card.querySelector(".rounded-xl")!, card.querySelector("p + p")!, card.querySelector("[aria-label=ลบคลิป]")!].map((one) => { const { top, bottom, height } = one.getBoundingClientRect(); return { top, bottom, height }; });
+  });
+  assert.equal(icon.height, 44);
+  assert.ok(date.bottom <= buttons.top, `${date.bottom} above ${buttons.top}`);
   await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].find((node) => node.textContent === "ดูทั้งหมด (7)")!.click());
-  await becomes(() => cards(page), Array.from({ length: 7 }, (_, at) => `คลิปเสร็จ ${at + 1}`));
+  await becomes(() => cards(page), long.projects.slice(0, 7).map(({ title }) => title));
   assert.deepEqual(await headings(page), []);
   assert.deepEqual(await page.$$eval("main [aria-label^=ลบ]", (all) => [...new Set(all.map((node) => node.getAttribute("aria-label")))]), ["ลบคลิป"]);
   // With the mouse the buttons lie over the whole card: beside them it opens too.

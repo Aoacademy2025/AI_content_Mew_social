@@ -5,6 +5,8 @@
 
 /* Light: the site is dark, and the browser would draw choice buttons and scroll bars dark on this paper */
 .cr { --bar: max(56px, 64 * var(--pk-u)); color-scheme: light; position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-red); }
+/* and the site gives every element its own dark scroll bar */
+.cr, .cr * { scrollbar-color: var(--pk-ink) transparent; }
 .cr-view { --lift: var(--bar); position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: create / size; background: var(--pk-red); scrollbar-width: none; }
 .cr-view::-webkit-scrollbar { display: none; }
 
@@ -146,7 +148,7 @@
 @supports (height: round(down, 100px, 1lh)) { .cr .cr-write textarea { height: calc(round(down, 100% - var(--pad), 1lh) + var(--pad)); } }
 .cr-write textarea::-webkit-scrollbar { width: 6px; }
 .cr-write textarea::-webkit-scrollbar-thumb { background: var(--pk-ink); }
-@supports not selector(::-webkit-scrollbar) { .cr-write textarea { scrollbar-width: thin; scrollbar-color: var(--pk-ink) transparent; } }
+@supports not selector(::-webkit-scrollbar) { .cr-write textarea { scrollbar-width: thin; } }
 .cr-write textarea::placeholder { color: #5b524a; opacity: 1; }
 /* an empty box invites, and the script of the example is one press away */
 .cr .cr-use { position: absolute; right: 4px; bottom: calc(16 * var(--u)); min-height: 44px; padding: 0 16px; font-size: max(16px, 16 * var(--u)); }

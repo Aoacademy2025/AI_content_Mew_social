@@ -597,7 +597,7 @@ function ProjectCard({
       <div className="absolute inset-0 p-4">
         <div className="flex h-full flex-col">
           <div
-            className="flex h-11 w-11 items-center justify-center rounded-xl"
+            className={cn("flex h-11 w-11 items-center justify-center rounded-xl", project.status === "post" && "shrink-0")}
             style={{ background: VIOLET_TILE_BG, border: `1px solid ${VIOLET_TILE_BORDER}` }}
           >
             <FolderOpen className="h-5 w-5" style={{ color: VIOLET }} strokeWidth={2.1} />
@@ -612,7 +612,7 @@ function ProjectCard({
           </div>
           {/* The name of a finished clip stands above the buttons for touch. */}
           <div className={cn("mt-auto", project.status === "post" && "pb-10 md:pb-0")}>
-            <p className="line-clamp-3 text-base font-semibold leading-snug" style={{ color: "var(--ui-text-primary)" }}>
+            <p className={cn("text-base font-semibold leading-snug", project.status === "post" ? "line-clamp-2 md:line-clamp-3" : "line-clamp-3")} style={{ color: "var(--ui-text-primary)" }}>
               {project.title || "New Project"}
             </p>
             <p className="mt-2 flex items-center gap-1 text-[10px]" style={{ color: "var(--ui-text-muted)" }}>
