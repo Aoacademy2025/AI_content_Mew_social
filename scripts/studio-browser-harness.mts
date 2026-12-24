@@ -13,7 +13,8 @@ const STUBS: Record<string, string> = {
   "next/navigation": `import {useSyncExternalStore} from "react"; const ls=new Set(); if(typeof window!=="undefined")window.__go=(href)=>{history.pushState(null,"",href);ls.forEach(l=>l())}; export const usePathname=()=>useSyncExternalStore(l=>{ls.add(l);return()=>ls.delete(l)},()=>location.pathname,()=>window.location.pathname); const router={push:(h)=>window.__go(h),replace:(h)=>{history.replaceState(null,"",h);ls.forEach(l=>l())},prefetch(){}}; export const useRouter=()=>router; export const useSearchParams=()=>new URLSearchParams();`,
   "next/font/google": `const face=(name)=>()=>({variable:"face-"+name}); export const Anuphan=face("anuphan"); export const Mitr=face("mitr"); export const Kanit=face("kanit");`,
   "@clerk/nextjs": `export const getToken=async()=>null; export const useClerk=()=>({signOut(){window.__signedOut=true}})`,
-  "@/lib/client-telemetry": `export const trackEvent=(name,o)=>(window.__events??=[]).push([name,o?.properties]); export const getTelemetrySessionId=()=>"session-1"`,
+  // Kept in the page for the check that looks at them, and sent as they always are (see `studio-events.mts`).
+  "@/lib/client-telemetry": `import {trackEvent as real} from "./src/lib/client-telemetry"; export const trackEvent=(name,o)=>{(window.__events??=[]).push([name,o?.properties]);real(name,o)}; export const getTelemetrySessionId=()=>"session-1"`,
 };
 
 /** `entry` is a module (tsx) that makes a constant `tree`, the page as the server renders it. `more` are stubs for this check only. */

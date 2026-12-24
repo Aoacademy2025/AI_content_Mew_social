@@ -29,6 +29,7 @@ import {
 } from "../src/lib/create-page";
 import { aiAudioCeilingRefusal } from "../src/lib/render-plan-preflight";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
+import { eventReader, MARKER } from "./studio-events.mts";
 
 const shots = process.env.CREATE_SHOTS || path.join(tmpdir(), "create-page-shots");
 mkdirSync(shots, { recursive: true });
@@ -151,6 +152,7 @@ type World = {
   onTheWay: (() => void)[];
 };
 const worlds = new Map<string, World>();
+const counted = eventReader();
 const PATHS = ["/dashboard"];
 let ssr: Record<string, string> = {};
 let classicOnly = "";
@@ -262,6 +264,10 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const raw = Buffer.concat(chunks).toString("utf8");
+  if (pathname === "/api/telemetry") {
+    counted.keep(raw);
+    return send("application/json", "{}");
+  }
   if (world && pathname.startsWith("/api/")) world.log.push({ method: req.method ?? "GET", path: pathname, body: raw ? JSON.parse(raw) as Body : null });
   // A track of the library: the sound of a voice sample stands in for it.
   if (/^\/api\/music\/[^/]+\.mp3$/.test(pathname)) return send("audio/mpeg", readFileSync("public/create/voices/Aoede.mp3"));
@@ -2778,6 +2784,120 @@ check("opening a sheet is the first thing the person does with the page", async 
   await close();
 });
 
+// ── What is counted ────────────────────────────────────────────────────────
+
+check("events: a page that is only opened and looked at does not count as work in the editor", async () => {
+  const { page, close } = await open();
+  await ready(page);
+  await page.mouse.move(700, 500);
+  await page.mouse.move(300, 200);
+  await page.click("h1").catch(() => {});
+  await go(page, "/updates");
+  await page.waitForSelector("#elsewhere");
+  assert.deepEqual((await events(page)).map(([name]) => name), ["create_page_viewed"]);
+  await close();
+});
+
+check("events: what the page itself says no to, each time it is pressed", async () => {
+  const cases: [string, Options, ((page: Page) => Promise<unknown>)?][] = [
+    ["no_script", {}, (page) => write(page, "")],
+    ["quota", { data: { ...trial, state: "quota", minutes: { limit: 15, left: 0 } } }],
+    ["tile_locked", { data: free }, (page) => choose(page, "ayutthaya")],
+  ];
+  for (const [reason, options, act] of cases) {
+    const { page, world, close } = await open(options);
+    await ready(page);
+    await act?.(page);
+    await page.waitForFunction((free) => free || document.querySelector(".cr-go .pk-go")?.textContent === "ดูแพ็กเกจ", {}, reason === "no_script");
+    assert.deepEqual(await events(page, "editor_create_refused"), [], "not before a press");
+    await press(page);
+    await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "editor_create_refused"));
+    assert.deepEqual((await events(page, "editor_create_refused")).map(([, properties]) => properties), [{ reason }]);
+    assert.deepEqual(await events(page, "editor_create_pressed"), [], "nothing went to the server");
+    assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0);
+    await close();
+  }
+});
+
+check("events: nobody's words in them, whatever was typed, given or answered", async () => {
+  const mine = (what: string) => `${what} ${MARKER}`;
+  const { page, world, close } = await open({
+    me: { ...person, name: mine("name"), email: `${MARKER}@example.test` },
+    data: {
+      ...paid, brand: { name: mine("brand"), logoUrl: `/${MARKER}.svg` }, voice: { engine: "gemini", id: "Aoede", label: mine("voice") },
+      tiles: [...paid.tiles, { ...lastTile(`/create/${MARKER}.jpg`), firstLine: mine("last clip") }],
+    },
+    music: { tracks: [{ id: "m1", title: mine("track"), filename: `${MARKER}.mp3` }], userTracks: [{ id: "u1", title: mine("own track"), filename: `own-${MARKER}.mp3` }] },
+    generates: [{ status: 500, body: { error: "internal", message: mine("no words") } }],
+    jobs: [{ status: 400, body: { error: "invalid_script", message: mine("the server says no") } }, "accept"],
+    notices: [mine("notice")], netErrors: true,
+  });
+  await ready(page);
+  await choose(page, "last");
+  await write(page, mine("script"));
+  await openSheet(page, "more");
+  await page.waitForSelector(`${SHEET} input[name="music"][value="user:own-${MARKER}.mp3"]`);
+  await radio(page, "music", `user:own-${MARKER}.mp3`);
+  await closeSheet(page);
+  await askFor(page, mine("topic"));
+  await page.waitForFunction((selector) => document.querySelector(selector)?.querySelector("[role=alert], [role=status]")?.textContent, {}, SHEET);
+  await pressText(page, "เขียนให้เลย");
+  await wordsAre(page, WRITTEN_WORDS);
+  await write(page, mine("other script"));
+  await pressable(page);
+  await press(page);
+  await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "editor_create_refused"));
+  await pressable(page);
+  await press(page);
+  assert.equal(await elsewhere(page), itsPage(world));
+  const names = [
+    "create_page_viewed", "editor_create_engaged", "create_more_opened", "create_more_changed", "create_script_help_used",
+    "editor_create_pressed", "editor_create_refused", "making_viewed",
+  ];
+  // As the server gets them, which is after everything the page and its helper do with them.
+  const session = await page.evaluate(() => localStorage.getItem("heroTelemetrySessionId"));
+  const got = () => counted.all().filter(({ sessionId }) => sessionId === session);
+  await until(() => names.every((name) => got().some((event) => event.name === name)));
+  assert.ok(oneClip(world).script === mine("other script"), "the marker did go into the clip");
+  assert.ok(!JSON.stringify(got()).includes(MARKER));
+  await close();
+});
+
+for (const [name, how] of [["throws", true], ["is refused", false]] as const) {
+  check(`events: counting that ${name} never disturbs the page`, async () => {
+    const { page, world, close } = await open();
+    await page.evaluateOnNewDocument((throws) => {
+      navigator.sendBeacon = () => { if (throws) throw new TypeError("no beacon"); return false; };
+      const real = window.fetch;
+      window.fetch = (...request) => {
+        if (!String(request[0]).startsWith("/api/telemetry")) return real(...request);
+        Object.assign(window, { __notCounted: true });
+        if (throws) throw new TypeError("no network");
+        return Promise.reject(new TypeError("no network"));
+      };
+      const keep = Storage.prototype.setItem;
+      if (throws) Storage.prototype.setItem = function (key, value) {
+        if (key === "heroTelemetrySessionId") throw new DOMException("full", "QuotaExceededError");
+        keep.call(this, key, value);
+      };
+      localStorage.removeItem("heroTelemetrySessionId");
+    }, how);
+    await page.reload({ waitUntil: "load" });
+    await ready(page);
+    await write(page, "สคริปต์ของฉันเอง");
+    await openSheet(page, "more");
+    await pick(page, "transition", (await values(page, "transition")).at(-1)!);
+    await closeSheet(page);
+    await pressable(page);
+    await press(page);
+    assert.equal(await elsewhere(page), itsPage(world));
+    await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "making_viewed"));
+    assert.equal(oneClip(world).script, "สคริปต์ของฉันเอง");
+    if (!how) assert.equal(await page.evaluate(() => "__notCounted" in window), true, "it was tried");
+    await close();
+  });
+}
+
 // ── Calm, and people on the old look ───────────────────────────────────────
 
 for (const [name, options] of [["reduced motion", { still: true }], ["a data saver", { saveData: true }]] as const) {
@@ -2871,6 +2991,17 @@ try {
   };
   await work(timed);
   await Promise.all(Array.from({ length: 5 }, () => work(queue)));
+  // Every event of every check above: names, values, and nobody's words.
+  try {
+    counted.check(only ? [] : [
+      "create_page_viewed", "editor_create_engaged", "editor_create_pressed", "editor_create_refused", "create_more_opened", "create_more_changed",
+      "create_script_help_used", "making_viewed",
+    ]);
+    passed += 1;
+  } catch (error) {
+    failures.push("events");
+    console.error(`FAIL  events\n${error instanceof Error ? error.message : String(error)}\n`);
+  }
 } finally {
   await Promise.race([browser.close(), wait(3_000)]);
   server.close();

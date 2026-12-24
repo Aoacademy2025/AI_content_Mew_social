@@ -244,6 +244,7 @@
     "verify:wait-view": "tsx scripts/verify-wait-view.ts",
     "verify:making-server": "node --conditions=react-server --import tsx scripts/verify-making-server.ts",
     "verify:active-clips": "node --conditions=react-server --import tsx scripts/verify-active-clips.ts",
+    "verify:create-counting": "node --conditions=react-server --import tsx scripts/verify-create-counting.ts",
     "verify:making-browser": "tsx scripts/verify-making-browser.mts",
     "verify:editor-pending-draft": "node --conditions=react-server --import tsx scripts/verify-editor-pending-draft.ts",
     "verify:studio-look": "node --conditions=react-server --import tsx scripts/verify-studio-look.ts",

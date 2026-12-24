@@ -459,6 +459,10 @@ export default function CreatePage() {
 
   function press() {
     if (line.press === "create") return startOrAsk(inputs);
+    if (line.press === "write" || line.press === "plans") {
+      const reason = line.press === "write" ? "no_script" : data?.state === "quota" ? "quota" : "tile_locked";
+      trackEvent("editor_create_refused", { properties: { reason } });
+    }
     if (line.press === "plans") return router.push(data?.state === "quota" ? QUOTA_PRICING_HREF : "/pricing");
     if (line.press === "write") {
       setPressedEmpty(true);

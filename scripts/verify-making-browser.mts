@@ -13,6 +13,7 @@ import { build } from "esbuild";
 import puppeteer, { type Page } from "puppeteer";
 import { CREATE_EXAMPLES, CREATE_PICTURES, type CreateExampleTile, type CreatePageData } from "../src/lib/create-page";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
+import { eventReader } from "./studio-events.mts";
 
 const shots = process.env.MAKING_SHOTS || path.join(tmpdir(), "making-page-shots");
 mkdirSync(shots, { recursive: true });
@@ -30,7 +31,7 @@ function Body() {
 window.__transition = onRouterTransitionStart;
 const tree = <DashboardLayout><Body /></DashboardLayout>;`, {
   "@sentry/nextjs": `export const init=()=>{}; export const replayIntegration=()=>({}); export const captureRouterTransitionStart=(...change)=>(window.__sentry??=[]).push(change.slice(0,2))`,
-  "@/lib/client-telemetry": `export const trackEvent=(name,o)=>(window.__events??=[]).push([name,o?.properties,o?.path]); export const getTelemetrySessionId=()=>"session-1"`,
+  "@/lib/client-telemetry": `import {trackEvent as real} from "./src/lib/client-telemetry"; export const trackEvent=(name,o)=>{(window.__events??=[]).push([name,o?.properties,o?.path]);real(name,o)}; export const getTelemetrySessionId=()=>"session-1"`,
   // As in Next: a change of page is announced at once, the old page stands until the next one is loaded, and the last one asked for wins.
   "next/navigation": `
 import { useSyncExternalStore } from "react";
@@ -119,6 +120,7 @@ type World = {
   onTheWay: (() => void)[];
 };
 const worlds = new Map<string, World>();
+const counted = eventReader();
 let ssr = "";
 
 function startJob(world: World, raw: string): Exclude<Answer, string> {
@@ -199,6 +201,10 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const raw = Buffer.concat(chunks).toString("utf8");
+  if (pathname === "/api/telemetry") {
+    counted.keep(raw);
+    return send("application/json", "{}");
+  }
   if (world && pathname.startsWith("/api/")) world.log.push({ at: Date.now(), method, path: pathname, body: raw ? JSON.parse(raw) as Body : null });
   if (world && isAsk(method, pathname)) {
     const open = (change: number) => world.open.set(pathname, (world.open.get(pathname) ?? 0) + change);
@@ -1487,6 +1493,14 @@ try {
     }
   };
   await Promise.all(Array.from({ length: 5 }, work));
+  // Every event of every check above: names, values, and nobody's words.
+  try {
+    counted.check(only ? [] : ["making_viewed", "making_canceled", "making_retried"]);
+    passed += 1;
+  } catch (error) {
+    failures.push("events");
+    console.error(`FAIL  events\n${error instanceof Error ? error.message : String(error)}\n`);
+  }
 } finally {
   await Promise.race([browser.close(), wait(3_000)]);
   server.close();

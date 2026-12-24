@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import puppeteer, { type Page } from "puppeteer";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
+import { eventReader } from "./studio-events.mts";
 
 const shots = process.env.STUDIO_LOOK_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -67,6 +68,7 @@ type World = {
   asked: number[]; opened: string[];
 };
 const worlds = new Map<string, World>();
+const counted = eventReader();
 const server = createServer((req, res) => {
   const { pathname } = new URL(req.url ?? "/", "http://x");
   const send = (type: string, body: string | Buffer) => { res.writeHead(200, { "Content-Type": type }); res.end(body); };
@@ -80,6 +82,12 @@ const server = createServer((req, res) => {
     world.asked.push(Date.now());
     res.writeHead(world.status, { "Content-Type": "application/json" });
     return res.end(JSON.stringify(world.status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" }));
+  }
+  if (pathname === "/api/telemetry") {
+    let body = "";
+    req.on("data", (part) => { body += part; });
+    req.on("end", () => { counted.keep(body); send("application/json", "{}"); });
+    return;
   }
   if (world && req.method === "PATCH" && pathname.startsWith("/api/editor-projects/")) {
     let body = "";
@@ -805,6 +813,9 @@ try {
       await check().then(() => ok(name), (error: unknown) => { failure ??= new Error("checks of the clips failed"); console.error(`FAIL  ${name}`, error); });
     }
   }));
+  // Every event of every check above: names, values, and nobody's words.
+  counted.check(only ? [] : ["clip_slip_pressed"]);
+  passed += 1;
 } catch (error) {
   failure = error;
 }

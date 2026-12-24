@@ -214,6 +214,9 @@ jobs:
       - name: Verify the clips that the menu tells about
         run: npm run verify:active-clips
 
+      - name: Verify what the events of the Create page do to the numbers of the admin report
+        run: npm run verify:create-counting
+
       - name: Verify web Post phase loads the Pending Edit Draft + stale guard (ADR 0064, T8)
         run: npm run verify:editor-pending-draft
 
