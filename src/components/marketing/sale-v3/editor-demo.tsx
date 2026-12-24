@@ -451,7 +451,7 @@ export function EditorDemo({ ctaHref }: { ctaHref: string }) {
         </div>
         <div className="abar">
           <span className="lg">H</span><span className="proj" id="projName">{META.brownie.name}</span><span className="saved"><i />บันทึกอัตโนมัติ</span>
-          <span className="quota">โควตาเดือนนี้ <s><b id="qbar" /></s> <span id="qtext">12/100 คลิป</span></span>
+          <span className="quota">โควตาเดือนนี้ <s><b id="qbar" /></s> <span id="qtext">12/80 นาที</span></span>
           <button className="exportbtn" type="button" id="exportBtn" tabIndex={-1}>ส่งออกวิดีโอ</button>
         </div>
         <div className="amain">
