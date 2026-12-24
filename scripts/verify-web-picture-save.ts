@@ -11,7 +11,8 @@
 //  G) two devices, a save during a render, apply and what is left, nothing to write, the size limit;
 //  H) GET and DELETE /api/editor-projects/:id/pending-edit;
 //  I) the off switch, and files of a draft are kept from the clean-up;
-//  J) which export a fresh draft starts from.
+//  J) which export a fresh draft starts from;
+//  K) a clip made from the person's own media takes only such media.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
 // Self-contained: builds its own throwaway SQLite.
@@ -852,6 +853,13 @@ async function main() {
     }
     const pictures = [0, 1, 2, 3].map((index) => ({ index, src: index % 2 === 0 ? FIRST_SRC[index] : null, stillImage: false }));
     check("GET: the first pictures, null where the file is gone", same((await get()).body, { revision: 0, firstPictures: pictures }), await get());
+    const media = storage.runtimeMediaStorage();
+    const stat = media.stat;
+    media.stat = async () => { throw new Error("storage does not answer"); };
+    const unsure = await get();
+    media.stat = stat;
+    check("GET: storage that does not answer is no proof that a file is gone",
+      same(unsure.body, { revision: 0, firstPictures: pictures.map((picture) => ({ ...picture, src: FIRST_SRC[picture.index] })) }), unsure);
     await save(target.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", 70), replacementKind: "stock", enabled: true } }] });
     await run(await startWebApply(target.id));
     check("GET: after a swap was put in they are the same", same((await get()).body, { revision: 2, firstPictures: pictures }), await get());
@@ -990,6 +998,33 @@ async function main() {
       await point(id);
       check(`${name}: the newest finished one`, await start() === "ไฟล์ B", await start());
     }
+  });
+
+  await section("K) a clip made from the person's own media", async () => {
+    const { authorExternalMediaPlan } = fromSrc("lib/external-media") as typeof import("../src/lib/external-media");
+    const target = await clip({ held: false, config: authorExternalMediaPlan({
+      bgVideos: [0, 1, 2, 3].map((index) => ({ src: "", start: index * 2, end: (index + 1) * 2, sourceIndex: index, brollEnabled: false })),
+    }) });
+    const quote = await prisma.mcpVideoQuote.create({ data: {
+      userId: "owner", status: "consumed", source: "external", rootJobId: target.root.id, inputJson: "{}", inputHash: "x",
+      executionJson: "{}", executionHash: "x", pricingJson: "{}", pricingHash: "x", receiptJson: "{}", imageCountCeiling: 0,
+      imageCreditCeiling: 0, includedRenderMinutes: 1, renderCreditCeiling: 0, totalHeroCreditCeiling: 0, expiresAt: new Date(Date.now() + 60_000),
+    } });
+    await prisma.videoJob.update({ where: { id: target.root.id }, data: { budgetQuoteId: quote.id } });
+    const upload = async () => ({ src: (await mediaImport()).resultSrc, replacementKind: "upload", enabled: true });
+    const all = await Promise.all([0, 1, 2, 3].map(async (index) => ({ index, edit: await upload() })));
+    const stock = { index: 1, edit: { src: stockSrc("owner", 90), replacementKind: "stock", enabled: true } };
+    check("a stock picture: 400 invalid_window_media, nothing is written", refused(await save(target.id, { windows: [all[0], stock] }), 400, "invalid_window_media")
+      && (await row(target.id)).pendingEditJson === null);
+    check("uploads of their own: saved", (await save(target.id, { windows: all })).status === 200);
+    await run(await startWebApply(target.id));
+    check("and put in", same((await presentWindows(target.id)).map((window) => window.src), all.map(({ edit }) => edit.src)));
+    await save(target.id, { windows: [{ index: 1, edit: await upload() }] });
+    let refusal = "";
+    await webExport(target.id).catch((error: Error) => { refusal = error.message; });
+    check("a saved picture that is not in the clip yet: no file is made without it", refusal.includes("external_media_required"), refusal);
+    await run(await startWebApply(target.id));
+    check("once it is in: the file is made", (await webExport(target.id)).status === "done");
   });
 
   await prisma.$disconnect();
