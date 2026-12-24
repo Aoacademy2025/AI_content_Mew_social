@@ -28,7 +28,10 @@
 .cf-done .pk-go { font-size: max(30px, 49 * var(--pk-u)); }
 .cf-keep { display: flex; gap: .5em; margin-top: calc(24 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); line-height: 1.5; }
 .cf-keep .pk-ic { flex: none; margin-top: .12em; }
-.cf-done .cf-after { display: flex; flex-wrap: wrap; align-items: center; gap: calc(14 * var(--pk-u)) calc(26 * var(--pk-u)); margin-top: calc(34 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); }
+/* two buttons in one row, the small links beside them as far as there is room, else all of them under it */
+.cf-done .cf-after { display: flex; flex-wrap: wrap; align-items: center; gap: calc(12 * var(--pk-u)) calc(26 * var(--pk-u)); margin-top: calc(24 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); }
+.cf-two { display: flex; gap: calc(22 * var(--pk-u)); }
+.cf-links { display: flex; flex-wrap: wrap; gap: calc(6 * var(--pk-u)) calc(26 * var(--pk-u)); }
 .cf-done .cf-after .pk-b2 { min-height: max(48px, 54 * var(--pk-u)); padding: 0 calc(22 * var(--pk-u)); font-size: inherit; }
 .cf-sheet { padding: calc(22 * var(--pk-u)) calc(28 * var(--pk-u)) calc(30 * var(--pk-u)); }
 .cf-sheet .cf-say b { font-size: max(20px, 26 * var(--pk-u)); line-height: 1.45; }
@@ -61,8 +64,10 @@
   .cf-done .cf-main { padding: 10px 16px 14px 22px; }
   .cf-done .pk-go { display: flex; width: 100%; min-height: 56px; font-size: 30px; }
   .cf-keep { margin: 0; padding: 8px 18px 0; font-size: 17px; }
-  .cf-done .cf-after { gap: 8px 22px; margin: 0; padding: 10px 16px 0 22px; font-size: 17px; }
-  .cf-done .cf-after .pk-b2 { flex: 1 1 100%; min-height: 48px; }
+  .cf-done .cf-after { display: block; margin: 0; font-size: 17px; }
+  .cf-two { gap: 16px; padding: 14px 16px 0 22px; }
+  .cf-done .cf-two .pk-b2 { flex: 1 1 auto; min-height: 48px; padding: 0 12px; }
+  .cf-links { gap: 4px 22px; padding: 14px 16px 0 22px; }
   .cf-sheet { padding: 0; background: var(--pk-paper); }
   .cf-sheet::before, .cf-sheet::after { display: none; }
   .cf-sheet .cf-band { margin: 0; padding: 9px 18px 15px; clip-path: none; }

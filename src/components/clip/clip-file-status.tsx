@@ -57,7 +57,7 @@ function Strip({ percent }: { percent: number | null }) {
   );
 }
 
-export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: ClipFileStatusProps) {
+export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow, beside }: ClipFileStatusProps) {
   const router = useRouter();
   const { state } = file;
   const edit = isEdit(surface);
@@ -96,7 +96,7 @@ export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: 
     </p>
   );
   // What was loaded for the share sheet is here already. The others need the net.
-  const links = ([
+  const [again, ...others] = ([
     ["ดาวน์โหลดอีกครั้ง", "down", quiet ? null : file.again],
     ["แชร์หรือเก็บลงรูปภาพ", "up", file.share],
     ["ตั้งเวลาโพสต์", "cal", quiet ? null : file.schedulePost],
@@ -106,7 +106,7 @@ export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: 
       <KitIcon name={icon} />{label}
     </button>
   ));
-  const after = links.some(Boolean) && <div className="cf-after">{links}</div>;
+  const links = others.some(Boolean) && others;
   const button = main && (
     <div className="cf-main">
       <GoButton icon={main.icon} aria-disabled={quiet || undefined} onClick={quiet ? undefined : main.press}>
@@ -128,7 +128,12 @@ export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: 
       <p className="sr-only" role="status">{said && [state === "making" && ON_THE_WAY, said.bold, said.rest].filter(Boolean).join(" ")}</p>
       {edit ? (
         <>
-          {(words || after) && <div className="cf-slip pk-pp" tabIndex={main ? undefined : -1}>{words}{after}</div>}
+          {(words || again || links) && (
+            <div className="cf-slip pk-pp" tabIndex={main ? undefined : -1}>
+              {words}
+              {(again || links) && <div className="cf-after">{again}{links}</div>}
+            </div>
+          )}
           {strip}
           {button}
         </>
@@ -143,7 +148,12 @@ export function ClipFileStatus({ file, surface, keepUntil, offline, onFixRow }: 
               <span><b>เก็บไว้ให้ถึง {clipDay(keepUntil)}</b><span>โหลดเก็บไว้ในเครื่องได้เลย</span></span>
             </p>
           )}
-          {after}
+          {(again || beside || links) && (
+            <div className="cf-after">
+              {(again || beside) && <div className="cf-two">{again}{beside}</div>}
+              {links && <div className="cf-links">{links}</div>}
+            </div>
+          )}
         </>
       ) : (
         <div className="cf-sheet pk-pp" tabIndex={-1}>{strip}{words}</div>
