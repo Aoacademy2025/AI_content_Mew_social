@@ -875,6 +875,14 @@ async function main() {
       same((await get(special.id)).body, { revision: 0, firstPictures: [
         { index: 1, src: MOTION_SRC, stillImage: false }, { index: 2, src: "/api/stocks/first-c.mp4", stillImage: true },
       ] }), await get(special.id));
+    // The presenter's window: a picture was put over it, then the first state is asked for.
+    await save(special.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", 71), replacementKind: "stock", enabled: true } }] });
+    await run(await startWebApply(special.id));
+    await save(special.id, { windows: [{ index: 0, edit: { replacementKind: "original" } }] });
+    const presenter = (await open(special.id)).raw!.draft.windowMedia;
+    check("the first state of the presenter's window is the presenter", same(presenter, [{ index: 0, status: "ready", original: true, edit: { index: 0, enabled: false } }]), presenter);
+    await save(special.id, { ...subtitles("อีกคำ"), windows: [{ index: 0, edit: presenter[0]!.edit }] });
+    check("sent back as it was loaded, it is still that", same((await open(special.id)).raw!.draft.windowMedia, presenter), (await open(special.id)).raw!.draft.windowMedia);
 
     actorId = null;
     check("not signed in: 401", (await get()).status === 401 && (await remove({ expectedRevision: 2 })).status === 401);
@@ -1025,6 +1033,11 @@ async function main() {
     check("a saved picture that is not in the clip yet: no file is made without it", refusal.includes("external_media_required"), refusal);
     await run(await startWebApply(target.id));
     check("once it is in: the file is made", (await webExport(target.id)).status === "done");
+    // The export has used the draft up: this one starts on a later render of the clip.
+    await save(target.id, { windows: [{ index: 2, edit: await upload() }] });
+    refusal = "";
+    await webExport(target.id).catch((error: Error) => { refusal = error.message; });
+    check("the same for a draft made on a later render", (await row(target.id)).activeJobId !== target.root.id && refusal.includes("external_media_required"), refusal);
   });
 
   await prisma.$disconnect();
