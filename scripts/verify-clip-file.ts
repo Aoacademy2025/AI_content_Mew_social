@@ -399,7 +399,8 @@ async function main() {
         [NO("offline", said), "failed", null],
         [NO("pictures_failed"), "failed", null],
         [NO("pictures_failed", said), "refused", said],
-        [NO("pictures_stopped"), "failed", null],
+        // The person changed something meanwhile: the pictures are in, and nothing went wrong.
+        [NO("pictures_stopped"), "ready", "เปลี่ยนภาพให้แล้ว คลิปถูกแก้ระหว่างรอ กดดาวน์โหลดอีกครั้ง"],
       ] as const) {
         const page = openPage();
         page.press();
