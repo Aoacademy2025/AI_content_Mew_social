@@ -43,6 +43,16 @@ function Picture({ tile: { still, film }, plays }: { tile: Tile; plays: boolean 
   );
 }
 
+/** Another way to a picture. `busy`: its words while it is under way; `off`: something is. */
+function Action({ name, icon, busy, off, onPress }: { name: string; icon: KitIconName; busy: string | null; off: boolean; onPress: () => void }) {
+  return (
+    <button type="button" className="pic-act" aria-disabled={off || undefined} onClick={() => { if (!off) onPress(); }}>
+      {busy ? <i className="pic-dot" /> : <KitIcon name={icon} />}
+      <span>{busy ?? name}</span>
+    </button>
+  );
+}
+
 export function PicturePicker(props: PicturePickerProps) {
   const { accountId, row, window: span, rights, onClose } = props;
   const panel = useRef<HTMLDivElement>(null);
@@ -91,12 +101,6 @@ export function PicturePicker(props: PicturePickerProps) {
       {again && <button type="button" className="pk-lk" onClick={once(again)}>ลองอีกครั้ง</button>}
       {plans && <Link className="pk-lk" href="/pricing">ดูแพ็กเกจ</Link>}
     </>
-  );
-  const action = (name: string, icon: KitIconName, busy: string | null, press: () => void) => (
-    <button type="button" className="pic-act" aria-disabled={work ? true : undefined} onClick={() => { if (!work) press(); }}>
-      {busy ? <i className="pic-dot" /> : <KitIcon name={icon} />}
-      <span>{busy ?? name}</span>
-    </button>
   );
   const uploading = work?.kind === "file" ? "กำลังอัปโหลด" : null;
   const making = work?.kind === "ai" ? "กำลังสร้าง" : null;
@@ -149,17 +153,20 @@ export function PicturePicker(props: PicturePickerProps) {
             <input ref={field} type="text" enterKeyHint="search" autoComplete="off" maxLength={200} placeholder="หาภาพอื่น" aria-label="หาภาพอื่น" />
             <button type="submit" aria-label="ค้นหา"><KitIcon name="search" /></button>
           </form>
-          {action("ใช้ไฟล์ของฉัน", "up", uploading, () => rights.ownFile ? file.current?.click() : picture.noOwnFile())}
+          <Action name="ใช้ไฟล์ของฉัน" icon="up" busy={uploading} off={work !== null} onPress={() => {
+            if (rights.ownFile) file.current?.click();
+            else picture.noOwnFile();
+          }} />
           <input ref={file} type="file" hidden accept={OWN_FILES} onChange={({ target }) => {
             const [given] = target.files ?? [];
             target.value = "";
             if (given) picture.ownFile(given);
           }} />
-          {rights.aiPicture && accountId && action("สร้างภาพ AI ใหม่", "plus", making, () => {
+          {rights.aiPicture && accountId && <Action name="สร้างภาพ AI ใหม่" icon="plus" busy={making} off={work !== null} onPress={() => {
             // An order without an answer was agreed to already, and may be paid: it goes out again as it was.
             if (picture.isOrdered()) picture.make();
             else setAsking(true);
-          })}
+          }} />}
         </div>
         <div ref={note} className="pic-say">
           <p role="status" className={trouble ? undefined : "sr-only"}>{trouble?.words ?? uploading ?? making}</p>

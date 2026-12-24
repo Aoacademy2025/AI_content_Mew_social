@@ -218,7 +218,7 @@ const searchWords = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 
 
 /** `panel`: the picker on the page. */
 export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLElement | null>) {
-  const { accountId, projectId, baseJobId, row, window: span, search } = props;
+  const { accountId, projectId, baseJobId, row, window: span } = props;
   const key = `${accountId ?? ""}:${projectId}:${span.index}`;
   const latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; });
