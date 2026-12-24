@@ -471,6 +471,18 @@ state("a pressed row plays to its end and waits there", "ready", async ({ page, 
   assert.ok(at > session.rows[2].startMs + 200 && at < session.rows[2].endMs, `stopped at ${at} of ${session.rows[2].endMs}`);
   assert.equal(await present(page), 2);
 }, { moving: true });
+for (const size of [PC, PHONE]) {
+  state(`with less motion nothing moves by itself, ${size[0]} wide`, "saving", async ({ page, now }) => {
+    const { session } = await now();
+    const moves = () => page.evaluate(() => document.getAnimations().filter((one) => one.playState === "running").length);
+    assert.equal(await moves(), 0);
+    await hit(page, 2);
+    await press(page, "[data-tool=subtitle]");
+    assert.equal(await moves(), 0);
+    assert.equal(await page.$eval(".cl-film video", (film) => (film as HTMLVideoElement).paused), true, "a pressed row does not play");
+    assert.ok(Math.abs(await filmAt(page) * 1_000 - session.rows[2].startMs) < 60, "the film stands at its start");
+  }, { size });
+}
 state("play, pause, and the open row goes with the clip", "ready", async ({ page, now }) => {
   const { session } = await now();
   await page.focus(".ed-track");
