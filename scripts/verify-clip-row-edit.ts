@@ -426,7 +426,8 @@ const steps: [string, () => void | Promise<void>][] = [
       (edits) => edits.setRowText(0, "เปิดร้านวันที่สอง"),
       (edits) => edits.setPicture(1, NEW_PICTURE),
       (edits) => edits.moveJoint(0, 2_400),
-      (edits) => edits.setLook({ preset: "beast", fontWeight: 900 }),
+      // The sample has no `sfxMode`: a step back takes it away again.
+      (edits) => edits.setLook({ preset: "beast", fontWeight: 900, sfxMode: "subtle" }),
       (edits) => edits.setHeadline({ enabled: false }),
       (edits) => edits.setLogo(logo),
       (edits) => edits.setLogo({ ...logo, position: "top-left" }),
