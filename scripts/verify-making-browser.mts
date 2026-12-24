@@ -738,7 +738,7 @@ check("too late to stop, and it is finished: the page asks again at once and sho
   assert.equal(more.length, 0);
   assert.ok(second.at - first.at < 28_000, "at once, not at the next turn");
   await show(page, true);
-  await goes(page, `/video-editor?projectId=${PROJECT}`);
+  await goes(page, `/clip/${PROJECT}`);
   assert.equal(world.log.filter((entry) => entry.method === "DELETE").length, 1);
   await close();
 });
@@ -1325,19 +1325,20 @@ check("a screen reader hears each state once, however often the page asks", asyn
 
 const touched = (world: World) => world.log.filter((entry) => entry.method === "PATCH").map((entry) => entry.body);
 
-const EDITOR = `/video-editor?projectId=${PROJECT}`;
+/** Where a finished clip opens in the new look: its own page (redesign step 4). */
+const CLIP = `/clip/${PROJECT}`;
 const DONE = "คลิปเสร็จแล้ว | HERO AI Creator Studio";
 check("finished in view: it opens by itself, is marked as opened, and the way back does not lead here", async () => {
   const { page, world, close } = await open({ job: job({ currentStep: "burn" }), speed: 4 });
   await named(page);
   const steps = await page.evaluate(() => history.length);
   world.jobs.set("job-1", job({ status: "done" }));
-  await goes(page, EDITOR);
+  await goes(page, CLIP);
   // Looked at from outside, this state may be over before it is seen.
   const { states, places } = await notes(page);
   const done = states.find((one) => one.what === "done");
   assert.ok(done && states.some((one) => one.what === "done" && one.title === DONE), JSON.stringify(states));
-  assert.deepEqual(places.map((one) => one.what), [EDITOR]);
+  assert.deepEqual(places.map((one) => one.what), [CLIP]);
   assert.ok(places[0].at - done.at >= 1_200 / 4 - 20, "the person sees that it is finished first");
   assert.equal(await page.evaluate(() => history.length), steps);
   await until(() => touched(world).length > 0, "marked as opened");
@@ -1356,7 +1357,7 @@ check("finished out of view: it waits, the tab says so, and it opens when the pe
   await wait(500);
   assert.deepEqual([await wentTo(page), touched(world)], [[], []], "nothing opens where nobody looks");
   await show(page, true);
-  await goes(page, EDITOR);
+  await goes(page, CLIP);
   await until(() => touched(world).length > 0, "marked as opened");
   assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
   await close();
@@ -1366,7 +1367,7 @@ check("finished: the button opens it at once", async () => {
   const { page, world, close } = await open({ job: job({ status: "done" }), hidden: true });
   await named(page);
   await click(page, "ดูคลิป");
-  await goes(page, EDITOR);
+  await goes(page, CLIP);
   await until(() => touched(world).length > 0, "marked as opened");
   assert.deepEqual(touched(world), [{ touchLastOpened: true }]);
   await close();
@@ -1462,7 +1463,7 @@ check("the address of the same page changes: that is not leaving, the finished c
   await named(page);
   await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/making/job-1?from=mail"));
   await show(page, true);
-  await goes(page, EDITOR);
+  await goes(page, CLIP);
   await close();
 });
 
