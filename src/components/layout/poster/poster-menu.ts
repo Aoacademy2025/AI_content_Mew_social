@@ -31,11 +31,11 @@ export const MENU_SECTIONS: MenuSection[] = [
     id: "make",
     title: "สร้าง",
     pages: [
-      { title: "หน้าแรก", href: "/dashboard" },
-      { title: "ทำคลิป", href: "/video-editor" },
+      { title: "สร้างคลิป", href: "/dashboard" },
+      { title: "ตัดต่อแบบละเอียด", href: "/video-editor" },
       { title: "เขียนสคริปต์", href: "/hero-script" },
     ],
-    alsoHere: ["/video-creator", "/content"],
+    alsoHere: ["/video-creator", "/content", "/making"],
   },
   { id: "clips", title: "คลิปของฉัน", pages: [{ title: "คลิปของฉัน", href: "/videos" }] },
   {

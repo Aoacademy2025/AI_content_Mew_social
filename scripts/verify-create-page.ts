@@ -302,7 +302,9 @@ async function main() {
     const make = (userId: string, draft: object, status = "draft") => prisma.editorProject.create({ data: { userId, status, draftJson: JSON.stringify(draft) } });
     const own = await make(user.id, { createTile: "chaophraya", script: "คำของฉัน" });
     const page = (await getPage(user, own.id)).body;
-    assert.deepEqual(page.resume, { projectId: own.id, script: "คำของฉัน", tileId: "chaophraya" });
+    assert.deepEqual(page.resume, { projectId: own.id, script: "คำของฉัน", tileId: "chaophraya", scriptFromAi: false });
+    const written = await make(user.id, { createTile: "chaophraya", script: "คำของตัวช่วย", narrativeSourceKind: "ai-script" });
+    assert.equal((await getPage(user, written.id)).body.resume?.scriptFromAi, true, "written by the helper");
     assert.equal(page.selectedId, "chaophraya");
     const notInRow = await make(user.id, { createTile: "doodle", script: "คำของฉัน" });
     const other = (await getPage(user, notInRow.id)).body;

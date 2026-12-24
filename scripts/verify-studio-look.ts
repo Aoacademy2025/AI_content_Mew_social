@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   isNewLookAvailable,
+  isRedrawnPage,
   LOOK_AVAILABLE_KEY,
   LOOK_BEFORE_PAINT_SCRIPT,
   LOOK_PREFERENCE_KEY,
@@ -16,6 +17,7 @@ import {
   rememberLookAvailable,
   rememberLookPreference,
 } from "../src/lib/studio-look";
+import { canSeeNewLook } from "../src/lib/studio-look.server";
 import {
   MENU_SECTIONS,
   pagesInSection,
@@ -54,6 +56,69 @@ check("the server answers per account and the browser never sees the switch itse
   const access = read("src/lib/studio-look.server.ts");
   assert.match(access, /isNewLookAvailable\(process\.env\.STUDIO_NEW_LOOK, isInternalAiTester\(user\)\)/);
   for (const source of [route, access]) assert.doesNotMatch(source, /NEXT_PUBLIC_STUDIO_NEW_LOOK/);
+});
+
+console.log("named test accounts");
+/** Runs with these server settings and puts the old ones back. */
+function withServer(values: Record<string, string | undefined>, run: () => void) {
+  const before = Object.fromEntries(Object.keys(values).map((name) => [name, process.env[name]]));
+  const set = (entries: Record<string, string | undefined>) => {
+    for (const [name, value] of Object.entries(entries)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  };
+  set(values);
+  try { run(); } finally { set(before); }
+}
+const person = (id: string, email = "someone@customer.example.test") => ({ id, email });
+const server = (look: string | undefined, accounts: string | undefined) => ({
+  STUDIO_NEW_LOOK: look,
+  STUDIO_NEW_LOOK_ACCOUNTS: accounts,
+  INTERNAL_AI_ALLOWED_DOMAINS: "team.example.test",
+  INTERNAL_AI_ALLOWED_EMAILS: undefined,
+});
+check("STUDIO_NEW_LOOK_ACCOUNTS adds the listed accounts while the switch says team", () => {
+  withServer(server("team", " account-1 , ,account-2,"), () => {
+    assert.equal(canSeeNewLook(person("account-1")), true);
+    assert.equal(canSeeNewLook(person("account-2")), true);
+    assert.equal(canSeeNewLook(person("account-3")), false);
+    assert.equal(canSeeNewLook(person("team-1", "someone@team.example.test")), true, "the team keeps it");
+  });
+});
+check("unset adds nobody", () => {
+  withServer(server("team", undefined), () => {
+    assert.equal(canSeeNewLook(person("account-1")), false);
+    assert.equal(canSeeNewLook(person("team-1", "someone@team.example.test")), true);
+  });
+});
+check("only the whole account id counts, and empty entries count for nobody", () => {
+  withServer(server("team", "account-1"), () => {
+    for (const id of ["account", "account-10", "Account-1", " account-1", ""]) {
+      assert.equal(canSeeNewLook(person(id)), false, `id "${id}"`);
+    }
+    assert.equal(canSeeNewLook(person("account-9", "account-1")), false, "the e-mail is not the account id");
+  });
+  for (const list of ["", " ", ",", " , "]) {
+    withServer(server("team", list), () => {
+      for (const id of ["", " ", "account-1"]) assert.equal(canSeeNewLook(person(id)), false, `list "${list}" id "${id}"`);
+    });
+  }
+});
+check("the off switch wins over the list", () => {
+  for (const look of [undefined, "", "off", "TEAM", "all", "1"]) {
+    withServer(server(look, "account-1"), () => {
+      assert.equal(canSeeNewLook(person("account-1")), false, `STUDIO_NEW_LOOK=${look}`);
+    });
+  }
+});
+
+console.log("redrawn pages");
+check("Create and the waiting page get the frame without the row and the strips", () => {
+  for (const pathname of ["/dashboard", "/making/job-1"]) assert.equal(isRedrawnPage(pathname), true, pathname);
+  for (const pathname of ["/", "/making", "/making-of", "/dashboards", "/videos", "/video-editor", "/styles", "/brands", "/admin"]) {
+    assert.equal(isRedrawnPage(pathname), false, pathname);
+  }
 });
 
 console.log("what the browser remembers");
@@ -156,6 +221,17 @@ check("old and deep addresses light the right section", () => {
   for (const [pathname, section] of cases) assert.equal(sectionForPath(pathname), section, pathname);
 });
 
+check("the waiting page belongs to สร้าง", () => {
+  assert.equal(sectionForPath("/making/job-1"), "make");
+  assert.equal(sectionForPath("/making-of"), null);
+});
+check("the row under the bar says where each word leads", () => {
+  assert.deepEqual(
+    pagesInSection("make", everything, true).map((page) => [page.href, page.title]),
+    [["/dashboard", "สร้างคลิป"], ["/video-editor", "ตัดต่อแบบละเอียด"], ["/hero-script", "เขียนสคริปต์"]],
+  );
+});
+
 console.log("account line");
 check("what is left, in minutes or clips, never below zero", () => {
   assert.equal(allowanceText({ minuteQuota: true, minutesLimit: 15, minutesUsed: 2.4 }), "เหลือ 12 นาที");
@@ -192,6 +268,10 @@ check("letters stand at least 4.5:1 against their ground", () => {
     const ratio = contrast(token(text), token(ground));
     assert.ok(ratio >= 4.5, `${text} on ${ground} is ${ratio.toFixed(2)}`);
   }
+});
+check("the menu words stand at least 4.5:1 on the red bar", () => {
+  const ratio = contrast(token("ink"), token("red"));
+  assert.ok(ratio >= 4.5, `ink on red is ${ratio.toFixed(2)}`);
 });
 check("no violet and no emoji in the new frame", () => {
   const dir = "src/components/layout/poster";

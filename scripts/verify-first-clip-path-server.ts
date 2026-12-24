@@ -36,7 +36,7 @@ async function main() {
     /data\.effectivePlan \?\? data\.plan/,
     "Sidebar plan label uses entitlement-backed effectivePlan",
   );
-  const dashboard = readFileSync("src/app/(dashboard)/dashboard/page.tsx", "utf8");
+  const dashboard = readFileSync("src/components/dashboard/classic-dashboard.tsx", "utf8");
   assert.match(dashboard, /ทดลอง PRO/, "Dashboard does not present Conversion Trial as a paid Pro Plan");
   const userStatsRoute = readFileSync("src/app/api/user/stats/route.ts", "utf8");
   assert.match(userStatsRoute, /resolvePaidEquivalentEntitlement/, "Dashboard stats resolve durable paid evidence");

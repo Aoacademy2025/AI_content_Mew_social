@@ -11,6 +11,8 @@ import {
 } from "@/lib/studio-look";
 
 const listeners = new Set<() => void>();
+/** The account has answered, or could not. */
+let answered = false;
 
 function browserStorage() {
   try {
@@ -58,7 +60,7 @@ export function useStudioLook(): StudioLook {
       const available = me.newLookAvailable === true;
       if (available === (browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1")) return;
       change(() => rememberLookAvailable(browserStorage(), available));
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => change(() => { answered = true; }));
   }, []);
 
   useEffect(() => {
@@ -68,6 +70,15 @@ export function useStudioLook(): StudioLook {
   }, [look]);
 
   return look;
+}
+
+/** False only while a browser that does not know this person yet waits for the account's answer. */
+export function useStudioLookSettled(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => answered || browserStorage()?.getItem(LOOK_AVAILABLE_KEY) === "1",
+    () => false,
+  );
 }
 
 /** True for a person who may see the new look but chose the old one. */

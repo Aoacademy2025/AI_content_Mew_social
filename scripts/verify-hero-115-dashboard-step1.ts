@@ -13,7 +13,7 @@ function readRepo(relPath: string): string {
 }
 
 function main() {
-  const dashboardSrc = readRepo("src/app/(dashboard)/dashboard/page.tsx");
+  const dashboardSrc = readRepo("src/components/dashboard/classic-dashboard.tsx");
   const returnLoopSrc = readRepo("src/components/dashboard/return-loop-card.tsx");
   const step1Src = readRepo("src/app/(dashboard)/video-editor/_v2/Step1Script.tsx");
 

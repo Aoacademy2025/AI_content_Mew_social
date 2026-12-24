@@ -1,0 +1,42 @@
+{
+  "ayutthaya": {
+    "clean": "126ff51c59dfdb68f10cf05cf3d2ab225857bc3c0817327352419f08dae6c1b9",
+    "words": "9ab55712fbc50e7e6dea2c67d3a1fface40e112c810f63de834da0db9a2f20fc"
+  },
+  "chaophraya": {
+    "clean": "f418df8709f8c74c9c1bfbe3df470d09fd8a5a089d37b120bbf799b44d0b9cc0",
+    "words": "0ca3503078f5bbeeb17ef8beac93b772dc93037af904ef9bc42f85f54d5e1430"
+  },
+  "coffee-comic": {
+    "clean": "d4a996b9159641fb7adcbc79a7601e8edd9d11e99c209d909d6f9f5d12d38b36",
+    "words": "d6e8701bac456d60a714004ffe8ab24931fe5237c8b0f1f60892e45c38e5fc04"
+  },
+  "compare": {
+    "clean": "3af13b0e0b657fdd55882305b1136aff244031308a399cf37e321140fb6b8935",
+    "words": "9570392d0affff08c2fad65c20452a1295967dea1e01febfbe344799d15b207f"
+  },
+  "doodle": {
+    "clean": "b0ce88448a42d9f0827fa5f7ba0b98c2543dfa7ec1f3ac1662ac2dcbba2bafb2",
+    "words": "4c36d78f0f84243783d9669a5dfb03507794084828592f26272c7b4bcbefedef"
+  },
+  "first-100k": {
+    "clean": "08e10631444844ec7b4fa802917d782bdca28b3bc60bee5b9f1df81d1871a95a",
+    "words": "6add92ffdb9fefde1948f819a68ec68fb9f70b92f0d25f93fb546205a0351ca8"
+  },
+  "news": {
+    "clean": "6dce1351c6915229cdc595f44c6b28962884eb4abf0d80cf7cc72f5ccad1adb5",
+    "words": "16a082446fdf11f28db34165e3d9e26ee28d3d0b0fd334a3427b63f933a51813"
+  },
+  "rainy-chat": {
+    "clean": "5ec45c3c436e54a23fb6cf6b48cad6c18ec2e61aadb3ae562b8711380f6a382a",
+    "words": "ac1dc0fe9f46d27c681e45019ffe6670601d68b13f468cb7b8d38e57fd78a452"
+  },
+  "tips": {
+    "clean": "b6854356bbb703b784ce5c6a8558b3ed9b409478bf48a6db65b4b81db61ea2e9",
+    "words": "239772016eea23b240cbdf07aefd8a9542ab6ab3d84cb576bbc0e6e79007070a"
+  },
+  "unboxing": {
+    "clean": "e97f0681d5d960c321495904c2e169dafff5b5f11d5c9fdaf6a58ccfbc846cc2",
+    "words": "fd1fda0317cf5d711c62132514b12da365ff0cfcedf9c31830ae20d3537db029"
+  }
+}

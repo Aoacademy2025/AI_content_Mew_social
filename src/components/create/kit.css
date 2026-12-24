@@ -1,0 +1,53 @@
+/* Parts of the new look that Create and the waiting page share. Shapes, sizes and movement come from the approved kit. */
+
+/* The headline lettering: real text in three layers (edge, side, face), each letter a little off */
+.pk-tt { position: relative; display: block; width: max-content; font-family: var(--font-pk-title), sans-serif; font-weight: 700; line-height: 1.2; letter-spacing: normal; white-space: nowrap; transform: rotate(var(--tilt, -3deg)); transform-origin: 0 50%; --face: var(--pk-paper); --side: var(--pk-action); --edge: var(--pk-ink); }
+.pk-tt .ly { display: block; }
+.pk-tt .ly + .ly { position: absolute; inset: 0; }
+.pk-tt .rw { display: block; font-size: calc(1em * var(--k, 1)); }
+.pk-tt i { display: inline-block; font-style: inherit; transform: translateY(calc(var(--y) * 1em)) rotate(calc(var(--r) * 1deg)); }
+.pk-tt i.z { transform: translateY(calc(var(--y) * 1em)) rotate(calc(var(--r) * 1deg)) scaleX(.86); margin: 0 -.045em; }
+.pk-tt .b { color: var(--edge); -webkit-text-stroke: .17em var(--edge); paint-order: stroke fill; stroke-linejoin: round; text-shadow: -.0075em .01em var(--edge), -.015em .02em var(--edge), -.0225em .03em var(--edge), -.03em .04em var(--edge), -.0375em .05em var(--edge), -.045em .06em var(--edge), -.0525em .07em var(--edge), -.06em .08em var(--edge), -.0675em .09em var(--edge), -.075em .1em var(--edge); }
+.pk-tt .b i.w { background: radial-gradient(circle at 42% .74em, var(--edge) .13em, transparent .135em); }
+.pk-tt .m { color: var(--side); text-shadow: -.0055em .0075em var(--side), -.011em .015em var(--side), -.0165em .0225em var(--side), -.022em .03em var(--side), -.0275em .0375em var(--side), -.033em .045em var(--side), -.0385em .0525em var(--side), -.044em .06em var(--side), -.0495em .0675em var(--side), -.055em .075em var(--side); }
+.pk-tt .f { color: var(--face); }
+.pk-tt.red { --face: var(--pk-red); }
+.pk-tt.sm .b { -webkit-text-stroke-width: .14em; }
+
+/* The one main button of a screen: a slab seen from below */
+.pk-go { position: relative; display: inline-flex; align-items: center; justify-content: center; min-height: 56px; padding: .42em 1.05em .5em; isolation: isolate; font-family: var(--font-pk-cut), sans-serif; font-weight: 800; font-size: 28px; line-height: 1.3; color: var(--pk-ink); white-space: nowrap; text-align: center; cursor: pointer; }
+.pk-go .sl { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: -1; }
+.pk-go .un { fill: var(--pk-ink); }
+.pk-go .fc { fill: var(--pk-action); }
+.pk-go .fc, .pk-go > span { transition: transform .12s ease-out; }
+.pk-go > span { display: flex; align-items: center; gap: .42em; }
+.pk-go .pk-ic { width: .95em; height: .95em; }
+.pk-go .pk-ic-plate { display: none; }
+.pk-go:hover .fc, .pk-go:hover > span { transform: translate(-3px, 4px); }
+.pk-go:active .fc, .pk-go:active > span, .pk-go[data-pressed] .fc, .pk-go[data-pressed] > span { transform: translate(-7px, 10px); }
+.pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) { cursor: default; }
+.pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) .fc { fill: #d9cdbd; transform: none; }
+.pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) > span { transform: none; }
+.pk-lamp { flex: none; position: relative; width: .8em; height: .8em; border-radius: 50%; background: var(--pk-red); box-shadow: 0 0 0 .13em var(--pk-ink), inset .12em .14em 0 -.02em #ff8a70; }
+.pk-lamp::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 42% 38%, #fff 0 16%, #ffd9c9 30%, #ff5a3a 62%); opacity: 0; transition: opacity .16s; animation: pk-lit 1.3s ease-in-out .8s 1; }
+@keyframes pk-lit { 0%, 100% { opacity: 0; } 30%, 60% { opacity: 1; } }
+.pk-go:not(:disabled):hover .pk-lamp::after, .pk-go:not(:disabled):active .pk-lamp::after, .pk-go[data-pressed] .pk-lamp::after { animation: none; opacity: 1; }
+
+/* Every other button: cream paper with an ink underside */
+.pk-b2 { position: relative; isolation: isolate; display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: 48px; padding: 0 20px; font-weight: 700; font-size: 16px; white-space: nowrap; cursor: pointer; }
+.pk-b2::before, .pk-b2::after { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); background: var(--pk-paper); }
+.pk-b2::after { z-index: -2; background: var(--pk-ink); transform: translate(-5px, 6px); }
+.pk-b2:hover::before { background: var(--pk-paper-shade); }
+.pk-b2:active { transform: translate(-3px, 4px); }
+
+/* A word that can be pressed */
+.pk-lk { display: inline-flex; align-items: center; gap: .5em; min-height: 44px; font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; cursor: pointer; }
+
+/* A sheet of paper on the ground */
+.pk-pp { position: relative; isolation: isolate; }
+.pk-pp::before, .pk-pp::after { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: var(--cp, polygon(0 .8%, 99.4% 0, 100% 99.2%, .5% 100%)); background: var(--pk-paper); }
+.pk-pp::after { z-index: -2; background: var(--pk-ink); transform: translate(-6px, 8px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-go *, .pk-go *::after, .pk-tt i { animation: none !important; transition: none !important; }
+}

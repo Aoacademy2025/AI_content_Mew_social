@@ -56,7 +56,13 @@ export async function startCreatePageHarness(name: string) {
   globalThis.fetch = async () => { throw new Error("this check must not use the network"); };
   execSync("npx prisma db push --skip-generate", { stdio: "ignore", env: process.env });
 
-  const state = { actingUserId: null as string | null, everyoneSeesNewLook: true, stylesHaveHeavyMix: false };
+  const state = {
+    actingUserId: null as string | null, everyoneSeesNewLook: true, stylesHaveHeavyMix: false,
+    /** The next answer of the jobs route does not reach the page. */
+    loseJobAnswer: false,
+    /** Runs once, just before the next request of the page to this path. */
+    before: null as { path: string; run: () => Promise<void> } | null,
+  };
   const standIn = (file: string, exports: object) => {
     const id = require.resolve(file);
     require.cache[id] = { id, filename: id, loaded: true, exports } as never;
@@ -80,6 +86,26 @@ export async function startCreatePageHarness(name: string) {
       const defaults = realContract.resolveAppliedClipStyleProjectDefaults(input);
       return state.stylesHaveHeavyMix && defaults.mixPreset === "recommended" ? { ...defaults, mixPreset: "full" } : defaults;
     },
+  });
+
+  // The press of the page itself (`start-clip.ts`) reaches the same routes.
+  standIn("../src/lib/authenticated-fetch", {
+    authenticatedFetch: async (path: string, init: { body: string }) => {
+      if (state.before?.path === path) {
+        const { run } = state.before;
+        state.before = null;
+        await run();
+      }
+      if (path === "/api/create-page/prepare") return prepareRoute.POST(jsonRequest(path, init.body));
+      const response = await jobsRoute.POST(jsonRequest(path, init.body));
+      if (!state.loseJobAnswer) return response;
+      state.loseJobAnswer = false;
+      throw new TypeError("Failed to fetch");
+    },
+  });
+  const realMe = require("../src/lib/use-me") as typeof import("../src/lib/use-me");
+  standIn("../src/lib/use-me", {
+    ...realMe, ...Object.fromEntries(["fetchMe", "askMe"].map((name) => [name, async () => ({ id: state.actingUserId, role: "USER", brandVisualAllowed: true })])),
   });
 
   const { prisma } = await import("../src/lib/prisma");
@@ -185,9 +211,9 @@ export async function startCreatePageHarness(name: string) {
     });
   }
   type Prepared = {
-    projectId?: string; jobId?: string | null; draft?: Record<string, unknown>; notices?: string[]; hasPersistedVisualPin?: boolean;
+    projectId?: string | null; jobId?: string | null; draft?: Record<string, unknown>; notices?: string[]; hasPersistedVisualPin?: boolean;
     error?: string; message?: string; field?: string;
-  };
+  } & Partial<import("../src/lib/create-page").CreateNumbers>;
   async function postPrepare(user: Pick<User, "id"> | null, body: unknown) {
     state.actingUserId = user?.id ?? null;
     return answer<Prepared>(await prepareRoute.POST(jsonRequest("/api/create-page/prepare", body)));

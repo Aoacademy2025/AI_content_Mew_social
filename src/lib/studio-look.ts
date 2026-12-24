@@ -11,10 +11,11 @@ export type StudioLook = "classic" | "poster";
 export const LOOK_AVAILABLE_KEY = "studio-look-available";
 export const LOOK_PREFERENCE_KEY = "studio-look-preference";
 
-/** `STUDIO_NEW_LOOK=team` is the only value that opens it, and only for the team.
- *  Any other value, or none, keeps the old frame for everyone. */
-export function isNewLookAvailable(switchValue: string | undefined, isTeam: boolean): boolean {
-  return switchValue?.trim() === "team" && isTeam;
+/** `STUDIO_NEW_LOOK=team` is the only value that opens it, and only for the accounts
+ *  the server picks (the team and the named test accounts). Any other value, or none,
+ *  keeps the old frame for everyone. */
+export function isNewLookAvailable(switchValue: string | undefined, isPicked: boolean): boolean {
+  return switchValue?.trim() === "team" && isPicked;
 }
 
 type ReadableStorage = Pick<Storage, "getItem">;
@@ -43,6 +44,13 @@ export function lookForPath(look: StudioLook, pathname: string): StudioLook {
   return pathname === "/admin" || pathname.startsWith("/admin/") ? "classic" : look;
 }
 
+/** Pages that are redrawn as a whole (Create and the waiting page). In the new look
+ *  their bar stands on red, without the row under it, the strips or the upgrade ask. */
+export function isRedrawnPage(pathname: string): boolean {
+  return pathname === "/dashboard" || pathname.startsWith("/making/");
+}
+
 /** Runs before the first paint: the page HTML is the same for everyone and carries
- *  the old frame, so hide that frame for a person who is about to get the new one. */
-export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-look-pending","poster")}catch(e){}`;
+ *  the old frame, so hide that frame for a person who is about to get the new one.
+ *  "redrawn": the page in it is the old one as well (see `isRedrawnPage`). */
+export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname))document.documentElement.setAttribute("data-look-pending",/^\\/(dashboard$|making\\/)/.test(location.pathname)?"poster redrawn":"poster")}catch(e){}`;

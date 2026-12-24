@@ -19,6 +19,7 @@ import {
   type CreateAdjust,
   type CreatePageData,
   type CreateTileData,
+  withNumbers,
 } from "../src/lib/create-page";
 import {
   buildCreateJobBody,
@@ -220,6 +221,16 @@ function states() {
   assert.equal(createPageState({ ...facts, clips: { limit: 2, left: 1 }, trialOverOnFree: true }), "ended");
 }
 
+/** `prepare` brings the numbers of now: the state of the page follows them. */
+function numbersOfNow() {
+  const page = data({ credits: { left: 3, reserved: 0 } });
+  const now = { minutes: { limit: 80, left: 0 }, credits: { left: 3, reserved: 0 }, aiImages: { paidBy: "none" } } as const;
+  assert.deepEqual(withNumbers(page, now), { ...page, ...now, state: "ready" }, "credits can pay for the minutes");
+  assert.equal(withNumbers(page, { ...now, credits: { left: 0, reserved: 0 } }).state, "quota");
+  assert.equal(withNumbers({ ...page, state: "quota" }, { ...now, minutes: { limit: 80, left: 5 } }).state, "ready", "a new month");
+  assert.equal(withNumbers({ ...page, state: "ended" }, { ...now, minutes: { limit: 5, left: 1 } }).state, "ended");
+}
+
 function line() {
   const short = "สวัสดีค่ะ วันนี้มีเรื่องมาเล่า";
   const say = (input: Partial<Parameters<typeof createLine>[0]> & { data?: CreatePageData | null }) => {
@@ -261,6 +272,21 @@ function line() {
   assert.equal(say({ refusal: {} }), "สร้างคลิป | create | ยังเริ่มไม่ได้ | กดอีกครั้งได้เลย ไม่คิดซ้ำ");
   assert.equal(say({ refusal: { error: "internal_error" } }), "สร้างคลิป | create | ยังเริ่มไม่ได้ | กดอีกครั้งได้เลย ไม่คิดซ้ำ");
   assert.equal(say({ refusal: { error: "invalid_script", message: "สคริปต์ว่าง" } }), "สร้างคลิป | create | สคริปต์ว่าง | ");
+  // Words of the server that are too long for the line: whole sentences, else whole words.
+  const server = (message: string) => {
+    const { bold, full } = createLine({ data: data(), tile: tile(STOCK), script: short, adjust: {}, refusal: { message } });
+    assert.equal(full, bold === message ? undefined : message, "all of it is there for a screen reader");
+    assert.ok(message.startsWith(bold.replace(/…$/, "")), bold);
+    return bold;
+  };
+  assert.equal(server("ใช้เสียง AI ครบแล้ว — รอรอบถัดไป"), "ใช้เสียง AI ครบแล้ว — รอรอบถัดไป");
+  assert.equal(
+    server("ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว — อัปเกรดเป็น Pro หรือเติมเครดิต Hero เพื่อใช้เสียง AI ต่อ หรือรอรอบถัดไป — เรนเดอร์วิดีโอที่ทำไว้แล้วยังทำได้ตามปกติ"),
+    "ใช้เสียง AI (สร้างเสียง/ถอดเสียง) ครบเพดานรอบนี้แล้ว",
+  );
+  assert.equal(server("เสียงนี้ใช้ไม่ได้ — เลือกเสียงอื่น — เสียงของแพ็กเกจ Pro ใช้ได้เมื่ออัปเกรดแล้วเท่านั้นนะ และยังมีเสียงอื่นอีกมากมายให้เลือก"), "เสียงนี้ใช้ไม่ได้ — เลือกเสียงอื่น");
+  assert.equal(server(`ระบบไม่ว่าง\n${"ลองใหม่ภายหลัง ".repeat(9)}`), "ระบบไม่ว่าง");
+  assert.equal(server("คลิปนี้ใช้เสียงที่แพ็กเกจของคุณยังใช้ไม่ได้".repeat(5)), "คลิปนี้ใช้เสียงที่แพ็กเกจของคุณยังใช้ไม่ได้คลิปนี้ใช้เสียงที่แพ็กเกจ…", "never inside a word");
   assert.equal(say({ refusal: { error: "too_many_jobs", message: "x" } }), "สร้างคลิป | create | ทำพร้อมกันได้ 3 คลิป | รอให้เสร็จสักคลิปก่อน");
   assert.equal(say({ refusal: { error: "render_maintenance", message: "x" } }), "สร้างคลิป | create | กำลังอัปเดตระบบ | อีกไม่กี่นาทีลองใหม่ได้เลย");
 }
@@ -270,6 +296,7 @@ whoGetsWhat();
 headline();
 chosen();
 numbersShown();
+numbersOfNow();
 states();
 line();
 console.log("PASS rules and words of the Create page: tiles, numbers of minutes and AI pictures, every state, headline");

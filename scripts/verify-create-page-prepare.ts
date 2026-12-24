@@ -11,7 +11,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { User } from "@prisma/client";
 import { startCreatePageHarness, type AccountKind, type AccountOptions } from "./create-page-harness";
-import type { CreateAdjust, CreatePageData, CreateTileData } from "../src/lib/create-page";
+import type { CreateAdjust, CreateNumbers, CreatePageData, CreateTileData } from "../src/lib/create-page";
+import type { Attempt, ClipRequest } from "../src/components/create/start-clip";
 
 type Draft = Record<string, unknown> & { headlineHook?: { headline?: string; enabled?: boolean; preset?: string; headlineFromScript?: boolean } };
 const SECRET = "ข้อความลับของผู้ใช้";
@@ -34,7 +35,7 @@ async function main() {
 
   const harness = await startCreatePageHarness("create-prepare");
   const { prisma, state, makeAccount, getPage, postPrepare, postJob } = harness;
-  const { CREATE_EXAMPLES, createHeadline, createReceipt } = await import("../src/lib/create-page");
+  const { CREATE_EXAMPLES, createHeadline, createReceipt, withNumbers } = await import("../src/lib/create-page");
   const { buildCreateJobBody, createJobInputFromDraft } = await import("../src/app/(dashboard)/video-editor/_v2/create-job-body");
   const { EDITOR_DEFAULT_DRAFT } = await import("../src/lib/editor-default-draft");
   const { createJobKey } = await import("../src/lib/create-page.server");
@@ -55,14 +56,23 @@ async function main() {
       prisma.user.findMany({ orderBy: { id: "asc" } }),
       prisma.creditBalance.findMany({ orderBy: { userId: "asc" } }),
       prisma.conversionTrialAiImageAllowance.findMany({ orderBy: { userId: "asc" } }),
+      prisma.creditLedger.findMany({ orderBy: { id: "asc" } }),
+      prisma.promotionalCreditGrant.findMany({ orderBy: { id: "asc" } }),
       prisma.brandProfile.count(), prisma.contentPreflight.count(), prisma.renderJob.count(),
     ]));
+  }
+  /** What the page shows now; every answer of `prepare` brings the same. */
+  async function numbersOf(user: Pick<User, "id">): Promise<CreateNumbers> {
+    const { minutes, credits, aiImages } = (await getPage(user)).body;
+    return { minutes, credits, aiImages };
   }
   async function prepared(user: User, request: Record<string, unknown>) {
     const { status, body } = await postPrepare(user, request);
     assert.equal(status, 200, JSON.stringify(body));
     assert.ok(body.projectId && body.draft && body.notices, JSON.stringify(body));
     assert.deepEqual(await storedDraft(body.projectId), body.draft, "the answer is what is stored");
+    const { minutes, credits, aiImages } = body;
+    assert.deepEqual({ minutes, credits, aiImages }, await numbersOf(user), "with the numbers of now");
     return { projectId: body.projectId, draft: body.draft as Draft, notices: body.notices as string[], pinned: body.hasPersistedVisualPin === true };
   }
   /** What the page then posts to the jobs route. */
@@ -428,10 +438,11 @@ async function main() {
 
     // Not started yet: nothing to find, and looking writes nothing.
     const lookup = { attemptId: request.attemptId, lookupOnly: true };
+    const nothing = { projectId: null, jobId: null, ...await numbersOf(user) };
     let before = await everything();
-    assert.deepEqual((await postPrepare(user, lookup)).body, { jobId: null });
-    assert.deepEqual((await postPrepare(user, { attemptId: randomUUID(), lookupOnly: true })).body, { jobId: null });
-    assert.deepEqual((await postPrepare(user, { ...request, ...lookup, attemptId: randomUUID() })).body, { jobId: null }, "also with everything else in the request");
+    assert.deepEqual((await postPrepare(user, lookup)).body, nothing);
+    assert.deepEqual((await postPrepare(user, { attemptId: randomUUID(), lookupOnly: true })).body, nothing);
+    assert.deepEqual((await postPrepare(user, { ...request, ...lookup, attemptId: randomUUID() })).body, nothing, "also with everything else in the request");
     assert.equal(await everything(), before, "lookupOnly writes nothing");
 
     const body = jobBody(user, request.attemptId, changed, 1, true);
@@ -440,12 +451,15 @@ async function main() {
     assert.equal((await postJob(user, body)).body.jobId, started.body.jobId, "the same body with the same key");
     const conflict = await postJob(user, { ...body, script: "อีกแบบ" });
     assert.deepEqual([conflict.status, conflict.body.error], [409, "idempotency_conflict"], "one key never makes two clips");
+    const found = { projectId: first.projectId, jobId: started.body.jobId, ...await numbersOf(user) };
+    assert.equal(found.minutes.left, nothing.minutes.left - 1, "the clip took its minute");
+    const nothingOfStranger = { projectId: null, jobId: null, ...await numbersOf(stranger) };
     before = await everything();
     for (const ask of [request, { ...request, script: "เปลี่ยนอีก" }, { ...request, tileId: "news", projectId: other.projectId }]) {
-      assert.deepEqual((await postPrepare(user, ask)).body, { projectId: first.projectId, jobId: started.body.jobId });
+      assert.deepEqual((await postPrepare(user, ask)).body, found);
     }
-    assert.deepEqual((await postPrepare(user, lookup)).body, { jobId: started.body.jobId });
-    assert.deepEqual((await postPrepare(stranger, lookup)).body, { jobId: null }, "a job of someone else is not told");
+    assert.deepEqual((await postPrepare(user, lookup)).body, found);
+    assert.deepEqual((await postPrepare(stranger, lookup)).body, nothingOfStranger, "a job of someone else is not told");
     assert.equal(await everything(), before, "an attempt that started changes nothing any more");
 
     // Its clip is found first, also when the account could not start it again.
@@ -453,7 +467,8 @@ async function main() {
     const used = await press(trial, "ayutthaya", "ประโยคแรก");
     await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: trial.id }, data: { usedImages: 8 } });
     const attemptId = String(used.job.idempotencyKey).replace(/^create-/, "");
-    assert.deepEqual((await postPrepare(trial, requestOf("ayutthaya", { attemptId }))).body, { projectId: used.project.projectId, jobId: used.job.id });
+    assert.deepEqual((await postPrepare(trial, requestOf("ayutthaya", { attemptId }))).body, { projectId: used.project.projectId, jobId: used.job.id, ...await numbersOf(trial) });
+    assert.deepEqual((await numbersOf(trial)).aiImages, { paidBy: "trial", left: 0, limit: 8 });
     assert.equal((await postPrepare(trial, requestOf("ayutthaya"))).status, 403, "a new attempt is refused");
 
     // After a refusal: a new attempt with the earlier project leaves no second project behind.
@@ -487,8 +502,8 @@ async function main() {
     });
     const late = await postPrepare(user, hurried);
     assert.ok(startedBetween, "the job did start in between");
-    assert.deepEqual([late.status, late.body], [200, { projectId: ready.projectId, jobId: startedBetween }]);
     assert.equal(await everything(), afterStart, "and nothing is written for it any more");
+    assert.deepEqual([late.status, late.body], [200, { projectId: ready.projectId, jobId: startedBetween, ...await numbersOf(user) }]);
 
     // Two presses at the same moment.
     for (const kind of ["paid", "free"] as const) {
@@ -537,7 +552,9 @@ async function main() {
         assert.equal(await everything(), before, `${name}: the other one makes, changes and charges nothing`);
         await isWhole(user, started.body.jobId, clips[winner], projects[winner], name);
         assert.deepEqual(
-          (await postPrepare(user, { attemptId, lookupOnly: true })).body, { jobId: started.body.jobId }, `${name}: the page finds the clip that started`,
+          (await postPrepare(user, { attemptId, lookupOnly: true })).body,
+          { projectId: projects[winner].projectId, jobId: started.body.jobId, ...await numbersOf(user) },
+          `${name}: the page finds the clip that started, with its own project`,
         );
       }
     }
@@ -556,6 +573,150 @@ async function main() {
     assert.equal(started.status, 200);
     await isWhole(user, started.body.jobId, two, second, "changed back");
     say("PASS a job request that comes late: one clip, one charge, and its project has its own words and look");
+  }
+
+  // -- 8c. Looking when a month is over: still nothing is written ----------------------------------
+  {
+    const user = await makeAccount("grant", { credits: 7, user: { minutesUsed: 80, usagePeriodStartedAt: new Date(Date.now() - 31 * 86_400_000) } });
+    const { id: couponRedemptionId } = await prisma.couponRedemption.findFirstOrThrow({ where: { userId: user.id } });
+    await prisma.promotionalCreditGrant.create({
+      data: { userId: user.id, couponRedemptionId, initialAmount: 30, remainingAmount: 30, expiresAt: new Date(Date.now() - 1_000) },
+    });
+    const before = await everything();
+    const { body } = await postPrepare(user, { attemptId: randomUUID(), lookupOnly: true });
+    assert.equal(await everything(), before, "not the new month, not the gift that ran out");
+    assert.deepEqual([body.minutes, body.credits], [{ limit: 80, left: 80 }, { left: 7, reserved: 0 }]);
+    assert.deepEqual({ minutes: body.minutes, credits: body.credits, aiImages: body.aiImages }, await numbersOf(user), "and it is what the page then shows");
+    await prisma.promotionalCreditGrant.updateMany({ where: { userId: user.id }, data: { remainingAmount: 11, expiresAt: new Date(Date.now() + 86_400_000) } });
+    assert.deepEqual((await postPrepare(user, { attemptId: randomUUID(), lookupOnly: true })).body.credits, { left: 18, reserved: 0 }, "a gift that is still good can be spent");
+    say("PASS looking for a clip writes nothing, also when a month or a gift of credits is over");
+  }
+
+  // -- 8d. The press of the page itself, when the account has moved on since the page was opened ---
+  {
+    const { newAttempt, startClip, startedClip } = await import("../src/components/create/start-clip");
+    type Page = { user: User; data: CreatePageData; attempt: Attempt };
+    const openPage = async (user: User): Promise<Page> => ({ user, data: (await getPage(user)).body, attempt: newAttempt() });
+    const clipOf = (script: string): ClipRequest => ({ tileId: "unboxing", script, scriptFromAi: false, voice: null, adjust: {} });
+    const pressOn = (page: Page, request: ClipRequest, credits: number) => {
+      state.actingUserId = page.user.id;
+      return startClip({
+        attempt: page.attempt, accountId: page.user.id, request, data: page.data, agreed: { minutes: 1, credits },
+        keep: (attempt) => { page.attempt = attempt; },
+        learn: (numbers) => { page.data = withNumbers(page.data, numbers); },
+      });
+    };
+    const inAnotherTab = async (user: User, script: string) => {
+      const result = await pressOn(await openPage(user), clipOf(script), 0);
+      assert.equal(result.kind, "started", JSON.stringify(result));
+    };
+    const jobsOf = (user: User) => prisma.videoJob.findMany({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
+    const creditsOf = async (user: User) => (await prisma.creditBalance.findUniqueOrThrow({ where: { userId: user.id } })).purchased;
+    const asks = (result: Awaited<ReturnType<typeof pressOn>>, credits: number, name: string) => {
+      assert.ok(result.kind === "costs_more", `${name}: ${JSON.stringify(result)}`);
+      assert.equal(result.count.receipt.totalEstimatedCredits, credits, name);
+    };
+    const withMinutesLeft = (left: number) => makeAccount("paid", {
+      credits: 50, user: { minutesUsed: 80 - left, usagePeriodStartedAt: new Date() },
+    });
+
+    // A clip of another tab takes the last minute.
+    const one = await withMinutesLeft(1);
+    const page = await openPage(one);
+    assert.equal(createReceipt({ data: page.data, tile: page.data.tiles[0], script: "คลิปที่หนึ่ง", adjust: {} }).receipt.totalEstimatedCredits, 0);
+    await inAnotherTab(one, "คลิปของอีกแท็บ");
+    asks(await pressOn(page, clipOf("คลิปที่หนึ่ง"), 0), 2, "the last minute is gone");
+    assert.deepEqual([(await jobsOf(one)).length, await creditsOf(one)], [1, 50], "nothing is started and nothing is paid without the question");
+    assert.deepEqual([page.data.minutes.left, page.data.credits?.left, page.data.state], [0, 50, "ready"], "the page knows the numbers of now");
+    const agreed = await pressOn(page, clipOf("คลิปที่หนึ่ง"), 2);
+    assert.equal(agreed.kind, "started", JSON.stringify(agreed));
+    assert.deepEqual([(await jobsOf(one)).length, await creditsOf(one)], [2, 48]);
+
+    // Three clips are running. The person waits, as the page says, and meanwhile the last minute goes.
+    const two = await withMinutesLeft(4);
+    const waiting = await openPage(two);
+    for (const script of ["หนึ่ง", "สอง", "สาม"]) await inAnotherTab(two, script);
+    const full = await pressOn(waiting, clipOf("คลิปที่รอ"), 0);
+    assert.ok(full.kind === "refused" && full.refusal.error === "too_many_jobs", JSON.stringify(full));
+    const { sent } = waiting.attempt;
+    assert.ok(sent && sent.credits === 0, "what was agreed to is kept with the request");
+    await prisma.videoJob.updateMany({ where: { userId: two.id }, data: { status: "done" } });
+    await inAnotherTab(two, "สี่");
+    asks(await pressOn(waiting, clipOf("คลิปที่รอ"), sent.credits), 2, "the same request again");
+    assert.deepEqual([(await jobsOf(two)).length, await creditsOf(two)], [4, 50]);
+    const resent = await pressOn(waiting, clipOf("คลิปที่รอ"), 2);
+    assert.ok(resent.kind === "started", JSON.stringify(resent));
+    const job = (await jobsOf(two)).at(-1)!;
+    assert.deepEqual([job.id, job.projectId, job.idempotencyKey], [resent.jobId, sent.projectId, createJobKey(waiting.attempt.id)], "the same body with the same key");
+    assert.deepEqual([(await jobsOf(two)).length, await creditsOf(two)], [5, 48]);
+
+    // Agreed to once: the same request is not asked about again.
+    const three = await withMinutesLeft(3);
+    for (const script of ["หนึ่ง", "สอง", "สาม"]) await inAnotherTab(three, script);
+    const paying = await openPage(three);
+    assert.equal((await pressOn(paying, clipOf("จ่ายด้วยเครดิต"), 2)).kind, "refused");
+    assert.equal(paying.attempt.sent?.credits, 2);
+    await prisma.videoJob.updateMany({ where: { userId: three.id }, data: { status: "done" } });
+    assert.equal((await pressOn(paying, clipOf("จ่ายด้วยเครดิต"), paying.attempt.sent!.credits)).kind, "started");
+    assert.equal(await creditsOf(three), 48);
+
+    // Request 1 was refused for now, request 2 did start and its answer was lost: the page finds project 2.
+    const four = await withMinutesLeft(40);
+    for (const script of ["หนึ่ง", "สอง", "สาม"]) await inAnotherTab(four, script);
+    const lost = await openPage(four);
+    assert.equal((await pressOn(lost, clipOf("คำแรก"), 0)).kind, "refused");
+    const firstProject = lost.attempt.sent!.projectId;
+    await prisma.videoJob.updateMany({ where: { userId: four.id }, data: { status: "done" } });
+    state.loseJobAnswer = true;
+    assert.equal((await pressOn(lost, clipOf("คำที่สอง"), 0)).kind, "refused");
+    const clip = await startedClip(lost.attempt);
+    const started = (await jobsOf(four)).at(-1)!;
+    assert.notEqual(started.projectId, firstProject);
+    assert.ok(clip?.kind === "started", JSON.stringify(clip));
+    assert.deepEqual([clip.jobId, clip.projectId, clip.request], [started.id, started.projectId, JSON.stringify(clipOf("คำที่สอง"))]);
+    say("PASS every press counts with the numbers of now: no credits without the question, and not asked twice");
+  }
+
+  // -- 8e. Left during a press, come back, pressed again: the page after it has the key from the press on ---
+  {
+    const { newAttempt, startClip } = await import("../src/components/create/start-clip");
+    const words = (script: string): ClipRequest => ({ tileId: "unboxing", script, scriptFromAi: false, voice: null, adjust: {} });
+    const mine = words("คำของฉัน\nประโยคที่สอง");
+    for (const [path, where] of [["/api/create-page/prepare", "before its project is made"], ["/api/videos/jobs", "before its job is asked for"], [null, "before its answer is read"]] as const) {
+      for (const next of [mine, words("เรื่องถัดไป\nประโยคที่สอง")]) {
+        const name = `${where}, ${next === mine ? "the same" : "other"} words`;
+        const user = await makeAccount("paid");
+        const { body: data } = await getPage(user);
+        let stored: string | null = null;
+        const pressOn = (attempt: Attempt, request: ClipRequest, keep: (now: Attempt) => void) => {
+          state.actingUserId = user.id;
+          return startClip({ attempt, accountId: user.id, request, data, agreed: { minutes: 1, credits: 0 }, keep, learn: () => {} });
+        };
+        let second: Awaited<ReturnType<typeof pressOn>> | null = null;
+        const pressAgain = async () => {
+          assert.ok(stored, `${name}: the attempt is kept from the press on`);
+          const attempt = JSON.parse(stored) as Attempt;
+          assert.equal(attempt.unanswered, true, name);
+          second = await pressOn(attempt, next, () => {});
+        };
+        state.before = path && { path, run: pressAgain };
+        const first = await pressOn(newAttempt(), mine, (now) => { stored ??= JSON.stringify(now); });
+        if (!path) await pressAgain();
+        const jobs = await prisma.videoJob.findMany({ where: { userId: user.id } });
+        assert.equal(jobs.length, 1, `${name}: one clip`);
+        const winner = path ? next : mine;
+        const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: jobs[0].projectId! } });
+        assert.deepEqual(
+          [JSON.parse(jobs[0].inputJson).script, (JSON.parse(project.draftJson ?? "null") as Draft).script], [winner.script, winner.script], name,
+        );
+        for (const result of [first, second as typeof first | null]) {
+          assert.ok(result?.kind === "started", `${name}: ${JSON.stringify(result)}`);
+          assert.deepEqual([result.jobId, result.projectId], [jobs[0].id, jobs[0].projectId], `${name}: both pages open it`);
+        }
+        assert.equal((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).minutesUsed, 1, `${name}: paid once`);
+      }
+    }
+    say("PASS left during a press and pressed again: one key, one clip, paid once");
   }
 
   // -- 9. The count of applied styles --------------------------------------------------------------
@@ -865,6 +1026,67 @@ async function main() {
     const offEmpty = await prepared(quiet, last({ script: "", target: "editor" }));
     assert.deepEqual([offEmpty.draft.headlineHook?.enabled, offEmpty.draft.headlineHook?.headlineFromScript], [false, undefined]);
     say("PASS the last look: style, own choices, voice, music, subtitles, headline, and what is no longer there");
+  }
+
+  // -- 11b. Every choice of every row of the sheets, to a started clip ------------------------------
+  {
+    const { GEMINI_VOICES } = await import("../src/lib/gemini-voices");
+    const { CREATE_PICTURE_CHOICES, CREATE_PICTURE_COUNTS, CREATE_TRANSITION_CHOICES } = await import("../src/lib/create-page");
+    const script = CREATE_EXAMPLES.unboxing.script;
+    const clip = async (kind: AccountKind, options: AccountOptions, adjust: CreateAdjust, more: Record<string, unknown> = {}) =>
+      press(await makeAccount(kind, options), "unboxing", script, adjust, more);
+    let clips = 0;
+    const stockSource = { stock: "stock", mix: "auto-mix", ai: "kie-image" } as const;
+    for (const [kind, options] of [["paid", {}], ["trial", { imagesLeft: 8, credits: 0 }]] as [AccountKind, AccountOptions][]) {
+      const plain = await clip(kind, options, {});
+      assert.deepEqual([plain.body.stockSource, plain.body.ttsSpeed ?? 1, plain.body.geminiVoiceName], ["auto-mix", plain.tile.voiceSpeed, "Aoede"], kind);
+      for (const pictures of CREATE_PICTURE_CHOICES) {
+        const { body, input, shown } = await clip(kind, options, { pictures });
+        assert.equal(body.stockSource, stockSource[pictures], `${kind}: ${pictures}`);
+        assert.equal((pictures === "ai" ? input.targetClipCount : pictures === "mix" ? input.maxAiImages : 0) ?? 0, shown.aiImages, `${kind}: ${pictures}, AI pictures`);
+        clips += 1;
+      }
+      // With AI pictures only, a trial is offered no more than it has left.
+      for (const pictureCount of CREATE_PICTURE_COUNTS.filter((count) => kind === "paid" || count <= 8)) {
+        const { body, input, shown } = await clip(kind, options, { pictures: "ai", pictureCount });
+        assert.deepEqual([body.targetClipCount, input.targetClipCount, shown.aiImages], [pictureCount, pictureCount, pictureCount], `${kind}: ${pictureCount} pictures`);
+        const stock = await clip(kind, options, { pictures: "stock", pictureCount });
+        assert.deepEqual([stock.body.targetClipCount, stock.input.targetClipCount], [pictureCount, pictureCount], `${kind}: ${pictureCount} stock pictures`);
+        clips += 2;
+      }
+      for (const voiceSpeed of [0.9, 1, 1.1, 1.2]) {
+        const { body, input } = await clip(kind, options, { voiceSpeed });
+        assert.deepEqual([body.ttsSpeed ?? 1, input.ttsSpeed ?? 1], [voiceSpeed, voiceSpeed], `${kind}: speed ${voiceSpeed}`);
+        clips += 1;
+      }
+      for (const transition of CREATE_TRANSITION_CHOICES) {
+        const { body, input } = await clip(kind, options, { transition });
+        assert.deepEqual([body.brollTransition, input.brollTransition], [transition, transition], `${kind}: ${transition}`);
+        clips += 1;
+      }
+      const owner = await makeAccount(kind, options);
+      const own = `mine-${kind}.mp3`;
+      await prisma.userMusic.create({ data: { userId: owner.id, title: "mine", filename: own } });
+      for (const [music, file] of [
+        [null, undefined],
+        [{ kind: "system", filename: "calm.mp3" }, "/music/calm.mp3"],
+        [{ kind: "system", filename: "epic.mp3" }, "/music/epic.mp3"],
+        [{ kind: "user", filename: own }, `/api/music/${own}`],
+      ] as const) {
+        const user = music?.kind === "user" ? owner : await makeAccount(kind, options);
+        const { body, input } = await press(user, "unboxing", script, { music });
+        assert.deepEqual([body.bgmFile, input.bgmFile], [file, file], `${kind}: music ${JSON.stringify(music)}`);
+        clips += 1;
+      }
+    }
+    for (const { id } of GEMINI_VOICES) {
+      const { body, input } = await clip("paid", {}, {}, { voice: id });
+      assert.deepEqual([body.geminiVoiceName, input.geminiVoiceName], [id, id], id);
+      clips += 1;
+    }
+    const account = await clip("paid", {}, {}, { voice: "account" });
+    assert.equal(account.body.geminiVoiceName, "Aoede", "the account's voice");
+    say(`PASS every choice of every row of the sheets: ${clips + 3} clips started with that choice in the job`);
   }
 
   // -- 12. When something breaks -------------------------------------------------------------------
