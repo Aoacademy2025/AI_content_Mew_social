@@ -6,7 +6,7 @@
  * once, the server gets the same key and makes one clip. When that one fails, its own page has its own key.
  */
 import { buildCreateJobBody, createJobInputFromDraft, storedVoiceSpeed } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
-import { picturesOfDraft, post, refusalOf, startedClip } from "@/components/create/start-clip";
+import { newAttempt, picturesOfDraft, post, refusalOf, startedClip } from "@/components/create/start-clip";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createReceipt, setPictures, type CreatePageData, type CreateReceipt, type CreateRefusal } from "@/lib/create-page";
 import { apiErrorCode, QUOTA_EXCEEDED_CODE } from "@/lib/quota-error";
@@ -150,9 +150,9 @@ export async function retryClip(input: {
     return { kind: "costs_more", count, balance: data.credits.left };
   }
 
-  const attempt = { id: `retry-${jobId}`, projectId, sent: null, unansweredProjectId: projectId };
+  const id = `retry-${jobId}`;
   const answer = await post("/api/videos/jobs", JSON.stringify(buildCreateJobBody(createJobInputFromDraft(draft, {
-    idempotencyKey: `create-${attempt.id}`,
+    idempotencyKey: `create-${id}`,
     confirmedMeteredMinutes: count.receipt.estMinutes,
     projectId,
     hasPersistedVisualPin: project.hasPersistedVisualPin,
@@ -163,7 +163,7 @@ export async function retryClip(input: {
   if (typeof started === "string" && started) return { kind: "started", jobId: started };
   // The key is taken by a request with other contents: an earlier press did start a clip.
   if (answer && apiErrorCode(answer.body) === "idempotency_conflict") {
-    const earlier = await startedClip(attempt);
+    const earlier = await startedClip({ ...newAttempt(), id });
     return earlier?.kind === "started" ? { kind: "started", jobId: earlier.jobId } : nothing();
   }
   const refusal = refusalOf(answer);
