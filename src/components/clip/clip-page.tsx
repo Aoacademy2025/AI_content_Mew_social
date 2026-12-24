@@ -215,15 +215,17 @@ function PlayTime({ player, durationMs }: { player: ClipPlayback; durationMs: nu
 
 // ── The page around it ─────────────────────────────────────────────────────
 
-/** The bar of the menu on a phone and the shadow of the main button. */
+/** The shadow of a button and some air, between it and the menu at the bottom of a phone. */
 const UNDER_MAIN = 20;
+/** The other buttons are on the first screen too, as long as the scene keeps this height. */
+const SCENE_KEEPS = 270;
 const PARTS = ".cl-head, .cl-track, .cl-nr, .cl-say, .cl-file, .cl-act, .cl-keep, .cl-row, .cl-offer, .cl-words";
 /** In the order in which they stand on a phone under the main button. */
 const FOLDS = [".cl-keep", ".cl-row", ".cl-offer", ".cl-words"];
 
 /**
- * On a phone the scene gets what the words and the main button leave of the first screen (`--rest`), and no part is cut
- * by the menu at the bottom: it stands above it whole or begins under it.
+ * On a phone the scene gets what the words and the buttons leave of the first screen (`--rest`): all buttons, or the main
+ * one where that is too little. No other part is cut by the menu at the bottom: it stands above it whole or begins under it.
  */
 function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, layoutKey: string) {
   useLayoutEffect(() => {
@@ -235,11 +237,18 @@ function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, 
     const fit = () => {
       folds.forEach((part) => { part.style.marginTop = ""; });
       const top = wrap.getBoundingClientRect().top;
-      const main = wrap.querySelector(".cl-file .pk-go, .cl-act .pk-go");
-      const last = main ?? wrap.querySelector(".cl-file:has(> *)") ?? wrap.querySelector(".cl-nr") ?? stage;
-      const rest = last.getBoundingClientRect().bottom - top - stage.getBoundingClientRect().height + (main ? UNDER_MAIN : 0);
-      wrap.style.setProperty("--rest", `${Math.ceil(rest)}px`);
       const line = box.clientHeight - parseFloat(getComputedStyle(wrap.parentElement!).paddingBottom);
+      const scene = stage.getBoundingClientRect();
+      const restTo = (part: Element | null) => {
+        if (!part) return Infinity;
+        const { top: up, bottom } = part.getBoundingClientRect();
+        return bottom - top - (up >= scene.bottom - 1 ? scene.height : 0) + UNDER_MAIN;
+      };
+      const all = restTo(wrap.querySelector(".cl-row"));
+      const main = restTo(wrap.querySelector(".cl-file .pk-go, .cl-act .pk-go"));
+      const words = restTo(wrap.querySelector(".cl-file:has(> *)") ?? wrap.querySelector(".cl-nr") ?? wrap.querySelector(".cl-head")) - UNDER_MAIN;
+      const rest = line - all >= SCENE_KEEPS ? all : Number.isFinite(main) ? main : words;
+      wrap.style.setProperty("--rest", `${Math.ceil(rest)}px`);
       for (const part of folds) {
         const { top: up, bottom, height } = part.getBoundingClientRect();
         if (!height || up - top >= line || bottom - top + 8 <= line) continue;
@@ -287,7 +296,7 @@ function Frame({ state, head, phone, strips, track, name, children, film, contro
   if (opened.state !== state) setOpened({ state, say: head.say });
 
   const rows = phone && head.phoneRow ? [{ text: head.phoneRow }] : head.rows;
-  const stage: ClipStageName = !phone ? "wide" : short && (head.pose === "roll" || head === FAILED) ? "low" : "phone";
+  const stage: ClipStageName = !phone ? "wide" : short && film && (head.pose === "roll" || head === FAILED) ? "low" : "phone";
   useFirstScreen(view, phone, [state, head.say, stage, Boolean(film), Boolean(name)].join("|"));
 
   // What had the focus is gone with the state it belonged to: go on at the new main button, not at the top of the site.
@@ -309,7 +318,7 @@ function Frame({ state, head, phone, strips, track, name, children, film, contro
       <div className="cl-view" ref={view}>
         <div className="cl-page">
           <div className="cl-ground" aria-hidden="true"><i /></div>
-          <div className="cl-wrap" data-stage={stage} aria-busy={state === "loading" || undefined}>
+          <div className="cl-wrap" data-stage={stage} data-bare={!film || undefined} aria-busy={state === "loading" || undefined}>
             <section className="cl-side">
               <h1
                 ref={heading} tabIndex={-1} className="pk-tt cl-head" aria-label={head.say}
@@ -341,7 +350,7 @@ export function ClipOpening() {
 function RestoreStrip({ restore }: { restore: NonNullable<ClipSession["restore"]> }) {
   return (
     <div className="cl-strip">
-      <p><b>{restore.title}</b> {restore.description}</p>
+      <p><b>{restore.title}</b> <span>{restore.description}</span></p>
       <div>
         <button type="button" className="pk-lk" onClick={restore.restore}>{restore.restoreLabel}</button>
         <button type="button" className="pk-lk" onClick={restore.discard}>{restore.discardLabel}</button>
