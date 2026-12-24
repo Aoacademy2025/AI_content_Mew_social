@@ -80,7 +80,7 @@ const server = createServer((req, res) => {
   if (pathname === "/app.css") return send("text/css", appCss);
   if (pathname === "/brand/logo-row.svg") return send("image/svg+xml", readFileSync(`public${pathname}`));
   // Slower than the news, so a strip that does not wait for the look is caught.
-  const world = worlds.get(String(req.headers["x-world"]));
+  const world = worlds.get(/case=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "");
   if (world && pathname === "/api/user/me") return send("application/json", JSON.stringify(world.me));
   if (world && pathname === "/api/videos/jobs/active") {
     world.asked.push(Date.now());
@@ -440,10 +440,11 @@ try {
     const world: World = { me: { ...team, newLookAvailable: newLook }, making: [], ready: [], failed: [], status: 200, asked: [], opened: [], slow: 0, silent: false, ...given };
     worlds.set(id, world);
     const context = await browser.createBrowserContext();
+    // Not a header: it would go out with the fonts as well, and their server refuses that.
+    await context.setCookie({ name: "case", value: id, domain: "127.0.0.1", path: "/" });
     const page = await context.newPage();
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(String(error)));
-    await page.setExtraHTTPHeaders({ "x-world": id });
     await page.setViewport({ width, height });
     if (still) await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
     await page.evaluateOnNewDocument((fast, remembered, title) => {
@@ -877,6 +878,7 @@ try {
       const { page, world, answered, close } = await visit("/styles", { width, height, making: [clip(1)] });
       await lamp(page);
       await page.evaluate(() => document.fonts.ready);
+      assert.ok(await page.evaluate(() => [...document.fonts].some((face) => face.family.includes("Anuphan") && face.status === "loaded")), `${at}: the font of the page is not there, nothing can be measured`);
       const seen = await page.evaluate(() => {
         const box = (node: Element) => { const r = node.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
         const words = [...document.querySelectorAll(".pk-nav a > span, .pk-nav a > .pk-ic")].filter((node) => node.getClientRects().length).map(box);
@@ -908,7 +910,7 @@ try {
           words: box(node.querySelector("b")!), name: box(node.querySelector("p span")!),
         };
       });
-      const still = () => page.evaluate(() => Promise.all(document.getAnimations().map((one) => one.effect?.getTiming().iterations === Infinity ? null : one.finished.catch(() => null))).then(() => {}));
+      const still = () => page.evaluate(() => Promise.all([document.fonts.ready, ...document.getAnimations().map((one) => one.effect?.getTiming().iterations === Infinity ? null : one.finished.catch(() => null))]).then(() => {}));
       for (const kind of ["ready", "failed"] as const) {
         world.making = [];
         world.ready = world.failed = [];
