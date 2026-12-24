@@ -37,7 +37,7 @@ export const MENU_SECTIONS: MenuSection[] = [
     ],
     alsoHere: ["/video-creator", "/content", "/making"],
   },
-  { id: "clips", title: "คลิปของฉัน", pages: [{ title: "คลิปของฉัน", href: "/videos" }] },
+  { id: "clips", title: "คลิปของฉัน", pages: [{ title: "คลิปของฉัน", href: "/videos" }], alsoHere: ["/clip"] },
   {
     id: "brand",
     title: "สไตล์และแบรนด์",

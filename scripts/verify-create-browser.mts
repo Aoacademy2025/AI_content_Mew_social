@@ -3073,7 +3073,7 @@ check("คลิปของฉัน: finished clips that were not exported sta
   await page.setViewport({ width: 1440, height: 900 });
   const card = await page.waitForSelector("main [role=button]");
   await card!.click({ offset: { x: 12, y: 12 } });
-  await becomes(() => page.evaluate(() => location.pathname + location.search), "/video-editor?ui=v2&projectId=done-1");
+  await becomes(() => page.evaluate(() => location.pathname + location.search), "/clip/done-1");
   await until(() => world.log.some((entry) => entry.method === "PATCH"));
   assert.deepEqual(world.log.filter((entry) => entry.method === "PATCH").map(({ path: where, body }) => [where, body]), [["/api/editor-projects/done-1", { touchLastOpened: true }]]);
   await close();

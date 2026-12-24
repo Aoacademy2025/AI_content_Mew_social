@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { clipHref } from "@/components/clip/clip-href";
 import { markProjectOpened } from "@/lib/opened-clips";
 import { useClipEnded } from "@/lib/use-active-clips";
 import { useStudioLook } from "@/lib/use-studio-look";
@@ -287,6 +288,7 @@ export default function VideosGalleryPage() {
     <ProjectCard
       key={project.id}
       project={project}
+      newLook={newLook}
       deleteConfirm={deleteProjectId === project.id}
       onDelete={() => setDeleteProjectId(project.id)}
       onDeleteConfirm={() => handleDeleteProject(project.id)}
@@ -471,6 +473,7 @@ export default function VideosGalleryPage() {
                 <VideoCard
                   key={video.id}
                   video={video}
+                  newLook={newLook}
                   daysLeft={daysLeft(video.expiresAt)}
                   onPreview={() => {
                     // Prefer the sharp optimized gallery preview; fall back to 540p only on data-saver/2G.
@@ -575,9 +578,10 @@ export default function VideosGalleryPage() {
 
 /* ── Project Card ── */
 function ProjectCard({
-  project, onDelete, deleteConfirm, onDeleteConfirm, onDeleteCancel, onRename, renameSaving,
+  project, newLook, onDelete, deleteConfirm, onDeleteConfirm, onDeleteCancel, onRename, renameSaving,
 }: {
   project: ProjectMenuItem;
+  newLook: boolean;
   onDelete: () => void;
   deleteConfirm: boolean;
   onDeleteConfirm: () => void;
@@ -586,7 +590,8 @@ function ProjectCard({
   renameSaving: boolean;
 }) {
   const updatedAt = project.lastOpenedAt || project.updatedAt || project.createdAt;
-  const editHref = `/video-editor?ui=v2&projectId=${encodeURIComponent(project.id)}`;
+  // In the new look a finished clip has its own page.
+  const editHref = newLook && project.status === "post" ? clipHref(project.id) : `/video-editor?ui=v2&projectId=${encodeURIComponent(project.id)}`;
   const router = useRouter();
   const [renaming, setRenaming] = useState(false);
   const noun = projectNoun(project.status);
@@ -717,10 +722,11 @@ function ProjectCard({
 
 /* ── Video Card ── */
 function VideoCard({
-  video, daysLeft, onPreview, onDelete, deleteConfirm, onDeleteConfirm, onDeleteCancel,
+  video, newLook, daysLeft, onPreview, onDelete, deleteConfirm, onDeleteConfirm, onDeleteCancel,
   onRename, renameSaving,
 }: {
   video: VideoItem;
+  newLook: boolean;
   daysLeft: number | null;
   onPreview: () => void;
   onDelete: () => void;
@@ -750,12 +756,16 @@ function VideoCard({
   const showThumb = !!video.thumbnail && !thumbFailed;
 
   const canPreview = isReady && !!previewSrc;
+  const router = useRouter();
+  // In the new look a press on a finished clip with a project opens the clip's page, with or without its file.
+  const clipPage = newLook && isReady && video.project ? clipHref(video.project.id) : null;
+  const press = clipPage ? () => router.push(clipPage) : canPreview ? onPreview : null;
   return (
     <div
-      role={canPreview ? "button" : undefined}
-      tabIndex={canPreview ? 0 : undefined}
-      onClick={canPreview && !renaming ? onPreview : undefined}
-      onKeyDown={canPreview && !renaming ? (e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPreview(); } }) : undefined}
+      role={press ? "button" : undefined}
+      tabIndex={press ? 0 : undefined}
+      onClick={press && !renaming ? press : undefined}
+      onKeyDown={press && !renaming ? (e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); press(); } }) : undefined}
       className="group relative aspect-3/4 cursor-pointer overflow-hidden rounded-2xl transition-all hover:scale-[1.02] hover:shadow-xl"
       style={{ background: "var(--ui-card-bg-2)", border: "1px solid var(--ui-card-border)" }}
     >
@@ -861,7 +871,7 @@ function VideoCard({
       {/* Desktop hover actions (pointer devices only). On touch the centred overlay caught the first tap and
           fired the Download anchor (#328) — phones get the bottom action row instead. */}
       <div className={cn("absolute inset-0 hidden items-center justify-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity md:flex", renaming && "pointer-events-none")}
-        style={{ background: "rgba(0,0,0,0.5)" }} onClick={e => e.stopPropagation()}>
+        style={{ background: "rgba(0,0,0,0.5)" }} onClick={e => { e.stopPropagation(); if (clipPage && e.target === e.currentTarget) router.push(clipPage); }}>
         {isReady && previewSrc && (
           <>
             <button onClick={onPreview}

@@ -12,7 +12,7 @@ import { ProductUpdateBanner } from "./product-update-banner";
 import { PosterHeader } from "./poster/poster-header";
 import { FirstClipConvertPrompt } from "@/components/convert/first-clip-convert-prompt";
 import { cn } from "@/lib/utils";
-import { isRedrawnPage, LOOK_BEFORE_PAINT_SCRIPT, lookForPath } from "@/lib/studio-look";
+import { isCreamPage, isRedrawnPage, LOOK_BEFORE_PAINT_SCRIPT, lookForPath } from "@/lib/studio-look";
 import { useStudioLook, useStudioLookSettled } from "@/lib/use-studio-look";
 
 interface DashboardLayoutProps {
@@ -39,7 +39,7 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
   // The two looks share ONE tree below: only the frame parts swap in place. A page
   // must never remount (and lose work or refetch) because the look changed.
   const isPoster = lookForPath(useStudioLook(), pathname) === "poster";
-  // Create and the waiting page carry no promotion and no product news. The past-due strip stays.
+  // The redrawn pages carry no promotion and no product news. The past-due strip stays.
   const redrawn = isPoster && isRedrawnPage(pathname);
   // On a browser's first visit the look is not known yet: no news strip that goes away again.
   const newsHeld = !useStudioLookSettled() && isRedrawnPage(pathname);
@@ -75,7 +75,7 @@ export function DashboardLayout({ children, noPadding }: DashboardLayoutProps) {
       </div>
     </div>
   ) : (
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
+    <div className="flex h-screen flex-col overflow-hidden bg-background" data-on-cream={isPoster && isCreamPage(pathname) ? "" : undefined}>
       {isPoster ? <PosterHeader /> : <TopNav onMenuClick={() => setMobileMenuOpen(true)} />}
       <PastDueBanner />
       {!redrawn && <TrialBanner />}
