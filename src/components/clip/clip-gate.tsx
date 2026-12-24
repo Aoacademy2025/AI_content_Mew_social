@@ -15,7 +15,7 @@ import { clipEditHref, clipHref } from "./clip-href";
 
 // Loaded for the new look only: the old look downloads none of their code or styles.
 const ClipOpening = lazy(() => import("./clip-page").then((page) => ({ default: page.ClipOpening })));
-const EditOpening = lazy(() => import("./edit-page").then((page) => ({ default: page.EditOpening })));
+const EditClip = lazy(() => import("./edit-clip").then((page) => ({ default: page.EditClip })));
 
 /** The editor waits no longer than this for an answer about the clip. */
 const SLOW_MS = 3_000;
@@ -179,9 +179,12 @@ function ClipRoute({ projectId, page }: { projectId: string; page: ClipPageName 
       leaving.abort();
     };
   }, [projectId, router]);
-  // Until the pages have their session (tasks 15a and 15b), these are their frames.
-  const Opening = page === "edit" ? EditOpening : ClipOpening;
-  return <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}><Opening /></Suspense>;
+  // Until the finished-clip page has its session (task 15a), it is its frame.
+  return (
+    <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}>
+      {page === "edit" ? <EditClip projectId={projectId} /> : <ClipOpening />}
+    </Suspense>
+  );
 }
 
 export function ClipGate({ projectId, page }: { projectId: string; page: ClipPageName }) {
