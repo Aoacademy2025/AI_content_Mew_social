@@ -1341,6 +1341,7 @@ function mountAttemptJobHook(
   fetchImpl: (url: string, init?: Record<string, unknown>) => Promise<unknown>,
   storedJobId: string | null = null,
   moduleOverrides: Record<string, unknown> = {},
+  dispatched: Event[] = [],
 ): HookRunner<JobHook> {
   const evaluatedModule = { exports: {} as Record<string, unknown> };
   const fakeReact: Record<string, unknown> = {};
@@ -1417,7 +1418,7 @@ function mountAttemptJobHook(
       },
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
-      dispatchEvent: () => true,
+      dispatchEvent: (event: Event) => { dispatched.push(event); return true; },
     },
     browserDocumentMock(),
     () => ({}) as unknown,
@@ -1521,6 +1522,28 @@ async function queuedPollSurfacesPosition(source: string): Promise<void> {
     runner.current.job.queuePosition,
     4,
     "a queued API response surfaces its 1-based queue position through the Editor V2 job state",
+  );
+  runner.unmount();
+}
+
+/** `watchForFinishedClip` counts the clip as opened, and needs to know which one it is. */
+async function finishedJobSaysWhichClip(source: string): Promise<void> {
+  const project = makeJobRuntimeProject("create");
+  project.activeJobId = "finished-job";
+  const dispatched: Event[] = [];
+  const runner = mountAttemptJobHook(source, project, async () => ({
+    ok: true,
+    status: 200,
+    async json() {
+      return { id: "finished-job", projectId: project.projectId, type: "create", status: "done", currentStep: null, progress: 100, errorMessage: null, output: null };
+    },
+  }), null, {}, dispatched);
+  for (let index = 0; index < 8; index += 1) await Promise.resolve();
+  runner.flush();
+  assert.deepEqual(
+    dispatched.map((event) => [event.type, (event as CustomEvent).detail]),
+    [["hero-first-clip-completed", { jobId: "finished-job", projectId: project.projectId, type: "create" }]],
+    "a clip that finishes while its editor is open says which clip it is",
   );
   runner.unmount();
 }
@@ -3417,6 +3440,7 @@ async function narrationReviewRequiresDeliberateConfirmedSubmit(): Promise<void>
 export async function verifyProjectJobRuntimeGate(): Promise<void> {
   await narrationReviewRequiresDeliberateConfirmedSubmit();
   await queuedPollSurfacesPosition(jobSource);
+  await finishedJobSaysWhichClip(jobSource);
   await failedExportReturnsToLatestAdoptedBrollPreview(jobSource);
   await sameTickConflictBlocksSubmitAndExport(jobSource);
   await archiveCompletionOwnsDeterministicTransition();
@@ -3442,6 +3466,17 @@ export async function verifyProjectJobGateMutationSensitivity(): Promise<void> {
     () => queuedPollSurfacesPosition(dropsQueuePosition),
     /a queued API response surfaces its 1-based queue position/,
     "runtime harness rejects a job state that drops the server queue position",
+  );
+
+  const saysNoClip = jobSource.replace(
+    ", { detail: { jobId: d.id, projectId: d.projectId, type: d.type } })",
+    ")",
+  );
+  assert.notEqual(saysNoClip, jobSource, "finished-event mutant applied");
+  await assert.rejects(
+    () => finishedJobSaysWhichClip(saysNoClip),
+    /says which clip it is/,
+    "runtime harness rejects a finished event that does not name its clip",
   );
 
   const missingGuards = jobSource.replaceAll(

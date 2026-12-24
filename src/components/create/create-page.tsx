@@ -44,6 +44,7 @@ import { Sheet } from "./sheet";
 import { SoundButton, stopSound } from "./sound";
 import { ANSWER_WAIT_MS, newAttempt, readAccount, startClip, startedClip, type Attempt, type StartResult } from "./start-clip";
 import { clipOpened, tellStarted } from "./started-toast";
+import { clipStarted } from "@/lib/use-active-clips";
 import { Box, TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 import { geminiLabel, voiceSample, VoiceSheet } from "./voice-sheet";
@@ -188,6 +189,7 @@ export default function CreatePage() {
       if (clip.request) forgetInputs(owner.current, clip.request);
       keepAttempt(owner.current, null, { id: pageId, living: alive.current });
     }
+    clipStarted();
     if (!alive.current) {
       const [account, spent] = [owner.current, attempt.current?.id];
       return tellStarted(clip, router, () => {
@@ -457,6 +459,10 @@ export default function CreatePage() {
 
   function press() {
     if (line.press === "create") return startOrAsk(inputs);
+    if (line.press === "write" || line.press === "plans") {
+      const reason = line.press === "write" ? "no_script" : data?.state === "quota" ? "quota" : "tile_locked";
+      trackEvent("editor_create_refused", { properties: { reason } });
+    }
     if (line.press === "plans") return router.push(data?.state === "quota" ? QUOTA_PRICING_HREF : "/pricing");
     if (line.press === "write") {
       setPressedEmpty(true);

@@ -106,7 +106,7 @@ export function readAccount(now: boolean): Promise<MeData | null> {
 type Answer = { status: number; ok: boolean; body: unknown };
 
 /** null = no answer: the net was cut, or it took too long. */
-async function post(path: string, body: string, waitMs: number): Promise<Answer | null> {
+export async function post(path: string, body: string, waitMs: number): Promise<Answer | null> {
   try {
     const response = await authenticatedFetch(path, {
       method: "POST",
@@ -126,7 +126,7 @@ function text(body: unknown, field: string): string | null {
 }
 
 /** Only words made for the person get through. */
-function refusalOf(answer: Answer | null): CreateRefusal {
+export function refusalOf(answer: Answer | null): CreateRefusal {
   if (!answer) return {};
   return {
     error: apiErrorCode(answer.body) ?? undefined,
@@ -157,7 +157,7 @@ export async function startedClip(attempt: Attempt): Promise<StartResult | null>
   return answer?.ok ? clipOf(answer, attempt) : null;
 }
 
-function picturesOfDraft(draft: Record<string, unknown>, isAdmin: boolean): CreatePictures {
+export function picturesOfDraft(draft: Record<string, unknown>, isAdmin: boolean): CreatePictures {
   if (draft.motionThemeId) return CREATE_PICTURES.drawn;
   if (draft.brollSource === "kie-image") return CREATE_PICTURES.ai;
   if (draft.brollSource !== "automix") return CREATE_PICTURES.stock;

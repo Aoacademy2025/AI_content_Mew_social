@@ -25,6 +25,8 @@ import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
 import * as styleCommunityContractModule from "../src/lib/style-community-contract";
 import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
 import * as createJobBodyModule from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
+import * as firstClipEventsModule from "../src/lib/first-clip-convert-events";
+import { LOOK_AVAILABLE_KEY, readStudioLook } from "../src/lib/studio-look";
 import {
   createEditorProjectSaveQueue,
   type EditorProjectSaveInput,
@@ -496,13 +498,26 @@ function compileHook(source: string): string {
   }).outputText;
 }
 let activeCompiledHook = compileHook(hookSource);
+// The real module on the harness's own window, clock and requests.
+const compiledOpenedClips = ts.transpileModule(readFileSync("src/lib/opened-clips.ts", "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
 
 function createHarness(options: HarnessOptions = {}) {
   const storage = options.storage ?? new MemoryStorage();
   const clock = new FakeClock();
   const fetchMock = new FetchMock(options.server);
   const queue = new QueueMock(clock);
-  const windowMock = { localStorage: storage, location: { search: options.search ?? "" } };
+  const events = new EventTarget();
+  const windowMock = {
+    localStorage: storage,
+    location: { search: options.search ?? "" },
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    dispatchEvent: events.dispatchEvent.bind(events),
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+  };
   let runner!: HookRunner<ProjectHook>;
   const module = { exports: {} as Record<string, unknown> };
   const fakeReact: Record<string, unknown> = {};
@@ -592,6 +607,13 @@ function createHarness(options: HarnessOptions = {}) {
     }
     if (specifier === "@/lib/style-community-contract") return styleCommunityContractModule;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
+    if (specifier === "@/lib/first-clip-convert-events") return firstClipEventsModule;
+    if (specifier === "@/lib/use-studio-look") return { currentStudioLook: () => readStudioLook(storage) };
+    if (specifier === "@/lib/opened-clips") {
+      const openedClips = { exports: {} };
+      new Function("require", "module", "exports", "window", compiledOpenedClips)(requireMock, openedClips, openedClips.exports, windowMock);
+      return openedClips.exports;
+    }
     throw new Error(`unhandled hook import: ${specifier}`);
   };
   const factory = new Function(
@@ -618,7 +640,7 @@ function createHarness(options: HarnessOptions = {}) {
   );
   const useV2Project = module.exports.useV2Project as () => ProjectHook;
   runner = new HookRunner(useV2Project);
-  return { runner, storage, fetchMock, queue, clock };
+  return { runner, storage, fetchMock, queue, clock, windowMock };
 }
 
 async function settle(runner: HookRunner<ProjectHook>, turns = 16): Promise<void> {
@@ -3114,6 +3136,87 @@ async function resetProjectClearsCreateTile(): Promise<void> {
   harness.runner.unmount();
 }
 
+/** Redesign step 3: a clip that is finished while its project is open here has been seen. The new look only. */
+async function finishedClipCountsAsOpened(): Promise<void> {
+  const projectId = "finished-here";
+  const finish = (harness: ReturnType<typeof createHarness>, detail: JsonRecord) =>
+    harness.windowMock.dispatchEvent(new CustomEvent("hero-first-clip-completed", { detail }));
+  const clip = { jobId: "clip-1", projectId, type: "create" };
+  const touches = (harness: ReturnType<typeof createHarness>) =>
+    patchBodies(harness.fetchMock).filter((body) => !Object.hasOwn(body, "draft"));
+  const open = async (newLook: boolean) => {
+    const server = new SharedEditorServer();
+    server.setProject(projectId, 4, { script: "as it was" });
+    const storage = new MemoryStorage();
+    if (newLook) storage.setItem(LOOK_AVAILABLE_KEY, "1");
+    const harness = createHarness({ search: `?projectId=${projectId}`, server, storage });
+    harness.runner.mount();
+    await settle(harness.runner);
+    return harness;
+  };
+
+  const old = await open(false);
+  finish(old, clip);
+  old.clock.advance(60_000);
+  await settle(old.runner);
+  assert.deepEqual(patchBodies(old.fetchMock), [], "the old look sends nothing more than before");
+  assert.equal(old.storage.getItem("studio-opened-clips"), null, "and keeps nothing");
+  old.runner.unmount();
+
+  const harness = await open(true);
+  harness.fetchMock.enqueue("PATCH", editorUrl(projectId), response(200, {}));
+  finish(harness, clip);
+  finish(harness, clip);
+  finish(harness, { ...clip, jobId: "export-1", type: "export" });
+  finish(harness, { ...clip, jobId: "clip-2", projectId: "another-project" });
+  harness.clock.advance(5_999);
+  await settle(harness.runner);
+  assert.deepEqual(patchBodies(harness.fetchMock), [], "not before the finishing job has written the same field");
+  harness.clock.advance(1);
+  await settle(harness.runner);
+  assert.deepEqual(touches(harness), [{ touchLastOpened: true }], "once, and it carries no draft and no revision");
+  finish(harness, clip);
+  harness.clock.advance(60_000);
+  await settle(harness.runner);
+  assert.equal(touches(harness).length, 1, "told again about the same clip: nothing more");
+  harness.runner.unmount();
+
+  // Beside a save that is on its way: it waits for the end of that save, and is not sent at all once the person left.
+  for (const leaves of [false, true]) {
+    const saving = await open(true);
+    const answer = deferred<ResponseLike>();
+    saving.fetchMock.enqueue("PATCH", editorUrl(projectId), answer.promise);
+    saving.fetchMock.enqueue("PATCH", editorUrl(projectId), response(200, {}));
+    finish(saving, clip);
+    saving.clock.advance(4_900);
+    saving.runner.current.setScript("an edit");
+    saving.runner.flush();
+    saving.clock.advance(1_000);
+    await settle(saving.runner);
+    assert.equal(patchBodies(saving.fetchMock).length, 1, "the save is on its way");
+    saving.clock.advance(3_000);
+    await settle(saving.runner);
+    assert.deepEqual(touches(saving), [], "it waits for the save");
+    if (leaves) saving.runner.unmount();
+    const [{ draft, draftRevision }] = patchBodies(saving.fetchMock);
+    answer.resolve(response(200, { project: project(projectId, draftRevision as number, draft as JsonRecord) }));
+    await settle(saving.runner);
+    assert.deepEqual(touches(saving), leaves ? [] : [{ touchLastOpened: true }]);
+    assert.equal(patchBodies(saving.fetchMock).length, leaves ? 1 : 2, "and it brings on no other save");
+    saving.runner.unmount();
+  }
+
+  // Left before the 6 seconds are over.
+  const left = await open(true);
+  finish(left, clip);
+  left.clock.advance(3_000);
+  left.runner.unmount();
+  left.clock.advance(60_000);
+  await settle(left.runner);
+  assert.deepEqual(patchBodies(left.fetchMock), [], "left at once: nothing is sent");
+  assert.equal(left.storage.getItem("studio-opened-clips"), '["clip-1"]', "but this browser knows that the clip was seen");
+}
+
 export async function verifyRuntimeHookContract(): Promise<void> {
   activeCompiledHook = compileHook(hookSource);
   const cases: Array<[string, () => Promise<void>]> = [
@@ -3123,6 +3226,7 @@ export async function verifyRuntimeHookContract(): Promise<void> {
     ["create-tile-survives-editing-and-drops-unknown", createTileSurvivesEditingAndDropsUnknownTiles],
     ["retried-save-keeps-create-tile", retriedSaveKeepsCreateTile],
     ["reset-project-clears-create-tile", resetProjectClearsCreateTile],
+    ["finished-clip-counts-as-opened", finishedClipCountsAsOpened],
     ["two-independent-clients", twoIndependentClientsCannotOverwrite],
     ["same-tick-conflict-mutation-gate", conflictBlocksSettersBeforeRecoveryRerender],
     ["timeout-committed", timeoutCommittedIsAcknowledgedByFingerprint],

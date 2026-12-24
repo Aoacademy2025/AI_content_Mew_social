@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/nextjs";
 
+import { announceLeaving } from "@/lib/leaving";
 import {
   beforeSendSentryEvent,
   beforeSendSentryTransaction,
@@ -42,4 +43,7 @@ Sentry.init({
   beforeBreadcrumb: beforeSentryBreadcrumb,
 });
 
-export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
+export function onRouterTransitionStart(...change: Parameters<typeof Sentry.captureRouterTransitionStart>) {
+  announceLeaving(change[0]);
+  Sentry.captureRouterTransitionStart(...change);
+}

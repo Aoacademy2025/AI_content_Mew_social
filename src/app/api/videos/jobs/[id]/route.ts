@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { prisma } from "@/lib/prisma";
-import { parseVideoJobOutput, toPublicVideoJobStatus } from "@/lib/mcp/video-job";
+import { deriveSettlementFields, parseVideoJobOutput, toPublicVideoJobStatus } from "@/lib/mcp/video-job";
 import { resolveProjectMediaState } from "@/lib/media-retention";
 import { parseProjectVisualContext } from "@/lib/project-look.server";
 import { resolveSceneRerollCapability } from "@/lib/scene-reroll-capability";
@@ -38,6 +38,10 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         idempotencyKey: true,
         idempotencyFingerprint: true,
         createdAt: true,
+        startedAt: true,
+        finishedAt: true,
+        reservationRefundPending: true,
+        fundingState: true,
         videoId: true,
         outputJson: true,
         mediaExpiresAt: true,
@@ -71,6 +75,11 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
         })
       : null;
 
+    // What the waiting page may say about the minutes of a clip that will not be finished.
+    const settlement = job.status === "failed" || job.status === "canceled"
+      ? { finishedAt: job.finishedAt?.toISOString() ?? null, ...await deriveSettlementFields([{ ...job, userId: user.id }], [job.id]) }
+      : null;
+
     return NextResponse.json({
       id: job.id,
       projectId: job.projectId,
@@ -91,7 +100,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       idempotencyKey: job.idempotencyKey,
       idempotencyFingerprint: job.idempotencyFingerprint,
       createdAt: job.createdAt.toISOString(),
+      startedAt: job.startedAt?.toISOString() ?? null,
       queuePosition,
+      ...(settlement ?? {}),
       ...(failedExportRecovery ? { failedExportRecovery } : {}),
       ...(job.status === "done" ? { output, mediaState } : {}),
     });

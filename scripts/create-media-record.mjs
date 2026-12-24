@@ -56,7 +56,16 @@ export async function saveRecord(file, id, record) {
     const records = { ...readRecords(file), [id]: record };
     const sorted = Object.fromEntries(Object.keys(records).sort().map((key) => [key, records[key]]));
     writeFileSync(`${file}.new`, `${JSON.stringify(sorted, null, 2)}\n`);
-    renameSync(`${file}.new`, file); // a reader sees the old file or the new one, never half
+    // A reader sees the old file or the new one, never half. Windows says no while somebody reads the old one.
+    for (let tries = 0; ; tries += 1) {
+      try {
+        renameSync(`${file}.new`, file);
+        break;
+      } catch (error) {
+        if (!["EPERM", "EACCES", "EBUSY"].includes(error.code) || tries >= 40) throw error;
+        await wait(50);
+      }
+    }
   } finally {
     rmSync(lock, { force: true });
   }

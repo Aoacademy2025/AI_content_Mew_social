@@ -25,6 +25,7 @@ import type { BrollRegionPreference, BrollVisualStyle } from "@/lib/broll-prefer
 import type { ProjectStylePack } from "./project-style-pack";
 import type { ProjectMediaState } from "@/lib/media-retention";
 import { editorProjectSaveQueue } from "@/lib/editor-project-save-queue";
+import { watchForFinishedClip } from "@/lib/opened-clips";
 import { resolveLogoEntitlement, type LogoEntitlementState } from "@/lib/logo-entitlement";
 import {
   createEditorProjectAutosaveCandidate,
@@ -623,6 +624,11 @@ export function useV2Project() {
     setAppliedStyleVersion(null);
     setAppliedStyleSnapshot(null);
   }, [projectId]);
+  // The new look only: a finished clip that is open here counts as seen, on every device.
+  useEffect(() => {
+    if (!projectReady || !projectId) return;
+    return watchForFinishedClip(projectId, () => editorProjectSaveQueue.whenIdle(projectId));
+  }, [projectId, projectReady]);
   const [latestVideoId, setLatestVideoId] = useState<string | null>(null);
   const [previewMediaState, setPreviewMediaState] = useState<ProjectMediaState | null>(null);
 

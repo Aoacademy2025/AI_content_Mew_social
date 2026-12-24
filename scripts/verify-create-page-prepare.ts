@@ -95,8 +95,16 @@ async function main() {
     const request = requestOf(tileId, { script, ...(Object.keys(adjust).length ? { adjust } : {}), ...more });
     const project = await prepared(user, request);
     const body = jobBody(user, request.attemptId, project, shown.receipt.estMinutes, page.aiImages.paidBy === "credits");
+    // Look, subtitles, voice and words: what starting the clip must leave as the example made it.
+    const ofTheExample = async () => {
+      const row = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
+      return [row.appliedStyleSlug, row.projectLookJson, row.draftJson, row.brandProfileRevisionId];
+    };
+    const before = await ofTheExample();
+    if (tileId in CREATE_EXAMPLES) assert.equal(before[0], CREATE_EXAMPLES[tileId as keyof typeof CREATE_EXAMPLES].styleSlug, `${tileId}: its own style`);
     const answer = await postJob(user, body);
     assert.equal(answer.status, 200, `${tileId}: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual(await ofTheExample(), before, `${tileId}: the project keeps the look, subtitles and voice of its example`);
     const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: answer.body.jobId } });
     const input = JSON.parse(job.inputJson) as Record<string, unknown>;
     return { page, tile, shown, project, body, job, input };

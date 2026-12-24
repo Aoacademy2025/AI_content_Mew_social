@@ -411,6 +411,7 @@ function createHarness(options: {
     if (specifier === "@/lib/client-request-cache") return { fetchClientJson: async () => ({ ok: true, status: 200, data: null }) };
     if (specifier === "@/lib/authenticated-fetch") return { authenticatedFetch: fetchMock.fetch };
     if (specifier === "../_hooks/useOmniVoiceAvailability") return { useOmniVoiceAvailability: () => false };
+    if (specifier === "@/lib/opened-clips") return { watchForFinishedClip: () => () => {} };
     if (specifier === "@/lib/style-community-contract") return styleCommunityContractModule;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled hook import: ${specifier}`);

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useClerk } from "@clerk/nextjs";
 import * as Menu from "@radix-ui/react-dropdown-menu";
+import { forgetStarted } from "@/components/create/started-toast";
 import { SupportModal } from "@/components/ui/support-modal";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,10 @@ import { trackEvent } from "@/lib/client-telemetry";
 import { isRedrawnPage } from "@/lib/studio-look";
 import { chooseStudioLook } from "@/lib/use-studio-look";
 import { fetchMe, type MeData } from "@/lib/use-me";
+import { slipFor, useActiveClips } from "@/lib/use-active-clips";
+import { ClipLamp } from "./clip-lamp";
+import { ClipSlip } from "./clip-slip";
+import { useTabTitle } from "./use-tab-title";
 import { anuphan } from "./poster-font";
 import { PosterIcon } from "./poster-icon";
 import {
@@ -87,6 +92,13 @@ export function PosterHeader() {
   const strip = present && !redrawn ? pagesInSection(present, access) : [];
   const allowance = allowanceText(me);
 
+  // The waiting page says itself how its clip is doing, also in the title of the tab.
+  const waitsFor = /^\/making\/([^/]+)/.exec(pathname)?.[1];
+  const clips = useActiveClips();
+  const making = clips.making.length > 0;
+  const slip = slipFor(clips, waitsFor ? decodeURIComponent(waitsFor) : null);
+  useTabTitle(waitsFor ? null : slip?.kind === "ready" ? "คลิปเสร็จแล้ว" : making ? "กำลังทำคลิป" : null);
+
   // On a phone the row scrolls sideways: bring the present page into view.
   // Again when the words get wider: the font arrives, or a "new" tag appears.
   useEffect(() => {
@@ -116,6 +128,7 @@ export function PosterHeader() {
               >
                 <PosterIcon name={section.id} />
                 <span>{section.title}</span>
+                {section.id === "clips" && making && <ClipLamp />}
               </Link>
             );
           })}
@@ -155,7 +168,7 @@ export function PosterHeader() {
               </Menu.Item>
               <Menu.Separator className="pk-menu-rule" />
               <Menu.Item onSelect={() => chooseStudioLook("classic")}>กลับไปหน้าตาเดิม</Menu.Item>
-              <Menu.Item onSelect={() => { void signOut({ redirectUrl: "/login" }); }}>ออกจากระบบ</Menu.Item>
+              <Menu.Item onSelect={() => { forgetStarted(); void signOut({ redirectUrl: "/login" }); }}>ออกจากระบบ</Menu.Item>
             </Menu.Content>
           </Menu.Portal>
         </Menu.Root>
@@ -177,6 +190,7 @@ export function PosterHeader() {
           ))}
         </nav>
       )}
+      <ClipSlip slip={slip} />
     </header>
     <SupportModal open={supportOpen} onClose={() => setSupportOpen(false)} />
     </>

@@ -1,6 +1,6 @@
 /**
  * The Create page in a real browser, from fixed answers: every state, every window size, the press and its two
- * dangers (one clip however often it is pressed), and nothing of it for a person on the old look.
+ * dangers (one clip however often it is pressed), the waiting page it opens, and nothing of it for a person on the old look.
  * Run: npm run verify:create-browser   (CREATE_SHOTS=<dir> says where the pictures of the states go, CREATE_ONLY=<words>
  * runs some of the checks, CREATE_SLOW=<times> slows the browser down)
  *
@@ -29,6 +29,7 @@ import {
 } from "../src/lib/create-page";
 import { aiAudioCeilingRefusal } from "../src/lib/render-plan-preflight";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
+import { eventReader, MARKER } from "./studio-events.mts";
 
 const shots = process.env.CREATE_SHOTS || path.join(tmpdir(), "create-page-shots");
 mkdirSync(shots, { recursive: true });
@@ -46,8 +47,12 @@ import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import DashboardPage from "./src/app/(dashboard)/dashboard/page";
 import ClassicDashboard from "./src/components/dashboard/classic-dashboard";
+import { MakingGate } from "./src/components/making/making-gate";
 function Body() {
-  return usePathname() === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
+  const path = usePathname();
+  const clip = /^\\/making\\/([^/]+)$/.exec(path);
+  if (clip) return <MakingGate jobId={decodeURIComponent(clip[1])} />;
+  return path === "/dashboard" ? <DashboardPage /> : <p id="elsewhere">another page</p>;
 }
 const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;
 window.__classicOnly = () => renderToString(<><DashboardLayout><ClassicDashboard /></DashboardLayout>${toaster}</>);`, {
@@ -147,6 +152,7 @@ type World = {
   onTheWay: (() => void)[];
 };
 const worlds = new Map<string, World>();
+const counted = eventReader();
 const PATHS = ["/dashboard"];
 let ssr: Record<string, string> = {};
 let classicOnly = "";
@@ -209,6 +215,8 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     if (plan === "hold") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
     return { body: WRITTEN };
   }
+  // The lamp in the top bar asks this on every page. What it does is checked in verify-studio-look-browser.
+  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: [], failed: [] } };
   if (pathname === "/api/videos/jobs") {
     const plan = world.jobs.shift() ?? "accept";
     if (plan === "late") {
@@ -221,6 +229,18 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     const result = startJob(world, raw);
     if (plan === "accept and hold the answer") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
     return plan === "accept and cut" ? "cut" : result;
+  }
+  // The waiting page asks for the clip that was started, and for its project.
+  const asked = /^\/api\/videos\/jobs\/([^/]+)$/.exec(pathname)?.[1];
+  if (asked) {
+    const job = [...world.started.values()].find((entry) => entry.id === asked);
+    if (!job) return { status: 404, body: { error: "not_found" } };
+    return { body: { id: asked, type: "create", status: "queued", currentStep: null, createdAt: new Date().toISOString(), startedAt: null, projectId: (JSON.parse(job.body) as Body).projectId } };
+  }
+  const project = /^\/api\/editor-projects\/([^/]+)$/.exec(pathname)?.[1];
+  if (project) {
+    const job = [...world.started.values()].find((entry) => (JSON.parse(entry.body) as Body).projectId === project);
+    return { body: { project: { id: project, draft: { mode: "script", script: world.projects.get(project), createTile: "unboxing" }, draftRevision: 1, activeJobId: job?.id ?? null, hasPersistedVisualPin: false } } };
   }
   if (pathname === "/api/updates") return { body: { currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null } };
   if (pathname === "/api/convert/first-clip") return { body: { show: false } };
@@ -244,6 +264,10 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   const raw = Buffer.concat(chunks).toString("utf8");
+  if (pathname === "/api/telemetry") {
+    counted.keep(raw);
+    return send("application/json", "{}");
+  }
   if (world && pathname.startsWith("/api/")) world.log.push({ method: req.method ?? "GET", path: pathname, body: raw ? JSON.parse(raw) as Body : null });
   // A track of the library: the sound of a voice sample stands in for it.
   if (/^\/api\/music\/[^/]+\.mp3$/.test(pathname)) return send("audio/mpeg", readFileSync("public/create/voices/Aoede.mp3"));
@@ -453,6 +477,13 @@ function oneClip(world: World): Body {
 }
 const events = (page: Page, name?: string) => page.evaluate((wanted) => ((window as unknown as { __events?: [string, Body][] }).__events ?? [])
   .filter(([event]) => !wanted || event === wanted), name ?? null);
+/** The page where the one clip that was started can be waited for. `projectId`: and it is the clip of this project. */
+function itsPage(world: World, projectId?: string): string {
+  assert.equal(world.started.size, 1);
+  const [job] = world.started.values();
+  if (projectId) assert.equal((JSON.parse(job.body) as Body).projectId, projectId);
+  return `/making/${job.id}`;
+}
 const elsewhere = (page: Page) => page.waitForFunction(() => location.pathname !== "/dashboard" && location.pathname + location.search)
   .then((handle) => handle.jsonValue(), async (error) => { throw new Error(`still here: "${await cost(page)}"`, { cause: error }); });
 
@@ -655,8 +686,11 @@ state("pressed", { jobs: ["hold"] }, { button: "กำลังสร้าง",
 }, async (page, world) => {
   await press(page);
   world.onTheWay.pop()!();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world));
   assert.equal(posts(world, "/api/videos/jobs").length, 1, "a second press while it is busy does nothing");
+  oneClip(world);
+  await page.waitForFunction(() => document.querySelector("h1")?.getAttribute("aria-label") === "อยู่ในคิวแล้ว ไปพักได้เลย", { timeout: 20_000 });
+  assert.equal(await page.evaluate(() => (window as unknown as { __oldPageSeen: boolean }).__oldPageSeen), false, "nothing else is seen on the way");
 });
 state("grant-ends", { me: { ...person, expiringGrant: { plan: "PRO", daysLeft: 3, expiresAt: inDays(3) } } }, twelve, async (page) => {
   await page.waitForSelector(".cr-grant");
@@ -718,15 +752,29 @@ const doubleClick = (page: Page) => page.evaluate(() => new Promise<number>((res
   node.click();
 }));
 
-const PRESS = "a press: at once, one clip, only what was shown, and nothing before it";
-check(PRESS, async () => {
+/** The same on a page that has nothing but a button which changes its words: what the computer itself needs. The quickest
+ *  of five, because one that was held up by chance would make room for a slow page. */
+async function barePress(page: Page) {
+  const times: number[] = [];
+  while (times.length < 5) {
+    await page.evaluate(() => {
+      document.body.innerHTML = '<div class="cr-go"><button class="pk-go">สร้างคลิป</button></div>';
+      const node = document.querySelector("button")!;
+      node.onclick = () => { node.textContent = "กำลังสร้าง"; };
+    });
+    times.push(await doubleClick(page));
+  }
+  return Math.min(...times);
+}
+
+check("a press: at once, one clip, only what was shown, and nothing before it", async () => {
   const { page, world, close } = await open();
   await ready(page);
   await wait(600);
   assert.equal(world.log.filter((entry) => entry.method !== "GET").length, 0, "nothing is written before a press");
   assert.equal(world.log.filter((entry) => entry.path === "/api/create-page").length, 1, "the page is mounted once");
-  const times = [await doubleClick(page)];
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  await doubleClick(page);
+  assert.equal(await elsewhere(page), itsPage(world));
   const [prepared] = posts(world, "/api/create-page/prepare");
   const { attemptId, ...request } = prepared.body!;
   assert.deepEqual(request, { target: "job", tileId: "unboxing", script: CREATE_EXAMPLES.unboxing.script, scriptFromAi: false, adjust: {}, telemetrySession: "session-1" });
@@ -735,21 +783,53 @@ check(PRESS, async () => {
   assert.equal(job.body!.confirmedMeteredMinutes, 1);
   assert.equal(job.body!.projectId, "project-1");
   assert.equal(world.charges, 1);
+  await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "making_viewed"));
   assert.deepEqual(await events(page), [
     ["create_page_viewed", { state: "ready", tiles: "with_ai_images", lastClip: false }],
     ["editor_create_pressed", { tile: "unboxing", aiImages: false, asksCredits: false }],
+    ["making_viewed", { state: "queue", step: 0 }],
   ]);
   await close();
-  // A computer that was busy for a moment may try again on a new page; a page that is slow is slow each time.
+});
+
+check("a press: the lamp in the menu is asked for at once", async () => {
+  const { page, world, close } = await open();
+  await ready(page);
+  const where = "/api/videos/jobs/active";
+  await until(() => asks(world, where) === 1);
+  await press(page);
+  await elsewhere(page);
+  const started = Date.now();
+  // Nothing is being made as far as the menu knows, so nothing else makes it ask again so soon.
+  await until(() => asks(world, where) === 2);
+  assert.ok(Date.now() - started < 5_000, `${Date.now() - started} ms after the clip started`);
+  await close();
+});
+
+const WATCH = "a press: the button has its new words within 100 ms";
+check(WATCH, async () => {
+  const context = await browser.createBrowserContext();
+  const empty = await context.newPage();
+  await empty.evaluateOnNewDocument("globalThis.__name = (fn) => fn");
+  if (slow > 1) await empty.emulateCPUThrottling(slow);
+  await empty.goto(`${base}/blank`, { waitUntil: "load" });
   const most = 100 * slow;
-  while (times[times.length - 1] >= most && times.length < 3) {
-    const again = await open();
-    await ready(again.page);
+  const end = Date.now() + 45_000;
+  const own: number[] = [];
+  let computer = Infinity;
+  // Again on a new page until the computer is quiet enough to tell. A page that is slow is slow each time.
+  do {
+    const { page, close } = await open();
+    await ready(page);
     await wait(600);
-    times.push(await doubleClick(again.page));
-    await again.close();
-  }
-  assert.ok(times[times.length - 1] < most, `the button changed after ${times.map(Math.round).join(", ")} ms`);
+    computer = Math.min(computer, await barePress(empty));
+    own.push(await doubleClick(page));
+    await close();
+  } while (Math.min(...own) - computer >= most && (Date.now() < end || own.length < 3));
+  await context.close();
+  const times = `${own.map(Math.round).join(", ")} ms, of which ${Math.round(computer)} are the computer's`;
+  assert.ok(Math.min(...own) - computer < most, `the button changed after ${times}`);
+  console.log(`      the button changed after ${times}`);
 });
 
 check("one clip: the net is cut after the job was accepted, then pressed again", async () => {
@@ -759,7 +839,7 @@ check("one clip: the net is cut after the job was accepted, then pressed again",
   await says(page, "ยังเริ่มไม่ได้");
   assert.equal(world.charges, 1, "the server did accept it");
   await press(page);
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world));
   assert.equal(posts(world, "/api/create-page/prepare").length, 1, "the same request goes out again as it was");
   oneClip(world);
   await close();
@@ -782,7 +862,7 @@ for (const [when, first] of [["before", true], ["after", false]] as const) {
     assert.deepEqual(prepared.map((body) => "projectId" in body), [false, false], "request 2 gets its own project");
     assert.equal(prepared[0].attemptId, prepared[1].attemptId);
     const job = oneClip(world);
-    assert.equal(place, `/video-editor?projectId=${job.projectId}`, "the clip that opens is the clip that was started");
+    assert.equal(place, itsPage(world), "the clip that opens is the clip that was started");
     assert.equal(job.script, first ? CREATE_EXAMPLES.unboxing.script : "คำใหม่ทั้งหมด");
     await close();
   });
@@ -806,7 +886,8 @@ for (const [when, first] of [["before", true], ["after", false]] as const) {
     if (!first) world.onTheWay.pop()!();
     const keys = new Set(posts(world, "/api/videos/jobs").map((entry) => entry.body!.idempotencyKey));
     assert.equal(keys.size, 1, "one key until every request has had an answer");
-    assert.equal(place, `/video-editor?projectId=${oneClip(world).projectId}`);
+    assert.equal(place, itsPage(world));
+    oneClip(world);
     await close();
   });
 }
@@ -817,7 +898,7 @@ check("one clip: reloaded while the answer was missing", async () => {
   await press(page);
   await says(page, "ยังเริ่มไม่ได้");
   await page.reload();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "the clip that did start opens by itself");
+  assert.equal(await elsewhere(page), itsPage(world), "the clip that did start opens by itself");
   oneClip(world);
   await close();
 });
@@ -840,7 +921,7 @@ check("one clip: a prepare that names a project has no answer, and arrives after
   assert.deepEqual(named, [undefined, "project-1", undefined]);
   const job = oneClip(world);
   assert.equal(job.script, "คำที่สาม");
-  assert.equal(place, `/video-editor?projectId=${job.projectId}`);
+  assert.equal(place, itsPage(world));
   await close();
 });
 
@@ -987,14 +1068,17 @@ for (const [how, again] of [["pressed again", true], ["loaded again", false]] as
     await says(page, "ยังเริ่มไม่ได้");
     await write(page, "เรื่องถัดไป");
     await (again ? press(page) : page.reload());
-    assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "the clip that did start");
+    const first = await elsewhere(page);
+    assert.equal(first, itsPage(world, "project-1"), "the clip that did start");
     oneClip(world);
     assert.equal((await kept(page))?.script, "เรื่องถัดไป");
     await page.goto(`${base}/dashboard`);
     await ready(page);
     assert.equal(await words(page), "เรื่องถัดไป");
     await press(page);
-    assert.notEqual(await elsewhere(page), "/video-editor?projectId=project-1", "and is a clip of its own");
+    const second = await elsewhere(page);
+    assert.equal(second, `/making/${[...world.started.values()][1]?.id}`);
+    assert.notEqual(second, first, "and is a clip of its own");
     assert.equal(world.charges, 2);
     assert.equal(await kept(page), null, "a clip that started takes its own words with it");
     await close();
@@ -1016,7 +1100,7 @@ check("the next script stays when the page was left during the press and the ans
   await told(page);
   assert.deepEqual([await words(page), (await kept(page))?.script], ["เรื่องถัดไป", "เรื่องถัดไป"]);
   await press(page);
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "one key, so the clip that did start opens");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"), "one key, so the clip that did start opens");
   oneClip(world);
   assert.equal((await kept(page))?.script, "เรื่องถัดไป");
   await close();
@@ -1058,7 +1142,7 @@ for (const [who, first] of [["the page that was left", true], ["the page after i
         assert.equal(asks(world, "/api/create-page/prepare"), before);
       }
       const job = oneClip(world);
-      assert.equal(place, `/video-editor?projectId=${job.projectId}`);
+      assert.equal(place, itsPage(world, String(job.projectId)));
       assert.equal(job.script, first ? "คำของฉัน" : next);
       assert.equal((await kept(page))?.script, first && other ? "เรื่องถัดไป" : undefined, "the words of the clip go, other words stay");
       await close();
@@ -1138,7 +1222,7 @@ check("left during the job request, the answer comes before the return: the pers
     if (`${width}x${height}` === "390x844" || width === 1280 && height === 800) await picture(page, "toast");
   }
   await onToast(page, "ดูคลิป");
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   await becomes(() => toasts(page), [], "a toast that was pressed is gone");
   oneClip(world);
   await close();
@@ -1158,14 +1242,15 @@ check("left during the job request, the answer comes after the return: the perso
   assert.equal(await words(page), "คำของฉัน");
   await told(page);
   await onToast(page, "ดูคลิป");
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   assert.equal(oneClip(world).script, "คำของฉัน");
   // Seen is seen: the next visit is for the next clip.
   assert.equal(await keptAttempt(page), null);
   await go(page, "/dashboard");
   await ready(page);
   await press(page);
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-2");
+  assert.equal(await elsewhere(page), "/making/job-2");
+  assert.equal((JSON.parse([...world.started.values()][1].body) as Body).projectId, "project-2");
   assert.equal(world.charges, 2);
   await close();
 });
@@ -1182,22 +1267,21 @@ for (const again of ["reloaded", "left once more"]) {
       await page.waitForSelector("#elsewhere");
       await go(page, "/dashboard");
     }
-    assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+    assert.equal(await elsewhere(page), itsPage(world, "project-1"));
     assert.equal(oneClip(world).script, "คำของฉัน");
     assert.equal(await keptAttempt(page), null);
     await close();
   });
 }
 
-check("told in the old editor: the button loads it anew, because it reads its project only then", async () => {
+check("told in the old editor: the button leads to the page of the clip", async () => {
   const { page, world, close } = await open({ jobs: ["hold"] });
   await ready(page);
   await leaveDuringJob(page, world, "/video-editor?projectId=another");
   await answerArrives(page, world);
   await told(page);
-  await page.evaluate(() => Object.assign(window, { __sameLoad: true }));
   await onToast(page, "ดูคลิป");
-  await page.waitForFunction(() => location.search === "?projectId=project-1" && !("__sameLoad" in window));
+  await becomes(() => page.evaluate(() => location.pathname + location.search), itsPage(world, "project-1"));
   oneClip(world);
   await close();
 });
@@ -1228,7 +1312,7 @@ check("a press that finds the clip the person was told about: it opens and the t
   await answerArrives(page, world);
   await told(page);
   await press(page);
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   await becomes(() => toasts(page), []);
   oneClip(world);
   await close();
@@ -1239,7 +1323,7 @@ check("the page after it has opened the clip already: the answer for the page th
   await ready(page);
   await leaveDuringJob(page, world);
   await go(page, "/dashboard");
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1", "the clip opens by itself");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"), "the clip opens by itself");
   await answerArrives(page, world);
   assert.deepEqual(await toasts(page), []);
   oneClip(world);
@@ -1256,7 +1340,7 @@ check("three pages for one request: the words of the clip that opens are not off
   // The page gets no time to write anything more, as when a phone stops it.
   await page.evaluate(() => { Storage.prototype.setItem = () => {}; });
   await page.reload();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   assert.equal(await kept(page), null, "they went with their clip");
   oneClip(world);
   await close();
@@ -1275,7 +1359,7 @@ check("a page that was left does not forget the unanswered request of the page a
   assert.deepEqual(await keptAttempt(page), second);
   assert.equal(oneClip(world).script, "เรื่องถัดไป");
   await page.reload();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   await close();
 });
 
@@ -1323,7 +1407,7 @@ check("reloaded after two requests without an answer: the clip that did start op
   await until(() => world.charges === 1);
   await says(page, "ยังเริ่มไม่ได้");
   await page.reload();
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-2");
+  assert.equal(await elsewhere(page), itsPage(world, "project-2"));
   assert.equal(oneClip(world).script, "คำที่สอง");
   await close();
 });
@@ -1348,7 +1432,7 @@ check("one request without an answer, then a definite no: the key stays and no p
   const named = posts(world, "/api/create-page/prepare").map((entry) => entry.body!.projectId);
   assert.deepEqual(named, [undefined, "project-1", undefined, undefined]);
   const job = oneClip(world);
-  assert.deepEqual([place, job.script], [`/video-editor?projectId=${job.projectId}`, "คำที่สอง"]);
+  assert.deepEqual([place, job.script], [itsPage(world, String(job.projectId)), "คำที่สอง"]);
   assert.equal((await kept(page))?.script, "คำที่สาม", "the words of the refused request stay");
   await close();
 });
@@ -1396,7 +1480,7 @@ check("the key is taken: the clip that has it opens, and the next words stay", a
   await says(page, "ยังเริ่มไม่ได้");
   await write(page, "คำใหม่");
   await press(page);
-  assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   assert.equal(oneClip(world).script, CREATE_EXAMPLES.unboxing.script);
   assert.equal((await kept(page))?.script, "คำใหม่");
   await close();
@@ -2373,7 +2457,7 @@ check("to the old editor while a press has no answer: its key stays, and the nex
   assert.equal("projectId" in handed, false);
   assert.deepEqual(await keptAttempt(page), attempt);
   await page.goto(`${base}/dashboard`);
-  assert.equal(await elsewhere(page), editorOf(1), "the clip that did start opens");
+  assert.equal(await elsewhere(page), itsPage(world, "project-1"), "the clip that did start opens");
   oneClip(world);
   await close();
 });
@@ -2716,18 +2800,142 @@ check("opening a sheet is the first thing the person does with the page", async 
   await close();
 });
 
+// ── What is counted ────────────────────────────────────────────────────────
+
+check("events: a page that is only opened and looked at does not count as work in the editor", async () => {
+  const { page, close } = await open();
+  await ready(page);
+  await page.mouse.move(700, 500);
+  await page.mouse.move(300, 200);
+  await page.click("h1").catch(() => {});
+  await go(page, "/updates");
+  await page.waitForSelector("#elsewhere");
+  assert.deepEqual((await events(page)).map(([name]) => name), ["create_page_viewed"]);
+  await close();
+});
+
+check("events: what the page itself says no to, each time it is pressed", async () => {
+  const cases: [string, Options, ((page: Page) => Promise<unknown>)?][] = [
+    ["no_script", {}, (page) => write(page, "")],
+    ["quota", { data: { ...trial, state: "quota", minutes: { limit: 15, left: 0 } } }],
+    ["tile_locked", { data: free }, (page) => choose(page, "ayutthaya")],
+  ];
+  for (const [reason, options, act] of cases) {
+    const { page, world, close } = await open(options);
+    await ready(page);
+    await act?.(page);
+    await page.waitForFunction((free) => free || document.querySelector(".cr-go .pk-go")?.textContent === "ดูแพ็กเกจ", {}, reason === "no_script");
+    assert.deepEqual(await events(page, "editor_create_refused"), [], "not before a press");
+    await press(page);
+    await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "editor_create_refused"));
+    assert.deepEqual((await events(page, "editor_create_refused")).map(([, properties]) => properties), [{ reason }]);
+    assert.deepEqual(await events(page, "editor_create_pressed"), [], "nothing went to the server");
+    assert.equal(world.log.filter((entry) => entry.method === "POST").length, 0);
+    await close();
+  }
+});
+
+check("events: nobody's words in them, whatever was typed, given or answered", async () => {
+  const mine = (what: string) => `${what} ${MARKER}`;
+  const { page, world, close } = await open({
+    me: { ...person, name: mine("name"), email: `${MARKER}@example.test` },
+    data: {
+      ...paid, brand: { name: mine("brand"), logoUrl: `/${MARKER}.svg` }, voice: { engine: "gemini", id: "Aoede", label: mine("voice") },
+      tiles: [...paid.tiles, { ...lastTile(`/create/${MARKER}.jpg`), firstLine: mine("last clip") }],
+    },
+    music: { tracks: [{ id: "m1", title: mine("track"), filename: `${MARKER}.mp3` }], userTracks: [{ id: "u1", title: mine("own track"), filename: `own-${MARKER}.mp3` }] },
+    generates: [{ status: 500, body: { error: "internal", message: mine("no words") } }],
+    jobs: [{ status: 400, body: { error: "invalid_script", message: mine("the server says no") } }, "accept"],
+    notices: [mine("notice")], netErrors: true,
+  });
+  await ready(page);
+  await choose(page, "last");
+  await write(page, mine("script"));
+  await openSheet(page, "more");
+  await page.waitForSelector(`${SHEET} input[name="music"][value="user:own-${MARKER}.mp3"]`);
+  await radio(page, "music", `user:own-${MARKER}.mp3`);
+  await closeSheet(page);
+  await askFor(page, mine("topic"));
+  await page.waitForFunction((selector) => document.querySelector(selector)?.querySelector("[role=alert], [role=status]")?.textContent, {}, SHEET);
+  await pressText(page, "เขียนให้เลย");
+  await wordsAre(page, WRITTEN_WORDS);
+  await write(page, mine("other script"));
+  await pressable(page);
+  await press(page);
+  await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "editor_create_refused"));
+  await pressable(page);
+  await press(page);
+  assert.equal(await elsewhere(page), itsPage(world));
+  const names = [
+    "create_page_viewed", "editor_create_engaged", "create_more_opened", "create_more_changed", "create_script_help_used",
+    "editor_create_pressed", "editor_create_refused", "making_viewed",
+  ];
+  // As the server gets them, which is after everything the page and its helper do with them.
+  const session = await page.evaluate(() => localStorage.getItem("heroTelemetrySessionId"));
+  const got = () => counted.all().filter(({ sessionId }) => sessionId === session);
+  await until(() => names.every((name) => got().some((event) => event.name === name)));
+  assert.ok(oneClip(world).script === mine("other script"), "the marker did go into the clip");
+  assert.ok(!JSON.stringify(got()).includes(MARKER));
+  await close();
+});
+
+for (const [name, how] of [["throws", true], ["is refused", false]] as const) {
+  check(`events: counting that ${name} never disturbs the page`, async () => {
+    const { page, world, close } = await open();
+    await page.evaluateOnNewDocument((throws) => {
+      navigator.sendBeacon = () => { if (throws) throw new TypeError("no beacon"); return false; };
+      const real = window.fetch;
+      window.fetch = (...request) => {
+        if (!String(request[0]).startsWith("/api/telemetry")) return real(...request);
+        Object.assign(window, { __notCounted: true });
+        if (throws) throw new TypeError("no network");
+        return Promise.reject(new TypeError("no network"));
+      };
+      const keep = Storage.prototype.setItem;
+      if (throws) Storage.prototype.setItem = function (key, value) {
+        if (key === "heroTelemetrySessionId") throw new DOMException("full", "QuotaExceededError");
+        keep.call(this, key, value);
+      };
+      localStorage.removeItem("heroTelemetrySessionId");
+    }, how);
+    await page.reload({ waitUntil: "load" });
+    await ready(page);
+    await write(page, "สคริปต์ของฉันเอง");
+    await openSheet(page, "more");
+    await pick(page, "transition", (await values(page, "transition")).at(-1)!);
+    await closeSheet(page);
+    await pressable(page);
+    await press(page);
+    assert.equal(await elsewhere(page), itsPage(world));
+    await page.waitForFunction(() => (window as unknown as { __events: [string][] }).__events.some(([event]) => event === "making_viewed"));
+    assert.equal(oneClip(world).script, "สคริปต์ของฉันเอง");
+    if (!how) assert.equal(await page.evaluate(() => "__notCounted" in window), true, "it was tried");
+    await close();
+  });
+}
+
 // ── Calm, and people on the old look ───────────────────────────────────────
 
 for (const [name, options] of [["reduced motion", { still: true }], ["a data saver", { saveData: true }]] as const) {
   check(`${name}: still pictures only`, async () => {
-    const { page, world, close } = await open(options);
+    const { page, world, close } = await open({ ...options, holdData: true });
+    // A change of .01 ms, the site-wide rule for less motion, is over before anybody sees it. One that never ends is not.
+    const moving = () => page.evaluate(() => document.getAnimations().flatMap((one) => {
+      const { duration, iterations } = one.effect!.getComputedTiming();
+      const { target, pseudoElement } = one.effect as KeyframeEffect;
+      return Number(duration) > 1 || iterations === Infinity ? [`${(target as Element).outerHTML.slice(0, 60)} ${pseudoElement ?? ""}`] : [];
+    }));
+    await page.waitForSelector(".cr-stage[data-state=loading]");
+    await wait(200);
+    if ("still" in options) assert.deepEqual(await moving(), [], "nothing moves while the page waits for its data");
+    letDataGo(world);
     await ready(page);
     await choose(page, "first-100k");
     await wait(2_600);
     assert.equal(await page.evaluate(() => document.querySelectorAll("video").length), 0);
     assert.deepEqual(world.assets.filter((asset) => asset.endsWith(".mp4")), []);
     if ("still" in options) {
-      assert.equal(await page.evaluate(() => document.getAnimations().length), 0, "nothing moves");
+      assert.deepEqual(await moving(), [], "nothing moves");
       await picture(page, "still");
     }
     await close();
@@ -2793,7 +3001,7 @@ try {
 
   const queue = checks.filter(([name]) => !only || only.test(name));
   // The one that holds a watch runs by itself.
-  const timed = queue.splice(0, queue.length, ...queue.filter(([name]) => name !== PRESS)).filter(([name]) => name === PRESS);
+  const timed = queue.splice(0, queue.length, ...queue.filter(([name]) => name !== WATCH)).filter(([name]) => name === WATCH);
   const work = async (from: typeof checks) => {
     for (let next = from.shift(); next; next = from.shift()) {
       const [name, run] = next;
@@ -2809,6 +3017,17 @@ try {
   };
   await work(timed);
   await Promise.all(Array.from({ length: 5 }, () => work(queue)));
+  // Every event of every check above: names, values, and nobody's words.
+  try {
+    counted.check(only ? [] : [
+      "create_page_viewed", "editor_create_engaged", "editor_create_pressed", "editor_create_refused", "create_more_opened", "create_more_changed",
+      "create_script_help_used", "making_viewed",
+    ]);
+    passed += 1;
+  } catch (error) {
+    failures.push("events");
+    console.error(`FAIL  events\n${error instanceof Error ? error.message : String(error)}\n`);
+  }
 } finally {
   await Promise.race([browser.close(), wait(3_000)]);
   server.close();

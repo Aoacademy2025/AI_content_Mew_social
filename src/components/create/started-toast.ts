@@ -19,12 +19,18 @@ export function clipOpened(jobId: string) {
   toast.dismiss(toastId(jobId));
 }
 
+/** Somebody else has signed in: nothing about the clips of the last account stays. */
+export function forgetStarted() {
+  known.forEach((jobId) => toast.dismiss(toastId(jobId)));
+  known.clear();
+}
+
 export function tellStarted(clip: Clip, router: Pick<ReturnType<typeof useRouter>, "push">, onSeen: () => void) {
   if (known.has(clip.jobId)) return;
   known.add(clip.jobId);
   clip.notices.forEach((notice) => toast(notice));
-  // Both buttons are as large as a finger, and the words as large as those of the page.
-  const button = "!h-11 !px-3.5 !rounded-lg !text-base !font-semibold";
+  // Both buttons are as large as a finger, and the words as large as those of the page. The host's own mark of the keyboard is black on black.
+  const button = "!h-11 !px-3.5 !rounded-lg !text-base !font-semibold focus-visible:!outline-2 focus-visible:!outline-offset-2 focus-visible:!outline-white";
   toast("คลิปของคุณเริ่มทำแล้ว", {
     id: toastId(clip.jobId),
     duration: Infinity,
@@ -39,10 +45,7 @@ export function tellStarted(clip: Clip, router: Pick<ReturnType<typeof useRouter
       label: "ดูคลิป",
       onClick: () => {
         onSeen();
-        const href = afterStart(clip);
-        // The editor reads its project only when it loads (it changes projects in the same way).
-        if (new URL(href, window.location.href).pathname === window.location.pathname) window.location.assign(href);
-        else router.push(href);
+        router.push(afterStart(clip));
       },
     },
   });
