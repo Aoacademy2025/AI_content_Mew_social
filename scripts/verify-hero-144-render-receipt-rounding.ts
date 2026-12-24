@@ -776,7 +776,7 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
   const jsx = (type: unknown, props: Record<string, unknown> | null) => ({ type, props: props ?? {} });
   const shellFactory = new Function("require", "module", "exports", "fetch", "window", shellCompiled);
   shellFactory(
-    (specifier: string): unknown => {
+    function requireMock(specifier: string): unknown {
       if (specifier === "react") return fakeShellReact;
       if (specifier === "@/lib/authenticated-fetch") return { authenticatedFetch: fetchViaRealRoute };
       if (specifier === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: marker("Fragment") };
@@ -841,6 +841,15 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
             "AlertDialogTitle",
           ].map((n) => [n, marker(n)]),
         );
+      }
+      // The real wiring of project, draft and job, over the stubs below.
+      if (specifier === "./use-clip-session") {
+        const session = { exports: {} as Record<string, unknown> };
+        const source = readFileSync("src/app/(dashboard)/video-editor/_v2/use-clip-session.ts", "utf8");
+        new Function("require", "module", "exports", ts.transpileModule(source, {
+          compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+        }).outputText)(requireMock, session, session.exports);
+        return session.exports;
       }
       if (specifier === "./useV2Project") return { useV2Project: () => shellProject };
       if (specifier === "./useV2Job") return { useV2Job: () => shellJobApi };

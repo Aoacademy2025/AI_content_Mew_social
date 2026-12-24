@@ -972,6 +972,15 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
           .map((name) => [name, marker(name)]),
       );
     }
+    // The real wiring of project, draft and job, over the stubs below.
+    if (specifier === "./use-clip-session") {
+      const session = { exports: {} as Record<string, unknown> };
+      const source = readFileSync("src/app/(dashboard)/video-editor/_v2/use-clip-session.ts", "utf8");
+      new Function("require", "module", "exports", ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText)(requireMock, session, session.exports);
+      return session.exports;
+    }
     if (specifier === "./useV2Project") return { useV2Project: () => currentProject };
     if (specifier === "./usePendingEditDraft") {
       return { usePendingEditDraft: () => ({ pendingEdit: null, reloadPendingEdit: async () => null }) };

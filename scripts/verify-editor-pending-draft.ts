@@ -254,10 +254,9 @@ async function main() {
       "editor-project-job-runtime-harness.ts has a requireMock case for ./usePendingEditDraft",
       harnessSource.includes("\"./usePendingEditDraft\""),
     );
-    const shellSource = readFileSync(
-      "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx",
-      "utf8",
-    );
+    // The Shell and the hook that holds its wiring.
+    const shellSource = ["EditorV2Shell.tsx", "use-clip-session.ts"]
+      .map((file) => readFileSync(`src/app/(dashboard)/video-editor/_v2/${file}`, "utf8")).join("\n");
     check(
       "EditorV2Shell.tsx actually imports usePendingEditDraft (the harness case is not orphaned)",
       /from\s+"\.\/usePendingEditDraft"/.test(shellSource),
