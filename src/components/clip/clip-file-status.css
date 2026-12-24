@@ -23,19 +23,21 @@
 
 /* ── The finished-clip page ── */
 .cf-done { width: 100%; }
-.cf-done .cf-say { margin-top: calc(6 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); line-height: 1.5; }
-.cf-done .cf-main { margin-top: calc(22 * var(--pk-u)); }
+.cf-done .cf-say { font-size: max(17px, 20 * var(--pk-u)); line-height: 1.5; }
+.cf-done .cf-say + .cf-main { margin-top: calc(22 * var(--pk-u)); }
 .cf-done .pk-go { font-size: max(30px, 49 * var(--pk-u)); }
 .cf-keep { display: flex; gap: .5em; margin-top: calc(24 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); line-height: 1.5; }
 .cf-keep .pk-ic { flex: none; margin-top: .12em; }
 .cf-done .cf-after { display: flex; flex-wrap: wrap; align-items: center; gap: calc(14 * var(--pk-u)) calc(26 * var(--pk-u)); margin-top: calc(34 * var(--pk-u)); font-size: max(17px, 20 * var(--pk-u)); }
 .cf-done .cf-after .pk-b2 { min-height: max(48px, 54 * var(--pk-u)); padding: 0 calc(22 * var(--pk-u)); font-size: inherit; }
-.cf-sheet { margin-top: calc(22 * var(--pk-u)); padding: calc(22 * var(--pk-u)) calc(28 * var(--pk-u)) calc(30 * var(--pk-u)); }
-.cf-sheet .cf-say { margin-top: 0; }
+.cf-sheet { padding: calc(22 * var(--pk-u)) calc(28 * var(--pk-u)) calc(30 * var(--pk-u)); }
 .cf-sheet .cf-say b { font-size: max(20px, 26 * var(--pk-u)); line-height: 1.45; }
 .cf-sheet .cf-band { margin: calc(6 * var(--pk-u)) calc(-48 * var(--pk-u)) calc(24 * var(--pk-u)) calc(-50 * var(--pk-u)); padding: calc(20 * var(--pk-u)) calc(48 * var(--pk-u)) calc(30 * var(--pk-u)) calc(50 * var(--pk-u)); clip-path: polygon(0 4%, 99.6% 0, 100% 97%, .6% 100%); }
 .cf-sheet .cf-band p { font-size: max(20px, 26 * var(--pk-u)); }
 .cf-sheet .cf-line { height: max(12px, 20 * var(--pk-u)); margin-top: calc(10 * var(--pk-u)); }
+
+/* the print of the ground has no dots under words */
+@media (min-width: 761px) { .cf-done > .cf-say i, .cf-done .pk-lk { background: var(--pk-red); } }
 
 /* ── The edit page: the button in its place, the words on a slip over it ── */
 .cf-edit .cf-main .pk-go { display: flex; width: 100%; height: max(48px, 64 * var(--pk-u)); min-height: 0; padding: 0; font-size: max(20px, 28 * var(--pk-u)); }
@@ -53,14 +55,15 @@
 
 @media (max-width: 760px) {
   /* words on the cream of the player, the button on the red */
-  .cf-done .cf-say { margin: 0; padding: 0 18px 10px; font-size: 16px; background: var(--pk-paper); }
+  .cf-done .cf-say { padding: 0 18px 10px; font-size: 16px; background: var(--pk-paper); }
   .cf-done .cf-say b { font-size: 18px; }
-  .cf-done .cf-main { margin: 0; padding: 10px 16px 14px 22px; }
+  .cf-done .cf-say + .cf-main { margin: 0; }
+  .cf-done .cf-main { padding: 10px 16px 14px 22px; }
   .cf-done .pk-go { display: flex; width: 100%; min-height: 56px; font-size: 30px; }
   .cf-keep { margin: 0; padding: 8px 18px 0; font-size: 17px; }
   .cf-done .cf-after { gap: 8px 22px; margin: 0; padding: 10px 16px 0 22px; font-size: 17px; }
   .cf-done .cf-after .pk-b2 { flex: 1 1 100%; min-height: 48px; }
-  .cf-sheet { margin: 0; padding: 0; background: var(--pk-paper); }
+  .cf-sheet { padding: 0; background: var(--pk-paper); }
   .cf-sheet::before, .cf-sheet::after { display: none; }
   .cf-sheet .cf-band { margin: 0; padding: 9px 18px 15px; clip-path: none; }
   .cf-sheet .cf-band p { font-size: 20px; }

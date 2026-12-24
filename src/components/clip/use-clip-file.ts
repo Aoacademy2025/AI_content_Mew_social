@@ -154,8 +154,8 @@ export function createClipFileMachine(world: ClipFileWorld) {
     if ((pictures || now.thenMakeFile) && (answer.ok || answer.code !== "offline")) now.setThenMakeFile(false);
 
     if (answer.ok) {
-      const { jobId, reused } = answer;
-      const again = reused && world.askedFiles(now.accountId).some((file) => file.jobId === jobId && file.state === "handed");
+      const { jobId } = answer;
+      const again = world.askedFiles(now.accountId).some((file) => file.jobId === jobId && file.state === "handed");
       world.rememberAsked(now.accountId, { jobId, projectId: now.projectId });
       const { latestFile } = current.session;
       if (latestFile?.jobId !== jobId || latestFile.state !== "ready") world.clipStarted();

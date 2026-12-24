@@ -183,11 +183,14 @@ async function main() {
     ["the same file again after a reload: a press is a press", async () => {
       rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
       rememberHanded(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
-      const page = openPage({ latestFile: file() });
-      assert.deepEqual([page.state(), page.given], ["ready", []], "a reload does not download twice");
-      page.press();
-      await page.answer(OK("file-1", true));
-      assert.deepEqual([page.state(), page.given.length], ["started", 1]);
+      for (const reused of [true, false]) {
+        const page = openPage({ latestFile: file() });
+        assert.deepEqual([page.state(), page.given], ["ready", []], "a reload does not download twice");
+        page.press();
+        await page.answer(OK("file-1", reused));
+        assert.deepEqual([page.state(), page.given.length], ["started", 1], "whatever the answer calls it");
+        page.close();
+      }
     }],
     ["a press after another change gives the new file, without opening the page again", async () => {
       const page = openPage({}, { surface: "edit_desktop" });
