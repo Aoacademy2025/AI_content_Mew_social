@@ -1,6 +1,8 @@
 /** What the menu says about a person's clips, wherever they are in the app (redesign step 3): the lamp and the slip. */
 export type ActiveClip = { jobId: string; projectId: string | null; title: string; at: string };
-export type ActiveClips = { making: ActiveClip[]; ready: ActiveClip[]; failed: ActiveClip[] };
+/** A file (a clip as a download) that an export job makes. Without an address: the clip's page hands it over. */
+export type ActiveFile = { jobId: string; projectId: string; title: string; state: "making" | "ready" | "failed"; at: string };
+export type ActiveClips = { making: ActiveClip[]; ready: ActiveClip[]; failed: ActiveClip[]; files: ActiveFile[] };
 
 /** News is news for a day. */
 export const NEWS_FOR_MS = 24 * 60 * 60_000;
@@ -21,12 +23,22 @@ export type ActiveClipRow = {
 
 /** `rows`: everything of one account that runs or ended in the last day, also exports, the newest first. */
 export function sortActiveClips(rows: readonly ActiveClipRow[], running: readonly string[]): ActiveClips {
-  const clips: ActiveClips = { making: [], ready: [], failed: [] };
+  const clips: ActiveClips = { making: [], ready: [], failed: [], files: [] };
   const newest = new Map<string, string>();
   for (const { projectId, id } of rows) if (projectId && !newest.has(projectId)) newest.set(projectId, id);
   const told = new Set<string>();
   let lastOpened = 0;
+  /** The projects whose newest file is told about. */
+  const filed = new Set<string>();
   for (const { id, type, status, createdAt, finishedAt, projectId, project } of rows) {
+    if (type === "export" && projectId && project && project.status !== "archived" && !filed.has(projectId)) {
+      const state = running.includes(status) ? "making" : finishedAt && status === "done" ? "ready" : finishedAt && status === "failed" ? "failed" : null;
+      // One that was stopped makes no file: the one before it stands.
+      if (state) {
+        filed.add(projectId);
+        clips.files.push({ jobId: id, projectId, title: project.title, state, at: (state === "making" ? createdAt : finishedAt!).toISOString() });
+      }
+    }
     if (type !== "create") continue;
     const clip = (at: Date): ActiveClip => ({ jobId: id, projectId, title: project?.title ?? "", at: at.toISOString() });
     if (running.includes(status)) clips.making.push(clip(createdAt));
@@ -43,6 +55,7 @@ export function sortActiveClips(rows: readonly ActiveClipRow[], running: readonl
   }
   // Who opened a clip went past the older ones: they are no news any more.
   clips.ready = clips.ready.filter(({ at }) => Date.parse(at) >= lastOpened);
-  const latest = (list: ActiveClip[]) => list.sort((a, b) => b.at.localeCompare(a.at)).slice(0, MOST_CLIPS);
-  return { making: latest(clips.making), ready: latest(clips.ready), failed: latest(clips.failed) };
+  const latest = <Item extends { at: string }>(list: Item[]) => list.sort((a, b) => b.at.localeCompare(a.at)).slice(0, MOST_CLIPS);
+  const files = (["making", "ready", "failed"] as const).flatMap((state) => latest(clips.files.filter((file) => file.state === state)));
+  return { making: latest(clips.making), ready: latest(clips.ready), failed: latest(clips.failed), files };
 }
