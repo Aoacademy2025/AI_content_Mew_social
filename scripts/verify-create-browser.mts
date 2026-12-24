@@ -1158,6 +1158,13 @@ check("left during the job request, the answer comes after the return: the perso
   await onToast(page, "ดูคลิป");
   assert.equal(await elsewhere(page), "/video-editor?projectId=project-1");
   assert.equal(oneClip(world).script, "คำของฉัน");
+  // Seen is seen: the next visit is for the next clip.
+  assert.equal(await keptAttempt(page), null);
+  await go(page, "/dashboard");
+  await ready(page);
+  await press(page);
+  assert.equal(await elsewhere(page), "/video-editor?projectId=project-2");
+  assert.equal(world.charges, 2);
   await close();
 });
 

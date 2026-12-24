@@ -188,7 +188,13 @@ export default function CreatePage() {
       if (clip.request) forgetInputs(owner.current, clip.request);
       keepAttempt(owner.current, null, { id: pageId, living: alive.current });
     }
-    if (!alive.current) return tellStarted(clip, router);
+    if (!alive.current) {
+      const [account, spent] = [owner.current, attempt.current?.id];
+      return tellStarted(clip, router, () => {
+        // The page after this one may have kept the key: the next visit would open the clip that was just seen.
+        if (account && readAttempt(account)?.id === spent) keepAttempt(account, null, { id: pageId, living: true });
+      });
+    }
     clipOpened(clip.jobId);
     attempt.current = newAttempt();
     setPressed(true);

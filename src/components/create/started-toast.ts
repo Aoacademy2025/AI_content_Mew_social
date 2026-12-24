@@ -18,7 +18,7 @@ export function clipOpened(jobId: string) {
   toast.dismiss(toastId(jobId));
 }
 
-export function tellStarted(clip: Clip, router: Pick<ReturnType<typeof useRouter>, "push">) {
+export function tellStarted(clip: Clip, router: Pick<ReturnType<typeof useRouter>, "push">, onSeen: () => void) {
   if (known.has(clip.jobId)) return;
   known.add(clip.jobId);
   clip.notices.forEach((notice) => toast(notice));
@@ -35,6 +35,7 @@ export function tellStarted(clip: Clip, router: Pick<ReturnType<typeof useRouter
     action: {
       label: "ดูคลิป",
       onClick: () => {
+        onSeen();
         const href = afterStart(clip);
         // The editor reads its project only when it loads (it changes projects in the same way).
         if (new URL(href, window.location.href).pathname === window.location.pathname) window.location.assign(href);
