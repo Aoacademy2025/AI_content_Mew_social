@@ -49,6 +49,8 @@ import DashboardPage from "./src/app/(dashboard)/dashboard/page";
 import VideosPage from "./src/app/(dashboard)/videos/page";
 import ClassicDashboard from "./src/components/dashboard/classic-dashboard";
 import { MakingGate } from "./src/components/making/making-gate";
+import { clipStarted } from "./src/lib/use-active-clips";
+window.__clipStarted = clipStarted;
 function Body() {
   const path = usePathname();
   const clip = /^\\/making\\/([^/]+)$/.exec(path);
@@ -142,10 +144,11 @@ type World = {
   prepares: ("answer" | "late" | "hold" | { status: number; body: Body })[];
   /** What `prepare` has to say about the clip it made. */
   notices?: string[];
-  /** Finished clips the menu tells about. */
+  /** Clips the menu tells about: made now, and finished. */
+  making?: Body[];
   finished?: Body[];
   /** What `/api/editor-projects` and `/api/videos` list. */
-  listed?: { projects: Body[]; videos: Body[] };
+  listed?: { projects: Body[]; videos: Body[]; answer?: "hold" | "refuse" };
   log: { method: string; path: string; body: Body | null }[];
   assets: string[];
   /** The words each project holds. */
@@ -222,7 +225,7 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     return { body: WRITTEN };
   }
   // The lamp in the top bar asks this on every page. What it does is checked in verify-studio-look-browser.
-  if (pathname === "/api/videos/jobs/active") return { body: { making: [], ready: world.finished ?? [], failed: [] } };
+  if (pathname === "/api/videos/jobs/active") return { body: { making: world.making ?? [], ready: world.finished ?? [], failed: [] } };
   if (pathname === "/api/videos/jobs") {
     const plan = world.jobs.shift() ?? "accept";
     if (plan === "late") {
@@ -248,7 +251,11 @@ async function answer(world: World, pathname: string, url: URL, raw: string): Pr
     const job = [...world.started.values()].find((entry) => (JSON.parse(entry.body) as Body).projectId === project);
     return { body: { project: { id: project, draft: { mode: "script", script: world.projects.get(project), createTile: "unboxing" }, draftRevision: 1, activeJobId: job?.id ?? null, hasPersistedVisualPin: false } } };
   }
-  if (world.listed && pathname === "/api/editor-projects") return { body: { projects: world.listed.projects } };
+  if (world.listed && pathname === "/api/editor-projects") {
+    if (world.listed.answer === "refuse") return { status: 500, body: { error: "fixture" } };
+    if (world.listed.answer === "hold") await new Promise<void>((resolve) => world.onTheWay.push(resolve));
+    return { body: { projects: world.listed.projects } };
+  }
   if (world.listed && pathname === "/api/videos") return { body: world.listed.videos };
   if (pathname === "/api/updates") return { body: { currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null } };
   if (pathname === "/api/convert/first-clip") return { body: { show: false } };
@@ -321,7 +328,7 @@ function draftOf(data: CreatePageData | null) {
   };
 }
 
-type Options = Partial<Pick<World, "me" | "data" | "holdData" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates" | "notices" | "finished" | "listed">> & {
+type Options = Partial<Pick<World, "me" | "data" | "holdData" | "scriptAfter" | "draft" | "jobs" | "prepares" | "numbers" | "music" | "generates" | "notices" | "making" | "finished" | "listed">> & {
   width?: number;
   height?: number;
   query?: string;
@@ -3082,6 +3089,45 @@ check("คลิปของฉัน: five fit without a way to all; without an
     assert.ok(!await page.evaluate(() => document.querySelector("main")!.textContent!.includes("ดูทั้งหมด")));
     await close();
   }
+});
+check("คลิปของฉัน: a clip that gets ready while the page is open takes its place, and nothing goes away meanwhile", async () => {
+  const clip = (at: number) => ({ jobId: `job-${at}`, projectId: `new-${at}`, title: `เพิ่งเสร็จ ${at}`, at: new Date().toISOString() });
+  const { page, world, close } = await open({ listed: listed(2), making: [clip(1), clip(2)], netErrors: true });
+  const asked = (where: string) => world.log.filter((entry) => entry.path === where && entry.method === "GET").length;
+  const clips = async () => (await cards(page)).filter((name) => name?.includes("เสร็จ"));
+  // The menu asks every 15 seconds, and at once when a clip starts.
+  const news = async () => {
+    const before = asked("/api/videos/jobs/active");
+    await page.evaluate(() => (window as unknown as { __clipStarted: () => void }).__clipStarted());
+    await until(() => asked("/api/videos/jobs/active") > before);
+  };
+  const both = ["คลิปเสร็จ 1", "คลิปเสร็จ 2"];
+  await ready(page);
+  await go(page, "/videos");
+  await becomes(clips, both);
+  await news();
+  await wait(400);
+  assert.equal(asked("/api/editor-projects"), 1, "both are still being made");
+
+  world.making = [clip(2)];
+  world.finished = [clip(1)];
+  world.listed!.projects.unshift({ id: "new-1", title: "เพิ่งเสร็จ 1", status: "post" });
+  world.listed!.answer = "hold";
+  await news();
+  await until(() => world.onTheWay.length === 1);
+  await wait(400);
+  assert.deepEqual([await clips(), await headings(page)], [both, ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]], "the answer is on its way");
+  world.onTheWay.pop()!();
+  await becomes(clips, ["เพิ่งเสร็จ 1", ...both]);
+
+  world.making = [];
+  world.listed!.answer = "refuse";
+  await news();
+  await until(() => asked("/api/editor-projects") === 3);
+  await wait(400);
+  assert.deepEqual(await clips(), ["เพิ่งเสร็จ 1", ...both], "no answer: the list stays");
+  assert.equal(asked("/api/videos"), 1);
+  await close();
 });
 check("คลิปของฉัน on the old look: as before", async () => {
   const { page, close } = await open({ me: { ...person, newLookAvailable: false }, remembered: false, listed: listed(7) });

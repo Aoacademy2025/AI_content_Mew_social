@@ -11,6 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { markProjectOpened } from "@/lib/opened-clips";
+import { useClipEnded } from "@/lib/use-active-clips";
 import { useStudioLook } from "@/lib/use-studio-look";
 import { useVideoPlaybackTelemetry } from "@/lib/use-video-playback-telemetry";
 import {
@@ -168,6 +169,13 @@ export default function VideosGalleryPage() {
   }, []);
 
   useEffect(() => { fetchVideos(); fetchProjects(); }, [fetchVideos, fetchProjects]);
+  // A clip that gets ready while this page is open takes its place in the list. What is shown stays until the answer is there.
+  useClipEnded(useCallback(() => {
+    fetch("/api/editor-projects", { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (Array.isArray(d?.projects)) setProjects(d.projects); })
+      .catch(() => {});
+  }, []));
   useEffect(() => {
     if (!videos.some(video => video.previewStatus === "queued")) return;
     const timer = window.setTimeout(fetchVideos, 12_000);

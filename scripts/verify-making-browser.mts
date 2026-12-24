@@ -851,6 +851,32 @@ check("trying again: the lamp in the menu is asked for at once", async () => {
   await close();
 });
 
+check("on a phone his hat never stands on the name of the clip, also when a slip hangs above", async () => {
+  for (const [mode, clip] of [["rest", queued], ["work", job], ["oops", failed]] as const) for (const slip of [false, true]) {
+    const { page, close } = await open({
+      still: true, job: clip(), draft: draftOf("unboxing", { script: "ชงกาแฟที่บ้านให้หอมเหมือนร้าน\nเริ่มจากบดเมล็ดใหม่ทุกเช้า" }),
+      failedClips: slip ? [{ jobId: "job-0", projectId: "project-0", title: "คลิปก่อนหน้า", at: minutesAgo(9) }] : [],
+    });
+    await named(page);
+    if (slip) await page.waitForSelector(".pk-slip");
+    assert.equal(await page.$eval(".mk-stage", (stage) => (stage as HTMLElement).dataset.mode), mode);
+    for (const [width, height] of SIZES.filter(([wide]) => wide <= 760)) {
+      const where = `${mode}${slip ? " with a slip" : ""} at ${width}x${height}`;
+      await page.setViewport({ width, height });
+      await fits(page, where);
+      // The same picture of the name with him and without him. Below the letters is some room that his hat may touch.
+      const box = await page.$eval(".mk-name", (name) => { const { x, y, width, height } = name.getBoundingClientRect(); return { x, y, width, height: height - 6 }; });
+      const name = () => page.screenshot({ clip: box, encoding: "base64" });
+      const withHim = await name();
+      await page.$eval(".mk-man", (man) => { (man as HTMLElement).style.visibility = "hidden"; });
+      assert.ok(withHim === await name(), `he covers the name: ${where}`);
+      await page.$eval(".mk-man", (man) => { (man as HTMLElement).style.visibility = ""; });
+      if (process.env.MAKING_SHOTS) await picture(page, `name-${mode}${slip ? "-slip" : ""}`);
+    }
+    await close();
+  }
+});
+
 check("a failure that was read here is not told again by a slip on another page; one that nobody saw is", async () => {
   for (const hidden of [false, true]) {
     const { page, world, close } = await open({

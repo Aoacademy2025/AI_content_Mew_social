@@ -54,8 +54,8 @@ export function eventReader() {
       const wrong: string[] = [];
       for (const { name, path, sessionId, properties, ...more } of all()) {
         const say = (what: string) => wrong.push(`${name}: ${what}`);
-        // Older than these pages, and sent by every page: its path is the address that answered 401.
-        if (name === "auth_request_recovery") continue;
+        // Older than these pages. The first is sent by every page: its path is the address that answered 401. The second by the old dashboard.
+        if (name === "auth_request_recovery" || name === "return_loop_viewed") continue;
         const rules = EVENTS[name];
         if (!rules) { say("is not in the list"); continue; }
         for (const [key, value] of Object.entries(properties ?? {})) if (!rules[key]?.(value)) say(`${key} = ${JSON.stringify(value)}`);
