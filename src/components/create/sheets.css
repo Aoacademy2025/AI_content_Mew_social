@@ -21,7 +21,7 @@
 .cr-sh-opt label:has(:checked), .cr-sh-pick label:has(:checked) { font-weight: 700; }
 .cr-sh-hear { flex: none; display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
 .cr-sh-hear .pk-ic { width: 24px; height: 24px; }
-.cr-sh-music { max-height: 228px; margin: 2px 0 6px; padding: 0 6px 0 2px; overflow: hidden auto; border-block: 3px solid var(--pk-ink); }
+.cr-sh-music { max-height: min(228px, 40dvh); margin: 2px 0 6px; padding: 0 6px 0 2px; overflow: hidden auto; border-block: 3px solid var(--pk-ink); }
 .cr-sh-links { display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 10px; }
 .cr-sh .pk-lk { min-width: 44px; font-size: 16px; }
 .cr-sh .pk-lk:disabled { opacity: .45; cursor: default; }

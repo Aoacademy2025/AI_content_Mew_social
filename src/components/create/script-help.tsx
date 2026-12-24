@@ -7,7 +7,6 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackEvent } from "@/lib/client-telemetry";
 import type { CreatePageData } from "@/lib/create-page";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
-import { apiErrorCode } from "@/lib/quota-error";
 import { GoButton } from "./kit";
 
 const LENGTHS = [30, 60] as const;
@@ -28,10 +27,16 @@ function joined(body: unknown): string {
 
 /**
  * What the person typed here and the request that is out stay with the page, so closing the sheet loses neither.
- * An answer goes into the box only while the sheet is open: after closing it the box is the person's again.
+ * An answer that comes after the sheet was closed goes into the box only when the box still holds what it held at
+ * the moment of asking. After leaving the page it goes nowhere.
  */
-export function useScriptHelp({ open, onWords, onUsed, onLocked }: {
+export function useScriptHelp({ open, script, held, onWords, onUsed, onLocked }: {
+  /** The sheet of the helper is open. */
   open: boolean;
+  /** The words in the box. */
+  script: string;
+  /** A press is under way or asked about: its words stay as they are. */
+  held: boolean;
   onWords: (words: string) => void;
   onUsed: () => void;
   /** Used up, or not in the plan. */
@@ -42,13 +47,15 @@ export function useScriptHelp({ open, onWords, onUsed, onLocked }: {
   const [waiting, setWaiting] = useState(false);
   const [failed, setFailed] = useState<{ words: string } | "no_key" | null>(null);
   const busy = useRef(false);
-  /** The page as it is when the answer comes, not as it was when it was asked. */
-  const now = useRef({ open, onWords });
-  useLayoutEffect(() => { now.current = { open, onWords }; });
+  /** The page as it is when the answer comes, not as it was when it was asked; null once the page was left. */
+  const now = useRef<{ open: boolean; script: string; held: boolean; onWords: (words: string) => void } | null>(null);
+  useLayoutEffect(() => { now.current = { open, script, held, onWords }; });
+  useLayoutEffect(() => () => { now.current = null; }, []);
 
   async function write() {
     if (busy.current) return;
     busy.current = true;
+    const asked = now.current?.script;
     setWaiting(true);
     setFailed(null);
     let response: Response | null = null;
@@ -68,12 +75,14 @@ export function useScriptHelp({ open, onWords, onUsed, onLocked }: {
     setWaiting(false);
     if (!response) return setFailed({ words: "เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง" });
     if (response.status === 403) return onLocked();
-    if (apiErrorCode(body) === "KEY_REQUIRED") return setFailed("no_key");
+    // This route says it in `code`, not in `error`.
+    if ((body as { code?: unknown } | null)?.code === "KEY_REQUIRED") return setFailed("no_key");
     const words = response.ok ? joined(body) : "";
     if (!words) return setFailed({ words: response.ok ? FAILED : customerApiErrorMessage(body, FAILED) });
     onUsed();
     trackEvent("create_script_help_used", { properties: { length: seconds } });
-    if (now.current.open) now.current.onWords(words);
+    const page = now.current;
+    if (page && (page.open || (!page.held && page.script === asked))) page.onWords(words);
   }
 
   return { topic, setTopic, seconds, setSeconds, waiting, failed, write };

@@ -1,7 +1,7 @@
 "use client";
 
 /** ปรับเพิ่ม: five things that work and three links. Every row starts on "leave it as the example has it". */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { CREATE_PICTURE_COUNTS, type CreateAdjust } from "@/lib/create-page";
@@ -53,11 +53,13 @@ function Row({ name, label, first = AS_THE_CLIP, value, options, onChoose }: {
   );
 }
 
-export function MoreSheet({ adjust, drawn, ai, most, tracks, handoff, onChange, onEditor }: {
+export function MoreSheet({ adjust, drawn, counted, ai, most, tracks, handoff, onChange, onEditor }: {
   /** The choices as they hold for this clip (`fitAdjust`). */
   adjust: CreateAdjust;
   /** A motion theme draws the pictures: they have no number. */
   drawn: boolean;
+  /** The clip has its own number of pictures: the first choice keeps that one. */
+  counted: boolean;
   /** This account can use AI pictures. */
   ai: boolean;
   /** The most pictures this clip can have. */
@@ -76,6 +78,15 @@ export function MoreSheet({ adjust, drawn, ai, most, tracks, handoff, onChange, 
       value: `${track.kind}:${track.filename}`, words: track.title, set: { kind: track.kind, filename: track.filename }, track,
     })),
   ];
+  const list = useRef<HTMLDivElement>(null);
+  // The chosen track is in view when the sheet opens, also when the list arrives after it. Only the list moves.
+  useEffect(() => {
+    const box = list.current;
+    const chosen = box?.querySelector("input:checked")?.closest(".cr-sh-opt");
+    if (!box || !chosen) return;
+    const from = chosen.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    box.scrollTop += from - (box.clientHeight - chosen.clientHeight) / 2;
+  }, [tracks.length]);
   return (
     <>
       <Row
@@ -85,14 +96,14 @@ export function MoreSheet({ adjust, drawn, ai, most, tracks, handoff, onChange, 
       />
       {!drawn && (
         <Row
-          name="pictureCount" label="จำนวนภาพ" first="ตามจังหวะเสียง" value={String(adjust.pictureCount ?? "")}
+          name="pictureCount" label="จำนวนภาพ" first={counted ? AS_THE_CLIP : "ตามจังหวะเสียง"} value={String(adjust.pictureCount ?? "")}
           options={CREATE_PICTURE_COUNTS.filter((count) => count <= most).map((count) => [String(count), String(count)] as const)}
           onChoose={(value) => onChange("pictureCount", value ? Number(value) : undefined)}
         />
       )}
       <fieldset>
         <legend className="cr-sh-label">เพลง</legend>
-        <div className="cr-sh-music">
+        <div ref={list} className="cr-sh-music">
           {choices.map(({ value, words, set, track }) => (
             <div key={value} className="cr-sh-opt">
               <label>

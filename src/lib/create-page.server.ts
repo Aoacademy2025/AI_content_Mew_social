@@ -426,7 +426,8 @@ async function readResume(userId: string, projectId: string | null): Promise<Cre
   const draft = parseDraft(project?.draftJson ?? null);
   const tileId = parseCreateTile(draft?.createTile);
   if (!project || !tileId) return null;
-  return { projectId: project.id, tileId, script: typeof draft?.script === "string" ? draft.script : "" };
+  const script = typeof draft?.script === "string" ? draft.script : "";
+  return { projectId: project.id, tileId, script, scriptFromAi: draft?.narrativeSourceKind === "ai-script" };
 }
 
 export async function readCreatePage(user: User, from: string | null): Promise<CreatePageData> {

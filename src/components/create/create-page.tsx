@@ -220,6 +220,7 @@ export default function CreatePage() {
         ...NO_INPUTS,
         tileId: back.tileId,
         script: back.script,
+        scriptFromAi: back.scriptFromAi,
         ownWords: back.script !== answer?.tiles.find((candidate) => candidate.id === back.tileId)?.script,
       };
     }
@@ -286,7 +287,10 @@ export default function CreatePage() {
     touched.current = from;
     setFirst(false);
     const next = data?.tiles.find((candidate) => candidate.id === id);
-    if (next) change("tile", withTile(inputs, next));
+    if (!next) return;
+    // The way back is to the words of the example before; under another one they do not belong.
+    setUndo(null);
+    change("tile", withTile(inputs, next));
   }
 
   // ── The sheets ───────────────────────────────────────────────────────────
@@ -306,7 +310,6 @@ export default function CreatePage() {
 
   function closeSheet() {
     handoffs.current += 1;
-    setHandoff(NO_HANDOFF);
     setSheet(null);
   }
 
@@ -343,11 +346,14 @@ export default function CreatePage() {
     const { script, ownWords, scriptFromAi } = inputs;
     if (script !== words.script) setUndo({ script, ownWords, scriptFromAi });
     change("script-help", words);
-    closeSheet();
+    // A late answer can come while another sheet is open: that one stays.
+    if (sheet?.name === "script-help") closeSheet();
   }
 
   const help = useScriptHelp({
     open: sheet?.name === "script-help",
+    script: inputs.script,
+    held: pressed || question !== null,
     onWords: (script) => replaceWords({ script, ownWords: true, scriptFromAi: true }),
     onUsed: () => setData((now) => {
       if (!now || now.scriptHelp.left === null) return now;
@@ -582,13 +588,15 @@ export default function CreatePage() {
           key={sheet.name}
           title={SHEET_TITLES[sheet.name]}
           opener={sheet.opener}
-          holds={sheet.name === "script-help" && help.waiting}
+          // Something is on its way: a second click beside the sheet must not drop it.
+          holds={(sheet.name === "script-help" && help.waiting) || handoff.waiting}
           onClose={closeSheet}
         >
           {sheet.name === "more" && (
             <MoreSheet
               adjust={adjust}
               drawn={chosenPictures(tile, adjust).pictures.source === "drawn"}
+              counted={tile.pictureCount !== null}
               ai={canUseAiImages(data.aiImages)}
               most={mostPictures(adjust, tile, data)}
               tracks={tracks}
