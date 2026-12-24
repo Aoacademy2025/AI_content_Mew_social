@@ -1,0 +1,67 @@
+/* "เปลี่ยนภาพ": tiles, tick and sizes of the approved edit page. The page gives the paper round it. */
+.pic { --pic-w: calc(87.2 * var(--pk-u)); --pic-gap: calc(22 * var(--pk-u)); --pic-rim: 7px; --pic-under: calc(31 * var(--pk-u)); --pic-line: calc(4 * var(--pk-u)); font-size: max(16px, 16 * var(--pk-u)); color: var(--pk-ink); }
+.pk .pic:focus, .pk .pic:focus-visible { outline: 0; box-shadow: none; }
+
+/* The pictures. The rim is there for the lines round them, the room below for the tick. */
+.pic-top { display: flex; margin: calc(-1 * var(--pic-rim)); margin-bottom: 0; min-height: calc(var(--pic-w) * 16 / 9 + 2 * var(--pic-rim) + var(--pic-under)); }
+.pic-strip { display: flex; gap: var(--pic-gap); min-width: 0; padding: var(--pic-rim) var(--pic-rim) calc(var(--pic-under) + var(--pic-rim)); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--pk-ink) transparent; }
+.pic-tile { flex: none; position: relative; width: var(--pic-w); aspect-ratio: 9 / 16; border-radius: calc(3 * var(--pk-u)); background: var(--pk-paper-shade); cursor: pointer; transition: none; }
+.pic-tile :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; pointer-events: none; }
+.pic-tile:hover { outline: var(--pic-line) solid var(--pk-ink); }
+.pic-tile[aria-checked=true] { outline: var(--pic-line) solid var(--pk-action); cursor: default; }
+.pk .pic-tile:focus-visible { outline: 3px solid var(--pk-ink); outline-offset: 3px; }
+.pic-tile[aria-disabled=true] { cursor: default; }
+.pic-tile[aria-disabled=true]:not([aria-busy], [aria-checked=true]) :is(img, video) { opacity: .45; }
+.pic-tile[aria-disabled=true]:not([aria-checked=true], :focus-visible) { outline: 0; }
+.pic-wait { cursor: default; animation: pic-wait 1.6s ease-in-out infinite; }
+.pic-wait:hover { outline: 0; }
+/* Under its picture, never on somebody's head */
+.pic-ok { position: absolute; left: 50%; top: calc(100% + 7 * var(--pk-u)); width: calc(24 * var(--pk-u)); height: calc(24 * var(--pk-u)); margin-left: calc(-12 * var(--pk-u)); }
+.pic-name { position: absolute; left: 50%; top: calc(100% + 5 * var(--pk-u)); transform: translateX(-50%); font-size: 16px; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+.pic-none { flex: 0 1 auto; align-self: center; padding: 0 var(--pic-rim) var(--pic-under) calc(2 * var(--pic-rim)); line-height: 1.55; }
+.pic-gone { margin: 0 0 6px; }
+
+/* The lamp of the studio while something is under way */
+.pic-dot { flex: none; width: 11px; height: 11px; margin: 0 4px; border-radius: 50%; background: var(--pk-red); box-shadow: 0 0 0 2px var(--pk-ink); animation: pic-beat .7s ease-in-out infinite alternate; }
+.pic-tile .pic-dot { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; box-shadow: 0 0 0 3px var(--pk-ink), 0 0 0 7px var(--pk-paper); }
+@keyframes pic-beat { from { background: #a81f08; } to { background: #ff8a70; } }
+@keyframes pic-wait { 50% { background: #ecdcc6; } }
+
+/* Other ways to a picture */
+.pic-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px calc(26 * var(--pk-u)); margin-top: 6px; }
+.pic-find { flex: 1 1 200px; max-width: calc(300 * var(--pk-u)); display: flex; border-bottom: 3px solid var(--pk-ink); }
+.pic-find input { flex: 1; min-width: 0; height: 45px; padding: 0 4px; border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; }
+.pic-find input::placeholder { color: #5b524a; opacity: 1; font-weight: 400; }
+.pic-find button { flex: none; display: grid; place-items: center; width: 45px; height: 45px; cursor: pointer; }
+.pic .pic-find .pk-ic { width: 22px; height: 22px; }
+.pic-act { display: flex; align-items: center; gap: .5em; min-height: 44px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.pic-act .pk-ic { flex: none; width: 1.25em; height: 1.25em; }
+.pic-act:hover span { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
+.pic-act[aria-disabled=true] { cursor: default; }
+.pic-act[aria-disabled=true]:not(:has(.pic-dot)) { color: #6b645a; }
+.pic-act[aria-disabled=true]:hover span { text-decoration: none; }
+.pic-act[aria-disabled=true] .pk-ic-plate { display: none; }
+.pic-say { display: flex; flex-wrap: wrap; align-items: center; gap: 0 18px; line-height: 1.55; }
+.pic :is(.pic-say, .pic-none) p { margin: 0; }
+
+/* The question: a headline of two lines, and the server's own sentence instead of one */
+.pic-ask .pk-tt { font-size: calc(46 * var(--pk-u)); }
+.pic-ask .pk-tt + .cr-ask-row { margin-top: calc(24 * var(--pk-u)); }
+.pic-ask .pk-lk { justify-content: center; min-width: 44px; }
+.pic-ask-used { margin: 0 0 calc(24 * var(--pk-u)); font-size: max(20px, 24 * var(--pk-u)); font-weight: 700; line-height: 1.5; text-wrap: pretty; }
+
+@media (max-width: 760px) {
+  .pic { --pic-w: 56px; --pic-gap: 10px; --pic-under: 31px; --pic-line: 4px; font-size: 16px; }
+  .pic-strip { scrollbar-width: none; }
+  .pic-tile { border-radius: 3px; }
+  .pic-ok { width: 22px; height: 22px; top: calc(100% + 7px); margin-left: -11px; }
+  .pic-name { top: calc(100% + 5px); }
+  .pic-more { gap: 4px 20px; }
+  .pic-find { flex: 1 0 100%; max-width: none; }
+  .pic-act { gap: .4em; }
+  .pic-ask .pk-tt { font-size: min(32px, 8vw); }
+  .pic-ask .pk-tt + .cr-ask-row { margin-top: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pic-dot, .pic-wait { animation: none; }
+}
