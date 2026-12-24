@@ -1195,7 +1195,9 @@ check("left during the job request, the answer comes before the return: the pers
       if (box.left < 0 || box.right > window.innerWidth || box.bottom > window.innerHeight) wrong.push("it is not whole in the window");
       if (box.top < document.querySelector(".pk-bar")!.getBoundingClientRect().bottom) wrong.push("it covers the top bar");
       for (const part of node.querySelectorAll<HTMLElement>("[data-title], button")) {
-        if (parseFloat(getComputedStyle(part).fontSize) < 16) wrong.push(`"${part.textContent}" is too small to read`);
+        const { fontSize, fontFamily } = getComputedStyle(part);
+        if (parseFloat(fontSize) < 16) wrong.push(`"${part.textContent}" is too small to read`);
+        if (fontFamily !== getComputedStyle(document.querySelector(".cr")!).fontFamily) wrong.push(`"${part.textContent}" has another font than the page: ${fontFamily}`);
         if (part.tagName === "BUTTON" && (part.offsetWidth < 44 || part.offsetHeight < 44)) wrong.push(`"${part.textContent}" is ${part.offsetWidth} x ${part.offsetHeight}`);
         const line = document.createRange();
         line.selectNodeContents(part);
