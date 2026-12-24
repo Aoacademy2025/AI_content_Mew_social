@@ -73,7 +73,7 @@ export type Attempt = {
   /** Under this key a clip may still start: a job request has had no answer, or a page that was left is about to send
    *  one. No project is named then, because that request may still be on its way to it. */
   unanswered: boolean;
-  /** What the press under way asks for, as JSON, until `sent` says it; null when a clip of an earlier one may start too. */
+  /** What the press under way asks for, as JSON, until `sent` says it; null when a clip of other words may start too. */
   pressed: string | null;
 };
 
@@ -216,7 +216,7 @@ export async function startClip(input: {
   };
 
   // From here on a clip may start, whatever happens to this page.
-  keep({ ...attempt, unanswered: true, pressed: attempt.unanswered ? null : wanted });
+  keep({ ...attempt, unanswered: true, pressed: attempt.unanswered && attempt.pressed !== wanted ? null : wanted });
   const me = await readAccount(true);
   if (!me) return stop({ kind: "refused", refusal: {} });
   if (input.accountId && me.id !== input.accountId) return stop({ kind: "other_account" });
