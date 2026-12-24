@@ -425,6 +425,36 @@ jobs:
       - name: Verify the waiting page in a real browser (redesign step 3)
         run: npm run verify:making-browser
 
+      - name: Verify that one press gives the file (redesign step 4)
+        run: npm run verify:clip-file
+
+      - name: Verify the rows of a clip and what editing one does (redesign step 4)
+        run: npm run verify:clip-rows && npm run verify:clip-row-edit
+
+      - name: Verify the finished-clip page in a real browser (redesign step 4)
+        run: npm run verify:clip-browser
+
+      - name: Verify the slip about a file and the offer strip in a real browser (redesign step 4)
+        run: npm run verify:clip-slip-browser
+
+      - name: Verify the finished-clip page on the real routes, from the press to the file (redesign step 4)
+        run: npm run verify:clip-flow
+
+      - name: Verify the edit page in a real browser (redesign step 4)
+        run: npm run verify:clip-edit-browser
+
+      - name: Verify changing a picture in a real browser (redesign step 4)
+        run: npm run verify:clip-picture-browser
+
+      - name: Verify the four tools of the edit page in a real browser (redesign step 4)
+        run: npm run verify:clip-tools-browser
+
+      - name: Verify that the subtitle looks are drawn the same on the page and in the file (redesign step 4)
+        run: npm run verify:subtitle-preview-parity
+
+      - name: Verify the timing strip and the AI marks in a real browser (redesign step 4)
+        run: npm run verify:clip-timing-browser
+
       - name: Verify Hero Script workspace scale and browser journey
         run: npm run verify:hero-script-workspace
 

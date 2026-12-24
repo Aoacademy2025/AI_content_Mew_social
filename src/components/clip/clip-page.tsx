@@ -59,7 +59,7 @@ function fileHead(file: ClipFile, thenMakeFile: boolean): Head {
 
 /** There is no clip to show, and one way on. */
 type NoClip = Head & { rest?: string; main: { text: string; icon: KitIconName; does: "reload" | { goes: string } } };
-function noClip({ status, uploaded, projectId }: ClipSession): NoClip | null {
+function noClip({ status, uploaded, projectId }: Pick<ClipSession, "status" | "uploaded" | "projectId">): NoClip | null {
   if (status === "gone") {
     const what = uploaded ? "ไฟล์ของคลิปนี้" : "ภาพและไฟล์ของคลิปนี้";
     return {
@@ -339,11 +339,21 @@ function Frame({ state, head, phone, strips, track, name, children, film, contro
   );
 }
 
-const usePhone = () => useMediaOr("(max-width: 760px)");
+export const usePhone = () => useMediaOr("(max-width: 760px)");
 
-/** A clip on its way: also while the address decides which page it is, and before the hooks have anything. */
-export function ClipOpening() {
-  return <Frame state="loading" head={LOADING} phone={usePhone()} />;
+function WayOn({ main, onReload }: { main: NoClip["main"]; onReload: () => void }) {
+  const router = useRouter();
+  return (
+    <div className="cl-act">
+      <GoButton icon={main.icon} onClick={() => { if (main.does === "reload") onReload(); else router.push(main.does.goes); }}>{main.text}</GoButton>
+    </div>
+  );
+}
+
+/** Without a clip behind it: while the address decides which page it is, and when that ends with nothing to open. */
+export function ClipOpening({ status = "loading", onReload = () => {} }: { status?: "loading" | "not_found" | "load_failed"; onReload?: () => void }) {
+  const none = noClip({ status, uploaded: false, projectId: "" });
+  return <Frame state={status} head={none ?? LOADING} phone={usePhone()}>{none && <WayOn main={none.main} onReload={onReload} />}</Frame>;
 }
 
 // ── The page ───────────────────────────────────────────────────────────────
@@ -378,13 +388,10 @@ export function ClipPage({ session, file, surface, parts: { FileStatus, OfferStr
   if (!there) {
     const none = noClip(session);
     if (!none) return <Frame state={status} head={LOADING} phone={phone} strips={strips} />;
-    const { main } = none;
     return (
       <Frame state={status} head={none} phone={phone} strips={strips} name={session.name && nameField}>
         {none.rest && <p className="cl-say">{none.rest}</p>}
-        <div className="cl-act">
-          <GoButton icon={main.icon} onClick={() => { if (main.does === "reload") session.reload(); else router.push(main.does.goes); }}>{main.text}</GoButton>
-        </div>
+        <WayOn main={none.main} onReload={session.reload} />
       </Frame>
     );
   }

@@ -40,7 +40,10 @@ const REFUSED: Partial<Record<Extract<ClipExportResult, { ok: false }>["code"], 
   too_many_jobs: "too_many",
   stale_revision: "changed_elsewhere",
   offline: "failed",
+  // The pictures are in. The file was not made, because the clip was changed while they went in.
+  pictures_stopped: "ready",
 };
+const PICTURES_ARE_IN = "เปลี่ยนภาพให้แล้ว คลิปถูกแก้ระหว่างรอ กดดาวน์โหลดอีกครั้ง";
 /** States without a button that asks for the file. */
 const NOT_NOW: ClipFileState[] = ["none", "pictures", "making", "started"];
 
@@ -165,7 +168,7 @@ export function createClipFileMachine(world: ClipFileWorld) {
       const state = REFUSED[answer.code] ?? (answer.message ? "refused" : "failed");
       refusal = {
         state,
-        message: state === "refused" ? answer.message : null,
+        message: state === "refused" ? answer.message : state === "ready" ? PICTURES_ARE_IN : null,
         rowIndex: state === "empty_row" ? rowOfCard(now, answer.captionIndex) : null,
         changes: now.changes,
       };
