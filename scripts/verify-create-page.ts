@@ -5,6 +5,7 @@
  * Run: npm run verify:create-page
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { DAY_MS, startCreatePageHarness, TEAM_DOMAIN, type AccountKind, type AccountOptions } from "./create-page-harness";
 import type { CreatePageData } from "../src/lib/create-page";
 
@@ -13,7 +14,7 @@ const FOUR_AND_TWO_LOCKED = ["news", "doodle", "compare", "tips", "ayutthaya (lo
 
 async function main() {
   const harness = await startCreatePageHarness("create-page");
-  const { prisma, state, makeAccount, getPage } = harness;
+  const { prisma, state, makeAccount, getPage, postPrepare } = harness;
   const { createReceipt } = await import("../src/lib/create-page");
   const rows = (page: CreatePageData) => page.tiles.map((tile) => `${tile.id}${tile.locked ? " (locked)" : ""}`);
   async function pageOf(kind: AccountKind, options: AccountOptions = {}) {
@@ -314,8 +315,6 @@ async function main() {
     assert.equal((await getPage(free, locked.id)).body.selectedId, "news", "a locked tile is not chosen by itself");
     for (const [name, id] of [
       ["someone else's", (await make(stranger.id, { createTile: "news", script: "ความลับ" })).id],
-      ["not made by Create", (await make(user.id, { script: "ความลับ" })).id],
-      ["an unknown tile", (await make(user.id, { createTile: "gone", script: "x" })).id],
       ["put away", (await make(user.id, { createTile: "news", script: "x" }, "archived")).id],
       ["unknown", "nothing"],
       ["empty", ""],
@@ -325,7 +324,57 @@ async function main() {
       assert.deepEqual([status, body.resume, body.selectedId], [200, null, "unboxing"], name);
       assert.ok(!JSON.stringify(body).includes("ความลับ"), name);
     }
-    console.log("PASS ?from= gives back an own project that Create made, and nothing else");
+
+    // Any own clip can be made again, also one of the editor or of a chat. Then no tile is known: the usual first one.
+    for (const [name, draft] of [
+      ["not made by Create", { script: "คำของฉัน", narrativeSourceKind: "ai-script" }],
+      ["an unknown tile", { createTile: "gone", script: "คำของฉัน", narrativeSourceKind: "ai-script" }],
+    ] as const) {
+      const { body } = await getPage(user, (await make(user.id, draft)).id);
+      assert.deepEqual(body.resume, { projectId: null, script: "คำของฉัน", tileId: null, scriptFromAi: true }, name);
+      assert.equal(body.selectedId, "unboxing", name);
+    }
+
+    // Without a script: the words of the clip, as the person last had them.
+    const captions = (...texts: string[]) => texts.map((text, index) => ({ text, startMs: index * 1000, endMs: (index + 1) * 1000 }));
+    const finish = async (projectId: string, type: string, output: object, status = "done") => (await prisma.videoJob.create({
+      data: { userId: user.id, projectId, type, status, inputJson: "{}", outputJson: JSON.stringify({ version: 2, ...output }) },
+    })).id;
+    const upload = await make(user.id, { mode: "upload", script: "  " }, "post");
+    const wordsOf = async () => (await getPage(user, upload.id)).body.resume;
+    assert.deepEqual(await wordsOf(), { projectId: null, script: "", tileId: null, scriptFromAi: false }, "no words at all: an empty page");
+    await prisma.editorProject.update({ where: { id: upload.id }, data: { activeJobId: await finish(upload.id, "create", { preview: { captions: captions("สวัสดี ", "ทุกคน", " ") } }) } });
+    assert.equal((await wordsOf())?.script, "สวัสดี ทุกคน", "of the clip as it was made");
+    await prisma.editorProject.update({ where: { id: upload.id }, data: { activeExportJobId: await finish(upload.id, "export", { editSnapshot: { captions: captions("สวัสดี", "เพื่อนๆ") } }) } });
+    assert.equal((await wordsOf())?.script, "สวัสดี เพื่อนๆ", "of the last file");
+    console.log("PASS ?from= gives back every own clip, and nothing of anybody else");
+
+    // A finished clip is never the project of the next press.
+    for (const [name, columns, job] of [
+      ["ready to look at", { status: "post" }, "done"],
+      ["with a file", { status: "exported" }, "done"],
+      ["finished, but the project says draft", {}, "done"],
+      ["with a video", { latestVideoId: "a-video" }, null],
+    ] as const) {
+      const finished = await make(user.id, { createTile: "chaophraya", script: "คำของคลิปเดิม" });
+      if (job) await finish(finished.id, "create", { preview: { captions: captions("คำของคลิปเดิม") } }, job);
+      const before = await prisma.editorProject.update({ where: { id: finished.id }, data: columns });
+      const { resume } = (await getPage(user, finished.id)).body;
+      assert.deepEqual(resume, { projectId: null, script: "คำของคลิปเดิม", tileId: "chaophraya", scriptFromAi: false }, name);
+      const made = await postPrepare(user, {
+        attemptId: randomUUID(), tileId: resume!.tileId, script: resume!.script, scriptFromAi: resume!.scriptFromAi, adjust: {}, target: "job",
+        ...(resume!.projectId ? { projectId: resume!.projectId } : {}),
+      });
+      assert.equal(made.status, 200, JSON.stringify(made.body));
+      assert.ok(made.body.projectId && made.body.projectId !== finished.id, `${name}: a new project`);
+      assert.deepEqual(await prisma.editorProject.findUniqueOrThrow({ where: { id: finished.id } }), before, `${name}: the finished one is as it was`);
+    }
+    for (const status of ["failed", "canceled", "processing"]) {
+      const waiting = await make(user.id, { createTile: "chaophraya", script: "คำ" });
+      await finish(waiting.id, "create", {}, status);
+      assert.equal((await getPage(user, waiting.id)).body.resume?.projectId, waiting.id, `${status}: no clip came of it yet, so it can be filled again`);
+    }
+    console.log("PASS ?from= of a finished clip leads to a new project");
   }
 
   await harness.close();
