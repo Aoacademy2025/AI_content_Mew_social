@@ -89,27 +89,35 @@ function arrival(search: string): Promise<void> | null {
   return asked;
 }
 
+type Editors = {
+  editor: ReactNode;
+  /** For `detail=1` in the new look, where a person comes from a clip's page and goes back to it. */
+  detailed?: ReactNode;
+};
+
 /** The editor, with whatever held it back taken away. */
-function Shown({ children }: { children: ReactNode }) {
+function Shown({ editor, detailed = editor }: Editors) {
+  // The address is the new one by now. Decided once: the editor may change its address later.
+  const [isDetailed] = useState(() => new URLSearchParams(window.location.search).get("detail") === "1");
   useEffect(() => {
     arrivals.clear();
     document.documentElement.removeAttribute("data-editor-held");
   }, []);
-  return children;
+  return isDetailed ? detailed : editor;
 }
 
 /**
  * A new page load. The server has drawn the editor, so nothing else may be drawn over its HTML: React waits with
  * that HTML, mounting and writing nothing, until it is known that the editor is the page.
  */
-function Arriving({ editor }: { editor: ReactNode }) {
+function Arriving(editors: Editors) {
   const [asked] = useState(() => arrival(window.location.search));
   if (asked) use(asked);
-  return <Shown>{editor}</Shown>;
+  return <Shown {...editors} />;
 }
 
 /** A change of page inside the app. */
-function Coming({ editor }: { editor: ReactNode }) {
+function Coming(editors: Editors) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   // Next writes the new address before the layout effects run, and nothing is painted yet.
@@ -133,7 +141,7 @@ function Coming({ editor }: { editor: ReactNode }) {
       leaving.abort();
     };
   }, [router]);
-  return open ? <Shown>{editor}</Shown> : null;
+  return open ? <Shown {...editors} /> : null;
 }
 
 const never = () => () => {};
@@ -141,12 +149,12 @@ const never = () => () => {};
 const useHydrating = () => useSyncExternalStore(never, () => false, () => true);
 
 /** `/video-editor`. Its server HTML and, in the old look, its first commit are the editor, as before. */
-export function EditorGate({ editor }: { editor: ReactNode }) {
+export function EditorGate({ editor, detailed }: Editors) {
   const hydrating = useHydrating();
   // Decided once: a look that changes later never takes a mounted editor away.
   const [first] = useState(() => ({ newLook: currentStudioLook() === "poster", hydrating }));
   if (!first.newLook) return editor;
-  return first.hydrating ? <Arriving editor={editor} /> : <Coming editor={editor} />;
+  return first.hydrating ? <Arriving editor={editor} detailed={detailed} /> : <Coming editor={editor} detailed={detailed} />;
 }
 
 // ── The clip's own addresses ───────────────────────────────────────────────

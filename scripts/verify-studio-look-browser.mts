@@ -43,7 +43,8 @@ function Body() {
     {Array.from({ length: 40 }, (_, i) => <p key={i} className="py-2 text-sm">บรรทัดที่ {i + 1}</p>)}<p id="last">บรรทัดสุดท้าย</p></div>;
 }
 /** Stands for the editor, which writes as soon as it is mounted: every mount is told to the server. */
-function Editor() {
+function Editor({ detailed = false }) {
+  useLayoutEffect(() => { window.__detailed = detailed; }, [detailed]);
   useLayoutEffect(() => { window.__sameCommit = !window.__besideDone; }, []);
   useEffect(() => { void fetch("/api/editor-mounted", { method: "POST" }); }, []);
   return <div id="editor" className="p-6">ตัวตัดต่อ</div>;
@@ -55,7 +56,7 @@ function Beside() {
 }
 function Page() {
   const pathname = usePathname();
-  if (pathname === "/video-editor") return <><Beside /><EditorGate editor={<Editor />} /></>;
+  if (pathname === "/video-editor") return <><Beside /><EditorGate editor={<Editor />} detailed={<Editor detailed />} /></>;
   const clip = /^\\/clip\\/([^/]+?)(\\/edit)?$/.exec(pathname);
   return clip ? <ClipGate projectId={clip[1]} page={clip[2] ? "edit" : "finished"} /> : <Body />;
 }
@@ -123,6 +124,7 @@ const server = createServer((req, res) => {
     const body = JSON.stringify(status === 200 ? { making: world.making, ready: world.ready, failed: world.failed } : { error: "fixture" });
     return void setTimeout(() => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(body); }, world.slow);
   }
+  if (pathname === "/film.mp4") return; // Still loading: a film that fails sends the edit page away.
   const read = req.method === "GET" && /^\/api\/(editor-projects|videos\/jobs)\/([^/]+)$/.exec(pathname);
   if (world && read) {
     const [, kind, id] = read;
@@ -1068,6 +1070,8 @@ try {
     document.querySelector(".pk-nav [aria-current]")?.textContent, document.querySelectorAll(".pk-strip a").length,
   ]);
   const JOB_READS = ["project p1", "job job-1"];
+  /** The editor that saves pictures too: for who comes from a clip's page, in the new look only. */
+  const isDetailed = (page: Page) => page.evaluate(() => (window as unknown as { __detailed: boolean }).__detailed);
 
   const gateChecks: Record<string, () => Promise<void>> = {
     "gate, the old look: the editor comes with the page as before, and nothing is asked": async () => {
@@ -1082,6 +1086,10 @@ try {
       assert.equal(await page.evaluate(() => (window as unknown as { __sameCommit: boolean }).__sameCommit), true, "a change of page: the first commit");
       assert.deepEqual([world.reads, await address(page)], [[], EDITOR], "no request of the gate's own");
       await close();
+      const detail = await at(`${EDITOR}&detail=1`, { newLook: false, ...finished });
+      await editorShown(detail.page, detail.world);
+      assert.equal(await isDetailed(detail.page), false, "the old look has the old editor, whatever the address says");
+      await detail.close();
     },
     "gate, a finished clip: the clip's page, and nothing of the editor is ever mounted or seen": async () => {
       const { page, world, close } = await at(EDITOR, { gateSlow: 800, ...finished });
@@ -1148,7 +1156,7 @@ try {
       for (const wanted of [`${EDITOR}&detail=1`, "/video-editor", "/video-editor?empty=1"]) {
         const { page, world, close } = await at(wanted, { gateSlow: 2_000, ...finished });
         await editorShown(page, world);
-        assert.deepEqual([await address(page), world.reads], [wanted, []]);
+        assert.deepEqual([await address(page), world.reads, await isDetailed(page)], [wanted, [], wanted.endsWith("&detail=1")]);
         await close();
       }
     },
@@ -1168,11 +1176,12 @@ try {
       world.jobs["job-1"] = { type: "create", status: "processing" };
       await go(page, EDITOR);
       await until(() => world.mounted === 1, "the editor of a clip that is being made");
+      assert.equal(await isDetailed(page), false);
       await go(page, "/styles");
       world.reads = [];
       await go(page, `${EDITOR}&detail=1`);
       await until(() => world.mounted === 2, "the editor with detail=1");
-      assert.deepEqual(world.reads, []);
+      assert.deepEqual([world.reads, await isDetailed(page)], [[], true]);
       await close();
     },
     "gate, the clip's addresses in the old look: the editor of that project": async () => {
