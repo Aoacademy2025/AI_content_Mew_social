@@ -241,8 +241,11 @@ export type CreatePageData = {
   scriptHelp: { allowed: boolean; left: number | null; heroScript: boolean };
   brand: { name: string; logoUrl: string | null } | null;
   ownClipAllowed: boolean;
-  /** The project of `?from=`, when Create made it for this person. */
-  resume: { projectId: string; script: string; scriptFromAi: boolean; tileId: CreateTile } | null;
+  /**
+   * The own clip of `?from=`. `projectId` only when Create made it and no clip came of it yet: a press then fills that
+   * project again, and never a finished one. `tileId` only when it is known.
+   */
+  resume: { projectId: string | null; script: string; scriptFromAi: boolean; tileId: CreateTile | null } | null;
 };
 
 /** What can change while the page is open. Every answer of `prepare` brings them, so a press never counts with old ones. */

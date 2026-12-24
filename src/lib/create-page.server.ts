@@ -418,18 +418,41 @@ function ownBrand({ profile, channelDefaults }: BrandChannelInheritance): Create
   return { name: profile.name, logoUrl: logo ? `/api/user/brand-assets/${encodeURIComponent(logo)}/image` : null };
 }
 
-/** The project of `?from=`: only an own one that Create made. */
+/** The clip of `?from=`: any own one that is not put away. Reads only. */
 async function readResume(userId: string, projectId: string | null): Promise<CreatePageData["resume"]> {
   if (!projectId || projectId.length > 64) return null;
   const project = await prisma.editorProject.findFirst({
     where: { id: projectId, userId, status: { not: "archived" } },
-    select: { id: true, draftJson: true },
+    select: {
+      id: true, draftJson: true, status: true, latestVideoId: true, activeJobId: true, activeExportJobId: true, pendingEditJson: true,
+      jobs: { where: { status: "done" }, select: { id: true }, take: 1 },
+    },
   });
-  const draft = parseDraft(project?.draftJson ?? null);
-  const tileId = parseCreateTile(draft?.createTile);
-  if (!project || !tileId) return null;
-  const script = typeof draft?.script === "string" ? draft.script : "";
-  return { projectId: project.id, tileId, script, scriptFromAi: draft?.narrativeSourceKind === "ai-script" };
+  if (!project) return null;
+  const draft = parseDraft(project.draftJson);
+  const tileId = parseCreateTile(draft?.createTile) ?? null;
+  const written = typeof draft?.script === "string" && draft.script.trim() ? draft.script : null;
+  const finished = project.jobs.length > 0 || project.latestVideoId !== null || FINISHED_PROJECT_STATUSES.includes(project.status);
+  return {
+    projectId: tileId && !finished ? project.id : null,
+    tileId,
+    script: written ?? await spokenWords(userId, project),
+    scriptFromAi: written !== null && draft?.narrativeSourceKind === "ai-script",
+  };
+}
+
+/** The words of a clip that has no script (an own film): its subtitles as the person last had them. */
+async function spokenWords(userId: string, project: SubtitleSource & { activeJobId: string | null }): Promise<string> {
+  let captions = (await lastSubtitles(userId, project))?.captions;
+  if (!captions && project.activeJobId) {
+    const job = await prisma.videoJob.findFirst({
+      where: { id: project.activeJobId, userId, projectId: project.id, status: "done" },
+      select: { outputJson: true },
+    });
+    captions = asObject(parseDraft(job?.outputJson ?? null)?.preview)?.captions;
+  }
+  if (!Array.isArray(captions)) return "";
+  return captions.map((caption) => String(asObject(caption)?.text ?? "").trim()).filter(Boolean).join(" ");
 }
 
 export async function readCreatePage(user: User, from: string | null): Promise<CreatePageData> {
@@ -632,8 +655,10 @@ const OWN_CHOICES = [
 /** Of these, "not there" is a choice too. */
 const OWN_CHOICES_OR_NONE = ["ttsSpeed", "motionThemeId", "motionMascot"] as const;
 
+type SubtitleSource = { id: string; pendingEditJson: string | null; activeExportJobId: string | null };
+
 /** The subtitles as the person last had them: edits not exported yet, else those of the export. */
-async function lastSubtitles(userId: string, { row }: LastClip) {
+async function lastSubtitles(userId: string, row: SubtitleSource): Promise<Record<string, unknown> | null> {
   const pending = parsePendingEditDraft(row.pendingEditJson);
   if (pending) return pending;
   if (!row.activeExportJobId) return null;
@@ -651,7 +676,7 @@ async function buildFromLastClip(rights: Rights, last: LastClip, baseDraft: Draf
   const { user } = rights;
   const { source } = last;
   const { draft: carried, columns, fallbacks } = await carryOverFromProject(user.id, user, last.row, {
-    subtitles: await lastSubtitles(user.id, last),
+    subtitles: await lastSubtitles(user.id, last.row),
     aiImagesAllowed: canUseAiImages(rights.aiImages),
     keepAiImagesAndSpeed: true,
   });
