@@ -14,7 +14,7 @@ import { currentStudioLook, useStudioLook, useStudioLookSettled } from "@/lib/us
 import { clipEditHref, clipHref } from "./clip-href";
 
 // Loaded for the new look only: the old look downloads none of their code or styles.
-const ClipOpening = lazy(() => import("./clip-page").then((page) => ({ default: page.ClipOpening })));
+const FinishedClip = lazy(() => import("./finished-clip").then((page) => ({ default: page.FinishedClip })));
 const EditOpening = lazy(() => import("./edit-page").then((page) => ({ default: page.EditOpening })));
 
 /** The editor waits no longer than this for an answer about the clip. */
@@ -25,6 +25,7 @@ type ClipPlace =
   | { at: "clip"; jobId: string; agentChanges: boolean }
   | { at: "making"; jobId: string }
   | { at: "editor" }
+  | { at: "not_found" }
   | { at: "unreadable" };
 
 async function answer<T>(address: string, signal: AbortSignal): Promise<T> {
@@ -36,9 +37,13 @@ async function answer<T>(address: string, signal: AbortSignal): Promise<T> {
 /** Two reads and no write. */
 async function readClip(projectId: string, signal: AbortSignal): Promise<ClipPlace> {
   try {
-    const { project } = await answer<{ project: { activeJobId: string | null; pendingEdit: { draft: { webOnly?: boolean } } | null } }>(
+    const { project } = await answer<{ project: { activeJobId: string | null; pendingEdit: { draft: { webOnly?: boolean } } | null } | null }>(
       `/api/editor-projects/${encodeURIComponent(projectId)}`, signal,
-    );
+    ).catch((error: Error) => {
+      if (error.message === "404") return { project: null };
+      throw error;
+    });
+    if (!project) return { at: "not_found" };
     const jobId = project.activeJobId;
     if (!jobId) return { at: "editor" };
     const job = await answer<{ type: string; status: string }>(`/api/videos/jobs/${encodeURIComponent(jobId)}`, signal);
@@ -158,9 +163,18 @@ function ToEditor({ projectId }: { projectId: string }) {
 }
 
 type ClipPageName = "finished" | "edit";
+/** What a page of a clip is told. It opens the clip itself when `place` is "clip", and says the other three. */
+export type GatedClipProps = {
+  projectId: string;
+  /** `loading`: still asked for, or on the way to another page. */
+  place: "loading" | "clip" | "not_found" | "load_failed";
+  onAskAgain: () => void;
+};
 
 function ClipRoute({ projectId, page }: { projectId: string; page: ClipPageName }) {
   const router = useRouter();
+  const [asked, setAsked] = useState<{ turn: number; place: GatedClipProps["place"] }>({ turn: 0, place: "loading" });
+  const { turn, place } = asked;
   useEffect(() => {
     const leaving = new AbortController();
     const forget = onLeaving(() => leaving.abort());
@@ -168,20 +182,27 @@ function ClipRoute({ projectId, page }: { projectId: string; page: ClipPageName 
       if (leaving.signal.aborted) return;
       if (clip.at === "making") router.replace(`/making/${encodeURIComponent(clip.jobId)}`);
       else if (clip.at === "editor") router.replace(editorHref(projectId));
-      // Unreadable: the page stays and says so itself.
-      else if (clip.at === "clip") {
-        rememberClipOpened(clip.jobId);
-        markProjectOpened(projectId);
+      else {
+        if (clip.at === "clip") {
+          rememberClipOpened(clip.jobId);
+          markProjectOpened(projectId);
+        }
+        // Unreadable: the page stays and says so itself.
+        setAsked({ turn, place: clip.at === "unreadable" ? "load_failed" : clip.at });
       }
     });
     return () => {
       forget();
       leaving.abort();
     };
-  }, [projectId, router]);
-  // Until the pages have their session (tasks 15a and 15b), these are their frames.
-  const Opening = page === "edit" ? EditOpening : ClipOpening;
-  return <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}><Opening /></Suspense>;
+  }, [projectId, router, turn]);
+  const given: GatedClipProps = { projectId, place, onAskAgain: () => setAsked({ turn: turn + 1, place: "loading" }) };
+  return (
+    <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}>
+      {/* Until the edit page has its session (task 15b), this is its frame. */}
+      {page === "edit" ? <EditOpening /> : <FinishedClip {...given} />}
+    </Suspense>
+  );
 }
 
 export function ClipGate({ projectId, page }: { projectId: string; page: ClipPageName }) {
