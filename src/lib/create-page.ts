@@ -242,8 +242,11 @@ export type CreatePageData = {
   brand: { name: string; logoUrl: string | null } | null;
   ownClipAllowed: boolean;
   /** The project of `?from=`, when Create made it for this person. */
-  resume: { projectId: string; script: string; tileId: CreateTile } | null;
+  resume: { projectId: string; script: string; scriptFromAi: boolean; tileId: CreateTile } | null;
 };
+
+/** What can change while the page is open. Every answer of `prepare` brings them, so a press never counts with old ones. */
+export type CreateNumbers = Pick<CreatePageData, "minutes" | "credits" | "aiImages">;
 
 /** `quota` = nothing left that can pay for a clip. `ended` = the trial is over and the account is on Free. */
 export function createPageState(facts: {
@@ -257,6 +260,15 @@ export function createPageState(facts: {
   if (facts.minutesLeft <= 0 && !creditsCanPay) return "quota";
   if (facts.clips && facts.clips.left <= 0) return "quota";
   return facts.trialOverOnFree ? "ended" : "ready";
+}
+
+/** The page with the numbers of now. */
+export function withNumbers(data: CreatePageData, { minutes, credits, aiImages }: CreateNumbers): CreatePageData {
+  const state = createPageState({
+    minutesLeft: minutes.left, clips: data.clips, creditsLeft: credits?.left ?? null, minuteCreditRate: data.minuteCreditRate,
+    trialOverOnFree: data.state === "ended",
+  });
+  return { ...data, minutes, credits, aiImages, state };
 }
 
 // ── The numbers ────────────────────────────────────────────────────────────
@@ -318,17 +330,33 @@ export function createReceipt(input: {
 
 /** What a press does. "write" puts the cursor in the box, "wait" is a button that cannot be pressed. */
 export type CreatePress = "create" | "write" | "wait" | "plans" | "reload";
-export type CreateLine = { button: string; press: CreatePress; bold: string; rest: string };
+/** `full`: all the words of the server, when `bold` has room for a part of them only. */
+export type CreateLine = { button: string; press: CreatePress; bold: string; rest: string; full?: string };
 
 /** What the server said when a clip did not start; empty when no answer came. */
 export type CreateRefusal = { error?: string; message?: string };
+
+/** The line has room for this many letters in every window. */
+const REFUSAL_LETTERS = 72;
+
+/** As much of a server message as has room: whole sentences, else whole words. */
+function partWithRoom(message: string): string {
+  // Thai vowels and tone marks above and below a letter take no room.
+  const fits = (text: string) => text.trim().replace(/\p{M}/gu, "").length <= REFUSAL_LETTERS;
+  if (fits(message)) return message;
+  let shown = "";
+  for (const sentence of message.split(/(?=\s[—–-]\s)|(?<=[.!?…]\s)|(?<=\n)/)) {
+    if (!fits(shown + sentence)) break;
+    shown += sentence;
+  }
+  return shown.trim() || `${truncateAtWordBoundary(message, REFUSAL_LETTERS)}…`;
+}
 
 /** Why it did not start, in two parts. */
 export function refusalWords(refusal: CreateRefusal): [string, string] {
   if (refusal.error === "too_many_jobs") return ["ทำพร้อมกันได้ 3 คลิป", "รอให้เสร็จสักคลิปก่อน"];
   if (refusal.error === "render_maintenance") return ["กำลังอัปเดตระบบ", "อีกไม่กี่นาทีลองใหม่ได้เลย"];
-  if (refusal.message) return [refusal.message, ""];
-  return ["ยังเริ่มไม่ได้", "กดอีกครั้งได้เลย ไม่คิดซ้ำ"];
+  return refusal.message ? [refusal.message, ""] : ["ยังเริ่มไม่ได้", "กดอีกครั้งได้เลย ไม่คิดซ้ำ"];
 }
 
 /** The button and the two parts of the line above it, for every state of the page. */
@@ -354,7 +382,11 @@ export function createLine(input: {
   }
   if (!data || !tile) return { ...start("กำลังเปิดคลิปตัวอย่าง", "รอสักครู่"), press: "wait" };
   if (input.pressed) return { button: "กำลังสร้าง", press: "wait", bold: "เริ่มทำคลิปให้แล้ว", rest: "กำลังเปิดหน้าถัดไป" };
-  if (input.refusal) return start(...refusalWords(input.refusal));
+  if (input.refusal) {
+    const [bold, rest] = refusalWords(input.refusal);
+    const shown = partWithRoom(bold);
+    return { ...start(shown, rest), ...(shown === bold ? {} : { full: bold }) };
+  }
   if (data.state === "quota") {
     const used = data.clips && data.clips.left <= 0 ? `${data.clips.limit} คลิป` : `${data.minutes.limit} นาที`;
     return plans(`ใช้ครบ ${used}แล้ว`, "สคริปต์นี้ยังอยู่ครบ");

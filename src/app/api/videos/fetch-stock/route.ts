@@ -136,6 +136,7 @@ import {
   generateKieImageKenBurns,
   KEN_BURNS_DURATION_SEC,
   NORMALIZE_CONCURRENCY,
+  STOCK_NORMALIZE_MAX_DURATION_SEC,
   DOWNLOAD_CONCURRENCY,
   NORMALIZE_TIMEOUT_MS,
   NORMALIZE_PRESET,
@@ -4853,6 +4854,7 @@ async function handleFetchStock(req: Request) {
         // (and falls back to strict libx264 normalize for oversized/HEVC/rotated/VFR clips).
         const cachedNormalize = await normalizeForRemotion(outPath, {
           allowCompatibleSkip: allowCompatibleStockSkip,
+          maxDurationSec: STOCK_NORMALIZE_MAX_DURATION_SEC,
         });
         applyNormalizeTelemetry(cachedNormalize);
         if (cachedNormalize.status === "failed") {
@@ -4896,7 +4898,7 @@ async function handleFetchStock(req: Request) {
                 aspectRatio: "9:16" as const,
               }
             : {}),
-          ...(clip.duration > 14 ? { maxDurationSec: 12 } : {}),
+          maxDurationSec: STOCK_NORMALIZE_MAX_DURATION_SEC,
         });
         applyNormalizeTelemetry(freshNormalize);
         if (freshNormalize.status === "failed") {

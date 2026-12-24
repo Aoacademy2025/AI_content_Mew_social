@@ -55,6 +55,7 @@ async function main() {
   });
   standIn("../src/lib/use-me", {
     fetchMe: async () => ({ id: state.actingUserId, role: "USER" }),
+    askMe: async () => ({ id: state.actingUserId, role: "USER" }),
     resolveBrandVisualClientAccess: () => true,
   });
   standIn("../src/lib/client-telemetry", { getTelemetrySessionId: () => "fixture-session", trackEvent: () => {} });
@@ -82,10 +83,12 @@ async function main() {
     const count = createReceipt({ data: page.body, tile, script: tile.script, adjust: {} });
     const result = await startClip({
       attempt: newAttempt(),
+      accountId: user.id,
       request: { tileId, script: tile.script, scriptFromAi: false, voice: null, adjust: {} },
       data: page.body,
       agreed: { minutes: count.receipt.estMinutes, credits: count.receipt.totalEstimatedCredits },
       keep: () => {},
+      learn: () => {},
     });
     assert.ok(result.kind === "started" && result.projectId, JSON.stringify(result));
     return { jobId: result.jobId, projectId: result.projectId };
