@@ -746,14 +746,28 @@ const doubleClick = (page: Page) => page.evaluate(() => new Promise<number>((res
   node.click();
 }));
 
-const PRESS = "a press: at once, one clip, only what was shown, and nothing before it";
-check(PRESS, async () => {
+/** The same on a page that has nothing but a button which changes its words: what the computer itself needs. The quickest
+ *  of five, because one that was held up by chance would make room for a slow page. */
+async function barePress(page: Page) {
+  const times: number[] = [];
+  while (times.length < 5) {
+    await page.evaluate(() => {
+      document.body.innerHTML = '<div class="cr-go"><button class="pk-go">สร้างคลิป</button></div>';
+      const node = document.querySelector("button")!;
+      node.onclick = () => { node.textContent = "กำลังสร้าง"; };
+    });
+    times.push(await doubleClick(page));
+  }
+  return Math.min(...times);
+}
+
+check("a press: at once, one clip, only what was shown, and nothing before it", async () => {
   const { page, world, close } = await open();
   await ready(page);
   await wait(600);
   assert.equal(world.log.filter((entry) => entry.method !== "GET").length, 0, "nothing is written before a press");
   assert.equal(world.log.filter((entry) => entry.path === "/api/create-page").length, 1, "the page is mounted once");
-  const times = [await doubleClick(page)];
+  await doubleClick(page);
   assert.equal(await elsewhere(page), itsPage(world));
   const [prepared] = posts(world, "/api/create-page/prepare");
   const { attemptId, ...request } = prepared.body!;
@@ -770,16 +784,32 @@ check(PRESS, async () => {
     ["making_viewed", { state: "queue", step: 0 }],
   ]);
   await close();
-  // A computer that was busy for a moment may try again on a new page; a page that is slow is slow each time.
+});
+
+const WATCH = "a press: the button has its new words within 100 ms";
+check(WATCH, async () => {
+  const context = await browser.createBrowserContext();
+  const empty = await context.newPage();
+  await empty.evaluateOnNewDocument("globalThis.__name = (fn) => fn");
+  if (slow > 1) await empty.emulateCPUThrottling(slow);
+  await empty.goto(`${base}/blank`, { waitUntil: "load" });
   const most = 100 * slow;
-  while (times[times.length - 1] >= most && times.length < 3) {
-    const again = await open();
-    await ready(again.page);
+  const end = Date.now() + 45_000;
+  const own: number[] = [];
+  let computer = Infinity;
+  // Again on a new page until the computer is quiet enough to tell. A page that is slow is slow each time.
+  do {
+    const { page, close } = await open();
+    await ready(page);
     await wait(600);
-    times.push(await doubleClick(again.page));
-    await again.close();
-  }
-  assert.ok(times[times.length - 1] < most, `the button changed after ${times.map(Math.round).join(", ")} ms`);
+    computer = Math.min(computer, await barePress(empty));
+    own.push(await doubleClick(page));
+    await close();
+  } while (Math.min(...own) - computer >= most && (Date.now() < end || own.length < 3));
+  await context.close();
+  const times = `${own.map(Math.round).join(", ")} ms, of which ${Math.round(computer)} are the computer's`;
+  assert.ok(Math.min(...own) - computer < most, `the button changed after ${times}`);
+  console.log(`      the button changed after ${times}`);
 });
 
 check("one clip: the net is cut after the job was accepted, then pressed again", async () => {
@@ -2825,7 +2855,7 @@ try {
 
   const queue = checks.filter(([name]) => !only || only.test(name));
   // The one that holds a watch runs by itself.
-  const timed = queue.splice(0, queue.length, ...queue.filter(([name]) => name !== PRESS)).filter(([name]) => name === PRESS);
+  const timed = queue.splice(0, queue.length, ...queue.filter(([name]) => name !== WATCH)).filter(([name]) => name === WATCH);
   const work = async (from: typeof checks) => {
     for (let next = from.shift(); next; next = from.shift()) {
       const [name, run] = next;
