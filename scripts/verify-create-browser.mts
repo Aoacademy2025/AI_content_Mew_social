@@ -1046,7 +1046,8 @@ check("the next script stays when the page was left during the press and the ans
   await ready(page);
   await write(page, "เรื่องถัดไป");
   world.onTheWay.pop()!();
-  await page.waitForFunction(() => !sessionStorage.getItem("create-attempt:person-1"));
+  // The page that was left tells it last: by then it has let go of what it lets go of.
+  await told(page);
   assert.deepEqual([await words(page), (await kept(page))?.script], ["เรื่องถัดไป", "เรื่องถัดไป"]);
   await press(page);
   assert.equal(await elsewhere(page), itsPage(world, "project-1"), "one key, so the clip that did start opens");
@@ -1080,7 +1081,7 @@ for (const [who, first] of [["the page that was left", true], ["the page after i
         left();
         await until(() => world.charges === 1);
         // The page on the screen has the key already: it does not matter that the clip starts now.
-        await page.waitForFunction(() => !sessionStorage.getItem("create-attempt:person-1"));
+        await told(page);
       }
       await press(page);
       const place = await elsewhere(page);
@@ -1191,8 +1192,35 @@ check("left during the job request, the answer comes after the return: the perso
   await onToast(page, "ดูคลิป");
   assert.equal(await elsewhere(page), itsPage(world, "project-1"));
   assert.equal(oneClip(world).script, "คำของฉัน");
+  // Seen is seen: the next visit is for the next clip.
+  assert.equal(await keptAttempt(page), null);
+  await go(page, "/dashboard");
+  await ready(page);
+  await press(page);
+  assert.equal(await elsewhere(page), "/making/job-2");
+  assert.equal((JSON.parse([...world.started.values()][1].body) as Body).projectId, "project-2");
+  assert.equal(world.charges, 2);
   await close();
 });
+
+for (const again of ["reloaded", "left once more"]) {
+  check(`left during a press, the clip starts after the return, then ${again}: the key is still there and that clip opens`, async () => {
+    const { page, world, close } = await open({ prepares: ["hold"] });
+    await leaveDuringPress(page, world, "คำของฉัน");
+    world.onTheWay.pop()!();
+    await told(page);
+    if (again === "reloaded") await page.reload();
+    else {
+      await go(page, "/updates");
+      await page.waitForSelector("#elsewhere");
+      await go(page, "/dashboard");
+    }
+    assert.equal(await elsewhere(page), itsPage(world, "project-1"));
+    assert.equal(oneClip(world).script, "คำของฉัน");
+    assert.equal(await keptAttempt(page), null);
+    await close();
+  });
+}
 
 check("told in the old editor: the button leads to the page of the clip", async () => {
   const { page, world, close } = await open({ jobs: ["hold"] });

@@ -190,7 +190,13 @@ export default function CreatePage() {
       keepAttempt(owner.current, null, { id: pageId, living: alive.current });
     }
     clipStarted();
-    if (!alive.current) return tellStarted(clip, router);
+    if (!alive.current) {
+      const [account, spent] = [owner.current, attempt.current?.id];
+      return tellStarted(clip, router, () => {
+        // The page after this one may have kept the key: the next visit would open the clip that was just seen.
+        if (account && readAttempt(account)?.id === spent) keepAttempt(account, null, { id: pageId, living: true });
+      });
+    }
     clipOpened(clip.jobId);
     attempt.current = newAttempt();
     setPressed(true);
@@ -255,11 +261,14 @@ export default function CreatePage() {
     });
     const unanswered = !back && id ? readAttempt(id) : null;
     attempt.current = unanswered ?? newAttempt(back?.projectId);
-    if (unanswered) {
+    if (id && unanswered) {
+      // Kept as this page's own: the page that was left would take the key away when its clip starts, and after a
+      // reload a press would pay again.
+      keepAttempt(id, unanswered, { id: pageId, living: true });
       const clip = await startedClip(unanswered);
       if (clip?.kind === "started" && attempt.current.id === unanswered.id) open(clip);
     }
-  }, [open]);
+  }, [open, pageId]);
 
   useEffect(() => {
     alive.current = true;
