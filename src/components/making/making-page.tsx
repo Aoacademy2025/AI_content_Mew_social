@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, ty
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createFonts } from "@/components/create/create-font";
+import { clipOpened } from "@/components/create/started-toast";
 import { CreditQuestion } from "@/components/create/credit-question";
 import { GoButton, KitIcon, Lettering, type KitIconName } from "@/components/create/kit";
 import { useMedia } from "@/components/create/use-calm";
@@ -14,7 +15,8 @@ import { trackEvent } from "@/lib/client-telemetry";
 import { refusalWords, type CreateReceipt } from "@/lib/create-page";
 import { emitFirstClipRenderActive } from "@/lib/first-clip-convert-events";
 import { onLeaving } from "@/lib/leaving";
-import { rememberClipOpened } from "@/lib/opened-clips";
+import { markProjectOpened, rememberClipOpened } from "@/lib/opened-clips";
+import { clipStarted, endSlip } from "@/lib/use-active-clips";
 import { cn } from "@/lib/utils";
 import { CANCEL_QUESTION, STEP_DONE, waitView, type WaitAction, type WaitState, type WaitView } from "@/lib/wait-view";
 import { editorHref } from "./editor-href";
@@ -175,6 +177,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     const forget = onLeaving(() => { gone.current = true; });
     if (takesFocus === jobId) heading.current?.focus();
     takesFocus = null;
+    clipOpened(jobId);
     // As long as this page is open the offer to upgrade waits, as on the old waiting screen.
     emitFirstClipRenderActive(true);
     const before = document.title;
@@ -209,9 +212,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     opened.current = true;
     rememberClipOpened(jobId);
     if (!projectId) return router.replace(CLIPS_HREF);
-    void authenticatedFetch(`/api/editor-projects/${encodeURIComponent(projectId)}`, {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ touchLastOpened: true }), keepalive: true,
-    }).catch(() => {});
+    markProjectOpened(projectId);
     router.replace(editorHref(projectId));
   }, [jobId, projectId, router]);
   useEffect(() => {
@@ -230,6 +231,15 @@ export default function MakingPage({ jobId }: { jobId: string }) {
   }, [state, online, open]);
 
   // ── It failed ────────────────────────────────────────────────────────────
+
+  // Read here, so no slip has to say it again on another page.
+  useEffect(() => {
+    if (state !== "failed") return;
+    const read = () => { if (document.visibilityState === "visible") endSlip(jobId); };
+    read();
+    document.addEventListener("visibilitychange", read);
+    return () => document.removeEventListener("visibilitychange", read);
+  }, [state, jobId]);
 
   // The project has a newer clip: this page is about the past.
   const other = state === "failed" && clip?.activeJobId && clip.activeJobId !== jobId ? clip.activeJobId : null;
@@ -256,7 +266,10 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     setRetrying(true);
     const result = await retryClip({ jobId, createdAt: known.createdAt, projectId: known.projectId, agreedCredits, stock });
     // Started is started, also when nobody waits for it here any more: the clip is in คลิปของฉัน.
-    if (result.kind === "started") track("making_retried", { state, step });
+    if (result.kind === "started") {
+      track("making_retried", { state, step });
+      clipStarted();
+    }
     if (!alive.current) return;
     if (result.kind === "started" && !gone.current) {
       if (focused.current) takesFocus = result.jobId;
