@@ -404,6 +404,25 @@ state("phone: writing a headline keeps the clip in view", "ready", async ({ page
   assert.equal(await page.$(".ed-panel"), null);
   assert.match(await focused(page), /data-tool="headline"/, "the focus goes back to the tool");
 }, { size: LOW_PHONE });
+state("phone: a line that was hidden does not come back for a moment when the page winds the list itself", "savingRefused", async ({ page }) => {
+  await page.evaluate(() => {
+    const seen = window as unknown as { __shown: number };
+    seen.__shown = 0;
+    const list = document.querySelector(".ed-col")!;
+    // Only this page winds it here: whatever takes the mark away after the event did it for nothing.
+    list.addEventListener("scroll", () => { if (!list.querySelector("[data-cut]")) seen.__shown += 1; });
+  });
+  for (const [width, height] of [LOW_PHONE, PHONE, LOW_PHONE]) {
+    await page.setViewport({ width, height });
+    await page.evaluate(() => { document.querySelector(".ed-col")!.scrollTop = 40; });
+    await until(page, () => document.querySelector(".ed-col")!.scrollTop === 40 && !!document.querySelector("[data-cut]"));
+    await page.evaluate(() => { (window as unknown as { __shown: number }).__shown = 0; });
+  }
+  await page.setViewport({ width: PHONE[0], height: PHONE[1] });
+  await until(page, () => document.querySelector(".ed-col")!.scrollTop === 0 && !!document.querySelector("[data-cut]"));
+  await land(page);
+  assert.equal(await page.evaluate(() => (window as unknown as { __shown: number }).__shown), 0);
+}, { size: PHONE });
 state("phone: whole rows only, and how many are still below", "tenMinutes", async ({ page }) => {
   const look = () => page.evaluate(() => {
     const list = document.querySelector(".ed-col")!.getBoundingClientRect();
@@ -415,13 +434,17 @@ state("phone: whole rows only, and how many are still below", "tenMinutes", asyn
     return { halves, last: Number(whole.at(-1)!.dataset.row), more: window.__look.within(".ed-more")[0]?.textContent ?? "" };
   });
   const first = await look();
-  assert.equal(first.halves, 0);
+  assert.equal(first.halves, 0, "before the list is wound");
   assert.equal(first.more, `อีก ${149 - first.last} ประโยค`);
   await page.click(".ed-more");
-  await until(page, () => !(document.querySelector(".ed-more") as HTMLElement).hidden);
+  // It goes away while the list moves. The word that was there before the press is not waited for.
+  await page.waitForFunction((before) => {
+    const more = document.querySelector<HTMLElement>(".ed-more")!;
+    return !more.hidden && more.textContent !== before;
+  }, { timeout: PATIENCE_MS }, first.more);
   const next = await look();
   assert.ok(next.last > first.last, `the list went on (${first.last} to ${next.last})`);
-  assert.equal(next.halves, 0);
+  assert.equal(next.halves, 0, "after the list was wound");
   assert.equal(next.more, `อีก ${149 - next.last} ประโยค`);
 }, { size: PHONE });
 

@@ -473,6 +473,8 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
 
   /** Brings the open line into view and shows whole lines only. */
   const quiet = tool !== null || choosing;
+  /** Where the list stood when its lines were last looked at. The page winds it too, and that is told a moment later. */
+  const cutAt = useRef(-1);
   const arrange = (behavior: ScrollBehavior) => {
     const list = column.current;
     const lines = sheet.current;
@@ -480,9 +482,12 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
     if (!list || !lines || !word) return;
     if (!phone) { whole(list, word); lines.querySelector("ol")!.style.paddingBottom = ""; centre(lines, behavior); return ends(lines); }
     whole(list, word);
+    cutAt.current = -1;
     if (writing) { list.scrollTop = 0; return; }
     seat(list, behavior);
-    if (behavior === "instant") cut(list, word, quiet);
+    if (behavior !== "instant") return;
+    cut(list, word, quiet);
+    cutAt.current = list.scrollTop;
   };
   const settle = useRef(arrange);
   useLayoutEffect(() => { settle.current = arrange; });
@@ -546,10 +551,11 @@ function Editing({ session, history, file, surface, startMs, parts }: EditPagePr
     let rest = 0;
     const scrolled = () => {
       if (!phone) return ends(box);
-      if (writing) return;
+      if (writing || cutAt.current === list.scrollTop) return;
       whole(list, word);
+      cutAt.current = -1;
       window.clearTimeout(rest);
-      rest = window.setTimeout(() => cut(list, word, quiet), 140);
+      rest = window.setTimeout(() => { cut(list, word, quiet); cutAt.current = list.scrollTop; }, 140);
     };
     box.addEventListener("scroll", scrolled, { passive: true });
     return () => { box.removeEventListener("scroll", scrolled); window.clearTimeout(rest); };
