@@ -829,6 +829,37 @@ check("download, and an AI agent writes when the pictures have just gone in: no 
   await close();
 });
 
+check("the page is opened while a file is made: the words of the person are there, and in the next file too", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, again, close } = await visit(clip);
+  await write(page, 1, "หมาหลับแล้ว");
+  await download(page);
+  await fileState(page, "started");
+  const headline = async (words: string) => {
+    await press(page, "[data-tool=headline]");
+    await type(page, ".ed-panel textarea", words);
+    await saved(page);
+  };
+  // The headline is the project's: with that alone nothing waits in the draft that would hold the words.
+  await headline("อย่าเพิ่งเลื่อน");
+  clip.rest();
+  await download(page);
+  await fileState(page, "making");
+  const wanted = await shown(page);
+  assert.deepEqual([wanted.rows, await clip.draft()], [ROWS.with(1, "หมาหลับแล้ว"), null]);
+  assert.deepEqual(await elsewhere(clip, shown), wanted, "in a second browser");
+  await again();
+  assert.deepEqual(await shown(page), wanted, "after a reload");
+  clip.go();
+  await fileState(page, "started");
+  await headline("ดูให้จบ");
+  await download(page);
+  await until(page, () => window.__files.length > 1);
+  const { rows, headline: told } = await inTheFile(clip);
+  assert.deepEqual([rows, told, clip.burns().length], [wanted.rows, "ดูให้จบ", 3]);
+  await close();
+});
+
 check("download without a change, and a second time: the file is told what is on screen, and is made once", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
