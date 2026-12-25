@@ -179,6 +179,30 @@ check("slip, a finished clip goes before a file and leads to the clip's page", a
   await opened.close();
 });
 
+check("slip, new pictures made the clip once more and its file was asked for here: no word about the clip", async () => {
+  // The browser keeps a file for a day: these times are of the last hour.
+  const minute = (n: number) => Date.now() - 3_600_000 + n * 60_000;
+  const late = { ...clipOf(1), at: new Date(minute(5)).toISOString() };
+  const inBrowser = (at: number, state: "asked" | "handed" = "handed") => ({ jobId: "export-1", projectId: "project-1", state, at: minute(at) });
+  const onServer = (at: number): File => ({ ...file(1), at: new Date(minute(at)).toISOString() });
+  const cases = [
+    ["handed over after it", late, inBrowser(6), [], null],
+    ["the clock of this browser is behind", late, inBrowser(1), [onServer(6)], null],
+    ["asked for, and ready now", late, inBrowser(6, "asked"), [onServer(7)], "ไฟล์พร้อมแล้ว"],
+    ["an agent made it again after the file", late, inBrowser(4), [onServer(4)], "คลิปเสร็จแล้ว"],
+    ["another clip", { ...late, projectId: "project-2" }, inBrowser(6), [], "คลิปเสร็จแล้ว"],
+  ] as const;
+  await Promise.all(cases.map(async ([name, ready, kept, files, says]) => {
+    const opened = await studio(world({ ready: [ready], files: [...files] }), []);
+    const { page } = opened;
+    await page.evaluate(([key, one]) => localStorage.setItem(key, JSON.stringify([one])), [`studio-asked-files:${CLERK_ID}`, kept] as const);
+    await answered(page, async () => { await page.reload({ waitUntil: "load" }); });
+    await land(page);
+    assert.equal((await slipOf(page))?.says ?? null, says, name);
+    await opened.close();
+  }));
+});
+
 check("slip, a file and a failed clip: the newer news", async () => {
   for (const [files, failed, says] of [
     [file(2, "ready", 30), clipOf(1, 1), "ไฟล์พร้อมแล้ว"],

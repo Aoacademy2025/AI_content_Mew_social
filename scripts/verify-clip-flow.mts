@@ -473,6 +473,23 @@ check("a picture is chosen and the page loaded again: the browser asks nothing, 
   await close();
 });
 
+check("after the file with a new picture the page is left: no slip says that the clip is finished", async () => {
+  const { page, clip, person, close } = await opened({ visit: { netErrors: true } });
+  await choosePicture(page, person);
+  await saveIs(page, "saved");
+  // The server does call it news: its film is minutes younger than the last visit.
+  const heard = page.waitForResponse(async (response) => response.url().endsWith("/api/videos/jobs/active")
+    && ((await response.json()) as { ready: { projectId: string }[] }).ready.some(({ projectId }) => projectId === clip.id));
+  await press(page, GET_FILE);
+  await pictureInTheFile(page, person, clip);
+  await heard;
+  await page.evaluate(() => (window as unknown as { __go: (to: string) => void }).__go("/styles"));
+  await page.waitForSelector("[data-clip-page=other]");
+  await land(page);
+  assert.equal(await page.$(".pk-slip"), null);
+  await close();
+});
+
 check("a picture that never reached the server: the browser asks, the page offers it, and the file has it", async () => {
   let cut = true;
   const { page, clip, person, again, close } = await opened({ visit: {
