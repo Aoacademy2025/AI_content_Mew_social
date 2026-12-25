@@ -262,6 +262,7 @@ async function assertRules(page: Page, mains: number) {
       return [255, 255, 255, 1];
     };
 
+    const controls = [...within.querySelectorAll("button, a[href], summary, input, select")].filter(shown);
     const words = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
     for (let text = words.nextNode(); text; text = words.nextNode()) {
       const node = text.parentElement!;
@@ -278,14 +279,24 @@ async function assertRules(page: Page, mains: number) {
       if (node.closest(":disabled")) continue;
       // The headline: its face lies on its own thick edge, not on the paper.
       const edge = node.closest(".pk-tt")?.querySelector(".b");
+      const under = controls.find((one) => {
+        const other = one.getBoundingClientRect();
+        return !one.contains(node) && one.closest(".cx-pan") === node.closest(".cx-pan") && Math.min(box.right, other.right) - Math.max(box.left, other.left) > 2 && Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top) > 12;
+      });
+      if (under && node.closest(".cx-pan")) wrong.push(`${name(node)} runs under ${name(under)}`);
       const [a, b] = [light(read(style.color)), light(edge ? read(getComputedStyle(edge).color) : behind(node))];
       const contrast = (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
       if (contrast < 4.5) wrong.push(`contrast ${contrast.toFixed(2)}: ${name(node)}`);
       if (/render|export|b-roll|preview|upload|workspace|เรนเดอร์|อัปโหลด|พรีวิว|ส่งออก|\p{Extended_Pictographic}/iu.test(text.textContent) && !node.closest(".cx-recipes, code, pre")) wrong.push(`not plain: ${name(node)}`);
     }
-    for (const node of within.querySelectorAll("button, a[href], summary, input, select")) {
-      if (!shown(node)) continue;
+    for (const node of within.querySelectorAll(".cx-url, .cx-code, .cx-last, .cx-ords, .cx-st")) {
+      const sheet = node.closest(".cx-sheet");
+      if (sheet && shown(node) && node.getBoundingClientRect().right > sheet.getBoundingClientRect().right) wrong.push(`past the edge: ${name(node)}`);
+    }
+    for (const node of controls) {
       const box = node.getBoundingClientRect();
+      const sheet = node.closest(".cx-sheet, .pk-pp")?.getBoundingClientRect();
+      if (box.right > window.innerWidth || (sheet && box.right > sheet.right)) wrong.push(`past the edge: ${name(node)}`);
       if (Math.min(box.width, box.height) < 43.5) wrong.push(`${Math.round(box.width)}x${Math.round(box.height)}: ${name(node)}`);
       if (!(node.textContent ?? "").trim() && !node.getAttribute("aria-label") && !(node as HTMLInputElement).labels?.length) wrong.push(`no name: ${name(node)}`);
     }
