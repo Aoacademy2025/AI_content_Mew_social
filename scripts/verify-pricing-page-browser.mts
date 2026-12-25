@@ -680,7 +680,8 @@ try {
     }
   }));
   assert.deepEqual(failed, []);
-  if (!only) assert.ok(sold > 60, `${sold} ways to pay were pressed in both looks`);
+  const requests = (list: typeof checks) => list.filter(([name]) => name.startsWith("requests of ")).length;
+  if (requests(todo) === requests(checks)) assert.ok(sold > 60, `${sold} ways to pay were pressed in both looks`);
   console.log(`verify-pricing-page-browser: OK, ${todo.length} checks, ${sold} payments compared`);
 } finally {
   clearTimeout(patience);
