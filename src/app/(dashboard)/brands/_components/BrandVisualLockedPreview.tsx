@@ -8,11 +8,10 @@ import { trackEvent } from "@/lib/client-telemetry";
 /** ADR 0059: this page appears only when the master switch is off or the account
  * is suspended. An unpaid or not-yet-rolled-out account sees the full library and
  * meets the gate on the image buttons instead. */
-type Props = {
-  reason: "feature_off" | "suspended";
-};
+export type LockedReason = "feature_off" | "suspended";
 
-export function BrandVisualLockedPreview({ reason }: Props) {
+/** Counts that the closed page was seen. The switch between the looks calls it, so it counts once. */
+export function useLockedPreviewSeen(reason: LockedReason) {
   useEffect(() => {
     trackEvent("locked_preview_viewed", {
       path: "/brands",
@@ -24,7 +23,10 @@ export function BrandVisualLockedPreview({ reason }: Props) {
       },
     });
   }, [reason]);
+}
 
+/** Why brands are closed. Both looks say it. */
+export function lockedWords(reason: LockedReason) {
   const title = reason === "suspended"
     ? "บัญชีนี้ถูกระงับการใช้งานชั่วคราว"
     : "ระบบแบรนด์กำลังเตรียมเปิดใช้งาน";
@@ -32,6 +34,11 @@ export function BrandVisualLockedPreview({ reason }: Props) {
   const description = reason === "suspended"
     ? "ติดต่อทีมดูแลบัญชีเพื่อตรวจสอบสถานะ ก่อนกลับมาใช้ฟีเจอร์สร้างสรรค์"
     : "ระบบยังไม่เปิดรับงานใหม่ในขณะนี้ งานและข้อมูลเดิมของคุณไม่ได้รับผลกระทบ";
+  return { title, description };
+}
+
+export function BrandVisualLockedPreview({ reason }: { reason: LockedReason }) {
+  const { title, description } = lockedWords(reason);
 
   return (
     <main className="ve-no-padding relative flex min-h-[calc(100vh-4rem)] flex-1 overflow-hidden bg-background">

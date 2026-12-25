@@ -18,7 +18,7 @@ import {
 createTempDatabase("brand-look-preview-quote-");
 
 const QUOTE_ROUTE_FILE = "src/app/api/brand-library/preview-quote/route.ts";
-const BRAND_LIBRARY_CLIENT_FILE = "src/app/(dashboard)/brands/_components/BrandLibraryClient.tsx";
+const BRAND_LIBRARY_CLIENT_FILE = "src/app/(dashboard)/brands/_components/use-brand-library.ts";
 
 /** Quote and generate are two calls describing one intent. If they can be
  * built from different inputs, the disclosed number is fiction. */

@@ -31,16 +31,9 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { BRAND_PROFILE_CAPS } from "@/lib/brand-profile-limits";
-import { MUSIC_MOODS, stylePack, type MusicMood } from "@/lib/style-pack-catalog";
-import {
-  isMotionMascotId,
-  isMotionThemeId,
-  type MotionMascotId,
-  type MotionThemeId,
-} from "@/lib/motion-broll-catalog";
-import { HEADLINE_HOOK_PRESETS, type HeadlineHookPreset } from "@/lib/headline-hook";
+import { MUSIC_MOODS } from "@/lib/style-pack-catalog";
+import { HEADLINE_HOOK_PRESETS } from "@/lib/headline-hook";
 import { CTA_STYLES } from "@/lib/viral-frameworks";
-import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { V2_ACCENT_COLORS, V2_TEXT_COLORS } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { GeminiVoiceStyleSelect } from "@/components/gemini-voice-style-select";
 import { BrandBasicsForm } from "./BrandBasicsForm";
@@ -49,6 +42,7 @@ import { BrandLiveStage } from "./BrandLiveStage";
 import { MotionThemeCardGrid, StylePackPosterGrid } from "./BrandVisualCards";
 import { BrandVoicePicker } from "./BrandVoicePicker";
 import { VisualFormatPicker } from "./VisualFormatPicker";
+import { BRAND_MARK_POSITIONS, useBrandWorkspace } from "./use-brand-workspace";
 import {
   BRAND_SUBTITLE_FONTS,
   BRAND_SUBTITLE_QUICK_STYLES,
@@ -57,37 +51,13 @@ import {
   MUSIC_MOOD_LABELS,
   TTS_SPEED_OPTIONS,
   VISUAL_MODE_OPTIONS,
-  resolveEffectiveBrollSource,
 } from "./brand-kit-constants";
 import type { BrandPayload, LibraryResponse, VisualFormatId, VisualProposal } from "./types";
 
 type StudioTab = "visual" | "audio" | "captions" | "script";
 
-type NicheIdea = {
-  niche: string;
-  why: string;
-  audience: string;
-  sampleTopics: [string, string];
-};
-
-const STARTER_PACK_IDS: ReadonlyArray<BrandPayload["visual"]["stylePackId"]> = [
-  "shop-review",
-  "ai-tech-doc",
-  "true-crime",
-  "comic-story",
-  "listicle-fast",
-  "life-drama",
-];
-
 const NO_SUBTITLE_PRESET = "__clip-default__";
 const NO_BRAND_ASSET = "__none__";
-
-const BRAND_MARK_POSITIONS: ReadonlyArray<readonly [string, string]> = [
-  ["top-left", "บนซ้าย"],
-  ["top-right", "บนขวา"],
-  ["bottom-left", "ล่างซ้าย"],
-  ["bottom-right", "ล่างขวา"],
-];
 
 function ProBadge({ className }: { className?: string }) {
   return (
@@ -288,9 +258,18 @@ export function BrandStyleWorkspace({
   onUploadBrandMark?: (file: File) => void;
   renderAiPreviewSection?: () => React.ReactNode;
 }) {
-  const editable = rawDraft ?? draft;
+  const {
+    editable, showAllPacks, setShowAllPacks, analyzeInput, setAnalyzeInput, analyzing, analyzeMessage,
+    nicheIdeas, drillingNiches, nicheError, bannedWordInput, setBannedWordInput, selectedPack, basePack,
+    effectiveSource, isMotionMode, activeMotionTheme, activeMotionMascot, visiblePacks, subtitleConfig,
+    headlineEnabled, headlinePreset, activeMusicMood, activeTtsSpeed, activeSfxMode, activeBrollTransition,
+    highlightKeywords, statCards, punchZoom, patchBrand, patchBrandMark, patchVoice, patchScript, setName,
+    setVoice, selectBrandMark, selectTreatmentPolicy, setTransitionSound, setHighlightKeywords, setStatCards,
+    selectQuickStyle, selectSubtitlePreset, selectVisualMode, selectMotionTheme, selectMotionMascot,
+    updateSubtitleConfig, updateVideoDefaults, runScriptAnalyze, runNicheDrilldown, addBannedWord,
+    removeBannedWord, helperDisabled, proposedFormatLabel,
+  } = useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, library, disabled, busy, proposal });
   const [activeTab, setActiveTab] = useState<StudioTab>("visual");
-  const [showAllPacks, setShowAllPacks] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
   const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
   const [advancedTabOpen, setAdvancedTabOpen] = useState<Record<StudioTab, boolean>>({
@@ -300,269 +279,7 @@ export function BrandStyleWorkspace({
     script: false,
   });
 
-  // Tab 4 Script DNA interactive helpers (Analyze + Niche Drilldown + Banned Words)
-  const [analyzeInput, setAnalyzeInput] = useState("");
-  const [analyzing, setAnalyzing] = useState(false);
-  const [analyzeMessage, setAnalyzeMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const [nicheIdeas, setNicheIdeas] = useState<NicheIdea[]>([]);
-  const [drillingNiches, setDrillingNiches] = useState(false);
-  const [nicheError, setNicheError] = useState<string | null>(null);
-  const [bannedWordInput, setBannedWordInput] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const selectedPack = library.stylePacks.find((item) => item.id === draft.visual.stylePackId) ?? null;
-  const fullSelectedPack = selectedPack ? stylePack(selectedPack.id) : null;
-  const [lastPack, setLastPack] = useState(selectedPack);
-  if (selectedPack && selectedPack.id !== lastPack?.id) setLastPack(selectedPack);
-  const basePack = selectedPack ?? lastPack;
-
-  const effectiveSource = resolveEffectiveBrollSource(draft.visual, draft.subtitle.config);
-  const isMotionMode = effectiveSource === "motion";
-  const activeMotionTheme: MotionThemeId = isMotionThemeId(draft.visual.motionThemeId)
-    ? draft.visual.motionThemeId
-    : isMotionThemeId(draft.subtitle.config?.motionThemeId)
-      ? draft.subtitle.config.motionThemeId
-      : "apple-bento-glass";
-  const activeMotionMascot: MotionMascotId = isMotionMascotId(draft.visual.motionMascot)
-    ? draft.visual.motionMascot
-    : isMotionMascotId(draft.subtitle.config?.motionMascot)
-      ? draft.subtitle.config.motionMascot
-      : "stickman-scarf";
-
-  const visiblePacks = showAllPacks
-    ? library.stylePacks
-    : [
-        ...STARTER_PACK_IDS
-          .map((id) => library.stylePacks.find((item) => item.id === id))
-          .filter((item): item is NonNullable<typeof item> => Boolean(item)),
-        ...library.stylePacks.filter(
-          (item) => item.id === selectedPack?.id && !STARTER_PACK_IDS.includes(item.id),
-        ),
-      ];
-
-  const subtitleConfig = normalizeSubtitleStylePresetConfig(draft.subtitle.config)
-    ?? fullSelectedPack?.subtitle
-    ?? stylePack("life-drama").subtitle;
-  const headlineEnabled = draft.videoDefaults?.headlineHookEnabled ?? Boolean(fullSelectedPack?.headlineHookPreset);
-  const headlinePreset: HeadlineHookPreset = draft.videoDefaults?.headlineHookPreset
-    ?? fullSelectedPack?.headlineHookPreset
-    ?? "viral";
-  const activeMusicMood: MusicMood | null = draft.videoDefaults?.musicMood ?? fullSelectedPack?.musicMood ?? null;
-  const activeTtsSpeed = draft.voice.ttsSpeed ?? 1;
-  const activeSfxMode = draft.videoDefaults?.sfxMode ?? (subtitleConfig.sfxMode === "subtle" ? "subtle" : "none");
-  const activeBrollTransition = draft.videoDefaults?.brollTransition ?? fullSelectedPack?.brollTransition ?? "dissolve";
-
-  function patchDraft(updater: (current: BrandPayload) => BrandPayload) {
-    setDraft?.(updater);
-  }
-
-  function selectVisualMode(mode: "motion" | "stock" | "automix" | "kie-image") {
-    patchDraft((current) => {
-      const nextSubConfig = { ...current.subtitle.config };
-      if (mode === "motion") {
-        const theme: MotionThemeId = isMotionThemeId(current.visual.motionThemeId)
-          ? current.visual.motionThemeId
-          : isMotionThemeId(current.subtitle.config?.motionThemeId)
-            ? current.subtitle.config.motionThemeId
-            : "apple-bento-glass";
-        const mascot: MotionMascotId = isMotionMascotId(current.visual.motionMascot)
-          ? current.visual.motionMascot
-          : isMotionMascotId(current.subtitle.config?.motionMascot)
-            ? current.subtitle.config.motionMascot
-            : "stickman-scarf";
-        nextSubConfig.motionThemeId = theme;
-        nextSubConfig.motionMascot = mascot;
-        return {
-          ...current,
-          visual: {
-            ...current.visual,
-            defaultBrollSource: "motion",
-            motionThemeId: theme,
-            motionMascot: mascot,
-          },
-          subtitle: { ...current.subtitle, config: nextSubConfig },
-        };
-      }
-      delete nextSubConfig.motionThemeId;
-      delete nextSubConfig.motionMascot;
-      return {
-        ...current,
-        visual: {
-          ...current.visual,
-          defaultBrollSource: mode,
-          motionThemeId: null,
-          motionMascot: null,
-        },
-        subtitle: { ...current.subtitle, config: nextSubConfig },
-      };
-    });
-  }
-
-  function selectMotionTheme(themeId: MotionThemeId) {
-    patchDraft((current) => ({
-      ...current,
-      visual: {
-        ...current.visual,
-        defaultBrollSource: "motion",
-        motionThemeId: themeId,
-        motionMascot: current.visual.motionMascot ?? activeMotionMascot,
-      },
-      subtitle: {
-        ...current.subtitle,
-        config: {
-          ...current.subtitle.config,
-          motionThemeId: themeId,
-          motionMascot: current.visual.motionMascot ?? activeMotionMascot,
-        },
-      },
-    }));
-  }
-
-  function selectMotionMascot(mascot: MotionMascotId) {
-    patchDraft((current) => ({
-      ...current,
-      visual: {
-        ...current.visual,
-        defaultBrollSource: "motion",
-        motionThemeId: current.visual.motionThemeId ?? activeMotionTheme,
-        motionMascot: mascot,
-      },
-      subtitle: {
-        ...current.subtitle,
-        config: {
-          ...current.subtitle.config,
-          motionThemeId: current.visual.motionThemeId ?? activeMotionTheme,
-          motionMascot: mascot,
-        },
-      },
-    }));
-  }
-
-  function updateSubtitleConfig(patch: Record<string, string | number | boolean | null>) {
-    patchDraft((current) => ({
-      ...current,
-      subtitle: {
-        ...current.subtitle,
-        presetId: null,
-        config: {
-          ...current.subtitle.config,
-          ...patch,
-        },
-      },
-    }));
-  }
-
-  function updateVideoDefaults(patch: Partial<NonNullable<BrandPayload["videoDefaults"]>>) {
-    patchDraft((current) => ({
-      ...current,
-      videoDefaults: {
-        ...current.videoDefaults,
-        ...patch,
-      },
-    }));
-  }
-
-  async function runScriptAnalyze() {
-    const trimmed = analyzeInput.trim();
-    if (!trimmed || analyzing) return;
-    setAnalyzing(true);
-    setAnalyzeMessage(null);
-    const isUrl = /^https?:\/\//i.test(trimmed);
-    try {
-      const response = await fetch("/api/brand-profiles/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(isUrl ? { sampleUrl: trimmed } : { sampleText: trimmed }),
-      });
-      const data = await response.json().catch(() => null) as {
-        niche?: string;
-        audience?: string;
-        tone?: string;
-        analysisNotes?: string;
-        error?: string;
-      } | null;
-      if (!response.ok || !data?.niche) {
-        throw new Error(data?.error || "วิเคราะห์สไตล์ไม่สำเร็จ กรุณาลองอีกครั้ง");
-      }
-      patchDraft((current) => ({
-        ...current,
-        niche: data.niche ?? current.niche,
-        audience: data.audience ?? current.audience,
-        script: {
-          ...current.script,
-          tone: data.tone ?? current.script.tone,
-          analysisNotes: data.analysisNotes ?? current.script.analysisNotes,
-          sampleText: isUrl ? current.script.sampleText : trimmed.slice(0, BRAND_PROFILE_CAPS.longFieldChars),
-        },
-      }));
-      setAnalyzeMessage({ tone: "ok", text: "วิเคราะห์และเติม นิช กลุ่มเป้าหมาย โทน และโน้ตสไตล์ให้แล้ว — ตรวจแก้ได้ทันที" });
-    } catch (error) {
-      setAnalyzeMessage({
-        tone: "error",
-        text: error instanceof Error ? error.message : "วิเคราะห์สไตล์ไม่สำเร็จ",
-      });
-    } finally {
-      setAnalyzing(false);
-    }
-  }
-
-  async function runNicheDrilldown() {
-    const seed = editable.niche.trim() || draft.niche.trim();
-    if (!seed || drillingNiches) return;
-    setDrillingNiches(true);
-    setNicheError(null);
-    try {
-      const response = await fetch("/api/brand-profiles/niche-ideas", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ seed }),
-      });
-      const data = await response.json().catch(() => null) as { niches?: NicheIdea[]; error?: string } | null;
-      if (!response.ok || !Array.isArray(data?.niches)) {
-        throw new Error(data?.error || "ขุดนิชไม่สำเร็จ กรุณาลองอีกครั้ง");
-      }
-      setNicheIdeas(data.niches);
-    } catch (error) {
-      setNicheError(error instanceof Error ? error.message : "ขุดนิชไม่สำเร็จ");
-    } finally {
-      setDrillingNiches(false);
-    }
-  }
-
-  function addBannedWord(raw: string) {
-    const words = raw
-      .split(/[,，\n]+/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-    if (!words.length) return;
-    patchDraft((current) => {
-      const existing = new Set(current.script.bannedWords);
-      for (const word of words) {
-        if (existing.size >= BRAND_PROFILE_CAPS.bannedWords) break;
-        existing.add(word.slice(0, 60));
-      }
-      return {
-        ...current,
-        script: { ...current.script, bannedWords: [...existing] },
-      };
-    });
-    setBannedWordInput("");
-  }
-
-  function removeBannedWord(word: string) {
-    patchDraft((current) => ({
-      ...current,
-      script: {
-        ...current.script,
-        bannedWords: current.script.bannedWords.filter((item) => item !== word),
-      },
-    }));
-  }
-
-  const helperDisabled = disabled || busy !== null || !editable.niche.trim() || !editable.audience.trim();
-  const proposedFormatLabel = proposal
-    ? library.visualFormats.find((format) => format.id === proposal.primaryVisualFormatId)?.label
-    : null;
 
   const tabs: ReadonlyArray<{ id: StudioTab; label: string; shortLabel: string; icon: React.ReactNode }> = [
     { id: "visual", label: "ภาพ & Motion", shortLabel: "ภาพ & Motion", icon: <Palette className="h-4 w-4" /> },
@@ -578,7 +295,7 @@ export function BrandStyleWorkspace({
         {/* Always-visible inline Brand Name header */}
         <BrandBasicsForm
           name={editable.name}
-          onNameChange={(value) => patchDraft((current) => ({ ...current, name: value }))}
+          onNameChange={setName}
           disabled={disabled}
           statusBadge={statusBadge}
         />
@@ -864,16 +581,7 @@ export function BrandStyleWorkspace({
                 <Select
                   value={editable.brandMark.assetId ?? NO_BRAND_ASSET}
                   disabled={disabled}
-                  onValueChange={(value) =>
-                    patchDraft((current) => ({
-                      ...current,
-                      brandMark: {
-                        ...current.brandMark,
-                        assetId: value === NO_BRAND_ASSET ? null : value,
-                        enabled: value !== NO_BRAND_ASSET ? true : false,
-                      },
-                    }))
-                  }
+                  onValueChange={(value) => selectBrandMark(value === NO_BRAND_ASSET ? null : value)}
                 >
                   <SelectTrigger id="brand-mark-asset" className="h-10">
                     <SelectValue placeholder="เลือกไฟล์โลโก้" />
@@ -891,12 +599,7 @@ export function BrandStyleWorkspace({
                   id="brand-mark-enabled"
                   checked={editable.brandMark.enabled}
                   disabled={disabled || !editable.brandMark.assetId}
-                  onCheckedChange={(checked) =>
-                    patchDraft((current) => ({
-                      ...current,
-                      brandMark: { ...current.brandMark, enabled: checked },
-                    }))
-                  }
+                  onCheckedChange={(checked) => patchBrandMark({ enabled: checked })}
                   label="แสดงบนคลิป"
                 />
               </div>
@@ -924,15 +627,7 @@ export function BrandStyleWorkspace({
                       key={posValue}
                       type="button"
                       disabled={disabled || !editable.brandMark.enabled}
-                      onClick={() =>
-                        patchDraft((current) => ({
-                          ...current,
-                          brandMark: {
-                            ...current.brandMark,
-                            position: posValue as BrandPayload["brandMark"]["position"],
-                          },
-                        }))
-                      }
+                      onClick={() => patchBrandMark({ position: posValue })}
                       className={cn(
                         "min-h-10 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-45",
                         editable.brandMark.position === posValue
@@ -953,12 +648,7 @@ export function BrandStyleWorkspace({
                     max={30}
                     value={editable.brandMark.sizePct}
                     disabled={disabled || !editable.brandMark.enabled}
-                    onChange={(sizePct) =>
-                      patchDraft((current) => ({
-                        ...current,
-                        brandMark: { ...current.brandMark, sizePct },
-                      }))
-                    }
+                    onChange={(sizePct) => patchBrandMark({ sizePct })}
                   />
                   <RangeSlider
                     id="brand-mark-opacity"
@@ -968,12 +658,7 @@ export function BrandStyleWorkspace({
                     max={100}
                     value={Math.round(editable.brandMark.opacity * 100)}
                     disabled={disabled || !editable.brandMark.enabled}
-                    onChange={(pct) =>
-                      patchDraft((current) => ({
-                        ...current,
-                        brandMark: { ...current.brandMark, opacity: pct / 100 },
-                      }))
-                    }
+                    onChange={(pct) => patchBrandMark({ opacity: pct / 100 })}
                   />
                 </div>
               </div>
@@ -1005,17 +690,7 @@ export function BrandStyleWorkspace({
                   <Select
                     value={editable.visual.treatmentPolicy}
                     disabled={disabled}
-                    onValueChange={(value) => {
-                      if (value === "adaptive") {
-                        updateVisual?.("treatmentPolicy", "adaptive");
-                        updateVisual?.("lockedTreatmentPresetId", null);
-                      } else {
-                        updateVisual?.("treatmentPolicy", "locked");
-                        if (!editable.visual.lockedTreatmentPresetId) {
-                          updateVisual?.("lockedTreatmentPresetId", library.treatmentPresets[0]?.id ?? null);
-                        }
-                      }
-                    }}
+                    onValueChange={selectTreatmentPolicy}
                   >
                     <SelectTrigger id="brand-treatment-policy" className="mt-2 h-10">
                       <SelectValue />
@@ -1144,7 +819,7 @@ export function BrandStyleWorkspace({
                 value={editable.voice}
                 disabled={disabled}
                 allowElevenLabs={allowElevenLabs}
-                onChange={(voice) => patchDraft((current) => ({ ...current, voice }))}
+                onChange={setVoice}
               />
             </section>
 
@@ -1197,12 +872,7 @@ export function BrandStyleWorkspace({
                 <div className="space-y-1.5">
                   <GeminiVoiceStyleSelect
                     value={editable.voice.geminiVoiceStyle ?? "neutral"}
-                    onChange={(geminiVoiceStyle) =>
-                      patchDraft((current) => ({
-                        ...current,
-                        voice: { ...current.voice, geminiVoiceStyle },
-                      }))
-                    }
+                    onChange={(geminiVoiceStyle) => patchVoice({ geminiVoiceStyle })}
                     label="น้ำเสียง Gemini"
                     labelClassName="text-xs font-semibold text-foreground"
                     selectClassName="mt-1.5 block min-h-11 w-full max-w-xs rounded-lg border border-input bg-background px-3 text-sm text-foreground"
@@ -1221,12 +891,7 @@ export function BrandStyleWorkspace({
                         type="button"
                         disabled={disabled}
                         aria-pressed={selected}
-                        onClick={() =>
-                          patchDraft((current) => ({
-                            ...current,
-                            voice: { ...current.voice, ttsSpeed: opt.value },
-                          }))
-                        }
+                        onClick={() => patchVoice({ ttsSpeed: opt.value })}
                         className={cn(
                           "min-h-10 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
                           selected
@@ -1246,11 +911,7 @@ export function BrandStyleWorkspace({
                   id="brand-sfx-mode"
                   checked={activeSfxMode === "subtle"}
                   disabled={disabled}
-                  onCheckedChange={(checked) => {
-                    const nextSfx = checked ? "subtle" : "none";
-                    updateVideoDefaults({ sfxMode: nextSfx });
-                    updateSubtitleConfig({ sfxMode: nextSfx });
-                  }}
+                  onCheckedChange={setTransitionSound}
                   label="เสียงเอฟเฟกต์เปลี่ยนฉาก (Transition SFX)"
                   description="ใส่เสียง Whoosh/Pop นุ่มนวลอัตโนมัติทุกจังหวะสลับฉาก"
                 />
@@ -1284,16 +945,7 @@ export function BrandStyleWorkspace({
                       type="button"
                       disabled={disabled}
                       aria-pressed={active}
-                      onClick={() =>
-                        updateSubtitleConfig({
-                          preset: style.preset,
-                          effect: style.effect,
-                          textColor: style.textColor,
-                          accentColor: style.accentColor,
-                          shadow: style.shadow,
-                          outline: style.outline,
-                        })
-                      }
+                      onClick={() => selectQuickStyle(style)}
                       className={cn(
                         "flex min-h-[82px] flex-col items-start justify-between gap-1.5 rounded-xl border p-3 text-left transition-all disabled:opacity-50",
                         active
@@ -1316,24 +968,7 @@ export function BrandStyleWorkspace({
                   <Select
                     value={editable.subtitle.presetId ?? NO_SUBTITLE_PRESET}
                     disabled={disabled}
-                    onValueChange={(value) => {
-                      const preset = library.subtitlePresets.find((item) => item.id === value);
-                      patchDraft((current) => {
-                        const preservedMotion: Record<string, string | number | boolean | null> = {};
-                        if (typeof current.subtitle.config?.motionThemeId === "string" && current.subtitle.config.motionThemeId) {
-                          preservedMotion.motionThemeId = current.subtitle.config.motionThemeId;
-                        }
-                        if (typeof current.subtitle.config?.motionMascot === "string" && current.subtitle.config.motionMascot) {
-                          preservedMotion.motionMascot = current.subtitle.config.motionMascot;
-                        }
-                        return {
-                          ...current,
-                          subtitle: preset
-                            ? { presetId: preset.id, config: { ...preset.config, ...preservedMotion } }
-                            : { presetId: null, config: preservedMotion },
-                        };
-                      });
-                    }}
+                    onValueChange={selectSubtitlePreset}
                   >
                     <SelectTrigger id="brand-subtitle-preset" className="mt-1.5 h-10">
                       <SelectValue placeholder="ใช้ค่าที่เลือกด้านบน" />
@@ -1475,29 +1110,23 @@ export function BrandStyleWorkspace({
               <div className="space-y-3.5 border-t border-border pt-4">
                 <ToggleSwitch
                   id="brand-highlight-keywords"
-                  checked={draft.videoDefaults?.highlightKeywords ?? subtitleConfig.highlightKeywords === true}
+                  checked={highlightKeywords}
                   disabled={disabled}
-                  onCheckedChange={(checked) => {
-                    updateVideoDefaults({ highlightKeywords: checked });
-                    updateSubtitleConfig({ highlightKeywords: checked });
-                  }}
+                  onCheckedChange={setHighlightKeywords}
                   label="เน้นคำสำคัญอัตโนมัติ (Highlight Keywords)"
                   description="ไฮไลต์ตัวเลขและคำเด่น 1–2 คำต่อการ์ดซับด้วยสีเน้น"
                 />
                 <ToggleSwitch
                   id="brand-stat-cards"
-                  checked={draft.videoDefaults?.statCards ?? subtitleConfig.statCards === true}
+                  checked={statCards}
                   disabled={disabled}
-                  onCheckedChange={(checked) => {
-                    updateVideoDefaults({ statCards: checked });
-                    updateSubtitleConfig({ statCards: checked });
-                  }}
+                  onCheckedChange={setStatCards}
                   label="การ์ดตัวเลขสถิติ (Stat Cards)"
                   description="สร้างการ์ดอินโฟกราฟิกเด้งขึ้นอัตโนมัติเมื่อสคริปต์มีตัวเลขสำคัญ"
                 />
                 <ToggleSwitch
                   id="brand-punch-zoom"
-                  checked={draft.videoDefaults?.punchZoom ?? fullSelectedPack?.punchZoom ?? false}
+                  checked={punchZoom}
                   disabled={disabled}
                   onCheckedChange={(checked) => updateVideoDefaults({ punchZoom: checked })}
                   label="ซูมเข้าจังหวะเน้น (Punch Zoom)"
@@ -1611,7 +1240,7 @@ export function BrandStyleWorkspace({
                   <Input
                     id="brand-niche"
                     value={editable.niche}
-                    onChange={(event) => patchDraft((current) => ({ ...current, niche: event.target.value }))}
+                    onChange={(event) => patchBrand({ niche: event.target.value })}
                     placeholder="เช่น การตลาด AI สำหรับเจ้าของธุรกิจ"
                     disabled={disabled}
                     maxLength={BRAND_PROFILE_CAPS.shortFieldChars}
@@ -1625,7 +1254,7 @@ export function BrandStyleWorkspace({
                   <Input
                     id="brand-audience"
                     value={editable.audience}
-                    onChange={(event) => patchDraft((current) => ({ ...current, audience: event.target.value }))}
+                    onChange={(event) => patchBrand({ audience: event.target.value })}
                     placeholder="ใครควรรู้สึกว่าคลิปนี้ทำมาเพื่อเขา"
                     disabled={disabled}
                     maxLength={BRAND_PROFILE_CAPS.audienceChars}
@@ -1640,12 +1269,7 @@ export function BrandStyleWorkspace({
                 <Input
                   id="brand-tone"
                   value={editable.script.tone}
-                  onChange={(event) =>
-                    patchDraft((current) => ({
-                      ...current,
-                      script: { ...current.script, tone: event.target.value },
-                    }))
-                  }
+                  onChange={(event) => patchScript({ tone: event.target.value })}
                   placeholder="เช่น คุยตรงไปตรงมา เหมือนเพื่อนสายเทคเล่าให้ฟัง กระชับไม่เยิ่นเย้อ"
                   disabled={disabled}
                   maxLength={BRAND_PROFILE_CAPS.shortFieldChars}
@@ -1692,13 +1316,7 @@ export function BrandStyleWorkspace({
                         key={idea.niche}
                         type="button"
                         disabled={disabled}
-                        onClick={() =>
-                          patchDraft((current) => ({
-                            ...current,
-                            niche: idea.niche,
-                            audience: idea.audience,
-                          }))
-                        }
+                        onClick={() => patchBrand({ niche: idea.niche, audience: idea.audience })}
                         className="flex flex-col items-start gap-1 rounded-xl border border-border bg-card p-3 text-left transition-colors hover:border-violet-500/60"
                       >
                         <span className="text-xs font-semibold text-foreground">{idea.niche}</span>
@@ -1778,12 +1396,7 @@ export function BrandStyleWorkspace({
                         type="button"
                         disabled={disabled}
                         aria-pressed={active}
-                        onClick={() =>
-                          patchDraft((current) => ({
-                            ...current,
-                            script: { ...current.script, ctaStyle: cta.key },
-                          }))
-                        }
+                        onClick={() => patchScript({ ctaStyle: cta.key })}
                         className={cn(
                           "flex flex-col items-start gap-0.5 rounded-xl border p-3 text-left transition-colors",
                           active
@@ -1807,12 +1420,7 @@ export function BrandStyleWorkspace({
                 <Textarea
                   id="brand-analysis-notes"
                   value={editable.script.analysisNotes ?? ""}
-                  onChange={(event) =>
-                    patchDraft((current) => ({
-                      ...current,
-                      script: { ...current.script, analysisNotes: event.target.value || null },
-                    }))
-                  }
+                  onChange={(event) => patchScript({ analysisNotes: event.target.value || null })}
                   placeholder="สรุปรูปแบบการเปิดเรื่อง คำเรียกแทนตัว หรือจังหวะเล่าเรื่องเฉพาะช่อง"
                   disabled={disabled}
                   rows={4}

@@ -220,7 +220,7 @@ check("the editor page is drawn through its gate", () => {
   assert.match(read("src/app/(dashboard)/video-editor/page.tsx"), /<EditorGate editor=\{/);
 });
 check("the brand pages come back to the editor itself", () => {
-  const brands = read("src/app/(dashboard)/brands/_components/BrandLibraryClient.tsx");
+  const brands = ["use-brand-library.ts", "BrandLibraryClient.tsx"].map((file) => read(`src/app/(dashboard)/brands/_components/${file}`)).join("\n");
   assert.ok(!brands.includes("/video-editor?projectId="), "every way back to a clip goes through the one function that says detail=1");
   assert.equal(brands.match(/backToClip\(/g)?.length, 5, "the five ways back");
 });
