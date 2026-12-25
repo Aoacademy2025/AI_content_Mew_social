@@ -189,8 +189,9 @@ async function directComposite(
     "-y", "-i", bgPath, "-i", avatarPath,
     "-filter_complex", filter,
     "-map", "[out]", "-map", "1:a?",
-    "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+    "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
     "-r", "30", "-vsync", "cfr",
+    "-threads", "0",
     "-c:a", "aac", "-b:a", "192k",
     "-pix_fmt", "yuv420p", "-movflags", "+faststart",
     outPath,
@@ -239,8 +240,9 @@ async function cutawayComposite(
     "-y", "-i", bgPath, "-i", avatarPath,
     "-filter_complex", filter,
     "-map", "[out]", "-map", audioFromBackground ? "0:a?" : "1:a?",
-    "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+    "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
     "-r", "30", "-vsync", "cfr",
+    "-threads", "0",
     "-c:a", "aac", "-b:a", "192k",
     "-pix_fmt", "yuv420p", "-movflags", "+faststart",
     outPath,
@@ -444,7 +446,8 @@ async function applyBookend(
     "-y", "-i", compositePath, "-i", bgPath,
     "-filter_complex", filter,
     "-map", "[outv]", "-map", "0:a?",
-    "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+    "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
+    "-threads", "0",
     "-pix_fmt", "yuv420p", "-movflags", "+faststart",
     outPath,
   ], timeoutMs);
@@ -489,7 +492,8 @@ async function applyBookendBoth(
     "-y", "-i", compositePath, "-i", bgPath,
     "-filter_complex", filter,
     "-map", "[outv]", "-map", "1:a?",
-    "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+    "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
+    "-threads", "0",
     "-pix_fmt", "yuv420p", "-movflags", "+faststart",
     outPath,
   ], timeoutMs);
@@ -596,7 +600,7 @@ async function applyBookendSegmented(
         "-y", "-i", bgSeg, "-i", avSeg,
         "-filter_complex", buildDirectCompositeFilter(segmentFadeWindow),
         "-map", "[out]", "-t", String(dur),
-        "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-threads", "0", "-an",
+        "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(), "-threads", "0", "-an",
         "-pix_fmt", "yuv420p", outSeg,
       ], timeoutMs);
     } else {
@@ -655,7 +659,7 @@ async function applyBookendSegmented(
     console.warn("[bookend-segmented] stream-copy concat failed; falling back to encode", error);
     await runFfmpeg(ffmpegPath, [
       "-y", "-f", "concat", "-safe", "0", "-i", listPath,
-      "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+      "-c:v", "libx264", "-preset", compositePreset(), "-crf", compositeCrf(),
       "-threads", "0", "-pix_fmt", "yuv420p", "-an", videoOnlyPath,
     ], timeoutMs);
   }
@@ -974,6 +978,8 @@ export async function POST(req: Request) {
         avatarTiming,
         mode,
         segmented: false,
+        bgDurSec: Math.round(bgDuration * 10) / 10,
+        encodePreset: compositePreset(),
       },
     }).catch(() => {});
     // Record composite output as paid so a subsequent burn of this composite is free

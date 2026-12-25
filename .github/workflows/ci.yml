@@ -148,6 +148,9 @@ jobs:
       - name: Verify daily audit 2026-12-24 cross-window BURN/RENDER pairing, SQLite refund retry, stock normalize cap, and loanwords (HERO-215)
         run: npm run verify:hero-215
 
+      - name: Verify daily audit 2026-12-25 parallel managed Gemini TTS, composite x264 preset parity, and travel loanwords (HERO-216)
+        run: npm run verify:hero-216
+
       - name: Verify AI Templates funnel UX upgrades (HERO-208)
         run: npm run verify:hero-208
 

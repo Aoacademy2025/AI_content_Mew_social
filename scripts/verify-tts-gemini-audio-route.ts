@@ -67,7 +67,7 @@ async function main() {
       return provider.callGeminiTts(...args);
     } },
   };
-  const real = new Set(['gemini-voices', 'tts-minute-admission', 'gemini-errors', 'gemini-voice-styles', 'pcm-tail-fade', 'tts-timing', 'thai-loanwords', 'thai-compounds', 'voice-preview-cache']);
+  const real = new Set(['gemini-voices', 'tts-minute-admission', 'gemini-errors', 'gemini-voice-styles', 'gemini-tts-segmented', 'pcm-tail-fade', 'tts-timing', 'thai-loanwords', 'thai-compounds', 'voice-preview-cache']);
   const bundle = await build({ entryPoints: [filename], bundle: true, write: false, platform: 'node', format: 'cjs', packages: 'external', plugins: [{ name: 'inert-io', setup(builder) {
     builder.onResolve({ filter: /.*/ }, ({ path: specifier }) => {
       if (specifier in mocks) return { path: specifier, namespace: 'fixture' };
