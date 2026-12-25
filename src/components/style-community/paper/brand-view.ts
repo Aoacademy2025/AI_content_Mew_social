@@ -30,12 +30,20 @@ export function brandColour(payload: BrandPayload | null): string | null {
   return main && HEX.test(main) ? main : null;
 }
 
-/** The letters that stand on a colour: cream where it can be read, ink elsewhere. */
-export function onColour(hex: string): string {
+function lightness(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
     .map((part) => part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4);
-  const light = .2126 * r + .7152 * g + .0722 * b;
-  return 1.05 * .95 / (light + .05) > 4.5 ? "#fff8ee" : "#0b0b0b";
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+
+/** The letters that stand on a colour: cream or ink, and plain white or black where neither can be read well enough. */
+export function onColour(hex: string): string {
+  const ground = lightness(hex);
+  const reads = (letters: string) => {
+    const own = lightness(letters);
+    return (Math.max(own, ground) + .05) / (Math.min(own, ground) + .05) >= 4.5;
+  };
+  return ["#fff8ee", "#0b0b0b", "#ffffff"].find(reads) ?? "#000000";
 }
 
 /** The letter of a brand without a logo: "ร้านกาแฟ" is known by "ก". */
