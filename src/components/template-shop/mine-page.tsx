@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { priceLabel } from "@/components/templates/TemplateGallery";
 import { KitIcon } from "@/components/create/kit";
+import { PaperTabs } from "@/components/style-community/paper-tabs";
 import { fileSize, previewOf, releasesOf, type MineItems } from "./items";
 import { BoxArt, GoLink, GuideLink, LessonButton, Page, Steps, Title } from "./parts";
 import { Print } from "./print";
@@ -60,9 +61,9 @@ export default function MinePage({ items }: { items: MineItems }) {
   return (
     <Page name="mine">
       <div className="tp-page">
+        <div className="tp-tabs"><PaperTabs here="my-templates" /></div>
         <section className="tp-side">
           <Title rows={HEAD} />
-          {/* paper tabs */}
           <p className="tp-say"><b>โหลดซ้ำได้เสมอ</b>รับรุ่นใหม่ฟรี แม้เปลี่ยนแพ็กเกจหรือหมดสมาชิก</p>
           <div className="tp-words">
             <LessonButton startAt={78}>ดูคลิปสอนใช้ 3 นาที</LessonButton>
@@ -113,6 +114,7 @@ export function MineDenied() {
   return (
     <Page name="denied">
       <div className="tp-page">
+        <div className="tp-tabs"><PaperTabs here="my-templates" /></div>
         <section className="tp-side"><Title rows={HEAD} /></section>
         <section className="tp-wall">
           <div className="tp-none">

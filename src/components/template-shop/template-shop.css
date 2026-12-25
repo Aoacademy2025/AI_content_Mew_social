@@ -3,7 +3,7 @@
 .tp { --u: var(--pk-u); --foot: 0px; --edge: max(24px, 40 * var(--u)); color-scheme: light; position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-paper); font-size: 16px; line-height: 1.6; }
 .tp, .tp * { scrollbar-color: var(--pk-ink) transparent; }
 .tp-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: tp / size; }
-.tp-page { display: grid; grid-template-columns: max(278px, 300 * var(--u)) minmax(0, 1fr); column-gap: max(34px, 48 * var(--u)); min-height: 100cqh; padding: 0 max(20px, 30 * var(--u)) 48px var(--edge); overflow-x: clip; }
+.tp-page { display: grid; grid-template-columns: max(278px, 300 * var(--u)) minmax(0, 1fr); grid-template-rows: max-content minmax(0, 1fr); column-gap: max(34px, 48 * var(--u)); min-height: 100cqh; padding: 0 max(20px, 30 * var(--u)) 48px var(--edge); overflow-x: clip; }
 .tp h2, .tp h3 { font-weight: 700; line-height: 1.4; text-wrap: balance; overflow-wrap: anywhere; }
 .tp b { font-weight: 700; }
 
@@ -25,7 +25,8 @@
 .tp-words { display: flex; flex-direction: column; align-items: flex-start; }
 
 /* ── The quiet side ──────────────────────────────────────────────────────── */
-.tp-side { position: sticky; top: 0; align-self: start; padding-top: max(8px, 18 * var(--u)); }
+.tp-tabs { grid-area: 1 / 2; min-width: 0; padding-top: max(18px, 30 * var(--u)); }
+.tp-side { grid-area: 1 / 1 / 3 / 2; position: sticky; top: 0; align-self: start; padding-top: max(8px, 18 * var(--u)); }
 .tp-side h1 { font-size: max(52px, 61 * var(--u)); }
 .tp-say { max-width: 18em; margin-top: max(16px, 24 * var(--u)); text-wrap: pretty; }
 .tp-say b { display: block; margin-bottom: 4px; font-size: 24px; line-height: 1.4; }
@@ -42,7 +43,7 @@
 .tp-tick .pk-ic-plate { display: none; }
 
 /* ── The wall ────────────────────────────────────────────────────────────── */
-.tp-wall { min-width: 0; padding-top: max(18px, 30 * var(--u)); }
+.tp-wall { grid-area: 2 / 2; min-width: 0; padding-top: max(18px, 30 * var(--u)); }
 .tp-h { font-size: 24px; }
 .tp-h span { margin-left: .5em; font-size: 16px; font-weight: 500; white-space: nowrap; }
 .tp-print { --fr: max(4px, 5 * var(--u)); position: relative; flex: none; width: var(--w); aspect-ratio: 9/16; margin: var(--fr); background: var(--pk-ink); outline: var(--fr) solid #fff; box-shadow: -5px 7px 0 var(--fr) var(--pk-ink); transform: rotate(var(--r, 0deg)); transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
@@ -186,7 +187,8 @@
   .tp { --foot: calc(60px + env(safe-area-inset-bottom)); --edge: 16px; margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
   .tp-view { padding-bottom: calc(var(--foot) + 8px); scroll-padding-bottom: 96px; }
   .tp-page { display: block; min-height: 0; padding: 0 16px 40px; }
-  .tp-side { position: static; padding-top: 4px; }
+  .tp-tabs { padding-top: 8px; }
+  .tp-side { position: static; padding-top: 14px; }
   .tp-side h1 { font-size: 46px; }
   .tp-say { max-width: none; margin-top: 12px; }
   .tp-say b { font-size: 22px; }

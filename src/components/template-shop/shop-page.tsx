@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { KitIcon } from "@/components/create/kit";
 import { useMedia } from "@/components/create/use-calm";
+import { PaperTabs } from "@/components/style-community/paper-tabs";
 import { collectionLabel, priceLabel } from "@/components/templates/TemplateGallery";
 import { playVideoAt } from "@/components/templates/AiTemplatesHowtoPlayer";
 import { partitionGalleryTemplates, TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
@@ -46,9 +47,9 @@ export default function ShopPage({ items, initialFree, countedRef }: { items: Pu
   return (
     <Page name="shop">
       <div className="tp-page">
+        <div className="tp-tabs"><PaperTabs here="templates" /></div>
         <section className="tp-side">
           <Title rows={["เทมเพลต"]} />
-          {/* paper tabs */}
           <p className="tp-say"><b>ตัดต่อบนเครื่องของคุณ</b>ชุดไฟล์สำหรับแอป Claude Desktop (แท็บ Code) หรือ Codex Desktop ปลดล็อกครั้งเดียว ใช้ซ้ำได้ตลอด ไม่เสียนาทีของ HERO</p>
           <div className="tp-words">
             <button type="button" className="tp-word" onClick={watch}><KitIcon name="play" /><span>ดูคลิปสอนใช้ 3 นาที</span></button>

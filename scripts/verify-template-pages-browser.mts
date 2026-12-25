@@ -280,6 +280,8 @@ async function fits(page: Page, name: string, root = ".tp-view") {
   await becomes(() => page.evaluate((selector) => {
     const wrong: string[] = [];
     const view = document.querySelector<HTMLElement>(selector)!;
+    // Rows that scroll by themselves on a phone: the kinds and the paper tabs.
+    const rows = innerWidth <= 760 ? ".tp-fil, .pt" : ".tp-fil";
     const inside = selector === ".tp-view" ? view : view.querySelector<HTMLElement>(".cr-sh-body")!;
     if (document.documentElement.scrollWidth > innerWidth) wrong.push("the window scrolls sideways");
     if (inside.scrollWidth > inside.clientWidth) wrong.push(`wider than the window by ${inside.scrollWidth - inside.clientWidth}`);
@@ -288,7 +290,7 @@ async function fits(page: Page, name: string, root = ".tp-view") {
     if (goes > 1) wrong.push(`${goes} main buttons`);
     for (const node of view.querySelectorAll<HTMLElement>("button, a, summary")) {
       const { width, height, left, right } = node.getBoundingClientRect();
-      if (shown(node) && !node.closest(".tp-fil") && (left < -1 || right > innerWidth + 1)) wrong.push(`"${node.textContent}" leaves the window by ${Math.round(Math.max(-left, right - innerWidth))}`);
+      if (shown(node) && !node.closest(rows) && (left < -1 || right > innerWidth + 1)) wrong.push(`"${node.textContent}" leaves the window by ${Math.round(Math.max(-left, right - innerWidth))}`);
       if (shown(node) && (Math.round(width) < 44 || Math.round(height) < 44)) wrong.push(`"${node.textContent}" is ${Math.round(width)} x ${Math.round(height)}`);
     }
     for (const slab of [...view.querySelectorAll<HTMLElement>(".pk-go, .pk-b2")].filter(shown)) {
@@ -321,7 +323,7 @@ async function fits(page: Page, name: string, root = ".tp-view") {
       range.selectNodeContents(word);
       const box = range.getBoundingClientRect();
       // A row that scrolls by itself, such as the kinds on a phone, may go on past the edge.
-      if (!parent.closest(".tp-fil") && (box.right > innerWidth + 1 || box.left < -1)) wrong.push(`"${content}" leaves the window`);
+      if (!parent.closest(rows) && (box.right > innerWidth + 1 || box.left < -1)) wrong.push(`"${content}" leaves the window`);
     }
     probe.remove();
     return [...new Set(wrong)];
@@ -359,7 +361,7 @@ check("the server pages give the old page, and nothing but it to somebody withou
   assert.equal(missing, "Error: not found");
   assert.ok(teamSwitches);
   const team = await open("/templates?team=some");
-  assert.deepEqual(await team.page.$$eval(".tp a", (all) => all.map((node) => [node.getAttribute("href"), node.hasAttribute("download"), node.getAttribute("aria-label")])), teamFiles, "the team gets the same files");
+  assert.deepEqual(await team.page.$$eval(".tp a:not(.pt a)", (all) => all.map((node) => [node.getAttribute("href"), node.hasAttribute("download"), node.getAttribute("aria-label")])), teamFiles, "the team gets the same files");
   assert.equal(teamFiles.length, 5);
   await team.close();
   await page.close();

@@ -2,6 +2,7 @@
 
 /** The templates before they are sold, for the product team only. */
 import { KitIcon } from "@/components/create/kit";
+import { PaperTabs } from "@/components/style-community/paper-tabs";
 import type { TeamItems } from "./items";
 import { BoxArt, Page, Title } from "./parts";
 import { Print } from "./print";
@@ -10,9 +11,9 @@ export default function TeamPage({ items }: { items: TeamItems }) {
   return (
     <Page name="team">
       <div className="tp-page">
+        <div className="tp-tabs"><PaperTabs here="templates" /></div>
         <section className="tp-side">
           <Title rows={["เทมเพลต"]} />
-          {/* paper tabs */}
           <p className="tp-say"><b>เฉพาะทีมมิว</b>ดูตัวอย่างแล้วดาวน์โหลด ZIP ได้โดยไม่หักเครดิต ชุดทดสอบนี้ยังไม่เปิดขาย กรุณาเก็บไฟล์ไว้ภายในทีม</p>
           <p className="tp-say">แตกไฟล์ในโฟลเดอร์ใหม่ เปิด README.md แล้วทำตามขั้นตอนสำหรับ Claude Code หรือ Codex บน Mac หรือ Windows</p>
         </section>
