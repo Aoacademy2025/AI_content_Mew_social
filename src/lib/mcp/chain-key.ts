@@ -13,11 +13,14 @@
 export const MCP_CHAIN_IDEMPOTENCY_PREFIX = "mcp-chain:";
 export const MCP_EXPORT_IDEMPOTENCY_PREFIX = "mcp-export:";
 export const MCP_RERENDER_IDEMPOTENCY_PREFIX = "mcp-rerender:";
+/** An export from the clip pages, keyed by its content (`src/lib/export-reuse.ts`). */
+export const EXPORT_REUSE_IDEMPOTENCY_PREFIX = "export-reuse:";
 
 const RESERVED_PREFIXES = [
   MCP_CHAIN_IDEMPOTENCY_PREFIX,
   MCP_EXPORT_IDEMPOTENCY_PREFIX,
   MCP_RERENDER_IDEMPOTENCY_PREFIX,
+  EXPORT_REUSE_IDEMPOTENCY_PREFIX,
 ] as const;
 
 export function mcpChainExportKey(previewJobId: string): string {
@@ -41,7 +44,7 @@ export function mcpRerenderKey(rootJobId: string, draftRevision: number): string
   return `${MCP_RERENDER_IDEMPOTENCY_PREFIX}${rootJobId}:${draftRevisionPart(draftRevision)}`;
 }
 
-/** Caller-supplied keys (MCP or web) may never claim any of the server's MCP namespaces. */
+/** Caller-supplied keys (MCP or web) may never claim any of the server's namespaces. */
 export function isReservedMcpChainIdempotencyKey(key: unknown): boolean {
   return typeof key === "string" && RESERVED_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
