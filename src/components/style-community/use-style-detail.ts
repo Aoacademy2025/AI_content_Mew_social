@@ -7,6 +7,8 @@ import { toast } from "sonner";
 import { getTelemetrySessionId } from "@/lib/client-telemetry";
 import type { PublicStyleCommunityDetail, PublicStyleCommunityViewerInfo } from "@/lib/style-community-contract";
 import { examplesFor } from "@/lib/style-showcase";
+import type { StudioLook } from "@/lib/studio-look";
+import { useLookTurn } from "./look-turn";
 
 type ExistingProjectChoice = {
   id: string;
@@ -19,11 +21,13 @@ export function useStyleDetail({
   viewer,
   autoApply,
   initialExample,
+  look = "classic",
 }: {
   item: PublicStyleCommunityDetail;
   viewer: PublicStyleCommunityViewerInfo;
   autoApply: boolean;
   initialExample?: string;
+  look?: StudioLook;
 }) {
   const router = useRouter();
   const examples = examplesFor(item.slug, item.version);
@@ -43,6 +47,7 @@ export function useStyleDetail({
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [targetWindowIndex, setTargetWindowIndex] = useState<number>(0);
 
+  const turn = useLookTurn(look);
   const autoAppliedRef = useRef(false);
 
   const isMotionBrollInsert =
@@ -104,14 +109,14 @@ export function useStyleDetail({
 
   // Login lands on a fresh detail page. Do not submit twice in Strict Mode.
   useEffect(() => {
-    if (!applyOnLogin || autoAppliedRef.current) return;
+    if (!turn || !applyOnLogin || autoAppliedRef.current) return;
     autoAppliedRef.current = true;
     void submitApply();
-  }, [applyOnLogin, submitApply]);
+  }, [applyOnLogin, submitApply, turn]);
 
   // Load recent non-archived projects when viewing an insert while signed in.
   useEffect(() => {
-    if (!viewer.authenticated || isClipStyle || !canApply) return;
+    if (!turn || !viewer.authenticated || isClipStyle || !canApply) return;
     let cancelled = false;
     fetch("/api/editor-projects", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -139,7 +144,7 @@ export function useStyleDetail({
     return () => {
       cancelled = true;
     };
-  }, [canApply, isClipStyle, viewer.authenticated]);
+  }, [canApply, isClipStyle, turn, viewer.authenticated]);
 
   const palette = item.recipe.kind === "clip_style" ? item.recipe.palette : [];
 

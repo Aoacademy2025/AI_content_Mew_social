@@ -12,7 +12,9 @@ export function useStylePreview(item: PublicStyleCommunitySummary) {
   const [playing, setPlaying] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
 
-  function playPreview() {
+  /** `asked`: a tap, which counts as watched. A mouse passing over it or a sample that starts by itself does not. */
+  function playPreview(asked = false) {
+    explicitPlay.current = asked;
     const video = videoRef.current;
     if (!video || !item.previewVideoUrl || previewFailed) return;
     if (!video.hasAttribute("src")) video.src = item.previewVideoUrl;
@@ -31,11 +33,9 @@ export function useStylePreview(item: PublicStyleCommunitySummary) {
     return () => observer.disconnect();
   }, [playing]);
 
-  /** A tap on the sample: this one counts as watched, a mouse passing over it does not. */
   function togglePreview() {
     if (videoRef.current?.paused) {
-      explicitPlay.current = true;
-      playPreview();
+      playPreview(true);
     } else videoRef.current?.pause();
   }
 
@@ -73,5 +73,5 @@ export function useStylePreview(item: PublicStyleCommunitySummary) {
     },
   };
 
-  return { videoRef, playing, previewFailed, togglePreview, hoverEvents, videoEvents };
+  return { videoRef, playing, previewFailed, playPreview, togglePreview, hoverEvents, videoEvents };
 }

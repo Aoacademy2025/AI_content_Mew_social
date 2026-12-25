@@ -1,17 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Play, Volume2 } from "lucide-react";
 import type {
   PublicStyleCommunitySummary as Item,
   PublicStyleCommunityViewerInfo,
 } from "@/lib/style-community-contract";
 import type { StyleExample } from "@/lib/style-showcase";
-import { trackEvent } from "@/lib/client-telemetry";
 import { cn } from "@/lib/utils";
 import { resourceBadgeLabel } from "./style-community-labels";
 import { StyleLockedPreviewModal } from "./StyleLockedPreviewModal";
+import { useExampleVideo } from "./use-example-video";
 import { useStyleShowcase } from "./use-style-showcase";
 
 type Entry = { item: Item; example: StyleExample };
@@ -77,13 +76,12 @@ export function ExampleVideo({
   original?: { video: string; poster?: string | null };
   surface: "detail" | "showcase";
 }) {
-  const counted = useRef(false);
-  const [failed, setFailed] = useState(false);
+  const { failed, retry, videoEvents } = useExampleVideo(slug, example?.id, surface);
   if (failed)
     return (
       <div className="grid h-full place-content-center gap-3 p-4 text-center text-sm text-white" role="alert">
         เปิดคลิปนี้ไม่ได้
-        <button className="underline" onClick={() => setFailed(false)}>
+        <button className="underline" onClick={retry}>
           ลองอีกครั้ง
         </button>
       </div>
@@ -93,14 +91,7 @@ export function ExampleVideo({
       aria-label={example?.title ?? "ตัวอย่างต้นฉบับ"}
       src={example ? `/style-examples/${example.id}.mp4` : original?.video}
       poster={example ? `/style-examples/${example.id}.jpg` : (original?.poster ?? undefined)}
-      onPlaying={() => {
-        if (counted.current) return;
-        counted.current = true;
-        trackEvent("style_preview_played", {
-          properties: { slug, example: example?.id ?? "original", surface },
-        });
-      }}
-      onError={() => setFailed(true)}
+      {...videoEvents}
       controls
       playsInline
       preload="none"

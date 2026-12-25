@@ -14,7 +14,9 @@ import type {
   StyleTechniqueTag,
 } from "@/lib/style-community-contract";
 import type { StyleMatchCandidate } from "@/lib/style-community-matcher";
+import type { StudioLook } from "@/lib/studio-look";
 import { examplesFor, galleryFor, matchesCollection } from "@/lib/style-showcase";
+import { useLookTurn } from "./look-turn";
 import { itemMatchesMotionTheme } from "./motion-theme-paint";
 import {
   discoverySections,
@@ -39,11 +41,13 @@ export function useStyleLibrary({
   popularSlugs,
   viewer,
   initialFilters,
+  look = "classic",
 }: {
   initialItems: PublicStyleCommunitySummary[];
   popularSlugs: string[];
   viewer: PublicStyleCommunityViewerInfo;
   initialFilters?: StyleLibraryFilters;
+  look?: StudioLook;
 }) {
   const router = useRouter();
   const [modeTab, setModeTab] = useState<LibraryTab>(initialFilters?.modeTab ?? "clip_style");
@@ -76,9 +80,10 @@ export function useStyleLibrary({
   const [facets, setFacets] = useState<Record<string, string>>({});
   const gallery = galleryFor(initialItems);
 
+  const turn = useLookTurn(look);
   // Mark style-drop announcements as read once a signed-in creator lands on /styles
   useEffect(() => {
-    if (!viewer.authenticated) return;
+    if (!viewer.authenticated || !turn) return;
     fetch("/api/updates", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -88,7 +93,7 @@ export function useStyleLibrary({
         if (res.ok) window.dispatchEvent(new Event("product-updates-read"));
       })
       .catch(() => {});
-  }, [viewer.authenticated]);
+  }, [turn, viewer.authenticated]);
 
   const itemBySlug = useMemo(() => new Map(initialItems.map((item) => [item.slug, item])), [initialItems]);
 
