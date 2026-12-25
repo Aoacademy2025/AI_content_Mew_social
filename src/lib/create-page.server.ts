@@ -832,6 +832,8 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
   if (target === "upload") {
     // Last: a style always opens on "script".
     draft.mode = "upload";
+    // Nobody knows its words yet, and the name of the last clip or of the style is not its name.
+    draft.projectTitle = baseDraft.projectTitle;
   } else {
     // Its own words, not the name of the style: many clips of one style are told apart in every list.
     draft.projectTitle = createHeadline(script) || draft.projectTitle;
@@ -844,8 +846,8 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
 const SHORT_CLIP_MS = 30_000;
 
 /**
- * No subtitles are drawn while the headline stands. Styles are applied before anybody knows how long the clip gets
- * and count on a minute; on a short clip that would hide the subtitles for half of it.
+ * Subtitles near the headline are not drawn while it stands. Styles are applied before anybody knows how long the clip
+ * gets and count on a minute; on a short clip that would hide such subtitles for half of it.
  */
 function shortenHeadline(draft: Draft, script: string) {
   const hook = asObject(draft.headlineHook);

@@ -19,6 +19,7 @@ import {
   visibleCaptionRangeAfterHeadline,
 } from "@/lib/headline-hook";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
+import { coordinateSubtitlePopups, subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import { headlineHookMotionAt } from "@/remotion/HeadlineHookView";
 import {
   DEFAULT_V2_SUB,
@@ -361,4 +362,16 @@ assert.ok([...new Intl.Segmenter("th", {granularity:"word"}).segment(thai)].some
 const typed = "ก".repeat(60) + "หรือ";
 assert.equal(normalizeHeadlineHook({enabled:true, headline:typed}, 20_000)?.headline, typed);
 assert.deepEqual(normalizeHeadlineHookSuggestions({suggestions: [{headline: "รู้จัก AI และ"}]}), [{headline: "รู้จัก AI"}]);
+// The page hides subtitles under the headline by the same rule as the file: only where the two would touch.
+for (const [subtitle, headline, waits] of [[78, 18, false], [78, undefined, false], [46, 18, false], [45, 18, true], [30, undefined, true], [78, 60, true]] as const) {
+  assert.equal(subtitleWaitsForHeadline(subtitle, { topPercent: headline }), waits, `${subtitle} under ${headline}`);
+  const [inTheFile] = coordinateSubtitlePopups({
+    popups: [{ start: 0, end: 90, topPercent: subtitle }], fps: 30, headlineHook: { enabled: true, topPercent: headline }, hookEndFrame: 60,
+  });
+  assert.equal(inTheFile.visibleStart, waits ? 60 : 0, `the file: ${subtitle} under ${headline}`);
+}
+assert.match(
+  readFileSync("src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts", "utf8"),
+  /subtitleSuppressionEndMs = subtitleWaitsForHeadline\(cfg\.verticalPos, resolvedHeadlineHook\) \? headlineEndMs : 0/,
+);
 console.log("headline-hook: all checks passed including HERO-178");

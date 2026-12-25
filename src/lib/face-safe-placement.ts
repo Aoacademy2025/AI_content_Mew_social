@@ -389,6 +389,13 @@ export interface CoordinatedSubtitlePopup<T> {
 /** A subtitle card whose vertical position is within this many % of the headline's is kept
  *  hidden until the headline ends, so the two never share the screen. */
 export const HEADLINE_SUBTITLE_COLLISION_PERCENT = 28;
+/** Where the headline stands when it does not say it itself. */
+const HEADLINE_TOP_PERCENT = 18;
+
+/** Whether subtitles at this height wait for the headline to go. One rule for the file and for every preview of it. */
+export function subtitleWaitsForHeadline(subtitleTopPercent: number, headline: { topPercent?: number } | null | undefined): boolean {
+  return Math.abs(subtitleTopPercent - (headline?.topPercent ?? HEADLINE_TOP_PERCENT)) < HEADLINE_SUBTITLE_COLLISION_PERCENT;
+}
 
 /**
  * Coordinates subtitle popups with `faceBoxes`, `headlineHook`, and `storyOverlays`:
@@ -417,7 +424,7 @@ export function coordinateSubtitlePopups<
     storyOverlays = [],
   } = input;
 
-  const hookTop = headlineHook?.topPercent ?? 18;
+  const hookTop = headlineHook?.topPercent ?? HEADLINE_TOP_PERCENT;
   const heroFrameWindows = storyOverlays
     .filter((o) => o.kind === "hero-freeze-card")
     .map((o) => ({
@@ -482,7 +489,7 @@ export function coordinateSubtitlePopups<
     const collidesWithHook = Boolean(
       headlineHook?.enabled
         && hookEndFrame > 0
-        && Math.abs(subTop - hookTop) < HEADLINE_SUBTITLE_COLLISION_PERCENT,
+        && subtitleWaitsForHeadline(subTop, headlineHook),
     );
     if (collidesWithHook) {
       vStart = Math.max(vStart, hookEndFrame);

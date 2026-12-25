@@ -62,6 +62,7 @@ import {
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
+import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import type { SubmitExportInput, SubmitResult, V2JobState } from "./useV2Job";
 import type { ClipExportCode, ClipExportResult, WebDraftOverlays } from "./clip-session-types";
 import type { ParsedVideoJobOutput } from "@/lib/mcp/video-job";
@@ -3401,13 +3402,15 @@ export function usePostPhaseEditor(
     onNewProject();
   }
 
-  const subtitleSuppressionEndMs = headlineHookEndMs(resolvedHeadlineHook, totalDurationMs);
+  const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, totalDurationMs);
+  // As in the file: subtitles are hidden under the headline only where the two would touch.
+  const subtitleSuppressionEndMs = subtitleWaitsForHeadline(cfg.verticalPos, resolvedHeadlineHook) ? headlineEndMs : 0;
   const statCardsPlan = useMemo(
     () => planEditorStatCards({
       captions,
       enabled: Boolean(cfg.statCards),
       subtitlesVisible: effectiveLayerVisibility.subtitles,
-      headlineHookEndMs: subtitleSuppressionEndMs,
+      headlineHookEndMs: headlineEndMs,
       accentColor: cfg.accentColor,
     }),
     [
@@ -3415,7 +3418,7 @@ export function usePostPhaseEditor(
       cfg.statCards,
       cfg.accentColor,
       effectiveLayerVisibility.subtitles,
-      subtitleSuppressionEndMs,
+      headlineEndMs,
     ],
   );
 

@@ -658,7 +658,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
             </div>
             <div className="ed-sheet" ref={sheet}>
               <EditRows
-                rows={rows} marked={marked} underWay={underWay} ordered={ordered} Tag={AiTag} acts={acts}
+                rows={rows} film={previewVideoUrl} marked={marked} underWay={underWay} ordered={ordered} Tag={AiTag} acts={acts}
                 open={now ? {
                   index: now.index, typing: writing, pictures: mayChange, voiceHref, field,
                   picker: choosing && window_ && baseJobId !== null ? (

@@ -791,7 +791,7 @@ async function main() {
     assert.equal(empty.draft.headlineHook?.durationMs, 10_000, "nothing is known about its length");
     assert.ok(empty.draft.projectTitle && empty.draft.projectTitle !== SECRET, "without words it keeps the name of the style");
     const upload = await prepared(user, requestOf("ayutthaya", { script: SECRET, target: "upload" }));
-    assert.deepEqual([upload.draft.projectTitle === SECRET, upload.draft.headlineHook?.durationMs], [false, 10_000], "these are not the words of an own clip");
+    assert.deepEqual([upload.draft.projectTitle, upload.draft.headlineHook?.durationMs], [EDITOR_DEFAULT_DRAFT.projectTitle, 10_000], "these are not the words of an own clip, and the name of the style is not its name");
     assert.deepEqual([upload.draft.mode, upload.draft.script, upload.draft.targetClipCount, upload.draft.createTile], ["upload", SECRET, 0, "ayutthaya"], "an own clip has no number to count yet");
     const emptyUpload = await prepared(user, requestOf("doodle", { script: "", target: "upload", adjust: { pictures: "stock", pictureCount: 6 } }));
     assert.deepEqual([emptyUpload.draft.mode, emptyUpload.draft.script, emptyUpload.draft.targetClipCount], ["upload", "", 6]);
