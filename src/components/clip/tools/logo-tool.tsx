@@ -16,6 +16,8 @@ function LogoPanel({ logo, file, allowed, onUpload, onChange }: LogoToolProps) {
   const plans = useRef<HTMLAnchorElement>(null);
   const title = useId();
   const sideTitle = useId();
+  // A logo that is on the clip already is only asked for again after an upload: nothing to wait for.
+  const waiting = file.saving ? "กำลังอัปโหลด…" : file.loading && !file.asset ? "กำลังโหลดโลโก้…" : null;
   const takeOff = logo?.enabled && (
     <button
       type="button" className="pk-lk"
@@ -51,9 +53,9 @@ function LogoPanel({ logo, file, allowed, onUpload, onChange }: LogoToolProps) {
           }}
         />
         <KitIcon name="up" />
-        <span>เลือกรูปโลโก้</span>
+        {/* In the place of the button's own words: a line of its own would move the sides away from under a press. */}
+        {waiting ? <span role="status">{waiting}</span> : <span>เลือกรูปโลโก้</span>}
       </label>
-      {(file.saving || file.loading) && <p role="status">{file.saving ? "กำลังอัปโหลด…" : "กำลังโหลดโลโก้…"}</p>}
       {file.error && <p role="alert">{file.error}</p>}
       {logo && (
         <>
