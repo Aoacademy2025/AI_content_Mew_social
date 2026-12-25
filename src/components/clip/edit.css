@@ -69,6 +69,8 @@
 .ed-body { flex: 1; min-width: 0; }
 .ed-tx { font-size: var(--t2); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
 .ed-tx[data-none] { color: #6b645a; }
+/* a paid picture that waits: small, under the words */
+.ed-ord { font-size: var(--t3); font-weight: 600; line-height: 1.4; }
 .ed-hit:hover ~ .ed-body .ed-tx { text-decoration: underline; text-decoration-color: var(--pk-action); text-decoration-thickness: calc(.3 * var(--r)); text-underline-offset: calc(.5 * var(--r)); }
 .ed-hit:hover ~ .ed-pic { outline: calc(.3 * var(--r)) solid var(--pk-action); }
 /* the present line: pulled out of the clip like a strip of paper. under it the sheet is cut open and the red poster shows */

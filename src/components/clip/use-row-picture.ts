@@ -10,7 +10,7 @@
  * moment, because others are being put in, it stays under way until it can. Only a picture that is in the clip ends its order.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { AiPictureRight, PictureChoice } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
+import type { AiPictureRight, ClipWindow, PictureChoice } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import { seedSearchKeyword } from "@/lib/broll-window-ux";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import type { AiPictureStop } from "./ai-picture-question";
@@ -21,6 +21,8 @@ export type Trouble = {
   words: string;
   /** The same once more. */
   again?: () => void;
+  /** What its button says, when it is not "ลองอีกครั้ง". */
+  press?: string;
   /** A bigger plan has it. */
   plans?: true;
 };
@@ -30,6 +32,8 @@ export type Work = { kind: "stock"; id: string } | { kind: "file" } | { kind: "a
 type Left = Pick<AiPictureRight, "balance" | "allowanceLeft">;
 
 const NO_ANSWER = "เชื่อมต่อไม่สำเร็จ";
+/** The order is open, and nobody has lost a connection just now. */
+const ORDERED = { words: "ภาพที่สั่งไว้รออยู่", press: "ใส่ภาพนี้" };
 const NO_PICTURE = "ไม่เจอภาพที่ตรง ลองคำอื่น";
 const SEARCHED_OFTEN = "ค้นถี่ไปนิด รอสักครู่แล้วลองใหม่";
 const CHANGED_OFTEN = "เปลี่ยนภาพครบจำนวนของชั่วโมงนี้แล้ว รอสักครู่แล้วลองใหม่";
@@ -244,6 +248,16 @@ export function usePicturesUnderWay(accountId: string | null, projectId: string)
   }, [all, accountId, projectId]);
 }
 
+/** By `ClipWindow.index`: an AI picture was ordered, nothing is under way for it now, and it is not in the clip. */
+export function useOrderedPictures(accountId: string | null, projectId: string, windows: readonly ClipWindow[]): ReadonlySet<number> {
+  const all = useSyncExternalStore(subscribe, () => under, () => under);
+  return useMemo(() => {
+    const clip = clipKey(accountId, projectId);
+    const isOrdered = ({ index }: ClipWindow) => !all.get(`${clip}${index}`)?.work && openOrder(`${clip}${index}`) !== null;
+    return new Set(accountId ? windows.filter(isOrdered).map(({ index }) => index) : []);
+  }, [all, accountId, projectId, windows]);
+}
+
 // ── The search ─────────────────────────────────────────────────────────────
 
 type Found = { words: string; pictures: StockPicture[] | null; trouble: Trouble | null };
@@ -274,7 +288,7 @@ export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLEl
       tellLeft: (left) => latest.current.onAiPictureLeft(left),
     });
     // An order without an answer: the page was loaded again, or left, before it came.
-    if (accountId && !under.has(key) && openOrder(key)) put(key, { trouble: { words: NO_ANSWER, again: () => makePicture(key, order.current) } });
+    if (accountId && !under.has(key) && openOrder(key)) put(key, { trouble: { ...ORDERED, again: () => makePicture(key, order.current) } });
     return () => {
       if (under.get(key)?.work) return;
       takers.delete(key);

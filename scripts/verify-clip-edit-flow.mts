@@ -858,6 +858,47 @@ const isIn = (page: Page, row: number, before: string | null) => until(page, ([a
 /** Words of a machine, wherever they stand on the page: also in a note that goes away by itself. */
 const machineWords = (page: Page) => page.evaluate(() => [...window.__said, document.body.innerText].filter((words) => /[a-z]_[a-z]|[A-Za-z] [a-z]{3,}/.test(words)));
 
+for (const size of [CLIP_SIZES[0], CLIP_SIZES[2]]) {
+  check(`an AI picture was ordered and the page loaded again (${size.join("x")}): its row says so, nothing goes out by itself, and one press brings it, paid once`, async () => {
+    const WAITS = "ภาพ AI ที่สั่งไว้ยังไม่ได้ใส่";
+    const clip = await studio.clip(CLIP);
+    const orders: unknown[] = [];
+    const visited = await visit(clip, { size, netErrors: true, answer: async (request) => {
+      const answer = await clip.answer(request);
+      if (!request.path.endsWith("/generate")) return answer;
+      return orders.push((request.body as { requestId: string }).requestId) === 1 ? "never" : answer;
+    } });
+    const { page, close } = visited;
+    const saying = () => page.$$eval("[data-row]", (rows, words) => rows.flatMap((row, index) => row.textContent!.includes(words) ? [index] : []), WAITS);
+    const before = await pictureOf(page, 1);
+    await pictures(page, 1);
+    await press(page, ".pic-act:last-of-type");
+    await page.click("dialog .pk-go");
+    await until(page, () => document.querySelector("dialog[open]") === null);
+    for (const end = Date.now() + timeout; !clip.paid.length && Date.now() < end;) await land(page);
+    assert.deepEqual([clip.paid.length, await saying()], [1, []], "the maker has it, and it is still said to be under way");
+
+    await visited.again();
+    assert.deepEqual([await saying(), await pictureOf(page, 1)], [[1], before]);
+    await shoot(page, "ordered-closed");
+    await jump(page, 1);
+    assert.deepEqual(await saying(), [1], "on the open line too");
+    await shoot(page, "ordered-open");
+    await page.evaluate((words) => { [...document.querySelectorAll<HTMLElement>("[data-row='1'] button")].find((one) => one.textContent === words)!.click(); }, WAITS);
+    await page.waitForSelector(".pic-tile[aria-label^=stock]", { timeout });
+    assert.deepEqual(await page.$eval(".pic-say", (note) => [...note.children].map((one) => one.textContent)), ["ภาพที่สั่งไว้รออยู่", "ใส่ภาพนี้"]);
+    assert.deepEqual([await saying(), orders.length], [[], 1], "the picker says it now, and nothing was sent");
+    assert.ok(await page.$eval(".pic-say .pk-lk", (one) => { const { x, y, width, height } = one.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === one; }), "and it is in sight");
+    await shoot(page, "ordered-picker");
+    await another(page, 1, () => press(page, ".pic-say .pk-lk"));
+    assert.deepEqual([clip.paid.length, orders.length, orders[1], await saying()], [1, 2, orders[0], []]);
+    await saved(page);
+    await visited.again();
+    assert.deepEqual(await saying(), []);
+    await close();
+  });
+}
+
 check("an AI picture that comes while others go in: its row waits, it lands when that is over, and the next file has it", async () => {
   const { clip, orders, first, arrive, page, close } = await orderedAndHeld();
   clip.rest();

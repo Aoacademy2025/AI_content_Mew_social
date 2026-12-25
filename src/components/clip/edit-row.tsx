@@ -134,6 +134,8 @@ type EditRowProps = {
   pictures: boolean;
   /** Another picture is on its way for this line. */
   coming: PictureUnderWay["kind"] | null;
+  /** An AI picture was ordered for this line, and nobody has put it in yet. */
+  ordered: boolean;
   /** The tag "AI แก้", for a line an AI agent changed. */
   Tag: ComponentType | null;
   /** "อยากเปลี่ยนเสียงพูดด้วย". Null for an uploaded clip: its voice is the person's own. */
@@ -162,8 +164,9 @@ export function VoiceNote({ href }: { href: string | null }) {
 
 /** In the words of the picker. */
 const COMING = { ai: "กำลังสร้าง", file: "กำลังอัปโหลด", stock: "เปลี่ยนภาพ" } as const;
+const ORDERED = "ภาพ AI ที่สั่งไว้ยังไม่ได้ใส่";
 
-function Row({ row, open, typing, pictures, coming, Tag, voiceHref, field, acts, picker }: EditRowProps) {
+function Row({ row, open, typing, pictures, coming, ordered, Tag, voiceHref, field, acts, picker }: EditRowProps) {
   const picture = <RowPicture picture={row.picture} changes={coming !== null} />;
   const said = coming && coming !== "stock" && <span className="sr-only">{COMING[coming]}</span>;
   if (!open) {
@@ -180,6 +183,7 @@ function Row({ row, open, typing, pictures, coming, Tag, voiceHref, field, acts,
           {picture}
           <div className="ed-body">
             <p className="ed-tx" data-none={row.text ? undefined : ""}>{row.text || "ไม่มีคำพูด"}{Tag && <> <Tag /></>}</p>
+            {ordered && <p className="ed-ord">{ORDERED}</p>}
             {said}
           </div>
         </div>
@@ -215,6 +219,10 @@ function Row({ row, open, typing, pictures, coming, Tag, voiceHref, field, acts,
               </button>
             )}
             {coming && (pictures ? said : <p className="ed-a2" aria-busy="true"><i className="ed-dot" />{COMING[coming]}</p>)}
+            {/* The picker says it itself. */}
+            {ordered && !picker && (pictures
+              ? <button type="button" className="pk-lk ed-ord" onClick={() => acts.pictures(row.index)}>{ORDERED}</button>
+              : <p className="ed-ord">{ORDERED}</p>)}
             {Tag && <Tag />}
             <VoiceNote href={voiceHref} />
           </div>
@@ -231,7 +239,7 @@ const looksSame = (a: ClipRow, b: ClipRow) => a.index === b.index && a.text === 
 /** Every change of a word makes a new list of rows. A closed line that looks the same is not drawn again. */
 const EditRow = memo(Row, (a, b) =>
   !a.open && !b.open
-    ? looksSame(a.row, b.row) && a.coming === b.coming && a.Tag === b.Tag && a.acts === b.acts
+    ? looksSame(a.row, b.row) && a.coming === b.coming && a.ordered === b.ordered && a.Tag === b.Tag && a.acts === b.acts
     : (Object.keys(b) as (keyof EditRowProps)[]).every((key) => a[key] === b[key]));
 
 // ── All of them ────────────────────────────────────────────────────────────
@@ -245,27 +253,31 @@ type EditRowsProps = {
   marked: ReadonlySet<number>;
   /** By window, not by line. */
   underWay: ReadonlyMap<number, PictureUnderWay>;
+  /** By window too. */
+  ordered: ReadonlySet<number>;
   Tag: ComponentType;
   acts: RowActs;
 };
 const comingTo = ({ windowIndex }: ClipRow, underWay: EditRowsProps["underWay"]) => (windowIndex !== null && underWay.get(windowIndex)?.kind) || null;
+const isOrdered = ({ windowIndex }: ClipRow, ordered: EditRowsProps["ordered"]) => windowIndex !== null && ordered.has(windowIndex);
 
 /** A press or a letter changes one line. In a clip of ten minutes the groups without it are not even gone through. */
 const GROUP = 10;
-const Group = memo(function Group({ rows, open, marked, underWay, Tag, acts }: EditRowsProps) {
+const Group = memo(function Group({ rows, open, marked, underWay, ordered, Tag, acts }: EditRowsProps) {
   return rows.map((row) => {
     const mine = open?.index === row.index ? open : null;
     return (
       <EditRow
         key={row.index} row={row} open={mine !== null} typing={mine?.typing ?? false} pictures={mine?.pictures ?? false}
-        coming={comingTo(row, underWay)} Tag={marked.has(row.index) ? Tag : null} voiceHref={mine?.voiceHref ?? null} field={mine?.field ?? null} acts={acts} picker={mine?.picker ?? null}
+        coming={comingTo(row, underWay)} ordered={isOrdered(row, ordered)} Tag={marked.has(row.index) ? Tag : null} voiceHref={mine?.voiceHref ?? null} field={mine?.field ?? null} acts={acts} picker={mine?.picker ?? null}
       />
     );
   });
 }, (a, b) =>
   !a.open && !b.open && a.Tag === b.Tag && a.acts === b.acts && a.rows.length === b.rows.length
   && a.rows.every((row, place) => looksSame(row, b.rows[place]) && a.marked.has(row.index) === b.marked.has(row.index)
-    && comingTo(row, a.underWay) === comingTo(b.rows[place], b.underWay)));
+    && comingTo(row, a.underWay) === comingTo(b.rows[place], b.underWay)
+    && isOrdered(row, a.ordered) === isOrdered(b.rows[place], b.ordered)));
 
 export function EditRows({ rows, open, ...rest }: EditRowsProps) {
   const groups = Array.from({ length: Math.ceil(rows.length / GROUP) }, (_, place) => rows.slice(place * GROUP, (place + 1) * GROUP));

@@ -99,14 +99,21 @@ export function PicturePicker(props: PicturePickerProps) {
     panel.current?.focus({ preventScroll: true });
     again();
   };
-  const help = ({ again, plans }: Trouble) => (
+  const help = ({ again, press = "ลองอีกครั้ง", plans }: Trouble) => (
     <>
-      {again && <button type="button" className="pk-lk" onClick={once(again)}>ลองอีกครั้ง</button>}
+      {again && <button type="button" className="pk-lk" onClick={once(again)}>{press}</button>}
       {plans && <Link className="pk-lk" href="/pricing">ดูแพ็กเกจ</Link>}
     </>
   );
   const uploading = work?.kind === "file" ? "กำลังอัปโหลด" : null;
   const making = work?.kind === "ai" ? "กำลังสร้าง" : null;
+  const waits = trouble?.press !== undefined;
+  const say = (
+    <div ref={note} className="pic-say">
+      <p role="status" className={trouble ? undefined : "sr-only"}>{trouble?.words ?? uploading ?? making}</p>
+      {trouble && help(trouble)}
+    </div>
+  );
 
   return (
     <>
@@ -115,6 +122,8 @@ export function PicturePicker(props: PicturePickerProps) {
         event.preventDefault();
         onClose();
       }}>
+        {/* What was paid for comes first: on a phone the end of the picker is out of sight. */}
+        {waits && say}
         <div className="pic-top">
           {(tiles.length > 0 || !pictures) && (
             <div ref={strip} className="pic-strip" role="radiogroup" aria-label="เลือกภาพของช่วงนี้" aria-busy={!pictures} onKeyDown={walk}>
@@ -171,10 +180,7 @@ export function PicturePicker(props: PicturePickerProps) {
             else setAsking(true);
           }} />}
         </div>
-        <div ref={note} className="pic-say">
-          <p role="status" className={trouble ? undefined : "sr-only"}>{trouble?.words ?? uploading ?? making}</p>
-          {trouble && help(trouble)}
-        </div>
+        {!waits && say}
       </div>
       {rights.aiPicture && (asking || stop) && (
         <AiPictureQuestion

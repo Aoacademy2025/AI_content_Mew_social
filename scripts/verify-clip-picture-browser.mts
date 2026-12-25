@@ -22,7 +22,7 @@ const WORDS = {
   first: "ภาพเดิม", gone: "ภาพเดิมหมดเวลาเก็บแล้ว", other: "หาภาพอื่น", file: "ใช้ไฟล์ของฉัน", ai: "สร้างภาพ AI ใหม่", go: "สร้างเลย", no: "ไม่ใช้",
   plans: "ดูแพ็กเกจ", filePlan: "ใช้ไฟล์ของตัวเองได้ในแผน Pro", big: "รูปไม่เกิน 20 MB วิดีโอไม่เกิน 200 MB",
   nothing: "ไม่เจอภาพที่ตรง ลองคำอื่น", often: "ค้นถี่ไปนิด รอสักครู่แล้วลองใหม่", hour: "เปลี่ยนภาพครบจำนวนของชั่วโมงนี้แล้ว รอสักครู่แล้วลองใหม่",
-  lost: "เชื่อมต่อไม่สำเร็จ", again: "ลองอีกครั้ง", making: "กำลังสร้าง", sending: "กำลังอัปโหลด",
+  lost: "เชื่อมต่อไม่สำเร็จ", again: "ลองอีกครั้ง", waits: "ภาพที่สั่งไว้รออยู่", put: "ใส่ภาพนี้", making: "กำลังสร้าง", sending: "กำลังอัปโหลด",
   used: "ใช้สิทธิ์ทดลอง Hero AI Image ครบ 8 ภาพแล้ว อัปเกรดเพื่อสร้างต่อหรือเปลี่ยนไปใช้ Stock ฟรี",
 };
 
@@ -681,10 +681,10 @@ harness.check("AI: loaded again before the answer came: nothing is sent by itsel
   // Its two credits were the last ones, and the clip has another file under it by now (what the real server makes of
   // that order: verify-clip-edit-flow.mts).
   await change({ session: { baseJobId: "newer-base-job" } });
-  await sees(WORDS.lost);
+  await sees(WORDS.waits);
   assert.equal(server.orders.length, 1);
   await shoot(page, "after-reload");
-  await press(WORDS.again);
+  await press(WORDS.put);
   await noQuestion();
   assert.equal((await picked(1))[0].kind, "ai");
   paidOnce(server, 2);
@@ -703,6 +703,7 @@ harness.check("AI: an order of yesterday is over, and an order of another row, c
   await reload();
   await pictures();
   await silent(WORDS.lost);
+  await silent(WORDS.waits);
   await press(WORDS.ai);
   await asks();
   assert.equal(server.orders.length, 0);
@@ -774,8 +775,8 @@ harness.check("AI: the page was left: the picture stays an open order and is the
   await land(page);
   assert.deepEqual([await picks(), (await order()).length], [[], 1]);
   await change({ props: {} });
-  await sees(WORDS.lost);
-  await press(WORDS.again);
+  await sees(WORDS.waits);
+  await press(WORDS.put);
   await noQuestion();
   await picked(1);
   paidOnce(server, 2);
@@ -818,8 +819,8 @@ harness.check("AI: loaded again while it waits for the clip: the order brings th
   assert.equal((await order()).length, 1);
   await page.evaluateOnNewDocument(() => { (window as unknown as { __given: { over: { props: object } } }).__given.over.props = {}; });
   await reload();
-  await sees(WORDS.lost);
-  await press(WORDS.again);
+  await sees(WORDS.waits);
+  await press(WORDS.put);
   await noQuestion();
   assert.deepEqual(await picked(1), [{ kind: "ai", src: film(TILES[5]), clipDuration: 5, imageJobId: "image-1" }]);
   assert.deepEqual(await order(), []);

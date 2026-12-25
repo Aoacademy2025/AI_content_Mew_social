@@ -20,7 +20,7 @@ import { clipHref, detailEditorHref } from "./clip-href";
 import type { ClipTool, EditPageProps } from "./clip-props";
 import { EditRows, FrameDots, VoiceNote, keepWriting, type RowActs } from "./edit-row";
 import { SaveSign } from "./edit-save-sign";
-import { usePicturesUnderWay } from "./use-row-picture";
+import { useOrderedPictures, usePicturesUnderWay } from "./use-row-picture";
 import "./edit.css";
 
 const FRAME = cn("ve-no-padding pk ed", anuphan.variable, createFonts);
@@ -244,6 +244,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
   /** Everything but the words waits: it is being opened, or its pictures are being put in. */
   const frozen = status !== "ready" || session.puttingPicturesIn;
   const underWay = usePicturesUnderWay(session.accountId, projectId);
+  const ordered = useOrderedPictures(session.accountId, projectId, windows);
   /** A picture has come that is not in the clip yet, so it is not saved either. */
   const pictureWaits = windows.some(({ index }) => underWay.get(index)?.waits);
 
@@ -657,7 +658,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
             </div>
             <div className="ed-sheet" ref={sheet}>
               <EditRows
-                rows={rows} marked={marked} underWay={underWay} Tag={AiTag} acts={acts}
+                rows={rows} marked={marked} underWay={underWay} ordered={ordered} Tag={AiTag} acts={acts}
                 open={now ? {
                   index: now.index, typing: writing, pictures: mayChange, voiceHref, field,
                   picker: choosing && window_ && baseJobId !== null ? (
