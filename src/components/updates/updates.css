@@ -13,6 +13,7 @@
 .up-find:focus-within { background: var(--pk-paper-shade); outline: 3px solid var(--pk-ink); outline-offset: 2px; }
 .up-find .pk-ic { flex: none; margin-left: 4px; }
 .up-find input { flex: 1; min-width: 0; height: 45px; background: transparent; font-size: 16px; }
+.up-find input::-webkit-search-cancel-button { filter: grayscale(1) brightness(0); }
 .up .up-find input:focus { outline: 0; box-shadow: none; }
 .up-find input::placeholder { color: #6b6054; opacity: 1; }
 .up-kinds { display: flex; flex-direction: column; align-items: flex-start; margin: max(14px, 22 * var(--u)) 0 0 -14px; }
