@@ -344,6 +344,37 @@ state("เพลง: the four volumes, and the list to listen to", "ready", "mus
   assert.equal(await now(page, "music"), "ไม่ใส่");
 });
 
+/** Names as the library has them. */
+const LONG = ["Classical-Ambient-Cinematic", "Soul-Groovy-Hopeful", "Pop-Happy-Groovy", "Pop-Funk-Happy-Upbeat", "Lo-Fi"];
+state("เพลง: long names of the library stand apart, on two lines at most, and are said whole", "ready", "music", async (clip) => {
+  const { page } = clip;
+  for (const [width, height] of [...CLIP_SIZES, [1690, 1310]]) {
+    await page.setViewport({ width, height });
+    await land(page);
+    if (!await page.$(".ed-panel")) await press(page, "[data-tool=music]");
+    await page.waitForSelector(".ed-panel button[aria-expanded]", { timeout: PATIENCE_MS });
+    if (!await page.$(".ed-panel button[aria-expanded=true]")) await press(page, ".ed-panel button[aria-expanded]");
+    await land(page);
+    const rows = await page.$$eval(".ed-panel .cr-sh-opt", (all) => all.map((row, at) => {
+      const words = row.querySelector("label span")!;
+      const { height: tall, bottom } = words.getBoundingClientRect();
+      const next = all[at + 1];
+      return {
+        said: words.textContent, whole: row.querySelector("[title]")?.getAttribute("title"),
+        lines: Math.round(tall / parseFloat(getComputedStyle(words).lineHeight)),
+        apart: !next || (next.querySelector("label span")!.getBoundingClientRect().top - bottom >= 8 && parseFloat(getComputedStyle(next).borderTopWidth) >= 1),
+        inside: words.scrollWidth <= words.clientWidth + 1,
+      };
+    }));
+    await shoot(page, "tool-music-names");
+    assert.deepEqual(rows.map(({ said, whole }) => [said, whole]), LONG.map((name) => [name.replaceAll("-", " "), name]));
+    assert.deepEqual(rows.filter(({ lines, apart, inside }) => lines > 2 || lines < 1 || !apart || !inside), [], `${width}x${height}`);
+  }
+  const before = (await handed(clip, "setMusic")).length;
+  await pick(page, "Pop Happy Groovy");
+  assert.deepEqual(await handed(clip, "setMusic", before), [{ track: "/music/2.mp3" }]);
+}, { answer: ({ path: asked }) => asked === "/api/music" ? { body: { tracks: LONG.map((title, at) => ({ filename: `${at}.mp3`, title })), userTracks: [] } } : null });
+
 state("เพลง: another volume, a music of the clip's own, and no list", "otherSettings", "music", async (clip) => {
   const { page } = clip;
   assert.deepEqual(await choices(page), ["ไม่ใส่เพลง", "เบาๆ", "พอดี", "ดังชัด"]);

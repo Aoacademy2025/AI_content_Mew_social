@@ -512,6 +512,40 @@ check("look, headline, logo, music and name: in the clip at once, saved, in a se
   await close();
 });
 
+check("a clip an AI agent made has the name of its project on both pages: opening writes nothing, and the name stays after a change", async () => {
+  const REAL = "แมวขี้เกียจ";
+  // As `chain-export.ts` leaves it: the draft of an agent holds no name.
+  const clip = await studio.clip({ ...CLIP, draft: { createdVia: "mcp" } });
+  const nameOn = (page: Page) => page.$eval(".cl-name input", (field) => (field as HTMLInputElement).value);
+  const opened = await visit(clip);
+  const { page } = opened;
+  const patches = () => opened.requests.filter(({ method, path }) => method === "PATCH" && path === `/api/editor-projects/${clip.id}`);
+  assert.equal((await shown(page)).name, REAL);
+  await goTo(page, `/clip/${clip.id}`);
+  await page.waitForSelector("[data-clip-page=finished][data-clip-state=ready]", { timeout });
+  await land(page);
+  assert.equal(await nameOn(page), REAL);
+  await goTo(page, `/clip/${clip.id}/edit`);
+  await ready(page);
+  // Longer than the page waits before it saves a change.
+  await new Promise((settle) => setTimeout(settle, 3_000));
+  assert.deepEqual(patches().filter(({ body }) => (body as { draft?: unknown } | null)?.draft), [], "nobody changed anything");
+  assert.equal((await clip.row()).draftRevision, 1);
+
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+  await saved(page);
+  const after = await clip.row();
+  assert.ok(after.draftRevision > 1, "the headline is saved");
+  assert.equal(after.title, REAL);
+  assert.equal((JSON.parse(after.draftJson!) as { projectTitle?: string }).projectTitle, REAL);
+  await opened.close();
+
+  // A name of the draft's own wins, as before.
+  const named = await studio.clip({ ...CLIP, draft: { createdVia: "mcp", projectTitle: "ชื่อที่พิมพ์เอง" } });
+  assert.equal((await elsewhere(named, shown)).name, "ชื่อที่พิมพ์เอง");
+});
+
 check("a headline that is emptied and written again comes back with one press", async () => {
   const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "แมวขี้เกียจที่สุด", durationMs: 4_000 } } });
   const { page, close } = await visit(clip);
@@ -567,6 +601,52 @@ check("pictures and joints: in the clip at once, saved, in a second browser, and
   assert.deepEqual([(await shown(page)).pictures, await joints(page)], [first.pictures, before]);
   await saved(page);
   assert.deepEqual(await elsewhere(clip, both), { pictures: first.pictures, joints: before });
+  await close();
+});
+
+/** The small pictures at a place, as soon as each of them can be seen: what they are, their file, and the second they stand at. */
+async function small(page: Page, place: string) {
+  await page.waitForSelector(place, { timeout });
+  const read = () => page.$$eval(`${place} :is(img, video)`, (all) => all.map((one) => {
+    const [src, at] = one.getAttribute("src")!.split("#t=");
+    return { is: one.localName, src: src!, at: Number(at ?? 0), seen: one instanceof HTMLImageElement ? one.naturalWidth > 0 : (one as HTMLVideoElement).readyState > 0 };
+  }));
+  for (const end = Date.now() + 5_000; Date.now() < end && (await read()).some(({ seen }) => !seen);) await land(page);
+  return [...new Set((await read()).map(({ is, src, at, seen }) => `${seen ? "" : "not seen: "}${is} ${src} ${at}`))];
+}
+const STRIP = (row: number) => `.tm-piece:nth-of-type(${row + 1})`;
+
+check("small pictures: a still that comes as a film, and a scene drawn by code as the film of the clip shows it", async () => {
+  const scene = { src: "motion://doodle.hook-character", provider: "motion", motionTemplate: { templateId: "doodle.hook-character" }, keyword: undefined };
+  const clip = await studio.clip({ ...CLIP, windows: [{ stillImage: true, provider: "runpod" }, scene] });
+  const { page, close } = await visit(clip);
+  const base = await page.$eval(".cl-film video", (film) => film.getAttribute("src")!);
+  const [still] = (await clip.windowsInClip()) as { src: string }[];
+  const STILL = [`video ${still!.src} 0.1`];
+  // The second picture of six in 18 seconds: 3 to 6.
+  const SCENE = [`video ${base} 4.5`];
+  assert.deepEqual([await small(page, "[data-row='0'] .ed-pic"), await small(page, "[data-row='1'] .ed-pic")], [STILL, SCENE], "in the rows");
+  await press(page, "[aria-controls=ed-timing]");
+  assert.deepEqual([await small(page, STRIP(0)), await small(page, STRIP(1))], [STILL, SCENE], "in the strip");
+  await shoot(page, "small-pictures");
+  const FIRST = ".pic-tile[aria-label=ภาพเดิม]";
+  await pictures(page, 0);
+  assert.deepEqual(await small(page, FIRST), [`video ${still!.src} 0`], "in the picker");
+  await pictures(page, 1);
+  assert.deepEqual(await small(page, FIRST), SCENE, "in the picker");
+
+  // Another picture is chosen, and the scene is one press away: it still stands in the film.
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  assert.deepEqual(await small(page, FIRST), SCENE);
+  await saved(page);
+  await download(page);
+  await fileState(page, "started");
+  assert.match(String((await clip.windowsInClip())[1]!.src), /^\/api\/stocks\//);
+  // Now the film of the clip has the other picture there. The first one has a name, and no wrong picture.
+  if (!await page.$(FIRST)) await pictures(page, 1);
+  assert.deepEqual(await small(page, FIRST), []);
+  await another(page, 1, () => page.click(FIRST));
+  assert.equal(await page.$eval(FIRST, (tile) => tile.getAttribute("aria-checked")), "true", "and it comes back");
   await close();
 });
 
@@ -777,6 +857,75 @@ const isIn = (page: Page, row: number, before: string | null) => until(page, ([a
 }, [row, before] as const);
 /** Words of a machine, wherever they stand on the page: also in a note that goes away by itself. */
 const machineWords = (page: Page) => page.evaluate(() => [...window.__said, document.body.innerText].filter((words) => /[a-z]_[a-z]|[A-Za-z] [a-z]{3,}/.test(words)));
+
+for (const size of [CLIP_SIZES[0], CLIP_SIZES[2]]) {
+  check(`an AI picture was ordered and the page loaded again (${size.join("x")}): its row says so, nothing goes out by itself, and one press brings it, paid once`, async () => {
+    const WAITS = "ภาพ AI ที่สั่งไว้ยังไม่ได้ใส่";
+    const clip = await studio.clip(CLIP);
+    const orders: unknown[] = [];
+    const visited = await visit(clip, { size, netErrors: true, answer: async (request) => {
+      const answer = await clip.answer(request);
+      if (!request.path.endsWith("/generate")) return answer;
+      return orders.push((request.body as { requestId: string }).requestId) === 1 ? "never" : answer;
+    } });
+    const { page, close } = visited;
+    const saying = () => page.$$eval("[data-row]", (rows, words) => rows.flatMap((row, index) => row.textContent!.includes(words) ? [index] : []), WAITS);
+    const before = await pictureOf(page, 1);
+    await pictures(page, 1);
+    await press(page, ".pic-act:last-of-type");
+    await page.click("dialog .pk-go");
+    await until(page, () => document.querySelector("dialog[open]") === null);
+    for (const end = Date.now() + timeout; !clip.paid.length && Date.now() < end;) await land(page);
+    assert.deepEqual([clip.paid.length, await saying()], [1, []], "the maker has it, and it is still said to be under way");
+
+    await visited.again();
+    assert.deepEqual([await saying(), await pictureOf(page, 1)], [[1], before]);
+    await shoot(page, "ordered-closed");
+    await jump(page, 1);
+    assert.deepEqual(await saying(), [1], "on the open line too");
+    await shoot(page, "ordered-open");
+    await page.evaluate((words) => { [...document.querySelectorAll<HTMLElement>("[data-row='1'] button")].find((one) => one.textContent === words)!.click(); }, WAITS);
+    await page.waitForSelector(".pic-tile[aria-label^=stock]", { timeout });
+    assert.deepEqual(await page.$eval(".pic-say", (note) => [...note.children].map((one) => one.textContent)), ["ภาพที่สั่งไว้รออยู่", "ใส่ภาพนี้"]);
+    assert.deepEqual([await saying(), orders.length], [[], 1], "the picker says it now, and nothing was sent");
+    assert.ok(await page.$eval(".pic-say .pk-lk", (one) => { const { x, y, width, height } = one.getBoundingClientRect(); return document.elementFromPoint(x + width / 2, y + height / 2) === one; }), "and it is in sight");
+    await shoot(page, "ordered-picker");
+    await another(page, 1, () => press(page, ".pic-say .pk-lk"));
+    assert.deepEqual([clip.paid.length, orders.length, orders[1], await saying()], [1, 2, orders[0], []]);
+    await saved(page);
+    await visited.again();
+    assert.deepEqual(await saying(), []);
+    await close();
+  });
+}
+
+check("an AI picture was ordered and another one chosen instead: the row speaks of it no more, and the picker still has it, paid once", async () => {
+  const clip = await studio.clip(CLIP);
+  const orders: string[] = [];
+  const visited = await visit(clip, { netErrors: true, answer: async (request) => {
+    const answer = await clip.answer(request);
+    if (!request.path.endsWith("/generate")) return answer;
+    return orders.push((request.body as { requestId: string }).requestId) === 1 ? "cut" : answer;
+  } });
+  const { page, close } = visited;
+  const saying = () => page.$$eval("[data-row]", (rows) => rows.filter((row) => row.textContent!.includes("ภาพ AI ที่สั่งไว้ยังไม่ได้ใส่")).length);
+  await pictures(page, 1);
+  await press(page, ".pic-act:last-of-type");
+  await page.click("dialog .pk-go");
+  await until(page, () => document.querySelector(".pic-say .pk-lk") !== null);
+  await visited.again();
+  assert.equal(await saying(), 1);
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  await visited.again();
+  assert.deepEqual([await saying(), await openOrders(page)], [0, 1]);
+  await pictures(page, 1);
+  await another(page, 1, () => press(page, ".pic-say .pk-lk"));
+  await saved(page);
+  assert.deepEqual([clip.paid.length, orders.length, orders[1], await openOrders(page)], [1, 2, orders[0], 0]);
+  await close();
+});
 
 check("an AI picture that comes while others go in: its row waits, it lands when that is over, and the next file has it", async () => {
   const { clip, orders, first, arrive, page, close } = await orderedAndHeld();

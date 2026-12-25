@@ -10,7 +10,7 @@
  * moment, because others are being put in, it stays under way until it can. Only a picture that is in the clip ends its order.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { AiPictureRight, PictureChoice } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
+import type { AiPictureRight, ClipWindow, PictureChoice } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import { seedSearchKeyword } from "@/lib/broll-window-ux";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
 import type { AiPictureStop } from "./ai-picture-question";
@@ -21,6 +21,8 @@ export type Trouble = {
   words: string;
   /** The same once more. */
   again?: () => void;
+  /** What its button says, when it is not "ลองอีกครั้ง". */
+  press?: string;
   /** A bigger plan has it. */
   plans?: true;
 };
@@ -30,6 +32,8 @@ export type Work = { kind: "stock"; id: string } | { kind: "file" } | { kind: "a
 type Left = Pick<AiPictureRight, "balance" | "allowanceLeft">;
 
 const NO_ANSWER = "เชื่อมต่อไม่สำเร็จ";
+/** The order is open, and nobody has lost a connection just now. */
+const ORDERED = { words: "ภาพที่สั่งไว้รออยู่", press: "ใส่ภาพนี้" };
 const NO_PICTURE = "ไม่เจอภาพที่ตรง ลองคำอื่น";
 const SEARCHED_OFTEN = "ค้นถี่ไปนิด รอสักครู่แล้วลองใหม่";
 const CHANGED_OFTEN = "เปลี่ยนภาพครบจำนวนของชั่วโมงนี้แล้ว รอสักครู่แล้วลองใหม่";
@@ -63,7 +67,11 @@ const amount = (value: unknown) => typeof value === "number" ? value : null;
 // ── An AI picture that was ordered ─────────────────────────────────────────
 
 /** `videoJobId` too: to the server the same id for another job is another order. */
-type Order = { requestId: string; videoJobId: string; at: number };
+type Order = {
+  requestId: string; videoJobId: string; at: number;
+  /** Another picture was chosen for the row since. The order can still be asked for, but the row does not speak of it. */
+  aside?: boolean;
+};
 const ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** Later the server may not have the picture any more, and an order that can never end would block the row. */
 const ORDER_LIVES_MS = 24 * 60 * 60_000;
@@ -104,6 +112,16 @@ function writeOrder(row: string, videoJobId: string): Order {
     } catch { /* full, or not allowed: the next one */ }
   }
   return order;
+}
+
+function setAside(row: string, aside: boolean) {
+  const order = openOrder(row);
+  if (!order || Boolean(order.aside) === aside) return;
+  for (const place of PLACES) {
+    try {
+      if (place.getItem(orderKey(row))) place.setItem(orderKey(row), JSON.stringify({ ...order, aside }));
+    } catch { /* it stays as it was */ }
+  }
 }
 
 // ── What is under way, for every row ───────────────────────────────────────
@@ -163,6 +181,7 @@ function hand(row: string, work: Work, made: PictureChoice): Partial<Under> {
   }
   if (!taker.take(made)) return { work, made };
   if (made.kind === "ai") endOrder(row);
+  else setAside(row, true);
   return NOTHING;
 }
 /** Pictures that wait for the clip are given once more. */
@@ -204,6 +223,7 @@ type Wanted = { baseJobId: string; windowIndex: number; durationSec: number };
 /** Only after "สร้างเลย". An order that has no answer yet goes out again as it was, whatever has changed since. */
 const makePicture = (row: string, wanted: Wanted) => begin(row, { kind: "ai" }, async () => {
   const { requestId, videoJobId } = openOrder(row) ?? writeOrder(row, wanted.baseJobId);
+  setAside(row, false);
   const { status, body } = await ask("generate", { requestId, videoJobId, sceneIndex: wanted.windowIndex, durationSec: wanted.durationSec });
 
   if (status === 200 && typeof body?.src === "string" && typeof body.imageJobId === "string") {
@@ -244,6 +264,19 @@ export function usePicturesUnderWay(accountId: string | null, projectId: string)
   }, [all, accountId, projectId]);
 }
 
+/** By `ClipWindow.index`: an AI picture was ordered, nothing is under way for it now, and neither it nor another one was put in since. */
+export function useOrderedPictures(accountId: string | null, projectId: string, windows: readonly ClipWindow[]): ReadonlySet<number> {
+  const all = useSyncExternalStore(subscribe, () => under, () => under);
+  return useMemo(() => {
+    const clip = clipKey(accountId, projectId);
+    const isOrdered = ({ index }: ClipWindow) => {
+      const order = all.get(`${clip}${index}`)?.work ? null : openOrder(`${clip}${index}`);
+      return order !== null && !order.aside;
+    };
+    return new Set(accountId ? windows.filter(isOrdered).map(({ index }) => index) : []);
+  }, [all, accountId, projectId, windows]);
+}
+
 // ── The search ─────────────────────────────────────────────────────────────
 
 type Found = { words: string; pictures: StockPicture[] | null; trouble: Trouble | null };
@@ -274,7 +307,7 @@ export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLEl
       tellLeft: (left) => latest.current.onAiPictureLeft(left),
     });
     // An order without an answer: the page was loaded again, or left, before it came.
-    if (accountId && !under.has(key) && openOrder(key)) put(key, { trouble: { words: NO_ANSWER, again: () => makePicture(key, order.current) } });
+    if (accountId && !under.has(key) && openOrder(key)) put(key, { trouble: { ...ORDERED, again: () => makePicture(key, order.current) } });
     return () => {
       if (under.get(key)?.work) return;
       takers.delete(key);

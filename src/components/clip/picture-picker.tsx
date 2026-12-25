@@ -27,16 +27,17 @@ const Tick = () => (
   </svg>
 );
 
-type Tile = { id: string; name: string; still: string; film: string | null; choose: () => void };
+/** `atSec`: one moment of the whole clip. It stands still. */
+type Tile = { id: string; name: string; still: string; film: string | null; atSec?: number; choose: () => void };
 
-function Picture({ tile: { still, film }, plays }: { tile: Tile; plays: boolean }) {
+function Picture({ tile: { still, film, atSec }, plays }: { tile: Tile; plays: boolean }) {
   return (
     <>
       {still
         // eslint-disable-next-line @next/next/no-img-element -- small pictures of the stock libraries and files of the clip
         ? <img src={still} alt="" draggable={false} />
-        : film && <video src={film} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" />}
-      {plays && film && <video src={film} muted autoPlay loop playsInline tabIndex={-1} aria-hidden="true" />}
+        : film && <video src={atSec === undefined ? film : `${film}#t=${atSec}`} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true" />}
+      {plays && film && atSec === undefined && <video src={film} muted autoPlay loop playsInline tabIndex={-1} aria-hidden="true" />}
     </>
   );
 }
@@ -71,12 +72,16 @@ export function PicturePicker(props: PicturePickerProps) {
     if (trouble) note.current?.scrollIntoView({ block: "nearest" });
   }, [trouble]);
 
-  const first = span.first.state === "there" ? span.first.picture : span.first.state === "shown" ? span.picture : null;
+  const first = span.first.state === "shown" ? span.picture : span.first.state === "there" ? span.first.picture : null;
   const stockTile = (one: StockPicture): Tile => ({
     id: one.id, name: one.title || row.keyword || "", still: one.thumb, film: one.videoUrl, choose: () => picture.choose(one),
   });
   const tiles: Tile[] = [
-    ...first ? [{ id: FIRST, name: "ภาพเดิม", still: first.still ? first.src : "", film: first.still ? null : first.src, choose: picture.original }] : [],
+    // Also when there is nothing to show of it: a scene drawn by code that is not in the film.
+    ...span.first.state !== "gone" ? [{
+      id: FIRST, name: "ภาพเดิม", still: first?.still ? first.src : "", film: first && !first.still ? first.src : null, atSec: first?.atSec,
+      choose: picture.original,
+    }] : [],
     ...(pictures ?? []).map(stockTile),
   ];
   const chosen = span.first.state === "shown" ? FIRST : picture.chosen;
@@ -94,14 +99,21 @@ export function PicturePicker(props: PicturePickerProps) {
     panel.current?.focus({ preventScroll: true });
     again();
   };
-  const help = ({ again, plans }: Trouble) => (
+  const help = ({ again, press = "ลองอีกครั้ง", plans }: Trouble) => (
     <>
-      {again && <button type="button" className="pk-lk" onClick={once(again)}>ลองอีกครั้ง</button>}
+      {again && <button type="button" className="pk-lk" onClick={once(again)}>{press}</button>}
       {plans && <Link className="pk-lk" href="/pricing">ดูแพ็กเกจ</Link>}
     </>
   );
   const uploading = work?.kind === "file" ? "กำลังอัปโหลด" : null;
   const making = work?.kind === "ai" ? "กำลังสร้าง" : null;
+  const waits = trouble?.press !== undefined;
+  const say = (
+    <div ref={note} className="pic-say">
+      <p role="status" className={trouble ? undefined : "sr-only"}>{trouble?.words ?? uploading ?? making}</p>
+      {trouble && help(trouble)}
+    </div>
+  );
 
   return (
     <>
@@ -110,6 +122,8 @@ export function PicturePicker(props: PicturePickerProps) {
         event.preventDefault();
         onClose();
       }}>
+        {/* What was paid for comes first: on a phone the end of the picker is out of sight. */}
+        {waits && say}
         <div className="pic-top">
           {(tiles.length > 0 || !pictures) && (
             <div ref={strip} className="pic-strip" role="radiogroup" aria-label="เลือกภาพของช่วงนี้" aria-busy={!pictures} onKeyDown={walk}>
@@ -166,10 +180,7 @@ export function PicturePicker(props: PicturePickerProps) {
             else setAsking(true);
           }} />}
         </div>
-        <div ref={note} className="pic-say">
-          <p role="status" className={trouble ? undefined : "sr-only"}>{trouble?.words ?? uploading ?? making}</p>
-          {trouble && help(trouble)}
-        </div>
+        {!waits && say}
       </div>
       {rights.aiPicture && (asking || stop) && (
         <AiPictureQuestion

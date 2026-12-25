@@ -34,6 +34,7 @@ const [harness, server] = await Promise.all([
       `,
     },
     view: `
+      import { usePathname } from "next/navigation";
       import { ClipGate } from "./src/components/clip/clip-gate";
       const { projectId, shares } = window.__given.over.props;
       if (!location.pathname.includes(projectId)) history.replaceState(null, "", "/clip/" + projectId);
@@ -44,7 +45,8 @@ const [harness, server] = await Promise.all([
         sessionStorage.setItem("given", JSON.stringify([...JSON.parse(sessionStorage.getItem("given") ?? "[]"), { url: this.getAttribute("href"), name: this.download }]));
       };
       if (shares) Object.assign(navigator, { canShare: () => true, share: async () => {} });
-      const View = () => <ClipGate projectId={projectId} page="finished" />;
+      // Another page of the studio, without a new page load.
+      const View = () => usePathname() === "/styles" ? <div data-clip-page="other" /> : <ClipGate projectId={projectId} page="finished" />;
     `,
   }),
   startRealServer(),
@@ -471,6 +473,23 @@ check("a picture is chosen and the page loaded again: the browser asks nothing, 
   await close();
 });
 
+check("after the file with a new picture the page is left: no slip says that the clip is finished", async () => {
+  const { page, clip, person, close } = await opened({ visit: { netErrors: true } });
+  await choosePicture(page, person);
+  await saveIs(page, "saved");
+  // The server does call it news: its film is minutes younger than the last visit.
+  const heard = page.waitForResponse(async (response) => response.url().endsWith("/api/videos/jobs/active")
+    && ((await response.json()) as { ready: { projectId: string }[] }).ready.some(({ projectId }) => projectId === clip.id));
+  await press(page, GET_FILE);
+  await pictureInTheFile(page, person, clip);
+  await heard;
+  await page.evaluate(() => (window as unknown as { __go: (to: string) => void }).__go("/styles"));
+  await page.waitForSelector("[data-clip-page=other]");
+  await land(page);
+  assert.equal(await page.$(".pk-slip"), null);
+  await close();
+});
+
 check("a picture that never reached the server: the browser asks, the page offers it, and the file has it", async () => {
   let cut = true;
   const { page, clip, person, again, close } = await opened({ visit: {
@@ -578,6 +597,34 @@ check("loaded again while the file is made: it comes once, and not again on the 
   await fileState(page, "started");
   assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
   await page.reload();
+  await fileState(page, "ready");
+  assert.equal((await given()).length, 1);
+  await close();
+});
+
+check("the page is left while the file is made: the slip says when it is ready, leads to the clip, and that hands it over once", async () => {
+  const { page, clip, given, close } = await opened();
+  const leave = () => page.evaluate(() => (window as unknown as { __go: (to: string) => void }).__go("/styles"));
+  await press(page, GET_FILE);
+  const job = await newJob(clip, "export");
+  await page.waitForFunction((id) => JSON.stringify(localStorage).includes(id), {}, job.id);
+  await leave();
+  await page.waitForSelector("[data-clip-page=other]");
+  const { videoUrl } = await server.finish(job.id);
+  await reaches(page, ".pk-slip");
+  assert.deepEqual(await page.$eval(".pk-slip", (slip) => [slip.querySelector("b")!.textContent, slip.querySelector("a")!.textContent, slip.querySelector("a")!.getAttribute("href")]),
+    ["ไฟล์พร้อมแล้ว", "ดาวน์โหลด", `/clip/${clip.id}`]);
+  assert.deepEqual(await given(), [], "no file is pushed on another page");
+  await page.click(".pk-slip a");
+  await fileState(page, "started");
+  assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
+  await leave();
+  await page.waitForSelector("[data-clip-page=other]");
+  await page.reload();
+  await page.waitForFunction(() => performance.getEntriesByType("resource").some(({ name }) => name.endsWith("/api/videos/jobs/active")));
+  await land(page);
+  assert.equal(await page.$(".pk-slip"), null, "it is no news any more");
+  await page.evaluate((to) => (window as unknown as { __go: (to: string) => void }).__go(to), `/clip/${clip.id}`);
   await fileState(page, "ready");
   assert.equal((await given()).length, 1);
   await close();

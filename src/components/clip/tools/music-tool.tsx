@@ -22,6 +22,9 @@ const loudness = ({ value }: MusicToolProps["music"]) => VOLUMES.find(({ volume 
 const marked = (music: MusicToolProps["music"]) =>
   music.value.track !== null ? loudness(music)?.value ?? null : ownMusic(music) ? null : "off" as const;
 
+/** "Pop-Happy-Groovy" breaks at every hyphen in the narrow column: with spaces a line takes as many words as fit. */
+const withSpaces = (title: string) => title.replace(/(\p{L})-(?=\p{L})/gu, "$1 ");
+
 function MusicPanel({ music, allowed, onChange }: MusicToolProps) {
   if (!allowed) return <div className="tl tl-music"><p>คลิปนี้เปลี่ยนเพลงไม่ได้</p></div>;
   return <MusicChoices music={music} onChange={onChange} />;
@@ -64,7 +67,7 @@ function MusicChoices({ music, onChange }: Pick<MusicToolProps, "music" | "onCha
         <div id={listId} ref={(node) => node?.scrollIntoView({ block: "nearest" })}>
           <MusicList
             name={listId}
-            lines={tracks.map((track) => ({ value: `${track.kind}:${track.filename}`, words: track.title, track }))}
+            lines={tracks.map((track) => ({ value: `${track.kind}:${track.filename}`, words: withSpaces(track.title), whole: track.title, track }))}
             chosen={playing ? `${playing.kind}:${playing.filename}` : ""}
             onChoose={({ track }) => {
               const path = backgroundMusicTrackPath(track.filename, track.kind);

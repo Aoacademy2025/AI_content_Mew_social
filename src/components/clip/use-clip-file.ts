@@ -5,6 +5,7 @@
  * session saves, puts pictures in and asks for the file; this knows what was pressed, waits for the file and hands it
  * over once. A machine outside React, so it can be checked without a browser: `scripts/verify-clip-file.ts`.
  */
+import { useAuth } from "@clerk/nextjs";
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import type { ClipExportResult, ClipLatestFile, ClipSession } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
@@ -16,7 +17,10 @@ import { resolveVideoDownloadFilename } from "@/lib/video-export-name";
 import type { ClipFile, ClipFileState, ClipFileSurface, UseClipFile } from "./clip-props";
 import { browserCanShare, fetchForSharing, shareFile } from "./share-clip";
 
-type Input = Parameters<UseClipFile>[0];
+type Input = Parameters<UseClipFile>[0] & {
+  /** Clerk's id, under which the menu looks the files up. Undefined until Clerk has said it. */
+  accountId: string | null | undefined;
+};
 
 /** What the machine does to the browser. */
 export type ClipFileWorld = {
@@ -109,9 +113,9 @@ export function createClipFileMachine(world: ClipFileWorld) {
 
   /** `again`: it was pressed for although this browser had it before. Else it is given only if no other tab or visit did. */
   function handOver(file: ClipLatestFile, changes: number, again: boolean) {
-    const { session, surface } = current!;
+    const { session, surface, accountId } = current!;
     given = { file, changes };
-    const first = world.rememberHanded(session.accountId, { jobId: file.jobId, projectId: session.projectId });
+    const first = world.rememberHanded(accountId, { jobId: file.jobId, projectId: session.projectId });
     if (first || again) give("clip", file);
     dropShare();
     if (isPhone(surface) && stateOf(session) === "started" && world.canShare()) {
@@ -158,8 +162,9 @@ export function createClipFileMachine(world: ClipFileWorld) {
 
     if (answer.ok) {
       const { jobId } = answer;
-      const again = world.askedFiles(now.accountId).some((file) => file.jobId === jobId && file.state === "handed");
-      world.rememberAsked(now.accountId, { jobId, projectId: now.projectId });
+      const { accountId } = current;
+      const again = world.askedFiles(accountId).some((file) => file.jobId === jobId && file.state === "handed");
+      world.rememberAsked(accountId, { jobId, projectId: now.projectId });
       const { latestFile } = current.session;
       if (latestFile?.jobId !== jobId || latestFile.state !== "ready") world.clipStarted();
       waiting = { jobId, before: latestFile?.jobId ?? null, changes, again };
@@ -185,8 +190,8 @@ export function createClipFileMachine(world: ClipFileWorld) {
   /** The file that is waited for: is it there, did it fail, was a newer one asked for somewhere else? */
   function look() {
     if (!here || !current || !isOpen(current.session)) return;
-    const { session } = current;
-    const { latestFile: latest, accountId, projectId } = session;
+    const { session, accountId } = current;
+    const { latestFile: latest, projectId } = session;
     if (!latest) return;
 
     if (waiting && latest.jobId !== waiting.jobId && latest.jobId !== waiting.before) {
@@ -283,7 +288,7 @@ export function createClipFileMachine(world: ClipFileWorld) {
       if (toShare && stateOf(session) !== "started") dropShare();
     },
     /** What the page shows of this session. */
-    now({ session, surface }: Input): ClipFile {
+    now({ session, surface }: Pick<Input, "session" | "surface">): ClipFile {
       const state = stateOf(session);
       const started = state === "started";
       const said = refusal && state === refusal.state ? refusal : null;
@@ -327,9 +332,10 @@ const browser: ClipFileWorld = {
 };
 
 export const useClipFile: UseClipFile = ({ session, surface }) => {
+  const { userId: accountId } = useAuth();
   const [machine] = useState(() => createClipFileMachine(browser));
   useSyncExternalStore(machine.subscribe, machine.version, machine.version);
   useLayoutEffect(() => machine.open(), [machine]);
-  useLayoutEffect(() => machine.follow({ session, surface }));
+  useLayoutEffect(() => machine.follow({ session, surface, accountId }));
   return machine.now({ session, surface });
 };

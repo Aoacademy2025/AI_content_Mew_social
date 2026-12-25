@@ -45,7 +45,7 @@ function Piece({ window: shown, tiles, on, style }: { window: ClipWindow; tiles:
       {picture && (picture.still || near) && Array.from({ length: tiles }, (_, tile) => picture.still
         // eslint-disable-next-line @next/next/no-img-element -- a file of the clip, already small on screen
         ? <img key={tile} src={picture.src} alt="" loading="lazy" decoding="async" draggable={false} />
-        : <video key={tile} src={`${picture.src}#t=0.1`} preload="metadata" muted playsInline disablePictureInPicture tabIndex={-1} />)}
+        : <video key={tile} src={`${picture.src}#t=${picture.atSec ?? 0.1}`} preload="metadata" muted playsInline disablePictureInPicture tabIndex={-1} />)}
     </div>
   );
 }

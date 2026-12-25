@@ -17,6 +17,9 @@ const require = createRequire(import.meta.url);
 /** The menu's own question about clips needs a signed-in browser. Here only whether it is told. */
 const menu = require.resolve("../src/lib/use-active-clips");
 require.cache[menu] = { id: menu, filename: menu, loaded: true, exports: { clipStarted: () => {} } } as never;
+/** Who is here is told to the machine by hand. */
+const clerk = require.resolve("@clerk/nextjs");
+require.cache[clerk] = { id: clerk, filename: clerk, loaded: true, exports: { useAuth: () => ({ userId: ACCOUNT }) } } as never;
 require.extensions[".css"] = () => {};
 /** Where a button leads, and what the main button would do: rendered without a browser nothing can be pressed. */
 const went: string[] = [];
@@ -33,7 +36,8 @@ require.cache[kitFile]!.exports = {
   },
 };
 
-const ACCOUNT = "person-1";
+/** Clerk's id, as the menu knows the person. The session has the id of the database: another one. */
+const ACCOUNT = "clerk-1";
 const PROJECT = "clip-1";
 
 class Storage {
@@ -63,7 +67,7 @@ async function main() {
   const { ClipFileStatus } = await import("../src/components/clip/clip-file-status");
 
   /** One open page of the clip. `export` answers `exportNow`, by default when `answer` is called. */
-  function openPage(over: Partial<ClipSession> = {}, { surface = "finished_desktop", canShare = "no" }: { surface?: ClipFileSurface; canShare?: Shareable } = {}) {
+  function openPage(over: Partial<ClipSession> = {}, { surface = "finished_desktop", canShare = "no", ...known }: { surface?: ClipFileSurface; canShare?: Shareable; accountId?: string } = {}) {
     const given: string[] = [];
     const counted: ClipDownload[] = [];
     const said: string[] = [];
@@ -92,20 +96,23 @@ async function main() {
     });
 
     let session = sampleSession({
-      projectId: PROJECT, accountId: ACCOUNT,
+      projectId: PROJECT, accountId: "person-1",
       setThenMakeFile: (on) => { marks.push(on); change({ thenMakeFile: on }); },
       afterPicturesAreIn: (run) => { recovered = run; },
       exportNow: () => { exports += 1; return new Promise((resolve) => waiting.push(resolve)); },
       ...over,
     });
     /** As React does it: every new session is followed, and then again whenever the machine itself changed. */
-    const follow = () => machine.follow({ session, surface });
+    let who = "accountId" in known ? known.accountId : ACCOUNT;
+    const follow = () => machine.follow({ session, surface, accountId: who });
     const change = (next: Partial<ClipSession>) => { session = { ...session, ...next }; follow(); };
     machine.subscribe(follow);
     let close = machine.open();
     follow();
     return {
       change,
+      /** Clerk says who is here. */
+      signedIn: () => { who = ACCOUNT; follow(); },
       now: (): ClipFile => machine.now({ session, surface }),
       state: () => machine.now({ session, surface }).state,
       press: () => machine.now({ session, surface }).press(),
@@ -122,6 +129,8 @@ async function main() {
       told: () => told,
     };
   }
+  /** Clerk says a moment later who is here. */
+  const LATE = { accountId: undefined as string | undefined };
   const OK = (jobId = "file-1", reused = false): ClipExportResult => ({ ok: true, jobId, reused });
   const NO = (code: Extract<ClipExportResult, { ok: false }>["code"], message: string | null = null, captionIndex?: number): ClipExportResult =>
     ({ ok: false, code, message, ...(captionIndex === undefined ? {} : { captionIndex }) });
@@ -228,17 +237,47 @@ async function main() {
     // ── Reload, two tabs, the net ──────────────────────────────────────────
     ["reload while it is made: goes on without a press, and hands it over once", () => {
       rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
-      const page = openPage({ status: "loading", latestFile: null, accountId: null });
+      const page = openPage({ status: "loading", latestFile: null }, LATE);
       assert.equal(page.state(), "none");
       page.change({ status: "ready", latestFile: making({ percent: 70 }) });
       assert.equal(page.state(), "ready", "it is not known yet who is here");
-      page.change({ accountId: ACCOUNT });
+      page.signedIn();
       assert.deepEqual([page.state(), page.now().percent], ["making", 70]);
       page.change({ latestFile: file() });
       assert.deepEqual([page.state(), page.given.length, page.exports()], ["started", 1, 0]);
       page.close();
       const again = openPage({ latestFile: file() });
       assert.deepEqual([again.state(), again.given], ["ready", []]);
+    }],
+    ["pressed before it is known who is here: handed over once, and not again when it is known or after a reload", async () => {
+      // Asked for on an earlier visit, so the browser has it as "on its way".
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      const page = openPage({ latestFile: file() }, LATE);
+      page.press();
+      await page.answer(OK("file-1", true));
+      assert.deepEqual([page.state(), page.given.length], ["started", 1]);
+      page.signedIn();
+      page.change({ latestFile: file({ percent: 100 }) });
+      assert.deepEqual([page.state(), page.given.length, askedFiles(ACCOUNT)[0].state], ["started", 1, "handed"]);
+      page.close();
+      assert.deepEqual(openPage({ latestFile: file() }).given, []);
+    }],
+    ["left before it is known who is here: the file is remembered for the menu", async () => {
+      const page = openPage({}, LATE);
+      page.press();
+      page.close();
+      await page.answer(OK());
+      assert.deepEqual(askedFiles(ACCOUNT).map(({ jobId, state }) => [jobId, state]), [["file-1", "asked"]]);
+    }],
+    ["it gets known between the press and its answer: one file", async () => {
+      rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });
+      const page = openPage({ latestFile: file() }, LATE);
+      page.press();
+      page.signedIn();
+      assert.deepEqual([page.state(), page.given.length], ["making", 0]);
+      await page.answer(OK("file-1", true));
+      page.change({ latestFile: file({ percent: 100 }) });
+      assert.deepEqual([page.state(), page.given.length], ["started", 1]);
     }],
     ["opened later: a file that got ready meanwhile is handed over, one that failed says so", () => {
       rememberAsked(ACCOUNT, { jobId: "file-1", projectId: PROJECT });

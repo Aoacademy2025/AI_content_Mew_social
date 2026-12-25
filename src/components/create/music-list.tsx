@@ -5,7 +5,8 @@ import { useEffect, useRef } from "react";
 import { SoundButton } from "./sound";
 import "./sheets.css";
 
-export type MusicLine = { value: string; words: string; track: { filename: string; title: string } | null };
+/** `whole`: shown on hover, where there may be no room for all the words. */
+export type MusicLine = { value: string; words: string; whole?: string; track: { filename: string; title: string } | null };
 
 export function MusicList<Line extends MusicLine>({ lines, chosen, name, onChoose }: {
   lines: readonly Line[];
@@ -28,7 +29,7 @@ export function MusicList<Line extends MusicLine>({ lines, chosen, name, onChoos
     <div ref={list} className="cr-sh-music">
       {lines.map((line) => (
         <div key={line.value} className="cr-sh-opt">
-          <label>
+          <label title={line.whole}>
             <input type="radio" name={name} value={line.value} checked={chosen === line.value} onChange={() => onChoose(line)} />
             <span>{line.words}</span>
           </label>

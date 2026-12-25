@@ -2499,6 +2499,40 @@ const CLIP_PAGE: ClipPageCheck[] = [
     },
   },
   {
+    name: "a picture is shown as what its file is, and a scene drawn by code as the film has it",
+    seed: savingSeed({ jobs: { "preview-1": previewJob("preview-1", { config: { ...FILMS, bgVideos: [
+      { src: "/api/stocks/own.mp4", stillImage: true },
+      { src: "/api/stocks/ai.mp4?v=2", provider: "runpod" },
+      { src: "/api/stocks/photo.JPG?width=400" },
+      { src: "https://photos.example.test/photo-1?file=a.mp4", provider: "unsplash" },
+      { src: "https://films.example.test/film-1?poster=a.jpg", provider: "pexels" },
+      { src: `motion://${SCENE.templateId}`, provider: "motion", motionTemplate: SCENE },
+      { src: "motion://of-another-time", provider: "motion" },
+    ].map((item, index) => ({ ...item, start: index < 6 ? index : 7, end: index < 5 ? index + 1 : index + 2 })) } }) } }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => s.windows.map(({ picture }) => picture)), [
+        { src: "/api/stocks/own.mp4", still: false },
+        { src: "/api/stocks/ai.mp4?v=2", still: false },
+        { src: "/api/stocks/photo.JPG?width=400", still: true },
+        { src: "https://photos.example.test/photo-1?file=a.mp4", still: true },
+        { src: "https://films.example.test/film-1?poster=a.jpg", still: false },
+        { src: "/renders/preview-1.mp4", still: false, atSec: 6 },
+        { src: "/renders/preview-1.mp4", still: false, atSec: 7.5 },
+      ]);
+      // A joint that moves does not move the film: the scene is still where it was.
+      assert.equal(await clip.on((s) => s.moveJoint(4, 5_600)), 5_600);
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.windows[5]!.startMs, s.windows[5]!.picture?.atSec]), [5_600, 6]);
+      // Another picture is chosen: the scene is the one to go back to.
+      await clip.on((s) => { s.setPicture(5, { kind: "stock", src: "/api/stocks/new.mp4", keyword: "new", clipDuration: 9 }); });
+      await clip.wait(100);
+      assert.deepEqual(await clip.on((s) => [s.windows[5]!.picture, s.windows[5]!.first]), [
+        { src: "/api/stocks/new.mp4", still: false }, { state: "there", picture: { src: "/renders/preview-1.mp4", still: false, atSec: 6 } },
+      ]);
+    },
+  },
+  {
     name: "the first picture: there, gone, and not known",
     seed: savingSeed({
       filesGone: ["/api/renders/one.mp4"],

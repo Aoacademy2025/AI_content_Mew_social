@@ -48,8 +48,11 @@
 .pk .tl-file:has(:disabled) { color: #6b645a; }
 .pk .tl .pk-lk { display: flex; width: max-content; min-width: 44px; margin: calc(.6 * var(--r, 10px)) 0 0 calc(.4 * var(--r, 10px)); font-size: var(--t3, 16px); }
 
-/* The listening list of Create */
+/* The listening list of Create. The column is narrow: two lines for a name, and a line between two names */
 .pk .tl .cr-sh-music { margin-top: calc(.6 * var(--r, 10px)); }
+.pk .tl .cr-sh-opt + .cr-sh-opt { border-top: 1px solid #b9ad9c; }
+.pk .tl .cr-sh-opt label { padding: 6px 0; }
+.pk .tl .cr-sh-opt label span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; line-height: 1.45; }
 .pk .tl .cr-sh-opt input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--pk-ink); }
 .pk .tl .cr-sh-opt label:has(:focus-visible) { outline: 3px solid var(--pk-ink); outline-offset: -3px; }
 

@@ -190,6 +190,14 @@ export function useClipEnded(then: () => void) {
 }
 
 /**
+ * New pictures make the clip once more: a finished clip is no news to the browser that asked for a file of it since.
+ * By the server's clock where it names the file, that of a browser may be behind.
+ */
+const filedSince = ({ projectId, at }: ActiveClip, files: ActiveClips["files"]) => askedFiles(owner).some((asked) =>
+  asked.projectId === projectId
+  && Math.max(asked.at, ...files.filter(({ jobId }) => jobId === asked.jobId).map((file) => Date.parse(file.at))) >= Date.parse(at));
+
+/**
  * The one slip for this page: the newest news that the person has not heard. Of the finished clips only the last one
  * is news: older ones wait in "คลิปของฉัน" and never come up behind it. Every failure is told, it stands nowhere else.
  * A file that was asked for here and is ready or failed is news too; a finished clip goes before it.
@@ -199,7 +207,7 @@ export function slipFor({ ready, failed, files }: ActiveClips, here: string | nu
   const newest = (news: Slip[]) => news.sort((a, b) => b.at.localeCompare(a.at)).find(({ jobId, projectId, kind }) =>
     jobId !== here && !(hereProject && projectId === hereProject) && !closed.has(jobId) && !(kind === "ready" && wasClipOpened(jobId))
     && (mine.has(jobId) || !wasClipTold(jobId))) ?? null;
-  const clip = newest([...ready.slice(0, 1).map((one) => ({ ...one, kind: "ready" as const })), ...failed.map((one) => ({ ...one, kind: "failed" as const }))]);
+  const clip = newest([...ready.slice(0, 1).filter((one) => !filedSince(one, files)).map((one) => ({ ...one, kind: "ready" as const })), ...failed.map((one) => ({ ...one, kind: "failed" as const }))]);
   if (clip?.kind === "ready") return clip;
   const file = newest(awaited(files).flatMap(({ state, ...one }) => state === "making" ? [] : [{ ...one, kind: `file_${state}` as const }]));
   return file && !(clip && clip.at >= file.at) ? file : clip;

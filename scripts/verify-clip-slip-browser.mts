@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import type { Page } from "puppeteer";
 import { decideFirstClipConvertPrompt, type FirstClipConvertDecision } from "../src/lib/first-clip-convert";
 import { CLIP_SIZES, contrast, everySize, focusOrder, land, openHarness, PATIENCE_MS, shoot, type Answerer, type OpenClip, type Request } from "./clip-browser-harness.mts";
+import { CLERK_ID } from "./studio-browser-harness.mts";
 
 const harness = await openHarness({
   frame: true,
@@ -68,8 +69,8 @@ const clipOf = (n: number, at = n): Clip => ({ jobId: `job-${n}`, projectId: `pr
 
 /** What this browser remembers that it asked for, written as `asked-files.ts` writes it. */
 const remember = (page: Page, files: File[], state: "asked" | "handed" = "asked") => page.evaluate(
-  (kept) => localStorage.setItem("studio-asked-files:user-1", JSON.stringify(kept)),
-  files.map(({ jobId, projectId }) => ({ jobId, projectId, state, at: Date.now() })));
+  ([key, kept]) => localStorage.setItem(key, JSON.stringify(kept)),
+  [`studio-asked-files:${CLERK_ID}`, files.map(({ jobId, projectId }) => ({ jobId, projectId, state, at: Date.now() }))] as const);
 
 /** The page of the studio with these files asked for by this browser, after a fresh load. */
 async function studio(now: World, asked: File[], options: { size?: readonly [number, number]; netErrors?: boolean } = {}) {
@@ -147,7 +148,7 @@ check("slip, what one account asked for is not told to the next one", async () =
   const opened = await studio(world({ files: [file(1)] }), [file(1)]);
   const { page } = opened;
   await slip(page);
-  await answered(page, () => page.evaluate(() => (window as unknown as { __signIn: (id: string) => void }).__signIn("user-2")));
+  await answered(page, () => page.evaluate(() => (window as unknown as { __signIn: (id: string) => void }).__signIn("clerk-2")));
   await page.waitForFunction(() => !document.querySelector(".pk-slip"), { timeout: PATIENCE_MS });
   await opened.close();
 });
@@ -176,6 +177,30 @@ check("slip, a finished clip goes before a file and leads to the clip's page", a
   await page.click(".pk-slip-x");
   await page.waitForFunction(() => document.querySelector(".pk-slip b")?.textContent === "ไฟล์พร้อมแล้ว", { timeout: PATIENCE_MS });
   await opened.close();
+});
+
+check("slip, new pictures made the clip once more and its file was asked for here: no word about the clip", async () => {
+  // The browser keeps a file for a day: these times are of the last hour.
+  const minute = (n: number) => Date.now() - 3_600_000 + n * 60_000;
+  const late = { ...clipOf(1), at: new Date(minute(5)).toISOString() };
+  const inBrowser = (at: number, state: "asked" | "handed" = "handed") => ({ jobId: "export-1", projectId: "project-1", state, at: minute(at) });
+  const onServer = (at: number): File => ({ ...file(1), at: new Date(minute(at)).toISOString() });
+  const cases = [
+    ["handed over after it", late, inBrowser(6), [], null],
+    ["the clock of this browser is behind", late, inBrowser(1), [onServer(6)], null],
+    ["asked for, and ready now", late, inBrowser(6, "asked"), [onServer(7)], "ไฟล์พร้อมแล้ว"],
+    ["an agent made it again after the file", late, inBrowser(4), [onServer(4)], "คลิปเสร็จแล้ว"],
+    ["another clip", { ...late, projectId: "project-2" }, inBrowser(6), [], "คลิปเสร็จแล้ว"],
+  ] as const;
+  await Promise.all(cases.map(async ([name, ready, kept, files, says]) => {
+    const opened = await studio(world({ ready: [ready], files: [...files] }), []);
+    const { page } = opened;
+    await page.evaluate(([key, one]) => localStorage.setItem(key, JSON.stringify([one])), [`studio-asked-files:${CLERK_ID}`, kept] as const);
+    await answered(page, async () => { await page.reload({ waitUntil: "load" }); });
+    await land(page);
+    assert.equal((await slipOf(page))?.says ?? null, says, name);
+    await opened.close();
+  }));
 });
 
 check("slip, a file and a failed clip: the newer news", async () => {
