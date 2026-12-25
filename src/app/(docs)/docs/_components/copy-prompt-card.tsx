@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { useGuideKit } from "@/components/guide/guide-kit";
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-violet-400";
 
 export function CopyPromptCard({ badge, title, prompt }: { badge: string; title: string; prompt: string }) {
   const [copied, setCopied] = useState(false);
+  const kit = useGuideKit();
+  if (kit) return <kit.CopyPromptCard badge={badge} title={title} prompt={prompt} />;
 
   async function handleCopy() {
     try {

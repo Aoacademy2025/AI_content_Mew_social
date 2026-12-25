@@ -1,10 +1,20 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { getDoc, docs } from "../_content/registry";
+import { GuideChapter } from "@/components/guide/guide-loader";
+import { newHomeState } from "@/lib/new-home.server";
 
 export function generateStaticParams() {
   return docs.map((d) => ({ slug: d.meta.slug }));
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
+  const chapter = getDoc((await params).slug);
+  return chapter && newHomeState() === "on"
+    ? { title: `${chapter.meta.title} | HERO AI Creator Studio`, description: chapter.meta.summary }
+    : {};
 }
 
 export default async function DocPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -14,6 +24,8 @@ export default async function DocPage({ params }: { params: Promise<{ slug: stri
   const { Component, meta } = docs[idx];
   const prev = idx > 0 ? docs[idx - 1].meta : null;
   const next = idx < docs.length - 1 ? docs[idx + 1].meta : null;
+
+  if (newHomeState() === "on") return <GuideChapter meta={meta} prev={prev} next={next}><Component /></GuideChapter>;
 
   return (
     <article className="space-y-6">
