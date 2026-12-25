@@ -567,7 +567,8 @@ export const firstScreen = (page: Page, main: boolean, selector = ".pk-go") => p
 
 /**
  * Presses Tab from the start of the page until it leaves it. `order`: the names of what had the focus, one after the
- * other. `problems`: what shows no focus, has it out of sight, or is never reached.
+ * other. `problems`: what shows no focus, has it out of sight, or is never reached. One step on the page itself, as when a
+ * part that had the focus goes away, is not the end yet.
  */
 export async function focusOrder(page: Page, skip = ""): Promise<{ order: string[]; problems: string[] }> {
   const back = await page.evaluateHandle(() => window.__look.place());
@@ -581,9 +582,10 @@ export async function focusOrder(page: Page, skip = ""): Promise<{ order: string
     start.focus({ preventScroll: true });
   });
   const problems: string[] = [];
+  let nowhere = false;
   for (let turn = 0; turn < 600; turn += 1) {
     await page.keyboard.press("Tab");
-    const seen = await page.evaluate((not) => {
+    const seen = await page.evaluate(([not, before]) => {
       document.querySelector("#tab-start")?.remove();
       const { called, room, roots } = window.__look;
       const ring = (node: Element) => [node, node.parentElement!].flatMap((one) => [undefined, "::before", "::after"].map((pseudo) => {
@@ -594,15 +596,17 @@ export async function focusOrder(page: Page, skip = ""): Promise<{ order: string
       const wrong: string[] = [];
       const last = window.__tabbed.at(-1);
       // The one before has lost it: what looks the same with and without the focus shows nothing.
-      if (last && last.node !== document.activeElement && ring(last.node) === last.look) wrong.push(`${called(last.node)} does not show that it has the focus`);
+      if (!before && last && last.node !== document.activeElement && ring(last.node) === last.look) wrong.push(`${called(last.node)} does not show that it has the focus`);
       const node = document.activeElement;
-      if (!node || !roots().some((root) => root.contains(node)) || window.__tabbed.some((one) => one.node === node)) return { wrong, over: true };
+      if (!before && (!node || node === document.body)) return { wrong, over: false, nowhere: true };
+      if (!node || !roots().some((root) => root.contains(node)) || window.__tabbed.some((one) => one.node === node)) return { wrong, over: true, nowhere: false };
       window.__tabbed.push({ node, look: ring(node) });
       const box = node.getBoundingClientRect();
       const { top, floor } = room();
       if (!(not && node.closest(not)) && window.__look.shown(node) && (box.bottom < top + 1 || box.top > floor - 1)) wrong.push(`${called(node)} has the focus out of sight`);
-      return { wrong, over: false };
-    }, skip);
+      return { wrong, over: false, nowhere: false };
+    }, [skip, nowhere] as const);
+    ({ nowhere } = seen);
     problems.push(...seen.wrong);
     if (seen.over) break;
   }
@@ -772,6 +776,7 @@ const Page = ({ session, file, phone, props: { fault, late } }) => (
     </p>
     <video ref={session.player.videoRef} src={session.player.previewVideoUrl} muted autoPlay loop playsInline style={{ width: 90 }} />
     <input aria-label="name" value={session.name} onChange={(event) => session.setName(event.target.value)} style={{ display: "block", height: 48, fontSize: fault === "smallfield" ? 14 : 16, background: "#fff", outline: fault === "noring" ? "none" : undefined, boxShadow: fault === "noring" ? "none" : undefined }} />
+    {fault === "slips" && <button type="button" className="pk-b2" onFocus={(event) => event.currentTarget.blur()}>แก้</button>}
     <input aria-label="search" placeholder="ค้นหาภาพ" className={fault === "palefield" ? "placeholder:text-[#a89a88]" : "placeholder:text-[#5a5047]"} style={{ display: "block", height: 48, fontSize: 16, background: "#fff" }} />
     {/* Cream words on a plate that is drawn behind them, as everywhere in the kit. */}
     <p style={{ position: "relative", isolation: "isolate", width: "max-content", padding: 4, color: "var(--pk-paper)" }}>
@@ -839,6 +844,10 @@ const View = Page;`,
     await wind(page, 1_500);
     assert.deepEqual(await page.$eval("video", (video) => [video.currentTime, video.paused]), [1.5, true]);
     assert.deepEqual((await focusOrder(page)).order, ["ดาวน์โหลดคลิป", "1000 ms", "name", "search"]);
+    // One stop leaves the focus on the page itself: the walk goes on behind it.
+    await change({ props: { fault: "slips" } });
+    assert.deepEqual(await focusOrder(page), { order: ["ดาวน์โหลดคลิป", "1000 ms", "name", "search"], problems: [`"แก้" is never reached with Tab`] });
+    await change({ props: { fault: "" } });
     assert.deepEqual(await page.evaluate(() => fetch("/api/mine").then((answer) => answer.json())), { is: "mine" });
     assert.ok(requests.some((request) => request.path === "/api/mine" && request.method === "GET"));
     await page.setViewport({ width: 390, height: 844 });
