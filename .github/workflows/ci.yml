@@ -223,6 +223,12 @@ jobs:
       - name: Verify web subtitle edits are saved on the server (ADR 0064 amendment)
         run: npm run verify:web-subtitle-server-save
 
+      - name: Verify web picture changes are saved on the server (ADR 0064 amendment)
+        run: npm run verify:web-picture-save
+
+      - name: Verify the same export is not made twice, and old export requests are unchanged
+        run: npm run verify:export-reuse
+
       - name: Verify post-phase subtitle draft persistence, restore, and rebase guard (HERO-116)
         run: npm run verify:subtitle-draft-recovery
 
@@ -425,36 +431,6 @@ jobs:
       - name: Verify the waiting page in a real browser (redesign step 3)
         run: npm run verify:making-browser
 
-      - name: Verify that one press gives the file (redesign step 4)
-        run: npm run verify:clip-file
-
-      - name: Verify the rows of a clip and what editing one does (redesign step 4)
-        run: npm run verify:clip-rows && npm run verify:clip-row-edit
-
-      - name: Verify the finished-clip page in a real browser (redesign step 4)
-        run: npm run verify:clip-browser
-
-      - name: Verify the slip about a file and the offer strip in a real browser (redesign step 4)
-        run: npm run verify:clip-slip-browser
-
-      - name: Verify the finished-clip page on the real routes, from the press to the file (redesign step 4)
-        run: npm run verify:clip-flow
-
-      - name: Verify the edit page in a real browser (redesign step 4)
-        run: npm run verify:clip-edit-browser
-
-      - name: Verify changing a picture in a real browser (redesign step 4)
-        run: npm run verify:clip-picture-browser
-
-      - name: Verify the four tools of the edit page in a real browser (redesign step 4)
-        run: npm run verify:clip-tools-browser
-
-      - name: Verify that the subtitle looks are drawn the same on the page and in the file (redesign step 4)
-        run: npm run verify:subtitle-preview-parity
-
-      - name: Verify the timing strip and the AI marks in a real browser (redesign step 4)
-        run: npm run verify:clip-timing-browser
-
       - name: Verify Hero Script workspace scale and browser journey
         run: npm run verify:hero-script-workspace
 
@@ -643,3 +619,65 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  # Beside "Build", so that a run does not get longer by these checks. Both must be green: deploy.sh asks for every
+  # check of the commit. Chrome comes with `npm ci`, as for the browser checks of "Build"; none of these needs ffmpeg.
+  clip-pages:
+    name: Clip pages
+    # Pinned like "Build".
+    runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Verify what the editor asks and posts for a finished clip, and what a clip page saves and answers
+        run: npm run verify:clip-session
+
+      - name: Verify the clip pages' browser harness and the memory of asked files
+        run: npm run verify:asked-files && npm run verify:clip-harness
+
+      - name: Verify that one press gives the file
+        run: npm run verify:clip-file
+
+      - name: Verify the rows of a clip and what editing one does
+        run: npm run verify:clip-rows && npm run verify:clip-row-edit
+
+      - name: Verify the finished-clip page in a real browser
+        run: npm run verify:clip-browser
+
+      - name: Verify the slip about a file and the offer strip in a real browser
+        run: npm run verify:clip-slip-browser
+
+      - name: Verify the finished-clip page on the real routes, from the press to the file
+        run: npm run verify:clip-flow
+
+      - name: Verify the edit page in a real browser
+        run: npm run verify:clip-edit-browser
+
+      - name: Verify changing a picture in a real browser
+        run: npm run verify:clip-picture-browser
+
+      - name: Verify the four tools of the edit page in a real browser
+        run: npm run verify:clip-tools-browser
+
+      - name: Verify that the subtitle looks are drawn the same on the page and in the file
+        run: npm run verify:subtitle-preview-parity
+
+      - name: Verify the timing strip and the AI marks in a real browser
+        run: npm run verify:clip-timing-browser
