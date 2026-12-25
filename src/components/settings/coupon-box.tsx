@@ -6,7 +6,8 @@ import { toast } from "sonner";
 
 type ValidatedCoupon = { code: string; type: "GRANT" | "DISCOUNT"; plan: string; percentOff: number | null; discountDuration: string | null; durationDays: number };
 
-export function CouponBox({ onDiscountApplied, variant = "card" }: { onDiscountApplied?: (c: ValidatedCoupon) => void; variant?: "card" | "inline" } = {}) {
+/** Checks a code and uses it. Both looks use it. */
+export function useCoupon(onDiscountApplied?: (c: ValidatedCoupon) => void) {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -43,6 +44,12 @@ export function CouponBox({ onDiscountApplied, variant = "card" }: { onDiscountA
       setLoading(false);
     }
   }
+
+  return { code, setCode, loading, redeem };
+}
+
+export function CouponBox({ onDiscountApplied, variant = "card" }: { onDiscountApplied?: (c: ValidatedCoupon) => void; variant?: "card" | "inline" } = {}) {
+  const { code, setCode, loading, redeem } = useCoupon(onDiscountApplied);
 
   // Compact inline variant (e.g. on the lean pricing page) — matches the violet CI.
   if (variant === "inline") {

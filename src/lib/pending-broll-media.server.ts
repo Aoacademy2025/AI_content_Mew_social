@@ -12,6 +12,7 @@ import type { VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { UnsafeMediaFileError } from "@/lib/media-storage";
 import { runtimeMediaStorage } from "@/lib/media-storage-rollout";
 import { isMotionBrollUri } from "@/lib/motion-broll-catalog";
+import { isOwnStockPick } from "@/lib/own-broll-files.server";
 import {
   CLIP_PICTURE_REPLACEMENT_KIND,
   firstWindowPicture,
@@ -85,9 +86,8 @@ async function ownFiles(userId: string, baseJobId: string, sources: string[]) {
     select: { id: true },
   })).map((job) => job.id));
   const uploads = new Map(imports.map((row) => [row.resultSrc, row]));
-  const stockPrefix = `/api/stocks/stock-${userId}-window-`;
   return {
-    stock: (src: string) => src.startsWith(stockPrefix) && /^(pexels|pixabay)-[0-9a-f]{16}\.mp4$/.test(src.slice(stockPrefix.length)),
+    stock: (src: string) => isOwnStockPick(userId, src),
     upload: (src: string) => uploads.get(src) ?? null,
     /** Made for this window of this clip, or already put into a clip once (then an ordinary file). */
     ai: (src: string, imageJobId: string | undefined, index: number) => pictures.some((picture) => picture.src === src

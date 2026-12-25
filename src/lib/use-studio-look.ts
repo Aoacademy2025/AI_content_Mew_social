@@ -50,6 +50,20 @@ export function chooseStudioLook(look: StudioLook) {
   change(() => rememberLookPreference(browserStorage(), look));
 }
 
+/**
+ * Shows what LOOK_BEFORE_PAINT_SCRIPT kept hidden, all of it at once. For people who want less movement globals.css gives
+ * every element a very short transition; "visible" is inherited, so it would come down the page one element a frame, and
+ * nothing could be read or typed until it had arrived.
+ */
+function showPage() {
+  const root = document.documentElement;
+  if (!root.hasAttribute("data-look-pending")) return;
+  root.setAttribute("data-look-shown", "");
+  root.removeAttribute("data-look-pending");
+  void document.body.offsetHeight; // the styles are settled here, without a transition
+  root.removeAttribute("data-look-shown");
+}
+
 export function useStudioLook(): StudioLook {
   const look = useSyncExternalStore<StudioLook>(subscribe, currentStudioLook, () => "classic");
 
@@ -66,7 +80,7 @@ export function useStudioLook(): StudioLook {
   useEffect(() => {
     // Hydration starts from the shared HTML ("classic") and corrects itself right after.
     // Un-hide the old frame only once this render really is the person's look.
-    if (currentStudioLook() === look) document.documentElement.removeAttribute("data-look-pending");
+    if (currentStudioLook() === look) showPage();
   }, [look]);
 
   return look;

@@ -24,6 +24,8 @@ type MenuSection = {
   pages: MenuPage[];
   /** Older addresses that still open and belong here, without their own entry. */
   alsoHere?: string[];
+  /** Older addresses again: the entry of the row that stands closest to each. The row marks it. */
+  closeTo?: Record<string, string>;
 };
 
 export const MENU_SECTIONS: MenuSection[] = [
@@ -36,6 +38,7 @@ export const MENU_SECTIONS: MenuSection[] = [
       { title: "เขียนสคริปต์", href: "/hero-script" },
     ],
     alsoHere: ["/video-creator", "/content", "/making"],
+    closeTo: { "/content": "/hero-script" },
   },
   { id: "clips", title: "คลิปของฉัน", pages: [{ title: "คลิปของฉัน", href: "/videos" }], alsoHere: ["/clip"] },
   {
@@ -48,6 +51,7 @@ export const MENU_SECTIONS: MenuSection[] = [
       { title: "แบรนด์ของฉัน", href: "/brands" },
     ],
     alsoHere: ["/style"],
+    closeTo: { "/style": "/styles" },
   },
   { id: "plug", title: "เชื่อม AI", pages: [{ title: "เชื่อม AI", href: "/mcp" }] },
 ];
@@ -70,6 +74,13 @@ export function sectionForPath(pathname: string): SectionId | null {
   return found?.id ?? null;
 }
 
+/** How the row marks an entry: it is the present page, or an older page that belongs to it. */
+export function markInRow(pathname: string, href: string): "page" | "true" | undefined {
+  if (isOnPage(pathname, href)) return "page";
+  const near = MENU_SECTIONS.flatMap((section) => Object.entries(section.closeTo ?? {})).find(([old]) => isOnPage(pathname, old));
+  return near?.[1] === href ? "true" : undefined;
+}
+
 function canSee(href: string, access: MenuAccess, storeOpen: boolean): boolean {
   switch (href) {
     case "/hero-script": return access.heroScriptAllowed || access.heroScriptPreview;
@@ -88,6 +99,11 @@ export function pagesInSection(
   return (section?.pages ?? [])
     .filter((page) => canSee(page.href, access, storeOpen))
     .map((page) => page.href === "/hero-script" && !access.heroScriptAllowed ? { ...page, tag: "PRO" } : page);
+}
+
+/** The pages of "สร้าง" beside Create itself. The redrawn pages have no row, so the profile menu carries them. */
+export function toolPages(access: MenuAccess, storeOpen: boolean = templateStoreEnabled): MenuPage[] {
+  return pagesInSection("make", access, storeOpen).slice(1);
 }
 
 export function profilePages(access: MenuAccess): MenuPage[] {

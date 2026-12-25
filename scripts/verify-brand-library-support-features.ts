@@ -15,7 +15,9 @@ const paletteEditor = readFileSync("src/app/(dashboard)/brands/_components/Brand
 const liveStage = readFileSync("src/app/(dashboard)/brands/_components/BrandLiveStage.tsx", "utf8");
 const workspace = readFileSync("src/app/(dashboard)/brands/_components/BrandStyleWorkspace.tsx", "utf8");
 const overview = readFileSync("src/app/(dashboard)/brands/_components/BrandLibraryOverview.tsx", "utf8");
-const brandClient = readFileSync("src/app/(dashboard)/brands/_components/BrandLibraryClient.tsx", "utf8");
+// The page's logic lives in a hook both looks use; the page itself only draws.
+const brandClient = ["use-brand-library.ts", "BrandLibraryClient.tsx"]
+  .map((file) => readFileSync(`src/app/(dashboard)/brands/_components/${file}`, "utf8")).join("\n");
 const postPhase = readFileSync("src/app/(dashboard)/video-editor/_v2/PostPhase.tsx", "utf8");
 const libraryRoute = readFileSync("src/app/api/brand-library/route.ts", "utf8");
 const publishRoute = readFileSync("src/app/api/brand-library/[id]/publish/route.ts", "utf8");

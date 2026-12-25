@@ -13,7 +13,7 @@ import {
 
 const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary";
 
-function playVideoAt(video: HTMLVideoElement | null, seconds?: number, onStart?: () => void) {
+export function playVideoAt(video: HTMLVideoElement | null, seconds?: number, onStart?: () => void) {
   if (!video) return;
   if (typeof seconds === "number" && Number.isFinite(seconds)) {
     const seek = () => {

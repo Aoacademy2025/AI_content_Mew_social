@@ -12,7 +12,7 @@ const sidebarSource = readFileSync(
   "utf8",
 );
 const settingsSource = readFileSync(
-  path.join(REPO_ROOT, "src/app/(dashboard)/settings/page.tsx"),
+  path.join(REPO_ROOT, "src/components/settings/classic-settings.tsx"),
   "utf8",
 );
 const mcpSettingsSource = readFileSync(

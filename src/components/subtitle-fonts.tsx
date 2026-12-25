@@ -46,7 +46,7 @@ export function SubtitleFonts() {
 //     admin-coupons headings (700), and (fix round 2) a font-normal(400)
 //     "/ เดือน" or unit suffix span nested, with no fontFamily override,
 //     inside a Kanit-styled ancestor in revenue-growth-dashboard.tsx:364,401,
-//     videos/page.tsx:461-463, and pricing-client.tsx:343-348 — inherits
+//     clips/classic-videos.tsx:461-463, and pricing-client.tsx:343-348 — inherits
 //     Kanit at 400. No non-editor consumer uses 800/900 — those stay in the
 //     subtitle-only sheet above for the editor's own default.
 //   - IBM Plex Sans Thai 400/500/600/700 — sale page + auth-shell body text

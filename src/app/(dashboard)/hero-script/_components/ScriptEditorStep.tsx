@@ -10,7 +10,7 @@
 //     temporarily blank mid-edit (stops the 400 error toast spam observed in prod)
 //     and reports `saveState: "needs-hook"` cleanly.
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, type ForwardedRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -70,38 +70,43 @@ export interface ScriptEditorStepHandle {
 
 type RegenTarget = "hook" | "body" | "cta";
 
+type RefusalBody = { error?: string; code?: string } | null;
+
+/** What a person is told when the server says no. */
+function refusalText(status: number, data: RefusalBody, fallback: string): string {
+  if (status === 429) return QUOTA_MESSAGE;
+  if (status === 401) return "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง";
+  if (status === 409 && data?.code === "KEY_REQUIRED") return "ยังไม่ได้ตั้งค่า Gemini API key — ไปที่ Settings เพื่อเพิ่มคีย์";
+  if (status === 503 && data?.code === MODEL_UNAVAILABLE_CODE) return data.error || MODEL_UNAVAILABLE_MESSAGE;
+  return data?.error || fallback;
+}
+
 async function toastErrorResponse(
   res: Response,
   fallback: string,
   opts?: { onUpgrade?: () => void; isCurrent?: () => boolean },
 ) {
-  let data: { error?: string; code?: string } | null = null;
+  let data: RefusalBody = null;
   try { data = await res.json(); } catch { /* no body */ }
   if (opts?.isCurrent && !opts.isCurrent()) return;
-  if (res.status === 429) { toast.error(QUOTA_MESSAGE); return; }
-  if (res.status === 401) {
-    toast.error("เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่แล้วลองอีกครั้ง");
-    return;
-  }
-  if (res.status === 409 && data?.code === "KEY_REQUIRED") {
-    toast.error("ยังไม่ได้ตั้งค่า Gemini API key — ไปที่ Settings เพื่อเพิ่มคีย์");
-    return;
-  }
+  const text = refusalText(res.status, data, fallback);
   if (res.status === 503 && data?.code === MODEL_UNAVAILABLE_CODE) {
-    toast.error(data.error || MODEL_UNAVAILABLE_MESSAGE, { duration: 8000 });
+    toast.error(text, { duration: 8000 });
     return;
   }
   if (res.status === 403 && (data?.code === "SCRIPT_LIMIT" || data?.code === "EDITOR_LOCKED") && opts?.onUpgrade) {
-    toast.error(data.error || fallback, {
+    toast.error(text, {
       duration: 8000,
       action: { label: "ดูแผนราคา", onClick: opts.onUpgrade },
     });
     return;
   }
-  toast.error(data?.error || fallback);
+  toast.error(text);
 }
 
-interface ScriptEditorStepProps {
+export interface ScriptEditorStepProps {
+  /** The page itself says why a script was not written: no toast on top of it. */
+  saysRefusals?: boolean;
   topic: string;
   durationSec: number;
   selectedProfileId: string | null;
@@ -126,29 +131,31 @@ interface ScriptEditorStepProps {
   handoffPosting: boolean;
 }
 
-export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorStepProps>(function ScriptEditorStep({
+/** The script itself, for both looks: written by the server, changed by hand, saved by itself. */
+export function useScriptEditor({
+  saysRefusals = false,
   topic,
   durationSec,
   selectedProfileId,
   stylePreset,
   preferredStructure,
   ctaStyleOverride,
-  profilesCount,
   selectedHook,
   onSelectedHookChange,
   draft,
   onDraftChange,
   onSaved,
   onCreateEditorProject,
-  onOpenCreateBrand,
   onStatusChange,
   handoffPending,
   handoffPosting,
-}, ref) {
+}: ScriptEditorStepProps, ref: ForwardedRef<ScriptEditorStepHandle>) {
   const router = useRouter();
   const [generating, setGenerating] = useState(false);
   const [generatingMode, setGeneratingMode] = useState<"quick" | "hook">("quick");
   const [generationError, setGenerationError] = useState<string | null>(null);
+  /** Why the server said no, for a look that shows the way out next to the message. */
+  const [generationRefusal, setGenerationRefusal] = useState<{ status: number; code: string | null; text: string } | null>(null);
   const [regenTarget, setRegenTarget] = useState<RegenTarget | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [saveState, setSaveState] = useState<ScriptSaveState>("idle");
@@ -373,6 +380,7 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
     setGeneratingMode("quick");
     setGenerating(true);
     setGenerationError(null);
+    setGenerationRefusal(null);
     try {
       if (draftRef.current && !(await saveLatest())) return;
       if (requestId !== workspaceRequestRef.current) return;
@@ -397,10 +405,15 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
           category: "error", status: "error", durationMs: performance.now() - startedAt,
           properties: { mode: "quick", httpStatus: res.status, durationSec, profileUsed: Boolean(selectedProfileId) },
         });
+        setGenerationRefusal({
+          status: res.status,
+          code: typeof errorBody?.code === "string" ? errorBody.code : null,
+          text: refusalText(res.status, errorBody, "สร้างสคริปต์ไม่สำเร็จ กรุณาลองอีกครั้ง"),
+        });
         setGenerationError(typeof errorBody?.error === "string" && errorBody.error.trim()
           ? errorBody.error
           : "สร้างสคริปต์ไม่สำเร็จ กรุณาลองอีกครั้ง");
-        await toastErrorResponse(res, "สร้างสคริปต์ไม่สำเร็จ", {
+        if (!saysRefusals) await toastErrorResponse(res, "สร้างสคริปต์ไม่สำเร็จ", {
           onUpgrade: goToPricing,
           isCurrent: () => requestId === workspaceRequestRef.current,
         });
@@ -473,7 +486,7 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
         properties: { mode: "quick", failure: "network", durationSec, profileUsed: Boolean(selectedProfileId) },
       });
       setGenerationError("เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง");
-      toast.error("สร้างสคริปต์ไม่สำเร็จ");
+      if (!saysRefusals) toast.error("สร้างสคริปต์ไม่สำเร็จ");
     } finally {
       if (requestId === workspaceRequestRef.current) setGenerating(false);
     }
@@ -485,6 +498,7 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
     onSelectedHookChange,
     preferredStructure,
     saveLatest,
+    saysRefusals,
     selectedProfileId,
     stylePreset,
     topic,
@@ -509,6 +523,7 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
     setGeneratingMode("hook");
     setGenerating(true);
     setGenerationError(null);
+    setGenerationRefusal(null);
     try {
       if (draftRef.current && !(await saveLatest())) return;
       if (requestId !== workspaceRequestRef.current) return;
@@ -534,10 +549,15 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
           category: "error", status: "error", durationMs: performance.now() - startedAt,
           properties: { mode: "hook", httpStatus: res.status, durationSec, profileUsed: Boolean(selectedProfileId) },
         });
+        setGenerationRefusal({
+          status: res.status,
+          code: typeof errorBody?.code === "string" ? errorBody.code : null,
+          text: refusalText(res.status, errorBody, "สร้างสคริปต์ไม่สำเร็จ กรุณาลองอีกครั้ง"),
+        });
         setGenerationError(typeof errorBody?.error === "string" && errorBody.error.trim()
           ? errorBody.error
           : "สร้างสคริปต์ไม่สำเร็จ กรุณาลองอีกครั้ง");
-        await toastErrorResponse(res, "สร้างสคริปต์ไม่สำเร็จ", {
+        if (!saysRefusals) await toastErrorResponse(res, "สร้างสคริปต์ไม่สำเร็จ", {
           onUpgrade: goToPricing,
           isCurrent: () => requestId === workspaceRequestRef.current,
         });
@@ -583,7 +603,7 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
         properties: { mode: "hook", failure: "network", durationSec, profileUsed: Boolean(selectedProfileId) },
       });
       setGenerationError("เชื่อมต่อไม่สำเร็จ กรุณาลองอีกครั้ง");
-      toast.error("สร้างสคริปต์ไม่สำเร็จ");
+      if (!saysRefusals) toast.error("สร้างสคริปต์ไม่สำเร็จ");
     } finally {
       if (requestId === workspaceRequestRef.current) setGenerating(false);
     }
@@ -594,6 +614,7 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
     onDraftChange,
     preferredStructure,
     saveLatest,
+    saysRefusals,
     selectedHook,
     selectedProfileId,
     stylePreset,
@@ -788,6 +809,21 @@ export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorS
     ? draft.bodyText.split("\n").map((l) => l.trim()).filter(Boolean).length
     : 0;
   const anyBusy = sending || handoffPending || generating || compacting || regenTarget !== null;
+
+  return {
+    generating, generatingMode, generationError, generationRefusal, goToPricing, regenTarget, compacting, alternativeHooks, hooksDrawerOpen, setHooksDrawerOpen,
+    brandNudgeDismissed, setBrandNudgeDismissed, runQuickGenerate, runHookGenerate, runCompact, handleRegen,
+    editSection, swapAlternativeHook, structureName, bodySceneCount, anyBusy,
+  };
+}
+
+export const ScriptEditorStep = forwardRef<ScriptEditorStepHandle, ScriptEditorStepProps>(function ScriptEditorStep(props, ref) {
+  const { profilesCount, selectedHook, draft, onOpenCreateBrand, handoffPosting } = props;
+  const {
+    generating, generatingMode, generationError, regenTarget, compacting, alternativeHooks, hooksDrawerOpen, setHooksDrawerOpen,
+    brandNudgeDismissed, setBrandNudgeDismissed, runQuickGenerate, runHookGenerate, runCompact, handleRegen,
+    editSection, swapAlternativeHook, structureName, bodySceneCount, anyBusy,
+  } = useScriptEditor(props, ref);
 
   if (!draft && !generating && !generationError) {
     return null;

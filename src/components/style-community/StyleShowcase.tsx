@@ -1,19 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Play, Volume2 } from "lucide-react";
 import type {
   PublicStyleCommunitySummary as Item,
   PublicStyleCommunityViewerInfo,
 } from "@/lib/style-community-contract";
-import { galleryFor, type StyleExample } from "@/lib/style-showcase";
-import { trackEvent } from "@/lib/client-telemetry";
+import type { StyleExample } from "@/lib/style-showcase";
 import { cn } from "@/lib/utils";
 import { resourceBadgeLabel } from "./style-community-labels";
 import { StyleLockedPreviewModal } from "./StyleLockedPreviewModal";
-import { useStyleQuickApply } from "./useStyleQuickApply";
+import { useExampleVideo } from "./use-example-video";
+import { useStyleShowcase } from "./use-style-showcase";
 
 type Entry = { item: Item; example: StyleExample };
 
@@ -78,13 +76,12 @@ export function ExampleVideo({
   original?: { video: string; poster?: string | null };
   surface: "detail" | "showcase";
 }) {
-  const counted = useRef(false);
-  const [failed, setFailed] = useState(false);
+  const { failed, retry, videoEvents } = useExampleVideo(slug, example?.id, surface);
   if (failed)
     return (
       <div className="grid h-full place-content-center gap-3 p-4 text-center text-sm text-white" role="alert">
         เปิดคลิปนี้ไม่ได้
-        <button className="underline" onClick={() => setFailed(false)}>
+        <button className="underline" onClick={retry}>
           ลองอีกครั้ง
         </button>
       </div>
@@ -94,14 +91,7 @@ export function ExampleVideo({
       aria-label={example?.title ?? "ตัวอย่างต้นฉบับ"}
       src={example ? `/style-examples/${example.id}.mp4` : original?.video}
       poster={example ? `/style-examples/${example.id}.jpg` : (original?.poster ?? undefined)}
-      onPlaying={() => {
-        if (counted.current) return;
-        counted.current = true;
-        trackEvent("style_preview_played", {
-          properties: { slug, example: example?.id ?? "original", surface },
-        });
-      }}
-      onError={() => setFailed(true)}
+      {...videoEvents}
       controls
       playsInline
       preload="none"
@@ -119,14 +109,11 @@ export function StyleShowcase({
   viewer: PublicStyleCommunityViewerInfo;
   initialId?: string;
 }) {
-  const entries = galleryFor(items);
-  const [selected, setSelected] = useState(initialId);
-  const index = Math.max(
-    0,
-    entries.findIndex((e) => e.example.id === selected),
+  const { entries, index, stage, choose, applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleShowcase(
+    items,
+    viewer,
+    initialId,
   );
-  const { applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleQuickApply(viewer);
-  const stage = useRef<HTMLDivElement>(null);
   const back = (
     <Link href="/styles" className="inline-flex min-h-10 items-center gap-2 text-sm hover:underline">
       <ArrowLeft className="size-4" />
@@ -142,19 +129,6 @@ export function StyleShowcase({
     );
   const { item, example } = entries[index];
   const locked = viewer.authenticated && item.access && !item.access.canApply;
-  function choose(next: number) {
-    const id = entries[(next + entries.length) % entries.length].example.id;
-    // Keep play inside the user's click so mobile browsers allow sound.
-    flushSync(() => setSelected(id));
-    void stage.current
-      ?.querySelector("video")
-      ?.play()
-      .catch(() => {
-        // Native controls remain available when autoplay is blocked.
-      });
-    window.history.replaceState(null, "", `/styles/showcase?example=${id}`);
-    stage.current?.scrollIntoView({ block: "start" });
-  }
   return (
     <main className="mx-auto w-full max-w-6xl px-4 pb-12 pt-2 sm:px-6">
       {back}

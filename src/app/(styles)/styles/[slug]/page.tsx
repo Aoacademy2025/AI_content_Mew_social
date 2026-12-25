@@ -6,6 +6,7 @@ import {
   toPublicStyleViewerInfo,
 } from "@/lib/style-community-http.server";
 import { StyleCommunityDetailClient } from "@/components/style-community/StyleCommunityDetailClient";
+import { StyleSwitch } from "@/components/style-community/styles-switch";
 
 export const dynamic = "force-dynamic";
 
@@ -55,12 +56,15 @@ export default async function StyleCommunityDetailPage({
 
   const autoApply = query.autoApply === "1";
 
+  const person = toPublicStyleViewerInfo(viewer);
+  const Detail = person.authenticated ? StyleSwitch : StyleCommunityDetailClient;
+
   return (
-    <StyleCommunityDetailClient
+    <Detail
       key={JSON.stringify([slug, autoApply, !!userId, item.access?.canApply])}
       item={item}
       constituents={constituents}
-      viewer={toPublicStyleViewerInfo(viewer)}
+      viewer={person}
       autoApply={autoApply}
       initialExample={typeof query.example === "string" ? query.example : undefined}
     />

@@ -103,15 +103,10 @@ function HeadlineHookPreviewChip({
   );
 }
 
-export function BrandLiveStage({
-  draft,
-  library,
-  activeId,
-  basePackLabel,
-}: {
+/** The picture of a clip with this brand on it, and the words about it. Both looks draw from it. */
+export function useBrandStage({ draft, library, basePackLabel }: {
   draft: BrandPayload;
   library: LibraryResponse;
-  activeId: string | null;
   basePackLabel: string | null;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -239,7 +234,8 @@ export function BrandLiveStage({
     && draft.audience.trim(),
   );
 
-  const renderStageFrame = (compact: boolean) => (
+  /** `bare`: without the small buttons on the picture, for a page that has its own. */
+  const renderStageFrame = (compact: boolean, bare = false) => (
     <figure
       {...(compact ? {} : { "data-brand-mark-preview": "true" })}
       className={cn(
@@ -331,7 +327,7 @@ export function BrandLiveStage({
       </div>
 
       {/* Motion playback controls on desktop stage */}
-      {!compact && isMotion && (
+      {!compact && !bare && isMotion && (
         <div className="absolute bottom-2.5 right-2.5 flex items-center gap-1">
           <button
             type="button"
@@ -357,6 +353,30 @@ export function BrandLiveStage({
       )}
     </figure>
   );
+
+  return {
+    renderStageFrame, isMotion, playing, setPlaying, themeTemplates, safeSceneIndex,
+    nextScene: () => setSceneIndex((idx) => (idx + 1) % themeTemplates.length),
+    stageTitle, visualModeLabel, voiceSummary, musicMood, format, image, imageUrl, logoAsset,
+    subtitleConfig, headlineEnabled, resolvedMotionTheme, hasCustomScriptDna,
+  };
+}
+
+export function BrandLiveStage({
+  draft,
+  library,
+  activeId,
+  basePackLabel,
+}: {
+  draft: BrandPayload;
+  library: LibraryResponse;
+  activeId: string | null;
+  basePackLabel: string | null;
+}) {
+  const {
+    renderStageFrame, isMotion, stageTitle, visualModeLabel, voiceSummary, musicMood, format, image, imageUrl,
+    subtitleConfig, headlineEnabled, resolvedMotionTheme, hasCustomScriptDna,
+  } = useBrandStage({ draft, library, basePackLabel });
 
   return (
     <aside

@@ -19,7 +19,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const settings = fs.readFileSync("src/app/(dashboard)/settings/page.tsx", "utf-8");
+const settings = fs.readFileSync("src/components/settings/classic-settings.tsx", "utf-8");
 const webhook = fs.readFileSync("src/app/api/payments/webhook/route.ts", "utf-8");
 
 // ── HERO-22: the pending-payment control names the pending payment ───────────

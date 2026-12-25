@@ -9,6 +9,7 @@ import {
 } from "@/lib/mcp/video-job";
 import { assertCurrentEditorExportSource } from "@/lib/editor-projects";
 import { validateBrollRerenderRequest } from "@/lib/broll-rerender";
+import { UNKNOWN_WINDOW_FILE_MESSAGE, windowWithUnknownFile } from "@/lib/own-broll-files.server";
 import { createDurableExportWithStagedLogo } from "@/lib/logo-export.server";
 import {
   createEditorExportSnapshot,
@@ -468,6 +469,8 @@ export async function enqueueBrollRerender(input: {
   }
   const importRefusal = await validateExternalWindowEdits(user.id, sourceJobId, requestRes.windowEdits);
   if (importRefusal) return { ok: false, status: 409, ...importRefusal };
+  const unknownFile = await windowWithUnknownFile(user.id, sourceJobId, requestRes.windowEdits);
+  if (unknownFile !== null) return { ...refuse(400, "invalid_window_media", UNKNOWN_WINDOW_FILE_MESSAGE), windowIndices: [unknownFile] };
   let webPendingEditRevision: number | undefined;
   if (!input.rootJobId && srcJob.projectId) {
     await assertCurrentEditorExportSource(user.id, srcJob.projectId, sourceJobId);

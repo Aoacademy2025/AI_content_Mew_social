@@ -23,31 +23,19 @@ import {
 } from "./brand-kit-constants";
 import type { LibraryResponse } from "./types";
 
-function MotionThemePosterCard({
-  themeId,
-  selected,
-  disabled,
-  palette,
-  fontFamily,
-  accentColor,
-  mascot,
-  onSelect,
-}: {
+/** The moving picture of one motion theme: still until it is pointed at or has the focus. Both looks draw from it. */
+export function useMotionPoster({ themeId, selected, palette, fontFamily, accentColor, mascot }: {
   themeId: MotionThemeId;
   selected: boolean;
-  disabled: boolean;
   palette: string[];
   fontFamily: string;
   accentColor: string;
   mascot: MotionMascotId;
-  onSelect: () => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hovered, setHovered] = useState(false);
 
-  const meta = MOTION_THEME_META[themeId];
   const nativeCi = DEFAULT_THEME_BRAND_CI[themeId];
-  const isNew = isNewMotionTheme(themeId);
   const template = useMemo(() => motionTemplatesForTheme(themeId)[0] ?? null, [themeId]);
 
   // Show each theme's authentic native palette on unselected cards so all 6
@@ -97,6 +85,32 @@ function MotionThemePosterCard({
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [hovered, motionConfig]);
+
+  return { canvasRef, setHovered, nativeCi };
+}
+
+function MotionThemePosterCard({
+  themeId,
+  selected,
+  disabled,
+  palette,
+  fontFamily,
+  accentColor,
+  mascot,
+  onSelect,
+}: {
+  themeId: MotionThemeId;
+  selected: boolean;
+  disabled: boolean;
+  palette: string[];
+  fontFamily: string;
+  accentColor: string;
+  mascot: MotionMascotId;
+  onSelect: () => void;
+}) {
+  const { canvasRef, setHovered, nativeCi } = useMotionPoster({ themeId, selected, palette, fontFamily, accentColor, mascot });
+  const meta = MOTION_THEME_META[themeId];
+  const isNew = isNewMotionTheme(themeId);
 
   const swatches = [nativeCi.backgroundColor, nativeCi.primaryColor, nativeCi.accentColor];
 
