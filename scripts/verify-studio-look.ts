@@ -18,6 +18,7 @@ import {
   rememberLookAvailable,
   rememberLookPreference,
 } from "../src/lib/studio-look";
+import { newHomeState } from "../src/lib/new-home.server";
 import { canSeeNewLook } from "../src/lib/studio-look.server";
 import {
   MENU_SECTIONS,
@@ -117,9 +118,21 @@ check("the off switch wins over the list", () => {
 console.log("redrawn pages");
 check("Create and the waiting page get the frame without the row and the strips", () => {
   for (const pathname of ["/dashboard", "/making/job-1"]) assert.equal(isRedrawnPage(pathname), true, pathname);
-  for (const pathname of ["/", "/making", "/making-of", "/dashboards", "/videos", "/video-editor", "/styles", "/brands", "/admin"]) {
+  for (const pathname of ["/", "/making", "/making-of", "/dashboards", "/video-editor", "/video-creator", "/videoshop", "/stylesheet", "/ai-studio", "/docs", "/admin"]) {
     assert.equal(isRedrawnPage(pathname), false, pathname);
   }
+});
+check("the inner pages are redrawn: เชื่อม AI invites on red, the ones people work on stand on cream", () => {
+  for (const pathname of [
+    "/videos", "/styles", "/styles/some-style", "/templates", "/templates/x", "/my-templates", "/brands", "/settings", "/updates",
+    "/hero-script", "/pricing", "/mcp/confirm/q1",
+  ]) {
+    assert.equal(isRedrawnPage(pathname), true, pathname);
+    assert.equal(isCreamPage(pathname), true, pathname);
+  }
+  assert.equal(isRedrawnPage("/mcp"), true);
+  assert.equal(isCreamPage("/mcp"), false);
+  for (const pathname of ["/mcp/other", "/pricing-old", "/settingsx"]) assert.equal(isRedrawnPage(pathname), false, pathname);
 });
 check("the finished clip and its edit page are redrawn too, and only the edit page stands on cream", () => {
   for (const pathname of ["/clip/p1", "/clip/p1/edit"]) assert.equal(isRedrawnPage(pathname), true, pathname);
@@ -181,14 +194,25 @@ check("before the first paint: a redrawn page starts on its ground, and the edit
   };
   assert.deepEqual(marks("/clip/p1"), { "data-look-pending": "poster redrawn" });
   assert.deepEqual(marks("/clip/p1/edit?t=2"), { "data-look-pending": "poster redrawn cream" });
+  assert.deepEqual(marks("/mcp"), { "data-look-pending": "poster redrawn" });
+  assert.deepEqual(marks("/videos?projectId=p1"), { "data-look-pending": "poster redrawn cream" });
   for (const address of ["/video-editor?projectId=p1", "/video-editor?ui=v2&projectId=p1&detail=0"]) {
     assert.deepEqual(marks(address), { "data-look-pending": "poster", "data-editor-held": "" }, address);
   }
-  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/video-editor?projectId=p1&detail=1", "/videos?projectId=p1"]) {
+  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/video-editor?projectId=p1&detail=1", "/ai-studio?projectId=p1"]) {
     assert.deepEqual(marks(address), { "data-look-pending": "poster" }, address);
   }
   assert.deepEqual(marks("/video-editor?projectId=p1", {}), {}, "the old look holds nothing");
   assert.deepEqual(marks("/clip/p1", { [LOOK_AVAILABLE_KEY]: "1", [LOOK_PREFERENCE_KEY]: "classic" }), {});
+});
+
+console.log("the public pages' switch");
+check("STUDIO_NEW_HOME opens the new public pages on their own addresses, or for everyone, and nothing else does", () => {
+  for (const value of [undefined, "", "off", "team", "1", "ON", "public"]) {
+    withServer({ STUDIO_NEW_HOME: value }, () => assert.equal(newHomeState(), "off", `value ${value}`));
+  }
+  withServer({ STUDIO_NEW_HOME: " preview " }, () => assert.equal(newHomeState(), "preview"));
+  withServer({ STUDIO_NEW_HOME: "on" }, () => assert.equal(newHomeState(), "on"));
 });
 
 console.log("the editor's address");
