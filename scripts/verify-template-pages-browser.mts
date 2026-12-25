@@ -291,6 +291,12 @@ async function fits(page: Page, name: string, root = ".tp-view") {
       if (shown(node) && !node.closest(".tp-fil") && (left < -1 || right > innerWidth + 1)) wrong.push(`"${node.textContent}" leaves the window by ${Math.round(Math.max(-left, right - innerWidth))}`);
       if (shown(node) && (Math.round(width) < 44 || Math.round(height) < 44)) wrong.push(`"${node.textContent}" is ${Math.round(width)} x ${Math.round(height)}`);
     }
+    for (const slab of [...view.querySelectorAll<HTMLElement>(".pk-go, .pk-b2")].filter(shown)) {
+      const words = document.createRange();
+      words.selectNodeContents(slab.querySelector(":scope > span") ?? slab);
+      const over = words.getBoundingClientRect().width - slab.clientWidth;
+      if (over > -8) wrong.push(`the words of "${slab.textContent}" reach the edge of their button (${Math.round(over)})`);
+    }
     const light = (colour: string) => {
       const [r, g, b] = colour.match(/[\d.]+/g)!.map(Number).map((part) => part / 255).map((part) => part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4);
       return .2126 * r + .7152 * g + .0722 * b;
