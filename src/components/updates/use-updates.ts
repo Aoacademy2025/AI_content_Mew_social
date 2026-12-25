@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import type { StudioLook } from "@/lib/studio-look";
+import { currentStudioLook } from "@/lib/use-studio-look";
 
 export type UpdateCategory = "FEATURE" | "IMPROVEMENT" | "FIX" | "PATCH" | "KNOWN_ISSUE" | "IN_PROGRESS";
 
@@ -37,7 +39,7 @@ export function formatDate(value: string) {
 }
 
 /** The news of the product for both looks: asked for once, counted as read once they are shown. `onRead` comes after the server knows. */
-export function useUpdates(onRead?: (fresh: string[]) => void) {
+export function useUpdates(look: StudioLook, onRead?: () => void) {
   const [data, setData] = useState<UpdatesResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +51,8 @@ export function useUpdates(onRead?: (fresh: string[]) => void) {
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
+    // The page HTML is the old look's: for a person on the new one it is there for a moment and must not ask.
+    if (currentStudioLook() !== look) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -63,9 +67,8 @@ export function useUpdates(onRead?: (fresh: string[]) => void) {
         if (cancelled) return;
         setData(body);
         if (body.unreadCount > 0) {
-          const news = body.updates.filter((update) => update.unread).map((update) => update.id);
-          setFresh(new Set(news));
-          void fetch("/api/updates", { method: "PATCH", body: JSON.stringify({ all: true }) }).then(() => onRead?.(news)).catch(() => {});
+          setFresh(new Set(body.updates.filter((update) => update.unread).map((update) => update.id)));
+          void fetch("/api/updates", { method: "PATCH", body: JSON.stringify({ all: true }) }).then(() => onRead?.()).catch(() => {});
           setData({
             ...body,
             unreadCount: 0,

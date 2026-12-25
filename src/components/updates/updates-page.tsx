@@ -50,7 +50,7 @@ function Entry({ update, fresh }: { update: ProductUpdate; fresh: boolean }) {
 }
 
 export default function UpdatesPage() {
-  const { data, loading, error, filter, setFilter, query, setQuery, fresh, visibleUpdates, latestUpdate, again } = useUpdates(tellMenu);
+  const { data, loading, error, filter, setFilter, query, setQuery, fresh, visibleUpdates, latestUpdate, again } = useUpdates("poster", tellMenu);
   const view = useRef<HTMLDivElement>(null);
   const [touched, setTouched] = useState(false);
   const all = data?.updates ?? [];

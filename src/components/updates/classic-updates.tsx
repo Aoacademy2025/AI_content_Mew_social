@@ -79,7 +79,7 @@ function UpdateBadge({ category }: { category: UpdateCategory }) {
 
 /** The old look. Same markup as before the redesign. */
 export default function ClassicUpdates() {
-  const { data, loading, error, filter, setFilter, query, setQuery, visibleUpdates, latestUpdate } = useUpdates();
+  const { data, loading, error, filter, setFilter, query, setQuery, visibleUpdates, latestUpdate } = useUpdates("classic");
 
   return (
     <main className="min-h-screen bg-[#0a0d12] px-4 py-5 text-slate-100 sm:px-6 lg:px-8">
