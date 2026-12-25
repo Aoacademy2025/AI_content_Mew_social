@@ -160,6 +160,8 @@ type JobAnswer = {
   id: string; projectId?: string | null; contentPreflightId?: string | null; sceneRerollCapability?: SceneRerollCapability | null; type?: string | null; status: string; currentStep: string | null; progress: number;
   queuePosition?: number | null;
   errorMessage: string | null; errorCode?: string | null; errorProvider?: string | null; output?: ParsedVideoJobOutput | null; failedExportRecovery?: FailedEditorExportRecovery | null; mediaState?: ProjectMediaState | null;
+  /** Only on `?opening=1`: what an export that is still being made holds. */
+  runningExport?: FailedEditorExportRecovery | null;
   idempotencyKey?: string | null; idempotencyFingerprint?: string | null;
 };
 
@@ -818,8 +820,8 @@ export function useV2Job(p: V2Project, clip?: {
     poller.start();
   }, []);
 
-  const readJob = useCallback(async (jobId: string, signal: AbortSignal): Promise<JobAnswer | null> => {
-    const res = await authenticatedFetch(`/api/videos/jobs/${encodeURIComponent(jobId)}`, { signal });
+  const readJob = useCallback(async (jobId: string, signal: AbortSignal, opening = false): Promise<JobAnswer | null> => {
+    const res = await authenticatedFetch(`/api/videos/jobs/${encodeURIComponent(jobId)}${opening ? "?opening=1" : ""}`, { signal });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`video_job_poll_${res.status}`);
     return await res.json() as JobAnswer;
@@ -846,10 +848,12 @@ export function useV2Job(p: V2Project, clip?: {
     follow(openPollRef, async (signal) => {
       try {
         const [active, file] = await Promise.all([
-          activeJobId ? readJob(activeJobId, signal) : null, exportJobId ? readJob(exportJobId, signal) : null, draftRead,
+          activeJobId ? readJob(activeJobId, signal) : null, exportJobId ? readJob(exportJobId, signal, true) : null, draftRead,
         ]);
-        const snapshot = file?.output?.editSnapshot ?? file?.failedExportRecovery?.editSnapshot;
-        const madeFrom = file?.output?.sourceJobId ?? file?.failedExportRecovery?.sourceJobId ?? null;
+        // Ready, failed or still being made: the draft was cleared for it, so it holds the newest words.
+        const order = file?.failedExportRecovery ?? file?.runningExport;
+        const snapshot = file?.output?.editSnapshot ?? order?.editSnapshot;
+        const madeFrom = file?.output?.sourceJobId ?? order?.sourceJobId ?? null;
         const base = activeJobId || !madeFrom ? active : await readJob(madeFrom, signal);
         if (signal.aborted) return false;
         // Still made, or failed: the page of a clip that is not there yet shows it.

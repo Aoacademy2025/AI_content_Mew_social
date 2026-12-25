@@ -11,7 +11,9 @@ import { cancelVideoJobCore } from "@/lib/mcp/video-job-cancel-core";
 // GET /api/videos/jobs/[id] — Editor v2 background-render status poll (owner only).
 // Output is included only when done. A terminal failed/canceled Export may additionally
 // return a validated editor recovery projection, never its full private input payload.
-export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
+// `?opening=1` (a clip page that opens, never the poll) gives the same projection for an Export
+// that is still being made: after the press its words stand nowhere else.
+export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -67,6 +69,14 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
           select: { inputJson: true },
         }))?.inputJson)
       : null;
+    const runningExport = job.type === "export"
+      && (job.status === "queued" || job.status === "processing")
+      && new URL(req.url).searchParams.get("opening") === "1"
+      ? parseFailedEditorExportRecovery((await prisma.videoJob.findFirst({
+          where: { id: job.id, userId: user.id, type: "export" },
+          select: { inputJson: true },
+        }))?.inputJson)
+      : null;
     const projectVisualContext = parseProjectVisualContext(job.projectVisualContextJson);
     const mediaState = job.status === "done"
       ? await resolveProjectMediaState({
@@ -104,6 +114,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       queuePosition,
       ...(settlement ?? {}),
       ...(failedExportRecovery ? { failedExportRecovery } : {}),
+      ...(runningExport ? { runningExport } : {}),
       ...(job.status === "done" ? { output, mediaState } : {}),
     });
   } catch (err) {
