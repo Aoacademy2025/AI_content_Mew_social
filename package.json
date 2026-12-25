@@ -272,6 +272,8 @@
     "verify:template-pages-browser": "tsx scripts/verify-template-pages-browser.mts",
     "verify:styles-page-rules": "tsx scripts/verify-styles-page-rules.mts",
     "verify:styles-page-browser": "tsx scripts/verify-styles-page-browser.mts",
+    "verify:connect-server": "node --conditions=react-server --import tsx scripts/verify-connect-server.ts",
+    "verify:connect-browser": "tsx scripts/verify-connect-browser.mts",
     "verify:settings-page-facts": "tsx scripts/verify-settings-page-facts.ts",
     "verify:settings-page-browser": "tsx scripts/verify-settings-page-browser.mts",
     "verify:subtitle-draft-recovery": "tsx scripts/verify-subtitle-draft-recovery.ts",
