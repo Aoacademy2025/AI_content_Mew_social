@@ -141,7 +141,7 @@
   .cl .cl-head[data-two] { --tilt: -3deg; font-size: min(45px, 11.6vw); }
   .cl .cl-head[data-long] { --tilt: -2deg; margin-top: 21px; font-size: 8.8vw; }
   /* --rest: all that stands on the first screen besides the scene (measured, see useFirstScreen in clip-page.tsx) */
-  .cl-stage { --k: min(100vw / var(--sw), max(190px, 100cqh - var(--foot) - var(--rest, 300px)) / var(--sh)); order: 1; margin: 0 auto; }
+  .cl-stage { --k: min(100vw / var(--sw), max(181px, 100cqh - var(--foot) - var(--rest, 300px)) / var(--sh)); order: 1; margin: 0 auto; }
   /* no clip to play: he stands at the end of the page, behind the menu */
   .cl-wrap[data-bare] { min-height: calc(100cqh - var(--foot)); padding: 0; }
   .cl-wrap[data-bare] .cl-stage { order: 10; margin: auto auto -8px; }
