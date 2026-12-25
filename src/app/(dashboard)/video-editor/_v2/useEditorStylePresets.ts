@@ -41,12 +41,16 @@ export function useEditorStylePresets(input: {
    *  useV2Project = false เช่นระหว่าง recovery conflict) ก่อนจะ toast สำเร็จ — ค่าเดียวกับ
    *  p.canRunProjectOperation ที่ useV2Job ใช้เช็คก่อนยิง action อื่นทั้งหมด ไม่ระบุ = ถือว่าพร้อมเสมอ */
   canApplyLogo?: () => boolean;
+  /** False: the page shows no presets, so none are asked for. */
+  enabled?: boolean;
 }) {
+  const { enabled = true } = input;
   const [presets, setPresets] = useState<EditorStylePreset[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     void (async () => {
       try {
@@ -68,7 +72,7 @@ export function useEditorStylePresets(input: {
     return () => {
       try { controller.abort(); } catch {}
     };
-  }, []);
+  }, [enabled]);
 
   const subtitle = useMemo(
     () => presets.filter((preset): preset is SubtitleEditorStylePreset => preset.kind === "subtitle"),

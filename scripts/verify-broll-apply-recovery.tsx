@@ -122,7 +122,7 @@ async function main() {
         if (url === "/api/videos/jobs/apply-job") {
           polls++;
           window.__polls = polls;
-          const pendingKey = JSON.parse(localStorage.getItem("editor-v2-broll-apply:account-a:project-a") ?? "{}").idempotencyKey;
+          const pendingKey = JSON.parse(localStorage.getItem("editor-v2-broll-apply:account-a:project-a") ?? "{}").idempotencyKey ?? window.__postKeys.at(-1);
           if (window.__pollHttpError) return new Response("{}", { status: 401 });
           if (window.__terminalStatus) return new Response(JSON.stringify({ id: "apply-job", idempotencyKey: pendingKey,
             projectId: "project-a", status: window.__terminalStatus, errorMessage: "synthetic terminal failure" }), { status: 200 });

@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
-import { normalizeWebPendingEdit, type WebPendingEdit } from "./pending-edit-view";
+import {
+  draftPictures, normalizeAgentChanges, normalizeWebPendingEdit, savedPictures, withSavedPictures, NO_PICTURES,
+  type WebPendingEdit,
+} from "./pending-edit-view";
 import {
   createSubtitleSaveQueue,
   subtitleSaveBody,
@@ -36,6 +39,8 @@ export function usePendingEditDraft(
   reloadPendingEdit: () => Promise<WebPendingEdit | null>;
   subtitleSave: SubtitleSaveQueue | null;
   subtitleSaveStatus: SubtitleSaveStatus;
+  /** Nothing is saved at all, and the status says nothing of it: this browser's own copy is all there is. */
+  subtitleSaveOff: boolean;
 } {
   const [pendingEdit, setPendingEdit] = useState<WebPendingEdit | null>(null);
   const [failedReads, setFailedReads] = useState(0);
@@ -102,7 +107,7 @@ export function usePendingEditDraft(
   }, [failedReads, reloadPendingEdit]);
 
   // Kept with its queue: the status of another project's queue reads as idle.
-  const [saveState, setSaveState] = useState<{ queue: SubtitleSaveQueue; status: SubtitleSaveStatus } | null>(null);
+  const [saveState, setSaveState] = useState<{ queue: SubtitleSaveQueue; status: SubtitleSaveStatus; off: boolean } | null>(null);
   const subtitleSave = useMemo<SubtitleSaveQueue | null>(() => {
     if (!projectId) return null;
     // eslint-disable-next-line react-hooks/refs -- these run after a request, never while rendering
@@ -116,8 +121,8 @@ export function usePendingEditDraft(
         });
         return { status: res.status, body: await res.json().catch(() => null) };
       },
-      onStatus: (status) => setSaveState({ queue, status }),
-      onSaved: ({ baseJobId, state, originalCaptions }, { revision, webOnly }) => {
+      onStatus: (status, off) => setSaveState({ queue, status, off }),
+      onSaved: ({ baseJobId, state, originalCaptions }, { revision, webOnly, ...answer }, sent) => {
         // A read that started before this save must not bring the older draft back.
         requestRef.current += 1;
         // A `webOnly` answer is the whole draft. Otherwise a read that failed is still owed.
@@ -131,12 +136,23 @@ export function usePendingEditDraft(
           originalCaptions,
         };
         setPendingEdit((current) => {
+          const known = current && (current.baseJobId ?? baseJobId) === baseJobId ? current.draft : null;
+          const pictures = (draft: typeof known) => sent && withSavedPictures(
+            draft, savedPictures(draftPictures(draft), state.pictures ?? NO_PICTURES, sent, webOnly), sent,
+          );
           if (webOnly) {
-            const draft = { ...saved, webOnly, windowEdits: [], windowMedia: [], requiredWindows: [] };
-            return { revision, baseJobId, draft };
+            // Pictures that were not in the save are still in the draft.
+            const own = known?.webOnly ? known : null;
+            const { windowEdits = [], windowMedia = [], requiredWindows = [] } = own ?? {};
+            return { revision, baseJobId, draft: { ...saved, webOnly, windowEdits, windowMedia, requiredWindows, ...pictures(own) } };
           }
           // Over an agent's draft the save replaced these fields and nothing else.
-          return current && { revision, baseJobId, draft: { ...current.draft, ...saved } };
+          return current && {
+            revision, baseJobId, draft: {
+              ...current.draft, ...saved, ...pictures(current.draft),
+              ...("agentChanges" in answer ? { agentChanges: normalizeAgentChanges(answer.agentChanges) ?? undefined } : {}),
+            },
+          };
         });
       },
       // No editor on screen took it over: load the newer version for the next one that opens.
@@ -166,6 +182,6 @@ export function usePendingEditDraft(
     return () => clearTimeout(timer);
   }, [pendingEdit, reloadPendingEdit]);
 
-  const subtitleSaveStatus = saveState?.queue === subtitleSave ? saveState?.status ?? "idle" : "idle";
-  return { pendingEdit, pendingEditUnread: failedReads > 0, reloadPendingEdit, subtitleSave, subtitleSaveStatus };
+  const { status: subtitleSaveStatus = "idle", off: subtitleSaveOff = false } = (saveState?.queue === subtitleSave && saveState) || {};
+  return { pendingEdit, pendingEditUnread: failedReads > 0, reloadPendingEdit, subtitleSave, subtitleSaveStatus, subtitleSaveOff };
 }
