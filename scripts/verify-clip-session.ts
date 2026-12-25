@@ -47,7 +47,8 @@ type Seed = {
   projects: Record<string, Project>;
   jobs: Record<string, Job>;
   /** The export comes back failed. */
-  failExports?: boolean;
+  /** A string: what the machine says about it. */
+  failExports?: boolean | string;
   /** Saves of the subtitles fail for as long as this stands. "no net": they do not get there. "pictures": only those
    *  with pictures in them, as if the server broke on one. "answers": they arrive, but nobody hears of it.
    *  "off": saving is switched off. */
@@ -1126,6 +1127,26 @@ const CLIP_PAGE: ClipPageCheck[] = [
     },
   },
   {
+    name: "Thai words with a cause out of the machine behind them: no refusal and no failed file says them",
+    seed: plainSeed({
+      failExports: "เรนเดอร์วิดีโอไม่สำเร็จ (render_unknown): ffmpeg exited with code 1",
+      renders: { status: "failed", errorMessage: "ใส่ภาพไม่สำเร็จ: Applied Scene Reroll no longer matches its generation job" },
+      meets: [{ status: 500, body: { error: "internal_error", message: "ทำไม่สำเร็จ (P2002): Unique constraint failed" } }],
+    }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.press();
+      await clip.wait(1_000);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.latestFile?.message]), ["failed", null]);
+      await newPicture(clip);
+      await clip.press();
+      await clip.wait(MADE);
+      assert.deepEqual(await clip.answers(), [refused("failed"), ok("export-1"), refused("pictures_failed")]);
+    },
+  },
+  {
     name: "a file that was used again, change a word, press again",
     seed: plainSeed(),
     async run(clip) {
@@ -1889,6 +1910,93 @@ const CLIP_PAGE: ClipPageCheck[] = [
     },
   },
   {
+    name: "a picture comes while others go in: not now, and it is there, saved and in the next file when it is given again",
+    savePictures: true,
+    seed: savingSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.equal(await clip.pick(1, "new"), true);
+      await clip.wait(3_000);
+      await clip.on((s) => s.setThenMakeFile(true));
+      await clip.press();
+      await clip.wait(3_000);
+      assert.equal(await clip.pick(0, "late"), false);
+      await clip.wait(3_000);
+      const during = await clip.sees();
+      assert.deepEqual([during.pictures, during.waits, (await clip.stored())!.pictures], [["one.mp4", "new.mp4"], [false, true], { 1: "new.mp4" }]);
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual([await clip.answers(), (await clip.sees()).pictures], [[ok("export-1")], ["one.mp4", "new.mp4"]], "the file is made without it");
+      const before = await clip.on((s) => s.changes);
+      assert.equal(await clip.pick(0, "late"), true);
+      await clip.wait(3_000);
+      const after = await clip.sees();
+      assert.deepEqual([after.pictures, after.waits, after.save, (await clip.stored())!.pictures, await clip.on((s) => s.changes)],
+        [["late.mp4", "new.mp4"], [true, false], "saved", { 0: "late.mp4" }, before + 1]);
+      await clip.press();
+      await clip.wait(MADE + 6_000);
+      assert.deepEqual([(await clip.answers())[1], (await clip.sees()).pictures, (await clip.sees()).waits], [ok("export-2"), ["late.mp4", "new.mp4"], [false, false]]);
+      const [, last] = await clip.orders("broll-rerender");
+      assert.deepEqual((last!.windowEdits as Json[]).map(({ index, src }) => [index, src]), [[0, "/api/stocks/late.mp4"]]);
+    },
+  },
+  {
+    name: "a picture comes after a reload while others go in: not now, and it is there and saved when it is given again",
+    savePictures: true,
+    seed: savingSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "new");
+      await clip.wait(3_000);
+      await clip.press();
+      await clip.wait(3_000);
+      await clip.reload();
+      assert.equal(await clip.pick(0, "late"), false, "it is being read");
+      await clip.wait(4_000);
+      assert.deepEqual([await clip.on((s) => [s.status, s.puttingPicturesIn]), await clip.pick(0, "late")], [["ready", true], false]);
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.wait(MADE);
+      assert.equal(await clip.pick(0, "late"), true);
+      await clip.wait(3_000);
+      const now = await clip.sees();
+      assert.deepEqual([await clip.on((s) => s.baseJobId), now.pictures, now.save, (await clip.stored())!.pictures], ["preview-2", ["late.mp4", "new.mp4"], "saved", { 0: "late.mp4" }]);
+    },
+  },
+  {
+    name: "a picture comes in the moment of a press: that file is made without it, and it counts as a change after it",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      const late = `s.setPicture(1, { kind: "stock", src: "/api/stocks/late.mp4", keyword: "pour over", clipDuration: 9 })`;
+      const taken = await clip.page.evaluate(`(() => {
+        const s = window.__clip.session;
+        s.exportNow({ picturesConfirmed: true }).then((answer) => window.__clip.answers.push(answer));
+        return ${late};
+      })()`);
+      assert.equal(taken, false);
+      await clip.wait(MADE);
+      assert.deepEqual([await clip.answers(), await clip.orders("broll-rerender"), (await clip.sees()).pictures], [[ok("export-1")], [], ["one.mp4", "two.mp4"]]);
+      const before = await clip.on((s) => s.changes);
+      assert.equal(await clip.pick(1, "late"), true);
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.sees()).pictures, (await clip.sees()).save, await clip.on((s) => s.changes)], [["one.mp4", "late.mp4"], "saved", before + 1]);
+    },
+  },
+  {
+    name: "two pictures come in the same moment: the second one is given again, and none is lost",
+    savePictures: true,
+    seed: savingSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [0, 1].map((index) => s.setPicture(index, { kind: "stock", src: `/api/stocks/new-${index}.mp4`, keyword: "pour over", clipDuration: 9 }))), [true, false]);
+      await clip.wait(100);
+      assert.deepEqual([await clip.pick(1, "new-1"), await clip.pick(7, "nowhere")], [true, false], "there is no window 7");
+      await clip.wait(3_000);
+      assert.deepEqual([(await clip.sees()).pictures, (await clip.sees()).save, (await clip.stored())!.pictures], [["new-0.mp4", "new-1.mp4"], "saved", { 0: "new-0.mp4", 1: "new-1.mp4" }]);
+    },
+  },
+  {
     // No picture can be changed meanwhile, everything else can.
     name: "words and a headline are changed while the pictures go in",
     savePictures: true,
@@ -2403,7 +2511,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
       await clip.wait(4_000);
       const first = (s: ClipSessionFromHook) => s.windows.map((w) => w.first);
       assert.deepEqual(await clip.on(first), [{ state: "gone" }, { state: "there", picture: { src: "/api/renders/two.mp4", still: false } }]);
-      await clip.on((s) => { s.setPicture(0, { kind: "original" }); });
+      assert.equal(await clip.on((s) => s.setPicture(0, { kind: "original" })), true, "it is not worth giving again");
       await clip.wait(100);
       assert.deepEqual(await clip.on((s) => [s.windows[0]!.picture?.src, s.windows[0]!.edit, s.changes]), ["/api/stocks/new-0.mp4", null, 0], "there is nothing to go back to");
       await clip.on((s) => { s.setPicture(1, { kind: "original" }); });
@@ -2547,7 +2655,7 @@ function pretend(seed: Seed, firstStep: string) {
     if (asked.mode === "export") {
       const snapshot = snapshotOf(asked);
       if (server.failExports) {
-        Object.assign(job, { status: "failed", errorMessage: "เบิร์นซับไม่สำเร็จ", failedExportRecovery: { sourceJobId: source.id, editSnapshot: snapshot } });
+        Object.assign(job, { status: "failed", errorMessage: typeof server.failExports === "string" ? server.failExports : "เบิร์นซับไม่สำเร็จ", failedExportRecovery: { sourceJobId: source.id, editSnapshot: snapshot } });
         open.status = "post";
         return;
       }

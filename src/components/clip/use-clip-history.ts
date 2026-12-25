@@ -103,9 +103,10 @@ export function useClipHistory(session: ClipSession): ClipHistory & {
         const { session: now } = visit.current;
         const window = now.windows.find(({ index }) => index === windowIndex);
         const there = choice.kind === "original" ? window?.first.state === "shown" : window?.edit?.src === choice.src;
-        if (there) return;
-        if (window && !now.puttingPicturesIn) remember({ kind: "picture", before: { index: windowIndex, edit: window.edit } });
-        now.setPicture(windowIndex, choice);
+        if (there) return true;
+        const taken = now.setPicture(windowIndex, choice);
+        if (taken && window) remember({ kind: "picture", before: { index: windowIndex, edit: window.edit } });
+        return taken;
       },
       moveJoint(leftIndex, targetMs) {
         const { session: now } = visit.current;

@@ -169,7 +169,8 @@ export type PicturePickerProps = {
   window: ClipWindow;
   search: ClipSession["pictureSearch"];
   rights: Pick<ClipRights, "ownFile" | "aiPicture">;
-  onChange: (choice: PictureChoice) => void;
+  /** False: not now. It is given again when the clip can take it (`useGivePictures`). */
+  onChange: (choice: PictureChoice) => boolean;
   /** After an AI picture was made: what the answer says is left. */
   onAiPictureLeft: (left: Pick<AiPictureRight, "balance" | "allowanceLeft">) => void;
   onClose: () => void;

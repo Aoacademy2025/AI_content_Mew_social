@@ -13,7 +13,7 @@ import { type Answer, type Answerer, CLIP_SIZES, everySize, land, openHarness, t
 import type { ClipSampleName } from "./fixtures/clip-session";
 
 declare global {
-  interface Window { __picks: PictureChoice[]; __left: unknown[] }
+  interface Window { __picks: PictureChoice[]; __left: unknown[]; /** So often the clip said "not now". */ __refused: number }
 }
 
 const [COMPUTER, , PHONE] = CLIP_SIZES;
@@ -30,8 +30,9 @@ const WORDS = {
 
 /** The third row, open, and the place under it, in the sizes of the edit page. A chosen picture is put into the row. */
 const VIEW = `
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PicturePicker } from "./src/components/clip/picture-picker";
+import { useGivePictures } from "./src/components/clip/use-row-picture";
 const CSS = \`
 .st { --ed-u: min(100vw / 1440, max(100vh - 64px, 544px) / 836); --pk-u: var(--ed-u); --r: calc(10 * var(--ed-u)); box-sizing: border-box; min-height: 100vh; padding: calc(12 * var(--r)) 0 0 calc(38.1 * var(--r)); background: var(--pk-paper); font-weight: 500; font-size: max(16px, 1.6 * var(--r)); line-height: 1.45; }
 .st-col { width: calc(100vw - 62.9 * var(--r)); overflow: hidden auto; }
@@ -51,11 +52,15 @@ const CSS = \`
 }\`;
 window.__picks ??= [];
 window.__left ??= [];
+window.__refused ??= 0;
 const put = (item, choice) => choice.kind === "original"
   ? { ...item, picture: item.first.picture ?? item.picture, edit: null, first: { state: "shown" } }
   : { ...item, picture: { src: choice.src, still: choice.src.endsWith(".jpg") }, edit: choice, first: item.first.state === "shown" ? { state: "there", picture: item.picture } : item.first };
-/** It holds what was chosen, as the clip does: also while the picker is closed. */
+/** It holds what was chosen, as the clip does: also while the picker is closed. \`busy\`: it can take no picture now. */
 const Page = ({ session, props }) => {
+  useGivePictures();
+  const busy = useRef(false);
+  busy.current = props.busy === true;
   const at = props.at ?? 2;
   const [open, setOpen] = useState(props.open ?? true);
   const [chosen, setChosen] = useState({});
@@ -73,7 +78,12 @@ const Page = ({ session, props }) => {
         {open && <div className="st-alt"><PicturePicker
           key={span.index} accountId={props.nobody ? null : session.accountId} projectId={session.projectId} baseJobId={session.baseJobId}
           row={row} window={span} search={session.pictureSearch} rights={{ ...session.rights, aiPicture: right }}
-          onChange={(choice) => { window.__picks.push(choice); setChosen((before) => ({ ...before, [at]: [...before[at] ?? [], choice] })); }}
+          onChange={(choice) => {
+            if (busy.current) { window.__refused += 1; return false; }
+            window.__picks.push(choice);
+            setChosen((before) => ({ ...before, [at]: [...before[at] ?? [], choice] }));
+            return true;
+          }}
           onAiPictureLeft={(left) => { window.__left.push(left); setRight((before) => before && { ...before, ...left }); }}
           onClose={() => { setOpen(false); document.querySelector("[data-swap]").focus(); }}
         /></div>}
@@ -516,6 +526,57 @@ harness.check("what the server says about a file", async () => {
   await close();
 });
 
+harness.check("the clip can take no picture now: a chosen one, the first one and a file wait, and land once when it can", async () => {
+  const { page, pictures, press, give, says: sees, silent, change, picks, picked, asked, tiles, now, close } = await open("ready");
+  await pictures();
+  const { keyword } = (await now()).session.rows[2];
+  /** From now on. `refused`: it has come, and the clip did not take it. */
+  const cannot = async () => { await change({ props: { busy: true } }); await page.evaluate(() => { window.__refused = 0; }); };
+  const refused = () => page.waitForFunction(() => window.__refused > 0);
+  const waits = async (label: string) => {
+    await refused();
+    await page.waitForSelector(`[aria-label='${label}'][aria-busy=true] .pic-dot`);
+  };
+  await cannot();
+  await press("stock tips");
+  await waits("stock tips");
+  // One at a time, as for everything that is under way.
+  await press("stock news");
+  await land(page);
+  assert.deepEqual([await picks(), asked("select").length, (await tiles()).filter((name) => name.startsWith("✓"))], [[], 1, [`✓ ${WORDS.first}`]]);
+  await change({ props: {} });
+  const stock = { kind: "stock", src: film("tips"), keyword, clipDuration: 6.9 };
+  assert.deepEqual(await picked(1), [stock]);
+  await page.waitForSelector("[aria-label='stock tips'][aria-checked=true]:not([aria-busy])");
+
+  await cannot();
+  await press(WORDS.first);
+  await waits(WORDS.first);
+  assert.equal((await picks()).length, 1);
+  await change({ props: {} });
+  assert.deepEqual((await picked(2))[1], { kind: "original" });
+
+  // Fetched already: it is not asked for again.
+  await cannot();
+  await press("stock tips");
+  await waits("stock tips");
+  await change({ props: {} });
+  assert.deepEqual([(await picked(3))[2], asked("select").length], [stock, 1]);
+
+  await cannot();
+  await give(FILES.photo);
+  await sees(WORDS.sending);
+  await refused();
+  await sees(WORDS.sending);
+  assert.equal((await picks()).length, 3);
+  await change({ props: {} });
+  assert.deepEqual((await picked(4))[3], { kind: "upload", src: "/create/tips/small.jpg", clipDuration: 5, stillImage: true });
+  await silent(WORDS.sending);
+  await land(page);
+  assert.deepEqual([(await picks()).length, asked("upload").length], [4, 1]);
+  await close();
+});
+
 // ── The AI picture: asked first, paid once ─────────────────────────────────
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -617,7 +678,8 @@ harness.check("AI: loaded again before the answer came: nothing is sent by itsel
   await page.waitForFunction(() => Object.keys(localStorage).some((key) => key.startsWith("clip-ai-picture:")));
   while (!server.orders.length) await land(page);
   await reload();
-  // Its two credits were the last ones, and the clip has another file under it by now.
+  // Its two credits were the last ones, and the clip has another file under it by now (what the real server makes of
+  // that order: verify-clip-edit-flow.mts).
   await change({ session: { baseJobId: "newer-base-job" } });
   await sees(WORDS.lost);
   assert.equal(server.orders.length, 1);
@@ -716,6 +778,51 @@ harness.check("AI: the page was left: the picture stays an open order and is the
   await press(WORDS.again);
   await noQuestion();
   await picked(1);
+  paidOnce(server, 2);
+  await close();
+});
+harness.check("AI: made while the clip can take no picture: its order is open until it is in the clip, and it lands once", async () => {
+  for (const closed of [false, true]) {
+    const server = studio();
+    const { page, pictures, order1, press, says: sees, change, picks, picked, left, order, silent, close } = await open("ready", server, { props: { busy: true } });
+    await pictures();
+    await order1();
+    // What is left is told at once: it was paid.
+    await page.waitForFunction(() => window.__left.length === 1 && window.__refused > 0);
+    await sees(WORDS.making);
+    if (closed) {
+      await press("เปลี่ยนภาพ");
+      await page.waitForFunction(() => !document.querySelector(".pic"));
+    } else {
+      await press(WORDS.making);
+      await press("stock tips");
+    }
+    await land(page);
+    assert.deepEqual([await picks(), (await order()).length, server.orders.length], [[], 1, 1], "not in the clip, and not lost");
+    await change({ props: { busy: false } });
+    assert.deepEqual(await picked(1), [{ kind: "ai", src: film(TILES[5]), clipDuration: 5, imageJobId: "image-1" }]);
+    await silent(WORDS.making);
+    await change({ props: { busy: false } });
+    await land(page);
+    assert.deepEqual([(await picks()).length, await order(), (await left()).length], [1, [], 1]);
+    paidOnce(server, 1);
+    await close();
+  }
+});
+harness.check("AI: loaded again while it waits for the clip: the order brings the same picture", async () => {
+  const server = studio();
+  const { page, pictures, order1, says: sees, reload, press, noQuestion, picked, order, close } = await open("ready", server, { props: { busy: true } });
+  await pictures();
+  await order1();
+  await page.waitForFunction(() => window.__refused > 0);
+  assert.equal((await order()).length, 1);
+  await page.evaluateOnNewDocument(() => { (window as unknown as { __given: { over: { props: object } } }).__given.over.props = {}; });
+  await reload();
+  await sees(WORDS.lost);
+  await press(WORDS.again);
+  await noQuestion();
+  assert.deepEqual(await picked(1), [{ kind: "ai", src: film(TILES[5]), clipDuration: 5, imageJobId: "image-1" }]);
+  assert.deepEqual(await order(), []);
   paidOnce(server, 2);
   await close();
 });

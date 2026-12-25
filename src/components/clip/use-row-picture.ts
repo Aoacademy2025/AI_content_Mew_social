@@ -6,9 +6,10 @@
  * An AI picture spends credits, so its request has an id that is written down before the server is asked and stays until
  * there is an answer. A second press, a reload or a lost answer sends the same id again, and the server gives the
  * picture it was paid for instead of a second one. What is under way belongs to the row and not to the picker: closed and
- * opened again it is still there, and a picture that comes later goes into its row.
+ * opened again it is still there, and a picture that comes later goes into its row. When the clip cannot take it at that
+ * moment, because others are being put in, it stays under way until it can. Only a picture that is in the clip ends its order.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { AiPictureRight, PictureChoice } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import { seedSearchKeyword } from "@/lib/broll-window-ux";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
@@ -23,6 +24,8 @@ export type Trouble = {
   /** A bigger plan has it. */
   plans?: true;
 };
+/** The first picture of the clip among the others. */
+export const FIRST = "first";
 export type Work = { kind: "stock"; id: string } | { kind: "file" } | { kind: "ai" };
 type Left = Pick<AiPictureRight, "balance" | "allowanceLeft">;
 
@@ -108,6 +111,8 @@ function writeOrder(row: string, videoJobId: string): Order {
 type Under = {
   /** One at a time: a second press does nothing more. */
   work: Work | null;
+  /** It is there, and the clip could not take it yet. `work` stands until it has. */
+  made: PictureChoice | null;
   trouble: Trouble | null;
   /** The server did not make the AI picture: there is not enough left. */
   stop: AiPictureStop | null;
@@ -116,20 +121,26 @@ type Under = {
 type Taker = {
   /** The page of this clip is still open, with or without the picker. */
   isThere: () => boolean;
-  take: (choice: PictureChoice, left?: Left) => void;
+  /** False: not now. */
+  take: (choice: PictureChoice) => boolean;
+  tellLeft: (left: Left) => void;
 };
-const NOTHING: Under = { work: null, trouble: null, stop: null };
-const under = new Map<string, Under>();
+const NOTHING: Under = { work: null, made: null, trouble: null, stop: null };
+/** Another map with every change. */
+let under: ReadonlyMap<string, Under> = new Map();
 const takers = new Map<string, Taker>();
 const listeners = new Set<() => void>();
 /** The file a stock picture became for a row: it is not fetched twice, and is marked again when the picker opens. */
 const fetched = new Map<string, { src: string; clipDuration: number }>();
 const fetchedKey = (row: string, id: string) => `${row} ${id}`;
+const clipKey = (accountId: string | null, projectId: string) => `${accountId ?? ""}:${projectId}:`;
 
 function put(row: string, now: Partial<Under>) {
   const next = { ...NOTHING, ...now };
-  if (next.work || next.trouble || next.stop) under.set(row, next);
-  else under.delete(row);
+  const all = new Map(under);
+  if (next.work || next.trouble || next.stop) all.set(row, next);
+  else all.delete(row);
+  under = all;
   listeners.forEach((tell) => tell());
 }
 const subscribe = (listener: () => void) => {
@@ -142,15 +153,25 @@ function begin(row: string, work: Work, job: () => Promise<Partial<Under>>) {
   put(row, { work });
   void job().then((end) => put(row, end));
 }
-/** Gives the picture to the page. False: the page is gone. */
-function hand(row: string, choice: PictureChoice, left?: Left): boolean {
+/** Gives the picture that `work` brought to the page. What is under way after that. */
+function hand(row: string, work: Work, made: PictureChoice): Partial<Under> {
   const taker = takers.get(row);
   if (!taker?.isThere()) {
+    // The page is gone: an order stays open, and brings the same picture when somebody comes back for it.
     takers.delete(row);
-    return false;
+    return NOTHING;
   }
-  taker.take(choice, left);
-  return true;
+  if (!taker.take(made)) return { work, made };
+  if (made.kind === "ai") endOrder(row);
+  return NOTHING;
+}
+/** Pictures that wait for the clip are given once more. */
+function giveAgain() {
+  for (const [row, { work, made }] of under) {
+    if (!work || !made) continue;
+    const now = hand(row, work, made);
+    if (!now.made) put(row, now);
+  }
 }
 
 const chooseStock = (row: string, picture: StockPicture, keyword: string) => begin(row, { kind: "stock", id: picture.id }, async () => {
@@ -158,8 +179,7 @@ const chooseStock = (row: string, picture: StockPicture, keyword: string) => beg
   if (status === 200 && typeof body?.src === "string") {
     const file = { src: body.src, clipDuration: seconds(body.clipDuration, 0) };
     fetched.set(fetchedKey(row, picture.id), file);
-    hand(row, { kind: "stock", keyword, ...file });
-    return NOTHING;
+    return hand(row, { kind: "stock", id: picture.id }, { kind: "stock", keyword, ...file });
   }
   if (body?.error === "rate_limited") return { trouble: { words: CHANGED_OFTEN } };
   return { trouble: { words: customerApiErrorMessage(body, NO_ANSWER), again: () => chooseStock(row, picture, keyword) } };
@@ -173,8 +193,7 @@ const sendFile = (row: string, file: File) => begin(row, { kind: "file" }, async
   form.append("file", file);
   const { status, body } = await ask("upload", form);
   if (status === 200 && typeof body?.src === "string") {
-    hand(row, { kind: "upload", src: body.src, clipDuration: seconds(body.clipDuration, 0), stillImage: body.stillImage === true });
-    return NOTHING;
+    return hand(row, { kind: "file" }, { kind: "upload", src: body.src, clipDuration: seconds(body.clipDuration, 0), stillImage: body.stillImage === true });
   }
   if (body?.error === "plan_required") return { trouble: FILE_IN_PLAN };
   if (status === 413) return { trouble: { words: TOO_BIG } };
@@ -188,13 +207,10 @@ const makePicture = (row: string, wanted: Wanted) => begin(row, { kind: "ai" }, 
   const { status, body } = await ask("generate", { requestId, videoJobId, sceneIndex: wanted.windowIndex, durationSec: wanted.durationSec });
 
   if (status === 200 && typeof body?.src === "string" && typeof body.imageJobId === "string") {
-    // The page is gone: the order stays open, and brings the same picture when somebody comes back for it.
     const { src, imageJobId } = body;
-    const given = hand(row, { kind: "ai", src, imageJobId, clipDuration: seconds(body.clipDuration, wanted.durationSec) }, {
-      balance: amount(body.balanceAfter), allowanceLeft: amount(body.allowanceRemaining),
-    });
-    if (given) endOrder(row);
-    return NOTHING;
+    const taker = takers.get(row);
+    if (taker?.isThere()) taker.tellLeft({ balance: amount(body.balanceAfter), allowanceLeft: amount(body.allowanceRemaining) });
+    return hand(row, { kind: "ai" }, { kind: "ai", src, imageJobId, clipDuration: seconds(body.clipDuration, wanted.durationSec) });
   }
   // Only a plain no of the studio ends an order. Signed out it does not look at the order at all, and an accident on its
   // side (it says no itself only with 503) may have come after the picture was paid for.
@@ -208,6 +224,26 @@ const makePicture = (row: string, wanted: Wanted) => begin(row, { kind: "ai" }, 
   return { trouble: { words } };
 });
 
+// ── For the page ───────────────────────────────────────────────────────────
+
+/** Where the clip is changed, after its session: whenever the page is drawn again, the clip may be able to take what waits. */
+export function useGivePictures() {
+  useEffect(giveAgain);
+}
+
+/** A picture that is on its way for a window. `waits`: it is there, and the clip has not taken it yet. */
+export type PictureUnderWay = { kind: Work["kind"]; waits: boolean };
+
+/** By `ClipWindow.index`. */
+export function usePicturesUnderWay(accountId: string | null, projectId: string): ReadonlyMap<number, PictureUnderWay> {
+  const all = useSyncExternalStore(subscribe, () => under, () => under);
+  return useMemo(() => {
+    const clip = clipKey(accountId, projectId);
+    return new Map([...all].flatMap(([row, { work, made }]) =>
+      work && row.startsWith(clip) ? [[Number(row.slice(clip.length)), { kind: work.kind, waits: made !== null }] as const] : []));
+  }, [all, accountId, projectId]);
+}
+
 // ── The search ─────────────────────────────────────────────────────────────
 
 type Found = { words: string; pictures: StockPicture[] | null; trouble: Trouble | null };
@@ -220,7 +256,7 @@ const searchWords = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 
 /** `panel`: the picker on the page. */
 export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLElement | null>) {
   const { accountId, projectId, baseJobId, row, window: span } = props;
-  const key = `${accountId ?? ""}:${projectId}:${span.index}`;
+  const key = `${clipKey(accountId, projectId)}${span.index}`;
   const latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; });
   const { work, trouble, stop } = useSyncExternalStore(subscribe, () => under.get(key) ?? NOTHING);
@@ -234,10 +270,8 @@ export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLEl
     const { pathname } = window.location;
     takers.set(key, {
       isThere: () => page?.isConnected === true && window.location.pathname === pathname,
-      take: (choice, left) => {
-        latest.current.onChange(choice);
-        if (left) latest.current.onAiPictureLeft(left);
-      },
+      take: (choice) => latest.current.onChange(choice),
+      tellLeft: (left) => latest.current.onAiPictureLeft(left),
     });
     // An order without an answer: the page was loaded again, or left, before it came.
     if (accountId && !under.has(key) && openOrder(key)) put(key, { trouble: { words: NO_ANSWER, again: () => makePicture(key, order.current) } });
@@ -290,14 +324,10 @@ export function useRowPicture(props: PicturePickerProps, panel: RefObject<HTMLEl
     choose: (picture: StockPicture) => {
       const file = fetched.get(fetchedKey(key, picture.id));
       if (!file) return chooseStock(key, picture, found.words);
-      if (work) return;
-      put(key, NOTHING);
-      hand(key, { kind: "stock", keyword: found.words, ...file });
+      if (!work) put(key, hand(key, { kind: "stock", id: picture.id }, { kind: "stock", keyword: found.words, ...file }));
     },
     original: () => {
-      if (work) return;
-      put(key, NOTHING);
-      hand(key, { kind: "original" });
+      if (!work) put(key, hand(key, { kind: "stock", id: FIRST }, { kind: "original" }));
     },
     ownFile: (file: File) => sendFile(key, file),
     noOwnFile: () => { if (!work) put(key, { trouble: FILE_IN_PLAN }); },

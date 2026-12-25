@@ -144,7 +144,7 @@ export function sampleSession(over: Partial<ClipSession> = {}, lines: Line[] = u
     setWords: nothing,
     cardLen: "sentence",
     tailHoldMs: 0,
-    setPicture: nothing,
+    setPicture: () => true,
     setWindowEdits: nothing,
     moveJoint: () => null,
 
@@ -211,7 +211,7 @@ export const sampleFile = (state: ClipFile["state"], over: Partial<ClipFile> = {
 /** The steps of a visit in which nothing was changed. */
 export const sampleHistory = (over: Partial<ClipHistory> = {}): ClipHistory => ({
   edits: {
-    setRowText: nothing, setPicture: nothing, moveJoint: () => null, setLook: nothing, setHeadline: nothing,
+    setRowText: nothing, setPicture: () => true, moveJoint: () => null, setLook: nothing, setHeadline: nothing,
     setLogo: nothing, uploadLogo: async () => true, setMusic: nothing,
   },
   canUndo: false,

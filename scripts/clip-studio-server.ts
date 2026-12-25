@@ -129,10 +129,13 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   const burns = new Map<string, Json[]>();
   /** Whose jobs the worker does not take now. */
   const resting = new Set<string>();
+  /** Whose films cannot be made now, and what the machine says about it. */
+  const broken = new Map<string, string>();
   async function runJob(id: string, userId: string, projectId: string) {
     const caller = {
       async post(path: string, body: Json) {
         if (path === "/api/videos/render") {
+          if (broken.has(userId)) throw new Error(broken.get(userId));
           const videoUrl = newRender(`out-${made += 1}.mp4`);
           const burn = body.subtitleOverlayConfig as Json | undefined;
           if (burn) burns.set(projectId, [...burns.get(projectId) ?? [], structuredClone(burn)]);
@@ -201,6 +204,15 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
         contentDomain: "test", suggestedVisualFormatId: "simple-editorial-story", suggestedTreatmentJson: "{}",
       },
     });
+    // One beat a picture, as the analysis of a real clip leaves them: no AI picture is offered or put in without.
+    for (const { sourceIndex: sequence, keyword } of windows) {
+      await prisma.projectVisualBeat.create({
+        data: {
+          userId, projectId: project.id, preflightId: preflight.id, beatKey: `beat-${sequence}`, sequence, sourceExcerptHash: `${sequence}`,
+          beatJson: JSON.stringify({ subject: keyword, action: "resting", setting: "home", emotion: "calm", emphasis: keyword }),
+        },
+      });
+    }
     const root = await prisma.videoJob.create({
       data: {
         userId, projectId: project.id, type: "create", status: "done", finishedAt: new Date(),
@@ -339,6 +351,8 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       /** The worker takes no job of this person until `go()`. */
       rest: () => { resting.add(userId); },
       go: () => { resting.delete(userId); nudge(); },
+      /** No film can be made of this clip any more: the machine says these words. Null: it can again. */
+      breaks: (says: string | null) => { if (says === null) broken.delete(userId); else broken.set(userId, says); },
       /** The same, and `then` has happened too before the page hears that the job is done. */
       goAnd: (then: () => Promise<void>) => {
         resting.delete(userId);

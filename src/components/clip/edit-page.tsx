@@ -20,6 +20,7 @@ import { clipHref, detailEditorHref } from "./clip-href";
 import type { ClipTool, EditPageProps } from "./clip-props";
 import { EditRows, FrameDots, VoiceNote, keepWriting, type RowActs } from "./edit-row";
 import { SaveSign } from "./edit-save-sign";
+import { usePicturesUnderWay } from "./use-row-picture";
 import "./edit.css";
 
 const FRAME = cn("ve-no-padding pk ed", anuphan.variable, createFonts);
@@ -242,6 +243,9 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
   const opening = status === "loading" || !previewVideoUrl;
   /** Everything but the words waits: it is being opened, or its pictures are being put in. */
   const frozen = status !== "ready" || session.puttingPicturesIn;
+  const underWay = usePicturesUnderWay(session.accountId, projectId);
+  /** A picture has come that is not in the clip yet, so it is not saved either. */
+  const pictureWaits = windows.some(({ index }) => underWay.get(index)?.waits);
 
   // ── The clip and its time ────────────────────────────────────────────────
 
@@ -364,8 +368,8 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     if (name === "headline" && session.headline.enabled && timeMs > session.headline.durationMs) { pause(); seek(0); }
   };
 
-  const latest = useRef({ press, tick });
-  useLayoutEffect(() => { latest.current = { press, tick }; });
+  const latest = useRef({ press, tick, pictureWaits });
+  useLayoutEffect(() => { latest.current = { press, tick, pictureWaits }; });
   const jump = useCallback<RowActs["jump"]>((index, byKeyboard) => latest.current.press.jump(index, byKeyboard), []);
   const type = useCallback<RowActs["type"]>((index, text) => latest.current.press.type(index, text), []);
   const typingOn = useCallback<RowActs["typing"]>((index, on) => latest.current.press.typing(index, on), []);
@@ -442,7 +446,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
     const saved = await session.saveNow();
     leaving.current = false;
     // Not saved: the sign says so, and the page stays.
-    if (saved) router.push(detailEditorHref(projectId));
+    if (saved && !latest.current.pictureWaits) router.push(detailEditorHref(projectId));
   };
 
   // ── What is shown ────────────────────────────────────────────────────────
@@ -618,7 +622,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
             <div className="ed-meta">
               <div className="ed-name"><Name name={session.name} onRename={session.setName} /></div>
               <div className="ed-st">
-                <SaveSign save={session.save} />
+                <SaveSign save={pictureWaits ? "unsaved" : session.save} />
                 <button
                   type="button" className="ed-undo" aria-disabled={!history.canUndo} {...keepWriting}
                   onClick={() => { if (history.canUndo) history.undo(); }}
@@ -653,7 +657,7 @@ function Editing({ session, history, file, surface, startMs, parts, onWentBack =
             </div>
             <div className="ed-sheet" ref={sheet}>
               <EditRows
-                rows={rows} marked={marked} Tag={AiTag} acts={acts}
+                rows={rows} marked={marked} underWay={underWay} Tag={AiTag} acts={acts}
                 open={now ? {
                   index: now.index, typing: writing, pictures: mayChange, voiceHref, field,
                   picker: choosing && window_ && baseJobId !== null ? (

@@ -64,6 +64,7 @@
 /* the picture of a line is a slice of it. the present line opens the slice to the whole picture, same width, same place */
 .ed-pic { flex: none; position: relative; width: calc(5.6 * var(--r)); height: calc(3.7 * var(--r)); border-radius: calc(.25 * var(--r)); overflow: hidden; background: var(--pk-ink); }
 .ed-pic[data-none] { background: var(--pk-paper-shade); }
+.ed-pic .ed-dot { position: absolute; inset: 0; margin: auto; }
 .ed-pic :is(img, video) { display: block; width: 100%; height: 100%; max-width: none; object-fit: cover; }
 .ed-body { flex: 1; min-width: 0; }
 .ed-tx { font-size: var(--t2); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
@@ -94,6 +95,7 @@
 .ed-stage.typing .ed-tape { background: var(--pk-action); }
 .ed-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 calc(2.6 * var(--r)); margin: calc(-.5 * var(--r)) 0 calc(-.7 * var(--r)); }
 .ed-a2 { display: flex; align-items: center; gap: .5em; min-height: 44px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ed-a2[aria-busy] { cursor: default; }
 .ed-a2 .pk-ic { flex: none; width: 1.25em; height: 1.25em; }
 .ed-a2:is(:hover, [aria-expanded=true]) span { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
 /* the keyboard ring sits on the words, so it never crosses the sentence above */

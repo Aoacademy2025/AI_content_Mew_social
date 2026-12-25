@@ -6,6 +6,7 @@ import { flushSync } from "react-dom";
 import Link from "next/link";
 import type { ClipPicture, ClipRow } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import { KitIcon } from "@/components/create/kit";
+import type { PictureUnderWay } from "./use-row-picture";
 
 // ── The printed dots on the red ────────────────────────────────────────────
 
@@ -48,7 +49,7 @@ const MARK = (
 // ── The small picture ──────────────────────────────────────────────────────
 
 /** A moving picture is loaded only while its line is near the part of the list that can be seen. */
-function RowPicture({ picture }: { picture: ClipPicture | null }) {
+function RowPicture({ picture, changes }: { picture: ClipPicture | null; changes: boolean }) {
   const place = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState(false);
   const moves = picture !== null && !picture.still;
@@ -63,6 +64,7 @@ function RowPicture({ picture }: { picture: ClipPicture | null }) {
       {/* eslint-disable-next-line @next/next/no-img-element -- a file of the clip, already small on screen */}
       {picture?.still && <img src={picture.src} alt="" loading="lazy" decoding="async" draggable={false} />}
       {moves && near && <video src={`${picture.src}#t=0.1`} preload="metadata" muted playsInline disablePictureInPicture tabIndex={-1} />}
+      {changes && <i className="ed-dot" />}
     </span>
   );
 }
@@ -130,6 +132,8 @@ type EditRowProps = {
   typing: boolean;
   /** "เปลี่ยนภาพ" is there. */
   pictures: boolean;
+  /** Another picture is on its way for this line. */
+  coming: PictureUnderWay["kind"] | null;
   /** The tag "AI แก้", for a line an AI agent changed. */
   Tag: ComponentType | null;
   /** "อยากเปลี่ยนเสียงพูดด้วย". Null for an uploaded clip: its voice is the person's own. */
@@ -156,7 +160,12 @@ export function VoiceNote({ href }: { href: string | null }) {
   );
 }
 
-function Row({ row, open, typing, pictures, Tag, voiceHref, field, acts, picker }: EditRowProps) {
+/** In the words of the picker. */
+const COMING = { ai: "กำลังสร้าง", file: "กำลังอัปโหลด", stock: "เปลี่ยนภาพ" } as const;
+
+function Row({ row, open, typing, pictures, coming, Tag, voiceHref, field, acts, picker }: EditRowProps) {
+  const picture = <RowPicture picture={row.picture} changes={coming !== null} />;
+  const said = coming && coming !== "stock" && <span className="sr-only">{COMING[coming]}</span>;
   if (!open) {
     return (
       <li className="ed-row" data-row={row.index}>
@@ -168,9 +177,10 @@ function Row({ row, open, typing, pictures, Tag, voiceHref, field, acts, picker 
             {...keepWriting}
             onClick={(event) => acts.jump(row.index, event.detail === 0)}
           />
-          <RowPicture picture={row.picture} />
+          {picture}
           <div className="ed-body">
             <p className="ed-tx" data-none={row.text ? undefined : ""}>{row.text || "ไม่มีคำพูด"}{Tag && <> <Tag /></>}</p>
+            {said}
           </div>
         </div>
       </li>
@@ -180,7 +190,7 @@ function Row({ row, open, typing, pictures, Tag, voiceHref, field, acts, picker 
     <li className="ed-row on" data-row={row.index} aria-current="true">
       {MARK}
       <div className="ed-line">
-        <RowPicture picture={row.picture} />
+        {picture}
         <div className="ed-body">
           <RowWords row={row} acts={acts} field={field} />
           <div className="ed-acts">
@@ -204,6 +214,7 @@ function Row({ row, open, typing, pictures, Tag, voiceHref, field, acts, picker 
                 <KitIcon name="swap" /><span>เปลี่ยนภาพ</span>
               </button>
             )}
+            {coming && (pictures ? said : <p className="ed-a2" aria-busy="true"><i className="ed-dot" />{COMING[coming]}</p>)}
             {Tag && <Tag />}
             <VoiceNote href={voiceHref} />
           </div>
@@ -220,7 +231,7 @@ const looksSame = (a: ClipRow, b: ClipRow) => a.index === b.index && a.text === 
 /** Every change of a word makes a new list of rows. A closed line that looks the same is not drawn again. */
 const EditRow = memo(Row, (a, b) =>
   !a.open && !b.open
-    ? looksSame(a.row, b.row) && a.Tag === b.Tag && a.acts === b.acts
+    ? looksSame(a.row, b.row) && a.coming === b.coming && a.Tag === b.Tag && a.acts === b.acts
     : (Object.keys(b) as (keyof EditRowProps)[]).every((key) => a[key] === b[key]));
 
 // ── All of them ────────────────────────────────────────────────────────────
@@ -232,25 +243,29 @@ type EditRowsProps = {
   open: OpenLine | null;
   /** The lines an AI agent changed. */
   marked: ReadonlySet<number>;
+  /** By window, not by line. */
+  underWay: ReadonlyMap<number, PictureUnderWay>;
   Tag: ComponentType;
   acts: RowActs;
 };
+const comingTo = ({ windowIndex }: ClipRow, underWay: EditRowsProps["underWay"]) => (windowIndex !== null && underWay.get(windowIndex)?.kind) || null;
 
 /** A press or a letter changes one line. In a clip of ten minutes the groups without it are not even gone through. */
 const GROUP = 10;
-const Group = memo(function Group({ rows, open, marked, Tag, acts }: EditRowsProps) {
+const Group = memo(function Group({ rows, open, marked, underWay, Tag, acts }: EditRowsProps) {
   return rows.map((row) => {
     const mine = open?.index === row.index ? open : null;
     return (
       <EditRow
         key={row.index} row={row} open={mine !== null} typing={mine?.typing ?? false} pictures={mine?.pictures ?? false}
-        Tag={marked.has(row.index) ? Tag : null} voiceHref={mine?.voiceHref ?? null} field={mine?.field ?? null} acts={acts} picker={mine?.picker ?? null}
+        coming={comingTo(row, underWay)} Tag={marked.has(row.index) ? Tag : null} voiceHref={mine?.voiceHref ?? null} field={mine?.field ?? null} acts={acts} picker={mine?.picker ?? null}
       />
     );
   });
 }, (a, b) =>
   !a.open && !b.open && a.Tag === b.Tag && a.acts === b.acts && a.rows.length === b.rows.length
-  && a.rows.every((row, place) => looksSame(row, b.rows[place]) && a.marked.has(row.index) === b.marked.has(row.index)));
+  && a.rows.every((row, place) => looksSame(row, b.rows[place]) && a.marked.has(row.index) === b.marked.has(row.index)
+    && comingTo(row, a.underWay) === comingTo(b.rows[place], b.underWay)));
 
 export function EditRows({ rows, open, ...rest }: EditRowsProps) {
   const groups = Array.from({ length: Math.ceil(rows.length / GROUP) }, (_, place) => rows.slice(place * GROUP, (place + 1) * GROUP));

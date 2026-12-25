@@ -23,6 +23,7 @@ import { musicTool } from "./tools/music-tool";
 import { subtitleTool } from "./tools/subtitle-tool";
 import { useClipFile } from "./use-clip-file";
 import { useClipHistory } from "./use-clip-history";
+import { useGivePictures } from "./use-row-picture";
 
 export const PARTS: EditPageProps["parts"] = {
   Player: ClipPlayer, Name: ClipName, FileStatus: ClipFileStatus, OfferStrip, PicturePicker,
@@ -39,6 +40,7 @@ export function EditClip({ projectId }: { projectId: string }) {
   const history = useClipHistory(session);
   const surface = useMedia("(max-width: 760px)") ? "edit_mobile" : "edit_desktop";
   const file = useClipFile({ session, surface });
+  useGivePictures();
   const startMs = startMsOf(useSearchParams().get("t"));
   const wentBack = () => { history.startAgain(); session.reload(); };
   return (

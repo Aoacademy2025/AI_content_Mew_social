@@ -25,6 +25,7 @@ import { ClipFileStatus as FileStatus } from "./src/components/clip/clip-file-st
 import { ClipName as Name } from "./src/components/clip/clip-name";
 import { ClipPlayer } from "./src/components/clip/clip-player";
 import { EditPage } from "./src/components/clip/edit-page";
+import { useGivePictures } from "./src/components/clip/use-row-picture";
 
 history.replaceState(null, "", "/clip/sample-clip/edit");
 
@@ -67,6 +68,10 @@ const parts = { Player, Name, FileStatus, OfferStrip, PicturePicker, subtitle, h
 
 /** What the session and the history do with a change, as far as this page can see it. */
 const View = ({ session, file, history, phone, props, change }) => {
+  useGivePictures();
+  // The edits of the clip are always those of now, also for a picker that is closed.
+  const given = useRef(props);
+  given.current = props;
   const past = useRef([]);
   const words = (rows, index, text) => {
     const next = rows.map((row) => row.index === index ? { ...row, text } : row);
@@ -80,6 +85,7 @@ const View = ({ session, file, history, phone, props, change }) => {
       ...history.edits,
       // The clip keeps no space at the end of a card.
       setRowText: (index, text) => { history.edits.setRowText(index, text); past.current.push([index, session.rows[index].text]); words(session.rows, index, text.trim()); },
+      setPicture: (index, choice) => history.edits.setPicture(index, choice) && !given.current.noPictures,
       setLook: (patch) => { history.edits.setLook(patch); session.setLook(patch); },
       setHeadline: (patch) => { history.edits.setHeadline(patch); session.setHeadline(patch); },
       moveJoint: (index, seconds) => { history.edits.moveJoint(index, seconds); return seconds * 1000; },
@@ -536,6 +542,67 @@ state("another picture: only for a row that has one, given to the clip at once",
   await press(page, "[data-swap]");
   await press(page, "[data-pen]");
   assert.equal(await page.$("[data-picker]"), null, "writing closes the pictures");
+});
+/** The library of the real picker, and an AI picture whose answer comes with `made`. */
+const pictureServer = () => {
+  const made = Promise.withResolvers<void>();
+  return { made: () => made.resolve(), answer: async ({ path }: { path: string }) => {
+    if (path.endsWith("/search")) return { body: { candidates: [] } };
+    if (!path.endsWith("/generate")) return null;
+    await made.promise;
+    return { body: { src: "/create/doodle/small.jpg", clipDuration: 5, imageJobId: "image-1", balanceAfter: 38, allowanceRemaining: null } };
+  } };
+};
+check("a picture on its way: its line says so, also when nothing can be changed, and nothing is called saved before it is in", async () => {
+  const server = pictureServer();
+  const { page, change, calls, close } = await open("ready", { answer: server.answer, props: { noPictures: true } }, real);
+  const line = () => page.$eval('[data-row="2"]', (node) => [node.querySelector(".ed-pic .ed-dot") !== null, [...node.querySelectorAll("p[aria-busy], .sr-only")].map((one) => one.textContent).join()]);
+  const sign = () => page.$eval("[data-save]", (node) => node.textContent);
+  await hit(page, 2);
+  await press(page, "[data-swap]");
+  assert.deepEqual([await line(), await sign()], [[false, ""], "บันทึกแล้ว"]);
+  await press(page, ".pic-act:last-of-type");
+  await press(page, "dialog:modal .pk-go");
+  await until(page, () => document.querySelector('[data-row="2"] .ed-pic .ed-dot') !== null);
+  assert.deepEqual([(await line())[0], await sign()], [true, "บันทึกแล้ว"], "being made: nothing of it could be saved");
+  // The others are being put in.
+  await change({ session: { puttingPicturesIn: true } });
+  assert.deepEqual(await line(), [true, "กำลังสร้าง"]);
+  for (const [width, height] of CLIP_SIZES) {
+    await page.setViewport({ width, height });
+    await shoot(page, "picture-on-its-way");
+    assert.deepEqual(await look(page, true, height), {}, `at ${width}x${height}`);
+  }
+  await page.setViewport({ width: PC[0], height: PC[1] });
+  server.made();
+  await until(page, () => document.querySelector("[data-save]")!.textContent === "ยังไม่ได้บันทึก");
+  assert.deepEqual(await line(), [true, "กำลังสร้าง"]);
+  await hit(page, 1);
+  assert.equal((await line())[0], true, "also when the line is closed");
+  await shoot(page, "picture-waits");
+  // Whoever goes to the detailed editor now would lose it.
+  await page.evaluate(() => [...document.querySelectorAll("button")].find((one) => one.textContent === "ปรับแบบละเอียด")!.click());
+  await land(page);
+  assert.deepEqual([(await calls("saveNow")).length, await went(page)], [1, "/clip/sample-clip/edit"]);
+  await change({ session: { puttingPicturesIn: false }, props: {} });
+  await until(page, () => document.querySelector("[data-save]")!.textContent === "บันทึกแล้ว");
+  assert.deepEqual(await line(), [false, ""]);
+  assert.deepEqual((await calls("edits.setPicture")).at(-1)!.slice(1), [2, { kind: "ai", src: "/create/doodle/small.jpg", imageJobId: "image-1", clipDuration: 5 }]);
+  await close();
+});
+check("a picture on its way in a long clip: its line says so and stops saying so, wherever the person is by then", async () => {
+  const server = pictureServer();
+  const { page, close } = await open("tenMinutes", { answer: server.answer }, real);
+  const says = () => page.$eval('[data-row="2"] .ed-pic', (node) => node.querySelector(".ed-dot") !== null);
+  await hit(page, 2);
+  await press(page, "[data-swap]");
+  await press(page, ".pic-act:last-of-type");
+  await press(page, "dialog:modal .pk-go");
+  await hit(page, 45);
+  assert.deepEqual([await present(page), await says()], [45, true]);
+  server.made();
+  await until(page, () => document.querySelector('[data-row="2"] .ed-pic .ed-dot') === null);
+  await close();
 });
 for (const name of ["picturesFixed", "puttingPicturesIn", "loadingWithRows"] as const) {
   state(`no other picture now: ${name}`, name, async ({ page, calls }) => {

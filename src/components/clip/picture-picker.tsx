@@ -8,10 +8,8 @@ import { useClipsMayPlay, useMedia } from "../create/use-calm";
 import { AiPictureQuestion } from "./ai-picture-question";
 import type { PicturePickerProps } from "./clip-props";
 import "./picture-picker.css";
-import { OWN_FILES, useRowPicture, type StockPicture, type Trouble } from "./use-row-picture";
+import { FIRST, OWN_FILES, useRowPicture, type StockPicture, type Trouble } from "./use-row-picture";
 
-/** The first picture of the clip among the others. */
-const FIRST = "first";
 /** Places kept while pictures are looked for. */
 const WAITING = 6;
 const STEPS: Record<string, (at: number, last: number) => number> = {

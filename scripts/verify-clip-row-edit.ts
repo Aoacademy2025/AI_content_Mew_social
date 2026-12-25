@@ -377,9 +377,10 @@ function visit(over: Partial<ClipSession> = {}) {
   const setters: Partial<ClipSession> = {
     setWords: (value) => set("words", value),
     setPicture: (index, choice) => {
-      if (state.puttingPicturesIn) return;
+      if (state.puttingPicturesIn) return false;
       const kept = newest("windows").find((window) => window.index === index)?.edit;
       set("picture", { windows: edited([{ index, edit: { ...kept, src: choice.kind === "original" ? "/first.jpg" : choice.src } }]) });
+      return true;
     },
     setWindowEdits: (entries) => set("windows", { windows: edited(entries) }),
     moveJoint: (leftIndex, targetMs) => {
@@ -552,6 +553,25 @@ const steps: [string, () => void | Promise<void>][] = [
     page.outside({ puttingPicturesIn: false });
     page.undo();
     assert.deepEqual([page.now.windows[1].edit, page.history.canUndo], [null, false]);
+  }],
+  ["a picture that comes while others are put in is no step; given again it is one, and goes back alone", () => {
+    const page = visit();
+    const put = (index: number, src: string) => page.act((edits) => edits.setPicture(index, { ...NEW_PICTURE, src }));
+    assert.equal(put(1, "/new.mp4"), true);
+    page.outside({ puttingPicturesIn: true });
+    const calls = page.saved.length;
+    assert.deepEqual([put(0, "/late.mp4"), page.saved.length, page.now.windows[0].edit, page.history.canUndo], [false, calls, null, false], "not now");
+    page.outside({ puttingPicturesIn: false, baseJobId: "base-2", windows: page.now.windows.map((window) => ({ ...window, edit: null })) });
+    assert.equal(page.history.canUndo, false, "nor is there a step of it after that");
+    assert.deepEqual([put(0, "/late.mp4"), page.history.canUndo], [true, true]);
+    assert.deepEqual([put(0, "/late.mp4"), page.saved.length], [true, calls + 1], "it is there already: taken, and nothing changes");
+    page.undo();
+    assert.deepEqual([page.now.windows[0].edit, page.history.canUndo], [null, false]);
+    // The clip itself says no, for a reason the page does not know.
+    const other = visit();
+    other.outside({ puttingPicturesIn: false });
+    assert.equal(other.act((edits) => { other.now.setPicture = () => false; return edits.setPicture(0, NEW_PICTURE); }), false);
+    assert.equal(other.history.canUndo, false);
   }],
   ["what an AI agent did is never undone", () => {
     const page = visit();

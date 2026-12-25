@@ -739,6 +739,171 @@ check("an AI picture whose answer was lost is there after a second press, and is
   await close();
 });
 
+// ── A picture that comes late ──────────────────────────────────────────────
+
+/** An AI picture is ordered for row 1, made and paid, and its answer waits for `arrive`. Row 3 has a picture of the library. */
+async function orderedAndHeld() {
+  const clip = await studio.clip(CLIP);
+  const gate = Promise.withResolvers<void>();
+  const orders: unknown[] = [];
+  const opened = await visit(clip, { answer: async (request) => {
+    const answer = await clip.answer(request);
+    if (request.path.endsWith("/generate")) {
+      orders.push(request.body);
+      await gate.promise;
+    }
+    return answer;
+  } });
+  const { page } = opened;
+  const first = (await shown(page)).pictures;
+  await pictures(page, 1);
+  await press(page, ".pic-act:last-of-type");
+  await page.click("dialog .pk-go");
+  await until(page, () => document.querySelector("dialog[open]") === null);
+  await pictures(page, 3);
+  await another(page, 3, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  assert.deepEqual([clip.paid.length, await pictureOf(page, 1)], [1, first[1]]);
+  return { ...opened, clip, orders, first, arrive: gate.resolve };
+}
+const openOrders = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("clip-ai-picture:")).length);
+const saveSign = (page: Page) => page.$eval("[data-save]", (sign) => [sign.getAttribute("data-save"), sign.textContent]);
+/** The picture has come, and the clip cannot take it yet. */
+const waitsForItsTurn = (page: Page) => until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "unsaved");
+const underWay = (page: Page, row: number) => page.$eval(`[data-row="${row}"]`, (line) => [line.querySelector(".ed-pic .ed-dot") !== null, /กำลังสร้าง/.test(line.textContent!)]);
+const isIn = (page: Page, row: number, before: string | null) => until(page, ([at, was]) => {
+  const now = document.querySelector(`[data-row="${at}"] .ed-pic`)?.querySelector("video, img")?.getAttribute("src")?.replace(/#.*/, "");
+  return now !== undefined && now !== was;
+}, [row, before] as const);
+/** Words of a machine, wherever they stand on the page: also in a note that goes away by itself. */
+const machineWords = (page: Page) => page.evaluate(() => [...window.__said, document.body.innerText].filter((words) => /[a-z]_[a-z]|[A-Za-z] [a-z]{3,}/.test(words)));
+
+check("an AI picture that comes while others go in: its row waits, it lands when that is over, and the next file has it", async () => {
+  const { clip, orders, first, arrive, page, close } = await orderedAndHeld();
+  clip.rest();
+  await download(page);
+  await fileState(page, "pictures");
+  assert.deepEqual(await underWay(page, 1), [true, true]);
+  arrive();
+  await waitsForItsTurn(page);
+  assert.deepEqual([await saveSign(page), await underWay(page, 1), await pictureOf(page, 1), await openOrders(page)], [["unsaved", "ยังไม่ได้บันทึก"], [true, true], first[1], 1]);
+  await jump(page, 1);
+  assert.equal(await page.$eval("[data-row='1'] .ed-acts [aria-busy]", (words) => words.textContent), "กำลังสร้าง");
+  if (await page.$(".ed-low .ed-a2:last-child")) {
+    await press(page, ".ed-low .ed-a2:last-child");
+    assert.equal(await address(page), `/clip/${clip.id}/edit`, "nobody is led away from what is not saved");
+  }
+  clip.go();
+  await until(page, () => window.__files.length === 1);
+  await isIn(page, 1, first[1]!);
+  await saved(page);
+  const now = (await shown(page)).pictures;
+  // The press did not wait for it. The page asks for the file once more.
+  await fileState(page, "ready");
+  assert.deepEqual([(await inTheFile(clip)).pictures, await openOrders(page), await underWay(page, 1)], [now.with(1, first[1]!), 0, [false, false]]);
+  assert.equal(await elsewhere(clip, (of) => pictureOf(of, 1)), now[1]);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).pictures, now);
+  assert.deepEqual([clip.paid.length, orders.length, clip.burns().length, (await files(page)).length], [1, 1, 2, 2]);
+  await close();
+});
+
+check("an AI picture that comes after the others went in: it is saved, and the next file has it", async () => {
+  const { clip, orders, first, arrive, page, close } = await orderedAndHeld();
+  await download(page);
+  await fileState(page, "started");
+  assert.equal((await inTheFile(clip)).pictures[1], first[1], "the press did not wait for it");
+  arrive();
+  await isIn(page, 1, first[1]!);
+  await saved(page);
+  await fileState(page, "ready");
+  const now = (await shown(page)).pictures;
+  assert.deepEqual(await elsewhere(clip, async (of) => (await shown(of)).pictures), now);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).pictures, now);
+  assert.deepEqual([clip.paid.length, orders.length, clip.burns().length, await openOrders(page), await machineWords(page)], [1, 1, 2, 0, []]);
+  await close();
+});
+
+check("an AI picture whose answer was lost, and the clip has another film since: the same order brings it, and the next file has it", async () => {
+  const clip = await studio.clip(CLIP);
+  const orders: { videoJobId: string }[] = [];
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) => {
+    const answer = await clip.answer(request);
+    if (!request.path.endsWith("/generate")) return answer;
+    return orders.push(request.body as { videoJobId: string }) === 1 ? "cut" : answer;
+  } });
+  const first = (await shown(page)).pictures;
+  await pictures(page, 1);
+  await press(page, ".pic-act:last-of-type");
+  await page.click("dialog .pk-go");
+  await until(page, () => document.querySelector(".pic-say .pk-lk") !== null);
+  await pictures(page, 3);
+  await another(page, 3, () => page.click("[aria-label='stock news']"));
+  await download(page);
+  await fileState(page, "started");
+  assert.notEqual((await clip.row()).activeJobId, clip.root.id, "another film");
+  await pictures(page, 1);
+  await another(page, 1, () => press(page, ".pic-act:last-of-type"));
+  await saved(page);
+  const [made, stock] = [await pictureOf(page, 1), await pictureOf(page, 3)];
+  assert.ok(made && made !== first[1]);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).pictures, first.with(1, made).with(3, stock));
+  assert.deepEqual([orders.length, orders[1], orders[1]!.videoJobId, clip.paid.length, await openOrders(page)], [2, orders[0], clip.root.id, 1, 0]);
+  await close();
+});
+
+check("an AI picture that comes while others cannot be put in: it lands all the same, is one step back, and no words of a machine are said", async () => {
+  const { clip, first, arrive, page, close } = await orderedAndHeld();
+  const stock = await pictureOf(page, 3);
+  clip.rest();
+  await download(page);
+  await fileState(page, "pictures");
+  arrive();
+  await waitsForItsTurn(page);
+  clip.breaks("ffmpeg exited with code 1 while the frame was read");
+  clip.go();
+  await isIn(page, 1, first[1]!);
+  await fileState(page, "failed");
+  assert.match((await clip.jobs("create")).at(-1)!.errorMessage!, /ไม่สำเร็จ \(\w+\): ffmpeg exited/);
+  assert.match(await page.$eval(".ed-file", (node) => node.textContent!), /ทำไฟล์ไม่ได้ ลองอีกครั้งนะ/);
+  assert.deepEqual([await machineWords(page), await openOrders(page)], [[], 0]);
+  await saved(page);
+  await undo(page);
+  assert.deepEqual([await pictureOf(page, 1), await pictureOf(page, 3), await canUndo(page)], [first[1], stock, true]);
+  clip.breaks(null);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual((await inTheFile(clip)).pictures, first.with(3, stock!));
+  await close();
+});
+
+check("the page is left before an AI picture has its turn: the order stays, and brings the same picture later", async () => {
+  const { clip, orders, first, arrive, page, close } = await orderedAndHeld();
+  clip.rest();
+  await download(page);
+  await fileState(page, "pictures");
+  arrive();
+  await waitsForItsTurn(page);
+  await goTo(page, `/clip/${clip.id}`);
+  await page.waitForSelector("[data-clip-page=finished]");
+  assert.equal(await openOrders(page), 1);
+  clip.go();
+  await goTo(page, `/clip/${clip.id}/edit`);
+  await ready(page);
+  await until(page, () => document.querySelector("[data-swap]") !== null);
+  assert.deepEqual([await pictureOf(page, 1), await openOrders(page), await underWay(page, 1)], [first[1], 1, [false, false]]);
+  await pictures(page, 1);
+  await another(page, 1, () => press(page, ".pic-say .pk-lk"));
+  await saved(page);
+  assert.deepEqual([clip.paid.length, orders.length, orders[1], await openOrders(page)], [1, 2, orders[0], 0]);
+  await close();
+});
+
 check("changed in a second browser meanwhile: said after the press, with the newest loaded, and the next press gives the file", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip, { netErrors: true });
