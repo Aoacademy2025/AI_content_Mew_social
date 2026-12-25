@@ -171,6 +171,7 @@ export default function BrandsPage() {
     });
   };
 
+  const skip = kit.canCreateVideo && <p className="bw-skip"><Link className="pk-lk" href="/video-editor?empty=1">สร้างคลิปก่อน ยังไม่ใช้แบรนด์</Link></p>;
   return (
     <div className={cn("ve-no-padding pk bw", anuphan.variable, createFonts)} data-brands-page={stand}>
       <div ref={view} className="bw-view">
@@ -203,7 +204,9 @@ export default function BrandsPage() {
                 kit.setEditorOpen(true);
                 setBegun(true);
               }}
-            />
+            >
+              {skip}
+            </FirstBrand>
           )}
           {stand === "view" && <BrandView kit={kit} held={held} heading={heading} />}
           {stand === "edit" && (
@@ -213,9 +216,7 @@ export default function BrandsPage() {
               {phone && <div className="bw-ends"><OtherSaves kit={kit} disabled={disabled} off={disabled || kit.payload.name.trim().length === 0} /></div>}
             </>
           )}
-          {(stand === "first" || (stand === "edit" && !sourceProjectId)) && kit.canCreateVideo && (
-            <p className="bw-skip"><Link className="pk-lk" href="/video-editor?empty=1">สร้างคลิปก่อน ยังไม่ใช้แบรนด์</Link></p>
-          )}
+          {stand === "edit" && !sourceProjectId && skip}
         </div>
       </div>
       <div className="bw-foot">

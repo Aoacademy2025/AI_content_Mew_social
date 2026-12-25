@@ -1,7 +1,7 @@
 "use client";
 
 /** Nobody has a brand yet: the same clip without and with one, and a single question. */
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { GoButton } from "@/components/create/kit";
 import { useBrandStage } from "@/app/(dashboard)/brands/_components/BrandLiveStage";
 import { BRAND_SUBTITLE_QUICK_STYLES } from "@/app/(dashboard)/brands/_components/brand-kit-constants";
@@ -30,7 +30,7 @@ function dressed(brand: BrandPayload): BrandPayload {
   };
 }
 
-export function FirstBrand({ kit, held, onStart }: { kit: Kit; held: boolean; onStart: (name: string) => void }) {
+export function FirstBrand({ kit, held, onStart, children }: { kit: Kit; held: boolean; onStart: (name: string) => void; children?: ReactNode }) {
   const library = kit.library!;
   const [name, setName] = useState("");
   const without = useMemo(() => bare(kit.payload), [kit.payload]);
@@ -54,6 +54,7 @@ export function FirstBrand({ kit, held, onStart }: { kit: Kit; held: boolean; on
         <input id="brand-first-name" className="bw-tx big" value={name} maxLength={80} autoComplete="off" placeholder="ชื่อร้านหรือชื่อช่อง" disabled={held} onChange={(event) => setName(event.target.value)} />
         <p>ต่อไปเลือกโลโก้ สี เสียง และแบบซับ ไม่ใช้เครดิต</p>
         <GoButton type="submit" icon="plus" disabled={held}>เริ่มแบรนด์</GoButton>
+        {children}
       </form>
     </div>
   );
