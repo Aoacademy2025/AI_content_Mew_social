@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { externalWindowStates, mediaWindows, type ExternalWindowState } from "@/lib/external-media";
 import { ownedDraftImports, validateExternalMediaExport } from "@/lib/external-media.server";
-import { isPutAsideAiPicture, resolvePendingWindowMedia, type PendingWindowMedia } from "@/lib/pending-broll-media";
+import { resolvePendingWindowMedia, type PendingWindowMedia } from "@/lib/pending-broll-media";
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
 import { prisma } from "@/lib/prisma";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
@@ -1121,33 +1121,21 @@ export async function rebaseWebPendingMedia(tx: Prisma.TransactionClient, input:
   const project = await tx.editorProject.findFirst({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, select: { pendingEditJson: true } });
   const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
   if (!draft || draft.baseJobId !== input.sourceJobId) throw new StaleWebApplyError();
-  const waits = (e: PendingEditWindowEdit) => Boolean(e.importId) || isPutAsideAiPicture(e);
-  const job = draft.windowEdits.some(e => waits(e) && input.indices.includes(e.index))
+  const job = draft.windowEdits.some(e => e.importId && input.indices.includes(e.index))
     ? await tx.videoJob.findFirst({ where: { id: input.jobId, userId: input.userId }, select: { inputJson: true } })
     : null;
   const applied = record(parseJson(job?.inputJson))?.windowEdits;
-  const left = draft.windowEdits.flatMap(e => {
+  const windowEdits = draft.windowEdits.flatMap(e => {
     if (!input.indices.includes(e.index)) return [e];
-    // Only what stands beside a file that is not there (yet) was applied: the file itself was not used.
+    // Only what stands beside an import that is not there (yet) was applied: the file itself was not used.
     const edit = Array.isArray(applied) ? applied.map(record).find(item => item?.index === e.index) : undefined;
-    if (!waits(e) || !edit || edit.src !== undefined) return [];
+    if (!e.importId || !edit || edit.src !== undefined) return [];
     const rest = { ...e };
     for (const field of ["start", "end", "transition", "fit"] as const) if (edit[field] !== undefined) delete rest[field];
     // The switch as it was applied, so the file does not come up by itself when it is there.
     if (edit.enabled === false) rest.enabled = false;
     else if (edit.enabled === true) delete rest.enabled;
     return [rest];
-  });
-  // An AI picture is made for the render that this one replaces. One that was not put in now can never
-  // be: every later apply would fail after its render. Without its job the page is told instead.
-  const unused = left.flatMap(e => e.replacementKind === "ai" && e.imageJobId && e.src ? [e.src] : []);
-  const outdated = new Set((unused.length === 0 ? [] : await tx.sceneRerollDerivative.findMany({
-    where: { userId: input.userId, src: { in: unused }, status: "ready", sourceVideoJobId: { not: input.jobId } }, select: { src: true },
-  })).map(picture => picture.src));
-  const windowEdits = left.map(e => {
-    if (!e.src || !outdated.has(e.src)) return e;
-    const { imageJobId: _imageJobId, ...aside } = e;
-    return aside;
   });
   const next = { ...draft, baseJobId: input.jobId, windowEdits };
   if (input.transitionApplied) delete next.brollTransition;

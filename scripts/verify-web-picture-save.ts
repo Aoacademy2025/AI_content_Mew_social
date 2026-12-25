@@ -12,9 +12,12 @@
 //  H) GET and DELETE /api/editor-projects/:id/pending-edit;
 //  I) the off switch, and files of a draft are kept from the clean-up;
 //  J) which export a fresh draft starts from;
-//  K) a clip made from the person's own media takes only such media.
+//  K) a clip made from the person's own media takes only such media;
+//  L) a paid AI picture belongs to the clip and the window, whichever of its renders it was made for;
+//  M) what the page hears about an order of an AI picture: open, given back, or never taken in.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
+// No picture is ever ordered from a provider.
 // Self-contained: builds its own throwaway SQLite.
 // Run: node --conditions=react-server --import tsx scripts/verify-web-picture-save.ts
 
@@ -131,7 +134,7 @@ async function main() {
   // ── the real route handlers; only the Clerk session is stubbed ──
   let actorId: string | null = "owner";
   type Handler = (request: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
-  function loadRoute(path: string): Record<string, Handler> {
+  function loadRoute(path: string, stubs: Record<string, () => Json> = {}): Record<string, Handler> {
     const compiled = ts.transpileModule(readFileSync(path, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
       fileName: path,
@@ -141,7 +144,8 @@ async function main() {
       if (specifier === "@/lib/clerk-auth") {
         return { getCurrentUser: async () => (actorId ? prisma.user.findUnique({ where: { id: actorId } }) : null) };
       }
-      return specifier.startsWith("@/") ? fromSrc(specifier.slice(2)) : realRequire(specifier);
+      const found = specifier.startsWith("@/") ? fromSrc(specifier.slice(2)) : realRequire(specifier);
+      return stubs[specifier] ? { ...found as Json, ...stubs[specifier]() } : found;
     }, routeModule, routeModule.exports);
     return routeModule.exports;
   }
@@ -243,6 +247,8 @@ async function main() {
     await prisma.sceneRerollDerivative.create({ data: { userId, imageJobId: job.id, sourceVideoJobId, sceneIndex, src } });
     return { src, imageJobId: job.id };
   }
+
+  const usedBy = (src: string) => prisma.sceneRerollDerivative.findUniqueOrThrow({ where: { src }, select: { status: true, appliedVideoJobId: true } });
 
   // ── a stub pipeline: every render finishes at once; the requests are kept ──
   let renders = 0;
@@ -884,31 +890,34 @@ async function main() {
     const windows = await presentWindows(partly.id);
     check("then that one too", windows[1]?.src === one.edit.src && windows[2]?.brollEnabled === false && same((await stored(partly.id))!.windowEdits, []));
 
-    // An AI picture is made for one render of the clip. Left behind by an apply, it can never be put in.
+    // An AI picture is paid for: left behind by an apply, it goes into the next one.
     const behind = await clip();
     const made = await aiPicture(behind.root.id, 2);
     const ai = { index: 2, edit: { ...made, clipDuration: 5, replacementKind: "ai", enabled: true, start: 4.5 } };
     await save(behind.id, { windows: [{ ...one, index: 0 }, { index: 1, edit: { end: 4.5 } }, ai] });
     await run(await startWebApply(behind.id, [{ ...one.edit, index: 0 }]));
-    const aside = { index: 2, status: "failed", error: "import_missing" };
     const seen = (await open(behind.id)).raw!.draft;
-    check("an AI picture left behind is put aside: the page is told, the joint beside it can still be used",
-      same(seen.windowMedia.find((media) => media.index === 2), { ...aside, edit: { index: 2, start: 4.5 } })
-        && same(seen.windowEdits, [{ index: 1, end: 4.5 }, { index: 2, start: 4.5 }]), seen.windowMedia);
-    const jobs = () => prisma.videoJob.count({ where: { projectId: behind.id } });
-    const before = await jobs();
-    const told = (await agentExport(behind)).reply;
-    check("an agent's export names the window before anything is rendered", told.code === "import_failed" && told.windowIndex === 2 && await jobs() === before, told);
-    check("the picture itself is refused now, also without its job", refused(await save(behind.id, { windows: [ai] }), 400, "invalid_window_media")
+    check("an AI picture left behind is still there, with its job and the joint beside it",
+      same(seen.windowMedia.map((media) => media.status), ["ready", "ready"])
+        && same(seen.windowEdits, [{ index: 1, end: 4.5 }, { index: 2, stillImage: true, ...ai.edit }]), seen);
+    check("sent again it stays, without its job it is refused", (await save(behind.id, { windows: [ai] })).status === 200
       && refused(await save(behind.id, { windows: [{ index: 2, edit: { src: made.src, replacementKind: "ai", enabled: true, start: 4.5 } }] }), 400, "invalid_window_media"));
-    const beside = await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
+    const beside = await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { ...ai.edit, start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
     check("what stands beside it can still be changed", beside.status === 200, beside);
     await run(await startWebApply(behind.id));
     const through = await presentWindows(behind.id);
-    check("the rest is put in with the joint moved once more, and the page still says which picture is missing", through[1]?.end === 4.25 && through[2]?.src === FIRST_SRC[2] && through[3]?.brollEnabled === false
-      && same((await open(behind.id)).raw!.draft.windowMedia, [aside]), through);
-    await save(behind.id, { windows: [{ index: 2, edit: null }] });
-    check("taken back: nothing is left of it, and the agent's export goes out", same((await open(behind.id)).raw!.draft.windowMedia, []) && (await agentExport(behind)).burn !== null);
+    check("the next apply puts it in, with the joint moved once more", through[1]?.end === 4.25 && through[2]?.src === made.src && through[2]?.start === 4.25
+      && through[3]?.brollEnabled === false && same((await open(behind.id)).raw!.draft.windowMedia, []), through);
+    check("used up by that very render", same(await usedBy(made.src), { status: "applied", appliedVideoJobId: (await row(behind.id)).activeJobId }));
+
+    const exported = await clip();
+    const forAgent = await aiPicture(exported.root.id, 2);
+    await save(exported.id, { windows: [{ ...one, index: 0 }, { index: 2, edit: { ...forAgent, clipDuration: 5, replacementKind: "ai", enabled: true } }] });
+    await run(await startWebApply(exported.id, [{ ...one.edit, index: 0 }]));
+    const file = await agentExport(exported);
+    check("an agent's export puts one that was left behind in as well", file.reply.status === "rerendering" && file.burn !== null
+      && (await presentWindows(exported.id))[2]?.src === forAgent.src, file.reply);
+
     // Once it has been in a clip it is an ordinary file, and may wait for the next apply.
     const ordinary = await clip();
     const used = await aiPicture(ordinary.root.id, 1);
@@ -917,7 +926,7 @@ async function main() {
     await save(ordinary.id, { windows: [{ index: 3, edit: { ...used, clipDuration: 5, replacementKind: "ai", enabled: true } }, two] });
     await run(await startWebApply(ordinary.id, [{ index: 2, enabled: false }]));
     await run(await startWebApply(ordinary.id));
-    check("one that was in the clip already is not put aside", (await presentWindows(ordinary.id))[3]?.src === used.src, await presentWindows(ordinary.id));
+    check("one that was in the clip already may wait as well", (await presentWindows(ordinary.id))[3]?.src === used.src, await presentWindows(ordinary.id));
 
     // Pictures already in the clip may go to another window (the old editor swaps two).
     const swap = await save(partly.id, { windows: [
@@ -1175,6 +1184,202 @@ async function main() {
     refusal = "";
     await webExport(target.id).catch((error: Error) => { refusal = error.message; });
     check("the same for a draft made on a later render", (await row(target.id)).activeJobId !== target.root.id && refusal.includes("external_media_required"), refusal);
+  });
+
+  await section("L) an AI picture made for an earlier render of the same clip", async () => {
+    const put = (picture: { src: string; imageJobId: string }, index = 1) =>
+      ({ index, edit: { ...picture, clipDuration: 5, replacementKind: "ai", enabled: true } });
+    /** A file the person made since: the picture's render is not the clip's present one any more. */
+    const newRender = async (target: Clip, seed: number) => {
+      await save(target.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", seed), replacementKind: "stock", enabled: true } }] });
+      await run(await startWebApply(target.id));
+    };
+    for (const [name, file] of [
+      ["the web's apply", async (target: Clip) => { await run(await startWebApply(target.id)); }],
+      ["an agent's export", async (target: Clip) => { await agentExport(target); }],
+    ] as const) {
+      const target = await clip();
+      const picture = await aiPicture(target.root.id, 1);
+      await newRender(target, 120);
+      check(`${name}: fixture: another render has taken the place`, (await row(target.id)).activeJobId !== target.root.id);
+      const reply = await save(target.id, { windows: [put(picture)] });
+      check(`${name}: the picture is saved`, reply.status === 200, reply);
+      const shown = (await open(target.id)).page?.draft.windowEdits;
+      check(`${name}: opened again it is there`, same(shown, [{ index: 1, stillImage: true, ...put(picture).edit }]), shown);
+      await file(target);
+      const windows = await presentWindows(target.id);
+      check(`${name}: it is in the clip, beside the picture of the render before`, windows[1]?.src === picture.src && windows[0]?.src === stockSrc("owner", 120), windows);
+      check(`${name}: used once`, (await usedBy(picture.src)).status === "applied"
+        && await prisma.sceneRerollDerivative.count({ where: { imageJobId: picture.imageJobId } }) === 1);
+    }
+    // Two renders back, and from a file that was made in between.
+    const long = await clip();
+    const old = await aiPicture(long.root.id, 1);
+    await newRender(long, 121);
+    await webExport(long.id);
+    await newRender(long, 122);
+    check("a picture of three renders ago is still the clip's own", (await save(long.id, { windows: [put(old)] })).status === 200);
+    await run(await startWebApply(long.id));
+    check("and is put in", (await presentWindows(long.id))[1]?.src === old.src, await presentWindows(long.id));
+
+    // Everything else stays refused: by the save, and by the worker whatever a request names.
+    const target = await clip();
+    const other = await clip();
+    await newRender(target, 123);
+    const job = async (data: { status?: string; userId?: string; projectId?: string | null }) => (await prisma.videoJob.create({
+      data: { userId: "owner", projectId: target.id, type: "create", status: "done", inputJson: "{}", ...data },
+    })).id;
+    const wrong: Array<[string, { src: string; imageJobId: string }]> = [
+      ["a picture of another project", await aiPicture(other.root.id, 1)],
+      ["a picture of another window", await aiPicture(target.root.id, 2)],
+      ["another person's picture", await aiPicture(target.root.id, 1, { userId: "stranger" })],
+      ["a picture of another person's render", await aiPicture(await job({ userId: "stranger" }), 1)],
+      ["a picture of a render without a project", await aiPicture(await job({ projectId: null }), 1)],
+      ["a picture of a render that is not finished", await aiPicture(await job({ status: "processing" }), 1)],
+      ["a picture of a render that failed", await aiPicture(await job({ status: "failed" }), 1)],
+      ["a picture of a render that is gone", await aiPicture("gone", 1)],
+      ["a picture that is not paid", await aiPicture(target.root.id, 1, { chargeState: "reserved" })],
+      ["a picture that is not finished", await aiPicture(target.root.id, 1, { status: "in_progress", chargeState: "reserved" })],
+      ["a picture that was given back", await aiPicture(target.root.id, 1, { status: "failed", chargeState: "refunded" })],
+    ];
+    const present = (await row(target.id)).activeJobId;
+    for (const [name, picture] of wrong) {
+      const reply = await save(target.id, { windows: [put(picture)] });
+      check(`${name}: 400 invalid_window_media`, refused(reply, 400, "invalid_window_media"), reply);
+      let failure = "";
+      await run(await startWebApply(target.id, [{ index: 1, ...put(picture).edit }])).catch((error: Error) => { failure = error.message; });
+      check(`${name}: the worker does not put it in either`, failure.includes("job ended failed")
+        && (await usedBy(picture.src)).status === "ready" && (await row(target.id)).activeJobId === present, failure);
+    }
+  });
+
+  await section("M) what the page hears about an order of an AI picture", async () => {
+    const DAY = 24 * 60 * 60 * 1_000;
+    const { createCatalogTreatmentPin, treatmentPresetThaiLabel } = fromSrc("lib/brand-treatment-catalog") as typeof import("../src/lib/brand-treatment-catalog");
+    const { completeImageJob, failAndRefundAiJob } = fromSrc("lib/ai-generation-jobs.server") as typeof import("../src/lib/ai-generation-jobs.server");
+    const { getStarterAiImageAllowanceStatus } = fromSrc("lib/starter-ai-image-allowance.server") as typeof import("../src/lib/starter-ai-image-allowance.server");
+    const hero = fromSrc("lib/video-hero-image.server") as typeof import("../src/lib/video-hero-image.server");
+    // An offer that looks open. Nothing below may use it: every way out of this process is counted.
+    const settings = { HERO_AI_IMAGE_PUBLIC: "1", AI_STUDIO_IMAGE_ENABLED: "1", CREDITS_LIVE: "1", RUNPOD_API_KEY: "not-a-key" };
+    Object.assign(process.env, settings);
+    const { fetch } = globalThis;
+    let wentOut = 0;
+    globalThis.fetch = (async () => { wentOut += 1; throw new Error("no provider is called by a check"); }) as typeof globalThis.fetch;
+
+    await prisma.user.create({ data: {
+      id: "trial", name: "trial", email: "trial@example.test", plan: "PRO",
+      trialStartedAt: new Date(Date.now() - DAY), trialEndsAt: new Date(Date.now() + 6 * DAY),
+    } });
+    const project = await prisma.editorProject.create({ data: { userId: "trial" } });
+    const analysis = await prisma.contentPreflight.create({ data: {
+      userId: "trial", projectId: project.id, narrativeSourceKind: "creator-script", sourceHash: "order",
+      analyzerVersion: "brand-content-preflight-v3-treatment-plan", contentDomain: "coffee",
+      suggestedVisualFormatId: "cinematic-realism", suggestedTreatmentJson: "{}",
+    } });
+    for (const sequence of [0, 1, 2, 3]) {
+      await prisma.projectVisualBeat.create({ data: {
+        userId: "trial", projectId: project.id, preflightId: analysis.id, beatKey: `beat-${sequence}`, sequence, sourceExcerptHash: `${sequence}`,
+        beatJson: JSON.stringify({ subject: "barista", action: "pouring coffee", setting: "cafe", emotion: "warm", emphasis: "steam" }),
+      } });
+    }
+    const pin = createCatalogTreatmentPin("practical-documentary", "creator");
+    const source = await prisma.videoJob.create({ data: {
+      userId: "trial", projectId: project.id, type: "create", status: "done", contentPreflightId: analysis.id,
+      projectVisualContextJson: JSON.stringify({
+        schemaVersion: 2, source: "project-look", visualFormatId: "cinematic-realism", recipeVersion: "cinematic-realism-v2",
+        treatment: treatmentPresetThaiLabel(pin), treatmentPin: pin, brandVisualLanguage: null,
+      }),
+      inputJson: JSON.stringify({ mode: "script" }), outputJson: previewOutput("/api/renders/trial.mp4"),
+    } });
+
+    // The real route and the real reservation. In place of the provider: one way for the work to end.
+    type End = "nothing reserved" | "still open" | "given back" | "no file from it";
+    let end: End = "still open";
+    let noAnswer = false;
+    const generate = async (input: Parameters<typeof hero.generateHeroImageForVideo>[0]) => {
+      if (end === "nothing reserved") throw new Error("database is locked");
+      const job = await hero.reserveHeroImageForVideo(input);
+      if (end === "given back") await failAndRefundAiJob("trial", job.id, "PROVIDER_FAILED", "stopped", true);
+      if (end !== "no file from it") throw new Error("database is locked");
+      const done = await completeImageJob({ userId: "trial", jobId: job.id, outputUrl: "/api/renders/not-there.webp" });
+      return { ...done!, jobId: job.id, outputUrl: done!.outputUrl! };
+    };
+    const orderRoute = loadRoute("src/app/api/videos/broll-window/generate/route.ts", {
+      "@/lib/video-hero-image.server": () => ({ generateHeroImageForVideo: async (input: never) => {
+        try { return await generate(input); } finally { noAnswer = lookupFails; }
+      } }),
+      "@/lib/project-look.server": () => ({ projectHasAdmittedPersistedPin: async () => true }),
+      "@/lib/prisma": () => ({ prisma: new Proxy(prisma, { get: (client, key) => (noAnswer && key === "aiGenerationJob"
+        ? { findFirst: async () => { throw new Error("database is locked"); } }
+        : Reflect.get(client, key)) }) }),
+    });
+    let lookupFails = false;
+    const requestId = (seed: number) => `00000000-0000-4000-8000-${String(seed).padStart(12, "0")}`;
+    async function order(seed: number, how: End, options: { lookupFails?: boolean } = {}) {
+      end = how;
+      lookupFails = options.lookupFails === true;
+      actorId = "trial";
+      const response = await orderRoute.POST(new Request("https://example.test/api/videos/broll-window/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: requestId(seed), videoJobId: source.id, sceneIndex: 1, durationSec: 2 }),
+      }), { params: Promise.resolve({ id: "" }) }).finally(() => { actorId = "owner"; noAnswer = false; });
+      return { status: response.status, body: await response.json() as Json };
+    }
+    const orders = (seed: number) => prisma.aiGenerationJob.findMany({
+      where: { userId: "trial", idempotencyKey: { endsWith: requestId(seed) } }, select: { id: true, status: true, chargeState: true },
+    });
+    const left = async () => (await getStarterAiImageAllowanceStatus("trial")).remainingImages;
+    const saysGivenBack = (reply: { body: Json }) => /คืน/.test(String(reply.body.message));
+    const quiet = console.error;
+    console.error = (...args: unknown[]) => { if (!String(args[0]).startsWith("[broll-window/generate]")) quiet(...args); };
+    try {
+      const before = await left();
+      const never = await order(1, "nothing reserved");
+      check("an order that was never taken in: a new one may be made, nothing is said to be given back", never.status === 503 && never.body.error === "generation_failed"
+        && never.body.retrySameRequest === undefined && !saysGivenBack(never) && (await orders(1)).length === 0 && await left() === before, never);
+
+      const open = await order(2, "still open");
+      check("an order that is still open: the same one is to be asked for again, nothing is said to be given back", open.status === 503 && open.body.error === "generation_failed"
+        && open.body.retrySameRequest === true && !saysGivenBack(open) && await left() === before - 1, open);
+      const again = await order(2, "still open");
+      check("asked again it is the same order, taken once", again.body.retrySameRequest === true && (await orders(2)).length === 1 && await left() === before - 1, await orders(2));
+
+      const back = await order(3, "given back");
+      check("an order that was given back: says so, and the next one is new", back.body.error === "generation_failed" && back.body.retrySameRequest === undefined
+        && back.body.message === "สร้าง Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง" && (await orders(3))[0]?.chargeState === "refunded" && await left() === before - 1, back);
+      const noFile = await order(4, "no file from it");
+      check("a picture that could not be made into a file: given back and said so", noFile.body.retrySameRequest === undefined && saysGivenBack(noFile)
+        && (await orders(4))[0]?.chargeState === "refunded" && await left() === before - 1, noFile);
+
+      const unsure = await order(5, "still open", { lookupFails: true });
+      check("when the order cannot be looked up it is kept", unsure.status === 503 && unsure.body.retrySameRequest === true && !saysGivenBack(unsure), unsure);
+      check("fixture: that order is there", (await orders(5))[0]?.chargeState === "reserved");
+
+      // The free pictures are used up since: the order below took its own while there was one.
+      await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: "trial" }, data: { usedImages: { increment: await left() } } });
+      check("fixture: no free picture is left", await left() === 0);
+      const last = await order(2, "still open");
+      check("an order that is there already is not refused because none is left now", last.status === 503 && last.body.error === "generation_failed" && last.body.retrySameRequest === true
+        && (await orders(2)).length === 1 && await left() === 0, last);
+      const finished = await order(2, "no file from it");
+      check("it can still end, and is not lost when its file fails", finished.body.error === "reroll_derivative_failed" && finished.body.retrySameRequest === true
+        && same((await orders(2)).map(({ status, chargeState }) => ({ status, chargeState })), [{ status: "completed", chargeState: "settled" }]), finished);
+      const none = await order(6, "still open");
+      check("a new order with none left: 402 allowance_exhausted, nothing is taken in", none.status === 402 && none.body.error === "allowance_exhausted"
+        && none.body.retrySameRequest === undefined && (await orders(6)).length === 0, none);
+      const direct = await hero.reserveHeroImageForVideo({
+        userId: "trial", plan: "PRO", prompt: "a cup", idempotencyKey: "nobody-ordered-this", videoJobId: source.id, sceneIndex: 1, deferVisualBeatLink: true,
+      }).then(() => null, (error: InstanceType<typeof hero.HeroImageGenerationError>) => error);
+      check("the first door refuses it as before", direct?.code === "ALLOWANCE_EXHAUSTED" && direct.status === 403, { code: direct?.code, status: direct?.status });
+      await prisma.user.update({ where: { id: "trial" }, data: { suspended: true } });
+      const locked = await order(5, "still open");
+      check("an account that is stopped gets no further, also with an open order", locked.status === 403 && locked.body.error === "feature_locked", locked);
+      check("no provider was asked", wentOut === 0, wentOut);
+    } finally {
+      console.error = quiet;
+      globalThis.fetch = fetch;
+      for (const key of Object.keys(settings)) delete process.env[key];
+    }
   });
 
   await prisma.$disconnect();

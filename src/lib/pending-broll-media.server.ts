@@ -15,10 +15,10 @@ import { isMotionBrollUri } from "@/lib/motion-broll-catalog";
 import {
   CLIP_PICTURE_REPLACEMENT_KIND,
   firstWindowPicture,
-  isPutAsideAiPicture,
   resolvePendingWindowMedia,
 } from "@/lib/pending-broll-media";
 import { prisma } from "@/lib/prisma";
+import { sceneRerollSources } from "@/lib/scene-reroll-source";
 
 /**
  * Picture changes the web editor saves in the Pending Edit Draft (ADR 0064 amendment, 2026-12-25).
@@ -76,6 +76,7 @@ async function ownFiles(userId: string, baseJobId: string, sources: string[]) {
       select: { src: true, imageJobId: true, status: true, sourceVideoJobId: true, sceneIndex: true },
     }),
   ]);
+  const renders = await sceneRerollSources(prisma, { userId, baseJobId, sourceJobIds: pictures.map((picture) => picture.sourceVideoJobId) });
   const paid = new Set((pictures.length === 0 ? [] : await prisma.aiGenerationJob.findMany({
     where: {
       id: { in: pictures.map((picture) => picture.imageJobId) },
@@ -88,11 +89,11 @@ async function ownFiles(userId: string, baseJobId: string, sources: string[]) {
   return {
     stock: (src: string) => src.startsWith(stockPrefix) && /^(pexels|pixabay)-[0-9a-f]{16}\.mp4$/.test(src.slice(stockPrefix.length)),
     upload: (src: string) => uploads.get(src) ?? null,
-    /** Made for this window of this render, or already put into a clip once (then an ordinary file). */
+    /** Made for this window of this clip, or already put into a clip once (then an ordinary file). */
     ai: (src: string, imageJobId: string | undefined, index: number) => pictures.some((picture) => picture.src === src
       && picture.imageJobId === imageJobId && paid.has(picture.imageJobId)
       && (picture.status === "applied"
-        || (picture.status === "ready" && picture.sourceVideoJobId === baseJobId && picture.sceneIndex === index))),
+        || (picture.status === "ready" && renders.has(picture.sourceVideoJobId) && picture.sceneIndex === index))),
   };
 }
 
@@ -146,11 +147,9 @@ export async function mergeSentWindows(input: {
     if (original) return firstPicture(index, edit);
     const stored = entries.get(index);
     const { src, replacementKind: kind } = edit;
-    // An agent's import has no file to send back while it runs, nor has a picture that was put aside:
-    // an edit without one never removes it, and leaves its transition and fit unless it names them.
-    if (stored && (stored.importId
-      ? !src || (src === shownNow.get(index)?.src && (kind ?? "upload") === "upload")
-      : !src && isPutAsideAiPicture(stored))) {
+    // An agent's import has no file to send back while it runs: an edit without one never removes it,
+    // and leaves its transition and fit unless it names them.
+    if (stored?.importId && (!src || (src === shownNow.get(index)?.src && (kind ?? "upload") === "upload"))) {
       const { start: _start, end: _end, transition, fit, enabled: _enabled, ...file } = stored;
       return {
         ...file,
@@ -232,9 +231,8 @@ export async function mergeSentWindows(input: {
 
   const sentIndices = new Set(sent.flatMap((window) => (window.edit ? [window.index] : [])));
   const resolved = resolvePendingWindowMedia(firstPreview, windowEdits, imports);
-  // Failed before this request, and only what stands beside it was sent.
-  const failedBefore = (edit: PendingEditWindowEdit | undefined) => Boolean(edit && (edit.importId || isPutAsideAiPicture(edit)));
-  if (resolved.some((media) => media.status === "failed" && sentIndices.has(media.index) && !failedBefore(entries.get(media.index)))) {
+  // An import that failed did so before this request: only what stands beside it was sent.
+  if (resolved.some((media) => media.status === "failed" && sentIndices.has(media.index) && !entries.get(media.index)?.importId)) {
     return { ok: false, error: "invalid_window_media" };
   }
   const edits = resolved.flatMap((media) => (media.edit ? [media.edit] : []));
