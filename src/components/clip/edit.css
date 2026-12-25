@@ -365,7 +365,7 @@
   .ed-wait span { display: none; }
   .ed-wait b { flex-direction: column; gap: 10px; width: 4.6em; font-size: 16px; }
 }
-/* the narrowest phones: "แบบของคลิปนี้" has its line beside the smallest clip, where there is no height for two */
+/* the narrowest phones: with their longest words no tool, and no place to touch it, lies over the one beside it */
 @media (max-width: 375px) and (max-height: 760px) {
   .ed-tools { grid-template-columns: 1fr auto; }
   .ed-tool { padding-left: 4px; gap: 6px; }
