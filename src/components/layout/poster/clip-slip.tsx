@@ -3,6 +3,7 @@
 import "@/components/create/kit.css";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { clipHref } from "@/components/clip/clip-href";
 import { clipOpened } from "@/components/create/started-toast";
 import { editorHref } from "@/components/making/editor-href";
 import { trackEvent } from "@/lib/client-telemetry";
@@ -12,6 +13,8 @@ import { endSlip, slipHangs, type Slip } from "@/lib/use-active-clips";
 const WORDS = {
   ready: { says: "คลิปเสร็จแล้ว", button: "ดูคลิป" },
   failed: { says: "คลิปทำไม่สำเร็จ", button: "ดูว่าเกิดอะไร" },
+  file_ready: { says: "ไฟล์พร้อมแล้ว", button: "ดาวน์โหลด" },
+  file_failed: { says: "ทำไฟล์ไม่ได้", button: "ลองอีกครั้ง" },
 } as const;
 /** So long in view counts as told: it does not come back at the next visit. */
 const TOLD_AFTER_MS = 2_000;
@@ -26,7 +29,13 @@ function spokenTitle(title: string): string {
   return letters.length > MOST_SPOKEN ? letters.slice(0, MOST_SPOKEN).join("") : title;
 }
 
-/** Hangs under "คลิปของฉัน" and says that a clip is finished, or that it failed. `slip` is null when there is no news. */
+/** A failed clip is told on its waiting page. Everything else is on the clip's own page, which hands a file over. */
+function leadsTo({ kind, jobId, projectId }: Slip): string {
+  if (kind === "failed") return `/making/${encodeURIComponent(jobId)}`;
+  return projectId ? clipHref(projectId) : editorHref(null);
+}
+
+/** Hangs under "คลิปของฉัน": a clip or its file is ready, or failed. `slip` is null when there is no news. */
 export function ClipSlip({ slip }: { slip: Slip | null }) {
   const [spoken, setSpoken] = useState({ jobId: "", words: "" });
   const jobId = slip?.jobId ?? null;
@@ -111,7 +120,7 @@ function Paper({ slip }: { slip: Slip }) {
   return (
     <div ref={paper} className="pk-slip" data-kind={kind}>
       <p><b>{says}</b>{title && <span>{title}</span>}</p>
-      <Link className="pk-b2" href={kind === "ready" ? editorHref(projectId) : `/making/${encodeURIComponent(jobId)}`} onClick={press}>{button}</Link>
+      <Link className="pk-b2" href={leadsTo(slip)} onClick={press}>{button}</Link>
       <button type="button" className="pk-slip-x" aria-label="ปิดข้อความนี้" onClick={close}>
         <svg className="pk-ic" viewBox="0 0 24 24" aria-hidden="true"><path fillRule="evenodd" d="M6.500 3.500L12 9l5.500-5.500 3 3L15 12l5.500 5.500-3 3L12 15l-5.500 5.500-3-3L9 12 3.500 6.500z" /></svg>
       </button>

@@ -1,12 +1,13 @@
 /**
  * The clips the menu of the new look tells about (redesign step 3): being made, finished and not opened yet, failed.
+ * And the files (a clip as a download, redesign step 4) of the last day, for the slip about them.
  * The real route, the real end of a job and the real save of a project on a throwaway database, no network.
  * Run: npm run verify:active-clips
  */
 import assert from "node:assert/strict";
 import { PrismaClient, type User } from "@prisma/client";
 import { startCreatePageHarness } from "./create-page-harness";
-import type { ActiveClip, ActiveClips } from "../src/lib/active-clips";
+import type { ActiveClip, ActiveClips, ActiveFile } from "../src/lib/active-clips";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -65,7 +66,7 @@ async function main() {
     as(team);
     assert.equal((await route.GET()).status, 200, "an account of the team");
     state.everyoneSeesNewLook = true;
-    assert.deepEqual(await clipsOf(customer), { making: [], ready: [], failed: [] });
+    assert.deepEqual(await clipsOf(customer), { making: [], ready: [], failed: [], files: [] });
     const suspended = await makeAccount("paid");
     await makeClip(suspended, "คลิปของบัญชีที่ถูกระงับ");
     await prisma.user.update({ where: { id: suspended.id }, data: { suspended: true } });
@@ -185,7 +186,63 @@ async function main() {
     console.log("  ok  failed: the newest job of its project, the last day, five at most");
   }
 
-  // -- 5. What it asks the database ------------------------------------------------------------------
+  // -- 5. Files: the export jobs ---------------------------------------------------------------------
+  {
+    const user = await makeAccount("paid");
+    const other = await makeAccount("paid");
+    const filesOf = async (of: Pick<User, "id">) => (await clipsOf(of)).files;
+    const short = (files: ActiveFile[]) => files.map(({ projectId, state }) => `${projectId} ${state}`).sort();
+    const exportOf = async (of: Pick<User, "id">, title: string, data: JobData = {}) => {
+      const projectId = await makeProject(of, title);
+      return { projectId, jobId: await makeJob(of, projectId, { type: "export", ...data }) };
+    };
+    await exportOf(other, "ของคนอื่น", { status: "done", finishedAt: new Date(), outputJson: JSON.stringify({ videoUrl: "/renders/theirs.mp4" }) });
+
+    const making: string[] = [];
+    for (const status of ["queued", "processing", "waiting_provider", "waiting_import"]) {
+      making.push(`${(await exportOf(user, status, { status, createdAt: ago(10 * MINUTE) })).projectId} making`);
+    }
+    const ready = await exportOf(user, "ไฟล์พร้อม", { status: "done", createdAt: ago(5 * MINUTE), finishedAt: ago(4 * MINUTE), outputJson: JSON.stringify({ videoUrl: "/renders/mine.mp4" }) });
+    const failed = await exportOf(user, "ไฟล์พัง", { status: "failed", createdAt: ago(3 * MINUTE), finishedAt: ago(2 * MINUTE) });
+    await exportOf(user, "ยกเลิกแล้ว", { status: "canceled", finishedAt: new Date() });
+    await exportOf(user, "รอเจ้าของตอบตกลง", { status: "confirmation_required" });
+    await exportOf(user, "เมื่อวาน", { status: "done", createdAt: ago(25 * HOUR), finishedAt: ago(24 * HOUR + MINUTE) });
+    await makeJob(user, null, { type: "export", status: "done", finishedAt: new Date() });
+    const thrown = await exportOf(user, "ทิ้งแล้ว", { status: "done", finishedAt: new Date() });
+    await prisma.editorProject.update({ where: { id: thrown.projectId }, data: { status: "archived" } });
+    await makeClip(user, "กำลังใส่ภาพ", { type: "broll-rerender" });
+
+    const files = await filesOf(user);
+    assert.deepEqual(short(files), [...making, `${ready.projectId} ready`, `${failed.projectId} failed`].sort(), "his own exports of the last day, with a project");
+    const one = files.find(({ jobId }) => jobId === ready.jobId)!;
+    assert.deepEqual(Object.keys(one).sort(), ["at", "jobId", "projectId", "state", "title"]);
+    assert.equal(one.title, "ไฟล์พร้อม");
+    assert.equal(one.at, (await prisma.videoJob.findUniqueOrThrow({ where: { id: ready.jobId } })).finishedAt!.toISOString(), "when it was ready");
+    assert.ok(!JSON.stringify(files).includes("renders"), "no address of a file");
+    const clips = await clipsOf(user);
+    assert.deepEqual([clips.making, clips.ready, clips.failed].map((list) => list.length), [0, 0, 0], "an export and a picture run are no clips");
+    console.log("  ok  files: own exports of the last day, being made, ready and failed, without an address");
+
+    // One piece of news for a project: its newest export.
+    const again = await exportOf(user, "สองรอบ", { status: "done", createdAt: ago(8 * MINUTE), finishedAt: ago(7 * MINUTE) });
+    const second = await makeJob(user, again.projectId, { type: "export", createdAt: ago(MINUTE) });
+    assert.deepEqual((await filesOf(user)).filter(({ projectId }) => projectId === again.projectId).map(({ jobId, state }) => [jobId, state]), [[second, "making"]]);
+    // One that was stopped says nothing and leaves the one before it standing.
+    await makeJob(user, ready.projectId, { type: "export", status: "canceled", finishedAt: new Date() });
+    assert.deepEqual((await filesOf(user)).filter(({ projectId }) => projectId === ready.projectId).map(({ jobId }) => jobId), [ready.jobId]);
+    console.log("  ok  files: the newest export of a project, one that was stopped does not count");
+
+    const many = await makeAccount("paid");
+    const jobs: string[] = [];
+    for (let at = 0; at < 6; at += 1) jobs.push((await exportOf(many, `ไฟล์ ${at}`, { status: "done", createdAt: ago(2 * HOUR), finishedAt: ago((60 - at) * MINUTE) })).jobId);
+    await exportOf(many, "กำลังทำ", { createdAt: ago(3 * HOUR) });
+    const list = await filesOf(many);
+    assert.deepEqual(list.filter(({ state }) => state === "ready").map(({ jobId }) => jobId), jobs.slice(1).reverse(), "five of each, the newest first");
+    assert.equal(list.filter(({ state }) => state === "making").length, 1, "a file that is being made is not pushed out");
+    console.log("  ok  files: five of each state");
+  }
+
+  // -- 6. What it asks the database ------------------------------------------------------------------
   {
     const user = await makeAccount("paid");
     await makeClip(user, "กำลังทำ");

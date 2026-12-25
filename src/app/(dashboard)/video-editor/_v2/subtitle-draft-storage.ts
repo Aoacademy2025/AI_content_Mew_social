@@ -12,12 +12,19 @@ export const SUBTITLE_DRAFT_VERSION = 1 as const;
 export const SUBTITLE_DRAFT_DEBOUNCE_MS = 400;
 export const SUBTITLE_DRAFT_MAX_BYTES = 256 * 1024;
 
-export const SUBTITLE_DRAFT_RESTORE_COPY = {
+type RestoreCopy = Record<"title" | "description" | "restoreLabel" | "discardLabel", string>;
+export const SUBTITLE_DRAFT_RESTORE_COPY: RestoreCopy = {
   title: "พบการแก้ไขซับที่ยังไม่ได้ส่งออก",
   description: "กู้คืนข้อความและสไตล์ซับที่แก้ค้างไว้ได้",
   restoreLabel: "กู้คืนการแก้ไข",
   discardLabel: "ทิ้งฉบับร่าง",
-} as const;
+};
+/** On the clip pages, when the copy holds more than subtitles: pictures, headline, logo or music. */
+export const PICTURES_DRAFT_RESTORE_COPY: RestoreCopy = {
+  ...SUBTITLE_DRAFT_RESTORE_COPY,
+  title: "มีการแก้ที่ยังไม่ได้บันทึกค้างอยู่ในเครื่องนี้",
+  description: "",
+};
 
 export type SubtitleDraftScope = {
   accountId: string | null | undefined;

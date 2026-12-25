@@ -4,6 +4,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { clipHref } from "@/components/clip/clip-href";
 import { createFonts } from "@/components/create/create-font";
 import { clipOpened } from "@/components/create/started-toast";
 import { CreditQuestion } from "@/components/create/credit-question";
@@ -213,7 +214,7 @@ export default function MakingPage({ jobId }: { jobId: string }) {
     rememberClipOpened(jobId);
     if (!projectId) return router.replace(CLIPS_HREF);
     markProjectOpened(projectId);
-    router.replace(editorHref(projectId));
+    router.replace(clipHref(projectId));
   }, [jobId, projectId, router]);
   useEffect(() => {
     if (state !== "done") return;

@@ -1,0 +1,33 @@
+/* The timing strip and the marks of an AI agent's changes. They stand in the edit page, which gives --r (a tenth of the
+   design's width of 144) and the type sizes. tm-: the strip, ai-: the marks. Places and sizes of the strip are those of
+   edit.html, set 1b */
+.tm p { border-top: 3px solid var(--pk-ink); padding-top: calc(.7 * var(--r)); min-height: calc(4.4 * var(--r)); font-weight: 600; line-height: 1.5; }
+.tm[data-told] p { color: transparent; } /* the tag stands on the sentence */
+/* the box that is wound sideways cuts off what leaves it: it reaches past the ruler by as much as the tag and the handles do */
+.tm-scroll { overflow: auto hidden; margin: 0 calc(-1.5 * var(--r)) calc(-.4 * var(--r)); padding: calc(3.7 * var(--r)) calc(1.5 * var(--r)) calc(.4 * var(--r)); scrollbar-width: thin; }
+.tm p + .tm-scroll { margin-top: calc(-3.7 * var(--r)); } /* the room of the tag lies over the sentence */
+/* with many pictures the strip is longer than its box, so every joint keeps room to be taken */
+.tm-ruler { position: relative; width: max(100%, var(--tm-n) * 48px); height: max(9 * var(--r), 1.2 * var(--r) + 44px); }
+.tm-ruler::before { content: ""; position: absolute; left: 0; right: 0; top: calc(8 * var(--r)); height: calc(.4 * var(--r)); background: var(--pk-ink); }
+.tm-piece { position: absolute; top: calc(1.2 * var(--r)); height: calc(5.5 * var(--r)); display: flex; overflow: hidden; background: var(--pk-ink); }
+.tm-piece[data-on] { z-index: 1; box-shadow: 0 0 0 calc(.3 * var(--r)) var(--pk-action); }
+.tm-piece[data-off] > * { opacity: .35; }
+.tm-piece > * { flex: 1 1 0; min-width: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; }
+.tm-joint { position: absolute; z-index: 2; top: calc(1.2 * var(--r)); width: 44px; height: max(7.8 * var(--r), 44px); margin-left: calc(-22px - .15 * var(--r)); cursor: ew-resize; touch-action: none; outline: 0; }
+.tm-joint::before { content: ""; position: absolute; left: calc(50% - .7 * var(--r)); top: calc(6.2 * var(--r)); width: calc(1.4 * var(--r)); height: calc(1.7 * var(--r)); border-radius: calc(.4 * var(--r)); background: var(--pk-ink); box-shadow: 0 0 0 calc(.3 * var(--r)) var(--pk-paper); }
+.tm-joint:is(:hover, :focus-visible)::before { background: var(--pk-red); }
+/* where the clip is: a small pointer over the pictures. Only the ball under the clip can be pulled, so only that is a ball */
+.tm-pointer, .tm-pointer::before { position: absolute; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.tm-pointer { z-index: 2; top: calc(-.5 * var(--r)); width: calc(2 * var(--r)); height: calc(1.6 * var(--r)); margin-left: calc(-1 * var(--r)); background: var(--pk-ink); pointer-events: none; }
+.tm-pointer::before { content: ""; inset: calc(.25 * var(--r)) calc(.45 * var(--r)) calc(.5 * var(--r)); background: var(--pk-red); }
+.tm-tag { position: absolute; z-index: 3; top: calc(-3.7 * var(--r)); display: flex; align-items: center; height: max(25px, 2.8 * var(--r)); padding: 0 calc(1.2 * var(--r)); transform: translateX(-50%); border-radius: calc(.4 * var(--r)); background: var(--pk-ink); color: var(--pk-paper); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+
+.ai { display: flex; flex-wrap: wrap; align-items: center; gap: 0 calc(2 * var(--r)); padding: 0 calc(1.2 * var(--r)); border: 3px solid var(--pk-ink); border-radius: calc(.6 * var(--r)); line-height: 1.5; }
+.ai > p:first-child b { font-weight: 700; }
+.ai-back[aria-disabled=true] { color: #6b645a; text-decoration: none; cursor: default; }
+.ai-said { flex-basis: 100%; padding-bottom: 6px; text-wrap: pretty; }
+.ai-said:empty { position: absolute; }
+.ai-said b { display: block; font-weight: 700; }
+.ai-tag { display: inline-block; flex: none; padding: 0 .4em; border: 2px solid var(--pk-ink); border-radius: .3em; color: var(--pk-ink); font-size: var(--t3); font-weight: 700; line-height: 1.35; white-space: nowrap; vertical-align: .08em; }
+.ai-ask h2 { margin: 0 0 calc(24 * var(--pk-u)); font-size: max(20px, 24 * var(--pk-u)); font-weight: 700; line-height: 1.5; text-wrap: pretty; }
+.ai-ask .pk-lk { justify-content: center; min-width: 44px; }

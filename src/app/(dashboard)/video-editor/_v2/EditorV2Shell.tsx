@@ -96,11 +96,11 @@ import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
 // `retryStep: keyof StepState | "runAll"` at video-editor/page.tsx:480.
 type RetryAction = { kind: "render" } | { kind: "confirm"; minutes: number };
 
-export function EditorV2Shell() {
+export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {}) {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
   useDynamicThaiLoanwords();
-  const { project: p, clipJob, draft, postPhaseProjectProps } = useClipSession();
+  const { project: p, clipJob, draft, postPhaseProjectProps } = useClipSession(savePictures ? { savePictures } : undefined);
   const { pendingEdit, pendingEditUnread, reloadPendingEdit, subtitleSave, subtitleSaveStatus } = draft;
   const {
     job,

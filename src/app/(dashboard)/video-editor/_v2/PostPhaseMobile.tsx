@@ -126,6 +126,8 @@ export function PostPhaseMobile({
   pendingEdit,
   onReloadPendingEdit,
   subtitleSave,
+  savePictures,
+  pendingEditUnread,
   autoExportOnReady,
   onAutoExportTriggered,
 }: {
@@ -170,6 +172,9 @@ export function PostPhaseMobile({
   pendingEdit?: WebPendingEdit | null;
   onReloadPendingEdit?: () => Promise<WebPendingEdit | null>;
   subtitleSave?: SubtitleSaveQueue | null;
+  /** Both only for who comes from a clip's page in the new look: see `usePostPhaseEditor`. */
+  savePictures?: boolean;
+  pendingEditUnread?: boolean;
   autoExportOnReady?: boolean;
   onAutoExportTriggered?: () => void;
 }) {
@@ -202,6 +207,8 @@ export function PostPhaseMobile({
     pendingEdit,
     onReloadPendingEdit,
     subtitleSave,
+    savePictures,
+    pendingEditUnread,
     autoExportOnReady,
     onAutoExportTriggered,
   });

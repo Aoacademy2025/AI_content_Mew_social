@@ -576,4 +576,6 @@ Order when there are more tasks than places: 0, 1, 2, 8a first; then 1b, 4, 10, 
 ## Status
 
 Pre-flight critic: 2026-12-24, two rounds (23 findings, then 7), all written into the tasks above. The split for work side by side was made after that, at Mew's word, and checked once more (its findings are in the tasks).
-interviewed 2026-12-24 | approved: 2026-12-24 | executed: - | delivered: -
+interviewed 2026-12-24 | approved: 2026-12-24 | executed: 2026-12-25 | delivered: -
+
+Built on 2026-12-25: tasks 0 to 13, 15a and 15b, in two pull requests (#809 and #810), each read by a code review and a security review. The boxes above stay open until task 14 (real clips on the live site, a real phone, one real AI picture), which needs the deploy.

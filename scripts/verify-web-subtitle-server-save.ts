@@ -766,9 +766,10 @@ async function serverChecks() {
       await act(desktop, "type", "พิมพ์ตัวแรก");
       await act(desktop, "type", "พิมพ์จนจบ");
       check("H1 while it is not saved yet the leave-page warning is on", (await show(desktop)).unsaved);
-      const typed = await until(desktop, "H1 about a second later it is saved, and says so", (shown) => shown.status === "saved" && !shown.unsaved);
+      let typed = await until(desktop, "H1 about a second later it is saved, and says so", (shown) => shown.status === "saved" && !shown.unsaved);
       check("H1 one request carried the last text", saves.length === 1 && await savedText(one.id) === "พิมพ์จนจบ");
-      check("H1 the browser's own copy is cleared", typed.local === null && typed.restorable === null);
+      // The page says "saved" first and clears its copy right after: on a slow machine the two are seen apart.
+      typed = await until(desktop, "H1 the browser's own copy is cleared", (shown) => shown.local === null && shown.restorable === null, 2_000);
       check("H1 no AI-agent banner over the creator's own edits", typed.banner === null);
       const phone = await device(one.id);
       const opened = await until(phone, "H1 another device opens with the edit, no action needed", (shown) => shown.text === "พิมพ์จนจบ");
@@ -783,7 +784,8 @@ async function serverChecks() {
       await act(desktop, "surface", "desktop");
       const switched = await until(desktop, "H1 text typed right before a switch is there a moment later",
         (shown) => shown.surface === "desktop" && shown.text === "สลับจอทันที" && shown.status === "saved" && !shown.unsaved);
-      check("H1 without asking to restore it", switched.restorable === null && switched.local === null);
+      check("H1 without asking to restore it", switched.restorable === null);
+      await until(desktop, "H1 and without a copy left in the browser", (shown) => shown.local === null && shown.restorable === null, 2_000);
       const undone = saves.length;
       await act(desktop, "type", "พิมพ์แล้วเปลี่ยนใจ");
       await act(desktop, "type", "สลับจอทันที");
@@ -940,8 +942,8 @@ async function serverChecks() {
       for (let turn = 0; turn < 40 && await savedText(five.id) !== "ปิดหน้าทันที"; turn += 1) await new Promise((done) => setTimeout(done, 50));
       check("H7 closing the page right after typing still saves", await savedText(five.id) === "ปิดหน้าทันที");
       await train.goto(`${origin}/editor/${five.id}`);
-      const back = await until(train, "H7 reopening shows it", (shown) => shown.text === "ปิดหน้าทันที");
-      check("H7 with nothing left to restore", back.restorable === null && back.local === null);
+      await until(train, "H7 reopening shows it", (shown) => shown.text === "ปิดหน้าทันที");
+      await until(train, "H7 with nothing left to restore", (shown) => shown.restorable === null && shown.local === null, 2_000);
       await train.close();
 
       process.env.EDITOR_SUBTITLE_SERVER_SAVE = "0";

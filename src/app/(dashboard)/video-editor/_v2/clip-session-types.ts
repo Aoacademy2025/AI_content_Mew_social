@@ -3,8 +3,8 @@
  * may do with it. Types only. `useClipSession({ forClip: true })` fills them from the editor's own hooks; the sample
  * sessions in `scripts/fixtures/clip-session.ts` fill them by hand.
  *
- * Times are milliseconds of the clip unless a name says seconds. A setter shows its change at once and returns nothing:
- * the session saves by itself and says so in `save`. `rows`, `windows` and `captions` keep their identity while only the
+ * Times are milliseconds of the clip unless a name says seconds. A setter shows its change at once and returns nothing,
+ * unless it says so: the session saves by itself and tells it in `save`. `rows`, `windows` and `captions` keep their identity while only the
  * time in the player runs, so a list of 150 rows can be memoised.
  */
 import type { BackgroundMusicEdit } from "@/lib/background-music";
@@ -284,8 +284,9 @@ export type ClipSession = {
   tailHoldMs: number;
   /** In the order of time. [] for a clip without pictures of its own. */
   windows: ClipWindow[];
-  /** Shows the picture in the clip at once and lets it wait. */
-  setPicture: (windowIndex: number, choice: PictureChoice) => void;
+  /** Shows the picture in the clip at once and lets it wait. False: the clip cannot take it now (others are being put in,
+   *  a press makes its file, it is being read), so it is to be given again after that. */
+  setPicture: (windowIndex: number, choice: PictureChoice) => boolean;
   /** Puts whole waiting changes back, for one step back. */
   setWindowEdits: (entries: ClipWindowEdit[]) => void;
   /** Moves the joint after `leftIndex` (`ClipWindow.index`). Gives the time it landed on, or null when it cannot move. */

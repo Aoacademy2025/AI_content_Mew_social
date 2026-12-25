@@ -1039,7 +1039,7 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
       };
     }
     if (specifier === "@/lib/video-export-name") return { resolveVideoDownloadFilename: () => "clip.mp4" };
-    if (specifier === "@/lib/customer-api-error") return { customerApiErrorMessage: (_d: unknown, f: string) => f };
+    if (specifier === "@/lib/customer-api-error") return { customerApiErrorMessage: (_d: unknown, f: string) => f, customerSentence: () => null };
     if (specifier === "./failure-view") return { classifyFailure: () => "generic", failureViewCopy: () => ({ heading: "", body: "" }) };
     if (specifier === "@/lib/use-me") return { fetchMe: async () => ({ firstClipPath: false }) };
     if (specifier === "@/lib/first-clip-path") return { requiresFirstClipScript: () => false };

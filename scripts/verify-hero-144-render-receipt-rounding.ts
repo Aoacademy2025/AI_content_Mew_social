@@ -893,7 +893,7 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         };
       }
       if (specifier === "@/lib/video-export-name") return { resolveVideoDownloadFilename: () => "project.mp4" };
-      if (specifier === "@/lib/customer-api-error") return { customerApiErrorMessage: (_p: unknown, fb: string) => fb };
+      if (specifier === "@/lib/customer-api-error") return { customerApiErrorMessage: (_p: unknown, fb: string) => fb, customerSentence: () => null };
       if (specifier === "@/lib/use-me") return { fetchMe: async () => ({ firstClipPath: false }) };
       if (specifier === "@/lib/first-clip-path") return firstClipPathModule;
       if (specifier === "@/components/convert/first-clip-exported-view-signal") {

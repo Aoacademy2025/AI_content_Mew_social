@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  isCreamPage,
   isNewLookAvailable,
   isRedrawnPage,
   LOOK_AVAILABLE_KEY,
@@ -120,6 +121,12 @@ check("Create and the waiting page get the frame without the row and the strips"
     assert.equal(isRedrawnPage(pathname), false, pathname);
   }
 });
+check("the finished clip and its edit page are redrawn too, and only the edit page stands on cream", () => {
+  for (const pathname of ["/clip/p1", "/clip/p1/edit"]) assert.equal(isRedrawnPage(pathname), true, pathname);
+  for (const pathname of ["/clip", "/clips", "/clipboard"]) assert.equal(isRedrawnPage(pathname), false, pathname);
+  assert.equal(isCreamPage("/clip/p1/edit"), true);
+  for (const pathname of ["/clip/p1", "/clip/edit", "/clip/p1/editor", "/dashboard", "/making/edit"]) assert.equal(isCreamPage(pathname), false, pathname);
+});
 
 console.log("what the browser remembers");
 check("unknown person, blocked storage and switched-off all give the old look", () => {
@@ -161,6 +168,37 @@ check("the before-paint script agrees with readStudioLook + lookForPath", () => 
       }
     }
   }
+});
+
+check("before the first paint: a redrawn page starts on its ground, and the editor is held while its address is asked about", () => {
+  const marks = (address: string, kept: Record<string, string> = { [LOOK_AVAILABLE_KEY]: "1" }) => {
+    const { pathname, search } = new URL(address, "https://studio.invalid");
+    const written: Record<string, string> = {};
+    new Function("localStorage", "location", "document", LOOK_BEFORE_PAINT_SCRIPT)(
+      memoryStorage(kept), { pathname, search }, { documentElement: { setAttribute: (name: string, value: string) => { written[name] = value; } } },
+    );
+    return written;
+  };
+  assert.deepEqual(marks("/clip/p1"), { "data-look-pending": "poster redrawn" });
+  assert.deepEqual(marks("/clip/p1/edit?t=2"), { "data-look-pending": "poster redrawn cream" });
+  for (const address of ["/video-editor?projectId=p1", "/video-editor?ui=v2&projectId=p1&detail=0"]) {
+    assert.deepEqual(marks(address), { "data-look-pending": "poster", "data-editor-held": "" }, address);
+  }
+  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/video-editor?projectId=p1&detail=1", "/videos?projectId=p1"]) {
+    assert.deepEqual(marks(address), { "data-look-pending": "poster" }, address);
+  }
+  assert.deepEqual(marks("/video-editor?projectId=p1", {}), {}, "the old look holds nothing");
+  assert.deepEqual(marks("/clip/p1", { [LOOK_AVAILABLE_KEY]: "1", [LOOK_PREFERENCE_KEY]: "classic" }), {});
+});
+
+console.log("the editor's address");
+check("the editor page is drawn through its gate", () => {
+  assert.match(read("src/app/(dashboard)/video-editor/page.tsx"), /<EditorGate editor=\{/);
+});
+check("the brand pages come back to the editor itself", () => {
+  const brands = read("src/app/(dashboard)/brands/_components/BrandLibraryClient.tsx");
+  assert.ok(!brands.includes("/video-editor?projectId="), "every way back to a clip goes through the one function that says detail=1");
+  assert.equal(brands.match(/backToClip\(/g)?.length, 5, "the five ways back");
 });
 
 console.log("menu");
@@ -221,6 +259,10 @@ check("old and deep addresses light the right section", () => {
   for (const [pathname, section] of cases) assert.equal(sectionForPath(pathname), section, pathname);
 });
 
+check("the finished clip and its edit page belong to คลิปของฉัน", () => {
+  for (const pathname of ["/clip/p1", "/clip/p1/edit"]) assert.equal(sectionForPath(pathname), "clips", pathname);
+  assert.equal(sectionForPath("/clips"), null);
+});
 check("the waiting page belongs to สร้าง", () => {
   assert.equal(sectionForPath("/making/job-1"), "make");
   assert.equal(sectionForPath("/making-of"), null);

@@ -81,6 +81,8 @@ export type ClipFileStatusProps = {
   offline: boolean;
   /** "แก้คลิป" of `empty_row`: the edit page opens at the row, or jumps there. */
   onFixRow: (rowIndex: number) => void;
+  /** The page's own button beside "ดาวน์โหลดอีกครั้ง", in one row with it. The edit page gives none. */
+  beside?: ReactNode;
 };
 
 /** Asks the server itself whether there is an offer for this person. Mounted only after a file was handed over. */
@@ -167,7 +169,8 @@ export type PicturePickerProps = {
   window: ClipWindow;
   search: ClipSession["pictureSearch"];
   rights: Pick<ClipRights, "ownFile" | "aiPicture">;
-  onChange: (choice: PictureChoice) => void;
+  /** False: not now. It is given again when the clip can take it (`useGivePictures`). */
+  onChange: (choice: PictureChoice) => boolean;
   /** After an AI picture was made: what the answer says is left. */
   onAiPictureLeft: (left: Pick<AiPictureRight, "balance" | "allowanceLeft">) => void;
   onClose: () => void;

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
-import { customerApiErrorMessage } from "@/lib/customer-api-error";
+import { customerSentence } from "@/lib/customer-api-error";
 import { isInlineFixableSubtitleCode, subtitleQualityInlineCopy } from "@/lib/mcp/subtitle-quality";
 import { isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import type { PendingWindowMedia } from "@/lib/pending-broll-media";
@@ -22,7 +22,7 @@ import type {
   FirstPicture,
 } from "./clip-session-types";
 import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
-import { SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
+import { PICTURES_DRAFT_RESTORE_COPY, SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import { enforceV2ExportCardLineBudget, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
 import { usePostPhaseEditor, type PostPhaseEditor, type WindowEdit } from "./usePostPhaseEditor";
@@ -260,6 +260,10 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   /** The running press follows its pictures with the file. "No longer" when the person changed something. */
   const thenFileRef = useRef<"as asked" | "no longer" | null>(null);
   const afterPicturesRef = useRef<(() => void) | null>(null);
+  /** A press makes its file of the pictures that were there. One that comes meanwhile waits until its end. */
+  const filingRef = useRef(false);
+  /** The pictures the last one was added to. Until the page is drawn again the next one would take its place. */
+  const addedToRef = useRef<PostPhaseEditor["windowEdits"] | null>(null);
   /** The exports that went out from this page. */
   const ownFilesRef = useRef(new Set<string>());
   const onPicturesIn = useCallback(() => {
@@ -295,7 +299,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   const draftKnown = draftWasRead || (clipRead === "read" && !draft.pendingEditUnread);
   if (draftKnown && !draftWasRead) setDraftWasRead(true);
   const latestFile = useMemo(() => clipJob.latestFile && {
-    ...clipJob.latestFile, message: customerApiErrorMessage({ message: clipJob.latestFile.message }, "") || null,
+    ...clipJob.latestFile, message: customerSentence(clipJob.latestFile.message),
   }, [clipJob.latestFile]);
   const baseIsKept = Boolean(job.jobId && job.output?.videoUrl)
     && job.mediaState?.status !== "expired" && job.mediaState?.status !== "missing";
@@ -477,6 +481,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
       return await latest.current.editor.exportVideo(true) ?? failed;
     };
     const press = async (): Promise<ClipExportResult> => {
+      filingRef.current = true;
       try {
         const result = await make();
         await rendered();
@@ -484,10 +489,14 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
         // the person can press again.
         if (result.ok && result.reused) await readDraft();
         if (!result.ok && result.code === "stale_revision") await refresh();
+        // The picture that waited comes first: what is said of this press counts from there.
+        filingRef.current = false;
+        await rendered();
         return result;
       } catch {
         return failed;
       } finally {
+        filingRef.current = false;
         thenFileRef.current = null;
         if (latest.current.editor.thenMakeFile && !latest.current.editor.applyingWindows) latest.current.editor.setThenMakeFile(false);
         runRef.current = null;
@@ -503,27 +512,36 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
         editor.setCaptions(next.captions);
         editor.setOverrides(next.overrides);
       }),
-      setPicture: ((windowIndex, choice) => change((editor) => {
-        const { windows, firstPictures, waiting } = latest.current;
-        const window = windows.find(({ index }) => index === windowIndex);
-        if (!window) return false;
-        const file = waiting?.find(({ index }) => index === windowIndex);
-        // What was chosen beside a file that is still on its way belongs to the window, not to that file.
-        const edit: WindowEdit = { ...file?.beside, ...window.edit };
-        for (const key of PICTURE_KEYS) delete edit[key];
-        const picture = choice.kind === "original" ? firstPictureOf(windowIndex, firstPictures?.get(windowIndex), file) : choice;
-        if (picture === "gone") return false;
-        // Somebody who chooses a picture wants to see it.
-        if (picture) Object.assign(edit, picture, window.enabled ? {} : { enabled: true });
-        if (!editor.replaceWindowEdits([{ index: windowIndex, edit }])) return false;
-        // The words of a scene drawn by code are only in the server's record.
-        if (savePictures && edit.original && edit.motionTemplate) settlingRef.current = saveAndReadAgain();
-        const film = editor.videoRef.current;
-        if (film) {
-          film.pause();
-          film.currentTime = window.startMs / 1_000 + 0.05;
-        }
-      })) satisfies ClipSessionFromHook["setPicture"],
+      setPicture: ((windowIndex, choice) => {
+        let later = true;
+        change((editor) => {
+          const { windows, firstPictures, waiting } = latest.current;
+          const window = windows.find(({ index }) => index === windowIndex);
+          if (!window || filingRef.current || addedToRef.current === editor.windowEdits) return false;
+          const file = waiting?.find(({ index }) => index === windowIndex);
+          // What was chosen beside a file that is still on its way belongs to the window, not to that file.
+          const edit: WindowEdit = { ...file?.beside, ...window.edit };
+          for (const key of PICTURE_KEYS) delete edit[key];
+          const picture = choice.kind === "original" ? firstPictureOf(windowIndex, firstPictures?.get(windowIndex), file) : choice;
+          if (picture === "gone") {
+            later = false;
+            return false;
+          }
+          // Somebody who chooses a picture wants to see it.
+          if (picture) Object.assign(edit, picture, window.enabled ? {} : { enabled: true });
+          if (!editor.replaceWindowEdits([{ index: windowIndex, edit }])) return false;
+          later = false;
+          addedToRef.current = editor.windowEdits;
+          // The words of a scene drawn by code are only in the server's record.
+          if (savePictures && edit.original && edit.motionTemplate) settlingRef.current = saveAndReadAgain();
+          const film = editor.videoRef.current;
+          if (film) {
+            film.pause();
+            film.currentTime = window.startMs / 1_000 + 0.05;
+          }
+        });
+        return !later;
+      }) satisfies ClipSessionFromHook["setPicture"],
       setWindowEdits: ((entries) => change((editor) => editor.replaceWindowEdits(entries))) satisfies ClipSessionFromHook["setWindowEdits"],
       moveJoint: ((leftIndex, targetMs) => {
         let landed: number | null = null;
@@ -633,7 +651,10 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     agentChanges: pendingEdit && !pendingEdit.draft.webOnly ? pendingEdit.draft.agentChanges ?? null : null,
 
     subtitleNote: ready ? subtitleNoteOf(job.output) : null,
-    restore: ready && restorableSubtitleDraft ? { ...SUBTITLE_DRAFT_RESTORE_COPY, restore: actions.restore, discard: actions.discard } : null,
+    restore: ready && restorableSubtitleDraft ? {
+      ...(restorableSubtitleDraft.unsavedPictures ? PICTURES_DRAFT_RESTORE_COPY : SUBTITLE_DRAFT_RESTORE_COPY),
+      restore: actions.restore, discard: actions.discard,
+    } : null,
     expiringGrant,
 
     rights: {

@@ -29,7 +29,7 @@ import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
 import { loanwordSpans } from "@/lib/thai-loanwords";
 import { trackEvent } from "@/lib/client-telemetry";
 import { startPlayback } from "@/lib/media-playback";
-import { customerApiErrorMessage } from "@/lib/customer-api-error";
+import { customerApiErrorMessage, customerSentence } from "@/lib/customer-api-error";
 import { EDITOR_STALE_REVISION_MESSAGE } from "@/lib/editor-export-snapshot";
 import {
   captionExportPreflight,
@@ -198,7 +198,7 @@ export type ClipEditing = {
 };
 
 type ClipRefusal = Extract<ClipExportResult, { ok: false }>;
-const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerApiErrorMessage(message, "") || null });
+const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerSentence(message) });
 /** Why the server did not take an order. Status 0: there was no answer, so the words are not the server's. */
 const refusalOf = (status: number, message: unknown): ClipRefusal => (
   status === 0 ? refusal("offline") : refusal(status === 429 ? "too_many_jobs" : status === 403 ? "forbidden" : "failed", message)
@@ -1405,9 +1405,11 @@ export function usePostPhaseEditor(
   }
 
   /** Puts whole changes in the place of what waits there. `null`: nothing waits any more. False while
-   *  pictures are being put in: nothing changed. */
+   *  pictures are being put in, or a newer draft was taken over that is not drawn yet: nothing changed. */
   function replaceWindowEdits(edits: { index: number; edit: WindowEdit | null }[]): boolean {
     if (pendingApplyRef.current) return false;
+    const { pictures: held } = currentSubtitleStateRef.current;
+    if (held && picturesDiff(windowsAlone(windowEdits), windowsAlone(held.windows))) return false;
     const next = new Map(windowEdits);
     for (const { index, edit } of edits) {
       if (edit && Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);

@@ -650,7 +650,7 @@ function mountEditorShell(input: {
       return { resolveVideoDownloadFilename: () => "project.mp4" };
     }
     if (specifier === "@/lib/customer-api-error") {
-      return { customerApiErrorMessage: (_payload: unknown, fallback: string) => fallback };
+      return { customerApiErrorMessage: (_payload: unknown, fallback: string) => fallback, customerSentence: () => null };
     }
     if (specifier === "@/lib/use-me") {
       return { fetchMe: async () => ({ firstClipPath: false }) };

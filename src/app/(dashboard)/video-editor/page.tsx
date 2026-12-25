@@ -16,6 +16,7 @@ import {
   Maximize2, Minimize2, Plus, Search, Loader2,
   ZoomIn, User, X, Save, Pencil, KeyRound, ImagePlus,
 } from "lucide-react";
+import { EditorGate } from "@/components/clip/clip-gate";
 import { ApiKeyModal, detectMissingKeyType, type RequiredKeyType } from "@/components/ui/api-key-modal";
 import { fetchMe, resolveManagedStockActive } from "@/lib/use-me";
 import { ApiKeySettings } from "@/components/settings/api-key-settings";
@@ -186,7 +187,9 @@ function hasBurnableCaptions(captions: Caption[]) {
 // Flag ปิด + ไม่มี override = LegacyVideoEditorPage ตรง ๆ พฤติกรรมเดิมทุกอย่าง
 export default function VideoEditorPage() {
   const v2 = useEditorV2();
-  return v2 ? <EditorV2Shell /> : <LegacyVideoEditorPage />;
+  // The new look leads a finished clip to its own page (redesign step 4); everyone else gets the editor at once.
+  // Whoever comes from there has picture changes saved too: they would be gone on the way back.
+  return <EditorGate editor={v2 ? <EditorV2Shell /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
 }
 
 function LegacyVideoEditorPage() {

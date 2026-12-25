@@ -6,6 +6,9 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, Loader2, Save, Sparkles, SwatchBook } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { detailEditorHref } from "@/components/clip/clip-href";
+import { editorHref } from "@/components/making/editor-href";
+import { useStudioLook } from "@/lib/use-studio-look";
 import { trackEvent } from "@/lib/client-telemetry";
 import { fetchMe, type MeData } from "@/lib/use-me";
 import { isPaid, limitsForPlan } from "@/lib/plan-limits";
@@ -119,6 +122,9 @@ function fromStylePackPayload(payload: BrandProfilePayload): BrandPayload {
 
 export function BrandLibraryClient() {
   const router = useRouter();
+  // A way back into the editor stays in the editor: without this the new look would lead a finished clip to its page.
+  const newLook = useStudioLook() === "poster";
+  const backToClip = (projectId: string) => newLook ? detailEditorHref(projectId) : editorHref(projectId);
   const [editorOpen, setEditorOpen] = useState(false);
   const [returnProjectId, setReturnProjectId] = useState<string | null>(null);
   const [cleanDraftJson, setCleanDraftJson] = useState("");
@@ -263,7 +269,7 @@ export function BrandLibraryClient() {
       trackEvent("brand_setup_completed", { properties: { profileId: result.profileId, revisionId: result.revisionId, projectId: result.projectId } });
       if (result.projectId) {
         allowNavigation.current = true;
-        router.push(`/video-editor?projectId=${encodeURIComponent(result.projectId)}`);
+        router.push(backToClip(result.projectId));
       } else if (afterSaveHref) {
         clearBrandSetupReceipt(storage, me.id);
         setCompletedSetup(null);
@@ -737,7 +743,7 @@ export function BrandLibraryClient() {
       clearLocalDraft();
       if (goToEditor) {
         allowNavigation.current = true;
-        router.push(`/video-editor?projectId=${encodeURIComponent(originId)}`);
+        router.push(backToClip(originId));
         return;
       }
       window.history.replaceState({}, "", "/brands");
@@ -971,7 +977,7 @@ export function BrandLibraryClient() {
 
         {returnProjectId ? (
           <Link
-            href={`/video-editor?projectId=${encodeURIComponent(returnProjectId)}`}
+            href={backToClip(returnProjectId)}
             className="mb-5 inline-block py-2 text-sm underline underline-offset-4"
           >
             กลับคลิปเดิม · คลิปนี้ยังใช้เวอร์ชันเดิม
@@ -1030,7 +1036,7 @@ export function BrandLibraryClient() {
             <p>บันทึกแบรนด์สำเร็จแล้ว{completedSetup.projectId ? " และมีคลิปที่สร้างไว้" : ""}</p>
             <div className="mt-3 flex flex-wrap gap-3">
               {completedSetup.projectId ? (
-                <Link className="py-2 underline" href={`/video-editor?projectId=${encodeURIComponent(completedSetup.projectId)}`}>
+                <Link className="py-2 underline" href={backToClip(completedSetup.projectId)}>
                   ไปคลิปที่สร้างไว้
                 </Link>
               ) : (
@@ -1118,7 +1124,7 @@ export function BrandLibraryClient() {
             {sourceProjectId ? (
               <div className="rounded-xl border border-border p-4 text-sm">
                 กำลังบันทึกสไตล์จากคลิปนี้ ภาพเดิมจะไม่ถูกสร้างซ้ำ{" "}
-                <Link href={`/video-editor?projectId=${encodeURIComponent(sourceProjectId)}`} className="ml-2 underline underline-offset-4">
+                <Link href={backToClip(sourceProjectId)} className="ml-2 underline underline-offset-4">
                   กลับคลิปต้นทาง
                 </Link>
               </div>
