@@ -1,7 +1,7 @@
 "use client";
 
 /** 1: the script goes into the clip and comes out as film. Paper, picture and subtitle always show the same sentence. */
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FocusEvent, type KeyboardEvent } from "react";
 import { ROLL, ROLL_FLAT } from "./drawings";
 import { STORIES, spokenAt, wholeLength, type Card } from "./home-words";
 import { GoLink, HomeIcon, Inline, Title } from "./parts";
@@ -40,8 +40,11 @@ export function ScriptToClip() {
   /** Second the film has to start at once it is there. */
   const wanted = useRef(story.rest);
   const drag = useRef<null | "down" | "moved">(null);
+  /** Who stands on a sentence with the keyboard reads it: the film waits. */
+  const held = useRef(false);
   const wrap = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const near = useSeen(section, "200px");
+  // It lies right below the first screen: its film is not fetched before somebody winds down to it.
+  const near = useSeen(section, "-80px");
   const seen = useSeen(section);
   const moves = useClipsMove();
   const [touched, setTouched] = useState(false);
@@ -56,7 +59,8 @@ export function ScriptToClip() {
     if (!smooth) { void node.offsetWidth; node.classList.remove("hm-jump"); }
   }, []);
 
-  const show = useCallback((t: number) => {
+  /** `runOn`: from the last sentence to the first the paper goes forward, as the film does. A step back goes back. */
+  const show = useCallback((t: number, runOn = true) => {
     const { story: one, sentence: was, card } = live.current;
     const next = spokenAt(one, t);
     if (next.sentence === was && next.card === card) return;
@@ -65,8 +69,8 @@ export function ScriptToClip() {
     if (next.sentence === was || drag.current !== null) return;
     clearTimeout(wrap.current);
     const total = one.sentences.length;
-    // From the last sentence to the first the paper runs on, then jumps back unseen.
-    if (next.sentence < was && next.sentence + total - was <= 2) {
+    // It runs on to the copies, then jumps back unseen.
+    if (runOn && next.sentence < was && next.sentence + total - was <= 2) {
       put(next.sentence + total);
       setOver(true);
       wrap.current = setTimeout(() => {
@@ -79,16 +83,16 @@ export function ScriptToClip() {
     }
   }, [put]);
 
-  const seek = useCallback((t: number) => {
+  const seek = useCallback((t: number, runOn = false) => {
     wanted.current = t;
     if (video.current && video.current.readyState > 0) video.current.currentTime = t;
-    show(t);
+    show(t, runOn);
   }, [show]);
 
   const say = useCallback((i: number) => {
     const { sentences } = live.current.story;
-    seek(sentences[(i + sentences.length) % sentences.length].start + .02);
-    if (moves) play(video.current);
+    seek(sentences[(i + sentences.length) % sentences.length].start + .02, i >= sentences.length);
+    if (moves && !held.current) play(video.current);
   }, [seek, moves]);
 
   const choose = (i: number) => {
@@ -108,7 +112,7 @@ export function ScriptToClip() {
   useEffect(() => {
     const node = video.current;
     if (!seen || !film || !node) return;
-    if (moves) play(node);
+    if (moves && !held.current) play(node);
     let frame = 0;
     const follow = () => {
       if (drag.current === null && node.readyState > 1 && !node.seeking) show(node.currentTime);
@@ -167,23 +171,39 @@ export function ScriptToClip() {
     setTouched(true);
     say(i);
   };
-  const keys = (event: KeyboardEvent) => {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  const hold = (on: boolean) => {
+    if (held.current === on) return;
+    held.current = on;
+    if (on) video.current?.pause();
+    else if (moves && seen) play(video.current);
+  };
+  /** The Tab key stops once, at the sentence that is in the clip; the arrows go to the others and take the focus along. */
+  const keys = (event: KeyboardEvent<HTMLElement>) => {
+    // On a phone the sentences stand below each other.
+    const [next, before] = event.currentTarget.classList.contains("hm-paper") ? ["ArrowDown", "ArrowUp"] : ["ArrowRight", "ArrowLeft"];
+    const step = event.key === next ? 1 : event.key === before ? -1 : 0;
     if (!step) return;
     event.preventDefault();
     press(live.current.sentence + step);
+    if ((event.target as Element).matches("[data-sentence]")) {
+      event.currentTarget.querySelector<HTMLElement>(`[data-sentence="${live.current.sentence}"]:not([aria-hidden])`)?.focus({ preventScroll: true });
+    }
+  };
+  const reading = {
+    onFocus: (event: FocusEvent) => { if ((event.target as Element).matches("[data-sentence]:focus-visible")) hold(true); },
+    onBlur: () => hold(false),
   };
 
   /** The sentences, and the first ones once more behind them, for the run from the last to the first. */
   const papers = (extra: number) => Array.from({ length: count + extra }, (_, i) => {
     const sentence = i % count;
     const again = i >= count;
-    const here = sentence === now.sentence && again === over;
+    const here = i === now.sentence + (over ? count : 0);
     return (
       <button
         key={`${chosen}-${i}`} type="button" data-sentence={sentence} className={story.sentences[sentence].long ? "hm-lg" : undefined}
-        aria-current={here || undefined} aria-hidden={again || undefined} tabIndex={again ? -1 : undefined}
-        onClick={() => press(sentence)}
+        aria-current={here || undefined} aria-hidden={again || undefined} tabIndex={again || sentence !== now.sentence ? -1 : undefined}
+        onClick={() => press(i)}
       >
         <Paper cards={story.sentences[sentence].cards} spoken={here ? now.card : -1} />
       </button>
@@ -204,7 +224,7 @@ export function ScriptToClip() {
           <span className="hm-m-only">กดประโยค <span className="hm-in-w">แล้วดูภาพเปลี่ยน</span></span>
         </p>
         <div
-          className="hm-band" role="group" aria-label="สคริปต์วิ่งเข้าคลิป ลากหรือกดลูกศรเพื่อดูภาพเปลี่ยนตาม" onKeyDown={keys}
+          className="hm-band" role="group" aria-label="สคริปต์วิ่งเข้าคลิป ลากหรือกดลูกศรเพื่อดูภาพเปลี่ยนตาม" onKeyDown={keys} {...reading}
           onPointerDown={(event) => { pull.current = { x: event.clientX, from: live.current.sentence }; drag.current = "down"; }}
         >
           <div className="hm-film" aria-hidden="true"><i /></div>
@@ -223,7 +243,7 @@ export function ScriptToClip() {
                   currentTarget.playbackRate = currentTarget.defaultPlaybackRate = RATE;
                   currentTarget.currentTime = Math.min(wanted.current, wholeLength(story) - .05);
                 }}
-                onEnded={() => say(0)}
+                onEnded={() => say(count)}
               />
             )}
             <figcaption className="hm-cap" aria-hidden="true"><span>{words(story.sentences[now.sentence].cards[now.card].text)}</span></figcaption>
@@ -233,7 +253,7 @@ export function ScriptToClip() {
             {STORIES.map((one, i) => <button key={one.name} type="button" aria-pressed={i === chosen} onClick={() => choose(i)}>{one.name}</button>)}
           </div>
         </div>
-        <div className="hm-paper"><div className="hm-lines">{papers(4)}</div></div>
+        <div className="hm-paper" role="group" aria-label="สคริปต์ กดประโยคหรือลูกศรขึ้นลงเพื่อดูภาพเปลี่ยน" onKeyDown={keys} {...reading}><div className="hm-lines">{papers(4)}</div></div>
         <Inline className="hm-rollm" box="0 0 370 42" svg={ROLL_FLAT} />
         <GoLink href="/register">ลองสคริปต์ของคุณ</GoLink>
       </div>

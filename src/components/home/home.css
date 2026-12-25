@@ -58,7 +58,7 @@
 .hm-ground>i{position:absolute;inset:0;overflow:hidden;filter:contrast(13);background:#fff;isolation:isolate}
 .hm-ground>i::before{content:"";position:absolute;inset:0;background:radial-gradient(circle at var(--at,78% 60%),#7a7a7a,#bbb 40%,#fff 76%)}
 .hm-ground>i::after{content:"";position:absolute;inset:-60%;opacity:.5;transform:rotate(18deg);background:#fff radial-gradient(circle closest-side,#000,#777 60%,#fff) 50% 50%/var(--dot,14px) var(--dot,14px)}
-.hm-ground::after{content:"";position:absolute;inset:0;background:#d9b884;mix-blend-mode:lighten}
+.hm-ground::after{content:"";position:absolute;inset:0;background:#ebcf9e;mix-blend-mode:lighten}
 
 /* ---------- the first screen */
 /* the ground: the chosen clip itself, printed live in deeper red dots on red (#D12910). picture + dot screen, a hard contrast, then black is lifted to the tint. never black */
@@ -238,7 +238,7 @@
   .hm-note{left:18px;right:0;top:auto;bottom:17px;font-size:16px}
 }
 @media (max-width:760px) and (max-height:760px){
-  .hm-stage .hm-top{top:-5px}
+  .hm-stage .hm-top{top:-3px}
   .hm-stage{--k2:.8;--k3:.86;--g2:.1;--g3:.06;--wx:1em;--wy:.96em;--ww:2.72em}
   .pk-tt.hm-head,.hm-klip{top:56px}
   .hm-pile{right:calc(12*var(--u));top:172px;width:calc(144*var(--u))}
@@ -255,7 +255,7 @@
 /* seven posters, one after the other. each lies on the last one with a slightly slanted edge, and in most turns one thing pokes over it. calc(1*var(--u)) = 1 px at 1440 x 900 */
 .hm-more{--u:min(100vw/1440,max(100svh,600px)/900);position:relative;z-index:20;color:var(--pk-ink);--t1:max(16px,calc(17*var(--u)));--t2:max(18px,calc(22*var(--u)));--t3:max(20px,calc(28*var(--u)));overflow-x:clip;background:var(--pk-red)}
 .hm-more .hm-ss{position:relative;isolation:isolate}
-.hm-more .hm-bg{position:absolute;inset:0;z-index:-2;clip-path:polygon(0 var(--l,calc(10*var(--u))),100% var(--r,calc(0*var(--u))),100% 100%,0 100%);background:var(--g)}
+.hm-more .hm-bg{position:absolute;inset:0;z-index:-2;pointer-events:none;clip-path:polygon(0 var(--l,calc(10*var(--u))),100% var(--r,calc(0*var(--u))),100% 100%,0 100%);background:var(--g)}
 .hm-more .hm-bx{position:relative;width:calc(1440*var(--u));height:calc(900*var(--u));margin:0 auto}
 .hm-more [hidden]{display:none!important}
 .hm-more .pk-tt{position:absolute;margin:0}
@@ -307,7 +307,7 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
 .hm-s1 .hm-pick button[aria-pressed=true]{color:var(--pk-paper);transform:translateX(calc(18*var(--u))) rotate(-1.4deg)}
 .hm-s1 .hm-pick button[aria-pressed=true]:before{content:"";position:absolute;inset:0;background:var(--pk-ink);clip-path:polygon(1% 7%,100% 0,98% 95%,0 100%);z-index:-1}
 .hm-s1 .hm-pick button:not([aria-pressed=true]):hover{text-decoration:underline;text-decoration-thickness:calc(5*var(--u));text-underline-offset:calc(8*var(--u));text-decoration-color:var(--pk-red)}
-.hm-s1 .pk-go{left:calc(1036*var(--u));top:calc(772*var(--u))}
+.hm-s1 .pk-go{left:calc(1036*var(--u));top:calc(772*var(--u));z-index:4}
 .hm-s1 .hm-paper,.hm-s1 .hm-rollm{display:none}
 
 /* 2 ---------- a wall of posters that slides by, and one of them does not stay in his picture */
@@ -316,8 +316,13 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
 .hm-s2 .pk-tt{left:calc(52*var(--u));top:calc(52*var(--u));font-size:calc(114*var(--u));z-index:4}
 .hm-s2 .hm-who{position:absolute;left:calc(62*var(--u));top:calc(204*var(--u));font-size:var(--t2);font-weight:600;z-index:4}
 /* a row of whole clips. it moves on by one clip and rests, so no title is ever cut while you read. the dancer has the black column on the right */
-.hm-s2 .hm-wall{--n:3;position:absolute;left:0;width:calc(50% + calc(214*var(--u)));top:calc(282*var(--u));aspect-ratio:27/16;overflow:hidden;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
+.hm-s2 .hm-wall{--n:3;position:absolute;left:0;width:calc(50% + calc(214*var(--u)));top:calc(282*var(--u));aspect-ratio:27/16;overflow:clip;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
 .hm-s2 .hm-wall:active{cursor:grabbing}
+/* a window that is wide and low shows more clips, so that all of them stay whole */
+@media (min-width:761px) and (min-aspect-ratio:9/5){.hm-s2 .hm-wall{--n:4;aspect-ratio:36/16}}
+@media (min-width:761px) and (min-aspect-ratio:5/2){.hm-s2 .hm-wall{--n:5;aspect-ratio:45/16}}
+.hm-s2 .hm-bx{pointer-events:none}
+.hm-s2 .hm-bx>*{pointer-events:auto}
 .hm-s2 .hm-col{position:absolute;top:0;left:0;width:calc(100%/var(--n));height:100%;will-change:transform;padding-right:calc(6*var(--u))}
 .hm-s2 .hm-col .hm-film-box{display:block;width:100%;height:100%;object-fit:cover;pointer-events:none}
 .hm-s2 .hm-dncr{position:absolute;left:calc(1004*var(--u));top:calc(196*var(--u));width:calc(396*var(--u));aspect-ratio:9/16;transform:rotate(1.6deg);z-index:6;margin:0}
@@ -482,7 +487,7 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
   .hm-s1 .hm-pick button{font-size:23px;padding:6px 14px 8px;margin:0}
   .hm-s1 .hm-pick button[aria-pressed=true]{transform:rotate(-1.4deg)}
   .hm-s1 .hm-cap span{font-size:17px}
-  .hm-s1 .hm-paper{display:block;position:relative;z-index:1;margin:-8px calc(14*var(--u)) 0;height:calc(var(--row)*3 + 14px);padding-top:12px;background:#fff;border:solid var(--pk-ink);border-width:0 3px;overflow:hidden}
+  .hm-s1 .hm-paper{display:block;position:relative;z-index:1;margin:-8px calc(14*var(--u)) 0;height:calc(var(--row)*3 + 14px);padding-top:12px;background:#fff;border:solid var(--pk-ink);border-width:0 3px;overflow:clip}
   .hm-s1 .hm-lines{list-style:none;margin:0;padding:0;transform:translateY(calc(var(--p)*-1*var(--row)))}
   .hm-s1 .hm-lines button{display:flex;align-items:center;width:100%;height:var(--row);text-align:left;font-size:19px;font-weight:600;line-height:1.46;padding:0 10px 0 20px}
   .hm-s1 .hm-lines button[aria-current]{background:linear-gradient(var(--pk-red),var(--pk-red)) 0 50%/8px 78% no-repeat}
@@ -702,6 +707,8 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
   .hm-say,.hm-note{letter-spacing:-.012em;white-space:nowrap}
   .hm-say{left:6px;padding:6px 5px 7px 9px}
   .hm-note{left:9px}
+  .hm-s1 .hm-how{translate:0 -10px}
+  .hm-in{padding:0 9px}
 }
 /* low and narrow windows: the words keep their size, so the prices give way */
 @media (min-width:761px) and (max-height:759px),(min-width:761px) and (max-width:1200px){
@@ -714,12 +721,27 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
   .hm-s5 .hm-biz .pk-tt{font-size:calc(92*var(--u))}
 }
 @media (min-width:761px) and (max-width:1000px){
+  .hm-s1 .hm-pick p{display:none}
+  .hm-s1 .hm-trk{left:calc(96*var(--u))}
+  .hm-s1 .pk-go,.hm-s4 .pk-go{left:auto;right:calc(28*var(--u))}
   .hm-s5 .hm-per{display:block;margin:0}
   .hm-s5 .hm-yr{display:inline;margin-left:6px}
   .hm-s5 .hm-sls{display:none}
   .hm-s5 .hm-pl p .hm-in-w{display:block}
+  /* here the words are wide beside the prices: a taller screen, and room for the seats that are left */
+  .hm-s5 .hm-mark{font-size:calc(120*var(--u))}
+  .hm-s5 .hm-off{left:calc(724*var(--u))}
+  .hm-s5 .cn-left{left:auto;right:calc(18*var(--u))}
+  .hm-s5 .hm-bx{height:calc(1010*var(--u))}
+  .hm-s5.hm-plain .hm-bx{height:calc(900*var(--u))}
+  .hm-s5 .hm-scrn{height:calc(508*var(--u))}
+  .hm-s5 .pk-go{top:calc(764*var(--u))}
+  .hm-s5 .hm-free{left:calc(40*var(--u))}
+  .hm-s5 .hm-pro{left:calc(270*var(--u))}
+  .hm-s5 .hm-pro .pk-tt{font-size:calc(124*var(--u))}
 }
 
 @media (prefers-reduced-motion:reduce){
+  html:has(.hm){scroll-behavior:auto}
   .hm *,.hm *::before,.hm *::after{animation:none!important;transition:none!important}
 }

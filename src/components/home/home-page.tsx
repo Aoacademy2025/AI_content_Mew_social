@@ -34,7 +34,7 @@ function PhoneBar({ stage }: { stage: React.RefObject<HTMLElement | null> }) {
       say();
     });
     start.observe(first);
-    more.querySelectorAll("[data-main]").forEach((button) => others.observe(button));
+    for (const part of [first, more]) part.querySelectorAll("[data-main]").forEach((button) => others.observe(button));
     return () => { start.disconnect(); others.disconnect(); };
   }, [stage]);
   if (!on) return null;

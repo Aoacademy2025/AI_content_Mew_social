@@ -193,7 +193,7 @@ function useDepth(stage: RefObject<HTMLElement | null>, on: boolean) {
 }
 
 export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null> }) {
-  preload("/home/first/girl.webp", { as: "image", fetchPriority: "high" });
+  for (const picture of ["girl", "girl-print"]) preload(`/home/first/${picture}.webp`, { as: "image", fetchPriority: "high" });
   const pile = useRef<HTMLDivElement>(null);
   const go = useRef<HTMLAnchorElement>(null);
   const moves = useClipsMove();
