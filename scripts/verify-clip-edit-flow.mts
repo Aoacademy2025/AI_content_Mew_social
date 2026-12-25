@@ -616,6 +616,31 @@ check("the detailed editor and back: a picture that is changed there is here, an
   await close();
 });
 
+check("the detailed editor: an AI agent writes when the pictures have just gone in, and no file is made of what nobody has seen", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await page.evaluate(() => { window.__editor = undefined!; });
+  await goTo(page, `/video-editor?projectId=${clip.id}&detail=1`);
+  await until(page, () => (window.__editor?.captions.length ?? 0) > 0);
+  const picture = clip.stock("coffee-comic");
+  await page.evaluate((src) => window.__editor.setWindowEdit(1, { src, kind: "stock", keyword: "coffee" }), picture);
+  await until(page, () => window.__editor.windowEdits.size === 1 && !window.__editor.hasUnsavedSubtitleEdits);
+  clip.rest();
+  await page.evaluate(() => void window.__editor.exportVideo(true));
+  await until(page, () => window.__editor.applyingWindows?.phase === "queued");
+  await clip.goAnd(() => clip.agent((draft) => {
+    draft.captions = draft.captions.map((card, place) => place === 2 ? { ...card, text: "เอเจนต์แก้" } : card);
+  }));
+  await until(page, () => window.__editor.applyingWindows === null && window.__editor.captions[2]!.text === "เอเจนต์แก้");
+  await land(page);
+  assert.deepEqual([(await clip.windowsInClip())[1]!.src, clip.burns().length], [picture, 0], "the picture is in, and no file is made of a version the person has not seen");
+  // The next press makes the file of what is on screen now.
+  await page.evaluate(() => void window.__editor.exportVideo(true));
+  await until(page, () => document.body.innerText.includes("ส่งออกสำเร็จ"));
+  assert.deepEqual([clip.burns().length, (await inTheFile(clip)).rows.join(" ").includes("เอเจนต์แก้")], [1, true]);
+  await close();
+});
+
 // ── Nothing is lost ────────────────────────────────────────────────────────
 
 check("a picture that is picked without the net, and one just before the page is closed: there again, here and in a second browser", async () => {

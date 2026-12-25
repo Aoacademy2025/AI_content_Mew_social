@@ -308,6 +308,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
           init.body = JSON.stringify(body);
           init.headers = { "Content-Type": "application/json" };
         }
+        if (path.startsWith("/api/videos/jobs/")) await afterwards;
         const response = await actor.run(userId, () => handler(new Request(`https://example.test${path}${query}`, init), { params: Promise.resolve({ id: decodeURIComponent(found[1] ?? "") }) }));
         if (path.startsWith("/api/videos/jobs/")) nudge();
         return { status: response.status, body: await response.json() };
@@ -315,6 +316,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       return null;
     }
 
+    let afterwards: Promise<void> = Promise.resolve();
     const row = () => prisma.editorProject.findUniqueOrThrow({ where: { id: project.id } });
     return {
       id: project.id, userId, root, durationMs, answer, paid,
@@ -337,6 +339,13 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       /** The worker takes no job of this person until `go()`. */
       rest: () => { resting.add(userId); },
       go: () => { resting.delete(userId); nudge(); },
+      /** The same, and `then` has happened too before the page hears that the job is done. */
+      goAnd: (then: () => Promise<void>) => {
+        resting.delete(userId);
+        nudge();
+        afterwards = work.then(then);
+        return afterwards;
+      },
     };
   }
 
