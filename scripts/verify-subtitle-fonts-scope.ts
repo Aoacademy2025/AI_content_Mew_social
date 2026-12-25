@@ -122,7 +122,7 @@ assert.match(appShellFontsBody, /rel="preconnect"[\s\S]*fonts\.gstatic\.com/, "A
 //        Kanit/Bai Jamjuree/IBM Plex Sans Thai as an ancestor's fontFamily).
 type AppShellFamily = "Bai+Jamjuree" | "Kanit" | "IBM+Plex+Sans+Thai";
 const APP_SHELL_WEIGHT_REQUIREMENTS: Array<{ family: AppShellFamily; weight: string; evidence: string }> = [
-  { family: "Kanit", weight: "400", evidence: "revenue-growth-dashboard.tsx:364,401 + videos/page.tsx:461-463 + pricing-client.tsx:343-348 — font-normal span nested (no fontFamily override) inside a Kanit-styled ancestor" },
+  { family: "Kanit", weight: "400", evidence: "revenue-growth-dashboard.tsx:364,401 + clips/classic-videos.tsx:461-463 + pricing-client.tsx:343-348 — font-normal span nested (no fontFamily override) inside a Kanit-styled ancestor" },
   { family: "Kanit", weight: "600", evidence: "top-nav.tsx logo badge + pricing-client.tsx HEAD labels — font-semibold" },
   { family: "Kanit", weight: "700", evidence: "dashboard/videos/settings/pricing/admin/admin-users/admin-coupons page headings — font-bold" },
   { family: "Bai+Jamjuree", weight: "500", evidence: "page.tsx:187-188 — font-medium \"CREATOR STUDIO\" span nested (no fontFamily override) inside the Bai-Jamjuree-styled logo span" },
