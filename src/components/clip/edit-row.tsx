@@ -1,7 +1,7 @@
 "use client";
 
 /** One line of the script on the edit page, and the open one with its words and its picture. */
-import { memo, useEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import Link from "next/link";
 import type { ClipPicture, ClipRow } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
@@ -246,6 +246,7 @@ const EditRow = memo(Row, (a, b) =>
 
 type OpenLine = Pick<EditRowProps, "typing" | "pictures" | "voiceHref" | "field" | "picker"> & { index: number };
 type EditRowsProps = {
+  /** A line without a picture of its own (the presenter, somebody's own film) shows its moment of the clip. */
   rows: readonly ClipRow[];
   /** The present line and what belongs to it. Null without lines. */
   open: OpenLine | null;
@@ -279,7 +280,9 @@ const Group = memo(function Group({ rows, open, marked, underWay, ordered, Tag, 
     && comingTo(row, a.underWay) === comingTo(b.rows[place], b.underWay)
     && isOrdered(row, a.ordered) === isOrdered(b.rows[place], b.ordered)));
 
-export function EditRows({ rows, open, ...rest }: EditRowsProps) {
+export function EditRows({ rows: given, film, open, ...rest }: EditRowsProps & { film: string | null }) {
+  const rows = useMemo(() => !film ? given : given.map((row) => row.picture ? row
+    : { ...row, picture: { src: film, still: false, atSec: (row.startMs + row.endMs) / 2_000 } }), [given, film]);
   const groups = Array.from({ length: Math.ceil(rows.length / GROUP) }, (_, place) => rows.slice(place * GROUP, (place + 1) * GROUP));
   return (
     <ol>

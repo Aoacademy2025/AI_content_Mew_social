@@ -528,6 +528,9 @@ state("a tool shows what is set, changes it at once, and closes", "ready", async
 });
 state("another picture: only for a row that has one, given to the clip at once", "presenter", async ({ page, calls }) => {
   assert.equal(await page.$("[data-swap]"), null, "the presenter's row has no picture to change");
+  const small = await page.$eval("[data-row='0'] .ed-pic video", (video) => video.getAttribute("src")!.split("#t="));
+  assert.equal(small[0], await page.$eval(".cl-film video", (video) => video.getAttribute("src")!.replace(/#.*/, "")), "it shows its moment of the clip");
+  assert.ok(Number(small[1]) > 0);
   await hit(page, 1);
   await press(page, "[data-swap]");
   assert.equal(await page.$eval("[data-swap]", (node) => node.getAttribute("aria-expanded")), "true");

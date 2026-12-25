@@ -371,7 +371,7 @@ const overlaySource = read("src/remotion/StatCardOverlay.tsx");
 
 assert.match(hookSource, /planEditorStatCards\(/, "usePostPhaseEditor plans stat cards via shared planner");
 assert.match(hookSource, /subtitlesVisible:\s*effectiveLayerVisibility\.subtitles/, "editor stat card plan respects layerVisibility.subtitles");
-assert.match(hookSource, /headlineHookEndMs:\s*subtitleSuppressionEndMs/, "editor stat card plan respects headlineHook suppression end time");
+assert.match(hookSource, /headlineHookEndMs:\s*headlineEndMs/, "editor stat card plan waits for the end of the headline");
 assert.match(hookSource, /plannedStatCards:\s*statCardsPlan\.activeCards/, "usePostPhaseEditor exposes plannedStatCards");
 assert.match(hookSource, /statCardsStatus:\s*statCardsPlan\.status/, "usePostPhaseEditor exposes statCardsStatus");
 

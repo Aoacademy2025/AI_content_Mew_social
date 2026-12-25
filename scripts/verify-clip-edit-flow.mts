@@ -565,6 +565,19 @@ check("a headline that is emptied and written again comes back with one press", 
   await close();
 });
 
+check("subtitles stand together with the headline, as in the file, and wait for it only where the two would touch", async () => {
+  const headlineHook = { enabled: true, headline: "อย่าเพิ่งเลื่อน", durationMs: 18_000 };
+  for (const [verticalPos, there] of [[78, true], [30, false]] as const) {
+    const clip = await studio.clip({ ...CLIP, draft: { headlineHook } });
+    await clip.agent((draft) => { draft.subtitleConfig = { ...draft.subtitleConfig, verticalPos }; });
+    const { page, close } = await visit(clip);
+    const { words } = await film(page);
+    assert.ok(words.includes("อย่าเพิ่งเลื่อน"), words);
+    assert.equal(words.includes("แมวขี้เกียจ"), there, `subtitles at ${verticalPos}: ${words}`);
+    await close();
+  }
+});
+
 check("pictures and joints: in the clip at once, saved, in a second browser, and back", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
