@@ -273,6 +273,9 @@ jobs:
       - name: Verify authenticated request query budget
         run: npm run verify:auth-query-budget
 
+      - name: Verify a new account never answers without its trial
+        run: npm run verify:signup-trial-race
+
       - name: Verify mid-trial conversion keeps the remaining trial days
         run: npm run verify:preserve-trial-on-convert
 
