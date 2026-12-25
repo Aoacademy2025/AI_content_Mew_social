@@ -2,11 +2,13 @@ import { templateStoreEnabled } from "@/lib/ai-template-contract";
 import Image from "next/image";
 import Link from "next/link";
 import Script from "next/script";
+import { NewHome } from "@/components/home/new-home.server";
 import { TERMS_URL } from "@/components/marketing/auth-shell";
 import { PricingToggle } from "@/components/marketing/pricing-toggle";
 import { EditorDemo } from "@/components/marketing/sale-v3/editor-demo";
 import { PageBehaviors } from "@/components/marketing/sale-v3/page-behaviors";
 import { getFoundingCoupon } from "@/lib/founding";
+import { newHomeState } from "@/lib/new-home.server";
 import { getPlanConfig } from "@/lib/plan-config";
 import { promptpayMonthlyOffered } from "@/lib/promptpay-monthly";
 import "./sale-v3.css";
@@ -134,7 +136,7 @@ function Steps({ items }: { items: string[][] }) {
   );
 }
 
-export default async function Home() {
+async function OldHome() {
   // ADR 0066 — promptpayMonthlyOffered() short-circuits to `false` before any config/DB
   // read when PROMPTPAY_MONTHLY is off, so this adds no query on the flag-off path.
   const [plans, founding, offeredPro, offeredBusiness] = await Promise.all([
@@ -444,4 +446,9 @@ export default async function Home() {
       <Script src="https://affiliate.heroaiengine.com/scripts/affiliate-tracking.js" strategy="afterInteractive" />
     </div>
   );
+}
+
+/** `STUDIO_NEW_HOME=on`: the new home page. Otherwise today's page, called and not nested, so that its HTML stays the same. */
+export default function Home() {
+  return newHomeState() === "on" ? <NewHome /> : OldHome();
 }
