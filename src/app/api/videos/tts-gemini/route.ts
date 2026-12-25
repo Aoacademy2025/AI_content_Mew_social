@@ -20,6 +20,11 @@ import {
   GEMINI_TTS_NO_AUDIO,
   GEMINI_TTS_38_MODEL,
 } from "@/lib/gemini-tts-provider.server";
+import {
+  resolveGeminiTtsSegmentConcurrency,
+  synthesizeGeminiTtsSegments,
+  regenerateGeminiTtsOutliers,
+} from "@/lib/gemini-tts-segmented";
 import { resolveGeminiVoiceStyle, applyVoiceStyle } from "@/lib/gemini-voice-styles";
 import { finalizeTtsPcm } from "@/lib/pcm-tail-fade";
 import { isInternalAiBetaEnabledFor } from "@/lib/internal-ai-access";
@@ -364,43 +369,51 @@ export async function POST(req: Request) {
 
     const chunks = splitScriptForTts(fullText);
     const deadline = Date.now() + SEGMENTED_BUDGET_MS;
-    console.log(`[tts-gemini] script ${fullText.length} chars → ${chunks.length} segment(s)`);
+    const segmentConcurrency = resolveGeminiTtsSegmentConcurrency(geminiMode);
+    console.log(`[tts-gemini] script ${fullText.length} chars → ${chunks.length} segment(s) (concurrency=${segmentConcurrency})`);
 
     // ---- Segmented pass (a 1-chunk short clip is the same flow, just N=1) ----
-    let pcms: Buffer[] | null = [];
-    const durations: number[] = [];
-    let sampleRate = 0;
-    // Styled clips start locked to 2.5-flash (see styledModelLock above);
-    // neutral clips lock to whatever serves segment 0 as before.
-    let modelLock: string | undefined = styledModelLock;
-    let failOpen = "";
+    // HERO-216: Segment 0 locks modelLock/sampleRate; remaining segments run with bounded
+    // concurrency for managed keys (3 default) and serial (1) for BYOK free-tier safety.
+    const segmented = await synthesizeGeminiTtsSegments({
+      chunks,
+      initialModelLock: styledModelLock,
+      concurrency: segmentConcurrency,
+      deadline: chunks.length > 1 ? deadline : undefined,
+      synthesizeOne: (_idx, chunk, lockedModel) =>
+        callGeminiTts(
+          apiKey,
+          applyVoiceStyle(chunk.text, voiceStyle),
+          selectedVoice,
+          lockedModel,
+          chunks.length > 1 ? deadline : undefined,
+          {},
+          preferFirst,
+        ),
+      finalizePcm: finalizeTtsPcm,
+      measureDurationMs: pcmDurationMs,
+      onSegmentDone: ({ index, total, durationMs, text: chunkText }) => {
+        const spoken = chunkText.replace(/\s+/g, "").length;
+        console.log(`[tts-gemini] seg ${index + 1}/${total}: ${durationMs}ms, ${spoken} chars, ${(spoken / Math.max(durationMs, 1) * 1000).toFixed(1)} cps`);
+      },
+    });
 
-    for (let i = 0; i < chunks.length; i++) {
-      // Style direction goes on EVERY segment call (each is an independent API
-      // call); durations/chars below still measure the original chunk text.
-      const r = await callGeminiTts(apiKey, applyVoiceStyle(chunks[i].text, voiceStyle), selectedVoice, modelLock, chunks.length > 1 ? deadline : undefined, {}, preferFirst);
-      if (!r.ok) {
-        // A 1-chunk clip has no fallback that differs from what just failed —
-        // surface the mapped error exactly like the old single-call route.
-        if (chunks.length === 1) { await settleRefund(); return geminiErrorResponse(r.status, r.errBody, geminiMode === "managed"); }
-        failOpen = `segment ${i + 1}/${chunks.length} failed (${r.status})`;
-        pcms = null;
-        break;
-      }
-      if (!modelLock) modelLock = r.model;
-      if (sampleRate === 0) sampleRate = r.sampleRate;
-      else if (r.sampleRate !== sampleRate) {
-        failOpen = `sample rate changed mid-clip (${sampleRate} → ${r.sampleRate})`;
-        pcms = null;
-        break;
-      }
-      // Fade each decoded segment before concatenating and measuring its samples.
-      const finalSeg = finalizeTtsPcm(r.pcm, r.sampleRate);
-      pcms.push(finalSeg);
-      durations.push(Math.round(pcmDurationMs(finalSeg.length, r.sampleRate)));
-      const spoken = chunks[i].text.replace(/\s+/g, "").length;
-      console.log(`[tts-gemini] seg ${i + 1}/${chunks.length}: ${durations[i]}ms, ${spoken} chars, ${(spoken / Math.max(durations[i], 1) * 1000).toFixed(1)} cps`);
+    if (!segmented.ok && chunks.length === 1 && segmented.firstChunkError) {
+      // A 1-chunk clip has no fallback that differs from what just failed —
+      // surface the mapped error exactly like the old single-call route.
+      await settleRefund();
+      return geminiErrorResponse(
+        segmented.firstChunkError.status,
+        segmented.firstChunkError.errBody,
+        geminiMode === "managed",
+      );
     }
+
+    let pcms: Buffer[] | null = segmented.ok ? segmented.pcms : null;
+    const durations: number[] = segmented.ok ? segmented.durations : [];
+    const sampleRate = segmented.ok ? segmented.sampleRate : 0;
+    const modelLock: string | undefined = segmented.ok ? segmented.modelLock : styledModelLock;
+    let failOpen = segmented.ok ? "" : segmented.failOpen;
 
     // ---- Deterministic desync guard: retry segments whose speaking rate is
     // an outlier (API returned truncated/repeated audio for that chunk) ----
@@ -415,15 +428,22 @@ export async function POST(req: Request) {
           break;
         }
         console.warn(`[tts-gemini] guard round ${round}: segments off cps median: [${outliers.join(", ")}] — retrying those`);
-        for (const idx of outliers) {
-          const r = await callGeminiTts(apiKey, applyVoiceStyle(chunks[idx].text, voiceStyle), selectedVoice, modelLock, deadline, {}, preferFirst);
-          if (r.ok && r.sampleRate === sampleRate) {
-            const finalGuard = finalizeTtsPcm(r.pcm, sampleRate);
-            pcms[idx] = finalGuard;
-            durations[idx] = Math.round(pcmDurationMs(finalGuard.length, sampleRate));
-            console.log(`[tts-gemini] guard: seg ${idx + 1} regenerated → ${durations[idx]}ms`);
-          }
-        }
+        await regenerateGeminiTtsOutliers({
+          outlierIndices: outliers,
+          chunks,
+          pcms,
+          durations,
+          sampleRate,
+          concurrency: segmentConcurrency,
+          deadline,
+          synthesizeOne: (_idx, chunk) =>
+            callGeminiTts(apiKey, applyVoiceStyle(chunk.text, voiceStyle), selectedVoice, modelLock, deadline, {}, preferFirst),
+          finalizePcm: finalizeTtsPcm,
+          measureDurationMs: pcmDurationMs,
+          onRegenerated: ({ index, durationMs }) => {
+            console.log(`[tts-gemini] guard: seg ${index + 1} regenerated → ${durationMs}ms`);
+          },
+        });
       }
     }
 

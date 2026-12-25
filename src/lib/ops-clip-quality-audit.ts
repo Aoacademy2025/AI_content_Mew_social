@@ -1890,7 +1890,24 @@ export function extractSanitizedLoanwordCandidates(
     }
   }
 
-  return [...hits.entries()]
+  // HERO-216: Collapse dominated pure-Thai sub-fragments (e.g. "คาวา", "วาโก" inside
+  // "คาวาโก" / "วาโกเอะ" from the same broken multi-syllable loanword) so overlapping
+  // 2/3-token windows of one word do not crowd out unrelated candidates. A shorter
+  // term with strictly higher clip frequency is preserved.
+  const allEntries = [...hits.entries()];
+  const dedupedEntries = allEntries.filter(([cand, info]) => {
+    if (info.kind !== "thai_loanword_or_compound") return true;
+    return !allEntries.some(
+      ([other, otherInfo]) =>
+        other !== cand
+        && otherInfo.kind === "thai_loanword_or_compound"
+        && other.length > cand.length
+        && otherInfo.occurrences >= info.occurrences
+        && other.includes(cand),
+    );
+  });
+
+  return dedupedEntries
     .sort((a, b) => b[1].occurrences - a[1].occurrences || a[0].localeCompare(b[0]))
     .slice(0, maxCandidates)
     .map(([candidate, info]) => ({
