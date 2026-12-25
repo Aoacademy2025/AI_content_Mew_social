@@ -51,7 +51,7 @@
 .cl-wrap { --x: max(0px, min(100vw, 1640 * var(--u)) - 1440 * var(--u)); position: relative; z-index: 2; display: flex; justify-content: space-between; width: calc(1440 * var(--u) + var(--x)); min-height: 100cqh; margin: 0 auto; padding: 0 calc(16 * var(--u)) 0 calc(48 * var(--u)); }
 .cl-side { display: flex; flex-direction: column; align-items: flex-start; width: calc(580 * var(--u) + var(--x) * .7); padding: calc(20 * var(--u)) 0 max(22px, 24 * var(--u)); }
 .cl .cl-head { margin: 0 0 0 calc(-4 * var(--u)); font-size: calc(92 * var(--u)); }
-.cl .cl-head[data-long] { margin-top: calc(12 * var(--u)); font-size: calc(62 * var(--u)); }
+.cl .cl-head[data-long] { margin-top: calc(30 * var(--u)); font-size: calc(62 * var(--u)); }
 .cl .cl-head:focus { outline: 0; box-shadow: none; }
 .cl-head i { animation: cl-land .42s cubic-bezier(.2, 1.5, .45, 1) calc(var(--i) * 26ms + .1s) both; }
 /* a vowel under the first line, or a high one with a tone mark over the second: the lines step apart */
@@ -139,7 +139,7 @@
   .cl-side { display: contents; }
   .cl .cl-head { order: 0; --tilt: -2deg; margin: 9px 0 0 16px; font-size: 10.5vw; line-height: 1.16; }
   .cl .cl-head[data-two] { --tilt: -3deg; font-size: min(45px, 11.6vw); }
-  .cl .cl-head[data-long] { --tilt: -2deg; margin-top: 12px; font-size: 8.8vw; }
+  .cl .cl-head[data-long] { --tilt: -2deg; margin-top: 21px; font-size: 8.8vw; }
   /* --rest: all that stands on the first screen besides the scene (measured, see useFirstScreen in clip-page.tsx) */
   .cl-stage { --k: min(100vw / var(--sw), max(190px, 100cqh - var(--foot) - var(--rest, 300px)) / var(--sh)); order: 1; margin: 0 auto; }
   /* no clip to play: he stands at the end of the page, behind the menu */

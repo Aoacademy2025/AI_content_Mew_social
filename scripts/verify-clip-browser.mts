@@ -162,6 +162,33 @@ for (const { sample, say, never = [], at = 3_000, main, links: wanted, rows, twi
   });
 }
 
+check("the files are gone: the big lettering has its room, no mark of it is cut off under the bar", async () => {
+  const found: string[] = [];
+  for (const sample of ["gone", "goneOwnUpload"] as const) {
+    const { page, close } = await open(sample);
+    for (const [width, height] of [...CLIP_SIZES, [1690, 1310], [2560, 1300], [1280, 590]]) {
+      await page.setViewport({ width, height });
+      await shoot(page, `lettering-${sample}`);
+      const [x, y, wide] = await page.evaluate(() => {
+        const { left, width: all } = document.querySelector(".cl-head")!.getBoundingClientRect();
+        return [Math.max(0, left), Math.ceil(document.querySelector(".cl-view")!.getBoundingClientRect().top), all].map(Math.round);
+      });
+      // The first two lines of pixels under the bar: only the red ground, nothing of a letter.
+      const whole = await page.screenshot({ encoding: "base64" });
+      const cut = await page.evaluate(async (data, ...strip) => {
+        const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+        const paper = new OffscreenCanvas(picture.width, picture.height).getContext("2d")!;
+        paper.drawImage(picture, 0, 0);
+        const { data: dots } = paper.getImageData(...strip);
+        return Array.from({ length: dots.length / 4 }, (_, at) => dots.slice(at * 4, at * 4 + 3)).filter(([r, g, b]) => Math.abs(r - 255) + Math.abs(g - 62) + Math.abs(b - 32) > 90).length;
+      }, whole, x, y, Math.min(wide, width - x), 2);
+      if (cut) found.push(`${sample} at ${width}x${height}: ${cut} dots of the lettering stand at the edge`);
+    }
+    await close();
+  }
+  assert.deepEqual(found, []);
+});
+
 // ── Playing ────────────────────────────────────────────────────────────────
 
 const PLAYS = () => !document.querySelector("video")!.paused && document.querySelector("video")!.currentTime > 0;
