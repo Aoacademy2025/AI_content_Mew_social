@@ -16,7 +16,7 @@ const SHORTCUTS = [
 /** The first page of the guide: a poster with the search on it, and under it the contents of a book. */
 export function GuideHome() {
   const { base, contents } = useGuidePlace();
-  let number = 0;
+  const all = contents.flatMap((part) => part.items);
   return (
     <main>
       <div className="gd-poster">
@@ -46,19 +46,16 @@ export function GuideHome() {
           <section key={part.name}>
             <h2>{part.name}</h2>
             <ol>
-              {part.items.map((chapter) => {
-                number += 1;
-                return (
-                  <li key={chapter.slug}>
-                    <Link href={`${base}/${chapter.slug}`}>
-                      <i aria-hidden="true">{number}</i>
-                      <b>{chapter.title}</b>
-                      <span>{chapter.summary}</span>
-                      <KitIcon name="back" className="gd-flip" />
-                    </Link>
-                  </li>
-                );
-              })}
+              {part.items.map((chapter) => (
+                <li key={chapter.slug}>
+                  <Link href={`${base}/${chapter.slug}`}>
+                    <i aria-hidden="true">{all.indexOf(chapter) + 1}</i>
+                    <b>{chapter.title}</b>
+                    <span>{chapter.summary}</span>
+                    <KitIcon name="back" className="gd-flip" />
+                  </Link>
+                </li>
+              ))}
             </ol>
           </section>
         ))}

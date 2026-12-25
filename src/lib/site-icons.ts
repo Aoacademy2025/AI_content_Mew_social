@@ -4,9 +4,14 @@ import type { Metadata } from "next";
 const ICON_VERSION = "20260706-h";
 const NEW_ICON_VERSION = "20261226-a";
 
-/** The icon in the browser's tab. The old look. */
+/**
+ * The icon in the browser's tab. The old look.
+ * `favicon.ico` stands in `public`: in `src/app` Next puts it before every icon named here, the new ones too.
+ * The first line is the one Next wrote for it.
+ */
 export const OLD_ICONS: Metadata["icons"] = {
   icon: [
+    { url: "/favicon.ico?2c851bc20043001b", type: "image/x-icon", sizes: "64x64" },
     { url: `/icon.svg?v=${ICON_VERSION}`, type: "image/svg+xml" },
     { url: `/favicon.ico?v=${ICON_VERSION}`, sizes: "any" },
   ],

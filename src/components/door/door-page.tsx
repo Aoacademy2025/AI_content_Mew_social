@@ -4,7 +4,7 @@ import "@/components/layout/poster/poster.css";
 import "./stage.css";
 import "./door.css";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ClerkFailed } from "@clerk/nextjs";
 import { createFonts } from "@/components/create/create-font";
 import { Lettering } from "@/components/create/kit";
@@ -17,6 +17,7 @@ import type { FoundingSeats } from "./founding-seats";
 import { Sitter } from "./sitter";
 import { useDoorForm } from "./use-door-form";
 
+const never = () => () => {};
 const PREVIEW = { login: "/preview/login", register: "/preview/register" };
 
 /** Only what CSS cannot reach. The rest of Clerk's form is dressed in `door.css`. */
@@ -50,9 +51,8 @@ export function DoorPage({ mode, seats, trial, preview = false }: {
   const formRoot = useRef<HTMLDivElement>(null);
   const form = useDoorForm(formRoot);
   const [opened, setOpened] = useState(false);
-  const [clip, setClip] = useState<string | null>(null);
   // Read here, not on the server, so the page stays the same ready-made page for everyone.
-  useEffect(() => { setClip(chosenClip(location.search)); }, []);
+  const clip = useSyncExternalStore(never, () => chosenClip(location.search), () => null);
 
   const mail = opened || form.typed || form.alert || !form.google;
   const askMail = form.step === "start" && !mail;

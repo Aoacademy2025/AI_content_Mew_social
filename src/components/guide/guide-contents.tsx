@@ -9,6 +9,7 @@ import { useGuidePlace } from "./guide-place";
 function useHeadings(path: string) {
   const [headings, setHeadings] = useState<{ id: string; text: string }[]>([]);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the headings are there only once the chapter is drawn
     setHeadings([...document.querySelectorAll<HTMLElement>(".gd-body h2[id]")].map((node) => ({ id: node.id, text: node.textContent ?? "" })));
   }, [path]);
   return headings;

@@ -111,6 +111,7 @@ try {
     assert.ok(!isNew(await html(pages.docsLayout, { children: "" })) && !isNew(await html(pages.docs)) && !isNew(await html(pages.chapter, chapterProps)), `${named}: the guide is the old one`);
     assert.deepEqual([await metaOf(pages.docs), await metaOf(pages.chapter, chapterProps)], [{}, {}], `${named}: the guide keeps its titles`);
     const { icons } = pages.root.metadata;
+    assert.ok(!existsSync("src/app/favicon.ico") && existsSync("public/favicon.ico"), "in src/app Next names this file before every other icon, in the new look too");
     assert.ok([...icons.icon, ...icons.apple].every(({ url }) => !url.startsWith("/brand/")), `${named}: the old icon`);
     assert.ok(!("localization" in pages.root.default({ children: null }).props), `${named}: Clerk speaks as today`);
   }
