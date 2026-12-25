@@ -10,15 +10,9 @@ import type { BrandPayload } from "./types";
 
 type Voice = { voice_id: string; name: string; meta?: string; preview_url?: string | null };
 
-export function BrandVoicePicker({
-  value,
-  disabled,
-  allowElevenLabs = true,
-  onChange,
-}: {
+/** The voices a brand can choose from, and what went wrong when they do not come. Both looks draw from it. */
+export function useBrandVoice({ value, onChange }: {
   value: BrandPayload["voice"];
-  disabled: boolean;
-  allowElevenLabs?: boolean;
   onChange: (voice: BrandPayload["voice"]) => void;
 }) {
   const [catalog, setCatalog] = useState<{ provider: string; voices: Voice[] }>({ provider: "", voices: [] });
@@ -90,6 +84,39 @@ export function BrandVoicePicker({
     || (ttsProvider === "elevenlabs" && Boolean(value.voiceId?.trim()))
     || (ttsProvider === "omnivoice" && Boolean(selected?.preview_url));
 
+  function chooseProvider(provider: string) {
+    setFellBackFrom(null);
+    setPlanNotice(null);
+    onChange({ ...value, provider, voiceId: null });
+  }
+
+  function chooseVoice(voiceId: string) {
+    setPlanNotice(null);
+    onChange({ ...value, voiceId: voiceId || null });
+  }
+
+  return {
+    failure, fellBackFrom, planNotice, setPlanNotice, retry: () => setReload((n) => n + 1),
+    voices, selected, missing, ttsProvider, resolvedGeminiId, canPreview, chooseProvider, chooseVoice,
+  };
+}
+
+export function BrandVoicePicker({
+  value,
+  disabled,
+  allowElevenLabs = true,
+  onChange,
+}: {
+  value: BrandPayload["voice"];
+  disabled: boolean;
+  allowElevenLabs?: boolean;
+  onChange: (voice: BrandPayload["voice"]) => void;
+}) {
+  const {
+    failure, fellBackFrom, planNotice, setPlanNotice, retry, voices, selected, missing, ttsProvider,
+    resolvedGeminiId, canPreview, chooseProvider, chooseVoice,
+  } = useBrandVoice({ value, onChange });
+
   return (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -98,11 +125,7 @@ export function BrandVoicePicker({
           <select
             value={value.provider}
             disabled={disabled}
-            onChange={(event) => {
-              setFellBackFrom(null);
-              setPlanNotice(null);
-              onChange({ ...value, provider: event.target.value, voiceId: null });
-            }}
+            onChange={(event) => chooseProvider(event.target.value)}
             className="mt-2 block min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground"
           >
             <option value="gemini">Gemini AI (ฟรี · ใช้ได้ทันที)</option>
@@ -118,10 +141,7 @@ export function BrandVoicePicker({
           <select
             value={value.voiceId ?? ""}
             disabled={disabled}
-            onChange={(event) => {
-              setPlanNotice(null);
-              onChange({ ...value, voiceId: event.target.value || null });
-            }}
+            onChange={(event) => chooseVoice(event.target.value)}
             className="mt-2 block min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground"
           >
             <option value="">ใช้ค่าเริ่มต้นบัญชี</option>
@@ -196,7 +216,7 @@ export function BrandVoicePicker({
               <button
                 type="button"
                 disabled={disabled}
-                onClick={() => setReload((n) => n + 1)}
+                onClick={retry}
                 className="underline underline-offset-4"
               >
                 ลองโหลดอีกครั้ง

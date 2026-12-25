@@ -74,7 +74,7 @@ assert.match(
 );
 
 const gallerySource = readFileSync(
-  new URL("../src/app/(dashboard)/videos/page.tsx", import.meta.url),
+  new URL("../src/components/clips/classic-videos.tsx", import.meta.url),
   "utf8",
 );
 assert.match(gallerySource, /resolveVideoDisplayName\(/, "Gallery uses the shared display-name resolver");

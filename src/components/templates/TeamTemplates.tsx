@@ -1,5 +1,6 @@
 import { Download } from "lucide-react";
 import { notFound } from "next/navigation";
+import { TeamLook } from "@/components/template-shop/look";
 import { TemplatePreview } from "@/components/templates/TemplatePreview";
 import { teamTemplates } from "@/lib/template-team.server";
 
@@ -7,7 +8,7 @@ export default async function TeamTemplatesPage() {
   const items = await teamTemplates();
   if (!items) notFound();
 
-  return (
+  const classic = (
     <main className="mx-auto max-w-7xl px-4 py-8 md:px-8">
       <header className="mb-7 space-y-2">
         <div className="flex flex-wrap items-center gap-3">
@@ -41,4 +42,5 @@ export default async function TeamTemplatesPage() {
       </div>
     </main>
   );
+  return <TeamLook items={items} classic={classic} />;
 }

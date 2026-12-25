@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { SubtitleFonts } from "@/components/subtitle-fonts";
+import { NewLookGate } from "./new-look-gate";
 
 export default async function VideoCreatorLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
@@ -8,7 +9,7 @@ export default async function VideoCreatorLayout({ children }: { children: React
   return (
     <>
       <SubtitleFonts />
-      {children}
+      <NewLookGate>{children}</NewLookGate>
     </>
   );
 }

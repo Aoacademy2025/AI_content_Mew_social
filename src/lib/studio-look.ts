@@ -44,15 +44,20 @@ export function lookForPath(look: StudioLook, pathname: string): StudioLook {
   return pathname === "/admin" || pathname.startsWith("/admin/") ? "classic" : look;
 }
 
-/** Pages that are redrawn as a whole (Create, the waiting page, a finished clip and its edit page). In the new look
- *  their bar has no row under it, no strips and no upgrade ask, and it stands on the page's own ground. */
+/** One source for the functions below and for the script before the first paint. */
+const CREAM_PAGES = "(videos|styles|templates|my-templates|brands|settings|updates|hero-script|pricing)(/|$)|mcp/confirm/|clip/[^/]+/edit$";
+const REDRAWN_PATTERN = `^/(dashboard$|making/|clip/|mcp$|${CREAM_PAGES})`;
+const CREAM_PATTERN = `^/(${CREAM_PAGES})`;
+
+/** Pages that are redrawn as a whole. In the new look their bar has no row under it, no strips and no upgrade ask,
+ *  and it stands on the page's own ground. Not redrawn: the editor, the admin pages and the team's AI Studio. */
 export function isRedrawnPage(pathname: string): boolean {
-  return pathname === "/dashboard" || pathname.startsWith("/making/") || pathname.startsWith("/clip/");
+  return new RegExp(REDRAWN_PATTERN).test(pathname);
 }
 
-/** The redrawn page whose ground is cream, not red: the edit page of a clip. */
+/** The redrawn pages whose ground is cream, not red: the ones where people read and work. */
 export function isCreamPage(pathname: string): boolean {
-  return /^\/clip\/[^/]+\/edit$/.test(pathname);
+  return new RegExp(CREAM_PATTERN).test(pathname);
 }
 
 /** Runs before the first paint: the page HTML is the same for everyone and carries
@@ -60,4 +65,4 @@ export function isCreamPage(pathname: string): boolean {
  *  "redrawn": the page in it is the old one as well (see `isRedrawnPage`); "cream": see `isCreamPage`.
  *  "editor held": this editor's address may lead to the clip's own page, so nothing of the editor is shown
  *  until `EditorGate` has asked. The same addresses as `gatedProject` there. */
-export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname)){var p=location.pathname,d=document.documentElement;d.setAttribute("data-look-pending","poster"+(/^\\/(dashboard$|making\\/|clip\\/)/.test(p)?" redrawn":"")+(/^\\/clip\\/[^\\/]+\\/edit$/.test(p)?" cream":""));if(p==="/video-editor"){var q=new URLSearchParams(location.search);if(q.get("projectId")&&q.get("detail")!=="1")d.setAttribute("data-editor-held","")}}}catch(e){}`;
+export const LOOK_BEFORE_PAINT_SCRIPT = `try{var s=localStorage;if(s.getItem("${LOOK_AVAILABLE_KEY}")==="1"&&s.getItem("${LOOK_PREFERENCE_KEY}")!=="classic"&&!/^\\/admin(\\/|$)/.test(location.pathname)){var p=location.pathname,d=document.documentElement;d.setAttribute("data-look-pending","poster"+(new RegExp(${JSON.stringify(REDRAWN_PATTERN)}).test(p)?" redrawn":"")+(new RegExp(${JSON.stringify(CREAM_PATTERN)}).test(p)?" cream":""));if(p==="/video-editor"){var q=new URLSearchParams(location.search);if(q.get("projectId")&&q.get("detail")!=="1")d.setAttribute("data-editor-held","")}}}catch(e){}`;

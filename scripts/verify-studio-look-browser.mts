@@ -4,7 +4,7 @@
  * says about clips: the lamp, the slip and the title of the tab (redesign step 3). Then who gets
  * which page for the addresses of a clip, the editor's gate included (redesign step 4).
  * Run: npm run verify:studio-look-browser   (STUDIO_LOOK_SHOTS=<dir> also saves pictures,
- * STUDIO_LOOK_ONLY=<pattern> runs only the checks of the clips with such a name)
+ * STUDIO_LOOK_ONLY=<pattern> runs only the checks of the clips with such a name, STUDIO_LOOK_ONLY=frame only those of the frame)
  */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -30,6 +30,7 @@ import { usePathname } from "next/navigation";
 import { Toaster } from "sonner";
 import { ClipGate, EditorGate } from "./src/components/clip/clip-gate";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
+import { NewLookGate } from "./src/app/(dashboard)/video-creator/new-look-gate";
 import { tellStarted } from "./src/components/create/started-toast";
 import { rememberClipOpened, rememberClipTold } from "./src/lib/opened-clips";
 import { clipStarted } from "./src/lib/use-active-clips";
@@ -57,6 +58,7 @@ function Beside() {
 function Page() {
   const pathname = usePathname();
   if (pathname === "/video-editor") return <><Beside /><EditorGate editor={<Editor />} detailed={<Editor detailed />} /></>;
+  if (pathname === "/video-creator") return <NewLookGate><p id="first-editor">ตัวตัดต่อรุ่นแรก</p></NewLookGate>;
   const clip = /^\\/clip\\/([^/]+?)(\\/edit)?$/.exec(pathname);
   return clip ? <ClipGate projectId={clip[1]} page={clip[2] ? "edit" : "finished"} /> : <Body />;
 }
@@ -66,12 +68,19 @@ const team = {
   role: "ADMIN", name: "Fixture", plan: "PRO", effectivePlan: "PRO", minuteQuota: true, minutesLimit: 100, minutesUsed: 12,
   internalAiTester: true, templateTeam: true, heroScriptAllowed: true, newLookAvailable: true,
 };
-let me: Record<string, unknown> = team;
+
 /** The server renders each path by itself; a page is hydrated from the HTML of its own path. */
-const PATHS = ["/dashboard", "/making/job-1", "/styles", "/brands"];
+/** The inner pages that are redrawn, the section each lights, and the ground of its bar. */
+const INNER: Array<[pathname: string, section: string | undefined, ground: "cream" | "red"]> = [
+  ["/videos", "คลิปของฉัน", "cream"],
+  ["/styles", "สไตล์และแบรนด์", "cream"], ["/templates", "สไตล์และแบรนด์", "cream"], ["/my-templates", "สไตล์และแบรนด์", "cream"], ["/brands", "สไตล์และแบรนด์", "cream"],
+  ["/settings", undefined, "cream"], ["/updates", undefined, "cream"], ["/hero-script", "สร้าง", "cream"], ["/pricing", undefined, "cream"],
+  ["/mcp", "เชื่อม AI", "red"], ["/mcp/confirm/q1", "เชื่อม AI", "cream"],
+];
+/** `/content` and `/style` are the pages that keep the row and the strips. */
+const PATHS = ["/dashboard", "/making/job-1", "/content", "/style", "/video-creator", ...INNER.map(([pathname]) => pathname)];
 let ssr: Record<string, string> = {};
-/** Turns on everything the frame can put around a page: two strips, a piece of news and the upgrade ask. */
-let strips = false;
+
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const owing = { trialEndsAt: inDays(3), subStatus: "past_due", planExpiresAt: inDays(3) };
 const news = {
@@ -83,6 +92,10 @@ const ask = {
   benefits: { storageDays: 30, minutesPerMonth: 100, monthlyCredits: 100 },
 };
 const notes = [{ id: "note-1", type: "VIDEO_COMPLETED", title: "ทดสอบ", body: "ทดสอบ", read: false, createdAt: inDays(-1) }];
+/** One browser of the checks of the frame: who asks, what was written about the news and the notes, and whether
+ *  the news has been read. Each has its own, so these checks can run beside each other. */
+type Frame = { me: Record<string, unknown>; strips: boolean; written: string[]; newsRead: boolean };
+const frames = new Map<string, Frame>();
 /** What the server knows about the clips of one browser, and what that browser asked. */
 type Clip = { jobId: string; projectId: string | null; title: string; at: string };
 type Project = { id?: string; draftRevision?: number; activeJobId: string | null; pendingEdit: { draft: { webOnly?: true } } | null };
@@ -116,6 +129,7 @@ const server = createServer((req, res) => {
     world.mounted += 1;
     return send("application/json", "{}");
   }
+  const frame = frames.get(/frame=([^;]+)/.exec(req.headers.cookie ?? "")?.[1] ?? "") ?? { me: team, strips: false, written: [], newsRead: false };
   const json = (status: number, body: unknown, after = 0) => void setTimeout(() => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); }, after);
   if (world && pathname === "/api/videos/jobs/active") {
     world.asked.push(Date.now());
@@ -150,10 +164,20 @@ const server = createServer((req, res) => {
     });
     return;
   }
-  if (pathname === "/api/user/me") return setTimeout(() => send("application/json", JSON.stringify(me)), 300);
-  if (pathname === "/api/updates") return send("application/json", JSON.stringify({ currentVersion: "v1", unreadCount: 2, unreadStyleDropCount: 1, attentionUpdate: strips ? news : null }));
-  if (pathname === "/api/convert/first-clip") return send("application/json", JSON.stringify(strips ? ask : { show: false }));
-  if (pathname === "/api/notifications") return send("application/json", JSON.stringify(notes));
+  if (!world && ["PATCH", "DELETE", "POST"].includes(req.method ?? "") && /^\/api\/(updates|notifications|payments)/.test(pathname)) {
+    let body = "";
+    req.on("data", (part) => { body += part; });
+    req.on("end", () => {
+      frame.written.push(`${req.method} ${pathname} ${body}`.trim());
+      if (pathname === "/api/updates") frame.newsRead = true;
+      send("application/json", "{}");
+    });
+    return;
+  }
+  if (pathname === "/api/user/me") return setTimeout(() => send("application/json", JSON.stringify(frame.me)), 300);
+  if (pathname === "/api/updates") return send("application/json", JSON.stringify({ currentVersion: "v1", unreadCount: frame.newsRead ? 1 : 2, unreadStyleDropCount: 1, attentionUpdate: frame.strips && !frame.newsRead ? news : null }));
+  if (pathname === "/api/convert/first-clip") return send("application/json", JSON.stringify(frame.strips ? ask : { show: false }));
+  if (pathname === "/api/notifications") return send("application/json", JSON.stringify(frame.written.some((line) => line.startsWith("DELETE /api/notifications")) ? [] : notes));
   if (pathname.startsWith("/api/")) return send("application/json", "{}");
   return send("text/html;charset=utf-8", studioHtml(ssr[pathname] ?? ""));
 });
@@ -167,10 +191,14 @@ let failure: unknown;
 let passed = 0;
 const ok = (name: string) => { passed += 1; console.log(`  ok  ${name}`); };
 try {
-  const open = async (pathname: string, options: { width?: number; height?: number; remembered?: boolean; me?: Record<string, unknown>; strips?: boolean } = {}) => {
-    strips = options.strips === true;
-    me = { ...(options.me ?? team), ...(strips ? owing : {}) };
+  /** `strips` turns on everything the frame can put around a page: two strips, a piece of news and the upgrade ask. */
+  const open = async (pathname: string, options: { width?: number; height?: number; remembered?: boolean; me?: Record<string, unknown>; strips?: boolean; search?: string } = {}) => {
+    const strips = options.strips === true;
+    const written: string[] = [];
+    const id = String(frames.size + 1);
+    frames.set(id, { me: { ...(options.me ?? team), ...(strips ? owing : {}), ...(options.me?.subStatus ? options.me : {}) }, strips, written, newsRead: false });
     const context = await browser.createBrowserContext();
+    await context.setCookie({ name: "frame", value: id, domain: "127.0.0.1", path: "/" });
     const page = await context.newPage();
     const problems: string[] = [];
     page.on("pageerror", (error) => problems.push(String(error)));
@@ -188,13 +216,13 @@ try {
         if (document.body?.textContent?.includes("ประกาศทดสอบ")) (window as unknown as { __newsSeen: boolean }).__newsSeen = true;
       }).observe(document, { childList: true, subtree: true, characterData: true });
     });
-    await page.goto(base + pathname, { waitUntil: "load" });
+    await page.goto(base + pathname + (options.search ? `?${options.search}` : ""), { waitUntil: "load" });
     const close = async () => {
       assert.ok(pathname === "/blank" || ssr[pathname], `${pathname}: no server HTML to hydrate from`);
       assert.deepEqual(await hydrationProblems(page), [], `${pathname}: React had to repair the server HTML`);
       await context.close();
     };
-    return { page, problems, close };
+    return { page, problems, close, written };
   };
   const mounts = (page: Page) => page.evaluate(() => (window as unknown as { __mounts: number }).__mounts);
   const go = (page: Page, href: string) => page.evaluate((to) => (window as unknown as { __go: (href: string) => void }).__go(to), href);
@@ -219,7 +247,7 @@ try {
   await blank.close();
   for (const pathname of PATHS) assert.ok(ssr[pathname].includes("data-classic-frame"), "the shared page HTML carries the old frame");
 
-  if (!only) {
+  if (!only || only.source === "frame") {
   {
     const { page, problems, close } = await open("/dashboard", { me: { ...team, role: "USER", newLookAvailable: false, internalAiTester: false } });
     await new Promise((resolve) => setTimeout(resolve, 600));
@@ -304,9 +332,10 @@ try {
     const { page, problems, close } = await open("/dashboard", { remembered: true, strips: true });
     await poster(page);
     await settled(page);
-    await go(page, "/hero-script");
+    await go(page, "/content");
     await allAround(page);
     assert.deepEqual(await around(page), everything, "the other pages keep theirs, the held ask comes");
+    assert.equal(await page.$eval(".pk-strip [aria-current]", (node) => node.textContent), "เขียนสคริปต์", "an older page marks the entry it stands closest to");
     assert.deepEqual(await bar(page), {
       ground: "rgb(255, 248, 238)", section: "สร้าง", row: ["สร้างคลิป", "ตัดต่อแบบละเอียด", "เขียนสคริปต์"],
     });
@@ -324,6 +353,162 @@ try {
     await close();
     ok("leaving and coming back to a redrawn page, and going back to the old look");
   }
+  await Promise.all(INNER.map(async ([pathname, section, ground]) => {
+    for (const [width, height, remembered] of [[1440, 900, true], [390, 844, false]] as const) {
+      const { page, problems, close } = await open(pathname, { width, height, remembered, strips: true });
+      await poster(page);
+      await settled(page);
+      const at = `${pathname} ${width}x${height}`;
+      const colour = ground === "red" ? "rgb(255, 61, 31)" : "rgb(255, 248, 238)";
+      assert.deepEqual(await bar(page), { ground: colour, ...(section ? { section } : {}), row: [] }, at);
+      assert.deepEqual(await around(page), pastDueOnly, at);
+      assert.ok(!(await page.evaluate(() => (window as unknown as { __newsSeen?: boolean }).__newsSeen)), `${at}: the news strip flashed`);
+      await page.waitForSelector(".pk-dot");
+      await page.waitForSelector(".pk-bell button span");
+      assert.deepEqual(await marks(page), ground === "red"
+        ? { dot: "rgb(255, 248, 238)", bell: ["rgb(11, 11, 11)", "rgb(255, 255, 255)"] }
+        : { dot: "rgb(255, 61, 31)", bell: ["rgb(11, 11, 11)", "rgb(255, 255, 255)"] }, `${at}: marks can be read on ${ground}`);
+      assert.ok(!(await events(page)).includes("paywall_shown"), `${at}: the ask is not counted as shown`);
+      assert.equal(await mounts(page), 1, `${at}: the page inside must not remount`);
+      assert.deepEqual(problems, [], at);
+      await close();
+    }
+  }));
+  ok(`${INNER.length} inner pages: no row, no trial strip, no news strip, no ask, past-due strip kept, page mounted once`);
+
+  /** Text under 16px and targets under 44px in one part of the page. */
+  const tooSmall = (page: Page, selector: string) => page.evaluate((s) => {
+    const box = document.querySelector(s)!;
+    const small: string[] = [];
+    for (const node of [box, ...box.querySelectorAll<HTMLElement>("*")]) {
+      const own = [...node.childNodes].some((child) => child.nodeType === 3 && child.textContent?.trim());
+      const size = parseFloat(getComputedStyle(node).fontSize);
+      if (own && size < (node.classList.contains("pk-tag") ? 14 : 16)) small.push(`${node.textContent} ${size}px`);
+      if (node.matches("button, a, [role=menuitem]")) {
+        const { width, height } = node.getBoundingClientRect();
+        if (width < 43.5 || height < 43.5) small.push(`${node.textContent || node.getAttribute("aria-label")} ${width}x${height}`);
+      }
+    }
+    return small;
+  }, selector);
+  const DUE = "เก็บเงินไม่สำเร็จ สิทธิ์ PRO หยุดชั่วคราว — อัปเดตบัตรแล้วกลับมาใช้ได้ทันที";
+  // From here to the notes under the bell every check has its own browser, so they run beside each other.
+  const checkPastDue = async () => {
+    const dueText = (page: Page) => page.$eval('[data-testid="past-due-banner"]', (node) => (node as HTMLElement).innerText.replace(/\s+/g, " "));
+    const lapsed = { ...team, ...owing, planExpiresAt: inDays(-1), promptpayMonthly: true, billingPeriod: "MONTHLY" };
+    const old = await open("/dashboard", { me: { ...lapsed, newLookAvailable: false }, strips: true });
+    await allAround(old.page);
+    const oldWords = await dueText(old.page);
+    assert.ok(oldWords.includes(DUE), oldWords);
+    assert.equal(await old.page.$(".pk-due"), null, "the old look keeps its own strip");
+    await old.close();
+    await Promise.all([1440, 390, 320].map(async (width) => {
+      const { page, close, written } = await open("/brands", { width, remembered: true, me: lapsed, strips: true });
+      await page.waitForSelector(".pk-due");
+      assert.equal(await dueText(page), oldWords, "the same words");
+      assert.deepEqual(await page.$eval(".pk-due", (node) => [getComputedStyle(node).backgroundColor, getComputedStyle(node).color]), ["rgb(11, 11, 11)", "rgb(255, 248, 238)"]);
+      assert.deepEqual(await tooSmall(page, ".pk-due"), [], `past-due strip at ${width}`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `past-due strip at ${width}: sideways`);
+      if (shots) await page.screenshot({ path: path.join(shots, `past-due-${width}.png`) as `${string}.png` });
+      await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith("/api/payments/portal"), { timeout: 5_000 }),
+        page.click('[data-testid="past-due-banner-update-card"]'),
+      ]);
+      assert.deepEqual(written, ["POST /api/payments/portal"], "one press asks for the card page once");
+      await close();
+    }));
+    ok("past-due strip: the new look's colours, the old words and request, the old strip untouched");
+  };
+  const checkMenu = () => Promise.all(([[1440, 900], [390, 844]] as const).map(async ([width, height]) => {
+    const { page, problems, close, written } = await open("/brands", { width, height, remembered: true, strips: true });
+    await poster(page);
+    await settled(page);
+    await page.waitForSelector(".pk-dot"); // the news is there
+    await page.focus(".pk-me");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".pk-menu")?.textContent?.includes("ประกาศทดสอบ"), { timeout: 5_000 });
+    const menu = await page.$eval(".pk-menu", (node) => (node as HTMLElement).innerText);
+    for (const words of ["เหลือ 88 นาที", "ทดลองใช้ PRO เหลือ 3 วัน", "ประกาศทดสอบ", "ข้อความทดสอบ", "รับทราบแล้ว", "ตัดต่อแบบละเอียด", "เขียนสคริปต์"]) {
+      assert.ok(menu.includes(words), `the menu says ${words}`);
+    }
+    assert.ok(!menu.includes("ไปใช้งาน"), "news that leads nowhere offers no way there");
+    assert.deepEqual(await tooSmall(page, ".pk-menu"), []);
+    assert.ok(await page.$eval(".pk-menu", (node) => node.scrollWidth <= node.clientWidth), "the menu does not scroll sideways");
+    if (shots) await page.screenshot({ path: path.join(shots, `menu-news-${width}.png`) as `${string}.png` });
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    // The menu moves the focus a moment after the key: wait for each move before the next press.
+    for (let press = 0; press < 3 && await focused() !== "รับทราบแล้ว"; press += 1) {
+      const before = await focused();
+      await page.keyboard.press("ArrowDown");
+      await page.waitForFunction((was) => document.activeElement?.textContent !== was, { timeout: 2_000 }, before);
+    }
+    assert.equal(await focused(), "รับทราบแล้ว", "a few presses down");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.className === "pk-me", { timeout: 2_000 });
+    assert.deepEqual(written, ['PATCH /api/updates {"updateId":"news-1"}'], "the same answer as the old strip gives");
+    await page.waitForFunction(() => document.querySelector(".pk-me")?.getAttribute("aria-label") === "โปรไฟล์ · มีอัปเดตใหม่ 1 เรื่อง", { timeout: 2_000 });
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".pk-menu");
+    assert.ok(!(await page.$eval(".pk-menu", (node) => node.textContent))!.includes("ประกาศทดสอบ"), "seen news is gone");
+    assert.deepEqual(problems, []);
+    await close();
+  })).then(() => ok("trial days, news, editor and script writer are in the profile menu; seen news goes away"));
+  const checkTrial = async () => {
+    const ended = { ...team, plan: "FREE", effectivePlan: "FREE", trialStartedAt: inDays(-9), trialEndsAt: null };
+    const over = await open("/videos", { remembered: true, me: ended });
+    await over.page.waitForSelector(".pk-me");
+    await over.page.click(".pk-me");
+    await over.page.waitForFunction(() => document.querySelector(".pk-menu")?.textContent?.includes("ทดลองใช้ PRO ครบ 7 วันแล้ว"), { timeout: 3_000 });
+    await over.close();
+    const last = await open("/videos", { remembered: true, me: { ...team, trialEndsAt: inDays(1.5) } });
+    await last.page.waitForFunction(() => document.querySelector(".pk-me")?.getAttribute("aria-label")?.startsWith("โปรไฟล์ · ทดลองใช้ PRO เหลือ 2 วัน"), { timeout: 3_000 });
+    assert.ok(await last.page.$(".pk-dot"));
+    await last.close();
+    ok("the trial: its last two days light the profile, and its end is said in the menu");
+  };
+  const checkNotes = () => Promise.all(([[1440, 900], [390, 844], [320, 568]] as const).map(async ([width, height]) => {
+    const { page, problems, close, written } = await open("/styles", { width, height, remembered: true });
+    await page.waitForSelector(".pk-bell button span");
+    await page.focus(".pk-bell button");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".pk-notes li");
+    assert.ok(await page.evaluate(() => document.activeElement?.className === "pk-notes"), "the keyboard goes on in the panel");
+    assert.deepEqual(await tooSmall(page, ".pk-notes"), [], `notes at ${width}`);
+    const box = await page.$eval(".pk-notes", (node) => { const r = node.getBoundingClientRect(); return [r.left, r.right, r.bottom]; });
+    assert.ok(box[0] >= 0 && box[1] <= width && box[2] <= height, `notes at ${width} are on the screen (${box})`);
+    if (shots) await page.screenshot({ path: path.join(shots, `notes-${width}.png`) as `${string}.png` });
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".pk-notes") && document.activeElement?.getAttribute("aria-label") === "การแจ้งเตือน");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".pk-notes");
+    // Opening it asks for the notes again; an answer from before the next presses would bring the old ones back.
+    await page.waitForNetworkIdle({ idleTime: 300, timeout: 5_000 });
+    await pressText(page, ".pk-notes footer button", "อ่านทั้งหมด");
+    await page.waitForFunction(() => !document.querySelector(".pk-notes li[data-new]"));
+    await page.click(".pk-notes li .pk-notes-x");
+    await page.waitForFunction(() => document.querySelector(".pk-notes")?.textContent?.includes("ไม่มีการแจ้งเตือน"));
+    assert.ok(await page.evaluate(() => document.activeElement?.className === "pk-notes"), "the keyboard stays in the panel");
+    assert.deepEqual(written, ["PATCH /api/notifications", "DELETE /api/notifications/note-1"]);
+    assert.deepEqual(problems, []);
+    await close();
+  })).then(() => ok("the notes under the bell: readable, on the screen, by keyboard, same requests"));
+  const checkFirstEditor = async () => {
+    for (const [address, leads] of [["/video-creator?from=project-7&tab=voice", "/dashboard?from=project-7"], ["/video-creator?tab=voice", "/dashboard"]]) {
+      const { page, problems, close } = await open("/video-creator", { remembered: true, search: address.split("?")[1] });
+      await page.waitForFunction(() => location.pathname === "/dashboard" && document.getElementById("body"), { timeout: 5_000 });
+      assert.equal(await page.evaluate(() => location.pathname + location.search), leads);
+      assert.equal(await page.$("#first-editor"), null);
+      assert.deepEqual(problems, []);
+      await close();
+    }
+    const { page, close } = await open("/video-creator", { search: "from=project-7", me: { ...team, newLookAvailable: false } });
+    await page.waitForFunction(() => performance.getEntriesByName(`${location.origin}/api/user/me`).length > 0, { timeout: 5_000 });
+    assert.ok(await page.$("#first-editor"), "the old look keeps it");
+    assert.equal(await page.evaluate(() => location.pathname + location.search), "/video-creator?from=project-7");
+    await close();
+    ok("the first editor: Create on the new look, itself on the old one");
+  };
+  await Promise.all([checkPastDue(), checkMenu(), checkTrial(), checkNotes(), checkFirstEditor()]);
   if (shots) {
     for (const [name, pathname] of [["dashboard", "/dashboard"], ["making", "/making/job-1"]]) {
       for (const [device, width, height] of [["computer", 1440, 900], ["phone", 390, 844]] as const) {
@@ -357,10 +542,13 @@ try {
     await page.waitForSelector("aside[data-classic-frame]");
     assert.equal(await page.$(".pk"), null, "admin keeps the old frame");
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("[data-classic-frame]")!).visibility), "visible");
-    await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/brands"));
+    await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/style"));
     await poster(page);
     assert.equal(await page.$eval(".pk-nav [aria-current]", (node) => node.textContent), "สไตล์และแบรนด์");
-    assert.equal(await page.$eval(".pk-strip [aria-current]", (node) => node.textContent), "แบรนด์ของฉัน");
+    assert.equal(await page.$eval(".pk-strip [aria-current]", (node) => node.firstChild?.textContent), "คลังสไตล์");
+    await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/brands"));
+    await page.waitForFunction(() => !document.querySelector(".pk-strip"));
+    assert.equal(await page.$eval(".pk-nav [aria-current]", (node) => node.textContent), "สไตล์และแบรนด์");
 
     await page.focus(".pk-me");
     await page.keyboard.press("Enter");
@@ -412,20 +600,21 @@ try {
     ok("switched off: the remembered look is dropped");
   }
 
-  {
-    const { page, close } = await open("/brands", { width: 390, height: 844, remembered: true });
+  for (const width of [390, 320]) {
+    const { page, close } = await open("/content", { width, height: 844, remembered: true });
     await poster(page);
     await page.waitForFunction(() => {
       const here = document.querySelector(".pk-strip [aria-current]")?.getBoundingClientRect();
       return here && here.left >= 0 && here.right <= innerWidth;
     }, { timeout: 3_000 });
+    if (width === 320) assert.ok(await page.$eval(".pk-strip", (node) => node.scrollLeft > 0), "the row had to move for it");
     await close();
-    ok("phone: the present page is in view in the sideways row");
+    ok(`phone ${width}: the present page is in view in the sideways row`);
   }
 
   const sizes: Array<[number, number]> = [[1440, 900], [1280, 720], [1024, 768], [900, 700], [761, 700], [760, 900], [430, 656], [390, 844], [360, 640], [320, 568]];
   await Promise.all(sizes.map(async ([width, height]) => {
-    const { page, close } = await open("/styles", { width, height, remembered: true });
+    const { page, close } = await open("/style", { width, height, remembered: true });
     await poster(page);
     await page.waitForFunction(() => document.querySelectorAll(".pk-strip a").length === 4 && document.querySelector(".pk-dot"));
     await page.evaluate(() => document.fonts.ready);

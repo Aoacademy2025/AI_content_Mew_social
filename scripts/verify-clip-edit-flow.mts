@@ -845,11 +845,11 @@ check("an AI picture whose answer was lost is there after a second press, and is
 // ── A picture that comes late ──────────────────────────────────────────────
 
 /** An AI picture is ordered for row 1, made and paid, and its answer waits for `arrive`. Row 3 has a picture of the library. */
-async function orderedAndHeld() {
+async function orderedAndHeld(options: { netErrors?: boolean } = {}) {
   const clip = await studio.clip(CLIP);
   const gate = Promise.withResolvers<void>();
   const orders: unknown[] = [];
-  const opened = await visit(clip, { answer: async (request) => {
+  const opened = await visit(clip, { ...options, answer: async (request) => {
     const answer = await clip.answer(request);
     if (request.path.endsWith("/generate")) {
       orders.push(request.body);
@@ -1030,7 +1030,8 @@ check("an AI picture whose answer was lost, and the clip has another film since:
 });
 
 check("an AI picture that comes while others cannot be put in: it lands all the same, is one step back, and no words of a machine are said", async () => {
-  const { clip, first, arrive, page, close } = await orderedAndHeld();
+  // The picture may ask in the very moment the others fail: refused once, it asks again. The browser notes the refusal.
+  const { clip, first, arrive, page, close } = await orderedAndHeld({ netErrors: true });
   const stock = await pictureOf(page, 3);
   clip.rest();
   await download(page);

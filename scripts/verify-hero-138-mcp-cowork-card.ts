@@ -223,7 +223,7 @@ function main() {
   assert.match(mcpDocSrc, /slug:\s*"mcp-agent"/, "/docs/mcp-agent registers slug 'mcp-agent'");
 
   // Verify /settings supports ?tab=mcp, ?section=mcp, and #mcp with id="mcp" scroll target
-  const settingsSrc = readRepo("src/app/(dashboard)/settings/page.tsx");
+  const settingsSrc = readRepo("src/components/settings/classic-settings.tsx");
   assert.match(
     settingsSrc,
     /hash === "#mcp"\s*\|\|\s*section === "mcp"\s*\|\|\s*t === "mcp"/,

@@ -21,14 +21,18 @@ import { useTabTitle } from "./use-tab-title";
 import { anuphan } from "./poster-font";
 import { PosterIcon } from "./poster-icon";
 import {
-  isOnPage,
+  markInRow,
   MENU_SECTIONS,
   pagesInSection,
   profilePages,
   sectionForPath,
+  toolPages,
   type MenuAccess,
 } from "./poster-menu";
 import { allowanceText, planText } from "./poster-account";
+import { trialPricingHref, trialState } from "../trial-state";
+import { BellPanel } from "./bell-panel";
+import { MenuNews, type News } from "./menu-news";
 
 function accessOf(me: MeData | null): MenuAccess {
   return {
@@ -57,6 +61,7 @@ export function PosterHeader() {
   const { signOut } = useClerk();
   const [me, setMe] = useState<MeData | null>(null);
   const [unread, setUnread] = useState({ updates: 0, styles: 0 });
+  const [news, setNews] = useState<News | null>(null);
   const [supportOpen, setSupportOpen] = useState(false);
   const stripRef = useRef<HTMLElement>(null);
 
@@ -74,6 +79,7 @@ export function PosterHeader() {
         .then((data) => {
           if (!alive) return;
           setUnread({ updates: Number(data.unreadCount) || 0, styles: Number(data.unreadStyleDropCount) || 0 });
+          setNews(data.attentionUpdate ?? null);
         })
         .catch(() => {});
     };
@@ -91,6 +97,8 @@ export function PosterHeader() {
   const redrawn = isRedrawnPage(pathname);
   const strip = present && !redrawn ? pagesInSection(present, access) : [];
   const allowance = allowanceText(me);
+  const trial = me ? trialState(me) : { daysLeft: 0, ended: false };
+  const trialNearsEnd = trial.daysLeft > 0 && trial.daysLeft <= 2;
 
   // The waiting page says itself how its clip is doing, also in the title of the tab.
   const waitsFor = /^\/making\/([^/]+)/.exec(pathname)?.[1];
@@ -136,14 +144,18 @@ export function PosterHeader() {
           })}
         </nav>
 
-        <div className="pk-bell"><NotificationBell /></div>
+        <div className="pk-bell"><NotificationBell panel={BellPanel} /></div>
 
         <Menu.Root>
           <Menu.Trigger asChild>
-            <button type="button" className="pk-me">
+            <button
+              type="button"
+              className="pk-me"
+              aria-label={["โปรไฟล์", trialNearsEnd && planText(me!), unread.updates > 0 && `มีอัปเดตใหม่ ${unread.updates} เรื่อง`].filter(Boolean).join(" · ")}
+            >
               <PosterIcon name="me" />
               <span>โปรไฟล์</span>
-              {unread.updates > 0 && <span className="pk-dot" aria-hidden="true" />}
+              {(unread.updates > 0 || trialNearsEnd) && <span className="pk-dot" aria-hidden="true" />}
             </button>
           </Menu.Trigger>
           <Menu.Portal>
@@ -152,16 +164,29 @@ export function PosterHeader() {
                 <Menu.Label className="pk-menu-left">
                   <b>{allowance ?? planText(me)}</b>
                   {allowance && <span>{planText(me)}</span>}
+                  {trial.ended && <span>ทดลองใช้ PRO ครบ 7 วันแล้ว</span>}
                 </Menu.Label>
               )}
+              {/* On the pages that are not redrawn yet the strip above the page says it. */}
+              {redrawn && <MenuNews news={news} pathname={pathname} />}
               {profilePages(access).map((page) => (
                 <Menu.Item key={page.href} asChild>
-                  <Link href={page.href}>
+                  <Link href={page.href === "/pricing" ? trialPricingHref(trial.daysLeft, trial.ended) : page.href}>
                     {page.title}
                     {page.href === "/updates" && unread.updates > 0 && <span className="pk-tag">ใหม่ {unread.updates}</span>}
                   </Link>
                 </Menu.Item>
               ))}
+              <Menu.Separator className="pk-menu-rule" />
+              {toolPages(access).map((page) => (
+                <Menu.Item key={page.href} asChild>
+                  <Link href={page.href} onClick={() => trackMenuClick(page.href, me)}>
+                    {page.title}
+                    {page.tag && <span className="pk-tag">{page.tag}</span>}
+                  </Link>
+                </Menu.Item>
+              ))}
+              <Menu.Separator className="pk-menu-rule" />
               <Menu.Item onSelect={() => setSupportOpen(true)}>ติดต่อทีมช่วยเหลือ</Menu.Item>
               <Menu.Item asChild>
                 <a href="https://affiliate.heroaiengine.com/affiliate-program" target="_blank" rel="noopener noreferrer">
@@ -182,7 +207,7 @@ export function PosterHeader() {
             <Link
               key={page.href}
               href={page.href}
-              aria-current={isOnPage(pathname, page.href) ? "page" : undefined}
+              aria-current={markInRow(pathname, page.href)}
               onClick={() => trackMenuClick(page.href, me)}
             >
               {page.title}

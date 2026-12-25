@@ -12,7 +12,8 @@ interface ProfileSettingsProps {
 
 const INP = "h-10 rounded-lg border-0 text-sm focus-visible:ring-1 focus-visible:ring-violet-500/50";
 
-export function ProfileSettings({ user }: ProfileSettingsProps) {
+/** The name and the picture of the account. Both looks use it. */
+export function useProfile(user: ProfileSettingsProps["user"]) {
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("");
   const [initials, setInitials] = useState("U");
@@ -66,6 +67,12 @@ export function ProfileSettings({ user }: ProfileSettingsProps) {
   }
 
   const displayAvatar = pendingAvatar ?? avatar;
+
+  return { name, setName, initials, displayAvatar, pendingAvatar, loading, savingAvatar, fileRef, handleFileChange, handleSaveAvatar, handleSubmit };
+}
+
+export function ProfileSettings({ user }: ProfileSettingsProps) {
+  const { name, setName, initials, displayAvatar, pendingAvatar, loading, savingAvatar, fileRef, handleFileChange, handleSaveAvatar, handleSubmit } = useProfile(user);
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">

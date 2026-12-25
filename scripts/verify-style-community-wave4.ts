@@ -253,6 +253,9 @@ async function main() {
     const sidebarSrc = readFileSync(join(ROOT, "src/components/layout/sidebar.tsx"), "utf8");
     const adminPageSrc = readFileSync(join(ROOT, "src/app/(dashboard)/admin/styles/page.tsx"), "utf8");
     const hubClientSrc = readFileSync(join(ROOT, "src/components/style-community/StyleCommunityHubClient.tsx"), "utf8");
+    // The requests of the hub and of one style live in hooks that both looks share.
+    const libraryHookSrc = readFileSync(join(ROOT, "src/components/style-community/use-style-library.ts"), "utf8");
+    const detailHookSrc = readFileSync(join(ROOT, "src/components/style-community/use-style-detail.ts"), "utf8");
     const cardSrc = readFileSync(join(ROOT, "src/components/style-community/StyleCommunityCard.tsx"), "utf8");
     const detailClientSrc = readFileSync(join(ROOT, "src/components/style-community/StyleCommunityDetailClient.tsx"), "utf8");
 
@@ -286,11 +289,13 @@ async function main() {
       "Member hub wires สไตล์ที่เซฟไว้ filter pill, StyleRequestsBoard, bookmark toggles & updates read sync",
       hubClientSrc.includes("สไตล์ที่เซฟไว้")
         && hubClientSrc.includes("StyleRequestsBoard")
-        && hubClientSrc.includes('scope: "styles"')
-        && hubClientSrc.includes("product-updates-read")
-        && hubClientSrc.includes("/api/style-community/bookmarks")
+        && hubClientSrc.includes("useStyleLibrary(")
+        && libraryHookSrc.includes('scope: "styles"')
+        && libraryHookSrc.includes("product-updates-read")
+        && libraryHookSrc.includes("/api/style-community/bookmarks")
         && cardSrc.includes("onToggleBookmark")
-        && detailClientSrc.includes("/api/style-community/bookmarks"),
+        && detailClientSrc.includes("useStyleDetail(")
+        && detailHookSrc.includes("/api/style-community/bookmarks"),
     );
   });
 

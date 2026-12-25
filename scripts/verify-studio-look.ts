@@ -18,15 +18,19 @@ import {
   rememberLookAvailable,
   rememberLookPreference,
 } from "../src/lib/studio-look";
+import { newHomeState } from "../src/lib/new-home.server";
 import { canSeeNewLook } from "../src/lib/studio-look.server";
 import {
+  markInRow,
   MENU_SECTIONS,
   pagesInSection,
   profilePages,
   sectionForPath,
+  toolPages,
   type MenuAccess,
 } from "../src/components/layout/poster/poster-menu";
 import { allowanceText, planText } from "../src/components/layout/poster/poster-account";
+import { trialState } from "../src/components/layout/trial-state";
 
 const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 let passed = 0;
@@ -117,9 +121,21 @@ check("the off switch wins over the list", () => {
 console.log("redrawn pages");
 check("Create and the waiting page get the frame without the row and the strips", () => {
   for (const pathname of ["/dashboard", "/making/job-1"]) assert.equal(isRedrawnPage(pathname), true, pathname);
-  for (const pathname of ["/", "/making", "/making-of", "/dashboards", "/videos", "/video-editor", "/styles", "/brands", "/admin"]) {
+  for (const pathname of ["/", "/making", "/making-of", "/dashboards", "/video-editor", "/video-creator", "/videoshop", "/stylesheet", "/ai-studio", "/docs", "/admin"]) {
     assert.equal(isRedrawnPage(pathname), false, pathname);
   }
+});
+check("the inner pages are redrawn: เชื่อม AI invites on red, the ones people work on stand on cream", () => {
+  for (const pathname of [
+    "/videos", "/styles", "/styles/some-style", "/templates", "/templates/x", "/my-templates", "/brands", "/settings", "/updates",
+    "/hero-script", "/pricing", "/mcp/confirm/q1",
+  ]) {
+    assert.equal(isRedrawnPage(pathname), true, pathname);
+    assert.equal(isCreamPage(pathname), true, pathname);
+  }
+  assert.equal(isRedrawnPage("/mcp"), true);
+  assert.equal(isCreamPage("/mcp"), false);
+  for (const pathname of ["/mcp/other", "/pricing-old", "/settingsx"]) assert.equal(isRedrawnPage(pathname), false, pathname);
 });
 check("the finished clip and its edit page are redrawn too, and only the edit page stands on cream", () => {
   for (const pathname of ["/clip/p1", "/clip/p1/edit"]) assert.equal(isRedrawnPage(pathname), true, pathname);
@@ -181,14 +197,25 @@ check("before the first paint: a redrawn page starts on its ground, and the edit
   };
   assert.deepEqual(marks("/clip/p1"), { "data-look-pending": "poster redrawn" });
   assert.deepEqual(marks("/clip/p1/edit?t=2"), { "data-look-pending": "poster redrawn cream" });
+  assert.deepEqual(marks("/mcp"), { "data-look-pending": "poster redrawn" });
+  assert.deepEqual(marks("/videos?projectId=p1"), { "data-look-pending": "poster redrawn cream" });
   for (const address of ["/video-editor?projectId=p1", "/video-editor?ui=v2&projectId=p1&detail=0"]) {
     assert.deepEqual(marks(address), { "data-look-pending": "poster", "data-editor-held": "" }, address);
   }
-  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/video-editor?projectId=p1&detail=1", "/videos?projectId=p1"]) {
+  for (const address of ["/video-editor", "/video-editor?empty=1", "/video-editor?projectId=", "/video-editor?projectId=p1&detail=1", "/ai-studio?projectId=p1"]) {
     assert.deepEqual(marks(address), { "data-look-pending": "poster" }, address);
   }
   assert.deepEqual(marks("/video-editor?projectId=p1", {}), {}, "the old look holds nothing");
   assert.deepEqual(marks("/clip/p1", { [LOOK_AVAILABLE_KEY]: "1", [LOOK_PREFERENCE_KEY]: "classic" }), {});
+});
+
+console.log("the public pages' switch");
+check("STUDIO_NEW_HOME opens the new public pages on their own addresses, or for everyone, and nothing else does", () => {
+  for (const value of [undefined, "", "off", "team", "1", "ON", "public"]) {
+    withServer({ STUDIO_NEW_HOME: value }, () => assert.equal(newHomeState(), "off", `value ${value}`));
+  }
+  withServer({ STUDIO_NEW_HOME: " preview " }, () => assert.equal(newHomeState(), "preview"));
+  withServer({ STUDIO_NEW_HOME: "on" }, () => assert.equal(newHomeState(), "on"));
 });
 
 console.log("the editor's address");
@@ -196,7 +223,7 @@ check("the editor page is drawn through its gate", () => {
   assert.match(read("src/app/(dashboard)/video-editor/page.tsx"), /<EditorGate editor=\{/);
 });
 check("the brand pages come back to the editor itself", () => {
-  const brands = read("src/app/(dashboard)/brands/_components/BrandLibraryClient.tsx");
+  const brands = ["use-brand-library.ts", "BrandLibraryClient.tsx"].map((file) => read(`src/app/(dashboard)/brands/_components/${file}`)).join("\n");
   assert.ok(!brands.includes("/video-editor?projectId="), "every way back to a clip goes through the one function that says detail=1");
   assert.equal(brands.match(/backToClip\(/g)?.length, 5, "the five ways back");
 });
@@ -208,8 +235,11 @@ const nobody: MenuAccess = {
 const everything: MenuAccess = {
   isAdmin: true, internalAiTester: true, templateTeam: true, heroScriptAllowed: true, heroScriptPreview: true,
 };
+/** From any redrawn page: the four words of the bar, the profile menu, and the paper tabs of สไตล์และแบรนด์. */
 const reachable = (access: MenuAccess, storeOpen: boolean) => new Set([
-  ...MENU_SECTIONS.flatMap((section) => pagesInSection(section.id, access, storeOpen)),
+  ...MENU_SECTIONS.map((section) => section.pages[0]),
+  ...pagesInSection("brand", access, storeOpen),
+  ...toolPages(access, storeOpen),
   ...profilePages(access),
 ].map((page) => page.href));
 
@@ -274,6 +304,20 @@ check("the row under the bar says where each word leads", () => {
   );
 });
 
+check("an older page without its own entry marks the entry it stands closest to", () => {
+  assert.equal(markInRow("/styles/some-style", "/styles"), "page");
+  assert.equal(markInRow("/style", "/styles"), "true");
+  assert.equal(markInRow("/content", "/hero-script"), "true");
+  for (const [pathname, href] of [["/style", "/templates"], ["/content", "/dashboard"], ["/video-creator", "/dashboard"], ["/stylesheet", "/styles"]]) {
+    assert.equal(markInRow(pathname, href), undefined, `${pathname} ${href}`);
+  }
+});
+check("the profile menu carries the pages the row of สร้าง had, under the same rules", () => {
+  assert.deepEqual(toolPages(nobody, true).map((page) => page.href), ["/video-editor"]);
+  assert.deepEqual(toolPages(everything, true).map((page) => [page.href, page.tag]), [["/video-editor", undefined], ["/hero-script", undefined]]);
+  assert.equal(toolPages({ ...nobody, heroScriptPreview: true }, true)[1].tag, "PRO");
+});
+
 console.log("account line");
 check("what is left, in minutes or clips, never below zero", () => {
   assert.equal(allowanceText({ minuteQuota: true, minutesLimit: 15, minutesUsed: 2.4 }), "เหลือ 12 นาที");
@@ -284,9 +328,20 @@ check("what is left, in minutes or clips, never below zero", () => {
 });
 check("plan words", () => {
   const now = Date.parse("2026-12-23T00:00:00Z");
-  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-25T00:00:00Z" }, now), "ทดลองใช้ PRO");
+  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-25T00:00:00Z" }, now), "ทดลองใช้ PRO เหลือ 2 วัน");
+  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-23T01:00:00Z" }, now), "ทดลองใช้ PRO เหลือ 1 วัน", "a started day counts, as in the old strip");
   assert.equal(planText({ plan: "FREE", trialEndsAt: "2026-12-20T00:00:00Z" }, now), "แพ็กเกจฟรี");
   assert.equal(planText({ plan: "FREE", effectivePlan: "BUSINESS" }, now), "แพ็กเกจ BUSINESS");
+});
+
+check("the trial, for the old strip and the menu", () => {
+  const now = Date.parse("2026-12-23T00:00:00Z");
+  const started = "2026-12-10T00:00:00Z";
+  assert.deepEqual(trialState({ plan: "PRO", trialStartedAt: started, trialEndsAt: "2026-12-25T00:00:01Z" }, now), { daysLeft: 3, ended: false });
+  assert.deepEqual(trialState({ plan: "FREE", trialStartedAt: started, trialEndsAt: null }, now), { daysLeft: 0, ended: true });
+  assert.deepEqual(trialState({ plan: "FREE", trialStartedAt: null, trialEndsAt: null }, now), { daysLeft: 0, ended: false }, "never had one");
+  assert.deepEqual(trialState({ plan: "PRO", trialStartedAt: started, trialEndsAt: null }, now), { daysLeft: 0, ended: false }, "pays now");
+  assert.deepEqual(trialState({ plan: "FREE", trialStartedAt: started, trialEndsAt: "2026-12-20T00:00:00Z" }, now), { daysLeft: 0, ended: false }, "the server has not turned it back yet");
 });
 
 console.log("brand rules");

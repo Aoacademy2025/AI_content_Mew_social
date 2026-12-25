@@ -45,7 +45,7 @@ export interface SavedScript {
   editorProjectAvailable: boolean;
 }
 
-function formatDate(iso: string): string {
+export function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
@@ -140,7 +140,7 @@ export async function loadLatestScriptLibraryPage(
   }
 }
 
-interface ScriptLibraryProps {
+export interface ScriptLibraryProps {
   onOpenScript: (item: ScriptLibraryItem) => void;
   onOpenEditorProject?: (item: ScriptLibraryItem) => void;
   onCreateEditorProject?: (item: ScriptLibraryItem) => Promise<void>;
@@ -157,15 +157,12 @@ const LIBRARY_PAGE_SIZE = 20;
 const SEARCH_DELAY_MS = 300;
 const BRAND_ALL_VALUE = "__all__";
 
-export function ScriptLibrary({
-  onOpenScript,
-  onOpenEditorProject,
+/** The list of kept scripts for both looks: searched and turned over on the server, only the latest answer counts. */
+export function useScriptLibrary({
   onCreateEditorProject,
   handoffPending = false,
   beforeDelete,
   onDeleted,
-  onStartWriting,
-  activeScriptId,
   refreshKey,
   active = true,
 }: ScriptLibraryProps) {
@@ -182,14 +179,20 @@ export function ScriptLibrary({
   const [deleting, setDeleting] = useState(false);
   const [creatingId, setCreatingId] = useState<string | null>(null);
   const latestRequest = useRef(0);
+  /** Other words were typed and are not asked for yet. A space, or a letter taken back, asks for nothing. */
+  const typing = search.trim() !== debouncedSearch;
 
   useEffect(() => {
+    // Only other words lead back to the first page, not the moment after opening the library.
+    if (search.trim() === debouncedSearch) return;
     const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(null);
       setPage(1);
       setDebouncedSearch(search.trim());
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, debouncedSearch]);
 
   useEffect(() => {
     if (!active) return;
@@ -225,6 +228,8 @@ export function ScriptLibrary({
     setStatus("all");
     setBrandProfileId(null);
     setPage(1);
+    // Also when nothing of it was asked for yet: something has to end the loading.
+    setRetryKey((key) => key + 1);
   }
 
   async function confirmDelete() {
@@ -274,6 +279,21 @@ export function ScriptLibrary({
       : brandOptions.find((option) => option.id === brandProfileId)?.name ?? "ทุกแบรนด์";
   const selectedStatusLabel = status === "draft" ? "ร่าง" : status === "sent" ? "ส่งแล้ว" : "ทั้งหมด";
 
+  return {
+    search, setSearch, status, setStatus, brandProfileId, setBrandProfileId, page, setPage, data, loading: loading || typing, setLoading,
+    error, setError, setRetryKey, deleteItem, setDeleteItem, deleting, creatingId, brandOptions,
+    clearFilters, confirmDelete, createEditorProject, hasFilters, pageCount, selectedBrandLabel, selectedStatusLabel,
+  };
+}
+
+export function ScriptLibrary(props: ScriptLibraryProps) {
+  const { onOpenScript, onOpenEditorProject, onCreateEditorProject, handoffPending = false, onStartWriting, activeScriptId } = props;
+  const {
+    search, setSearch, status, setStatus, brandProfileId, setBrandProfileId, page, setPage, data, loading, setLoading,
+    error, setError, setRetryKey, deleteItem, setDeleteItem, deleting, creatingId, brandOptions,
+    clearFilters, confirmDelete, createEditorProject, hasFilters, pageCount, selectedBrandLabel, selectedStatusLabel,
+  } = useScriptLibrary(props);
+
   return (
     <section
       className="min-w-0 rounded-2xl p-4 sm:p-5"
@@ -289,7 +309,7 @@ export function ScriptLibrary({
             id="script-library-search"
             type="search"
             value={search}
-            onChange={(event) => { setSearch(event.target.value); setLoading(true); setError(null); }}
+            onChange={(event) => setSearch(event.target.value)}
             className="min-h-11 w-full rounded-xl border py-2 pl-9 pr-3 text-base outline-none focus:ring-2"
             style={{
               borderColor: "var(--ui-card-border)",

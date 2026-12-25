@@ -3043,58 +3043,45 @@ const listed = (clips: number) => ({
   videos: [{ id: "video-1", status: "FAILED", script: "ส่งออกไม่สำเร็จ", createdAt: new Date().toISOString(), expiresAt: null, videoUrl: null, avatarVideoUrl: null, project: { id: "exported-1", title: "ส่งออกไปแล้ว" } }],
 });
 const headings = (page: Page) => page.$$eval("main h2", (all) => all.map((node) => node.textContent));
-const cards = (page: Page) => page.$$eval("main [role=button] p.font-semibold", (all) => all.map((node) => node.textContent?.trim()));
+/** The names on the new page, those that fall off the line left out. The whole page has a check of its own (verify:clips-page). */
+const cards = (page: Page) => page.$$eval("[data-clips-page] .mc-it:not(.gone) .mc-nm", (all) => all.map((node) => node.getAttribute("title")));
+const kinds = (page: Page) => page.$$eval(".mc-fil button:not(.mc-sort)", (all) => all.map((node) => node.textContent));
 
-check("คลิปของฉัน: finished clips that were not exported stand first, all of them are one press away, and one opens", async () => {
+check("คลิปของฉัน: finished clips without a file are all in the list, a long name fits, and one opens", async () => {
   const long = listed(7);
   long.projects[1].title = "สามวิธีเก็บเงินง่ายๆ สำหรับคนเพิ่งเริ่มทำงานปีแรก ที่ใช้ได้จริงทุกเดือน";
   const { page, world, close } = await open({ listed: long });
   await ready(page);
   await go(page, "/videos");
-  await becomes(() => headings(page), ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]);
-  await becomes(async () => (await cards(page)).filter((name) => name?.startsWith("คลิปเสร็จ")), [1, 3, 4].map((at) => `คลิปเสร็จ ${at}`));
-  assert.ok(!(await cards(page)).includes("ร่างไว้"), "a draft is no clip");
+  await page.waitForSelector("[data-clips-page=list]");
+  const all = await cards(page);
+  for (const { title } of long.projects.slice(0, 7)) assert.equal(all.filter((name) => name === title).length, 1, title);
+  assert.deepEqual(await kinds(page), ["ทั้งหมด10", "เสร็จแล้ว7", "กำลังทำ1", "ทำไม่สำเร็จ1", "ฉบับร่าง1"]);
   await picture(page, "my-clips");
   await page.setViewport({ width: 390, height: 844 });
   await picture(page, "my-clips");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   // A long name neither presses the picture above it flat nor runs under the buttons below it.
-  const [icon, date, buttons] = await page.evaluate(() => {
-    const card = document.querySelectorAll("main [role=button]")[1];
-    return [card.querySelector(".rounded-xl")!, card.querySelector("p + p")!, card.querySelector("[aria-label=ลบคลิป]")!].map((one) => { const { top, bottom, height } = one.getBoundingClientRect(); return { top, bottom, height }; });
-  });
-  assert.equal(icon.height, 44);
-  assert.ok(date.bottom <= buttons.top, `${date.bottom} above ${buttons.top}`);
-  await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].find((node) => node.textContent === "ดูทั้งหมด (7)")!.click());
-  await becomes(() => cards(page), long.projects.slice(0, 7).map(({ title }) => title));
-  assert.deepEqual(await headings(page), []);
-  assert.deepEqual(await page.$$eval("main [aria-label^=ลบ]", (all) => [...new Set(all.map((node) => node.getAttribute("aria-label")))]), ["ลบคลิป"]);
-  // With the mouse the buttons lie over the whole card: beside them it opens too.
+  const [frame, name, date, tools] = await page.evaluate((title) => {
+    const card = [...document.querySelectorAll(".mc-it")].find((one) => one.querySelector(".mc-nm")?.getAttribute("title") === title)!;
+    return [".mc-clip", ".mc-nm", ".mc-dt", "[data-more]"].map((part) => { const { top, bottom, height } = card.querySelector(part)!.getBoundingClientRect(); return { top, bottom, height }; });
+  }, long.projects[1].title);
+  assert.ok(frame.height > 150, `${frame.height}px high`);
+  // The place to press goes 11 px over the words of the name.
+  assert.ok(name.bottom <= date.top + 12 && date.bottom <= tools.top + 1, JSON.stringify({ name, date, tools }));
   await page.setViewport({ width: 1440, height: 900 });
-  const card = await page.waitForSelector("main [role=button]");
-  await card!.click({ offset: { x: 12, y: 12 } });
+  await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".mc-nm a")].find((node) => node.textContent === "คลิปเสร็จ 1")!.click());
   await becomes(() => page.evaluate(() => location.pathname + location.search), "/clip/done-1");
   await until(() => world.log.some((entry) => entry.method === "PATCH"));
   assert.deepEqual(world.log.filter((entry) => entry.method === "PATCH").map(({ path: where, body }) => [where, body]), [["/api/editor-projects/done-1", { touchLastOpened: true }]]);
   await close();
 });
-check("คลิปของฉัน: five fit without a way to all; without any the page is as before", async () => {
-  for (const [clips, shown] of [[5, ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]], [0, []]] as const) {
-    const { page, close } = await open({ listed: listed(clips) });
-    await ready(page);
-    await go(page, "/videos");
-    await page.waitForFunction(() => document.querySelector("main")?.textContent?.includes("New Video"));
-    assert.deepEqual(await headings(page), shown);
-    assert.equal((await cards(page)).filter((name) => name?.startsWith("คลิปเสร็จ")).length, clips);
-    assert.ok(!await page.evaluate(() => document.querySelector("main")!.textContent!.includes("ดูทั้งหมด")));
-    await close();
-  }
-});
 check("คลิปของฉัน: a clip that gets ready while the page is open takes its place, and nothing goes away meanwhile", async () => {
   const clip = (at: number) => ({ jobId: `job-${at}`, projectId: `new-${at}`, title: `เพิ่งเสร็จ ${at}`, at: new Date().toISOString() });
   const { page, world, close } = await open({ listed: listed(2), making: [clip(1), clip(2)], netErrors: true });
   const asked = (where: string) => world.log.filter((entry) => entry.path === where && entry.method === "GET").length;
-  const clips = async () => (await cards(page)).filter((name) => name?.includes("เสร็จ"));
+  const done = () => page.$$eval(".mc-it.done .mc-nm", (all) => all.map((node) => node.getAttribute("title")).sort());
+  const making = () => page.$$eval(".mc-it.making .mc-nm", (all) => all.map((node) => node.getAttribute("title")).sort());
   // The menu asks every 15 seconds, and at once when a clip starts.
   const news = async () => {
     const before = asked("/api/videos/jobs/active");
@@ -3104,7 +3091,8 @@ check("คลิปของฉัน: a clip that gets ready while the page is 
   const both = ["คลิปเสร็จ 1", "คลิปเสร็จ 2"];
   await ready(page);
   await go(page, "/videos");
-  await becomes(clips, both);
+  await becomes(done, both);
+  assert.deepEqual(await making(), ["กำลังทำ", "เพิ่งเสร็จ 1", "เพิ่งเสร็จ 2"]);
   await news();
   await wait(400);
   assert.equal(asked("/api/editor-projects"), 1, "both are still being made");
@@ -3116,16 +3104,16 @@ check("คลิปของฉัน: a clip that gets ready while the page is 
   await news();
   await until(() => world.onTheWay.length === 1);
   await wait(400);
-  assert.deepEqual([await clips(), await headings(page)], [both, ["ยังไม่ได้ส่งออก", "วิดีโอที่ส่งออก"]], "the answer is on its way");
+  assert.deepEqual(await done(), both, "the answer is on its way");
   world.onTheWay.pop()!();
-  await becomes(clips, ["เพิ่งเสร็จ 1", ...both]);
+  await becomes(done, [...both, "เพิ่งเสร็จ 1"]);
 
   world.making = [];
   world.listed!.answer = "refuse";
   await news();
   await until(() => asked("/api/editor-projects") === 3);
   await wait(400);
-  assert.deepEqual(await clips(), ["เพิ่งเสร็จ 1", ...both], "no answer: the list stays");
+  assert.deepEqual(await done(), [...both, "เพิ่งเสร็จ 1"], "no answer: the list stays");
   assert.equal(asked("/api/videos"), 1);
   await close();
 });

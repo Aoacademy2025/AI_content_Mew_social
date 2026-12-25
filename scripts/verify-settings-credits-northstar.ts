@@ -163,7 +163,7 @@ assert.ok(
   "payment history never leaks raw internal admin notes to client JSON",
 );
 
-const settingsPage = read("src/app/(dashboard)/settings/page.tsx");
+const settingsPage = read("src/components/settings/classic-settings.tsx");
 assert.ok(
   settingsPage.includes('hash === "#credits"') && settingsPage.includes("hashchange"),
   "/settings activates billing tab and scrolls when #credits hash is navigated",

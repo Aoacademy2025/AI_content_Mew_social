@@ -250,7 +250,7 @@ async function main() {
       "src/app/(dashboard)/video-editor/_v2/PostPhase.tsx",
       "src/app/(dashboard)/video-editor/_v2/PostPhaseMobile.tsx",
       "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx",
-      "src/app/(dashboard)/videos/page.tsx",
+      "src/components/clips/classic-videos.tsx",
     ]) {
       const src = read(rel);
       check(
@@ -258,9 +258,9 @@ async function main() {
         src.includes("buildHeroSocialHandoffUrl") && src.includes("HERO_AI_SOCIAL_SCHEDULER_URL"),
       );
     }
-    const videosSrc = read("src/app/(dashboard)/videos/page.tsx");
+    const videosSrc = read("src/components/clips/classic-videos.tsx");
     check(
-      "videos/page.tsx wires buildHeroSocialHandoffUrl on both desktop hover and mobile touch bars",
+      "classic-videos.tsx wires buildHeroSocialHandoffUrl on both desktop hover and mobile touch bars",
       (videosSrc.match(/buildHeroSocialHandoffUrl\(/g) ?? []).length >= 2,
     );
   }

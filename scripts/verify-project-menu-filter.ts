@@ -38,7 +38,7 @@ assert(filterProjectMenuItems(projects, "finished").map((p) => p.id).join(",") =
 assert(projectDeleteBlocked("rendering") && projectDeleteBlocked("exporting"), "active jobs cannot be deleted");
 assert(!projectDeleteBlocked("draft") && !projectDeleteBlocked("post"), "draft/post projects can be deleted");
 
-const gallery = fs.readFileSync("src/app/(dashboard)/videos/page.tsx", "utf8");
+const gallery = fs.readFileSync("src/components/clips/classic-videos.tsx", "utf8");
 assert(gallery.includes("/api/editor-projects"), "Gallery fetches editor projects");
 assert(gallery.includes("drafts"), "Gallery exposes a draft filter");
 assert(gallery.includes("ProjectCard"), "Gallery renders project cards");
