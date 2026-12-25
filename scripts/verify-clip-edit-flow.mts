@@ -233,7 +233,7 @@ check("the page and the way to it are read side by side, and ?t= opens the row t
     if (!counting) return clip.answer(request);
     clearTimeout(quiet);
     const mine = turn;
-    quiet = setTimeout(() => { turns += 1; turn = Promise.withResolvers(); mine.resolve(); }, 400);
+    quiet = setTimeout(() => { turns += 1; turn = Promise.withResolvers(); mine.resolve(); }, 1_200);
     await mine.promise;
     return clip.answer(request);
   };
@@ -879,6 +879,50 @@ check("an AI picture that comes while others cannot be put in: it lands all the 
   await download(page);
   await fileState(page, "started");
   assert.deepEqual((await inTheFile(clip)).pictures, first.with(3, stock!));
+  await close();
+});
+
+check("an AI picture waits while an agent puts a paid one into another row: both are there, saved, and in the next file", async () => {
+  const clip = await studio.clip(CLIP);
+  const gate = Promise.withResolvers<void>();
+  let net = true, taken = false;
+  const { page, close } = await visit(clip, { netErrors: true, answer: async (request) => {
+    if (!net && request.path.startsWith("/api/videos/jobs/")) return "cut";
+    const answer = await clip.answer(request);
+    // The pictures are taken in and the answer is lost: the press ends, and they go in all the same.
+    if (!taken && request.method === "POST" && request.path === "/api/videos/jobs") { taken = true; net = false; }
+    if (!net && request.path === "/api/videos/jobs") return "cut";
+    if (request.path.endsWith("/generate")) await gate.promise;
+    return answer;
+  } });
+  const first = (await shown(page)).pictures;
+  await pictures(page, 1);
+  await press(page, ".pic-act:last-of-type");
+  await page.click("dialog .pk-go");
+  await until(page, () => document.querySelector("dialog[open]") === null);
+  await pictures(page, 3);
+  await another(page, 3, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  clip.rest();
+  await download(page);
+  await until(page, () => window.__editor.applyingWindows?.phase === "disconnected");
+  gate.resolve();
+  await waitsForItsTurn(page);
+  const { src, imageJobId } = (await clip.answer({ method: "POST", path: "/api/videos/broll-window/generate", query: "",
+    body: { requestId: crypto.randomUUID(), videoJobId: clip.root.id, sceneIndex: 4, durationSec: 3 } }) as { body: { src: string; imageJobId: string } }).body;
+  await clip.goAnd(() => clip.agent((draft) => {
+    draft.windowEdits = [...draft.windowEdits, { index: 4, src, imageJobId, clipDuration: 3, replacementKind: "ai" }];
+  }));
+  net = true;
+  await isIn(page, 1, first[1]!);
+  await saved(page);
+  const now = [await pictureOf(page, 1), await pictureOf(page, 3), await pictureOf(page, 4)];
+  assert.equal(now[2], src, "the agent's picture is on the page");
+  assert.deepEqual((await clip.draft())!.windowEdits.map(({ index }) => index).sort(), [1, 4]);
+  await download(page);
+  await fileState(page, "started");
+  const { pictures: filed } = await inTheFile(clip);
+  assert.deepEqual([filed[1], filed[3], filed[4], clip.paid.length], [...now, 2]);
   await close();
 });
 

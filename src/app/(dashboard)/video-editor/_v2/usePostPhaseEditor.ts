@@ -1405,9 +1405,11 @@ export function usePostPhaseEditor(
   }
 
   /** Puts whole changes in the place of what waits there. `null`: nothing waits any more. False while
-   *  pictures are being put in: nothing changed. */
+   *  pictures are being put in, or a newer draft was taken over that is not drawn yet: nothing changed. */
   function replaceWindowEdits(edits: { index: number; edit: WindowEdit | null }[]): boolean {
     if (pendingApplyRef.current) return false;
+    const { pictures: held } = currentSubtitleStateRef.current;
+    if (held && picturesDiff(windowsAlone(windowEdits), windowsAlone(held.windows))) return false;
     const next = new Map(windowEdits);
     for (const { index, edit } of edits) {
       if (edit && Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);
