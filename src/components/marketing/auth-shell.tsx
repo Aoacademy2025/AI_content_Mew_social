@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { TERMS_URL } from "./terms-url";
 
 // Shared split-screen shell for /login and /register, matched to the v3 sale page
 // (flat violet #8b5cf6 on #0b0a10, Bai Jamjuree headings, real team clips as proof).
@@ -59,8 +60,7 @@ export const CLERK_APPEARANCE = {
   layout: { socialButtonsPlacement: "top" as const },
 };
 
-/** Studio shares the Content Engine terms, which name Creator Studio (hero-ai PR #337). */
-export const TERMS_URL = "https://app.heroaiengine.com/terms";
+export { TERMS_URL };
 
 function Logo({ size }: { size: number }) {
   return (
