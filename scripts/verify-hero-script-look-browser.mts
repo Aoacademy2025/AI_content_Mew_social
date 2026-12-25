@@ -130,6 +130,8 @@ const visit = async (given: Partial<Omit<World, "rows">> & { rows?: Row[] } = {}
   if (world.look) await page.evaluateOnNewDocument(() => localStorage.setItem("studio-look-available", "1"));
   await page.goto(`${base}${at}`, { waitUntil: "load" });
   if (world.look) await page.waitForSelector(".hs");
+  // Until the look is settled the frame keeps the page hidden: nothing can be read, focused or typed before that.
+  if (world.look) await page.waitForFunction(() => !document.documentElement.hasAttribute("data-look-pending"));
   // The list of brands and the last script have answered: nothing moves under a click any more.
   if (world.look && at.startsWith("/hero-script")) await page.waitForFunction((want) => document.querySelector("#hs-brand-button") && (!want || document.querySelector(".hs-last")), {}, rows.some((one) => one.status === "draft"));
   await page.evaluate(() => document.fonts.ready);
