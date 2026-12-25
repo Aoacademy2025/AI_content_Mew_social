@@ -672,6 +672,12 @@ jobs:
       - name: Verify the connect-AI pages in a real browser
         run: npm run verify:connect-browser
 
+      - name: Verify the updates page in a real browser
+        run: npm run verify:updates-browser
+
+      - name: Verify the script writer in a real browser
+        run: npm run verify:hero-script-look-browser
+
       - name: Verify what the settings page says about plan, minutes and credits
         run: npm run verify:settings-page-facts
 
