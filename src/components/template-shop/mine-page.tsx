@@ -19,7 +19,7 @@ function Owned({ item, place }: { item: MineItems[number]; place: number }) {
   const { template: { slug, title, category }, versionId, price, createdAt } = item;
   const { current, others } = releasesOf(item);
   const box = <div className="tp-cover tp-inbox"><BoxArt /></div>;
-  const which = (release: Release) => release.id === versionId ? " รุ่นที่ปลดล็อก" : "";
+  const which = (release: Release) => release.id === versionId ? " · รุ่นที่ปลดล็อก" : "";
   const main = current && { href: fileOf(slug, current), "aria-label": `ดาวน์โหลด ZIP ${title} รุ่น ${current.version}` };
   return (
     <article className="tp-own">
@@ -29,10 +29,10 @@ function Owned({ item, place }: { item: MineItems[number]; place: number }) {
       <div className="tp-own-words">
         <h2>{title}</h2>
         <p className="tp-label">{category}</p>
-        <p>ได้มาเมื่อ <time dateTime={createdAt.toISOString()}>{date.format(createdAt)}</time> {price === 0 ? "รับฟรี" : priceLabel(price)}</p>
+        <p>ได้มาเมื่อ <time dateTime={createdAt.toISOString()}>{date.format(createdAt)}</time> · {price === 0 ? "รับฟรี" : `ใช้ ${priceLabel(price)}`}</p>
         {current && (
           <>
-            <p><b>รุ่น {current.version}</b> รุ่นปัจจุบัน{which(current)} {fileSize(current.zipBytes)}</p>
+            <p><b>รุ่น {current.version}</b> รุ่นปัจจุบัน{which(current)} · <span className="tp-nb">{fileSize(current.zipBytes)}</span></p>
             {current.releaseNotes && <p className="tp-news">{current.releaseNotes}</p>}
             {place === 0
               ? <GoLink {...main!} hard icon="down">ดาวน์โหลด</GoLink>

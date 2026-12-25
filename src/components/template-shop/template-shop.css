@@ -73,8 +73,8 @@
 .tp-lead { grid-template-rows: 1fr auto; }
 .tp-lead > :is(a.pk-go, a.pk-b2) { margin-bottom: 14px; }
 .tp-lead h3 { font-size: 24px; }
-.tp-about { display: -webkit-box; margin-top: 6px; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.tp :is(h2, h3) > a { display: inline-block; padding: 10px 0; margin: -10px 0; }
+.tp-about { display: -webkit-box; margin-top: 6px; text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.tp :is(h2, h3) > a { display: inline-block; min-width: 44px; padding: 11px 0; margin: -11px 0; }
 .tp :is(h2, h3) > a:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 
 .tp-grid { --w: calc(100% - 2 * var(--fr, 5px)); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: max(26px, 34 * var(--u)) max(26px, 38 * var(--u)); margin-top: max(16px, 20 * var(--u)); }
@@ -127,7 +127,7 @@
 .tp-notes > a { justify-self: start; }
 
 /* ── One template ────────────────────────────────────────────────────────── */
-.tp-one { display: grid; grid-template-columns: max(258px, 306 * var(--u)) minmax(0, 1fr) 36vw; column-gap: max(28px, 44 * var(--u)); min-height: 100cqh; padding-left: var(--edge); overflow-x: clip; }
+.tp-one { display: grid; grid-template-columns: max(258px, 306 * var(--u)) minmax(0, 1fr) 36vw; column-gap: max(28px, 44 * var(--u)); padding-left: var(--edge); overflow-x: clip; }
 .tp-sample { --w: calc(100% - 12px); padding-bottom: 34px; }
 .tp-sample .tp-print { --fr: max(5px, 6 * var(--u)); width: auto; }
 .tp-back { margin-bottom: 6px; }
@@ -157,6 +157,7 @@
 .tp-own h2 { font-size: 24px; }
 .tp-own .tp-go { margin-top: 14px; min-width: 0; }
 .tp-own .pk-b2 { margin: 14px 0 12px 7px; }
+.tp-nb { white-space: nowrap; }
 .tp-news { color: #4a4138; white-space: pre-line; }
 .tp-olds li { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
 .tp-olds .tp-news { width: 100%; }
@@ -209,17 +210,20 @@
   .tp-teach, .tp-start { grid-template-columns: minmax(0, 1fr); gap: 40px; padding-block: 40px 30px; }
   .tp-lesson { display: block; }
   .tp-chapters, .cr-sh .tp-chapters { grid-template-columns: minmax(0, 1fr); margin-top: 18px; }
-  .tp-one { display: block; min-height: 0; padding: 0 16px; }
+  .tp-one { display: block; padding: 0 16px; }
   .tp-sample { padding-bottom: 20px; }
-  .tp-sample .tp-print { width: min(200px, 34cqh); margin-inline: auto; }
+  .tp-sample .tp-print { width: min(150px, 24cqh); margin-inline: auto; }
   .tp-offer { padding: 4px 0 36px; }
   .tp-offer h1 { font-size: 30px; }
-  .tp-buy > .pk-go { width: calc(100% - 7px); }
+  .tp-buy { grid-template-columns: minmax(0, 1fr); }
+  .tp-buy > .pk-go { width: calc(100% - 7px); min-width: 0; padding-inline: 10px; font-size: min(26px, 6.6vw); }
+  .cr-sh .tp-yes { max-width: 100%; padding-inline: 16px; font-size: min(26px, 6vw); }
   .tp-facts { margin: 0 -16px; padding: 34px 16px 36px; }
   .tp-facts::before { clip-path: polygon(0 12px, 100% 0, 100% 100%, 0 100%); }
   .tp-owns { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .tp-own { --w: 132px; align-items: start; }
   .tp-own h2 { font-size: 22px; }
+  .tp-own .tp-go { max-width: calc(100% - 7px); min-height: 54px; padding-inline: 14px; font-size: 21px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tp *, .tp *::before, .tp *::after { animation: none !important; transition: none !important; }

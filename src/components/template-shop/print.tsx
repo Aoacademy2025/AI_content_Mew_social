@@ -32,12 +32,15 @@ export function Print({ src, title, tag, place = 0, className, instead }: {
     return () => observer.disconnect();
   }, [src]);
 
+  // The button that was pressed is gone: go on at the clip, which has its own controls now.
+  useEffect(() => { if (state === "playing") ref.current?.focus({ preventScroll: true }); }, [state]);
+
   const play = () => {
     const video = ref.current!;
     if (!video.hasAttribute("src")) video.src = src;
     if (video.currentTime) video.currentTime = 0;
     video.muted = true;
-    video.play().then(() => { setState("playing"); video.focus({ preventScroll: true }); })
+    video.play().then(() => setState("playing"))
       .catch((error: Error) => { if (error.name !== "AbortError") setState("failed"); });
   };
   const again = () => { setState("waiting"); ref.current?.load(); };

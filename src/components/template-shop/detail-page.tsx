@@ -26,7 +26,7 @@ function Unlock({ item, offer }: Props) {
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const { path, pending, result, error, balance, click, confirm } = useUnlock({ item, offer, onSettled: () => setOpener(null) });
   const box = useRef<HTMLDivElement>(null);
-  // The button that asked is gone: go on at the one that took its place.
+  // The button that asked is gone: go on at the one that took its place, which says what happened (`aria-describedby`).
   useEffect(() => {
     if (result || error) box.current?.querySelector<HTMLElement>("a, button")?.focus({ preventScroll: true });
   }, [result, error]);
@@ -40,36 +40,36 @@ function Unlock({ item, offer }: Props) {
   );
   else if (offer.owned || result?.ok) inside = (
     <>
-      <p role="status"><b>คุณมีเทมเพลตนี้แล้ว</b>{result?.ok && result.balanceAfter != null && ` คงเหลือ ${result.balanceAfter} เครดิต`}</p>
-      <GoLink href="/my-templates" hard icon="down">ไปโหลดไฟล์</GoLink>
+      <p id="tp-told"><b>คุณมีเทมเพลตนี้แล้ว</b>{result?.ok && result.balanceAfter != null && ` คงเหลือ ${result.balanceAfter} เครดิต`}</p>
+      <GoLink href="/my-templates" hard icon="down" aria-describedby="tp-told">ไปโหลดไฟล์</GoLink>
     </>
   );
   else if (error) inside = (
     <>
-      <p role="alert"><b>{error.replace("My Templates", "เทมเพลตของฉัน")}</b></p>
-      <GoLink href={path} hard icon="again">โหลดข้อมูลใหม่</GoLink>
+      <p id="tp-told"><b>{error.replace("My Templates", "เทมเพลตของฉัน")}</b></p>
+      <GoLink href={path} hard icon="again" aria-describedby="tp-told">โหลดข้อมูลใหม่</GoLink>
       <a className="pk-lk" href="/my-templates">เทมเพลตของฉัน</a>
     </>
   );
-  else if (price && !offer.creditsLive) inside = <p role="status"><b>ปิดรับการปลดล็อกด้วยเครดิตชั่วคราว</b> กรุณากลับมาใหม่ภายหลัง</p>;
+  else if (price && !offer.creditsLive) inside = <p><b>ปิดรับการปลดล็อกด้วยเครดิตชั่วคราว</b> กรุณากลับมาใหม่ภายหลัง</p>;
   else if (balance < price) inside = (
     <>
-      <p role="status">ใช้ได้ {balance} เครดิต <b>ขาดอีก {price - balance} เครดิต</b></p>
-      <GoLink href={`/settings?tab=billing&returnTo=${encodeURIComponent(path)}#credits`} hard icon="plus" onClick={() => click("topup")}>เติมเครดิต</GoLink>
+      <p id="tp-told">ใช้ได้ {balance} เครดิต <b>ขาดอีก {price - balance} เครดิต</b></p>
+      <GoLink href={`/settings?tab=billing&returnTo=${encodeURIComponent(path)}#credits`} hard icon="plus" aria-describedby="tp-told" onClick={() => click("topup")}>เติมเครดิต</GoLink>
       <p>แพ็กเริ่มต้น {CREDIT_PACKS.starter.baht} บาท ได้ {CREDIT_PACKS.starter.credits} เครดิต กลับมาแล้วต้องยืนยันอีกครั้ง ระบบไม่หักเครดิตเอง</p>
     </>
   );
   else inside = (
     <>
       {left}
-      <GoButton onClick={(event) => { click("open"); setOpener(event.currentTarget); }}>{price ? "ปลดล็อกด้วยเครดิต" : "รับฟรี"}</GoButton>
+      <GoButton icon="ok" onClick={(event) => { click("open"); setOpener(event.currentTarget); }}>{price ? "ปลดล็อกด้วยเครดิต" : "รับฟรี"}</GoButton>
       {opener && (
         // While the answer is on its way the question stays, as on the old page.
         <Sheet title={price ? "ปลดล็อก" : "รับฟรี"} opener={opener} holds={pending} onClose={() => { if (!pending) setOpener(null); }}>
           <p><b>{item.title}</b> รุ่น {item.version}</p>
           <p>ปลดล็อกครั้งเดียว {priceLabel(price)} ใช้ซ้ำได้ตลอด</p>
           {left}
-          <GoButton aria-disabled={pending || undefined} aria-busy={pending} onClick={() => void confirm()}>
+          <GoButton icon="ok" className="tp-yes" aria-disabled={pending || undefined} aria-busy={pending} onClick={() => void confirm()}>
             {pending ? "กำลังตรวจสอบ" : price ? `ยืนยันใช้ ${priceLabel(price)}` : "ยืนยันรับฟรี"}
           </GoButton>
           <div><button type="button" className="pk-lk" data-first aria-disabled={pending || undefined} onClick={() => { if (!pending) setOpener(null); }}>ยกเลิก</button></div>
