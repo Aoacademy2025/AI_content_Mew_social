@@ -270,6 +270,8 @@
     "verify:clips-list": "tsx scripts/verify-clips-list.ts",
     "verify:clips-page": "tsx scripts/verify-clips-page-browser.mts",
     "verify:template-pages-browser": "tsx scripts/verify-template-pages-browser.mts",
+    "verify:settings-page-facts": "tsx scripts/verify-settings-page-facts.ts",
+    "verify:settings-page-browser": "tsx scripts/verify-settings-page-browser.mts",
     "verify:subtitle-draft-recovery": "tsx scripts/verify-subtitle-draft-recovery.ts",
     "verify:editor-background-music": "tsx scripts/verify-editor-background-music.ts",
     "verify:editor-script-loop": "tsx scripts/verify-editor-script-loop.tsx",
