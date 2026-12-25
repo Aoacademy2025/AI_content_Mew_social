@@ -8,6 +8,31 @@ import { normalizeHexColor } from "@/lib/hex-color";
 import { cn } from "@/lib/utils";
 import { CURATED_BRAND_SWATCHES, PALETTE_SLOT_LABELS } from "./brand-kit-constants";
 
+/** One colour as it is typed: it goes to the brand only as a whole HEX value. Both looks draw from it. */
+export function useHexField(value: string, onApply: (hex: string) => void) {
+  const [draft, setDraft] = useState(value);
+  const [showError, setShowError] = useState(false);
+  const normalized = normalizeHexColor(draft);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync controlled palette prop when Style Pack or quick-swatch changes
+    setDraft(value);
+    setShowError(false);
+  }, [value]);
+
+  function apply() {
+    if (!normalized) {
+      setShowError(true);
+      return;
+    }
+    onApply(normalized);
+    setDraft(normalized);
+    setShowError(false);
+  }
+
+  return { draft, setDraft, showError, setShowError, normalized, apply };
+}
+
 function PaletteHexSlot({
   value,
   index,
@@ -25,26 +50,8 @@ function PaletteHexSlot({
 }) {
   const id = useId();
   const errorId = `${id}-error`;
-  const [draft, setDraft] = useState(value);
-  const [showError, setShowError] = useState(false);
-  const normalized = normalizeHexColor(draft);
+  const { draft, setDraft, showError, setShowError, normalized, apply } = useHexField(value, onApply);
   const meta = PALETTE_SLOT_LABELS[index] ?? { role: `สีที่ ${index + 1}`, hint: "" };
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync controlled palette prop when Style Pack or quick-swatch changes
-    setDraft(value);
-    setShowError(false);
-  }, [value]);
-
-  function apply() {
-    if (!normalized) {
-      setShowError(true);
-      return;
-    }
-    onApply(normalized);
-    setDraft(normalized);
-    setShowError(false);
-  }
 
   return (
     <div
