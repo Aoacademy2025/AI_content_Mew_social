@@ -2069,8 +2069,9 @@ export function usePostPhaseEditor(
       windowApplyInFlightRef.current = null;
       setApplyingWindows(null);
       ownToolsRef.current.clear();
+      setWindowEditsState(new Map());
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- another account or project: nothing of the last one may stay
       if (savePictures) holdPictures(NO_PICTURES, NO_PICTURES);
-      else setWindowEditsState(new Map());
       setBrollTransitionDraft(null);
       windowUndoRef.current = [];
       windowRedoRef.current = [];
