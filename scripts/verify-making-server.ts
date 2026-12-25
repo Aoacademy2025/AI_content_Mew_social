@@ -66,9 +66,9 @@ async function main() {
     making.retryClip({ ...input, createdAt: (await row(input.jobId)).createdAt.toISOString() });
 
   const as = (user: Pick<User, "id"> | null) => { state.actingUserId = user?.id ?? null; };
-  async function ask(user: Pick<User, "id"> | null, id: string): Promise<{ status: number; body: Body }> {
+  async function ask(user: Pick<User, "id"> | null, id: string, query = ""): Promise<{ status: number; body: Body }> {
     as(user);
-    const response = await jobRoute.GET(new Request(`http://localhost/api/videos/jobs/${id}`), { params: Promise.resolve({ id }) });
+    const response = await jobRoute.GET(new Request(`http://localhost/api/videos/jobs/${id}${query}`), { params: Promise.resolve({ id }) });
     return { status: response.status, body: await response.json() as Body };
   }
   const row = (id: string) => prisma.videoJob.findUniqueOrThrow({ where: { id } });
@@ -147,6 +147,31 @@ async function main() {
     await breakIt(jobId, "stock");
     assert.ok(Math.abs(Date.now() - Date.parse(String((await ask(owner, jobId)).body.finishedAt))) < 60_000, "written by the server when it fails");
     console.log("PASS the answer about a job: one new field, three more when it failed or was stopped, nothing for others");
+
+    // A clip page that opens asks for the words of an export that is still being made. The poll never gets them.
+    const cards = [{ text: "คำที่แก้ไว้", startMs: 0, endMs: 1_000 }];
+    const editSnapshot = {
+      version: 1, captions: cards, originalCaptions: cards, cardLen: "sentence", captionOverrides: {}, tailHoldMs: 0, videoUrl: "/api/renders/base.mp4",
+      subtitleConfig: {
+        preset: "stroke", effect: "pop", fontFamily: "Kanit", bold: true, fontWeight: 900, fontSize: 80,
+        textColor: "#FFFFFF", accentColor: "#FFE500", shadow: true, outline: false, outlineSize: 2, verticalPos: 82,
+      },
+      preview: { scenes: [], captions: cards, config: { fps: 30, bgVideos: [] }, voiceUrl: "/api/renders/voice.wav", audioDurationMs: 1_000 },
+    };
+    const file = await prisma.videoJob.create({
+      data: { userId: owner.id, type: "export", status: "queued", inputJson: JSON.stringify({ mode: "export", sourceJobId: jobId, secret: "not for the page", editSnapshot }) },
+    });
+    for (const status of ["queued", "processing"]) {
+      await prisma.videoJob.update({ where: { id: file.id }, data: { status } });
+      const opened = (await ask(owner, file.id, "?opening=1")).body.runningExport as Body & { editSnapshot: { captions: { text: string }[] } };
+      assert.deepEqual([Object.keys(opened).sort(), opened.sourceJobId, opened.editSnapshot.captions[0]!.text], [["editSnapshot", "sourceJobId"], jobId, "คำที่แก้ไว้"]);
+      assert.equal("runningExport" in (await ask(owner, file.id)).body, false, "the poll");
+      assert.deepEqual(await ask(other, file.id, "?opening=1"), unknown);
+      await prisma.videoJob.update({ where: { id: jobId }, data: { status } });
+      assert.equal("runningExport" in (await ask(owner, jobId, "?opening=1")).body, false, "a clip that is being made is no export");
+    }
+    await prisma.videoJob.delete({ where: { id: file.id } });
+    console.log("PASS the words of an export that is being made: for its owner's page that opens, nothing else of the order");
   }
 
   // -- 2. A new account's first clip failed: tried again it keeps its look and its pictures -----------

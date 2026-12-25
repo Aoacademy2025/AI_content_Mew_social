@@ -93,6 +93,18 @@ async function main() {
     if (event.query !== "SELECT 1") sql.push(event.query);
   });
   (globalThis as unknown as { prisma: unknown }).prisma = logged;
+  let marks = 0;
+  /** Waits for the events of all queries so far: they come after the answers, on a busy machine a good while after. */
+  async function allLogged(): Promise<void> {
+    const mark = `SELECT 'mark-${marks += 1}'`;
+    await logged.$queryRawUnsafe(mark);
+    const until = Date.now() + 10_000;
+    while (!sql.includes(mark)) {
+      if (Date.now() > until) throw new Error("the query log is silent");
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    sql.splice(sql.indexOf(mark), 1);
+  }
 
   const realRequire = createRequire(join(ROOT, "scripts/verify-export-reuse.ts"));
   const fromSrc = (path: string) => realRequire(join(ROOT, "src", path));
@@ -473,6 +485,8 @@ async function main() {
     check("the list is as it was: the file is used", isReuseOf(await post(request(one)), id));
     await words(["เดิม", "คนละเรื่อง"], 0);
     check("a new word that is not in this clip: the file is used", isReuseOf(await post(request(one)), id));
+    await words(["เดิม", "สวัสดีค่ะวันนี้"], 0);
+    check("a new word that only two texts together would make: the file is used", isReuseOf(await post(request(one)), id));
     await words(["เดิม", "ครีมกันแดด"], 0);
     const other = await post(request(one));
     check("a new word that is in this clip: a new export", isNew(other), other.text);
@@ -481,6 +495,21 @@ async function main() {
       isNew(await post(request(one))));
     await settleAll();
     await prisma.siteConfig.deleteMany({ where: { key: "thaiLoanwordsAuto" } });
+  });
+
+  await section("C3) a request longer than any clip is not compared, and a key of the server is not taken", async () => {
+    const one = await clip();
+    const long = (chars: number) => ({ overlay: { note: "ก".repeat(chars) } });
+    const id = await made(request(one, long(200_000)));
+    check("a very long clip: the file is used", isReuseOf(await post(request(one, long(200_000))), id));
+    const first = await post(request(one, long(300_000)));
+    check("longer than that: a normal export, under the page's own key", isNew(first)
+      && !(await jobRow(first.body.jobId as string)).idempotencyKey!.startsWith("export-reuse:"), first.text);
+    await finish(first.body.jobId as string);
+    check("the same again: made again", isNew(await post(request(one, long(300_000)))));
+    await settleAll();
+    const claimed = await post({ ...request(one), idempotencyKey: "export-reuse:x:0" });
+    check("a page cannot take a key of the server", claimed.status === 409 && claimed.body.error === "idempotency_conflict", claimed.text);
   });
 
   await section("D) the logo is compared by its picture", async () => {
@@ -852,8 +881,10 @@ async function main() {
       const queries: string[] = [];
       let reply: Reply | null = null;
       for (let press = 0; press < Math.abs(times); press += 1) {
+        await allLogged();
         sql.length = 0;
         reply = await post(times < 0 ? { ...body, idempotencyKey: `today-${press}` } : body, route);
+        await allLogged();
         // Before it looks for a job, the route asks two things about the account side by side.
         const start = sql.findIndex((query) => query.includes("`VideoJob`"));
         if (start !== -1) queries.push(...sql.slice(start));
@@ -940,7 +971,12 @@ async function main() {
     for (const value of [false, "true", 1, null, {}, [true]]) {
       const others = await oldRequests(currentPost, { reuseUnchanged: value }, telling);
       const wrong = telling.filter((each, index) => bare(others[index]!) !== bare(step(each)));
-      check(`reuseUnchanged: ${JSON.stringify(value)} is the same as none`, wrong.length === 0, wrong.join(", "));
+      const sqlOf = (name: string) => {
+        const [now, then] = [others[telling.indexOf(name)]!.sql, step(name).sql];
+        const at = now.findIndex((query, index) => query !== then[index]);
+        return `${name}: ${now.length} statements, ${then.length} without the flag; first difference at ${at}: ${now[at]} | ${then[at]}`;
+      };
+      check(`reuseUnchanged: ${JSON.stringify(value)} is the same as none`, wrong.length === 0, wrong.map(sqlOf).join("\n        "));
     }
 
     const at = process.argv.indexOf("--against");
