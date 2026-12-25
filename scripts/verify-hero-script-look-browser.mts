@@ -462,6 +462,13 @@ const checks: Record<string, () => Promise<void>> = {
       await press(page, "ถัดไป");
       await says(page, "หน้า 2 จาก 2");
       await page.waitForFunction(() => document.querySelectorAll(".hs-row").length === 5);
+      // A space asks for nothing, so the way back stays open.
+      await page.type(".hs-find input", " ");
+      await new Promise((done) => setTimeout(done, 500));
+      await press(page, "ก่อนหน้า");
+      await page.waitForFunction(() => document.querySelectorAll(".hs-row").length === 20);
+      await page.focus(".hs-find input");
+      await page.keyboard.press("Backspace");
       await press(page, "ส่งไปตัดต่อแล้ว");
       await page.waitForFunction(() => document.querySelectorAll(".hs-row").length === 2);
       await well(page, "sent ones");

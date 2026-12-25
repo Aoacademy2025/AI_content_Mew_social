@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import type { GrantExpiryBannerData } from "@/components/billing/grant-expiry-banner";
 import { trackEvent } from "@/lib/client-telemetry";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
-import { resolveTrialPreservation } from "@/lib/preserve-trial";
+import { hasLiveStripeSubscription, resolveTrialPreservation } from "@/lib/preserve-trial";
 import { computeDisplayPrice, foundingMemberUpgradeEligible, getDefaultPricingSelection } from "@/lib/pricing-display";
 import {
   cancelBannerOffered,
@@ -61,7 +61,7 @@ const NO_RETURN: CancelReturnParams = {};
 
 /**
  * `poster`: the new look. The old one says a problem in a message at the edge of the screen, the new one where the button
- * is, and the old one still offers the founding change to a member, which the server refuses.
+ * is, and the old one still offers a member the founding year on top of a running subscription, which the server refuses.
  */
 export function usePricing({
   initialPlans: planConfig,
@@ -121,6 +121,8 @@ export function usePricing({
   const trip = useRef<AbortController | null>(null);
   /** Two presses can come before the page has drawn the first one. */
   const sent = useRef(false);
+  /** The browser was sent to the payment page and may still be waiting for it. */
+  const away = useRef(false);
 
   const ctx = { promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag, monthlyOffered: monthlyPromptpayOffered };
   const cancelBanner = paymentResult === "cancelled"
@@ -192,7 +194,7 @@ export function usePricing({
 
   // The browser's back button may bring this page back as it was when it left.
   useEffect(() => {
-    const back = (event: PageTransitionEvent) => { if (event.persisted) setLeaving(false); };
+    const back = (event: PageTransitionEvent) => { if (event.persisted) { away.current = false; setLeaving(false); } };
     window.addEventListener("pageshow", back);
     return () => window.removeEventListener("pageshow", back);
   }, []);
@@ -202,6 +204,10 @@ export function usePricing({
     const patience = setTimeout(() => setLeaving(false), 10_000);
     return () => clearTimeout(patience);
   }, [leaving]);
+  // Who has gone to another page of the studio is not taken away from it.
+  useEffect(() => {
+    if (poster) return () => trip.current?.abort();
+  }, [poster]);
 
   const currentPlan = me?.plan ?? null;
   const daysLeft = me?.trialEndsAt ? Math.max(0, Math.ceil((new Date(me.trialEndsAt).getTime() - Date.now()) / 86400000)) : 0;
@@ -228,8 +234,10 @@ export function usePricing({
 
   // HERO-61 — mirror what checkout applies, per tier: a member keeps the founding % only on an
   // annual upgrade (even when sold out) and pays full price otherwise (no second seat).
+  // With a running subscription checkout sells nothing, and the change at the bill has no discount.
+  const memberMayBuy = !poster || !hasLiveStripeSubscription({ subStatus: me?.subStatus, hasStripeSubscription: me?.hasStripeSubscription }, preserveTrialOnConvert);
   const foundingFor = (plan: PlanKey) => foundingMember
-    ? { ...founding, active: foundingMemberUpgradeEligible({ currentPlan, targetPlan: plan, period }) }
+    ? { ...founding, active: memberMayBuy && foundingMemberUpgradeEligible({ currentPlan, targetPlan: plan, period }) }
     : founding;
   const monthlyPriceOf = (plan: PaidTier) =>
     planConfig?.[plan === "PRO" ? "pro" : "business"]?.price ?? (plan === "PRO" ? 599 : 990);
@@ -271,7 +279,8 @@ export function usePricing({
   /** The payment window was closed: nobody is taken to the payment page any more. */
   function stopPaying() {
     trip.current?.abort();
-    if (leaving) window.stop();
+    if (away.current) window.stop();
+    away.current = false;
     setLeaving(false);
   }
   function say(text: string) {
@@ -296,6 +305,7 @@ export function usePricing({
         return;
       }
       setLeaving(true);
+      away.current = true;
       window.location.href = data.url;
     } catch {
       if (!signal.aborted) say(NO_CONNECTION);

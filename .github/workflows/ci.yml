@@ -684,6 +684,23 @@ jobs:
       - name: Verify the settings page in a real browser
         run: npm run verify:settings-page-browser
 
+      # In two halves, so that each stays far from its own time limit.
+      - name: Verify the pricing page in a real browser, how it looks
+        env:
+          PRICING_ONLY: "^pricing"
+        run: npm run verify:pricing-page
+
+      - name: Verify the pricing page in a real browser, what it sends
+        env:
+          PRICING_ONLY: "^(?!pricing)"
+        run: npm run verify:pricing-page
+
+      - name: Verify the seats and drawings of the founding campaign
+        run: npm run verify:founding-cinema
+
+      - name: Verify the page of the founding campaign in a real browser
+        run: npm run verify:founding-page
+
       - name: Verify the words, prices, links and media of the new home page
         run: npm run verify:home
 

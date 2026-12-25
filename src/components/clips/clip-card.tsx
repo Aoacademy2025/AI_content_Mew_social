@@ -132,7 +132,9 @@ function NameField({ card, onEnd }: { card: ClipCard; onEnd: (name: string | nul
   const end = (keep: boolean) => {
     if (ended.current) return;
     ended.current = true;
-    onEnd(keep ? field.current?.value ?? null : null);
+    const name = field.current?.value;
+    // The name in sight may come from the script: left as it was, it is not a name anybody gave.
+    onEnd(keep && name !== undefined && name.trim() !== card.name ? name : null);
   };
   useEffect(() => { field.current?.focus(); field.current?.select(); }, []);
   return (

@@ -80,6 +80,8 @@ type Visit = { page: Page; asked: Asked[]; left: () => string | null; world: Wor
 const PAY = "http://pay.test/next";
 /** A payment page that never opens. */
 const NOWHERE = "http://pay.test/nowhere";
+/** A payment page that takes 13 seconds. */
+const SLOW = "http://pay.test/slow";
 
 const htmlOf = new Map<string, string>();
 let blank: Page;
@@ -129,6 +131,7 @@ async function visit(browser: Browser, world: World): Promise<Visit & { end: () 
     const json = (body: unknown, status = 200) => void request.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (hostname.endsWith("googleapis.com") || hostname.endsWith("gstatic.com")) return void request.continue();
     if (href === NOWHERE) return void request.respond({ status: 204 });
+    if (href === SLOW) return void setTimeout(() => { left = href; void request.respond({ contentType: "text/html", body: "<title>pay</title>" }).catch(() => { left = null; }); }, 13_000);
     if (hostname === "pay.test") { left = href; return void request.respond({ contentType: "text/html", body: "<title>pay</title>" }); }
     if (pathname === "/app.js") return void request.respond({ contentType: "text/javascript", body: appJs });
     if (pathname === "/app.css") return void request.respond({ contentType: "text/css", body: appCss });
@@ -239,8 +242,8 @@ async function looksRight({ page, world }: Visit, name: string) {
   assert.equal(seen.hidden, 0, "nobody sits behind the words, " + at);
   assert.ok(seen.turquoise <= 1, "one main button, " + at);
   assert.equal(seen.sunny, campaign, "yellow only while the founding price runs, " + at);
-  // A member keeps the founding price on a bigger plan, and only there.
-  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : campaign ? ["plan-pro", "plan-business"] : world.more?.foundingMember ? ["plan-business"] : [], "the founding price where it holds, " + at);
+  // A member keeps the founding price on a bigger plan, and only there and without a running subscription.
+  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : campaign ? ["plan-pro", "plan-business"] : world.more?.foundingMember && world.me !== "pro" ? ["plan-business"] : [], "the founding price where it holds, " + at);
   if (campaign) {
     const { remaining, total } = world.more?.initialFounding ?? props.initialFounding;
     assert.deepEqual([seen.free, seen.all], [remaining, total], "every seat can be counted, " + at);
@@ -270,7 +273,7 @@ const states: Record<string, Pick<World, "me" | "more" | "credits"> & { then?: (
   "pricing-month": { me: "trial", then: (page) => page.click(".pr-tog input[value=monthly]"), words: ["฿599", "฿990", "จ่ายเดือนละครั้ง"] },
   "pricing-last-day": { me: "lastDay", words: ["ทดลองเหลือไม่ถึง 2 วัน", "จ่ายด้วย PromptPay วันที่เหลือไม่หาย", "จ่ายด้วยบัตรเริ่มรอบใหม่ทันที"] },
   "pricing-member": { me: "cashPro", more: { foundingMember: true }, words: ["฿499", "ลดครึ่งราคา"] },
-  "pricing-member-monthly": { me: "pro", more: { foundingMember: true }, words: ["฿499"] },
+  "pricing-member-monthly": { me: "pro", more: { foundingMember: true }, words: ["฿499", "฿825"] },
   "pricing-ended": { me: "ended", words: ["ทดลองครบ 7 วันแล้ว", "5 นาที"], sizes: [DESKTOP, PHONE, SMALL] },
   "pricing-used": { me: "used", words: ["ใช้ครบ 5 นาทีแล้ว"] },
   "pricing-pro": { me: "pro", words: ["แผนของคุณตอนนี้", "จ่ายเดือนละ ฿599", "เปลี่ยนเป็นรายปี", "จัดการแผนและเครดิต"] },
@@ -528,6 +531,7 @@ checks.push(["closing the window stops the trip", async (browser) => {
   await seen.page.click(".cr-sh-close");
   await new Promise((done) => setTimeout(done, 1400));
   assert.equal(seen.left(), null, "nobody is taken away after closing");
+  assert.match(String(await seen.page.evaluate(() => document.activeElement?.className)), /pr-go/, "the focus comes back to the button");
   assert.equal(await seen.page.$eval(".pr-say[role=alert]", (node) => node.textContent), "");
   await seen.page.click("#plan-pro .pr-go");
   await seen.page.waitForSelector("[data-way=card]");
@@ -552,11 +556,33 @@ checks.push(["the payment page does not open", async (browser) => {
   await seen.end();
 }]);
 
+checks.push(["a slow payment page, closed late", async (browser) => {
+  const seen = await visit(browser, { me: "trial", look: "poster", size: PHONE, answer: () => ({ body: { url: SLOW } }) });
+  await seen.page.click("#plan-pro .pr-go");
+  await seen.page.waitForSelector("[data-way=card]");
+  // After ten seconds the buttons work again, and closing still stops the trip. The page does it by itself: nothing
+  // from outside gets into a page that is on its way to another one.
+  await seen.page.evaluate(() => {
+    let waited = false;
+    const watch = setInterval(() => {
+      const busy = document.querySelector("[data-way=card]")!.hasAttribute("aria-disabled");
+      if (waited && !busy) { clearInterval(watch); document.title = "closed"; document.querySelector<HTMLElement>(".cr-sh-close")!.click(); }
+      waited ||= busy;
+    }, 50);
+    document.querySelector<HTMLElement>("[data-way=card]")!.click();
+  });
+  await new Promise((done) => setTimeout(done, 15_000));
+  assert.deepEqual(await seen.page.evaluate(() => [location.pathname, document.title]), ["/pricing", "closed"]);
+  await seen.end();
+}]);
+
 checks.push(["one trip at a time", async (browser) => {
   const seen = await visit(browser, { me: "ended", look: "poster", size: DESKTOP, answer: () => ({ body: { url: PAY }, after: 400 }), more: { paymentResult: "cancelled", cancelReturn: { plan: "PRO", period: "annual", method: "card" } } });
   await seen.page.evaluate(() => { for (const button of document.querySelectorAll<HTMLElement>(".pr-note button")) { button.click(); button.click(); } });
   await until(seen.page, "กำลังเปิดหน้าจ่ายเงิน", ".pr-say[role=status]");
-  assert.equal(await seen.page.$eval("#plan-pro .pr-go", (node) => (node as HTMLButtonElement).disabled), true);
+  assert.equal(await seen.page.$eval("#plan-pro .pr-go", (node) => node.getAttribute("aria-disabled")), "true");
+  await seen.page.click("#plan-pro .pr-go");
+  assert.equal(await seen.page.$("dialog[open]"), null);
   for (let i = 0; i < 400 && !seen.left(); i += 1) await new Promise((done) => setTimeout(done, 10));
   assert.equal(paying(seen.asked).length, 1);
   await seen.end();
@@ -614,7 +640,8 @@ checks.push(["codes", async (browser) => {
 checks.push(["an address with a plan, and no movement for who asks for none", async (browser) => {
   const seen = await visit(browser, { me: "trial", look: "poster", size: PHONE, hash: "#plan-business", still: true });
   await seen.page.waitForFunction(() => { const box = document.querySelector("#plan-business")!.getBoundingClientRect(); return box.top >= 0 && box.top < innerHeight / 2; });
-  assert.equal(await seen.page.evaluate(() => document.querySelector(".pr")!.getAnimations({ subtree: true }).filter((move) => move.playState === "running").length), 0);
+  // globals.css turns every transition into one of a hundredth of a millisecond: those of the first drawing end at once.
+  await seen.page.waitForFunction(() => !document.querySelector(".pr")!.getAnimations({ subtree: true }).some((move) => move.playState === "running"), { timeout: 3000, polling: 100 });
   assert.equal(seen.asked.filter(({ address }) => address === "/api/user/me").length <= 2, true, "the account is asked by the frame and by the page, not more");
   await seen.end();
 }]);
@@ -653,7 +680,8 @@ try {
     }
   }));
   assert.deepEqual(failed, []);
-  if (!only) assert.ok(sold > 60, `${sold} ways to pay were pressed in both looks`);
+  const requests = (list: typeof checks) => list.filter(([name]) => name.startsWith("requests of ")).length;
+  if (requests(todo) === requests(checks)) assert.ok(sold > 60, `${sold} ways to pay were pressed in both looks`);
   console.log(`verify-pricing-page-browser: OK, ${todo.length} checks, ${sold} payments compared`);
 } finally {
   clearTimeout(patience);

@@ -34,7 +34,7 @@ export function LibraryFilters({ library }: { library: Library }) {
           maxLength={200}
           placeholder="ค้นหาสคริปต์"
           aria-label="ค้นหาสคริปต์จากหัวข้อ"
-          onChange={(event) => asking(library, () => setSearch(event.target.value))}
+          onChange={(event) => setSearch(event.target.value)}
         />
       </label>
       <div className="hs-kinds" role="group" aria-label="เลือกสคริปต์ที่อยากดู">

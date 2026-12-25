@@ -179,11 +179,15 @@ export function useScriptLibrary({
   const [deleting, setDeleting] = useState(false);
   const [creatingId, setCreatingId] = useState<string | null>(null);
   const latestRequest = useRef(0);
+  /** Other words were typed and are not asked for yet. A space, or a letter taken back, asks for nothing. */
+  const typing = search.trim() !== debouncedSearch;
 
   useEffect(() => {
     // Only other words lead back to the first page, not the moment after opening the library.
     if (search.trim() === debouncedSearch) return;
     const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError(null);
       setPage(1);
       setDebouncedSearch(search.trim());
     }, SEARCH_DELAY_MS);
@@ -224,6 +228,8 @@ export function useScriptLibrary({
     setStatus("all");
     setBrandProfileId(null);
     setPage(1);
+    // Also when nothing of it was asked for yet: something has to end the loading.
+    setRetryKey((key) => key + 1);
   }
 
   async function confirmDelete() {
@@ -274,7 +280,7 @@ export function useScriptLibrary({
   const selectedStatusLabel = status === "draft" ? "ร่าง" : status === "sent" ? "ส่งแล้ว" : "ทั้งหมด";
 
   return {
-    search, setSearch, status, setStatus, brandProfileId, setBrandProfileId, page, setPage, data, loading, setLoading,
+    search, setSearch, status, setStatus, brandProfileId, setBrandProfileId, page, setPage, data, loading: loading || typing, setLoading,
     error, setError, setRetryKey, deleteItem, setDeleteItem, deleting, creatingId, brandOptions,
     clearFilters, confirmDelete, createEditorProject, hasFilters, pageCount, selectedBrandLabel, selectedStatusLabel,
   };
@@ -303,7 +309,7 @@ export function ScriptLibrary(props: ScriptLibraryProps) {
             id="script-library-search"
             type="search"
             value={search}
-            onChange={(event) => { setSearch(event.target.value); setLoading(true); setError(null); }}
+            onChange={(event) => setSearch(event.target.value)}
             className="min-h-11 w-full rounded-xl border py-2 pl-9 pr-3 text-base outline-none focus:ring-2"
             style={{
               borderColor: "var(--ui-card-border)",
