@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import type { Page } from "puppeteer";
 import { decideFirstClipConvertPrompt, type FirstClipConvertDecision } from "../src/lib/first-clip-convert";
 import { CLIP_SIZES, contrast, everySize, focusOrder, land, openHarness, PATIENCE_MS, shoot, type Answerer, type OpenClip, type Request } from "./clip-browser-harness.mts";
+import { CLERK_ID } from "./studio-browser-harness.mts";
 
 const harness = await openHarness({
   frame: true,
@@ -68,8 +69,8 @@ const clipOf = (n: number, at = n): Clip => ({ jobId: `job-${n}`, projectId: `pr
 
 /** What this browser remembers that it asked for, written as `asked-files.ts` writes it. */
 const remember = (page: Page, files: File[], state: "asked" | "handed" = "asked") => page.evaluate(
-  (kept) => localStorage.setItem("studio-asked-files:user-1", JSON.stringify(kept)),
-  files.map(({ jobId, projectId }) => ({ jobId, projectId, state, at: Date.now() })));
+  ([key, kept]) => localStorage.setItem(key, JSON.stringify(kept)),
+  [`studio-asked-files:${CLERK_ID}`, files.map(({ jobId, projectId }) => ({ jobId, projectId, state, at: Date.now() }))] as const);
 
 /** The page of the studio with these files asked for by this browser, after a fresh load. */
 async function studio(now: World, asked: File[], options: { size?: readonly [number, number]; netErrors?: boolean } = {}) {
@@ -147,7 +148,7 @@ check("slip, what one account asked for is not told to the next one", async () =
   const opened = await studio(world({ files: [file(1)] }), [file(1)]);
   const { page } = opened;
   await slip(page);
-  await answered(page, () => page.evaluate(() => (window as unknown as { __signIn: (id: string) => void }).__signIn("user-2")));
+  await answered(page, () => page.evaluate(() => (window as unknown as { __signIn: (id: string) => void }).__signIn("clerk-2")));
   await page.waitForFunction(() => !document.querySelector(".pk-slip"), { timeout: PATIENCE_MS });
   await opened.close();
 });

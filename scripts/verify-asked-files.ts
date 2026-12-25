@@ -57,6 +57,22 @@ const checks: [string, () => void][] = [
     assert.equal(rememberHanded(null, file), true, "not known yet who is here: the file is handed over all the same");
     assert.equal(JSON.stringify([...storage.kept]), before);
   }],
+  ["who is here is known a moment later: what was noted before is kept then, once, whoever asks first", () => {
+    const [one, two, three] = [1, 2, 3].map((number) => ({ jobId: `job-${number}`, projectId: "clip-1" }));
+    rememberAsked("ann", one);
+    rememberAsked(undefined, two);
+    now += 1_000;
+    assert.equal(rememberHanded(undefined, one), true);
+    assert.equal(rememberHanded(undefined, one), false, "not twice, also while nobody is known");
+    rememberAsked(null, three);
+    assert.deepEqual([askedFiles("ann").map(({ jobId, state, at }) => [jobId, state, at])], [[["job-3", "asked", START + 1_000], ["job-1", "handed", START + 1_000], ["job-2", "asked", START]]]);
+    assert.equal(rememberHanded("ann", one), false, "handed over before it was known");
+    assert.deepEqual([askedFiles("ben"), askedFiles(null)], [[], []], "nobody else gets them");
+    // Another tab handed it over meanwhile: asked for here is not news.
+    rememberHanded("ann", two);
+    rememberAsked(null, two);
+    assert.equal(askedFiles("ann").find(({ jobId }) => jobId === "job-2")!.state, "handed");
+  }],
   ["after 24 hours it is forgotten, and leaves the storage with the next file", () => {
     rememberAsked("ann", { jobId: "job-1", projectId: "clip-1" });
     now += 24 * HOUR - 1;

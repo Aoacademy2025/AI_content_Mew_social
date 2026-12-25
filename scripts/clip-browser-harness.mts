@@ -26,7 +26,7 @@ import sharp from "sharp";
 import type { ClipSession } from "../src/app/(dashboard)/video-editor/_v2/clip-session-types";
 import type { ClipFile, ClipHistory } from "../src/components/clip/clip-props";
 import type { ClipSampleName } from "./fixtures/clip-session";
-import { bundleStudio, studioHtml } from "./studio-browser-harness.mts";
+import { bundleStudio, CLERK_ID, studioHtml } from "./studio-browser-harness.mts";
 
 export const CLIP_SIZES = [[1440, 900], [1366, 768], [390, 844], [390, 664]] as const;
 /** For what has to happen. It says nothing about how fast: a busy machine needs long for everything. */
@@ -237,6 +237,7 @@ export async function openHarness({ view, frame = false, stubs = {} }: HarnessOp
       if (pathname !== "/api/telemetry") world?.requests.push(request);
       const answer = await world?.answer?.(request) ?? (pathname in FRAME_ANSWERS ? { body: FRAME_ANSWERS[pathname] } : null);
       if (answer === "never") return;
+      if (answer !== "cut" && pathname === "/api/user/me") assert.notEqual((answer?.body as Body | undefined)?.id, CLERK_ID, "the id of the database is not Clerk's");
       if (answer === "cut") return void res.destroy();
       return send("application/json", JSON.stringify(answer ? answer.body : { error: "nobody answers this" }), answer ? answer.status : 404);
     }

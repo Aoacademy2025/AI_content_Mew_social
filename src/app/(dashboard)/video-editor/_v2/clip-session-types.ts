@@ -251,7 +251,8 @@ export type ClipRights = {
 export type ClipSession = {
   // Which clip
   projectId: string;
-  /** Whose browser memory is used. Null until it is known, then nothing is remembered. */
+  /** Whose browser memory is used. Null until it is known, then nothing is remembered. The id of the database: the menu
+   *  knows the person by Clerk's id, and `asked-files.ts` goes by that one. */
   accountId: string | null;
   status: ClipStatus;
   /** "" while loading or when it has none. */
