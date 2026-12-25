@@ -45,7 +45,7 @@ export interface SavedScript {
   editorProjectAvailable: boolean;
 }
 
-function formatDate(iso: string): string {
+export function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" });
@@ -140,7 +140,7 @@ export async function loadLatestScriptLibraryPage(
   }
 }
 
-interface ScriptLibraryProps {
+export interface ScriptLibraryProps {
   onOpenScript: (item: ScriptLibraryItem) => void;
   onOpenEditorProject?: (item: ScriptLibraryItem) => void;
   onCreateEditorProject?: (item: ScriptLibraryItem) => Promise<void>;
@@ -157,15 +157,12 @@ const LIBRARY_PAGE_SIZE = 20;
 const SEARCH_DELAY_MS = 300;
 const BRAND_ALL_VALUE = "__all__";
 
-export function ScriptLibrary({
-  onOpenScript,
-  onOpenEditorProject,
+/** The list of kept scripts for both looks: searched and turned over on the server, only the latest answer counts. */
+export function useScriptLibrary({
   onCreateEditorProject,
   handoffPending = false,
   beforeDelete,
   onDeleted,
-  onStartWriting,
-  activeScriptId,
   refreshKey,
   active = true,
 }: ScriptLibraryProps) {
@@ -273,6 +270,21 @@ export function ScriptLibrary({
       ? "ไม่ใช้โปรไฟล์"
       : brandOptions.find((option) => option.id === brandProfileId)?.name ?? "ทุกแบรนด์";
   const selectedStatusLabel = status === "draft" ? "ร่าง" : status === "sent" ? "ส่งแล้ว" : "ทั้งหมด";
+
+  return {
+    search, setSearch, status, setStatus, brandProfileId, setBrandProfileId, page, setPage, data, loading, setLoading,
+    error, setError, setRetryKey, deleteItem, setDeleteItem, deleting, creatingId, brandOptions,
+    clearFilters, confirmDelete, createEditorProject, hasFilters, pageCount, selectedBrandLabel, selectedStatusLabel,
+  };
+}
+
+export function ScriptLibrary(props: ScriptLibraryProps) {
+  const { onOpenScript, onOpenEditorProject, onCreateEditorProject, handoffPending = false, onStartWriting, activeScriptId } = props;
+  const {
+    search, setSearch, status, setStatus, brandProfileId, setBrandProfileId, page, setPage, data, loading, setLoading,
+    error, setError, setRetryKey, deleteItem, setDeleteItem, deleting, creatingId, brandOptions,
+    clearFilters, confirmDelete, createEditorProject, hasFilters, pageCount, selectedBrandLabel, selectedStatusLabel,
+  } = useScriptLibrary(props);
 
   return (
     <section

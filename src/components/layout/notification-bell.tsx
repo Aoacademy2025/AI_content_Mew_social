@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useRouter } from "next/navigation";
 import {
   Bell,
@@ -18,7 +18,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
 import { isSafeNotificationLink } from "@/lib/notification-link";
 
-interface Notification {
+export interface Notification {
   id: string;
   type: "VIDEO_COMPLETED" | "VIDEO_FAILED" | "LIMIT_WARNING" | "LIMIT_REACHED" | "NEW_USER" | "ERROR_SYSTEM";
   title: string;
@@ -39,7 +39,7 @@ function typeIcon(type: Notification["type"]) {
   }
 }
 
-function timeAgo(dateStr: string) {
+export function timeAgo(dateStr: string) {
   const diff = Date.now() - new Date(dateStr).getTime();
   const m = Math.floor(diff / 60000);
   if (m < 1) return "เมื่อกี้";
@@ -49,7 +49,27 @@ function timeAgo(dateStr: string) {
   return `${Math.floor(h / 24)} วันที่แล้ว`;
 }
 
-export function NotificationBell() {
+/** What the panel under the bell shows and can do. The new look brings its own panel. */
+export interface BellPanelProps {
+  notifications: Notification[];
+  unread: number;
+  loading: boolean;
+  onOpen: (n: Notification) => void;
+  onMarkAllRead: () => void;
+  onClearAll: () => void;
+  onDismiss: (id: string) => void;
+  onClose: () => void;
+}
+
+/** Where a note leads, or null when it only tells something. */
+export function noteTarget(n: Notification): string | null {
+  // `link` is validated same-origin on write (isSafeNotificationLink); re-check on read
+  // so a hand-edited/legacy row can never navigate the user off-site.
+  const linked = isSafeNotificationLink(n.link) ? n.link : null;
+  return linked ?? (n.type === "VIDEO_COMPLETED" ? "/videos" : null);
+}
+
+export function NotificationBell({ panel: Panel }: { panel?: ComponentType<BellPanelProps> } = {}) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -137,10 +157,7 @@ export function NotificationBell() {
 
   async function openNotification(n: Notification) {
     try { await markOneRead(n.id); } catch {}
-    // `link` is validated same-origin on write (isSafeNotificationLink); re-check on read
-    // so a hand-edited/legacy row can never navigate the user off-site.
-    const linked = isSafeNotificationLink(n.link) ? n.link : null;
-    const target = linked ?? (n.type === "VIDEO_COMPLETED" ? "/videos" : null);
+    const target = noteTarget(n);
     if (!target) return;
     setOpen(false);
     router.push(target);
@@ -154,6 +171,7 @@ export function NotificationBell() {
         className="relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-white/10"
         style={{ color: "var(--ui-sidebar-text)" }}
         aria-label="การแจ้งเตือน"
+        aria-expanded={Panel ? open : undefined}
       >
         <Bell className="h-4.5 w-4.5" />
         {unread > 0 && (
@@ -164,7 +182,19 @@ export function NotificationBell() {
       </button>
 
       {/* Dropdown panel */}
-      {open && (
+      {open && Panel && (
+        <Panel
+          notifications={notifications}
+          unread={unread}
+          loading={loading}
+          onOpen={openNotification}
+          onMarkAllRead={markAllRead}
+          onClearAll={clearAll}
+          onDismiss={dismissOne}
+          onClose={() => { setOpen(false); panelRef.current?.querySelector("button")?.focus(); }}
+        />
+      )}
+      {open && !Panel && (
         <div className="absolute right-0 top-11 z-50 w-80 rounded-2xl shadow-2xl overflow-hidden"
           style={{ background: "hsl(222 25% 14%)", border: "1px solid hsl(220 20% 22%)" }}>
 

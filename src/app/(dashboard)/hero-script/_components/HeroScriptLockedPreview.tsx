@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowRight, BookOpen, Check, Clock, Film, LockKeyhole, NotebookPen, Sparkles, Video } from "lucide-react";
 import { trackEvent } from "@/lib/client-telemetry";
+import type { StudioLook } from "@/lib/studio-look";
+import { currentStudioLook } from "@/lib/use-studio-look";
 import { HS_COLOR, HS_FONT } from "./hero-script-tokens";
 
-const SAMPLE_HOOKS = [
+export const SAMPLE_HOOKS = [
   {
     formula: "ขัดความเชื่อ",
     hook: "เงินเดือนขึ้นทุกปีแต่เงินเก็บเท่าเดิม ไม่ใช่เพราะคุณใช้เงินเก่ง… แต่เพราะคุณติดกับดักนี้โดยไม่รู้ตัว",
@@ -27,15 +29,18 @@ const SAMPLE_HOOKS = [
   },
 ] as const;
 
-export function HeroScriptLockedPreview({ entitlementSource, isTrial }: { entitlementSource: string; isTrial: boolean }) {
+/** The page for a person whose plan has no script writer, for both looks: seen once, three openings to try. */
+export function useLockedPreview(entitlementSource: string, look: StudioLook) {
   const [sampleIndex, setSampleIndex] = useState(0);
 
   useEffect(() => {
+    // The page HTML is the old look's: a person on the new one has not seen this one.
+    if (currentStudioLook() !== look) return;
     trackEvent("hero_script_preview_viewed", {
       path: "/hero-script",
       properties: { feature: "hero_script", accessMode: "preview", source: entitlementSource, surface: "locked_preview" },
     });
-  }, [entitlementSource]);
+  }, [entitlementSource, look]);
 
   function trackUpgrade() {
     trackEvent("hero_script_upgrade_clicked", {
@@ -46,6 +51,12 @@ export function HeroScriptLockedPreview({ entitlementSource, isTrial }: { entitl
   }
 
   const activeSample = SAMPLE_HOOKS[sampleIndex] ?? SAMPLE_HOOKS[0];
+
+  return { sampleIndex, setSampleIndex, trackUpgrade, activeSample };
+}
+
+export function HeroScriptLockedPreview({ entitlementSource, isTrial }: { entitlementSource: string; isTrial: boolean }) {
+  const { sampleIndex, setSampleIndex, trackUpgrade, activeSample } = useLockedPreview(entitlementSource, "classic");
 
   return (
     <div className="relative flex-1 overflow-y-auto px-4 py-8 md:px-8 md:py-12">

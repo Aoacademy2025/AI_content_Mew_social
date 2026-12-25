@@ -30,16 +30,16 @@ import { HS_COLOR, HS_FONT } from "./hero-script-tokens";
 import type { ScriptDraft, ScriptSaveState } from "./ScriptEditorStep";
 
 const BUDGET_TOLERANCE = 0.15;
-const EDITOR_LOCKED_MESSAGE = "อัปเกรดเป็น PRO เพื่อส่งเข้าตัดต่อ";
+export const EDITOR_LOCKED_MESSAGE = "อัปเกรดเป็น PRO เพื่อส่งเข้าตัดต่อ";
 
-function fmtTime(sec: number): string {
+export function fmtTime(sec: number): string {
   const safe = Math.max(0, Math.round(sec));
   const m = Math.floor(safe / 60);
   const s = safe % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-interface ScriptPacingRailProps {
+export interface ScriptPacingRailProps {
   draft: ScriptDraft | null;
   durationSec: number;
   saveState: ScriptSaveState;
@@ -53,19 +53,11 @@ interface ScriptPacingRailProps {
   onCreateEditorProject: () => void;
 }
 
-export function ScriptPacingRail({
+/** How long the script takes to say, where each picture starts, and the way to copy it, for both looks. */
+export function useScriptPacing({
   draft,
   durationSec,
-  saveState,
-  canSendToEditor,
-  generating,
-  compacting,
-  sending,
-  handoffPending,
-  onCompact,
-  onOpenEditorProject,
-  onCreateEditorProject,
-}: ScriptPacingRailProps) {
+}: Pick<ScriptPacingRailProps, "draft" | "durationSec">) {
   const [copied, setCopied] = useState(false);
 
   const assembledText = useMemo(() => {
@@ -89,14 +81,6 @@ export function ScriptPacingRail({
   const isWayOverBudget = draft !== null && wordCount > Math.round(wordBudget * 1.25);
   const isWithinBudget = draft !== null && wordCount >= minBudget && wordCount <= maxBudget;
   const fillPct = wordBudget > 0 ? Math.min(100, Math.round((wordCount / maxBudget) * 100)) : 0;
-
-  const meterColor = isWayOverBudget
-    ? HS_COLOR.danger
-    : isOverBudget
-      ? HS_COLOR.warn
-      : isWithinBudget
-        ? HS_COLOR.ok
-        : HS_COLOR.violet;
 
   // Approximate per-scene timestamps (same proportion model as Step1Script.tsx)
   const segments = useMemo(() => {
@@ -129,6 +113,28 @@ export function ScriptPacingRail({
       toast.error("คัดลอกไม่สำเร็จ");
     }
   }
+
+  return {
+    copied, lines, targetSec, wordBudget, wordCount, estimatedSec, maxBudget, isOverBudget, isWayOverBudget, isWithinBudget, fillPct, segments, handleCopy,
+  };
+}
+
+export function ScriptPacingRail(props: ScriptPacingRailProps) {
+  const {
+    draft, saveState, canSendToEditor, generating, compacting, sending, handoffPending,
+    onCompact, onOpenEditorProject, onCreateEditorProject,
+  } = props;
+  const {
+    copied, lines, targetSec, wordBudget, wordCount, estimatedSec, maxBudget, isOverBudget, isWayOverBudget, isWithinBudget, fillPct, segments, handleCopy,
+  } = useScriptPacing(props);
+
+  const meterColor = isWayOverBudget
+    ? HS_COLOR.danger
+    : isOverBudget
+      ? HS_COLOR.warn
+      : isWithinBudget
+        ? HS_COLOR.ok
+        : HS_COLOR.violet;
 
   return (
     <aside
@@ -180,7 +186,7 @@ export function ScriptPacingRail({
           )}
         </div>
 
-        {isOverBudget && (
+        {draft && isOverBudget && (
           <div
             className="mt-3 rounded-xl border p-2.5 text-xs"
             style={{
