@@ -29,6 +29,7 @@ import {
   featherSupported,
   type ChromaParams,
 } from "@/lib/chroma-key";
+import { seatFromGreenScreen } from "@/lib/presenter-seat";
 import {
   avatarFadeBlendFilter,
   avatarSourceFadeWindows,
@@ -725,13 +726,14 @@ export async function POST(req: Request) {
     audioFromAvatar = false,
     cutawayAudioFromBackground = false,
     avatarLayout = null,
+    seatPresenter = false,
     personRanges = [],
     punchZoom = false,
     punchZoomCuesSec = [],
     cutawayDissolveLeadInSec = 0,
   } = body ?? {};
 
-  const layout = clampAvatarLayout(avatarLayout);
+  let layout = clampAvatarLayout(avatarLayout);
 
   if (!avatarVideoUrl) return NextResponse.json({ error: "avatarVideoUrl required" }, { status: 400 });
   if (!bgVideoUrl) return NextResponse.json({ error: "bgVideoUrl required" }, { status: 400 });
@@ -812,6 +814,13 @@ export async function POST(req: Request) {
     const feather = willKey ? await featherSupported(ffmpeg) : true;
     if (willKey) {
       console.log(`[composite] chroma ${resolved.autoDetect ? "auto-detected" : "user-tuned"} → color=${chromaParams.color} similarity=${chromaParams.similarity} blend=${chromaParams.blend} feather=${feather}`);
+    }
+
+    // Nobody placed this presenter: when its picture ends above the bottom edge, seat it there.
+    // The tail clip is the same avatar, so it gets the same place.
+    if (seatPresenter === true && layout === null && willKey) {
+      layout = await seatFromGreenScreen(ffmpeg, avatarTmp, chromaParams);
+      if (layout) console.log(`[composite] presenter seated on the bottom edge: offsetY=${layout.offsetY}`);
     }
 
     // Segmented bookends: key only the short intro/tail clips. The long middle is encoded

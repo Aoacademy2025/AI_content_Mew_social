@@ -2077,6 +2077,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             avatarBookendSecs: preview.avatarIntroSecs ?? 5,
             avatarTailSecs: preview.avatarTailSecs ?? 5,
             avatarLayout: rrLayout,
+            seatPresenter: true,
           }, { retries: 0 });
           rrFinalUrl = rrComp.videoUrl;
           rrCompositeBaseUrl = rrNewBase;
