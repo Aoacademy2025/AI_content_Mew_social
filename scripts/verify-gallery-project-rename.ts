@@ -22,7 +22,7 @@ assert.deepEqual(
   "an overlong Gallery rename is rejected instead of silently truncated",
 );
 
-const galleryPath = "src/app/(dashboard)/videos/page.tsx";
+const galleryPath = "src/components/clips/classic-videos.tsx";
 const gallerySource = readFileSync(galleryPath, "utf8");
 assert.match(
   gallerySource,

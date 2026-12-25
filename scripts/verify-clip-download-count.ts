@@ -167,7 +167,7 @@ async function main() {
       { file: `${V2}/PostPhase.tsx`, surfaces: [["post_desktop", "clip"], ["post_desktop", "tiktok_sound"]], ids: editorIds, gallery: false },
       { file: `${V2}/PostPhaseMobile.tsx`, surfaces: [["post_mobile", "clip"], ["post_mobile", "tiktok_sound"]], ids: editorIds, gallery: false },
       { file: `${V2}/EditorV2Shell.tsx`, surfaces: [["exported_view", "clip"], ["exported_view", "tiktok_sound"]], ids: editorIds, gallery: false },
-      { file: "src/app/(dashboard)/videos/page.tsx", surfaces: [["gallery_desktop", "clip"], ["gallery_mobile", "clip"]], ids: { videoId: "video-2" }, gallery: true },
+      { file: "src/components/clips/classic-videos.tsx", surfaces: [["gallery_desktop", "clip"], ["gallery_mobile", "clip"]], ids: { videoId: "video-2" }, gallery: true },
     ];
     for (const { file, surfaces, ids, gallery } of files) {
       const anchors = downloadAnchors(file);

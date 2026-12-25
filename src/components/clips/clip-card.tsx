@@ -161,7 +161,7 @@ function Ask({ card, busy, onYes, onNo }: { card: ClipCard; busy: boolean; onYes
   const what = card.kind === "draft" ? "ฉบับร่าง" : "คลิป";
   return (
     <div className="mc-ask" role="alertdialog" aria-label={`ลบ${what}นี้ไหม ${card.name}`} onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onNo(); } }}>
-      <p><b>ลบ{what}นี้ไหม</b><br />ลบแล้ว<wbr />กู้คืน{"\u2060"}ไม่ได้</p>
+      <p><b>ลบ{what}นี้ไหม</b><br />ลบแล้ว<wbr />{"กู้คืน\u2060ไม่ได้"}</p>
       <button type="button" className="pk-b2 mc-yes" aria-disabled={busy || undefined} onClick={() => { if (!busy) onYes(); }}>{busy ? "กำลังลบ" : "ลบเลย"}</button>
       <button ref={no} type="button" className="pk-b2" disabled={busy} onClick={onNo}>เก็บไว้</button>
     </div>

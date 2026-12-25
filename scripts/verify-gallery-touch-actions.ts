@@ -4,7 +4,7 @@
  * On phones the gallery's card actions used to live only in a `group-hover` overlay centred on the
  * card, so the first tap on iOS both revealed the overlay and fired the Download anchor underneath
  * (a 100 MB download instead of a preview). This static check keeps three invariants in
- * src/app/(dashboard)/videos/page.tsx:
+ * src/components/clips/classic-videos.tsx:
  *   1. every hover-only overlay is desktop-scoped (`hidden … md:flex`), never visible-by-hover on touch;
  *   2. a touch action row (`md:hidden`) exists for both ProjectCard and VideoCard;
  *   3. the preview modal is viewport-capped (`min(100vw` + `dvh`) and the <video> has playsInline.
@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const file = resolve(__dirname, "../src/app/(dashboard)/videos/page.tsx");
+const file = resolve(__dirname, "../src/components/clips/classic-videos.tsx");
 const src = readFileSync(file, "utf8");
 const failures: string[] = [];
 

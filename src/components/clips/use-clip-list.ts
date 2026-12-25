@@ -42,6 +42,8 @@ export function useClipList() {
   const [failed, setFailed] = useState(false);
   const [trialOver, setTrialOver] = useState(false);
   const active = useActiveClips();
+  /** The list of jobs still names a failed clip for a while after it was deleted here. */
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
   const askedAt = useRef(0);
   /** An answer that was asked for before something was changed here says what is no longer true. */
   const turn = useRef(0);
@@ -94,7 +96,11 @@ export function useClipList() {
     return () => window.clearTimeout(timer);
   }, [videos, refresh]);
 
-  const cards = useMemo(() => loaded ? clipCards(videos, projects, active) : null, [loaded, videos, projects, active]);
+  const cards = useMemo(() => {
+    if (!loaded) return null;
+    const failedClips = active.failed.filter((clip) => !clip.projectId || !deleted.has(clip.projectId));
+    return clipCards(videos, projects, { making: active.making, failed: failedClips });
+  }, [loaded, videos, projects, active, deleted]);
 
   const nameProject = useCallback((projectId: string, title: string) => {
     turn.current += 1;
@@ -144,7 +150,11 @@ export function useClipList() {
   const forget = useCallback((card: ClipCard) => {
     turn.current += 1;
     if (card.videoId) setVideos((list) => list && list.filter((video) => video.id !== card.videoId));
-    else setProjects((list) => list && list.filter((project) => project.id !== card.projectId));
+    else {
+      const { projectId } = card;
+      if (projectId) setDeleted((all) => new Set(all).add(projectId));
+      setProjects((list) => list && list.filter((project) => project.id !== projectId));
+    }
   }, []);
 
   const again = useCallback(async (card: ClipCard): Promise<RetryWay> => {

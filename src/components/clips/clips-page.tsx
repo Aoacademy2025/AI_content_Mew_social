@@ -460,7 +460,7 @@ export default function ClipsPage() {
             )}
             {listed && soon && !searching && (
               <p className="mc-soon">
-                <span><b>{unbroken(soon.card.name)}</b> จะ{"\u2060"}ถูกลบ{"\u2060"}{soon.when === "today" ? "วันนี้" : "พรุ่งนี้"}{soon.more > 0 && ` และอีก ${soon.more} คลิป`}</span>
+                <span><b>{unbroken(soon.card.name)}</b>{" "}<i>{`จะถูกลบ${soon.when === "today" ? "วันนี้" : "พรุ่งนี้"}`}</i>{soon.more > 0 && ` และอีก ${soon.more} คลิป`}</span>
                 <a className="mc-word mc-keep" href={soon.card.file!} download={fileName(soon.card)} rel="noreferrer" onClick={() => {
                   trackClipDownload({ surface: phone ? "gallery_mobile" : "gallery_desktop", kind: "clip", videoId: soon.card.videoId ?? undefined });
                   toast.success("เริ่มดาวน์โหลดแล้ว");
