@@ -14,7 +14,9 @@
 //  J) which export a fresh draft starts from;
 //  K) a clip made from the person's own media takes only such media;
 //  L) a paid AI picture belongs to the clip and the window, whichever of its renders it was made for;
-//  M) what the page hears about an order of an AI picture: open, given back, or never taken in.
+//  M) what the page hears about an order of an AI picture: open, given back, or never taken in;
+//     and what an agent hears;
+//  N) a free picture change takes only files that are known to be the person's own.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
 // No picture is ever ordered from a provider.
@@ -1247,8 +1249,8 @@ async function main() {
       const reply = await save(target.id, { windows: [put(picture)] });
       check(`${name}: 400 invalid_window_media`, refused(reply, 400, "invalid_window_media"), reply);
       let failure = "";
-      await run(await startWebApply(target.id, [{ index: 1, ...put(picture).edit }])).catch((error: Error) => { failure = error.message; });
-      check(`${name}: the worker does not put it in either`, failure.includes("job ended failed")
+      await startWebApply(target.id, [{ index: 1, ...put(picture).edit }]).then(run).catch((error: Error) => { failure = error.message; });
+      check(`${name}: the apply does not put it in either`, /job ended failed|"invalid_window_media"/.test(failure)
         && (await usedBy(picture.src)).status === "ready" && (await row(target.id)).activeJobId === present, failure);
     }
   });
@@ -1374,11 +1376,176 @@ async function main() {
       await prisma.user.update({ where: { id: "trial" }, data: { suspended: true } });
       const locked = await order(5, "still open");
       check("an account that is stopped gets no further, also with an open order", locked.status === 403 && locked.body.error === "feature_locked", locked);
+
+      // The same work ordered by an agent. Each of its calls is a new order.
+      await prisma.user.update({ where: { id: "trial" }, data: { suspended: false } });
+      await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: "trial" }, data: { usedImages: 0 } });
+      let refundFails = false;
+      let known: InstanceType<typeof hero.HeroImageGenerationError> | null = null;
+      const settlement = fromSrc("lib/video-image-batch-settlement") as typeof import("../src/lib/video-image-batch-settlement");
+      const agentOrders = loadRoute("src/lib/broll-window-generate.server.ts", {
+        "@/lib/video-hero-image.server": () => ({
+          describeHeroImageOffer: () => ({ available: true, providerRoute: "runpod-z-image-turbo", providerEndpoint: null }),
+          generateHeroImageForBrollWindow: async (input: never) => {
+            try { return await generate(input); } catch (error) { throw known ?? error; } finally { noAnswer = lookupFails; }
+          },
+        }),
+        "@/lib/hero-image-route-policy": () => ({ isHeroRunpodRoute: () => true, usesCustomRunpodEndpoint: () => false }),
+        "@/lib/video-image-batch-settlement": () => ({ refundSettledVideoImageJob: async (input: never) => {
+          if (refundFails) throw new Error("database is locked");
+          return settlement.refundSettledVideoImageJob(input);
+        } }),
+        "@/lib/project-look.server": () => ({ projectHasAdmittedPersistedPin: async () => true }),
+        "@/lib/prisma": () => ({ prisma: new Proxy(prisma, { get: (client, key) => (noAnswer && key === "aiGenerationJob"
+          ? { findFirst: async () => { throw new Error("database is locked"); } }
+          : Reflect.get(client, key)) }) }),
+      }) as unknown as Pick<typeof import("../src/lib/broll-window-generate.server"), "generateMcpBrollWindowHeroClip">;
+      const trial = await prisma.user.findUniqueOrThrow({ where: { id: "trial" } });
+      const newest = () => prisma.aiGenerationJob.findFirst({ where: { userId: "trial" }, orderBy: { createdAt: "desc" }, select: { id: true, chargeState: true } });
+      async function agentOrder(how: End, options: { lookupFails?: boolean; refundFails?: boolean } = {}) {
+        end = how;
+        lookupFails = options.lookupFails === true;
+        refundFails = options.refundFails === true;
+        const known = (await newest())?.id;
+        const body = await agentOrders.generateMcpBrollWindowHeroClip({
+          user: trial, sourceVideoJobId: source.id, sceneIndex: 1, durationSec: 2, fallbackSceneText: "coffee",
+        }).finally(() => { noAnswer = false; refundFails = false; }) as unknown as Json;
+        const row = await newest();
+        return { body, order: row?.id === known ? null : row?.chargeState };
+      }
+      const mayOrderAgain = (reply: { body: Json }) => String(reply.body.next).startsWith("ลองเรียก replace_broll_window อีกครั้ง");
+      const failedOrder = (reply: { body: Json }) => reply.body.ok === false && reply.body.code === "generation_failed";
+      const saysBack = (reply: { body: Json }) => String(reply.body.message).includes("คืนเครดิตแล้ว");
+      const agentNever = await agentOrder("nothing reserved");
+      check("agent: never taken in: may be ordered again, nothing is said to be given back",
+        failedOrder(agentNever) && agentNever.order === null && mayOrderAgain(agentNever) && !saysBack(agentNever), agentNever);
+      const agentBack = await agentOrder("no file from it");
+      check("agent: no file from the picture: given back, said so, may be ordered again",
+        failedOrder(agentBack) && agentBack.order === "refunded" && mayOrderAgain(agentBack) && saysBack(agentBack), agentBack);
+      const agentKept = await agentOrder("no file from it", { refundFails: true });
+      check("agent: it could not be given back: not said to be, not to be ordered again",
+        failedOrder(agentKept) && agentKept.order === "settled" && !mayOrderAgain(agentKept) && !saysBack(agentKept), agentKept);
+      const agentOpen = await agentOrder("still open");
+      check("agent: still open: the same", failedOrder(agentOpen) && agentOpen.order === "reserved" && !mayOrderAgain(agentOpen) && !saysBack(agentOpen), agentOpen);
+      const agentUnsure = await agentOrder("given back", { lookupFails: true });
+      for (const [how, state] of [["still open", "reserved"], ["given back", "refunded"]] as const) {
+        known = new hero.HeroImageGenerationError("ตรวจสถานะไม่สำเร็จ", "PROVIDER_POLL_FAILED");
+        const reply = await agentOrder(how).finally(() => { known = null; });
+        check(`agent: the provider's own error, order ${state}: ${state === "refunded" ? "may" : "not to"} be ordered again`,
+          reply.body.code === "provider_poll_failed" && reply.order === state && mayOrderAgain(reply) === (state === "refunded"), reply);
+      }
+      check("agent: cannot be looked up: the same", failedOrder(agentUnsure) && !mayOrderAgain(agentUnsure) && !saysBack(agentUnsure), agentUnsure);
       check("no provider was asked", wentOut === 0, wentOut);
     } finally {
       console.error = quiet;
       globalThis.fetch = fetch;
       for (const key of Object.keys(settings)) delete process.env[key];
+    }
+  });
+
+  await section("N) a free picture change takes only files known to be the person's own", async () => {
+    const edit = (src: string, extra: Json = {}) => [{ index: 1, src, enabled: true, ...extra }];
+    const jobsOf = (projectId: string) => prisma.videoJob.count({ where: { projectId } });
+    const ask = async (target: Clip, windowEdits: unknown) => {
+      keys += 1;
+      return enqueueBrollRerender({
+        user: owner, sourceJobId: (await row(target.id)).activeJobId!, windowEdits, idempotencyKey: `own-${keys}`,
+      });
+    };
+    /** The worker's own look at a job that got past the first door. */
+    const workerFails = async (target: Clip, windowEdits: unknown) => {
+      const job = await prisma.videoJob.create({ data: {
+        userId: "owner", projectId: target.id, type: "create", status: "queued",
+        inputJson: JSON.stringify({ mode: "broll-rerender", previewMode: true, sourceJobId: (await row(target.id)).activeJobId, windowEdits }),
+      } });
+      const before = renders;
+      const ended = await run(job.id).then(() => "done", (error: Error) => error.message);
+      const { errorCode } = await prisma.videoJob.findUniqueOrThrow({ where: { id: job.id } });
+      return { ended, errorCode, rendered: renders !== before };
+    };
+
+    const target = await clip();
+    const other = await clip({ config: { bgVideos: [0, 1, 2, 3].map((index) => ({ src: `/api/stocks/other-${index}.mp4`, start: index * 2, end: (index + 1) * 2, sourceIndex: index })) } });
+    const theirs = await aiPicture(target.root.id, 1, { userId: "stranger" });
+    const theirClip = "/api/stocks/their-clip.mp4";
+    await prisma.videoJob.create({ data: {
+      userId: "stranger", projectId: target.id, type: "create", status: "done", inputJson: "{}",
+      outputJson: previewOutput("/api/renders/their.mp4", { bgVideos: [{ src: theirClip, start: 0, end: 2 }] }),
+    } });
+    const unfinished = "/api/stocks/unfinished.mp4";
+    await prisma.videoJob.create({ data: {
+      userId: "owner", projectId: target.id, type: "create", status: "failed", inputJson: "{}",
+      outputJson: previewOutput("/api/renders/unfinished.mp4", { bgVideos: [{ src: unfinished, start: 0, end: 2 }] }),
+    } });
+    const audio = await prisma.mediaImport.create({ data: {
+      userId: "owner", purpose: "voice_audio", source: "upload", status: "ready", resultSrc: "/api/stocks/voice-1.mp4", deadlineAt: new Date(),
+    } });
+    const wrong: Array<[string, string, Json?]> = [
+      ["another person's stock pick", stockSrc("rival", 200)],
+      ["another person's upload", (await mediaImport({ userId: "stranger" })).resultSrc!],
+      ["another person's AI picture", theirs.src, { imageJobId: theirs.imageJobId, replacementKind: "ai" }],
+      ["another person's AI picture without its kind", theirs.src],
+      ["a file of another person's render", theirClip],
+      ["a file of another project", "/api/stocks/other-1.mp4"],
+      ["a file of a render that failed", unfinished],
+      ["a whole clip", "/api/renders/base-1.mp4"],
+      ["the clip itself, which is no picture in it", `/api/renders/base-${clips - 1}.mp4`],
+      ["a file nobody knows", "/api/stocks/nobody.mp4"],
+      ["a name that only looks like one in the clip", FIRST_SRC[1].replace("first-b", "first_b")],
+      ["a file that was not uploaded as a picture", audio.resultSrc!],
+    ];
+    const jobs = await jobsOf(target.id);
+    for (const [name, src, extra] of wrong) {
+      const reply = await ask(target, edit(src, extra));
+      check(`${name}: 400 invalid_window_media`, !reply.ok && reply.status === 400 && reply.error === "invalid_window_media"
+        && same(reply.windowIndices, [1]) && Boolean(reply.message), reply);
+    }
+    const mixed = await ask(target, [{ index: 0, src: stockSrc("owner", 201), enabled: true }, { index: 2, src: FIRST_SRC[0], enabled: true }, { index: 3, src: "/api/stocks/nobody.mp4", enabled: true }]);
+    check("one of three is enough, and it is named", !mixed.ok && mixed.error === "invalid_window_media" && same(mixed.windowIndices, [3]), mixed);
+    check("no job was made for any of them", await jobsOf(target.id) === jobs);
+    for (const [name, src, extra] of wrong) {
+      const ended = await workerFails(target, edit(src, extra));
+      check(`${name}: the worker stops it before the render`, ended.errorCode === "invalid_window_media" && !ended.rendered, ended);
+    }
+    check("the clip is as it was", (await row(target.id)).activeJobId === target.root.id);
+
+    // An agent's export hears which window it is, and can go on once that one is changed.
+    const held = await clip();
+    const put = (src: string) => agent(held, (draft) => { draft.windowEdits = [{ index: 2, src, replacementKind: "stock" }] as PendingEditWindowEdit[]; });
+    await put(stockSrc("rival", 220));
+    const told = await tools.exportVideoTool(owner, held.root.id) as Json;
+    check("an agent's export: refused, the window is named", told.code === "invalid_window_media"
+      && String(told.message).includes("windowIndex 2") && String(told.next).includes("replace_broll_window"), told);
+    await put(stockSrc("owner", 220));
+    await agentExport(held);
+    check("once it is changed the export goes through", (await presentWindows(held.id))[2]?.src === stockSrc("owner", 220));
+
+    // What people do every day goes through both doors.
+    const applied = await aiPicture(other.root.id, 1);
+    await prisma.sceneRerollDerivative.update({ where: { src: applied.src }, data: { status: "applied" } });
+    const right: Array<[string, () => Promise<Json>, string]> = [
+      ["own stock pick", async () => ({ src: stockSrc("owner", 210), replacementKind: "stock" }), stockSrc("owner", 210)],
+      ["own upload", async () => ({ src: "/api/stocks/mine.mp4" }), "/api/stocks/mine.mp4"],
+      ["own AI picture", async () => ({ ...await aiPicture((await row(target.id)).activeJobId!, 1), replacementKind: "ai" }), ""],
+      ["own AI picture that was used in another clip", async () => ({ src: applied.src }), applied.src],
+      ["motion scene", async () => ({ src: MOTION_SRC, motionTemplate: MOTION, replacementKind: "motion" }), MOTION_SRC],
+      ["the picture of another window", async () => ({ src: FIRST_SRC[3] }), FIRST_SRC[3]],
+      ["undo: the picture before", async () => ({ src: "/api/stocks/mine.mp4" }), "/api/stocks/mine.mp4"],
+      ["back to the first picture", async () => ({ src: FIRST_SRC[1] }), FIRST_SRC[1]],
+      ["switched off", async () => ({ enabled: false }), FIRST_SRC[1]],
+    ];
+    const mine = await mediaImport();
+    await prisma.mediaImport.update({ where: { id: mine.id }, data: { resultSrc: "/api/stocks/mine.mp4" } });
+    for (const [name, make, expected] of right) {
+      const sent = { enabled: true, ...await make() };
+      // Undo: the record of the upload is gone, the clip's earlier render still shows it.
+      if (name.startsWith("undo")) await prisma.mediaImport.delete({ where: { id: mine.id } });
+      const reply = await ask(target, [{ index: 1, ...sent }]);
+      check(`${name}: taken in`, reply.ok, reply);
+      if (!reply.ok) continue;
+      await run(reply.job.id);
+      const shown = (await presentWindows(target.id))[1]?.src;
+      check(`${name}: in the clip`, shown === (expected || (sent as Json).src), shown);
     }
   });
 
