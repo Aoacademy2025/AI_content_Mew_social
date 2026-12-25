@@ -296,10 +296,12 @@ function PaidSeat({ plan, pricing, onChoose }: { plan: PaidTier; pricing: Pricin
           <Button
             className="pr-go"
             style={vars({ "--fit": fit(label, pro ? 15 : 22) })}
-            disabled={action === "loading" || pricing.busy}
+            disabled={action === "loading"}
+            // Not "disabled": the focus comes back to it when the payment window is closed.
+            aria-disabled={pricing.busy || undefined}
             aria-busy={(action === "loading" && !pricing.unknown) || undefined}
             aria-haspopup="dialog"
-            onClick={(event) => onChoose(plan, event.currentTarget)}
+            onClick={(event) => { if (!pricing.busy) onChoose(plan, event.currentTarget); }}
           >
             {label}
           </Button>
