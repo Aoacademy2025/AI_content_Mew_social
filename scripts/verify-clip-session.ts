@@ -1574,11 +1574,36 @@ const CLIP_PAGE: ClipPageCheck[] = [
     }),
     async run(clip) {
       await clip.wait(3_000);
-      assert.deepEqual(await clip.on((s) => [s.status, s.captions[2]!.text, s.latestFile?.state, s.latestFile?.percent]), ["ready", THIRD, "making", 50]);
+      // Its words are what the clip is now, before and after it is ready.
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[2]!.text, s.latestFile?.state, s.latestFile?.percent]), ["ready", "แล้วค่อยเทช้าๆ เป็นวง", "making", 50]);
       await clip.wait(MADE);
-      // Its words are what the clip is now.
       assert.deepEqual(await clip.on((s) => [s.status, s.captions[2]!.text, s.latestFile?.state, s.latestFile?.jobId]), ["ready", "แล้วค่อยเทช้าๆ เป็นวง", "ready", "export-9"]);
       assert.deepEqual(await clip.page.evaluate(() => window.__clip.statuses), ["loading", "ready"]);
+    },
+  },
+  {
+    // The words stand in the last file only: the draft was cleared for it, and a new headline writes none.
+    name: "words in the last file, a new headline, and the page is opened again while its file is made",
+    seed: plainSeed(),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.words(1, "พักน้ำสักครู่");
+      await clip.press();
+      await clip.wait(MADE);
+      await clip.on((s, server) => {
+        server.held = true;
+        s.setHeadline({ enabled: true, headline: "พาดหัวใหม่" });
+      });
+      await clip.wait(1_000);
+      await clip.press();
+      await clip.wait(2_000);
+      await clip.reload();
+      await clip.wait(4_000);
+      assert.deepEqual(await clip.on((s) => [s.status, s.captions[1]!.text, s.headline.headline, s.latestFile?.state]), ["ready", "พักน้ำสักครู่", "พาดหัวใหม่", "making"]);
+      await clip.press();
+      await clip.wait(1_000);
+      const orders = await clip.orders();
+      assert.deepEqual([orders.length, TEXT(orders[0])[1], HEADLINE(orders[0])], [1, "พักน้ำสักครู่", "พาดหัวใหม่"]);
     },
   },
   {
@@ -1592,8 +1617,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
     async run(clip) {
       await clip.wait(3_000);
       for (let step = 0; step < 1_000 && await clip.on((s) => s.latestFile?.state) === "making"; step += 1) await clip.wait(20);
-      // Its words are not on screen yet, but they are the newest.
-      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.captions[2]!.text]), ["ready", THIRD]);
+      assert.deepEqual(await clip.on((s) => [s.latestFile?.state, s.captions[2]!.text]), ["ready", "แล้วค่อยเทช้าๆ เป็นวง"]);
       await clip.press();
       await clip.wait(2_000);
       assert.deepEqual(await clip.answers(), [ok("export-1")]);
@@ -2487,13 +2511,18 @@ function pretend(seed: Seed, firstStep: string) {
   const shown = ({ revision, pendingEdit, ...open }: Project) => ({
     ...open, pendingEdit: pendingEdit?.baseJobId === open.activeJobId ? { revision, ...pendingEdit } : null,
   });
+  /** The editor state the server stores with an order for a file: the page's words on the source's film. */
+  const snapshotOf = (asked: Json) => {
+    const { videoUrl, preview } = server.jobs[String(asked.sourceJobId)]!.output as { videoUrl: string; preview: Json };
+    return { ...(asked.editorSnapshot as Json), videoUrl, preview: { ...preview, captions: (asked.editorSnapshot as Json).captions } };
+  };
   const finish = (job: Job) => {
     const asked = job.asked as Json;
     const open = server.projects[String(job.projectId)]!;
     const source = server.jobs[String(asked.sourceJobId)]!;
     const output = source.output as { videoUrl: string; preview: Json & { config: { bgVideos: Json[] } } };
     if (asked.mode === "export") {
-      const snapshot = { ...(asked.editorSnapshot as Json), videoUrl: output.videoUrl, preview: { ...output.preview, captions: (asked.editorSnapshot as Json).captions } };
+      const snapshot = snapshotOf(asked);
       if (server.failExports) {
         Object.assign(job, { status: "failed", errorMessage: "เบิร์นซับไม่สำเร็จ", failedExportRecovery: { sourceJobId: source.id, editSnapshot: snapshot } });
         open.status = "post";
@@ -2655,7 +2684,7 @@ function pretend(seed: Seed, firstStep: string) {
       if (meets === "lost") throw new TypeError("Failed to fetch");
       return [201, { jobId: id, ...answered, projectId: open.id, type: job.type }];
     }
-    const [, jobId] = /^\/api\/videos\/jobs\/([^/?]+)$/.exec(path) ?? [];
+    const [, jobId, opening] = /^\/api\/videos\/jobs\/([^/?]+)(\?opening=1)?$/.exec(path) ?? [];
     if (jobId && method === "GET") {
       const job = server.jobs[jobId];
       if (!job) return [404, { error: "not_found" }];
@@ -2665,7 +2694,10 @@ function pretend(seed: Seed, firstStep: string) {
         if (job.polls === 2) Object.assign(job, { status: "processing", progress: 50, queuePosition: null });
         if (Number(job.polls) > 2) finish(job);
       }
-      return [200, { ...job, asked: undefined, polls: undefined, atRevision: undefined }];
+      const asked = job.asked as Json | undefined;
+      const runningExport = opening && asked?.mode === "export" && ["queued", "processing"].includes(job.status)
+        ? { sourceJobId: asked.sourceJobId, editSnapshot: snapshotOf(asked) } : undefined;
+      return [200, { ...job, asked: undefined, polls: undefined, atRevision: undefined, runningExport }];
     }
     const plain: Record<string, unknown> = {
       "/api/user/me": { id: "account-1", plan: "PRO", effectivePlan: "PRO", role: "USER", brandLibraryAllowed: true, canUseLogoOverlay: true },
