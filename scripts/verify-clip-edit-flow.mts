@@ -806,6 +806,29 @@ check("download with everything changed: the pictures go in first, and the file 
   await close();
 });
 
+check("download, and an AI agent writes when the pictures have just gone in: no file, its words are here, the next press makes the file", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  const picked = await pictureOf(page, 1);
+  clip.rest();
+  await download(page);
+  await fileState(page, "pictures");
+  await clip.goAnd(() => clip.agent((draft) => {
+    draft.captions = draft.captions.map((card, place) => place === 2 ? { ...card, text: "เอเจนต์แก้" } : card);
+  }));
+  await fileState(page, "changed_elsewhere");
+  const { rows } = await shown(page);
+  assert.deepEqual([rows.join(" ").includes("เอเจนต์แก้"), await pictureOf(page, 1), clip.burns().length], [true, picked, 0]);
+  await download(page);
+  await fileState(page, "started");
+  const told = await inTheFile(clip);
+  assert.deepEqual([told.rows, told.pictures[1], clip.burns().length], [rows, picked, 1]);
+  await close();
+});
+
 check("download without a change, and a second time: the file is told what is on screen, and is made once", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
