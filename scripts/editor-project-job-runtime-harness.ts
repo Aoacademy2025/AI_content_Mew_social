@@ -2826,6 +2826,15 @@ async function runExactReplayRouteScenario(input: {
         validateExternalWindowEdits: unexpectedValidation,
       };
     }
+    // The same for the check of the files behind changed pictures: an exact replay answers first.
+    if (specifier === "@/lib/own-broll-files.server") {
+      return {
+        UNKNOWN_WINDOW_FILE_MESSAGE: "unknown window file",
+        windowWithUnknownFile: async () => {
+          throw new Error("exact-replay scenario unexpectedly reached the check of picture files");
+        },
+      };
+    }
     // T5: the export / B-roll re-render enqueue moved out of the route. Load the REAL module
     // against this same table, so its source lookup still touches the "source-job" gate.
     if (specifier === "@/lib/editor-export-enqueue") {
