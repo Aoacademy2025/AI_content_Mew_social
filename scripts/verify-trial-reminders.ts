@@ -282,7 +282,9 @@ check("trial_expired carries hadFirstExport / exportsCount / minutesUsed",
 check("trial_expired is deduped to one event per user",
   /recordTelemetryEventOnce/.test(telemetry));
 
-const pricingClient = readFileSync(resolve("src/app/(dashboard)/pricing/pricing-client.tsx"), "utf8");
+// What the page knows and does is in `usePricing`, shared by both looks.
+const pricingClient = readFileSync(resolve("src/app/(dashboard)/pricing/pricing-client.tsx"), "utf8")
+  + readFileSync(resolve("src/components/prices/use-pricing.ts"), "utf8");
 // After #343 the page emits one generic `pricing_viewed { source }` for every acquisition
 // source, so the trial_* sources ride that event instead of a dedicated one.
 check("/pricing attributes every source (incl. trial_*) via pricing_viewed",

@@ -11,6 +11,7 @@ const isPublicRoute = createRouteMatcher([
   "/forgot-password(.*)",
   "/reset-password(.*)",
   "/pricing(.*)",
+  "/founding", // the campaign page; 404 inside the page until STUDIO_NEW_HOME=on
   "/docs(.*)",
   "/preview(.*)", // the new public pages before they are on; 404 when STUDIO_NEW_HOME is not set
   "/styles(.*)",

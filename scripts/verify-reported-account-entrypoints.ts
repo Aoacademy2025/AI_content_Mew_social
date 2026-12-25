@@ -45,7 +45,9 @@ const checkoutRoute = fs.readFileSync("src/app/api/payments/checkout/route.ts", 
 assert.match(checkoutRoute, /PAYMENT_NOT_CONFIGURED/, "missing Stripe config must return a stable error code");
 assert.match(checkoutRoute, /userAction:\s*["'][^"']*[ก-๙]/, "missing Stripe config must include Thai customer guidance");
 
-const pricingClient = fs.readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
+// What the page knows and does is in `usePricing`, shared by both looks.
+const pricingClient = fs.readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8")
+  + fs.readFileSync("src/components/prices/use-pricing.ts", "utf8");
 assert.match(pricingClient, /customerApiErrorMessage\(/, "pricing must not display raw API diagnostics");
 
 console.log("verify-reported-account-entrypoints: PASS");
