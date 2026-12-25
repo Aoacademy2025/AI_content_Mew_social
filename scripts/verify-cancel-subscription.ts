@@ -98,7 +98,7 @@ assert.ok(!/bg-red|background: ?\"?hsl\(0 /.test(link), "the control is delibera
 assert.ok(!link.includes("VIOLET_GRAD"), "the control must not carry the primary-action treatment");
 assert.ok(link.includes("fetchMe(true)"), "the end date must appear immediately after cancelling, not on the next reload");
 
-const settings = fs.readFileSync("src/app/(dashboard)/settings/page.tsx", "utf-8");
+const settings = fs.readFileSync("src/components/settings/classic-settings.tsx", "utf-8");
 assert.ok(settings.includes("<CancelSubscriptionLink />"), "the control must be rendered in Settings");
 assert.ok(
   settings.indexOf("<ManageSubscriptionButton />") < settings.indexOf("<CancelSubscriptionLink />"),

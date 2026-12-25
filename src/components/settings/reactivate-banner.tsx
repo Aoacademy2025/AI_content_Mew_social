@@ -12,14 +12,8 @@ import {
 
 type SubState = CancellationState & { plan?: string };
 
-// Shows when a card subscription is scheduled to cancel; lets the user undo it in-app.
-// Renders nothing when there is no scheduled cancellation.
-//
-// HERO-20: this used to gate on `cancelAtPeriodEnd` alone. Stripe reports the
-// schedule as a `cancel_at` date instead, so the boolean was false for every
-// production subscriber and this banner had never rendered for anyone. Both
-// shapes now go through the shared reader.
-export function ReactivateBanner() {
+/** Takes a scheduled end back. Both looks use it. */
+export function useReactivate(onKept?: () => void) {
   const [state, setState] = useState<SubState | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -27,10 +21,7 @@ export function ReactivateBanner() {
     fetchMe().then(d => { if (d) setState(d as SubState); }).catch(() => {});
   }, []);
 
-  if (!hasScheduledCancellation(state)) return null;
-
   const plan = state?.plan ?? "PRO";
-  const dateLabel = cancellationDateLabel(state);
 
   async function reactivate() {
     setLoading(true);
@@ -40,6 +31,7 @@ export function ReactivateBanner() {
       if (!res.ok) { toast.error(data.error ?? "ทำรายการไม่สำเร็จ"); return; }
       // Clear both shapes, or the banner would stay up on the shape we did not clear.
       setState(s => (s ? { ...s, cancelAtPeriodEnd: false, cancelAt: null } : s));
+      onKept?.();
       toast.success(`ใช้แพ็ก ${plan} ต่อแล้ว — ยกเลิกการยกเลิกเรียบร้อย`);
     } catch {
       toast.error("เชื่อมต่อไม่ได้");
@@ -47,6 +39,23 @@ export function ReactivateBanner() {
       setLoading(false);
     }
   }
+
+  return { state, setState, plan, loading, reactivate };
+}
+
+// Shows when a card subscription is scheduled to cancel; lets the user undo it in-app.
+// Renders nothing when there is no scheduled cancellation.
+//
+// HERO-20: this used to gate on `cancelAtPeriodEnd` alone. Stripe reports the
+// schedule as a `cancel_at` date instead, so the boolean was false for every
+// production subscriber and this banner had never rendered for anyone. Both
+// shapes now go through the shared reader.
+export function ReactivateBanner() {
+  const { state, plan, loading, reactivate } = useReactivate();
+
+  if (!hasScheduledCancellation(state)) return null;
+
+  const dateLabel = cancellationDateLabel(state);
 
   return (
     <div
