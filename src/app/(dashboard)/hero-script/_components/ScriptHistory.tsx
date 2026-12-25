@@ -181,12 +181,14 @@ export function useScriptLibrary({
   const latestRequest = useRef(0);
 
   useEffect(() => {
+    // Only other words lead back to the first page, not the moment after opening the library.
+    if (search.trim() === debouncedSearch) return;
     const timer = window.setTimeout(() => {
       setPage(1);
       setDebouncedSearch(search.trim());
     }, SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, debouncedSearch]);
 
   useEffect(() => {
     if (!active) return;

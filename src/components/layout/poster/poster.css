@@ -183,6 +183,8 @@ html[data-look-pending~="poster"] aside[data-classic-frame] { display: none; }
 /* A page that is redrawn as a whole starts as its red ground */
 html[data-look-pending~="redrawn"] .bg-background { background: #ff3d1f; }
 html[data-look-pending~="redrawn"] main { visibility: hidden; }
+/* See `showPage` in use-studio-look.ts */
+html[data-look-shown] * { transition: none !important; }
 .pk-blank { flex: 1 1 0; background: var(--pk-red); }
 /* The edit page of a clip stands on cream (`isCreamPage`): the same bar and waiting ground, in cream */
 html[data-look-pending~="cream"] .bg-background { background: #fff8ee; }
