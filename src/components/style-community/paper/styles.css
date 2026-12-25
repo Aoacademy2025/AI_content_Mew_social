@@ -27,6 +27,9 @@
 .st-word:is([aria-expanded=true], [aria-pressed=true]) { font-weight: 700; text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
 .st-word:disabled { color: #6b6054; cursor: default; }
 .st .pk-b2:disabled { color: #6b6054; cursor: default; }
+/* White buttons on cream need an edge all around, as on the other pages */
+.st .pk-b2::before { background: #fff; }
+.st .pk-b2::after { inset: -2px -2px -7px -6px; transform: none; clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
 .st .pk-b2:disabled::before { background: var(--pk-paper-shade); }
 .st-in { display: block; width: 100%; min-height: 48px; padding: 0 12px; border: 0; border-bottom: 3px solid var(--pk-ink); border-radius: 0; background: #fff; color: var(--pk-ink); font: inherit; font-size: 16px; font-weight: 500; outline-offset: -4px; }
 textarea.st-in { padding: 10px 12px; resize: vertical; }
@@ -281,7 +284,7 @@ textarea.st-in { padding: 10px 12px; resize: vertical; }
   .st-many { padding: 16px 16px 0; }
   .st-many > .st-grp { flex-wrap: nowrap; margin: 0 -16px; padding: 0 6px; overflow-x: auto; scrollbar-width: none; mask: linear-gradient(90deg, #000 88%, transparent); }
   .st-many > .st-grp::-webkit-scrollbar { display: none; }
-  .st-grp button { padding: 0 11px; }
+  .st-grp button { flex: none; padding: 0 11px; }
   .st-grp button:focus-visible { outline-offset: -5px; box-shadow: none; }
   .st-find { flex-basis: 100%; }
   .st-smps { --w: calc((100vw - 32px - 24px) / 3 - 10px); grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; margin-top: 14px; }
