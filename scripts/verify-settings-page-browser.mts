@@ -15,13 +15,27 @@ const harness = await openHarness({
   frame: true,
   stubs: { "./credits-live": LIVE, "@/components/settings/credits-live": LIVE },
   view: `
+    import { useLayoutEffect, useRef } from "react";
+    import { hydrateRoot } from "react-dom/client";
+    import { renderToString } from "react-dom/server.browser";
     import { Toaster } from "sonner";
     import SettingsPage from "./src/app/(dashboard)/settings/page";
     const { at, old } = window.__given.over.props;
     if (location.pathname === "/clip/sample-clip") history.replaceState(null, "", at);
     if (old) localStorage.setItem("studio-look-preference", "classic");
+    // As the live site opens a page: the shared HTML of the server first, which is the old look's, taken over by the browser.
+    function Hydrated() {
+      const place = useRef(null);
+      useLayoutEffect(() => {
+        if (place.current.childElementCount) return;
+        const page = <SettingsPage />;
+        place.current.innerHTML = renderToString(page);
+        hydrateRoot(place.current, page, { onRecoverableError: (error) => console.error("hydration: " + error) });
+      }, []);
+      return <div ref={place} data-clip-page="settings" style={{ display: "contents" }} />;
+    }
     const View = () => location.pathname === "/settings"
-      ? <><div data-clip-page="settings" style={{ display: "contents" }}><SettingsPage /></div><Toaster /></>
+      ? <><Hydrated /><Toaster /></>
       : <p id="elsewhere">another page</p>;`,
 });
 const { check, finish } = harness;
@@ -363,7 +377,8 @@ check("each section reads what the old page reads, and nothing twice", async () 
     const [before, now] = both;
     const allowed = new Set(before);
     assert.deepEqual(now.filter((one) => !allowed.has(one)), [], `${at}: nothing new`);
-    for (const one of new Set(now)) assert.ok(now.filter((path) => path === one).length <= before.filter((path) => path === one).length, `${at}: ${one} more often than before`);
+    // The shared HTML is the old look's, so its page stands first for a moment and may have asked once already.
+    for (const one of new Set(now)) assert.ok(now.filter((path) => path === one).length <= before.filter((path) => path === one).length + 1, `${at}: ${one} more often than before`);
   }
 });
 

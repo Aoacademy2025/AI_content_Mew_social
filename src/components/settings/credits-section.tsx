@@ -164,7 +164,7 @@ function Ledger({ items }: { items: NonNullable<NonNullable<Hub["balance"]>["rec
 }
 
 export default function CreditsSection({ returnTo }: { returnTo: string | null }) {
-  const hub = useCreditHub({ returnTo });
+  const hub = useCreditHub({ look: "poster", returnTo });
   const { balance, balanceLoading, fetchBalance, checkoutBanner } = hub;
   const isFree = !!balance && (balance.effectivePlan ?? balance.plan) === "FREE" && !balance.canUsePaidFeatures;
   const postTrial = isFree && Boolean(balance.postTrialFree);

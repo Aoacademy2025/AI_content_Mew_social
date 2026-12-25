@@ -34,6 +34,8 @@ import { McpAccessSettings } from "@/components/settings/mcp-access-settings";
 import { QuotaStatus } from "@/components/quota-status";
 import { CREDITS_LIVE } from "@/components/settings/credits-live";
 import { CreditsBillingSection } from "@/components/settings/credits-billing-section";
+import type { StudioLook } from "@/lib/studio-look";
+import { currentStudioLook } from "@/lib/use-studio-look";
 import {
   classifyPaymentHistoryKind,
   inferCreditsFromBaht,
@@ -431,7 +433,7 @@ export interface MeUserShape {
  * The account, the section the address asks for, and the way back from a payment. Both looks use it, so a link in a
  * mail or a return from Stripe means the same in both.
  */
-export function useSettingsPage() {
+export function useSettingsPage(look: StudioLook) {
   const [meUser, setMeUser] = useState<MeUserShape | null>(null);
   const [tab, setTab] = useState("billing");
   const [returnTo, setReturnTo] = useState<string | null>(null);
@@ -520,6 +522,8 @@ export function useSettingsPage() {
 
   // Handle plan checkout result popup (?payment=success|cancelled)
   useEffect(() => {
+    // The page HTML is the old look's: for a person on the new one it must not take the payment out of the address.
+    if (currentStudioLook() !== look) return;
     const params = new URLSearchParams(window.location.search);
     const t = params.get("tab");
     const p = params.get("payment");
@@ -537,7 +541,7 @@ export function useSettingsPage() {
       document.body.style.overflow = "hidden";
     }
     return () => { document.body.style.overflow = ""; };
-  }, []);
+  }, [look]);
 
   useEffect(() => {
     if (paymentPopup !== "confirming" || !checkoutSessionId) return;
@@ -614,7 +618,7 @@ export function useSettingsPage() {
 }
 
 function SettingsContent() {
-  const { meUser, tab, selectTab, returnTo, paymentPopup, checkoutSessionId, closePaymentPopup, retryPaymentConfirmation } = useSettingsPage();
+  const { meUser, tab, selectTab, returnTo, paymentPopup, checkoutSessionId, closePaymentPopup, retryPaymentConfirmation } = useSettingsPage("classic");
   const [managed, setManaged] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
 

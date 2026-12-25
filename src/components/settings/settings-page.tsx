@@ -42,7 +42,7 @@ function Connect({ free }: { free: boolean }) {
 }
 
 export default function SettingsPage() {
-  const page = useSettingsPage();
+  const page = useSettingsPage("poster");
   const { meUser: me, meFailed, loadMe, ready, tab, atCredits, selectTab, returnTo, paymentPopup } = page;
   const [support, setSupport] = useState(false);
   const view = settingsView(tab, atCredits, CREDITS_LIVE);
