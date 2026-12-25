@@ -1,7 +1,7 @@
 "use client";
 
 /** สายเทคนิค: a token for the programs that cannot sign in, and the words to paste in each. */
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Sheet } from "@/components/create/sheet";
 import { trackEvent } from "@/lib/client-telemetry";
 import { MCP_TOKEN_PLACEHOLDER } from "@/lib/mcp/creator-prompt-pack";
@@ -115,6 +115,13 @@ export function TokenList({ access }: { access: ReturnType<typeof useMcpAccess> 
   const [asked, setAsked] = useState<{ row: TokenRow; opener: HTMLElement } | null>(null);
   const [error, setError] = useState("");
   const { tokens, loading, failed, revoking } = access;
+  // Its row is gone, and the button with it: once the sheet is closed the title of the list takes the focus.
+  const taken = useRef(false);
+  useEffect(() => {
+    if (asked || !taken.current) return;
+    taken.current = false;
+    head.current?.focus({ preventScroll: true });
+  }, [asked]);
   const nameOf = (row: TokenRow) => row.name || "ไม่ได้ตั้งชื่อ";
   return (
     <section className="cx-tokens pk-pp" aria-labelledby="cx-tokens">
@@ -150,10 +157,9 @@ export function TokenList({ access }: { access: ReturnType<typeof useMcpAccess> 
             onClick={async () => {
               const result = await access.revoke(asked.row.id);
               if ("error" in result) return setError(result.error);
+              taken.current = true;
               setAsked(null);
               say("ยกเลิกโทเค็นแล้ว", true);
-              // Its row is gone, and the button with it.
-              requestAnimationFrame(() => head.current?.focus({ preventScroll: true }));
             }}
           >
             {revoking !== null ? "กำลังยกเลิก" : "ยกเลิกโทเค็น"}

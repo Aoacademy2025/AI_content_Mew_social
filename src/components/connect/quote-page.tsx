@@ -85,7 +85,7 @@ export default function QuotePage({ quote: initial, input, execution }: { quote:
             <h2 id="cx-total"><span>{quote.incremental ? "จ่ายเพิ่มไม่เกิน" : "รวมไม่เกิน"}</span> <b>{total} เครดิต</b></h2>
             <dl>
               <Row label={<>ภาพ AI สูงสุด {quote.imageCountCeiling} ภาพ{!quote.trialImageAllowance && <> <span className="cx-ph">ภาพละ {quote.pricing.perImageCredits} เครดิต</span></>}</>}>{quote.imageCreditCeiling} เครดิต</Row>
-              {quote.trialImageAllowance && <Row label="ภาพ AI ใช้สิทธิ์ลองฟรี">เหลือ {quote.trialImageAllowance.remaining} จาก {quote.trialImageAllowance.limit} ภาพ</Row>}
+              {quote.trialImageAllowance && <Row label="ภาพ AI ลองฟรี">เหลือ {quote.trialImageAllowance.remaining} จาก {quote.trialImageAllowance.limit} ภาพ</Row>}
               <Row label="นาทีในแผนของคุณ">{quote.includedRenderMinutes} นาที</Row>
               <Row label={<>นาทีเกินแผน {quote.renderMinutesCeiling - quote.includedRenderMinutes} นาที <span className="cx-ph">นาทีละ {quote.pricing.minuteCreditRate} เครดิต</span></>}>{quote.renderCreditCeiling} เครดิต</Row>
             </dl>

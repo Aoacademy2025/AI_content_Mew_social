@@ -1,7 +1,7 @@
 "use client";
 
 /** The tokens of the person, what a free account may still order, and which keys are missing. Both looks of the page use it. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { computeKeyStatus, planKeySetupChecklist } from "@/lib/key-tiers";
 
 export type TokenRow = { id: string; name: string | null; lastUsedAt: string | null; createdAt: string; expiresAt: string | null };
@@ -24,6 +24,8 @@ export function useMcpAccess(allowed: boolean, wanted: () => boolean = () => tru
   /** The list did not come: then it is not known that there are no tokens. */
   const [failed, setFailed] = useState(false);
   const [creating, setCreating] = useState(false);
+  // `creating` is only known to the next drawing: two presses in one moment would make two tokens.
+  const making = useRef<ReturnType<typeof make> | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [managed, setManaged] = useState(false);
   const [managedStock, setManagedStock] = useState(false);
@@ -58,7 +60,11 @@ export function useMcpAccess(allowed: boolean, wanted: () => boolean = () => tru
   }, []);
 
   /** The token is in this answer and nowhere else: the server keeps only its hash. */
-  async function create(name: string): Promise<{ token: string } | { error: string }> {
+  function create(name: string) {
+    return making.current ??= make(name).finally(() => { making.current = null; });
+  }
+
+  async function make(name: string): Promise<{ token: string } | { error: string }> {
     setCreating(true);
     try {
       const res = await fetch("/api/mcp-tokens", {
