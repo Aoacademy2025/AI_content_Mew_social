@@ -570,6 +570,8 @@ check("loaded again while the file is made: it comes once, and not again on the 
   const { page, clip, given, close } = await opened();
   await press(page, GET_FILE);
   const job = await newJob(clip, "export");
+  // The job is there a moment before the page has heard of it.
+  await page.waitForFunction((id) => JSON.stringify(localStorage).includes(id), {}, job.id);
   await page.reload();
   await fileState(page, "making");
   const { videoUrl } = await server.finish(job.id);
