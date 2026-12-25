@@ -22,7 +22,7 @@ import type {
   FirstPicture,
 } from "./clip-session-types";
 import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
-import { SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
+import { PICTURES_DRAFT_RESTORE_COPY, SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
 import { enforceV2ExportCardLineBudget, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
 import { usePostPhaseEditor, type PostPhaseEditor, type WindowEdit } from "./usePostPhaseEditor";
@@ -633,7 +633,10 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     agentChanges: pendingEdit && !pendingEdit.draft.webOnly ? pendingEdit.draft.agentChanges ?? null : null,
 
     subtitleNote: ready ? subtitleNoteOf(job.output) : null,
-    restore: ready && restorableSubtitleDraft ? { ...SUBTITLE_DRAFT_RESTORE_COPY, restore: actions.restore, discard: actions.discard } : null,
+    restore: ready && restorableSubtitleDraft ? {
+      ...(restorableSubtitleDraft.unsavedPictures ? PICTURES_DRAFT_RESTORE_COPY : SUBTITLE_DRAFT_RESTORE_COPY),
+      restore: actions.restore, discard: actions.discard,
+    } : null,
     expiringGrant,
 
     rights: {

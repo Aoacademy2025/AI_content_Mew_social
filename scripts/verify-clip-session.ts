@@ -1558,7 +1558,7 @@ const CLIP_PAGE: ClipPageCheck[] = [
       await clip.reload();
       await clip.wait(4_000);
       // The words are in this browser and are offered.
-      assert.deepEqual(await clip.on((s) => [s.captions[1]!.text, Boolean(s.restore)]), [SECOND, true]);
+      assert.deepEqual(await clip.on((s) => [s.captions[1]!.text, s.restore?.title]), [SECOND, "พบการแก้ไขซับที่ยังไม่ได้ส่งออก"]);
       await clip.on((s, server) => { server.failSaves = false; s.restore!.restore(); });
       await clip.wait(3_000);
       assert.deepEqual(await clip.on((s) => [s.captions[1]!.text, s.restore, s.save]), ["พักน้ำสักครู่", null, "saved"]);
@@ -1731,6 +1731,8 @@ const CLIP_PAGE: ClipPageCheck[] = [
       // The newer one stands, and the one chosen here is offered.
       const now = await clip.sees();
       assert.deepEqual([now.pictures, now.offered, now.save, (await clip.stored())!.pictures], [["one.mp4", "theirs.mp4"], true, "unsaved", { 1: "theirs.mp4" }]);
+      // It holds a picture, so it does not speak of subtitles.
+      assert.deepEqual(await clip.on((s) => [s.restore!.title, s.restore!.description, s.restore!.restoreLabel]), ["มีการแก้ที่ยังไม่ได้บันทึกค้างอยู่ในเครื่องนี้", "", "กู้คืนการแก้ไข"]);
       await clip.on((s) => s.restore!.restore());
       await clip.wait(3_000);
       const then = await clip.sees();
