@@ -382,6 +382,16 @@ async function loadAccountVideoDefaults(): Promise<AccountVideoDefaults> {
   };
 }
 
+/**
+ * The draft of a project as the server gives it. One without a name of its own (an AI agent's) has that of the project:
+ * else "New Project" stands on the page, and the next save writes it over the real one.
+ */
+function draftOfProject({ draft, title }: Record<string, unknown>): unknown {
+  const known = draft ?? {};
+  if (typeof title !== "string" || typeof known !== "object" || Array.isArray(known)) return known;
+  return typeof (known as V2Draft).projectTitle === "string" ? known : { ...known, projectTitle: title };
+}
+
 function autosaveCandidateFromProject(
   projectId: string,
   project: Record<string, unknown>,
@@ -389,12 +399,9 @@ function autosaveCandidateFromProject(
   if (project.id !== projectId) return null;
   const revision = typeof project.draftRevision === "number" ? project.draftRevision : null;
   if (revision === null) return null;
-  const rawDraft = project.draft === undefined || project.draft === null
-    ? typeof project.title === "string" ? { projectTitle: project.title } : {}
-    : project.draft;
   const recoveryCandidate = createRecoveryCandidate({
     projectId,
-    draft: rawDraft,
+    draft: draftOfProject(project),
     revision,
     updatedAt: typeof project.updatedAt === "string" ? project.updatedAt : null,
     trusted: true,
@@ -1536,12 +1543,8 @@ export function useV2Project({ projectId: givenProjectId }: { projectId?: string
   ): RecoveryCandidate | null {
     if (project.id !== expectedProjectId) return null;
     const revision = typeof project.draftRevision === "number" ? project.draftRevision : null;
-    const draft = project.draft === undefined || project.draft === null
-      ? typeof project.title === "string" ? { projectTitle: project.title } : {}
-      : project.draft && typeof project.draft === "object" && !Array.isArray(project.draft)
-        ? project.draft
-        : null;
-    if (!draft) return null;
+    const draft = draftOfProject(project);
+    if (!draft || typeof draft !== "object" || Array.isArray(draft)) return null;
     return createRecoveryCandidate({
       projectId: expectedProjectId,
       draft,

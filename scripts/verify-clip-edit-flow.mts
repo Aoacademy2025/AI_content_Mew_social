@@ -512,6 +512,40 @@ check("look, headline, logo, music and name: in the clip at once, saved, in a se
   await close();
 });
 
+check("a clip an AI agent made has the name of its project on both pages: opening writes nothing, and the name stays after a change", async () => {
+  const REAL = "แมวขี้เกียจ";
+  // As `chain-export.ts` leaves it: the draft of an agent holds no name.
+  const clip = await studio.clip({ ...CLIP, draft: { createdVia: "mcp" } });
+  const nameOn = (page: Page) => page.$eval(".cl-name input", (field) => (field as HTMLInputElement).value);
+  const opened = await visit(clip);
+  const { page } = opened;
+  const patches = () => opened.requests.filter(({ method, path }) => method === "PATCH" && path === `/api/editor-projects/${clip.id}`);
+  assert.equal((await shown(page)).name, REAL);
+  await goTo(page, `/clip/${clip.id}`);
+  await page.waitForSelector("[data-clip-page=finished][data-clip-state=ready]", { timeout });
+  await land(page);
+  assert.equal(await nameOn(page), REAL);
+  await goTo(page, `/clip/${clip.id}/edit`);
+  await ready(page);
+  // Longer than the page waits before it saves a change.
+  await new Promise((settle) => setTimeout(settle, 3_000));
+  assert.deepEqual(patches().filter(({ body }) => (body as { draft?: unknown } | null)?.draft), [], "nobody changed anything");
+  assert.equal((await clip.row()).draftRevision, 1);
+
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+  await saved(page);
+  const after = await clip.row();
+  assert.ok(after.draftRevision > 1, "the headline is saved");
+  assert.equal(after.title, REAL);
+  assert.equal((JSON.parse(after.draftJson!) as { projectTitle?: string }).projectTitle, REAL);
+  await opened.close();
+
+  // A name of the draft's own wins, as before.
+  const named = await studio.clip({ ...CLIP, draft: { createdVia: "mcp", projectTitle: "ชื่อที่พิมพ์เอง" } });
+  assert.equal((await elsewhere(named, shown)).name, "ชื่อที่พิมพ์เอง");
+});
+
 check("a headline that is emptied and written again comes back with one press", async () => {
   const clip = await studio.clip({ ...CLIP, draft: { headlineHook: { enabled: true, headline: "แมวขี้เกียจที่สุด", durationMs: 4_000 } } });
   const { page, close } = await visit(clip);
