@@ -267,6 +267,8 @@
     "verify:clip-session": "tsx scripts/verify-clip-session.ts",
     "verify:asked-files": "tsx scripts/verify-asked-files.ts",
     "verify:clip-harness": "tsx scripts/clip-browser-harness.mts",
+    "verify:clips-list": "tsx scripts/verify-clips-list.ts",
+    "verify:clips-page": "tsx scripts/verify-clips-page-browser.mts",
     "verify:subtitle-draft-recovery": "tsx scripts/verify-subtitle-draft-recovery.ts",
     "verify:editor-background-music": "tsx scripts/verify-editor-background-music.ts",
     "verify:editor-script-loop": "tsx scripts/verify-editor-script-loop.tsx",
