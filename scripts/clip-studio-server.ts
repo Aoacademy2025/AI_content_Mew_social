@@ -169,10 +169,11 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
     await runOrchestrator(id, userId, { caller: caller as never, sleep: async () => {}, refundOneClip: async () => {} } as never);
   }
   let work: Promise<void> = Promise.resolve();
-  /** Somebody asked how far a job is: the worker takes the next one. One at a time, as on the server. */
-  const nudge = () => {
+  /** Somebody asked how far a job is: the worker takes the next one. One at a time, as on the server.
+   *  `whose`: the next one of this person, whoever else waits. */
+  const nudge = (whose?: string) => {
     work = work.then(async () => {
-      const job = await prisma.videoJob.findFirst({ where: { status: "queued", userId: { notIn: [...resting] } }, orderBy: { createdAt: "asc" } });
+      const job = await prisma.videoJob.findFirst({ where: { status: "queued", userId: whose ?? { notIn: [...resting] } }, orderBy: { createdAt: "asc" } });
       if (!job) return;
       await prisma.videoJob.update({ where: { id: job.id }, data: { status: "processing", startedAt: new Date() } });
       await runJob(job.id, job.userId, job.projectId!);
@@ -356,7 +357,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       /** The same, and `then` has happened too before the page hears that the job is done. */
       goAnd: (then: () => Promise<void>) => {
         resting.delete(userId);
-        nudge();
+        nudge(userId);
         afterwards = work.then(then);
         return afterwards;
       },

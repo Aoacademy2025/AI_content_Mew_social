@@ -882,7 +882,9 @@ check("an AI picture that comes while others cannot be put in: it lands all the 
   await close();
 });
 
-check("an AI picture waits while an agent puts a paid one into another row: both are there, saved, and in the next file", async () => {
+// When the agent writes first, the worker leaves the clip alone: the picture that was sent goes on waiting (row 3).
+for (const [order, waiting] of [["after the others went in", [1, 4]], ["before the others went in", [1, 3, 4]]] as const) {
+check(`an AI picture waits, and an agent puts a paid one into another row ${order}: all are there, saved, and in the next file`, async () => {
   const clip = await studio.clip(CLIP);
   const gate = Promise.withResolvers<void>();
   let net = true, taken = false;
@@ -910,21 +912,27 @@ check("an AI picture waits while an agent puts a paid one into another row: both
   await waitsForItsTurn(page);
   const { src, imageJobId } = (await clip.answer({ method: "POST", path: "/api/videos/broll-window/generate", query: "",
     body: { requestId: crypto.randomUUID(), videoJobId: clip.root.id, sceneIndex: 4, durationSec: 3 } }) as { body: { src: string; imageJobId: string } }).body;
-  await clip.goAnd(() => clip.agent((draft) => {
+  const write = () => clip.agent((draft) => {
     draft.windowEdits = [...draft.windowEdits, { index: 4, src, imageJobId, clipDuration: 3, replacementKind: "ai" }];
-  }));
+  });
+  if (waiting.length === 2) await clip.goAnd(write);
+  else {
+    await write();
+    clip.go();
+  }
   net = true;
   await isIn(page, 1, first[1]!);
   await saved(page);
   const now = [await pictureOf(page, 1), await pictureOf(page, 3), await pictureOf(page, 4)];
   assert.equal(now[2], src, "the agent's picture is on the page");
-  assert.deepEqual((await clip.draft())!.windowEdits.map(({ index }) => index).sort(), [1, 4]);
+  assert.deepEqual((await clip.draft())!.windowEdits.map(({ index }) => index).sort(), [...waiting]);
   await download(page);
   await fileState(page, "started");
   const { pictures: filed } = await inTheFile(clip);
   assert.deepEqual([filed[1], filed[3], filed[4], clip.paid.length], [...now, 2]);
   await close();
 });
+}
 
 check("the page is left before an AI picture has its turn: the order stays, and brings the same picture later", async () => {
   const { clip, orders, first, arrive, page, close } = await orderedAndHeld();
