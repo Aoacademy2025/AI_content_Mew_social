@@ -120,6 +120,10 @@ check("search: finds, opens with a press and with Enter, says when there is noth
   await page.type(field, "avatar");
   assert.ok((await found()).includes("เสียงพากย์ AI & พิธีกร AI (Avatar)"));
   await shoot(page, "guide-search");
+  assert.deepEqual(await page.$$eval(".gd-found a", (all) => all.filter((one) => {
+    const box = one.getBoundingClientRect();
+    return ![.1, .3, .5, .7, .9].every((part) => one.contains(document.elementFromPoint(box.left + box.width * part, box.top + box.height / 2)));
+  }).map((one) => one.textContent)), [], "nothing lies over the results");
   await page.keyboard.press("Escape");
   assert.equal(await page.$(".gd-found:not([hidden])"), null, "closed");
   assert.equal(await page.$eval(field, (node) => node === document.activeElement), true, "the focus stays in the field");
