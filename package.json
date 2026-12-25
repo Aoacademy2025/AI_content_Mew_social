@@ -259,6 +259,7 @@
     "verify:clip-tools-browser": "tsx scripts/verify-clip-tools-browser.mts",
     "verify:clip-timing-browser": "tsx scripts/verify-clip-timing-browser.mts",
     "verify:clip-flow": "node --conditions=react-server --import tsx scripts/verify-clip-flow.mts",
+    "verify:clip-edit-flow": "node --conditions=react-server --import tsx scripts/verify-clip-edit-flow.mts",
     "verify:web-subtitle-server-save": "node --conditions=react-server --import tsx scripts/verify-web-subtitle-server-save.ts",
     "verify:web-picture-save": "node --conditions=react-server --import tsx scripts/verify-web-picture-save.ts",
     "verify:export-reuse": "node --conditions=react-server --import tsx scripts/verify-export-reuse.ts",

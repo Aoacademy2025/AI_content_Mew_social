@@ -670,6 +670,9 @@ jobs:
       - name: Verify the edit page in a real browser
         run: npm run verify:clip-edit-browser
 
+      - name: Verify the edit page on the real routes, from the first word to the file
+        run: npm run verify:clip-edit-flow
+
       - name: Verify changing a picture in a real browser
         run: npm run verify:clip-picture-browser
 
