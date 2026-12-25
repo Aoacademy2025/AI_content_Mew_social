@@ -85,4 +85,5 @@ assert.equal(fit("Pro", 7), 1);
 assert.ok(fit("Pro ครีเอเตอร์มืออาชีพ", 7) < 0.5);
 assert.equal(fit("ผู้", 1), 1, "marks above and below take no room");
 assert.equal(baht(12990), "฿12,990");
+assert.equal(baht(479.2), "฿479.20");
 console.log(`verify-pricing-page-actions: OK (${seen} accounts)`);

@@ -47,4 +47,5 @@ export const planDetails = (plan: PlanKey, tier: TierData): string[] =>
 
 /** Letters get smaller when there are more of them than the seat was drawn for. */
 export const fit = (text: string, letters: number) => Math.min(1, letters / Math.max(1, text.replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E,.]/g, "").length));
-export const baht = (amount: number) => `฿${amount.toLocaleString("en-US")}`;
+/** Satang only where there are some. */
+export const baht = (amount: number) => `฿${amount.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;

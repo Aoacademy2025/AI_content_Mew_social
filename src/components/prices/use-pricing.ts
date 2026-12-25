@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import type { GrantExpiryBannerData } from "@/components/billing/grant-expiry-banner";
 import { trackEvent } from "@/lib/client-telemetry";
 import { customerApiErrorMessage } from "@/lib/customer-api-error";
+import { resolveTrialPreservation } from "@/lib/preserve-trial";
 import { computeDisplayPrice, foundingMemberUpgradeEligible, getDefaultPricingSelection } from "@/lib/pricing-display";
 import {
   cancelBannerOffered,
@@ -58,7 +59,10 @@ const NO_CONNECTION = "เชื่อมต่อระบบชำระเง
 const NOT_OFFERED = { PRO: false, BUSINESS: false };
 const NO_RETURN: CancelReturnParams = {};
 
-/** `toasts`: the old look says a problem in a message at the edge of the screen, the new one where the button is. */
+/**
+ * `poster`: the new look. The old one says a problem in a message at the edge of the screen, the new one where the button
+ * is, and the old one still offers the founding change to a member, which the server refuses.
+ */
 export function usePricing({
   initialPlans: planConfig,
   initialFounding: founding,
@@ -72,7 +76,7 @@ export function usePricing({
   monthlyPromptpayOffered = NOT_OFFERED,
   promptpayMonthlyEnabledFlag = false,
   cancelReturn = NO_RETURN,
-}: PricingProps, { toasts }: { toasts: boolean }) {
+}: PricingProps, { poster }: { poster: boolean }) {
   const [loading, setLoading] = useState<PaidTier | null>(null);
   // Base default (no known subscription state yet) — #300, flag-gated.
   const [period, setPeriod] = useState<Period>(
@@ -113,6 +117,10 @@ export function usePricing({
   const [problem, setProblem] = useState<string | null>(null);
   /** The payment page is on its way. */
   const [leaving, setLeaving] = useState(false);
+  /** The request for the payment page that is on its way. */
+  const trip = useRef<AbortController | null>(null);
+  /** Two presses can come before the page has drawn the first one. */
+  const sent = useRef(false);
 
   const ctx = { promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag, monthlyOffered: monthlyPromptpayOffered };
   const cancelBanner = paymentResult === "cancelled"
@@ -188,6 +196,12 @@ export function usePricing({
     window.addEventListener("pageshow", back);
     return () => window.removeEventListener("pageshow", back);
   }, []);
+  // The payment page did not open: the buttons work again.
+  useEffect(() => {
+    if (!leaving) return;
+    const patience = setTimeout(() => setLeaving(false), 10_000);
+    return () => clearTimeout(patience);
+  }, [leaving]);
 
   const currentPlan = me?.plan ?? null;
   const daysLeft = me?.trialEndsAt ? Math.max(0, Math.ceil((new Date(me.trialEndsAt).getTime() - Date.now()) / 86400000)) : 0;
@@ -233,25 +247,50 @@ export function usePricing({
     period,
     method: plan === "FREE" ? "card" : methodFor(plan, chosen),
     annualMethod: (period === "annual" ? chosen : undefined) ?? method,
-    foundingOffered: !!founding?.active && !appliedCoupon,
+    // One seat for each person: a member does not get a second one.
+    foundingOffered: !!founding?.active && !appliedCoupon && !(poster && foundingMember),
     preserveTrialOnConvert,
     unpaidGrant: expiringGrant?.canConvertCardImmediately === true,
   });
 
+  /** Whether the trial days that are left survive this way to pay: the rule of checkout, and false without a trial. */
+  const keepsTrial = (way: PaymentMethod) => onTrial && resolveTrialPreservation({
+    trialEndsAt: me?.trialEndsAt ? new Date(me.trialEndsAt) : null,
+    subStatus: me?.subStatus ?? null,
+    recurring: way === "card",
+    now: new Date(),
+    enabled: preserveTrialOnConvert,
+  }).preserved;
+
+  /** One trip to the payment page at a time, whichever button starts it. */
+  function once(go: () => Promise<void>) {
+    if (sent.current || leaving) return;
+    sent.current = true;
+    void go().finally(() => { sent.current = false; });
+  }
+  /** The payment window was closed: nobody is taken to the payment page any more. */
+  function stopPaying() {
+    trip.current?.abort();
+    if (leaving) window.stop();
+    setLeaving(false);
+  }
   function say(text: string) {
-    if (toasts) toast.error(text);
+    if (!poster) toast.error(text);
     setProblem(text);
   }
   /** Asks for the payment page and goes there. */
   async function goAndPay(address: string, body: object, failed: string) {
     setProblem(null);
+    const { signal } = trip.current = new AbortController();
     try {
       const res = await fetch(address, {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await res.json();
+      if (signal.aborted) return;
       if (!res.ok) {
         say(customerApiErrorMessage(data, failed));
         return;
@@ -259,7 +298,7 @@ export function usePricing({
       setLeaving(true);
       window.location.href = data.url;
     } catch {
-      say(NO_CONNECTION);
+      if (!signal.aborted) say(NO_CONNECTION);
     }
   }
 
@@ -354,9 +393,9 @@ export function usePricing({
     appliedCoupon, setAppliedCoupon,
     me, userChecked, unknown: unknown && !userChecked, askAgain: () => { setUnknown(false); setAttempt((count) => count + 1); },
     currentPlan, daysLeft, onTrial,
-    loading, leaving, cancelBannerLoading, problem, forgetProblem: () => setProblem(null),
+    loading, leaving, cancelBannerLoading, busy: loading !== null || cancelBannerLoading || leaving, once, stopPaying, problem, forgetProblem: () => setProblem(null),
     cancelBanner, annualFallback,
-    monthlyPriceOf, displayFor, methodFor, actionFor,
+    monthlyPriceOf, displayFor, methodFor, actionFor, keepsTrial,
     handleUpgrade, handleFoundingAnnual, handleCancelBannerCheckout, handleMonthlyFallbackCheckout,
   };
 }

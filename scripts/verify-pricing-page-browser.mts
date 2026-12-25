@@ -45,12 +45,14 @@ type Body = Record<string, unknown>;
 const person = { id: "person-1", role: "USER", name: "Fixture", minuteQuota: true, newLookAvailable: true };
 const accounts = {
   trial: { ...person, plan: "PRO", effectivePlan: "PRO", trialStartedAt: inDays(-1), trialEndsAt: inDays(5.5), minutesUsed: 0, minutesLimit: 15 },
+  lastDay: { ...person, plan: "PRO", effectivePlan: "PRO", trialStartedAt: inDays(-6), trialEndsAt: inDays(1.2), minutesUsed: 0, minutesLimit: 15 },
   ended: { ...person, plan: "FREE", effectivePlan: "FREE", trialStartedAt: inDays(-20), trialEndsAt: null, minutesUsed: 1, minutesLimit: 5 },
   used: { ...person, plan: "FREE", effectivePlan: "FREE", trialStartedAt: inDays(-20), trialEndsAt: null, minutesUsed: 5, minutesLimit: 5 },
   pro: { ...person, plan: "PRO", effectivePlan: "PRO", subStatus: "active", billingPeriod: "monthly", hasStripeSubscription: true, minutesUsed: 31, minutesLimit: 80 },
   year: { ...person, plan: "PRO", effectivePlan: "PRO", subStatus: "active", billingPeriod: "annual", hasStripeSubscription: true, minutesUsed: 31, minutesLimit: 80 },
   pastDue: { ...person, plan: "PRO", effectivePlan: "PRO", subStatus: "past_due", billingPeriod: "monthly", hasStripeSubscription: true, minutesUsed: 80, minutesLimit: 80 },
   cash: { ...person, plan: "BUSINESS", effectivePlan: "BUSINESS", planExpiresAt: inDays(6), minutesUsed: 40, minutesLimit: 150 },
+  cashPro: { ...person, plan: "PRO", effectivePlan: "PRO", planExpiresAt: inDays(6), minutesUsed: 40, minutesLimit: 80 },
 } satisfies Record<string, Body>;
 type Account = keyof typeof accounts | "nobody" | "silent";
 
@@ -71,11 +73,13 @@ type Asked = { address: string; body: unknown };
 type World = {
   me: Account; look: "poster" | "classic"; size: readonly [number, number]; more?: Partial<PricingProps>;
   /** What the payment and coupon routes answer. */
-  answer?: (address: string, body: Body) => { status?: number; body: Body } | "cut";
+  answer?: (address: string, body: Body) => { status?: number; body: Body; after?: number } | "cut";
   credits?: boolean; still?: boolean; hash?: string;
 };
 type Visit = { page: Page; asked: Asked[]; left: () => string | null; world: World };
 const PAY = "http://pay.test/next";
+/** A payment page that never opens. */
+const NOWHERE = "http://pay.test/nowhere";
 
 const htmlOf = new Map<string, string>();
 let blank: Page;
@@ -124,6 +128,7 @@ async function visit(browser: Browser, world: World): Promise<Visit & { end: () 
     const { pathname, hostname, href } = new URL(request.url());
     const json = (body: unknown, status = 200) => void request.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (hostname.endsWith("googleapis.com") || hostname.endsWith("gstatic.com")) return void request.continue();
+    if (href === NOWHERE) return void request.respond({ status: 204 });
     if (hostname === "pay.test") { left = href; return void request.respond({ contentType: "text/html", body: "<title>pay</title>" }); }
     if (pathname === "/app.js") return void request.respond({ contentType: "text/javascript", body: appJs });
     if (pathname === "/app.css") return void request.respond({ contentType: "text/css", body: appCss });
@@ -138,7 +143,9 @@ async function visit(browser: Browser, world: World): Promise<Visit & { end: () 
       const body = JSON.parse(request.postData() ?? "null") as Body;
       asked.push({ address: request.method() + " " + pathname, body });
       const answer = world.answer?.(pathname, body) ?? { body: { url: PAY } };
-      return answer === "cut" ? void request.abort() : json(answer.body, answer.status);
+      if (answer === "cut") return void request.abort();
+      // The page may have given up on it meanwhile.
+      return void setTimeout(() => void request.respond({ status: answer.status ?? 200, contentType: "application/json", body: JSON.stringify(answer.body) }).catch(() => {}), answer.after ?? 0);
     }
     if (pathname === "/api/updates") return json({ currentVersion: "v1", unreadCount: 0, unreadStyleDropCount: 0, attentionUpdate: null });
     if (pathname === "/api/convert/first-clip") return json({ show: false });
@@ -183,7 +190,7 @@ const checks: [name: string, run: (browser: Browser) => Promise<void>][] = [];
 /** What every state must keep, in every window. */
 async function looksRight({ page, world }: Visit, name: string) {
   const at = name + " at " + world.size.join("x");
-  const campaign = world.more?.initialFounding !== over && !(world.more?.initialFounding && world.more.initialFounding.remaining === 0);
+  const campaign = !world.more?.foundingMember && world.more?.initialFounding !== over && !(world.more?.initialFounding && world.more.initialFounding.remaining === 0);
   const seen = await page.evaluate(() => {
     const root = document.querySelector(".pr")!;
     const view = document.querySelector(".pr-view")!;
@@ -215,7 +222,8 @@ async function looksRight({ page, world }: Visit, name: string) {
       small, targets, seats, hidden, free: kinds.filter((kind) => kind === "free").length, all: kinds.length,
       wide: document.documentElement.scrollWidth > innerWidth || view.scrollWidth > view.clientWidth + 1,
       cut: [...root.querySelectorAll(".pr-get, .pr-pick, .pr-note, .pr-rest")].filter((node) => node.scrollWidth > node.clientWidth + 8).map((node) => node.className),
-      sunny: !!root.querySelector(".cn-sunny, .cn-save, .pr-sun, .cn-left, .pr-star"),
+      sunny: !!root.querySelector(".cn-sunny, .pr-sun, .cn-left, .pr-star"),
+      tickets: [...root.querySelectorAll(".cn-save")].map((node) => node.closest(".pr-seat")?.id),
       turquoise: [...root.querySelectorAll(".pk-go")].filter(shown).length,
       sums: root.querySelector(".pr-pay") ? [] : [...root.textContent!.matchAll(/฿[\d,]+/g)].map(([sum]) => sum),
       words: root.textContent!,
@@ -231,11 +239,13 @@ async function looksRight({ page, world }: Visit, name: string) {
   assert.equal(seen.hidden, 0, "nobody sits behind the words, " + at);
   assert.ok(seen.turquoise <= 1, "one main button, " + at);
   assert.equal(seen.sunny, campaign, "yellow only while the founding price runs, " + at);
+  // A member keeps the founding price on a bigger plan, and only there.
+  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : campaign ? ["plan-pro", "plan-business"] : world.more?.foundingMember ? ["plan-business"] : [], "the founding price where it holds, " + at);
   if (campaign) {
     const { remaining, total } = world.more?.initialFounding ?? props.initialFounding;
     assert.deepEqual([seen.free, seen.all], [remaining, total], "every seat can be counted, " + at);
   } else {
-    assert.doesNotMatch(seen.words, /ผู้ก่อตั้ง|ที่นั่ง|คนแรก|ครึ่งราคา/u, "no word of the campaign, " + at);
+    assert.doesNotMatch(seen.words, world.more?.foundingMember ? /ผู้ก่อตั้ง|ที่นั่ง|คนแรก/u : /ผู้ก่อตั้ง|ที่นั่ง|คนแรก|ครึ่งราคา/u, "no word of the campaign, " + at);
   }
   const years = [599, 990].flatMap((month) => [month * 10, month * 5]).map((sum) => "฿" + sum.toLocaleString("en-US"));
   assert.deepEqual(seen.sums.filter((sum) => years.includes(sum)), [], "no sum for a year on the page, " + at);
@@ -258,6 +268,9 @@ async function shoot({ page, world }: Visit, name: string) {
 const states: Record<string, Pick<World, "me" | "more" | "credits"> & { then?: (page: Page) => Promise<unknown>; words?: string[]; sizes?: (typeof DESKTOP | typeof PHONE | typeof SMALL | typeof LAPTOP | typeof TABLET)[] }> = {
   "pricing": { me: "trial", words: ["เหลือ 72 จาก 100 ที่นั่ง", "ลด 50% สำหรับ 100 คนแรก", "เหลือ 15 นาที", "ลดครึ่งราคา"], sizes: [DESKTOP, PHONE, SMALL, LAPTOP, TABLET] },
   "pricing-month": { me: "trial", then: (page) => page.click(".pr-tog input[value=monthly]"), words: ["฿599", "฿990", "จ่ายเดือนละครั้ง"] },
+  "pricing-last-day": { me: "lastDay", words: ["ทดลองเหลือไม่ถึง 2 วัน", "จ่ายด้วย PromptPay วันที่เหลือไม่หาย", "จ่ายด้วยบัตรเริ่มรอบใหม่ทันที"] },
+  "pricing-member": { me: "cashPro", more: { foundingMember: true }, words: ["฿499", "ลดครึ่งราคา"] },
+  "pricing-member-monthly": { me: "pro", more: { foundingMember: true }, words: ["฿499"] },
   "pricing-ended": { me: "ended", words: ["ทดลองครบ 7 วันแล้ว", "5 นาที"], sizes: [DESKTOP, PHONE, SMALL] },
   "pricing-used": { me: "used", words: ["ใช้ครบ 5 นาทีแล้ว"] },
   "pricing-pro": { me: "pro", words: ["แผนของคุณตอนนี้", "จ่ายเดือนละ ฿599", "เปลี่ยนเป็นรายปี", "จัดการแผนและเครดิต"] },
@@ -340,7 +353,8 @@ const variants: Record<string, Partial<PricingProps>> = {
   "a member of the campaign": { foundingMember: true, initialFounding: over, ...byMonth },
 };
 let sold = 0;
-for (const me of Object.keys(accounts) as (keyof typeof accounts)[]) for (const [name, more] of Object.entries(variants)) {
+// The last day of a trial buys as every day of it.
+for (const me of (Object.keys(accounts) as (keyof typeof accounts)[]).filter((key) => key !== "lastDay")) for (const [name, more] of Object.entries(variants)) {
   checks.push([`requests of ${me}, ${name}`, async (browser) => {
     const inLook = async (look: "classic" | "poster") => {
       const seen = await visit(browser, { me, look, more, size: DESKTOP, answer: refused });
@@ -476,6 +490,88 @@ checks.push(["paying cannot begin", async (browser) => {
   await seen.page.click("[data-way=card]");
   for (let i = 0; i < 400 && paying(seen.asked).length < 2; i += 1) await new Promise((done) => setTimeout(done, 10));
   assert.equal(paying(seen.asked).length, 2, "it can be tried again");
+  await seen.end();
+}]);
+
+checks.push(["the last day of the trial", async (browser) => {
+  // A card is charged at once then: the window promises the days only for PromptPay.
+  const seen = await visit(browser, { me: "lastDay", look: "poster", size: PHONE });
+  const words = () => seen.page.$eval("[data-testid=pay-dialog]", (node) => node.textContent!);
+  await seen.page.click("#plan-pro .pr-go");
+  await seen.page.waitForSelector("[data-testid=pay-dialog]");
+  assert.match(await words(), /จ่ายด้วย PromptPay วันที่เหลือไม่หาย จ่ายด้วยบัตรเริ่มรอบใหม่ทันที/u);
+  assert.doesNotMatch(await words(), /ไม่เสียวันทดลอง/u);
+  await shoot(seen, "pricing-pay-last-day");
+  await seen.page.click(".cr-sh-close");
+  await seen.page.click(".pr-tog input[value=monthly]");
+  await seen.page.click("#plan-pro .pr-go");
+  await seen.page.waitForSelector("[data-testid=pay-dialog]");
+  assert.match(await words(), /ทดลองเหลือไม่ถึง 2 วัน จ่ายด้วยบัตรเริ่มรอบใหม่ทันที/u);
+  assert.doesNotMatch(await words(), /ไม่หาย|ไม่เสียวันทดลอง/u, "a month is sold by card only");
+  await seen.end();
+}]);
+
+checks.push(["a member while the campaign runs", async (browser) => {
+  const seen = await visit(browser, { me: "pro", look: "poster", size: DESKTOP, more: { foundingMember: true } });
+  // The server gives a member no second seat, so the change to the founding year is not offered.
+  assert.equal(await seen.page.$("button.pr-go"), null);
+  assert.doesNotMatch(await seen.page.$eval("#plan-pro", (node) => node.textContent!), /เปลี่ยนเป็นรายปี/u);
+  await seen.end();
+}]);
+
+checks.push(["closing the window stops the trip", async (browser) => {
+  const seen = await visit(browser, { me: "trial", look: "poster", size: PHONE, answer: () => ({ body: { url: PAY }, after: 700 }) });
+  await seen.page.click("#plan-pro .pr-go");
+  await seen.page.waitForSelector("[data-way=card]");
+  await seen.page.click("[data-way=card]");
+  await until(seen.page, "กำลังเปิดหน้าจ่ายเงิน", ".pr-pay [role=status]");
+  await seen.page.click(".cr-sh-close");
+  await new Promise((done) => setTimeout(done, 1400));
+  assert.equal(seen.left(), null, "nobody is taken away after closing");
+  assert.equal(await seen.page.$eval(".pr-say[role=alert]", (node) => node.textContent), "");
+  await seen.page.click("#plan-pro .pr-go");
+  await seen.page.waitForSelector("[data-way=card]");
+  await seen.page.click("[data-way=card]");
+  for (let i = 0; i < 400 && !seen.left(); i += 1) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(seen.left(), PAY, "and it can be tried again");
+  await seen.end();
+}]);
+
+checks.push(["the payment page does not open", async (browser) => {
+  const seen = await visit(browser, { me: "trial", look: "poster", size: PHONE, answer: () => ({ body: { url: NOWHERE } }) });
+  const works = (selector: string) => seen.page.waitForFunction((find: string) => { const node = document.querySelector<HTMLButtonElement>(find); return !!node && !node.disabled && node.getAttribute("aria-disabled") !== "true"; }, { timeout: 15_000 }, selector);
+  await seen.page.click("#plan-pro .pr-go");
+  await seen.page.waitForSelector("[data-way=card]");
+  await seen.page.click("[data-way=card]");
+  await until(seen.page, "กำลังเปิดหน้าจ่ายเงิน", ".pr-pay [role=status]");
+  await works("[data-way=card]");
+  await seen.page.click("[data-way=card]");
+  await until(seen.page, "กำลังเปิดหน้าจ่ายเงิน", ".pr-pay [role=status]");
+  await seen.page.click(".cr-sh-close");
+  await works("#plan-pro .pr-go");
+  await seen.end();
+}]);
+
+checks.push(["one trip at a time", async (browser) => {
+  const seen = await visit(browser, { me: "ended", look: "poster", size: DESKTOP, answer: () => ({ body: { url: PAY }, after: 400 }), more: { paymentResult: "cancelled", cancelReturn: { plan: "PRO", period: "annual", method: "card" } } });
+  await seen.page.evaluate(() => { for (const button of document.querySelectorAll<HTMLElement>(".pr-note button")) { button.click(); button.click(); } });
+  await until(seen.page, "กำลังเปิดหน้าจ่ายเงิน", ".pr-say[role=status]");
+  assert.equal(await seen.page.$eval("#plan-pro .pr-go", (node) => (node as HTMLButtonElement).disabled), true);
+  for (let i = 0; i < 400 && !seen.left(); i += 1) await new Promise((done) => setTimeout(done, 10));
+  assert.equal(paying(seen.asked).length, 1);
+  await seen.end();
+}]);
+
+checks.push(["the sum to the satang", async (browser) => {
+  const seen = await visit(browser, { me: "ended", look: "poster", size: DESKTOP, answer: discount(20) });
+  await press(seen.page, "button", "มีโค้ดส่วนลด");
+  await seen.page.waitForFunction(() => document.activeElement?.tagName === "INPUT");
+  await seen.page.keyboard.type("winter");
+  await seen.page.keyboard.press("Enter");
+  await until(seen.page, "WINTER", "p");
+  await seen.page.click(".pr-tog input[value=monthly]");
+  await seen.page.click("#plan-pro .pr-go");
+  await until(seen.page, "จ่าย ฿479.20 ครั้งนี้", ".pr-sum");
   await seen.end();
 }]);
 
