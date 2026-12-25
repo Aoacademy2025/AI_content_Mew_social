@@ -25,8 +25,8 @@ const Field = ({ name, label, type = "text", error }) => (
   <div className={"cl-formFieldRow cl-formFieldRow__" + name}><div className="cl-formField">
     <div className="cl-formFieldLabelRow"><label className="cl-formFieldLabel" htmlFor={name + "-field"}>{label}</label></div>
     {type === "password"
-      ? <div className="cl-formFieldInputGroup" style={{ position: "relative" }}><input className="cl-formFieldInput" id={name + "-field"} name={name} type="password" /><button type="button" className="cl-formFieldInputShowPasswordButton" aria-label="ให้เห็นรหัสผ่าน"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="currentColor" /></svg></button></div>
-      : <input className="cl-formFieldInput" id={name + "-field"} name={name} type={type} aria-invalid={!!error} />}
+      ? <div className="cl-formFieldInputGroup" style={{ position: "relative" }}><input style={{ width: "100%" }} className="cl-formFieldInput" id={name + "-field"} name={name} type="password" /><button type="button" className="cl-formFieldInputShowPasswordButton" aria-label="ให้เห็นรหัสผ่าน"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5" fill="currentColor" /></svg></button></div>
+      : <input style={{ width: "100%" }} className="cl-formFieldInput" id={name + "-field"} name={name} type={type} aria-invalid={!!error} />}
     {error && <p className="cl-formFieldErrorText">{error}</p>}
   </div></div>
 );
@@ -185,6 +185,8 @@ const STATES: [string, Mode, Clerk, boolean?][] = [
   ["code", "register", { step: "code" }],
   ["other-ways", "login", { step: "other" }],
 ];
+/** The eye stands in the password field and takes the end of it. The field is as high as the one above it. */
+const WITH_BUTTON = "input[type=password]";
 for (const [name, mode, clerk, mail] of STATES) {
   check(`every size: ${name}`, async () => {
     const { page, close } = await visit(mode, clerk);
@@ -196,7 +198,7 @@ for (const [name, mode, clerk, mail] of STATES) {
       await shoot(page, `door-${name}-${width}`);
       const found = {
         sideways: await sidewaysScroll(page),
-        targets: await targets(page, ".cl-formFieldAction"),
+        targets: await targets(page, WITH_BUTTON),
         letters: await lettering(page),
         contrast: width === 1440 || width === 390 ? await contrast(page) : [],
         first: clerk.step || mail ? [] : await page.evaluate((button) => { const { bottom } = document.querySelector(button)!.getBoundingClientRect(); return bottom > innerHeight ? [`the main button ends at ${bottom}`] : []; }, GOOGLE),

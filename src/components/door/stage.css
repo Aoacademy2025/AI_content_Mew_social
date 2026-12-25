@@ -29,3 +29,8 @@
 :is(.dr, .gd) .pk-b2::before { background: #fff; }
 :is(.dr, .gd) .pk-b2::after { inset: -2px -2px -7px -6px; transform: none; clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
 :is(.dr, .gd) .pk-b2:hover::before { background: var(--pk-paper-shade); }
+
+/* The root glides to what has the focus or was asked for. Not for those who want it still */
+@media (prefers-reduced-motion: reduce) {
+  :root:has(:is(.dr, .gd)) { scroll-behavior: auto; }
+}

@@ -209,6 +209,5 @@
   .gd-turn a { max-width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root:has(.gd) { scroll-behavior: auto; } /* the root glides to a heading for everyone else */
   .gd *, .gd *::before, .gd *::after { transition: none !important; }
 }
