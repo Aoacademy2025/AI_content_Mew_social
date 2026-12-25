@@ -14,7 +14,7 @@ import { useClipFile } from "./use-clip-file";
 const PARTS = { FileStatus: ClipFileStatus, OfferStrip };
 
 function OpenedClip({ projectId }: { projectId: string }) {
-  const clip = useClipSession({ projectId, forClip: true });
+  const clip = useClipSession({ projectId, forClip: true, savePictures: true });
   const { windows, captions, durationMs, presenterSpans } = clip;
   const rows = useMemo(
     () => clipRows({ windows, captions, durationMs, presenterSpans }),
