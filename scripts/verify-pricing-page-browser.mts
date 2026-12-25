@@ -354,11 +354,16 @@ for (const me of Object.keys(accounts) as (keyof typeof accounts)[]) for (const 
     const [old, now] = [await inLook("classic"), await inLook("poster")];
     assert.deepEqual(now.all, old.all);
     assert.deepEqual(now.counted, old.counted, "what is counted");
+    // Both looks share the code that sends, so what is sent stands here too.
+    for (const { plan, period, way } of CHOICES) {
+      const sent = now.all[[plan, period, way].join(" ")] as Asked | null;
+      if (sent) assert.deepEqual(sent, sent.address.endsWith("/founding-annual") ? { address: "POST /api/payments/founding-annual", body: { plan } } : { address: "POST /api/payments/checkout", body: { plan, period, method: way } });
+    }
     sold += Object.values(now.all).filter(Boolean).length;
   }]);
 }
 
-const bothSend = (name: string, world: Omit<World, "look" | "size">, act: (seen: Visit, poster: boolean) => Promise<void>, count: number) => {
+const bothSend = (name: string, world: Omit<World, "look" | "size">, act: (seen: Visit, poster: boolean) => Promise<void>, count: number, exactly?: Body[]) => {
   checks.push([name, async (browser) => {
     const inLook = async (look: "classic" | "poster") => {
       const seen = await visit(browser, { size: DESKTOP, ...world, look });
@@ -371,6 +376,7 @@ const bothSend = (name: string, world: Omit<World, "look" | "size">, act: (seen:
     const [old, now] = [await inLook("classic"), await inLook("poster")];
     assert.equal(now.sent.length, count);
     assert.deepEqual(now, old);
+    if (exactly) assert.deepEqual(now.sent.map(({ body }) => body), exactly);
   }]);
 };
 const cancelled = { ...byMonth, paymentResult: "cancelled" };
@@ -403,7 +409,7 @@ for (const percent of [20, null]) {
     }
     await sends(seen, { plan: "PRO", period: "annual", way: "promptpay" });
     await sends(seen, { plan: "BUSINESS", period: "annual", way: "card" });
-  }, 3);
+  }, 3, [{ code: "WINTER" }, { plan: "PRO", period: "annual", method: "promptpay", couponCode: "WINTER" }, { plan: "BUSINESS", period: "annual", method: "card", couponCode: "WINTER" }]);
 }
 
 // ── What only the new look has ─────────────────────────────────────────────
