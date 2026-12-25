@@ -436,7 +436,12 @@ try {
     assert.ok(await page.$eval(".pk-menu", (node) => node.scrollWidth <= node.clientWidth), "the menu does not scroll sideways");
     if (shots) await page.screenshot({ path: path.join(shots, `menu-news-${width}.png`) as `${string}.png` });
     const focused = () => page.evaluate(() => document.activeElement?.textContent);
-    for (let press = 0; press < 3 && await focused() !== "รับทราบแล้ว"; press += 1) await page.keyboard.press("ArrowDown");
+    // The menu moves the focus a moment after the key: wait for each move before the next press.
+    for (let press = 0; press < 3 && await focused() !== "รับทราบแล้ว"; press += 1) {
+      const before = await focused();
+      await page.keyboard.press("ArrowDown");
+      await page.waitForFunction((was) => document.activeElement?.textContent !== was, { timeout: 2_000 }, before);
+    }
     assert.equal(await focused(), "รับทราบแล้ว", "a few presses down");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement?.className === "pk-me", { timeout: 2_000 });
