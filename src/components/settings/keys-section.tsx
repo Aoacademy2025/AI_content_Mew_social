@@ -43,7 +43,11 @@ function KeyField({ id, keys }: { id: KeyId; keys: Keys }) {
         <input
           id={`se-key-${id}`} className="se-in" type={seen ? "text" : "password"} value={typed} aria-describedby={`se-key-${id}-says`}
           autoComplete="off" autoCapitalize="off" spellCheck={false} data-1p-ignore data-lpignore="true"
-          placeholder={kept ? "วางคีย์ใหม่เพื่อเปลี่ยน" : "วางคีย์ที่นี่"} onChange={(event) => keys.updateKey(def.apiKeysField, event.target.value)}
+          placeholder={kept ? "วางคีย์ใหม่เพื่อเปลี่ยน" : "วางคีย์ที่นี่"} onChange={(event) => {
+            // A key is erased by its own button only, never because a field was left empty.
+            if (event.target.value.trim()) keys.updateKey(def.apiKeysField, event.target.value);
+            else keys.forgetKey(def.apiKeysField);
+          }}
         />
         {typed && <button type="button" className="pk-lk" aria-label={`${seen ? "ซ่อน" : "ดู"}คีย์ ${def.label} ที่พิมพ์`} onClick={() => setSeen(!seen)}>{seen ? "ซ่อน" : "ดู"}</button>}
       </div>

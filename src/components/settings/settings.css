@@ -10,6 +10,7 @@
 .se .pk-b2::after { inset: -2px -2px -7px -6px; transform: none; clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
 .se .pk-b2:disabled { color: #6b6054; cursor: default; }
 .se .pk-b2:disabled::before { background: var(--pk-paper-shade); }
+.se .pk-lk { justify-content: center; min-width: 44px; }
 .se .pk-lk:disabled { color: #6b6054; cursor: default; }
 .se .se-yes { color: var(--pk-paper); }
 .se .se-yes::before, .se .se-yes:hover::before { background: var(--pk-ink); }
@@ -35,7 +36,7 @@
 .se-main p { text-wrap: pretty; }
 .se-quiet, .se-under, .se-waiting { max-width: 40em; color: #4a4138; }
 .se-lead { max-width: 38em; }
-.se-word { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; font-weight: 600; }
+.se-word { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; font-weight: 600; }
 .se-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px; margin-top: 20px; }
 .se-tag { display: inline-block; padding: .12em .6em .18em; background: var(--pk-ink); color: var(--pk-paper); font-weight: 700; line-height: 1.5; clip-path: polygon(0 6%, 99% 0, 100% 94%, 1% 100%); }
 .se-big { font-size: max(30px, 34 * var(--u)); font-weight: 700; line-height: 1.35; }
@@ -64,6 +65,10 @@
 .se-line-say b { display: block; font-weight: 700; }
 .se-line-say span { color: #4a4138; }
 .se-line-do { min-width: 0; padding-left: 6px; }
+/* where the credits came from: one low row each */
+.se-purse { max-width: 44em; margin-top: 20px; }
+.se-purse .se-line { flex-wrap: nowrap; padding: 9px 0 10px; }
+.se-purse .se-line-say { display: flex; flex-wrap: wrap; column-gap: 14px; }
 .se-ending { padding-inline: 14px; background: var(--pk-paper-shade); }
 .se-coupon { display: flex; align-items: center; gap: 20px; }
 .se-coupon .se-in { width: 11em; }
@@ -153,7 +158,7 @@ fieldset:disabled :is(.se-pack, .se-way), fieldset:disabled input { cursor: defa
   .se { --foot: calc(60px + env(safe-area-inset-bottom)); margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
   .se-view { scroll-padding: 8px 0 96px; }
   .se-page { display: block; padding: 0 0 calc(var(--foot) + 30px); }
-  .se-side { position: static; padding: 4px 16px 0; }
+  .se-side { position: static; padding: 14px 16px 0; }
   .se-side h1 { font-size: 46px; }
   /* paper tabs that stand on an ink line */
   .se-nav { position: relative; flex-direction: row; align-items: flex-end; gap: 4px; margin: 12px -16px 0; padding: 4px 12px 0; overflow-x: auto; scrollbar-width: none; border-bottom: 3px solid var(--pk-ink); }
@@ -162,7 +167,8 @@ fieldset:disabled :is(.se-pack, .se-way), fieldset:disabled input { cursor: defa
   .se-nav [aria-current]::before { inset: 0; background: #fff; clip-path: none; border: 3px solid var(--pk-ink); border-bottom: 0; }
   .se-return { margin-top: 8px; }
   .se-main { padding: 22px 16px 0; }
-  .se-main h2 { margin-bottom: 14px; font-size: 26px; }
+  /* the open tab right above says it already */
+  .se-main h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .se-big { font-size: 28px; }
   .se-plan { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .se-plan .pk-go, .se-acts > .pk-go { width: 100%; }

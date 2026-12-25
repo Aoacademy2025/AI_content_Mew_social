@@ -136,6 +136,17 @@ export function useApiKeys() {
     if (def) setTestResults(prev => ({ ...prev, [def.testKeyType as KeyType]: null }));
   }
 
+  /**
+   * Nothing is typed for this key any more. Used by the new look only: an empty text would be sent, and the server reads
+   * that as "delete this key".
+   */
+  function forgetKey(id: keyof ApiKeys) {
+    const rest = { ...apiKeys };
+    delete rest[id];
+    setApiKeys(rest);
+    setDirty(Object.keys(rest).length > 0);
+  }
+
   async function handleTestKey(keyType: KeyType) {
     setTestingKey(keyType);
     setTestResults(prev => ({ ...prev, [keyType]: null }));
@@ -191,7 +202,7 @@ export function useApiKeys() {
   return {
     loading, apiKeys, saved, testingKey, testResults, dirty, stockOpen, setStockOpen, isAdmin, managed, managedStock,
     speechModel, speechLoaded, speechSaving, loaded: statusLoaded && keysLoaded, loadFailed,
-    fetchApiKeys, isSet, chooseSpeechModel, updateKey, handleTestKey, handleDelete, handleSave, handleDiscard,
+    fetchApiKeys, isSet, chooseSpeechModel, updateKey, forgetKey, handleTestKey, handleDelete, handleSave, handleDiscard,
   };
 }
 

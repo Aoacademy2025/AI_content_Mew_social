@@ -197,14 +197,14 @@ export default function CreditsSection({ returnTo }: { returnTo: string | null }
       {returnTo?.startsWith("/templates/") && (
         <p className="se-note">เติมแล้วให้กลับไปตรวจราคาและกดยืนยันอีกครั้ง ระบบจะไม่ปลดล็อกหรือหักเครดิตอัตโนมัติ</p>
       )}
-      <div className="se-lines">
+      {(balance.total > 0 || (balance.reserved ?? 0) > 0) && <div className="se-lines se-purse">
         <Line title="แถมเดือนนี้" action={<b className="se-sum">{count(balance.granted)}</b>}>{resets && !isFree ? `เริ่มใหม่ประมาณวันที่ ${resets}` : "มากับแพ็กเกจ"}</Line>
         <Line title="โปรโมชัน" action={<b className="se-sum">{count(balance.promotional)}</b>}>ใช้ก่อนอัตโนมัติ</Line>
         <Line title="ที่ซื้อสะสม" action={<b className="se-sum">{count(balance.purchased)}</b>}>ไม่หมดอายุ</Line>
         {(balance.reserved ?? 0) > 0 && (
           <Line title="กันไว้" action={<b className="se-sum">{count(balance.reserved)}</b>}>สำหรับงานที่กำลังสร้างอยู่ (หากงานไม่สำเร็จ ระบบคืนเข้ากระเป๋าอัตโนมัติ)</Line>
         )}
-      </div>
+      </div>}
       {isFree && <FreeNote postTrial={postTrial} mcpLocked={mcpLocked} />}
       <Packs hub={hub} isFree={isFree} quiet={quiet} />
       <Ledger items={balance.recentLedger ?? []} />
