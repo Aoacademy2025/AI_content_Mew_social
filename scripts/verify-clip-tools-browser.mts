@@ -294,6 +294,24 @@ state("โลโก้: while it is saved, and when it could not be", "withLogo"
   assert.equal(await now(page, "logo"), "");
 });
 
+state("โลโก้: the sides stay where they are while a picture is saved and loaded", "withLogo", "logo", async (clip) => {
+  const { page } = clip;
+  const file = (await clip.now()).session.logoFile;
+  const side = () => page.$eval(".ed-panel .tl-seg", (node) => { const { top, left } = node.getBoundingClientRect(); return [top, left]; });
+  for (const [width, height] of [PC, PHONE, LOW_PHONE]) {
+    await page.setViewport({ width, height });
+    await clip.change({ session: { logoFile: file } });
+    const still = await side();
+    // The picture is on the clip already and is only asked for again: nothing to wait for.
+    await clip.change({ session: { logoFile: { ...file, loading: true } } });
+    assert.deepEqual([await said(page, ".ed-panel [role=status]"), await said(page, ".ed-panel label.tl-file"), await side()], [[], ["เลือกรูปโลโก้"], still], `on the clip, ${width}x${height}`);
+    for (const [now, words] of [[{ saving: true }, "กำลังอัปโหลด…"], [{ loading: true, asset: null }, "กำลังโหลดโลโก้…"]] as const) {
+      await clip.change({ session: { logoFile: { ...file, ...now } } });
+      assert.deepEqual([await said(page, ".ed-panel [role=status]"), await side()], [[words], still], `${words} ${width}x${height}`);
+    }
+  }
+});
+
 state("โลโก้: without the right to it", "free", "logo", async (clip) => {
   const { page } = clip;
   assert.equal(await page.$eval(".ed-panel", (node) => (node as HTMLElement).innerText.replace(/\s+/g, " ").trim()), "โลโก้ใช้ได้ในแผน Pro ดูแพ็กเกจ");

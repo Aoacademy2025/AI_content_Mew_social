@@ -487,9 +487,19 @@ check("look, headline, logo, music and name: in the clip at once, saved, in a se
   assert.ok((await film(page)).words.includes("อย่าเพิ่งเลื่อน"), "the headline is over the film");
 
   await press(page, "[data-tool=logo]");
+  // Where the two sides stand after every change of the panel: one that moves is not hit by the press that was meant for it.
+  const sides = await page.evaluateHandle(() => {
+    const seen = new Set<number>();
+    new MutationObserver(() => {
+      const side = document.querySelector(".tl-logo .tl-seg");
+      if (side) seen.add(Math.round(side.getBoundingClientRect().top));
+    }).observe(document.querySelector(".tl-logo")!, { subtree: true, childList: true, characterData: true });
+    return seen;
+  });
   await give(page, ".tl-file input");
   await until(page, () => document.querySelector(".cl-layers img") !== null);
   await land(page);
+  assert.equal(await sides.evaluate((seen) => seen.size), 1, "the sides stand still from the moment they are there");
   const right = (await film(page)).logo!;
   await choice(page, "top-left");
   assert.ok((await film(page)).logo! < right, "the logo goes to the other side");
