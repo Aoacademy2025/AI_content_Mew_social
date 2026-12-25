@@ -6,6 +6,7 @@
 
 import {
   forwardRef,
+  type ForwardedRef,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -58,7 +59,7 @@ export interface HookStepHandle {
   fetchHooks: () => Promise<void>;
 }
 
-interface HookStepProps {
+export interface HookStepProps {
   topic: string;
   durationSec: number;
   selectedProfileId: string | null;
@@ -71,7 +72,8 @@ interface HookStepProps {
   generating?: boolean;
 }
 
-export const HookStep = forwardRef<HookStepHandle, HookStepProps>(function HookStep({
+/** Five openings for the topic: asking, choosing, changing the words, for both looks. */
+export function useHookStep({
   topic,
   durationSec,
   selectedProfileId,
@@ -79,10 +81,7 @@ export const HookStep = forwardRef<HookStepHandle, HookStepProps>(function HookS
   selectedHook,
   onSelectedHookChange,
   onLoadingChange,
-  onGenerateWithHook,
-  generateDisabled = false,
-  generating = false,
-}, ref) {
+}: HookStepProps, ref: ForwardedRef<HookStepHandle>) {
   const [loading, setLoading] = useState(false);
   const [hooks, setHooks] = useState<HookChoice[]>([]);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
@@ -181,6 +180,17 @@ export const HookStep = forwardRef<HookStepHandle, HookStepProps>(function HookS
     onSelectedHookChange(updated);
     setHooks((prev) => prev.map((h, i) => (i === selectedIndex ? updated : h)));
   }
+
+  return {
+    loading, hooks, selectedIndex, currentContext, handleFetchHooks, selectHook, editSelectedText,
+  };
+}
+
+export const HookStep = forwardRef<HookStepHandle, HookStepProps>(function HookStep(props, ref) {
+  const { topic, selectedHook, onGenerateWithHook, generateDisabled = false, generating = false } = props;
+  const {
+    loading, hooks, selectedIndex, currentContext, handleFetchHooks, selectHook, editSelectedText,
+  } = useHookStep(props, ref);
 
   return (
     <section

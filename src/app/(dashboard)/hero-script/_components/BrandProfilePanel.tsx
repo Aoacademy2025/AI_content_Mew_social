@@ -12,6 +12,7 @@
 
 import {
   forwardRef,
+  type ForwardedRef,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -56,6 +57,8 @@ import {
   HERO_SCRIPT_QUICK_PRESETS,
   getQuickStylePreset,
 } from "@/lib/hero-script-presets";
+import type { StudioLook } from "@/lib/studio-look";
+import { currentStudioLook } from "@/lib/use-studio-look";
 import { HS_COLOR, HS_FONT } from "./hero-script-tokens";
 
 const QUOTA_MESSAGE = "ใช้โควตา AI ครบรอบนี้แล้ว รอรีเซ็ตหรืออัปเกรดแผน";
@@ -86,14 +89,14 @@ export interface NicheIdea {
   sampleTopics: [string, string];
 }
 
-const DURATIONS = [30, 60, 90] as const;
+export const DURATIONS = [30, 60, 90] as const;
 export type DurationSec = (typeof DURATIONS)[number];
 
 export interface BrandProfilePanelHandle {
   openCreateDialog: () => void;
 }
 
-interface BrandProfilePanelProps {
+export interface BrandProfilePanelProps {
   plan: string;
   selectedProfileId: string | null;
   onSelectedProfileIdChange: (id: string | null) => void;
@@ -108,22 +111,25 @@ interface BrandProfilePanelProps {
   onProfilesChange?: (profiles: BrandProfile[]) => void;
 }
 
-function isProfileVersioned(profile: BrandProfile): boolean {
+export function isProfileVersioned(profile: BrandProfile): boolean {
   if (typeof profile.isVersioned === "boolean") return profile.isVersioned;
   if (typeof profile.activeRevisionNumber === "number" && profile.activeRevisionNumber > 0) return true;
   if (profile.frozenAt) return true;
   return false;
 }
 
-async function toastErrorResponse(res: Response, fallback: string) {
+/** Where a message about brands is said: a toast, or inside an open sheet of the new look, which covers the toasts. */
+export type Tell = { error: (message: string) => unknown; success: (message: string) => unknown };
+
+async function toastErrorResponse(res: Response, fallback: string, tell: Tell) {
   let data: { error?: string; code?: string } | null = null;
   try { data = await res.json(); } catch { /* no body */ }
-  if (res.status === 429) { toast.error(QUOTA_MESSAGE); return; }
+  if (res.status === 429) { tell.error(QUOTA_MESSAGE); return; }
   if (res.status === 409 && data?.code === "KEY_REQUIRED") {
-    toast.error("ยังไม่ได้ตั้งค่า Gemini API key — ไปที่ Settings เพื่อเพิ่มคีย์");
+    tell.error("ยังไม่ได้ตั้งค่า Gemini API key — ไปที่ Settings เพื่อเพิ่มคีย์");
     return;
   }
-  toast.error(data?.error || fallback);
+  tell.error(data?.error || fallback);
 }
 
 const emptyForm = {
@@ -131,20 +137,16 @@ const emptyForm = {
   analysisNotes: "", analyzedSampleText: "", analyzedSampleUrl: "",
 };
 
-export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfilePanelProps>(function BrandProfilePanel({
+/** The profiles of the person's brands and everything that can be done with them here, for both looks. */
+export function useBrandProfiles({
   plan,
   selectedProfileId,
   onSelectedProfileIdChange,
   stylePreset,
-  onStylePresetChange,
-  durationSec,
-  onDurationSecChange,
   preferredStructure,
-  onPreferredStructureChange,
   ctaStyleOverride,
-  onCtaStyleOverrideChange,
   onProfilesChange,
-}, ref) {
+}: BrandProfilePanelProps, ref: ForwardedRef<BrandProfilePanelHandle>, look: StudioLook, tell: Tell = toast) {
   const router = useRouter();
   const [profiles, setProfiles] = useState<BrandProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -186,13 +188,16 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
         onProfilesChange?.(nextProfiles);
       }
     } catch {
-      toast.error("โหลดโปรไฟล์แบรนด์ไม่สำเร็จ");
+      tell.error("โหลดโปรไฟล์แบรนด์ไม่สำเร็จ");
     } finally {
       setLoading(false);
     }
-  }, [onProfilesChange]);
+  }, [onProfilesChange, tell]);
 
-  useEffect(() => { fetchProfiles(); }, [fetchProfiles]);
+  useEffect(() => {
+    // The page HTML is the old look's: for a person on the new one it is there for a moment and must not ask.
+    if (currentStudioLook() === look) fetchProfiles();
+  }, [fetchProfiles, look]);
 
   // Close searchable brand popover on outside pointerdown or Escape.
   useEffect(() => {
@@ -225,12 +230,12 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
   const openCreateDialog = useCallback(() => {
     setPickerOpen(false);
     if (atCap) {
-      toast.error(upsellMessage);
+      tell.error(upsellMessage);
       return;
     }
     resetDialog();
     setDialogOpen(true);
-  }, [atCap, resetDialog, upsellMessage]);
+  }, [atCap, resetDialog, tell, upsellMessage]);
 
   useImperativeHandle(ref, () => ({ openCreateDialog }), [openCreateDialog]);
 
@@ -251,7 +256,7 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
 
   async function handleAnalyze() {
     if (!sampleText.trim() && !sampleUrl.trim()) {
-      toast.error("กรุณาใส่ตัวอย่างข้อความหรือ URL");
+      tell.error("กรุณาใส่ตัวอย่างข้อความหรือ URL");
       return;
     }
     setAnalyzing(true);
@@ -266,7 +271,7 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
           sampleUrl: usedUrl || undefined,
         }),
       });
-      if (!res.ok) { await toastErrorResponse(res, "วิเคราะห์ไม่สำเร็จ"); return; }
+      if (!res.ok) { await toastErrorResponse(res, "วิเคราะห์ไม่สำเร็จ", tell); return; }
       const data = await res.json();
       setForm((f) => ({
         ...f,
@@ -280,16 +285,16 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
         analyzedSampleUrl: usedUrl,
       }));
       setFormTab("manual");
-      toast.success("วิเคราะห์เสร็จแล้ว ตรวจสอบและแก้ไขได้ก่อนบันทึก");
+      tell.success("วิเคราะห์เสร็จแล้ว ตรวจสอบและแก้ไขได้ก่อนบันทึก");
     } catch {
-      toast.error("วิเคราะห์ไม่สำเร็จ");
+      tell.error("วิเคราะห์ไม่สำเร็จ");
     } finally {
       setAnalyzing(false);
     }
   }
 
   async function handleDrilldown(seed: string) {
-    if (!seed.trim()) { toast.error("กรุณาระบุเรื่องที่สนใจ"); return; }
+    if (!seed.trim()) { tell.error("กรุณาระบุเรื่องที่สนใจ"); return; }
     setNicheLoading(true);
     try {
       const res = await fetch("/api/brand-profiles/niche-ideas", {
@@ -297,12 +302,12 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ seed: seed.trim() }),
       });
-      if (!res.ok) { await toastErrorResponse(res, "ขุดนิชไม่สำเร็จ"); return; }
+      if (!res.ok) { await toastErrorResponse(res, "ขุดนิชไม่สำเร็จ", tell); return; }
       const data = await res.json();
       setNicheCards(Array.isArray(data.niches) ? data.niches : []);
       setDrilldownOpen(true);
     } catch {
-      toast.error("ขุดนิชไม่สำเร็จ");
+      tell.error("ขุดนิชไม่สำเร็จ");
     } finally {
       setNicheLoading(false);
     }
@@ -315,7 +320,7 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
 
   async function handleSave() {
     if (!form.name.trim() || !form.niche.trim() || !form.audience.trim() || !form.tone.trim()) {
-      toast.error("กรุณากรอกชื่อ, นิช, กลุ่มเป้าหมาย และโทนเสียงให้ครบ");
+      tell.error("กรุณากรอกชื่อ, นิช, กลุ่มเป้าหมาย และโทนเสียงให้ครบ");
       return;
     }
     setSaving(true);
@@ -345,27 +350,27 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
         if (res.status === 409) {
           const data = await res.json().catch(() => null) as { code?: string; error?: string; manageUrl?: string } | null;
           if (data?.code === "VERSIONED_PROFILE_READ_ONLY") {
-            toast.error(data.error || "โปรไฟล์นี้แก้ไขจากหน้านี้ไม่ได้");
+            tell.error(data.error || "โปรไฟล์นี้แก้ไขจากหน้านี้ไม่ได้");
             router.push(data.manageUrl || "/brands");
             return;
           }
         }
         if (res.status === 403) {
           const data = await res.json().catch(() => null);
-          toast.error(data?.error || upsellMessage);
+          tell.error(data?.error || upsellMessage);
         } else {
-          await toastErrorResponse(res, "บันทึกโปรไฟล์ไม่สำเร็จ");
+          await toastErrorResponse(res, "บันทึกโปรไฟล์ไม่สำเร็จ", tell);
         }
         return;
       }
       const saved = await res.json();
-      toast.success(editingId ? "อัปเดตโปรไฟล์แล้ว" : "สร้างโปรไฟล์แล้ว");
+      tell.success(editingId ? "อัปเดตโปรไฟล์แล้ว" : "สร้างโปรไฟล์แล้ว");
       setDialogOpen(false);
       resetDialog();
       await fetchProfiles();
       if (!editingId) onSelectedProfileIdChange(saved.id);
     } catch {
-      toast.error("บันทึกโปรไฟล์ไม่สำเร็จ");
+      tell.error("บันทึกโปรไฟล์ไม่สำเร็จ");
     } finally {
       setSaving(false);
     }
@@ -376,12 +381,12 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
     setDeleting(true);
     try {
       const res = await fetch(`/api/brand-profiles/${deleteId}`, { method: "DELETE" });
-      if (!res.ok) { await toastErrorResponse(res, "ลบโปรไฟล์ไม่สำเร็จ"); return; }
-      toast.success("นำโปรไฟล์ออกจากรายการแล้ว");
+      if (!res.ok) { await toastErrorResponse(res, "ลบโปรไฟล์ไม่สำเร็จ", tell); return; }
+      tell.success("นำโปรไฟล์ออกจากรายการแล้ว");
       if (selectedProfileId === deleteId) onSelectedProfileIdChange(null);
       await fetchProfiles();
     } catch {
-      toast.error("ลบโปรไฟล์ไม่สำเร็จ");
+      tell.error("ลบโปรไฟล์ไม่สำเร็จ");
     } finally {
       setDeleting(false);
       setDeleteId(null);
@@ -409,6 +414,34 @@ export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfil
     : defaultBrandCtaLabel
       ? `ตามสไตล์ (${defaultBrandCtaLabel})`
       : "ฝากติดตาม (ค่าเริ่มต้น)";
+
+  return {
+    profiles, loading, fetchProfiles, pickerOpen, setPickerOpen, profileQuery, setProfileQuery, pickerRef,
+    dialogOpen, setDialogOpen, editingId, formTab, setFormTab, form, setForm, saving,
+    sampleText, setSampleText, sampleUrl, setSampleUrl, analyzing,
+    drilldownOpen, setDrilldownOpen, nicheLoading, nicheCards, deleteId, setDeleteId, deleting,
+    atCap, planLabel, capLabel, upsellMessage, resetDialog, openCreateDialog, openEditDialog,
+    handleAnalyze, handleDrilldown, selectNicheCard, handleSave, confirmDelete,
+    showManualForm, selectedProfile, activePreset, matchingProfiles,
+    defaultBrandCtaLabel, selectedStructureLabel, selectedCtaLabel,
+  };
+}
+
+export const BrandProfilePanel = forwardRef<BrandProfilePanelHandle, BrandProfilePanelProps>(function BrandProfilePanel(props, ref) {
+  const {
+    selectedProfileId, onSelectedProfileIdChange, stylePreset, onStylePresetChange, durationSec, onDurationSecChange,
+    preferredStructure, onPreferredStructureChange, ctaStyleOverride, onCtaStyleOverrideChange,
+  } = props;
+  const {
+    profiles, loading, pickerOpen, setPickerOpen, profileQuery, setProfileQuery, pickerRef,
+    dialogOpen, setDialogOpen, editingId, formTab, setFormTab, form, setForm, saving,
+    sampleText, setSampleText, sampleUrl, setSampleUrl, analyzing,
+    drilldownOpen, setDrilldownOpen, nicheLoading, nicheCards, deleteId, setDeleteId, deleting,
+    atCap, upsellMessage, resetDialog, openCreateDialog, openEditDialog,
+    handleAnalyze, handleDrilldown, selectNicheCard, handleSave, confirmDelete,
+    showManualForm, selectedProfile, activePreset, matchingProfiles,
+    defaultBrandCtaLabel, selectedStructureLabel, selectedCtaLabel,
+  } = useBrandProfiles(props, ref, "classic");
 
   return (
     <div
