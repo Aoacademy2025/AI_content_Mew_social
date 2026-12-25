@@ -6,7 +6,7 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { GoButton, KitIcon, Lettering } from "@/components/create/kit";
+import { KitIcon, Lettering } from "@/components/create/kit";
 import { useClipsMayPlay, useMedia } from "@/components/create/use-calm";
 import {
   STYLE_CONTENT_CATEGORIES,
@@ -25,7 +25,7 @@ import { libraryTabs, matchesLibraryTab, startingPoint, type LibraryTab } from "
 import { useStyleLibrary } from "../use-style-library";
 import { useStylePreview } from "../use-style-preview";
 import { MyBrand } from "./my-brand";
-import { detailHref, isLocked, LockedSheet, planLine, Poster, StyleIcon, StylePaper } from "./parts";
+import { detailHref, isLocked, LockedSheet, NextButton, planLine, Poster, StyleIcon, StylePaper } from "./parts";
 import { Sample } from "./sample";
 import { Themes } from "./themes";
 import { Wishes } from "./wishes";
@@ -81,9 +81,9 @@ function Chosen({ item, asked, saved, busy, onSave, onUse }: {
         </p>
       </div>
       <div className="st-ac">
-        <GoButton disabled={busy} onClick={(event) => onUse(event.currentTarget)}>
+        <NextButton disabled={busy} onClick={(event) => onUse(event.currentTarget)}>
           {busy ? "กำลังเปิด" : locked ? "ปลดล็อก Pro" : "ใช้สไตล์นี้"}
-        </GoButton>
+        </NextButton>
         <Link className="pk-lk" href={detailHref(item)}>
           {examples ? `ดู ${examples + Number(Boolean(item.previewVideoUrl))} ตัวอย่างและโครงคลิป` : "ดูโครงคลิป"}
         </Link>

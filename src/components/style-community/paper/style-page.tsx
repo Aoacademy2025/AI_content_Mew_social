@@ -3,12 +3,12 @@
 /** One style in full: the clip, what it does, how it is cut, and using it. */
 import Link from "next/link";
 import { useState } from "react";
-import { GoButton, KitIcon } from "@/components/create/kit";
+import { KitIcon } from "@/components/create/kit";
 import { resourceBadgeLabel } from "../style-community-labels";
 import type { StyleCommunityDetailClient } from "../StyleCommunityDetailClient";
 import { useStyleDetail } from "../use-style-detail";
 import { ExampleVideo } from "./example-video";
-import { LockedSheet, planLine, Poster, StyleIcon, StylePaper } from "./parts";
+import { LockedSheet, NextButton, planLine, Poster, StyleIcon, StylePaper } from "./parts";
 import { Sample } from "./sample";
 import { PARTS, PRESENTERS, TECHNIQUES, TOPICS } from "./words";
 
@@ -81,7 +81,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
             {!one.canApply ? (
               <>
                 <p><b>สไตล์นี้ใช้ได้ในแพ็กเกจ Pro ขึ้นไป</b> ดูตัวอย่างและโครงคลิปได้ครบก่อน</p>
-                <GoButton onClick={(event) => { setOpener(event.currentTarget); one.setLockedOpen(true); }}>ปลดล็อก Pro</GoButton>
+                <NextButton onClick={(event) => { setOpener(event.currentTarget); one.setLockedOpen(true); }}>ปลดล็อก Pro</NextButton>
                 <Link className="pk-lk" href="/styles?accessTier=FREE">ดูสไตล์ที่ใช้ได้ฟรี</Link>
               </>
             ) : one.isClipStyle ? (
@@ -90,11 +90,11 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
                   <input type="checkbox" checked={one.useBrandColorsOverride} onChange={(event) => one.setUseBrandColorsOverride(event.target.checked)} />
                   <span>ใช้สีแบรนด์ของฉันแทนสีต้นฉบับ<small>เปลี่ยนสีได้อีกตอนแก้คลิป</small></span>
                 </label>
-                <GoButton disabled={applying} onClick={() => void one.executeApply()}>{applying ? "กำลังเปิด" : "ใช้สไตล์นี้"}</GoButton>
+                <NextButton disabled={applying} onClick={() => void one.executeApply()}>{applying ? "กำลังเปิด" : "ใช้สไตล์นี้"}</NextButton>
               </>
             ) : (
               <>
-                <GoButton disabled={applying} onClick={() => void one.executeApply()}>{applying ? "กำลังเปิด" : "เริ่มคลิปใหม่ด้วยชิ้นนี้"}</GoButton>
+                <NextButton disabled={applying} onClick={() => void one.executeApply()}>{applying ? "กำลังเปิด" : "เริ่มคลิปใหม่ด้วยชิ้นนี้"}</NextButton>
                 {one.projectsLoading && <p className="st-soft">กำลังหาคลิปที่ทำค้างไว้</p>}
                 {one.existingProjects.length > 0 && (
                   <div className="st-put">

@@ -20,7 +20,7 @@ import {
   isAutomaticBrand,
   onColour,
 } from "./brand-view";
-import { StyleIcon } from "./parts";
+import { NextButton, StyleIcon } from "./parts";
 import { useMyBrand } from "./use-my-brand";
 
 const SAMPLE = "/style-pages/brand-sample";
@@ -231,7 +231,7 @@ function First({ mine, phone, shown }: { mine: ReturnType<typeof useMyBrand>; ph
         />
         <p className="st-wrong" id="st-brand-wrong" role="alert">{wrong}</p>
         {phone
-          ? <GoButton type="submit" disabled={saving}>{word}</GoButton>
+          ? <NextButton icon="brand" type="submit" disabled={saving}>{word}</NextButton>
           : <button className="pk-b2" type="submit" disabled={saving}><StyleIcon name="brand" />{word}</button>}
         <p className="st-soft">ใส่โลโก้ สี และเสียงได้ทีหลัง</p>
       </form>

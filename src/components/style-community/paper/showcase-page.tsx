@@ -3,12 +3,12 @@
 /** Clips made with HERO AI: watch one with sound, then use its style. */
 import Link from "next/link";
 import { useState, type CSSProperties } from "react";
-import { GoButton, KitIcon, Lettering } from "@/components/create/kit";
+import { KitIcon, Lettering } from "@/components/create/kit";
 import { resourceBadgeLabel } from "../style-community-labels";
 import type { StyleShowcase } from "../StyleShowcase";
 import { useStyleShowcase } from "../use-style-showcase";
 import { ExampleVideo } from "./example-video";
-import { isLocked, LockedSheet, planLine, StylePaper } from "./parts";
+import { isLocked, LockedSheet, NextButton, planLine, StylePaper } from "./parts";
 import { PARTS } from "./words";
 
 type Props = Parameters<typeof StyleShowcase>[0];
@@ -44,9 +44,9 @@ export default function ShowcasePage({ items, viewer, initialId }: Props) {
               </p>
               <p className="st-soft">{PARTS[now.item.subKind]} · {planLine(now.item)} · {resourceBadgeLabel(now.item.resourceBadge)} · เสียง Gemini</p>
               <div className="st-use">
-                <GoButton disabled={Boolean(applyingSlug)} onClick={(event) => { setOpener(event.currentTarget); void handleQuickApply(now.item); }}>
+                <NextButton disabled={Boolean(applyingSlug)} onClick={(event) => { setOpener(event.currentTarget); void handleQuickApply(now.item); }}>
                   {applyingSlug ? "กำลังเปิด" : isLocked(now.item) ? "ปลดล็อก Pro" : "ใช้สไตล์นี้"}
-                </GoButton>
+                </NextButton>
                 <p className="st-soft">ได้แบบการตัดต่อไปใช้กับบทของคุณ ภาพและเสียงในตัวอย่างไม่ติดไปด้วย</p>
               </div>
               <h2 className="st-more">เลือกดูคลิป</h2>

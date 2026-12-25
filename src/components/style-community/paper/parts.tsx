@@ -3,7 +3,7 @@
 /** What the three pages of the styles share in the new look. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { ReactNode, Ref } from "react";
+import type { ComponentProps, ReactNode, Ref } from "react";
 import { createFonts } from "@/components/create/create-font";
 import { GoButton } from "@/components/create/kit";
 import { Sheet } from "@/components/create/sheet";
@@ -60,6 +60,11 @@ export function Poster({ item }: { item: PublicStyleCommunitySummary }) {
   return <img src={item.previewPosterUrl} alt="" loading="lazy" draggable={false} />;
 }
 
+/** The big button with an arrow: these pages lead on to the next one, the red lamp is for making a clip. */
+export function NextButton({ icon = "next", children, className, ...rest }: Omit<ComponentProps<typeof GoButton>, "icon"> & { icon?: ComponentProps<typeof StyleIcon>["name"] }) {
+  return <GoButton className={cn("st-go", className)} {...rest}>{children}<StyleIcon name={icon} /></GoButton>;
+}
+
 /** What a style behind a higher plan answers: the same words and ways on as before. */
 export function LockedSheet({ item, opener, onClose, onFreeOnly }: {
   item: PublicStyleCommunitySummary;
@@ -83,7 +88,7 @@ export function LockedSheet({ item, opener, onClose, onFreeOnly }: {
       </div>
       <p><b>{copy.title}</b></p>
       <p>{copy.body}</p>
-      <GoButton data-first="" onClick={() => router.push(plans)}>อัปเกรดเป็น Pro</GoButton>
+      <NextButton data-first="" onClick={() => router.push(plans)}>อัปเกรดเป็น Pro</NextButton>
       <div className="cr-sh-links">
         {onFreeOnly
           ? <button type="button" className="pk-lk" onClick={onFreeOnly}>ดูเฉพาะสไตล์ที่ใช้ได้ฟรี</button>
