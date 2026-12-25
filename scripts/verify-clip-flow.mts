@@ -14,6 +14,8 @@ import { startRealServer, type Clip } from "./clip-real-server.mts";
 import { CLIP_SAMPLES, sampleSession } from "./fixtures/clip-session";
 
 const PHONE = [390, 844] as const;
+/** Here the scene has to give way, or the buttons under the main one lie under the menu. */
+const LOWER_PHONE = [390, 780] as const;
 /** Words and pictures of the clip itself: they are checked with the editor. */
 const FILM = ".cl-layers";
 
@@ -114,7 +116,7 @@ const burned = (burn: { keywordPopups: { text: string }[] }) => tight(burn.keywo
 const SAID = tight(sampleSession().captions.map(({ text }) => text).join(""));
 /**
  * After a download: "ดาวน์โหลดอีกครั้ง" and "แก้คลิป" side by side, the small links after them, and none of it cut by the
- * bottom of the first screen. The offer is whole on the first screen of 1440x900, the two buttons on that of a usual phone.
+ * bottom of the first screen. The offer is whole on the first screen of 1440x900, the two buttons on that of a phone that is not low.
  */
 const afterDownload = (page: Page) => page.evaluate(() => {
   const { called, room, within } = window.__look;
@@ -136,20 +138,25 @@ const afterDownload = (page: Page) => page.evaluate(() => {
     const { top, bottom } = node.getBoundingClientRect();
     if (phone && top < floor && bottom > floor) wrong.push(`${called(node)} is cut by the menu`);
   }
-  if (phone && window.innerHeight > 800 && one.bottom > floor) wrong.push("the two buttons are not on the first screen");
+  if (phone && window.innerHeight > 740 && one.bottom > floor) wrong.push("the two buttons are not on the first screen");
   const offer = document.querySelector(".of")?.getBoundingClientRect();
   if (offer && window.innerWidth === 1440 && offer.bottom + 8 > window.innerHeight) wrong.push(`the offer ends at ${Math.round(offer.bottom)} of ${window.innerHeight}`);
   return wrong;
 });
 /** Everything about the page that can be measured, and its pictures. */
 async function sizes(page: Page, name: string, main = true, twin = false) {
+  const started = await page.$('[data-file-state="started"]') !== null;
   for (const [place, [width, height]] of CLIP_SIZES.entries()) {
     await page.setViewport({ width, height });
     await shoot(page, name);
     const least = twin && place % 3;
     assert.deepEqual(least ? await firstScreen(page, main) : await measure(page, { main, skip: FILM }), least ? [] : {}, `${name} at ${width}x${height}`);
-    if (await page.$('[data-file-state="started"]')) assert.deepEqual(await afterDownload(page), [], `${name} at ${width}x${height}`);
+    if (started) assert.deepEqual(await afterDownload(page), [], `${name} at ${width}x${height}`);
   }
+  if (!started) return;
+  await page.setViewport({ width: LOWER_PHONE[0], height: LOWER_PHONE[1] });
+  await land(page);
+  assert.deepEqual([await firstScreen(page, main), await afterDownload(page)], [[], []], `${name} at ${LOWER_PHONE.join("x")}`);
 }
 const UNSAVED = "คำที่ยังไม่ได้บันทึก";
 /** This browser still has words of the clip that never reached the server. */
