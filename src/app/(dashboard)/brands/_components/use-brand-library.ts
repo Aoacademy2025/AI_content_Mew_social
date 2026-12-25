@@ -274,7 +274,7 @@ export function useBrandLibrary() {
         catch { setNotice({ tone: "error", text: "บันทึกแบรนด์แล้ว แต่โหลดคลังไม่สำเร็จ กรุณาลองโหลดคลังอีกครั้ง" }); return; }
         setEditorOpen(false);
         clearBrandSetupReceipt(storage, me.id); setCompletedSetup(null);
-        setNotice({ tone: "ok", text: "บันทึกแบรนด์แล้ว พร้อมใช้กับ Video Editor, Hero Script และ MCP" });
+        setNotice({ tone: "ok", text: newLook ? "บันทึกแบรนด์แล้ว คลิปใหม่ใช้แบรนด์นี้ได้เลย" : "บันทึกแบรนด์แล้ว พร้อมใช้กับ Video Editor, Hero Script และ MCP" });
       }
     } catch (error) {
       setNotice({ tone: "error", text: error instanceof Error ? error.message : "บันทึกไม่สำเร็จ ร่างของคุณยังอยู่" });
@@ -424,13 +424,16 @@ export function useBrandLibrary() {
     setSourceProjectId(null);
     setSourcePreflightId(null);
     setSourceVideoJobId(null);
-    const requestedNextId = preferredId ?? activeId;
+    // `?brand=<id>` opens that brand when the page opens; an id that is not here changes nothing.
+    const asked = preferredId ? null : params?.get("brand");
+    const opens = preferredId ?? libraryData.profiles.find((profile) => profile.id === asked)?.id;
+    const requestedNextId = opens ?? activeId;
     const nextProfile = libraryData.profiles.find((profile) => profile.id === requestedNextId)
       ?? libraryData.profiles[0]
       ?? null;
     if (nextProfile) {
       openProfile(nextProfile, true, meData?.id);
-      setEditorOpen(Boolean(preferredId));
+      setEditorOpen(Boolean(opens));
     } else {
       setActiveId(null);
       const seed = createBrandSetupSeed(libraryData.defaults, []);

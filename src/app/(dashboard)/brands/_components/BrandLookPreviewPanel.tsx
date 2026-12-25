@@ -9,40 +9,26 @@ import type { BrandImageAccess, PreviewBatch } from "./types";
 
 type Allowance = MeData["starterAiImageAllowance"];
 
-const PHASE_LABEL: Record<string, string> = {
+export const PHASE_LABEL: Record<string, string> = {
   hook: "ฉากเปิด",
   explain: "ฉากอธิบาย",
   close: "ฉากปิด",
 };
 
-const STATUS_LABEL: Record<string, string> = {
+export const STATUS_LABEL: Record<string, string> = {
   completed: "พร้อมแล้ว",
   partial: "สำเร็จบางภาพ",
   failed: "สร้างไม่สำเร็จ",
 };
 
-export function BrandLookPreviewPanel({
-  preview,
-  previewGenerationCount,
-  allowance,
-  imageAccess,
-  canPublish,
-  busy,
-  disabled,
-  onPreview,
-  onReroll,
-  stale = false,
-}: {
-  preview: PreviewBatch | null;
+/** What three trial pictures cost this account, and why they cannot be made. Both looks draw from it. */
+export function lookPreviewFacts({ previewGenerationCount, allowance, imageAccess, canPublish, busy, linkClassName }: {
   previewGenerationCount: number | null;
   allowance: Allowance;
   imageAccess: BrandImageAccess;
   canPublish: boolean;
   busy: string | null;
-  disabled: boolean;
-  onPreview: () => void;
-  onReroll: (itemId: string) => void;
-  stale?: boolean;
+  linkClassName: string;
 }) {
   const imagesToGenerate = previewGenerationCount ?? 0;
   const imagesToReuse = 3 - imagesToGenerate;
@@ -70,7 +56,7 @@ export function BrandLookPreviewPanel({
           ? (
             <>
               ภาพ AI ประจำแบรนด์ใช้ได้กับสมาชิก PRO และ BUSINESS{" "}
-              <Link href={imageAccess.upgradeUrl} className="font-semibold text-violet-500 underline underline-offset-4">
+              <Link href={imageAccess.upgradeUrl} className={linkClassName}>
                 ดูแผนรายเดือน
               </Link>
             </>
@@ -83,6 +69,37 @@ export function BrandLookPreviewPanel({
           : fundingInsufficient
             ? "สิทธิ์ทดลองภาพไม่พอสำหรับจำนวนภาพที่ต้องสร้าง"
             : null;
+
+  return { imagesToReuse, quotePending, costLabel, fundingInsufficient, disabledReason };
+}
+
+export function BrandLookPreviewPanel({
+  preview,
+  previewGenerationCount,
+  allowance,
+  imageAccess,
+  canPublish,
+  busy,
+  disabled,
+  onPreview,
+  onReroll,
+  stale = false,
+}: {
+  preview: PreviewBatch | null;
+  previewGenerationCount: number | null;
+  allowance: Allowance;
+  imageAccess: BrandImageAccess;
+  canPublish: boolean;
+  busy: string | null;
+  disabled: boolean;
+  onPreview: () => void;
+  onReroll: (itemId: string) => void;
+  stale?: boolean;
+}) {
+  const { imagesToReuse, quotePending, costLabel, fundingInsufficient, disabledReason } = lookPreviewFacts({
+    previewGenerationCount, allowance, imageAccess, canPublish, busy,
+    linkClassName: "font-semibold text-violet-500 underline underline-offset-4",
+  });
 
   return (
     <Card className="p-5">
