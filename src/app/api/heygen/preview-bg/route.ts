@@ -6,6 +6,7 @@ import { assertSafeFetchUrl } from "@/lib/safe-fetch";
 import { resolveLocalMediaFile } from "@/lib/contained-path";
 import { safeInputArgs } from "@/lib/media-probe-args";
 import { admitUserMediaFile } from "@/lib/upload-media-probe";
+import { seatFromKeyedWebm } from "@/lib/presenter-seat";
 import path from "path";
 import fs from "fs";
 import { execFile } from "child_process";
@@ -50,7 +51,8 @@ function runFfmpeg(ffmpegPath: string, args: string[]): Promise<string> {
 
 // POST /api/heygen/preview-bg
 // Body: { avatarVideoUrl: string, maxSec?: number, halfRes?: boolean }
-// Returns: { previewUrl: string } — a transparent webm video served via /api/stocks/
+// Returns: { previewUrl: string, seat: AvatarLayout | null } — a transparent webm video served via
+// /api/stocks/, and where the composite puts this presenter when nobody has placed it.
 //
 // `maxSec` (clamped 1-10) and `halfRes` (scale output to 540px wide) are optional fast-preview
 // knobs for the live avatar-adjust overlay — omitted, they preserve today's full-clip behavior
@@ -79,7 +81,7 @@ export async function POST(req: Request) {
   // Cache hit — same avatar + same fast-preview params already keyed. Re-opening the adjust
   // panel must not re-run ffmpeg, so return immediately without touching the input at all.
   if (fs.existsSync(outPath)) {
-    return NextResponse.json({ previewUrl: `/api/stocks/${outFile}` });
+    return NextResponse.json({ previewUrl: `/api/stocks/${outFile}`, seat: await seatFromKeyedWebm(ffmpeg, outPath) });
   }
 
   const ts = Date.now();
@@ -136,7 +138,7 @@ export async function POST(req: Request) {
     const outSize = fs.statSync(outPath).size;
     console.log(`[preview-bg] done: ${outFile} (${outSize} bytes)`);
 
-    return NextResponse.json({ previewUrl: `/api/stocks/${outFile}` });
+    return NextResponse.json({ previewUrl: `/api/stocks/${outFile}`, seat: await seatFromKeyedWebm(ffmpeg, outPath) });
   } catch (err) {
     console.error("[preview-bg] error:", err);
     // Never echo the error: it carries server paths and the ffmpeg command line.

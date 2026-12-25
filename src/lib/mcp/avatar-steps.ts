@@ -307,6 +307,7 @@ export async function attemptAvatarComposite(
       avatarBookendSecs: input.introSecs,
       avatarTailSecs: input.tailSecs,
       avatarLayout: input.layout ?? DEFAULT_AVATAR_LAYER,
+      seatPresenter: true,
     }, { retries: 0 });
     if (typeof result.videoUrl !== "string" || result.videoUrl.length === 0) {
       return {

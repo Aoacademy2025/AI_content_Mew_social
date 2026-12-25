@@ -23,16 +23,17 @@
 .ed-bk, .ed-done, .ed-say, .ed-more { display: none; }
 
 /* ── The head: what can be done, the clip's name, and whether it is saved ── */
-.ed-hd { position: absolute; left: calc(4.13 * var(--r)); top: calc(.5 * var(--r)); height: calc(6.4 * var(--r)); display: flex; align-items: center; gap: calc(1.7 * var(--r)); z-index: 6; pointer-events: none; }
+/* It ends before the frame of the clip: with little room the name gets shorter, and "ย้อนกลับ" stays in sight */
+.ed-hd { position: absolute; left: calc(4.13 * var(--r)); right: calc(var(--S) + calc(40.6 * var(--r))); top: calc(.5 * var(--r)); height: calc(6.4 * var(--r)); display: flex; align-items: center; gap: calc(1.7 * var(--r)); z-index: 6; pointer-events: none; }
 .ed-name, .ed-undo { pointer-events: auto; }
 /* the lettering is drawn for posters: at this size its outline and its side are thinner, so the tone marks stay open */
 .ed-let { flex: none; width: calc(20.4 * var(--r)); }
 .ed-let .pk-tt { font-size: calc(5.1 * var(--r)); margin: 0; }
 .ed-let .pk-tt .b { -webkit-text-stroke-width: .115em; text-shadow: -.02em .025em var(--edge), -.04em .05em var(--edge), -.055em .07em var(--edge); }
 .ed-let .pk-tt .m { text-shadow: -.015em .02em var(--side), -.03em .04em var(--side); }
-.ed-meta { display: flex; align-items: center; gap: calc(2 * var(--r)); }
+.ed-meta { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: calc(2 * var(--r)); }
 .ed-name { min-width: 0; max-width: calc(calc(22.8 * var(--r)) + 44px); font-size: var(--t2); font-weight: 700; }
-.ed-st { display: flex; align-items: center; gap: calc(1 * var(--r)); font-weight: 600; white-space: nowrap; }
+.ed-st { flex: none; display: flex; align-items: center; gap: calc(1 * var(--r)); font-weight: 600; white-space: nowrap; }
 .ed-saved, .ed-undo { display: flex; align-items: center; gap: .5em; min-height: 44px; }
 .ed-saved { min-width: 8.3em; min-height: 0; }
 .ed-saved .pk-ic, .ed-undo .pk-ic { flex: none; width: 1.15em; height: 1.15em; }

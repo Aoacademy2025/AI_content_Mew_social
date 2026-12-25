@@ -180,9 +180,9 @@ export function featherSupported(ffmpegPath: string): Promise<boolean> {
   return probe;
 }
 
-function runFfmpegRaw(ffmpegPath: string, args: string[]): Promise<Buffer> {
+export function runFfmpegRaw(ffmpegPath: string, args: string[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    // Detection only decodes a single ~160px frame — 30s is generous; bounds a hung/corrupt input.
+    // Detection only decodes a few small frames — 30s is generous; bounds a hung/corrupt input.
     execFile(ffmpegPath, args, { maxBuffer: 32 * 1024 * 1024, encoding: "buffer", timeout: 30_000 }, (err, stdout) => {
       if (err) reject(err);
       else resolve(stdout as Buffer);

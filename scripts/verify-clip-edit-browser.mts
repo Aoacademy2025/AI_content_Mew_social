@@ -192,6 +192,17 @@ for (const name of LEAVES) {
   });
 }
 
+state("a long name leaves the undo in sight beside the clip", "longName", async ({ page }) => {
+  for (const width of [1021, 1100, 1284, 1366, 1440]) {
+    await page.setViewport({ width, height: 861 });
+    await land(page);
+    const [undo, frame] = await page.evaluate(() => [
+      document.querySelector(".ed-undo span")!.getBoundingClientRect().right, document.querySelector(".ed-win")!.getBoundingClientRect().left,
+    ]);
+    assert.ok(undo < frame, `the undo ends at ${undo}, the frame of the clip begins at ${frame}, at ${width}`);
+  }
+});
+
 // ── What is open ───────────────────────────────────────────────────────────
 
 state("open: writing on a computer", "ready", async ({ page }) => {

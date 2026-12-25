@@ -20,6 +20,8 @@ import { avatarOpacityAtTime, avatarSourceFadeWindows } from "@/lib/avatar-fade"
 import { LIVE_PREVIEW_MAX_SEC } from "@/lib/preview-bg-constants";
 
 const DEFAULT_LAYOUT: AvatarLayout = { scale: 1, offsetX: 0, offsetY: 0 };
+/** Nobody has placed this presenter: the composite seats it on the bottom edge by itself. */
+const isUnplaced = (l: AvatarLayout) => l.scale === 1 && l.offsetX === 0 && l.offsetY === 0;
 
 export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs, avatarVideoUrl, tailAvatarUrl, bgVideoUrl, logoOverlay, logoAsset, logoVisible = true, jobId, onDone, onClose }: {
   avatarId: string;
@@ -40,6 +42,9 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
   onClose: () => void;
 }) {
   const [layout, setLayout] = useState<AvatarLayout>(DEFAULT_LAYOUT);
+  // Where the presenter stands in the made clip when nobody has placed it (lib/presenter-seat).
+  // The tool starts there, and "รีเซ็ต" goes back there: what is seen here is what the clip has.
+  const homeRef = useRef<AvatarLayout>(DEFAULT_LAYOUT);
   const [busy, setBusy] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -141,15 +146,14 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
     // Reset to the t=0 opacity so a stale value from the PREVIOUS clip can't flash before the
     // new one's first timeupdate tick lands (avatarId switch mid-session — rare but possible).
     setAvatarOpacity(0);
+    homeRef.current = DEFAULT_LAYOUT;
 
-    // Safari (and any browser without VP9-alpha) can't play the keyed webm at all — bail before
-    // even hitting the network.
+    // Safari (and any browser without VP9-alpha) can't play the keyed webm at all — the dashed box
+    // stands in for it.
     const probe = document.createElement("video");
     const supportsVp9 = !!probe.canPlayType('video/webm; codecs="vp9"');
-    if (!supportsVp9) {
-      fallbackToBox("unsupported");
-      return () => { alive = false; };
-    }
+    // The request still goes out: its answer also says where the presenter stands.
+    if (!supportsVp9) fallbackToBox("unsupported");
 
     // Abort the in-flight request on unmount / when avatarVideoUrl changes, so reopening the
     // panel quickly (or switching avatars mid-request) doesn't leave an orphaned fetch racing a
@@ -166,6 +170,12 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`preview-bg failed (${r.status})`))))
       .then((d) => {
         if (!alive) return;
+        const seat = d?.seat as AvatarLayout | null | undefined;
+        if (seat) {
+          homeRef.current = seat;
+          setLayout((l) => (isUnplaced(l) ? seat : l));
+        }
+        if (!supportsVp9) return;
         if (!d?.previewUrl) throw new Error("no previewUrl");
         setAvatarPreviewUrl(d.previewUrl as string);
         setAvatarPreviewState("ready");
@@ -173,6 +183,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
       .catch((err) => {
         if (!alive) return;
         if (err instanceof DOMException && err.name === "AbortError") return; // intentional — swallow silently, no toast
+        if (!supportsVp9) return; // told already
         fallbackToBox("error");
       });
 
@@ -188,7 +199,11 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
     let alive = true;
     fetch(`/api/avatar-presets/${encodeURIComponent(avatarId)}`)
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (alive && d?.layout) setLayout(d.layout as AvatarLayout); })
+      .then((d) => {
+        if (!alive || !d?.layout) return;
+        const saved = d.layout as AvatarLayout;
+        setLayout(isUnplaced(saved) ? homeRef.current : saved);
+      })
       .catch(() => {});
     return () => { alive = false; };
   }, [avatarId]);
@@ -244,6 +259,8 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
           avatarBookendSecs: introSecs,
           avatarTailSecs: tailSecs,
           avatarLayout: layout,
+          // Saved before the seat was known, or without one: the clip keeps the place it has.
+          seatPresenter: isUnplaced(layout),
         }),
       });
       const d = await res.json().catch(() => null);
@@ -366,7 +383,7 @@ export function AvatarAdjustOverlay({ avatarId, avatarMode, introSecs, tailSecs,
             style={{ accentColor: color.primary500 }}
           />
           <span style={{ fontSize: 11, color: color.textSecondary, fontVariantNumeric: "tabular-nums", width: 38 }}>{layout.scale.toFixed(2)}×</span>
-          <button onClick={() => setLayout(DEFAULT_LAYOUT)} disabled={busy} title="รีเซ็ต" className="flex shrink-0 items-center gap-1" style={{ background: "none", border: "none", color: color.textSecondary, cursor: "pointer", fontSize: 11 }}>
+          <button onClick={() => setLayout(homeRef.current)} disabled={busy} title="รีเซ็ต" className="flex shrink-0 items-center gap-1" style={{ background: "none", border: "none", color: color.textSecondary, cursor: "pointer", fontSize: 11 }}>
             <RotateCcw size={11} /> รีเซ็ต
           </button>
         </div>
