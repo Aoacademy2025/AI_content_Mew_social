@@ -806,28 +806,35 @@ check("download with everything changed: the pictures go in first, and the file 
   await close();
 });
 
-check("download, and an AI agent writes when the pictures have just gone in: no file, its words are here, the next press makes the file", async () => {
-  const clip = await studio.clip(CLIP);
-  const { page, close } = await visit(clip);
-  await pictures(page, 1);
-  await another(page, 1, () => page.click("[aria-label='stock news']"));
-  await saved(page);
-  const picked = await pictureOf(page, 1);
-  clip.rest();
-  await download(page);
-  await fileState(page, "pictures");
-  await clip.goAnd(() => clip.agent((draft) => {
-    draft.captions = draft.captions.map((card, place) => place === 2 ? { ...card, text: "เอเจนต์แก้" } : card);
-  }));
-  await fileState(page, "changed_elsewhere");
-  const { rows } = await shown(page);
-  assert.deepEqual([rows.join(" ").includes("เอเจนต์แก้"), await pictureOf(page, 1), clip.burns().length], [true, picked, 0]);
-  await download(page);
-  await fileState(page, "started");
-  const told = await inTheFile(clip);
-  assert.deepEqual([told.rows, told.pictures[1], clip.burns().length], [rows, picked, 1]);
-  await close();
-});
+for (const [when, order] of [
+  ["when the pictures have just gone in", (clip, write) => clip.goAnd(write)],
+  ["while the pictures go in", (clip, write) => write().then(clip.go)],
+] satisfies [string, (clip: StudioClip, write: () => Promise<void>) => Promise<void>][]) {
+  check(`download, and an AI agent writes ${when}: no file, its words are here, the next press makes the file`, async () => {
+    const clip = await studio.clip(CLIP);
+    const { page, close } = await visit(clip);
+    await pictures(page, 1);
+    await another(page, 1, () => page.click("[aria-label='stock news']"));
+    await saved(page);
+    const picked = await pictureOf(page, 1);
+    clip.rest();
+    await download(page);
+    await fileState(page, "pictures");
+    // The change is with the server. An agent that was faster than that is refused there and then.
+    for (const end = Date.now() + timeout; (await clip.jobs("create")).length < 2;) assert.ok(Date.now() < end, "the pictures were sent");
+    await order(clip, () => clip.agent((draft) => {
+      draft.captions = draft.captions.map((card, place) => place === 2 ? { ...card, text: "เอเจนต์แก้" } : card);
+    }));
+    await fileState(page, "changed_elsewhere");
+    const { rows } = await shown(page);
+    assert.deepEqual([rows.join(" ").includes("เอเจนต์แก้"), await pictureOf(page, 1), clip.burns().length], [true, picked, 0]);
+    await download(page);
+    await fileState(page, "started");
+    const told = await inTheFile(clip);
+    assert.deepEqual([told.rows, told.pictures[1], clip.burns().length], [rows, picked, 1]);
+    await close();
+  });
+}
 
 check("the page is opened while a file is made: the words of the person are there, and in the next file too", async () => {
   const clip = await studio.clip(CLIP);
