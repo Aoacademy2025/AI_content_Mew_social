@@ -67,7 +67,11 @@ const amount = (value: unknown) => typeof value === "number" ? value : null;
 // ── An AI picture that was ordered ─────────────────────────────────────────
 
 /** `videoJobId` too: to the server the same id for another job is another order. */
-type Order = { requestId: string; videoJobId: string; at: number };
+type Order = {
+  requestId: string; videoJobId: string; at: number;
+  /** Another picture was chosen for the row since. The order can still be asked for, but the row does not speak of it. */
+  aside?: boolean;
+};
 const ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 /** Later the server may not have the picture any more, and an order that can never end would block the row. */
 const ORDER_LIVES_MS = 24 * 60 * 60_000;
@@ -108,6 +112,16 @@ function writeOrder(row: string, videoJobId: string): Order {
     } catch { /* full, or not allowed: the next one */ }
   }
   return order;
+}
+
+function setAside(row: string, aside: boolean) {
+  const order = openOrder(row);
+  if (!order || Boolean(order.aside) === aside) return;
+  for (const place of PLACES) {
+    try {
+      if (place.getItem(orderKey(row))) place.setItem(orderKey(row), JSON.stringify({ ...order, aside }));
+    } catch { /* it stays as it was */ }
+  }
 }
 
 // ── What is under way, for every row ───────────────────────────────────────
@@ -167,6 +181,7 @@ function hand(row: string, work: Work, made: PictureChoice): Partial<Under> {
   }
   if (!taker.take(made)) return { work, made };
   if (made.kind === "ai") endOrder(row);
+  else setAside(row, true);
   return NOTHING;
 }
 /** Pictures that wait for the clip are given once more. */
@@ -208,6 +223,7 @@ type Wanted = { baseJobId: string; windowIndex: number; durationSec: number };
 /** Only after "สร้างเลย". An order that has no answer yet goes out again as it was, whatever has changed since. */
 const makePicture = (row: string, wanted: Wanted) => begin(row, { kind: "ai" }, async () => {
   const { requestId, videoJobId } = openOrder(row) ?? writeOrder(row, wanted.baseJobId);
+  setAside(row, false);
   const { status, body } = await ask("generate", { requestId, videoJobId, sceneIndex: wanted.windowIndex, durationSec: wanted.durationSec });
 
   if (status === 200 && typeof body?.src === "string" && typeof body.imageJobId === "string") {
@@ -248,12 +264,15 @@ export function usePicturesUnderWay(accountId: string | null, projectId: string)
   }, [all, accountId, projectId]);
 }
 
-/** By `ClipWindow.index`: an AI picture was ordered, nothing is under way for it now, and it is not in the clip. */
+/** By `ClipWindow.index`: an AI picture was ordered, nothing is under way for it now, and neither it nor another one was put in since. */
 export function useOrderedPictures(accountId: string | null, projectId: string, windows: readonly ClipWindow[]): ReadonlySet<number> {
   const all = useSyncExternalStore(subscribe, () => under, () => under);
   return useMemo(() => {
     const clip = clipKey(accountId, projectId);
-    const isOrdered = ({ index }: ClipWindow) => !all.get(`${clip}${index}`)?.work && openOrder(`${clip}${index}`) !== null;
+    const isOrdered = ({ index }: ClipWindow) => {
+      const order = all.get(`${clip}${index}`)?.work ? null : openOrder(`${clip}${index}`);
+      return order !== null && !order.aside;
+    };
     return new Set(accountId ? windows.filter(isOrdered).map(({ index }) => index) : []);
   }, [all, accountId, projectId, windows]);
 }

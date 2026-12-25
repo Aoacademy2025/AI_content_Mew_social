@@ -899,6 +899,34 @@ for (const size of [CLIP_SIZES[0], CLIP_SIZES[2]]) {
   });
 }
 
+check("an AI picture was ordered and another one chosen instead: the row speaks of it no more, and the picker still has it, paid once", async () => {
+  const clip = await studio.clip(CLIP);
+  const orders: string[] = [];
+  const visited = await visit(clip, { netErrors: true, answer: async (request) => {
+    const answer = await clip.answer(request);
+    if (!request.path.endsWith("/generate")) return answer;
+    return orders.push((request.body as { requestId: string }).requestId) === 1 ? "cut" : answer;
+  } });
+  const { page, close } = visited;
+  const saying = () => page.$$eval("[data-row]", (rows) => rows.filter((row) => row.textContent!.includes("ภาพ AI ที่สั่งไว้ยังไม่ได้ใส่")).length);
+  await pictures(page, 1);
+  await press(page, ".pic-act:last-of-type");
+  await page.click("dialog .pk-go");
+  await until(page, () => document.querySelector(".pic-say .pk-lk") !== null);
+  await visited.again();
+  assert.equal(await saying(), 1);
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  await visited.again();
+  assert.deepEqual([await saying(), await openOrders(page)], [0, 1]);
+  await pictures(page, 1);
+  await another(page, 1, () => press(page, ".pic-say .pk-lk"));
+  await saved(page);
+  assert.deepEqual([clip.paid.length, orders.length, orders[1], await openOrders(page)], [1, 2, orders[0], 0]);
+  await close();
+});
+
 check("an AI picture that comes while others go in: its row waits, it lands when that is over, and the next file has it", async () => {
   const { clip, orders, first, arrive, page, close } = await orderedAndHeld();
   clip.rest();
