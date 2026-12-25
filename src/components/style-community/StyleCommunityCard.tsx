@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Bookmark, Lock, Pause, Play, Sparkles } from "lucide-react";
 import type { PublicStyleCommunitySummary } from "@/lib/style-community-contract";
 import {
@@ -11,8 +10,8 @@ import {
 } from "@/components/style-community/style-community-labels";
 import { startingLabels, startingPoint } from "./style-discovery";
 import { examplesFor } from "@/lib/style-showcase";
-import { trackEvent } from "@/lib/client-telemetry";
 import { cn } from "@/lib/utils";
+import { useStylePreview } from "./use-style-preview";
 
 export function StyleCommunityCard({
   item,
@@ -32,31 +31,8 @@ export function StyleCommunityCard({
   onQuickApply?: (item: PublicStyleCommunitySummary) => void;
 }) {
   const extraCount = examplesFor(item.slug, item.version).length;
-  const counted = useRef(false);
-  const explicitPlay = useRef(false);
   const isBookmarked = bookmarked ?? Boolean(item.bookmarked);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [previewFailed, setPreviewFailed] = useState(false);
-
-  function playPreview() {
-    const video = videoRef.current;
-    if (!video || !item.previewVideoUrl || previewFailed) return;
-    if (!video.hasAttribute("src")) video.src = item.previewVideoUrl;
-    void video.play().catch((error: DOMException) => {
-      if (error.name !== "AbortError") setPreviewFailed(true);
-    });
-  }
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !playing) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) video.pause();
-    });
-    observer.observe(video);
-    return () => observer.disconnect();
-  }, [playing]);
+  const { videoRef, playing, previewFailed, togglePreview, hoverEvents, videoEvents } = useStylePreview(item);
 
   const isPro = item.accessTier === "PRO";
   const isLocked = Boolean(item.access && !item.access.canApply && item.access.reason !== "login_required");
@@ -75,16 +51,7 @@ export function StyleCommunityCard({
     >
       <div
         className="relative aspect-[9/16] w-full overflow-hidden bg-black/50"
-        onPointerEnter={(event) => {
-          if (event.pointerType === "mouse" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches)
-            playPreview();
-        }}
-        onPointerLeave={(event) => {
-          if (event.pointerType === "mouse") {
-            explicitPlay.current = false;
-            videoRef.current?.pause();
-          }
-        }}
+        {...hoverEvents}
       >
         {item.previewPosterUrl ? (
           /* eslint-disable-next-line @next/next/no-img-element */
@@ -102,25 +69,8 @@ export function StyleCommunityCard({
         {item.previewVideoUrl ? (
           <video
             ref={videoRef}
-            onPlaying={(event) => {
-              document.querySelectorAll<HTMLVideoElement>("video[data-style-preview]").forEach((video) => {
-                if (video !== event.currentTarget && !video.paused) video.pause();
-              });
-              if (explicitPlay.current && !counted.current) {
-                trackEvent("style_preview_played", {
-                  properties: { slug: item.slug, example: "original", surface: "library" },
-                });
-                counted.current = true;
-              }
-              explicitPlay.current = false;
-              setPlaying(true);
-            }}
+            {...videoEvents}
             data-style-preview
-            onPause={() => setPlaying(false)}
-            onError={() => {
-              setPlaying(false);
-              setPreviewFailed(true);
-            }}
             preload="none"
             muted
             loop
@@ -138,12 +88,7 @@ export function StyleCommunityCard({
             type="button"
             aria-label={`${playing ? "หยุด" : "เล่น"}ตัวอย่าง ${item.thaiTitle}`}
             className="absolute inset-0 flex items-end p-2.5 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-violet-300"
-            onClick={() => {
-              if (videoRef.current?.paused) {
-                explicitPlay.current = true;
-                playPreview();
-              } else videoRef.current?.pause();
-            }}
+            onClick={togglePreview}
           >
             <span className="rounded-full bg-black/65 p-2.5 text-[#fff]">
               {playing ? <Pause className="size-4" /> : <Play className="size-4 fill-current" />}

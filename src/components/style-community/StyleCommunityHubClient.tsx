@@ -1,12 +1,10 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment } from "react";
 import Link from "next/link";
-import { collections, galleryFor, matchesCollection, examplesFor } from "@/lib/style-showcase";
-import { useStyleQuickApply } from "./useStyleQuickApply";
+import { collections, matchesCollection } from "@/lib/style-showcase";
+import { useStyleLibrary, type StyleLibraryFilters } from "./use-style-library";
 import { ShowcaseStrip } from "./StyleShowcase";
-import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import {
   Bookmark,
   Loader2,
@@ -25,12 +23,10 @@ import {
   type PublicStyleCommunitySummary,
   type PublicStyleCommunityViewerInfo,
   type PublicStyleRequestSummary,
-  type StyleAccessTier,
   type StyleContentCategory,
   type StylePresentationMode,
   type StyleTechniqueTag,
 } from "@/lib/style-community-contract";
-import type { StyleMatchCandidate } from "@/lib/style-community-matcher";
 import {
   CATEGORY_LABELS,
   PRESENTATION_MODE_LABELS,
@@ -39,20 +35,9 @@ import {
 import { StyleCommunityCard } from "@/components/style-community/StyleCommunityCard";
 import { StyleLockedPreviewModal } from "@/components/style-community/StyleLockedPreviewModal";
 import { StyleRequestsBoard } from "@/components/style-community/StyleRequestsBoard";
-import {
-  itemMatchesMotionTheme,
-  MotionThemesShowcaseStrip,
-} from "@/components/style-community/MotionThemesShowcaseStrip";
-import type { MotionThemeId } from "@/lib/motion-broll-catalog";
+import { MotionThemesShowcaseStrip } from "@/components/style-community/MotionThemesShowcaseStrip";
 import { cn } from "@/lib/utils";
-import {
-  discoverySections,
-  libraryTabs,
-  matchesLibraryTab,
-  startingLabels,
-  startingPoint,
-  type LibraryTab,
-} from "./style-discovery";
+import { libraryTabs, matchesLibraryTab, startingLabels } from "./style-discovery";
 
 export function StyleCommunityHubClient({
   initialItems,
@@ -65,247 +50,60 @@ export function StyleCommunityHubClient({
   popularSlugs?: string[];
   initialRequests?: PublicStyleRequestSummary[];
   viewer: PublicStyleCommunityViewerInfo;
-  initialFilters?: {
-    modeTab?: LibraryTab;
-    presentationMode?: StylePresentationMode | null;
-    technique?: StyleTechniqueTag | null;
-    category?: StyleContentCategory | null;
-    accessTier?: StyleAccessTier | null;
-    search?: string;
-  };
+  initialFilters?: StyleLibraryFilters;
 }) {
-  const router = useRouter();
-  const [modeTab, setModeTab] = useState<LibraryTab>(initialFilters?.modeTab ?? "clip_style");
-  const [presentationMode, setPresentationMode] = useState<StylePresentationMode | "all">(
-    initialFilters?.presentationMode ?? "all",
-  );
-  const [technique, setTechnique] = useState<StyleTechniqueTag | "all">(initialFilters?.technique ?? "all");
-  const [category, setCategory] = useState<StyleContentCategory | "all">(initialFilters?.category ?? "all");
-  const [accessTier, setAccessTier] = useState<StyleAccessTier | "all">(initialFilters?.accessTier ?? "all");
-  const [searchQuery, setSearchQuery] = useState(initialFilters?.search ?? "");
-  const [beforeSearch, setBeforeSearch] = useState<LibraryTab | null>(null);
-  const [selectedMotionTheme, setSelectedMotionTheme] = useState<MotionThemeId | null>(null);
-  const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
-  const [bookmarkedSlugs, setBookmarkedSlugs] = useState<string[]>(() =>
-    initialItems.filter((item) => item.bookmarked).map((item) => item.slug),
-  );
-  const bookmarkedSet = useMemo(() => new Set(bookmarkedSlugs), [bookmarkedSlugs]);
-
-  const [start, setStart] = useState<keyof typeof startingLabels | "all">("all");
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [matchOpen, setMatchOpen] = useState(false);
-  const [themesOpen, setThemesOpen] = useState(false);
-  const [matchInput, setMatchInput] = useState("");
-  const matchRequest = useRef<AbortController | null>(null);
-  const [matching, setMatching] = useState(false);
-  const [matchResults, setMatchResults] = useState<StyleMatchCandidate[] | null>(null);
-  const [proUpgradeSuggestion, setProUpgradeSuggestion] = useState<StyleMatchCandidate | null>(null);
-
-  const { applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleQuickApply(viewer);
-  const [facets, setFacets] = useState<Record<string, string>>({});
-  const gallery = galleryFor(initialItems);
-
-  // Mark style-drop announcements as read once a signed-in creator lands on /styles
-  useEffect(() => {
-    if (!viewer.authenticated) return;
-    fetch("/api/updates", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scope: "styles" }),
-    })
-      .then((res) => {
-        if (res.ok) window.dispatchEvent(new Event("product-updates-read"));
-      })
-      .catch(() => {});
-  }, [viewer.authenticated]);
-
-  const itemBySlug = useMemo(() => new Map(initialItems.map((item) => [item.slug, item])), [initialItems]);
-
-  const filteredItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return initialItems
-      .filter((item) => {
-        if (!matchesLibraryTab(item, modeTab)) return false;
-        if (!Object.values(facets).every((name) => matchesCollection(item.slug, name))) return false;
-        if (start !== "all" && startingPoint(item) !== start) return false;
-        if (bookmarkedOnly && !bookmarkedSet.has(item.slug)) return false;
-        if (accessTier !== "all" && item.accessTier !== accessTier) return false;
-        if (
-          presentationMode !== "all" &&
-          presentationMode !== "any" &&
-          item.presentationMode !== "any" &&
-          item.presentationMode !== presentationMode
-        ) {
-          return false;
-        }
-        if (technique !== "all" && !item.techniques.includes(technique)) return false;
-        if (category !== "all" && !item.contentCategories.includes(category)) return false;
-        if (selectedMotionTheme && !itemMatchesMotionTheme(item, selectedMotionTheme)) return false;
-        if (q) {
-          const haystack = [
-            item.slug,
-            item.thaiTitle,
-            item.tagline,
-            ...item.fitTags.topics,
-            ...item.fitTags.moods,
-            ...examplesFor(item.slug, item.version).map((e) => e.title),
-          ]
-            .join(" ")
-            .toLowerCase();
-          if (!haystack.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (modeTab === "all_new" && a.featured !== b.featured) {
-          return b.featured ? 1 : -1;
-        }
-        return a.sortOrder - b.sortOrder;
-      });
-  }, [
-    accessTier,
-    bookmarkedOnly,
-    bookmarkedSet,
-    category,
-    facets,
-    initialItems,
+  const {
     modeTab,
     presentationMode,
-    searchQuery,
-    selectedMotionTheme,
-    start,
+    setPresentationMode,
     technique,
-  ]);
-
-  const activeFilterCount =
-    Object.values(facets).filter(Boolean).length +
-    (start !== "all" ? 1 : 0) +
-    (presentationMode !== "all" ? 1 : 0) +
-    (technique !== "all" ? 1 : 0) +
-    (category !== "all" ? 1 : 0) +
-    (accessTier !== "all" ? 1 : 0) +
-    (selectedMotionTheme ? 1 : 0) +
-    (bookmarkedOnly ? 1 : 0) +
-    (searchQuery.trim() ? 1 : 0);
-
-  function resetAllFilters() {
-    setFacets({});
-    setStart("all");
-    setPresentationMode("all");
-    setTechnique("all");
-    setCategory("all");
-    setAccessTier("all");
-    setSelectedMotionTheme(null);
-    setBookmarkedOnly(false);
-    if (beforeSearch) switchTab(beforeSearch);
-    setSearchQuery("");
-  }
-
-  function switchTab(tab: LibraryTab) {
-    matchRequest.current?.abort();
-    setMatching(false);
-    setBeforeSearch(null);
-    setModeTab(tab);
-    setFacets({});
-    setStart("all");
-    setSelectedMotionTheme(null);
-    setThemesOpen(false);
-    setMatchResults(null);
-    setProUpgradeSuggestion(null);
-  }
-
-  async function handleToggleBookmark(item: PublicStyleCommunitySummary) {
-    if (!viewer.authenticated) {
-      router.push(`/login?redirect_url=${encodeURIComponent("/styles")}`);
-      return;
-    }
-    const nextState = !bookmarkedSet.has(item.slug);
-    setBookmarkedSlugs((prev) =>
-      nextState ? Array.from(new Set([...prev, item.slug])) : prev.filter((s) => s !== item.slug),
-    );
-    try {
-      const res = await fetch("/api/style-community/bookmarks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: item.slug, bookmarked: nextState }),
-      });
-      if (!res.ok) {
-        setBookmarkedSlugs((prev) =>
-          !nextState ? Array.from(new Set([...prev, item.slug])) : prev.filter((s) => s !== item.slug),
-        );
-        toast.error("บันทึกสไตล์ไม่สำเร็จ");
-        return;
-      }
-      toast.success(nextState ? `บันทึก "${item.thaiTitle}" แล้ว` : "นำออกจากสไตล์ที่เซฟไว้แล้ว");
-    } catch {
-      setBookmarkedSlugs((prev) =>
-        !nextState ? Array.from(new Set([...prev, item.slug])) : prev.filter((s) => s !== item.slug),
-      );
-      toast.error("เชื่อมต่อระบบไม่สำเร็จ");
-    }
-  }
-
-  async function handleSmartMatch(e: React.FormEvent) {
-    e.preventDefault();
-    const text = matchInput.trim();
-    if (!text) {
-      toast.error("วางหัวข้อหรือสคริปต์สั้น ๆ ก่อนกดจับคู่สไตล์");
-      return;
-    }
-    const request = new AbortController();
-    matchRequest.current = request;
-    setMatching(true);
-    try {
-      const res = await fetch("/api/style-community/match", {
-        signal: request.signal,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text,
-          preferredPresentationMode: presentationMode !== "all" ? presentationMode : undefined,
-          preferredKind:
-            modeTab === "all_new" ? undefined : modeTab === "overlay" ? "motion_insert" : modeTab,
-          technique:
-            modeTab === "overlay"
-              ? "insert_overlay"
-              : modeTab === "motion_insert"
-                ? "motion_broll"
-                : undefined,
-          limit: 4,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (request.signal.aborted) return;
-      if (!res.ok) {
-        toast.error(data?.error || "จับคู่สไตล์ไม่สำเร็จ");
-        return;
-      }
-      setMatchResults(Array.isArray(data.matches) ? data.matches : []);
-      setProUpgradeSuggestion(data.proUpgradeSuggestion ?? null);
-    } catch {
-      if (!request.signal.aborted) toast.error("เชื่อมต่อระบบจับคู่สไตล์ไม่สำเร็จ");
-    } finally {
-      if (matchRequest.current === request) setMatching(false);
-    }
-  }
-
-  const sections =
-    modeTab === "clip_style" && !activeFilterCount
-      ? discoverySections(filteredItems, popularSlugs)
-      : [
-          {
-            kind: "results",
-            title: activeFilterCount
-              ? "ผลลัพธ์"
-              : {
-                  clip_style: "เทมเพลตทั้งคลิป",
-                  motion_insert: "ฉากโมชัน",
-                  overlay: "พาดหัว ซับ และการ์ดสถิติ",
-                  all_new: "เทมเพลตทั้งหมด",
-                }[modeTab],
-            items: filteredItems,
-          },
-        ];
+    setTechnique,
+    category,
+    setCategory,
+    accessTier,
+    setAccessTier,
+    searchQuery,
+    typeSearch,
+    selectedMotionTheme,
+    setSelectedMotionTheme,
+    bookmarkedOnly,
+    toggleSavedOnly,
+    bookmarkedSlugs,
+    bookmarkedSet,
+    start,
+    setStart,
+    facets,
+    setFacets,
+    filtersOpen,
+    setFiltersOpen,
+    matchOpen,
+    setMatchOpen,
+    themesOpen,
+    themesOffered,
+    toggleThemes,
+    showAllMotions,
+    matchInput,
+    setMatchInput,
+    matching,
+    matchResults,
+    closeMatchResults,
+    proUpgradeSuggestion,
+    openProSuggestion,
+    applyingSlug,
+    lockedItem,
+    setLockedItem,
+    handleQuickApply,
+    gallery,
+    itemBySlug,
+    filteredItems,
+    activeFilterCount,
+    resetAllFilters,
+    switchTab,
+    handleToggleBookmark,
+    handleSmartMatch,
+    showFreeOnly,
+    sections,
+  } = useStyleLibrary({ initialItems, popularSlugs, viewer, initialFilters });
 
   return (
     <div className="mx-auto w-full max-w-[1440px] space-y-4 px-4 py-4 sm:px-6 lg:space-y-5 lg:px-8 lg:py-6">
@@ -332,15 +130,7 @@ export function StyleCommunityHubClient({
             placeholder="ค้นหาเทมเพลต"
             className="min-w-0 flex-1 bg-transparent text-sm outline-none"
             value={searchQuery}
-            onChange={(e) => {
-              if (!searchQuery.trim() && e.target.value.trim()) {
-                switchTab("all_new");
-                setBeforeSearch(modeTab);
-              } else if (!e.target.value.trim() && beforeSearch) {
-                switchTab(beforeSearch);
-              }
-              setSearchQuery(e.target.value);
-            }}
+            onChange={(e) => typeSearch(e.target.value)}
           />
         </label>
         <button
@@ -395,10 +185,7 @@ export function StyleCommunityHubClient({
             {matchResults ? (
               <button
                 type="button"
-                onClick={() => {
-                  setMatchResults(null);
-                  setProUpgradeSuggestion(null);
-                }}
+                onClick={closeMatchResults}
                 aria-label="ปิดผลจับคู่สไตล์"
                 className="flex h-10 w-10 items-center justify-center rounded-xl border transition-colors hover:bg-white/5"
                 style={{ borderColor: "var(--ui-btn-border)", color: "var(--ui-text-secondary)" }}
@@ -418,10 +205,7 @@ export function StyleCommunityHubClient({
               {proUpgradeSuggestion ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    const matched = itemBySlug.get(proUpgradeSuggestion.slug);
-                    if (matched) setLockedItem(matched);
-                  }}
+                  onClick={openProSuggestion}
                   className="text-xs text-violet-800 [.dark_&]:text-violet-300 hover:underline"
                 >
                   มีสไตล์ PRO ที่ตรงกว่าด้วย: {proUpgradeSuggestion.thaiTitle} →
@@ -567,14 +351,7 @@ export function StyleCommunityHubClient({
             })}
             <button
               type="button"
-              onClick={() => {
-                if (!viewer.authenticated) {
-                  router.push(`/login?redirect_url=${encodeURIComponent("/styles")}`);
-                  return;
-                }
-                if (!bookmarkedOnly) switchTab("all_new");
-                setBookmarkedOnly((v) => !v);
-              }}
+              onClick={toggleSavedOnly}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors",
                 bookmarkedOnly
@@ -680,16 +457,13 @@ export function StyleCommunityHubClient({
         )}
       </section>
 
-      {modeTab === "motion_insert" && !searchQuery.trim() && !bookmarkedOnly && (
+      {themesOffered && (
         <div className="space-y-3">
           <button
             type="button"
             aria-expanded={themesOpen}
             className="inline-flex items-center gap-2 text-sm font-medium text-violet-800 [.dark_&]:text-violet-300"
-            onClick={() => {
-              setThemesOpen(!themesOpen);
-              setSelectedMotionTheme(null);
-            }}
+            onClick={toggleThemes}
           >
             <Wand2 className="size-4" />
             {themesOpen ? "ซ่อนธีม" : "ดูตัวอย่าง Motion B-Roll 6 ธีม"}
@@ -699,10 +473,7 @@ export function StyleCommunityHubClient({
               items={initialItems.filter((item) => matchesLibraryTab(item, modeTab))}
               selectedTheme={selectedMotionTheme}
               onSelectTheme={setSelectedMotionTheme}
-              onOpenAllMotions={() => {
-                resetAllFilters();
-                setThemesOpen(false);
-              }}
+              onOpenAllMotions={showAllMotions}
             />
           )}
         </div>
@@ -787,10 +558,7 @@ export function StyleCommunityHubClient({
         item={lockedItem}
         open={Boolean(lockedItem)}
         onClose={() => setLockedItem(null)}
-        onFilterFreeOnly={() => {
-          setAccessTier("FREE");
-          setLockedItem(null);
-        }}
+        onFilterFreeOnly={showFreeOnly}
       />
     </div>
   );
