@@ -17,10 +17,6 @@ export type PendingWindowMedia = {
  *  the resolved edit carries no kind for it. */
 export const CLIP_PICTURE_REPLACEMENT_KIND = "clip";
 
-/** An AI picture belongs to one render of the clip. Without its job it was put aside when another
- *  render took that one's place: it can never be put in, and the page asks for another picture. */
-export const isPutAsideAiPicture = (edit: PendingEditWindowEdit) => edit.replacementKind === "ai" && !edit.imageJobId;
-
 const STOCK_FILE_RE = /^\/api\/stocks\/[\w.-]+\.mp4$/;
 const CLIP_FILE_RE = /^\/api\/(renders|stocks)\/[\w.-]+\.mp4$/;
 

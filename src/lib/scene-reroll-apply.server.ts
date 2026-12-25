@@ -6,6 +6,7 @@ import { cutawayTimelineSourceFromJob, sceneRerollBeatTarget } from "@/lib/cutaw
 import { prisma } from "@/lib/prisma";
 import { linkVisualBeatAssetInTransaction } from "@/lib/project-visual-assets.server";
 import { ProjectLookError, resolveProjectVisualPromptForVideoScene } from "@/lib/project-look.server";
+import { sceneRerollSources } from "@/lib/scene-reroll-source";
 
 type SceneRerollCandidate = {
   id: string;
@@ -32,6 +33,7 @@ type ReadySceneRerollDerivative = {
 export type PreparedSceneRerollPromotion = {
   derivativeId: string;
   userId: string;
+  /** The render the picture was made for, which may be an earlier one of the clip. */
   sourceVideoJobId: string;
   sceneIndex: number;
   src: string;
@@ -96,6 +98,7 @@ function candidateSource(inputJson: string | null): { videoJobId: string; sceneI
 export async function prepareAppliedSceneRerollAssets(
   input: {
     userId: string;
+    /** The render the edits are put into. */
     sourceVideoJobId: string;
     edits: WindowEdit[];
   },
@@ -109,11 +112,11 @@ export async function prepareAppliedSceneRerollAssets(
     edit,
     derivative: await dependencies.findDerivativeBySrc({ src: edit.src }),
   })));
-  const sourceJob = await prisma.videoJob.findFirst({
-    where: { id: input.sourceVideoJobId, userId: input.userId },
-    select: { inputJson: true, outputJson: true, contentPreflightId: true },
+  const renders = await sceneRerollSources(prisma, {
+    userId: input.userId,
+    baseJobId: input.sourceVideoJobId,
+    sourceJobIds: inspected.flatMap(({ derivative }) => (derivative ? [derivative.sourceVideoJobId] : [])),
   });
-  const cutawaySource = cutawayTimelineSourceFromJob(sourceJob ?? {});
   for (const { edit, derivative } of inspected) {
     // Discover paid derivatives from the server-owned unique src. Client metadata can be lost
     // or forged, so a ready derivative may never fall through as an ordinary Stock/AI edit.
@@ -145,7 +148,7 @@ export async function prepareAppliedSceneRerollAssets(
     if (
       derivative.userId !== input.userId
       || derivative.imageJobId !== imageJobId
-      || derivative.sourceVideoJobId !== input.sourceVideoJobId
+      || !renders.has(derivative.sourceVideoJobId)
       || derivative.sceneIndex !== edit.index
       || derivative.src !== edit.src
     ) {
@@ -165,16 +168,22 @@ export async function prepareAppliedSceneRerollAssets(
       throw new Error("Applied Scene Reroll candidate is not completed and settled");
     }
     const source = candidateSource(candidate.inputJson);
-    if (source?.videoJobId !== input.sourceVideoJobId || source.sceneIndex !== edit.index) {
+    const { sourceVideoJobId } = derivative;
+    if (source?.videoJobId !== sourceVideoJobId || source.sceneIndex !== edit.index) {
       throw new Error("Applied Scene Reroll candidate does not belong to this video scene");
     }
-    const beatTarget = sceneRerollBeatTarget(edit.index, cutawaySource);
+    // Scene, beat and look are those of the render the picture was made for.
+    const sourceJob = await prisma.videoJob.findFirst({
+      where: { id: sourceVideoJobId, userId: input.userId },
+      select: { inputJson: true, outputJson: true, contentPreflightId: true },
+    });
+    const beatTarget = sceneRerollBeatTarget(edit.index, cutawayTimelineSourceFromJob(sourceJob ?? {}));
     let prompt: { visualBeatId: string; identityKey: string } | null = null;
     if (beatTarget.kind === "broll") {
       try {
         prompt = await dependencies.resolveVisualPrompt({
           userId: input.userId,
-          videoJobId: input.sourceVideoJobId,
+          videoJobId: sourceVideoJobId,
           sceneIndex: beatTarget.visualBeatSequence,
         });
       } catch (error) {
@@ -192,11 +201,15 @@ export async function prepareAppliedSceneRerollAssets(
       if (!prompt && requiresDurableBeat) {
         throw new Error("Applied Scene Reroll has no durable Visual Beat");
       }
+      // The look was changed since: the beat keeps its new one, and the paid picture goes into the clip.
+      if (prompt && await prisma.projectVisualBeat.count({ where: {
+        id: prompt.visualBeatId, userId: input.userId, generationIdentityKey: { not: null, notIn: [prompt.identityKey] },
+      } }) > 0) prompt = null;
     }
     prepared.push({
       derivativeId: derivative.id,
       userId: input.userId,
-      sourceVideoJobId: input.sourceVideoJobId,
+      sourceVideoJobId,
       sceneIndex: edit.index,
       src: derivative.src,
       beatId: prompt?.visualBeatId ?? null,
@@ -213,11 +226,16 @@ export async function commitAppliedSceneRerollAssetsInTransaction(
   tx: Prisma.TransactionClient,
   input: {
     appliedVideoJobId: string;
+    /** The render the edits were put into, as in the preparation. */
+    sourceVideoJobId: string;
     promotions: PreparedSceneRerollPromotion[];
   },
 ): Promise<void> {
   for (const promotion of input.promotions) {
-    const [candidate, derivative] = await Promise.all([
+    const [renders, candidate, derivative] = await Promise.all([
+      sceneRerollSources(tx, {
+        userId: promotion.userId, baseJobId: input.sourceVideoJobId, sourceJobIds: [promotion.sourceVideoJobId],
+      }),
       tx.aiGenerationJob.findFirst({
         where: {
           id: promotion.imageJobId,
@@ -244,7 +262,7 @@ export async function commitAppliedSceneRerollAssetsInTransaction(
         select: { id: true },
       }),
     ]);
-    if (!candidate || !derivative) {
+    if (!renders.has(promotion.sourceVideoJobId) || !candidate || !derivative) {
       throw new Error("Applied Scene Reroll changed before durable completion");
     }
     if (promotion.beatId && promotion.identityKey) {

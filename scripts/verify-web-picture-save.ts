@@ -12,7 +12,8 @@
 //  H) GET and DELETE /api/editor-projects/:id/pending-edit;
 //  I) the off switch, and files of a draft are kept from the clean-up;
 //  J) which export a fresh draft starts from;
-//  K) a clip made from the person's own media takes only such media.
+//  K) a clip made from the person's own media takes only such media;
+//  L) a paid AI picture belongs to the clip and the window, whichever of its renders it was made for.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
 // Self-contained: builds its own throwaway SQLite.
@@ -131,7 +132,7 @@ async function main() {
   // ── the real route handlers; only the Clerk session is stubbed ──
   let actorId: string | null = "owner";
   type Handler = (request: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
-  function loadRoute(path: string): Record<string, Handler> {
+  function loadRoute(path: string, stubs: Record<string, () => Json> = {}): Record<string, Handler> {
     const compiled = ts.transpileModule(readFileSync(path, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
       fileName: path,
@@ -141,7 +142,8 @@ async function main() {
       if (specifier === "@/lib/clerk-auth") {
         return { getCurrentUser: async () => (actorId ? prisma.user.findUnique({ where: { id: actorId } }) : null) };
       }
-      return specifier.startsWith("@/") ? fromSrc(specifier.slice(2)) : realRequire(specifier);
+      const found = specifier.startsWith("@/") ? fromSrc(specifier.slice(2)) : realRequire(specifier);
+      return stubs[specifier] ? { ...found as Json, ...stubs[specifier]() } : found;
     }, routeModule, routeModule.exports);
     return routeModule.exports;
   }
@@ -243,6 +245,8 @@ async function main() {
     await prisma.sceneRerollDerivative.create({ data: { userId, imageJobId: job.id, sourceVideoJobId, sceneIndex, src } });
     return { src, imageJobId: job.id };
   }
+
+  const usedBy = (src: string) => prisma.sceneRerollDerivative.findUniqueOrThrow({ where: { src }, select: { status: true, appliedVideoJobId: true } });
 
   // ── a stub pipeline: every render finishes at once; the requests are kept ──
   let renders = 0;
@@ -884,31 +888,34 @@ async function main() {
     const windows = await presentWindows(partly.id);
     check("then that one too", windows[1]?.src === one.edit.src && windows[2]?.brollEnabled === false && same((await stored(partly.id))!.windowEdits, []));
 
-    // An AI picture is made for one render of the clip. Left behind by an apply, it can never be put in.
+    // An AI picture is paid for: left behind by an apply, it goes into the next one.
     const behind = await clip();
     const made = await aiPicture(behind.root.id, 2);
     const ai = { index: 2, edit: { ...made, clipDuration: 5, replacementKind: "ai", enabled: true, start: 4.5 } };
     await save(behind.id, { windows: [{ ...one, index: 0 }, { index: 1, edit: { end: 4.5 } }, ai] });
     await run(await startWebApply(behind.id, [{ ...one.edit, index: 0 }]));
-    const aside = { index: 2, status: "failed", error: "import_missing" };
     const seen = (await open(behind.id)).raw!.draft;
-    check("an AI picture left behind is put aside: the page is told, the joint beside it can still be used",
-      same(seen.windowMedia.find((media) => media.index === 2), { ...aside, edit: { index: 2, start: 4.5 } })
-        && same(seen.windowEdits, [{ index: 1, end: 4.5 }, { index: 2, start: 4.5 }]), seen.windowMedia);
-    const jobs = () => prisma.videoJob.count({ where: { projectId: behind.id } });
-    const before = await jobs();
-    const told = (await agentExport(behind)).reply;
-    check("an agent's export names the window before anything is rendered", told.code === "import_failed" && told.windowIndex === 2 && await jobs() === before, told);
-    check("the picture itself is refused now, also without its job", refused(await save(behind.id, { windows: [ai] }), 400, "invalid_window_media")
+    check("an AI picture left behind is still there, with its job and the joint beside it",
+      same(seen.windowMedia.map((media) => media.status), ["ready", "ready"])
+        && same(seen.windowEdits, [{ index: 1, end: 4.5 }, { index: 2, stillImage: true, ...ai.edit }]), seen);
+    check("sent again it stays, without its job it is refused", (await save(behind.id, { windows: [ai] })).status === 200
       && refused(await save(behind.id, { windows: [{ index: 2, edit: { src: made.src, replacementKind: "ai", enabled: true, start: 4.5 } }] }), 400, "invalid_window_media"));
-    const beside = await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
+    const beside = await save(behind.id, { windows: [{ index: 1, edit: { end: 4.25 } }, { index: 2, edit: { ...ai.edit, start: 4.25 } }, { index: 3, edit: { enabled: false } }] });
     check("what stands beside it can still be changed", beside.status === 200, beside);
     await run(await startWebApply(behind.id));
     const through = await presentWindows(behind.id);
-    check("the rest is put in with the joint moved once more, and the page still says which picture is missing", through[1]?.end === 4.25 && through[2]?.src === FIRST_SRC[2] && through[3]?.brollEnabled === false
-      && same((await open(behind.id)).raw!.draft.windowMedia, [aside]), through);
-    await save(behind.id, { windows: [{ index: 2, edit: null }] });
-    check("taken back: nothing is left of it, and the agent's export goes out", same((await open(behind.id)).raw!.draft.windowMedia, []) && (await agentExport(behind)).burn !== null);
+    check("the next apply puts it in, with the joint moved once more", through[1]?.end === 4.25 && through[2]?.src === made.src && through[2]?.start === 4.25
+      && through[3]?.brollEnabled === false && same((await open(behind.id)).raw!.draft.windowMedia, []), through);
+    check("used up by that very render", same(await usedBy(made.src), { status: "applied", appliedVideoJobId: (await row(behind.id)).activeJobId }));
+
+    const exported = await clip();
+    const forAgent = await aiPicture(exported.root.id, 2);
+    await save(exported.id, { windows: [{ ...one, index: 0 }, { index: 2, edit: { ...forAgent, clipDuration: 5, replacementKind: "ai", enabled: true } }] });
+    await run(await startWebApply(exported.id, [{ ...one.edit, index: 0 }]));
+    const file = await agentExport(exported);
+    check("an agent's export puts one that was left behind in as well", file.reply.status === "rerendering" && file.burn !== null
+      && (await presentWindows(exported.id))[2]?.src === forAgent.src, file.reply);
+
     // Once it has been in a clip it is an ordinary file, and may wait for the next apply.
     const ordinary = await clip();
     const used = await aiPicture(ordinary.root.id, 1);
@@ -917,7 +924,7 @@ async function main() {
     await save(ordinary.id, { windows: [{ index: 3, edit: { ...used, clipDuration: 5, replacementKind: "ai", enabled: true } }, two] });
     await run(await startWebApply(ordinary.id, [{ index: 2, enabled: false }]));
     await run(await startWebApply(ordinary.id));
-    check("one that was in the clip already is not put aside", (await presentWindows(ordinary.id))[3]?.src === used.src, await presentWindows(ordinary.id));
+    check("one that was in the clip already may wait as well", (await presentWindows(ordinary.id))[3]?.src === used.src, await presentWindows(ordinary.id));
 
     // Pictures already in the clip may go to another window (the old editor swaps two).
     const swap = await save(partly.id, { windows: [
@@ -1175,6 +1182,73 @@ async function main() {
     refusal = "";
     await webExport(target.id).catch((error: Error) => { refusal = error.message; });
     check("the same for a draft made on a later render", (await row(target.id)).activeJobId !== target.root.id && refusal.includes("external_media_required"), refusal);
+  });
+
+  await section("L) an AI picture made for an earlier render of the same clip", async () => {
+    const put = (picture: { src: string; imageJobId: string }, index = 1) =>
+      ({ index, edit: { ...picture, clipDuration: 5, replacementKind: "ai", enabled: true } });
+    /** A file the person made since: the picture's render is not the clip's present one any more. */
+    const newRender = async (target: Clip, seed: number) => {
+      await save(target.id, { windows: [{ index: 0, edit: { src: stockSrc("owner", seed), replacementKind: "stock", enabled: true } }] });
+      await run(await startWebApply(target.id));
+    };
+    for (const [name, file] of [
+      ["the web's apply", async (target: Clip) => { await run(await startWebApply(target.id)); }],
+      ["an agent's export", async (target: Clip) => { await agentExport(target); }],
+    ] as const) {
+      const target = await clip();
+      const picture = await aiPicture(target.root.id, 1);
+      await newRender(target, 120);
+      check(`${name}: fixture: another render has taken the place`, (await row(target.id)).activeJobId !== target.root.id);
+      const reply = await save(target.id, { windows: [put(picture)] });
+      check(`${name}: the picture is saved`, reply.status === 200, reply);
+      const shown = (await open(target.id)).page?.draft.windowEdits;
+      check(`${name}: opened again it is there`, same(shown, [{ index: 1, stillImage: true, ...put(picture).edit }]), shown);
+      await file(target);
+      const windows = await presentWindows(target.id);
+      check(`${name}: it is in the clip, beside the picture of the render before`, windows[1]?.src === picture.src && windows[0]?.src === stockSrc("owner", 120), windows);
+      check(`${name}: used once`, (await usedBy(picture.src)).status === "applied"
+        && await prisma.sceneRerollDerivative.count({ where: { imageJobId: picture.imageJobId } }) === 1);
+    }
+    // Two renders back, and from a file that was made in between.
+    const long = await clip();
+    const old = await aiPicture(long.root.id, 1);
+    await newRender(long, 121);
+    await webExport(long.id);
+    await newRender(long, 122);
+    check("a picture of three renders ago is still the clip's own", (await save(long.id, { windows: [put(old)] })).status === 200);
+    await run(await startWebApply(long.id));
+    check("and is put in", (await presentWindows(long.id))[1]?.src === old.src, await presentWindows(long.id));
+
+    // Everything else stays refused: by the save, and by the worker whatever a request names.
+    const target = await clip();
+    const other = await clip();
+    await newRender(target, 123);
+    const job = async (data: { status?: string; userId?: string; projectId?: string | null }) => (await prisma.videoJob.create({
+      data: { userId: "owner", projectId: target.id, type: "create", status: "done", inputJson: "{}", ...data },
+    })).id;
+    const wrong: Array<[string, { src: string; imageJobId: string }]> = [
+      ["a picture of another project", await aiPicture(other.root.id, 1)],
+      ["a picture of another window", await aiPicture(target.root.id, 2)],
+      ["another person's picture", await aiPicture(target.root.id, 1, { userId: "stranger" })],
+      ["a picture of another person's render", await aiPicture(await job({ userId: "stranger" }), 1)],
+      ["a picture of a render without a project", await aiPicture(await job({ projectId: null }), 1)],
+      ["a picture of a render that is not finished", await aiPicture(await job({ status: "processing" }), 1)],
+      ["a picture of a render that failed", await aiPicture(await job({ status: "failed" }), 1)],
+      ["a picture of a render that is gone", await aiPicture("gone", 1)],
+      ["a picture that is not paid", await aiPicture(target.root.id, 1, { chargeState: "reserved" })],
+      ["a picture that is not finished", await aiPicture(target.root.id, 1, { status: "in_progress", chargeState: "reserved" })],
+      ["a picture that was given back", await aiPicture(target.root.id, 1, { status: "failed", chargeState: "refunded" })],
+    ];
+    const present = (await row(target.id)).activeJobId;
+    for (const [name, picture] of wrong) {
+      const reply = await save(target.id, { windows: [put(picture)] });
+      check(`${name}: 400 invalid_window_media`, refused(reply, 400, "invalid_window_media"), reply);
+      let failure = "";
+      await run(await startWebApply(target.id, [{ index: 1, ...put(picture).edit }])).catch((error: Error) => { failure = error.message; });
+      check(`${name}: the worker does not put it in either`, failure.includes("job ended failed")
+        && (await usedBy(picture.src)).status === "ready" && (await row(target.id)).activeJobId === present, failure);
+    }
   });
 
   await prisma.$disconnect();

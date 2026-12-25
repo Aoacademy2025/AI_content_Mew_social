@@ -301,6 +301,7 @@ async function main() {
   await finishJobWithTransition(child.id, { videoUrl: "/api/renders/applied.mp4" }, {
     onTransition: ({ tx, job }) => commitAppliedSceneRerollAssetsInTransaction(tx, {
       appliedVideoJobId: job.id,
+      sourceVideoJobId: "source-job",
       promotions: [{
         derivativeId: derivative.id,
         userId: owner.id,
@@ -340,6 +341,7 @@ async function main() {
     finishJobWithTransition(losingChild.id, { videoUrl: "/api/renders/must-rollback.mp4" }, {
       onTransition: ({ tx, job }) => commitAppliedSceneRerollAssetsInTransaction(tx, {
         appliedVideoJobId: job.id,
+        sourceVideoJobId: "source-job",
         promotions: [{
           derivativeId: staleDerivative.id,
           userId: owner.id,
@@ -445,6 +447,7 @@ async function main() {
   await finishJobWithTransition(projectLookChild.id, { videoUrl: "/api/renders/project-look-applied.mp4" }, {
     onTransition: ({ tx, job }) => commitAppliedSceneRerollAssetsInTransaction(tx, {
       appliedVideoJobId: job.id,
+      sourceVideoJobId: projectLookSourceJob.id,
       promotions: projectLookPromotions,
     }),
   });
@@ -511,6 +514,165 @@ async function main() {
     (await prisma.sceneRerollDerivative.findUniqueOrThrow({ where: { id: missingBeatDerivative.id } })).status,
     "ready",
     "rejected preflight-bound reroll leaves the derivative unconsumed",
+  );
+
+  // An AI picture belongs to the project and the window, not to the one render it was ordered on.
+  // Real pins and beats: nothing below is injected.
+  const { brandVisualIdentityKey } = await import("../src/lib/brand-visual-system");
+  const { createCatalogTreatmentPin, treatmentPresetThaiLabel } = await import("../src/lib/brand-treatment-catalog");
+  const { parseProjectVisualContext } = await import("../src/lib/project-visual-context");
+  const pin = createCatalogTreatmentPin("practical-documentary", "creator");
+  const lookJson = JSON.stringify({
+    schemaVersion: 2, source: "project-look", visualFormatId: "cinematic-realism", recipeVersion: "cinematic-realism-v2",
+    treatment: treatmentPresetThaiLabel(pin), treatmentPin: pin, brandVisualLanguage: null,
+  });
+  const lookKey = brandVisualIdentityKey(parseProjectVisualContext(lookJson)!);
+  let madeUp = 0;
+  /** A clip as one creation makes it: its own analysis with a beat for window 1. */
+  const creation = async (options: { projectId?: string; identityKey?: string | null } = {}) => {
+    madeUp += 1;
+    const projectId = options.projectId
+      ?? (await prisma.editorProject.create({ data: { userId: owner.id, title: `Clip ${madeUp}` } })).id;
+    const analysis = await prisma.contentPreflight.create({
+      data: {
+        userId: owner.id, projectId, narrativeSourceKind: "creator-script", sourceHash: `clip-${madeUp}`,
+        analyzerVersion: "brand-content-preflight-v3-treatment-plan", contentDomain: "coffee",
+        suggestedVisualFormatId: "cinematic-realism", suggestedTreatmentJson: "{}",
+      },
+    });
+    const beats = await Promise.all([0, 1, 2].map((sequence) => prisma.projectVisualBeat.create({
+      data: {
+        userId: owner.id, projectId, preflightId: analysis.id, beatKey: `beat-${sequence}`, sequence, sourceExcerptHash: `clip-${madeUp}-${sequence}`,
+        beatJson: JSON.stringify({ subject: "barista", action: "pouring coffee", setting: "cafe", emotion: "warm", emphasis: "steam" }),
+        generationIdentityKey: options.identityKey === undefined ? lookKey : options.identityKey,
+      },
+    })));
+    return { projectId, preflightId: analysis.id, beat: beats[1]! };
+  };
+  const renderOf = (clip: { projectId: string; preflightId: string }, data: { status?: string; userId?: string; type?: string } = {}) =>
+    prisma.videoJob.create({
+      data: {
+        userId: owner.id, projectId: clip.projectId, contentPreflightId: clip.preflightId, projectVisualContextJson: lookJson,
+        type: "create", status: "done", inputJson: JSON.stringify({ mode: "script" }), ...data,
+      },
+    });
+  const pictureFor = async (
+    sourceVideoJobId: string,
+    options: { sceneIndex?: number; userId?: string; status?: string; chargeState?: string; candidateFor?: string } = {},
+  ) => {
+    madeUp += 1;
+    const { sceneIndex = 1, userId = owner.id, status = "completed", chargeState = "settled" } = options;
+    const job = await prisma.aiGenerationJob.create({
+      data: {
+        userId, kind: "image", provider: "runpod", model: "z-image-turbo", status, chargeState,
+        productSurface: "scene_reroll", outputUrl: `/api/renders/earlier-${madeUp}.webp`,
+        inputJson: JSON.stringify({ videoJobId: options.candidateFor ?? sourceVideoJobId, sceneIndex }),
+      },
+    });
+    return prisma.sceneRerollDerivative.create({
+      data: { userId, imageJobId: job.id, sourceVideoJobId, sceneIndex, src: `/api/stocks/earlier-${madeUp}.mp4` },
+    });
+  };
+  type Picture = Awaited<ReturnType<typeof pictureFor>>;
+  const putIn = (base: { id: string }, picture: Picture, index = 1) => prepareAppliedSceneRerollAssets({
+    userId: owner.id,
+    sourceVideoJobId: base.id,
+    edits: [{ index, src: picture.src, replacementKind: "ai", imageJobId: picture.imageJobId }],
+  });
+  const finishOn = async (clip: { projectId: string }, base: { id: string }, promotions: Awaited<ReturnType<typeof putIn>>) => {
+    const render = await prisma.videoJob.create({
+      data: { userId: owner.id, projectId: clip.projectId, type: "broll-rerender", status: "processing", inputJson: "{}" },
+    });
+    const done = finishJobWithTransition(render.id, { videoUrl: `/api/renders/${render.id}.mp4` }, {
+      onTransition: ({ tx, job }) => commitAppliedSceneRerollAssetsInTransaction(tx, {
+        appliedVideoJobId: job.id, sourceVideoJobId: base.id, promotions,
+      }),
+    });
+    return { render, done };
+  };
+  const stateOf = (picture: Picture) => prisma.sceneRerollDerivative.findUniqueOrThrow({ where: { id: picture.id } });
+  const beatOf = (clip: { beat: { id: string } }) => prisma.projectVisualBeat.findUniqueOrThrow({ where: { id: clip.beat.id } });
+
+  const ownClip = await creation();
+  const firstRender = await renderOf(ownClip);
+  const laterRender = await renderOf(ownClip, { type: "broll-rerender" });
+  const earlier = await pictureFor(firstRender.id);
+  const fromEarlier = await putIn(laterRender, earlier);
+  assert.deepEqual(
+    fromEarlier.map(({ derivativeId, sourceVideoJobId, sceneIndex, beatId, identityKey }) => ({ derivativeId, sourceVideoJobId, sceneIndex, beatId, identityKey })),
+    [{ derivativeId: earlier.id, sourceVideoJobId: firstRender.id, sceneIndex: 1, beatId: ownClip.beat.id, identityKey: lookKey }],
+    "a picture made for an earlier render of the same project is taken, with the beat and look it was made for",
+  );
+  const used = await finishOn(ownClip, laterRender, fromEarlier);
+  await used.done;
+  assert.deepEqual(
+    [(await stateOf(earlier)).status, (await stateOf(earlier)).appliedVideoJobId, (await beatOf(ownClip)).existingImageJobId],
+    ["applied", used.render.id, earlier.imageJobId],
+    "it is used up by exactly that render, and the beat has it",
+  );
+  const twice = await finishOn(ownClip, laterRender, fromEarlier);
+  await assert.rejects(twice.done, /changed before durable completion/, "a paid picture is still used only once");
+  assert.equal((await prisma.videoJob.findUniqueOrThrow({ where: { id: twice.render.id } })).status, "processing");
+
+  // What stays refused, whichever render the person stands on now.
+  const otherClip = await creation();
+  const otherRender = await renderOf(otherClip);
+  const guest = await prisma.user.create({ data: { name: "Guest", email: "scene-guest@example.test" } });
+  const refusals: Array<[string, () => Promise<Picture>, RegExp, number?]> = [
+    ["another project's picture", () => pictureFor(otherRender.id), /does not belong to this video scene/],
+    ["another window's picture", () => pictureFor(firstRender.id, { sceneIndex: 2 }), /does not belong to this video scene/],
+    ["another person's picture", () => pictureFor(firstRender.id, { userId: guest.id }), /does not belong to this video scene/],
+    ["a picture of another person's render", async () => pictureFor((await renderOf(ownClip, { userId: guest.id })).id), /does not belong to this video scene/],
+    ["a picture of a render that is not finished", async () => pictureFor((await renderOf(ownClip, { status: "processing" })).id), /does not belong to this video scene/],
+    ["a picture of a render that failed", async () => pictureFor((await renderOf(ownClip, { status: "failed" })).id), /does not belong to this video scene/],
+    ["a picture of a render that is gone", () => pictureFor("no-such-render"), /does not belong to this video scene/],
+    ["a picture whose order names another render", () => pictureFor(firstRender.id, { candidateFor: otherRender.id }), /does not belong to this video scene/],
+    ["a picture that is not paid", () => pictureFor(firstRender.id, { chargeState: "reserved" }), /not completed and settled/],
+    ["a picture that is not finished", () => pictureFor(firstRender.id, { status: "in_progress", chargeState: "reserved" }), /not completed and settled/],
+    ["a picture that was refunded", () => pictureFor(firstRender.id, { status: "failed", chargeState: "refunded" }), /not completed and settled/],
+  ];
+  for (const [name, make, reason] of refusals) {
+    const picture = await make();
+    await assert.rejects(putIn(laterRender, picture), reason, `${name} stays refused`);
+    assert.equal((await stateOf(picture)).status, "ready", `${name} is not used up`);
+  }
+  const loose = await prisma.videoJob.create({ data: { userId: owner.id, status: "done", inputJson: "{}" } });
+  const looseLater = await prisma.videoJob.create({ data: { userId: owner.id, status: "done", inputJson: "{}" } });
+  await assert.rejects(putIn(looseLater, await pictureFor(loose.id)), /does not belong to this video scene/,
+    "two renders without a project are not one project");
+  // The commit asks again, inside its transaction: what was prepared does not decide it.
+  const moved = await pictureFor(firstRender.id);
+  const preparedForOwn = await putIn(laterRender, moved);
+  const elsewhere = await finishOn(otherClip, otherRender, preparedForOwn);
+  await assert.rejects(elsewhere.done, /changed before durable completion/, "a render of another project cannot use the picture up");
+  const unfinishedSince = await prisma.videoJob.update({ where: { id: firstRender.id }, data: { status: "failed" } });
+  const lostSource = await finishOn(ownClip, laterRender, preparedForOwn);
+  await assert.rejects(lostSource.done, /changed before durable completion/, "nor one whose source stopped being a finished render");
+  await prisma.videoJob.update({ where: { id: unfinishedSince.id }, data: { status: "done" } });
+  assert.equal((await stateOf(moved)).status, "ready", "the picture stays usable after both");
+  await (await finishOn(ownClip, laterRender, preparedForOwn)).done;
+  assert.equal((await stateOf(moved)).status, "applied");
+
+  // The clip was made anew in the same project: the picture keeps the beat of its own creation.
+  const anew = await creation({ projectId: ownClip.projectId });
+  const anewRender = await renderOf(anew);
+  const fromBefore = await putIn(anewRender, await pictureFor(firstRender.id));
+  assert.equal(fromBefore[0]?.beatId, ownClip.beat.id, "never the beat of the clip that came after it");
+
+  // The look was changed since: the picture is paid for and goes into the clip, the beat keeps its new look.
+  const relooked = await creation({ identityKey: "bv1-another-look" });
+  const relookedFirst = await renderOf(relooked);
+  const relookedLater = await renderOf(relooked);
+  for (const base of [relookedFirst, relookedLater]) {
+    const picture = await pictureFor(relookedFirst.id);
+    const promotions = await putIn(base, picture);
+    assert.deepEqual([promotions[0]?.beatId, promotions[0]?.identityKey], [null, null], "a beat of another look is left alone");
+    await (await finishOn(relooked, base, promotions)).done;
+    assert.equal((await stateOf(picture)).status, "applied", "the clip gets its paid picture");
+  }
+  assert.deepEqual(
+    [(await beatOf(relooked)).existingImageJobId, (await beatOf(relooked)).generationIdentityKey],
+    [null, "bv1-another-look"],
   );
 
   console.log("verify-scene-reroll-apply: PASS deliberate Apply promotion, source binding, no eager route link");
