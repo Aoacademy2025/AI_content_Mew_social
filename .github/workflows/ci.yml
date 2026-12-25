@@ -684,6 +684,21 @@ jobs:
       - name: Verify the settings page in a real browser
         run: npm run verify:settings-page-browser
 
+      - name: Verify the words, prices, links and media of the new home page
+        run: npm run verify:home
+
+      - name: Verify the new home page in a real browser
+        run: npm run verify:home-browser
+
+      - name: Verify the switch of the new sign-in, sign-up and guide, and what Clerk is given
+        run: npm run verify:door-pages
+
+      - name: Verify the new sign-in and sign-up in a real browser
+        run: npm run verify:door-browser
+
+      - name: Verify the new guide in a real browser
+        run: npm run verify:guide-browser
+
   # Beside "Build", so that a run does not get longer by these checks. Both must be green: deploy.sh asks for every
   # check of the commit. Chrome comes with `npm ci`, as for the browser checks of "Build"; none of these needs ffmpeg.
   clip-pages:

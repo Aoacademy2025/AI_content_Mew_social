@@ -12,6 +12,7 @@ const isPublicRoute = createRouteMatcher([
   "/reset-password(.*)",
   "/pricing(.*)",
   "/docs(.*)",
+  "/preview(.*)", // the new public pages before they are on; 404 when STUDIO_NEW_HOME is not set
   "/styles(.*)",
   ...(templateStoreEnabled ? ["/templates", "/templates/:slug", "/api/templates/:slug/preview"] : []),
   "/api/style-community(.*)",

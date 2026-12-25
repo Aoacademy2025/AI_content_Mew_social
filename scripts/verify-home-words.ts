@@ -115,7 +115,7 @@ async function main() {
       assert.ok(all.includes(`"${link}"`), link);
     }
     for (const anchor of ["demo", "connect", "outputs", "pricing", "faq"]) assert.ok(all.includes(`id="${anchor}"`), `old links to #${anchor} still arrive`);
-    assert.match(read("src/components/marketing/auth-shell.tsx"), /TERMS_URL = "https:\/\/app\.heroaiengine\.com\/terms"/, "the terms are where the old page has them");
+    assert.match(read("src/components/marketing/terms-url.ts"), /TERMS_URL = "https:\/\/app\.heroaiengine\.com\/terms"/, "the terms are where the old page has them");
   });
 
   await check("plain Thai, and no emoji", () => {
