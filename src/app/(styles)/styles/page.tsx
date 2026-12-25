@@ -15,6 +15,7 @@ import {
 } from "@/lib/style-community-http.server";
 import { libraryTabs } from "@/components/style-community/style-discovery";
 import { StyleCommunityHubClient } from "@/components/style-community/StyleCommunityHubClient";
+import { StylesSwitch } from "@/components/style-community/styles-switch";
 
 export const dynamic = "force-dynamic";
 
@@ -61,14 +62,18 @@ export default async function StylesCommunityPage({
     weeklyPicks().catch(() => [] as string[]),
   ]);
 
+  const person = toPublicStyleViewerInfo(viewer);
+  // The public page keeps its look; only a signed-in person has a look to choose.
+  const Hub = person.authenticated ? StylesSwitch : StyleCommunityHubClient;
+
   return (
-    <StyleCommunityHubClient
+    <Hub
       initialItems={items}
       popularSlugs={popular
         .filter((slug) => items.some((item) => item.slug === slug && item.kind === "clip_style"))
         .slice(0, 4)}
       initialRequests={initialRequests}
-      viewer={toPublicStyleViewerInfo(viewer)}
+      viewer={person}
       initialFilters={{
         modeTab:
           modeTab ??
