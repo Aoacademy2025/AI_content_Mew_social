@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import type { StudioLook } from "@/lib/studio-look";
+import { currentStudioLook } from "@/lib/use-studio-look";
 import {
   CREDIT_PACK_LIST,
   isCreditPackId,
@@ -77,7 +79,7 @@ const PACK_ICONS: Record<CreditPackId, React.ElementType> = {
 const VIOLET_GRAD = "linear-gradient(180deg,#8B66F8,#6C4CF4)";
 
 /** The wallet, the way back from Stripe and the purchase of a pack. Both looks use it. */
-export function useCreditHub({ returnTo = null, onPurchaseConfirmed }: CreditsBillingSectionProps) {
+export function useCreditHub({ look, returnTo = null, onPurchaseConfirmed }: CreditsBillingSectionProps & { look: StudioLook }) {
   const [balance, setBalance] = useState<CreditBalance | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(true);
   const [buying, setBuying] = useState<string | null>(null);
@@ -112,6 +114,8 @@ export function useCreditHub({ returnTo = null, onPurchaseConfirmed }: CreditsBi
 
   // Handle ?credits=success|cancelled URL params with verified Stripe settlement polling
   useEffect(() => {
+    // The page HTML is the old look's: for a person on the new one it must not take the purchase out of the address.
+    if (currentStudioLook() !== look) return;
     const params = new URLSearchParams(window.location.search);
     const creditsParam = params.get("credits");
     if (!creditsParam) return;
@@ -146,7 +150,7 @@ export function useCreditHub({ returnTo = null, onPurchaseConfirmed }: CreditsBi
       setCheckoutBanner("cancelled");
       toast.info("ยกเลิกรายการเติมเครดิตแล้ว — เลือกแพ็กใหม่ได้ทุกเมื่อ");
     }
-  }, [fetchBalance, onPurchaseConfirmed]);
+  }, [look, fetchBalance, onPurchaseConfirmed]);
 
   useEffect(() => {
     if (checkoutBanner !== "confirming" || !creditSessionId) return;
@@ -236,7 +240,7 @@ export function CreditsBillingSection({
   const {
     balance, balanceLoading, buying, method, setMethod, checkoutBanner, setCheckoutBanner,
     confirmedCredits, cancelledPack, setPollTrigger, buyPack,
-  } = useCreditHub({ returnTo, onPurchaseConfirmed });
+  } = useCreditHub({ look: "classic", returnTo, onPurchaseConfirmed });
   const [ledgerOpen, setLedgerOpen] = useState(false);
 
   if (balanceLoading) return null;
