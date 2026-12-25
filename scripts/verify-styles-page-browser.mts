@@ -220,7 +220,8 @@ async function open(options: Options = {}) {
     worlds.delete(id);
     await context.close();
   };
-  if ((options.look ?? "poster") === "poster" && !options.holdMe) await page.waitForSelector(".st-view > *");
+  // A page that uses its style by itself may be on its way to the editor by now.
+  if ((options.look ?? "poster") === "poster" && !options.holdMe && !what.props.autoApply) await page.waitForSelector(".st-view > *");
   return { page, world, close };
 }
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
