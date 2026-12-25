@@ -93,6 +93,18 @@ async function main() {
     if (event.query !== "SELECT 1") sql.push(event.query);
   });
   (globalThis as unknown as { prisma: unknown }).prisma = logged;
+  let marks = 0;
+  /** Waits for the events of all queries so far: they come after the answers, on a busy machine a good while after. */
+  async function allLogged(): Promise<void> {
+    const mark = `SELECT 'mark-${marks += 1}'`;
+    await logged.$queryRawUnsafe(mark);
+    const until = Date.now() + 10_000;
+    while (!sql.includes(mark)) {
+      if (Date.now() > until) throw new Error("the query log is silent");
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    sql.splice(sql.indexOf(mark), 1);
+  }
 
   const realRequire = createRequire(join(ROOT, "scripts/verify-export-reuse.ts"));
   const fromSrc = (path: string) => realRequire(join(ROOT, "src", path));
@@ -852,8 +864,10 @@ async function main() {
       const queries: string[] = [];
       let reply: Reply | null = null;
       for (let press = 0; press < Math.abs(times); press += 1) {
+        await allLogged();
         sql.length = 0;
         reply = await post(times < 0 ? { ...body, idempotencyKey: `today-${press}` } : body, route);
+        await allLogged();
         // Before it looks for a job, the route asks two things about the account side by side.
         const start = sql.findIndex((query) => query.includes("`VideoJob`"));
         if (start !== -1) queries.push(...sql.slice(start));
@@ -940,7 +954,12 @@ async function main() {
     for (const value of [false, "true", 1, null, {}, [true]]) {
       const others = await oldRequests(currentPost, { reuseUnchanged: value }, telling);
       const wrong = telling.filter((each, index) => bare(others[index]!) !== bare(step(each)));
-      check(`reuseUnchanged: ${JSON.stringify(value)} is the same as none`, wrong.length === 0, wrong.join(", "));
+      const sqlOf = (name: string) => {
+        const [now, then] = [others[telling.indexOf(name)]!.sql, step(name).sql];
+        const at = now.findIndex((query, index) => query !== then[index]);
+        return `${name}: ${now.length} statements, ${then.length} without the flag; first difference at ${at}: ${now[at]} | ${then[at]}`;
+      };
+      check(`reuseUnchanged: ${JSON.stringify(value)} is the same as none`, wrong.length === 0, wrong.map(sqlOf).join("\n        "));
     }
 
     const at = process.argv.indexOf("--against");
