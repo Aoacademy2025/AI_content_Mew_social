@@ -21,13 +21,16 @@ import {
 import { newHomeState } from "../src/lib/new-home.server";
 import { canSeeNewLook } from "../src/lib/studio-look.server";
 import {
+  markInRow,
   MENU_SECTIONS,
   pagesInSection,
   profilePages,
   sectionForPath,
+  toolPages,
   type MenuAccess,
 } from "../src/components/layout/poster/poster-menu";
 import { allowanceText, planText } from "../src/components/layout/poster/poster-account";
+import { trialState } from "../src/components/layout/trial-state";
 
 const read = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 let passed = 0;
@@ -232,8 +235,11 @@ const nobody: MenuAccess = {
 const everything: MenuAccess = {
   isAdmin: true, internalAiTester: true, templateTeam: true, heroScriptAllowed: true, heroScriptPreview: true,
 };
+/** From any redrawn page: the four words of the bar, the profile menu, and the paper tabs of สไตล์และแบรนด์. */
 const reachable = (access: MenuAccess, storeOpen: boolean) => new Set([
-  ...MENU_SECTIONS.flatMap((section) => pagesInSection(section.id, access, storeOpen)),
+  ...MENU_SECTIONS.map((section) => section.pages[0]),
+  ...pagesInSection("brand", access, storeOpen),
+  ...toolPages(access, storeOpen),
   ...profilePages(access),
 ].map((page) => page.href));
 
@@ -298,6 +304,20 @@ check("the row under the bar says where each word leads", () => {
   );
 });
 
+check("an older page without its own entry marks the entry it stands closest to", () => {
+  assert.equal(markInRow("/styles/some-style", "/styles"), "page");
+  assert.equal(markInRow("/style", "/styles"), "true");
+  assert.equal(markInRow("/content", "/hero-script"), "true");
+  for (const [pathname, href] of [["/style", "/templates"], ["/content", "/dashboard"], ["/video-creator", "/dashboard"], ["/stylesheet", "/styles"]]) {
+    assert.equal(markInRow(pathname, href), undefined, `${pathname} ${href}`);
+  }
+});
+check("the profile menu carries the pages the row of สร้าง had, under the same rules", () => {
+  assert.deepEqual(toolPages(nobody, true).map((page) => page.href), ["/video-editor"]);
+  assert.deepEqual(toolPages(everything, true).map((page) => [page.href, page.tag]), [["/video-editor", undefined], ["/hero-script", undefined]]);
+  assert.equal(toolPages({ ...nobody, heroScriptPreview: true }, true)[1].tag, "PRO");
+});
+
 console.log("account line");
 check("what is left, in minutes or clips, never below zero", () => {
   assert.equal(allowanceText({ minuteQuota: true, minutesLimit: 15, minutesUsed: 2.4 }), "เหลือ 12 นาที");
@@ -308,9 +328,20 @@ check("what is left, in minutes or clips, never below zero", () => {
 });
 check("plan words", () => {
   const now = Date.parse("2026-12-23T00:00:00Z");
-  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-25T00:00:00Z" }, now), "ทดลองใช้ PRO");
+  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-25T00:00:00Z" }, now), "ทดลองใช้ PRO เหลือ 2 วัน");
+  assert.equal(planText({ plan: "PRO", trialEndsAt: "2026-12-23T01:00:00Z" }, now), "ทดลองใช้ PRO เหลือ 1 วัน", "a started day counts, as in the old strip");
   assert.equal(planText({ plan: "FREE", trialEndsAt: "2026-12-20T00:00:00Z" }, now), "แพ็กเกจฟรี");
   assert.equal(planText({ plan: "FREE", effectivePlan: "BUSINESS" }, now), "แพ็กเกจ BUSINESS");
+});
+
+check("the trial, for the old strip and the menu", () => {
+  const now = Date.parse("2026-12-23T00:00:00Z");
+  const started = "2026-12-10T00:00:00Z";
+  assert.deepEqual(trialState({ plan: "PRO", trialStartedAt: started, trialEndsAt: "2026-12-25T00:00:01Z" }, now), { daysLeft: 3, ended: false });
+  assert.deepEqual(trialState({ plan: "FREE", trialStartedAt: started, trialEndsAt: null }, now), { daysLeft: 0, ended: true });
+  assert.deepEqual(trialState({ plan: "FREE", trialStartedAt: null, trialEndsAt: null }, now), { daysLeft: 0, ended: false }, "never had one");
+  assert.deepEqual(trialState({ plan: "PRO", trialStartedAt: started, trialEndsAt: null }, now), { daysLeft: 0, ended: false }, "pays now");
+  assert.deepEqual(trialState({ plan: "FREE", trialStartedAt: started, trialEndsAt: "2026-12-20T00:00:00Z" }, now), { daysLeft: 0, ended: false }, "the server has not turned it back yet");
 });
 
 console.log("brand rules");

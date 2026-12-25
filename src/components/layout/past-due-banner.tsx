@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { fetchMe } from "@/lib/use-me";
 import { PAST_DUE_LINK, pastDueReminderLink } from "@/lib/past-due-dunning";
+import { lookForPath } from "@/lib/studio-look";
+import { useStudioLook } from "@/lib/use-studio-look";
 
 type Me = {
   plan: string;
@@ -39,6 +41,8 @@ type BannerState = {
  */
 export function PastDueBanner() {
   const router = useRouter();
+  // The new look: the same strip, words and requests in its own colours (poster.css, `.pk-due`).
+  const isPoster = lookForPath(useStudioLook(), usePathname()) === "poster";
   const [state, setState] = useState<BannerState | null>(null);
   const [opening, setOpening] = useState(false);
 
@@ -87,6 +91,21 @@ export function PastDueBanner() {
     } finally {
       setOpening(false);
     }
+  }
+
+  if (isPoster) {
+    return (
+      <div className="pk pk-due" data-testid="past-due-banner">
+        <button type="button" onClick={openPortal} disabled={opening} data-testid="past-due-banner-update-card">
+          <span>{text}</span> <u>อัปเดตบัตร</u>
+        </button>
+        {promptpayLink && (
+          <button type="button" onClick={() => router.push(promptpayLink)} data-testid="past-due-banner-promptpay">
+            <u>หรือจ่ายด้วย PromptPay</u>
+          </button>
+        )}
+      </div>
+    );
   }
 
   // Flag off → the exact original single-button tree (byte-for-byte: same
