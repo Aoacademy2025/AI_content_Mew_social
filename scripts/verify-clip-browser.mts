@@ -37,7 +37,7 @@ const harness = await openHarness({
       too_many: { bold: "ทำพร้อมกันได้ 3 งาน", rest: "รอให้เสร็จสักงานก่อน", main: "ดาวน์โหลดคลิป", icon: "down" },
       not_in_plan: { main: "ดูแพ็กเกจ" },
     };
-    const FileStatus = ({ file, surface, keepUntil, offline, onFixRow }) => {
+    const FileStatus = ({ file, surface, keepUntil, offline, onFixRow, beside }) => {
       const words = WORDS[file.state];
       if (!words) return null;
       const phone = surface === "finished_mobile";
@@ -59,7 +59,7 @@ const harness = await openHarness({
             </div>
           )}
           {file.state === "ready" && keepUntil && <p style={{ margin: "18px 0 0", padding: phone ? "0 18px" : 0, fontSize: phone ? 17 : 20 }}>เก็บไว้ให้ถึง {clipDay(keepUntil)}</p>}
-          {file.state === "started" && <button type="button" className="pk-lk" style={{ marginTop: 8, marginLeft: phone ? 18 : 0 }} onClick={file.again}>ดาวน์โหลดอีกครั้ง</button>}
+          {file.state === "started" && <div className="cf-two" style={{ display: "flex", gap: 16, padding: phone ? "0 16px 0 18px" : "8px 0 0" }}><button type="button" className="pk-lk" onClick={file.again}>ดาวน์โหลดอีกครั้ง</button>{beside}</div>}
         </div>
       );
     };
@@ -94,7 +94,7 @@ const film = (page: Page) => page.evaluate(() => {
 });
 const rowsShown = (page: Page) => page.evaluate(() => window.__look.within(".cl-rows > div")
   .map((row) => `${row.classList.contains("on") ? "* " : ""}${row.querySelector("small")!.textContent} ${row.querySelector("button span")!.textContent}`));
-const links = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>(".cl-row a")].map((link) => `${link.innerText.trim()} ${link.getAttribute("href")}`));
+const links = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLAnchorElement>(":is(.cl-row, .cf-two) a")].map((link) => `${link.innerText.trim()} ${link.getAttribute("href")}`));
 const EDIT = "แก้คลิป /clip/sample-clip/edit";
 const NEXT = "ทำคลิปถัดไป /dashboard";
 

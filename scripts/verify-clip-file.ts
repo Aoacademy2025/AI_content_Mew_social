@@ -633,6 +633,9 @@ async function main() {
         [of("failed"), "คลิปยังอยู่ครบ ลองอีกครั้ง"],
         [of("started"), "เสร็จแล้วหาได้ในโฟลเดอร์ดาวน์โหลด ทำคลิปถัดไป ดาวน์โหลดอีกครั้ง ตั้งเวลาโพสต์"],
         [of("startedWithAllLinks", { surface: "finished_mobile" }), "อยู่ในแอปไฟล์ โฟลเดอร์ดาวน์โหลด ทำคลิปถัดไป ดาวน์โหลดอีกครั้ง แชร์หรือเก็บลงรูปภาพ ตั้งเวลาโพสต์ ไฟล์สำหรับใส่เสียงใน TikTok"],
+        // The finished-clip page puts its "แก้คลิป" beside the first of them, whatever else is there.
+        [of("started", { beside: "แก้คลิป" }), "เสร็จแล้วหาได้ในโฟลเดอร์ดาวน์โหลด ทำคลิปถัดไป ดาวน์โหลดอีกครั้ง แก้คลิป ตั้งเวลาโพสต์"],
+        [of("started", { beside: "แก้คลิป", offline: true }), "เสร็จแล้วหาได้ในโฟลเดอร์ดาวน์โหลด รอเน็ตกลับมา แก้คลิป"],
         // The edit page has no such heading. A clip that can be downloaded has its button only, as in the design.
         [of("failed", EDIT), `${FAILED} ลองอีกครั้ง`],
         [of("started", EDIT), "เริ่มดาวน์โหลดแล้ว เสร็จแล้วหาได้ในโฟลเดอร์ดาวน์โหลด ดาวน์โหลดอีกครั้ง ตั้งเวลาโพสต์ ทำคลิปถัดไป"],

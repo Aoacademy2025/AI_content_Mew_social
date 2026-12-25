@@ -221,8 +221,10 @@ const UNDER_OTHERS = 14;
 /** The other buttons are on the first screen too, as long as the scene keeps this height. */
 const SCENE_KEEPS = 270;
 const PARTS = ".cl-head, .cl-track, .cl-nr, .cl-say, .cl-file, .cl-act, .cl-keep, .cl-row, .cl-offer, .cl-words";
+/** The buttons under the main one: the page's own row, or after a download the one of the file. */
+const ROW = ".cl-row, .cf-two";
 /** In the order in which they stand on a phone under the main button. */
-const FOLDS = [".cl-keep", ".cl-row", ".cl-offer", ".cl-words"];
+const FOLDS = [".cf-two", ".cf-links", ".cl-keep", ".cl-row", ".cl-offer", ".cl-words"];
 
 /**
  * On a phone the scene gets what the words and the buttons leave of the first screen (`--rest`): all buttons, or the main
@@ -234,9 +236,14 @@ function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, 
     const wrap = box?.querySelector<HTMLElement>(".cl-wrap");
     const stage = wrap?.querySelector<HTMLElement>(".cl-stage");
     if (!phone || !box || !wrap || !stage) return;
-    const folds = FOLDS.flatMap((selector) => [...wrap.querySelectorAll<HTMLElement>(selector)]);
-    const fit = () => {
+    // Looked up each time: what stands under the file comes and goes with the net and with what the phone can share.
+    const unfold = () => {
+      const folds = FOLDS.flatMap((selector) => [...wrap.querySelectorAll<HTMLElement>(selector)]);
       folds.forEach((part) => { part.style.marginTop = ""; });
+      return folds;
+    };
+    const fit = () => {
+      const folds = unfold();
       const top = wrap.getBoundingClientRect().top;
       const line = box.clientHeight - parseFloat(getComputedStyle(wrap.parentElement!).paddingBottom);
       const scene = stage.getBoundingClientRect();
@@ -245,7 +252,7 @@ function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, 
         const { top: up, bottom } = part.getBoundingClientRect();
         return bottom - top - (up >= scene.bottom - 1 ? scene.height : 0) + under;
       };
-      const all = restTo(wrap.querySelector(".cl-row"), UNDER_OTHERS);
+      const all = restTo(wrap.querySelector(ROW), UNDER_OTHERS);
       const main = restTo(wrap.querySelector(".cl-file .pk-go, .cl-act .pk-go"), UNDER_MAIN);
       const words = restTo(wrap.querySelector(".cl-file:has(> *)") ?? wrap.querySelector(".cl-nr") ?? wrap.querySelector(".cl-head"));
       const rest = line - all >= SCENE_KEEPS ? all : Number.isFinite(main) ? main : words;
@@ -257,7 +264,9 @@ function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, 
       }
     };
     fit();
-    const observer = new ResizeObserver(fit);
+    // Not at once: a push inside `.cl-file` changes a height that is being watched here.
+    let frame = 0;
+    const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); });
     for (const node of [box, ...wrap.querySelectorAll(PARTS)]) observer.observe(node);
     let gone = false;
     // The letters of the design come after the first picture and are wider or higher than those before them.
@@ -265,8 +274,9 @@ function useFirstScreen(view: RefObject<HTMLDivElement | null>, phone: boolean, 
     return () => {
       gone = true;
       observer.disconnect();
+      cancelAnimationFrame(frame);
       wrap.style.removeProperty("--rest");
-      folds.forEach((part) => { part.style.marginTop = ""; });
+      unfold();
     };
   }, [view, phone, layoutKey]);
 }
@@ -425,7 +435,10 @@ export function ClipPage({ session, file, surface, parts: { FileStatus, OfferStr
   const head = fileHead(file, session.thenMakeFile);
   const busy = head === MAKING;
   const fileOnly = status === "file_only";
-  const canEdit = !fileOnly && file.state !== "empty_row";
+  const started = file.state === "started";
+  const edit = !fileOnly && file.state !== "empty_row" && (
+    <Link className="pk-b2" href={clipEditHref(projectId)}><KitIcon name="pen" />แก้คลิป</Link>
+  );
   return (
     <Frame
       state={status} head={head} phone={phone} strips={strips} film={film || null} dots={first && !busy && head !== FAILED}
@@ -441,10 +454,12 @@ export function ClipPage({ session, file, surface, parts: { FileStatus, OfferStr
       )}
     >
       <div className="cl-file">
+        {/* After a download the main button is the next clip, and "แก้คลิป" stands beside the second download. */}
         <FileStatus
           file={file} surface={surface} offline={session.offline}
           keepUntil={!fileOnly && session.media?.status === "available" ? session.media.expiresAt : null}
           onFixRow={(rowIndex) => router.push(clipEditHref(projectId, rows[rowIndex]?.startMs))}
+          beside={started && edit}
         />
       </div>
       {fileOnly && (
@@ -453,11 +468,10 @@ export function ClipPage({ session, file, surface, parts: { FileStatus, OfferStr
           <span>แก้คลิปนี้ไม่ได้แล้ว{latestFile?.expiresAt && ` ยังโหลดไฟล์ล่าสุดได้ถึง ${clipDay(latestFile.expiresAt)}`}</span>
         </p>
       )}
-      {!busy && (
+      {!busy && !started && (
         <div className="cl-row">
-          {canEdit && <Link className="pk-b2" href={clipEditHref(projectId)}><KitIcon name="pen" />แก้คลิป</Link>}
-          {/* After a download this is the main button itself. */}
-          {file.state !== "started" && <Link className="pk-b2" href={CREATE_HREF}><KitIcon name="plus" />ทำคลิปถัดไป</Link>}
+          {edit}
+          <Link className="pk-b2" href={CREATE_HREF}><KitIcon name="plus" />ทำคลิปถัดไป</Link>
         </div>
       )}
       <div className="cl-offer">{file.handedOver && <OfferStrip page="finished" />}</div>

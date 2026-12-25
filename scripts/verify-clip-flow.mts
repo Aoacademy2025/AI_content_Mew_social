@@ -14,6 +14,8 @@ import { startRealServer, type Clip } from "./clip-real-server.mts";
 import { CLIP_SAMPLES, sampleSession } from "./fixtures/clip-session";
 
 const PHONE = [390, 844] as const;
+/** Here the scene has to give way, or the buttons under the main one lie under the menu. */
+const LOWER_PHONE = [390, 780] as const;
 /** Words and pictures of the clip itself: they are checked with the editor. */
 const FILM = ".cl-layers";
 
@@ -89,7 +91,8 @@ async function press(page: Page, name: string) {
 }
 const GET_FILE = "ดาวน์โหลดคลิป";
 const rowsShown = (page: Page) => page.evaluate(() => window.__look.within(".cl-rows > div button span").map((row) => row.textContent!));
-const links = (page: Page) => page.$$eval(".cl-row a", (all) => all.map((link) => `${(link as HTMLElement).innerText.trim()} ${link.getAttribute("href")}`));
+/** "แก้คลิป" stands beside "ดาวน์โหลดอีกครั้ง" after a download, else in the page's own row. */
+const links = (page: Page) => page.$$eval(":is(.cl-row, .cf-two) a", (all) => all.map((link) => `${(link as HTMLElement).innerText.trim()} ${link.getAttribute("href")}`));
 async function until<T>(what: string, look: () => Promise<T | null | undefined | false>): Promise<T> {
   for (const end = Date.now() + 60_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
     const found = await look();
@@ -111,14 +114,49 @@ async function download(page: Page, clip: Clip, count = 1) {
 /** The words that were burned, as the page shows them: a card may stand in two lines of the file. */
 const burned = (burn: { keywordPopups: { text: string }[] }) => tight(burn.keywordPopups.map(({ text }) => text).join(""));
 const SAID = tight(sampleSession().captions.map(({ text }) => text).join(""));
+/**
+ * After a download: "ดาวน์โหลดอีกครั้ง" and "แก้คลิป" side by side, the small links after them, and none of it cut by the
+ * bottom of the first screen. The offer is whole on the first screen of 1440x900, the two buttons on that of a phone that is not low.
+ */
+const afterDownload = (page: Page) => page.evaluate(() => {
+  const { called, room, within } = window.__look;
+  const { floor } = room();
+  const all = within("[data-clip-page] :is(button, a)");
+  const [again, edit] = ["ดาวน์โหลดอีกครั้ง", "แก้คลิป"].map((name) => all.find((node) => (node as HTMLElement).innerText.trim() === name));
+  if (!again || !edit) return ["one of the two buttons is not there"];
+  const [one, two] = [again.getBoundingClientRect(), edit.getBoundingClientRect()];
+  const wrong: string[] = [];
+  if (Math.abs(one.top - two.top) > 1 || Math.abs(one.bottom - two.bottom) > 1 || one.right > two.left) wrong.push("the two buttons are not side by side");
+  const small = within("[data-file-state] .pk-lk");
+  if (!small.length) wrong.push("no small link");
+  for (const link of small) {
+    const box = link.getBoundingClientRect();
+    if (!(edit.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING) || (box.top < one.bottom && box.left < two.right)) wrong.push(`${called(link)} is not after them`);
+  }
+  const phone = window.innerWidth < 761;
+  for (const node of [again, edit, ...small]) {
+    const { top, bottom } = node.getBoundingClientRect();
+    if (phone && top < floor && bottom > floor) wrong.push(`${called(node)} is cut by the menu`);
+  }
+  if (phone && window.innerHeight > 740 && one.bottom > floor) wrong.push("the two buttons are not on the first screen");
+  const offer = document.querySelector(".of")?.getBoundingClientRect();
+  if (offer && window.innerWidth === 1440 && offer.bottom + 8 > window.innerHeight) wrong.push(`the offer ends at ${Math.round(offer.bottom)} of ${window.innerHeight}`);
+  return wrong;
+});
 /** Everything about the page that can be measured, and its pictures. */
 async function sizes(page: Page, name: string, main = true, twin = false) {
+  const started = await page.$('[data-file-state="started"]') !== null;
   for (const [place, [width, height]] of CLIP_SIZES.entries()) {
     await page.setViewport({ width, height });
     await shoot(page, name);
     const least = twin && place % 3;
     assert.deepEqual(least ? await firstScreen(page, main) : await measure(page, { main, skip: FILM }), least ? [] : {}, `${name} at ${width}x${height}`);
+    if (started) assert.deepEqual(await afterDownload(page), [], `${name} at ${width}x${height}`);
   }
+  if (!started) return;
+  await page.setViewport({ width: LOWER_PHONE[0], height: LOWER_PHONE[1] });
+  await land(page);
+  assert.deepEqual([await firstScreen(page, main), await afterDownload(page)], [[], []], `${name} at ${LOWER_PHONE.join("x")}`);
 }
 const UNSAVED = "คำที่ยังไม่ได้บันทึก";
 /** This browser still has words of the clip that never reached the server. */
