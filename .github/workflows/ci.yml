@@ -623,6 +623,58 @@ jobs:
       - name: Build
         run: npm run build
 
+  # The inner pages of the new look (redesign step 5), beside "Build" for the same reason as "Clip pages" below.
+  inner-pages:
+    name: Inner pages
+    # Pinned like "Build".
+    runs-on: ubuntu-24.04
+    env:
+      DATABASE_URL: "file:./ci.db"
+      NEXT_DISABLE_ESLINT: "1"
+      CI: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Verify the list of my clips
+        run: npm run verify:clips-list
+
+      - name: Verify the page of my clips in a real browser
+        run: npm run verify:clips-page
+
+      - name: Verify the rules of the styles pages
+        run: npm run verify:styles-page-rules
+
+      - name: Verify the styles pages in a real browser
+        run: npm run verify:styles-page-browser
+
+      - name: Verify the template pages in a real browser
+        run: npm run verify:template-pages-browser
+
+      - name: Verify who counts as connected, and what the connect page is told
+        run: npm run verify:connect-server
+
+      - name: Verify the connect-AI pages in a real browser
+        run: npm run verify:connect-browser
+
+      - name: Verify what the settings page says about plan, minutes and credits
+        run: npm run verify:settings-page-facts
+
+      - name: Verify the settings page in a real browser
+        run: npm run verify:settings-page-browser
+
   # Beside "Build", so that a run does not get longer by these checks. Both must be green: deploy.sh asks for every
   # check of the commit. Chrome comes with `npm ci`, as for the browser checks of "Build"; none of these needs ffmpeg.
   clip-pages:
