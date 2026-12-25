@@ -1,7 +1,7 @@
 import { redirect, notFound } from "next/navigation";
 import { quoteBrowserOwner } from "@/lib/mcp/video-quote-browser-auth.server";
 import { getVideoQuoteReview } from "@/lib/mcp/video-quote.server";
-import { QuoteConfirmation } from "./quote-confirmation";
+import { QuoteGate } from "./quote-gate";
 
 export const dynamic = "force-dynamic";
 export default async function QuoteConfirmationPage({ params }: { params: Promise<{ quoteId: string }> }) {
@@ -10,5 +10,5 @@ export default async function QuoteConfirmationPage({ params }: { params: Promis
   if (!userId) redirect(`/login?redirect_url=${encodeURIComponent(`/mcp/confirm/${quoteId}`)}`);
   const review = await getVideoQuoteReview(userId, quoteId);
   if (!review) notFound();
-  return <QuoteConfirmation {...review} />;
+  return <QuoteGate {...review} />;
 }

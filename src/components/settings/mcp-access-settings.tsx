@@ -153,8 +153,8 @@ function ConnectGuide({ token }: { token: string }) {
   );
 }
 
-export function McpAccessSettings({ allowed }: { allowed: boolean }) {
-  const { tokens, starterTrial, loading, creating, revoking, setupNote, create, revoke } = useMcpAccess(allowed);
+export function McpAccessSettings({ allowed, wanted }: { allowed: boolean; wanted?: () => boolean }) {
+  const { tokens, starterTrial, loading, creating, revoking, setupNote, create, revoke } = useMcpAccess(allowed, wanted);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [newToken, setNewToken] = useState<string | null>(null);

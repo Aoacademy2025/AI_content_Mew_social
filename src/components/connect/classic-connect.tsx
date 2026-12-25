@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import { Terminal } from "lucide-react";
 import { fetchMe } from "@/lib/use-me";
+import { currentStudioLook } from "@/lib/use-studio-look";
 import { McpAccessSettings } from "@/components/settings/mcp-access-settings";
+
+const onOldLook = () => currentStudioLook() !== "poster";
 
 export default function McpCreatorPackPage() {
   const [meUser, setMeUser] = useState<Awaited<ReturnType<typeof fetchMe>>>(null);
@@ -49,7 +52,7 @@ export default function McpCreatorPackPage() {
             </div>
           </div>
 
-          <McpAccessSettings allowed={isPaidPlan} />
+          <McpAccessSettings allowed={isPaidPlan} wanted={onOldLook} />
         </div>
       </div>
     </div>

@@ -16,7 +16,8 @@ export type StarterTrialSummary = {
 };
 export type SetupNote = { ok: boolean; text: string; missing: string[] };
 
-export function useMcpAccess(allowed: boolean) {
+/** `wanted`: asked just before the questions are sent. The old page stands for a moment under the new one, and must not ask too. */
+export function useMcpAccess(allowed: boolean, wanted: () => boolean = () => true) {
   const [tokens, setTokens] = useState<TokenRow[]>([]);
   const [starterTrial, setStarterTrial] = useState<StarterTrialSummary | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,9 +41,10 @@ export function useMcpAccess(allowed: boolean) {
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
   }
-  useEffect(() => { load(); }, [allowed]);
+  useEffect(() => { if (wanted()) load(); }, [allowed]);
 
   useEffect(() => {
+    if (!wanted()) return;
     fetch("/api/user/api-keys/status", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d?.managed) setManaged(true); if (d?.managedStock) setManagedStock(true); })
