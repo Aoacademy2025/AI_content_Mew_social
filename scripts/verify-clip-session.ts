@@ -2178,6 +2178,29 @@ const CLIP_PAGE: ClipPageCheck[] = [
     },
   },
   {
+    // The usual order: the pictures take minutes. The server then puts none in and says so.
+    name: "an agent writes before the pictures are in",
+    savePictures: true,
+    seed: savingSeed({ held: true }),
+    async run(clip) {
+      await clip.wait(4_000);
+      await clip.pick(1, "mine");
+      await clip.press();
+      await clip.wait(3_000);
+      await clip.elsewhere(agentDraft([storedPicture(1, "mine")]));
+      await clip.finish("preview-2");
+      await clip.wait(6_000);
+      const now = await clip.sees();
+      assert.deepEqual([await clip.on((s) => s.baseJobId), now.pictures, now.words[0], now.offered, now.save, await clip.answers(), await clip.orders("export")],
+        ["preview-1", ["one.mp4", "mine.mp4"], AGENT_WORDS, false, "saved", [refused("stale_revision")], []], "changed elsewhere, and what it is now is on screen");
+      await clip.on((_s, server) => { server.held = false; });
+      await clip.press();
+      await clip.wait(MADE + 6_000);
+      const [order] = await clip.orders("export");
+      assert.deepEqual([(await clip.answers())[1]?.ok, TEXT(order)[0], (await clip.sees()).pictures], [true, AGENT_WORDS, ["one.mp4", "mine.mp4"]], "the next press gives both");
+    },
+  },
+  {
     name: "words are typed while the pictures go in, and then an agent writes: its words stay, the own ones are offered",
     savePictures: true,
     seed: savingSeed({ held: true }),
@@ -2548,7 +2571,7 @@ function pretend(seed: Seed, firstStep: string) {
     });
     // The draft was changed under it: it would not fit the new film.
     if (open.pendingEdit && open.revision !== job.atRevision) {
-      Object.assign(job, { status: "failed", errorMessage: null });
+      Object.assign(job, { status: "failed", errorCode: "stale_revision", errorMessage: "กรุณาโหลด Editor ใหม่ แล้วกด Apply อีกครั้ง" });
       return;
     }
     Object.assign(job, {

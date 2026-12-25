@@ -5,12 +5,13 @@
  * between, the page is loaded again while pictures go in or the file is made.
  *
  * CLIP_SHOTS=<dir> says where the pictures go, CLIP_ONLY=<words> which checks run.
- * In two halves of about a minute: CLIP_ONLY='real hooks' for the states, CLIP_ONLY='^(?!.*real hooks)' for the rest.
+ * In two halves of one to two minutes: CLIP_ONLY='real hooks' for the states, CLIP_ONLY='^(?!.*real hooks)' for the rest.
  */
 import assert from "node:assert/strict";
 import type { ElementHandle, Page } from "puppeteer";
 import { CLIP_SIZES, firstScreen, land, measure, openHarness, shoot, wind, type Answer, type Answerer, type OpenOptions } from "./clip-browser-harness.mts";
 import { startRealServer, type Clip } from "./clip-real-server.mts";
+import type { ClipSession } from "../src/app/(dashboard)/video-editor/_v2/clip-session-types";
 import { CLIP_SAMPLES, sampleSession } from "./fixtures/clip-session";
 
 const PHONE = [390, 844] as const;
@@ -23,7 +24,15 @@ const [harness, server] = await Promise.all([
   openHarness({
     frame: true,
     // The faces of the subtitles are Google's and are fetched by the browser: no net in this check.
-    stubs: { "@/components/subtitle-fonts": "export const SubtitleFonts = () => null;" },
+    stubs: {
+      "@/components/subtitle-fonts": "export const SubtitleFonts = () => null;",
+      // The real page, and the check has its session in hand: see `choosePicture`.
+      "./clip-page": `
+        import { ClipPage as Page } from "./src/components/clip/clip-page";
+        export * from "./src/components/clip/clip-page";
+        export const ClipPage = (props) => { window.__session = props.session; return <Page {...props} />; };
+      `,
+    },
     view: `
       import { ClipGate } from "./src/components/clip/clip-gate";
       const { projectId, shares } = window.__given.over.props;
@@ -54,8 +63,16 @@ async function visit(person: Person, projectId: string, { shares = false, before
     answer: async (request): Promise<Answer> => await before?.(request) ?? await real(request),
   });
   // The browser may ask before it leaves a page with something unsaved. Here everybody leaves.
-  opened.page.on("dialog", (dialog) => void dialog.accept());
-  return { ...opened, given: () => opened.page.evaluate(() => JSON.parse(sessionStorage.getItem("given") ?? "[]") as { url: string; name: string }[]) };
+  const asked: string[] = [];
+  opened.page.on("dialog", (dialog) => { asked.push(dialog.type()); void dialog.accept(); });
+  /** Loads the page again and gives what the browser asked before. It asks only somebody who has pressed something on the page. */
+  const again = async () => {
+    asked.length = 0;
+    await opened.page.click("h1");
+    await opened.page.reload();
+    return [...asked];
+  };
+  return { ...opened, again, given: () => opened.page.evaluate(() => JSON.parse(sessionStorage.getItem("given") ?? "[]") as { url: string; name: string }[]) };
 }
 
 // ── Looking at the page ────────────────────────────────────────────────────
@@ -109,10 +126,11 @@ async function download(page: Page, clip: Clip, count = 1) {
   const job = await newJob(clip, "export", count);
   const { videoUrl } = await server.finish(job.id);
   await fileState(page, "started");
-  return { jobId: job.id, videoUrl, burn: server.burns.get(videoUrl)! as { keywordPopups: { text: string }[]; headlineHook?: { headline: string } } };
+  return { jobId: job.id, videoUrl, burn: server.burns.get(videoUrl) as Burn };
 }
+type Burn = { keywordPopups: { text: string }[]; headlineHook?: { headline: string } };
 /** The words that were burned, as the page shows them: a card may stand in two lines of the file. */
-const burned = (burn: { keywordPopups: { text: string }[] }) => tight(burn.keywordPopups.map(({ text }) => text).join(""));
+const burned = (burn: Burn) => tight(burn.keywordPopups.map(({ text }) => text).join(""));
 const SAID = tight(sampleSession().captions.map(({ text }) => text).join(""));
 /**
  * After a download: "ดาวน์โหลดอีกครั้ง" and "แก้คลิป" side by side, the small links after them, and none of it cut by the
@@ -175,6 +193,25 @@ const NEXT = "ทำคลิปถัดไป /dashboard";
 const OWN_PICTURE = (person: Person) => [{
   index: 2, edit: { src: `/api/stocks/stock-${person.id}-window-pexels-0000000000000001.mp4`, keyword: "กาแฟ", clipDuration: 7, replacementKind: "stock" },
 }];
+
+type Held = Window & { __session: ClipSession };
+/** Pictures are chosen on the edit page. Here it is done with this page's own session: it has to keep them just the same. */
+const choosePicture = (page: Page, person: Person) => page.evaluate(({ index, edit: { src, keyword, clipDuration } }) =>
+  (window as unknown as Held).__session.setPicture(index, { kind: "stock", src, keyword, clipDuration }), OWN_PICTURE(person)[0]);
+const saveIs = (page: Page, wanted: ClipSession["save"]) => page.waitForFunction((save) => (window as unknown as Held).__session.save === save, {}, wanted);
+/** The pictures go in and the file follows by itself: it is burned on the clip that has the person's picture. */
+async function pictureInTheFile(page: Page, person: Person, clip: Clip, turn = 1) {
+  await fileState(page, "pictures");
+  const redone = await server.finish((await newJob(clip, "create", turn)).id);
+  const { videoUrl } = await server.finish((await newJob(clip, "export")).id);
+  await fileState(page, "started");
+  isOnTheClip(person, redone.videoUrl, videoUrl);
+  return videoUrl;
+}
+function isOnTheClip(person: Person, redone: string, file: string) {
+  assert.equal((server.burns.get(file) as { videoUrl: string }).videoUrl, redone, "burned on the clip with the new picture");
+  assert.equal((server.burns.get(redone) as { bgVideos: { src: string }[] }).bgVideos[2].src, OWN_PICTURE(person)[0].edit.src, "the picture");
+}
 
 type State = {
   name: string;
@@ -402,11 +439,11 @@ check("an agent changes the clip between two presses: nothing old is handed over
 });
 
 check("loaded again while the pictures go in: the file comes without a press, with the new picture", async () => {
-  const { page, clip, person, given, close } = await opened({ visit: { netErrors: true }, prepare: (made, who) => server.save(made, { windows: OWN_PICTURE(who) }) });
+  const { page, clip, person, given, again, close } = await opened({ visit: { netErrors: true }, prepare: (made, who) => server.save(made, { windows: OWN_PICTURE(who) }) });
   await press(page, GET_FILE);
   await fileState(page, "pictures");
   const pictures = await newJob(clip, "create");
-  await page.reload();
+  assert.deepEqual(await again(), [], "the browser asks nothing");
   await fileState(page, "pictures");
   await says(page, ["กำลังเตรียมไฟล์ให้คุณ"]);
   const redone = await server.finish(pictures.id);
@@ -414,10 +451,99 @@ check("loaded again while the pictures go in: the file comes without a press, wi
   const { videoUrl } = await server.finish(file.id);
   await fileState(page, "started");
   assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
-  assert.equal((server.burns.get(videoUrl) as { videoUrl: string }).videoUrl, redone.videoUrl, "burned on the clip with the new picture");
-  const windows = (server.burns.get(redone.videoUrl) as { bgVideos: { src: string }[] }).bgVideos;
-  assert.equal(windows[2].src, OWN_PICTURE(person)[0].edit.src);
+  isOnTheClip(person, redone.videoUrl, videoUrl);
   assert.equal((await server.jobsOf(clip)).length, 2, "one job for the pictures and one for the file");
+  await close();
+});
+
+check("a picture is chosen and the page loaded again: the browser asks nothing, and the file has the picture", async () => {
+  const { page, clip, person, given, again, close } = await opened({ visit: { netErrors: true } });
+  await choosePicture(page, person);
+  await saveIs(page, "saved");
+  assert.deepEqual(await again(), [], "the server has everything");
+  await clipState(page, "ready");
+  await saveIs(page, "saved");
+  assert.equal(await page.$(".cl-strip"), null, "nothing is offered again");
+  await press(page, GET_FILE);
+  const videoUrl = await pictureInTheFile(page, person, clip);
+  assert.deepEqual((await given()).map(({ url }) => url), [videoUrl]);
+  assert.deepEqual(await again(), [], "after the file");
+  await close();
+});
+
+check("a picture that never reached the server: the browser asks, the page offers it, and the file has it", async () => {
+  let cut = true;
+  const { page, clip, person, again, close } = await opened({ visit: {
+    netErrors: true, before: ({ method, path }) => (cut && method === "PUT" && path.endsWith("/subtitle-draft") ? "cut" : null),
+  } });
+  await choosePicture(page, person);
+  await saveIs(page, "unsaved");
+  assert.deepEqual(await again(), ["beforeunload"]);
+  cut = false;
+  await clipState(page, "ready");
+  // What is offered is said by the session, which knows what it holds.
+  const { title, description, restoreLabel, discardLabel } = (await page.evaluate(() => JSON.parse(JSON.stringify((window as unknown as Held).__session.restore)) as ClipSession["restore"]))!;
+  assert.equal(await page.$eval(".cl-strip", (strip) => strip.textContent), `${title} ${description}${restoreLabel}${discardLabel}`);
+  await press(page, restoreLabel);
+  await saveIs(page, "saved");
+  assert.equal(await page.$(".cl-strip"), null);
+  await press(page, GET_FILE);
+  await pictureInTheFile(page, person, clip);
+  await close();
+});
+
+/** An agent writes the first line of the clip. It knows the clip by its first job, whatever pictures went in since. */
+async function agentWrites(person: Person, clip: Clip, text: string) {
+  const changed = await server.agent.setCaptionTextTool(person.id, { jobId: clip.baseJobId, index: 0, text }) as { error?: unknown };
+  assert.equal(changed.error, undefined, JSON.stringify(changed));
+}
+
+check("an agent changes the clip as the pictures go in: no file, the pictures are in, and the next press gives both", async () => {
+  // The page asks every few seconds whether the pictures are in. The agent is a little faster.
+  let made = "";
+  let written = () => {};
+  const agentWasHere = new Promise<void>((go) => { written = go; });
+  const { page, person, clip, given, again, close } = await opened({ setup: { held: true }, visit: {
+    netErrors: true, before: async ({ path }) => { if (made && path === `/api/videos/jobs/${made}`) await agentWasHere; return null; },
+  } });
+  await choosePicture(page, person);
+  await saveIs(page, "saved");
+  await press(page, GET_FILE);
+  await fileState(page, "pictures");
+  made = (await newJob(clip, "create")).id;
+  const redone = await server.finish(made);
+  await agentWrites(person, clip, "คำของเอไอ");
+  written();
+  await fileState(page, "changed_elsewhere");
+  await says(page, ["คลิปนี้ถูกแก้จากที่อื่น", "โหลดอันล่าสุดให้แล้ว ดูแล้วกดอีกครั้ง", "คำของเอไอ", GET_FILE]);
+  assert.deepEqual([await given(), (await server.jobsOf(clip, "export")).length], [[], 0], "nobody gets a file they have not seen");
+  assert.deepEqual(await again(), [], "the server has everything");
+  await clipState(page, "ready");
+  const { videoUrl, burn } = await download(page, clip);
+  isOnTheClip(person, redone.videoUrl, videoUrl);
+  assert.ok(burned(burn).startsWith(tight("คำของเอไอ")), burned(burn));
+  assert.equal((await server.jobsOf(clip)).length, 2, "the pictures went in once");
+  await close();
+});
+
+check("an agent changes the clip before the pictures are in: no file, nothing is lost, and the next press gives both", async () => {
+  const { page, person, clip, given, again, close } = await opened({ ...REFUSES, setup: { held: true } });
+  await choosePicture(page, person);
+  await saveIs(page, "saved");
+  await press(page, GET_FILE);
+  await fileState(page, "pictures");
+  const pictures = await newJob(clip, "create");
+  await agentWrites(person, clip, "คำของเอไอ");
+  // The worker does not put a version in that is no longer the newest.
+  await assert.rejects(server.finish(pictures.id), /มีการแก้ไขใหม่ระหว่าง/);
+  await page.waitForSelector("[data-file-state]:not([data-file-state=pictures], [data-file-state=making])");
+  assert.deepEqual([await given(), (await server.jobsOf(clip, "export")).length], [[], 0], "no file");
+  assert.deepEqual(await again(), [], "the server has everything");
+  await clipState(page, "ready");
+  await says(page, ["คำของเอไอ"]);
+  await press(page, GET_FILE);
+  const videoUrl = await pictureInTheFile(page, person, clip, 2);
+  assert.ok(burned(server.burns.get(videoUrl) as Burn).startsWith(tight("คำของเอไอ")));
   await close();
 });
 
