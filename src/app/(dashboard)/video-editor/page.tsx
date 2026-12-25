@@ -188,7 +188,8 @@ function hasBurnableCaptions(captions: Caption[]) {
 export default function VideoEditorPage() {
   const v2 = useEditorV2();
   // The new look leads a finished clip to its own page (redesign step 4); everyone else gets the editor at once.
-  return <EditorGate editor={v2 ? <EditorV2Shell /> : <LegacyVideoEditorPage />} />;
+  // Whoever comes from there has picture changes saved too: they would be gone on the way back.
+  return <EditorGate editor={v2 ? <EditorV2Shell /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
 }
 
 function LegacyVideoEditorPage() {
