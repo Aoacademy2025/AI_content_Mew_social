@@ -162,11 +162,11 @@ for (const { sample, say, never = [], at = 3_000, main, links: wanted, rows, twi
   });
 }
 
-check("the files are gone: the big lettering has its room, no mark of it is cut off under the bar", async () => {
+check("the big lettering has its room in every state, no mark of it is cut off under the bar", async () => {
   const found: string[] = [];
-  for (const sample of ["gone", "goneOwnUpload"] as const) {
+  for (const sample of ["gone", "goneOwnUpload", "ready", "makingFile", "started", "failed", "loading", "notFound", "couldNotLoad"] as const) {
     const { page, close } = await open(sample);
-    for (const [width, height] of [...CLIP_SIZES, [1690, 1310], [2560, 1300], [1280, 590]]) {
+    for (const [width, height] of [...CLIP_SIZES, ...sample.startsWith("gone") ? [[1690, 1310], [2560, 1300], [1280, 590]] : []]) {
       await page.setViewport({ width, height });
       await shoot(page, `lettering-${sample}`);
       const [x, y, wide] = await page.evaluate(() => {

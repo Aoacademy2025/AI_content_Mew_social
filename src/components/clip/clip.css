@@ -137,7 +137,7 @@
   .cl-page { padding-bottom: var(--foot); }
   .cl-wrap { flex-direction: column; justify-content: flex-start; align-items: stretch; width: auto; min-height: 0; padding: 0 0 28px; }
   .cl-side { display: contents; }
-  .cl .cl-head { order: 0; --tilt: -2deg; margin: 9px 0 0 16px; font-size: 10.5vw; line-height: 1.16; }
+  .cl .cl-head { order: 0; --tilt: -2deg; margin: 18px 0 0 16px; font-size: 10.5vw; line-height: 1.16; }
   .cl .cl-head[data-two] { --tilt: -3deg; font-size: min(45px, 11.6vw); }
   .cl .cl-head[data-long] { --tilt: -2deg; margin-top: 21px; font-size: 8.8vw; }
   /* --rest: all that stands on the first screen besides the scene (measured, see useFirstScreen in clip-page.tsx) */
@@ -183,7 +183,7 @@
 }
 /* a short phone while the file is made or could not be made: the headline moves over the man, so the clip gets the whole height */
 @media (max-width: 760px) and (max-height: 759px) {
-  .cl-wrap[data-stage=low] .cl-head { position: absolute; z-index: 3; left: 14px; top: 4px; margin: 0; font-size: min(30px, 7.7vw); }
+  .cl-wrap[data-stage=low] .cl-head { position: absolute; z-index: 3; left: 14px; top: 12px; margin: 0; font-size: min(30px, 7.7vw); }
   .cl-wrap[data-stage=low] .cl-stage { margin: 8px 0 0 auto; }
 }
 
