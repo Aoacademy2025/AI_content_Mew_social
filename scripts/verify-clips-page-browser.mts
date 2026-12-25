@@ -257,7 +257,10 @@ check("a file is taken with its own name, and that is said", async () => {
 });
 check("a name is changed; an empty one and Escape change nothing; a refused one comes back", async () => {
   let refuse = false;
-  const { page, asked, close } = await open({ ...mixed(), own: ({ method }) => method === "PATCH" && refuse ? { status: 500, body: { error: "no" } } : undefined }, { netErrors: true });
+  const FROM_SCRIPT = "สามร้านที่ต้องลอง";
+  const world = mixed();
+  world.projects.push(project("p-h", "New Project", "draft", 100, { draft: { createTile: "doodle", script: `${FROM_SCRIPT}\nร้านแรกอยู่ริมคลอง` } }));
+  const { page, asked, close } = await open({ ...world, own: ({ method }) => method === "PATCH" && refuse ? { status: 500, body: { error: "no" } } : undefined }, { netErrors: true });
   const patches = () => asked("PATCH", "/api/editor-projects/p-c").map(({ body }) => body);
   const edit = async (name: string, key: "Enter" | "Escape", from = "คุยกันวันฝนตก") => {
     await menuOf(page, from);
@@ -272,6 +275,13 @@ check("a name is changed; an empty one and Escape change nothing; a refused one 
   await edit("อะไรก็ได้", "Escape");
   assert.deepEqual(patches(), []);
   await becomes(() => focused(page), "เพิ่มเติม คุยกันวันฝนตก");
+  // A name made from the script stays made from the script when the field is only opened and left.
+  await menuOf(page, FROM_SCRIPT);
+  await pick(page, "เปลี่ยนชื่อ");
+  await page.waitForFunction(() => document.activeElement?.matches(".mc-rename input"));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => !document.querySelector(".mc-rename"));
+  assert.equal(asked("PATCH", "/api/editor-projects/p-h").length, 0);
   refuse = true;
   await edit("ชื่อที่ไม่ผ่าน", "Enter");
   await becomes(async () => (await names(page)).includes("คุยกันวันฝนตก"), true);
