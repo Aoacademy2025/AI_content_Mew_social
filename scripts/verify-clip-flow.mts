@@ -536,7 +536,8 @@ check("an agent changes the clip before the pictures are in: no file, nothing is
   await agentWrites(person, clip, "คำของเอไอ");
   // The worker does not put a version in that is no longer the newest.
   await assert.rejects(server.finish(pictures.id), /มีการแก้ไขใหม่ระหว่าง/);
-  await page.waitForSelector("[data-file-state]:not([data-file-state=pictures], [data-file-state=making])");
+  await fileState(page, "changed_elsewhere");
+  await says(page, ["คลิปนี้ถูกแก้จากที่อื่น"], ["Apply"]);
   assert.deepEqual([await given(), (await server.jobsOf(clip, "export")).length], [[], 0], "no file");
   assert.deepEqual(await again(), [], "the server has everything");
   await clipState(page, "ready");
