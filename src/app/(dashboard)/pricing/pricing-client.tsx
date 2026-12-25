@@ -1,41 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle, ArrowRight, Check, ChevronDown, CreditCard, Crown, Loader2,
   QrCode, ShieldCheck, Sparkles, Building2, Zap, Tag, Clock,
 } from "lucide-react";
-import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { CouponBox } from "@/components/settings/coupon-box";
-import { computeDisplayPrice, foundingMemberUpgradeEligible, getDefaultPricingSelection } from "@/lib/pricing-display";
 import { marketingPlanFeatures, supplementalPlanFeatures } from "@/lib/marketing-plan-facts";
-import {
-  isFoundingAnnualConversionEligible,
-  paidPlanCardMode,
-  PLAN_RANK,
-} from "@/lib/plan-change";
-import { trackEvent } from "@/lib/client-telemetry";
 import { PRESERVE_TRIAL_CONVERT_LINE } from "@/lib/preserve-trial";
-import { customerApiErrorMessage } from "@/lib/customer-api-error";
-import {
-  cancelBannerOffered,
-  monthlyPromptpayAvailable,
-  resolveAnnualCheckoutFallback,
-  resolveMonthlyMethodForTier,
-  seedMethodFromCancelReturn,
-  type PaidTier,
-} from "@/lib/pricing-period-method";
-// Type-only: erased at compile time, so promptpay-monthly.ts's server-only import
-// (ensureStripeConfig/Prisma) never reaches this client bundle.
-import type { CancelReturnParams } from "@/lib/promptpay-monthly";
-import { GrantExpiryBanner, type GrantExpiryBannerData } from "@/components/billing/grant-expiry-banner";
+import type { PaidTier } from "@/lib/pricing-period-method";
+import type { PlanConfig } from "@/lib/plan-config";
+import type { PlanKey } from "@/components/prices/plan-action";
+import { PRICING_DEFAULT_RECURRING, type Pricing } from "@/components/prices/use-pricing";
+import { GrantExpiryBanner } from "@/components/billing/grant-expiry-banner";
 import { CREDIT_PACK_LIST } from "@/lib/credit-packs";
-
-type PlanKey = "FREE" | "PRO" | "BUSINESS";
-type BillingPeriod = "monthly" | "annual";
-type PaymentMethod = "card" | "promptpay";
 
 // Violet single-accent house tokens (from video-editor/_v2/tokens.ts) — see dashboard/page.tsx, settings/page.tsx
 const HEAD = { fontFamily: "var(--font-kanit), Kanit, sans-serif" } as const;
@@ -47,27 +27,6 @@ const VIOLET_TILE_BORDER = "hsl(258 90% 66% / .45)";
 const GLOW = "0 8px 26px rgba(108,76,244,.35)";
 
 // .ve-card / .ve-card-hover now live in globals.css (Editor v2 house utilities).
-
-// #300 — flag-gated default checkout path (OFF = today's annual+PromptPay default).
-// Build-baked constant, same pattern as NEXT_PUBLIC_CREDITS_LIVE above.
-const PRICING_DEFAULT_RECURRING = process.env.NEXT_PUBLIC_PRICING_DEFAULT_RECURRING === "1";
-
-type TierData = { price: number; name: string; badge: string | null; tagline: string; features: string[] };
-type PlanConfig = { free: TierData; pro: TierData; business: TierData };
-type Me = {
-  plan: PlanKey;
-  usageCount?: number;
-  usageLimit?: number;
-  trialEndsAt?: string | null;
-  subStatus?: string | null;
-  /** Browser-safe evidence of a Stripe subscription (#348) — never the id itself. */
-  hasStripeSubscription?: boolean;
-  billingPeriod?: BillingPeriod | null;
-  planExpiresAt?: string | null;
-  minuteQuota?: boolean;
-  minutesUsed?: number;
-  minutesLimit?: number;
-} | null;
 
 const TIER_META: {
   key: PlanKey;
@@ -108,346 +67,30 @@ const FAQS = [
   },
 ];
 
-export function PricingClient({
-  initialPlans,
-  initialFounding,
-  foundingMember = false,
-  expiringGrant = null,
-  paymentResult,
-  acquisitionSource,
-  preferredPeriod,
-  minuteQuotaEnabled,
-  preserveTrialOnConvert = false,
-  monthlyPromptpayOffered = { PRO: false, BUSINESS: false },
-  promptpayMonthlyEnabledFlag = false,
-  cancelReturn = {},
-}: {
-  initialPlans: PlanConfig;
-  initialFounding: { active: boolean; remaining: number; total: number; percentOff: number };
-  /** HERO-61 — the viewer holds a CONFIRMED founding seat (server-resolved). */
-  foundingMember?: boolean;
-  /** HERO-99 — server-resolved expiring unpaid GRANT coupon banner (`<= 7` days left). */
-  expiringGrant?: GrantExpiryBannerData | null;
-  paymentResult: string | null;
-  acquisitionSource: string | null;
-  preferredPeriod: BillingPeriod | null;
-  minuteQuotaEnabled: boolean;
-  /** #348 — PRESERVE_TRIAL_ON_CONVERT, read on the server and passed down. */
-  preserveTrialOnConvert?: boolean;
-  /** ADR 0066 — `promptpayMonthlyOffered(plan)` per paid tier, resolved on the server. */
-  monthlyPromptpayOffered?: Record<PaidTier, boolean>;
-  /** ADR 0066 — `promptpayMonthlyEnabled()`, resolved on the server (no NEXT_PUBLIC_ twin). */
-  promptpayMonthlyEnabledFlag?: boolean;
-  /** ADR 0066 — the whitelisted cancel-return / `?method=promptpay` preselect params. */
-  cancelReturn?: CancelReturnParams;
-}) {
-  const [loading, setLoading] = useState<string | null>(null);
-  // Base default (no known subscription state yet) — #300, flag-gated.
-  const [period, setPeriod] = useState<BillingPeriod>(
-    () => preferredPeriod
-      ?? getDefaultPricingSelection({ recurringDefaultEnabled: PRICING_DEFAULT_RECURRING, subStatus: null, billingPeriod: null }).period,
-  );
-  // ADR 0066 — annual's default method (today's logic, unchanged) can still be overridden
-  // by an explicit, whitelisted `?method=` cancel-return param that targets "annual"
-  // specifically (session ruling: "annual keeps today's default logic" describes the
-  // DEFAULT absent that param — see seedMethodFromCancelReturn).
-  const [method, setMethod] = useState<PaymentMethod>(
-    () => seedMethodFromCancelReturn(
-      "annual",
-      cancelReturn,
-      { promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag, monthlyOffered: monthlyPromptpayOffered },
-      getDefaultPricingSelection({ recurringDefaultEnabled: PRICING_DEFAULT_RECURRING, subStatus: null, billingPeriod: null }).method,
-    ),
-  );
-  // ADR 0066 — monthly's method is tracked separately from annual's. Card is ALWAYS the
-  // monthly default, independent of NEXT_PUBLIC_PRICING_DEFAULT_RECURRING; the only override
-  // is an explicit `?method=` link (e.g. the past-due banner) that targets "monthly".
-  const [monthlyMethod, setMonthlyMethod] = useState<PaymentMethod>(
-    () => seedMethodFromCancelReturn(
-      "monthly",
-      cancelReturn,
-      { promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag, monthlyOffered: monthlyPromptpayOffered },
-      "card",
-    ),
-  );
+/** The old look of `/pricing`. What it knows and does is `usePricing`, shared with the new look. */
+export function PricingClient({ pricing }: { pricing: Pricing }) {
+  const {
+    planConfig, founding, expiringGrant, paymentResult, minuteQuotaEnabled, preserveTrialOnConvert, monthlyPromptpayShown,
+    period, setPeriod, method, setMethod, monthlyMethod, setMonthlyMethod, appliedCoupon, setAppliedCoupon,
+    me, userChecked, currentPlan, daysLeft, onTrial, loading, cancelBannerLoading, cancelBanner, annualFallback,
+    displayFor, methodFor, actionFor,
+    handleUpgrade, handleFoundingAnnual, handleCancelBannerCheckout, handleMonthlyFallbackCheckout,
+  } = pricing;
   const [faqOpen, setFaqOpen] = useState<number>(-1);
   const [showCoupon, setShowCoupon] = useState(false);
-  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; percentOff: number | null } | null>(null);
-  const [cancelBannerLoading, setCancelBannerLoading] = useState(false);
-  const founding = initialFounding;
-  const [me, setMe] = useState<Me>(null);
-  const [userChecked, setUserChecked] = useState(false);
-  const [planConfig] = useState<PlanConfig>(initialPlans);
-
   const yearly = period === "annual";
-  const monthlyToggleVisible = monthlyPromptpayAvailable(monthlyPromptpayOffered);
-  const monthlyMethodForTier = (tier: PaidTier): PaymentMethod =>
-    resolveMonthlyMethodForTier(monthlyMethod, tier, monthlyPromptpayOffered);
-  const cancelBanner = paymentResult === "cancelled"
-    && cancelReturn.plan
-    && cancelReturn.period
-    && cancelBannerOffered(cancelReturn, { promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag, monthlyOffered: monthlyPromptpayOffered })
-    ? { plan: cancelReturn.plan, period: cancelReturn.period }
-    : null;
-  const annualFallback = resolveAnnualCheckoutFallback(
-    {
-      paymentResult,
-      acquisitionSource,
-      preferredPeriod,
-      cancelReturn,
-    },
-    { promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag, monthlyOffered: monthlyPromptpayOffered },
-  );
-  const trackedFallbackImpressionRef = useRef(false);
-  useEffect(() => {
-    if (!annualFallback || trackedFallbackImpressionRef.current) return;
-    trackedFallbackImpressionRef.current = true;
-    trackEvent("pricing_fallback_impression", {
-      step: "pricing_page",
-      properties: {
-        plan: annualFallback.plan,
-        reason: annualFallback.reason,
-        offerAnnualPromptpay: annualFallback.offerAnnualPromptpay,
-        monthlyFallbackMethod: annualFallback.monthlyFallbackMethod,
-        source: acquisitionSource ?? "direct",
-      },
-    });
-  }, [annualFallback, acquisitionSource]);
-
-  useEffect(() => {
-    fetch("/api/user/me")
-      // Only treat a real 401 as "signed out". A transient/non-401 failure must NOT collapse a
-      // logged-in user to the signed-out CTA set (which would bounce them to /register on checkout).
-      .then(async (r) => {
-        if (r.ok) return r.json();
-        if (r.status === 401) return null;
-        throw new Error(`me ${r.status}`);
-      })
-      .then((d) => {
-        setMe(d);
-        // An existing card subscription can only be converted in place by card.
-        // Default to that valid path instead of presenting an overlapping
-        // PromptPay one-time purchase that the server correctly blocks — this override
-        // applies regardless of the flag (see getDefaultPricingSelection).
-        const resolved = getDefaultPricingSelection({
-          recurringDefaultEnabled: PRICING_DEFAULT_RECURRING,
-          subStatus: d?.subStatus ?? null,
-          billingPeriod: d?.billingPeriod ?? null,
-        });
-        setPeriod(preferredPeriod ?? resolved.period);
-        // ADR 0066 — re-apply the same explicit-param override on top of the freshly
-        // resolved default once `/api/user/me` is known (mirrors the initial state's
-        // seeding so a slower client hydration can't drop the override). Review A3 — built
-        // from the PRIMITIVE fields below (not the whole `cancelReturn`/`monthlyPromptpayOffered`
-        // objects), which is also what the effect depends on: those objects' identity can
-        // change on a server re-render with the same values, and depending on the objects
-        // themselves would re-run this fetch and reset `period`/`method` out from under the user.
-        setMethod(seedMethodFromCancelReturn(
-          "annual",
-          { period: cancelReturn.period, method: cancelReturn.method },
-          {
-            promptpayMonthlyEnabled: promptpayMonthlyEnabledFlag,
-            monthlyOffered: { PRO: monthlyPromptpayOffered.PRO, BUSINESS: monthlyPromptpayOffered.BUSINESS },
-          },
-          resolved.method,
-        ));
-        setUserChecked(true);
-      })
-      .catch(() => { /* leave userChecked false → CTAs stay in loading state, no wrong redirect */ });
-  }, [preferredPeriod, cancelReturn.period, cancelReturn.method, monthlyPromptpayOffered.PRO, monthlyPromptpayOffered.BUSINESS, promptpayMonthlyEnabledFlag]);
-
-  const currentPlan = me?.plan ?? null;
-  const daysLeft = me?.trialEndsAt ? Math.max(0, Math.ceil((new Date(me.trialEndsAt).getTime() - Date.now()) / 86400000)) : 0;
-  const onTrial = currentPlan === "PRO" && daysLeft > 0;
-  // HERO-61 — mirror what checkout applies, per tier: a member keeps the founding % only on an
-  // annual upgrade (even when sold out) and pays full price otherwise (no second seat).
-  const foundingFor = (planKey: PlanKey) => foundingMember
-    ? { ...founding, active: foundingMemberUpgradeEligible({ currentPlan, targetPlan: planKey, period }) }
-    : founding;
-
-  // pricing_viewed — fires once per mount for ALL acquisition sources (previously
-  // hero_script only), so conversion analysis of the new default isn't blind to the
-  // rest of the funnel. Waits for userChecked so plan/onTrial reflect the real user.
-  const trackedPricingViewRef = useRef(false);
-  useEffect(() => {
-    if (!userChecked || trackedPricingViewRef.current) return;
-    trackedPricingViewRef.current = true;
-    trackEvent("pricing_viewed", {
-      properties: {
-        source: acquisitionSource ?? "direct",
-        plan: currentPlan,
-        onTrial,
-        defaultPeriod: period,
-        defaultMethod: method,
-      },
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userChecked]);
   const usageLimit = me?.usageLimit ?? 0;
   const usageCount = me?.usageCount ?? 0;
   const usagePct = me?.minuteQuota
     ? ((me.minutesLimit ?? 0) > 0 ? Math.min(100, Math.round(((me.minutesUsed ?? 0) / (me.minutesLimit ?? 1)) * 100)) : 0)
     : (usageLimit > 0 ? Math.min(100, Math.round((usageCount / usageLimit) * 100)) : 0);
 
-  async function handleUpgrade(planKey: "PRO" | "BUSINESS") {
-    if (userChecked && !currentPlan) {
-      window.location.href = "/register";
-      return;
-    }
-    const effectiveMethod = period === "monthly" ? monthlyMethodForTier(planKey) : method;
-    const cfgKey = planKey === "PRO" ? "pro" : "business";
-    const monthlyPrice = planConfig?.[cfgKey]?.price ?? (planKey === "PRO" ? 599 : 990);
-    const isFounding = computeDisplayPrice({ monthlyPrice, period, coupon: appliedCoupon, founding: foundingFor(planKey) }).isFounding;
-    trackEvent("pricing_cta_clicked", {
-      step: "pricing_page",
-      properties: {
-        plan: planKey,
-        period,
-        method: effectiveMethod,
-        couponCode: appliedCoupon?.code,
-        founding: isFounding,
-        surface: "pricing_tier_card",
-        source: acquisitionSource ?? "direct",
-      },
-    });
-    if (acquisitionSource?.startsWith("hero_script")) {
-      trackEvent("hero_script_checkout_requested", {
-        status: "started",
-        properties: {
-          source: acquisitionSource,
-          plan: planKey,
-          period,
-          method: effectiveMethod,
-        },
-      });
-    }
-    setLoading(planKey);
-    try {
-      const res = await fetch("/api/payments/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // ADR 0066 — monthly PromptPay is only sent when offered for THIS tier
-        // (monthlyMethodForTier coerces to card otherwise); the server coerces too.
-        body: JSON.stringify({ plan: planKey, period, method: effectiveMethod, couponCode: appliedCoupon?.code }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(customerApiErrorMessage(data, "ยังเริ่มชำระเงินไม่ได้ กรุณาลองใหม่หรือติดต่อทีมงาน"));
-        return;
-      }
-      window.location.href = data.url;
-    } catch {
-      toast.error("เชื่อมต่อระบบชำระเงินไม่ได้ กรุณาลองใหม่อีกครั้ง");
-    } finally {
-      setLoading(null);
-    }
-  }
-
-  async function handleFoundingAnnual(planKey: "PRO" | "BUSINESS") {
-    trackEvent("pricing_cta_clicked", {
-      step: "pricing_page",
-      properties: {
-        plan: planKey,
-        period: "annual",
-        method: "card",
-        founding: true,
-        surface: "founding_annual_conversion",
-        source: acquisitionSource ?? "direct",
-      },
-    });
-    setLoading(planKey);
-    try {
-      const res = await fetch("/api/payments/founding-annual", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: planKey }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(customerApiErrorMessage(data, "ยังเปลี่ยนเป็น Founding รายปีไม่ได้ กรุณาลองใหม่อีกครั้ง"));
-        return;
-      }
-      window.location.href = data.url;
-    } catch {
-      toast.error("เชื่อมต่อระบบชำระเงินไม่ได้ กรุณาลองใหม่อีกครั้ง");
-    } finally {
-      setLoading(null);
-    }
-  }
-
-  // ADR 0066 — the cancel-return banner's one-click PromptPay retry for the exact
-  // plan+period the customer abandoned. Fires the same telemetry shape as the other
-  // pricing CTAs, tagged with the dedicated surface so it's measurable on its own.
-  async function handleCancelBannerCheckout(plan: PaidTier, cancelPeriod: BillingPeriod) {
-    trackEvent("pricing_cta_clicked", {
-      step: "pricing_page",
-      properties: {
-        plan,
-        period: cancelPeriod,
-        method: "promptpay",
-        surface: "cancel_return_promptpay",
-        source: acquisitionSource ?? "direct",
-      },
-    });
-    setCancelBannerLoading(true);
-    try {
-      const res = await fetch("/api/payments/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan, period: cancelPeriod, method: "promptpay", couponCode: appliedCoupon?.code }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(customerApiErrorMessage(data, "ยังเริ่มชำระเงินไม่ได้ กรุณาลองใหม่หรือติดต่อทีมงาน"));
-        return;
-      }
-      window.location.href = data.url;
-    } catch {
-      toast.error("เชื่อมต่อระบบชำระเงินไม่ได้ กรุณาลองใหม่อีกครั้ง");
-    } finally {
-      setCancelBannerLoading(false);
-    }
-  }
-
-  async function handleMonthlyFallbackCheckout(plan: PaidTier, fallbackMethod: PaymentMethod) {
-    trackEvent("pricing_cta_clicked", {
-      step: "pricing_page",
-      properties: {
-        plan,
-        period: "monthly",
-        method: fallbackMethod,
-        surface: "cancel_return_monthly_fallback",
-        source: acquisitionSource ?? "direct",
-      },
-    });
-    setPeriod("monthly");
-    if (fallbackMethod === "promptpay") setMonthlyMethod("promptpay");
-    setCancelBannerLoading(true);
-    try {
-      const res = await fetch("/api/payments/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan, period: "monthly", method: fallbackMethod, couponCode: appliedCoupon?.code }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(customerApiErrorMessage(data, "ยังเริ่มชำระเงินไม่ได้ กรุณาลองใหม่หรือติดต่อทีมงาน"));
-        return;
-      }
-      window.location.href = data.url;
-    } catch {
-      toast.error("เชื่อมต่อระบบชำระเงินไม่ได้ กรุณาลองใหม่อีกครั้ง");
-    } finally {
-      setCancelBannerLoading(false);
-    }
-  }
-
   // No annual total shown — the per-month figure is the hero; total appears at checkout.
-  function priceBlock(monthlyPrice: number, planKey: PlanKey) {
-    const display = computeDisplayPrice({ monthlyPrice, period, coupon: appliedCoupon, founding: foundingFor(planKey) });
+  function priceBlock(monthlyPrice: number, planKey: PaidTier) {
+    const display = displayFor(planKey);
     if (!yearly) {
       // ADR 0066 — monthly + PromptPay (offered for this tier) replaces the card sub line.
-      const sub = planKey !== "FREE" && monthlyMethodForTier(planKey) === "promptpay"
+      const sub = methodFor(planKey) === "promptpay"
         ? `จ่ายครั้งเดียว ฿${monthlyPrice.toLocaleString()} · ใช้ได้ 30 วัน · ไม่ตัดเงินอัตโนมัติ`
         : "ต่ออัตโนมัติรายเดือน · ยกเลิกได้";
       return { amount: monthlyPrice.toLocaleString(), sub, was: undefined as string | undefined };
@@ -782,7 +425,7 @@ export function PricingClient({
 
       {/* ADR 0066 — monthly PromptPay 30-day term, only when offered. Card is always first
           and always the default; no flag-based reordering (unlike the annual toggle above). */}
-      {!yearly && monthlyToggleVisible && (
+      {!yearly && monthlyPromptpayShown && (
         <div className="mb-4 flex flex-col items-center px-2">
           <div className="ve-card inline-flex flex-wrap items-center justify-center gap-1 rounded-full p-1 text-[13px]">
             {(["card", "promptpay"] as const).map((m) => (
@@ -825,7 +468,7 @@ export function PricingClient({
           const name = data?.name ?? key;
           const tagline = data?.tagline ?? "";
           const isPaid = key !== "FREE";
-          const pb = isPaid ? priceBlock(price, key) : null;
+          const pb = key !== "FREE" ? priceBlock(price, key) : null;
           const badge = key === "PRO"
             ? (yearly && founding?.active && !appliedCoupon ? `🔥 ลด ${founding.percentOff}% · แนะนำ` : (data?.badge ?? "แนะนำ"))
             : (key === "BUSINESS" && yearly && founding?.active && !appliedCoupon ? `ลด ${founding.percentOff}%` : (data?.badge ?? null));
@@ -833,58 +476,18 @@ export function PricingClient({
           // PRO card is NOT treated as "current" for them (otherwise the button is disabled and
           // there is no way to convert a trial into a paid plan in-product).
           const isTrialPlan = onTrial && key === "PRO";
-          const cardMode = currentPlan && isPaid
-              ? paidPlanCardMode({
-                currentPlan,
-                subStatus: me?.subStatus ?? null,
-                // Trial state belongs to the account, not only the PRO card:
-                // an active PRO trial must also be able to convert to BUSINESS.
-                isTrialPlan: onTrial,
-                billingPeriod: me?.billingPeriod ?? null,
-                planExpiresAt: me?.planExpiresAt ? new Date(me.planExpiresAt) : null,
-                paymentMethod: period === "monthly" ? monthlyMethodForTier(key as PaidTier) : method,
-                // A converted-but-still-trialing subscription must read as
-                // "manage/current", not as a second purchase the API rejects.
-                hasStripeSubscription: me?.hasStripeSubscription ?? false,
-                preserveTrialOnConvert,
-                hasQualifyingCashPayment: expiringGrant?.canConvertCardImmediately ? false : undefined,
-              }, key, period)
-            : null;
+          const action = actionFor(key);
           const isCurrentTier = !!currentPlan && currentPlan === key && !isTrialPlan;
-          const isCurrent = cardMode === "current";
-          const isRenewCurrent = cardMode === "renew";
           const isLoading = loading === key;
-          const isSignedOut = userChecked && !currentPlan;
 
-          const hasActiveSub = me?.subStatus === "active";
-          const isFoundingConversion = !!currentPlan && isPaid && isFoundingAnnualConversionEligible({
-            currentPlan,
-            targetPlan: key,
-            subStatus: me?.subStatus ?? null,
-            billingPeriod: me?.billingPeriod ?? null,
-            selectedPeriod: period,
-            paymentMethod: method,
-            foundingActive: !!founding?.active && !appliedCoupon,
-          });
-          const isPromptPayOverlap = !!currentPlan
-            && isPaid
-            && hasActiveSub
-            && me?.billingPeriod === "monthly"
-            && period === "annual"
-            && method === "promptpay"
-            && (PLAN_RANK[key] ?? 0) >= (PLAN_RANK[currentPlan] ?? 0);
-          const isManageViaPortal = cardMode === "manage";
-          const isTimedPlanCardWait = cardMode === "wait";
-          const isDowngradeLocked = cardMode === "downgrade";
-
-          const ctaElement = !userChecked ? (
+          const ctaElement = action === "loading" ? (
             // Pre-load placeholder — avoids a CTA flash that could mis-route a click before we
             // know who the user is (the FREE card used to flash "ใช้แผน Free" → /dashboard).
             <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
               <Loader2 className="h-4 w-4 animate-spin" />
             </div>
           ) : isPaid ? (
-            isFoundingConversion ? (
+            action === "founding" ? (
               <button
                 onClick={() => handleFoundingAnnual(key as "PRO" | "BUSINESS")}
                 disabled={isLoading}
@@ -893,21 +496,21 @@ export function PricingClient({
               >
                 {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <>เปลี่ยนเป็น Founding รายปี <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>}
               </button>
-            ) : isPromptPayOverlap ? (
+            ) : action === "overlap" ? (
               <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
                 PromptPay รายปีเริ่มได้หลังสมาชิกรายเดือนสิ้นสุด
               </div>
-            ) : isTimedPlanCardWait ? (
+            ) : action === "wait" ? (
               <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-center text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>
                 เริ่มบัตรได้หลังแพ็กเกจเดิมสิ้นสุด เพื่อรักษาวันคงเหลือ
               </div>
-            ) : isCurrent ? (
+            ) : action === "current" ? (
               <div className="ve-card inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-secondary)" }}><ShieldCheck className="h-4 w-4" strokeWidth={2.5} /> แผนปัจจุบัน</div>
-            ) : isManageViaPortal ? (
+            ) : action === "manage" ? (
               <Link href="/settings?tab=billing" className="ve-card ve-card-hover inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
                 จัดการแผนผ่านบิล <ArrowRight className="h-4 w-4" strokeWidth={2.5} />
               </Link>
-            ) : isDowngradeLocked ? (
+            ) : action === "included" ? (
               <div className="ve-card inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold" style={{ color: "var(--ui-text-muted)" }}>รวมอยู่ในแผนของคุณ</div>
             ) : (
               <button
@@ -917,16 +520,16 @@ export function PricingClient({
                   !highlight && "ve-card ve-card-hover")}
                 style={highlight ? { background: VIOLET_GRAD, color: "#fff", boxShadow: GLOW } : { color: "var(--ui-text-primary)" }}
               >
-                {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (<>{isTrialPlan ? `สมัคร ${name} เลย` : isRenewCurrent ? `ซื้อ / ต่ออายุ ${name}` : isSignedOut ? `สมัครเพื่อใช้ ${name}` : `อัปเกรดเป็น ${name}`} <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>)}
+                {isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (<>{action === "buy_trial" ? `สมัคร ${name} เลย` : action === "buy_renew" ? `ซื้อ / ต่ออายุ ${name}` : action === "buy_signed_out" ? `สมัครเพื่อใช้ ${name}` : `อัปเกรดเป็น ${name}`} <ArrowRight className="h-4 w-4" strokeWidth={2.5} /></>)}
               </button>
             )
-          ) : isCurrentTier ? (
+          ) : action === "current" ? (
             <div className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-semibold" style={{ border: "1px solid hsl(258 90% 66% / .2)", background: VIOLET_TILE_BG, color: VIOLET_LIGHT }}><ShieldCheck className="h-4 w-4" strokeWidth={2.5} /> แผนปัจจุบัน</div>
-          ) : isSignedOut ? (
+          ) : action === "start" ? (
             <Link href="/register" className="ve-card ve-card-hover inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
               ทดลอง PRO ฟรี 7 วัน
             </Link>
-          ) : hasActiveSub ? (
+          ) : action === "cancel" ? (
             // FREE card for an active subscriber — the real "downgrade" is cancel-in-portal.
             <Link href="/settings?tab=billing" className="ve-card ve-card-hover inline-flex w-full items-center justify-center rounded-full px-4 py-3 text-sm font-semibold transition-colors" style={{ color: "var(--ui-text-primary)" }}>
               จัดการ / ยกเลิกแผน

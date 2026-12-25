@@ -10,7 +10,7 @@ import {
 } from "@/lib/promptpay-monthly";
 import { resolveUserExpiringGrantBanner } from "@/lib/grant-expiry-reminders.server";
 import type { ExpiringGrantBannerInfo } from "@/lib/grant-expiry-reminders";
-import { PricingClient } from "./pricing-client";
+import { PricingLook } from "./pricing-look";
 
 /**
  * Server-rendered convert page. The h1 and plan prices must be in the first
@@ -68,8 +68,8 @@ export default async function PricingPage({
     cancelReturn.period
     ?? (params.cycle === "annual" || params.cycle === "monthly" ? params.cycle : null);
   return (
-    <div className="ve-no-padding relative flex-1 overflow-y-auto isolate">
-      <div className="relative z-10">
+    <PricingLook
+      heading={(
         <div className="mx-auto max-w-6xl px-4 pt-4 md:px-6 md:pt-5">
           <div className="mb-3 text-center md:mb-4">
             <p
@@ -86,24 +86,22 @@ export default async function PricingPage({
             </h1>
           </div>
         </div>
-        <PricingClient
-          initialPlans={plans}
-          initialFounding={founding}
-          foundingMember={viewerContext.foundingMember}
-          expiringGrant={viewerContext.expiringGrant}
-          paymentResult={params.payment ?? null}
-          acquisitionSource={params.source ?? null}
-          preferredPeriod={resolvedPreferredPeriod}
-          minuteQuotaEnabled={process.env.MINUTE_QUOTA === "1"}
-          // #348 — the promise on the trial band is only shown when the billing
-          // code actually keeps the remaining days. Same helper the server uses.
-          preserveTrialOnConvert={preserveTrialOnConvertEnabled()}
-          // ADR 0066 — PromptPay monthly 30-day term (Task 2).
-          monthlyPromptpayOffered={{ PRO: offeredPro, BUSINESS: offeredBusiness }}
-          promptpayMonthlyEnabledFlag={promptpayMonthlyEnabled()}
-          cancelReturn={cancelReturn}
-        />
-      </div>
-    </div>
+      )}
+      initialPlans={plans}
+      initialFounding={founding}
+      foundingMember={viewerContext.foundingMember}
+      expiringGrant={viewerContext.expiringGrant}
+      paymentResult={params.payment ?? null}
+      acquisitionSource={params.source ?? null}
+      preferredPeriod={resolvedPreferredPeriod}
+      minuteQuotaEnabled={process.env.MINUTE_QUOTA === "1"}
+      // #348 — the promise on the trial band is only shown when the billing
+      // code actually keeps the remaining days. Same helper the server uses.
+      preserveTrialOnConvert={preserveTrialOnConvertEnabled()}
+      // ADR 0066 — PromptPay monthly 30-day term (Task 2).
+      monthlyPromptpayOffered={{ PRO: offeredPro, BUSINESS: offeredBusiness }}
+      promptpayMonthlyEnabledFlag={promptpayMonthlyEnabled()}
+      cancelReturn={cancelReturn}
+    />
   );
 }

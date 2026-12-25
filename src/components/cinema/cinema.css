@@ -1,0 +1,92 @@
+/* The cinema of the campaign "ราคาผู้ก่อตั้ง": the parts that the pricing page, the campaign page and the strip share.
+   Yellow lives here and nowhere else in the product. */
+.pk .cn-sunny { position: relative; isolation: isolate; background: #ffc400; }
+.pk .cn-rays { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: repeating-conic-gradient(from 3deg at var(--rx, 50%) var(--ry, 46%), #ffc400 0 9.8deg, #ffda52 10deg 19.8deg, #ffc400 20deg); }
+.pk .cn-hall { display: block; width: 100%; height: auto; overflow: visible; }
+.pk .cn-pic { display: block; width: 100%; height: auto; overflow: visible; }
+
+/* How many seats are left, on an ink slip */
+.pk .cn-left { display: inline-block; padding: .2em .7em .26em; background: var(--pk-ink); color: var(--pk-paper); font-weight: 700; line-height: 1.4; white-space: nowrap; clip-path: polygon(0 8%, 100% 0, 99% 100%, 1.5% 94%); }
+
+/* The ticket, with a bite on either side */
+.pk .cn-save {
+  display: inline-block; padding: .4em 1.1em .5em; font-weight: 700; line-height: 1.35; text-align: center; white-space: nowrap; color: var(--pk-ink);
+  background:
+    radial-gradient(circle at 0 50%, transparent .44em, #ffc400 calc(.44em + .6px)) 0 0 / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, transparent .44em, #ffc400 calc(.44em + .6px)) 100% 0 / 51% 100% no-repeat;
+  filter: drop-shadow(-3px 4px 0 var(--pk-ink));
+}
+
+/* The strip and the thin bar. They look at their own width, and never use turquoise: the page they sit on has its own
+   main button. Leave 74px free above the strip on a computer, 24px on a phone, and 12px below it: he steps out of it. */
+.pk .cn-offer { width: 100%; container-type: inline-size; }
+.pk .cn-strip { --cp: polygon(0 3%, 99.6% 0, 100% 98%, .4% 100%); display: grid; grid-template-columns: 158px auto 1fr auto 52px; align-items: center; column-gap: 18px; height: 88px; }
+.pk .cn-strip.pk-pp::before { background: repeating-conic-gradient(from 3deg at 78px 60%, #ffc400 0 9.8deg, #ffda52 10deg 19.8deg, #ffc400 20deg); }
+.pk .cn-strip-boy { position: relative; align-self: end; height: 100%; }
+.pk .cn-strip-boy .cn-pic { position: absolute; left: 8px; bottom: -9px; width: 150px; }
+.pk .cn-strip-name { font-size: 43px; --tilt: -2deg; }
+.pk .cn-strip p { font-size: 16px; line-height: 1.45; white-space: nowrap; }
+.pk .cn-strip p b, .pk .cn-strip p span { display: block; }
+.pk .cn-strip p b { font-size: 20px; font-weight: 700; }
+.pk .cn-strip p span { font-size: 17px; font-weight: 600; }
+.pk .cn-strip .pk-b2 { font-size: 17px; }
+.pk .cn-strip-x { display: grid; place-items: center; width: 44px; height: 44px; font-size: 17px; cursor: pointer; }
+.pk .cn-strip-x .pk-ic-plate { display: none; }
+
+.pk .cn-strip[data-kind="bar"] { --cp: polygon(0 0, 100% 0, 100% 100%, 0 100%); grid-template-columns: 58px auto 1fr auto 50px; column-gap: 12px; height: 54px; }
+.pk .cn-strip[data-kind="bar"].pk-pp::before { background: #ffc400; }
+.pk .cn-strip[data-kind="bar"].pk-pp::after { display: none; }
+.pk .cn-strip[data-kind="bar"] .cn-strip-boy .cn-pic { left: 12px; bottom: 2px; width: 43px; }
+.pk .cn-strip[data-kind="bar"] p { display: contents; }
+.pk .cn-strip[data-kind="bar"] p b { font-size: 18px; }
+.pk .cn-strip[data-kind="bar"] p span { font-size: 16px; }
+.pk .cn-strip[data-kind="bar"] .pk-lk { justify-content: center; min-width: 48px; font-size: 17px; font-weight: 700; }
+
+@container (max-width: 560px) {
+  .pk .cn-strip { grid-template-columns: 88px 1fr auto; grid-template-rows: auto auto; column-gap: 8px; row-gap: 0; height: 128px; padding: 10px 12px 12px 0; align-content: center; }
+  .pk .cn-strip .cn-strip-boy { position: absolute; left: 0; bottom: 0; width: 0; height: 0; }
+  .pk .cn-strip-boy .cn-pic { left: -18px; bottom: -9px; width: 122px; }
+  .pk .cn-strip-name { grid-column: 2 / 4; grid-row: 1; justify-self: start; margin-top: 5px; font-size: 34px; }
+  .pk .cn-strip p { grid-column: 2; grid-row: 2; padding-top: 4px; }
+  .pk .cn-strip p b { font-size: 18px; }
+  .pk .cn-strip .pk-b2 { grid-column: 3; grid-row: 2; margin-top: 4px; padding: 0 10px; }
+  .pk .cn-strip-x { position: absolute; right: 2px; top: 0; }
+
+  .pk .cn-strip[data-kind="bar"] { grid-template-columns: 42px 1fr auto 44px; column-gap: 10px; height: 60px; padding: 0; }
+  .pk .cn-strip[data-kind="bar"] .cn-strip-boy .cn-pic { left: 2px; bottom: 3px; width: 44px; }
+  .pk .cn-strip[data-kind="bar"] p b { grid-column: 2; grid-row: 1; font-size: 16px; line-height: 1.4; }
+  .pk .cn-strip[data-kind="bar"] p span { grid-column: 2; grid-row: 2; font-size: 16px; font-weight: 500; line-height: 1.4; }
+  .pk .cn-strip[data-kind="bar"] .pk-lk { grid-column: 3; grid-row: 1 / 3; font-size: 16px; }
+  .pk .cn-strip[data-kind="bar"] .cn-strip-x { position: static; grid-column: 4; grid-row: 1 / 3; }
+}
+/* Phones under 390: a smaller boy, so the button stays whole */
+@container (max-width: 345px) {
+  .pk .cn-strip[data-kind="strip"] { grid-template-columns: 62px 1fr auto; column-gap: 6px; padding-right: 9px; }
+  .pk .cn-strip[data-kind="strip"] .cn-strip-boy .cn-pic { left: -15px; width: 88px; }
+  .pk .cn-strip[data-kind="strip"] .cn-strip-name { font-size: 31px; }
+  .pk .cn-strip[data-kind="strip"] .pk-b2 { padding: 0 8px; }
+  .pk .cn-strip[data-kind="strip"] p span { font-size: 16px; }
+  .pk .cn-strip[data-kind="bar"] { grid-template-columns: 38px 1fr auto 44px; column-gap: 4px; }
+  .pk .cn-strip[data-kind="bar"] .cn-strip-boy .cn-pic { left: 0; width: 38px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pk .cn-guest { animation: cn-wave 3.6s ease-in-out calc(var(--d) * 1.5) infinite; }
+  .pk .cn-jump { transform-origin: 50% 90%; animation: cn-jump 1.5s cubic-bezier(.35, 0, .65, 1) infinite alternate; }
+  .pk .cn-kernel { animation: cn-pop 1.5s cubic-bezier(.35, 0, .65, 1) calc(var(--k) * -.23s) infinite alternate; }
+}
+@keyframes cn-wave { 0%, 22%, 100% { transform: none; } 8% { transform: translateY(-9px); } }
+@keyframes cn-jump { from { transform: translateY(3px) rotate(-1.5deg); } to { transform: translateY(-6px) rotate(1.5deg); } }
+@keyframes cn-pop { from { transform: translateY(5px); } to { transform: translateY(-7px); } }
+
+.pk .cn-rain-phone { display: none; }
+@media (max-width: 760px) {
+  .pk .cn-rain-wide { display: none; }
+  .pk .cn-rain-phone { display: inline; }
+}
+
+/* The main button as a link: the slab of the kit, cut out with css */
+.pk .cn-go { --drop: clamp(6px, .32em, 18px); }
+.pk .cn-go > i { position: absolute; z-index: -1; }
+.pk .cn-go > .fc { inset: 0; z-index: -1; background: var(--pk-action); clip-path: polygon(4px 5%, calc(100% - 3px) 0, 100% 93%, 0 100%); }
+.pk .cn-go > .un { inset: 0 0 calc(-1 * var(--drop)) calc(-.66 * var(--drop)); z-index: -2; background: var(--pk-ink); clip-path: polygon(4px calc((100% - var(--drop)) * .05 + var(--drop)), calc(4px + .66 * var(--drop)) calc((100% - var(--drop)) * .05), calc(100% - 3px) 0, 100% calc((100% - var(--drop)) * .93), calc(100% - .66 * var(--drop)) calc((100% - var(--drop)) * .93 + var(--drop)), 0 100%); }

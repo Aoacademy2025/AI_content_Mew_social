@@ -1,0 +1,230 @@
+/* `/founding`, the public page of the campaign. Sizes come from the approved page `campaign.html`.
+   --u: one unit of the page. --s: one unit of the furniture. --t1 small words, --t2 middle, --t3 large. */
+.pk.cn-page { --u: var(--pk-u); --s: calc(1.02 * var(--u)); --t1: max(16px, 18 * var(--u)); --t2: max(18px, 22 * var(--u)); --t3: max(24px, 31 * var(--u)); min-height: 100svh; overflow-x: clip; background: var(--pk-paper); font-size: var(--t1); line-height: 1.6; }
+.cn-page .pk-tt { font-size: max(16px, var(--fs, 1em) * var(--fit, 1)); }
+.cn-page .cn-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cn-page .pk-lk { justify-content: center; min-width: 44px; }
+.cn-page .cn-tag, .cn-page .cn-what { display: inline-block; padding: .24em .55em .2em; font-weight: 700; line-height: 1.4; white-space: nowrap; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
+
+/* ---- The poster: one picture fills the screen ---- */
+.cn-page .cn-poster { height: max(100svh, 600px); overflow: hidden; --rx: 50%; --ry: 38%; }
+.cn-page .cn-head { position: relative; z-index: 6; display: flex; align-items: center; justify-content: space-between; height: max(56px, 64 * var(--u)); padding: 0 max(20px, 30 * var(--u)) 0 max(24px, 40 * var(--u)); }
+.cn-page .cn-logo { display: flex; align-items: center; min-height: 44px; }
+.cn-page .cn-logo img { width: auto; height: max(20px, 23 * var(--u)); }
+.cn-page .cn-in { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-weight: 600; font-size: var(--t1); }
+.cn-page .cn-in:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; }
+.cn-page .cn-what { position: absolute; left: calc(50% - 548 * var(--u)); top: calc(126 * var(--u)); z-index: 4; padding: .26em .7em .3em; rotate: -2deg; background: var(--pk-ink); color: var(--pk-paper); font-size: var(--t2); clip-path: polygon(0 5%, 99.5% 0, 100% 96%, .6% 100%); }
+.cn-page .cn-mark { position: absolute; left: 50%; top: calc(100 * var(--u)); z-index: 3; translate: -50% 0; --tilt: -2deg; --fs: calc(206 * var(--u)); transform-origin: 50% 50%; text-align: center; }
+.cn-page .cn-off { position: absolute; left: 50%; top: calc(397 * var(--u)); z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: calc(16 * var(--u)); font-weight: 700; font-size: calc(40 * var(--u)); white-space: nowrap; }
+.cn-page .cn-off .pk-tt { --fs: calc(100 * var(--u)); line-height: 1; }
+.cn-page .cn-act { position: absolute; left: 50%; top: calc(513 * var(--u)); z-index: 5; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: calc(20 * var(--u)); }
+.cn-page .cn-act .cn-go { padding-top: .37em; padding-bottom: .45em; font-size: calc(40 * var(--u)); line-height: 1.4; }
+.cn-page .cn-left { font-size: var(--t2); }
+.cn-page .cn-room { position: absolute; left: 0; right: 0; bottom: 2px; z-index: 1; }
+.cn-page .cn-boy.cn-pic { position: absolute; left: calc(50% + 368 * var(--u)); top: calc(344 * var(--u)); z-index: 4; width: calc(344 * var(--u)); }
+.cn-page .cn-fly { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.cn-page .cn-fly i { position: absolute; left: calc(50% + var(--x) * var(--u)); top: calc(var(--y) * var(--u)); width: calc(var(--w) * var(--u)); rotate: var(--r); }
+@media (min-width: 761px) {
+  .cn-page .cn-open .cn-mark .rw { display: inline-block; font-size: 1em; }
+}
+/* Everybody has come: the hall starts under the button and ends at the edge of the paper, so all seats are whole. */
+.cn-page :is(.cn-full, .cn-none) .cn-mark { --fs: calc(124 * var(--u)); top: calc(74 * var(--u)); }
+.cn-page :is(.cn-full, .cn-none) .cn-off { top: calc(402 * var(--u)); font-size: var(--t3); }
+.cn-page :is(.cn-full, .cn-none) .cn-act { top: calc(402 * var(--u) + max(60 * var(--u), 48px)); }
+.cn-page .cn-full .cn-room { left: 22px; right: 22px; bottom: 3px; }
+/* No campaign: no yellow, no seats, only him and his popcorn. */
+.pk.cn-plain .cn-sunny { background: var(--pk-red); }
+.pk.cn-plain .cn-rays { display: none; }
+.cn-page .cn-none .cn-boy.cn-pic { left: 50%; top: auto; bottom: calc(16 * var(--u)); translate: -50% 0; width: calc(300 * var(--u)); }
+
+/* ---- What you get: red paper, three real clips ---- */
+.cn-page .cn-gets { position: relative; display: grid; grid-template-columns: calc(366 * var(--u)) repeat(3, calc(278 * var(--u))); column-gap: calc(44 * var(--u)); justify-content: center; padding: calc(186 * var(--u)) 0 calc(84 * var(--u)); background: var(--pk-red); }
+.cn-page .cn-gets h2 { --fs: calc(104 * var(--u)); z-index: 1; height: max-content; }
+.cn-page .cn-dots { position: absolute; inset: 0; overflow: hidden; pointer-events: none; isolation: isolate; mix-blend-mode: multiply; background: #fff; }
+.cn-page .cn-dots i { position: absolute; inset: 0; overflow: hidden; filter: contrast(13); background: #fff; isolation: isolate; }
+.cn-page .cn-dots i::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 78% 60%, #7a7a7a, #bbb 40%, #fff 76%); }
+.cn-page .cn-dots i::after { content: ""; position: absolute; inset: -60%; opacity: .5; transform: rotate(18deg); background: #fff radial-gradient(circle closest-side, #000, #777 60%, #fff) 50% 50% / 14px 14px; mix-blend-mode: multiply; }
+.cn-page .cn-dots::after { content: ""; position: absolute; inset: 0; background: #d9b884; mix-blend-mode: lighten; }
+.cn-page .cn-watch.cn-pic { position: absolute; left: calc(50% - 664 * var(--u)); bottom: 0; z-index: 1; width: calc(316 * var(--u)); }
+.cn-page .cn-gets article { position: relative; z-index: 1; }
+.cn-page .cn-gets article:nth-of-type(2) { margin-top: calc(74 * var(--u)); }
+.cn-page .cn-frame { position: relative; }
+.cn-page article:nth-of-type(1) > .cn-frame { rotate: -2deg; }
+.cn-page article:nth-of-type(3) > .cn-frame { rotate: 1.8deg; }
+.cn-page .cn-clip { --fr: max(6px, 8 * var(--u)); position: relative; z-index: 1; aspect-ratio: 9 / 16; background: var(--pk-ink); outline: var(--fr) solid var(--pk-paper); box-shadow: -6px 8px 0 var(--fr) var(--pk-ink); }
+.cn-page .cn-clip video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cn-page .cn-words { margin-top: calc(34 * var(--u)); font-weight: 600; }
+.cn-page .cn-words h3 { font-weight: 700; font-size: var(--t3); line-height: 1.4; }
+.cn-page .cn-words span, .cn-page .cn-bubble p span { display: inline-block; }
+.cn-page .cn-peek.cn-pic { position: absolute; left: 50%; bottom: calc(100% - 4px); z-index: 2; translate: -50% 0; width: calc(136 * var(--u)); }
+.cn-page :is(.cn-script, .cn-say, .cn-pops) { position: absolute; z-index: 2; }
+.cn-page .cn-script { left: calc(-116 * var(--u)); bottom: calc(16 * var(--u)); width: max(calc(196 * var(--u)), 150px); padding: calc(14 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u)); rotate: -5deg; font-weight: 600; line-height: 1.5; }
+.cn-page .cn-script b { display: block; font-weight: 700; }
+.cn-page .cn-pops { right: calc(-4 * var(--u)); bottom: calc(-26 * var(--u)); width: calc(196 * var(--u)); }
+.cn-page .cn-say { --cp: polygon(18px 2%, 99.3% 0, 100% 99%, 18px 100%, 18px 66%, 0 8%, 18px 30%); right: calc(-36 * var(--u)); top: calc(336 * var(--u)); padding: calc(12 * var(--u)) calc(13 * var(--u)) calc(14 * var(--u)) calc(11 * var(--u) + 18px); rotate: 3deg; font-weight: 600; line-height: 1.5; white-space: nowrap; }
+
+/* ---- Two seats, two prices ---- */
+.cn-page .cn-two { position: relative; display: grid; grid-template-columns: calc(300 * var(--u)) calc(486 * var(--s)) calc(486 * var(--s)); column-gap: calc(26 * var(--u)); justify-content: center; padding-top: calc(96 * var(--u)); }
+.cn-page .cn-two::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: calc(128 * var(--u)); background: var(--pk-paper-shade); border-top: 4px solid var(--pk-ink); }
+.cn-page .cn-two > * { z-index: 1; }
+.cn-page .cn-side { padding-left: calc(10 * var(--u)); font-weight: 600; font-size: var(--t2); }
+.cn-page .cn-side h2 { --fs: calc(86 * var(--u)); margin: calc(20 * var(--u)) 0 calc(30 * var(--u)) calc(6 * var(--u)); }
+.cn-page .cn-side h2 .rw { line-height: 1.42; }
+.cn-page .cn-side p span { display: block; }
+.cn-page .cn-side .pk-lk { font-size: var(--t1); }
+.cn-page .cn-seat { position: relative; height: calc(448 * var(--s)); margin-bottom: calc(-14 * var(--s)); }
+.cn-page .cn-fur.cn-pic { position: absolute; left: 0; bottom: 0; }
+.cn-page .cn-on { position: absolute; inset: 0; z-index: 2; }
+.cn-page .cn-top { position: absolute; display: flex; align-items: center; gap: calc(22 * var(--s)); max-width: calc(340 * var(--s)); }
+.cn-page .cn-top h3 { flex: none; font: inherit; --tilt: -2deg; }
+.cn-page .cn-tag { overflow: hidden; background: #fff; font-size: var(--t1); text-overflow: ellipsis; }
+.cn-page .cn-price { position: absolute; display: flex; align-items: center; gap: calc(10 * var(--s)); white-space: nowrap; }
+.cn-page .cn-price .pk-tt { line-height: 1.1; --tilt: -2deg; }
+.cn-page .cn-price > span:last-child { margin-top: calc(8 * var(--s)); font-weight: 700; font-size: var(--t2); }
+.cn-page .cn-once { position: absolute; font-weight: 700; font-size: var(--t2); line-height: 1.45; white-space: nowrap; }
+.cn-page .cn-half { position: absolute; right: calc(-6 * var(--s)); bottom: calc(var(--bt) + 24px); z-index: 3; rotate: -3deg; font-size: var(--t2); pointer-events: none; }
+.cn-page .cn-buy { position: absolute; white-space: normal; }
+/* --bt: the top edge of the button. The ticket always hangs clear above it. */
+.cn-page .cn-pro { --bt: calc(120 * var(--s)); }
+.cn-page .cn-pro .cn-top { left: calc(74 * var(--s)); top: calc(26 * var(--s)); }
+.cn-page .cn-pro h3 .pk-tt { --fs: calc(52 * var(--s)); }
+.cn-page .cn-pro .cn-price { left: calc(68 * var(--s)); top: calc(94 * var(--s)); }
+.cn-page .cn-pro .cn-price .pk-tt { --fs: calc(112 * var(--s)); }
+.cn-page .cn-pro .cn-once { left: calc(78 * var(--s)); top: calc(214 * var(--s)); }
+.cn-page .cn-pro .cn-buy { left: calc(66 * var(--s)); bottom: calc(40 * var(--s)); width: calc(366 * var(--s)); min-height: calc(80 * var(--s)); padding: .37em .6em .45em; font-size: max(16px, var(--t3) * var(--fit, 1)); line-height: 1.4; }
+.cn-page .cn-biz { --bt: calc(46 * var(--s) + max(48px, 60 * var(--s))); }
+.cn-page .cn-biz .cn-on { color: var(--pk-paper); }
+.cn-page .cn-biz .cn-top { left: calc(78 * var(--s)); top: calc(68 * var(--s)); color: var(--pk-ink); }
+.cn-page .cn-biz h3 .pk-tt { --fs: calc(46 * var(--s)); }
+.cn-page .cn-biz .cn-price { left: calc(76 * var(--s)); top: calc(128 * var(--s)); }
+.cn-page .cn-biz .cn-price .pk-tt { --fs: calc(100 * var(--s)); }
+.cn-page .cn-biz .cn-once { left: calc(94 * var(--s)); top: calc(234 * var(--s)); }
+.cn-page .cn-biz .cn-buy { left: calc(96 * var(--s)); bottom: calc(46 * var(--s)); width: calc(296 * var(--s)); min-height: max(48px, 60 * var(--s)); padding: 0 10px; color: var(--pk-ink); font-size: var(--t2); line-height: 1.3; }
+.cn-page .cn-min { height: calc(128 * var(--u)); padding: calc(38 * var(--u)) 0 0 calc(80 * var(--s)); line-height: 1.5; }
+.cn-page .cn-min b { font-size: var(--t2); }
+.cn-page .cn-min-pro { grid-column: 2; grid-row: 2; }
+.cn-page .cn-min-biz { grid-column: 3; grid-row: 2; }
+@media (min-width: 761px) and (orientation: portrait) {
+  .cn-page .cn-poster { height: calc(1040 * var(--u)); } /* the picture ends here, so the paper does too */
+}
+@media (min-width: 761px) and (max-width: 1060px), (min-width: 761px) and (max-height: 700px) {
+  .cn-page .cn-pro .cn-price .pk-tt { --fs: calc(104 * var(--s)); }
+  .cn-page :is(.cn-once, .cn-half), .cn-page .cn-price > span:last-child { font-size: var(--t1); }
+  .cn-page .cn-half { right: calc(-14 * var(--s)); padding: .4em .8em .5em; }
+}
+
+/* ---- Four people ask ---- */
+.cn-page .cn-ask { overflow: hidden; padding-top: calc(88 * var(--u)); --rx: 50%; --ry: 100%; }
+.cn-page .cn-ask h2 { --fs: calc(104 * var(--u)); --tilt: -2deg; margin: 0 auto; transform-origin: 50% 50%; }
+.cn-page .cn-four { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, calc(300 * var(--u))); align-items: end; justify-content: center; column-gap: calc(22 * var(--u)); padding-top: calc(34 * var(--u)); }
+.cn-page .cn-four article { display: flex; flex-direction: column; align-items: center; }
+.cn-page .cn-four .cn-pic { width: calc(272 * var(--u)); }
+.cn-page .cn-bubble { --cp: polygon(0 1%, 99.3% 0, 100% calc(100% - 26px), 56% calc(100% - 24px), 46% 100%, 42% calc(100% - 24px), .6% calc(100% - 23px)); width: 100%; margin-bottom: calc(-12 * var(--u)); padding: calc(20 * var(--u)) calc(24 * var(--u)) calc(48 * var(--u)); }
+.cn-page .cn-bubble h3 { font-weight: 700; font-size: var(--t2); line-height: 1.5; }
+.cn-page article:nth-child(1) > .cn-bubble { rotate: -1.5deg; }
+.cn-page article:nth-child(2) > .cn-bubble { rotate: 1deg; translate: 0 calc(-14 * var(--u)); }
+.cn-page article:nth-child(3) > .cn-bubble { rotate: -.8deg; }
+.cn-page article:nth-child(4) > .cn-bubble { rotate: 1.6deg; translate: 0 calc(-18 * var(--u)); }
+
+.cn-page .cn-end { position: relative; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 calc(40 * var(--u)); padding: calc(20 * var(--u)) 20px; background: var(--pk-ink); color: var(--pk-paper); font-weight: 600; }
+.cn-page .cn-end :focus-visible { outline-color: var(--pk-paper); box-shadow: none; }
+.cn-page .cn-follow { display: none; }
+
+/* ---- The phone has its own page ---- */
+@media (max-width: 760px) {
+  .pk.cn-page { --v: calc(100vw / 390); --s: calc(.722 * var(--v)); --t1: 16px; --t2: 18px; --t3: 23px; }
+  .cn-page .cn-poster { height: max(100svh, 580px); --ry: 34%; }
+  .cn-page .cn-head { height: 52px; padding: 0 8px 0 14px; }
+  .cn-page .cn-logo img { height: 17px; }
+  .cn-page .cn-what { left: 50%; top: 56px; translate: -50% 0; rotate: none; font-size: 16px; }
+  .cn-page .cn-mark { top: 54px; --fs: calc(97 * var(--v)); }
+  .cn-page .cn-off { top: 346px; flex-wrap: wrap; justify-content: center; gap: 0 8px; width: 100%; font-size: 23px; }
+  .cn-page .cn-off .pk-tt { --fs: 60px; }
+  .cn-page .cn-first { width: 100%; margin-top: -2px; line-height: 1.4; text-align: center; }
+  .cn-page .cn-act { top: 446px; gap: 14px; width: 100%; padding: 0 20px; }
+  .cn-page .cn-act .cn-go { width: 100%; min-height: 66px; font-size: 29px; }
+  .cn-page .cn-room { left: -6%; right: auto; width: 112%; }
+  .cn-page .cn-boy.cn-pic { left: auto; right: calc(2 * var(--v)); top: auto; bottom: calc(6 * var(--v)); width: calc(176 * var(--v)); }
+  .cn-page .cn-fly i { left: calc(50% + var(--mx) * var(--v)); top: calc(var(--my) * 1px); width: calc(var(--w) * .5px); }
+  .cn-page .cn-fly [data-wide] { display: none; }
+  .cn-page :is(.cn-full, .cn-none) .cn-mark { top: 82px; --fs: calc(55 * var(--v)); }
+  .cn-page :is(.cn-full, .cn-none) .cn-off { top: 252px; padding: 0 20px; font-size: 18px; text-align: center; white-space: normal; }
+  .cn-page :is(.cn-full, .cn-none) .cn-act { top: 298px; }
+  .cn-page .cn-full .cn-room { left: 16px; right: 16px; width: auto; }
+  .cn-page .cn-none .cn-boy.cn-pic { left: 50%; right: auto; width: calc(280 * var(--v)); }
+
+  /* Clips left and right in turn */
+  .cn-page .cn-gets { display: block; padding: 44px 18px 34px; }
+  .cn-page .cn-gets h2 { --fs: calc(68 * var(--v)); margin-bottom: 112px; }
+  .cn-page .cn-watch.cn-pic { display: none; }
+  .cn-page .cn-gets article, .cn-page .cn-gets article:nth-of-type(2) { display: grid; grid-template-columns: calc(180 * var(--v)) 1fr; align-items: end; column-gap: 20px; margin: 0 0 66px; }
+  .cn-page .cn-gets article:last-child { margin-bottom: 14px; }
+  .cn-page .cn-gets article:nth-of-type(2) { grid-template-columns: 1fr calc(180 * var(--v)); }
+  .cn-page article:nth-of-type(2) > .cn-frame { order: 2; }
+  .cn-page .cn-words { min-width: 0; margin: 0; padding-bottom: 8px; }
+  .cn-page .cn-words h3 { margin-bottom: 4px; }
+  .cn-page .cn-peek.cn-pic { left: auto; right: 14px; bottom: calc(100% - 3px); translate: none; width: 92px; }
+  .cn-page article:nth-of-type(3) .cn-peek { display: none; }
+  .cn-page .cn-script { left: auto; right: -128px; top: 30px; bottom: auto; width: 136px; padding: 10px 12px 12px; rotate: 4deg; }
+  .cn-page .cn-pops { left: -122px; right: auto; top: -8px; bottom: auto; width: 146px; }
+  .cn-page .cn-say { right: -134px; top: 66px; padding: 10px 14px 12px 32px; }
+
+  .cn-page .cn-two { display: flex; flex-direction: column; padding: 44px calc(15 * var(--v)) 0; }
+  .cn-page .cn-two::after { display: none; }
+  .cn-page .cn-side { padding: 0; }
+  .cn-page .cn-side h2 { --fs: calc(70 * var(--v)); margin: 0 0 6px; }
+  .cn-page .cn-side h2 .rw { display: inline-block; font-size: 1em; line-height: 1.4; }
+  .cn-page .cn-side .pk-lk { display: none; }
+  .cn-page .cn-seat { margin: 14px 0 0; }
+  .cn-page .cn-min ~ .cn-seat { margin-top: 10px; }
+  .cn-page .cn-min { z-index: 0; height: auto; margin: calc(-14 * var(--s)) calc(-15 * var(--v)) 0; padding: 20px calc(20 * var(--v)); background: var(--pk-paper-shade); border-top: 3px solid var(--pk-ink); }
+  .cn-page .cn-price { gap: 7px; }
+  .cn-page .cn-price > span:last-child, .cn-page .cn-once { font-size: var(--t1); }
+  .cn-page .cn-pro .cn-top { left: calc(77 * var(--s)); }
+  .cn-page .cn-pro .cn-price { left: calc(72 * var(--s)); }
+  .cn-page .cn-pro .cn-once { left: calc(79 * var(--s)); }
+  .cn-page .cn-biz .cn-top { left: calc(88 * var(--s)); }
+  .cn-page .cn-biz .cn-price { left: calc(86 * var(--s)); }
+  .cn-page .cn-biz .cn-once { left: calc(96 * var(--s)); }
+
+  .cn-page .cn-ask { padding-top: 42px; }
+  .cn-page .cn-ask h2 { --fs: calc(54 * var(--v)); }
+  .cn-page .cn-four { display: block; padding: 22px 16px 0; }
+  .cn-page .cn-four article { flex-direction: row; align-items: flex-end; gap: 14px; margin-bottom: 22px; }
+  .cn-page .cn-four article:nth-child(even) { flex-direction: row-reverse; }
+  .cn-page .cn-four .cn-pic { flex: none; width: 104px; }
+  .cn-page .cn-four article > .cn-bubble { flex: 1; width: auto; min-width: 0; margin-bottom: 26px; padding: 14px 32px 16px 16px; translate: none; rotate: none; --cp: polygon(0 1%, calc(100% - 17px) 0, calc(100% - 16px) calc(100% - 46px), 100% calc(100% - 28px), calc(100% - 16px) calc(100% - 26px), calc(100% - 17px) 100%, .5% 99%); }
+  .cn-page .cn-four article:nth-child(even) > .cn-bubble { padding: 14px 14px 16px 34px; --cp: polygon(17px 1%, 99.4% 0, 100% 99%, 17px 100%, 16px calc(100% - 26px), 0 calc(100% - 28px), 16px calc(100% - 46px)); }
+  .cn-page .cn-end { flex-direction: column; padding: 14px 20px 18px; }
+
+  /* The bar that follows you, only while no main button is in sight */
+  .cn-page .cn-follow { position: fixed; left: 0; right: 0; bottom: 0; z-index: 70; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px 14px 18px; background: var(--pk-ink); color: var(--pk-paper); clip-path: polygon(0 5px, 100% 0, 100% 100%, 0 100%); line-height: 1.4; transform: translateY(110%); visibility: hidden; transition: transform .22s ease-out, visibility 0s .22s; }
+  .cn-page .cn-follow b { display: block; font-size: 18px; }
+  .cn-page .cn-follow[data-up] { transform: none; visibility: visible; transition: transform .22s ease-out; }
+  .cn-page .cn-follow .cn-go { min-height: 52px; padding: .36em .9em .46em; font-size: 22px; }
+}
+@media (max-width: 380px) {
+  .pk.cn-page { --t3: 20px; }
+  .cn-page .cn-script { top: 8px; }
+  .cn-page .cn-say { top: 34px; }
+}
+@media (max-width: 760px) and (max-height: 740px) {
+  .cn-page .cn-what { top: 50px; }
+  .cn-page .cn-mark { top: 55px; --fs: calc(72 * var(--v)); }
+  .cn-page .cn-off { top: 270px; }
+  .cn-page .cn-off .pk-tt { --fs: 46px; }
+  .cn-page .cn-act { top: 350px; gap: 10px; }
+  .cn-page .cn-act .cn-go { min-height: 60px; font-size: 26px; }
+  .cn-page .cn-boy.cn-pic { width: calc(138 * var(--v)); }
+  .cn-page :is(.cn-full, .cn-none) .cn-mark { top: 68px; --fs: calc(53 * var(--v)); }
+  .cn-page :is(.cn-full, .cn-none) .cn-off { top: 216px; }
+  .cn-page :is(.cn-full, .cn-none) .cn-act { top: 256px; }
+  .cn-page .cn-none .cn-boy.cn-pic { width: calc(220 * var(--v)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cn-page .cn-fly i { animation: cn-fly 2.2s cubic-bezier(.35, 0, .65, 1) calc(var(--w) * -.05s) infinite alternate; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cn-page .cn-follow, .cn-page .cn-follow[data-up] { transition: none; }
+}
+@keyframes cn-fly { from { transform: translateY(8px) rotate(-9deg); } to { transform: translateY(-10px) rotate(9deg); } }

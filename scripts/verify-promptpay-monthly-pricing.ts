@@ -187,7 +187,9 @@ check("PRO cash user, no live sub -> renew (unchanged)",
   paidPlanCardMode({ currentPlan: "PRO", subStatus: null, isTrialPlan: false }, "PRO"), "renew");
 
 // ───────────────────────── Source-text wiring ─────────────────────────
-const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
+// What the page knows and does is in `usePricing`, shared by both looks.
+const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8")
+  + readFileSync("src/components/prices/use-pricing.ts", "utf8");
 const pricingPage = readFileSync("src/app/(dashboard)/pricing/page.tsx", "utf8");
 const marketingPage = readFileSync("src/app/page.tsx", "utf8");
 const pricingToggle = readFileSync("src/components/marketing/pricing-toggle.tsx", "utf8");
