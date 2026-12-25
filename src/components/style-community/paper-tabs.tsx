@@ -49,7 +49,7 @@ export function PaperTabs({ here }: { here: PaperTab }) {
     return () => { alive = false; };
   }, [here]);
 
-  // On a phone the row scrolls sideways: bring the present tab into view, also when the words get wider.
+  // On a phone the row scrolls sideways: bring the present tab into view, also when the words get wider or the phone is turned.
   useEffect(() => {
     const show = () => {
       const tab = row.current?.querySelector<HTMLElement>("[aria-current]");
@@ -57,6 +57,10 @@ export function PaperTabs({ here }: { here: PaperTab }) {
     };
     show();
     void document.fonts?.ready.then(show);
+    if (!row.current || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(show);
+    watch.observe(row.current);
+    return () => watch.disconnect();
   }, [tabs.length, newStyles]);
 
   return (
