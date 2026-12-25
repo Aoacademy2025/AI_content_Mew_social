@@ -1,0 +1,316 @@
+/* `/pricing` in the new look: three seats on one floor. Sizes come from the approved page `pricing.html`, less the
+   app's own bar, which stands above this page.
+   --u: one unit of the page. --s: one unit of the furniture; everything that lies on a seat is measured in it.
+   --t1 small words, --t2 middle, --t3 large. */
+.pk.pr { --u: var(--pk-u); --s: var(--u); --t1: max(16px, 16 * var(--u)); --t2: max(18px, 21 * var(--u)); --t3: max(24px, 30 * var(--u)); position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-paper); font-size: var(--t1); line-height: 1.5; }
+.pr .pr-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; }
+.pr:has(.cr-sh[open]) .pr-view { overflow-y: hidden; scrollbar-gutter: stable; }
+.pr .pr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pr .pk-tt { font-size: max(16px, var(--fs, 1em) * var(--fit, 1)); }
+.pr .pk-lk { justify-content: center; min-width: 44px; font-weight: 600; }
+
+/* Paper buttons on cream paper: a white face and an edge all round, or nobody sees that they are buttons */
+.pr .pk-b2::before { background: #fff; }
+.pr .pk-b2:hover::before { background: var(--pk-paper-shade); }
+.pr .pk-b2::after { inset: -2px -2px -7px -6px; transform: none; clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
+.pr .pk-b2:is(:disabled, [aria-disabled]) { cursor: default; }
+.pr .pk-b2:is(:disabled, [aria-disabled])::before { background: #e8dccb; }
+
+/* ---- The head: the campaign, or plain red paper without it ---- */
+.pr .pr-head { position: relative; z-index: 5; overflow-x: clip; height: calc(242 * var(--u)); --lx: max(366 * var(--u), 232px); --rx: 62%; --ry: 66%; }
+.pr .pr-floor { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.pr .pr-hall { position: absolute; right: calc(14 * var(--u)); bottom: calc(-24 * var(--u)); width: calc(800 * var(--u)); }
+.pr .pr-cut { position: absolute; left: 0; right: 0; bottom: -1px; height: calc(15 * var(--u)); background: var(--pk-paper); clip-path: polygon(0 60%, 30% 10%, 62% 55%, 100% 0, 100% 100%, 0 100%); }
+.pr .pr-mark { position: absolute; left: calc(46 * var(--u)); top: calc(20 * var(--u)); z-index: 3; font-size: calc(96 * var(--u)); --tilt: -2deg; }
+.pr .pr-off { position: absolute; left: calc(58 * var(--u)); top: calc(155 * var(--u)); z-index: 3; display: flex; align-items: center; gap: calc(12 * var(--u)); font-weight: 700; font-size: var(--t3); white-space: nowrap; }
+.pr .pr-off .pk-tt { --fs: calc(80 * var(--u)); line-height: 1; }
+.pr .cn-left { position: absolute; left: var(--lx); top: calc(176 * var(--u)); z-index: 3; font-size: var(--t2); }
+.pr .pr-star { position: absolute; left: max(600 * var(--u), var(--lx) + 205px); top: calc(2 * var(--u)); z-index: 4; width: calc(205 * var(--u)); }
+
+.pr.pr-out .pr-head { height: calc(206 * var(--u)); background: var(--pk-red); }
+.pr.pr-out .pr-mark { top: calc(26 * var(--u)); font-size: calc(72 * var(--u)); }
+.pr .pr-rain { position: absolute; right: calc(34 * var(--u)); bottom: calc(-20 * var(--u)); z-index: 3; width: calc(430 * var(--u)); }
+/* Print dots on the red paper, as on the pages of a clip */
+.pr .pr-ground { position: absolute; inset: 0; overflow: hidden; pointer-events: none; isolation: isolate; mix-blend-mode: multiply; background: #fff; opacity: .95; -webkit-mask: linear-gradient(#0000, #000 calc(56 * var(--u))); mask: linear-gradient(#0000, #000 calc(56 * var(--u))); }
+.pr .pr-ground > i { position: absolute; inset: 0; overflow: hidden; filter: contrast(13); background: #fff; isolation: isolate; }
+.pr .pr-ground > i::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 88% 78%, #7a7a7a, #bbb 40%, #fff 76%); }
+.pr .pr-ground > i::after { content: ""; position: absolute; inset: -60%; opacity: .5; transform: rotate(18deg); background: #fff radial-gradient(circle closest-side, #000, #777 60%, #fff) 50% 50% / 14px 14px; mix-blend-mode: multiply; }
+.pr .pr-ground::after { content: ""; position: absolute; inset: 0; background: #d9b884; mix-blend-mode: lighten; }
+
+/* ---- What this visit is about ---- */
+.pr .pr-notes { position: relative; z-index: 6; display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 0 max(20px, 56 * var(--u)); }
+.pr .pr-notes:not(:has(.pr-note, .pr-say:not(:empty))) { display: none; }
+.pr .pr-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 28px; width: min(100%, 940px); margin-top: 18px; padding: 16px 22px 18px 24px; --cp: polygon(0 1.5%, 99.6% 0, 100% 98%, .3% 100%); }
+.pr .pr-note.pk-pp::before { background: #fff; }
+.pr .pr-note.pk-pp::after { inset: -2px -2px -8px -7px; transform: none; }
+.pr .pr-note > p { flex: 1 1 320px; }
+.pr .pr-note > span { display: flex; flex-wrap: wrap; gap: 16px; }
+.pr .pr-note > span:empty { display: none; }
+.pr .pr-say { font-weight: 600; text-align: center; }
+.pr .pr-say:not(:empty) { margin-top: 14px; }
+
+/* ---- By the month or by the year ---- */
+.pr .pr-pick { position: relative; z-index: 6; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: calc(26 * var(--u)); padding: calc(16 * var(--u)) max(24px, 50% - 664 * var(--s)) calc(10 * var(--u)); }
+.pr .pr-me { grid-column: 1; grid-row: 1; }
+.pr .pr-me b { display: block; }
+.pr .pr-me span { display: inline-block; }
+.pr .pr-more { grid-column: 3; grid-row: 1; }
+.pr .pr-more > span { display: inline-block; }
+.pr.pr-out .pr-more { max-width: calc(250 * var(--u)); } /* the bucket stands beside it */
+.pr .pr-tog { position: relative; isolation: isolate; grid-column: 2; grid-row: 1; display: flex; min-width: 0; margin: 0; padding: 4px; border: 0; }
+.pr .pr-tog::before, .pr .pr-tog::after { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: polygon(0 4%, 99.6% 0, 100% 96%, .4% 100%); background: #fff; }
+.pr .pr-tog::after { z-index: -2; background: var(--pk-ink); transform: translate(-5px, 6px); }
+.pr .pr-tog label { position: relative; display: flex; align-items: center; gap: .6em; min-height: max(44px, 46 * var(--u)); padding: 0 max(18px, 22 * var(--u)); font-weight: 700; font-size: var(--t2); white-space: nowrap; cursor: pointer; }
+.pr .pr-tog input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.pr .pr-tog label:has(:checked) { background: var(--pk-ink); color: var(--pk-paper); clip-path: polygon(0 3%, 99.5% 0, 100% 97%, .6% 100%); }
+.pr .pr-tog label:has(:focus-visible) { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
+.pr .pr-tag { display: inline-block; padding: .24em .55em .2em; background: #fff; color: var(--pk-ink); font-weight: 700; font-size: var(--t1); line-height: 1.4; white-space: nowrap; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
+.pr .pr-sun { background: #ffc400; }
+.pr .pr-dark { background: var(--pk-ink); color: var(--pk-paper); }
+
+/* ---- Three seats on one floor ---- */
+.pr .pr-plans { position: relative; display: grid; grid-template-columns: calc(292 * var(--s)) calc(486 * var(--s)) calc(486 * var(--s)); justify-content: center; column-gap: calc(36 * var(--s)); }
+.pr .pr-plans::before { content: ""; position: absolute; left: 0; right: 0; top: calc(434 * var(--s)); bottom: 0; background: var(--pk-paper-shade); border-top: calc(4 * var(--s)) solid var(--pk-ink); }
+.pr .pr-free, .pr .pr-get-free { grid-column: 1; }
+.pr .pr-pro, .pr .pr-get-pro { grid-column: 2; }
+.pr .pr-biz, .pr .pr-get-business { grid-column: 3; }
+.pr .pr-seat { position: relative; grid-row: 1; height: calc(448 * var(--s)); scroll-margin-top: 16px; }
+.pr .pr-get { grid-row: 2; }
+.pr .pr-fur { position: absolute; left: 0; bottom: 0; width: 100%; }
+.pr .pr-on { position: absolute; inset: 0; z-index: 2; }
+.pr .pr-top { position: absolute; display: flex; align-items: center; gap: calc(22 * var(--s)); }
+.pr .pr-top .pr-tag { overflow: hidden; text-overflow: ellipsis; }
+.pr .pr-top:has(br) { align-items: flex-start; gap: calc(14 * var(--s)); max-width: none; }
+.pr .pr-top .pr-tag:has(br) { line-height: 1.36; margin-top: calc(-2 * var(--s)); }
+.pr .pr-name { flex: none; font-weight: inherit; font-size: inherit; --tilt: -2deg; }
+.pr .pr-price { position: absolute; display: flex; align-items: center; gap: calc(10 * var(--s)); white-space: nowrap; }
+.pr .pr-price .pk-tt { line-height: 1.1; --tilt: -2deg; }
+.pr .pr-price > span:last-child:not(.pk-tt) { margin-top: calc(8 * var(--s)); font-weight: 700; font-size: var(--t2); }
+.pr .pr-terms { position: absolute; font-weight: 700; font-size: var(--t2); line-height: 1.4; white-space: nowrap; }
+.pr .pr-terms > span { display: block; width: max-content; }
+.pr .pr-terms > span:last-child { font-size: var(--t1); }
+.pr .pr-terms b { font-size: var(--t3); }
+.pr .pr-save { position: absolute; right: calc(-6 * var(--s)); bottom: calc(var(--bt) + 24px); z-index: 3; rotate: -3deg; font-size: var(--t2); pointer-events: none; }
+.pr .pr-go { position: absolute; }
+.pr .pr-still { display: grid; place-items: center; padding: 6px 14px; font-weight: 700; font-size: var(--t1); line-height: 1.4; text-align: center; background: var(--pk-paper-shade); clip-path: polygon(0 4%, 99.6% 0, 100% 96%, .4% 100%); }
+
+/* --bt: the top edge of the plan's button. The ticket always hangs clear above it. */
+.pr .pr-pro { --bt: calc(120 * var(--s)); }
+.pr .pr-pro .pr-top { left: calc(74 * var(--s)); top: calc(26 * var(--s)); max-width: calc(340 * var(--s)); }
+.pr .pr-pro .pr-name .pk-tt { --fs: calc(52 * var(--s)); }
+.pr .pr-pro .pr-price { left: calc(68 * var(--s)); top: calc(94 * var(--s)); }
+.pr .pr-pro .pr-price .pk-tt { --fs: calc(112 * var(--s)); }
+.pr .pr-pro .pr-terms { left: calc(78 * var(--s)); top: calc(211 * var(--s)); }
+.pr .pr-pro .pr-go { left: calc(66 * var(--s)); bottom: calc(40 * var(--s)); width: calc(366 * var(--s)); min-height: calc(80 * var(--s)); }
+.pr .pr-pro .pk-go { font-size: max(16px, 36 * var(--s) * var(--fit, 1)); white-space: normal; }
+.pr .pr-pro .pk-b2 { font-size: var(--t2); }
+
+.pr .pr-biz { --bt: calc(46 * var(--s) + max(48px, 60 * var(--s))); }
+.pr .pr-biz .pr-on { color: var(--pk-paper); }
+.pr .pr-biz .pr-top { left: calc(78 * var(--s)); top: calc(68 * var(--s)); max-width: calc(336 * var(--s)); }
+.pr .pr-biz .pr-name .pk-tt { --fs: calc(46 * var(--s)); }
+.pr .pr-biz .pr-price { left: calc(76 * var(--s)); top: calc(128 * var(--s)); }
+.pr .pr-biz .pr-price .pk-tt { --fs: calc(100 * var(--s)); }
+.pr .pr-biz .pr-terms { left: calc(94 * var(--s)); top: calc(232 * var(--s)); }
+.pr .pr-biz .pr-go { left: calc(96 * var(--s)); bottom: calc(46 * var(--s)); width: calc(296 * var(--s)); min-height: max(48px, 60 * var(--s)); padding: 0 10px; color: var(--pk-ink); font-size: max(16px, var(--t2) * var(--fit, 1)); white-space: normal; line-height: 1.3; }
+
+.pr .pr-free .pr-fur { left: 6%; width: 78%; }
+.pr .pr-free .pr-on > .pr-tag { position: absolute; left: calc(4 * var(--s)); top: calc(12 * var(--s)); }
+.pr .pr-free .pr-name { position: absolute; left: 0; top: calc(66 * var(--s)); }
+.pr .pr-free .pr-name .pk-tt { --fs: calc(46 * var(--s)); }
+.pr .pr-free .pr-price { left: calc(124 * var(--s)); top: calc(48 * var(--s)); }
+.pr .pr-free .pr-price .pk-tt { --fs: calc(88 * var(--s)); }
+.pr .pr-free .pr-terms { left: calc(6 * var(--s)); top: calc(158 * var(--s)); }
+.pr .pr-free .pr-terms b { display: block; line-height: 1.35; }
+.pr .pr-free :is(.pr-go2, .pr-still) { position: absolute; left: 45%; top: calc(338 * var(--s)); translate: -50% 0; }
+.pr .pr-free .pr-go2 { min-height: max(48px, 54 * var(--s)); padding: 0 max(14px, 20 * var(--s)); font-size: var(--t2); }
+
+/* ---- What you get: popcorn you can count ---- */
+.pr .pr-get { position: relative; min-width: 0; padding: calc(26 * var(--s)) calc(8 * var(--s)) calc(60 * var(--s)); }
+.pr .pr-pop { display: flex; align-items: flex-end; gap: calc(20 * var(--s)); height: calc(228 * var(--s)); }
+.pr .pr-pop .cn-pic { flex: none; }
+.pr .pr-pop p { padding-bottom: 4px; }
+.pr .pr-pop p span { display: inline-block; }
+.pr .pr-pop b { display: block; font-size: var(--t3); line-height: 1.4; white-space: nowrap; }
+.pr .pr-key { position: absolute; left: calc(4 * var(--s)); top: calc(34 * var(--s)); display: flex; align-items: center; gap: calc(14 * var(--s)); font-weight: 700; }
+.pr .pr-key .cn-pic { flex: none; width: calc(54 * var(--s)); }
+.pr .pr-get-pro .pr-key { display: none; }
+.pr .pr-for { margin-top: calc(18 * var(--s)); font-weight: 600; }
+.pr .pr-list { margin: calc(18 * var(--s)) 0 0; padding: 0; border-top: 3px solid var(--pk-ink); list-style: none; }
+.pr .pr-for + .pr-list { margin-top: calc(10 * var(--s)); }
+.pr .pr-list li { display: flex; align-items: baseline; gap: .6em; padding: 9px 0; border-bottom: 2px solid #dccbb2; }
+.pr .pr-list b { flex: none; font-size: var(--t2); white-space: nowrap; }
+.pr summary { display: flex; align-items: center; gap: 14px; min-height: 48px; font-weight: 700; cursor: pointer; list-style: none; }
+.pr summary::-webkit-details-marker { display: none; }
+.pr summary::after { content: ""; flex: none; width: .6em; height: .6em; margin: -.3em .3em 0 auto; border: solid var(--pk-ink); border-width: 0 3px 3px 0; transform: rotate(45deg); }
+.pr details[open] > summary::after { margin-top: .3em; transform: rotate(225deg); }
+.pr .pr-all summary { justify-content: flex-start; gap: .8em; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.pr .pr-all summary::after { margin-left: 0; }
+.pr .pr-all ul { margin: 0 0 8px; padding: 0 0 0 1.1em; list-style: square; }
+.pr .pr-all li { padding: 3px 0; overflow-wrap: anywhere; }
+
+/* ---- Two ways to pay ---- */
+.pr .pr-foot { display: flex; justify-content: center; align-items: flex-end; gap: calc(90 * var(--u)); padding: calc(56 * var(--u)) calc(56 * var(--u)) 0; overflow: hidden; border-bottom: 4px solid var(--pk-ink); }
+.pr .pr-way { display: flex; align-items: flex-end; gap: calc(22 * var(--u)); line-height: 1.6; }
+.pr .pr-way .cn-pic { flex: none; width: calc(168 * var(--u)); }
+.pr .pr-way p { padding-bottom: calc(44 * var(--u)); }
+.pr .pr-way + .pr-way p { margin-left: calc(30 * var(--u)); }
+.pr .pr-way b { display: block; font-size: var(--t3); line-height: 1.4; }
+
+/* ---- Code, credits and questions ---- */
+.pr .pr-rest { display: flex; flex-direction: column; gap: 36px; width: min(100% - 40px, 760px); margin: 0 auto; padding: 36px 0 72px; }
+.pr .pr-rest h2 { font-family: var(--font-pk-title), sans-serif; font-weight: 700; font-size: var(--t3); line-height: 1.4; }
+.pr .pr-rest > .pk-lk { align-self: flex-start; }
+.pr .pr-code label { display: block; font-weight: 700; }
+.pr .pr-code > div { display: flex; gap: 18px; margin-top: 6px; }
+.pr .pr-code input { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 14px; border: 3px solid var(--pk-ink); border-radius: 0; background: #fff; color: var(--pk-ink); font: inherit; font-weight: 600; }
+.pr .pr-code p { font-weight: 600; }
+.pr .pr-code p:not(:empty) { margin-top: 12px; }
+.pr .pr-ask details { border-bottom: 2px solid #dccbb2; }
+.pr .pr-ask h2 { padding-bottom: 8px; border-bottom: 3px solid var(--pk-ink); }
+.pr .pr-ask details p { padding: 0 32px 16px 0; line-height: 1.65; }
+.pr .pr-credits > p { margin-top: 6px; }
+.pr .pr-packs { margin: 14px 0 0; padding: 0; border-top: 3px solid var(--pk-ink); list-style: none; }
+.pr .pr-packs li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 0 22px; padding: 12px 0 16px; border-bottom: 2px solid #dccbb2; }
+.pr .pr-packs li > * { grid-row: 1 / 3; }
+.pr .pr-packs li > b:first-child { grid-area: 1 / 1; font-size: var(--t2); }
+.pr .pr-packs li > span { grid-area: 2 / 1; }
+.pr .pr-packs li > b { font-size: var(--t2); }
+
+/* ---- The window after a plan is chosen ---- */
+.pr .pr-paying { display: contents; }
+.pr .pr-paying .pk-tt { --fs: 38px; }
+.pr .cr-sh:has(.pr-pay) { width: min(460px, 100vw); }
+.pr .pr-pay { display: flex; flex-direction: column; padding: 0 0 4px 6px; line-height: 1.6; }
+.pr .pr-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-weight: 600; }
+.pr .pr-sum b { font-size: 30px; line-height: 1.4; font-weight: 700; }
+.pr .pr-sum span { white-space: nowrap; }
+.pr .pr-pay-way { justify-content: flex-start; min-height: 104px; margin-top: 22px; padding: 10px 12px 10px 134px; font-size: 18px; line-height: 1.4; text-align: left; white-space: normal; }
+.pr .pr-pay-way > span, .pr .pr-pay-way small { display: block; }
+.pr .pr-pay-way small { font-weight: 500; font-size: 16px; }
+.pr .pr-pay-way i { display: inline-block; font-style: normal; }
+.pr .pr-pay-way .pr-pay-art { position: absolute; }
+.pr .pr-pay-way[data-way="promptpay"] .pr-pay-art { left: 22px; bottom: -4px; width: 88px; }
+.pr .pr-pay-way[data-way="card"] .pr-pay-art { left: -3px; top: 4px; width: 122px; }
+.pr .pr-pay p:is([role]):not(:empty) { margin-top: 16px; font-weight: 600; }
+
+/* ---- Low or narrow windows: the letters keep their size, so the seats do not shrink along with the page ---- */
+@media (min-width: 761px) and (max-width: 1200px), (min-width: 761px) and (max-height: 760px) {
+  .pk.pr { --s: max(var(--u), .8px); }
+  .pr .pr-terms { --t3: 22px; }
+  .pr .pr-save { font-size: 16px; }
+}
+/* Three seats do not fit side by side: the stool goes under the two others. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .pk.pr { --s: min((100vw - 48px) / 1030, .95px); }
+  .pr .pr-plans { grid-template-columns: calc(486 * var(--s)) calc(486 * var(--s)); }
+  .pr .pr-pro, .pr .pr-get-pro, .pr .pr-free { grid-column: 1; }
+  .pr .pr-biz, .pr .pr-get-business, .pr .pr-get-free { grid-column: 2; }
+  .pr .pr-free { grid-row: 3; width: calc(292 * var(--s)); }
+  .pr .pr-get-free { grid-row: 3; padding-top: calc(60 * var(--s)); }
+  .pr .pr-get-free .pr-key { display: none; }
+  .pr .pr-get-pro .pr-key { display: flex; left: calc(196 * var(--s)); top: calc(40 * var(--s)); }
+  .pr .pr-get-free .pr-pop { height: auto; }
+  .pr .pr-keep { grid-column: 1 / -1; grid-row: 2; margin-top: -6px; text-align: center; }
+}
+
+/* ================= The phone has its own page ================= */
+@media (max-width: 760px) {
+  /* --hd: the head. --pick: the switch under it, with what stands beside it. */
+  .pk.pr { --v: calc(100vw / 390); --s: calc(.722 * var(--v)); --t1: 16px; --t2: 18px; --t3: 22px; --hd: calc(300 * var(--v)); --pick: 107px; }
+  .pr .pr-head { height: var(--hd); --rx: 74%; --ry: 52%; }
+  .pr .pr-hall { right: 0; bottom: calc(-8 * var(--v)); width: 100%; }
+  .pr .pr-cut { height: 10px; }
+  .pr .pr-mark { left: calc(14 * var(--v)); top: calc(7 * var(--v)); font-size: calc(60 * var(--v)); }
+  .pr .pr-off { left: calc(20 * var(--v)); top: calc(93 * var(--v)); gap: 8px; font-size: 22px; }
+  .pr .pr-off .pk-tt { --fs: calc(50 * var(--v)); }
+  .pr .cn-left { left: calc(18 * var(--v)); top: calc(144 * var(--v)); font-size: 16px; }
+  .pr .pr-star { left: auto; right: calc(4 * var(--v)); top: calc(84 * var(--v)); width: calc(142 * var(--v)); }
+  .pk.pr.pr-noted { --hd: calc(266 * var(--v)); --pick: 163px; }
+  .pr.pr-noted .pr-hall { bottom: calc(-42 * var(--v)); }
+  .pk.pr.pr-out { --pick: 125px; }
+  .pr.pr-out .pr-head { height: var(--hd); }
+  .pr.pr-out .pr-mark { top: calc(13 * var(--v)); font-size: calc(39 * var(--v)); }
+  .pr .pr-rain { right: calc(-22 * var(--v)); bottom: 9px; width: calc(180 * var(--v)); }
+  .pr .pr-ground { opacity: .6; }
+
+  .pr .pr-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 16px 20px 21px; }
+  .pr .pr-me { padding: 0 2px; }
+  .pr .pr-trial b { display: inline; margin-right: .4em; }
+  .pk.pr:has(.pr-trial) { --hd: calc(276 * var(--v)); --pick: 139px; }
+  .pk.pr:has(.pr-me .pk-lk) { --pick: 188px; }
+  .pk.pr.pr-out { --hd: calc(144 * var(--v)); }
+  .pr .pr-keep { display: none; } /* the payment window says it, and the questions */
+  .pr .pr-more, .pr.pr-out .pr-more { order: 1; max-width: none; padding-top: 6px; text-align: center; }
+  .pr .pr-tog label { flex: 1 1 auto; justify-content: center; min-height: 46px; padding: 0 10px; }
+  .pr .pr-tog label:has(.pr-tag) { flex-direction: column; gap: 1px; padding: 4px 8px 8px; line-height: 1.4; }
+  .pr .pr-note { padding: 14px 16px 18px 18px; }
+
+  .pr .pr-plans { display: flex; flex-direction: column; padding: 0 calc(15 * var(--v)); }
+  .pr .pr-plans::before { display: none; }
+  .pr .pr-seat { z-index: 1; }
+  .pr .pr-biz, .pr .pr-free { margin-top: 34px; }
+  .pr .pr-top .pr-tag:has(br) { margin-top: calc(-14 * var(--s)); padding: .3em .55em .1em; }
+  .pr .pr-price { gap: 7px; }
+  .pr .pr-price > span:last-child:not(.pk-tt) { font-size: var(--t1); }
+  .pr .pr-terms { font-size: var(--t1); }
+  .pr .pr-terms b { font-size: var(--t2); }
+  .pr .cn-save.pr-save { padding: .4em .85em .5em; }
+
+  /* His seat is a little smaller when its floor would run into the bar at the foot of the screen. */
+  .pr .pr-pro { --s: min(.722 * var(--v), (100svh - 136px - var(--hd) - var(--pick) + 10 * var(--v)) / 448); align-self: center; width: calc(500 * var(--s)); }
+  .pr .pr-pro .pr-top { left: calc(77 * var(--s)); max-width: calc(368 * var(--s)); }
+  .pr .pr-pro .pr-price { left: calc(72 * var(--s)); }
+  .pr .pr-pro .pr-terms { left: calc(79 * var(--s)); top: calc(218 * var(--s)); }
+  .pr .pr-biz .pr-top { left: calc(88 * var(--s)); }
+  .pr .pr-biz .pr-price { left: calc(86 * var(--s)); }
+  .pr .pr-biz .pr-terms { left: calc(96 * var(--s)); top: calc(236 * var(--s)); }
+  .pr .pr-free { height: calc(344 * var(--s)); }
+  .pr .pr-free .pr-fur { left: auto; right: 3%; width: 45%; }
+  .pr .pr-free .pr-on > .pr-tag { left: 0; top: calc(-14 * var(--s)); }
+  .pr .pr-free .pr-name { top: calc(50 * var(--s)); }
+  .pr .pr-free .pr-name .pk-tt { --fs: calc(58 * var(--s)); }
+  .pr .pr-free .pr-price { left: calc(166 * var(--s)); top: calc(36 * var(--s)); }
+  .pr .pr-free .pr-price .pk-tt { --fs: calc(100 * var(--s)); }
+  .pr .pr-free .pr-terms { top: calc(156 * var(--s)); }
+  .pr .pr-free :is(.pr-go2, .pr-still) { left: 5px; top: auto; bottom: calc(40 * var(--s)); translate: none; }
+
+  .pr .pr-get { z-index: 0; margin: calc(-14 * var(--s)) calc(-15 * var(--v)) 0; padding: 26px calc(20 * var(--v)); background: var(--pk-paper-shade); border-top: 3px solid var(--pk-ink); }
+  .pr .pr-pop { gap: 16px; height: auto; }
+  .pr .pr-list { margin-top: 14px; }
+  .pr .pr-for { margin-top: 14px; }
+  .pr .pr-key { position: static; gap: 10px; margin-bottom: 8px; }
+  .pr .pr-key .cn-pic { width: 34px; }
+  .pr .pr-get-pro .pr-key { display: flex; }
+  .pr .pr-get-free .pr-key { display: none; }
+
+  .pr .pr-foot { flex-direction: column; align-items: stretch; gap: 26px; padding: 34px 20px 0; border-bottom: 0; }
+  .pr .pr-way { gap: 16px; border-bottom: 4px solid var(--pk-ink); }
+  .pr .pr-way .cn-pic { width: 112px; }
+  .pr .pr-way p, .pr .pr-way + .pr-way p { margin-left: 18px; padding-bottom: 18px; }
+  .pr .pr-rest { gap: 30px; padding: 30px 0 48px; }
+  .pr .pr-packs li { gap: 0 12px; }
+  .pr .pr-sum b { font-size: 28px; }
+}
+@media (max-width: 760px) and (max-height: 740px) {
+  .pk.pr { --hd: calc(170 * var(--v)); --pick: 97px; }
+  .pk.pr .pr-pro { --s: calc(.655 * var(--v)); }
+  .pr .pr-mark { top: 0; font-size: calc(54 * var(--v)); }
+  .pr .pr-off { top: calc(72 * var(--v)); }
+  .pr .pr-off .pk-tt { --fs: calc(42 * var(--v)); }
+  .pr .cn-left { top: calc(116 * var(--v)); }
+  .pr .pr-star { top: calc(52 * var(--v)); width: calc(99 * var(--v)); }
+  .pr .pr-hall, .pr.pr-noted .pr-hall { bottom: calc(3 * var(--v)); }
+  .pr .pr-pick { padding: 5px 16px 17px 21px; }
+  .pr .pr-pro .pr-price .pk-tt { --fs: calc(105 * var(--s)); }
+  .pr .pr-top .pr-tag:has(br) { margin-top: calc(-26 * var(--s) - 9px); }
+  .pk.pr.pr-noted { --hd: calc(150 * var(--v)); --pick: 129px; }
+  .pr.pr-noted:not(.pr-out) .pr-mark { font-size: calc(48 * var(--v)); }
+  .pr.pr-noted .pr-off { top: calc(60 * var(--v)); }
+  .pr.pr-noted .pr-off .pk-tt { --fs: calc(38 * var(--v)); }
+  .pr.pr-noted .cn-left { top: calc(98 * var(--v)); }
+  .pr.pr-noted .pr-star { top: calc(34 * var(--v)); }
+  .pr.pr-noted .pr-me b { display: inline; margin-right: .5em; }
+  .pk.pr.pr-out { --hd: calc(106 * var(--v)); --pick: 115px; }
+  .pr.pr-out .pr-mark { top: calc(4 * var(--v)); font-size: calc(35 * var(--v)); }
+}

@@ -102,3 +102,9 @@ export function planAction(plan: PlanKey, input: PlanActionInput): PlanAction {
   if (mode === "downgrade") return "included";
   return isTrialPlan ? "buy_trial" : mode === "renew" ? "buy_renew" : "buy";
 }
+
+/** What the seat of a plan offers when each way to pay has its own answer: the best of them. */
+const BEST_FIRST: PlanAction[] = ["buy_signed_out", "buy_trial", "buy_renew", "buy", "founding", "manage", "current", "wait", "included", "overlap", "loading"];
+export const seatAction = (ways: PlanAction[]): PlanAction => BEST_FIRST.find((action) => ways.includes(action)) ?? "loading";
+/** The payment window opens for these. */
+export const isPayable = (action: PlanAction) => isBuying(action) || action === "founding";

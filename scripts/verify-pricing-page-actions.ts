@@ -3,7 +3,8 @@
  * hides a way to pay that checkout allows. Run: npm run verify:pricing-page
  */
 import assert from "node:assert/strict";
-import { isBuying, planAction, type PlanActionInput, type PlanKey, type PricingMe } from "../src/components/prices/plan-action";
+import { isBuying, isPayable, planAction, seatAction, type PlanActionInput, type PlanKey, type PricingMe } from "../src/components/prices/plan-action";
+import { baht, fit, planAmount, planDetails, planRows } from "../src/components/prices/plan-facts";
 import { checkoutAllowed } from "../src/lib/plan-change";
 
 const DAY = 86_400_000;
@@ -58,4 +59,30 @@ for (const target of ["PRO", "BUSINESS"] as const) {
   seen += 1;
 }
 assert.ok(seen > 1500, `${seen} accounts`);
+
+// The one button on a seat stands for every way to pay behind it.
+assert.equal(seatAction(["overlap", "founding"]), "founding");
+assert.equal(seatAction(["wait", "buy_renew"]), "buy_renew");
+assert.equal(seatAction(["manage", "overlap"]), "manage");
+assert.equal(seatAction([]), "loading");
+assert.deepEqual((["loading", "current", "included", "wait", "overlap", "manage", "cancel"] as const).filter(isPayable), [], "the payment window opens only to pay");
+
+// The numbers are the enforced ones, and only the meter that is live is shown.
+assert.deepEqual(planAmount("FREE", true), { amount: 5, unit: "นาที" });
+assert.deepEqual(planAmount("FREE", true, true), { amount: 15, unit: "นาที" });
+assert.deepEqual([planAmount("PRO", true).amount, planAmount("BUSINESS", true).amount], [80, 150]);
+assert.deepEqual([planAmount("FREE", false).amount, planAmount("PRO", false).amount, planAmount("BUSINESS", false).amount], [2, 100, 300]);
+for (const plan of ["FREE", "PRO", "BUSINESS"] as const) for (const trial of [true, false]) {
+  const words = JSON.stringify(planRows(plan, { features: ["100 คลิป/เดือน"], minuteQuota: true, trial }));
+  assert.ok(!/\d+ คลิป/.test(words), "a clip cap that is not checked is not promised: " + words);
+}
+const rows = (features: string[]) => planRows("PRO", { features, minuteQuota: true, trial: false }).map(([count]) => count);
+assert.deepEqual(rows([]), ["6 นาที", "7 วัน", "5 แบรนด์", "25 ภาพ AI", "คมชัด 1080p"]);
+assert.deepEqual(rows(["ใช้งานผ่านแชท", "ช่วยเหลือแบบเร่งด่วน"]).slice(5), ["แชท AI", "ช่วยเหลือ"], "said while the team lists it");
+const own = planDetails("PRO", { name: "Pro", price: 599, badge: null, tagline: "", features: ["เรื่องที่ทีมเขียน", "เรื่องที่ทีมเขียน"] });
+assert.equal(own.filter((line) => line === "เรื่องที่ทีมเขียน").length, 1, "the team's own line is there, once");
+assert.equal(fit("Pro", 7), 1);
+assert.ok(fit("Pro ครีเอเตอร์มืออาชีพ", 7) < 0.5);
+assert.equal(fit("ผู้", 1), 1, "marks above and below take no room");
+assert.equal(baht(12990), "฿12,990");
 console.log(`verify-pricing-page-actions: OK (${seen} accounts)`);

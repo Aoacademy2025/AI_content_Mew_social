@@ -78,3 +78,9 @@
 @keyframes cn-wave { 0%, 22%, 100% { transform: none; } 8% { transform: translateY(-9px); } }
 @keyframes cn-jump { from { transform: translateY(3px) rotate(-1.5deg); } to { transform: translateY(-6px) rotate(1.5deg); } }
 @keyframes cn-pop { from { transform: translateY(5px); } to { transform: translateY(-7px); } }
+
+.pk .cn-rain-phone { display: none; }
+@media (max-width: 760px) {
+  .pk .cn-rain-wide { display: none; }
+  .pk .cn-rain-phone { display: inline; }
+}
