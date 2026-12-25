@@ -6,7 +6,7 @@ import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { customerSentence } from "@/lib/customer-api-error";
 import { isInlineFixableSubtitleCode, subtitleQualityInlineCopy } from "@/lib/mcp/subtitle-quality";
-import { isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
+import { MOTION_URI_PREFIX, isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import type { PendingWindowMedia } from "@/lib/pending-broll-media";
 import { fetchMe } from "@/lib/use-me";
 import type {
@@ -149,14 +149,28 @@ const failed: ClipExportResult = { ok: false, code: "failed", message: null };
 const changedElsewhere: ClipExportResult = { ok: false, code: "stale_revision", message: null };
 const nothingToDo = () => {};
 
-type BaseWindow = { src?: unknown; keyword?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown };
+type BaseWindow = { src?: unknown; start?: unknown; end?: unknown; keyword?: unknown; stillImage?: boolean; provider?: string; motionTemplate?: unknown };
 /** `src: null`: its file is no longer kept. */
 type KnownFirst = { src: string | null; stillImage: boolean };
 
-/** Null for a scene drawn by code: there is no file of it. */
+const IMAGE_FILE = /\.(jpe?g|png|webp|gif|avif|bmp|svg)$/i;
+const FILM_FILE = /\.(mp4|m4v|mov|webm)$/i;
+
+/** By what the file is: own and AI pictures come as a film that stands still. A link that does not say it: by its source. */
 function pictureOf(from: BaseWindow | WindowEdit | undefined): ClipPicture | null {
-  if (!from || typeof from.src !== "string" || !from.src || from.motionTemplate) return null;
-  return { src: from.src, still: isStillBroll(from) };
+  if (!from || typeof from.src !== "string" || !from.src || isScene(from)) return null;
+  const file = from.src.replace(/[?#].*$/, "");
+  return { src: from.src, still: IMAGE_FILE.test(file) || (!FILM_FILE.test(file) && isStillBroll(from)) };
+}
+
+/** Drawn by code: there is no file of it. */
+const isScene = ({ src, motionTemplate }: BaseWindow | WindowEdit) => Boolean(motionTemplate) || String(src).startsWith(MOTION_URI_PREFIX);
+
+/** What the clip shows in this window. A scene is seen in the middle of its time in the film: a joint may have moved since. */
+function pictureInFilm(base: BaseWindow | undefined, film: string): ClipPicture | null {
+  if (!base || !isScene(base)) return pictureOf(base);
+  return film && typeof base.start === "number" && typeof base.end === "number"
+    ? { src: film, still: false, atSec: (base.start + base.end) / 2 } : null;
 }
 
 /** `SubtitleQaInlineBanner`, in its own words. */
@@ -325,11 +339,12 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   const windows = useMemo<ClipWindow[]>(() => brollTimelineSpans.map(({ index, startMs, endMs }) => {
     const base = (previewConfig?.bgVideos as BaseWindow[] | undefined)?.[index];
     const edit = windowEdits.get(index) ?? null;
-    const [inClip, waiting] = [pictureOf(base), edit?.src ? pictureOf(edit) : null];
+    const [inClip, waiting] = [pictureInFilm(base, editor.previewVideoUrl), edit?.src ? pictureOf(edit) : null];
     const made = firstPictures?.get(index);
     const first: FirstPicture = firstPictures
       ? !made || (made.src !== null && made.src === (edit?.src ?? base?.src)) ? { state: "shown" }
-        : made.src === null ? { state: "gone" } : { state: "there", picture: { src: made.src, still: made.stillImage } }
+        : made.src === null ? { state: "gone" }
+          : { state: "there", picture: made.src === base?.src ? inClip : pictureOf({ src: made.src, stillImage: made.stillImage }) }
       // Not known yet: the picture in the clip may be the first.
       : !edit?.src ? { state: "shown" } : inClip ? { state: "there", picture: inClip } : { state: "gone" };
     return {
@@ -339,7 +354,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
       enabled: editor.isBrollWindowEnabled(index),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isBrollWindowEnabled` reads what is listed here
-  }), [brollTimelineSpans, previewConfig, windowEdits, editor.presenterRanges, firstPictures]);
+  }), [brollTimelineSpans, previewConfig, windowEdits, editor.presenterRanges, editor.previewVideoUrl, firstPictures]);
 
   const { expiringGrant, credits } = useAccountNotes(canMakeAiPicture);
   const [aiPictureLeft, setAiPictureLeft] = useState<Pick<AiPictureRight, "balance" | "allowanceLeft"> | null>(null);

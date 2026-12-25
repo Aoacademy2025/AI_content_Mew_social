@@ -37,6 +37,8 @@ export type StudioClipOptions = {
   as?: "making" | "none";
   /** The project's own draft: name, headline, logo, music. */
   draft?: Json;
+  /** What is different in the window at each place: an own picture, a scene drawn by code. */
+  windows?: Json[];
   /** What the render was told of (`preview.config`), beside the pictures. */
   config?: Json;
 };
@@ -184,7 +186,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   let people = 0;
   await prisma.music.create({ data: { title: "Calm", filename: "calm.mp3" } });
 
-  async function clip({ lines, durationMs, uploaded = false, as, draft, config = {} }: StudioClipOptions) {
+  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {} }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
     await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
@@ -193,7 +195,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
     const seconds = (place: number) => Math.round(durationMs * place / lines.length) / 1_000;
     const windows = uploaded ? [] : lines.map((_, place) => ({
       src: newStock(`stock-${userId}-window-pexels-${hex(9_000 + place)}.mp4`, TILES[place % TILES.length]),
-      start: seconds(place), end: seconds(place + 1), sourceIndex: place, clipDuration: 5, keyword: TILES[place % TILES.length],
+      start: seconds(place), end: seconds(place + 1), sourceIndex: place, clipDuration: 5, keyword: TILES[place % TILES.length], ...different[place],
     }));
     const videoUrl = newRender(`base-${mine}.mp4`);
     const project = await prisma.editorProject.create({

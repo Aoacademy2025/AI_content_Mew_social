@@ -604,6 +604,52 @@ check("pictures and joints: in the clip at once, saved, in a second browser, and
   await close();
 });
 
+/** The small pictures at a place, as soon as each of them can be seen: what they are, their file, and the second they stand at. */
+async function small(page: Page, place: string) {
+  await page.waitForSelector(place, { timeout });
+  const read = () => page.$$eval(`${place} :is(img, video)`, (all) => all.map((one) => {
+    const [src, at] = one.getAttribute("src")!.split("#t=");
+    return { is: one.localName, src: src!, at: Number(at ?? 0), seen: one instanceof HTMLImageElement ? one.naturalWidth > 0 : (one as HTMLVideoElement).readyState > 0 };
+  }));
+  for (const end = Date.now() + 5_000; Date.now() < end && (await read()).some(({ seen }) => !seen);) await land(page);
+  return [...new Set((await read()).map(({ is, src, at, seen }) => `${seen ? "" : "not seen: "}${is} ${src} ${at}`))];
+}
+const STRIP = (row: number) => `.tm-piece:nth-of-type(${row + 1})`;
+
+check("small pictures: a still that comes as a film, and a scene drawn by code as the film of the clip shows it", async () => {
+  const scene = { src: "motion://doodle.hook-character", provider: "motion", motionTemplate: { templateId: "doodle.hook-character" }, keyword: undefined };
+  const clip = await studio.clip({ ...CLIP, windows: [{ stillImage: true, provider: "runpod" }, scene] });
+  const { page, close } = await visit(clip);
+  const base = await page.$eval(".cl-film video", (film) => film.getAttribute("src")!);
+  const [still] = (await clip.windowsInClip()) as { src: string }[];
+  const STILL = [`video ${still!.src} 0.1`];
+  // The second picture of six in 18 seconds: 3 to 6.
+  const SCENE = [`video ${base} 4.5`];
+  assert.deepEqual([await small(page, "[data-row='0'] .ed-pic"), await small(page, "[data-row='1'] .ed-pic")], [STILL, SCENE], "in the rows");
+  await press(page, "[aria-controls=ed-timing]");
+  assert.deepEqual([await small(page, STRIP(0)), await small(page, STRIP(1))], [STILL, SCENE], "in the strip");
+  await shoot(page, "small-pictures");
+  const FIRST = ".pic-tile[aria-label=ภาพเดิม]";
+  await pictures(page, 0);
+  assert.deepEqual(await small(page, FIRST), [`video ${still!.src} 0`], "in the picker");
+  await pictures(page, 1);
+  assert.deepEqual(await small(page, FIRST), SCENE, "in the picker");
+
+  // Another picture is chosen, and the scene is one press away: it still stands in the film.
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  assert.deepEqual(await small(page, FIRST), SCENE);
+  await saved(page);
+  await download(page);
+  await fileState(page, "started");
+  assert.match(String((await clip.windowsInClip())[1]!.src), /^\/api\/stocks\//);
+  // Now the film of the clip has the other picture there. The first one has a name, and no wrong picture.
+  if (!await page.$(FIRST)) await pictures(page, 1);
+  assert.deepEqual(await small(page, FIRST), []);
+  await another(page, 1, () => page.click(FIRST));
+  assert.equal(await page.$eval(FIRST, (tile) => tile.getAttribute("aria-checked")), "true", "and it comes back");
+  await close();
+});
+
 check("the first picture of a row comes back, after another one is in the clip and in a second browser", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);

@@ -63,7 +63,7 @@ function RowPicture({ picture, changes }: { picture: ClipPicture | null; changes
     <span ref={place} className="ed-pic" data-none={picture ? undefined : ""} aria-hidden="true">
       {/* eslint-disable-next-line @next/next/no-img-element -- a file of the clip, already small on screen */}
       {picture?.still && <img src={picture.src} alt="" loading="lazy" decoding="async" draggable={false} />}
-      {moves && near && <video src={`${picture.src}#t=0.1`} preload="metadata" muted playsInline disablePictureInPicture tabIndex={-1} />}
+      {moves && near && <video src={`${picture.src}#t=${picture.atSec ?? 0.1}`} preload="metadata" muted playsInline disablePictureInPicture tabIndex={-1} />}
       {changes && <i className="ed-dot" />}
     </span>
   );
@@ -225,7 +225,7 @@ function Row({ row, open, typing, pictures, coming, Tag, voiceHref, field, acts,
   );
 }
 
-const samePicture = (a: ClipPicture | null, b: ClipPicture | null) => a === b || (a?.src === b?.src && a?.still === b?.still);
+const samePicture = (a: ClipPicture | null, b: ClipPicture | null) => a === b || (a?.src === b?.src && a?.still === b?.still && a?.atSec === b?.atSec);
 const looksSame = (a: ClipRow, b: ClipRow) => a.index === b.index && a.text === b.text && samePicture(a.picture, b.picture);
 
 /** Every change of a word makes a new list of rows. A closed line that looks the same is not drawn again. */

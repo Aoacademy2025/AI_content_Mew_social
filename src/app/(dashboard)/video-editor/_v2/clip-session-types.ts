@@ -24,8 +24,11 @@ import type { PostPhaseEditor, WindowEdit } from "./usePostPhaseEditor";
 
 export type ClipSpan = { startMs: number; endMs: number };
 
-/** Something that can be shown small: `still` is an image, everything else plays. */
-export type ClipPicture = { src: string; still: boolean };
+/**
+ * Something that can be shown small: `still` is an image file, everything else a film, also one that stands still.
+ * `atSec`: only this moment of the film is the picture (a scene drawn by code, as the film of the clip shows it).
+ */
+export type ClipPicture = { src: string; still: boolean; atSec?: number };
 
 /** Subtitle cards and their own colours. They change together: colours are kept by the place of a card in the list. */
 export type ClipWords = { captions: V2Caption[]; overrides: V2CardOverrides };
@@ -34,17 +37,18 @@ export type ClipWords = { captions: V2Caption[]; overrides: V2CardOverrides };
  * The picture the clip was FIRST made with ("ภาพเดิม"), which is not always the one in the present base.
  * `shown`: this window shows it, so there is nothing to go back to. `there`: another one is shown and this can come back.
  * `gone`: another one is shown and the file of the first is no longer kept.
+ * Without `picture`: it can come back, but there is nothing to show of it.
  */
 export type FirstPicture =
   | { state: "shown" }
-  | { state: "there"; picture: ClipPicture }
+  | { state: "there"; picture: ClipPicture | null }
   | { state: "gone" };
 
 /** One picture of the clip and the time it is on screen. A joint that was moved is already in `startMs` and `endMs`. */
 export type ClipWindow = ClipSpan & {
   /** The number the server knows it by. Not its place on the time line. */
   index: number;
-  /** What is on screen now: the waiting picture if there is one, else the one in the clip. Null for a scene drawn by code. */
+  /** What is on screen now: the waiting picture if there is one, else the one in the clip. Null for a scene drawn by code that is not in the film yet. */
   picture: ClipPicture | null;
   /** The word its picture was searched with. Null when it was not searched. */
   keyword: string | null;
