@@ -84,3 +84,9 @@
   .pk .cn-rain-wide { display: none; }
   .pk .cn-rain-phone { display: inline; }
 }
+
+/* The main button as a link: the slab of the kit, cut out with css */
+.pk .cn-go { --drop: clamp(6px, .32em, 18px); }
+.pk .cn-go > i { position: absolute; z-index: -1; }
+.pk .cn-go > .fc { inset: 0; z-index: -1; background: var(--pk-action); clip-path: polygon(4px 5%, calc(100% - 3px) 0, 100% 93%, 0 100%); }
+.pk .cn-go > .un { inset: 0 0 calc(-1 * var(--drop)) calc(-.66 * var(--drop)); z-index: -2; background: var(--pk-ink); clip-path: polygon(4px calc((100% - var(--drop)) * .05 + var(--drop)), calc(4px + .66 * var(--drop)) calc((100% - var(--drop)) * .05), calc(100% - 3px) 0, 100% calc((100% - var(--drop)) * .93), calc(100% - .66 * var(--drop)) calc((100% - var(--drop)) * .93 + var(--drop)), 0 100%); }

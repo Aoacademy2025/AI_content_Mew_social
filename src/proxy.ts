@@ -11,6 +11,7 @@ const isPublicRoute = createRouteMatcher([
   "/forgot-password(.*)",
   "/reset-password(.*)",
   "/pricing(.*)",
+  "/founding", // the campaign page; 404 inside the page until STUDIO_NEW_HOME=on
   "/docs(.*)",
   "/styles(.*)",
   ...(templateStoreEnabled ? ["/templates", "/templates/:slug", "/api/templates/:slug/preview"] : []),
