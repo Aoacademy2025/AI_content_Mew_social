@@ -132,7 +132,7 @@
 .gd-next { margin-left: auto; text-align: right; }
 
 /* What the chapters still say in the old utilities: the same words in ink, no violet, no boxes in boxes, nothing under 16px */
-.gd { --ui-text-primary: var(--pk-ink); --ui-text-secondary: var(--pk-ink); --ui-text-muted: var(--pk-ink); --ui-divider: var(--pk-ink); --ui-card-bg: transparent; --ui-card-bg-2: transparent; --ui-card-bg-3: transparent; --ui-input-bg: #fff; --color-primary: var(--pk-ink); --color-primary-foreground: var(--pk-paper); --color-foreground: var(--pk-ink); --color-background: var(--pk-paper); --color-border: var(--pk-ink); }
+.gd { --ui-text-primary: var(--pk-ink); --ui-text-secondary: var(--pk-ink); --ui-text-muted: var(--pk-ink); --ui-divider: var(--pk-ink); --ui-card-bg: transparent; --ui-card-bg-2: transparent; --ui-card-bg-3: transparent; --ui-input-bg: #fff; --color-primary: var(--pk-ink); --color-primary-foreground: var(--pk-paper); --color-foreground: var(--pk-ink); --color-background: var(--pk-paper); --color-border: var(--pk-ink); --color-zinc-950: var(--pk-ink); }
 .gd-body .space-y-5 > * + * { margin-top: 64px; }
 .gd-body .gd-part :is(.space-y-5, .space-y-3, .space-y-2) > * + * { margin-top: 20px; }
 .gd-body.gd-body :is([class*="text-violet"], [class*="text-emerald"], [class*="text-amber"], [class*="text-rose"], [class*="text-white"]) { color: inherit; }
