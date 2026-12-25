@@ -338,6 +338,17 @@ export async function generateMcpBrollWindowHeroClip(
         reason: "broll_window_post_processing_failed",
       }).catch(() => {});
     }
+    // Every call here is a new order. One that is still open, or that cannot be looked up now, may
+    // have been paid for: ordering again is not the next step then, and nothing is said to be given back.
+    const order = await prisma.aiGenerationJob.findFirst({
+      where: { userId: user.id, idempotencyKey },
+      select: { status: true, chargeState: true },
+    }).catch(() => "unknown" as const);
+    const open = order === "unknown"
+      || (order !== null && order.status !== "failed" && order.chargeState !== "refunded");
+    const next = open
+      ? "อย่าเพิ่งสั่งภาพนี้ซ้ำ — ตรวจเครดิตคงเหลือก่อน หรือส่ง url / uploadId แทน"
+      : "ลองเรียก replace_broll_window อีกครั้ง หรือส่ง url / uploadId แทน";
     if (error instanceof HeroImageGenerationError) {
       if (error.code === "INSUFFICIENT_CREDITS") {
         const balance = (await getBalance(user.id)).total;
@@ -360,14 +371,18 @@ export async function generateMcpBrollWindowHeroClip(
         ok: false,
         code: error.code.toLowerCase(),
         message: error.message || "สร้างภาพ Hero AI Image ไม่สำเร็จ",
-        next: "ลองเรียก replace_broll_window อีกครั้ง หรือส่ง url / uploadId แทน",
+        next,
       };
     }
     return {
       ok: false,
       code: "generation_failed",
-      message: "สร้างภาพ Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง",
-      next: "ลองเรียก replace_broll_window อีกครั้ง หรือส่ง url / uploadId แทน",
+      message: open
+        ? "สร้างภาพ Hero AI Image ไม่สำเร็จ และยังยืนยันการคืนเครดิตของภาพนี้ไม่ได้"
+        : order?.chargeState === "refunded"
+          ? "สร้างภาพ Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง"
+          : "สร้างภาพ Hero AI Image ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง",
+      next,
     };
   } finally {
     safeUnlink(tmpImagePath);
