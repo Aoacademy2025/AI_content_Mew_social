@@ -485,6 +485,8 @@ async function main() {
     check("the list is as it was: the file is used", isReuseOf(await post(request(one)), id));
     await words(["เดิม", "คนละเรื่อง"], 0);
     check("a new word that is not in this clip: the file is used", isReuseOf(await post(request(one)), id));
+    await words(["เดิม", "สวัสดีค่ะวันนี้"], 0);
+    check("a new word that only two texts together would make: the file is used", isReuseOf(await post(request(one)), id));
     await words(["เดิม", "ครีมกันแดด"], 0);
     const other = await post(request(one));
     check("a new word that is in this clip: a new export", isNew(other), other.text);
@@ -493,6 +495,21 @@ async function main() {
       isNew(await post(request(one))));
     await settleAll();
     await prisma.siteConfig.deleteMany({ where: { key: "thaiLoanwordsAuto" } });
+  });
+
+  await section("C3) a request longer than any clip is not compared, and a key of the server is not taken", async () => {
+    const one = await clip();
+    const long = (chars: number) => ({ overlay: { note: "ก".repeat(chars) } });
+    const id = await made(request(one, long(200_000)));
+    check("a very long clip: the file is used", isReuseOf(await post(request(one, long(200_000))), id));
+    const first = await post(request(one, long(300_000)));
+    check("longer than that: a normal export, under the page's own key", isNew(first)
+      && !(await jobRow(first.body.jobId as string)).idempotencyKey!.startsWith("export-reuse:"), first.text);
+    await finish(first.body.jobId as string);
+    check("the same again: made again", isNew(await post(request(one, long(300_000)))));
+    await settleAll();
+    const claimed = await post({ ...request(one), idempotencyKey: "export-reuse:x:0" });
+    check("a page cannot take a key of the server", claimed.status === 409 && claimed.body.error === "idempotency_conflict", claimed.text);
   });
 
   await section("D) the logo is compared by its picture", async () => {

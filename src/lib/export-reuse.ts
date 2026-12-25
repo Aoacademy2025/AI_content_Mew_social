@@ -8,6 +8,7 @@ import type { EditorExportSnapshot } from "@/lib/editor-export-snapshot";
 import { normalizeTrustedLogoRenderInput } from "@/lib/logo-export.server";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
 import { resolveProjectMediaState } from "@/lib/media-retention";
+import { EXPORT_REUSE_IDEMPOTENCY_PREFIX } from "@/lib/mcp/chain-key";
 import {
   clearPendingEditDraftIfRevision,
   draftHasBrollChanges,
@@ -34,7 +35,12 @@ const MAX_CANDIDATES = 50;
  * Paid files live up to 14 days; after three days the file is made again.
  */
 const MAX_BURN_AGE_MS = 72 * HOUR_MS;
-const REUSE_KEY_PREFIX = "export-reuse:";
+/**
+ * The comparing is one piece of work that lets no other request in, so it stays with what a clip
+ * can really be: a usual one has about 12,000 characters, a draft may have 256 KB. Anything longer
+ * is made as usual.
+ */
+const MAX_COMPARED_CHARS = 256 * 1024;
 /** Everything a stored export input may hold (see `enqueueEditorExport`). */
 const KNOWN_INPUT_KEYS = new Set([
   "mode", "sourceJobId", "subtitleOverlayConfig", "editSnapshot", "exportWordList",
@@ -98,6 +104,8 @@ export async function describeRequestedExport(input: {
   editSnapshot: EditorExportSnapshot | null | undefined;
 }): Promise<ExportContent | null> {
   if (!input.editSnapshot) return null;
+  const body = bodyOf(input.overlay, input.editSnapshot);
+  if (body.length > MAX_COMPARED_CHARS) return null;
   let logo: string | null = null;
   const staging = await input.logoStaging();
   const raw = staging.rawLogoOverlay;
@@ -113,7 +121,7 @@ export async function describeRequestedExport(input: {
       return null;
     }
   }
-  return { sourceJobId: input.sourceJobId, body: bodyOf(input.overlay, input.editSnapshot), logo, overlay: { ...input.overlay } };
+  return { sourceJobId: input.sourceJobId, body, logo, overlay: { ...input.overlay } };
 }
 
 /** Does this stored export input hold the same content? */
@@ -144,8 +152,10 @@ async function wordListFor(overlay: JsonObject): Promise<WordList> {
     else if (value && typeof value === "object") Object.values(value).forEach(collect);
   };
   collect(overlay);
+  // One search per word. No cleaned text or word holds a line break, so nothing is found across two texts.
+  const allTexts = texts.join("\n");
   const occurring = (words: readonly string[]) =>
-    [...new Set(words)].filter((word) => texts.some((text) => text.includes(compact(word)))).sort();
+    [...new Set(words)].filter((word) => allTexts.includes(compact(word))).sort();
   return {
     updatedAt: row.updatedAt,
     inThisClip: sha256(canonical([occurring(store.words), occurring(store.compounds ?? []), occurring(store.denylist)])),
@@ -198,6 +208,8 @@ async function fileStays(job: VideoJob, output: { videoUrl: string; tiktokSoundV
 }
 
 async function usable(job: VideoJob, content: ExportContent, today: { watermark: boolean; words: WordList }): Promise<boolean> {
+  // Beside the same content there are only a script, the logo's file name and a few ids.
+  if (job.inputJson.length > 2 * MAX_COMPARED_CHARS) return false;
   const stored = JSON.parse(job.inputJson) as JsonObject;
   if (!(await holdsContent(stored, content))) return false;
   const burnOf = { parentJobId: job.id, userId: job.userId, type: "BURN" };
@@ -239,7 +251,7 @@ export async function findReusableExport(userId: string, projectId: string, cont
       const job = await prisma.videoJob.findFirst({ where: { id, userId } });
       if (job && await usable(job, content, today)) return job;
     } catch (error) {
-      console.warn(`[export-reuse] job ${id} cannot be compared:`, error instanceof Error ? error.message : error);
+      console.warn(`[export-reuse] job ${id} cannot be compared:`, (error as { code?: string })?.code ?? (error as Error)?.name);
     }
   }
   return null;
@@ -252,7 +264,7 @@ export async function findReusableExport(userId: string, projectId: string, cont
  * could see the first one's row here, take the next number and make a second file.
  */
 export async function nextExportReuseKey(userId: string, content: ExportContent): Promise<string> {
-  const prefix = `${REUSE_KEY_PREFIX}${content.sourceJobId}:${sha256(canonical([content.body, content.logo]))}:`;
+  const prefix = `${EXPORT_REUSE_IDEMPOTENCY_PREFIX}${content.sourceJobId}:${sha256(canonical([content.body, content.logo]))}:`;
   const taken = await prisma.videoJob.findMany({
     where: { userId, idempotencyKey: { startsWith: prefix } },
     select: { idempotencyKey: true },
