@@ -238,13 +238,19 @@ check("on a phone a sentence is pressed", async () => {
 check("the film waits for who stands on a sentence with the keyboard", async () => {
   const { page, close } = await open([1440, 900], "campaign", true);
   await sectionOf(page, "how");
-  const runs = (wanted: boolean) => page.waitForFunction((on) => { const film = document.querySelector<HTMLVideoElement>("#how video"); return !!film && film.readyState > 1 && film.paused !== on; }, {}, wanted);
-  await runs(true);
+  const runs = () => page.waitForFunction(() => { const film = document.querySelector<HTMLVideoElement>("#how video"); return !!film && film.readyState > 1 && !film.paused; });
+  await runs();
   await page.keyboard.press("Tab");
   await page.focus(".hm-trk [aria-current]:not([aria-hidden])");
-  await runs(false);
+  // At once, and not because it came to its end.
+  assert.deepEqual(await page.$eval("#how video", async (node) => {
+    const film = node as HTMLVideoElement;
+    const at = film.currentTime;
+    await new Promise((done) => setTimeout(done, 400));
+    return { waits: film.paused && !film.ended, moved: film.currentTime - at > .05 };
+  }), { waits: true, moved: false });
   await page.keyboard.press("Tab");
-  await runs(true);
+  await runs();
   await close();
 });
 check("paper, picture and subtitle stay together while the film runs", async () => {
@@ -282,12 +288,12 @@ check("the wall of clips moves one whole clip at a time", async () => {
   const box = await page.$eval(".hm-col:nth-child(2)", (node) => { const { left, top, width, height } = node.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 3, width }; });
   await page.mouse.move(box.x, box.y);
   await page.mouse.down();
-  await page.mouse.move(box.x - box.width, box.y, { steps: 8 });
+  await page.mouse.move(box.x - box.width * .7, box.y, { steps: 8 });
   await new Promise((done) => setTimeout(done, 120));
-  await page.mouse.move(box.x - box.width - 1, box.y);
+  await page.mouse.move(box.x - box.width * .7 - 1, box.y);
   await page.mouse.up();
-  await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>(".hm-col")].every((column) => Number.isInteger(Math.round(new DOMMatrix(getComputedStyle(column).transform).m41 / column.offsetWidth * 100) / 100)));
-  assert.notDeepEqual(await wall(page), start, "it was pulled along");
+  await new Promise((done) => setTimeout(done, 200));
+  assert.deepEqual(await wall(page), start.map((_, clip) => start[(clip + start.length - 1) % start.length]), "it stops on a whole clip, one further");
   await close();
 });
 
