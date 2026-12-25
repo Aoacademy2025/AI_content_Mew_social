@@ -9,6 +9,8 @@
 .bw-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; }
 .bw-top h1 { margin: 0; font-size: max(46px, 61 * var(--u)); --tilt: -2deg; }
 .bw-top > p { padding-top: 14px; color: var(--muted); }
+/* this page is of the darker paper: the open tab is cut from it, the others stand behind */
+.bw-top > .pt { --pk-paper: #f6ead9; --pk-paper-shade: #e6dac8; order: 1; margin: 6px 0 0 auto; }
 .bw-nt { color: var(--muted); font-size: 16px; }
 .bw-cap { font-weight: 700; }
 .bw-in { font-weight: 700; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
@@ -268,6 +270,7 @@ select.bw-tx { cursor: pointer; }
   .bw-page::before { -webkit-mask: linear-gradient(#0000 50%, #000 100%); mask: linear-gradient(#0000 50%, #000 100%); }
   .bw-top h1 { font-size: 46px; }
   .bw-top > p { flex-basis: 100%; padding-top: 2px; }
+  .bw-top > .pt { order: -1; flex: 1 0 100%; margin: 0 0 14px; }
   .bw-foot { padding-bottom: var(--foot); }
   .bw-foot:has(> .bw-bar), .bw-foot:has(.bw-said) { padding-inline: 18px; }
   .bw-show { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 26px; margin-top: 12px; }

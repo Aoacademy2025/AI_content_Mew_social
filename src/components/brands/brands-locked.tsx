@@ -7,6 +7,7 @@ import { anuphan } from "@/components/layout/poster/poster-font";
 import { lockedWords, type LockedReason } from "@/app/(dashboard)/brands/_components/BrandVisualLockedPreview";
 import { cn } from "@/lib/utils";
 import { StampCat } from "./art";
+import { PaperTabs } from "@/components/style-community/paper-tabs";
 import "./brands.css";
 
 /** Brands are closed for this account: why, and what they are for. */
@@ -18,7 +19,7 @@ export default function BrandsLocked({ reason }: { reason: LockedReason }) {
         <div className="bw-page">
           <header className="bw-top">
             <h1 className="pk-tt red sm" aria-label="แบรนด์ของฉัน"><Lettering rows={["แบรนด์ของฉัน"]} /></h1>
-            {/* paper tabs */}
+            <PaperTabs here="brands" />
           </header>
           <div className="bw-closed">
             <section>

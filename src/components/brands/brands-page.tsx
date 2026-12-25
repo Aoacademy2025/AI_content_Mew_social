@@ -14,6 +14,7 @@ import { clearBrandSetupReceipt } from "@/lib/brand-setup-client-state";
 import { cn } from "@/lib/utils";
 import { BrandForm, type Kit } from "./brand-form";
 import { BrandView } from "./brand-view";
+import { PaperTabs } from "@/components/style-community/paper-tabs";
 import "./brands.css";
 import { FirstBrand } from "./first-brand";
 import { Choice } from "./parts";
@@ -178,7 +179,7 @@ export default function BrandsPage() {
         <div className="bw-page">
           <header className="bw-top">
             <h1 className="pk-tt red sm" aria-label="แบรนด์ของฉัน"><Lettering rows={["แบรนด์ของฉัน"]} /></h1>
-            {/* paper tabs */}
+            <PaperTabs here="brands" />
             {stand !== "failed" && <p>ตั้งครั้งเดียว ทุกคลิปใช้เลย</p>}
           </header>
           {stand === "loading" && (

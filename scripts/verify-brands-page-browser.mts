@@ -205,7 +205,7 @@ async function everyWindow(page: Page, name: string, main = true) {
     const whole = width === 1440 || width === 390;
     const found = await styled(page, COVERED, async () => ({
       main: await page.evaluate(() => window.__look.within(".pk-go").length),
-      sideways: await sidewaysScroll(page), targets: await targets(page, ".bw-in, .bw-print"), lettering: await lettering(page, DRAWN),
+      sideways: await sidewaysScroll(page, ".pt"), targets: await targets(page, ".bw-in, .bw-print"), lettering: await lettering(page, DRAWN),
       contrast: whole ? await contrasts(page) : [], focus: whole ? (await focusOrder(page)).problems : [],
     }));
     assert.deepEqual(found, { main: main ? 1 : 0, sideways: [], targets: [], lettering: [], contrast: [], focus: [] }, `${name} at ${width}x${height}`);

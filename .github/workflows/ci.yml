@@ -660,6 +660,9 @@ jobs:
       - name: Verify the styles pages in a real browser
         run: npm run verify:styles-page-browser
 
+      - name: Verify the brand page in a real browser, both looks
+        run: npm run verify:brands-page-browser
+
       - name: Verify the template pages in a real browser
         run: npm run verify:template-pages-browser
 
