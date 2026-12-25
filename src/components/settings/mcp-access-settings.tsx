@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
@@ -9,7 +9,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { trackEvent } from "@/lib/client-telemetry";
-import { computeKeyStatus, planKeySetupChecklist } from "@/lib/key-tiers";
+import { CLIENTS, type ClientDef, type ClientGroup, type ClientId } from "@/components/connect/connect-clients";
+import { useMcpAccess } from "@/components/connect/use-mcp-access";
 import {
   MCP_ENDPOINT_URL,
   MCP_TOKEN_PLACEHOLDER,
@@ -18,17 +19,6 @@ import {
   buildClaudeDesktopConfigJson,
   buildCursorMcpConfigJson,
 } from "@/lib/mcp/creator-prompt-pack";
-
-type TokenRow = { id: string; name: string | null; lastUsedAt: string | null; createdAt: string; expiresAt: string | null };
-type StarterTrialSummary = {
-  eligible: boolean;
-  isStarterTrialPlan: boolean;
-  usedClips: number;
-  limitClips: number;
-  remainingClips: number;
-  maxDurationSeconds: number;
-  upgradeUrl: string;
-};
 
 const MCP_URL = MCP_ENDPOINT_URL;
 const TOKEN_PLACEHOLDER = MCP_TOKEN_PLACEHOLDER;
@@ -45,118 +35,16 @@ function copyText(value: string, label: string, telemetry?: { event: string; pro
     .catch(() => toast.error("คัดลอกไม่สำเร็จ"));
 }
 
-type ClientId = "claude-cowork" | "claude-desktop-json" | "cursor" | "claude-code" | "codex" | "openclaw" | "hermes" | "other-mcp";
-type ClientGroup = "login" | "token";
-
-type ClientDef = {
-  id: ClientId;
-  label: string;
-  group: ClientGroup;
-  icon: React.ElementType;
-  blurb: string;
-  needsToken: boolean;
-  steps: string[];
-  code?: (token: string) => string;
+const CLIENT_ICONS: Record<ClientId, React.ElementType> = {
+  "claude-cowork": Sparkles,
+  "claude-code": Terminal,
+  "cursor": Code2,
+  "claude-desktop-json": Sparkles,
+  "codex": Code2,
+  "openclaw": Bot,
+  "hermes": Zap,
+  "other-mcp": Puzzle,
 };
-
-const CLIENTS: ClientDef[] = [
-  {
-    id: "claude-cowork",
-    label: "Claude (cowork / Desktop / Web)",
-    group: "login",
-    icon: Sparkles,
-    blurb: "ง่ายสุด — เชื่อมผ่าน Login ไม่ต้องสร้าง/ก๊อป token",
-    needsToken: false,
-    steps: [
-      "เปิด Claude → Settings → Connectors → “Add custom connector”",
-      `วาง Endpoint URL ด้านบน (${MCP_URL})`,
-      "กด Connect แล้ว Login ด้วยบัญชี HERO AI (OAuth) — เสร็จ",
-    ],
-  },
-  {
-    id: "claude-code",
-    label: "Claude Code (CLI)",
-    group: "token",
-    icon: Terminal,
-    blurb: "สั่งจาก terminal — คำสั่งเดียวจบ",
-    needsToken: true,
-    steps: ["รันคำสั่งนี้ใน terminal (วาง token ของคุณแทน)"],
-    code: (t) => buildClaudeCodeCommand(t),
-  },
-  {
-    id: "cursor",
-    label: "Cursor (.cursor/mcp.json)",
-    group: "token",
-    icon: Code2,
-    blurb: "1-Click Copy สำหรับ Cursor MCP config",
-    needsToken: true,
-    steps: ["วาง JSON นี้ใน .cursor/mcp.json หรือ Cursor Settings → MCP"],
-    code: (t) => buildCursorMcpConfigJson(t),
-  },
-  {
-    id: "claude-desktop-json",
-    label: "Claude Desktop (JSON)",
-    group: "token",
-    icon: Sparkles,
-    blurb: "ตั้งค่าผ่านไฟล์ claude_desktop_config.json ด้วย Token",
-    needsToken: true,
-    steps: ["วาง JSON นี้ใน claude_desktop_config.json แล้วรีสตาร์ทแอป Claude"],
-    code: (t) => buildClaudeDesktopConfigJson(t),
-  },
-  {
-    id: "codex",
-    label: "Codex (CLI)",
-    group: "token",
-    icon: Code2,
-    blurb: "OpenAI Codex — token อ่านจาก environment variable",
-    needsToken: true,
-    steps: ["เพิ่ม server แล้วตั้ง env var ให้ token"],
-    code: (t) => `codex mcp add heroai --url ${MCP_URL} \\
-  --bearer-token-env-var HEROAI_TOKEN
-export HEROAI_TOKEN="${t}"`,
-  },
-  {
-    id: "openclaw",
-    label: "OpenClaw",
-    group: "token",
-    icon: Bot,
-    blurb: "Agent อัตโนมัติ — เพิ่มผ่าน CLI คำสั่งเดียว",
-    needsToken: true,
-    steps: ["รันคำสั่งนี้ (วาง token ของคุณแทน)"],
-    code: (t) => `openclaw mcp add heroai --url ${MCP_URL} \\
-  --transport streamable-http --header "Authorization: Bearer ${t}"`,
-  },
-  {
-    id: "hermes",
-    label: "Hermes Agent",
-    group: "token",
-    icon: Zap,
-    blurb: "Nous Research — เพิ่มในไฟล์ config",
-    needsToken: true,
-    steps: ["แก้ไฟล์ ~/.hermes/config.yaml เพิ่มบล็อกนี้ แล้วรีสตาร์ท Hermes"],
-    code: (t) => `# ~/.hermes/config.yaml
-mcp_servers:
-  heroai:
-    url: "${MCP_URL}"
-    headers:
-      Authorization: "Bearer ${t}"`,
-  },
-  {
-    id: "other-mcp",
-    label: "AI อื่นที่รองรับ MCP",
-    group: "token",
-    icon: Puzzle,
-    blurb: "Grok, Dot, Muse AI หรือ agent ไหนก็ได้ที่คุยผ่าน MCP (streamable HTTP)",
-    needsToken: true,
-    steps: [
-      "เพิ่ม MCP server แบบ streamable HTTP โดยใช้ Endpoint ด้านบน",
-      "ใส่ header Authorization: Bearer <token> ของคุณ (ดูวิธีตั้งค่าเฉพาะใน docs ของ AI ตัวนั้น)",
-    ],
-    code: (t) => `Endpoint: ${MCP_URL}
-Transport: streamable HTTP
-Header: Authorization: Bearer ${t}`,
-  },
-];
 
 const GROUP_LABEL: Record<ClientGroup, string> = {
   login: "เชื่อมด้วยการ Login (ไม่ต้องใช้ Token)",
@@ -237,7 +125,7 @@ function ConnectGuide({ token }: { token: string }) {
           <div key={g} className="flex flex-wrap items-center gap-2">
             <span className="w-full text-[11px] font-semibold sm:w-auto sm:shrink-0" style={{ color: "var(--ui-text-muted)" }}>{GROUP_LABEL[g]}</span>
             {CLIENTS.filter((c) => c.group === g).map((c) => {
-              const Icon = c.icon;
+              const Icon = CLIENT_ICONS[c.id];
               const on = active === c.id;
               return (
                 <button key={c.id} onClick={() => setActive(c.id)}
@@ -266,90 +154,23 @@ function ConnectGuide({ token }: { token: string }) {
 }
 
 export function McpAccessSettings({ allowed }: { allowed: boolean }) {
-  const [tokens, setTokens] = useState<TokenRow[]>([]);
-  const [starterTrial, setStarterTrial] = useState<StarterTrialSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { tokens, starterTrial, loading, creating, revoking, setupNote, create, revoke } = useMcpAccess(allowed);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [creating, setCreating] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<string | null>(null);
-  const [managed, setManaged] = useState(false);
-  const [managedStock, setManagedStock] = useState(false);
-  const [keyStatus, setKeyStatus] = useState<{ gemini: boolean; pexels: boolean; pixabay: boolean } | null>(null);
-
-  function load() {
-    setLoading(true);
-    fetch("/api/mcp-tokens")
-      .then((r) => r.json())
-      .then((d) => {
-        setTokens(Array.isArray(d.tokens) ? d.tokens : []);
-        if (d.starterTrial) setStarterTrial(d.starterTrial);
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }
-  useEffect(() => { load(); }, [allowed]);
-
-  useEffect(() => {
-    fetch("/api/user/api-keys/status", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d?.managed) setManaged(true); if (d?.managedStock) setManagedStock(true); })
-      .catch(() => {});
-    fetch("/api/user/api-keys", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d) setKeyStatus({ gemini: !!d.geminiKey?.set, pexels: !!d.pexelsKey?.set, pixabay: !!d.pixabayKey?.set });
-      })
-      .catch(() => {});
-  }, []);
 
   async function createToken() {
-    setCreating(true);
-    try {
-      const res = await fetch("/api/mcp-tokens", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name }),
-      });
-      const data = await res.json();
-      if (!res.ok) { toast.error(data.error ?? "สร้าง token ไม่สำเร็จ"); return; }
-      setNewToken(data.token);
-      setName("");
-      load();
-    } catch {
-      toast.error("เกิดข้อผิดพลาด");
-    } finally {
-      setCreating(false);
-    }
+    const result = await create(name);
+    if ("error" in result) { toast.error(result.error); return; }
+    setNewToken(result.token);
+    setName("");
   }
 
-  async function revoke(id: string) {
-    setRevoking(id);
-    try {
-      const res = await fetch(`/api/mcp-tokens/${id}`, { method: "DELETE" });
-      if (!res.ok) { toast.error("เพิกถอนไม่สำเร็จ"); return; }
-      toast.success("เพิกถอน token แล้ว");
-      setTokens((t) => t.filter((x) => x.id !== id));
-    } catch {
-      toast.error("เกิดข้อผิดพลาด");
-    } finally {
-      setRevoking(null);
-    }
+  async function revokeToken(id: string) {
+    const result = await revoke(id);
+    if ("error" in result) toast.error(result.error);
+    else toast.success("เพิกถอน token แล้ว");
   }
-
-  const setupNote = (() => {
-    if (!keyStatus) return null;
-    const status = computeKeyStatus({ gemini: keyStatus.gemini, pexels: keyStatus.pexels, pixabay: keyStatus.pixabay }, managed);
-    const checklist = planKeySetupChecklist({ status, managedGemini: managed, managedStock });
-    if (!checklist.render) {
-      return { ok: true, text: "ไม่ต้องตั้งคีย์ก็สั่งได้ ใส่ ElevenLabs / HeyGen ที่แท็บคีย์เชื่อมต่อเฉพาะถ้าจะใช้เสียงโคลนหรือพิธีกร AI" };
-    }
-    const missing: string[] = [];
-    if (checklist.geminiRequired && !status.gemini) missing.push("Gemini key");
-    if (checklist.stockRequired && !checklist.stockDone) missing.push("Pexels หรือ Pixabay key");
-    return { ok: false, text: `ยังขาด ${missing.join(" และ ")} — ตั้งที่แท็บคีย์เชื่อมต่อก่อนถึงจะสั่งสร้างวิดีโอได้` };
-  })();
 
   return (
     <div className="space-y-5">
@@ -461,7 +282,7 @@ export function McpAccessSettings({ allowed }: { allowed: boolean }) {
                     {t.expiresAt ? ` · หมดอายุ ${new Date(t.expiresAt).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "numeric" })}` : ""}
                   </p>
                 </div>
-                <button onClick={() => revoke(t.id)} disabled={revoking === t.id}
+                <button onClick={() => revokeToken(t.id)} disabled={revoking === t.id}
                   className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-red-500/10 hover:text-red-400 disabled:opacity-50"
                   style={{ border: "1px solid hsl(0 0% 100% / 0.08)", color: "var(--ui-text-muted)" }}>
                   {revoking === t.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" strokeWidth={2} />}

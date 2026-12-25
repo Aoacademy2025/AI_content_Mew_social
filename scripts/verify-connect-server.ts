@@ -57,6 +57,7 @@ async function main() {
     await order(null);
     await clip(other.id, "clip of another person");
     await clip(person.id, "in another person's project", { projectOf: other.id });
+    await clip(other.id, "another person's clip in my project", { projectOf: person.id });
     const empty = await ask(person);
     assert.deepEqual([empty.status, empty.body], [200, NOTHING], "an order and a clip of another person are never told");
     assert.match(empty.cache ?? "", /no-store/);
