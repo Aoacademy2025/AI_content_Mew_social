@@ -1819,7 +1819,7 @@ export function usePostPhaseEditor(
         if (!response?.ok) throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
         const p = await response.json() as {
           id?: string; idempotencyKey?: string; status?: string; progress?: number; queuePosition?: number | null;
-          errorMessage?: string; projectId?: string | null; contentPreflightId?: string | null;
+          errorMessage?: string; errorCode?: string | null; projectId?: string | null; contentPreflightId?: string | null;
           mediaState?: ProjectMediaState | null;
           output?: { videoUrl?: string; preview?: { config?: Record<string, unknown>;
             compositeBaseUrl?: string | null; cutawayPersonRanges?: { start: number; end: number }[] } };
@@ -1978,11 +1978,15 @@ export function usePostPhaseEditor(
           }
           pendingApplyRef.current = null;
           setApplyingWindows(null);
-          applyRefusalRef.current = p.status === "failed" ? refusal("pictures_failed", p.errorMessage) : refusal("pictures_stopped");
+          // Somebody else wrote before the pictures were in: the worker leaves a clip alone that is no longer the newest.
+          const newerWaits = Boolean(clip) && p.errorCode === "stale_revision";
+          applyRefusalRef.current = newerWaits ? refusal("stale_revision")
+            : p.status === "failed" ? refusal("pictures_failed", p.errorMessage) : refusal("pictures_stopped");
           trackEvent("editor_broll_edit_applied", {
             status: "error", properties: { surface, ...growthSummary },
           });
-          toast.error(customerApiErrorMessage(
+          if (newerWaits) toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
+          else toast.error(customerApiErrorMessage(
             { message: p.errorMessage },
             "อัปเดต B-roll ไม่สำเร็จ — โปรเจกต์เดิมยังอยู่ กรุณาลองใหม่",
           ));
