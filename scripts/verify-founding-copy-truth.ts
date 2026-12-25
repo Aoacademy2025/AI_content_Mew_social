@@ -25,6 +25,9 @@ const SURFACES = [
   "src/components/marketing/founder-banner.tsx",
   "src/components/marketing/pricing-toggle.tsx",
   "src/app/(dashboard)/pricing/pricing-client.tsx",
+  "src/components/prices/pricing-page.tsx",
+  "src/components/prices/pay-dialog.tsx",
+  "src/components/prices/founding-page.tsx",
   "src/app/page.tsx",
 ];
 const LIFETIME_CLAIMS = ["ตลอดชีพ", "ตลอดไป", "lifetime", "ไม่ต้องจ่ายอีก"];
@@ -41,6 +44,8 @@ for (const surface of [
   "src/components/marketing/founder-banner.tsx",
   "src/components/marketing/pricing-toggle.tsx",
   "src/app/(dashboard)/pricing/pricing-client.tsx",
+  "src/components/prices/pricing-page.tsx",
+  "src/components/prices/founding-page.tsx",
 ]) {
   const body = read(surface).replace(/\/\*[\s\S]*?\*\//g, "");
   check(`B: ${surface} scopes the founding discount to รายปี`, body.includes("รายปี"));

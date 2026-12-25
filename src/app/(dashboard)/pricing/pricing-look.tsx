@@ -11,7 +11,7 @@ const PricingPoster = lazy(() => import("@/components/prices/pricing-page"));
 /** Today's prices, or the cinema for a person on the new look. `heading` is in the first HTML (LCP). */
 export function PricingLook({ heading, ...props }: PricingProps & { heading: ReactNode }) {
   const poster = useStudioLook() === "poster";
-  const pricing = usePricing(props, { toasts: !poster });
+  const pricing = usePricing(props, { poster });
   if (poster) return <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}><PricingPoster pricing={pricing} /></Suspense>;
   return (
     <div className="ve-no-padding relative flex-1 overflow-y-auto isolate">

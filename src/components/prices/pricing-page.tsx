@@ -17,11 +17,10 @@ import { anuphan } from "@/components/layout/poster/poster-font";
 import { trackEvent } from "@/lib/client-telemetry";
 import { CREDIT_PACK_LIST } from "@/lib/credit-packs";
 import { GRANT_BANNER_LINK, grantBannerCopy } from "@/lib/grant-expiry-reminders";
-import { PRESERVE_TRIAL_CONVERT_LINE } from "@/lib/preserve-trial";
 import type { PaidTier } from "@/lib/pricing-period-method";
 import { cn } from "@/lib/utils";
 import { CodeForm } from "./code-form";
-import { PayDialog, waysToPay } from "./pay-dialog";
+import { PayDialog, trialWords, waysToPay } from "./pay-dialog";
 import { isPayable, seatAction, type PlanAction, type PlanKey } from "./plan-action";
 import { baht, CONFIG_KEY, fit, planAmount, planDetails, planRows } from "./plan-facts";
 import type { Pricing } from "./use-pricing";
@@ -125,19 +124,18 @@ function GrantNote({ grant }: { grant: NonNullable<Pricing["expiringGrant"]> }) 
 
 function Notes({ pricing, paying }: { pricing: Pricing; paying: boolean }) {
   const {
-    paymentResult, cancelBanner, annualFallback, expiringGrant, unknown, askAgain, problem, cancelBannerLoading, leaving,
+    paymentResult, cancelBanner, annualFallback, expiringGrant, unknown, askAgain, problem, busy, once,
     monthlyPriceOf, handleCancelBannerCheckout, handleMonthlyFallbackCheckout, planConfig,
   } = pricing;
-  const busy = cancelBannerLoading || leaving;
   const nameOf = (plan: PaidTier) => planConfig[CONFIG_KEY[plan]].name;
   const plan = cancelBanner?.plan ?? annualFallback?.plan;
   const promptpay = (text: string, period: "monthly" | "annual") => plan && (
-    <button type="button" className="pk-b2" aria-disabled={busy || undefined} onClick={() => { if (!busy) void handleCancelBannerCheckout(plan, period); }}>{text}</button>
+    <button type="button" className="pk-b2" aria-disabled={busy || undefined} onClick={() => { if (!busy) once(() => handleCancelBannerCheckout(plan, period)); }}>{text}</button>
   );
   const byMonth = annualFallback && (
     <button
       type="button" className="pk-b2" data-testid="cancel-return-monthly-fallback" aria-disabled={busy || undefined}
-      onClick={() => { if (!busy) void handleMonthlyFallbackCheckout(annualFallback.plan, annualFallback.monthlyFallbackMethod); }}
+      onClick={() => { if (!busy) once(() => handleMonthlyFallbackCheckout(annualFallback.plan, annualFallback.monthlyFallbackMethod)); }}
     >
       เริ่มรายเดือน {baht(monthlyPriceOf(annualFallback.plan))}
     </button>
@@ -209,7 +207,8 @@ function Account({ pricing }: { pricing: Pricing }) {
 }
 
 function Pick({ pricing, campaign }: { pricing: Pricing; campaign: boolean }) {
-  const { period, setPeriod, founding, appliedCoupon, setAppliedCoupon, onTrial, preserveTrialOnConvert } = pricing;
+  const { period, setPeriod, founding, appliedCoupon, setAppliedCoupon, monthlyPromptpayShown } = pricing;
+  const trial = trialWords(pricing, period === "annual" || monthlyPromptpayShown ? ["promptpay", "card"] : ["card"]);
   return (
     <div className="pr-pick">
       <Account pricing={pricing} />
@@ -226,8 +225,8 @@ function Pick({ pricing, campaign }: { pricing: Pricing; campaign: boolean }) {
           <b>ใช้โค้ด {appliedCoupon.code}{appliedCoupon.percentOff !== null && ` ลด ${appliedCoupon.percentOff}%`} แล้ว</b>{" "}
           <button type="button" className="pk-lk" onClick={() => setAppliedCoupon(null)}>เอาออก</button>
         </p>
-      ) : onTrial && preserveTrialOnConvert
-        ? <p className="pr-more pr-keep">{PRESERVE_TRIAL_CONVERT_LINE.split(" — ").map((part) => <Fragment key={part}><span>{part}</span>{" "}</Fragment>)}</p>
+      ) : trial.length > 0
+        ? <p className="pr-more pr-keep">{trial.map((part) => <Fragment key={part}><span>{part}</span>{" "}</Fragment>)}</p>
         : !campaign && <p className="pr-more"><b>จ่ายปีละครั้ง ได้ใช้ฟรี 2 เดือน</b></p>}
     </div>
   );
@@ -297,7 +296,7 @@ function PaidSeat({ plan, pricing, onChoose }: { plan: PaidTier; pricing: Pricin
           <Button
             className="pr-go"
             style={vars({ "--fit": fit(label, pro ? 15 : 22) })}
-            disabled={action === "loading" || pricing.leaving}
+            disabled={action === "loading" || pricing.busy}
             aria-busy={(action === "loading" && !pricing.unknown) || undefined}
             aria-haspopup="dialog"
             onClick={(event) => onChoose(plan, event.currentTarget)}
@@ -383,7 +382,7 @@ function Questions({ pricing, campaign }: { pricing: Pricing; campaign: boolean 
   const questions: [string, string][] = [
     ["PromptPay ต่างจากบัตรอย่างไร", `PromptPay สแกนด้วยแอปธนาคาร จ่ายครั้งเดียว${monthlyPromptpayShown ? " เลือกได้ทั้ง 30 วันและ 1 ปี" : " ใช้ได้ 1 ปี"} ไม่ตัดเงินอัตโนมัติ ใกล้ครบแล้วค่อยต่อเอง ส่วนบัตรต่อให้อัตโนมัติ และยกเลิกเองได้ทุกเมื่อ`],
     ...(campaign ? [["ราคาผู้ก่อตั้งคิดเงินอย่างไร", `เลือกรายปีในช่วง ${founding.total} ที่นั่งแรก ระบบลดให้ ${founding.percentOff}% จากราคารายปีปกติทันที ไม่ต้องกรอกโค้ด จ่ายด้วย PromptPay หรือบัตรก็ได้`] as [string, string]] : []),
-    ...(preserveTrialOnConvert ? [["สมัครตอนยังทดลองอยู่ วันที่เหลือหายไหม", "ไม่หาย ระบบเก็บวันทดลองที่เหลือไว้ให้ครบ แล้วเริ่มนับรอบของแผนใหม่ต่อจากนั้น"] as [string, string]] : []),
+    ...(preserveTrialOnConvert ? [["สมัครตอนยังทดลองอยู่ วันที่เหลือหายไหม", "ไม่หาย ระบบเก็บวันทดลองที่เหลือไว้ให้ครบ แล้วเริ่มนับรอบของแผนใหม่ต่อจากนั้น ยกเว้นจ่ายด้วยบัตรตอนเหลือไม่ถึง 2 วัน รอบใหม่จะเริ่มทันที"] as [string, string]] : []),
     ["เครดิตที่ได้ทุกเดือนต่างจากเครดิตที่ซื้อเพิ่มอย่างไร", `${planConfig.pro.name} ได้ 50 เครดิต และ ${planConfig.business.name} ได้ 150 เครดิตทุกเดือน เริ่มนับใหม่ทุกรอบ ส่วนเครดิตที่ซื้อเพิ่มไม่มีวันหมดอายุ ระบบใช้เครดิตที่ได้ฟรีก่อนเสมอ`],
     ["ยกเลิกหรือเปลี่ยนแผนเองได้ไหม", "ได้ทุกเมื่อ ที่หน้าโปรไฟล์และการตั้งค่า ในส่วนแผนและการจ่ายเงิน หลังยกเลิกยังใช้ต่อได้จนครบรอบที่จ่ายไว้"],
     ["จ่ายแล้วใช้ได้เมื่อไร มีใบเสร็จไหม", "จ่ายสำเร็จแล้ว ระบบเปลี่ยนแผนและเติมเครดิตให้ภายในไม่กี่วินาที ใบเสร็จดาวน์โหลดได้ในหน้าการตั้งค่า ส่วนแผนและการจ่ายเงิน"],
@@ -399,10 +398,11 @@ function Questions({ pricing, campaign }: { pricing: Pricing; campaign: boolean 
 // ── The page ───────────────────────────────────────────────────────────────
 
 export default function PricingPage({ pricing }: { pricing: Pricing }) {
-  const { founding, appliedCoupon, setAppliedCoupon, me, userChecked, currentPlan, forgetProblem, handleUpgrade } = pricing;
+  const { founding, foundingMember, appliedCoupon, setAppliedCoupon, me, userChecked, currentPlan, forgetProblem, handleUpgrade, stopPaying } = pricing;
   const [chosen, setChosen] = useState<{ plan: PaidTier; opener: HTMLElement } | null>(null);
-  // A code takes the place of the founding price, so nothing yellow stays (as today).
-  const campaign = founding.active && founding.remaining > 0 && !appliedCoupon;
+  // A code takes the place of the founding price, so nothing yellow stays (as today). A member has a seat already and
+  // gets no second one: where the founding price holds for a member, the seat of that plan says so.
+  const campaign = founding.active && founding.remaining > 0 && !foundingMember && !appliedCoupon;
 
   // The page arrives after the address was read, so it goes to the plan of the address itself.
   useEffect(() => {
@@ -445,7 +445,7 @@ export default function PricingPage({ pricing }: { pricing: Pricing }) {
           <Questions pricing={pricing} campaign={campaign} />
         </div>
       </div>
-      {chosen && <PayDialog pricing={pricing} plan={chosen.plan} opener={chosen.opener} onClose={() => { forgetProblem(); setChosen(null); }} />}
+      {chosen && <PayDialog pricing={pricing} plan={chosen.plan} opener={chosen.opener} onClose={() => { stopPaying(); forgetProblem(); setChosen(null); }} />}
     </div>
   );
 }
