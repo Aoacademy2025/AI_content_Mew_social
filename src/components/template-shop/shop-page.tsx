@@ -15,7 +15,7 @@ import type { Counted } from "./look";
 import { BoxArt, GoLink, GuideLink, Lesson, Page, Steps, Title } from "./parts";
 import { Print } from "./print";
 
-export default function ShopPage({ items, initialFree, counted }: { items: PublicTemplate[]; initialFree: boolean; counted: Counted }) {
+export default function ShopPage({ items, initialFree, countedRef }: { items: PublicTemplate[]; initialFree: boolean; countedRef: Counted }) {
   const [category, setCategory] = useState("");
   const [free, setFree] = useState(initialFree);
   const [said, setSaid] = useState("");
@@ -25,10 +25,10 @@ export default function ShopPage({ items, initialFree, counted }: { items: Publi
 
   // One list view per page load, with the same fields as the old page.
   useEffect(() => {
-    if (counted.current) return;
-    counted.current = true;
+    if (countedRef.current) return;
+    countedRef.current = true;
     trackEvent(TEMPLATE_FUNNEL_EVENTS.listView, { properties: { count: items.length, freeFilter: initialFree } });
-  }, [items.length, initialFree, counted]);
+  }, [items.length, initialFree, countedRef]);
 
   const categories = [...new Set(items.map((item) => item.category))];
   const { visible, starterBand, gridItems, freeCount } = partitionGalleryTemplates(items, { category, freeOnly: free });

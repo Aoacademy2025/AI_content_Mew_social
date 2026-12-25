@@ -29,7 +29,7 @@ function Owned({ item, place }: { item: MineItems[number]; place: number }) {
       <div className="tp-own-words">
         <h2>{title}</h2>
         <p className="tp-label">{category}</p>
-        <p>ได้มาเมื่อ <time dateTime={createdAt.toISOString()}>{date.format(createdAt)}</time> · {price === 0 ? "รับฟรี" : `ใช้ ${priceLabel(price)}`}</p>
+        <p>ได้มาเมื่อ <time dateTime={createdAt.toISOString()}>{date.format(createdAt)}</time> · <span className="tp-nb">{price === 0 ? "รับฟรี" : `ใช้ ${priceLabel(price)}`}</span></p>
         {current && (
           <>
             <p><b>รุ่น {current.version}</b> รุ่นปัจจุบัน{which(current)} · <span className="tp-nb">{fileSize(current.zipBytes)}</span></p>

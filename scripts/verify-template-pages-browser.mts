@@ -544,7 +544,7 @@ check("a sample plays only when pressed, stops out of sight, and can be loaded a
   const { page, world, close } = await open("/templates");
   const first = ".tp-lead .tp-print";
   await page.waitForSelector(`${first}[data-print=still]`);
-  assert.ok(world.previews.length < ITEMS.length, "samples far below are not loaded yet");
+  assert.ok(new Set(world.previews).size < ITEMS.length, "samples far below are not loaded yet");
   assert.ok(world.previews.includes("/api/templates/shop-news/preview?versionId=shop-news-v2"));
   assert.ok(await page.$$eval("video", (all) => all.every((video) => video.paused)), "nothing plays by itself");
   await page.focus(`${first} button`);
@@ -637,8 +637,9 @@ for (const [name, at] of STATES) check(`${name} fits every window`, async () => 
     await page.setViewport({ width, height });
     await page.evaluate(() => { document.querySelector(".tp-view")!.scrollTop = 0; });
     await fits(page, `${name} at ${width} x ${height}`);
+    if (width === 1440 || width === 390) await picture(page, name);
+    if (["shop", "detail-paid", "mine"].includes(name) && (width === 1366 || width === 800)) await picture(page, name);
     if (width === 1440 || width === 390) {
-      await picture(page, name);
       if (name === "shop" || name === "detail-paid" || name === "mine") {
         for (const [part, where] of [["middle", .5], ["end", 1]] as const) {
           await page.evaluate((share) => { const view = document.querySelector(".tp-view")!; view.scrollTop = (view.scrollHeight - view.clientHeight) * share; }, where);

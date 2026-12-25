@@ -80,15 +80,15 @@ function Unlock({ item, offer }: Props) {
   return <div ref={box} className="tp-buy">{inside}</div>;
 }
 
-export default function DetailPage({ item, offer, counted }: Props & { counted: Counted }) {
+export default function DetailPage({ item, offer, countedRef }: Props & { countedRef: Counted }) {
   const topicMode = item.launchNumber === 2 || item.launchNumber === 7;
   const signedIn = offer !== null;
   // One detail view per page load, with the same fields as the old page.
   useEffect(() => {
-    if (counted.current) return;
-    counted.current = true;
+    if (countedRef.current) return;
+    countedRef.current = true;
     trackEvent(TEMPLATE_FUNNEL_EVENTS.detailView, { properties: { slug: item.slug, price: item.price, signedIn } });
-  }, [item.slug, item.price, signedIn, counted]);
+  }, [item.slug, item.price, signedIn, countedRef]);
 
   const facts = [
     ["ในไฟล์ ZIP", `รุ่น ${item.version} ขนาด ${fileSize(item.zipBytes)} มีโปรเจกต์ เอฟเฟกต์ ไฟล์คำสั่งสำหรับ AI สื่อตัวอย่าง และคู่มือภาษาไทย`],

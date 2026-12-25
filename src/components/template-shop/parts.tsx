@@ -76,7 +76,7 @@ export function Lesson({ video: given, startAt }: { video?: RefObject<HTMLVideoE
   const own = useRef<HTMLVideoElement>(null);
   const video = given ?? own;
   const [state, setState] = useState<"still" | "playing" | "failed">("still");
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(() => resolveActiveHowtoChapter(startAt ?? 0));
 
   useEffect(() => {
     const node = video.current;

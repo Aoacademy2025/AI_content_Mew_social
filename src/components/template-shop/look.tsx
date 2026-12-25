@@ -22,21 +22,21 @@ const TeamPage = lazy(() => import("./team-page"));
  */
 export type Counted = RefObject<boolean>;
 
-function Look({ classic, children }: { classic: ReactNode; children: (counted: Counted) => ReactNode }) {
+function Look({ classic, children }: { classic: ReactNode; children: (countedRef: Counted) => ReactNode }) {
   const poster = useStudioLook() === "poster";
-  const counted = useRef(false);
+  const countedRef = useRef(false);
   // After the effects of the old page inside, before those of the new one.
-  useEffect(() => { if (!poster) counted.current = true; }, [poster]);
+  useEffect(() => { if (!poster) countedRef.current = true; }, [poster]);
   if (!poster) return classic;
-  return <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}>{children(counted)}</Suspense>;
+  return <Suspense fallback={<div className="ve-no-padding pk pk-blank" />}>{children(countedRef)}</Suspense>;
 }
 
 export function ShopLook({ items, initialFree, classic }: { items: PublicTemplate[]; initialFree: boolean; classic: ReactNode }) {
-  return <Look classic={classic}>{(counted) => <ShopPage items={items} initialFree={initialFree} counted={counted} />}</Look>;
+  return <Look classic={classic}>{(countedRef) => <ShopPage items={items} initialFree={initialFree} countedRef={countedRef} />}</Look>;
 }
 
 export function DetailLook({ item, offer, classic }: { item: PublicTemplate; offer: TemplateOffer | null; classic: ReactNode }) {
-  return <Look classic={classic}>{(counted) => <DetailPage item={item} offer={offer} counted={counted} />}</Look>;
+  return <Look classic={classic}>{(countedRef) => <DetailPage item={item} offer={offer} countedRef={countedRef} />}</Look>;
 }
 
 /** `items` null: this account may not open the page. */
