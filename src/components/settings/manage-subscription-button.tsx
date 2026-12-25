@@ -5,7 +5,7 @@ import { Settings2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 // Opens the Stripe Billing Portal (manage / cancel / update card) for users on a card subscription.
-export function ManageSubscriptionButton() {
+export function useBillingPortal() {
   const [loading, setLoading] = useState(false);
 
   async function openPortal() {
@@ -28,6 +28,12 @@ export function ManageSubscriptionButton() {
       setLoading(false);
     }
   }
+
+  return { loading, openPortal };
+}
+
+export function ManageSubscriptionButton() {
+  const { loading, openPortal } = useBillingPortal();
 
   return (
     <button

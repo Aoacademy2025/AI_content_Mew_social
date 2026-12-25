@@ -76,15 +76,12 @@ const PACK_ICONS: Record<CreditPackId, React.ElementType> = {
 
 const VIOLET_GRAD = "linear-gradient(180deg,#8B66F8,#6C4CF4)";
 
-export function CreditsBillingSection({
-  returnTo = null,
-  onPurchaseConfirmed,
-}: CreditsBillingSectionProps) {
+/** The wallet, the way back from Stripe and the purchase of a pack. Both looks use it. */
+export function useCreditHub({ returnTo = null, onPurchaseConfirmed }: CreditsBillingSectionProps) {
   const [balance, setBalance] = useState<CreditBalance | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(true);
   const [buying, setBuying] = useState<string | null>(null);
   const [method, setMethod] = useState<CreditCheckoutMethod>("promptpay");
-  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   // Post-checkout confirmation state for ?credits=success&session_id=cs_...
   const [checkoutBanner, setCheckoutBanner] = useState<
@@ -225,6 +222,22 @@ export function CreditsBillingSection({
       setBuying(null);
     }
   }
+
+  return {
+    balance, balanceLoading, fetchBalance, buying, method, setMethod, checkoutBanner, setCheckoutBanner,
+    confirmedCredits, cancelledPack, creditSessionId, setPollTrigger, buyPack,
+  };
+}
+
+export function CreditsBillingSection({
+  returnTo = null,
+  onPurchaseConfirmed,
+}: CreditsBillingSectionProps) {
+  const {
+    balance, balanceLoading, buying, method, setMethod, checkoutBanner, setCheckoutBanner,
+    confirmedCredits, cancelledPack, setPollTrigger, buyPack,
+  } = useCreditHub({ returnTo, onPurchaseConfirmed });
+  const [ledgerOpen, setLedgerOpen] = useState(false);
 
   if (balanceLoading) return null;
   if (!balance || !balance.live) return null;

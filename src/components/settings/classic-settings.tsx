@@ -32,6 +32,7 @@ import { ReactivateBanner } from "@/components/settings/reactivate-banner";
 import { CancelSubscriptionLink } from "@/components/settings/cancel-subscription-link";
 import { McpAccessSettings } from "@/components/settings/mcp-access-settings";
 import { QuotaStatus } from "@/components/quota-status";
+import { CREDITS_LIVE } from "@/components/settings/credits-live";
 import { CreditsBillingSection } from "@/components/settings/credits-billing-section";
 import {
   classifyPaymentHistoryKind,
@@ -45,10 +46,9 @@ import {
 const VIOLET_GRAD = "linear-gradient(180deg,#8B66F8,#6C4CF4)";
 const VIOLET_LIGHT = "#B9A6FF";
 
-const CREDITS_LIVE = process.env.NEXT_PUBLIC_CREDITS_LIVE === "1";
 
 // ── Billing Tab ──────────────────────────────────────────────────────────
-interface PaymentRecord {
+export interface PaymentRecord {
   id: string;
   plan: string;
   amount: number;
@@ -61,7 +61,7 @@ interface PaymentRecord {
   creditsGranted?: number | null;
 }
 
-type PaymentPopupState = "confirming" | "confirmed" | "delayed" | "failed" | "cancelled";
+export type PaymentPopupState = "confirming" | "confirmed" | "delayed" | "failed" | "cancelled";
 
 interface PaymentConfirmationResponse {
   confirmed?: boolean;
@@ -82,17 +82,20 @@ interface BillingTabProps {
   returnTo: string | null;
 }
 
-function BillingTab({ effectivePlan, hasStripeSubscription, returnTo }: BillingTabProps) {
+/** What was paid, and what still waits to be paid. Both looks use it. */
+export function usePaymentHistory() {
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  // Told by the new look only: the old one shows a list that did not come as an empty one.
+  const [failed, setFailed] = useState(false);
 
   const loadPayments = useCallback(() => {
     setLoading(true);
     fetch("/api/payments/history", { cache: "no-store" })
       .then(r => r.json())
-      .then(d => Array.isArray(d) ? setPayments(d) : null)
-      .catch(() => setPayments([]))
+      .then(d => { setFailed(!Array.isArray(d)); return Array.isArray(d) ? setPayments(d) : null; })
+      .catch(() => { setFailed(true); setPayments([]); })
       .finally(() => setLoading(false));
   }, []);
 
@@ -139,6 +142,11 @@ function BillingTab({ effectivePlan, hasStripeSubscription, returnTo }: BillingT
     }
   }
 
+  return { payments, loading, failed, actionLoading, loadPayments, resumePayment, cancelPayment };
+}
+
+function BillingTab({ effectivePlan, hasStripeSubscription, returnTo }: BillingTabProps) {
+  const { payments, loading, actionLoading, loadPayments, resumePayment, cancelPayment } = usePaymentHistory();
   const isPaidPlan = effectivePlan === "PRO" || effectivePlan === "BUSINESS";
   const isBusiness = effectivePlan === "BUSINESS";
 
@@ -407,24 +415,34 @@ function BillingTab({ effectivePlan, hasStripeSubscription, returnTo }: BillingT
 }
 
 // ── Main page ────────────────────────────────────────────────────────────
-interface MeUserShape {
+export interface MeUserShape {
   name?: string;
   email?: string;
   role?: string;
   plan?: string;
   effectivePlan?: string;
   hasStripeSubscription?: boolean;
+  cancelAtPeriodEnd?: boolean | null;
+  cancelAt?: string | null;
+  trialEndsAt?: string | null;
 }
 
-function SettingsContent() {
+/**
+ * The account, the section the address asks for, and the way back from a payment. Both looks use it, so a link in a
+ * mail or a return from Stripe means the same in both.
+ */
+export function useSettingsPage() {
   const [meUser, setMeUser] = useState<MeUserShape | null>(null);
   const [tab, setTab] = useState("billing");
   const [returnTo, setReturnTo] = useState<string | null>(null);
   const [paymentPopup, setPaymentPopup] = useState<PaymentPopupState | null>(null);
   const [checkoutSessionId, setCheckoutSessionId] = useState("");
   const [confirmationAttempt, setConfirmationAttempt] = useState(0);
-  const [managed, setManaged] = useState(false);
-  const [supportOpen, setSupportOpen] = useState(false);
+  // Told by the new look only: it shows the credits as a section of their own, waits for the address, and says so
+  // when the account could not be read.
+  const [atCredits, setAtCredits] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [meFailed, setMeFailed] = useState(false);
 
   const scrollToCredits = useCallback(() => {
     window.setTimeout(() => {
@@ -440,20 +458,19 @@ function SettingsContent() {
     }, 80);
   }, []);
 
-  useEffect(() => {
+  const loadMe = useCallback(() => {
     fetch("/api/user/me", { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d) setMeUser(d);
+        setMeFailed(!d);
       })
-      .catch(() => {});
-    fetch("/api/user/api-keys/status", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.managed) setManaged(true);
-      })
-      .catch(() => {});
+      .catch(() => setMeFailed(true));
   }, []);
+
+  useEffect(() => {
+    loadMe();
+  }, [loadMe]);
 
   useEffect(() => {
     function syncRouteFromLocation() {
@@ -481,6 +498,7 @@ function SettingsContent() {
 
       if (hash === "#credits" || hasCreditsParam || t === "billing") {
         setTab("billing");
+        setAtCredits(hash === "#credits" || hasCreditsParam);
         if (hash === "#credits" || hasCreditsParam) {
           scrollToCredits();
         }
@@ -492,6 +510,7 @@ function SettingsContent() {
       } else if (t === "profile" || t === "api-keys") {
         setTab(t);
       }
+      setReady(true);
     }
 
     syncRouteFromLocation();
@@ -566,6 +585,7 @@ function SettingsContent() {
 
   function selectTab(nextTab: string, jumpCredits = false) {
     setTab(nextTab);
+    setAtCredits(jumpCredits);
     const params = new URLSearchParams(window.location.search);
     params.set("tab", nextTab);
     const nextUrl =
@@ -586,6 +606,26 @@ function SettingsContent() {
     setConfirmationAttempt(current => current + 1);
     setPaymentPopup("confirming");
   }
+
+  return {
+    meUser, meFailed, loadMe, ready, tab, atCredits, selectTab, returnTo,
+    paymentPopup, checkoutSessionId, closePaymentPopup, retryPaymentConfirmation,
+  };
+}
+
+function SettingsContent() {
+  const { meUser, tab, selectTab, returnTo, paymentPopup, checkoutSessionId, closePaymentPopup, retryPaymentConfirmation } = useSettingsPage();
+  const [managed, setManaged] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/user/api-keys/status", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.managed) setManaged(true);
+      })
+      .catch(() => {});
+  }, []);
 
   const tabs = [
     { id: "billing",  label: "แพ็กเกจ & เครดิต", icon: CreditCard },
