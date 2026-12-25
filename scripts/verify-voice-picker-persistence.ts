@@ -558,7 +558,7 @@ async function verifySharedDefaultAndTtsRoute(): Promise<void> {
   };
   const real = new Set([
     "gemini-voices", "tts-minute-admission", "gemini-errors",
-    "gemini-voice-styles", "pcm-tail-fade", "tts-timing",
+    "gemini-voice-styles", "gemini-tts-segmented", "pcm-tail-fade", "tts-timing",
     "thai-loanwords", "thai-compounds", "voice-preview-cache",
   ]);
   const bundle = await build({
