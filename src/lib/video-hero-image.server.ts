@@ -296,7 +296,12 @@ async function prepareHeroImageReservation(input: HeroImageGenerationInput) {
         }
       : await resolveBrandVisualAccessByUserId(actor)
     : null;
-  if (!heroImageAccess.canUse && !brandVisualAccess?.canUse && !input.brandVisualAcceptance) {
+  // The free pictures may be used up since an order was taken in, by that very order too: it took its own
+  // then, and asking for it again takes no other.
+  const takenIn = heroImageAccess.reason === "allowance_exhausted" && await prisma.aiGenerationJob.count({
+    where: { userId: input.userId, idempotencyKey: input.idempotencyKey },
+  }) > 0;
+  if (!heroImageAccess.canUse && !takenIn && !brandVisualAccess?.canUse && !input.brandVisualAcceptance) {
     if (heroImageAccess.reason === "allowance_exhausted") {
       throw new HeroImageGenerationError(
         "ใช้สิทธิ์ทดลอง Hero AI Image ครบ 8 ภาพแล้ว อัปเกรดเพื่อสร้างต่อ",

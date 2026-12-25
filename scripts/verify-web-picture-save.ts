@@ -13,9 +13,11 @@
 //  I) the off switch, and files of a draft are kept from the clean-up;
 //  J) which export a fresh draft starts from;
 //  K) a clip made from the person's own media takes only such media;
-//  L) a paid AI picture belongs to the clip and the window, whichever of its renders it was made for.
+//  L) a paid AI picture belongs to the clip and the window, whichever of its renders it was made for;
+//  M) what the page hears about an order of an AI picture: open, given back, or never taken in.
 //
 // Real routes, real agent tools, real worker code; stubbed: the Clerk session and the render itself.
+// No picture is ever ordered from a provider.
 // Self-contained: builds its own throwaway SQLite.
 // Run: node --conditions=react-server --import tsx scripts/verify-web-picture-save.ts
 
@@ -1248,6 +1250,135 @@ async function main() {
       await run(await startWebApply(target.id, [{ index: 1, ...put(picture).edit }])).catch((error: Error) => { failure = error.message; });
       check(`${name}: the worker does not put it in either`, failure.includes("job ended failed")
         && (await usedBy(picture.src)).status === "ready" && (await row(target.id)).activeJobId === present, failure);
+    }
+  });
+
+  await section("M) what the page hears about an order of an AI picture", async () => {
+    const DAY = 24 * 60 * 60 * 1_000;
+    const { createCatalogTreatmentPin, treatmentPresetThaiLabel } = fromSrc("lib/brand-treatment-catalog") as typeof import("../src/lib/brand-treatment-catalog");
+    const { completeImageJob, failAndRefundAiJob } = fromSrc("lib/ai-generation-jobs.server") as typeof import("../src/lib/ai-generation-jobs.server");
+    const { getStarterAiImageAllowanceStatus } = fromSrc("lib/starter-ai-image-allowance.server") as typeof import("../src/lib/starter-ai-image-allowance.server");
+    const hero = fromSrc("lib/video-hero-image.server") as typeof import("../src/lib/video-hero-image.server");
+    // An offer that looks open. Nothing below may use it: every way out of this process is counted.
+    const settings = { HERO_AI_IMAGE_PUBLIC: "1", AI_STUDIO_IMAGE_ENABLED: "1", CREDITS_LIVE: "1", RUNPOD_API_KEY: "not-a-key" };
+    Object.assign(process.env, settings);
+    const { fetch } = globalThis;
+    let wentOut = 0;
+    globalThis.fetch = (async () => { wentOut += 1; throw new Error("no provider is called by a check"); }) as typeof globalThis.fetch;
+
+    await prisma.user.create({ data: {
+      id: "trial", name: "trial", email: "trial@example.test", plan: "PRO",
+      trialStartedAt: new Date(Date.now() - DAY), trialEndsAt: new Date(Date.now() + 6 * DAY),
+    } });
+    const project = await prisma.editorProject.create({ data: { userId: "trial" } });
+    const analysis = await prisma.contentPreflight.create({ data: {
+      userId: "trial", projectId: project.id, narrativeSourceKind: "creator-script", sourceHash: "order",
+      analyzerVersion: "brand-content-preflight-v3-treatment-plan", contentDomain: "coffee",
+      suggestedVisualFormatId: "cinematic-realism", suggestedTreatmentJson: "{}",
+    } });
+    for (const sequence of [0, 1, 2, 3]) {
+      await prisma.projectVisualBeat.create({ data: {
+        userId: "trial", projectId: project.id, preflightId: analysis.id, beatKey: `beat-${sequence}`, sequence, sourceExcerptHash: `${sequence}`,
+        beatJson: JSON.stringify({ subject: "barista", action: "pouring coffee", setting: "cafe", emotion: "warm", emphasis: "steam" }),
+      } });
+    }
+    const pin = createCatalogTreatmentPin("practical-documentary", "creator");
+    const source = await prisma.videoJob.create({ data: {
+      userId: "trial", projectId: project.id, type: "create", status: "done", contentPreflightId: analysis.id,
+      projectVisualContextJson: JSON.stringify({
+        schemaVersion: 2, source: "project-look", visualFormatId: "cinematic-realism", recipeVersion: "cinematic-realism-v2",
+        treatment: treatmentPresetThaiLabel(pin), treatmentPin: pin, brandVisualLanguage: null,
+      }),
+      inputJson: JSON.stringify({ mode: "script" }), outputJson: previewOutput("/api/renders/trial.mp4"),
+    } });
+
+    // The real route and the real reservation. In place of the provider: one way for the work to end.
+    type End = "nothing reserved" | "still open" | "given back" | "no file from it";
+    let end: End = "still open";
+    let noAnswer = false;
+    const generate = async (input: Parameters<typeof hero.generateHeroImageForVideo>[0]) => {
+      if (end === "nothing reserved") throw new Error("database is locked");
+      const job = await hero.reserveHeroImageForVideo(input);
+      if (end === "given back") await failAndRefundAiJob("trial", job.id, "PROVIDER_FAILED", "stopped", true);
+      if (end !== "no file from it") throw new Error("database is locked");
+      const done = await completeImageJob({ userId: "trial", jobId: job.id, outputUrl: "/api/renders/not-there.webp" });
+      return { ...done!, jobId: job.id, outputUrl: done!.outputUrl! };
+    };
+    const orderRoute = loadRoute("src/app/api/videos/broll-window/generate/route.ts", {
+      "@/lib/video-hero-image.server": () => ({ generateHeroImageForVideo: async (input: never) => {
+        try { return await generate(input); } finally { noAnswer = lookupFails; }
+      } }),
+      "@/lib/project-look.server": () => ({ projectHasAdmittedPersistedPin: async () => true }),
+      "@/lib/prisma": () => ({ prisma: new Proxy(prisma, { get: (client, key) => (noAnswer && key === "aiGenerationJob"
+        ? { findFirst: async () => { throw new Error("database is locked"); } }
+        : Reflect.get(client, key)) }) }),
+    });
+    let lookupFails = false;
+    const requestId = (seed: number) => `00000000-0000-4000-8000-${String(seed).padStart(12, "0")}`;
+    async function order(seed: number, how: End, options: { lookupFails?: boolean } = {}) {
+      end = how;
+      lookupFails = options.lookupFails === true;
+      actorId = "trial";
+      const response = await orderRoute.POST(new Request("https://example.test/api/videos/broll-window/generate", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: requestId(seed), videoJobId: source.id, sceneIndex: 1, durationSec: 2 }),
+      }), { params: Promise.resolve({ id: "" }) }).finally(() => { actorId = "owner"; noAnswer = false; });
+      return { status: response.status, body: await response.json() as Json };
+    }
+    const orders = (seed: number) => prisma.aiGenerationJob.findMany({
+      where: { userId: "trial", idempotencyKey: { endsWith: requestId(seed) } }, select: { id: true, status: true, chargeState: true },
+    });
+    const left = async () => (await getStarterAiImageAllowanceStatus("trial")).remainingImages;
+    const saysGivenBack = (reply: { body: Json }) => /คืน/.test(String(reply.body.message));
+    const quiet = console.error;
+    console.error = (...args: unknown[]) => { if (!String(args[0]).startsWith("[broll-window/generate]")) quiet(...args); };
+    try {
+      const before = await left();
+      const never = await order(1, "nothing reserved");
+      check("an order that was never taken in: a new one may be made, nothing is said to be given back", never.status === 503 && never.body.error === "generation_failed"
+        && never.body.retrySameRequest === undefined && !saysGivenBack(never) && (await orders(1)).length === 0 && await left() === before, never);
+
+      const open = await order(2, "still open");
+      check("an order that is still open: the same one is to be asked for again, nothing is said to be given back", open.status === 503 && open.body.error === "generation_failed"
+        && open.body.retrySameRequest === true && !saysGivenBack(open) && await left() === before - 1, open);
+      const again = await order(2, "still open");
+      check("asked again it is the same order, taken once", again.body.retrySameRequest === true && (await orders(2)).length === 1 && await left() === before - 1, await orders(2));
+
+      const back = await order(3, "given back");
+      check("an order that was given back: says so, and the next one is new", back.body.error === "generation_failed" && back.body.retrySameRequest === undefined
+        && back.body.message === "สร้าง Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง" && (await orders(3))[0]?.chargeState === "refunded" && await left() === before - 1, back);
+      const noFile = await order(4, "no file from it");
+      check("a picture that could not be made into a file: given back and said so", noFile.body.retrySameRequest === undefined && saysGivenBack(noFile)
+        && (await orders(4))[0]?.chargeState === "refunded" && await left() === before - 1, noFile);
+
+      const unsure = await order(5, "still open", { lookupFails: true });
+      check("when the order cannot be looked up it is kept", unsure.status === 503 && unsure.body.retrySameRequest === true && !saysGivenBack(unsure), unsure);
+      check("fixture: that order is there", (await orders(5))[0]?.chargeState === "reserved");
+
+      // The free pictures are used up since: the order below took its own while there was one.
+      await prisma.conversionTrialAiImageAllowance.updateMany({ where: { userId: "trial" }, data: { usedImages: { increment: await left() } } });
+      check("fixture: no free picture is left", await left() === 0);
+      const last = await order(2, "still open");
+      check("an order that is there already is not refused because none is left now", last.status === 503 && last.body.error === "generation_failed" && last.body.retrySameRequest === true
+        && (await orders(2)).length === 1 && await left() === 0, last);
+      const finished = await order(2, "no file from it");
+      check("it can still end, and is not lost when its file fails", finished.body.error === "reroll_derivative_failed" && finished.body.retrySameRequest === true
+        && same((await orders(2)).map(({ status, chargeState }) => ({ status, chargeState })), [{ status: "completed", chargeState: "settled" }]), finished);
+      const none = await order(6, "still open");
+      check("a new order with none left: 402 allowance_exhausted, nothing is taken in", none.status === 402 && none.body.error === "allowance_exhausted"
+        && none.body.retrySameRequest === undefined && (await orders(6)).length === 0, none);
+      const direct = await hero.reserveHeroImageForVideo({
+        userId: "trial", plan: "PRO", prompt: "a cup", idempotencyKey: "nobody-ordered-this", videoJobId: source.id, sceneIndex: 1, deferVisualBeatLink: true,
+      }).then(() => null, (error: InstanceType<typeof hero.HeroImageGenerationError>) => error);
+      check("the first door refuses it as before", direct?.code === "ALLOWANCE_EXHAUSTED" && direct.status === 403, { code: direct?.code, status: direct?.status });
+      await prisma.user.update({ where: { id: "trial" }, data: { suspended: true } });
+      const locked = await order(5, "still open");
+      check("an account that is stopped gets no further, also with an open order", locked.status === 403 && locked.body.error === "feature_locked", locked);
+      check("no provider was asked", wentOut === 0, wentOut);
+    } finally {
+      console.error = quiet;
+      globalThis.fetch = fetch;
+      for (const key of Object.keys(settings)) delete process.env[key];
     }
   });
 

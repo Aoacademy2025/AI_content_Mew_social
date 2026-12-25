@@ -460,11 +460,24 @@ export async function POST(req: Request) {
         { status: error.status },
       );
     }
+    // Whatever broke says nothing about the order. One that is still open, or that cannot be looked up
+    // now, is asked for again under the same id; only one that was given back is said to be.
+    const order = await prisma.aiGenerationJob.findFirst({
+      where: { userId: user.id, idempotencyKey: input.idempotencyKey },
+      select: { status: true, chargeState: true },
+    }).catch(() => "unknown" as const);
+    const open = order === "unknown"
+      || (order !== null && order.status !== "failed" && order.chargeState !== "refunded");
     return NextResponse.json(
       {
         error: "generation_failed",
         retryable: true,
-        message: "สร้าง Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง",
+        ...(open ? { retrySameRequest: true } : {}),
+        message: open
+          ? "เตรียมภาพสำหรับวิดีโอยังไม่สำเร็จ กรุณาลองคำขอเดิมอีกครั้ง"
+          : order?.chargeState === "refunded"
+            ? "สร้าง Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง"
+            : "Hero AI Image ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง",
       },
       { status: 503 },
     );
