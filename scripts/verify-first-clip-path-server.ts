@@ -117,6 +117,46 @@ async function main() {
   const pinned = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.id } });
   assert.equal(pinned.brandProfileRevisionId, pin.revisionId);
 
+  // One tab, first clip. The page saves its draft, orders the clip (which pins the brand by itself),
+  // and later saves again. The person changed nothing anywhere else, so nothing may ask them to
+  // choose between two versions, and what they chose must still be there.
+  const { patchEditorProjectForUser } = await import("../src/lib/editor-project-patch");
+  const { pinProjectBrandRevision } = await import("../src/lib/brand-profile-library.server");
+  const save = async (projectId: string, draft: Record<string, unknown>, expected: number) => {
+    const response = await patchEditorProjectForUser(user.id, projectId, {
+      draft, draftRevision: expected + 1, expectedDraftRevision: expected,
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const pageDraft = {
+    script: "first clip", voiceEngine: "gemini", geminiVoiceName: "Kore", ttsSpeed: 1.1, pacing: "fast",
+    brollTransition: "fade", punchZoom: true,
+  };
+  const open = await createEditorProject(user.id, { title: "One tab" });
+  assert.equal(open.draftRevision, 0);
+  assert.equal((await save(open.id, pageDraft, 0)).status, 200, "the page saves its draft");
+  const ordered = await ensureFirstClipProjectSpine({ userId: user.id, projectId: open.id });
+  const afterOrder = await prisma.editorProject.findUniqueOrThrow({ where: { id: open.id } });
+  const nextSave = await save(open.id, { ...pageDraft, headlineHook: { enabled: true, text: "hook" } }, 1);
+  assert.equal(nextSave.status, 200,
+    `ordering the first clip made a second version of the project: ${nextSave.body.error}, server at ${nextSave.body.project?.draftRevision}`);
+  assert.deepEqual(JSON.parse(afterOrder.draftJson!), pageDraft, "ordering the clip changes no choice of the person");
+  assert.equal(afterOrder.brandProfileRevisionId, ordered.revisionId, "the brand is still pinned");
+  assert.ok(afterOrder.projectLookUpdatedAt, "with the look fields of a pin");
+
+  // A real second version is still asked about: another tab, and a brand the creator picks.
+  assert.equal((await save(open.id, { ...pageDraft, script: "tab two" }, 2)).status, 200);
+  const otherTab = await save(open.id, { ...pageDraft, script: "tab one" }, 2);
+  assert.equal(otherTab.status, 409, "a save over another tab's version is refused");
+  assert.equal(otherTab.body.project.draft.script, "tab two");
+  await pinProjectBrandRevision({
+    userId: user.id, projectId: open.id, profileId: starter.profile.id, revisionId: starter.revision.id, admission: null,
+  });
+  const picked = await prisma.editorProject.findUniqueOrThrow({ where: { id: open.id } });
+  assert.equal(picked.draftRevision, 4, "picking a brand is a new version of the project");
+  assert.equal(JSON.parse(picked.draftJson!).pacing, "normal", "and brings that brand's defaults");
+  assert.equal((await save(open.id, pageDraft, 3)).status, 409, "a page that did not hear of it is refused");
+
   const script = "วางสคริปต์คลิปแรกตรงนี้\nแล้วกดสร้างได้เลย";
   const preflight = await ensureFirstClipContentPreflight({
     userId: user.id,
