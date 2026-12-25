@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { detailEditorHref } from "@/components/clip/clip-href";
 import { editorHref } from "@/components/making/editor-href";
-import { useStudioLook } from "@/lib/use-studio-look";
+import { currentStudioLook, useStudioLook } from "@/lib/use-studio-look";
 import { trackEvent } from "@/lib/client-telemetry";
 import { fetchMe, type MeData } from "@/lib/use-me";
 import { isPaid, limitsForPlan } from "@/lib/plan-limits";
@@ -472,6 +472,8 @@ export function useBrandLibrary() {
   }
 
   useEffect(() => {
+    // The shared HTML of the server is the old look. A person on the new one gets their page right after: that one loads.
+    if (newLook !== (currentStudioLook() === "poster")) return;
     load().catch((error) => { setNotice({ tone: "error", text: error.message }); setLoading(false); });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- fetch on mount
 
@@ -666,7 +668,7 @@ export function useBrandLibrary() {
       })) as { asset?: { id?: unknown; displayName?: unknown } };
       const id = typeof value.asset?.id === "string" ? value.asset.id : "";
       const name = typeof value.asset?.displayName === "string" ? value.asset.displayName : file.name;
-      if (!id) throw new Error("อัปโหลดโลโก้ไม่สำเร็จ");
+      if (!id) throw new Error(newLook ? "ใส่โลโก้ไม่สำเร็จ ลองอีกครั้ง" : "อัปโหลดโลโก้ไม่สำเร็จ");
       setLibrary((current) => current ? {
         ...current,
         brandAssets: [
@@ -678,9 +680,9 @@ export function useBrandLibrary() {
         ...current,
         brandMark: { ...current.brandMark, assetId: id, enabled: true },
       }));
-      setNotice({ tone: "ok", text: "อัปโหลดโลโก้แล้ว และแสดงบนตัวอย่าง 9:16 ทันที" });
+      setNotice({ tone: "ok", text: newLook ? "ใส่โลโก้แล้ว ดูบนตัวอย่างได้เลย" : "อัปโหลดโลโก้แล้ว และแสดงบนตัวอย่าง 9:16 ทันที" });
     } catch (error) {
-      setNotice({ tone: "error", text: error instanceof Error ? error.message : "อัปโหลดโลโก้ไม่สำเร็จ" });
+      setNotice({ tone: "error", text: error instanceof Error ? error.message : newLook ? "ใส่โลโก้ไม่สำเร็จ ลองอีกครั้ง" : "อัปโหลดโลโก้ไม่สำเร็จ" });
     } finally {
       setBusy(null);
     }
