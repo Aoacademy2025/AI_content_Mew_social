@@ -31,12 +31,13 @@ const dashboardShellCss = `
 `;
 const bundle = await build({
   stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import HeroScriptPage from './src/app/(dashboard)/hero-script/page'; createRoot(document.getElementById('root')).render(<HeroScriptPage/>);`, resolveDir: root, loader: "tsx" },
-  bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic", define: { "process.env": "{}", "process.env.NODE_ENV": '"development"' },
+  bundle: true, write: false, outdir: "out", format: "iife", platform: "browser", jsx: "automatic", define: { "process.env": "{}", "process.env.NODE_ENV": '"development"' },
   plugins: [{ name: "fixture-stubs", setup(b) {
-    b.onResolve({ filter: /^(next\/navigation|next\/link|@\/lib\/use-me|@\/lib\/client-telemetry|@\/lib\/authenticated-fetch|sonner)$/ }, args => ({ path: args.path, namespace: "fixture" }));
+    b.onResolve({ filter: /^(next\/navigation|next\/font\/google|next\/link|@\/lib\/use-me|@\/lib\/client-telemetry|@\/lib\/authenticated-fetch|sonner)$/ }, args => ({ path: args.path, namespace: "fixture" }));
     b.onLoad({ filter: /.*/, namespace: "fixture" }, args => ({
       loader: "tsx", resolveDir: root,
       contents: args.path === "next/link" ? `export default function Link(p){return <a {...p}/>} `
+        : args.path === "next/font/google" ? `const face=()=>({variable:""}); export const Anuphan=face, Mitr=face, Kanit=face;`
         : args.path === "next/navigation" ? `export function useRouter(){return {push:(url)=>{window.__fixtureManageUrl=url;(window.__fixtureRoutes??=[]).push(url)}}}`
           : args.path === "@/lib/use-me" ? `export async function fetchMe(){return {id:'fixture-account',plan:'PRO'}}`
             : args.path === "@/lib/authenticated-fetch" ? `export const authenticatedFetch=fetch`
@@ -45,7 +46,7 @@ const bundle = await build({
     }));
   } }],
 });
-const js = bundle.outputFiles[0].text;
+const js = bundle.outputFiles.find((file) => file.path.endsWith(".js"))!.text;
 const lockedBundle = await build({
   stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {HeroScriptLockedPreview} from './src/app/(dashboard)/hero-script/_components/HeroScriptLockedPreview'; createRoot(document.getElementById('root')).render(<HeroScriptLockedPreview entitlementSource="fixture" isTrial={true}/>);`, resolveDir: root, loader: "tsx" },
   bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic", define: { "process.env": "{}", "process.env.NODE_ENV": '"development"' },

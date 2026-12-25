@@ -289,8 +289,8 @@ async function OldHome() {
                 <div className="panel" role="tabpanel" id="p-claude" aria-labelledby="t-claude">
                   <Steps items={[
                     ["คัดลอกลิงก์ด้านซ้าย", "ลิงก์เดียวใช้ได้ทุกบัญชี"],
-                    ["เปิด Claude ไปที่ Settings แล้วเลือก Connectors", "กด Add custom connector วางลิงก์ แล้วตั้งชื่อว่า HERO"],
-                    ["กด Connect แล้วล็อกอินบัญชี HERO", "ล็อกอินบนหน้าเว็บ HERO เท่านั้น จากนั้นพิมพ์สั่งทำคลิปได้เลย"],
+                    ["เปิดหน้า Connectors ของ Claude", "อยู่ที่ claude.ai/customize/connectors กด + Add แล้วเลือก Add custom connector"],
+                    ["วางลิงก์ กด Continue แล้วกด Add", "จากนั้นล็อกอินด้วยบัญชี HERO บนหน้าเว็บ HERO เท่านั้น แล้วพิมพ์สั่งทำคลิปได้เลย"],
                   ]} />
                   <p className="tested">ลูกค้าใช้งานจริงผ่าน Claude แล้ว</p>
                 </div>

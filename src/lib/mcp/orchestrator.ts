@@ -83,6 +83,7 @@ function scaleStoryPlanToDuration(
   return { bgVideos, storyOverlays: scaledOverlays, shotFaceZones };
 }
 import { validateExternalMediaExport, validateExternalWindowEdits } from "@/lib/external-media.server";
+import { UNKNOWN_WINDOW_FILE_MESSAGE, windowWithUnknownFile } from "@/lib/own-broll-files.server";
 import { authorExternalMediaPlan } from "@/lib/external-media";
 import { checkpointedBudgetCaller, holdVideoBudget } from "./video-budget-checkpoint";
 import { VideoBudgetHoldError } from "./video-budget-admission";
@@ -1954,6 +1955,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         return;
       }
       const editsRes = requestRes.windowEdits;
+      if (await windowWithUnknownFile(userId, src.id, editsRes) !== null) {
+        await failJob(jobId, { code: "invalid_window_media", message: UNKNOWN_WINDOW_FILE_MESSAGE });
+        return;
+      }
       const mergeRes = mergeWindowEdits(srcBgVideos, editsRes);
       if ("error" in mergeRes) { await failJob(jobId, mergeRes.error); return; }
 

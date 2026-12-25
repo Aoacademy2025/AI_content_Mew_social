@@ -71,6 +71,7 @@ const emitters = [
   "src/app/api/templates/[slug]/unlock/route.ts",
   "src/app/api/templates/[slug]/download/route.ts",
   "src/components/templates/TemplateDetails.tsx",
+  "src/components/templates/use-unlock.ts",
   "src/components/templates/TemplateGallery.tsx",
   "src/components/dashboard/template-starter-card.tsx",
 ].map(src).join("\n");

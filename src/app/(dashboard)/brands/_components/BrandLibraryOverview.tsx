@@ -119,6 +119,55 @@ function BrandCardThumbnail({
   );
 }
 
+/** The sentence a person gives an AI assistant to use this brand, on the clipboard. Both looks use it. */
+export function useMcpSnippet() {
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  async function copyMcpSnippet(profile: BrandProfile) {
+    const prompt = `สร้างคลิปแนวตั้งด้วย HERO AI MCP โดยใช้ Brand Kit "${profile.name}" (brandProfileId: "${profile.id}") ให้ดึงสไตล์ภาพ เสียง ซับไตเติล และโลโก้ของแบรนด์นี้ทั้งหมด`;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedId(profile.id);
+      window.setTimeout(() => {
+        setCopiedId((current) => (current === profile.id ? null : current));
+      }, 2200);
+    } catch {
+      // Fallback: silent no-op if clipboard unavailable in headless browser
+    }
+  }
+  return { copiedId, copyMcpSnippet };
+}
+
+/** What a brand is, as clips get it now. Both looks draw from it. */
+export function describeBrand(profile: BrandProfile, library: LibraryResponse) {
+  const payload = profile.revisions.find((item) => item.version === profile.activeRevisionNumber)?.payload
+    ?? profile.draft?.payload
+    ?? null;
+  const pack = library.stylePacks.find((item) => item.id === payload?.visual.stylePackId);
+  const format = VISUAL_FORMATS.find((item) => item.id === payload?.visual.primaryVisualFormatId);
+  const effectiveSource = payload ? resolveEffectiveBrollSource(payload.visual, payload.subtitle.config) : "stock";
+  const isMotion = effectiveSource === "motion";
+  const motionThemeId: MotionThemeId = isMotionThemeId(payload?.visual.motionThemeId)
+    ? payload!.visual.motionThemeId!
+    : isMotionThemeId(payload?.subtitle.config?.motionThemeId)
+      ? (payload!.subtitle.config!.motionThemeId as MotionThemeId)
+      : "apple-bento-glass";
+  const modeLabel = isMotion
+    ? `Motion · ${MOTION_THEME_META[motionThemeId].shortLabel}`
+    : pack?.thaiLabel ?? format?.label ?? "สไตล์ที่บันทึกไว้";
+  const palette = payload?.visual.palette ?? [];
+  const unavailable = profile.frozen || profile.legacyVisualFormat;
+  const voiceLabel = payload?.voice.provider === "gemini"
+    ? (GEMINI_VOICES.find((v) => v.id === payload.voice.voiceId)?.label ?? "Gemini AI")
+    : payload?.voice.provider === "omnivoice"
+      ? "Hero Voice"
+      : payload?.voice.provider === "elevenlabs"
+        ? "ElevenLabs"
+        : "เสียง AI";
+  const hasLogo = Boolean(payload?.brandMark.enabled && payload?.brandMark.assetId);
+  return { payload, isMotion, modeLabel, palette, unavailable, voiceLabel, hasLogo };
+}
+
 export function BrandLibraryOverview({
   library,
   busy,
@@ -137,20 +186,7 @@ export function BrandLibraryOverview({
   onArchive: (profile: BrandProfile) => void;
 }) {
   const [archiveId, setArchiveId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  async function copyMcpSnippet(profile: BrandProfile) {
-    const prompt = `สร้างคลิปแนวตั้งด้วย HERO AI MCP โดยใช้ Brand Kit "${profile.name}" (brandProfileId: "${profile.id}") ให้ดึงสไตล์ภาพ เสียง ซับไตเติล และโลโก้ของแบรนด์นี้ทั้งหมด`;
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setCopiedId(profile.id);
-      window.setTimeout(() => {
-        setCopiedId((current) => (current === profile.id ? null : current));
-      }, 2200);
-    } catch {
-      // Fallback: silent no-op if clipboard unavailable in headless browser
-    }
-  }
+  const { copiedId, copyMcpSnippet } = useMcpSnippet();
 
   return (
     <section className="min-w-0" aria-label="คลังแบรนด์">
@@ -182,31 +218,7 @@ export function BrandLibraryOverview({
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
         {library.profiles.map((profile) => {
-          const payload = profile.revisions.find((item) => item.version === profile.activeRevisionNumber)?.payload
-            ?? profile.draft?.payload
-            ?? null;
-          const pack = library.stylePacks.find((item) => item.id === payload?.visual.stylePackId);
-          const format = VISUAL_FORMATS.find((item) => item.id === payload?.visual.primaryVisualFormatId);
-          const effectiveSource = payload ? resolveEffectiveBrollSource(payload.visual, payload.subtitle.config) : "stock";
-          const isMotion = effectiveSource === "motion";
-          const motionThemeId: MotionThemeId = isMotionThemeId(payload?.visual.motionThemeId)
-            ? payload!.visual.motionThemeId!
-            : isMotionThemeId(payload?.subtitle.config?.motionThemeId)
-              ? (payload!.subtitle.config!.motionThemeId as MotionThemeId)
-              : "apple-bento-glass";
-          const modeLabel = isMotion
-            ? `Motion · ${MOTION_THEME_META[motionThemeId].shortLabel}`
-            : pack?.thaiLabel ?? format?.label ?? "สไตล์ที่บันทึกไว้";
-          const palette = payload?.visual.palette ?? [];
-          const unavailable = profile.frozen || profile.legacyVisualFormat;
-          const voiceLabel = payload?.voice.provider === "gemini"
-            ? (GEMINI_VOICES.find((v) => v.id === payload.voice.voiceId)?.label ?? "Gemini AI")
-            : payload?.voice.provider === "omnivoice"
-              ? "Hero Voice"
-              : payload?.voice.provider === "elevenlabs"
-                ? "ElevenLabs"
-                : "เสียง AI";
-          const hasLogo = Boolean(payload?.brandMark.enabled && payload?.brandMark.assetId);
+          const { payload, modeLabel, palette, unavailable, voiceLabel, hasLogo } = describeBrand(profile, library);
 
           return (
             <article

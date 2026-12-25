@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
-import { HeroScriptLockedPreview } from "./_components/HeroScriptLockedPreview";
+import { LockedSwitch } from "@/components/script/locked-switch";
 
 // Server-side rollout gate: internal and enabled cohorts get the product;
 // everyone else either gets the public locked preview or is redirected when
@@ -12,7 +12,7 @@ export default async function HeroScriptLayout({ children }: { children: React.R
   const access = await resolveHeroScriptAccess(user);
   if (!access.canUse) {
     if (access.canPreview) {
-      return <HeroScriptLockedPreview
+      return <LockedSwitch
         entitlementSource={access.entitlementSource}
         isTrial={Boolean(user.trialEndsAt && user.trialEndsAt > new Date())}
       />;

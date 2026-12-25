@@ -6,6 +6,40 @@ import { toast } from "sonner";
 import { fetchMe } from "@/lib/use-me";
 import { hasScheduledCancellation, type CancellationState } from "@/lib/subscription-cancellation";
 
+type SubState = CancellationState & { plan?: string };
+
+/** Stops the renewal, after one question. Both looks use it. */
+export function useCancelSubscription(onStopped?: (state: SubState | null) => void) {
+  const [state, setState] = useState<SubState | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetchMe().then(d => { if (d) setState(d as SubState); }).catch(() => {});
+  }, []);
+
+  async function cancel() {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/payments/cancel-subscription", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) { toast.error(data.error ?? "ทำรายการไม่สำเร็จ"); return; }
+      // Re-read so the notice with the end date and the undo button appears immediately.
+      const me = await fetchMe(true);
+      setState(me as SubState);
+      onStopped?.(me as SubState | null);
+      toast.success("ยกเลิกการต่ออายุแล้ว ใช้งานได้ถึงวันสิ้นรอบ");
+    } catch {
+      toast.error("เชื่อมต่อไม่ได้");
+    } finally {
+      setLoading(false);
+      setConfirming(false);
+    }
+  }
+
+  return { state, setState, confirming, setConfirming, loading, cancel };
+}
+
 /**
  * The only way to stop a subscription from inside the product (HERO-24).
  *
@@ -17,35 +51,11 @@ import { hasScheduledCancellation, type CancellationState } from "@/lib/subscrip
  * Confirms in place rather than through a native browser dialog, which blocks the page.
  */
 export function CancelSubscriptionLink() {
-  const [state, setState] = useState<(CancellationState & { plan?: string }) | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    fetchMe().then(d => { if (d) setState(d as CancellationState & { plan?: string }); }).catch(() => {});
-  }, []);
+  const { state, confirming, setConfirming, loading, cancel } = useCancelSubscription();
 
   // No subscription to stop, or one already stopping.
   if (!state?.hasStripeSubscription) return null;
   if (hasScheduledCancellation(state)) return null;
-
-  async function cancel() {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/payments/cancel-subscription", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) { toast.error(data.error ?? "ทำรายการไม่สำเร็จ"); return; }
-      // Re-read so the notice with the end date and the undo button appears immediately.
-      const me = await fetchMe(true);
-      setState(me as CancellationState & { plan?: string });
-      toast.success("ยกเลิกการต่ออายุแล้ว ใช้งานได้ถึงวันสิ้นรอบ");
-    } catch {
-      toast.error("เชื่อมต่อไม่ได้");
-    } finally {
-      setLoading(false);
-      setConfirming(false);
-    }
-  }
 
   if (!confirming) {
     return (

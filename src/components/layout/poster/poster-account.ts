@@ -1,4 +1,5 @@
 import type { MeData } from "@/lib/use-me";
+import { trialState } from "../trial-state";
 
 /** "เหลือ 12 นาที", or null when the account has no limit to show. */
 export function allowanceText(me: MeData | null): string | null {
@@ -11,7 +12,8 @@ export function allowanceText(me: MeData | null): string | null {
 }
 
 export function planText(me: MeData, now = Date.now()): string {
-  if (me.trialEndsAt && new Date(me.trialEndsAt).getTime() > now) return "ทดลองใช้ PRO";
+  const { daysLeft } = trialState(me, now);
+  if (daysLeft > 0) return `ทดลองใช้ PRO เหลือ ${daysLeft} วัน`;
   const plan = me.effectivePlan ?? me.plan;
   return plan === "BUSINESS" || plan === "PRO" ? `แพ็กเกจ ${plan}` : "แพ็กเกจฟรี";
 }

@@ -87,7 +87,7 @@ const confirmation = source("src/lib/payment-confirmation.ts");
 check(confirmation.includes("userId,") && confirmation.includes("periodDays: { gt: 0 }") && confirmation.includes('payment.status === "PAID"'),
   "confirmation requires the caller's PAID plan purchase and excludes credit packs");
 
-const settings = source("src/app/(dashboard)/settings/page.tsx");
+const settings = source("src/components/settings/classic-settings.tsx");
 check(settings.includes("/api/payments/confirmation?session_id=") && settings.includes('result.status === "PAID"'),
   "payment result UI waits for server confirmation before showing success");
 check(!settings.includes("สิทธิ์ทั้งหมดพร้อมใช้งานทันที"),

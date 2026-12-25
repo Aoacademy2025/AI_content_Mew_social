@@ -51,19 +51,8 @@ interface TopicStepProps {
   onRequestHooks: () => void;
 }
 
-export function TopicStep({
-  selectedProfileId,
-  stylePreset,
-  topic,
-  hasDraft,
-  quickGenerating,
-  hookPickerLoading,
-  actionsDisabled,
-  onTopicChange,
-  onStarterTopicPick,
-  onQuickGenerate,
-  onRequestHooks,
-}: TopicStepProps) {
+/** Ideas for a topic, asked for by hand, for both looks. */
+export function useTopicIdeas({ selectedProfileId, stylePreset }: { selectedProfileId: string | null; stylePreset: string | null }) {
   const [loadingIdeas, setLoadingIdeas] = useState(false);
   const [ideas, setIdeas] = useState<ScriptIdea[]>([]);
 
@@ -109,6 +98,23 @@ export function TopicStep({
     }
   }
 
+  return { loadingIdeas, ideas, handleGenerateIdeas };
+}
+
+export function TopicStep({
+  selectedProfileId,
+  stylePreset,
+  topic,
+  hasDraft,
+  quickGenerating,
+  hookPickerLoading,
+  actionsDisabled,
+  onTopicChange,
+  onStarterTopicPick,
+  onQuickGenerate,
+  onRequestHooks,
+}: TopicStepProps) {
+  const { loadingIdeas, ideas, handleGenerateIdeas } = useTopicIdeas({ selectedProfileId, stylePreset });
   const hasTopic = topic.trim().length > 0;
 
   return (

@@ -37,14 +37,17 @@ function SectionIntro({ title, blurb }: { title: string; blurb: string }) {
   );
 }
 
-export function ApiKeySettings() {
+/**
+ * The keys of the account: which ones are set, what the person typed, and every request about them.
+ * A key that is kept never comes back from the server; `apiKeys` holds only what was typed here. Both looks use it.
+ */
+export function useApiKeys() {
   const [loading, setLoading] = useState(false);
   const [apiKeys, setApiKeys] = useState<ApiKeys>({});
   const [saved, setSaved] = useState<KeyStatusMap>({});
   const [testingKey, setTestingKey] = useState<KeyType | null>(null);
   const [testResults, setTestResults] = useState<Record<KeyType, TestResult>>({ ...EMPTY_RESULTS });
   const [dirty, setDirty] = useState(false);
-  const [geminiGuideOpen, setGeminiGuideOpen] = useState(false);
   const [stockOpen, setStockOpen] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
   const [managed, setManaged] = useState(false);
@@ -52,6 +55,10 @@ export function ApiKeySettings() {
   const [speechModel, setSpeechModel] = useState<ElevenLabsSpeechModel>("v3");
   const [speechLoaded, setSpeechLoaded] = useState(false);
   const [speechSaving, setSpeechSaving] = useState(false);
+  // Told by the new look only.
+  const [statusLoaded, setStatusLoaded] = useState(false);
+  const [keysLoaded, setKeysLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     fetchApiKeys();
@@ -66,7 +73,8 @@ export function ApiKeySettings() {
         if (d?.managed) setManaged(true);
         if (d?.managedStock) { setManagedStock(true); setStockOpen(false); }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setStatusLoaded(true));
     fetch("/api/user/video-settings", { cache: "no-store" })
       .then(r => r.ok ? r.json() : null)
       .then(d => { if (d?.elevenlabsModel === "v4") setSpeechModel("v4"); })
@@ -90,7 +98,9 @@ export function ApiKeySettings() {
     try {
       const res = await fetch("/api/user/api-keys");
       if (res.ok) setSaved(await res.json() as KeyStatusMap);
-    } catch { /* silent */ }
+      setLoadFailed(!res.ok);
+    } catch { setLoadFailed(true); }
+    setKeysLoaded(true);
   }
 
   // "Set" = already saved on the server OR the user has typed a new value locally.
@@ -124,6 +134,17 @@ export function ApiKeySettings() {
     setDirty(true);
     const def = KEY_TIERS.find(k => k.apiKeysField === id);
     if (def) setTestResults(prev => ({ ...prev, [def.testKeyType as KeyType]: null }));
+  }
+
+  /**
+   * Nothing is typed for this key any more. Used by the new look only: an empty text would be sent, and the server reads
+   * that as "delete this key".
+   */
+  function forgetKey(id: keyof ApiKeys) {
+    const rest = { ...apiKeys };
+    delete rest[id];
+    setApiKeys(rest);
+    setDirty(Object.keys(rest).length > 0);
   }
 
   async function handleTestKey(keyType: KeyType) {
@@ -177,6 +198,21 @@ export function ApiKeySettings() {
     setDirty(false);
     setTestResults({ ...EMPTY_RESULTS });
   }
+
+  return {
+    loading, apiKeys, saved, testingKey, testResults, dirty, stockOpen, setStockOpen, isAdmin, managed, managedStock,
+    speechModel, speechLoaded, speechSaving, loaded: statusLoaded && keysLoaded, loadFailed,
+    fetchApiKeys, isSet, chooseSpeechModel, updateKey, forgetKey, handleTestKey, handleDelete, handleSave, handleDiscard,
+  };
+}
+
+export function ApiKeySettings() {
+  const {
+    loading, apiKeys, testingKey, testResults, dirty, stockOpen, setStockOpen, isAdmin, managed, managedStock,
+    speechModel, speechLoaded, speechSaving,
+    isSet, chooseSpeechModel, updateKey, handleTestKey, handleDelete, handleSave, handleDiscard,
+  } = useApiKeys();
+  const [geminiGuideOpen, setGeminiGuideOpen] = useState(false);
 
   // Gemini onboarding guide — collapsible, rendered right above the Gemini key field
   // (hidden entirely when managed, same as the field itself).

@@ -20,7 +20,7 @@ import { toast } from "sonner";
  * /pricing stops showing its button and monthly subscribers would otherwise be dead-ended
  * again. /api/payments/switch-annual enforces the same rule server-side.
  */
-export function SwitchToAnnualButton() {
+export function useSwitchToAnnual() {
   const [eligible, setEligible] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -43,8 +43,6 @@ export function SwitchToAnnualButton() {
     return () => { cancelled = true; };
   }, []);
 
-  if (!eligible) return null;
-
   async function switchToAnnual() {
     setLoading(true);
     try {
@@ -61,6 +59,13 @@ export function SwitchToAnnualButton() {
       setLoading(false);
     }
   }
+
+  return { eligible, loading, switchToAnnual };
+}
+
+export function SwitchToAnnualButton() {
+  const { eligible, loading, switchToAnnual } = useSwitchToAnnual();
+  if (!eligible) return null;
 
   return (
     <button

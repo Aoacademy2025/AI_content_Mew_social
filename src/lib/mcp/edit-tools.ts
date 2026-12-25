@@ -3507,6 +3507,14 @@ async function exportWithWindowEdits(user: User, root: McpChainRow, initial: Pen
     if (result.error === "invalid_edits") {
       return editToolFailure("invalid_input", result.message ?? GENERIC_ERROR_COPY, NEXT_WINDOWS);
     }
+    if (result.error === "invalid_window_media") {
+      const window = result.windowIndices?.[0];
+      return editToolFailure(
+        result.error,
+        `${result.message ?? GENERIC_ERROR_COPY} (windowIndex ${window})`,
+        `เปลี่ยนช่วง windowIndex ${window} ด้วย replace_broll_window หรือล้างการแก้ด้วย discard_edits แล้วเรียก export_video อีกครั้ง`,
+      );
+    }
     return editToolFailure(
       result.error,
       result.message ?? REFUSAL_COPY[result.error] ?? GENERIC_ERROR_COPY,

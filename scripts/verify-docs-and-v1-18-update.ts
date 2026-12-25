@@ -78,8 +78,11 @@ const proxy = read("src/proxy.ts");
 assert.ok(proxy.includes('"/docs(.*)"'), "src/proxy.ts must whitelist /docs(.*) in isPublicRoute");
 
 // 5. Updates page renders imageUrl and publish-v1.18.0-update.ts is dry-run guarded
-const updatesPage = read("src/app/(dashboard)/updates/page.tsx");
-assert.ok(updatesPage.includes("update.imageUrl"), "/updates page must render update.imageUrl when present");
+// Both looks of the page (the address itself only chooses between them).
+for (const file of ["classic-updates.tsx", "updates-page.tsx"]) {
+  const updatesPage = read(`src/components/updates/${file}`);
+  assert.ok(updatesPage.includes("update.imageUrl"), `/updates page must render update.imageUrl when present (${file})`);
+}
 
 const publishScript = read("scripts/publish-v1.18.0-update.ts");
 assert.ok(
