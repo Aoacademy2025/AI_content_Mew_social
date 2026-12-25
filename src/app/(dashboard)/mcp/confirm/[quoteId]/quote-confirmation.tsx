@@ -1,40 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import type { VideoQuoteView, QuoteSource } from "@/lib/mcp/video-quote";
+import type { VideoQuoteView } from "@/lib/mcp/video-quote";
 import type { PrepareVideoJobInput } from "@/lib/mcp/create-video-input";
 import type { QuoteExecution } from "@/lib/mcp/video-quote.server";
+import { QUOTE_SOURCES, useQuoteDecision } from "@/components/connect/quote-decision";
 import { Button } from "@/components/ui/button";
 
-const SOURCES: Record<QuoteSource, string> = { stock: "สต็อก", "hero-ai-image": "Hero AI Image", automix: "AutoMix · สต็อกผสมภาพ AI", external: "นำเข้าสื่อจากเครื่องมือของคุณ" };
 const STATES: Record<string, string> = { draft: "รอการยืนยันเพื่อเริ่มงาน", approved: "ยืนยันวงเงินแล้ว (พร้อมเริ่มงาน)", rejected: "ปฏิเสธแล้ว", expired: "ใบยืนยันหมดอายุ", consumed: "เริ่มสร้างวิดีโอแล้ว" };
 
 export function QuoteConfirmation({ quote: initial, input, execution }: { quote: VideoQuoteView; input: PrepareVideoJobInput; execution: QuoteExecution }) {
-  const [quote, setQuote] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const actionable = (quote.status === "draft" || quote.status === "approved");
-  async function decide(action: "approve" | "reject", startNow = false) {
-    setBusy(true); setError("");
-    try {
-      const response = await fetch(`/api/mcp-quotes/${encodeURIComponent(quote.quoteId)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "approve" && startNow ? { action, startNow: true } : { action }),
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        setError(`${result.message ?? "ยืนยันไม่สำเร็จ"} · ${result.next ?? "เปิดหน้านี้ใหม่"}`);
-        try {
-          const refreshed = await fetch(`/api/mcp-quotes/${encodeURIComponent(quote.quoteId)}`);
-          if (refreshed.ok) setQuote(await refreshed.json());
-        } catch { /* ignore refresh error */ }
-        return;
-      }
-      setQuote(result);
-    } catch { setError("เชื่อมต่อไม่สำเร็จ กรุณาเปิดหน้านี้ใหม่เพื่อตรวจสถานะก่อนลองอีกครั้ง"); }
-    finally { setBusy(false); }
-  }
+  const { quote, busy, error, actionable, decide } = useQuoteDecision(initial);
   const approveButtonLabel = busy
     ? "กำลังยืนยันและเริ่มสร้างวิดีโอ…"
     : quote.status === "approved"
@@ -48,7 +23,7 @@ export function QuoteConfirmation({ quote: initial, input, execution }: { quote:
     <p className="mt-3 text-sm leading-relaxed text-muted-foreground">เมื่อกดปุ่มยืนยันด้านล่าง ระบบจะเริ่มสร้างวิดีโอให้คุณทันทีโดยไม่ต้องกลับไปพิมพ์สั่งเริ่มงานซ้ำในแชท</p>
     <section aria-labelledby="work-title" className="mt-8 border-y border-border py-6">
       <h2 id="work-title" className="text-lg font-semibold">{input.title || "วิดีโอของคุณ"}</h2>
-      <p className="mt-2 text-sm text-muted-foreground">{SOURCES[quote.source]} · {quote.exactDuration ? "ความยาวจริง" : "ความยาวประมาณ"} {Math.ceil(quote.durationSeconds)} วินาที</p>
+      <p className="mt-2 text-sm text-muted-foreground">{QUOTE_SOURCES[quote.source]} · {quote.exactDuration ? "ความยาวจริง" : "ความยาวประมาณ"} {Math.ceil(quote.durationSeconds)} วินาที</p>
       {input.script && <details className="mt-4 text-sm"><summary className="cursor-pointer font-medium">ตรวจสคริปต์ที่อนุมัติ</summary><p className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap break-words leading-relaxed">{input.script}</p></details>}
       {execution.presenterImportId && <p className="mt-3 text-sm">ใช้คลิปพิธีกรที่คุณนำเข้าสำเร็จแล้ว · ใช้เสียงในคลิป</p>}
       <details className="mt-3 text-sm"><summary className="cursor-pointer font-medium">รายละเอียดเสียง พิธีกร และรูปแบบงาน</summary><dl className="mt-3 space-y-2 text-muted-foreground">
