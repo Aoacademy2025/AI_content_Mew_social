@@ -274,6 +274,8 @@ export function useLogoOverlayEditor(input: {
   projectSaveStatus: LogoProjectSaveStatus;
   onRetryProjectSave: () => void;
   surface?: LogoEditorSurface;
+  /** The file of a logo that was replaced or taken away is not cleaned up: one step back shows it again. */
+  keepReplacedFiles?: boolean;
 }) {
   const {
     projectId,
@@ -283,6 +285,7 @@ export function useLogoOverlayEditor(input: {
     projectSaveStatus,
     onRetryProjectSave,
     surface = "desktop",
+    keepReplacedFiles = false,
   } = input;
   const normalizedValue = useMemo(
     () => normalizeLogoOverlayConfig(value) ?? undefined,
@@ -536,7 +539,7 @@ export function useLogoOverlayEditor(input: {
       setAsset(parsed.asset);
       if (!ownsUpload()) return false;
       onChange(next);
-      if (previous && previous.assetId !== parsed.asset.id) {
+      if (previous && previous.assetId !== parsed.asset.id && !keepReplacedFiles) {
         if (!ownsUpload()) return false;
         scheduleLogoAssetCleanup(previous.assetId, { projectId: startingProjectId });
       }
@@ -566,7 +569,7 @@ export function useLogoOverlayEditor(input: {
         setSaving(false);
       }
     }
-  }, [eligible, normalizedValue, onChange, projectId, surface]);
+  }, [eligible, keepReplacedFiles, normalizedValue, onChange, projectId, surface]);
 
   const saveAsDefault = useCallback(async (): Promise<boolean> => {
     if (!eligible || !normalizedValue || !projectId) return false;
@@ -644,8 +647,8 @@ export function useLogoOverlayEditor(input: {
     onChange(undefined);
     setAsset(null);
     setMutationError(null);
-    scheduleLogoAssetCleanup(normalizedValue.assetId, { projectId });
-  }, [eligible, normalizedValue, onChange, projectId]);
+    if (!keepReplacedFiles) scheduleLogoAssetCleanup(normalizedValue.assetId, { projectId });
+  }, [eligible, keepReplacedFiles, normalizedValue, onChange, projectId]);
 
   const error = projectSaveStatus === "error"
     ? "ยังไม่ได้บันทึก"
