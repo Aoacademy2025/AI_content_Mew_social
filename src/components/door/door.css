@@ -87,7 +87,7 @@
 .dr .cl-otpCodeFieldInputs { gap: 8px; }
 .dr .cl-otpCodeFieldInput { flex: 0 1 max(44px, 52 * var(--u)); min-width: 0; width: max(44px, 52 * var(--u)); padding: 0; text-align: center; font-weight: 700; }
 .dr .cl-formButtonPrimary { position: relative; isolation: isolate; overflow: visible; width: auto; min-height: max(48px, 60 * var(--u)); margin: 0 0 0 6px; padding: 0 calc(12px + 14 * var(--u)); border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--pk-ink); text-shadow: none; font-family: inherit; font-size: var(--t2); font-weight: 700; line-height: 1.5; letter-spacing: normal; cursor: pointer; }
-.dr .cl-formButtonPrimary::before, .dr .cl-formButtonPrimary::after { content: ""; position: absolute; display: block; opacity: 1; border: 0; border-radius: 0; box-shadow: none; pointer-events: none; }
+.dr .cl-formButtonPrimary:is(*, :hover, :active)::before, .dr .cl-formButtonPrimary:is(*, :hover, :active)::after { content: ""; position: absolute; display: block; opacity: 1; border: 0; border-radius: 0; box-shadow: none; pointer-events: none; }
 .dr .cl-formButtonPrimary::before { inset: 0; z-index: -1; background: #fff; clip-path: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); }
 .dr .cl-formButtonPrimary::after { inset: -2px -2px -7px -6px; z-index: -2; background: var(--pk-ink); clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
 .dr .cl-formButtonPrimary:hover::before { background: var(--pk-paper-shade); }
