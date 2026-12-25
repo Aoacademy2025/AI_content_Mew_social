@@ -1,0 +1,61 @@
+/**
+ * The button of a plan on `/pricing`, for every account there can be: it never sells what checkout refuses, and never
+ * hides a way to pay that checkout allows. Run: npm run verify:pricing-page
+ */
+import assert from "node:assert/strict";
+import { isBuying, planAction, type PlanActionInput, type PlanKey, type PricingMe } from "../src/components/prices/plan-action";
+import { checkoutAllowed } from "../src/lib/plan-change";
+
+const DAY = 86_400_000;
+const later = new Date(Date.now() + 20 * DAY).toISOString();
+const input = (me: PricingMe, more: Partial<PlanActionInput> = {}): PlanActionInput => ({
+  known: true, me, onTrial: false, period: "annual", method: "promptpay", annualMethod: "promptpay",
+  foundingOffered: false, preserveTrialOnConvert: false, unpaidGrant: false, ...more,
+});
+const all = (given: PlanActionInput) => (["FREE", "PRO", "BUSINESS"] as const).map((plan) => planAction(plan, given));
+const card = { method: "card", annualMethod: "card" } as const;
+
+assert.deepEqual(all(input(null, { known: false })), ["loading", "loading", "loading"], "no button before the account answers");
+assert.deepEqual(all(input(null)), ["start", "buy_signed_out", "buy_signed_out"]);
+assert.deepEqual(all(input({ plan: "FREE" })), ["current", "buy", "buy"]);
+assert.deepEqual(all(input({ plan: "PRO", trialEndsAt: later }, { onTrial: true })), ["included", "buy_trial", "buy"], "a trial can be bought");
+const monthly: PricingMe = { plan: "PRO", subStatus: "active", billingPeriod: "monthly", hasStripeSubscription: true };
+assert.deepEqual(all(input(monthly, { period: "monthly", ...card })), ["cancel", "current", "manage"]);
+assert.deepEqual(all(input(monthly, card)), ["cancel", "manage", "manage"], "no second subscription without the campaign");
+assert.deepEqual(all(input(monthly, { ...card, foundingOffered: true })), ["cancel", "founding", "founding"]);
+assert.deepEqual(all(input(monthly, { foundingOffered: true })), ["cancel", "overlap", "overlap"], "a PromptPay year waits");
+const year: PricingMe = { plan: "PRO", subStatus: "active", billingPeriod: "annual", hasStripeSubscription: true };
+assert.deepEqual(all(input(year, { ...card, foundingOffered: true })), ["cancel", "current", "manage"]);
+const cash: PricingMe = { plan: "BUSINESS", planExpiresAt: later };
+assert.deepEqual(all(input(cash)), ["included", "included", "buy_renew"]);
+assert.deepEqual(all(input(cash, card)), ["included", "included", "wait"], "days that are paid are not lost to a card");
+assert.deepEqual(all(input(cash, { ...card, unpaidGrant: true })), ["included", "included", "buy_renew"]);
+assert.deepEqual(all(input({ plan: "PRO", subStatus: "past_due", billingPeriod: "monthly" }, card)), ["included", "buy_renew", "buy"]);
+
+// Every account against the server's own rule.
+let seen = 0;
+for (const plan of ["FREE", "PRO", "BUSINESS"] as const)
+for (const subStatus of [null, "active", "trialing", "past_due", "canceled"])
+for (const billingPeriod of [null, "monthly", "annual"] as const)
+for (const onTrial of plan === "PRO" ? [true, false] : [false])
+for (const planExpiresAt of [null, later])
+for (const hasStripeSubscription of [true, false])
+for (const paid of [true, false])
+for (const preserveTrialOnConvert of [true, false])
+for (const period of ["monthly", "annual"] as const)
+for (const method of ["card", "promptpay"] as const)
+for (const target of ["PRO", "BUSINESS"] as const) {
+  // A trial has no subscription and no paid days.
+  if (onTrial && (subStatus || planExpiresAt || hasStripeSubscription)) continue;
+  const me: PricingMe = { plan, subStatus, billingPeriod, planExpiresAt, hasStripeSubscription, trialEndsAt: onTrial ? later : null };
+  const action = planAction(target as PlanKey, input(me, { onTrial, period, method, annualMethod: method, preserveTrialOnConvert, unpaidGrant: !paid }));
+  const allowed = checkoutAllowed({
+    plan, subStatus, stripeSubscriptionId: hasStripeSubscription ? "present" : null,
+    trialEndsAt: onTrial ? new Date(later) : null, planExpiresAt: planExpiresAt ? new Date(planExpiresAt) : null,
+    hasQualifyingCashPayment: paid,
+  }, target, new Date(), { recurring: method === "card", preserveTrialOnConvert }).allowed;
+  assert.equal(isBuying(action), allowed, `${JSON.stringify(me)} ${target} ${period} ${method} paid=${paid}: ${action}`);
+  seen += 1;
+}
+assert.ok(seen > 1500, `${seen} accounts`);
+console.log(`verify-pricing-page-actions: OK (${seen} accounts)`);

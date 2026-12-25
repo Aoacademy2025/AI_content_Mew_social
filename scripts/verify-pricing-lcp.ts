@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const page = readFileSync("src/app/(dashboard)/pricing/page.tsx", "utf8");
-const client = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
+// What the page knows and does is in `usePricing`, shared by both looks.
+const client = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8")
+  + readFileSync("src/components/prices/use-pricing.ts", "utf8");
 
 assert.doesNotMatch(page, /^["']use client["']/m, "pricing page must be a Server Component");
 assert.match(page, /getPlanConfig\(/, "plan prices are resolved on the server");

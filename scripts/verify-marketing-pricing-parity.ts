@@ -32,7 +32,9 @@ for (const [tier, plan] of [["free", "FREE"], ["pro", "PRO"], ["business", "BUSI
 for (const [name, value] of Object.entries(PLAN_CONFIG_DEFAULTS)) {
   assert.doesNotMatch(value, /สูงสุด \d+ คลิป/u, `${name} names no clip cap`);
 }
-const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
+// What the page knows and does is in `usePricing`, shared by both looks.
+const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8")
+  + readFileSync("src/components/prices/use-pricing.ts", "utf8");
 assert.doesNotMatch(pricingClient, /นาที\/เดือน \(สูงสุด \d+ คลิป\)/u, "signed-in pricing names no clip cap beside the minutes");
 const saleDemo = readFileSync("src/components/marketing/sale-v3/editor-demo.tsx", "utf8");
 assert.ok(saleDemo.includes(`12/${minutesPerMonthForPlan("PRO")} นาที`), "the demo quota counts minutes like the app");

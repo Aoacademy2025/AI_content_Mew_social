@@ -110,7 +110,9 @@ assert.match(route, /sendDueRenewalReminders/, "the cron delegates to the tested
 assert.doesNotMatch(route, /plan:\s*\{\s*not:\s*"FREE"/, "the route no longer treats a paid-looking label as cash");
 
 const pricingPage = readFileSync("src/app/(dashboard)/pricing/page.tsx", "utf8");
-const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8");
+// What the page knows and does is in `usePricing`, shared by both looks.
+const pricingClient = readFileSync("src/app/(dashboard)/pricing/pricing-client.tsx", "utf8")
+  + readFileSync("src/components/prices/use-pricing.ts", "utf8");
 const emailSource = readFileSync("src/lib/send-email.ts", "utf8");
 assert.match(pricingPage, /preferredPeriod/, "the server validates and forwards the renewal period");
 assert.match(pricingClient, /preferredPeriod/, "the renewal link preselects the customer's billing period");
