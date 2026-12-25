@@ -12,10 +12,11 @@ import { CLIP_SIZES, PATIENCE_MS, everySize, land, openHarness, shoot, type Answ
 import { PRODUCTION, answersInTime, inView, overTheMenu, present, whole } from "./clip-edit-measures.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 import { SAMPLE_OFFERS } from "./fixtures/clip-session.ts";
+import type { PostPhaseEditor } from "../src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts";
 import { autoHeadlineHookDurationMs } from "../src/lib/headline-hook.ts";
 
 declare global {
-  interface Window { __go: (href: string) => void; __files: string[]; __said: Set<string> }
+  interface Window { __go: (href: string) => void; __files: string[]; __said: Set<string>; __editor: PostPhaseEditor }
 }
 
 const LINES = ["แมวขี้เกียจ นอนทั้งวัน", "หมาขยัน เฝ้าบ้าน", "กาแฟแก้วแรก ตอนเช้า", "ฝนตก รถติด", "กลับถึงบ้าน แล้วนอน", "พรุ่งนี้ เจอกันใหม่"];
@@ -28,6 +29,7 @@ const NO_WORDS = "ไม่มีคำพูด";
 
 const view = String.raw`
 import { usePathname } from "next/navigation";
+import { DetailedEditor } from "the-detailed-editor";
 import { ClipGate, EditorGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
@@ -47,7 +49,7 @@ new MutationObserver(() => document.querySelectorAll("[data-clip-page=edit] :is(
 
 const View = () => {
   const pathname = usePathname();
-  if (pathname === "/video-editor") return <EditorGate editor={<main data-clip-page="editor">the editor</main>} />;
+  if (pathname === "/video-editor") return <EditorGate editor={<main data-clip-page="editor">the editor</main>} detailed={<DetailedEditor />} />;
   const found = /^\/clip\/([^/]+)(\/edit)?$/.exec(pathname);
   if (!found || found[1] === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <ClipGate projectId={decodeURIComponent(found[1])} page={found[2] ? "edit" : "finished"} />;
@@ -55,6 +57,13 @@ const View = () => {
 const stubs = {
   // The faces of the subtitles are Google's and are fetched by the browser: no net in this check.
   "@/components/subtitle-fonts": "export const SubtitleFonts = () => null;",
+  // The editor of the old look, as `/video-editor` gives it to who comes from a clip's page.
+  "the-detailed-editor": `import { EditorV2Shell } from "./src/app/(dashboard)/video-editor/_v2/EditorV2Shell";
+export const DetailedEditor = () => <div data-clip-page="detailed"><EditorV2Shell savePictures /></div>;`,
+  "./fonts": `export const v2FontClass = "";`,
+  "./usePostPhaseEditor": `import * as real from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
+export * from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
+export const usePostPhaseEditor = (...given) => (window.__editor = real.usePostPhaseEditor(...given));`,
   // The page stands in the frame it has in the app: on the light ground, with its place in the menu marked.
   "@/lib/studio-look": `export * from "./src/lib/studio-look";`,
   // As in the harness, and it knows what stands behind the question mark.
@@ -72,7 +81,7 @@ export const useRouter = () => router;`,
 const opening = openHarness({ frame: true, view, stubs });
 /** For the check of the speed: React as a customer gets it, and nobody notes the words. Built now, before the server has its own folder. */
 const NOTED = view.slice(view.indexOf("// Every word that stood"), view.indexOf("const View ="));
-const quick = openHarness({ frame: true, view: view.replace(NOTED, ""), stubs: { ...stubs, ...PRODUCTION } });
+const quick = openHarness({ frame: true, view: view.replace(NOTED, ""), stubs: { ...stubs, ...PRODUCTION, "the-detailed-editor": "export const DetailedEditor = () => null;" } });
 const studio = await openStudio(Promise.all([opening, quick]));
 const harness = await opening;
 const { check } = harness;
@@ -116,7 +125,8 @@ async function visit(clip: StudioClip, { search = "", answer, within = harness, 
 /** What a person reads off the page. */
 const shown = (page: Page) => page.evaluate(() => ({
   name: document.querySelector<HTMLInputElement>(".ed-name input")!.value,
-  rows: [...document.querySelectorAll("[data-row]")].map((line) => line.querySelector("textarea")?.value ?? line.querySelector(".ed-tx")!.textContent ?? ""),
+  rows: [...document.querySelectorAll("[data-row]")].map((line) => line.querySelector("textarea")?.value
+    ?? [...line.querySelector(".ed-tx")!.childNodes].filter((part) => !(part as Element).matches?.(".ai-tag")).map((part) => part.textContent).join("").trim()),
   pictures: [...document.querySelectorAll("[data-row] .ed-pic")].map((place) => place.querySelector("video, img")?.getAttribute("src")?.replace(/#.*/, "") ?? null),
   tools: Object.fromEntries([...document.querySelectorAll<HTMLElement>("[data-tool]")].map((tool) => [tool.dataset.tool!, tool.querySelector("small")!.textContent ?? ""])),
 }));
@@ -172,13 +182,27 @@ async function type(page: Page, field: string, words: string) {
   await land(page);
 }
 const give = async (page: Page, field: string) => (await page.waitForSelector(field) as ElementHandle<HTMLInputElement>).uploadFile("public/logo.png");
+/** The one track of the listening list, at "ดังชัด". */
+const LOUD = ["/music/calm.mp3", 0.25];
+async function loudMusic(page: Page) {
+  await press(page, "[data-tool=music]");
+  await page.waitForSelector(".tl-music [aria-expanded]");
+  await press(page, ".tl-music [aria-expanded]");
+  await press(page, ".cr-sh-music label");
+  await choice(page, "loud");
+}
 /** "เปลี่ยนภาพ" of a row, with the pictures of the stock library in it. */
 async function pictures(page: Page, row: number) {
   await jump(page, row);
   await press(page, "[data-swap]");
   await page.waitForSelector(".pic-tile[aria-label^=stock]", { timeout });
 }
-const pictureOf = async (page: Page, row: number) => (await shown(page)).pictures[row];
+/** The picture of a row. It is there only near the window of the list, so the list is wound to it. */
+async function pictureOf(page: Page, row: number) {
+  await page.$eval(`[data-row="${row}"]`, (line) => line.scrollIntoView({ block: "center", behavior: "instant" }));
+  await until(page, (one) => document.querySelector(`[data-row="${one}"] .ed-pic`)!.childElementCount > 0, row);
+  return (await shown(page)).pictures[row];
+}
 /** Does something that brings another picture into the row, and waits for it. */
 async function another(page: Page, row: number, act: () => Promise<unknown>) {
   const before = await pictureOf(page, row);
@@ -267,6 +291,159 @@ check("what an AI agent changed waits: the editor's address leads to the edit pa
   await opened.close();
 });
 
+/** An AI agent changes the words of one row, the picture of another and the headline. */
+const changedByAnAgent = (clip: StudioClip) => {
+  const src = clip.stock("news");
+  return clip.agent((draft) => {
+    draft.captions = draft.captions.map((card, place) => place === 2 ? { ...card, text: "เอเจนต์แก้" } : card);
+    draft.windowEdits = [{ index: 3, src, keyword: "news", clipDuration: 7, replacementKind: "stock" }];
+    draft.headlineHook = { ...draft.headlineHook!, enabled: true, headline: "พาดหัวของเอเจนต์" };
+  });
+};
+const tagged = (page: Page) => page.$$eval("[data-row]", (rows) => rows.flatMap((row, index) => row.querySelector(".ai-tag") ? [index] : []));
+const strip = (page: Page) => page.$(".ai").then(Boolean);
+const goBack = async (page: Page) => { await press(page, ".ai-back"); await press(page, "dialog .pk-go"); };
+
+check("what an AI agent changed: said, marked, in the film and in the file", async () => {
+  const clip = await studio.clip(CLIP);
+  const before = await elsewhere(clip, shown);
+  await changedByAnAgent(clip);
+  const { page, close } = await visit(clip);
+  assert.equal(await page.$eval(".ai p", (words) => words.textContent), "AI แก้คลิปนี้ไว้ 2 ประโยค");
+  assert.deepEqual(await tagged(page), [1, 3]);
+  assert.match((await shown(page)).rows[1]!, /^เอเจนต์แก้/);
+  const agents = await pictureOf(page, 3);
+  assert.notEqual(agents, before.pictures[3]);
+  assert.match((await film(page)).words, /พาดหัวของเอเจนต์/);
+  // The person goes on from there, with a picture of their own: both are kept, and the agent's work stays marked.
+  await pictures(page, 0);
+  await another(page, 0, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  const all = async (of: Page) => ({ rows: (await shown(of)).rows, own: await pictureOf(of, 0), agents: await pictureOf(of, 3), tagged: await tagged(of) });
+  const wanted = await all(page);
+  assert.deepEqual([wanted.agents, wanted.tagged], [agents, [1, 3]]);
+  assert.deepEqual(await elsewhere(clip, all), wanted);
+  // A row the person changes is their own from then on.
+  await write(page, 1, "หมาหลับแล้ว");
+  await saved(page);
+  [wanted.rows, wanted.tagged] = [wanted.rows.with(1, "หมาหลับแล้ว"), [3]];
+  assert.deepEqual(await all(page), wanted);
+  assert.deepEqual(await elsewhere(clip, all), wanted);
+  await download(page);
+  await fileState(page, "started");
+  const told = await inTheFile(clip);
+  assert.deepEqual([told.rows, told.pictures[0], told.pictures[3], told.headline], [wanted.rows, wanted.own, wanted.agents, "พาดหัวของเอเจนต์"]);
+  // In the file it is the clip: nothing waits any more, and nothing looks different.
+  await until(page, () => document.querySelector(".ai") === null);
+  assert.deepEqual(await all(page), { ...wanted, tagged: [] });
+  await close();
+});
+
+for (const [name, byAnAgent] of [["what is changed here", false], ["what is changed here over an AI agent's work", true]] as const) {
+  check(`${name} is on the page of the clip too, and in the file that is made there`, async () => {
+    const clip = await studio.clip(CLIP);
+    if (byAnAgent) await changedByAnAgent(clip);
+    const { page, close } = await visit(clip);
+    let asked = 0;
+    page.on("dialog", (dialog) => { asked += 1; void dialog.accept(); });
+    await write(page, 4, "ถึงบ้านแล้ว");
+    await pictures(page, 0);
+    await another(page, 0, () => page.click("[aria-label='stock news']"));
+    await press(page, "[data-tool=headline]");
+    await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+    await press(page, "[data-tool=logo]");
+    await give(page, ".tl-file input");
+    await until(page, () => document.querySelector(".cl-layers img:not([data-staged-broll-preview])") !== null);
+    await choice(page, "top-left");
+    await loudMusic(page);
+    await saved(page);
+    const wanted = { ...await shown(page), film: await film(page) };
+    // Through the door, and once more at its own address: what the page knew of the clip is gone then.
+    for (const come of [() => goTo(page, `/clip/${clip.id}`), () => page.reload()]) {
+      await come();
+      await page.waitForSelector("[data-clip-page=finished][data-clip-state=ready] .cl-layers", { timeout });
+      await land(page);
+      const { words, picture, logo } = await film(page);
+      assert.ok(words.includes("อย่าเพิ่งเลื่อน"), `the headline over the film of the clip: ${words}`);
+      assert.deepEqual([picture, logo !== null], [wanted.film.picture, true]);
+    }
+    await press(page, "[data-file-state] .pk-go");
+    await fileState(page, "started");
+    const told = await inTheFile(clip);
+    assert.deepEqual([told.rows, told.pictures, told.headline, told.logo, told.music], [wanted.rows, wanted.pictures, "อย่าเพิ่งเลื่อน", "top-left", LOUD]);
+    assert.equal(asked, 0, "all of it is saved: the browser does not ask before the page is left");
+    await close();
+  });
+}
+
+check("back to before the AI: all of it, in a second browser too, and no step brings any of it back", async () => {
+  const clip = await studio.clip(CLIP);
+  const before = await elsewhere(clip, shown);
+  await changedByAnAgent(clip);
+  const { page, close } = await visit(clip);
+  await write(page, 4, "ถึงบ้านแล้ว");
+  await pictures(page, 2);
+  await another(page, 2, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  assert.equal(await canUndo(page), true);
+  await jump(page, 0);
+  await goBack(page);
+  await until(page, () => document.querySelector(".ai") === null);
+  await land(page);
+  assert.deepEqual([await shown(page), await tagged(page), await canUndo(page)], [before, [], false]);
+  await saved(page);
+  assert.deepEqual([await elsewhere(clip, shown), await clip.draft()], [before, null]);
+  await write(page, 4, "ถึงบ้านแล้ว");
+  await undoAll(page);
+  await saved(page);
+  assert.deepEqual([await shown(page), await elsewhere(clip, shown), await strip(page)], [before, before, false]);
+  await close();
+});
+
+check("back to before the AI, with a headline of one's own over the AI's: one's own stays, and no step brings the AI's back", async () => {
+  const clip = await studio.clip(CLIP);
+  await changedByAnAgent(clip);
+  const { page, close } = await visit(clip);
+  await press(page, "[data-tool=headline]");
+  await type(page, ".ed-panel textarea", "อย่าเพิ่งเลื่อน");
+  await saved(page);
+  await jump(page, 0);
+  await goBack(page);
+  await until(page, () => document.querySelector(".ai") === null);
+  await saved(page);
+  assert.equal(await undoAll(page), 0);
+  const own = async (of: Page) => assert.match((await film(of)).words, /อย่าเพิ่งเลื่อน/);
+  await own(page);
+  await elsewhere(clip, own);
+  await close();
+});
+
+check("back to before the AI, but the clip was changed elsewhere: said, the newest is loaded, and nothing is thrown away", async () => {
+  const clip = await studio.clip(CLIP);
+  const before = await elsewhere(clip, shown);
+  await changedByAnAgent(clip);
+  const { page, close } = await visit(clip, { netErrors: true });
+  const said = () => page.$$eval(".ed-notes p, .ed-tip, .ai-said", (all) => all.map((one) => one.textContent).join(" | "));
+  await clip.agent((draft) => { draft.captions = draft.captions.map((card, place) => place === 4 ? { ...card, text: "เอเจนต์แก้อีก" } : card); });
+  await goBack(page);
+  await until(page, () => document.querySelectorAll("[data-row] .ai-tag").length === 3);
+  await land(page);
+  assert.match((await shown(page)).rows[2]!, /^เอเจนต์แก้อีก/);
+  assert.match(await said(), /คลิปนี้ถูกแก้จากที่อื่น/);
+  assert.notEqual(await clip.draft(), null);
+  // Somebody else goes back first: nothing of the agent is left to say it, and the page still does.
+  const second = await visit(clip);
+  await goBack(second.page);
+  await until(second.page, () => document.querySelector(".ai") === null);
+  await second.close();
+  await goBack(page);
+  await until(page, () => document.querySelector(".ai") === null);
+  await land(page);
+  assert.match(await said(), /คลิปนี้ถูกแก้จากที่อื่น/);
+  assert.deepEqual([await shown(page), await canUndo(page)], [before, false]);
+  await close();
+});
+
 // ── Every kind of change ───────────────────────────────────────────────────
 
 check("words: in the clip at once, saved, in a second browser, and back", async () => {
@@ -317,12 +494,8 @@ check("look, headline, logo, music and name: in the clip at once, saved, in a se
   await choice(page, "top-left");
   assert.ok((await film(page)).logo! < right, "the logo goes to the other side");
 
-  await press(page, "[data-tool=music]");
   assert.equal(first.tools.music, "ไม่ใส่");
-  await page.waitForSelector(".tl-music [aria-expanded]");
-  await press(page, ".tl-music [aria-expanded]");
-  await press(page, ".cr-sh-music label");
-  await choice(page, "loud");
+  await loudMusic(page);
   assert.equal((await shown(page)).tools.music, "ดังชัด");
 
   await type(page, ".ed-name input", "แมวของฉัน");
@@ -397,7 +570,83 @@ check("pictures and joints: in the clip at once, saved, in a second browser, and
   await close();
 });
 
+check("the first picture of a row comes back, after another one is in the clip and in a second browser", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  const first = await pictureOf(page, 1);
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  const news = await pictureOf(page, 1);
+  await download(page);
+  await fileState(page, "started");
+  assert.deepEqual([(await inTheFile(clip)).pictures[1], (await clip.jobs("create")).length], [news, 2], "it is in the clip now");
+  const second = await visit(clip);
+  await pictures(second.page, 1);
+  await another(second.page, 1, () => second.page.click("[aria-label='ภาพเดิม']"));
+  assert.equal(await pictureOf(second.page, 1), first);
+  await saved(second.page);
+  assert.equal(await elsewhere(clip, (of) => pictureOf(of, 1)), first);
+  await undo(second.page);
+  assert.equal(await pictureOf(second.page, 1), news);
+  await saved(second.page);
+  assert.equal(await elsewhere(clip, (of) => pictureOf(of, 1)), news);
+  await second.close();
+  await close();
+});
+
+check("the detailed editor and back: a picture that is changed there is here, and one from here is there", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip);
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  const here = await pictureOf(page, 1);
+  await saved(page);
+  const there = clip.stock("coffee-comic");
+  await page.evaluate(() => { window.__editor = undefined!; });
+  await goTo(page, `/video-editor?projectId=${clip.id}&detail=1`);
+  await page.waitForSelector("[data-clip-page=detailed]", { timeout });
+  await until(page, (src) => window.__editor?.windowEdits.get(1)?.src === src, here);
+  await page.evaluate((src) => window.__editor.setWindowEdit(3, { src, kind: "stock", keyword: "coffee" }), there);
+  await until(page, () => window.__editor.windowEdits.size === 2 && !window.__editor.hasUnsavedSubtitleEdits);
+  await goTo(page, `/clip/${clip.id}/edit`);
+  await ready(page);
+  const both = async (of: Page) => [await pictureOf(of, 1), await pictureOf(of, 3), (await shown(of)).rows];
+  assert.deepEqual(await both(page), [here, there, ROWS]);
+  assert.deepEqual(await elsewhere(clip, both), [here, there, ROWS]);
+  await close();
+});
+
 // ── Nothing is lost ────────────────────────────────────────────────────────
+
+check("a picture that is picked without the net, and one just before the page is closed: there again, here and in a second browser", async () => {
+  const clip = await studio.clip(CLIP);
+  const { page, close } = await visit(clip, { netErrors: true });
+  const first = await shown(page);
+  await pictures(page, 1);
+  await another(page, 1, () => page.click("[aria-label='stock news']"));
+  await saved(page);
+  await page.setOfflineMode(true);
+  await until(page, () => document.querySelector(".ed-note") !== null);
+  await undo(page);
+  await until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "unsaved");
+  assert.equal(await pictureOf(page, 1), first.pictures[1]);
+  assert.notEqual(await elsewhere(clip, (of) => pictureOf(of, 1)), first.pictures[1]);
+  await page.setOfflineMode(false);
+  await saved(page);
+  assert.deepEqual(await elsewhere(clip, shown), first);
+  await pictures(page, 2);
+  await another(page, 2, () => page.click("[aria-label='stock news']"));
+  const picked = await pictureOf(page, 2);
+  const here = page.url();
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto(new URL("/app.css", here).href);
+  await page.goto(here);
+  await ready(page);
+  assert.equal(await pictureOf(page, 2), picked);
+  await saved(page);
+  assert.equal(await elsewhere(clip, (of) => pictureOf(of, 2)), picked);
+  await close();
+});
 
 check("without the net: said, kept, and saved by itself when it is back", async () => {
   const clip = await studio.clip(CLIP);
@@ -489,7 +738,7 @@ check("changed in a second browser meanwhile: said after the press, with the new
 async function inTheFile(clip: StudioClip) {
   const told = clip.burns().at(-1) as {
     keywordPopups: { text: string; start: number }[]; subtitleStylePreset: string; subtitleTextEffect: string; subtitleAccentColor: string;
-    headlineHook?: { enabled: boolean; headline: string }; logoOverlay?: { position: string };
+    headlineHook?: { enabled: boolean; headline: string }; logoOverlay?: { position: string }; audioMix?: { bgmFile?: string; bgmVolume?: number };
   };
   const windows = await clip.windowsInClip() as { src: string; start: number; end: number }[];
   return {
@@ -498,6 +747,7 @@ async function inTheFile(clip: StudioClip) {
     look: [told.subtitleStylePreset, told.subtitleTextEffect, told.subtitleAccentColor],
     headline: told.headlineHook?.enabled ? told.headlineHook.headline : null,
     logo: told.logoOverlay?.position ?? null,
+    music: told.audioMix?.bgmFile ? [told.audioMix.bgmFile, told.audioMix.bgmVolume] : null,
   };
 }
 
@@ -514,6 +764,7 @@ check("download with everything changed: the pictures go in first, and the file 
   await press(page, "[data-tool=logo]");
   await give(page, ".tl-file input");
   await until(page, () => document.querySelector(".cl-layers img") !== null);
+  await loudMusic(page);
   const wanted = await shown(page);
   clip.rest();
   await download(page);
@@ -525,7 +776,7 @@ check("download with everything changed: the pictures go in first, and the file 
   assert.deepEqual(await shown(page), wanted);
   assert.equal(clip.burns().length, 1);
   assert.deepEqual(await inTheFile(clip), {
-    rows: wanted.rows, pictures: wanted.pictures, look: ["stroke", "karaoke", "#FFA02E"], headline: "อย่าเพิ่งเลื่อน", logo: "top-right",
+    rows: wanted.rows, pictures: wanted.pictures, look: ["stroke", "karaoke", "#FFA02E"], headline: "อย่าเพิ่งเลื่อน", logo: "top-right", music: LOUD,
   });
   await close();
 });
