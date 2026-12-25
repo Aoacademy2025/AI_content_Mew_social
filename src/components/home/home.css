@@ -126,6 +126,12 @@
 /* the clip comes out of her story: it jumps from the mouth of the megaphone to its place */
 .hm-first .hm-sheet[data-p="0"]{animation-delay:.78s}
 .hm-pile{--bx:-65%;--by:59%}
+/* stops every clip of the page: on the corner of the pile, and on the corner of the wall */
+.hm-stop{position:absolute;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:var(--pk-ink);color:var(--pk-paper);box-shadow:0 0 0 3px var(--pk-paper);cursor:pointer;pointer-events:auto}
+.hm-stop svg{width:24px;height:24px}
+.hm-stop:hover{background:var(--pk-paper);color:var(--pk-ink);box-shadow:0 0 0 3px var(--pk-ink)}
+.hm-pile.hm-pile-stop{z-index:14;pointer-events:none}
+.hm-pile-stop .hm-stop{right:10px;top:10px}
 @keyframes hm-paste{
   from{transform:translate(var(--bx),var(--by)) rotate(-26deg) scale(0)}
 }
@@ -318,6 +324,8 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
 /* a row of whole clips. it moves on by one clip and rests, so no title is ever cut while you read. the dancer has the black column on the right */
 .hm-s2 .hm-wall{--n:3;position:absolute;left:0;width:calc(50% + calc(214*var(--u)));top:calc(282*var(--u));aspect-ratio:27/16;overflow:clip;touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
 .hm-s2 .hm-wall:active{cursor:grabbing}
+.hm-s2 .hm-wall-stop{position:absolute;left:14px;top:calc(282*var(--u) + 14px);z-index:5}
+.hm-wall-stop .hm-stop{position:static}
 /* a window that is wide and low shows more clips, so that all of them stay whole */
 @media (min-width:761px) and (min-aspect-ratio:9/5){.hm-s2 .hm-wall{--n:4;aspect-ratio:36/16}}
 @media (min-width:761px) and (min-aspect-ratio:5/2){.hm-s2 .hm-wall{--n:5;aspect-ratio:45/16}}
@@ -499,6 +507,7 @@ var(--strip) 100% calc(33*var(--u))/auto calc(252*var(--u)) repeat-x}
   .hm-s2 .hm-who{left:calc(22*var(--u));top:calc(290*var(--u));width:auto;line-height:1.45}
   .hm-s2 .hm-who .hm-in-w{display:block}
   .hm-s2 .hm-wall{--n:2;width:auto;right:0;top:calc(404*var(--u));aspect-ratio:18/16}
+  .hm-s2 .hm-wall-stop{top:calc(404*var(--u) + 12px)}
   .hm-more .hm-s2 .pk-go,.hm-more .hm-s4 .pk-go{display:inline-flex;left:calc(20*var(--u));width:calc(350*var(--u));min-height:64px;font-size:26px}
   .hm-more .hm-s2 .pk-go{top:calc(776*var(--u))}
   .hm-s2 .hm-dncr{left:auto;right:calc(17*var(--u));top:calc(112*var(--u));width:calc(150*var(--u))}

@@ -4,9 +4,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { preload } from "react-dom";
-import { Drawing, GoLink, Title, cx } from "./parts";
+import { Drawing, GoLink, StopClips, Title, cx } from "./parts";
 import { TRY } from "./home-words";
-import { play, useClipsMove, useMotion, useSeen, useWide } from "./use-home";
+import { play, useClipsMove, useMotion, useSeen, useStopped, useWide } from "./use-home";
 
 /** `top`, `light`: where the clip sits in the printed ground and how light it prints. `prop`: what jumps out of the picture. */
 const CLIPS = [
@@ -198,7 +198,8 @@ export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null>
   const go = useRef<HTMLAnchorElement>(null);
   const moves = useClipsMove();
   const motion = useMotion();
-  const seen = useSeen(stage);
+  const stopped = useStopped();
+  const seen = useSeen(stage) && !stopped;
   const [turn, setTurn] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [drawn, setDrawn] = useState(false);
@@ -226,7 +227,7 @@ export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null>
   const count = CLIPS.length;
   return (
     <section className={cx("hm-stage", turn === 0 && "hm-first")} ref={stage} aria-label="HERO AI Creator Studio">
-      <Print n={n} pile={pile} moves={moves} />
+      <Print n={n} pile={pile} moves={moves && !stopped} />
       <div className="hm-box">
         <header className="hm-top">
           {/* eslint-disable-next-line @next/next/no-img-element -- the drawn logo */}
@@ -244,6 +245,7 @@ export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null>
             return <Sheet key={file} file={file} place={(n - i + count) % count} next={loaded && moves && i === (n + 1) % count} moves={moves} seen={seen} />;
           })}
         </div>
+        <div className="hm-pile hm-pile-stop"><StopClips moves={moves} className="" /></div>
         <div className="hm-fig hm-auntie hm-star" aria-hidden="true"><div><div className="hm-tw">
           {/* eslint-disable-next-line @next/next/no-img-element -- a drawing */}
           <img src="/home/art/hole.svg" alt="" />

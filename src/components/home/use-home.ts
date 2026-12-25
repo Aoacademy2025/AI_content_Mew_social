@@ -26,6 +26,16 @@ export function useClipsMove(): boolean {
   return useMotion() && !saving;
 }
 
+// The visitor's own word on this page: one press stops every clip, whichever button was pressed.
+let stopped = false;
+const listeners = new Set<() => void>();
+const hear = (changed: () => void) => { listeners.add(changed); return () => { listeners.delete(changed); }; };
+export const useStopped = () => useSyncExternalStore(hear, () => stopped, () => false);
+export function setStopped(now: boolean) {
+  stopped = now;
+  listeners.forEach((changed) => changed());
+}
+
 /** Is it on the screen, or within `margin` of it? */
 export function useSeen(ref: RefObject<Element | null>, margin = "0px"): boolean {
   const [seen, setSeen] = useState(false);

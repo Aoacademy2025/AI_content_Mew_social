@@ -54,13 +54,16 @@ function Leg({ x, className }: { x: number; className: string }) {
 export function Sitter({ clip, label, shrug }: { clip: string; label?: string; shrug: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    video.current?.play().catch(() => {}); // a browser that refuses keeps the picture
+    const saving = (navigator as { connection?: { saveData?: boolean } }).connection?.saveData === true;
+    if (!video.current || saving || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    // The small file is enough for a phone, at a quarter of the weight.
+    video.current.src = `/create/${clip}/${matchMedia("(max-width: 760px)").matches ? "small" : "big"}.mp4`;
+    video.current.play().catch(() => {}); // a browser that refuses keeps the picture
   }, [clip]);
   return (
     <div className="dr-sit" data-shrug={shrug || undefined}>
       <div className="dr-clip">
-        <video key={clip} ref={video} poster={`/create/${clip}/small.jpg`} src={`/create/${clip}/big.mp4`} muted loop playsInline preload="none" {...(label ? { "aria-label": label } : { "aria-hidden": true })} tabIndex={-1} />
+        <video key={clip} ref={video} poster={`/create/${clip}/small.jpg`} muted loop playsInline preload="none" {...(label ? { "aria-label": label } : { "aria-hidden": true })} tabIndex={-1} />
       </div>
       <RestingArm className="dr-rest" />
       {shrug ? <RestingArm className="dr-rest dr-two" /> : <WavingArm />}

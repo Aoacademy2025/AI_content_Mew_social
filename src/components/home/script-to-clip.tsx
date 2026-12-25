@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Focu
 import { ROLL, ROLL_FLAT } from "./drawings";
 import { STORIES, spokenAt, wholeLength, type Card } from "./home-words";
 import { GoLink, HomeIcon, Inline, Title } from "./parts";
-import { play, useClipsMove, useOnce, useSeen } from "./use-home";
+import { play, useClipsMove, useOnce, useSeen, useStopped } from "./use-home";
 
 const RATE = .72;
 /** What stands there before anything moves. */
@@ -46,7 +46,9 @@ export function ScriptToClip() {
   // It lies right below the first screen: its film is not fetched before somebody winds down to it.
   const near = useSeen(section, "-80px");
   const seen = useSeen(section);
+  const stopped = useStopped();
   const moves = useClipsMove();
+  const rolls = moves && !stopped;
   const [touched, setTouched] = useState(false);
   const film = useOnce(near && (moves || touched));
 
@@ -92,8 +94,8 @@ export function ScriptToClip() {
   const say = useCallback((i: number) => {
     const { sentences } = live.current.story;
     seek(sentences[(i + sentences.length) % sentences.length].start + .02, i >= sentences.length);
-    if (moves && !held.current) play(video.current);
-  }, [seek, moves]);
+    if (rolls && !held.current) play(video.current);
+  }, [seek, rolls]);
 
   const choose = (i: number) => {
     setTouched(true);
@@ -112,7 +114,7 @@ export function ScriptToClip() {
   useEffect(() => {
     const node = video.current;
     if (!seen || !film || !node) return;
-    if (moves && !held.current) play(node);
+    if (rolls && !held.current) play(node);
     let frame = 0;
     const follow = () => {
       if (drag.current === null && node.readyState > 1 && !node.seeking) show(node.currentTime);
@@ -120,7 +122,7 @@ export function ScriptToClip() {
     };
     frame = requestAnimationFrame(follow);
     return () => { cancelAnimationFrame(frame); node.pause(); };
-  }, [seen, film, moves, chosen, show]);
+  }, [seen, film, rolls, chosen, show]);
   useEffect(() => () => clearTimeout(wrap.current), []);
 
   // Pull the paper: the picture follows, and it always stops on a whole sentence.
@@ -152,7 +154,7 @@ export function ScriptToClip() {
         drag.current = null;
         if (!moved) return;
         put(live.current.sentence);
-        if (moves) play(video.current);
+        if (rolls) play(video.current);
       }, moved ? 30 : 0);
     };
     window.addEventListener("pointermove", move);
@@ -163,7 +165,7 @@ export function ScriptToClip() {
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
     };
-  }, [put, seek, moves]);
+  }, [put, seek, rolls]);
 
   const press = (i: number) => {
     if (drag.current === "moved") return;
@@ -175,7 +177,7 @@ export function ScriptToClip() {
     if (held.current === on) return;
     held.current = on;
     if (on) video.current?.pause();
-    else if (moves && seen) play(video.current);
+    else if (rolls && seen) play(video.current);
   };
   /** The Tab key stops once, at the sentence that is in the clip; the arrows go to the others and take the focus along. */
   const keys = (event: KeyboardEvent<HTMLElement>) => {

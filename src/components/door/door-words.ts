@@ -9,10 +9,10 @@ export function chosenClip(search: string): string | null {
   return clip && CLIPS.includes(clip) ? clip : null;
 }
 
-/** The headline. "The clip you chose is waiting" is said only to someone who chose one. */
+/** The headline. "Make a clip like this one" is said only to someone who chose a clip. */
 export const DOOR_WORDS: Record<"login" | "register" | "chosen" | "failed", { text: string; k?: number }[]> = {
   login: [{ text: "เข้าสู่ระบบ", k: 1.3 }],
   register: [{ text: "ทำคลิปแรก" }, { text: "ฟรีได้เลย", k: 1.12 }],
-  chosen: [{ text: "คลิปที่คุณ" }, { text: "เลือกรออยู่", k: 1.06 }],
+  chosen: [{ text: "อยากได้แบบนี้" }, { text: "มาทำกันเลย", k: 1.12 }],
   failed: [{ text: "เข้าไม่สำเร็จ" }, { text: "ลองอีกครั้ง", k: 1.2 }],
 };

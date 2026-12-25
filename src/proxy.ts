@@ -13,7 +13,7 @@ const isPublicRoute = createRouteMatcher([
   "/pricing(.*)",
   "/founding", // the campaign page; 404 inside the page until STUDIO_NEW_HOME=on
   "/docs(.*)",
-  "/preview(.*)", // the new public pages before they are on; 404 when STUDIO_NEW_HOME is not set
+  "/preview/(.*)", // the new public pages before they are on; 404 when STUDIO_NEW_HOME is not set
   "/styles(.*)",
   ...(templateStoreEnabled ? ["/templates", "/templates/:slug", "/api/templates/:slug/preview"] : []),
   "/api/style-community(.*)",

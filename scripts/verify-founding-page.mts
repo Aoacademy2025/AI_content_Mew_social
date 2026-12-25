@@ -27,6 +27,7 @@ assert.match(preview, /robots: \{ index: false, follow: false \}/, "search engin
 for (const page of [publicPage, preview]) assert.match(page, /export const dynamic = "force-dynamic"/, "seats are read on every visit");
 const proxy = read("src/proxy.ts");
 assert.match(proxy.slice(proxy.indexOf("isPublicRoute"), proxy.indexOf("]);")), /^\s*"\/founding",/m, "nobody has to sign in for /founding");
+assert.match(proxy.slice(proxy.indexOf("isPublicRoute"), proxy.indexOf("]);")), /^\s*"\/preview\/\(\.\*\)",/m, "nobody has to sign in for a preview");
 console.log("ok  the switch");
 
 // ── The page ───────────────────────────────────────────────────────────────

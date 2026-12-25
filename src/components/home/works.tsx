@@ -2,8 +2,8 @@
 
 /** 2: a wall of clips that slides by, one whole clip at a time, so no title is ever cut while you read. */
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Clip, GoLink, Title } from "./parts";
-import { useMotion, useSeen } from "./use-home";
+import { Clip, GoLink, StopClips, Title } from "./parts";
+import { useClipsMove, useMotion, useSeen, useStopped } from "./use-home";
 
 const WORKS = ["ready", "nine", "boss", "globe", "songkran", "stamp", "fire-girl", "bowl"];
 const REST = 3200;
@@ -14,6 +14,8 @@ export function Works() {
   const wall = useRef<HTMLDivElement>(null);
   const seen = useSeen(wall);
   const motion = useMotion();
+  const slides = useClipsMove();
+  const stopped = useStopped();
   const at = useRef({ off: 0, aim: 0, pull: null as null | { x: number; from: number; time: number; speed: number }, reading: false });
 
   const place = () => {
@@ -33,13 +35,13 @@ export function Works() {
           now.off = !motion || Math.abs(now.aim - now.off) < .002 ? now.aim : now.off + (now.aim - now.off) * (1 - Math.exp(-step / 150));
           rest = 0;
           place();
-        } else if (motion && !now.reading && (rest += step) > REST) now.aim += 1;
+        } else if (slides && !stopped && !now.reading && (rest += step) > REST) now.aim += 1;
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [seen, motion]);
+  }, [seen, motion, slides, stopped]);
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const { pull, off } = at.current;
@@ -85,6 +87,7 @@ export function Works() {
           <div key={name} className="hm-col" style={{ transform: `translateX(${placeOf(i, 0) * 100}%)` } as CSSProperties}><Clip src={`/home/works/${name}.mp4`} /></div>
         ))}
       </div>
+      <div className="hm-wall-stop"><StopClips moves={slides} className="" /></div>
       <div className="hm-bx">
         <Title text="ผลงานจากทีมเรา" rows={["ผลงานจากทีมเรา"]} phone={["ผลงาน", "จาก", { text: "ทีมเรา", k: 1.06 }]} />
         <p className="hm-who">ทีมงาน HERO <span className="hm-in-w">ทำด้วยระบบจริง</span></p>

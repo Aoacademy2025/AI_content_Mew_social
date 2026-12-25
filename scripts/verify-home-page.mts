@@ -365,7 +365,36 @@ check("nothing moves for who wants stillness", async () => {
       .concat(document.getAnimations().filter((one) => one.playState === "running" && one.effect?.getComputedTiming().endTime === Infinity).map((one) => (one as CSSAnimation).animationName)));
     assert.deepEqual(moves, [], `at ${id}`);
   }
+  assert.equal(await page.$(".hm-stop"), null, "and there is nothing to stop");
   await close();
+});
+check("one press stops every clip of the page, and one press starts them again", async () => {
+  for (const size of [[1440, 900], [390, 844]] as const) {
+    const { page, close } = await open(size, "campaign", true);
+    const running = () => page.evaluate(() => [...document.querySelectorAll("video")].filter((film) => !film.paused).length);
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLVideoElement>(".hm-pile video")].some((film) => !film.paused));
+    await shoot(page, "stop");
+    await page.click(".hm-pile-stop button");
+    await page.waitForFunction(() => [...document.querySelectorAll("video")].every((film) => film.paused));
+    assert.equal(await page.$eval(".hm-pile-stop button", (node) => node.getAttribute("aria-label")), "ให้คลิปเคลื่อนไหวต่อ");
+    const shown = () => page.$eval(".hm-sheet[data-p='0'] img", (node) => (node as HTMLImageElement).src);
+    const before = await shown();
+    await new Promise((done) => setTimeout(done, 6800)); // longer than a clip stays on top
+    assert.deepEqual([await shown(), await running()], [before, 0], "the pile rests");
+    await sectionOf(page, "works");
+    await page.waitForFunction(() => document.querySelectorAll("#works video").length > 0);
+    const rest = await wall(page);
+    await new Promise((done) => setTimeout(done, 4000)); // longer than the wall rests between two clips
+    assert.deepEqual([await wall(page), await running()], [rest, 0], "the wall rests too");
+    await shoot(page, "stopped-wall");
+    await page.click(".hm-wall-stop button");
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLVideoElement>("#works video")].some((film) => !film.paused));
+    await page.waitForFunction((first) => {
+      const column = document.querySelector<HTMLElement>(".hm-col")!;
+      return Math.abs(new DOMMatrix(getComputedStyle(column).transform).m41 / column.offsetWidth - first) > .5;
+    }, {}, rest[0]);
+    await close();
+  }
 });
 check("only what is on the screen is fetched", async () => {
   const { page, close } = await open([390, 844], "campaign", true);

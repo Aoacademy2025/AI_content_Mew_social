@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { KitIcon, Lettering, type KitIconName } from "@/components/create/kit";
-import { play, useClipsMove, useMotion, useOnce, useSeen } from "./use-home";
+import { play, setStopped, useClipsMove, useMotion, useOnce, useSeen, useStopped } from "./use-home";
 
 export const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ");
 
@@ -48,6 +48,17 @@ export function PaperLink({ href, icon, children, className }: { href: string; i
 
 export const Icon = ({ name }: { name: KitIconName }) => <KitIcon name={name} />;
 
+/** Stops and starts all clips of the page. Not there for whom nothing moves by itself. */
+export function StopClips({ moves, className }: { moves: boolean; className: string }) {
+  const stopped = useStopped();
+  if (!moves) return null;
+  return (
+    <button type="button" className={cx("hm-stop", className)} aria-label={stopped ? "ให้คลิปเคลื่อนไหวต่อ" : "หยุดคลิปทั้งหน้า"} onClick={() => setStopped(!stopped)} onPointerDown={(event) => event.stopPropagation()}>
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={stopped ? "M7 4.500L19.500 12 7 19.500z" : "M6 5H10.200V19H6zM13.800 5H18V19H13.800z"} /></svg>
+    </button>
+  );
+}
+
 /** A clip: its picture is in the page, the film comes when it is near and moves only while it is seen. */
 export function Clip({ src, poster, label, from = 0, loop = true, rate = 1, film, className }: {
   src: string; poster?: string; label?: string;
@@ -61,7 +72,8 @@ export function Clip({ src, poster, label, from = 0, loop = true, rate = 1, film
   const video = film ?? own;
   const near = useSeen(box, "200px");
   const wanted = useOnce(useClipsMove() && near);
-  const moves = useClipsMove();
+  const stopped = useStopped();
+  const moves = useClipsMove() && !stopped;
   useEffect(() => {
     if (near && moves) play(video.current);
     else video.current?.pause();

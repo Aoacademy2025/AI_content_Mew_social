@@ -161,7 +161,7 @@ check("while the form is on its way, and when it does not come", async () => {
 check("the seats, the trial and the chosen clip are said only when they are so", async () => {
   const words = (page: Page) => page.$eval(".dr", (node) => node.textContent!);
   const { page, close } = await visit("register", {}, { search: "?clip=rainy-chat" });
-  assert.equal(await title(page), "คลิปที่คุณ เลือกรออยู่");
+  assert.equal(await title(page), "อยากได้แบบนี้ มาทำกันเลย");
   assert.match(await words(page), /เหลือ 37 จาก 100 ที่/);
   assert.match(await words(page), /7 วัน 15 นาที.*ไม่ต้องใช้บัตร/);
   await shoot(page, "door-chosen");
