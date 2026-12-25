@@ -9,9 +9,12 @@
  */
 
 import { externalWindowStates } from "@/lib/external-media";
-import { webPendingWindowEdits, refreshPendingWindowMedia } from "./pending-edit-view";
+import {
+  applyPicturesPatch, draftAdditions, draftPictures, mergePictures, picturesDiff, refreshPendingWindowMedia, savedPictures,
+  webPendingWindowEdits, NO_PICTURES, type DraftPictures, type PicturesPatch,
+} from "./pending-edit-view";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast as sonnerToast, type ExternalToast } from "sonner";
 import {
   DEFAULT_V2_SUB, FONTS_LIST, buildV2BurnConfig, resolveSmartDefaultV2Sub,
   mergeCaptionWithNext, splitCaption, regroupCaptions, enforceV2ExportCardLineBudget,
@@ -59,8 +62,10 @@ import {
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
-import type { SubmitExportInput, V2JobState } from "./useV2Job";
+import type { SubmitExportInput, SubmitResult, V2JobState } from "./useV2Job";
+import type { ClipExportCode, ClipExportResult, WebDraftOverlays } from "./clip-session-types";
 import type { ParsedVideoJobOutput } from "@/lib/mcp/video-job";
+import type { ProjectMediaState } from "@/lib/media-retention";
 import { clampTailHoldMs } from "@/lib/tail-hold";
 import { planEditorStatCards } from "@/lib/stat-cards";
 import { findActiveCaptionIdx } from "../_lib/find-active-caption";
@@ -120,7 +125,9 @@ import {
   subtitleDraftKey,
   writeSubtitleDraft,
   type StoredSubtitleDraft,
+  type SubtitleDraftScope,
   type SubtitleDraftState,
+  type UnsavedPictures,
 } from "./subtitle-draft-storage";
 import type { SubtitleSaveItem, SubtitleSaveQueue } from "./subtitle-save-queue";
 import {
@@ -164,6 +171,8 @@ export type WindowEdit = {
   fit?: BrollFit;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
+  /** `src` is the picture the clip was first made with. The draft takes it from the server's own record. */
+  original?: true;
 };
 
 export type PendingBrollIntent = "export" | "new-project";
@@ -171,6 +180,44 @@ export type PendingBrollIntent = "export" | "new-project";
 const SUBTITLE_CONFLICT_TEXT = 'ซับคลิปนี้ถูกแก้จากที่อื่น โหลดฉบับล่าสุดให้แล้ว ถ้าจะใช้ที่เพิ่งแก้ในหน้านี้ กด "กู้คืนการแก้ไข"';
 /** One toast at a time says what stops a save or an export. */
 const SUBTITLE_NOTICE = { id: "editor-subtitle-notice" };
+
+type Say = (text: string, options?: ExternalToast) => unknown;
+/** A clip page says everything on the page itself. */
+const NO_TOAST: Say & { error: Say; success: Say } = Object.assign(() => undefined, { error: () => undefined, success: () => undefined });
+
+/** What the editor of a clip page (`useClipSession({ forClip: true })`) works with beyond the old editor. */
+export type ClipEditing = {
+  /** Goes up when the clip was read again: everything on screen starts from `job` and `pendingEdit` anew. */
+  opening: number;
+  /** Reads the draft. `known: false`: it could not be read. */
+  readDraft: () => Promise<{ draft: WebPendingEdit | null; known: boolean }>;
+  /** The job that puts pictures in, as soon as its id is known. */
+  knowJob: (jobId: string) => void;
+  /** Pictures are in that "then make the file" stood beside. */
+  onPicturesIn: () => void;
+};
+
+type ClipRefusal = Extract<ClipExportResult, { ok: false }>;
+const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerApiErrorMessage(message, "") || null });
+/** Why the server did not take an order. Status 0: there was no answer, so the words are not the server's. */
+const refusalOf = (status: number, message: unknown): ClipRefusal => (
+  status === 0 ? refusal("offline") : refusal(status === 429 ? "too_many_jobs" : status === 403 ? "forbidden" : "failed", message)
+);
+
+/** What only an AI agent puts into a draft. */
+const agentPart = (draft: WebPendingEditDraft | null | undefined) => JSON.stringify(
+  draft && !draft.webOnly ? [draft.headlineHook ?? null, draft.backgroundMusic ?? null, draft.windowEdits ?? [], draft.brollTransition ?? null] : null,
+);
+
+const samePictures = (left: DraftPictures, right: DraftPictures) => (
+  !picturesDiff(left, right) && Boolean(left.overlays) === Boolean(right.overlays)
+);
+const windowsAlone = (windows: ReadonlyMap<number, WindowEdit>): DraftPictures => ({ windows, overlays: null });
+/** The later one last: it wins where both say something. */
+const joinPatches = (...patches: (PicturesPatch | null | undefined)[]): PicturesPatch | null => patches.reduce<PicturesPatch | null>(
+  (all, patch) => (all && patch ? { windows: [...all.windows, ...patch.windows], overlays: { ...all.overlays, ...patch.overlays } } : all ?? patch ?? null),
+  null,
+);
 
 type CaptionEditSnapshot = {
   captions: V2Caption[];
@@ -225,10 +272,10 @@ const ignoreLayerVisibilityChange = (_next: LayerVisibilityChange) => {
 };
 
 export type UsePostPhaseEditorOptions = {
-  onExportJob: (input: SubmitExportInput) => Promise<{ ok: boolean; message?: string; staleRevision?: boolean }>;
+  onExportJob: (input: SubmitExportInput) => Promise<Pick<SubmitResult, "ok" | "message" | "staleRevision" | "jobId" | "reused" | "status">>;
   /** Adopt the NEW job produced by a broll-rerender apply as the active job (jobId +
    *  localStorage resume key). Wired from useV2Job.adoptJob via PostPhase/PostPhaseMobile. */
-  onAdoptJob: (next: { id: string; projectId?: string | null; contentPreflightId?: string | null }) => void;
+  onAdoptJob: (next: { id: string; projectId?: string | null; contentPreflightId?: string | null; mediaState?: ProjectMediaState | null }) => void;
   onNewProject: () => void;
   projectId?: string | null;
   accountId?: string | null;
@@ -268,6 +315,13 @@ export type UsePostPhaseEditorOptions = {
   autoExportOnReady?: boolean;
   /** Disarms the opt-in auto-export flag once fired so "แก้ซับต่อ" never loops. */
   onAutoExportTriggered?: () => void;
+  /** Clip pages only: no toasts, no keys, and every order ends in a result. There from the first render, or never. */
+  clip?: ClipEditing;
+  /** Changed pictures, and over an agent's draft headline, logo and music, are saved like the subtitles: `subtitleSave`
+   *  sends them, and whatever is unsaved counts as an unsaved subtitle edit. There from the first render, or never. */
+  savePictures?: boolean;
+  /** With `savePictures`: `pendingEdit: null` means "could not be read", not "no draft". */
+  pendingEditUnread?: boolean;
 };
 
 function computeInitialSubtitleState(input: {
@@ -338,8 +392,8 @@ export function usePostPhaseEditor(
     projectId = job.projectId,
     accountId = null,
     narrativeSourceKind,
-    logoOverlay,
-    onLogoOverlayChange = ignoreLogoChange,
+    logoOverlay: projectLogo,
+    onLogoOverlayChange: onProjectLogoChange = ignoreLogoChange,
     layerVisibility,
     onLayerVisibilityChange = ignoreLayerVisibilityChange,
     headlineHook,
@@ -355,12 +409,21 @@ export function usePostPhaseEditor(
     initialTemplateId = null,
     onTemplateSelect,
     brollEditAvailable = false,
-    pendingEdit = null,
+    pendingEdit: loadedPendingEdit = null,
     onReloadPendingEdit = ignoreReloadPendingEdit,
     subtitleSave = null,
     autoExportOnReady = false,
     onAutoExportTriggered,
+    clip,
+    savePictures = false,
+    pendingEditUnread = false,
   } = options;
+  const toast = clip ? NO_TOAST : sonnerToast;
+  const opening = clip?.opening ?? 0;
+  // After every reading of the clip the draft counts as newly loaded, also when it is the same one.
+  const pendingEdit = useMemo(
+    () => (opening > 0 && loadedPendingEdit ? { ...loadedPendingEdit } : loadedPendingEdit), [loadedPendingEdit, opening],
+  );
   const preview = job.output?.preview ?? null;
   const editSnapshot = job.output?.editSnapshot;
   const previewTemplateId = (preview?.config as { templateId?: unknown } | undefined)?.templateId;
@@ -393,6 +456,39 @@ export function usePostPhaseEditor(
     initialSubtitleConfig,
     activeTemplateId: initialActiveTemplateId,
   }));
+  // T8: a draft-seeded headline wins ONCE, on first load — `headlineOverride` is local state
+  // (not re-derived from `pendingDraft` on every render) so a later user edit, which updates the
+  // `headlineHook` prop via `onHeadlineHookChange`, is never permanently shadowed by the agent's
+  // original value (`pendingDraft` itself never changes after mount).
+  const [headlineOverride, setHeadlineOverrideState] = useState<HeadlineHookConfig | undefined>(
+    () => pendingDraft?.headlineHook,
+  );
+  // EP5 U7 (HERO-71): change the background music after the render. Same seeding rule as the
+  // headline override: the agent's pending draft wins once (and on each new revision, below),
+  // after that the project draft prop. No change = the video's own audio, exported as today.
+  const [musicOverride, setMusicOverrideState] = useState<BackgroundMusicEdit | undefined>(
+    () => pendingDraft?.backgroundMusic,
+  );
+  /** With `savePictures`: the logo of an agent's draft (`null`: none). Undefined: the project's. */
+  const [logoOverride, setLogoOverride] = useState<LogoOverlayConfig | null | undefined>(
+    () => (savePictures ? draftPictures(pendingDraft).overlays?.logoOverlay : undefined),
+  );
+  const logoOverlay = logoOverride === undefined ? projectLogo : logoOverride ?? undefined;
+  /** What of the project's own headline, logo and music was changed here while no agent's draft was known. */
+  const ownToolsRef = useRef(new Set<keyof WebDraftOverlays>());
+  const touchTool = useCallback((name: keyof WebDraftOverlays) => {
+    if (!subtitleBaselineRef.current.pictures?.overlays) ownToolsRef.current.add(name);
+  }, []);
+  const changeLogo = useCallback((next: LogoOverlayConfig | undefined) => {
+    touchTool("logoOverlay");
+    setLogoOverride((current) => (current === undefined ? current : next ?? null));
+    onProjectLogoChange(next);
+  }, [onProjectLogoChange, touchTool]);
+  const onLogoOverlayChange = savePictures ? changeLogo : onProjectLogoChange;
+  const waitingIn = (draft: WebPendingEditDraft | null): Map<number, WindowEdit> => (
+    savePictures ? new Map(draftPictures(draft).windows) : webPendingWindowEdits(draft)
+  );
+  const [windowEdits, setWindowEditsState] = useState<Map<number, WindowEdit>>(() => waitingIn(pendingDraft));
   const [captions, setCaptions] = useState<V2Caption[]>(() => cloneCaptions(initialSubtitleState.captions));
   const [selected, setSelected] = useState(0);
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
@@ -406,6 +502,7 @@ export function usePostPhaseEditor(
     projectSaveStatus,
     onRetryProjectSave,
     surface,
+    keepReplacedFiles: clip !== undefined,
   });
   // ความยาวการ์ด (1 ประโยค / ≤4 / ≤3 / ≤2 / 1 คำ — semantics เดียวกับ v1) —
   // จัดกลุ่มจากชุดต้นฉบับเสมอ (เปลี่ยนแล้วล้างการแก้รายใบ)
@@ -423,12 +520,22 @@ export function usePostPhaseEditor(
   // HERO-116 (Phase A1): baseline tracks the last loaded/exported subtitle state so any local
   // change to captions, overrides, cfg, cardLen, or tailHoldMs arms beforeunload + localStorage
   // draft persistence, and survives reload, tab drop, B-roll apply, or "แก้ซับต่อ".
-  const [subtitleBaseline, setSubtitleBaseline] = useState<SubtitleDraftState>(() => cloneSubtitleDraftState(initialSubtitleState));
+  // With `savePictures` it is what the server has, pictures included.
+  const [subtitleBaseline, setSubtitleBaseline] = useState<SubtitleDraftState>(() => cloneSubtitleDraftState({
+    ...initialSubtitleState, ...(savePictures ? { pictures: draftPictures(pendingDraft) } : {}),
+  }));
   const subtitleBaselineRef = useRef<SubtitleDraftState>(subtitleBaseline);
   subtitleBaselineRef.current = subtitleBaseline;
+  const overAgentDraft = Boolean(subtitleBaseline.pictures?.overlays);
+  const pictures = useMemo<DraftPictures | null>(() => (savePictures ? {
+    windows: windowEdits,
+    overlays: overAgentDraft
+      ? { headlineHook: headlineOverride ?? null, logoOverlay: logoOverride ?? null, backgroundMusic: musicOverride ?? null }
+      : null,
+  } : null), [savePictures, windowEdits, overAgentDraft, headlineOverride, logoOverride, musicOverride]);
   const currentSubtitleState = useMemo<SubtitleDraftState>(
-    () => ({ captions, overrides, cfg, cardLen, tailHoldMs }),
-    [captions, overrides, cfg, cardLen, tailHoldMs],
+    () => ({ captions, overrides, cfg, cardLen, tailHoldMs, ...(pictures ? { pictures } : {}) }),
+    [captions, overrides, cfg, cardLen, tailHoldMs, pictures],
   );
   const currentSubtitleStateRef = useRef<SubtitleDraftState>(currentSubtitleState);
   currentSubtitleStateRef.current = currentSubtitleState;
@@ -459,6 +566,13 @@ export function usePostPhaseEditor(
   const pendingApplyRef = useRef<PendingBrollApply | null>(null);
   const currentApplyOwnerRef = useRef({ accountId, projectId, jobId: job.jobId });
   const previousApplyOwnerRef = useRef({ accountId, projectId });
+  // Clip pages: the run that puts pictures in, why it did not, and "then make the file".
+  const applyRunRef = useRef<Promise<ClipRefusal | null> | null>(null);
+  const applyRefusalRef = useRef<ClipRefusal | null>(null);
+  const thenMakeFileRef = useRef(false);
+  const [thenMakeFile, setThenMakeFileState] = useState(false);
+  /** Clip pages: the last export that went out from here, and the revision it carried. */
+  const ownExportRef = useRef<{ baseJobId: string; revision: number | undefined } | null>(null);
   useEffect(() => {
     currentApplyOwnerRef.current = { accountId, projectId, jobId: job.jobId };
   }, [accountId, projectId, job.jobId]);
@@ -479,13 +593,6 @@ export function usePostPhaseEditor(
     || effectiveFullText?.trim()
     || captions.map((caption) => caption.text).join(" ").trim()
   ), [captions, effectiveFullText, script]);
-  // T8: a draft-seeded headline wins ONCE, on first load — `headlineOverride` is local state
-  // (not re-derived from `pendingDraft` on every render) so a later user edit, which updates the
-  // `headlineHook` prop via `onHeadlineHookChange`, is never permanently shadowed by the agent's
-  // original value (`pendingDraft` itself never changes after mount).
-  const [headlineOverride, setHeadlineOverrideState] = useState<HeadlineHookConfig | undefined>(
-    () => pendingDraft?.headlineHook,
-  );
   const resolvedHeadlineHook = useMemo(
     () =>
       resolveInitialPostPhaseHeadlineHook({
@@ -532,16 +639,11 @@ export function usePostPhaseEditor(
       totalDurationMs,
       cfg.verticalPos,
     );
+    touchTool("headlineHook");
     setHeadlineOverrideState(next ?? undefined);
     onHeadlineHookChange(next ?? undefined);
   }
 
-  // EP5 U7 (HERO-71): change the background music after the render. Same seeding rule as the
-  // headline override: the agent's pending draft wins once (and on each new revision, below),
-  // after that the project draft prop. No change = the video's own audio, exported as today.
-  const [musicOverride, setMusicOverrideState] = useState<BackgroundMusicEdit | undefined>(
-    () => pendingDraft?.backgroundMusic,
-  );
   const changedMusic = musicOverride ?? backgroundMusic;
   const baseMusic = useMemo(() => baseBackgroundMusicEdit(preview?.config), [preview?.config]);
   // Same voice the burn re-mixes (backgroundMusicVoiceFile on the server): without one the music
@@ -591,11 +693,13 @@ export function usePostPhaseEditor(
       ducking: patch.ducking ?? (isNewTrack ? true : current.ducking),
     };
     if (next.track === null) next.ducking = false;
+    touchTool("backgroundMusic");
     setMusicOverrideState(next);
     onBackgroundMusicChange(next);
   }
 
   function resetBackgroundMusic() {
+    touchTool("backgroundMusic");
     setMusicOverrideState(undefined);
     // Step 2 goes back to the rendered music too, unless that path is not a library track.
     onBackgroundMusicChange(undefined, baseMusic.hasMusic && !baseMusic.edit.track ? undefined : baseMusic.edit);
@@ -615,6 +719,7 @@ export function usePostPhaseEditor(
     onApplyHeadline: setHeadlineHook,
     onApplyLogo: onLogoOverlayChange,
     canApplyLogo: canRunProjectOperation,
+    enabled: !clip,
   });
 
   function selectHeadlineSuggestion(suggestion: HeadlineHookSuggestion) {
@@ -674,7 +779,6 @@ export function usePostPhaseEditor(
   // configOverride แทนที่ preview.config หลัง apply สำเร็จ (เห็น bgVideos ใหม่บน timeline)
   // — captions/overrides/cfg เป็น state แยกอยู่แล้ว (init ครั้งเดียวจาก preview เดิม) จึงไม่ถูก
   // เขียนทับตอน config เปลี่ยน (ตามสเปค: ต้องรอด "ไม่แตะ" ของแก้ซับ).
-  const [windowEdits, setWindowEditsState] = useState<Map<number, WindowEdit>>(() => webPendingWindowEdits(pendingDraft));
   const windowUndoRef = useRef<Map<number, WindowEdit>[]>([]);
   const windowRedoRef = useRef<Map<number, WindowEdit>[]>([]);
   const [windowHistory, setWindowHistory] = useState({ undo: 0, redo: 0 });
@@ -742,6 +846,10 @@ export function usePostPhaseEditor(
   const [cutawayPersonRangesOverride, setCutawayPersonRangesOverride] = useState<
     { start: number; end: number }[] | null
   >(null);
+  /** Clip pages: "แบบของคลิปนี้", the look before anybody changed it. */
+  const madeLook = useMemo(() => (clip ? computeInitialSubtitleState({
+    pendingDraft: null, editSnapshot: undefined, preview, initialSubtitleConfig, activeTemplateId: initialActiveTemplateId,
+  }).cfg : cfg), [cfg, clip, initialActiveTemplateId, initialSubtitleConfig, preview]);
   const cutawayPersonRanges = cutawayPersonRangesOverride ?? preview?.cutawayPersonRanges ?? null;
   // Legacy upload-cutaway previews (created before `cutawayPersonRanges` was persisted) replay
   // the original creation formula instead of guessing the alternation from `sourceIndex` — the
@@ -769,16 +877,58 @@ export function usePostPhaseEditor(
     }
   }
 
+  function wordsAreUnsaved(): boolean {
+    return savePictures
+      ? !subtitleDraftEquals(currentSubtitleStateRef.current, subtitleBaselineRef.current)
+      : hasUnsavedSubtitleEditsRef.current;
+  }
+
+  /** What this browser has to keep: the words on screen, and the pictures the server does not have. Null: nothing. */
+  function browserCopy(): (Omit<SubtitleDraftState, "pictures"> & UnsavedPictures) | null {
+    if (!savePictures) return hasUnsavedSubtitleEditsRef.current ? currentSubtitleStateRef.current : null;
+    const { pictures: held = NO_PICTURES, ...words } = currentSubtitleStateRef.current;
+    const patch = picturesDiff(subtitleBaselineRef.current.pictures ?? NO_PICTURES, held);
+    // While pictures are being put in, the journal keeps them.
+    const windows = pendingApplyRef.current ? [] : patch?.windows ?? [];
+    const overlays = patch?.overlays ?? {};
+    const pictures = windows.length > 0 || Object.keys(overlays).length > 0;
+    const onlyPictures = !wordsAreUnsaved();
+    if (onlyPictures && !pictures) return null;
+    return { ...words, ...(pictures ? { unsavedPictures: { windows, overlays } } : {}), ...(onlyPictures ? { onlyPictures } : {}) };
+  }
+
+  function writeBrowserCopy(scope: SubtitleDraftScope) {
+    const copy = browserCopy();
+    if (copy) writeSubtitleDraft(safeSubtitleDraftStorage(), scope, copy);
+    else if (savePictures && hasEditedSubtitlesInSessionRef.current) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
+  }
+
   function flushSubtitleDraftNow(overrideJobId?: string | null) {
     cancelSubtitleDraftWrite();
-    if (!hasUnsavedSubtitleEditsRef.current || restorableSubtitleDraftRef.current) return;
+    if (restorableSubtitleDraftRef.current) return;
     const owner = currentApplyOwnerRef.current;
     const targetJobId = overrideJobId ?? activeDraftJobIdRef.current ?? owner.jobId;
-    writeSubtitleDraft(
-      safeSubtitleDraftStorage(),
-      { accountId: owner.accountId, projectId: owner.projectId, jobId: targetJobId },
-      currentSubtitleStateRef.current,
-    );
+    writeBrowserCopy({ accountId: owner.accountId, projectId: owner.projectId, jobId: targetJobId });
+  }
+
+  /** `pictures`, with the project's own headline, logo and music where no agent's draft holds them. */
+  function withTools(pictures: DraftPictures = NO_PICTURES): DraftPictures {
+    return {
+      ...pictures,
+      overlays: pictures.overlays
+        ?? { headlineHook: headlineHook ?? null, logoOverlay: projectLogo ?? null, backgroundMusic: backgroundMusic ?? null },
+    };
+  }
+
+  /** Whether a kept copy says something that is in none of `states`. */
+  function isWorthOffering(copy: StoredSubtitleDraft, ...states: SubtitleDraftState[]): boolean {
+    const { unsavedPictures } = copy;
+    return states.every((state) => {
+      if (!copy.onlyPictures && !subtitleDraftEquals(copy, state)) return true;
+      if (!savePictures || !unsavedPictures) return false;
+      const there = withTools(state.pictures);
+      return picturesDiff(there, applyPicturesPatch(there, unsavedPictures)) !== null;
+    });
   }
 
   function clearStoredSubtitleDraft(jobIds: Array<string | null | undefined>) {
@@ -798,6 +948,98 @@ export function usePostPhaseEditor(
     }
   }
 
+  /** Changes the waiting pictures and what the server has of them: on screen, and at once for the effects that follow. */
+  function holdPictures(held: DraftPictures, onServer: DraftPictures) {
+    const { pictures: before = NO_PICTURES } = currentSubtitleStateRef.current;
+    const changed = picturesDiff(before, held);
+    if (changed?.windows.length) setWindowEditsState(new Map(held.windows));
+    const tools = held.overlays && before.overlays ? changed?.overlays ?? {}
+      : held.overlays ?? (before.overlays ? { headlineHook: null, logoOverlay: undefined, backgroundMusic: null } : {});
+    if ("headlineHook" in tools) setHeadlineOverrideState(tools.headlineHook ?? undefined);
+    if ("logoOverlay" in tools) setLogoOverride(tools.logoOverlay);
+    if ("backgroundMusic" in tools) setMusicOverrideState(tools.backgroundMusic ?? undefined);
+    currentSubtitleStateRef.current = { ...currentSubtitleStateRef.current, pictures: held };
+    if (!samePictures(subtitleBaselineRef.current.pictures ?? NO_PICTURES, onServer)) {
+      subtitleBaselineRef.current = { ...subtitleBaselineRef.current, pictures: onServer };
+      setSubtitleBaseline(subtitleBaselineRef.current);
+    }
+    hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, subtitleBaselineRef.current);
+  }
+
+  /** The windows still follow one another: what touched still touches, and nothing overlaps. */
+  function picturesFit({ windows }: DraftPictures): boolean {
+    const spans = baseBrollTimelineSpans.map(({ index, startMs, endMs }) => {
+      const { startSec, endSec } = windows.get(index) ?? {};
+      return { startMs, endMs, from: startSec === undefined ? startMs : startSec * 1_000, to: endSec === undefined ? endMs : endSec * 1_000 };
+    }).sort((left, right) => left.startMs - right.startMs);
+    return spans.every(({ endMs, from, to }, at) => {
+      const next = spans[at + 1];
+      if (to <= from) return false;
+      if (!next) return true;
+      const gap = next.from - to;
+      return Math.abs(next.startMs - endMs) <= BROLL_TIMELINE_TOLERANCE_MS
+        ? Math.abs(gap) <= BROLL_TIMELINE_TOLERANCE_MS : gap >= -BROLL_TIMELINE_TOLERANCE_MS;
+    });
+  }
+
+  /**
+   * This draft (or none) is on the server now. What only one side changed stays; what both changed is the
+   * server's, and what that takes from the person comes back. `mineWins`: nobody else has written since.
+   */
+  function takePictures(draft: WebPendingEditDraft | null, mineWins = false): PicturesPatch | null {
+    const theirs = draftPictures(draft);
+    const { pictures: before = NO_PICTURES } = subtitleBaselineRef.current;
+    let base = before;
+    let mine = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
+    const lostTools: WebDraftOverlays = {};
+    if (theirs.overlays && !base.overlays) {
+      // An agent's draft has begun, with the headline, logo and music the project had then. What the person has
+      // changed of the project since is theirs to keep, unless the agent changed the same.
+      const kept: WebDraftOverlays = {};
+      const { overlays: own } = withTools();
+      for (const name of ownToolsRef.current) {
+        const agents = name === "headlineHook" ? "headline" as const : name === "backgroundMusic" ? "music" as const : null;
+        Object.assign(agents && draft?.agentChanges?.other.includes(agents) ? lostTools : kept, { [name]: own?.[name] ?? null });
+      }
+      ownToolsRef.current.clear();
+      base = { ...base, overlays: theirs.overlays };
+      mine = { ...mine, overlays: { ...theirs.overlays, ...kept } };
+    }
+    const { merged, lost } = mergePictures(base, mine, theirs, { mineWins, fits: picturesFit });
+    if (picturesDiff(windowsAlone(before.windows), windowsAlone(theirs.windows))) {
+      // A step back would take away what has just arrived.
+      windowUndoRef.current = [];
+      windowRedoRef.current = [];
+      setWindowHistory({ undo: 0, redo: 0 });
+    }
+    holdPictures(merged, theirs);
+    const gone = { windows: [], overlays: lostTools };
+    return joinPatches(lost, picturesDiff(theirs, applyPicturesPatch(theirs, gone)));
+  }
+
+  const copyOf = (state: SubtitleDraftState, kept: UnsavedPictures): StoredSubtitleDraft => {
+    const { pictures: _pictures, ...words } = cloneSubtitleDraftState(state);
+    return { ...words, ...kept, version: SUBTITLE_DRAFT_VERSION, jobId: activeDraftJobIdRef.current ?? job.jobId ?? "", savedAt: Date.now() };
+  };
+
+  /** Shows the banner with this copy, and keeps it in the browser: the creator is told why. */
+  function offerCopy(copy: StoredSubtitleDraft) {
+    cancelSubtitleDraftWrite();
+    // Without room in the browser's storage the banner still holds it while this page is open.
+    writeSubtitleDraft(safeSubtitleDraftStorage(), {
+      accountId: currentApplyOwnerRef.current.accountId, projectId: currentApplyOwnerRef.current.projectId, jobId: copy.jobId,
+    }, copy);
+    restorableSubtitleDraftRef.current = copy;
+    setRestorableSubtitleDraft(copy);
+    toast(SUBTITLE_CONFLICT_TEXT, SUBTITLE_NOTICE);
+  }
+
+  /** The person's pictures that had to give way, beside what the banner offers already. */
+  const withLost = (copy: StoredSubtitleDraft | null, lost: PicturesPatch): StoredSubtitleDraft => ({
+    ...(copy ?? copyOf(subtitleBaselineRef.current, { onlyPictures: true })),
+    unsavedPictures: joinPatches(copy?.unsavedPictures, lost) ?? lost,
+  });
+
   /** What is on screen, on top of the draft revision this page knows. */
   function subtitleSaveItem(): SubtitleSaveItem | null {
     const baseJobId = activeDraftJobIdRef.current;
@@ -808,15 +1050,23 @@ export function usePostPhaseEditor(
       expectedRevision: pendingRevisionRef.current ?? null,
       state,
       originalCaptions: originalCapsRef.current,
-      onSaved: ({ revision }) => {
+      ...(savePictures ? {
+        additions: () => draftAdditions(subtitleBaselineRef.current.pictures ?? NO_PICTURES, state.pictures ?? NO_PICTURES),
+      } : {}),
+      onSaved: ({ revision, webOnly }, sent) => {
+        const saved = savePictures ? {
+          ...state, pictures: savedPictures(subtitleBaselineRef.current.pictures ?? NO_PICTURES, state.pictures ?? NO_PICTURES, sent, webOnly),
+        } : state;
+        // The next request is measured against it, also when this page has closed.
+        if (savePictures) subtitleBaselineRef.current = saved;
         if (!mountedRef.current) return;
         saveConflictRef.current = "none";
         forceApplyNextPendingEditRef.current = false;
         pendingRevisionRef.current = revision;
         appliedPendingRevisionRef.current = revision;
-        subtitleBaselineRef.current = state;
-        hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, state);
-        setSubtitleBaseline(state);
+        subtitleBaselineRef.current = saved;
+        hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, saved);
+        setSubtitleBaseline(saved);
       },
       onConflict: (error) => {
         if (!mountedRef.current) return false;
@@ -841,7 +1091,7 @@ export function usePostPhaseEditor(
    *  typed here in the restore banner. */
   async function loadNewerSubtitles() {
     if (saveConflictRef.current !== "open") return;
-    if (hasUnsavedSubtitleEditsRef.current && restorableSubtitleDraftRef.current) {
+    if (wordsAreUnsaved() && restorableSubtitleDraftRef.current) {
       // The banner still offers an older version and can hold only one. Nothing is replaced on
       // screen until the creator has answered it.
       toast.error(SUBTITLE_DRAFT_RESTORE_COPY.title, SUBTITLE_NOTICE);
@@ -864,12 +1114,13 @@ export function usePostPhaseEditor(
   }
 
   /** Before an export or a B-roll render: the server gets the text on screen first. False = a
-   *  newer version is on the server, so nothing may go out yet; the creator is told why. */
-  async function saveSubtitlesFirst(): Promise<boolean> {
+   *  newer version is on the server, so nothing may go out yet; the creator is told why.
+   *  `all`: also text that was not changed here. */
+  async function saveSubtitlesFirst(all = false): Promise<boolean> {
     if (!subtitleSave) return true;
     // The effect that queues an edit may not have run yet.
-    if (hasUnsavedSubtitleEditsRef.current
-      && queuedSubtitleStateRef.current !== currentSubtitleStateRef.current) queueSubtitleSave();
+    if (all || (hasUnsavedSubtitleEditsRef.current
+      && queuedSubtitleStateRef.current !== currentSubtitleStateRef.current)) queueSubtitleSave();
     if (saveConflictRef.current === "open") {
       if (hasUnsavedSubtitleEditsRef.current) subtitleSave.retry();
       else void loadNewerSubtitles();
@@ -891,8 +1142,66 @@ export function usePostPhaseEditor(
     state: () => SubtitleDraftState,
   ): Promise<number | null> {
     const own = await subtitleSave?.ownSaveAfter(baseJobId, sentRevision ?? null);
-    return own && subtitleDraftEquals(own.state, state()) ? own.revision : null;
+    if (!own || !subtitleDraftEquals(own.state, state())) return null;
+    // Pictures that were left out of it are not on the server: nothing there differs from what is known.
+    const same = !savePictures || own.withheld || picturesDiff(own.state.pictures ?? NO_PICTURES, state().pictures ?? NO_PICTURES) === null;
+    return same ? own.revision : null;
   }
+
+  /** The same for a clip page, where the page's own export may have moved the draft as well: "none"
+   *  when it has cleared it. Null: changed elsewhere, or not known. */
+  async function ownRevisionNow(
+    baseJobId: string,
+    sentRevision: number | undefined,
+    state: () => SubtitleDraftState,
+  ): Promise<number | "none" | null> {
+    const own = await ownNewerRevision(baseJobId, sentRevision, state);
+    if (own !== null || !clip) return own;
+    const seen = agentPart(pendingDraft);
+    // From before the reading: afterwards the page may show what it has brought.
+    const pictures = [subtitleBaselineRef.current.pictures ?? NO_PICTURES, state().pictures ?? NO_PICTURES];
+    const words = savePictures ? state() : null;
+    const { draft: found, known } = await clip.readDraft();
+    if (!known) return null;
+    if (!found) {
+      const sent = ownExportRef.current;
+      return sent?.baseJobId === baseJobId && sent.revision === sentRevision ? "none" : null;
+    }
+    const { draft } = found;
+    const samePart = savePictures
+      ? pictures.some((own) => samePictures(own, draftPictures(draft))) && draft.brollTransition === pendingDraft?.brollTransition
+      : agentPart(draft) === seen;
+    return (found.baseJobId ?? baseJobId) === baseJobId && samePart && subtitleDraftEquals({
+      captions: draft.captions, overrides: draft.captionOverrides, cfg: draft.subtitleConfig,
+      cardLen: draft.cardLen, tailHoldMs: clampTailHoldMs(draft.tailHoldMs ?? 0),
+    }, words ?? state()) ? found.revision : null;
+  }
+
+  // Clip pages: the clip was read again. The state starts anew where it is declared last (`opened`);
+  // here follows what does not belong to a render, before the effects below look at it.
+  const openedBaseRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (opening === 0) return;
+    const sameBase = openedBaseRef.current === job.jobId;
+    openedBaseRef.current = job.jobId;
+    pendingRevisionRef.current = pendingEdit?.revision;
+    appliedPendingRevisionRef.current = null;
+    // Pictures that wait here stay with the video they were chosen for.
+    forceApplyNextPendingEditRef.current = sameBase && pendingEdit !== null;
+    brollRebasePendingRef.current = false;
+    originalCapsRef.current = pendingDraft?.originalCaptions ?? editSnapshot?.originalCaptions ?? preview?.captions ?? [];
+    committedRef.current = cloneCaptions(captions);
+    historyRef.current = { past: [], future: [] };
+    dismissedRestorableDraftRef.current = false;
+    hasEditedSubtitlesInSessionRef.current = false;
+    saveConflictRef.current = "none";
+    if (sameBase) return;
+    appliedPendingMediaRef.current = new Map();
+    appliedPendingTransitionRef.current = null;
+    windowUndoRef.current = [];
+    windowRedoRef.current = [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new reading drives this
+  }, [opening]);
 
   // Load any stored local subtitle draft on mount / job change (including reopen after reload,
   // B-roll recovery, or "แก้ซับต่อ" via resumeExportEditSnapshot). Keep restore explicit via
@@ -913,13 +1222,14 @@ export function usePostPhaseEditor(
     const storage = safeSubtitleDraftStorage();
     const previousJobId = activeDraftJobIdRef.current;
     if (!ownerChanged && previousJobId && job.jobId && previousJobId !== job.jobId) {
-      if (hasUnsavedSubtitleEditsRef.current && !restorableSubtitleDraftRef.current) {
+      const copy = browserCopy();
+      if (copy && !restorableSubtitleDraftRef.current) {
         cancelSubtitleDraftWrite();
         const prevKey = subtitleDraftKey({ accountId, projectId, jobId: previousJobId });
         const wrote = writeSubtitleDraft(
           storage,
           { accountId, projectId, jobId: job.jobId },
-          currentSubtitleStateRef.current,
+          copy,
           Date.now(),
           prevKey ? { preserveKeys: [prevKey] } : undefined,
         );
@@ -935,7 +1245,7 @@ export function usePostPhaseEditor(
     }
 
     if (!accountId || !projectId || !job.jobId) return;
-    if (hasUnsavedSubtitleEditsRef.current || dismissedRestorableDraftRef.current) return;
+    if (wordsAreUnsaved() || dismissedRestorableDraftRef.current) return;
 
     let stored = readSubtitleDraft(storage, { accountId, projectId, jobId: job.jobId });
     if (!stored) {
@@ -956,18 +1266,20 @@ export function usePostPhaseEditor(
       }
     }
 
-    if (
-      stored
-      && !subtitleDraftEquals(stored, subtitleBaselineRef.current)
-      && !subtitleDraftEquals(stored, currentSubtitleStateRef.current)
-    ) {
+    if (stored && isWorthOffering(stored, subtitleBaselineRef.current, currentSubtitleStateRef.current)) {
       restorableSubtitleDraftRef.current = stored;
       setRestorableSubtitleDraft(stored);
     } else {
       restorableSubtitleDraftRef.current = null;
       setRestorableSubtitleDraft(null);
     }
-  }, [accountId, projectId, job.jobId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
+  }, [accountId, projectId, job.jobId, opening]);
+
+  // With `savePictures` these drive the effects below as well; without it they never change.
+  const applying = savePictures && applyingWindows !== null;
+  const unread = savePictures && pendingEditUnread;
+  const savedBaseline = savePictures ? subtitleBaseline : null;
 
   // Debounced per-job localStorage autosave whenever post-phase subtitle state differs from
   // the loaded baseline. Never overwrites a pending un-restored draft awaiting user choice.
@@ -979,11 +1291,7 @@ export function usePostPhaseEditor(
       cancelSubtitleDraftWrite();
       draftDebounceTimerRef.current = setTimeout(() => {
         draftDebounceTimerRef.current = null;
-        writeSubtitleDraft(
-          safeSubtitleDraftStorage(),
-          { accountId, projectId, jobId: activeDraftJobIdRef.current ?? job.jobId },
-          currentSubtitleStateRef.current,
-        );
+        writeBrowserCopy({ accountId, projectId, jobId: activeDraftJobIdRef.current ?? job.jobId });
       }, SUBTITLE_DRAFT_DEBOUNCE_MS);
       return cancelSubtitleDraftWrite;
     }
@@ -995,7 +1303,8 @@ export function usePostPhaseEditor(
         jobId: activeDraftJobIdRef.current ?? job.jobId,
       });
     }
-  }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
+  }, [accountId, projectId, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, restorableSubtitleDraft, applying, savedBaseline]);
 
   // Save the same edits on the server. An unanswered restore banner does not hold this up: it
   // only protects the browser's own copy.
@@ -1011,7 +1320,7 @@ export function usePostPhaseEditor(
       subtitleSave.drop(subtitleSaveItem() ?? undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the helpers read refs
-  }, [subtitleSave, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits]);
+  }, [subtitleSave, job.jobId, currentSubtitleState, hasUnsavedSubtitleEdits, applying]);
   // A conflict that waited for the creator to answer the restore banner.
   useEffect(() => {
     if (restorableSubtitleDraft === null) void loadNewerSubtitles();
@@ -1033,8 +1342,12 @@ export function usePostPhaseEditor(
   // the loaded baseline trigger beforeunload, and flush the latest subtitle draft on unload /
   // mobile pagehide so edits made within the debounce window are never lost.
   const hasUnsavedChanges = pendingBrollEditCount > 0 || hasUnsavedSubtitleEdits;
+  // With `savePictures` the pictures count among `hasUnsavedSubtitleEdits` until the server has them.
+  const leavingLosesChanges = savePictures
+    ? hasUnsavedSubtitleEdits || brollTransitionDraft !== (pendingDraft?.brollTransition ?? null)
+    : hasUnsavedChanges;
   useEffect(() => {
-    if (!hasUnsavedChanges) return;
+    if (!leavingLosesChanges) return;
     const warnAboutUnsavedChanges = (event: BeforeUnloadEvent) => {
       flushSubtitleDraftNow();
       event.preventDefault();
@@ -1049,7 +1362,7 @@ export function usePostPhaseEditor(
       window.removeEventListener("beforeunload", warnAboutUnsavedChanges);
       window.removeEventListener("pagehide", persistOnPageHide);
     };
-  }, [hasUnsavedChanges]);
+  }, [leavingLosesChanges]);
 
   function commitWindowEdits(next: Map<number, WindowEdit>) {
     if (pendingApplyRef.current) return;
@@ -1089,6 +1402,23 @@ export function usePostPhaseEditor(
       status: "started",
       properties: { surface, ...summarizeBrollGrowthEdits(Array.from(next.values())) },
     });
+  }
+
+  /** Puts whole changes in the place of what waits there. `null`: nothing waits any more. False while
+   *  pictures are being put in: nothing changed. */
+  function replaceWindowEdits(edits: { index: number; edit: WindowEdit | null }[]): boolean {
+    if (pendingApplyRef.current) return false;
+    const next = new Map(windowEdits);
+    for (const { index, edit } of edits) {
+      if (edit && Object.values(edit).some((value) => value !== undefined)) next.set(index, edit);
+      else next.delete(index);
+    }
+    commitWindowEdits(next);
+    trackEvent("editor_broll_edit_staged", {
+      status: "started",
+      properties: { surface, ...summarizeBrollGrowthEdits(Array.from(next.values())) },
+    });
+    return true;
   }
 
   /** Stage one shared boundary as two atomic window edits. Returning to the rendered boundary
@@ -1251,23 +1581,49 @@ export function usePostPhaseEditor(
   async function applyWindowEdits(): Promise<BrollExportSource | null> {
     if (windowApplyInFlightRef.current || !accountId || !projectId) return null;
     const storage = brollStorage();
-    const saved = readPendingBrollApply(storage, accountId, projectId);
+    let saved = readPendingBrollApply(storage, accountId, projectId);
+    // Nobody can answer that toast on a clip page: what cannot be read is no sent change.
+    if (clip && saved.kind !== "found" && clearPendingBrollApply(storage, { accountId, projectId })) saved = { kind: "empty" };
     if (saved.kind === "corrupt" || saved.kind === "unavailable") {
+      applyRefusalRef.current = refusal("failed");
       toast.error("กู้สถานะ B-roll ไม่ได้ กรุณาเปิดหน้านี้อีกครั้งก่อนสั่งงานใหม่");
       return null;
     }
     let operation: PendingBrollApply;
+    /** Clip pages: nothing will come of the sent change. It is let go, so that a press can start afresh. */
+    const letGo = (why: ClipRefusal, onAnotherVideo = false) => {
+      clearPendingBrollApply(storage, operation);
+      pendingApplyRef.current = null;
+      setApplyingWindows(null);
+      // Its pictures were chosen for a video that is not the clip any more.
+      if (onAnotherVideo) {
+        const { pictures: held = NO_PICTURES } = currentSubtitleStateRef.current;
+        const { pictures: known = NO_PICTURES } = subtitleBaselineRef.current;
+        if (savePictures) {
+          holdPictures({ ...held, windows: known.windows }, known);
+          // The server never had them.
+          const lost = operation.jobId ? null : picturesDiff(windowsAlone(known.windows), windowsAlone(held.windows));
+          if (lost) offerCopy(withLost(restorableSubtitleDraftRef.current, lost));
+        } else setWindowEditsState(webPendingWindowEdits(pendingDraft));
+        setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
+      }
+      applyRefusalRef.current = why;
+      return null;
+    };
     if (saved.kind === "found") {
       operation = saved.operation;
       if (operation.jobId && job.jobId !== operation.sourceJobId && job.jobId !== operation.jobId) {
+        if (clip) return letGo(refusal("stale_revision"), true);
         setApplyingWindows({ phase: "disconnected", progress: 0, queuePosition: null });
         return null;
       }
-      setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
+      // With `savePictures` they are held already, merged with what the server has.
+      if (!savePictures) setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
       setBrollTransitionDraft(operation.brollTransition ?? null);
     } else {
       if (pendingBrollEditCount === 0) return null;
       const sourceJobId = job.jobId;
+      applyRefusalRef.current = refusal("failed");
       if (!sourceJobId) { toast.error("ไม่พบวิดีโอต้นฉบับ"); return null; }
       const edits = Array.from(windowEdits.entries()).map(([index, e]) => ({
         index,
@@ -1292,11 +1648,13 @@ export function usePostPhaseEditor(
         windowEdits: edits,
         ...(brollTransitionDraft ? { brollTransition: brollTransitionDraft } : {}),
         expectedPendingRevision: "unsent",
+        ...(thenMakeFileRef.current ? { thenMakeFile: true as const } : {}),
       };
       if (!writePendingBrollApply(storage, operation)) {
         toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
         return null;
       }
+      applyRefusalRef.current = null;
     }
     pendingApplyRef.current = operation;
     windowApplyInFlightRef.current = operation;
@@ -1325,8 +1683,10 @@ export function usePostPhaseEditor(
       // A submit that may have reached the server is asked again word for word.
       const submitted = operation.expectedPendingRevision !== undefined && operation.expectedPendingRevision !== "unsent";
       if (!operation.jobId && !submitted) {
-        const saved = await saveSubtitlesFirst();
+        // Only a draft goes along to the new video. Words that stand in the last file alone (clip pages) become one.
+        const saved = await saveSubtitlesFirst(wordsStandInFileOnly());
         if (!ownsContext()) return null;
+        if (!saved && clip) return letGo(refusal("stale_revision"));
         if (!saved) {
           // A newer version of the subtitles is loading. The staged B-roll edits stay.
           if (!clearPendingBrollApply(storage, operation)) {
@@ -1358,6 +1718,15 @@ export function usePostPhaseEditor(
               ...(operation.brollTransition ? { brollTransition: operation.brollTransition } : {}) }),
           });
         };
+        const waiting = currentSubtitleStateRef.current.pictures?.windows;
+        // A change that was found again, and somebody has written since. Both are on screen (or offered) by now: the
+        // person looks at it first. The server itself writes that a window with such a picture is on.
+        if (savePictures && waiting && operation.expectedPendingRevision === "unsent"
+          && picturesDiff(windowsAlone(new Map(operation.draftEdits as [number, WindowEdit][])), windowsAlone(waiting))
+            ?.windows.some(([, parts]) => Object.entries(parts).some(([name, part]) => name !== "enabled" || !part?.enabled))) {
+          toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
+          return letGo(refusal("stale_revision"));
+        }
         if (operation.expectedPendingRevision === "unsent" && !(sourceStillCurrent
           && updateOperation({ ...operation, expectedPendingRevision: pendingRevisionRef.current ?? null }))) {
           // Nothing was sent, and there is no journal to ask for the result with, or no longer
@@ -1365,6 +1734,7 @@ export function usePostPhaseEditor(
           clearPendingBrollApply(storage, operation);
           pendingApplyRef.current = null;
           setApplyingWindows(null);
+          applyRefusalRef.current = refusal("failed");
           toast.error("บันทึกสถานะ B-roll ไม่ได้ กรุณาลองอีกครั้ง");
           return null;
         }
@@ -1375,16 +1745,21 @@ export function usePostPhaseEditor(
         if (sourceStillCurrent && res.status === 409 && d?.error === "stale_revision") {
           // Our own save may have been answered too late to be in this request: once more with it.
           subtitleSave?.resume(saveHold);
-          const own = await ownNewerRevision(operation.sourceJobId, sentRevision, () => subtitleBaselineRef.current);
+          const own = await ownRevisionNow(operation.sourceJobId, sentRevision, () => subtitleBaselineRef.current);
+          if (own === "none") await saveSubtitlesFirst(true);
           if (!ownsContext()) return null;
           subtitleSave?.pause(saveHold);
-          if (own !== null && updateOperation({ ...operation, expectedPendingRevision: own })) {
+          if (own !== null && updateOperation({
+            ...operation, expectedPendingRevision: own === "none" ? pendingRevisionRef.current ?? null : own,
+          })) {
             res = await submit();
             d = await res.json().catch(() => null);
             if (!ownsContext()) return null;
           }
         }
         if (!sourceStillCurrent) {
+          // It never arrived, and the clip has moved on.
+          if (clip && res.status === 404) return letGo(refusal("stale_revision"), true);
           if (!res.ok || typeof d?.jobId !== "string" || d.projectId !== projectId) {
             throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
           }
@@ -1392,12 +1767,14 @@ export function usePostPhaseEditor(
           // These validation/ownership refusals are definitive: no job was accepted.
           // Keep the draft, release this attempt, and let the creator correct/retry it.
           const staleRevision = res.status === 409 && d?.error === "stale_revision";
+          if (clip && !staleRevision && res.status >= 400 && res.status < 500) return letGo(refusalOf(res.status, d));
           if ([400, 403, 404, 422].includes(res.status) || staleRevision) {
             if (!clearPendingBrollApply(storage, operation)) {
               throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
             }
             pendingApplyRef.current = null;
             setApplyingWindows(null);
+            applyRefusalRef.current = refusal("stale_revision");
             if (staleRevision) {
               saveConflictRef.current = "open";
               void loadNewerSubtitles();
@@ -1411,9 +1788,11 @@ export function usePostPhaseEditor(
           }
           if (!res.ok || typeof d?.jobId !== "string"
             || (d.idempotencyKey && d.idempotencyKey !== operation.idempotencyKey)) {
+            applyRefusalRef.current = refusal("failed", d);
             throw new Error(customerApiErrorMessage(d, "กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll"));
           }
         }
+        clip?.knowJob(d.jobId);
         // The original key remains durable if this update fails; refresh can replay
         // against the source or look up the accepted job after the project advances.
         updateOperation({ ...operation, jobId: d.jobId });
@@ -1421,14 +1800,27 @@ export function usePostPhaseEditor(
       }
       const newJobId = operation.jobId;
       if (!newJobId) return null;
+      let missed = 0;
       while (owns()) {
-        await new Promise((r) => setTimeout(r, 2000));
+        await new Promise((r) => setTimeout(r, missed > 2 ? 10_000 : 2000));
         if (!owns()) return null;
-        const response = await fetch(`/api/videos/jobs/${encodeURIComponent(newJobId)}`);
-        if (!response.ok) throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
+        const response = await fetch(`/api/videos/jobs/${encodeURIComponent(newJobId)}`).catch((error: unknown) => {
+          if (clip) return null;
+          throw error;
+        });
+        if (clip && (!response || response.status >= 500 || response.status === 429)) {
+          // The job goes on without us. The press that waits for it does too.
+          missed += 1;
+          setApplyingWindows((current) => ({ progress: 0, queuePosition: null, ...current, phase: "disconnected" }));
+          continue;
+        }
+        missed = 0;
+        if (clip && response?.status === 404) return letGo(refusal("pictures_failed"));
+        if (!response?.ok) throw new Error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
         const p = await response.json() as {
           id?: string; idempotencyKey?: string; status?: string; progress?: number; queuePosition?: number | null;
-          errorMessage?: string; projectId?: string | null; contentPreflightId?: string | null;
+          errorMessage?: string; errorCode?: string | null; projectId?: string | null; contentPreflightId?: string | null;
+          mediaState?: ProjectMediaState | null;
           output?: { videoUrl?: string; preview?: { config?: Record<string, unknown>;
             compositeBaseUrl?: string | null; cutawayPersonRanges?: { start: number; end: number }[] } };
         };
@@ -1467,7 +1859,14 @@ export function usePostPhaseEditor(
           }
           const v = videoRef.current;
           if (v) { v.load(); v.currentTime = 0; }
-          setWindowEditsState(new Map());
+          if (savePictures) {
+            // What went in waits no more. The rest does.
+            const sent = windowsAlone(new Map(operation.draftEdits as [number, WindowEdit][]));
+            const rest = ({ windows, overlays }: DraftPictures = NO_PICTURES): DraftPictures => ({
+              windows: applyPicturesPatch(NO_PICTURES, picturesDiff(sent, windowsAlone(windows)) ?? { windows: [], overlays: {} }).windows, overlays,
+            });
+            holdPictures(rest(currentSubtitleStateRef.current.pictures), rest(subtitleBaselineRef.current.pictures));
+          } else setWindowEditsState(new Map());
           setBrollTransitionDraft(null);
           windowUndoRef.current = [];
           windowRedoRef.current = [];
@@ -1481,7 +1880,8 @@ export function usePostPhaseEditor(
           if (knewDraft) brollRebasePendingRef.current = true;
           const draftStorage = safeSubtitleDraftStorage();
           const previousDraftJobId = activeDraftJobIdRef.current;
-          if (hasUnsavedSubtitleEditsRef.current && !restorableSubtitleDraftRef.current) {
+          const copy = browserCopy();
+          if (copy && !restorableSubtitleDraftRef.current) {
             cancelSubtitleDraftWrite();
             const preserveKeys = [operation.sourceJobId, previousDraftJobId]
               .map((id) => subtitleDraftKey({ accountId, projectId, jobId: id }))
@@ -1489,7 +1889,7 @@ export function usePostPhaseEditor(
             const wroteAdopted = writeSubtitleDraft(
               draftStorage,
               { accountId, projectId, jobId: newJobId },
-              currentSubtitleStateRef.current,
+              copy,
               Date.now(),
               preserveKeys.length > 0 ? { preserveKeys } : undefined,
             );
@@ -1515,8 +1915,7 @@ export function usePostPhaseEditor(
             if (
               migrated
               && !dismissedRestorableDraftRef.current
-              && !subtitleDraftEquals(migrated, subtitleBaselineRef.current)
-              && !subtitleDraftEquals(migrated, currentSubtitleStateRef.current)
+              && isWorthOffering(migrated, subtitleBaselineRef.current, currentSubtitleStateRef.current)
             ) {
               restorableSubtitleDraftRef.current = migrated;
               setRestorableSubtitleDraft(migrated);
@@ -1527,11 +1926,17 @@ export function usePostPhaseEditor(
             id: newJobId,
             projectId: p.projectId ?? job.projectId ?? null,
             contentPreflightId: p.contentPreflightId ?? job.contentPreflightId ?? null,
+            mediaState: p.mediaState,
           });
+          let changedSince = false;
           if (onReloadPendingEdit) {
             try {
               const latest = await onReloadPendingEdit();
-              if (knewDraft) {
+              // The new video itself is one revision. After any other somebody else has written: that is a version to
+              // load, in the effect that takes it over as soon as this has ended.
+              const { expectedPendingRevision: sentOn } = operation;
+              changedSince = savePictures && latest !== null && !(typeof sentOn === "number" && latest.revision === sentOn + 1);
+              if (knewDraft && !changedSince) {
                 pendingRevisionRef.current = latest?.revision;
                 // Applying media must not replace the user's local caption/style edits.
                 if (latest) {
@@ -1539,7 +1944,7 @@ export function usePostPhaseEditor(
                   appliedPendingMediaRef.current = webPendingWindowEdits(latest.draft);
                 }
               }
-              if (hasUnsavedSubtitleEditsRef.current) queueSubtitleSave();
+              if (hasUnsavedSubtitleEditsRef.current || (!latest && wordsStandInFileOnly())) queueSubtitleSave();
             } finally {
               brollRebasePendingRef.current = false;
             }
@@ -1559,6 +1964,12 @@ export function usePostPhaseEditor(
             status: "done",
             properties: { surface, ...growthSummary },
           });
+          if (changedSince) {
+            // The pictures are in, but no file is made of a version the person has not seen.
+            toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
+            applyRefusalRef.current = refusal("stale_revision");
+            return null;
+          }
           return applied;
         }
         if (p.status === "failed" || p.status === "canceled") {
@@ -1567,10 +1978,15 @@ export function usePostPhaseEditor(
           }
           pendingApplyRef.current = null;
           setApplyingWindows(null);
+          // Somebody else wrote before the pictures were in: the worker leaves a clip alone that is no longer the newest.
+          const newerWaits = Boolean(clip) && p.errorCode === "stale_revision";
+          applyRefusalRef.current = newerWaits ? refusal("stale_revision")
+            : p.status === "failed" ? refusal("pictures_failed", p.errorMessage) : refusal("pictures_stopped");
           trackEvent("editor_broll_edit_applied", {
             status: "error", properties: { surface, ...growthSummary },
           });
-          toast.error(customerApiErrorMessage(
+          if (newerWaits) toast.error(EDITOR_STALE_REVISION_MESSAGE, SUBTITLE_NOTICE);
+          else toast.error(customerApiErrorMessage(
             { message: p.errorMessage },
             "อัปเดต B-roll ไม่สำเร็จ — โปรเจกต์เดิมยังอยู่ กรุณาลองใหม่",
           ));
@@ -1581,6 +1997,7 @@ export function usePostPhaseEditor(
       if (ownsContext()) setApplyingWindows({ phase: "disconnected", progress: 0, queuePosition: null });
       return null;
     } catch (e) {
+      applyRefusalRef.current ??= refusal("offline");
       if (ownsContext()) {
         setApplyingWindows({ phase: "disconnected", progress: 0, queuePosition: null });
         toast.error("กำลังเชื่อมต่อเพื่อตรวจสถานะ B-roll");
@@ -1592,13 +2009,73 @@ export function usePostPhaseEditor(
     }
   }
 
+  /** Clip pages: the server knows the words on screen only from the last file. A new video would not have them. */
+  function wordsStandInFileOnly(): boolean {
+    return Boolean(clip) && pendingRevisionRef.current === undefined && Boolean(editSnapshot || ownExportRef.current);
+  }
+
+  /** Clip pages: "then make the file" stands beside the sent change in this browser, so that it is still
+   *  known after a reload. */
+  function setThenMakeFile(on: boolean) {
+    thenMakeFileRef.current = on;
+    setThenMakeFileState(on);
+    const operation = pendingApplyRef.current;
+    if (!operation) return;
+    if (on) operation.thenMakeFile = true;
+    else delete operation.thenMakeFile;
+    const stored = readPendingBrollApply(brollStorage(), operation.accountId, operation.projectId);
+    if (stored.kind === "found" && stored.operation.idempotencyKey === operation.idempotencyKey) {
+      writePendingBrollApply(brollStorage(), operation);
+    }
+  }
+
+  /** Clip pages: puts the waiting pictures in, or goes on with a change that was sent before. One run for
+   *  everybody who asks. Null: they are in. */
+  function putPicturesIn(): Promise<ClipRefusal | null> {
+    applyRunRef.current ??= (async () => {
+      applyRefusalRef.current = null;
+      const applied = await applyWindowEdits();
+      if (pendingApplyRef.current) {
+        // Not known yet what came of it: asked again by the effect below.
+        setApplyingWindows({ phase: "disconnected", progress: 0, queuePosition: null });
+      } else {
+        const thenMakeFile = thenMakeFileRef.current;
+        setThenMakeFile(false);
+        if (applied && thenMakeFile) clip?.onPicturesIn();
+      }
+      // Without a word it ended because the clip has another video by now.
+      return applied ? null : applyRefusalRef.current ?? refusal("stale_revision");
+    })().finally(() => { applyRunRef.current = null; });
+    return applyRunRef.current;
+  }
+  const putPicturesInRef = useRef(putPicturesIn);
+  useEffect(() => { putPicturesInRef.current = putPicturesIn; });
+  const picturesUnknown = clip !== undefined && applyingWindows?.phase === "disconnected";
+  useEffect(() => {
+    if (!picturesUnknown) return;
+    let tries = 0;
+    let timer = 0;
+    const next = () => {
+      timer = window.setTimeout(() => {
+        tries += 1;
+        if (pendingApplyRef.current && !applyRunRef.current) void putPicturesInRef.current();
+        next();
+      }, Math.min(5_000 * 2 ** tries, 30_000));
+    };
+    next();
+    return () => window.clearTimeout(timer);
+  }, [picturesUnknown]);
+
   useEffect(() => {
     const previous = previousApplyOwnerRef.current;
     if (previous.accountId && (previous.accountId !== accountId || previous.projectId !== projectId)) {
       pendingApplyRef.current = null;
       windowApplyInFlightRef.current = null;
       setApplyingWindows(null);
+      ownToolsRef.current.clear();
       setWindowEditsState(new Map());
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- another account or project: nothing of the last one may stay
+      if (savePictures) holdPictures(NO_PICTURES, NO_PICTURES);
       setBrollTransitionDraft(null);
       windowUndoRef.current = [];
       windowRedoRef.current = [];
@@ -1613,20 +2090,34 @@ export function usePostPhaseEditor(
       && current.idempotencyKey === saved.operation.idempotencyKey
       ? current : saved.operation;
     pendingApplyRef.current = operation;
-    setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
+    if (!savePictures) setWindowEditsState(new Map(operation.draftEdits as [number, WindowEdit][]));
+    else if (job.jobId !== operation.jobId) {
+      // Until the draft is looked at (the effect that takes it over) they are changes from here, like any other.
+      const { pictures: known = NO_PICTURES } = subtitleBaselineRef.current;
+      const { overlays } = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
+      holdPictures({ windows: new Map(operation.draftEdits as [number, WindowEdit][]), overlays }, { ...known, windows: NO_PICTURES.windows });
+    }
     setBrollTransitionDraft(operation.brollTransition ?? null);
+    if (clip) {
+      setThenMakeFile(operation.thenMakeFile === true);
+      // With `savePictures` not before that effect: an agent's newer picture must not be written over.
+      if (savePictures) queueMicrotask(() => { void putPicturesInRef.current(); });
+      else void putPicturesIn();
+      return;
+    }
     if (job.jobId === operation.sourceJobId || job.jobId === operation.jobId || !operation.jobId) {
-      void applyWindowEdits();
+      if (savePictures) queueMicrotask(() => { void applyWindowEdits(); });
+      else void applyWindowEdits();
     } else {
       setApplyingWindows({ phase: "disconnected", progress: 0, queuePosition: null });
     }
     // Recovery is scoped to the mounted account/project; normal job adoption may change jobId.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, projectId]);
+  }, [accountId, projectId, opening]);
 
   useEffect(() => {
     const resume = () => {
-      if (pendingApplyRef.current && !windowApplyInFlightRef.current) void applyWindowEdits();
+      if (pendingApplyRef.current && !windowApplyInFlightRef.current) void (clip ? putPicturesIn() : applyWindowEdits());
     };
     window.addEventListener("online", resume);
     return () => window.removeEventListener("online", resume);
@@ -1824,6 +2315,49 @@ export function usePostPhaseEditor(
   const [dualTikTokExport, setDualTikTokExport] = useState<boolean>(() =>
     Boolean((preview?.config as { dualTikTokExport?: unknown } | undefined)?.dualTikTokExport),
   );
+  // Clip pages: the clip was read, or read again. Everything on screen starts from it. Only pictures that
+  // wait here stay, as long as it is still the same video.
+  const [opened, setOpened] = useState({ opening, jobId: job.jobId });
+  if (opened.opening !== opening) {
+    const next = computeInitialSubtitleState({
+      pendingDraft, editSnapshot, preview, initialSubtitleConfig, activeTemplateId: initialActiveTemplateId,
+    });
+    setOpened({ opening, jobId: job.jobId });
+    setActiveTemplateId(initialActiveTemplateId);
+    setBaseUrl(job.output?.videoUrl ?? "");
+    setCaptions(next.captions);
+    setOverrides(next.overrides);
+    setCfg(next.cfg);
+    setCardLen(next.cardLen);
+    setTailHoldMsState(next.tailHoldMs);
+    const sameVideo = opened.jobId === job.jobId;
+    const { pictures: known } = subtitleBaseline;
+    const { windows, overlays } = draftPictures(pendingDraft);
+    // The same video: the effect that takes the draft over merges it with what waits here.
+    setSubtitleBaseline(cloneSubtitleDraftState({
+      ...next, ...(known ? { pictures: sameVideo ? known : { windows, overlays: known.overlays && overlays } } : {}),
+    }));
+    setRestorableSubtitleDraft(null);
+    setSelected(0);
+    setEditingIdx(null);
+    setHistoryLen(0);
+    setRedoLen(0);
+    setExp({ phase: "idle" });
+    if (!sameVideo || !known?.overlays) {
+      setHeadlineOverrideState(pendingDraft?.headlineHook);
+      setMusicOverrideState(pendingDraft?.backgroundMusic);
+      setLogoOverride(known?.overlays && overlays ? overlays.logoOverlay : undefined);
+    }
+    setConfigOverride(null);
+    setCompositeBaseUrlOverride(null);
+    setCutawayPersonRangesOverride(null);
+    setDualTikTokExport(Boolean((preview?.config as { dualTikTokExport?: unknown } | undefined)?.dualTikTokExport));
+    if (!sameVideo) {
+      setWindowEditsState(waitingIn(pendingDraft));
+      setBrollTransitionDraft(pendingDraft?.brollTransition ?? null);
+      setWindowHistory({ undo: 0, redo: 0 });
+    }
+  }
 
   // T8 (ADR 0064, G21): apply a (re)loaded draft once per distinct revision. This covers BOTH
   // the normal case — `pendingEdit` arrives asynchronously after this hook's first render, so the
@@ -1833,14 +2367,24 @@ export function usePostPhaseEditor(
   // back an equal-revision draft is a no-op (never clobbers in-progress typing).
   useEffect(() => {
     if (!pendingEdit) {
+      if (savePictures) return;
       // Successful export retires the server draft while this editor stays mounted.
       // The next mutation must not carry the retired draft's CAS revision.
       pendingRevisionRef.current = undefined;
       appliedPendingRevisionRef.current = null;
       forceApplyNextPendingEditRef.current = false;
       if (saveConflictRef.current === "loading") saveConflictRef.current = "none";
+      if (clip) {
+        // What only stood in that draft is gone with it.
+        const [previousMedia, previousTransition] = [appliedPendingMediaRef.current, appliedPendingTransitionRef.current];
+        setWindowEditsState((current) => (previousMedia.size > 0 ? refreshPendingWindowMedia(current, previousMedia, new Map()) : current));
+        setBrollTransitionDraft((current) => (current === previousTransition ? null : current));
+        appliedPendingMediaRef.current = new Map();
+        appliedPendingTransitionRef.current = null;
+      }
       return;
     }
+    if (savePictures) return;
     const incomingMedia = webPendingWindowEdits(pendingEdit.draft);
     const resyncAction = decidePendingEditResyncAction({
       incomingRevision: pendingEdit.revision,
@@ -1890,9 +2434,6 @@ export function usePostPhaseEditor(
     appliedPendingRevisionRef.current = pendingEdit.revision;
     pendingRevisionRef.current = pendingEdit.revision;
     const draft = pendingEdit.draft;
-    const nextCaptions = cloneCaptions(draft.captions);
-    const nextOverrides = cloneOverrides(draft.captionOverrides);
-    const nextTailHoldMs = clampTailHoldMs(draft.tailHoldMs ?? 0);
     // B-roll changes staged on this page are not part of the subtitles being replaced.
     const keepStagedBroll = Boolean(draft.webOnly) || resyncAction === "apply-forced";
     setWindowEditsState((current) => keepStagedBroll
@@ -1901,12 +2442,6 @@ export function usePostPhaseEditor(
     setBrollTransitionDraft((current) => keepStagedBroll && current !== previousTransition
       ? current
       : draft.brollTransition ?? null);
-    setCaptions(nextCaptions);
-    originalCapsRef.current = cloneCaptions(draft.originalCaptions);
-    committedRef.current = cloneCaptions(nextCaptions);
-    setCfg(draft.subtitleConfig);
-    setCardLen(draft.cardLen);
-    setOverrides(nextOverrides);
     // Set unconditionally (not `if (draft.headlineHook)`): a discard/reseed can legitimately
     // remove the headline, and the override must follow the draft back to `undefined` instead
     // of keeping the previous revision's stale value.
@@ -1919,13 +2454,7 @@ export function usePostPhaseEditor(
     // an unreviewed web export would then clear the agent's draft with tailHoldMs: 0. Set
     // unconditionally, same reasoning as headlineHook above: absent/legacy reads as 0.
     setTailHoldMsState(clampTailHoldMs(draft.tailHoldMs ?? 0));
-    const nextBaseline = cloneSubtitleDraftState({
-      captions: nextCaptions,
-      overrides: nextOverrides,
-      cfg: draft.subtitleConfig,
-      cardLen: draft.cardLen,
-      tailHoldMs: nextTailHoldMs,
-    });
+    const nextBaseline = showDraftWords(draft);
     subtitleBaselineRef.current = nextBaseline;
     setSubtitleBaseline(nextBaseline);
     if (resyncAction === "apply-forced") {
@@ -1956,6 +2485,113 @@ export function usePostPhaseEditor(
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the draft identity drives this
   }, [pendingEdit]);
+
+  useEffect(() => {
+    if (savePictures) resyncWithPictures();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the draft, whether it was read, and pictures that have gone in
+  }, [pendingEdit, unread, applying]);
+
+  /** Puts the subtitles of a loaded draft on screen, all but the held end: its callers set that themselves. */
+  function showDraftWords(draft: WebPendingEditDraft): SubtitleDraftState {
+    const nextCaptions = cloneCaptions(draft.captions);
+    const nextOverrides = cloneOverrides(draft.captionOverrides);
+    const nextTailHoldMs = clampTailHoldMs(draft.tailHoldMs ?? 0);
+    setCaptions(nextCaptions);
+    originalCapsRef.current = cloneCaptions(draft.originalCaptions);
+    committedRef.current = cloneCaptions(nextCaptions);
+    setCfg(draft.subtitleConfig);
+    setCardLen(draft.cardLen);
+    setOverrides(nextOverrides);
+    return cloneSubtitleDraftState({
+      captions: nextCaptions,
+      overrides: nextOverrides,
+      cfg: draft.subtitleConfig,
+      cardLen: draft.cardLen,
+      tailHoldMs: nextTailHoldMs,
+    });
+  }
+
+  /** The same with `savePictures`. The words are taken over as ever; of the pictures, and over an agent's draft of
+   *  headline, logo and music, each change stands for itself (`takePictures`). */
+  function resyncWithPictures() {
+    const previousTransition = appliedPendingTransitionRef.current;
+    if (!pendingEdit) {
+      pendingRevisionRef.current = undefined;
+      appliedPendingRevisionRef.current = null;
+      forceApplyNextPendingEditRef.current = false;
+      if (saveConflictRef.current === "loading") saveConflictRef.current = "none";
+      // It could not be read, or pictures are on their way into a new video: nobody says that it is gone.
+      if (unread || pendingApplyRef.current) return;
+      takePictures(null, true);
+      setBrollTransitionDraft((current) => (current === previousTransition ? null : current));
+      appliedPendingTransitionRef.current = null;
+      return;
+    }
+    // Pictures go in with the version they were sent on. Anything newer is looked at when that has ended.
+    if (pendingApplyRef.current && appliedPendingRevisionRef.current !== null) return;
+    const { revision, draft } = pendingEdit;
+    const action = decidePendingEditResyncAction({
+      incomingRevision: revision,
+      appliedRevision: appliedPendingRevisionRef.current,
+      hasUnsavedLocalSubtitles: wordsAreUnsaved(),
+      brollRebaseInFlight: brollRebasePendingRef.current && revision === Number(pendingRevisionRef.current) + 1,
+      forceApply: forceApplyNextPendingEditRef.current,
+    });
+    if (action === "refresh-media-only") {
+      // Only a file has arrived. After `preserve-local-subtitles` the version itself is not taken over yet.
+      if (pendingRevisionRef.current === revision) takePictures(draft, true);
+      return;
+    }
+    appliedPendingRevisionRef.current = revision;
+    if (action === "preserve-local-subtitles") {
+      // A save that failed until now is answered against this version at once, and that loads it.
+      subtitleSave?.wake();
+      return;
+    }
+    pendingRevisionRef.current = revision;
+    brollRebasePendingRef.current = false;
+    if (action === "preserve-local-subtitles-rebase") {
+      takePictures(draft, true);
+      return;
+    }
+    const forced = action === "apply-forced";
+    const own = wordsAreUnsaved() ? currentSubtitleStateRef.current : null;
+    forceApplyNextPendingEditRef.current = false;
+    saveConflictRef.current = "none";
+    const lost = takePictures(draft);
+    appliedPendingTransitionRef.current = draft.brollTransition ?? null;
+    setBrollTransitionDraft((current) => (current === previousTransition ? draft.brollTransition ?? null : current));
+    setTailHoldMsState(clampTailHoldMs(draft.tailHoldMs ?? 0));
+    const words = showDraftWords(draft);
+    subtitleBaselineRef.current = { ...words, pictures: subtitleBaselineRef.current.pictures };
+    setSubtitleBaseline(subtitleBaselineRef.current);
+    currentSubtitleStateRef.current = { ...words, pictures: currentSubtitleStateRef.current.pictures };
+    hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, subtitleBaselineRef.current);
+    if (forced) {
+      // Undo would bring back text from before the version that is loaded now.
+      historyRef.current = { past: [], future: [] };
+      syncHistoryCounts(historyRef.current);
+    }
+    const { accountId, projectId, jobId } = currentApplyOwnerRef.current;
+    const scope = { accountId, projectId, jobId: activeDraftJobIdRef.current ?? jobId };
+    const stored = forced || dismissedRestorableDraftRef.current ? null : readSubtitleDraft(safeSubtitleDraftStorage(), scope);
+    const banner = restorableSubtitleDraftRef.current;
+    const ownCopy = !banner && forced && own ? copyOf(own, {}) : null;
+    const kept = banner ?? ownCopy ?? stored;
+    const copy = lost ? withLost(kept, lost) : kept;
+    if (copy && isWorthOffering(copy, subtitleBaselineRef.current, currentSubtitleStateRef.current)) {
+      if (lost || ownCopy) offerCopy(copy);
+      else {
+        restorableSubtitleDraftRef.current = copy;
+        setRestorableSubtitleDraft(copy);
+      }
+      return;
+    }
+    // The server has this copy: nothing is left to restore.
+    if (stored && !isWorthOffering(stored, subtitleBaselineRef.current)) clearSubtitleDraft(safeSubtitleDraftStorage(), scope);
+    restorableSubtitleDraftRef.current = null;
+    setRestorableSubtitleDraft(null);
+  }
 
   /** The creator's unsaved version, before the one on the server replaces it on screen. */
   function keepOwnSubtitles(incoming: SubtitleDraftState): StoredSubtitleDraft | null {
@@ -1988,23 +2624,53 @@ export function usePostPhaseEditor(
     setEditingIdx(null);
   }
 
+  /** What a kept copy holds beside the words, on top of what is here now. */
+  function putPicturesBack({ windows, overlays }: PicturesPatch) {
+    const now = currentSubtitleStateRef.current.pictures ?? NO_PICTURES;
+    const known = windows.filter(([index]) => baseBrollTimelineSpans.some((span) => span.index === index));
+    let next = applyPicturesPatch(now, { windows: known, overlays: {} });
+    if (!picturesFit(next)) {
+      const timeless = known.map(([index, { startSec: _startSec, endSec: _endSec, ...parts }]): PicturesPatch["windows"][number] => [index, parts]);
+      next = applyPicturesPatch(now, { windows: timeless, overlays: {} });
+    }
+    if (known.length > 0) commitWindowEdits(new Map(next.windows));
+    if (overlays.headlineHook !== undefined) {
+      touchTool("headlineHook");
+      setHeadlineOverrideState(overlays.headlineHook ?? undefined);
+      onHeadlineHookChange(overlays.headlineHook ?? undefined);
+    }
+    if (overlays.logoOverlay !== undefined) onLogoOverlayChange(overlays.logoOverlay ?? undefined);
+    if (overlays.backgroundMusic === null) resetBackgroundMusic();
+    else if (overlays.backgroundMusic) {
+      touchTool("backgroundMusic");
+      setMusicOverrideState(overlays.backgroundMusic);
+      onBackgroundMusicChange(overlays.backgroundMusic);
+    }
+  }
+
   function restoreSubtitleDraft(): boolean {
     const draft = restorableSubtitleDraftRef.current;
     if (!draft) return false;
-    const nextCaptions = cloneCaptions(draft.captions);
-    const nextOverrides = cloneOverrides(draft.overrides);
-    const nextCfg: V2SubConfig = { ...draft.cfg };
-    const nextTailHoldMs = clampTailHoldMs(draft.tailHoldMs);
-    committedRef.current = cloneCaptions(nextCaptions);
-    historyRef.current = { past: [], future: [] };
-    syncHistoryCounts(historyRef.current);
-    setCaptions(nextCaptions);
-    setOverrides(nextOverrides);
-    setCfg(nextCfg);
-    setCardLen(draft.cardLen);
-    setTailHoldMsState(nextTailHoldMs);
-    setSelected((current) => Math.max(0, Math.min(current, Math.max(0, nextCaptions.length - 1))));
-    setEditingIdx(null);
+    const kept = savePictures ? draft.unsavedPictures : undefined;
+    // While pictures are being put in, none can be changed.
+    if (kept && pendingApplyRef.current) return false;
+    if (kept) putPicturesBack(kept);
+    if (!draft.onlyPictures) {
+      const nextCaptions = cloneCaptions(draft.captions);
+      const nextOverrides = cloneOverrides(draft.overrides);
+      const nextCfg: V2SubConfig = { ...draft.cfg };
+      const nextTailHoldMs = clampTailHoldMs(draft.tailHoldMs);
+      committedRef.current = cloneCaptions(nextCaptions);
+      historyRef.current = { past: [], future: [] };
+      syncHistoryCounts(historyRef.current);
+      setCaptions(nextCaptions);
+      setOverrides(nextOverrides);
+      setCfg(nextCfg);
+      setCardLen(draft.cardLen);
+      setTailHoldMsState(nextTailHoldMs);
+      setSelected((current) => Math.max(0, Math.min(current, Math.max(0, nextCaptions.length - 1))));
+      setEditingIdx(null);
+    }
     dismissedRestorableDraftRef.current = true;
     hasEditedSubtitlesInSessionRef.current = true;
     restorableSubtitleDraftRef.current = null;
@@ -2041,7 +2707,8 @@ export function usePostPhaseEditor(
     setTailHoldMsState(baseline.tailHoldMs);
     setSelected((current) => Math.max(0, Math.min(current, Math.max(0, baseline.captions.length - 1))));
     setEditingIdx(null);
-    hasUnsavedSubtitleEditsRef.current = false;
+    hasUnsavedSubtitleEditsRef.current = savePictures
+      && hasUnsavedSubtitleChanges({ ...baseline, pictures: currentSubtitleStateRef.current.pictures }, baseline);
     hasEditedSubtitlesInSessionRef.current = false;
     toast("ทิ้งฉบับร่างซับแล้ว");
   }
@@ -2124,7 +2791,9 @@ export function usePostPhaseEditor(
     return true;
   }
 
-  useEffect(() => {
+  // A clip page has keys of its own.
+  // eslint-disable-next-line react-hooks/rules-of-hooks -- `clip` is there from the first render, or never
+  if (!clip) useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       // Native media controls own Space/arrow keys (including shadow-DOM controls,
@@ -2372,7 +3041,20 @@ export function usePostPhaseEditor(
     return true;
   }
 
-  async function exportVideo(pendingConfirmed = false) {
+  /** The first card nothing stands in, although something is said there. */
+  function firstEmptyCaption(): number | null {
+    const preflight = captionExportPreflight(
+      captions, effectiveLayerVisibility.subtitles, effectiveFullText?.trim() || script.trim(), narrativeSourceKind,
+    );
+    return preflight.ok ? null : preflight.index;
+  }
+
+  // What the person has chosen by the time an export is answered.
+  const projectToolsRef = useRef({ headlineHook, headlineOverride, changedMusic, logoOverlay });
+  useEffect(() => { projectToolsRef.current = { headlineHook, headlineOverride, changedMusic, logoOverlay }; });
+
+  /** Clip pages get an answer for every press, and put waiting pictures in before it (`putPicturesIn`). */
+  async function exportVideo(pendingConfirmed = false): Promise<ClipExportResult | undefined> {
     if (
       !baseUrl
       || !captions.length
@@ -2380,10 +3062,11 @@ export function usePostPhaseEditor(
       || exp.phase === "saving"
       || applyingWindows
       || windowApplyInFlightRef.current
-    ) return;
+      || (clip && pendingBrollEditCount > 0)
+    ) return clip && refusal("failed");
     if (!job.jobId) {
       setExp({ phase: "error", message: "ไม่พบวิดีโอต้นฉบับ" });
-      return;
+      return clip && refusal("failed");
     }
 
     const narrationMasterText = effectiveFullText?.trim() || script.trim();
@@ -2395,11 +3078,12 @@ export function usePostPhaseEditor(
         narrativeSourceKind,
       );
       if (captionPreflight.ok) return true;
+      if (clip) return false;
       editCaptionFromTimeline(captionPreflight.index);
       toast.error(`กล่องซับ #${captionPreflight.index + 1} ยังไม่มีข้อความ — กรุณาพิมพ์ข้อความหรือลบกล่องซับนี้ก่อนส่งออก`);
       return false;
     };
-    if (!captionsReady(captions)) return;
+    if (!captionsReady(captions)) return clip && { ...refusal("empty_row"), captionIndex: firstEmptyCaption() ?? 0 };
 
     if (pendingBrollEditCount > 0 && !pendingConfirmed) {
       setPendingBrollIntent("export");
@@ -2442,7 +3126,7 @@ export function usePostPhaseEditor(
       const { captions, overrides, cfg, cardLen, tailHoldMs } = exported;
       if (!saved || (currentSubtitleStateRef.current !== currentSubtitleState && !captionsReady(captions))) {
         setExp({ phase: "idle" });
-        return;
+        return clip && (saved ? refusal("failed") : refusal("stale_revision"));
       }
       const exportMusic = changedMusic && musicVoiceSrc ? changedMusic : undefined;
       const baseConfigSfx = (preview?.config as { sfxMode?: unknown } | undefined)?.sfxMode;
@@ -2488,6 +3172,7 @@ export function usePostPhaseEditor(
           : {}),
         ...(dualTikTokExport ? { dualTikTokExport: true } : {}),
       };
+      let carried = sentRevision;
       const result = await onExportJob({
         sourceJobId: exportSource.jobId,
         subtitleOverlayConfig: overlay,
@@ -2503,9 +3188,20 @@ export function usePostPhaseEditor(
         script: narrationMasterText || undefined,
         sceneCount: exportCaptions.length,
         ...(sentRevision !== undefined ? { expectedPendingRevision: sentRevision } : {}),
-        newerOwnRevision: () => ownNewerRevision(exportSource.jobId, sentRevision, () => exported),
+        newerOwnRevision: async () => {
+          const own = await ownRevisionNow(exportSource.jobId, sentRevision, () => exported);
+          if (own !== null) carried = own === "none" ? undefined : own;
+          return own;
+        },
         ...(exportMusic ? { backgroundMusic: exportMusic } : {}),
       });
+      // Without an answer it may have arrived all the same.
+      if (result.ok || result.status === 0 || (result.status ?? 0) >= 500) {
+        ownExportRef.current = { baseJobId: exportSource.jobId, revision: carried };
+      }
+      if (!result.ok && clip) {
+        return result.staleRevision ? refusal("stale_revision") : refusalOf(result.status ?? 500, { message: result.message });
+      }
       if (!result.ok) {
         // T8 (ADR 0064, G21): the draft was changed elsewhere (an AI agent, another device), or
         // holds saved edits this page has not loaded. Reload it (it becomes the new baseline, via
@@ -2530,6 +3226,7 @@ export function usePostPhaseEditor(
         cfg,
         cardLen,
         tailHoldMs,
+        ...(savePictures ? { pictures: subtitleBaselineRef.current.pictures } : {}),
       });
       subtitleBaselineRef.current = exportedBaseline;
       hasUnsavedSubtitleEditsRef.current = false;
@@ -2537,9 +3234,26 @@ export function usePostPhaseEditor(
       restorableSubtitleDraftRef.current = null;
       setSubtitleBaseline(exportedBaseline);
       setRestorableSubtitleDraft(null);
+      const tools = projectToolsRef.current;
+      // What is in the file is no newer than what an agent changes from now on.
+      if (tools.headlineOverride === headlineOverride) ownToolsRef.current.delete("headlineHook");
+      if (tools.changedMusic === changedMusic) ownToolsRef.current.delete("backgroundMusic");
+      if (tools.logoOverlay === logoOverlay) ownToolsRef.current.delete("logoOverlay");
+      if (clip) {
+        // The page stays, so words may have been typed while the order was on its way.
+        hasUnsavedSubtitleEditsRef.current = hasUnsavedSubtitleChanges(currentSubtitleStateRef.current, exportedBaseline);
+        hasEditedSubtitlesInSessionRef.current = hasUnsavedSubtitleEditsRef.current;
+        flushSubtitleDraftNow();
+        // As with the music below: an agent's headline is in the file, so it is the project's from now on.
+        if (headlineOverride && tools.headlineOverride === headlineOverride && tools.headlineHook === headlineHook
+          && JSON.stringify(headlineOverride) !== JSON.stringify(headlineHook)) onHeadlineHookChange(headlineOverride);
+      }
       // The burned music is the project's music from now on (it may have come from the agent's
       // pending draft, which this export clears without writing the project draft).
-      if (exportMusic) onBackgroundMusicChange(exportMusic);
+      // On a clip page other music may have been chosen since: that one stays.
+      if (!clip || tools.changedMusic === exportMusic) {
+        if (exportMusic) onBackgroundMusicChange(exportMusic);
+      }
       if (headlineOverride === undefined && headlineHook === undefined && resolvedHeadlineHook.enabled) {
         onHeadlineHookChange(resolvedHeadlineHook);
       }
@@ -2568,8 +3282,13 @@ export function usePostPhaseEditor(
           },
         });
       }
+      return clip && { ok: true, jobId: result.jobId ?? "", reused: result.reused === true };
     } catch (e) {
       setExp({ phase: "error", message: e instanceof Error ? e.message : "ส่งออกไม่สำเร็จ" });
+      return clip && refusal("failed");
+    } finally {
+      // The next press is a new order. The old editor leaves this page's state to the export's own.
+      if (clip) setExp({ phase: "idle" });
     }
   }
 
@@ -2701,6 +3420,8 @@ export function usePostPhaseEditor(
   return {
     preview,
     logo,
+    logoOverlay,
+    setLogoOverlay: onLogoOverlayChange,
     stylePresets,
     // T8 (ADR 0064, G21): the exact Thai banner text when an agent's draft was loaded, else null.
     pendingEditBanner: agentDraft ? [PENDING_EDIT_BANNER_TEXT,
@@ -2805,6 +3526,18 @@ export function usePostPhaseEditor(
     dualTikTokExport,
     setDualTikTokExport,
     exportVideo,
+    // For `useClipSession` on a clip page.
+    effectiveWords,
+    effectiveFullText,
+    presenterRanges: cutawayPersonRanges ?? legacyCutawayBaseRanges,
+    madeLook,
+    firstEmptyCaption,
+    replaceWindowEdits,
+    flushSubtitleDraftNow,
+    saveSubtitlesFirst,
+    putPicturesIn,
+    thenMakeFile,
+    setThenMakeFile,
   };
 }
 

@@ -2115,6 +2115,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         onTransition: async ({ tx, job: completedJob }) => {
           await commitAppliedSceneRerollAssetsInTransaction(tx, {
             appliedVideoJobId: completedJob.id,
+            sourceVideoJobId: src.id,
             promotions: preparedSceneRerollPromotions,
           });
           if (src.projectId && input.webPendingEditRevision !== undefined) {

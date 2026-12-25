@@ -226,6 +226,15 @@ jobs:
       - name: Verify web subtitle edits are saved on the server (ADR 0064 amendment)
         run: npm run verify:web-subtitle-server-save
 
+      - name: Verify web picture changes are saved on the server (ADR 0064 amendment)
+        run: npm run verify:web-picture-save
+
+      - name: Verify the same export is not made twice, and old export requests are unchanged
+        run: npm run verify:export-reuse
+
+      - name: Verify what the editor asks and posts for a finished clip, and what a clip page saves and answers
+        run: npm run verify:clip-session
+
       - name: Verify post-phase subtitle draft persistence, restore, and rebase guard (HERO-116)
         run: npm run verify:subtitle-draft-recovery
 
@@ -427,6 +436,9 @@ jobs:
 
       - name: Verify the waiting page in a real browser (redesign step 3)
         run: npm run verify:making-browser
+
+      - name: Verify the clip pages' browser harness and the memory of asked files (redesign step 4)
+        run: npm run verify:asked-files && npm run verify:clip-harness
 
       - name: Verify Hero Script workspace scale and browser journey
         run: npm run verify:hero-script-workspace

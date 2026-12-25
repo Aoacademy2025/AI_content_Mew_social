@@ -584,6 +584,7 @@ check(
     "src/app/(dashboard)/video-editor/_v2/PostPhase.tsx",
     "src/app/(dashboard)/video-editor/_v2/PostPhaseMobile.tsx",
     "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx",
+    "src/app/(dashboard)/video-editor/_v2/use-clip-session.ts",
     "src/app/(dashboard)/video-editor/_v2/Step2Elements.tsx",
   ]) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
@@ -594,7 +595,7 @@ check(
   // an OPTIONAL prop, so a missing link type-checks silently — assert the chain.
   for (const [file, needle] of [
     ["src/app/(dashboard)/video-editor/_v2/BrandVisualSelector.tsx", "p.setProjectStylePack("],
-    ["src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx", "projectStylePack: p.projectStylePack"],
+    ["src/app/(dashboard)/video-editor/_v2/use-clip-session.ts", "projectStylePack: p.projectStylePack"],
     ["src/app/(dashboard)/video-editor/_v2/PostPhase.tsx", "projectStylePack={projectStylePack}"],
     ["src/app/(dashboard)/video-editor/_v2/PostPhaseMobile.tsx", "projectStylePack={projectStylePack}"],
     ["src/app/(dashboard)/video-editor/_v2/BrollWindowInspector.tsx", "stockMood: projectStylePack.stockMood"],

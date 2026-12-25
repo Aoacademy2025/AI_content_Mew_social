@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { externalWindowStates, type ExternalWindowState } from "@/lib/external-media";
+import { externalWindowStates, mediaWindows, type ExternalWindowState } from "@/lib/external-media";
 import { ownedDraftImports, validateExternalMediaExport } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia, type PendingWindowMedia } from "@/lib/pending-broll-media";
 import { MAX_BROLL_WINDOW_EDITS, mergeWindowEdits, type WindowEdit } from "@/lib/broll-rerender";
@@ -67,7 +67,9 @@ export type PendingEditWindowEdit = {
   importId?: string;
   imageJobId?: string;
   clipDuration?: number;
-  /** "upload" / "original" / "ai" / "motion", or "style" = only `transition`/`fit` change (src stays null). */
+  /** "upload" / "original" / "ai" / "motion", or "style" = the picture stays (src stays null).
+   *  Only the web stores "stock", an "upload" with its own `src`, and "clip" (a picture this clip
+   *  already has in another window). */
   replacementKind: string;
   /** EP5 #11: how this window ends ("default" = drop its own value, follow the project default). */
   transition?: BrollTransitionEdit;
@@ -75,7 +77,26 @@ export type PendingEditWindowEdit = {
   fit?: BrollFit;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
+  /** From here on only the web writes: the window's new time (seconds), its switch (absent = as the
+   *  picture says), and what the page must get back with a picture it chose itself. */
+  start?: number;
+  end?: number;
+  enabled?: boolean;
+  keyword?: string;
+  stillImage?: boolean;
 };
+
+/** What an agent changed and no person has changed again since, for the tags on the web page. */
+export type AgentChanges = {
+  /** Indexes of windows. */
+  windows: number[];
+  /** The times of the cards. */
+  text: { startMs: number; endMs: number }[];
+  other: ("headline" | "music" | "look")[];
+};
+
+const AGENT_CHANGES_OTHER = ["headline", "music", "look"] as const;
+const NO_AGENT_CHANGES: AgentChanges = { windows: [], text: [], other: [] };
 
 /** EP5 #11 / U3: a window edit that changes only how the window looks, not its media. */
 export const STYLE_ONLY_REPLACEMENT_KIND = "style";
@@ -112,8 +133,11 @@ export type PendingEditDraft = {
   sfxMode?: SfxMode;
   /** The draft exists only because the creator edited subtitles on the web (ADR 0064 amendment).
    *  Headline, logo and music then come from the project, never from this draft. Any agent edit
-   *  removes it (`updatePendingEditDraft`). */
+   *  removes it (`updatePendingEditDraft`). It may hold picture changes too. */
   webOnly?: true;
+  /** Absent on a `webOnly` draft, after a reset, and on a draft of an older release
+   *  (`agentChangesOf` works it out then). Never part of an MCP answer. */
+  agentChanges?: AgentChanges;
 };
 
 /** True when the next export must re-render the B-roll/base (window edits, project transition, or punchZoom). */
@@ -141,8 +165,9 @@ export type PendingEditLoadResult =
   | { ok: true; state: PendingEditState }
   | { ok: false; code: "project_not_found" | "source_not_exportable" };
 
+/** `takenBack`: the window whose change was asked to be undone, the person's switch with it. */
 export type PendingEditMutation =
-  | { ok: true; draft: PendingEditDraft }
+  | { ok: true; draft: PendingEditDraft; takenBack?: number }
   | { ok: false; code: string; message: string };
 
 export type PendingEditUpdateResult =
@@ -185,6 +210,16 @@ function editorFields(draft: Pick<PendingEditDraft, "captions" | "originalCaptio
   };
 }
 
+/** Equal whatever the order of the keys; an absent field and an undefined one are the same. */
+export function sameJson(left: unknown, right: unknown): boolean {
+  const ordered = (_key: string, value: unknown) => (record(value)
+    ? Object.fromEntries(Object.entries(value as object).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : value);
+  return JSON.stringify(left, ordered) === JSON.stringify(right, ordered);
+}
+
+const isSeconds = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
 function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
   if (!Array.isArray(value) || value.length > MAX_BROLL_WINDOW_EDITS) return null;
   const edits: PendingEditWindowEdit[] = [];
@@ -201,6 +236,11 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
       || typeof item.replacementKind !== "string"
       || (item.transition !== undefined && !isBrollTransitionEdit(item.transition))
       || (item.fit !== undefined && !isBrollFit(item.fit))
+      || (item.start !== undefined && !isSeconds(item.start))
+      || (item.end !== undefined && !isSeconds(item.end))
+      || (item.enabled !== undefined && typeof item.enabled !== "boolean")
+      || (item.keyword !== undefined && typeof item.keyword !== "string")
+      || (item.stillImage !== undefined && typeof item.stillImage !== "boolean")
     ) return null;
     const motionTemplate = item.motionTemplate !== undefined
       ? normalizeMotionTemplateConfig(item.motionTemplate)
@@ -218,9 +258,41 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
       ...(isBrollTransitionEdit(item.transition) ? { transition: item.transition } : {}),
       ...(isBrollFit(item.fit) ? { fit: item.fit } : {}),
       ...(motionTemplate ? { motionTemplate } : {}),
+      // After the older fields: a re-render finds the entries it applied by their exact JSON.
+      ...(isSeconds(item.start) ? { start: item.start } : {}),
+      ...(isSeconds(item.end) ? { end: item.end } : {}),
+      ...(typeof item.enabled === "boolean" ? { enabled: item.enabled } : {}),
+      ...(typeof item.keyword === "string" ? { keyword: item.keyword } : {}),
+      ...(typeof item.stillImage === "boolean" ? { stillImage: item.stillImage } : {}),
     });
   }
   return edits;
+}
+
+/** Malformed reads as absent: the list is only for display and can be worked out again. */
+function parseAgentChanges(value: unknown): AgentChanges | undefined {
+  const input = record(value);
+  if (!input || !Array.isArray(input.windows) || !Array.isArray(input.text) || !Array.isArray(input.other)) return undefined;
+  const text = input.text.map(record);
+  if (!input.windows.every((index) => Number.isInteger(index) && index >= 0)
+    || !text.every((span) => span && Number.isFinite(span.startMs) && Number.isFinite(span.endMs))
+    || !input.other.every((name) => AGENT_CHANGES_OTHER.includes(name))) return undefined;
+  return {
+    windows: input.windows as number[],
+    text: text.map((span) => ({ startMs: span!.startMs as number, endMs: span!.endMs as number })),
+    other: input.other as AgentChanges["other"],
+  };
+}
+
+/**
+ * The one way a draft becomes stored text. A `webOnly` draft is stored without the fields that are
+ * the project's or the render's. With picture changes it also carries `webPictures`: `webOnly` next
+ * to window edits was never written before, and stays unbelieved without that mark.
+ */
+export function pendingEditDraftJson(draft: PendingEditDraft): string {
+  if (!draft.webOnly) return JSON.stringify(draft);
+  const { words: _words, fullText: _fullText, headlineHook: _headline, logoOverlay: _logo, backgroundMusic: _music, agentChanges: _changes, ...own } = draft;
+  return JSON.stringify({ ...own, ...(draft.windowEdits.length > 0 ? { webPictures: true } : {}) });
 }
 
 /** Tolerant reader: anything malformed reads as "no stored draft" (the caller reseeds). */
@@ -232,7 +304,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const editor = normalizeEditorExportDraft({ ...input, version: 1 });
   const windowEdits = parseWindowEdits(input.windowEdits);
   if (!editor || !windowEdits) return null;
-  if (input.webOnly === true && windowEdits.length === 0
+  if (input.webOnly === true && (windowEdits.length === 0 || input.webPictures === true)
     && input.brollTransition === undefined && input.punchZoom === undefined) {
     // Whatever else is stored is ignored: the project's own headline, logo and music, and the
     // render's own words and full text, are always newer than a copy of them would be.
@@ -262,6 +334,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   if (input.brollTransition !== undefined && !isBrollTransition(input.brollTransition)) return null;
   if (input.punchZoom !== undefined && typeof input.punchZoom !== "boolean") return null;
   if (input.sfxMode !== undefined && !isSfxMode(input.sfxMode)) return null;
+  const agentChanges = parseAgentChanges(input.agentChanges);
   return {
     version: 1,
     rootJobId: input.rootJobId,
@@ -281,6 +354,112 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
     ...(isBrollTransition(input.brollTransition) ? { brollTransition: input.brollTransition } : {}),
     ...(typeof input.punchZoom === "boolean" ? { punchZoom: input.punchZoom } : {}),
     ...(isSfxMode(input.sfxMode) ? { sfxMode: input.sfxMode } : {}),
+    ...(agentChanges ? { agentChanges } : {}),
+  };
+}
+
+type TimeSpan = { startMs: number; endMs: number };
+
+/** The times of the B-roll windows, with the joints a draft moves: one row on the page each. */
+export function windowRows(preview: Pick<VideoJobPreviewData, "config">, windowEdits: PendingEditWindowEdit[]): TimeSpan[] {
+  const edits = new Map(windowEdits.map((edit) => [edit.index, edit]));
+  return mediaWindows(preview.config).map((window, index) => ({
+    startMs: Number(edits.get(index)?.start ?? window.start) * 1_000,
+    endMs: Number(edits.get(index)?.end ?? window.end) * 1_000,
+  }));
+}
+
+/**
+ * The cards of `cards` that `others` does not have. After a change of the card length the cards are
+ * cut anew, so only those count where the words themselves differ.
+ */
+function differentCards(cards: V2Caption[], others: V2Caption[], cutAnew: boolean): Set<V2Caption> {
+  const key = (card: V2Caption) => `${card.startMs}|${card.endMs}|${card.text}`;
+  const known = new Set(others.map(key));
+  const different = cards.filter((card) => !known.has(key(card)));
+  if (!cutAnew) return new Set(different);
+  const words = (list: V2Caption[]) => list.map((card) => card.text.replace(/\s+/g, ""));
+  const own = words(cards);
+  const [text, other] = [own.join(""), words(others).join("")];
+  if (text === other) return new Set();
+  const limit = Math.min(text.length, other.length);
+  let from = 0;
+  while (from < limit && text[from] === other[from]) from += 1;
+  let tail = 0;
+  while (tail < limit - from && text[text.length - 1 - tail] === other[other.length - 1 - tail]) tail += 1;
+  // Words only left out here still belong to the card they were in or next to.
+  const to = Math.max(text.length - tail, from + 1);
+  const changed = new Set<V2Caption>();
+  let at = 0;
+  cards.forEach((card, index) => {
+    const end = at + own[index]!.length;
+    if (at < to && end > from) changed.add(card);
+    at = end;
+  });
+  return changed;
+}
+
+/** At least half of the shorter one lies in the other. */
+function covers(span: TimeSpan, card: TimeSpan): boolean {
+  const overlap = Math.min(span.endMs, card.endMs) - Math.max(span.startMs, card.startMs);
+  return overlap > 0 && overlap * 2 >= Math.min(span.endMs - span.startMs, card.endMs - card.startMs);
+}
+
+/**
+ * Both writers go through this: what an agent changes is added, and what a person changes on the web
+ * leaves the list (a word takes its whole row along: `rows`, the windows of the clip).
+ */
+export function nextAgentChanges(
+  current: AgentChanges,
+  before: PendingEditDraft,
+  after: PendingEditDraft,
+  writer: "agent" | "web",
+  rows: TimeSpan[] = [],
+): AgentChanges {
+  const agent = writer === "agent";
+
+  const windows = new Set(current.windows);
+  const was = new Map(before.windowEdits.map((edit) => [edit.index, edit]));
+  const is = new Map(after.windowEdits.map((edit) => [edit.index, edit]));
+  for (const index of new Set([...was.keys(), ...is.keys()])) {
+    const edit = is.get(index);
+    if (sameJson(was.get(index), edit)) continue;
+    const something = edit && (edit.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND || edit.transition || edit.fit);
+    // An agent that takes a change back: its own is no longer there, a person's was changed.
+    if (agent && (something || !windows.has(index))) windows.add(index);
+    else windows.delete(index);
+  }
+
+  const cutAnew = before.cardLen !== after.cardLen;
+  const changed = differentCards(after.captions, before.captions, cutAnew);
+  const inRow = (row: TimeSpan, card: TimeSpan) => {
+    const middle = (card.startMs + card.endMs) / 2;
+    return middle >= row.startMs && middle < row.endMs;
+  };
+  const touched = agent
+    ? []
+    : [...changed, ...differentCards(before.captions, after.captions, cutAnew)]
+      .flatMap((card) => rows.filter((row) => inRow(row, card)));
+  const text = after.captions.filter((card) => (agent
+    ? changed.has(card) || current.text.some((span) => covers(span, card))
+    : !changed.has(card) && !touched.some((row) => inRow(row, card)) && current.text.some((span) => covers(span, card))));
+
+  const look = (draft: PendingEditDraft) => {
+    const { sfxMode: _sfxMode, ...subtitleConfig } = draft.subtitleConfig;
+    return [subtitleConfig, draft.cardLen, draft.tailHoldMs, draft.sfxMode, draft.brollTransition, draft.punchZoom];
+  };
+  const sounds = [before.subtitleConfig.sfxMode, after.subtitleConfig.sfxMode] as const;
+  // The page always sends the sound setting; one that was not there before is not a change.
+  const soundChanged = sounds[0] !== sounds[1] && (agent || (sounds[0] !== undefined && sounds[1] !== undefined));
+  const differs = {
+    headline: !sameJson(before.headlineHook, after.headlineHook),
+    music: !sameJson(before.backgroundMusic, after.backgroundMusic),
+    look: soundChanged || !sameJson(look(before), look(after)),
+  };
+  return {
+    windows: [...windows].sort((left, right) => left - right),
+    text: text.map(({ startMs, endMs }) => ({ startMs, endMs })),
+    other: AGENT_CHANGES_OTHER.filter((name) => (differs[name] ? agent : current.other.includes(name))),
   };
 }
 
@@ -293,7 +472,8 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
  *  - headlineHook / logoOverlay / backgroundMusic: the project's `draftJson` (an MCP export writes
  *    the headline and music it applied there, #7 — see `clearPendingEditDraftIfRevision`; the web
  *    autosaves its own values there);
- *  - windowEdits: empty (replacements an export already rendered live in the base itself).
+ *  - windowEdits: empty (replacements an export already rendered live in the base itself), or the
+ *    pictures the creator chose on the web.
  *
  * `webDraft` (a `webOnly` draft of this base) stands in for the export snapshot in every field it
  * carries: the result is what the web shows, ready for the agent.
@@ -338,7 +518,7 @@ export function seedPendingEditDraft(input: {
   return {
     version: 1,
     rootJobId: input.rootJobId,
-    baseJobId: input.base.id,
+    baseJobId: input.webDraft?.baseJobId ?? input.base.id,
     captions,
     originalCaptions,
     ...(Array.isArray(words) ? { words } : {}),
@@ -350,25 +530,83 @@ export function seedPendingEditDraft(input: {
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
     tailHoldMs: clampTailHoldMs(edits?.tailHoldMs),
-    windowEdits: [],
+    windowEdits: input.webDraft?.windowEdits.map((edit) => ({ ...edit })) ?? [],
     ...(input.webDraft?.sfxMode ? { sfxMode: input.webDraft.sfxMode } : {}),
     ...(input.webDraft ? { webOnly: true as const } : {}),
   };
 }
 
+/**
+ * The edits of the export the clip stands at. A press for a file that was made before is answered
+ * with that older export, and the project then names it; else it is the newest finished one.
+ */
 async function latestExportSnapshot(userId: string, projectId: string): Promise<EditorExportSnapshot | null> {
+  const finished = { userId, projectId, type: "export", status: "done" };
+  const project = await prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { activeExportJobId: true } });
+  if (project?.activeExportJobId) {
+    const active = await prisma.videoJob.findFirst({ where: { ...finished, id: project.activeExportJobId }, select: { outputJson: true } });
+    const snapshot = parseVideoJobOutput(active?.outputJson ?? null)?.editSnapshot;
+    if (snapshot) return snapshot;
+  }
   const latest = await prisma.videoJob.findFirst({
-    where: { userId, projectId, type: "export", status: "done" },
+    where: finished,
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     select: { outputJson: true },
   });
   return parseVideoJobOutput(latest?.outputJson ?? null)?.editSnapshot ?? null;
 }
 
+/** `draft.agentChanges`, or for a draft without it (an older release, a reset) the difference to a
+ *  fresh draft: the last export, else the clip as it was made. */
+export async function agentChangesOf(userId: string, projectId: string, draft: PendingEditDraft, base: PendingEditBase): Promise<AgentChanges> {
+  if (draft.webOnly) return NO_AGENT_CHANGES;
+  if (draft.agentChanges) return draft.agentChanges;
+  const [root, project, snapshot] = await Promise.all([
+    prisma.videoJob.findFirst({ where: { id: draft.rootJobId, userId }, select: { inputJson: true } }),
+    prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { draftJson: true } }),
+    latestExportSnapshot(userId, projectId),
+  ]);
+  if (!root || !project) return NO_AGENT_CHANGES;
+  // Through the reader, so both sides went through the same clean-up.
+  const seed = parsePendingEditDraft(JSON.stringify(seedPendingEditDraft({
+    rootJobId: draft.rootJobId,
+    rootInputJson: root.inputJson,
+    base,
+    latestExportSnapshot: snapshot,
+    projectDraftJson: project.draftJson,
+  })));
+  return seed ? nextAgentChanges(NO_AGENT_CHANGES, seed, draft, "agent") : NO_AGENT_CHANGES;
+}
+
+/**
+ * The clip's first render, found by following `sourceJobId` back from any job of the project (a
+ * Held Preview is its own first render). Null when the way back is broken: then nobody knows what
+ * the first pictures were.
+ */
+export async function firstCreateJob(userId: string, projectId: string, jobId: string): Promise<{ id: string; preview: VideoJobPreviewData | null } | null> {
+  const visited = new Set<string>();
+  let id = jobId;
+  while (!visited.has(id)) {
+    visited.add(id);
+    const job = await prisma.videoJob.findFirst({ where: { id, userId, projectId }, select: { type: true, inputJson: true } });
+    if (!job) return null;
+    const source = record(parseJson(job.inputJson))?.sourceJobId;
+    if (typeof source === "string" && source) {
+      id = source;
+      continue;
+    }
+    if (job.type !== "create") return null;
+    const first = await prisma.videoJob.findFirst({ where: { id, userId, projectId }, select: { outputJson: true } });
+    return { id, preview: parseVideoJobOutput(first?.outputJson ?? null)?.preview ?? null };
+  }
+  return null;
+}
+
 type ResolvedProjectAndBase = {
   ok: true;
   project: { id: string; activeJobId: string | null; draftJson: string | null; pendingEditJson: string | null; pendingEditRevision: number };
   base: PendingEditBase;
+  baseInputJson: string;
 };
 type ResolveProjectAndBaseResult = ResolvedProjectAndBase | { ok: false; code: "project_not_found" | "source_not_exportable" };
 
@@ -386,7 +624,7 @@ async function resolveProjectAndBase(
   if (!project) return { ok: false, code: "project_not_found" };
   const baseRow = await prisma.videoJob.findFirst({
     where: { id: project.activeJobId ?? root.id, userId, projectId: project.id, status: "done" },
-    select: { id: true, outputJson: true },
+    select: { id: true, inputJson: true, outputJson: true },
   });
   const output = parseVideoJobOutput(baseRow?.outputJson ?? null);
   const preview = output?.preview;
@@ -394,7 +632,7 @@ async function resolveProjectAndBase(
     return { ok: false, code: "source_not_exportable" };
   }
   const base: PendingEditBase = { id: baseRow.id, videoUrl: output.videoUrl, preview };
-  return { ok: true, project, base };
+  return { ok: true, project, base, baseInputJson: baseRow.inputJson };
 }
 
 /**
@@ -403,7 +641,9 @@ async function resolveProjectAndBase(
  *
  * A `webOnly` draft counts whenever it is for the current base, whatever root it was saved under:
  * a base the web re-rendered carries no link to the Held Preview, and an agent that did not see
- * the creator's saved subtitles would write over them. For another base it is not a live draft.
+ * the creator's saved subtitles would write over them. For another base it is not a live draft,
+ * except right after the agent's own export re-rendered the base this draft was made on: the hop
+ * that follows moves the draft along and exports it.
  */
 export async function loadPendingEditState(
   userId: string,
@@ -414,7 +654,9 @@ export async function loadPendingEditState(
   const { project, base } = resolved;
 
   const stored = parsePendingEditDraft(project.pendingEditJson);
-  const webDraft = stored?.webOnly && stored.baseJobId === base.id ? stored : undefined;
+  const baseInput = record(parseJson(resolved.baseInputJson)) ?? {};
+  const reRenderedBase = baseInput.mode === "broll-rerender" && baseInput.mcpRootJobId === root.id ? baseInput.sourceJobId : null;
+  const webDraft = stored?.webOnly && (stored.baseJobId === base.id || stored.baseJobId === reRenderedBase) ? stored : undefined;
   if (stored && !stored.webOnly && stored.rootJobId === root.id) {
     return { ok: true, state: { projectId: project.id, revision: project.pendingEditRevision, draft: stored, stored: true, base } };
   }
@@ -432,15 +674,21 @@ export async function loadPendingEditState(
 /**
  * T7 (G20): reset the draft to a fresh seed of the CURRENT base, discarding any stored edits.
  * CAS write with one internal retry, same shape as `updatePendingEditDraft`.
+ *
+ * For the web page's "back to before the agent": `expectedRevision` = only that revision may be
+ * thrown away (no retry on a newer one), `leaveNoDraft` = store no draft instead of the seed,
+ * `onlyIf` = more conditions on the project, checked in the same statement.
  */
 export async function discardPendingEditDraft(
   userId: string,
   root: { id: string; inputJson: string; projectId: string | null },
+  options: { expectedRevision?: number; leaveNoDraft?: boolean; onlyIf?: Prisma.EditorProjectWhereInput } = {},
 ): Promise<PendingEditUpdateResult> {
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < (options.expectedRevision === undefined ? 2 : 1); attempt += 1) {
     const resolved = await resolveProjectAndBase(userId, root);
     if (!resolved.ok) return { ok: false, code: resolved.code };
     const { project, base } = resolved;
+    if (options.expectedRevision !== undefined && options.expectedRevision !== project.pendingEditRevision) break;
     const draft = seedPendingEditDraft({
       rootJobId: root.id,
       rootInputJson: root.inputJson,
@@ -448,10 +696,11 @@ export async function discardPendingEditDraft(
       latestExportSnapshot: await latestExportSnapshot(userId, project.id),
       projectDraftJson: project.draftJson,
     });
-    if (await savePendingEditDraft(userId, project.id, project.pendingEditRevision, draft)) {
+    const stored = !options.leaveNoDraft;
+    if (await savePendingEditDraft(userId, project.id, project.pendingEditRevision, stored ? draft : null, options.onlyIf)) {
       return {
         ok: true,
-        state: { projectId: project.id, revision: project.pendingEditRevision + 1, draft, stored: true, base },
+        state: { projectId: project.id, revision: project.pendingEditRevision + 1, draft, stored, base },
       };
     }
   }
@@ -459,7 +708,7 @@ export async function discardPendingEditDraft(
 }
 
 /**
- * CAS write: stores `draft` at `expectedRevision + 1` only if the row is still at
+ * CAS write: stores `draft` (null = no draft) at `expectedRevision + 1` only if the row is still at
  * `expectedRevision`. `false` = another writer won (or the draft is too large to store).
  * `onlyIf` adds conditions on the project, checked in the same statement.
  */
@@ -467,14 +716,14 @@ export async function savePendingEditDraft(
   userId: string,
   projectId: string,
   expectedRevision: number,
-  draft: PendingEditDraft,
+  draft: PendingEditDraft | null,
   onlyIf: Prisma.EditorProjectWhereInput = {},
 ): Promise<boolean> {
   if (!Number.isInteger(expectedRevision) || expectedRevision < 0 || expectedRevision > MAX_PENDING_EDIT_REVISION) {
     return false;
   }
-  const json = JSON.stringify(draft);
-  if (Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return false;
+  const json = draft && pendingEditDraftJson(draft);
+  if (json && Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return false;
   const written = await prisma.editorProject.updateMany({
     where: { ...onlyIf, id: projectId, userId, pendingEditRevision: expectedRevision },
     data: { pendingEditJson: json, pendingEditRevision: expectedRevision + 1 },
@@ -483,9 +732,36 @@ export async function savePendingEditDraft(
 }
 
 /**
+ * The agent tools know a window's picture, transition and fit. What the creator changed beside
+ * those stays when a tool replaces or removes the entry: the window's time always, and its switch
+ * unless the tool put another picture there or says that it took the window back (`takenBack`).
+ */
+function keepWebWindowFields(before: PendingEditDraft, after: PendingEditDraft, takenBack?: number): PendingEditWindowEdit[] {
+  const edits = after.windowEdits.map((edit) => ({ ...edit }));
+  const byIndex = new Map(edits.map((edit) => [edit.index, edit]));
+  for (const earlier of before.windowEdits) {
+    const time = {
+      ...(earlier.start !== undefined ? { start: earlier.start } : {}),
+      ...(earlier.end !== undefined ? { end: earlier.end } : {}),
+    };
+    const edit = byIndex.get(earlier.index);
+    if (edit) {
+      Object.assign(edit, time);
+      continue;
+    }
+    const keepSwitch = earlier.replacementKind === STYLE_ONLY_REPLACEMENT_KIND && earlier.enabled !== undefined
+      && earlier.index !== takenBack;
+    if ((Object.keys(time).length === 0 && !keepSwitch) || edits.length >= MAX_BROLL_WINDOW_EDITS) continue;
+    edits.push({ index: earlier.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...time, ...(keepSwitch ? { enabled: earlier.enabled } : {}) });
+  }
+  return edits;
+}
+
+/**
  * Load → mutate → CAS save, retried once on a lost CAS (G10). A second loss returns
  * `stale_revision`; a mutation refusal is returned unchanged and writes nothing.
- * Every caller is an agent edit, so the saved draft is never `webOnly`.
+ * Every caller is an agent edit, so the saved draft is never `webOnly`, and what changed is noted
+ * as the agent's (`agentChanges`).
  */
 export async function updatePendingEditDraft(
   userId: string,
@@ -498,7 +774,13 @@ export async function updatePendingEditDraft(
     const { state } = loaded;
     const mutation = mutate(structuredClone(state.draft), state);
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
+    const { webOnly, ...before } = state.draft;
     delete mutation.draft.webOnly;
+    mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft, mutation.takenBack);
+    const current = state.stored && !webOnly
+      ? await agentChangesOf(userId, state.projectId, before, state.base)
+      : NO_AGENT_CHANGES;
+    mutation.draft.agentChanges = nextAgentChanges(current, before, mutation.draft, "agent");
     if (await savePendingEditDraft(userId, state.projectId, state.revision, mutation.draft)) {
       return { ok: true, state: { ...state, revision: state.revision + 1, draft: mutation.draft, stored: true } };
     }
@@ -612,11 +894,21 @@ export async function clearPendingEditDraftIfRevision(
         latestExportSnapshot: await latestExportSnapshot(userId, projectId),
         projectDraftJson: projectDraftJson ?? resolved.project.draftJson,
       });
+      // Still the creator's draft: the project's headline, logo and music stay the project's.
+      const { webOnly, agentChanges } = stored;
+      const pending = new Set(stored.windowEdits.map((edit) => edit.index));
       // R1/N1: keep the stored base. A re-render's hop rebases this draft only while baseJobId
       // still names the job it started from; re-basing on the export here would make that CAS miss
       // and leave the window edits it already applied pending, to be re-rendered a second time.
-      next = JSON.stringify({
+      next = pendingEditDraftJson({
         ...seed,
+        ...(webOnly ? { webOnly } : {}),
+        // What was delivered is no longer news; what still waits is.
+        ...(agentChanges ? { agentChanges: {
+          windows: agentChanges.windows.filter((index) => pending.has(index)),
+          text: [],
+          other: agentChanges.other.filter((name) => name === "look" && (stored.brollTransition || stored.punchZoom !== undefined)),
+        } } : {}),
         baseJobId: stored.baseJobId,
         windowEdits: stored.windowEdits,
         ...(stored.brollTransition ? { brollTransition: stored.brollTransition } : {}),
@@ -733,7 +1025,11 @@ export type PendingEditForWeb = {
     subtitleConfig: V2SubConfig;
     captionOverrides: V2CardOverrides;
     headlineHook?: HeadlineHookConfig;
+    /** The logo an agent's export burns (its draft holds the one the project had then). */
+    logoOverlay?: LogoOverlayConfig;
     backgroundMusic?: BackgroundMusicEdit;
+    /** Always there for an agent's draft, also when empty. */
+    agentChanges?: AgentChanges;
     tailHoldMs: number;
     windowEdits?: WindowEdit[];
     windowMedia?: PendingWindowMedia[];
@@ -765,6 +1061,7 @@ export function pendingEditForWeb(project: {
       subtitleConfig: draft.subtitleConfig,
       captionOverrides: draft.captionOverrides,
       ...(draft.headlineHook ? { headlineHook: draft.headlineHook } : {}),
+      ...(draft.logoOverlay ? { logoOverlay: draft.logoOverlay } : {}),
       ...(draft.backgroundMusic ? { backgroundMusic: draft.backgroundMusic } : {}),
       ...(draft.sfxMode ? { sfxMode: draft.sfxMode } : {}),
       tailHoldMs: draft.tailHoldMs,
@@ -778,12 +1075,14 @@ export async function pendingEditForWebResolved(userId: string, project: Paramet
   const draft = parsePendingEditDraft(project.pendingEditJson);
   if (!view || !draft) return null;
   const rows = await prisma.videoJob.findMany({ where: { userId, id: { in: [draft.rootJobId, draft.baseJobId] } }, select: { id: true, outputJson: true, projectId: true } });
-  const root = rows.find(r => r.id === draft.rootJobId);
   const base = rows.find(r => r.id === draft.baseJobId);
+  const root = rows.find(r => r.id === draft.rootJobId);
   if (!root || !base || root.projectId !== base.projectId) return null;
-  const rootPreview = parseVideoJobOutput(root.outputJson)?.preview ?? null;
-  const basePreview = parseVideoJobOutput(base.outputJson)?.preview;
+  const baseOutput = parseVideoJobOutput(base.outputJson);
+  const basePreview = baseOutput?.preview;
   if (!basePreview) return null;
+  const first = root.projectId ? await firstCreateJob(userId, root.projectId, root.id) : null;
+  const rootPreview = first?.preview ?? parseVideoJobOutput(root.outputJson)?.preview ?? null;
   const windowMedia = resolvePendingWindowMedia(rootPreview, draft.windowEdits, await ownedDraftImports(userId, draft));
   const windowEdits = windowMedia.flatMap(w => w.edit ? [w.edit] : []);
   const merged = mergeWindowEdits((basePreview.config as { bgVideos?: unknown[] }).bgVideos ?? [], windowEdits);
@@ -797,6 +1096,9 @@ export async function pendingEditForWebResolved(userId: string, project: Paramet
     ...view,
     draft: {
       ...view.draft,
+      ...(draft.webOnly || !base.projectId ? {} : {
+        agentChanges: await agentChangesOf(userId, base.projectId, draft, { id: base.id, videoUrl: baseOutput.videoUrl ?? "", preview: basePreview }),
+      }),
       windowEdits,
       windowMedia,
       requiredWindows,
@@ -819,9 +1121,25 @@ export async function rebaseWebPendingMedia(tx: Prisma.TransactionClient, input:
   const project = await tx.editorProject.findFirst({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, select: { pendingEditJson: true } });
   const draft = parsePendingEditDraft(project?.pendingEditJson ?? null);
   if (!draft || draft.baseJobId !== input.sourceJobId) throw new StaleWebApplyError();
-  const next = { ...draft, baseJobId: input.jobId, windowEdits: draft.windowEdits.filter(e => !input.indices.includes(e.index)) };
+  const job = draft.windowEdits.some(e => e.importId && input.indices.includes(e.index))
+    ? await tx.videoJob.findFirst({ where: { id: input.jobId, userId: input.userId }, select: { inputJson: true } })
+    : null;
+  const applied = record(parseJson(job?.inputJson))?.windowEdits;
+  const windowEdits = draft.windowEdits.flatMap(e => {
+    if (!input.indices.includes(e.index)) return [e];
+    // Only what stands beside an import that is not there (yet) was applied: the file itself was not used.
+    const edit = Array.isArray(applied) ? applied.map(record).find(item => item?.index === e.index) : undefined;
+    if (!e.importId || !edit || edit.src !== undefined) return [];
+    const rest = { ...e };
+    for (const field of ["start", "end", "transition", "fit"] as const) if (edit[field] !== undefined) delete rest[field];
+    // The switch as it was applied, so the file does not come up by itself when it is there.
+    if (edit.enabled === false) rest.enabled = false;
+    else if (edit.enabled === true) delete rest.enabled;
+    return [rest];
+  });
+  const next = { ...draft, baseJobId: input.jobId, windowEdits };
   if (input.transitionApplied) delete next.brollTransition;
   if (input.punchZoomApplied) delete next.punchZoom;
-  const updated = await tx.editorProject.updateMany({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, data: { pendingEditJson: JSON.stringify(next), pendingEditRevision: { increment: 1 } } });
+  const updated = await tx.editorProject.updateMany({ where: { id: input.projectId, userId: input.userId, pendingEditRevision: input.revision }, data: { pendingEditJson: pendingEditDraftJson(next), pendingEditRevision: { increment: 1 } } });
   if (updated.count !== 1) throw new StaleWebApplyError();
 }

@@ -1,4 +1,5 @@
 import { clampTailHoldMs } from "@/lib/tail-hold";
+import { NO_PICTURES, picturesDiff, readPicturesPatch, type DraftPictures, type PicturesPatch } from "./pending-edit-view";
 import type {
   V2Caption,
   V2CardLen,
@@ -35,9 +36,19 @@ export type SubtitleDraftState = {
   cfg: V2SubConfig;
   cardLen: V2CardLen;
   tailHoldMs: number;
+  /** Only where picture changes are saved too (`savePictures`). */
+  pictures?: DraftPictures;
 };
 
-export type StoredSubtitleDraft = SubtitleDraftState & {
+/** What a browser keeps of the pictures beside the words. */
+export type UnsavedPictures = {
+  /** Changes the server does not have. */
+  unsavedPictures?: PicturesPatch;
+  /** The words beside them were saved. */
+  onlyPictures?: true;
+};
+
+export type StoredSubtitleDraft = Omit<SubtitleDraftState, "pictures"> & UnsavedPictures & {
   version: typeof SUBTITLE_DRAFT_VERSION;
   jobId: string;
   savedAt: number;
@@ -124,6 +135,7 @@ export function cloneSubtitleDraftState(state: SubtitleDraftState): SubtitleDraf
     cfg: isRecord(state.cfg) ? { ...state.cfg } : ({} as V2SubConfig),
     cardLen: state.cardLen,
     tailHoldMs: clampTailHoldMs(state.tailHoldMs),
+    ...(state.pictures ? { pictures: state.pictures } : {}),
   };
 }
 
@@ -179,8 +191,8 @@ function subtitleConfigEquals(
   );
 }
 
-/** Semantic equality across the 5 post-phase subtitle fields guarded by HERO-116. */
-export function subtitleDraftEquals(left: SubtitleDraftState, right: SubtitleDraftState): boolean {
+/** Semantic equality across the 5 post-phase subtitle fields guarded by HERO-116. Says nothing of the pictures. */
+export function subtitleDraftEquals(left: Omit<SubtitleDraftState, "pictures">, right: Omit<SubtitleDraftState, "pictures">): boolean {
   if (left.cardLen !== right.cardLen) return false;
   if (clampTailHoldMs(left.tailHoldMs) !== clampTailHoldMs(right.tailHoldMs)) return false;
   if (!subtitleConfigEquals(left.cfg, right.cfg)) return false;
@@ -219,7 +231,8 @@ export function hasUnsavedSubtitleChanges(
   current: SubtitleDraftState,
   baseline: SubtitleDraftState,
 ): boolean {
-  return !subtitleDraftEquals(current, baseline);
+  return !subtitleDraftEquals(current, baseline)
+    || Boolean(current.pictures && picturesDiff(baseline.pictures ?? NO_PICTURES, current.pictures));
 }
 
 function normalizeStoredCaptions(value: unknown): V2Caption[] | null {
@@ -330,6 +343,8 @@ export function parseStoredSubtitleDraft(
   if (!captions || !cfg) return null;
   const overrides = normalizeStoredOverrides(value.overrides, captions.length);
   if (!overrides) return null;
+  const unsavedPictures = value.unsavedPictures === undefined ? null : readPicturesPatch(value.unsavedPictures);
+  if (value.onlyPictures === true && !unsavedPictures) return null;
   return {
     version: SUBTITLE_DRAFT_VERSION,
     jobId: value.jobId,
@@ -339,6 +354,8 @@ export function parseStoredSubtitleDraft(
     cfg,
     cardLen: value.cardLen as V2CardLen,
     tailHoldMs: clampTailHoldMs(value.tailHoldMs),
+    ...(unsavedPictures ? { unsavedPictures } : {}),
+    ...(value.onlyPictures === true ? { onlyPictures: true as const } : {}),
   };
 }
 
@@ -390,7 +407,7 @@ function olderSubtitleDraftKeys(storage: StorageLike, preserveKeys: ReadonlySet<
 export function writeSubtitleDraft(
   storage: StorageLike | null,
   scope: SubtitleDraftScope,
-  state: SubtitleDraftState,
+  state: Omit<SubtitleDraftState, "pictures"> & UnsavedPictures,
   now = Date.now(),
   options?: { preserveKeys?: readonly string[] },
 ): boolean {
@@ -407,12 +424,18 @@ export function writeSubtitleDraft(
       cfg: state.cfg,
       cardLen: state.cardLen,
       tailHoldMs: clampTailHoldMs(state.tailHoldMs),
+      ...(state.unsavedPictures ? { unsavedPictures: state.unsavedPictures } : {}),
+      ...(state.onlyPictures ? { onlyPictures: true } : {}),
     },
     normalizedJobId,
   );
   if (!payload) return false;
   const serialized = JSON.stringify(payload);
-  if (utf8ByteLength(serialized) > SUBTITLE_DRAFT_MAX_BYTES) return false;
+  if (utf8ByteLength(serialized) > SUBTITLE_DRAFT_MAX_BYTES) {
+    if (!state.unsavedPictures) return false;
+    // The words are never given up for the pictures.
+    return writeSubtitleDraft(storage, scope, { ...state, unsavedPictures: undefined, onlyPictures: undefined }, now, options);
+  }
   try {
     storage.setItem(key, serialized);
     return true;

@@ -250,6 +250,8 @@ const jobPath = "src/app/(dashboard)/video-editor/_v2/useV2Job.ts";
 const jobSource = readFileSync(jobPath, "utf8").replaceAll("\r\n", "\n");
 const shellPath = "src/app/(dashboard)/video-editor/_v2/EditorV2Shell.tsx";
 const shellSource = readFileSync(shellPath, "utf8");
+const clipSessionPath = "src/app/(dashboard)/video-editor/_v2/use-clip-session.ts";
+const clipSessionSource = readFileSync(clipSessionPath, "utf8");
 const jobsRoutePath = "src/app/api/videos/jobs/route.ts";
 const jobsRouteSource = readFileSync(jobsRoutePath, "utf8");
 // T5: the route's export / B-roll re-render branches live in this module now. The exact-replay
@@ -584,6 +586,13 @@ function mountEditorShell(input: {
         "AlertDialogDescription", "AlertDialogFooter", "AlertDialogHeader", "AlertDialogTitle",
       ].map((name) => [name, marker(name)]));
     }
+    // The real wiring of project, draft and job, over the stubs below.
+    if (specifier === "./use-clip-session") return loadPlainModule(clipSessionSource, clipSessionPath, requireMock);
+    // Its part for the clip pages (`scripts/verify-clip-session.ts`), which the Shell never runs.
+    if ([
+      "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
+      "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
+    ].includes(specifier)) return {};
     if (specifier === "./useV2Project") return { useV2Project: input.getProject };
     if (specifier === "./useV2Job") return { useV2Job: () => jobApi };
     // T8 (ADR 0064, G21): this harness replays the Shell's wiring, not the Pending Edit Draft
