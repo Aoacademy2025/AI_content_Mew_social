@@ -29,7 +29,7 @@ import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
 import { loanwordSpans } from "@/lib/thai-loanwords";
 import { trackEvent } from "@/lib/client-telemetry";
 import { startPlayback } from "@/lib/media-playback";
-import { customerApiErrorMessage } from "@/lib/customer-api-error";
+import { customerApiErrorMessage, customerSentence } from "@/lib/customer-api-error";
 import { EDITOR_STALE_REVISION_MESSAGE } from "@/lib/editor-export-snapshot";
 import {
   captionExportPreflight,
@@ -198,7 +198,7 @@ export type ClipEditing = {
 };
 
 type ClipRefusal = Extract<ClipExportResult, { ok: false }>;
-const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerApiErrorMessage(message, "") || null });
+const refusal = (code: ClipExportCode, message?: unknown): ClipRefusal => ({ ok: false, code, message: customerSentence(message) });
 /** Why the server did not take an order. Status 0: there was no answer, so the words are not the server's. */
 const refusalOf = (status: number, message: unknown): ClipRefusal => (
   status === 0 ? refusal("offline") : refusal(status === 429 ? "too_many_jobs" : status === 403 ? "forbidden" : "failed", message)

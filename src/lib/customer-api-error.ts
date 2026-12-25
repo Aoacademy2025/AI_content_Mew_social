@@ -27,3 +27,15 @@ export function customerApiErrorMessage(value: unknown, fallback: string): strin
   }
   return fallback;
 }
+
+/** A code in brackets, a name out of the source, an address, or English words in a row: "… (render_unknown): ffmpeg exited". */
+const WORDS_OF_A_MACHINE = /\([a-z][\w.-]*\)|\w_\w|\b[a-z]+[A-Z]|[A-Za-z]\s+[a-z]{2,}|https?:|[{}<>]/;
+
+/**
+ * The server's own sentence for a page that says it as it is. Null when there is none, or when a cause out of the
+ * machine stands behind the Thai words: the page has its own words for that. Names ("Hero AI Image", "B-roll") may stay.
+ */
+export function customerSentence(value: unknown): string | null {
+  const text = customerApiErrorMessage(value, "");
+  return text && !WORDS_OF_A_MACHINE.test(text) ? text : null;
+}

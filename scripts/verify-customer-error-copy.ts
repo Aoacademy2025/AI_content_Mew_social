@@ -7,7 +7,7 @@ import {
 } from "../src/app/(dashboard)/video-editor/_v2/failure-view";
 import { mapHeygenPollResponse } from "../src/lib/heygen-poll";
 import { customerGenerationErrorCopy } from "../src/lib/customer-generation-error";
-import { customerApiErrorMessage } from "../src/lib/customer-api-error";
+import { customerApiErrorMessage, customerSentence } from "../src/lib/customer-api-error";
 import {
   brollWindowSearchErrorMessage,
   brollWindowSearchErrorNeedsApiKeys,
@@ -261,6 +261,27 @@ assert.equal(
   ),
   "เติมเครดิตในบัญชี HeyGen แล้วลองใหม่",
 );
+
+// A page that shows the server's sentence as it is: a Thai one, and nothing out of the machine behind it.
+for (const sentence of [
+  "ใส่ภาพไม่สำเร็จ ลองใหม่อีกครั้ง",
+  "สร้าง Hero AI Image ไม่สำเร็จ ระบบคืนเครดิตแล้ว กรุณาลองใหม่อีกครั้ง",
+  "กรุณาโหลด Editor ใหม่ แล้วกด Apply อีกครั้ง",
+  "คลิปยาวเกิน 60 วินาทีของแผน Free อัปเกรดเป็น Pro เพื่อทำคลิปยาวขึ้น",
+  "ภาพ B-roll จาก Pexels/Pixabay ใช้ไม่ได้ เปลี่ยนภาพแล้วลองใหม่ (ช่วงที่ 3)",
+]) {
+  assert.equal(customerSentence(sentence), sentence);
+  assert.equal(customerSentence({ message: sentence }), sentence);
+}
+for (const words of [
+  "เรนเดอร์วิดีโอไม่สำเร็จ (render_unknown): ffmpeg exited with code 1",
+  "เรนเดอร์วิดีโอไม่สำเร็จ (timeout)",
+  "เรนเดอร์วิดีโอไม่สำเร็จ: Applied Scene Reroll no longer matches its generation job",
+  "อัปโหลดไม่สำเร็จ: sourceJobId",
+  "โหลดภาพไม่สำเร็จ https://example.com/a.jpg",
+  "เรนเดอร์ไม่สำเร็จ {\"ok\":false}",
+  "Render failed", "", null, undefined, { error: "internal_error" },
+]) assert.equal(customerSentence(words), null, String(words));
 
 const aiStudio = fs.readFileSync("src/app/(dashboard)/ai-studio/page.tsx", "utf8");
 assert.doesNotMatch(aiStudio, />\{job\.errorMessage\}<\/p>/, "AI Studio must not render durable diagnostic text directly");
