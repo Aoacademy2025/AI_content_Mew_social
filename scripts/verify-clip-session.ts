@@ -2962,6 +2962,23 @@ async function bundle(): Promise<string> {
 
 // ── Playing a scenario ───────────────────────────────────────────────────────────────────────────────────────────
 
+/** So many pages are open at one time. All of them at once are too much for a slow machine: they do not even load. */
+const PLACES = 24;
+let placesTaken = 0;
+const waitingForPlace: (() => void)[] = [];
+async function inPlace<T>(work: () => Promise<T>): Promise<T> {
+  if (placesTaken < PLACES) placesTaken += 1;
+  else await new Promise<void>((free) => waitingForPlace.push(free));
+  try {
+    return await work();
+  } finally {
+    // The place goes on to the next one, or is free.
+    const next = waitingForPlace.shift();
+    if (next) next();
+    else placesTaken -= 1;
+  }
+}
+
 async function open(browser: Browser, address: string, seed: Seed, firstStep: string, phone = false) {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
@@ -3033,8 +3050,8 @@ function compare(name: string, now: Entry[], before: Entry[]) {
 
 async function checkGiven(browser: Browser, origin: string, { id, lastOpened, sees }: (typeof GIVEN)[number]) {
   const [address, given] = await Promise.all([
-    play(browser, origin, oneClipPage(`/clip?projectId=${id}`, lastOpened)),
-    play(browser, origin, oneClipPage(`/clip?projectId=other#${id}`, lastOpened)),
+    inPlace(() => play(browser, origin, oneClipPage(`/clip?projectId=${id}`, lastOpened))),
+    inPlace(() => play(browser, origin, oneClipPage(`/clip?projectId=other#${id}`, lastOpened))),
   ]);
   assert.equal(address.screen, sees, `"${id}" in the address`);
   assert.equal(given.screen, sees, `"${id}" given to the page`);
@@ -3081,9 +3098,9 @@ async function main() {
       { ...check, savePictures, name: `clip page${savePictures ? " that saves pictures" : ""}, ${check.name}` }
     ))).filter(({ name }) => !only || name.includes(only));
     const [played, given, pages] = await Promise.all([
-      Promise.allSettled(only ? [] : SCENARIOS.map((scenario) => play(browser, origin, scenario))),
+      Promise.allSettled(only ? [] : SCENARIOS.map((scenario) => inPlace(() => play(browser, origin, scenario)))),
       Promise.allSettled(only ? [] : GIVEN.map((page) => checkGiven(browser, origin, page))),
-      Promise.allSettled(clipPages.map((page) => checkClipPage(browser, origin, page))),
+      Promise.allSettled(clipPages.map((page) => inPlace(() => checkClipPage(browser, origin, page)))),
     ]);
     const say = (error: unknown) => { failed += 1; console.error(`FAILED: ${error instanceof Error ? error.message : String(error)}`); };
     const recordings: Record<string, Entry[]> = {};
