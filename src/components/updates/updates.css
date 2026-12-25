@@ -1,0 +1,73 @@
+/* "อัปเดต" of the new look: a notebook on cream, dates in the margin. 1u = 1px on a screen of 1440 x 900.
+   The page fills the room under the bar and scrolls by itself. */
+.up { --u: var(--pk-u); color-scheme: light; position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-paper); font-size: 16px; line-height: 1.6; }
+.up-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; container: up / size; scrollbar-color: var(--pk-ink) transparent; }
+.up-page { display: grid; grid-template-columns: max(278px, 300 * var(--u)) minmax(0, 1fr); column-gap: max(34px, 56 * var(--u)); min-height: 100cqh; padding: 0 max(24px, 40 * var(--u)) 60px; overflow-x: clip; }
+
+/* The quiet side */
+.up-side { position: sticky; top: 0; align-self: start; padding-top: max(8px, 18 * var(--u)); }
+.up-side h1 { font-size: max(52px, 61 * var(--u)); }
+.up-say { margin-top: max(20px, 28 * var(--u)); }
+.up-say b { display: block; font-size: 24px; line-height: 1.4; }
+.up-find { display: flex; align-items: center; gap: 10px; width: max(264px, 282 * var(--u)); max-width: 100%; height: 48px; margin-top: max(16px, 22 * var(--u)); border-bottom: 3px solid var(--pk-ink); }
+.up-find:focus-within { background: var(--pk-paper-shade); outline: 3px solid var(--pk-ink); outline-offset: 2px; }
+.up-find .pk-ic { flex: none; margin-left: 4px; }
+.up-find input { flex: 1; min-width: 0; height: 45px; background: transparent; font-size: 16px; }
+.up .up-find input:focus { outline: 0; box-shadow: none; }
+.up-find input::placeholder { color: #6b6054; opacity: 1; }
+.up-kinds { display: flex; flex-direction: column; align-items: flex-start; margin: max(14px, 22 * var(--u)) 0 0 -14px; }
+.up-kinds button { position: relative; isolation: isolate; display: flex; align-items: center; gap: .7em; min-height: 44px; padding: 0 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.up-kinds b { font-weight: 500; color: #6b6054; }
+.up-kinds [aria-pressed=true] { font-weight: 700; }
+.up-kinds [aria-pressed=true] b { color: #4a4138; }
+.up-kinds [aria-pressed=true]::before { content: ""; position: absolute; inset: 3px 0; z-index: -1; background: var(--pk-paper-shade); clip-path: polygon(0 5%, 99% 0, 100% 94%, 1% 100%); }
+.up-kinds button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
+
+/* The list */
+.up-list { min-width: 0; padding-top: max(20px, 34 * var(--u)); }
+.up-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.up-one { display: grid; grid-template-columns: 132px minmax(0, 1fr); column-gap: 28px; padding: 22px 0 30px; }
+.up-one + .up-one:not(.pinned) { border-top: 3px solid var(--pk-ink); }
+.up-one.pinned { margin: 0 6px 30px -24px; padding: 22px 24px 28px; }
+.up-one.pinned::before { background: #fff; }
+.up-one.pinned::after { inset: -2px -2px -2px -2px; }
+.up-one.pinned + .up-one:not(.pinned) { border-top: 0; }
+.up-when { display: flex; flex-direction: column; padding-top: 5px; color: #4a4138; }
+.up-when time { font-weight: 700; color: var(--pk-ink); }
+.up-what { max-width: 640px; min-width: 0; overflow-wrap: anywhere; }
+.up-what h2 { font-size: 24px; font-weight: 700; line-height: 1.4; text-wrap: pretty; }
+.up-what h2 .pk-tag { display: inline-block; vertical-align: .2em; }
+.up-what p { margin-top: 8px; text-wrap: pretty; }
+.up-what .up-more { margin-top: 14px; padding-left: 16px; border-left: 4px solid var(--pk-paper-shade); white-space: pre-wrap; }
+.up-one.pinned .up-more { border-color: var(--pk-ink); }
+.up-what img { display: block; width: auto; max-width: calc(100% - 12px); height: auto; margin: 20px 6px 22px; outline: 6px solid #fff; box-shadow: -5px 7px 0 6px var(--pk-ink); }
+.up .pk-b2 { margin: 18px 0 4px 6px; max-width: calc(100% - 8px); white-space: normal; }
+.up .pk-b2::before { background: #fff; }
+.up .pk-b2:hover::before { background: var(--pk-paper-shade); }
+.up .pk-b2::after { inset: -2px -2px -7px -6px; transform: none; clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
+
+/* Nothing yet, nothing found, did not work, on its way */
+.up-none { padding: max(20px, 60 * var(--u)) 0; }
+.up-none h2 { font-size: 24px; font-weight: 700; line-height: 1.4; }
+.up-none .pk-go { margin-top: 26px; }
+.up-wait { display: grid; grid-template-columns: 132px minmax(0, 1fr); column-gap: 28px; padding: 26px 0 40px; animation: up-wait 1.2s ease-in-out infinite alternate; }
+.up-wait i { display: block; height: 18px; width: 90px; background: var(--pk-paper-shade); }
+.up-wait span i { width: min(420px, 90%); margin-bottom: 14px; }
+.up-wait span i:first-child { height: 26px; width: min(300px, 70%); }
+@keyframes up-wait { to { opacity: .45; } }
+
+@media (max-width: 760px) {
+  .up-page { display: block; padding: 0 18px 28px; }
+  .up-side { position: static; padding-top: 10px; }
+  .up-side h1 { font-size: 52px; }
+  .up-say { margin-top: 14px; }
+  .up-find { width: 100%; }
+  .up-kinds { flex-flow: row wrap; margin: 10px -12px 0; }
+  .up-kinds button { padding: 0 12px; }
+  .up-list { padding-top: 14px; }
+  .up-one, .up-wait { display: block; padding: 18px 0 26px; }
+  .up-one.pinned { margin: 6px 0 26px 4px; padding: 16px 16px 24px; }
+  .up-when { flex-flow: row wrap; gap: 0 14px; padding: 0 0 4px; }
+  .up-wait > i { margin-bottom: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .up-wait { animation: none; } }

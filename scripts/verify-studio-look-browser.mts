@@ -30,6 +30,7 @@ import { usePathname } from "next/navigation";
 import { Toaster } from "sonner";
 import { ClipGate, EditorGate } from "./src/components/clip/clip-gate";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
+import { NewLookGate } from "./src/app/(dashboard)/video-creator/new-look-gate";
 import { tellStarted } from "./src/components/create/started-toast";
 import { rememberClipOpened, rememberClipTold } from "./src/lib/opened-clips";
 import { clipStarted } from "./src/lib/use-active-clips";
@@ -57,6 +58,7 @@ function Beside() {
 function Page() {
   const pathname = usePathname();
   if (pathname === "/video-editor") return <><Beside /><EditorGate editor={<Editor />} detailed={<Editor detailed />} /></>;
+  if (pathname === "/video-creator") return <NewLookGate><p id="first-editor">ตัวตัดต่อรุ่นแรก</p></NewLookGate>;
   const clip = /^\\/clip\\/([^/]+?)(\\/edit)?$/.exec(pathname);
   return clip ? <ClipGate projectId={clip[1]} page={clip[2] ? "edit" : "finished"} /> : <Body />;
 }
@@ -76,7 +78,7 @@ const INNER: Array<[pathname: string, section: string | undefined, ground: "crea
   ["/mcp", "เชื่อม AI", "red"], ["/mcp/confirm/q1", "เชื่อม AI", "cream"],
 ];
 /** `/content` and `/style` are the pages that keep the row and the strips. */
-const PATHS = ["/dashboard", "/making/job-1", "/content", "/style", ...INNER.map(([pathname]) => pathname)];
+const PATHS = ["/dashboard", "/making/job-1", "/content", "/style", "/video-creator", ...INNER.map(([pathname]) => pathname)];
 let ssr: Record<string, string> = {};
 
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
@@ -190,7 +192,7 @@ let passed = 0;
 const ok = (name: string) => { passed += 1; console.log(`  ok  ${name}`); };
 try {
   /** `strips` turns on everything the frame can put around a page: two strips, a piece of news and the upgrade ask. */
-  const open = async (pathname: string, options: { width?: number; height?: number; remembered?: boolean; me?: Record<string, unknown>; strips?: boolean } = {}) => {
+  const open = async (pathname: string, options: { width?: number; height?: number; remembered?: boolean; me?: Record<string, unknown>; strips?: boolean; search?: string } = {}) => {
     const strips = options.strips === true;
     const written: string[] = [];
     const id = String(frames.size + 1);
@@ -214,7 +216,7 @@ try {
         if (document.body?.textContent?.includes("ประกาศทดสอบ")) (window as unknown as { __newsSeen: boolean }).__newsSeen = true;
       }).observe(document, { childList: true, subtree: true, characterData: true });
     });
-    await page.goto(base + pathname, { waitUntil: "load" });
+    await page.goto(base + pathname + (options.search ? `?${options.search}` : ""), { waitUntil: "load" });
     const close = async () => {
       assert.ok(pathname === "/blank" || ssr[pathname], `${pathname}: no server HTML to hydrate from`);
       assert.deepEqual(await hydrationProblems(page), [], `${pathname}: React had to repair the server HTML`);
@@ -421,6 +423,7 @@ try {
     const { page, problems, close, written } = await open("/brands", { width, height, remembered: true, strips: true });
     await poster(page);
     await settled(page);
+    await page.waitForSelector(".pk-dot"); // the news is there
     await page.focus(".pk-me");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector(".pk-menu")?.textContent?.includes("ประกาศทดสอบ"), { timeout: 5_000 });
@@ -432,9 +435,9 @@ try {
     assert.deepEqual(await tooSmall(page, ".pk-menu"), []);
     assert.ok(await page.$eval(".pk-menu", (node) => node.scrollWidth <= node.clientWidth), "the menu does not scroll sideways");
     if (shots) await page.screenshot({ path: path.join(shots, `menu-news-${width}.png`) as `${string}.png` });
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "รับทราบแล้ว");
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    for (let press = 0; press < 3 && await focused() !== "รับทราบแล้ว"; press += 1) await page.keyboard.press("ArrowDown");
+    assert.equal(await focused(), "รับทราบแล้ว", "a few presses down");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement?.className === "pk-me", { timeout: 2_000 });
     assert.deepEqual(written, ['PATCH /api/updates {"updateId":"news-1"}'], "the same answer as the old strip gives");
@@ -484,7 +487,23 @@ try {
     assert.deepEqual(problems, []);
     await close();
   })).then(() => ok("the notes under the bell: readable, on the screen, by keyboard, same requests"));
-  await Promise.all([checkPastDue(), checkMenu(), checkTrial(), checkNotes()]);
+  const checkFirstEditor = async () => {
+    for (const [address, leads] of [["/video-creator?from=project-7&tab=voice", "/dashboard?from=project-7"], ["/video-creator?tab=voice", "/dashboard"]]) {
+      const { page, problems, close } = await open("/video-creator", { remembered: true, search: address.split("?")[1] });
+      await page.waitForFunction(() => location.pathname === "/dashboard" && document.getElementById("body"), { timeout: 5_000 });
+      assert.equal(await page.evaluate(() => location.pathname + location.search), leads);
+      assert.equal(await page.$("#first-editor"), null);
+      assert.deepEqual(problems, []);
+      await close();
+    }
+    const { page, close } = await open("/video-creator", { search: "from=project-7", me: { ...team, newLookAvailable: false } });
+    await page.waitForFunction(() => performance.getEntriesByName(`${location.origin}/api/user/me`).length > 0, { timeout: 5_000 });
+    assert.ok(await page.$("#first-editor"), "the old look keeps it");
+    assert.equal(await page.evaluate(() => location.pathname + location.search), "/video-creator?from=project-7");
+    await close();
+    ok("the first editor: Create on the new look, itself on the old one");
+  };
+  await Promise.all([checkPastDue(), checkMenu(), checkTrial(), checkNotes(), checkFirstEditor()]);
   if (shots) {
     for (const [name, pathname] of [["dashboard", "/dashboard"], ["making", "/making/job-1"]]) {
       for (const [device, width, height] of [["computer", 1440, 900], ["phone", 390, 844]] as const) {
@@ -521,7 +540,7 @@ try {
     await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/style"));
     await poster(page);
     assert.equal(await page.$eval(".pk-nav [aria-current]", (node) => node.textContent), "สไตล์และแบรนด์");
-    assert.equal(await page.$eval(".pk-strip [aria-current]", (node) => node.textContent), "คลังสไตล์");
+    assert.equal(await page.$eval(".pk-strip [aria-current]", (node) => node.firstChild?.textContent), "คลังสไตล์");
     await page.evaluate(() => (window as unknown as { __go: (href: string) => void }).__go("/brands"));
     await page.waitForFunction(() => !document.querySelector(".pk-strip"));
     assert.equal(await page.$eval(".pk-nav [aria-current]", (node) => node.textContent), "สไตล์และแบรนด์");

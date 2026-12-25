@@ -169,6 +169,7 @@ button.pk-note:hover b { text-decoration: underline; text-decoration-thickness: 
   /* It takes its own room above the page, so it covers no button of it */
   .pk-slip { position: relative; left: auto; top: auto; width: auto; max-width: none; margin: 5px 13px 14px; padding: 10px 4px 10px 12px; gap: 10px; }
   .pk-slip::before, .pk-slip::after { display: none; }
+  html:has([data-sonner-toast][data-y-position="top"]) .pk-slip { margin-top: 88px; } /* the phone's bar is lower */
   .pk-slip p b { font-size: 18px; }
   .pk-slip .pk-b2 { margin-left: 2px; padding: 0 14px; }
 }
