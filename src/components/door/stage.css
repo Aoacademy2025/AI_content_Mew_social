@@ -1,0 +1,36 @@
+/* The printed red ground and the clip with arms and legs: shared by the sign-in pages and the guide. Where the clip sits and how large it is, each page says itself (`.dr-sit`). */
+/* A print of deeper red dots that swell towards one side */
+.dr-ground { position: absolute; inset: 0; overflow: hidden; isolation: isolate; mix-blend-mode: multiply; background: #fff; }
+.dr-ground > i { position: absolute; inset: 0; overflow: hidden; isolation: isolate; filter: contrast(13); background: #fff; }
+.dr-ground > i::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle at 24% 34%, #7a7a7a, #bbb 40%, #fff 76%); }
+.dr-ground > i::after { content: ""; position: absolute; inset: -60%; opacity: .5; transform: rotate(18deg); background: #fff radial-gradient(circle closest-side, #000, #777 60%, #fff) 50% 50% / max(9px, 15 * var(--u)) max(9px, 15 * var(--u)); }
+.dr-ground::after { content: ""; position: absolute; inset: 0; background: #d9b884; mix-blend-mode: lighten; }
+
+.dr-sit svg { position: absolute; overflow: visible; }
+.dr-clip { --fr: calc(9 * var(--u)); position: relative; aspect-ratio: 9/16; background: var(--pk-ink); outline: var(--fr) solid var(--pk-paper); box-shadow: -6px 8px 0 var(--fr) var(--pk-ink); }
+.dr-clip video { width: 100%; height: 100%; object-fit: cover; }
+.dr-legs { left: 10%; top: 97.5%; width: 92%; }
+.dr-rest { width: 36%; right: 97%; top: 58%; }
+.dr-arm { width: 56%; left: 98%; top: 35%; }
+.dr-two { left: 97%; right: auto; scale: -1 1; }
+.dr-sit[data-shrug] { transform: rotate(-7deg); transform-origin: 20% 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dr-leg { animation: dr-leg 1.5s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 35% 4%; }
+  .dr-late { animation-delay: -.75s; }
+  @keyframes dr-leg { from { transform: rotate(13deg); } to { transform: rotate(-15deg); } }
+  .dr-wave { animation: dr-wave .62s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: 4% 96%; }
+  @keyframes dr-wave { from { transform: rotate(-7deg); } to { transform: rotate(12deg); } }
+  .dr-sit { animation: dr-sit .7s cubic-bezier(.2, 1.5, .4, 1) backwards; }
+  @keyframes dr-sit { from { translate: 0 -60px; opacity: 0; } 30% { opacity: 1; } }
+}
+
+/* The second kind of button stands on cream here: white, with an ink edge all round */
+:is(.dr, .gd) .pk-b2::before { background: #fff; }
+:is(.dr, .gd) .pk-b2::after { inset: -2px -2px -7px -6px; transform: none; clip-path: polygon(4px 5%, calc(100% - 2px) 0, 100% calc(95% - 5px), calc(100% - 5px) calc(100% - 1px), 1px 100%, 0 calc(5% + 7px)); }
+:is(.dr, .gd) .pk-b2:hover::before { background: var(--pk-paper-shade); }
+
+/* The root glides to what has the focus or was asked for. Not for those who want it still */
+@media (prefers-reduced-motion: reduce) {
+  :root:has(:is(.dr, .gd)) { scroll-behavior: auto; }
+}

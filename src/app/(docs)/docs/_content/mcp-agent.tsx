@@ -49,7 +49,7 @@ export default function McpAgentDoc() {
         <Step num={1} title="วิธีที่ 1: ใช้ Claude (Desktop / Web) — เชื่อมผ่าน Login ไม่ต้องสร้าง Token">
           เปิดหน้า <a href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer" className="text-violet-300 underline font-semibold">Connectors ของ Claude</a>{" "}
           กด <strong>+ Add</strong> เลือก <strong>Add custom connector</strong> แล้ววางลิงก์{" "}
-          <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-violet-200">https://studio.heroaiengine.com/api/mcp</code>{" "}
+          <code className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-violet-200">https://<wbr />studio.<wbr />heroaiengine.com<wbr />/api/mcp</code>{" "}
           กด <strong>Continue</strong> แล้วกด <strong>Add</strong> จากนั้นล็อกอินด้วยบัญชี HERO AI ของคุณ
         </Step>
 

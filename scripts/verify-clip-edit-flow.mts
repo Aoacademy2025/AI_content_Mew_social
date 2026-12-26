@@ -7,7 +7,7 @@
  * CLIP_SHOTS=<dir>, CLIP_ONLY=<words>: see `clip-browser-harness.mts`.
  */
 import assert from "node:assert/strict";
-import type { ElementHandle, Page } from "puppeteer";
+import type { Dialog, ElementHandle, Page } from "puppeteer";
 import { CLIP_SIZES, PATIENCE_MS, everySize, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
 import { PRODUCTION, answersInTime, inView, overTheMenu, present, whole } from "./clip-edit-measures.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
@@ -119,7 +119,16 @@ async function visit(clip: StudioClip, { search = "", answer, within = harness, 
   }, clip.durationMs / 1_000);
   await page.evaluate((to) => window.__go(to), `/clip/${clip.id}/edit${search}`);
   await ready(page);
-  return { ...opened, again: async () => { await page.reload(); await ready(page); } };
+  const again = async () => {
+    let asked = false;
+    const answer = (dialog: Dialog) => { asked = true; dialog.accept().catch(() => {}); };
+    page.on("dialog", answer);
+    await page.reload();
+    page.off("dialog", answer);
+    assert.equal(asked, false, "the page asked before it was left: something was not saved yet");
+    await ready(page);
+  };
+  return { ...opened, again };
 }
 
 /** What a person reads off the page. */
@@ -144,6 +153,8 @@ const film = (page: Page) => page.evaluate(() => {
 const saved = async (page: Page) => {
   await land(page);
   await until(page, () => document.querySelector("[data-save]")?.getAttribute("data-save") === "saved");
+  // The sign is drawn a moment before the page stops asking "leave without saving?". A reload in between would wait for an answer.
+  await land(page);
 };
 /** The clip in a second browser: only what the server gives. */
 async function elsewhere<Found>(clip: StudioClip, read: (page: Page) => Promise<Found>, search?: string): Promise<Found> {

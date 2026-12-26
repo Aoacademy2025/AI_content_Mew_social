@@ -4,6 +4,7 @@ import { useState, useMemo, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { searchIndex } from "../_content/registry";
+import { findChapters } from "../_content/search";
 
 export function DocsSearch() {
   const router = useRouter();
@@ -11,16 +12,7 @@ export function DocsSearch() {
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
 
-  const results = useMemo(() => {
-    const term = q.trim().toLowerCase();
-    if (!term) return [];
-    return searchIndex
-      .filter((m) =>
-        m.title.toLowerCase().includes(term) ||
-        m.summary.toLowerCase().includes(term) ||
-        m.keywords.some((k) => k.toLowerCase().includes(term)))
-      .slice(0, 8);
-  }, [q]);
+  const results = useMemo(() => findChapters(searchIndex, q), [q]);
 
   useEffect(() => {
     function onDoc(e: MouseEvent) {

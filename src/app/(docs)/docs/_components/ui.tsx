@@ -2,9 +2,12 @@
 
 import { AlertTriangle, Info, CheckCircle2, Lightbulb, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useGuideKit } from "@/components/guide/guide-kit";
 
 /** การ์ดหัวข้อย่อยภายในหน้า — สะอาด ใช้ token */
 export function Section({ title, icon, children }: { title: string; icon?: React.ReactNode; children: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.Section title={title}>{children}</kit.Section>;
   return (
     <section className="premium-card p-5 md:p-6">
       <div className="mb-3.5 flex items-center gap-2.5">
@@ -35,6 +38,8 @@ export function DocScreenshot({
   caption?: string;
   highlights?: string[];
 }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.DocScreenshot src={src} alt={alt} caption={caption} highlights={highlights} />;
   return (
     <figure
       className="overflow-hidden rounded-2xl"
@@ -112,6 +117,8 @@ export function DocScreenshot({
 }
 
 export function QuickGrid({ children }: { children: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.QuickGrid>{children}</kit.QuickGrid>;
   return <div className="grid gap-3 sm:grid-cols-2">{children}</div>;
 }
 
@@ -124,6 +131,8 @@ export function FeatureCard({
   title: string;
   children: React.ReactNode;
 }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.FeatureCard badge={badge} title={title}>{children}</kit.FeatureCard>;
   return (
     <div
       className="rounded-xl p-4 space-y-1.5"
@@ -157,6 +166,8 @@ export function FeatureCard({
 }
 
 export function Step({ num, title, children }: { num: number | string; title: string; children: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.Step num={num} title={title}>{children}</kit.Step>;
   return (
     <div className="flex gap-3.5">
       <span
@@ -174,6 +185,8 @@ export function Step({ num, title, children }: { num: number | string; title: st
 }
 
 export function PipelineRow({ num, name, desc }: { num: number; name: string; desc: string }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.PipelineRow num={num} name={name} desc={desc} />;
   return (
     <div className="flex items-start gap-3 py-2">
       <span
@@ -191,6 +204,8 @@ export function PipelineRow({ num, name, desc }: { num: number; name: string; de
 }
 
 export function ApiRow({ name, required, desc, link, linkLabel }: { name: string; required?: boolean; desc: string; link?: string; linkLabel?: string }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.ApiRow name={name} required={required} desc={desc} link={link} linkLabel={linkLabel} />;
   return (
     <div className="rounded-xl p-3.5" style={{ background: "var(--ui-card-bg-2)", border: "1px solid var(--ui-divider)" }}>
       <div className="mb-1 flex items-start justify-between gap-3">
@@ -228,6 +243,8 @@ const CALLOUT: Record<CalloutKind, { icon: React.ElementType; fg: string; bg: st
   tip:  { icon: Lightbulb,     fg: "hsl(160 70% 72%)", bg: "hsl(160 70% 45% / 0.08)", bd: "hsl(160 70% 45% / 0.28)" },
 };
 export function Callout({ kind = "info", children }: { kind?: CalloutKind; children: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.Callout kind={kind}>{children}</kit.Callout>;
   const c = CALLOUT[kind];
   const Icon = c.icon;
   return (
@@ -240,15 +257,21 @@ export function Callout({ kind = "info", children }: { kind?: CalloutKind; child
 
 /** ลิงก์ไปตั้งค่า key ที่ /settings (in-app) */
 export function KeyLink({ children = "ไปที่ ตั้งค่าบัญชี → คีย์เชื่อมต่อ (API)" }: { children?: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.KeyLink>{children}</kit.KeyLink>;
   return (
     <a href="/settings?tab=api-keys" className="font-semibold text-violet-300 underline-offset-2 hover:underline">{children}</a>
   );
 }
 
 export function Tips({ children }: { children: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.Tips>{children}</kit.Tips>;
   return <ul className="space-y-2">{children}</ul>;
 }
 export function Tip({ children }: { children: React.ReactNode }) {
+  const kit = useGuideKit();
+  if (kit) return <kit.Tip>{children}</kit.Tip>;
   return (
     <li className="flex items-start gap-2.5">
       <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" strokeWidth={2.5} />

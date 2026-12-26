@@ -1,23 +1,12 @@
-"use client";
+import { GuideFrame } from "@/components/guide/guide-loader";
+import { newHomeState } from "@/lib/new-home.server";
+import { OldDocsLayout } from "./_components/old-docs-layout";
+import { docsByCategory } from "./_content/registry";
 
-import { useState } from "react";
-import { DocsProvider } from "./_components/docs-context";
-import { DocsTopbar } from "./_components/docs-topbar";
-import { DocsSidebar } from "./_components/docs-sidebar";
+/** The switch of the new public pages turns within a minute, as on the sign-in pages. */
+export const revalidate = 60;
 
 export default function DocsLayout({ children }: { children: React.ReactNode }) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  return (
-    <DocsProvider>
-      <div className="flex h-screen flex-col" style={{ background: "var(--ui-card-bg-3)" }}>
-        <DocsTopbar onMenuClick={() => setDrawerOpen((v) => !v)} />
-        <div className="flex flex-1 overflow-hidden">
-          <DocsSidebar open={drawerOpen} onClose={() => setDrawerOpen(false)} />
-          <main className="flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-3xl px-5 py-8 md:px-8">{children}</div>
-          </main>
-        </div>
-      </div>
-    </DocsProvider>
-  );
+  if (newHomeState() === "on") return <GuideFrame base="/docs" contents={docsByCategory}>{children}</GuideFrame>;
+  return <OldDocsLayout>{children}</OldDocsLayout>;
 }

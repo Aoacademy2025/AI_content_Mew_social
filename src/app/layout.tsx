@@ -9,20 +9,18 @@ import { TelemetryProvider } from "@/components/telemetry/telemetry-provider";
 import { MetaPixel } from "@/components/telemetry/meta-pixel";
 import { StaleBundleGuard } from "@/components/stale-bundle-guard";
 import { AppShellFonts } from "@/components/subtitle-fonts";
+import { CLERK_WORDS } from "@/components/door/clerk-words";
+import { newHomeState } from "@/lib/new-home.server";
+import { NEW_ICONS, OLD_ICONS } from "@/lib/site-icons";
 
 const inter = Inter({ subsets: ["latin"] });
-const ICON_VERSION = "20260706-h";
+/** The new public pages are for everyone: the tab icon and the words in the sign-in form go with them. */
+const newHome = newHomeState() === "on";
 
 export const metadata: Metadata = {
   title: "HERO AI Creator Studio",
   description: "AI-Powered Content, Built for Creators.",
-  icons: {
-    icon: [
-      { url: `/icon.svg?v=${ICON_VERSION}`, type: "image/svg+xml" },
-      { url: `/favicon.ico?v=${ICON_VERSION}`, sizes: "any" },
-    ],
-    apple: [{ url: `/apple-icon.png?v=${ICON_VERSION}`, sizes: "180x180", type: "image/png" }],
-  },
+  icons: newHome ? NEW_ICONS : OLD_ICONS,
 };
 
 // viewport-fit=cover so env(safe-area-inset-*) is non-zero on notched devices
@@ -37,7 +35,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <ClerkProvider>
+    <ClerkProvider {...(newHome && { localization: CLERK_WORDS })}>
     <html lang="th" suppressHydrationWarning>
       <head>
         <AppShellFonts />
