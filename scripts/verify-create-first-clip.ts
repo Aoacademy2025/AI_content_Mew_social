@@ -567,11 +567,16 @@ async function main() {
       // What the worker does for each scene of both clips, all at once and with more scenes than allowed.
       // The scene text comes from an analysis this check does not run, so the prompt is a plain one.
       const reserveAll = async (round: number) => {
-        const attempts = [];
+        // Everything that takes time first: a refusal that comes before all are asked for has nobody listening to it.
+        const jobs = [];
         for (const { body } of answers) {
           const { job, input } = await jobInput(body.jobId);
           assert.ok(Number(input.stockSource === "kie-image" ? input.targetClipCount : input.maxAiImages) <= 8, name);
           await prisma.videoJob.update({ where: { id: job.id }, data: { projectVisualContextJson: null } });
+          jobs.push(job);
+        }
+        const attempts = [];
+        for (const job of jobs) {
           for (let sceneIndex = 0; sceneIndex < 8; sceneIndex += 1) {
             attempts.push(reserveHeroImageForVideo({
               userId,
