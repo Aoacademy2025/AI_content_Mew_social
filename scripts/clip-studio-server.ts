@@ -28,6 +28,8 @@ export type StudioRequest = { method: string; path: string; query: string; body:
 export type StudioAnswer = { status: number; body: unknown };
 
 export type StudioClipOptions = {
+  example?: "ayutthaya";
+  title?: string;
   /** The lines of the clip, one picture each. */
   lines: string[];
   durationMs: number;
@@ -186,7 +188,7 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
   let people = 0;
   await prisma.music.create({ data: { title: "Calm", filename: "calm.mp3" } });
 
-  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {} }: StudioClipOptions) {
+  async function clip({ lines, durationMs, uploaded = false, as, draft, windows: different = [], config = {}, example, title = "แมวขี้เกียจ" }: StudioClipOptions) {
     const userId = `person-${people += 1}`;
     const mine = people;
     await prisma.user.create({ data: { id: userId, name: userId, email: `${userId}@example.test`, plan: "PRO", minutesLimit: 80 } });
@@ -198,8 +200,9 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       start: seconds(place), end: seconds(place + 1), sourceIndex: place, clipDuration: 5, keyword: TILES[place % TILES.length], ...different[place],
     }));
     const videoUrl = newRender(`base-${mine}.mp4`);
+    if (example) cpSync(join(ROOT, "public/create", example, "small.mp4"), join(PUBLIC, "renders", `base-${mine}.mp4`));
     const project = await prisma.editorProject.create({
-      data: { userId, title: "แมวขี้เกียจ", ...(draft ? { draftJson: JSON.stringify(draft), draftRevision: 1 } : {}) },
+      data: { userId, title, ...(draft ? { draftJson: JSON.stringify(draft), draftRevision: 1 } : {}) },
     });
     const preflight = await prisma.contentPreflight.create({
       data: {

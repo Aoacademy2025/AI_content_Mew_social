@@ -590,6 +590,88 @@ const SIZES = [[1440, 900], [1366, 768], [1280, 600], [1366, 411], [390, 844], [
 const checks: [string, () => Promise<void>][] = [];
 const check = (name: string, run: () => Promise<void>) => { checks.push([name, run]); };
 
+check("onboarding skip, reload and replay from another page", async () => {
+  const { page, close } = await open({ width: 360, height: 640, me: { ...person, firstClipPath: true } });
+  await page.waitForSelector(".tour-panel[open]");
+  await page.click(".tour-actions button");
+  await page.waitForSelector(".tour-panel", { hidden: true });
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => !!document.querySelector(".cr-pick[data-chosen]"));
+  assert.equal(await page.$(".tour-panel"), null);
+  await page.goto(base + "/dashboard?tour=first");
+  await ready(page);
+  await page.waitForSelector(".tour-tip", { visible: true });
+  assert.equal(new URL(page.url()).searchParams.has("tour"), false);
+  await page.click(".tour-tip button");
+  await page.waitForSelector(".tour-tip", { hidden: true });
+  await page.click(".tour-trigger");
+  await page.waitForSelector(".tour-panel[open]");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".tour-panel", { hidden: true });
+  await close();
+});
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  for (const firstClipPath of [false, true]) {
+    check(`onboarding ${width} ${firstClipPath ? "first" : "returning"}`, async () => {
+      const { page, world, close } = await open({ width, height, still: true, me: { ...person, firstClipPath } });
+      const shot = async (name: string) => {
+        if (!process.env.CREATE_SHOTS) return;
+        await page.screenshot({ path: path.join(shots, `${width}-${name}.png`) as `${string}.png` });
+      };
+      const tip = async (step: number) => {
+        await page.waitForFunction((n) => document.querySelector(".tour-tip h2 span")?.textContent === n + "/4", {}, step);
+        await page.waitForSelector(".tour-tip", { visible: true });
+        assert.ok(await page.evaluate(() => {
+          const card = document.querySelector(".tour-tip")!.getBoundingClientRect();
+          const item = document.querySelector("[data-tour-focus]")!.getBoundingClientRect();
+          return card.top >= 0 && card.bottom <= innerHeight && card.left >= 0 && card.right <= innerWidth &&
+            (card.top >= item.bottom || card.bottom <= item.top);
+        }), "the hint is in view and clears the highlighted control");
+      };
+      await page.waitForSelector(".tour-panel[open]");
+      assert.equal(await page.$eval(".tour-panel h2", el => el.textContent), firstClipPath ? "ทำคลิปแรกกัน" : "HERO โฉมใหม่");
+      await shot(firstClipPath ? "start" : "welcome");
+      await page.click(".tour-panel .tour-go");
+      for (let i = 1; i <= (firstClipPath ? 3 : 4); i++) {
+        await tip(i);
+        await shot((firstClipPath ? "clip" : "menu") + i);
+        if (firstClipPath && i === 3) {
+          assert.equal(await page.$(".tour-tip .tour-go"), null);
+          break;
+        }
+        await page.click(firstClipPath && i === 1 ? ".cr-pick:not([data-chosen])" : ".tour-tip .tour-go");
+      }
+      assert.equal(world.charges, 0, "a tour never orders a clip");
+      if (firstClipPath) {
+        const pending = await page.evaluate(() => {
+          const started = (account: string) => window.dispatchEvent(new CustomEvent("studio:clip-started", {
+            detail: { account, project: "my project" },
+          }));
+          started("someone-else");
+          const key = "studio:intro-v1:clerk-1";
+          const other = sessionStorage.getItem(key);
+          started("person-1");
+          return [other, sessionStorage.getItem(key)];
+        });
+        assert.deepEqual(pending, [null, "/clip/my%20project"]);
+      }
+      await page.reload();
+      await ready(page);
+      await page.click(".tour-trigger");
+      await page.waitForSelector(".tour-list");
+      assert.equal(await page.$eval(".tour-list a", a => a.getAttribute("href")), "/docs/getting-started");
+      await shot("help");
+      await page.click(".tour-list button");
+      await tip(1);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".tour-tip", { hidden: true });
+      await close();
+    });
+  }
+}
+
 /** A state: what the button and the cost line say, a picture on a computer and on a phone, and all seven windows. */
 function state(name: string, options: Options, expected: { button: string; cost: string }, act?: (page: Page, world: World) => Promise<void>, extra?: (page: Page, world: World) => Promise<void>) {
   check(`state: ${name}`, async () => {

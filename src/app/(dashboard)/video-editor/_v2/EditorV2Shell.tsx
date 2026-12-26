@@ -14,6 +14,8 @@ import { color, font } from "./tokens";
 import { v2FontClass } from "./fonts";
 import { StepIndicator, BtnPrimary, BtnSecondary, BtnGhost } from "./ui";
 import { AccountMenu } from "@/components/layout/account-menu";
+import { StudioHelp } from "@/components/layout/poster/studio-help";
+import { SupportModal } from "@/components/ui/support-modal";
 import { NotificationBell } from "@/components/layout/notification-bell";
 import { QuotaStatus } from "@/components/quota-status";
 import {
@@ -133,6 +135,7 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { save
   });
   const router = useRouter();
   const [step, setStep] = useState<0 | 1>(0);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [firstClipPath, setFirstClipPath] = useState(false);
   const [firstClipPathReason, setFirstClipPathReason] = useState<FirstClipPathDecision["reason"]>("not_paid_equivalent");
   /** The server clears it just after the export reports "done", so a copy still held here is
@@ -958,7 +961,7 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { save
             {/* A visible button on every path, the first-clip path included: new accounts are the
                 ones who need it most (ticket cmxe94vyv03n3lc4d0nsxsm90 — the old grey text link
                 was missed). Opens in a new tab so the project stays put. */}
-            <Link
+            {!newLook && <Link
               href="/docs"
               target="_blank"
               rel="noopener noreferrer"
@@ -967,8 +970,10 @@ export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { save
             >
               <BookOpen size={13} />
               วิธีใช้งาน
-            </Link>
+            </Link>}
           </div>
+          {newLook && <StudioHelp me={null} support={() => setHelpOpen(true)} />}
+          {helpOpen && <SupportModal open onClose={() => setHelpOpen(false)} />}
           <AccountMenu
             extraItems={(
               <DropdownMenuItem asChild className="cursor-pointer lg:hidden">

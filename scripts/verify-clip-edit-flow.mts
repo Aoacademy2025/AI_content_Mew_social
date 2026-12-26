@@ -229,6 +229,28 @@ const download = (page: Page) => press(page, ".ed-file .pk-go");
 const files = (page: Page) => page.evaluate(() => window.__files);
 const address = (page: Page) => page.evaluate(() => location.pathname + location.search);
 const goTo = (page: Page, href: string) => page.evaluate((to) => window.__go(to), href);
+
+for (const size of [[1440, 900], [390, 844]] as const) {
+  check(`onboarding download ${size[0]}`, async () => {
+    const clip = await studio.clip({
+      ...CLIP, example: "ayutthaya", title: "เมืองเก่า",
+      lines: ["ค.ศ. 1511", "โปรตุเกสเข้ามา", "เปิดประตูการค้าทางทะเล", "เชื่อมอยุธยากับอินเดีย", "จีน ญี่ปุ่น", "และโลกอิสลาม"],
+    });
+    const { page, close } = await visit(clip, { size });
+    const href = "/clip/" + clip.id;
+    await page.evaluate(to => sessionStorage.setItem("studio:intro-v1:clerk-1", to), href);
+    await goTo(page, href);
+    await page.waitForSelector(".cf-main .pk-go[data-tour-focus]", { visible: true, timeout: 15000 });
+    await page.waitForSelector(".tour-tip", { visible: true });
+    await land(page);
+    assert.equal(await page.$eval(".tour-tip h2 span", node => node.textContent), "4/4");
+    await shoot(page, `${size[0]}-clip4`);
+    await page.click(".tour-tip button");
+    await page.waitForSelector(".tour-tip", { hidden: true });
+    assert.equal(await page.evaluate(() => sessionStorage.getItem("studio:intro-v1:clerk-1")), null);
+    await close();
+  });
+}
 const writes = ({ requests }: OpenClip) => requests.filter(({ method }) => method !== "GET").map(({ method, path }) => `${method} ${path}`);
 
 // ── Coming to the page ─────────────────────────────────────────────────────

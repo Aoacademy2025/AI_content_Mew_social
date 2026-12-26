@@ -200,6 +200,11 @@ export default function CreatePage() {
       });
     }
     clipOpened(clip.jobId);
+    if (owner.current && clip.projectId) {
+      window.dispatchEvent(new CustomEvent("studio:clip-started", {
+        detail: { account: owner.current, project: clip.projectId },
+      }));
+    }
     attempt.current = newAttempt();
     setPressed(true);
     clip.notices.forEach((notice) => toast(notice));
