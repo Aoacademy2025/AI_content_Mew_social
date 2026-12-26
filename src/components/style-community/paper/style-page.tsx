@@ -3,6 +3,7 @@
 /** One style in full: the clip, what it does, how it is cut, and using it. */
 import Link from "next/link";
 import { useState } from "react";
+import { featuredStylePreview, styleTypeSample } from "@/lib/style-showcase";
 import { KitIcon, Lettering } from "@/components/create/kit";
 import { PaperTabs } from "../paper-tabs";
 import { LibraryStage } from "../library-stage";
@@ -25,7 +26,17 @@ function clock(at: number): string {
 
 export default function StylePage({ item, constituents, viewer, autoApply = false, initialExample }: Props) {
   const one = useStyleDetail({ item, viewer, autoApply, initialExample, look: "poster" });
-  const { example, examples, applying } = one;
+  const { examples, applying } = one;
+  const typeSample = styleTypeSample(item);
+  const choices = [
+    ...examples,
+    ...(typeSample ? [{ id: "typography", title: "พาดหัวและซับ" }] : []),
+    ...(item.previewVideoUrl || item.previewPosterUrl ? [{ id: "original", title: item.previewVideoUrl ? "ต้นฉบับ" : "ภาพต้นฉบับ" }] : []),
+  ];
+  const selected = choices.find((clip) => clip.id === one.selected)?.id ?? featuredStylePreview(item).exampleId;
+  const example = examples.find((clip) => clip.id === selected);
+  const silent = selected === "typography";
+  const original = silent && typeSample ? typeSample : item;
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const script = item.starterScriptBlueprint;
   const [from, to] = item.fitTags.recommendedDurationSec;
@@ -54,29 +65,29 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
 
         <div className="st-clip">
           <LibraryStage><div className="st-print st-big">
-            {example || item.previewVideoUrl ? (
+            {example || original.previewVideoUrl ? (
               <ExampleVideo
-                key={example?.id ?? item.slug}
+                key={`${item.slug}:${selected}`}
                 example={example}
                 slug={item.slug}
                 surface="detail"
-                original={item.previewVideoUrl ? { video: item.previewVideoUrl, poster: item.previewPosterUrl } : undefined}
+                original={original.previewVideoUrl ? { video: original.previewVideoUrl, poster: original.previewPosterUrl } : undefined}
+                silent={silent}
               />
             ) : <Poster item={item} />}
           </div></LibraryStage>
-          {examples.length > 0 && (
-            <>
-              <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
-                {[{ id: "", title: "ต้นฉบับ" }, ...examples].map((clip) => (
-                  <button key={clip.id} type="button" aria-pressed={(example?.id ?? "") === clip.id} onClick={() => one.setSelected(clip.id)}>
-                    {clip.title}
-                  </button>
-                ))}
-              </div>
-              {example && <p className="st-soft">เสียง Gemini · {example.note}</p>}
-              <Link className="pk-lk" href={example ? `/styles/showcase?example=${example.id}` : "/styles/showcase"}>ดูคลิปอื่นที่สร้างด้วย HERO AI</Link>
-            </>
+          {silent && <p className="st-soft">ตัวอย่างพาดหัวและซับ · ไม่มีเสียง</p>}
+          {choices.length > 1 && (
+            <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
+              {choices.map((clip) => (
+                <button key={clip.id} type="button" aria-pressed={selected === clip.id} onClick={() => one.setSelected(clip.id)}>
+                  {clip.title}
+                </button>
+              ))}
+            </div>
           )}
+          {example && <p className="st-soft">เสียง Gemini · {example.note}</p>}
+          {examples.length > 0 && <Link className="pk-lk" href={example ? `/styles/showcase?example=${example.id}` : "/styles/showcase"}>ดูคลิปอื่นที่สร้างด้วย HERO AI</Link>}
         </div>
 
         <div className="st-about">

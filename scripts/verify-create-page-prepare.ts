@@ -188,6 +188,11 @@ async function main() {
     assert.equal(link.status, 200);
     const id = `brand:${slug}`;
     assert.equal((await link.json()).redirectUrl, `/dashboard?style=${encodeURIComponent(id)}`);
+    const news = "catalog:clip-news-fast";
+    const page = (await getPage(user, undefined, news)).body;
+    const featured = page.tiles.find((tile) => tile.id === news);
+    assert.equal(featured?.media.bigClip, "/style-examples/new-route.mp4");
+    assert.equal(featured?.media.bigPicture, "/style-examples/new-route.jpg");
     assert.equal((await projectsOf(user)).length, 0);
     const result = await press(user, id, "ประวัติศาสตร์ไทยในหนึ่งนาที");
     assert.equal(result.tile.kind, "catalog");

@@ -113,6 +113,41 @@ export function examplesFor(slug: string, version = catalogVersion) {
   return version === catalogVersion ? examples.filter((example) => example.slug === slug) : [];
 }
 
+// Silent type samples show the applicable title and subtitle treatment.
+const typeStudies = new Set([
+  "clip-thai-history", "clip-finance-clear", "clip-news-fast", "clip-health-simple",
+  "clip-comic-story", "clip-listicle-fast", "clip-true-crime",
+  "clip-thai-ghost", "clip-life-drama", "clip-premium-product", "clip-shop-review",
+  "clip-ai-tech-doc", "clip-self-growth", "clip-event-mission-vlog",
+  "clip-proud-moment-highlight", "clip-product-beat-showcase",
+]);
+
+export function styleTypeSample(item: { slug: string; version: string }) {
+  if (item.version !== catalogVersion || !typeStudies.has(item.slug)) return null;
+  const path = `/style-type/${item.slug.slice("clip-".length)}`;
+  return { previewVideoUrl: `${path}.mp4`, previewPosterUrl: `${path}.jpg` };
+}
+
+/** Keep the same cover and film from the library through to Create. Only use
+ * reviewed media for the matching release. Never change a recipe or its access. */
+export function featuredStylePreview<T extends {
+  slug: string; version: string; previewVideoUrl: string | null; previewPosterUrl: string | null;
+}>(item: T) {
+  const original = { media: item, exampleId: "original", silent: false };
+  if (item.version !== catalogVersion) return original;
+  const example = examplesFor(item.slug, item.version)[0];
+  if (!example) {
+    const sample = !item.previewVideoUrl && styleTypeSample(item);
+    return sample ? { media: { ...item, ...sample }, exampleId: "typography", silent: true } : original;
+  }
+  const path = `/style-examples/${example.id}`;
+  return {
+    media: { ...item, previewVideoUrl: `${path}.mp4`, previewPosterUrl: `${path}.jpg` },
+    exampleId: example.id,
+    silent: false,
+  };
+}
+
 export function galleryFor<T extends { slug: string; version: string }>(items: T[]) {
   return examples.flatMap((example) => {
     const item = items.find((i) => i.slug === example.slug && i.version === catalogVersion);

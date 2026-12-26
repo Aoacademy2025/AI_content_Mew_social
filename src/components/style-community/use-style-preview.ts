@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type PointerEvent, type SyntheticEvent } f
 import { trackEvent } from "@/lib/client-telemetry";
 import type { PublicStyleCommunitySummary } from "@/lib/style-community-contract";
 
-export function useStylePreview(item: PublicStyleCommunitySummary) {
+export function useStylePreview(item: PublicStyleCommunitySummary, exampleId = "original") {
   const counted = useRef(false);
   const explicitPlay = useRef(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -52,17 +52,20 @@ export function useStylePreview(item: PublicStyleCommunitySummary) {
     },
   };
 
+  function countPlay() {
+    if (counted.current) return;
+    trackEvent("style_preview_played", {
+      properties: { slug: item.slug, example: exampleId, surface: "library" },
+    });
+    counted.current = true;
+  }
+
   const videoEvents = {
     onPlaying: (event: SyntheticEvent<HTMLVideoElement>) => {
       document.querySelectorAll<HTMLVideoElement>("video[data-style-preview]").forEach((video) => {
         if (video !== event.currentTarget && !video.paused && !video.closest("[data-preview-card]")) video.pause();
       });
-      if (explicitPlay.current && !counted.current) {
-        trackEvent("style_preview_played", {
-          properties: { slug: item.slug, example: "original", surface: "library" },
-        });
-        counted.current = true;
-      }
+      if (explicitPlay.current) countPlay();
       explicitPlay.current = false;
       setPlaying(true);
     },
@@ -73,5 +76,5 @@ export function useStylePreview(item: PublicStyleCommunitySummary) {
     },
   };
 
-  return { videoRef, playing, previewFailed, playPreview, togglePreview, hoverEvents, videoEvents };
+  return { videoRef, playing, previewFailed, playPreview, togglePreview, hoverEvents, videoEvents, countPlay };
 }

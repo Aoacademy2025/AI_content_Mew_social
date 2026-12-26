@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { KitIcon } from "@/components/create/kit";
 import { useLibraryPreview } from "../use-library-preview";
+import { featuredStylePreview } from "@/lib/style-showcase";
 import type { PublicStyleCommunitySummary } from "@/lib/style-community-contract";
 import { detailHref, isLocked, Poster, StyleIcon } from "./parts";
 
@@ -35,11 +36,12 @@ export function Sample({ item, chosen, saved, reasons, onChoose }: {
   onChoose?: (item: PublicStyleCommunitySummary) => void;
 }) {
   const locked = isLocked(item);
+  const { media } = featuredStylePreview(item);
   const inside = (
     <>
       <span className="st-print">
-        <Poster item={item} />
-        {item.previewVideoUrl && !chosen && <Trailer src={item.previewVideoUrl} />}
+        <Poster item={media} />
+        {media.previewVideoUrl && !chosen && <Trailer key={media.previewVideoUrl} src={media.previewVideoUrl} />}
         <span className="st-marks">
           {locked && <span className="st-mini"><StyleIcon name="lock" />Pro</span>}
           {item.resourceBadge === "uses_ai_image_credits" && <span className="st-mini">รูป AI</span>}

@@ -12,6 +12,7 @@ import { PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { backgroundMusicTrackFilename, normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { resolveBrandVisualAccessByUserId } from "@/lib/brand-visual-rollout.server";
 import { catalogChoice, isCatalogTile, type CatalogTile } from "@/lib/create-catalog";
+import { featuredStylePreview } from "@/lib/style-showcase";
 import {
   canUseAiImages,
   chosenPictures,
@@ -470,8 +471,9 @@ async function catalogTile(rights: Rights, id: CatalogTile): Promise<CreateTileD
   const { detail, snapshot } = await openCatalogStyle(rights, id);
   const applied = resolveAppliedClipStyleProjectDefaults({ snapshot, brandChannelDefaults: rights.channel.channelDefaults });
   const localMedia = (url: string | null) => url && /^\/(?![\/\\])/.test(url) ? url : null;
-  const poster = localMedia(detail.previewPosterUrl);
-  const video = localMedia(detail.previewVideoUrl);
+  const { media } = featuredStylePreview(detail);
+  const poster = localMedia(media.previewPosterUrl);
+  const video = localMedia(media.previewVideoUrl);
   return {
     id, kind: "catalog", name: detail.thaiTitle, short: detail.thaiTitle.split(" · ", 1)[0], locked: false,
     script: detail.starterScriptBlueprint?.sampleScript?.trim() ?? "",

@@ -616,6 +616,62 @@ check("clips: a tap counts as watched once, a mouse does not, and stillness is k
   await b.close();
 });
 
+check("curated preview follows the versioned style from the wall to the detail page", async () => {
+  const news = clips.find((row) => row.slug === "clip-news-fast")!;
+  const featured = "/style-examples/new-route";
+  const list = wall();
+  list.props.popularSlugs = [news.slug, ...popular];
+  const a = await open({ what: list });
+  const tile = '.st-smp[data-style-slug="clip-news-fast"]';
+  await a.page.waitForSelector(tile);
+  assert.equal(await a.page.$eval(tile + " img", (node) => node.getAttribute("src")), featured + ".jpg");
+  await a.page.click(tile);
+  await a.page.waitForSelector(".st-big video[data-on]");
+  assert.equal(await a.page.$eval(".st-big video", (node) => node.getAttribute("src")), featured + ".mp4");
+  await becomes(() => events(a.page, "style_preview_played"), [{ slug: news.slug, example: "new-route", surface: "library" }]);
+  await a.close();
+
+  const b = await open({ what: one(news) });
+  const source = () => b.page.$eval("video.st-watch", (node) => node.getAttribute("src"));
+  assert.equal(await source(), featured + ".mp4");
+  await press(b.page, "พาดหัวและซับ");
+  assert.equal(await source(), "/style-type/news-fast.mp4");
+  await press(b.page, "ต้นฉบับ");
+  assert.equal(await source(), news.previewVideoUrl);
+  await b.close();
+
+  const c = await open({ what: one({ ...news, version: "v2.0.0" }) });
+  assert.equal(await c.page.$eval("video.st-watch", (node) => node.getAttribute("src")), news.previewVideoUrl);
+  await c.close();
+});
+
+check("a still-only clip style previews its typography without hiding cost or implying sound", async () => {
+  const ghost = clips.find((row) => row.slug === "clip-thai-ghost")!;
+  const a = await open({ width: 390, height: 844, still: true });
+  const tile = '.st-smp[data-style-slug="clip-thai-ghost"]';
+  await a.page.click(tile);
+  await a.page.waitForSelector('.st-big img[src="/style-type/thai-ghost.jpg"]');
+  assert.match(await a.page.$eval(".st-pick .st-tx", (node) => node.textContent ?? ""), /ใช้เครดิตภาพ AI/);
+  assert.equal(await a.page.$eval(".st-pick video", (node) => node.hasAttribute("src")), false);
+  await a.page.click(".st-enlarge");
+  await a.page.waitForFunction(() => {
+    const video = document.querySelector<HTMLVideoElement>("dialog.st-viewer[open] video");
+    return video && video.clientWidth >= 340 && video.currentTime > 0.5;
+  });
+  await shot(a.page, "expanded-390");
+  await a.page.keyboard.press("Escape");
+  await a.page.waitForSelector(".st-viewer video", { hidden: true });
+  assert.equal(await a.page.evaluate(() => document.activeElement?.matches(".st-enlarge")), true);
+  await a.page.click(".st-enlarge");
+  await a.page.click(".st-viewer button");
+  await a.page.waitForSelector(".st-viewer video", { hidden: true });
+  await a.close();
+  const b = await open({ what: one(ghost) });
+  await b.page.waitForSelector('video.st-watch[src="/style-type/thai-ghost.mp4"]');
+  assert.match(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ไม่มีเสียง/);
+  await b.close();
+});
+
 check("showcase: next clip plays, is counted once and stands in the address", async () => {
   const { page, world, close } = await open({ what: show() });
   const title = () => page.$eval(".st-about h2", (node) => node.textContent);

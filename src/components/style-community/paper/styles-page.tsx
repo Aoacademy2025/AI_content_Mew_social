@@ -17,7 +17,7 @@ import {
   type StylePresentationMode,
   type StyleTechniqueTag,
 } from "@/lib/style-community-contract";
-import { collections, examplesFor, matchesCollection } from "@/lib/style-showcase";
+import { collections, examplesFor, featuredStylePreview, matchesCollection, styleTypeSample } from "@/lib/style-showcase";
 import { LibraryStage } from "../library-stage";
 import { GuestTabs } from "../guest-catalog";
 import { PaperTabs } from "../paper-tabs";
@@ -53,20 +53,30 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
   onUse: (opener: HTMLElement) => void;
 }) {
   const moves = useClipsMayPlay();
-  const { videoRef, playing, previewFailed, playPreview, togglePreview, videoEvents } = useStylePreview(item);
+  const { media, exampleId, silent } = featuredStylePreview(item);
+  const { videoRef, playing, previewFailed, playPreview, togglePreview, videoEvents, countPlay } = useStylePreview(media, exampleId);
+  const viewer = useRef<HTMLDialogElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const start = useRef(playPreview);
   useEffect(() => { if (asked && moves) start.current(true); }, [moves, asked]);
-  useLibraryPreview(videoRef, previewFailed ? null : item.previewVideoUrl);
+  useLibraryPreview(videoRef, previewFailed ? null : media.previewVideoUrl);
   const locked = isLocked(item);
-  const examples = examplesFor(item.slug, item.version).length;
-  const watch = item.previewVideoUrl && !previewFailed;
+  const examples = examplesFor(item.slug, item.version).length + Number(Boolean(styleTypeSample(item)));
+  const watch = media.previewVideoUrl && !previewFailed;
   return (
     <div className="st-pick">
       <LibraryStage>
         <div data-preview-card className={asked ? "st-print st-big st-fall" : "st-print st-big"}>
-          <Poster item={item} />
+          <Poster item={media} />
           {watch && <video ref={videoRef} {...videoEvents} preload="none" muted loop playsInline aria-hidden="true" data-on={playing || undefined} />}
-          <span className="st-tag st-cost">{resourceBadgeLabel(item.resourceBadge)}</span>
+          {watch && (
+            <button type="button" className="st-enlarge" aria-label={`ขยายตัวอย่าง ${item.thaiTitle}`} aria-haspopup="dialog"
+              onClick={() => { viewer.current?.showModal(); setExpanded(true); }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+                <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" />
+              </svg>
+            </button>
+          )}
           <button type="button" className="st-on save" aria-pressed={saved} aria-label={saved ? "นำออกจากสไตล์ที่บันทึกไว้" : "บันทึกสไตล์นี้ไว้"} onClick={onSave}>
             <StyleIcon name={saved ? "saved" : "save"} />
           </button>
@@ -81,9 +91,18 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
           )}
         </div>
       </LibraryStage>
+      <dialog className="st-viewer" ref={viewer} aria-label={item.thaiTitle}
+        onClose={() => setExpanded(false)} onClick={(event) => { if (event.target === event.currentTarget) viewer.current?.close(); }}>
+        {expanded && media.previewVideoUrl && (
+          <video src={media.previewVideoUrl} poster={media.previewPosterUrl ?? undefined} controls playsInline autoPlay
+            loop={silent} muted={silent} aria-label={item.thaiTitle} onPlaying={countPlay} />
+        )}
+        <button type="button" onClick={() => viewer.current?.close()}>ปิด</button>
+        {silent && <span>พาดหัวและซับ · ไม่มีเสียง</span>}
+      </dialog>
       <div className="st-tx">
         <h3>{item.thaiTitle}</h3>
-        <p className="st-soft">{planLine(item)}</p>
+        <p className="st-soft">{planLine(item)}<br />{resourceBadgeLabel(item.resourceBadge)}</p>
       </div>
       <div className="st-ac">
         <NextButton disabled={busy} onClick={(event) => onUse(event.currentTarget)}>
@@ -197,7 +216,7 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
             <div className="st-stay">
               {chosen ? (
                 <Chosen
-                  key={chosen.slug}
+                  key={`${chosen.slug}:${chosen.version}`}
                   item={chosen}
                   guest={guest}
                   asked={picked === chosen.slug}

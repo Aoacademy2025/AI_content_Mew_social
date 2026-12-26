@@ -188,6 +188,7 @@ export function useStyleDetail({
   return {
     examples,
     example,
+    selected,
     setSelected,
     useBrandColorsOverride,
     setUseBrandColorsOverride,
