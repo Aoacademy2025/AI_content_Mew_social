@@ -223,6 +223,8 @@ export function fillHall(svg: SVGSVGElement, numbers: HallNumbers, scene: HallSc
       rows[longer++ % rows.length] += 1;
       continue;
     }
+    // A window of next to nothing has no room for a seat. The hall is drawn when there is room.
+    if (!visible.length) return;
     // Too many: leave them out at the two ends of the back row.
     for (let end = 0; visible.length > total; end += 1) {
       if (end % 2) visible.shift();

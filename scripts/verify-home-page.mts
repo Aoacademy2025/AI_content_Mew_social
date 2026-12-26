@@ -172,6 +172,18 @@ check("the hall has as many seats as the campaign", async () => {
     await close();
   }
 });
+check("a window of one pixel does not take the page down, and the seats are there when it has its size again", async () => {
+  const { page, close } = await open(SIZES[0]);
+  const seats = (count: number) => page.waitForFunction((wanted) => document.querySelectorAll("#pricing [data-hall] [data-seat]").length === wanted, { timeout: 15_000 }, count);
+  await seats(100);
+  for (const [width, height] of [[1, 1], [4, 4]]) {
+    await page.setViewport({ width, height });
+    await seats(0);
+    await page.setViewport({ width: 1440, height: 900 });
+    await seats(100);
+  }
+  await close();
+});
 check("long prices fit too", async () => {
   for (const size of SIZES) {
     const { page, close } = await open(size, "long");
