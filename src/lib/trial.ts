@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { Prisma, type User } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { extendVideoExpiryForPlan } from "@/lib/plan-helpers";
 import { createNotification } from "@/lib/notifications";
@@ -23,6 +24,66 @@ export function hashTrialEmail(email: string): string {
   return crypto.createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 }
 
+/** The columns a PRO trial of `days` starting `now` sets, on a new row and on an existing one. */
+function trialColumns(days: number, now: Date) {
+  const end = new Date(now.getTime() + days * DAY_MS);
+  return {
+    plan: "PRO" as const,
+    planExpiresAt: end,
+    trialStartedAt: now,
+    trialEndsAt: end,
+    ...usageWindowForPlan("PRO", now),
+  };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
+/**
+ * Create a brand-new account WITH its public trial, as one step.
+ *
+ * A first page load fires several signed-in requests at once and Clerk's webhook arrives in the
+ * same second. When the row came first and the trial after it, whoever read in between answered
+ * "Free Plan" for an account whose trial was about to be granted. Here the row is born with the
+ * trial on it, in one short batch with the e-mail's UsedTrialEmail record, so no reader can see
+ * one without the other, and a failure leaves neither.
+ *
+ * - An e-mail that already had its trial (MON-5) gets a plain FREE account.
+ * - Another request created the account first: `created` is false and `user` is that row.
+ *
+ * Existing accounts keep going through `grantTrial`.
+ */
+export async function createUserWithTrial(
+  data: Prisma.UserUncheckedCreateInput & { clerkId: string },
+): Promise<{ user: User; created: boolean }> {
+  const emailHash = hashTrialEmail(data.email);
+  const findExisting = async () =>
+    (await prisma.user.findUnique({ where: { clerkId: data.clerkId } })) ??
+    (await prisma.user.findUnique({ where: { email: data.email } }));
+
+  try {
+    const [user] = await prisma.$transaction([
+      prisma.user.create({ data: { ...data, ...trialColumns(TRIAL_DAYS_PUBLIC, new Date()) } }),
+      prisma.usedTrialEmail.create({ data: { emailHash } }),
+    ]);
+    return { user, created: true };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+  }
+  // Something was there already: the account itself, or only the record of its e-mail's trial.
+  const existing = await findExisting();
+  if (existing) return { user: existing, created: false };
+  try {
+    return { user: await prisma.user.create({ data }), created: true };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    const winner = await findExisting();
+    if (winner) return { user: winner, created: false };
+    throw error;
+  }
+}
+
 /**
  * Grant a PRO trial of `days` — only if the user has NEVER trialed and isn't an active
  * subscriber. Atomic via a conditional updateMany (one trial per user, race-safe).
@@ -33,11 +94,11 @@ export function hashTrialEmail(email: string): string {
  * UsedTrialEmail is a separate, User-independent table: checked BEFORE granting (blocks a
  * re-signup under a previously-used email even though the row is brand new) and written
  * right after a successful grant. It outlives the User row across delete/re-create.
- * Returns true if granted, false if skipped. Safe to call from both signup paths.
+ * Returns true if granted, false if skipped. A brand-new account does not come through here:
+ * `createUserWithTrial` creates it with the trial already on it.
  */
 export async function grantTrial(userId: string, days: number): Promise<boolean> {
   const now = new Date();
-  const end = new Date(now.getTime() + days * DAY_MS);
 
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
   if (!user) return false;
@@ -52,13 +113,7 @@ export async function grantTrial(userId: string, days: number): Promise<boolean>
       trialStartedAt: null,                                   // never trialed
       OR: [{ subStatus: null }, { subStatus: { not: "active" } }], // not an active subscriber (null-safe)
     },
-    data: {
-      plan: "PRO",
-      planExpiresAt: end,
-      trialStartedAt: now,
-      trialEndsAt: end,
-      ...usageWindowForPlan("PRO", now),
-    },
+    data: trialColumns(days, now),
   });
   if (res.count !== 1) return false;
 

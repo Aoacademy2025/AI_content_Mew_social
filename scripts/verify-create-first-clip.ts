@@ -314,10 +314,12 @@ async function main() {
     const before = await makeProject(userId, style);
     const answer = await post(userId, { ...await jobBody(userId, before.id, style, source), ...options.extra });
     const after = await prisma.editorProject.findUniqueOrThrow({ where: { id: before.id } });
-    const subtitles = (row: { draftJson: string | null }) => JSON.stringify(JSON.parse(row.draftJson!).brandSubtitleDefault);
-    const kept = after.projectLookJson === before.projectLookJson && subtitles(after) === subtitles(before);
-    const lost = after.projectLookJson === null && after.brandProfileRevisionId !== null && subtitles(after) !== subtitles(before);
-    assert.ok(kept || lost, "the look is either untouched or replaced as a whole");
+    // The page that sent this is still open: whatever the order does to the look, the draft stays the page's.
+    assert.equal(after.draftJson, before.draftJson, "ordering a clip changes nothing in the draft");
+    assert.equal(after.draftRevision, before.draftRevision, "ordering a clip makes no second version of the project");
+    const kept = after.projectLookJson === before.projectLookJson && after.brandProfileRevisionId === before.brandProfileRevisionId;
+    const lost = after.projectLookJson === null && after.brandProfileRevisionId !== null;
+    assert.ok(kept !== lost, "the look is either untouched or replaced as a whole");
     const look = kept ? "look kept" : "look lost";
     if (answer.status !== 200) return `${answer.status} ${answer.body.error} | ${look}`;
     const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: answer.body.jobId } });

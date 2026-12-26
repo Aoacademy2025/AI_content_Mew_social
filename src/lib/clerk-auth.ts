@@ -1,9 +1,8 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
-import { Prisma } from "@prisma/client";
 import type { User } from "@prisma/client";
-import { grantTrial, TRIAL_DAYS_PUBLIC } from "@/lib/trial";
+import { createUserWithTrial } from "@/lib/trial";
 import { syncUserEntitlement, classifyEntitlement } from "@/lib/entitlements";
 import { resolveServiceActor } from "@/lib/mcp/service-actor";
 import { AFF_COOKIE, sanitizeRefCode } from "@/lib/affiliate-ref";
@@ -150,9 +149,8 @@ async function getCurrentUserForClerkId(userId: string): Promise<User | null> {
   // New user — create Prisma record + start their 7-day PRO trial.
   // Race-safe: a brand-new user's first page load fires several authed API calls at
   // once (e.g. /api/user/me + /api/user/api-keys/status); they all reach here and try
-  // to create the same row. The first wins; the rest hit a P2002 unique violation
-  // (email/clerkId) — recover by reusing the row the winner just created instead of
-  // surfacing a 500.
+  // to create the same row. One wins; the row and its trial appear together, so the
+  // others can only ever find an account that already has its trial.
   // Stamp the affiliate ref ONCE, at first sign-in — read from the aff_ref cookie set by
   // the middleware (logged-in ?ref=) or the tracking script (anonymous). Written only here;
   // never updated later, by design.
@@ -164,36 +162,23 @@ async function getCurrentUserForClerkId(userId: string): Promise<User | null> {
     // outside request scope (service actor path) — no stamp
   }
 
-  let created: User;
-  try {
-    created = await prisma.user.create({
-      data: {
-        clerkId: userId,
-        name:
-          `${clerkUser.firstName ?? ""} ${clerkUser.lastName ?? ""}`.trim() ||
-          email.split("@")[0],
-        email,
-        image: clerkUser.imageUrl ?? null,
-        ...(isAdminEmail ? { role: "ADMIN" } : {}),
-        ...(affiliateRefCode ? { affiliateRefCode } : {}),
-      },
-    });
-  } catch (e) {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-      // A concurrent request created this user first — use theirs (it created the row
-      // with our clerkId + email, and runs grantTrial itself).
-      const existing =
-        (await prisma.user.findUnique({ where: { clerkId: userId } })) ??
-        (await prisma.user.findUnique({ where: { email } }));
-      if (existing) return existing;
-    }
-    throw e;
-  }
-  await grantTrial(created.id, TRIAL_DAYS_PUBLIC); // idempotent if the webhook already granted
+  const { user: account, created } = await createUserWithTrial({
+    clerkId: userId,
+    name:
+      `${clerkUser.firstName ?? ""} ${clerkUser.lastName ?? ""}`.trim() ||
+      email.split("@")[0],
+    email,
+    image: clerkUser.imageUrl ?? null,
+    ...(isAdminEmail ? { role: "ADMIN" } : {}),
+    ...(affiliateRefCode ? { affiliateRefCode } : {}),
+  });
+  // Another request (or the webhook) created the account first: from here it is an existing
+  // account, and gets the same link, admin rule and entitlement sync as any other.
+  if (!created) return getCurrentUserForClerkId(userId);
   // A Bundle may have been bought before this Clerk account existed. The
   // email-backed grant is claimed here so the first dashboard response is PRO.
-  await syncUserEntitlement(created.id);
-  return prisma.user.findUnique({ where: { id: created.id } }) as Promise<typeof created>;
+  await syncUserEntitlement(account.id);
+  return prisma.user.findUnique({ where: { id: account.id } }) as Promise<User | null>;
 }
 
 export async function getCurrentUser(): Promise<User | null> {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Webhook } from "svix";
 import { prisma } from "@/lib/prisma";
-import { grantTrial, TRIAL_DAYS_PUBLIC } from "@/lib/trial";
+import { createUserWithTrial } from "@/lib/trial";
 import {
   ClerkBrandAssetCleanupRetryError,
   hardDeleteClerkUserWithBrandAssets,
@@ -68,28 +68,16 @@ export async function POST(req: NextRequest) {
       const name =
         `${data.first_name ?? ""} ${data.last_name ?? ""}`.trim() ||
         primaryEmail.split("@")[0];
-      try {
-        const created = await prisma.user.create({
-          data: {
-            clerkId: data.id,
-            name,
-            email: primaryEmail,
-            image: data.image_url ?? null,
-          },
-        });
-        await grantTrial(created.id, TRIAL_DAYS_PUBLIC);
-      } catch {
-        // Unique race with the lazy-create in getCurrentUser (first page load can insert the row
-        // first) → link clerkId to the existing row instead of 500ing. grantTrial is idempotent
-        // (one-trial guard), so no second trial is granted.
-        const row = await prisma.user.findFirst({
-          where: { OR: [{ email: primaryEmail }, { clerkId: data.id }] },
-          select: { id: true },
-        });
-        if (row) {
-          await prisma.user.update({ where: { id: row.id }, data: { clerkId: data.id } }).catch(() => {});
-          await grantTrial(row.id, TRIAL_DAYS_PUBLIC).catch(() => {});
-        }
+      const { user, created } = await createUserWithTrial({
+        clerkId: data.id,
+        name,
+        email: primaryEmail,
+        image: data.image_url ?? null,
+      });
+      // The lazy-create in getCurrentUser (first page load) was first: that account already has
+      // its trial, so only make sure it is linked.
+      if (!created && user.clerkId !== data.id) {
+        await prisma.user.update({ where: { id: user.id }, data: { clerkId: data.id } });
       }
     }
   }
@@ -117,7 +105,7 @@ export async function POST(req: NextRequest) {
       // Hard-delete is safe re: trial farming (MON-5): the one-trial-per-email guard lives
       // in the User-independent UsedTrialEmail table (src/lib/trial.ts), not solely on this
       // row's trialStartedAt, so re-registering with the same email after this delete still
-      // gets blocked from a second trial by grantTrial().
+      // gets blocked from a second trial (createUserWithTrial and grantTrial).
       await hardDeleteClerkUserWithBrandAssets(data.id);
     } catch (error) {
       if (!(error instanceof ClerkBrandAssetCleanupRetryError)) throw error;

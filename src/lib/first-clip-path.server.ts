@@ -114,7 +114,10 @@ export async function ensureFirstClipBrandRevision(userId: string) {
  * creator ever passing through the AI-image guard. It therefore resolves the
  * OWNER's own image decision and stamps it on the pin (#430): an account the
  * image gate rejects still gets its first-clip spine, it simply does not gain
- * the managed-image grandfather clause from it. */
+ * the managed-image grandfather clause from it.
+ *
+ * It runs while the creator's editor page is open and unaware of it, so it leaves the draft alone:
+ * the clip is made from what that page sends, and the page's next save must still fit. */
 export async function ensureFirstClipProjectSpine(input: {
   userId: string;
   projectId: string;
@@ -127,6 +130,7 @@ export async function ensureFirstClipProjectSpine(input: {
     profileId: profile.id,
     revisionId: revision.id,
     admission,
+    keepDraft: true,
   });
   return { profileId: profile.id, revisionId: revision.id };
 }
