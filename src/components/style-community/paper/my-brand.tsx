@@ -49,17 +49,22 @@ function Pair({ look, shown }: { look: Look; shown: boolean }) {
 
   useEffect(() => {
     if (!moves || !shown) return;
-    setAct("wait");
+    const frame = requestAnimationFrame(() => setAct("wait"));
     const timer = setTimeout(() => setAct("press"), 700);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
   }, [moves, shown]);
 
   const letter = useRef(look.letter);
   useEffect(() => {
     if (letter.current === look.letter) return;
     letter.current = look.letter;
-    if (look.letter && moves) setAct("press");
-  }, [look.letter, moves]);
+    if (!look.letter || !moves || !shown) return;
+    const frame = requestAnimationFrame(() => setAct("press"));
+    return () => cancelAnimationFrame(frame);
+  }, [look.letter, moves, shown]);
 
   useEffect(() => {
     if (act !== "press") return;
@@ -68,11 +73,29 @@ function Pair({ look, shown }: { look: Look; shown: boolean }) {
   }, [act]);
 
   useEffect(() => {
-    for (const video of [plain.current, marked.current]) {
-      if (!video) continue;
-      if (moves && shown) void video.play().catch(() => {});
-      else video.pause();
-    }
+    const pair = [plain.current, marked.current];
+    if (!moves || !shown || !pair[0]) return;
+    let visible = false;
+    const sync = () => {
+      for (const video of pair) {
+        if (!video) continue;
+        if (visible && !document.hidden && !document.querySelector("dialog[open]")) void video.play().catch(() => {});
+        else video.pause();
+      }
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.intersectionRatio >= .36;
+      sync();
+    }, { threshold: .36 });
+    observer.observe(pair[0]);
+    document.addEventListener("visibilitychange", sync);
+    document.addEventListener("toggle", sync, true);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+      document.removeEventListener("toggle", sync, true);
+      pair.forEach((video) => video?.pause());
+    };
   }, [moves, shown]);
 
   /** Both show the same moment. */
@@ -81,7 +104,7 @@ function Pair({ look, shown }: { look: Look; shown: boolean }) {
     if (one && two && Math.abs(one.currentTime - two.currentTime) > .12) two.currentTime = one.currentTime;
   }
   const clip = moves
-    ? { src: `${SAMPLE}.mp4`, poster: `${SAMPLE}.jpg`, muted: true, loop: true, playsInline: true, preload: "auto" }
+    ? { src: `${SAMPLE}.mp4`, poster: `${SAMPLE}.jpg`, muted: true, loop: true, playsInline: true, preload: "none" }
     : null;
   // eslint-disable-next-line @next/next/no-img-element
   const still = <img src={`${SAMPLE}.jpg`} alt="" />;

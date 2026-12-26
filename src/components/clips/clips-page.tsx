@@ -1,11 +1,7 @@
 "use client";
 
-/**
- * "คลิปของฉัน" in the new look: the drying line of a print shop. Every clip is a print on the line. Two pegs hold it,
- * one peg when it goes tomorrow.
- */
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { createFonts } from "@/components/create/create-font";
 import { GoButton, KitIcon, Lettering } from "@/components/create/kit";
@@ -20,11 +16,11 @@ import { Art } from "./art";
 import { canDelete, canRename, canSchedule, ClipPrint, isPhone, OwnIcon, playableClip, unbroken, type CardActions, type CardState } from "./clip-card";
 import { fileName, goingSoon, KIND_LABEL, KINDS, shownCards, type ClipCard, type ClipFilter } from "./clip-list";
 import "./clips.css";
+import "../style-community/library.css";
 import { useClipList } from "./use-clip-list";
 
 /** More clips than this hang in one large grid. */
 const LONG_LIST = 7;
-const SEARCH_FROM = 13;
 /** So many at first, and so many more with each press. */
 const PAGE = 24;
 const FALL_MS = 520;
@@ -40,87 +36,6 @@ function schedule(card: ClipCard) {
     ? "ส่งวิดีโอและแคปชันไปยังหน้าตั้งเวลาโพสต์ Hero AI แล้ว"
     : "คัดลอกแคปชันแล้ว · กำลังเปิดหน้าตั้งเวลาโพสต์ Hero AI");
   window.open(url, "_blank", "noopener,noreferrer");
-}
-
-// ── The line ───────────────────────────────────────────────────────────────
-
-function Rope({ from = "0px", nail }: { from?: string; nail?: boolean }) {
-  return (
-    <>
-      <svg className="mc-rope" style={{ "--l": from } as CSSProperties} viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0Q38 190 100 10" /></svg>
-      {nail && <span className="mc-nail" />}
-    </>
-  );
-}
-function Row({ n, from, nail, children }: { n: number; from?: string | null; nail?: boolean; children: ReactNode }) {
-  return <div className="mc-row" style={{ "--n": n } as CSSProperties}>{from !== null && <Rope from={from} nail={nail} />}{children}</div>;
-}
-
-/** Each print hangs where the line is at that place; the names and the tools of one row stand on one line. */
-function hang(wall: HTMLElement) {
-  for (const row of wall.querySelectorAll<HTMLElement>(".mc-row")) {
-    const rope = row.querySelector<SVGElement>(":scope > .mc-rope") ?? row.closest(".mc-top")?.querySelector<SVGElement>(":scope > .mc-rope");
-    if (!rope) continue;
-    const line = rope.getBoundingClientRect();
-    const items = [...row.querySelectorAll<HTMLElement>(":scope > .mc-it")];
-    for (const item of items) {
-      const width = item.querySelector<HTMLElement>(".mc-clip")?.offsetWidth ?? item.offsetWidth;
-      const x = (item.getBoundingClientRect().left + width / 2 - line.left) / line.width;
-      const t = (-.76 + Math.sqrt(.5776 + .96 * x)) / .48;
-      const y = 2 * t * (1 - t) * 1.9 + t * t * .1;
-      item.style.setProperty("--sag", `${Math.max(0, y * line.height).toFixed(1)}px`);
-      item.style.setProperty("--ms", `${line.height.toFixed(1)}px`);
-      item.style.setProperty("--al", "0px");
-      item.style.setProperty("--ad", "0px");
-    }
-    const nameTop = (item: HTMLElement) => item.querySelector(".mc-nm")?.getBoundingClientRect().top ?? 0;
-    const toolsTop = (item: HTMLElement) => item.querySelector(".mc-rail")?.getBoundingClientRect().top ?? 0;
-    const lines: { y: number; items: HTMLElement[] }[] = [];
-    for (const item of items) {
-      if (item.classList.contains("big") || !item.querySelector(".mc-dt")) continue;
-      const y = nameTop(item);
-      const same = lines.find((one) => Math.abs(one.y - y) < 30);
-      if (same) same.items.push(item);
-      else lines.push({ y, items: [item] });
-    }
-    for (const { items: same } of lines) {
-      for (const [name, top] of [["--al", nameTop], ["--ad", toolsTop]] as const) {
-        const tops = same.map(top);
-        const low = Math.max(...tops);
-        same.forEach((item, index) => item.style.setProperty(name, `${(tops[index] ? low - tops[index] : 0).toFixed(1)}px`));
-      }
-    }
-  }
-}
-
-// ── Parts ──────────────────────────────────────────────────────────────────
-
-function Waiting({ phone }: { phone: boolean }) {
-  const blank = (index: number, big = false) => (
-    <div key={index} className={cn("mc-it blank", big && "big")} style={{ "--d": `${-index * .4}s` } as CSSProperties}>
-      <div className="mc-hang"><Art name="peg" className="mc-peg p1" /><Art name="peg" className="mc-peg p2" /><div className="mc-clip" /></div>
-      <div className="mc-inf"><i className="mc-bar" /></div>
-    </div>
-  );
-  if (phone) return <><div className="mc-top"><Row n={1}>{blank(0, true)}</Row></div><Row n={2}>{blank(1)}{blank(2)}</Row></>;
-  return (
-    <div className="mc-top">
-      <Rope nail />
-      <Row n={1} from={null}>{blank(0, true)}</Row>
-      <div className="mc-two"><Row n={3} from={null}>{[1, 2, 3].map((index) => blank(index))}</Row><Row n={3} from="-90px">{[4, 5, 6].map((index) => blank(index))}</Row></div>
-    </div>
-  );
-}
-
-function FreePaper({ children, cat }: { children: ReactNode; cat?: boolean }) {
-  return (
-    <div className="mc-sheet">
-      <Art name="peg" className="mc-peg p1" /><Art name="peg" className="mc-peg p2" />
-      {cat && <Art name="peek" className="mc-peek" />}
-      <div className="mc-paper">{children}</div>
-      {cat && <Art name="paws" className="mc-paws" />}
-    </div>
-  );
 }
 
 function NotLoaded({ onAgain }: { onAgain: () => void }) {
@@ -205,7 +120,6 @@ export default function ClipsPage() {
   const router = useRouter();
   const { cards, failed, trialOver, load, rename, remove, forget, again } = useClipList();
   const phone = useMedia("(max-width: 760px)");
-  const narrow = useMedia("(max-width: 1120px)");
   const mayPlay = useClipsMayPlay();
   const [filter, setFilter] = useState<ClipFilter>("all");
   const [search, setSearch] = useState("");
@@ -215,7 +129,6 @@ export default function ClipsPage() {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [player, setPlayer] = useState<{ card: ClipCard; opener: HTMLElement } | null>(null);
   const [said, setSaid] = useState("");
-  const [middle, setMiddle] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const root = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
@@ -269,7 +182,11 @@ export default function ClipsPage() {
           const place = prints.findIndex((node) => node.dataset.key === card.key);
           const next = (prints[place + 1] ?? prints[place - 1])?.dataset.key;
           forget(card);
-          setStates(({ [card.key]: _gone, ...others }) => others);
+          setStates((current) => {
+            const nextStates = { ...current };
+            delete nextStates[card.key];
+            return nextStates;
+          });
           if (next) backToMore(next);
         }, mayPlay ? FALL_MS : 0);
       });
@@ -302,111 +219,28 @@ export default function ClipsPage() {
   const chosen = filter !== "all" && list.some((card) => card.kind === filter) ? filter : "all";
   const found = shownCards(list, chosen, search, oldestFirst);
   const shown = found.slice(0, most);
-  const lead = searching || oldestFirst || !["all", "done", "making"].includes(chosen)
-    ? null
-    : shown.find((card) => card.kind === "done") ?? shown.find((card) => card.kind === "making") ?? null;
-  const rest = shown.filter((card) => card !== lead);
   const long = list.length > LONG_LIST;
-  const alone = list.length === 1;
   const soon = goingSoon(list, now);
 
-  // On a phone the print nearest the middle of the screen moves.
-  const findMiddle = useCallback(() => {
-    const prints = [...wall.current?.querySelectorAll<HTMLElement>(".mc-it.done") ?? []];
-    const centre = window.innerHeight / 2;
-    let best: { key: string; off: number } | null = null;
-    for (const print of prints) {
-      const box = print.querySelector(".mc-clip")!.getBoundingClientRect();
-      const off = Math.abs(box.top + box.height / 2 - centre);
-      if (off < window.innerHeight * .55 && (!best || off < best.off - 24)) best = { key: print.dataset.key!, off };
-    }
-    setMiddle(best?.key ?? null);
-  }, []);
-  const shape = `${phone}|${narrow}|${cards === null}|${failed}|${shown.map((card) => `${card.key}${card.kind}${card.name}${states[card.key] ?? ""}`).join()}`;
-  useEffect(() => {
-    const node = view.current;
-    if (!phone || !mayPlay || !node) return;
-    let timer = window.setTimeout(findMiddle, 0);
-    const moved = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(findMiddle, 120);
-    };
-    node.addEventListener("scroll", moved, { passive: true });
-    return () => {
-      window.clearTimeout(timer);
-      node.removeEventListener("scroll", moved);
-    };
-  }, [phone, mayPlay, findMiddle, shape]);
-
-  useLayoutEffect(() => {
-    const node = wall.current;
-    if (!node) return;
-    let frame = 0;
-    const soonHang = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => hang(node));
-    };
-    hang(node);
-    const size = new ResizeObserver(soonHang);
-    size.observe(node);
-    // A line under a name comes later, with the answer about a clip.
-    const words = new MutationObserver(soonHang);
-    words.observe(node, { childList: true, characterData: true, subtree: true });
-    let here = true;
-    void document.fonts.ready.then(() => { if (here) soonHang(); });
-    return () => {
-      here = false;
-      cancelAnimationFrame(frame);
-      size.disconnect();
-      words.disconnect();
-    };
-  }, [shape]);
-
-  const place = new Map(shown.map((card, index) => [card.key, index]));
-  const print = (card: ClipCard, big = false) => (
-    <ClipPrint
-      key={card.key} card={card} place={place.get(card.key) ?? 0} big={big} state={states[card.key] ?? null} now={now} actions={actions}
-      plays={mayPlay && (phone ? middle === card.key : big)} hoverPlays={mayPlay && !phone}
-    />
-  );
-  const rows = (some: ClipCard[], n: number) => Array.from({ length: Math.ceil(some.length / n) }, (_, row) => (
-    <Row key={some[row * n].key} n={n} nail>{some.slice(row * n, (row + 1) * n).map((card) => print(card))}</Row>
-  ));
-
-  const wide = phone ? 2 : narrow ? 3 : 4;
   let prints: ReactNode;
   if (failed) prints = <NotLoaded onAgain={() => void load()} />;
-  else if (!cards) prints = <Waiting phone={phone} />;
-  else if (!list.length) prints = <Row n={1} nail><FreePaper cat>คลิปแรก<br />จะมาแขวนตรงนี้</FreePaper></Row>;
+  else if (!cards) prints = Array.from({ length: 6 }, (_, i) => <div key={i} aria-hidden="true" className="mc-it blank"><div className="mc-clip" /></div>);
+  else if (!list.length) prints = (
+    <div className="mc-empty">
+      <Art name="cat" />
+      <h2>ยังไม่มีคลิป</h2>
+      <p>เลือกสไตล์แล้วใส่เรื่องที่อยากเล่าเพื่อสร้างคลิปแรก</p>
+    </div>
+  );
   else if (!found.length) prints = (
     <div className="mc-none"><b>ไม่พบคลิปชื่อนี้</b><button type="button" className="pk-lk" onClick={() => { setSearch(""); setFilter("all"); }}>ดูคลิปทั้งหมด</button></div>
   );
-  else if (!lead) prints = rows(rest, wide);
-  else if (phone || !rest.length) prints = (
-    <>
-      <div className="mc-top"><Row n={1} nail>{alone && !phone && <FreePaper>คลิปต่อไป<br />จะมาแขวนตรงนี้</FreePaper>}{print(lead, true)}</Row></div>
-      {rows(rest, wide)}
-    </>
-  );
-  else if (long) {
-    const beside = narrow ? 1 : 2;
-    prints = <><Row n={beside + 2} nail>{print(lead, true)}{rest.slice(0, beside).map((card) => print(card))}</Row>{rows(rest.slice(beside), wide)}</>;
-  } else {
-    const beside = narrow ? 2 : 3;
-    prints = (
-      <>
-        <div className="mc-top">
-          <Rope nail />
-          <Row n={1} from={null}>{print(lead, true)}</Row>
-          <div className="mc-two">
-            <Row n={beside} from={null}>{rest.slice(0, beside).map((card) => print(card))}</Row>
-            {rest.length > beside && <Row n={beside} from="-90px">{rest.slice(beside, beside * 2).map((card) => print(card))}</Row>}
-          </div>
-        </div>
-        {rows(rest.slice(beside * 2), wide)}
-      </>
-    );
-  }
+  else prints = shown.map((card) => (
+    <ClipPrint
+      key={card.key} card={card} state={states[card.key] ?? null} now={now} actions={actions}
+      plays={mayPlay && !player && !menu && !states[card.key]}
+    />
+  ));
 
   const listed = cards !== null && !failed && list.length > 0;
   const ended = trialOver && !failed;
@@ -423,10 +257,9 @@ export default function ClipsPage() {
     <div ref={root} className={cn("ve-no-padding pk mc", anuphan.variable, createFonts)} data-clips-page={failed ? "error" : !cards ? "loading" : list.length ? "list" : "empty"}>
       <div ref={view} className="mc-view">
         <div className="mc-page">
-          <section className={cn("mc-side", long && "far")}>
-            <h1 className="pk-tt red sm" aria-label="คลิปของฉัน"><Lettering rows={["คลิปของฉัน"]} /></h1>
-            <div className={cn("mc-make", !listed && cards !== null && "quiet", failed && "quiet")}>
-              {(listed || (!cards && !failed)) && <Art name="cat" className="mc-cat" />}
+          <section className="mc-side">
+            <div className="lib-mast">
+              <h1 className="pk-tt red sm" aria-label="คลิปของฉัน"><Lettering rows={["คลิปของฉัน"]} /></h1>
               {failed
                 ? <button type="button" className="pk-b2" onClick={make}><KitIcon name="plus" />สร้างคลิปใหม่</button>
                 : ended
@@ -437,8 +270,8 @@ export default function ClipsPage() {
               ? <p className="mc-say keep"><b>ช่วงทดลองจบแล้ว</b>{list.length > 0 && <>คลิปเดิมโหลดได้ถึงวันที่ใต้ชื่อ<br /></>}จะทำคลิปใหม่ เลือกแพ็กเกจก่อน</p>
               : !cards && !failed
                 ? <p className="mc-say keep" role="status">กำลังหยิบคลิปมาให้</p>
-                : listed && <p className="mc-say">โหลดเก็บไว้ได้เลย<br />คลิปอยู่ถึงวันที่ใต้ชื่อ</p>}
-            {listed && list.length >= SEARCH_FROM && (
+                : null}
+            {listed && (
               <label className="mc-find">
                 <KitIcon name="search" /><span className="sr-only">ค้นหาคลิป</span>
                 <input type="search" placeholder="ค้นหาชื่อคลิป" autoComplete="off" value={search} onChange={(event) => { setSearch(event.target.value); setMost(PAGE); }} />
@@ -470,9 +303,10 @@ export default function ClipsPage() {
           </section>
           <section
             ref={wall} aria-label="คลิปทั้งหมด" aria-busy={!cards && !failed}
-            className={cn("mc-wall", listed && long && "lots", listed && alone && (phone ? "lone" : "solo"), cards && !list.length && "new")}
+            className="mc-wall"
           >
             {prints}
+            {list.length === 1 && shown.length === 1 && shown[0].kind === "done" && <p className="mc-next">คลิปต่อไปจะมาแขวนตรงนี้</p>}
             {found.length > shown.length && <button type="button" className="pk-b2 mc-most" onClick={() => setMost(most + PAGE)}>ดูเพิ่ม<span>อีก {found.length - shown.length} คลิป</span></button>}
           </section>
         </div>

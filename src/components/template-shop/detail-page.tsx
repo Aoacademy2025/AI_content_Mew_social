@@ -2,6 +2,8 @@
 
 /** One template in the new look: the sample, what it costs, and what is in the box. */
 import { SignInButton } from "@clerk/nextjs";
+import { LibraryStage } from "../style-community/library-stage";
+import { PaperTabs } from "../style-community/paper-tabs";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { GoButton, KitIcon, Lettering } from "@/components/create/kit";
@@ -100,10 +102,14 @@ export default function DetailPage({ item, offer, countedRef }: Props & { counte
 
   return (
     <Page name="detail">
+      <div className="lib-mast tp-mast">
+        <span className="pk-tt red sm" aria-hidden="true"><Lettering rows={["เทมเพลต"]} /></span>
+        <PaperTabs here="templates" />
+      </div>
       <div className="tp-one">
         <div className="tp-sample">
           <Link className="tp-word tp-back" href="/templates"><KitIcon name="back" /><span>เทมเพลตทั้งหมด</span></Link>
-          <Print src={previewOf(item.slug, item.versionId)} title={item.title} />
+          <LibraryStage><Print src={previewOf(item.slug, item.versionId)} title={item.title} /></LibraryStage>
         </div>
         <div className="tp-offer">
           <h1>{item.title}</h1>

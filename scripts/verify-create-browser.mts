@@ -3061,14 +3061,14 @@ check("คลิปของฉัน: finished clips without a file are all in 
   await page.setViewport({ width: 390, height: 844 });
   await picture(page, "my-clips");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
-  // A long name neither presses the picture above it flat nor runs under the buttons below it.
+  // A long name neither presses the picture above it flat nor runs into the menu beside it.
   const [frame, name, date, tools] = await page.evaluate((title) => {
     const card = [...document.querySelectorAll(".mc-it")].find((one) => one.querySelector(".mc-nm")?.getAttribute("title") === title)!;
-    return [".mc-clip", ".mc-nm", ".mc-dt", "[data-more]"].map((part) => { const { top, bottom, height } = card.querySelector(part)!.getBoundingClientRect(); return { top, bottom, height }; });
+    return [".mc-clip", ".mc-nm", ".mc-dt", "[data-more]"].map((part) => { const { top, bottom, height, left, right } = card.querySelector(part)!.getBoundingClientRect(); return { top, bottom, height, left, right }; });
   }, long.projects[1].title);
   assert.ok(frame.height > 150, `${frame.height}px high`);
   // The place to press goes 11 px over the words of the name.
-  assert.ok(name.bottom <= date.top + 12 && date.bottom <= tools.top + 1, JSON.stringify({ name, date, tools }));
+  assert.ok(name.bottom <= date.top + 12 && name.right <= tools.left && tools.bottom <= date.top + 1, JSON.stringify({ name, date, tools }));
   await page.setViewport({ width: 1440, height: 900 });
   await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".mc-nm a")].find((node) => node.textContent === "คลิปเสร็จ 1")!.click());
   await becomes(() => page.evaluate(() => location.pathname + location.search), "/clip/done-1");

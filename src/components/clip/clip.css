@@ -191,3 +191,9 @@
   /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
   .cl *, .cl *::before, .cl *::after { animation: none !important; transition: none !important; }
 }
+
+.cl-burst { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .cl-wrap:not([data-bare]) .cl-poster { animation: cl-arrive 475ms cubic-bezier(.18,.92,.24,1.24) 60ms backwards; }
+  @keyframes cl-arrive { from { translate: -18px 22px; rotate: -5deg; scale: .94; } }
+}

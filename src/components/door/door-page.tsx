@@ -68,8 +68,6 @@ export function DoorPage({ mode, seats, trial, preview = false }: {
   return (
     <div className={`pk dr ${anuphan.variable} ${createFonts}`} data-step={form.step} data-mail={mail ? "open" : "closed"}>
       {preview && <ClerkPreviewWords />}
-      <div className="dr-red" aria-hidden="true"><div className="dr-ground"><i /></div></div>
-      <div className="dr-sheet" aria-hidden="true" />
       <header className="dr-top">
         <Link href="/" className="dr-logo" aria-label="HERO AI Creator Studio หน้าแรก">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -78,30 +76,35 @@ export function DoorPage({ mode, seats, trial, preview = false }: {
       </header>
       <main className="dr-main">
         <div className="dr-scene">
+          <div className="dr-ground" aria-hidden="true"><i /></div>
           <h1 className="pk-tt dr-title" aria-label={words.map((row) => row.text).join(" ")}><Lettering rows={words} /></h1>
           <Sitter clip={clip ?? FIRST_CLIP} label={clip ? "คลิปที่คุณเลือก" : undefined} shrug={form.alert} />
         </div>
         <div className="dr-do">
+          {form.step !== "later" && (
+            <div className="dr-promise">
+              {mode === "login" ? (
+                <><h2>กลับมาทำคลิปกันต่อ</h2><p>เลือกวิธีเข้าสู่บัญชี HERO ของคุณ</p></>
+              ) : (
+                <><h2>ลองทำคลิปฟรี</h2><p>ทดลองใช้ {trial.days} วัน {trial.minutes} นาที ไม่ต้องใช้บัตร ครบ {trial.days} วันระบบจะเปลี่ยนเป็นแผนฟรีให้เอง</p></>
+              )}
+            </div>
+          )}
           <div ref={formRoot} className="dr-form">
             <ClerkForm mode={mode} appearance={APPEARANCE} fallback={<Waiting />} at={preview ? PREVIEW : undefined} />
           </div>
           {askMail && (
             <button type="button" className="pk-b2 dr-mail" onClick={() => { focusField.current = true; setOpened(true); }}>ใช้อีเมล</button>
           )}
-          <p className="dr-promise">
-            {mode === "login" ? <b className="dr-one">ไปทำคลิปต่อกัน</b> : (
-              <><b>ทดลองครบทุกอย่าง <em>{trial.days} วัน</em> <em>{trial.minutes} นาที</em></b><span>ไม่ต้องใช้บัตร</span></>
-            )}
-          </p>
-          <div className="dr-fine">
+          {(mode === "register" || seats?.active) && <div className="dr-fine">
             {mode === "register" && (
               <p>
-                ครบ {trial.days} วันกลับเป็นแผน Free ให้เอง ไม่มีการตัดเงิน{" "}
+                ไม่มีการตัดเงิน{" "}
                 <span className="dr-keep">การสมัครถือว่ายอมรับ <a href={TERMS_URL} target="_blank" rel="noopener noreferrer">ข้อกำหนดการใช้บริการ</a></span>
               </p>
             )}
             {seats?.active && <p>ราคาผู้ก่อตั้ง (จ่ายรายปี) เหลือ <b>{seats.remaining}</b> จาก {seats.total} ที่</p>}
-          </div>
+          </div>}
         </div>
       </main>
     </div>

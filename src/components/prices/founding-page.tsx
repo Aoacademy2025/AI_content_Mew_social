@@ -7,6 +7,7 @@
 import { Fragment, useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { FullHall, Guest, Hall, Kernel, PlanSeat, Popcorn, Rays, SaveTicket, Star, partOf, seatsOf, starParts } from "@/components/cinema/cinema";
+import { InkAccent, PrintRim } from "@/components/cinema/ink-accent";
 import { GoLink } from "@/components/cinema/go-link";
 import { SKIN } from "@/components/cinema/people";
 import { createFonts } from "@/components/create/create-font";
@@ -40,13 +41,14 @@ const Parts = ({ of }: { of: string[] }) => <>{of.map((part, index) => <Fragment
 
 /** `[x, y, size, turn]` from the middle of a wide screen, and `[x, y]` on a phone. */
 const FLYING: [number, number, number, number, [number, number]?][] = [
-  [-644, 296, 62, 20, [-178, 104]], [-664, 186, 40, 80, [160, 132]], [-540, 384, 50, 140], [-676, 398, 34, 10, [-176, 196]], [612, 176, 46, 200],
+  [-644, 296, 62, 20, [-178, 104]], [-664, 186, 40, 80, [160, 132]],
 ];
 
-function Poster({ founding, open }: { founding: FoundingPageProps["founding"]; open: boolean }) {
+function Poster({ founding, open, pro }: { pro: FoundingPageProps["plans"]["pro"]; founding: FoundingPageProps["founding"]; open: boolean }) {
   const poster = useRef<HTMLElement>(null);
   const { total, remaining, percentOff } = founding;
   const full = !open && total > 0;
+  const monthly = Math.round(computeDisplayPrice({ monthlyPrice: pro.price, period: "annual", coupon: null, founding }).final / 12);
   const rows = open
     ? [{ text: "ราคา", k: 1.22 }, { text: "ผู้ก่อตั้ง", k: 1.12 }]
     : full ? [{ text: `ครบ ${total} ที่แล้ว` }, { text: "ขอบคุณทุกคน", k: .9 }] : [{ text: "ราคาผู้ก่อตั้ง" }, { text: "ปิดรับแล้ว", k: .9 }];
@@ -59,11 +61,21 @@ function Poster({ founding, open }: { founding: FoundingPageProps["founding"]; o
         <Link href="/" className="cn-logo"><img src="/brand/logo-row.svg" alt="HERO AI Creator Studio" width={261} height={24} /></Link>
         <Link href="/login" className="cn-in">เข้าสู่ระบบ</Link>
       </header>
-      {open && <p className="cn-what">เปลี่ยนสคริปต์เป็นคลิปสั้น พร้อมเสียงไทยและซับ</p>}
+      {open && <p className="cn-what">ทำคลิปสั้นพร้อมเสียงไทยและซับ</p>}
       <h1 className="cn-mark pk-tt" aria-label={open ? "ราคาผู้ก่อตั้ง" : rows.map(({ text }) => text).join(" ")}><Lettering rows={rows} /></h1>
       {open
         ? <p className="cn-off"><span>รายปีลด</span> <Said>{percentOff}%</Said><Title text={`${percentOff}%`} className="red" /> <span className="cn-first">สำหรับ {total} คนแรก</span></p>
         : <p className="cn-off">{full ? "ราคาผู้ก่อตั้งเต็มแล้ว" : "ตอนนี้ไม่มีราคาผู้ก่อตั้ง"} ยังทดลองใช้ฟรีได้</p>}
+      {open && <>
+        <p className="cn-average">{pro.name} เฉลี่ย <b>{baht(monthly)} ต่อเดือน</b> เมื่อจ่ายรายปี</p>
+        {["boat", "girl"].map((clip) => (
+          <div key={clip} className="cn-photo" aria-hidden="true">
+            {/* eslint-disable-next-line @next/next/no-img-element -- small, pre-sized local clip posters */}
+            <img src={`/home/first/${clip}.webp`} alt="" width={180} height={320} />
+            <PrintRim />
+          </div>
+        ))}
+      </>}
       <div className="cn-act">
         {open ? <GoLink href="/pricing">จองที่นั่งของคุณ</GoLink> : <GoLink href="/register">ทดลองใช้ฟรี 7 วัน</GoLink>}
         {open && <p className="cn-left">เหลือ {remaining} จาก {total} ที่นั่ง</p>}
@@ -88,7 +100,7 @@ function Poster({ founding, open }: { founding: FoundingPageProps["founding"]; o
                 hall: phone
                   ? { rows: [14, 13, 14, 13, 14, 13], w: 437, top: 40, curve: 26, turn: 7, tall: short ? 200 : 250, seed: 5 }
                   : { rows: [26, 23, 20, 17, 14], w: 1440, top: 90, curve: 104, turn: 12, tall: 400, grow: 3, seed: 5 },
-                behind: [...find(".cn-act .cn-go, .cn-left, .cn-off"), ...starParts(star), ...(phone ? [partOf(star, .52, .04, .7, .76)] : [])],
+                behind: [...find(".cn-act .cn-go, .cn-left, .cn-off, .cn-average, .cn-photo"), ...starParts(star), ...(phone ? [partOf(star, .52, .04, .7, .76)] : [])],
                 over: find(".cn-mark .ly.b .rw, .cn-fly i"),
                 floor: poster.current,
                 star: { element: star, at: [.55, .94] },
@@ -113,7 +125,7 @@ function Poster({ founding, open }: { founding: FoundingPageProps["founding"]; o
           />
         )}
       </div>
-      {!full && <Star className="cn-boy" />}
+      {!full && <div className="cn-boy" aria-hidden="true"><Star />{open && <InkAccent kind="pop" />}</div>}
     </section>
   );
 }
@@ -301,7 +313,7 @@ export function FoundingPage(props: FoundingPageProps) {
   return (
     <div className={cn("pk cn-page", !open && !founding.total && "cn-plain", createFonts, anuphan.variable)}>
       <main>
-        <Poster founding={founding} open={open} />
+        <Poster founding={founding} open={open} pro={plans.pro} />
         <Gets pro={plans.pro.name} minuteQuota={minuteQuota} />
         <Seats {...props} open={open} />
         <Asked {...props} open={open} />

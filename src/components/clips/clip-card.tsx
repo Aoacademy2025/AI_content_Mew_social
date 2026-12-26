@@ -2,12 +2,13 @@
 
 /** One print on the line, and what can be done with it. */
 import Link from "next/link";
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { KitIcon } from "@/components/create/kit";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackClipDownload } from "@/lib/clip-download-telemetry";
 import { MAX_EDITOR_PROJECT_TITLE_LENGTH } from "@/lib/editor-project-title";
 import { markProjectOpened } from "@/lib/opened-clips";
+import { useLibraryPreview } from "../style-community/use-library-preview";
 import { Art } from "./art";
 import { clipLength, fileName, lastDay, type ClipCard } from "./clip-list";
 
@@ -93,12 +94,7 @@ export const playableClip = (card: ClipCard) => (slowLine() && card.smallClip) |
 /** The picture of a finished clip: its first moment, and the clip itself while it plays. */
 function Moving({ src, poster, plays, onLength }: { src: string; poster: string | null; plays: boolean; onLength: (seconds: number) => void }) {
   const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const node = video.current;
-    if (!node) return;
-    if (plays) void node.play().catch(() => {});
-    else node.pause();
-  }, [plays]);
+  useLibraryPreview(video, plays ? src : null);
   return (
     <video
       ref={video} src={`${src}#t=0.1`} poster={poster ?? undefined} muted loop playsInline preload="metadata" tabIndex={-1} aria-hidden="true"
@@ -122,7 +118,6 @@ export type CardActions = {
   took: (card: ClipCard) => void;
 };
 
-const LEAN = [-.9, .8, -.5, 1.1, -1.2, .6];
 /** Where the strips of a print that went wrong stand. */
 const SLIPS = [0, -7, 10, -13, 6];
 
@@ -170,14 +165,9 @@ function Ask({ card, busy, onYes, onNo }: { card: ClipCard; busy: boolean; onYes
   );
 }
 
-export function ClipPrint({ card, place, big, plays, hoverPlays, state, now, actions }: {
+export function ClipPrint({ card, plays, state, now, actions }: {
   card: ClipCard;
-  place: number;
-  big?: boolean;
-  /** This one moves now. */
   plays: boolean;
-  /** Moves under the pointer. */
-  hoverPlays: boolean;
   state: CardState;
   now: number;
   actions: CardActions;
@@ -185,7 +175,6 @@ export function ClipPrint({ card, place, big, plays, hoverPlays, state, now, act
   const node = useRef<HTMLElement>(null);
   const near = useNear(node);
   const look = useLook(card.lookAtJob, near);
-  const [over, setOver] = useState(false);
   const [length, setLength] = useState<string | null>(null);
   const [taken, setTaken] = useState(false);
   useEffect(() => {
@@ -209,7 +198,7 @@ export function ClipPrint({ card, place, big, plays, hoverPlays, state, now, act
   const picture = kind === "done"
     ? <>
         {src && near
-          ? <Moving src={src} poster={card.thumbnail} plays={plays || (hoverPlays && over)} onLength={(seconds) => setLength(clipLength(seconds))} />
+          ? <Moving src={src} poster={card.thumbnail} plays={plays} onLength={(seconds) => setLength(clipLength(seconds))} />
           // eslint-disable-next-line @next/next/no-img-element -- made by the renderer, already small
           : card.thumbnail && <img src={card.thumbnail} alt="" loading="lazy" />}
         {length && <span className="mc-len">{length}</span>}
@@ -235,25 +224,21 @@ export function ClipPrint({ card, place, big, plays, hoverPlays, state, now, act
             <Link className="pk-b2 mc-on" href={card.href ?? "/dashboard"} aria-label={`ทำต่อ ${name}`} prefetch={false}>ทำต่อ</Link>
           </div>;
 
-  const moreButton = more && (big
-    ? <button type="button" className="mc-word" aria-haspopup="menu" data-more aria-label={`เพิ่มเติม ${name}`} onClick={(event) => actions.more(card, event.currentTarget)}><OwnIcon name="dots" />เพิ่มเติม</button>
-    : <button type="button" className="mc-tool" aria-haspopup="menu" data-more aria-label={`เพิ่มเติม ${name}`} title="เพิ่มเติม" onClick={(event) => actions.more(card, event.currentTarget)}><OwnIcon name="dots" /></button>);
+  const moreButton = more && state !== "ask" && state !== "deleting" && (<button type="button" className="mc-tool" aria-haspopup="menu" data-more aria-label={`เพิ่มเติม ${name}`} title="เพิ่มเติม" onClick={(event) => actions.more(card, event.currentTarget)}><OwnIcon name="dots" /></button>);
   const file = card.file && { href: card.file, download: fileName(card), rel: "noreferrer", onClick: take };
   const title = unbroken(name);
   const words = kind === "done"
-    ? [card.filing ? "กำลังทำไฟล์" : card.file ? null : "ยังไม่ได้ทำไฟล์", look.gone ? "หมดเวลาเก็บแล้ว" : day?.text].filter(Boolean)
+    ? [card.filing ? "กำลังทำไฟล์" : card.file ? "เสร็จแล้ว" : "ยังไม่ได้ทำไฟล์", look.gone ? "หมดเวลาเก็บแล้ว" : day?.text].filter(Boolean)
     : [kind === "making" ? "กำลังทำอยู่" : kind === "failed" ? "ทำไม่สำเร็จ" : "ยังไม่ได้สร้าง"];
 
   return (
     <article
       ref={node}
-      className={["mc-it", kind, big && "big", day?.when && "last", state === "gone" && "gone"].filter(Boolean).join(" ")}
+      className={["mc-it", kind, day?.when && "last", state === "gone" && "gone"].filter(Boolean).join(" ")}
       data-key={card.key}
-      style={{ "--r": `${big ? -.7 : LEAN[place % LEAN.length]}deg` } as CSSProperties}
+      data-preview-card
     >
-      <div className="mc-hang" onPointerEnter={(event) => { if (event.pointerType === "mouse") setOver(true); }} onPointerLeave={() => setOver(false)}>
-        <Art name="peg" className="mc-peg p1" />
-        <Art name="peg" className="mc-peg p2" />
+      <div className="mc-hang">
         {frame}
         {kind === "draft" && <Art name="pencil" className="mc-pencil" />}
         {day?.tag && <span className="mc-tag">{day.tag}</span>}
@@ -274,23 +259,13 @@ export function ClipPrint({ card, place, big, plays, hoverPlays, state, now, act
                     : <span>{title}</span>}
               </h2>
               <p className="mc-dt">{words.map((line) => <span key={line}>{line}</span>)}</p>
-              {big && kind === "making" && <p className="mc-soonhere">เสร็จแล้วคลิปจะขึ้นตรงนี้เอง</p>}
-              {big
-                ? <div className="mc-acts">
-                    {kind === "making" && card.href && <Link className="pk-b2" href={card.href} prefetch={false}>ดูตอนกำลังทำ</Link>}
-                    {kind === "done" && (file
-                      ? <a className="pk-b2" {...file}><KitIcon name="down" />ดาวน์โหลด</a>
-                      : card.href && <Link className="pk-b2" href={card.href} onClick={open} prefetch={false}><KitIcon name="play" />เปิดคลิป</Link>)}
-                    {card.editHref && <Link className="pk-b2" href={card.editHref} prefetch={false}><KitIcon name="pen" />แก้คลิป</Link>}
-                    {moreButton}
-                  </div>
-                : <div className="mc-rail">
+              <div className="mc-rail">
                     {file && (day?.when
                       ? <a className="mc-word mc-keep" aria-label={`โหลดเก็บไว้ ${name}`} {...file}><KitIcon name="down" />โหลดเก็บไว้</a>
                       : <a className="mc-tool" aria-label={`ดาวน์โหลด ${name}`} title="ดาวน์โหลด" {...file}><KitIcon name="down" /></a>)}
                     {card.editHref && !day?.when && <Link className="mc-tool" href={card.editHref} aria-label={`แก้คลิป ${name}`} title="แก้คลิป" prefetch={false}><KitIcon name="pen" /></Link>}
                     {moreButton}
-                  </div>}
+                </div>
             </>}
       </div>
     </article>

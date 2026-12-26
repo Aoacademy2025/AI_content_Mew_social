@@ -13,8 +13,8 @@ const STATUS: Partial<Record<PublicStyleRequestSummary["status"], string>> = {
   published: "เปิดให้ใช้แล้ว",
 };
 
-export function Wishes({ requests: initial }: { requests: PublicStyleRequestSummary[] }) {
-  const board = useStyleRequests(initial, true);
+export function Wishes({ requests: initial, authenticated }: { authenticated: boolean; requests: PublicStyleRequestSummary[] }) {
+  const board = useStyleRequests(initial, authenticated);
   const { requests, formOpen, votingId, submitting } = board;
   return (
     <section id="style-requests" className="st-wishes" aria-labelledby="st-wishes-title">

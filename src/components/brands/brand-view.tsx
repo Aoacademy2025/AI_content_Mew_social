@@ -10,6 +10,7 @@ import { describeBrand, useMcpSnippet } from "@/app/(dashboard)/brands/_componen
 import { useBrandStage } from "@/app/(dashboard)/brands/_components/BrandLiveStage";
 import type { BrandProfile, LibraryResponse } from "@/app/(dashboard)/brands/_components/types";
 import type { Kit } from "./brand-form";
+import { LibraryStage } from "../style-community/library-stage";
 import { Print } from "./parts";
 import { StageTools } from "./stage-tools";
 
@@ -42,7 +43,7 @@ function BrandCard({ kit, profile, held, heading }: { kit: Kit; profile: BrandPr
   return (
     <>
       <aside className="bw-side" aria-label={`ตัวอย่างคลิปของ ${profile.name}`}>
-        <Print>{stage.renderStageFrame(false, true)}</Print>
+        <LibraryStage><Print>{stage.renderStageFrame(false, true)}</Print></LibraryStage>
         <div className="bw-side-w"><p className="bw-cap">คลิปที่ใช้แบรนด์นี้</p><StageTools stage={stage} /></div>
       </aside>
       <section className="bw-about" aria-label={`แบรนด์ ${profile.name}`}>

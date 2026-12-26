@@ -3,7 +3,9 @@
 /** One style in full: the clip, what it does, how it is cut, and using it. */
 import Link from "next/link";
 import { useState } from "react";
-import { KitIcon } from "@/components/create/kit";
+import { KitIcon, Lettering } from "@/components/create/kit";
+import { PaperTabs } from "../paper-tabs";
+import { LibraryStage } from "../library-stage";
 import { resourceBadgeLabel } from "../style-community-labels";
 import type { StyleCommunityDetailClient } from "../StyleCommunityDetailClient";
 import { useStyleDetail } from "../use-style-detail";
@@ -39,6 +41,10 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
   return (
     <StylePaper>
       <div className="st-single">
+        <div className="lib-mast">
+          <span className="pk-tt red sm" aria-hidden="true"><Lettering rows={["ดูสไตล์"]} /></span>
+          <PaperTabs here="styles" />
+        </div>
         <div className="st-back">
           <Link className="st-word" href="/styles"><KitIcon name="back" />สไตล์ทั้งหมด</Link>
           <button type="button" className="st-word" aria-pressed={one.bookmarked} disabled={one.bookmarkBusy} onClick={() => void one.handleToggleBookmark()}>
@@ -47,7 +53,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
         </div>
 
         <div className="st-clip">
-          <div className="st-print st-big">
+          <LibraryStage><div className="st-print st-big">
             {example || item.previewVideoUrl ? (
               <ExampleVideo
                 key={example?.id ?? item.slug}
@@ -57,7 +63,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
                 original={item.previewVideoUrl ? { video: item.previewVideoUrl, poster: item.previewPosterUrl } : undefined}
               />
             ) : <Poster item={item} />}
-          </div>
+          </div></LibraryStage>
           {examples.length > 0 && (
             <>
               <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">

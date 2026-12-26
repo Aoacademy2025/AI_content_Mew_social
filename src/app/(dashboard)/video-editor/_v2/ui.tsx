@@ -7,6 +7,7 @@
 
 import React, { useState } from "react";
 import { Check } from "lucide-react";
+import "./editor-motion.css";
 import { color, radius, shadow, glass, font, fx } from "./tokens";
 
 type DivProps = React.HTMLAttributes<HTMLDivElement>;
@@ -24,6 +25,7 @@ export function BtnPrimary({ style, onMouseEnter, onMouseLeave, ...rest }: BtnPr
   return (
     <button
       {...rest}
+      data-v2-primary=""
       onMouseEnter={(e) => { setHover(true); onMouseEnter?.(e); }}
       onMouseLeave={(e) => { setHover(false); onMouseLeave?.(e); }}
       style={mergeStyle({

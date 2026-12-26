@@ -4,11 +4,14 @@
 import Link from "next/link";
 import { useState, type CSSProperties } from "react";
 import { KitIcon, Lettering } from "@/components/create/kit";
+import { PaperTabs } from "../paper-tabs";
+import { LibraryStage } from "../library-stage";
 import { resourceBadgeLabel } from "../style-community-labels";
 import type { StyleShowcase } from "../StyleShowcase";
 import { useStyleShowcase } from "../use-style-showcase";
 import { ExampleVideo } from "./example-video";
 import { isLocked, LockedSheet, NextButton, planLine, StylePaper } from "./parts";
+import { Trailer } from "./sample";
 import { PARTS } from "./words";
 
 type Props = Parameters<typeof StyleShowcase>[0];
@@ -20,14 +23,17 @@ export default function ShowcasePage({ items, viewer, initialId }: Props) {
   return (
     <StylePaper>
       <div className="st-single st-show">
+        <div className="lib-mast">
+          <h1 className="pk-tt red sm" aria-label="ผลงานตัวอย่าง"><Lettering rows={["ผลงานตัวอย่าง"]} /></h1>
+          <PaperTabs here="styles" />
+        </div>
         <div className="st-back"><Link className="st-word" href="/styles"><KitIcon name="back" />สไตล์ทั้งหมด</Link></div>
-        <h1 className="pk-tt red sm st-show-title" aria-label="สร้างด้วย HERO AI"><Lettering rows={["สร้างด้วย HERO AI"]} /></h1>
         {!now ? <p>ยังไม่มีคลิปให้ดู เลือกจากสไตล์ทั้งหมดได้เลย</p> : (
           <>
             <div className="st-clip" ref={stage}>
-              <div className="st-print st-big">
+              <LibraryStage><div className="st-print st-big">
                 <ExampleVideo key={now.example.id} example={now.example} slug={now.item.slug} surface="showcase" />
-              </div>
+              </div></LibraryStage>
               <div className="st-turn">
                 <button type="button" className="st-round" aria-label="คลิปก่อนหน้า" onClick={() => choose(index - 1)}><KitIcon name="back" /></button>
                 <span>{index + 1} / {entries.length}</span>
@@ -52,10 +58,11 @@ export default function ShowcasePage({ items, viewer, initialId }: Props) {
               <h2 className="st-more">เลือกดูคลิป</h2>
               <div className="st-smps">
                 {entries.map(({ example }, at) => (
-                  <button key={example.id} type="button" className="st-smp" aria-pressed={index === at} style={{ "--r": `${[-.9, .8, -.6][at % 3]}deg` } as CSSProperties} onClick={() => choose(at)}>
+                  <button key={example.id} type="button" className="st-smp" data-preview-card aria-pressed={index === at} style={{ "--r": `${[-.9, .8, -.6][at % 3]}deg` } as CSSProperties} onClick={() => choose(at)}>
                     <span className="st-print">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={`/style-examples/${example.id}.jpg`} alt="" loading="lazy" />
+                      {index !== at && <Trailer src={`/style-examples/${example.id}.mp4`} />}
                       <span className="st-ck"><KitIcon name="ok" /></span>
                     </span>
                     <b>{example.title}</b>

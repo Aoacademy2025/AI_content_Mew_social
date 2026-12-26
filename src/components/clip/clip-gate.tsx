@@ -101,14 +101,14 @@ type Editors = {
 };
 
 /** The editor, with whatever held it back taken away. */
-function Shown({ editor, detailed = editor }: Editors) {
+function Shown({ editor, detailed }: Editors) {
   // The address is the new one by now. Decided once: the editor may change its address later.
   const [isDetailed] = useState(() => new URLSearchParams(window.location.search).get("detail") === "1");
   useEffect(() => {
     arrivals.clear();
     document.documentElement.removeAttribute("data-editor-held");
   }, []);
-  return isDetailed ? detailed : editor;
+  return isDetailed && detailed !== undefined ? <div className="contents" data-clip-detail="">{detailed}</div> : editor;
 }
 
 /**

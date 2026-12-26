@@ -30,8 +30,8 @@
 .cx .cx-tab { position: relative; isolation: isolate; min-height: max(44px, 46 * var(--u)); padding: 0 calc(13.5 * var(--u)); display: flex; align-items: center; gap: .42em; font-size: var(--f1); font-weight: 700; white-space: nowrap; }
 .cx .cx-tab::before { content: ""; position: absolute; inset: 0 0 -5px; border-radius: calc(13 * var(--u)) calc(15 * var(--u)) 0 0; background: #f0dcc4; z-index: -1; }
 .cx .cx-tab:hover::before { background: var(--pk-paper-shade); }
-.cx .cx-tab[aria-selected=true] { min-height: max(48px, 54 * var(--u)); }
-.cx .cx-tab[aria-selected=true]::before { background: var(--pk-paper); box-shadow: inset 0 6px 0 var(--pk-ink); }
+.cx .cx-tab[aria-selected=true] { color: var(--pk-paper); min-height: max(48px, 54 * var(--u)); }
+.cx .cx-tab[aria-selected=true]::before { background: var(--pk-ink); }
 
 @media (min-width: 1001px) {
   .cx[data-s=error] .cx-tab { padding: 0 calc(10 * var(--u)); }
@@ -401,7 +401,7 @@
 /* on cream a sheet and a button need an edge of their own */
 .cx .cx-price.pk-pp::after, .cx.cx-quote .pk-b2::after, .cx .cr-sh .pk-b2::after { inset: -3px -3px -7px -7px; transform: none; }
 .cx .cx-price h2 { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; font-size: var(--f3); font-weight: 700; line-height: 1.4; }
-.cx .cx-price h2 b { font-size: calc(46 * var(--u)); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.cx .cx-price h2 b { background: linear-gradient(transparent 72%, var(--pk-action) 72% 93%, transparent 93%); font-size: calc(46 * var(--u)); line-height: 1.25; font-variant-numeric: tabular-nums; }
 .cx .cx-sheets dl { margin: 0; }
 .cx .cx-sheets dl > div { display: flex; justify-content: space-between; gap: 16px; padding: calc(10 * var(--u)) 0; border-top: 2px solid var(--pk-ink); }
 .cx .cx-sheets dd { margin: 0; font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -491,3 +491,13 @@
 @media (prefers-reduced-motion: reduce) {
   .cx *, .cx *::before, .cx *::after { animation: none !important; transition: none !important; }
 }
+
+.cx .cx-tab[aria-selected=true] :is(small, .cx-tk) { color: var(--pk-action); }
+@media (prefers-reduced-motion: no-preference) {
+  .cx .cx-tab::before { transform-origin: bottom; transition: scale .2s ease-out; }
+  .cx .cx-tab:not([aria-selected=true]):is(:hover,:focus-visible)::before { scale: 1 1.06; }
+  .cx .cx-tab[aria-selected=true]::before { animation: cx-seat .28s cubic-bezier(.18,.92,.24,1.24); }
+  .cx .cx-price h2 b { animation: cx-mark .38s ease-out both; background-repeat: no-repeat; }
+}
+@keyframes cx-seat { from { scale: 1 .9; } }
+@keyframes cx-mark { from { background-size: 0% 100%; } to { background-size: 100% 100%; } }

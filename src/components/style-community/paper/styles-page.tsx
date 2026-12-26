@@ -18,6 +18,8 @@ import {
   type StyleTechniqueTag,
 } from "@/lib/style-community-contract";
 import { collections, examplesFor, matchesCollection } from "@/lib/style-showcase";
+import { LibraryStage } from "../library-stage";
+import { GuestTabs } from "../guest-catalog";
 import { PaperTabs } from "../paper-tabs";
 import type { StyleCommunityHubClient } from "../StyleCommunityHubClient";
 import { resourceBadgeLabel } from "../style-community-labels";
@@ -26,7 +28,8 @@ import { useStyleLibrary } from "../use-style-library";
 import { useStylePreview } from "../use-style-preview";
 import { MyBrand } from "./my-brand";
 import { detailHref, isLocked, LockedSheet, NextButton, planLine, Poster, StyleIcon, StylePaper } from "./parts";
-import { Sample } from "./sample";
+import { useLibraryPreview } from "../use-library-preview";
+import { Sample, Trailer } from "./sample";
 import { Themes } from "./themes";
 import { Wishes } from "./wishes";
 import { KINDS, KIND_TITLES, PARTS, PRESENTERS, STARTS, TECHNIQUES, TOPICS } from "./words";
@@ -40,8 +43,9 @@ const TOPIC_ORDER = Object.keys(TOPICS).filter((topic) =>
   (STYLE_CONTENT_CATEGORIES as readonly string[]).includes(topic)) as StyleContentCategory[];
 
 /** The chosen style, large. `asked`: the person tapped it, which counts as watched. */
-function Chosen({ item, asked, saved, busy, onSave, onUse }: {
+function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
   item: Item;
+  guest: boolean;
   asked: boolean;
   saved: boolean;
   busy: boolean;
@@ -51,14 +55,15 @@ function Chosen({ item, asked, saved, busy, onSave, onUse }: {
   const moves = useClipsMayPlay();
   const { videoRef, playing, previewFailed, playPreview, togglePreview, videoEvents } = useStylePreview(item);
   const start = useRef(playPreview);
-  useEffect(() => { if (moves) start.current(asked); }, [moves, asked]);
+  useEffect(() => { if (asked && moves) start.current(true); }, [moves, asked]);
+  useLibraryPreview(videoRef, previewFailed ? null : item.previewVideoUrl);
   const locked = isLocked(item);
   const examples = examplesFor(item.slug, item.version).length;
   const watch = item.previewVideoUrl && !previewFailed;
   return (
     <div className="st-pick">
-      <div className="st-room">
-        <div className={asked ? "st-print st-big st-fall" : "st-print st-big"}>
+      <LibraryStage>
+        <div data-preview-card className={asked ? "st-print st-big st-fall" : "st-print st-big"}>
           <Poster item={item} />
           {watch && <video ref={videoRef} {...videoEvents} preload="none" muted loop playsInline aria-hidden="true" data-on={playing || undefined} />}
           <span className="st-tag st-cost">{resourceBadgeLabel(item.resourceBadge)}</span>
@@ -66,12 +71,16 @@ function Chosen({ item, asked, saved, busy, onSave, onUse }: {
             <StyleIcon name={saved ? "saved" : "save"} />
           </button>
           {watch && (
-            <button type="button" className="st-on play" aria-label={`${playing ? "หยุด" : "เล่น"}ตัวอย่าง ${item.thaiTitle}`} onClick={togglePreview}>
+            <button type="button" className="st-on play" aria-label={`${playing ? "หยุด" : "เล่น"}ตัวอย่าง ${item.thaiTitle}`} onClick={() => {
+              const video = videoRef.current;
+              if (video) video.dataset.userPaused = String(!video.paused);
+              togglePreview();
+            }}>
               <KitIcon name={playing ? "stop" : "play"} />
             </button>
           )}
         </div>
-      </div>
+      </LibraryStage>
       <div className="st-tx">
         <h3>{item.thaiTitle}</h3>
         <p>{item.tagline}</p>
@@ -82,7 +91,7 @@ function Chosen({ item, asked, saved, busy, onSave, onUse }: {
       </div>
       <div className="st-ac">
         <NextButton disabled={busy} onClick={(event) => onUse(event.currentTarget)}>
-          {busy ? "กำลังเปิด" : locked ? "ปลดล็อก Pro" : "ใช้สไตล์นี้"}
+          {busy ? "กำลังเปิด" : guest ? "เข้าสู่ระบบ" : locked ? "ปลดล็อก Pro" : "ใช้สไตล์นี้"}
         </NextButton>
         <Link className="pk-lk" href={detailHref(item)}>
           {examples ? `ดู ${examples + Number(Boolean(item.previewVideoUrl))} ตัวอย่างและโครงคลิป` : "ดูโครงคลิป"}
@@ -101,9 +110,10 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
   const phone = useMedia("(max-width: 760px)");
   const still = !useClipsMayPlay();
   const view = useRef<HTMLDivElement>(null);
-  const brandHalf = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
-  const [half, setHalf] = useState<Half>(halfOfAddress);
+  const brandHalf = useRef<HTMLElement>(null);
+  const guest = !viewer.authenticated;
+  const [half, setHalf] = useState<Half>(guest ? "style" : halfOfAddress);
   const [picked, setPicked] = useState<string | null>(null);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const [said, setSaid] = useState("");
@@ -154,53 +164,46 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
     tabs.current?.querySelector<HTMLElement>(`[data-half="${next}"]`)?.focus();
   }
 
-  const brandSaved = useCallback((name: string) => setSaid(`บันทึกแล้ว ทุกคลิปใหม่ใช้แบรนด์ ${name}`), []);
   const tabWords: [Half, string][] = [["style", "สไตล์"], ["brand", "แบรนด์ของฉัน"]];
+  const brandSaved = useCallback((name: string) => setSaid(`บันทึกแล้ว ทุกคลิปใหม่ใช้แบรนด์ ${name}`), []);
   const clipsOnly = lib.modeTab === "clip_style";
   let count = 0;
 
   return (
     <StylePaper view={view}>
-      <h1 className="sr-only">สไตล์และแบรนด์</h1>
+      <h1 className="sr-only">{guest ? "สไตล์" : "สไตล์และแบรนด์"}</h1>
       <p className="sr-only" role="status">{said}</p>
       <div className="st-page" data-half={half}>
-        {phone && (
-          <div className="st-tabs" ref={tabs} role="tablist" aria-label="สไตล์และแบรนด์" onKeyDown={turnTabs}>
-            {tabWords.map(([id, word]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                id={`st-tab-${id}`}
-                data-half={id}
-                aria-label={word}
-                aria-controls={`st-half-${id}`}
-                aria-selected={half === id}
-                tabIndex={half === id ? 0 : -1}
-                onClick={() => open(id)}
-              >
-                {half === id
-                  ? <span className="pk-tt red sm"><Lettering rows={[word]} /></span>
-                  : <span className="st-plain" aria-hidden="true">{word}</span>}
-              </button>
-            ))}
-          </div>
-        )}
-
+        <div className="lib-mast">
+          {phone && !guest ? (
+            <div className="st-tabs" ref={tabs} role="tablist" aria-label="สไตล์และแบรนด์" onKeyDown={turnTabs}>
+              {tabWords.map(([id, word]) => (
+                <button key={id} type="button" role="tab" id={`st-tab-${id}`} data-half={id} aria-label={word}
+                  aria-controls={`st-half-${id}`} aria-selected={half === id} tabIndex={half === id ? 0 : -1} onClick={() => open(id)}>
+                  {half === id ? <span className="pk-tt red sm"><Lettering rows={[word]} /></span> : <span className="st-plain">{word}</span>}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <h2 className="pk-tt red sm" aria-label={half === "style" ? "สไตล์" : "แบรนด์ของฉัน"}>
+              <Lettering rows={[half === "style" ? "สไตล์" : "แบรนด์ของฉัน"]} />
+            </h2>
+          )}
+          {guest ? <GuestTabs here="styles" /> : <PaperTabs here="styles" />}
+        </div>
         <section
           className="st-sty"
-          id="st-half-style"
-          {...(phone ? { role: "tabpanel", "aria-labelledby": "st-tab-style" } : { "aria-label": "สไตล์" })}
+          id="st-half-style" role={phone && !guest ? "tabpanel" : undefined}
+          aria-label="สไตล์"
         >
-          <div className="st-top"><PaperTabs here="styles" /></div>
 
           <div className="st-one">
             <div className="st-stay">
-              <h2 className="pk-tt red sm st-title" aria-label="สไตล์"><Lettering rows={["สไตล์"]} /></h2>
               {chosen ? (
                 <Chosen
                   key={chosen.slug}
                   item={chosen}
+                  guest={guest}
                   asked={picked === chosen.slug}
                   saved={lib.bookmarkedSet.has(chosen.slug)}
                   busy={lib.applyingSlug === chosen.slug}
@@ -208,6 +211,10 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                   onUse={(button) => { setOpener(button); void lib.handleQuickApply(chosen); }}
                 />
               ) : <p className="st-first">ยังไม่มีสไตล์ให้เลือก ลองเปิดหน้านี้ใหม่อีกครั้ง</p>}
+              <div className="st-extra">
+                <Link className="st-word" href="/styles/showcase">ดูผลงานตัวอย่าง <StyleIcon name="next" /></Link>
+                {!guest && !phone && <button type="button" className="st-word" onClick={() => open("brand")}><StyleIcon name="brand" />ตั้งค่าแบรนด์ด่วน</button>}
+              </div>
             </div>
           </div>
 
@@ -357,10 +364,11 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                     </div>
                     <div className="st-smps">
                       {lib.gallery.slice(0, 6).map(({ example }) => (
-                        <Link key={example.id} className="st-smp" href={`/styles/showcase?example=${example.id}`} prefetch={false}>
+                        <Link key={example.id} className="st-smp" data-preview-card href={`/styles/showcase?example=${example.id}`} prefetch={false}>
                           <span className="st-print">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img src={`/style-examples/${example.id}.jpg`} alt="" loading="lazy" />
+                            <Trailer src={`/style-examples/${example.id}.mp4`} />
                           </span>
                           <b>{example.title}</b>
                         </Link>
@@ -384,20 +392,21 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
               <Link className="pk-lk" href="/styles/showcase">ดูคลิปที่สร้างด้วย HERO AI</Link>
             )}
 
-            <Wishes requests={initialRequests} />
+            <Wishes requests={initialRequests} authenticated={!guest} />
           </div>
         </section>
 
-        <section
+        {!guest && <section
           ref={brandHalf}
           className="st-brd"
-          id="st-half-brand"
-          {...(phone ? { role: "tabpanel", "aria-labelledby": "st-tab-brand" } : { "aria-label": "แบรนด์ของฉัน" })}
+          id="st-half-brand" role={phone ? "tabpanel" : undefined}
+          aria-label="แบรนด์ของฉัน"
         >
           <div className="st-brd-in">
+            {!phone && half === "brand" && <button className="st-word" type="button" onClick={() => open("style")}><KitIcon name="back" />สไตล์ทั้งหมด</button>}
             <MyBrand phone={phone} shown={!phone || half === "brand"} onSaved={brandSaved} />
           </div>
-        </section>
+        </section>}
       </div>
 
       {lib.lockedItem && (

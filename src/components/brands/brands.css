@@ -302,3 +302,19 @@ select.bw-tx { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .bw, .bw *, .bw *::before, .bw *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.bw .bw-page:not(:has(.bw-first,.bw-closed)) { width: min(91%,1320px); padding: 0 0 40px; }
+.bw .bw-page::before { display: none; }
+.bw .bw-top .pt { margin: 0; order: 1; }
+.bw .bw-top > p { order: 2; width: 100%; padding: 0; }
+.bw-side .lib-stage { width: 100%; }
+.bw-side .lib-cat { width: 28%; }
+@media (min-width: 1121px) {
+  .bw-show, .bw-edit { grid-template-columns: 35% minmax(0,1fr); column-gap: 7%; }
+}
+@media (max-width:760px) {
+  .bw .bw-page:not(:has(.bw-first,.bw-closed)) { width: calc(100% - 32px); }
+  .bw .bw-top .pt { flex-basis: 100%; }
+  .bw :is(.bw-show,.bw-edit) > .bw-side { grid-template-columns: 44% minmax(0,1fr); gap: 18px; padding: 0; }
+}
+@media (max-height: 740px) { .bw-edit > .bw-side { position: static; } }
