@@ -3599,6 +3599,7 @@ export async function exportVideoTool(
   let result: Awaited<ReturnType<typeof enqueueEditorExport>>;
   try {
     const burnConfig = toBurnConfig(state.draft, state.base);
+    const editorSnapshot = toEditorSnapshotDraft(state.draft, state.base.preview);
     result = await enqueueEditorExport({
       user,
       brandVisualAccess: await resolveBrandVisualAccess(user),
@@ -3606,10 +3607,10 @@ export async function exportVideoTool(
       subtitleOverlayConfig: opts?.dualTikTokExport !== undefined
         ? { ...burnConfig, dualTikTokExport: opts.dualTikTokExport }
         : burnConfig,
-      editorSnapshot: toEditorSnapshotDraft(state.draft),
+      editorSnapshot,
       idempotencyKey,
       ...(script ? { exportScript: script } : {}),
-      exportSceneCount: state.draft.captions.length,
+      exportSceneCount: editorSnapshot.captions.length,
       rootJobId: root.id,
       pendingEditRevision: state.revision,
       ...(state.draft.backgroundMusic ? { backgroundMusic: state.draft.backgroundMusic } : {}),

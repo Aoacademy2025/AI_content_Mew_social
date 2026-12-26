@@ -14,6 +14,7 @@ import {
 } from "@/lib/editor-export-snapshot";
 import {
   buildV2BurnConfig,
+  enforceV2ExportCardLineBudget,
   type V2CardLen,
   type V2CardOverrides,
   type V2Caption,
@@ -943,8 +944,30 @@ export async function clearPendingEditDraftIfRevision(
   return false;
 }
 
+/**
+ * HERO-217: Mirror Web Editor V2's export Card Line Budget pass (`HERO-214`) on MCP
+ * exports (`export_video`, `rerender-chain`, and `preview-frame`) so edited cards or
+ * larger `fontSize` never leak over-budget popups into the burned overlay or snapshot.
+ */
+function enforcePendingDraftExportCardLineBudget(
+  draft: PendingEditDraft,
+  preview?: Pick<VideoJobPreviewData, "words" | "fullText"> | null,
+): { captions: V2Caption[]; captionOverrides: V2CardOverrides } {
+  const { captions, overrides } = enforceV2ExportCardLineBudget(
+    draft.captions,
+    draft.captionOverrides,
+    preview?.words,
+    preview?.fullText,
+    draft.cardLen,
+    draft.subtitleConfig.fontSize,
+  );
+  return { captions, captionOverrides: overrides };
+}
+
 /** The export's burn config, built exactly the way the web editor builds it (`buildV2BurnConfig`). */
 export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase, "videoUrl" | "preview">) {
+  const { captions: exportCaptions, captionOverrides: exportOverrides } =
+    enforcePendingDraftExportCardLineBudget(draft, base.preview);
   const baseConfigSfx = (base.preview.config as { sfxMode?: unknown } | undefined)?.sfxMode;
   const requestedSfx = effectiveSfxMode(draft.sfxMode ?? baseConfigSfx);
   // If the base video already baked `sfxMode: "subtle"` into its audio track and isn't being
@@ -966,7 +989,7 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
         brollStartTimesSec: rawBgVideos
           .filter((v) => v && v.brollEnabled !== false && Boolean(v.src) && typeof v.start === "number")
           .map((v) => v.start as number),
-        punchCueTimesSec: draft.captions
+        punchCueTimesSec: exportCaptions
           .filter((c) => c.tag === "hook")
           .map((c) => c.startMs / 1000),
         totalDurationSec: audioDurMs / 1000,
@@ -974,11 +997,11 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
     : undefined;
   const burn = buildV2BurnConfig(
     base.videoUrl,
-    draft.captions,
+    exportCaptions,
     audioDurMs,
     draft.subtitleConfig,
     30,
-    draft.captionOverrides,
+    exportOverrides,
     draft.logoOverlay,
     undefined,
     draft.headlineHook,
@@ -1005,8 +1028,15 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
 }
 
 /** The editor-native draft `enqueueEditorExport` turns into the export's editSnapshot. */
-export function toEditorSnapshotDraft(draft: PendingEditDraft): EditorExportDraft {
-  return structuredClone(editorFields(draft));
+export function toEditorSnapshotDraft(
+  draft: PendingEditDraft,
+  preview?: Pick<VideoJobPreviewData, "words" | "fullText"> | null,
+): EditorExportDraft {
+  if (!preview) {
+    return structuredClone(editorFields(draft));
+  }
+  const { captions, captionOverrides } = enforcePendingDraftExportCardLineBudget(draft, preview);
+  return structuredClone(editorFields({ ...draft, captions, captionOverrides }));
 }
 
 /** Shared client-safe caption/style projection. Async owner-resolved media is added below. */

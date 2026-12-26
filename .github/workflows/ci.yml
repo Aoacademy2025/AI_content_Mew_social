@@ -151,6 +151,9 @@ jobs:
       - name: Verify daily audit 2026-12-25 parallel managed Gemini TTS, composite x264 preset parity, and travel loanwords (HERO-216)
         run: npm run verify:hero-216
 
+      - name: Verify daily audit 2026-12-26 MCP export line budget, manual window B-roll scorecard, SSH retries, and loanwords (HERO-217)
+        run: npm run verify:hero-217
+
       - name: Verify AI Templates funnel UX upgrades (HERO-208)
         run: npm run verify:hero-208
 
