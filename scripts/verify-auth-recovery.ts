@@ -139,7 +139,8 @@ async function main() {
   assert.match(editorSource, /import \{ authenticatedFetch \} from "@\/lib\/authenticated-fetch";/);
   assert.match(editorSource, /authenticatedFetch\("\/api\/scripts\/generate"/);
   assert.match(editorSource, /authenticatedFetch\("\/api\/scripts\/regen-section"/);
-  assert.match(editorSource, /authenticatedFetch\(`\/api\/scripts\/\$\{scriptId\}\/send-to-editor`/);
+  const workspaceSource = readFileSync(join(process.cwd(), "src/app/(dashboard)/hero-script/_components/use-hero-script-workspace.ts"), "utf8");
+  assert.match(workspaceSource, /authenticatedFetch\(`\/api\/scripts\/\$\{encodeURIComponent\(scriptId\)\}\/send-to-editor`/);
 
   const notificationSource = readFileSync(join(process.cwd(), "src/components/layout/notification-bell.tsx"), "utf8");
   assert.match(notificationSource, /import \{ authenticatedFetch \} from "@\/lib\/authenticated-fetch";/);
@@ -149,6 +150,7 @@ async function main() {
   const v2ProjectSource = readFileSync(join(process.cwd(), "src/app/(dashboard)/video-editor/_v2/useV2Project.ts"), "utf8");
   assert.match(v2ProjectSource, /authenticatedFetch\("\/api\/user\/video-settings"/);
   assert.match(v2ProjectSource, /authenticatedFetch\("\/api\/elevenlabs\/voices"/);
+  assert.match(v2ProjectSource, /authenticatedFetch\("\/api\/music"/);
   assert.match(v2ProjectSource, /authenticatedFetch\(`\/api\/editor-projects/);
   assert.doesNotMatch(v2ProjectSource, /\bfetch\(/, "Editor V2 authenticated APIs use the recovery wrapper consistently");
 
