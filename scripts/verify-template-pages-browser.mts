@@ -41,6 +41,7 @@ for (const [, selector] of css.matchAll(/([^{}]+)\{/g)) {
 
 const { appJs, appCss } = await bundleStudio(`
 import { usePathname } from "next/navigation";
+import { PublicStyleCommunityShell } from "./src/components/style-community/PublicStyleCommunityShell";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import { DetailLook, MineLook, ShopLook, TeamLook } from "./src/components/template-shop/look";
 import TeamTemplates from "./src/components/templates/TeamTemplates";
@@ -65,7 +66,10 @@ function Body() {
   if (item) return <DetailLook key={item.versionId} item={item} offer={OFFERS[item.slug]} classic={<TemplateDetails key={item.versionId} item={item} offer={OFFERS[item.slug]} />} />;
   return <p id="elsewhere">another page</p>;
 }
-const tree = <DashboardLayout><Body /></DashboardLayout>;
+function Frame() { return new URLSearchParams(location.search).has("guest")
+  ? <PublicStyleCommunityShell poster><TemplateGallery items={ITEMS} /></PublicStyleCommunityShell>
+  : <DashboardLayout><Body /></DashboardLayout>; }
+const tree = <Frame />;
 
 /** The real server pages, with and without an account, beside the old pages alone. */
 window.__routes = async () => {
@@ -103,7 +107,7 @@ window.__routes = async () => {
 };`, {
   "@clerk/nextjs/server": "export const auth = async () => ({ userId: window.__user });",
   "@clerk/nextjs": `import { cloneElement } from "react"; export const useAuth = () => ({ userId: "clerk-1" }); export const getToken = async () => null; export const useClerk = () => ({ signOut() {} });
-export const SignInButton = ({ children, ...ways }) => cloneElement(children, { onClick: (event) => { children.props.onClick?.(event); (window.__signIns ??= []).push(ways); } });`,
+export const SignUpButton = ({children}) => children; export const SignInButton = ({ children, ...ways }) => cloneElement(children, { onClick: (event) => { children.props.onClick?.(event); (window.__signIns ??= []).push(ways); } });`,
   "next/navigation": `import {useSyncExternalStore} from "react"; const ls=new Set(); window.__go=(href)=>{history.pushState(null,"",href);ls.forEach(l=>l())}; export const usePathname=()=>useSyncExternalStore(l=>{ls.add(l);return()=>ls.delete(l)},()=>location.pathname,()=>location.pathname); const router={push:(h)=>window.__go(h),replace:(h)=>{history.replaceState(null,"",h);ls.forEach(l=>l())},prefetch(){}}; export const useRouter=()=>router; export const useSearchParams=()=>new URLSearchParams();
 export const notFound = () => { throw new Error("not found") }; export const redirect = (to) => { throw new Error("redirect " + to) };`,
   "@/lib/ai-templates.server": `import { ITEMS, OFFERS } from "./scripts/verify-template-pages-fixtures";
@@ -115,6 +119,7 @@ export const getMyTemplates = async () => window.__mine;`,
 });
 
 const PATHS = [
+  "/templates?guest",
   "/templates", "/templates?free=1", "/templates?none=1", "/templates?team=some", "/templates?team=none",
   ...["shop-news", "one-topic", "price-list", "before-after", "paper-cut", "street-food", "long-topic", "night-city"].map((slug) => `/templates/${slug}`),
   "/my-templates", "/my-templates?none=1", "/my-templates?denied=1",
@@ -368,6 +373,17 @@ check("the server pages give the old page, and nothing but it to somebody withou
 });
 
 const LIST_VIEW: Event = ["template_list_view", { count: 10, freeFilter: false }];
+check("guest catalog: the list is counted once and no account tab is offered", async () => {
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const { page, close } = await open("/templates?guest", { width, height });
+    await fits(page, "guest");
+    assert.deepEqual(await events(page), [LIST_VIEW]);
+    assert.equal(await page.$("a[href='/brands'], a[href='/my-templates']"), null);
+    assert.ok(await page.$(".tp-feature a[href^='/login']"));
+    await picture(page, "guest");
+    await close();
+  }
+});
 const detailView = (slug: string, signedIn = true): Event => ["template_detail_view", { slug, price: ITEMS.find((item) => item.slug === slug)!.price, signedIn }];
 
 for (const which of ["old", "new"] as const) check(`a visit is counted once, ${which} look`, async () => {

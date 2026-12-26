@@ -23,7 +23,7 @@
 .pk-go > span { display: flex; align-items: center; gap: .42em; }
 .pk-go .pk-ic { width: .95em; height: .95em; }
 .pk-go .pk-ic-plate { display: none; }
-.pk-go:hover .fc, .pk-go:hover > span { transform: translate(-3px, 4px); }
+.pk-go:is(:hover, :focus-visible) .fc, .pk-go:is(:hover, :focus-visible) > span { transform: translate(-3px, 4px); }
 .pk-go:active .fc, .pk-go:active > span, .pk-go[data-pressed] .fc, .pk-go[data-pressed] > span { transform: translate(-7px, 10px); }
 .pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) { cursor: default; }
 .pk-go:is(:disabled, [aria-disabled]:not([data-pressed])) .fc { fill: #d9cdbd; transform: none; }
@@ -47,6 +47,20 @@
 .pk-pp { position: relative; isolation: isolate; }
 .pk-pp::before, .pk-pp::after { content: ""; position: absolute; inset: 0; z-index: -1; clip-path: var(--cp, polygon(0 .8%, 99.4% 0, 100% 99.2%, .5% 100%)); background: var(--pk-paper); }
 .pk-pp::after { z-index: -2; background: var(--pk-ink); transform: translate(-6px, 8px); }
+
+/* A short return stroke on release. Keep the hit area and the slab's shadow fixed. */
+@media (prefers-reduced-motion: no-preference) {
+  .pk-go .fc, .pk-go > span { transition: transform .23s cubic-bezier(.2, 1.48, .4, 1); }
+  .pk-go:is(:active, [data-pressed]) :is(.fc, span) { transition: transform .075s ease-out; }
+  .pk-go:not(:disabled, [aria-disabled=true]):is(:hover, :focus-visible)::after {
+    content: ""; pointer-events: none; position: absolute; inset: 5px 4px;
+    background: linear-gradient(110deg, transparent 42%, #fff4 42% 46%, transparent 46% 48%, #fff6 48%, transparent 55%) 100% 0 / 300% 100%;
+    animation: pk-sheen .54s ease-out both;
+  }
+  .pk-lk .pk-ic { transition: translate .19s ease-out; }
+  .pk-lk:is(:hover, :focus-visible) .pk-ic { translate: 0 -2px; }
+}
+@keyframes pk-sheen { to { background-position: 0 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   .pk-go *, .pk-go *::after, .pk-tt i { animation: none !important; transition: none !important; }

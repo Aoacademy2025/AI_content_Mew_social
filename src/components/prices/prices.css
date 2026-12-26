@@ -21,9 +21,9 @@
 .pr .pr-floor { position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
 .pr .pr-hall { position: absolute; right: calc(14 * var(--u)); bottom: calc(-24 * var(--u)); width: calc(800 * var(--u)); }
 .pr .pr-cut { position: absolute; left: 0; right: 0; bottom: -1px; height: calc(15 * var(--u)); background: var(--pk-paper); clip-path: polygon(0 60%, 30% 10%, 62% 55%, 100% 0, 100% 100%, 0 100%); }
-.pr .pr-mark { position: absolute; left: calc(46 * var(--u)); top: calc(20 * var(--u)); z-index: 3; font-size: calc(96 * var(--u)); --tilt: -2deg; }
+.pr .pr-mark { position: absolute; left: calc(58 * var(--u)); top: calc(38 * var(--u)); z-index: 3; font-size: calc(78 * var(--u)); --tilt: -2deg; }
 .pr .pr-off { position: absolute; left: calc(58 * var(--u)); top: calc(155 * var(--u)); z-index: 3; display: flex; align-items: center; gap: calc(12 * var(--u)); font-weight: 700; font-size: var(--t3); white-space: nowrap; }
-.pr .pr-off .pk-tt { --fs: calc(80 * var(--u)); line-height: 1; }
+.pr .pr-off .pk-tt { --fs: calc(62 * var(--u)); line-height: 1; }
 .pr .cn-left { position: absolute; left: var(--lx); top: calc(176 * var(--u)); z-index: 3; font-size: var(--t2); }
 .pr .pr-star { position: absolute; left: max(600 * var(--u), var(--lx) + 205px); top: calc(2 * var(--u)); z-index: 4; width: calc(205 * var(--u)); }
 
@@ -54,7 +54,7 @@
 .pr .pr-me { grid-column: 1; grid-row: 1; }
 .pr .pr-me b { display: block; }
 .pr .pr-me span { display: inline-block; }
-.pr .pr-more { grid-column: 3; grid-row: 1; }
+.pr .pr-more { grid-column: 3; grid-row: 1; text-align: right; font-weight: 500; }
 .pr .pr-more > span { display: inline-block; }
 .pr.pr-out .pr-more { max-width: calc(250 * var(--u)); } /* the bucket stands beside it */
 .pr .pr-tog { position: relative; isolation: isolate; grid-column: 2; grid-row: 1; display: flex; min-width: 0; margin: 0; padding: 4px; border: 0; }
@@ -99,8 +99,8 @@
 .pr .pr-pro .pr-top { left: calc(74 * var(--s)); top: calc(26 * var(--s)); max-width: calc(340 * var(--s)); }
 .pr .pr-pro .pr-name .pk-tt { --fs: calc(52 * var(--s)); }
 .pr .pr-pro .pr-price { left: calc(68 * var(--s)); top: calc(94 * var(--s)); }
-.pr .pr-pro .pr-price .pk-tt { --fs: calc(112 * var(--s)); }
-.pr .pr-pro .pr-terms { left: calc(78 * var(--s)); top: calc(211 * var(--s)); }
+.pr .pr-pro .pr-price .pk-tt { --fs: calc(90 * var(--s)); }
+.pr .pr-pro .pr-terms { left: calc(78 * var(--s)); top: calc(203 * var(--s)); }
 .pr .pr-pro .pr-go { left: calc(66 * var(--s)); bottom: calc(40 * var(--s)); width: calc(366 * var(--s)); min-height: calc(80 * var(--s)); }
 .pr .pr-pro .pk-go { font-size: max(16px, 36 * var(--s) * var(--fit, 1)); white-space: normal; }
 .pr .pr-pro .pk-b2 { font-size: var(--t2); }
@@ -110,7 +110,7 @@
 .pr .pr-biz .pr-top { left: calc(78 * var(--s)); top: calc(68 * var(--s)); max-width: calc(336 * var(--s)); }
 .pr .pr-biz .pr-name .pk-tt { --fs: calc(46 * var(--s)); }
 .pr .pr-biz .pr-price { left: calc(76 * var(--s)); top: calc(128 * var(--s)); }
-.pr .pr-biz .pr-price .pk-tt { --fs: calc(100 * var(--s)); }
+.pr .pr-biz .pr-price .pk-tt { --fs: calc(90 * var(--s)); }
 .pr .pr-biz .pr-terms { left: calc(94 * var(--s)); top: calc(232 * var(--s)); }
 .pr .pr-biz .pr-go { left: calc(96 * var(--s)); bottom: calc(46 * var(--s)); width: calc(296 * var(--s)); min-height: max(48px, 60 * var(--s)); padding: 0 10px; color: var(--pk-ink); font-size: max(16px, var(--t2) * var(--fit, 1)); white-space: normal; line-height: 1.3; }
 
@@ -179,19 +179,24 @@
 
 /* ---- The window after a plan is chosen ---- */
 .pr .pr-paying { display: contents; }
-.pr .pr-paying .pk-tt { --fs: 38px; }
-.pr .cr-sh:has(.pr-pay) { width: min(460px, 100vw); }
+.pr .pr-paying .pk-tt { --fs: 22px; background: var(--pk-sun, #ffcc29); padding: 4px 10px; --face: var(--pk-ink); }
+.pr .pr-paying .pk-tt :is(.b,.m) { visibility: hidden; }
+.pr .pr-paying .cr-sh::backdrop { background: rgb(255 248 238 / 86%); }
+.pr .pr-paying .cr-sh-paper { background: var(--pk-paper); border: 3px solid; box-shadow: -5px 6px; padding: 18px 28px 26px; }
+.pr .pr-paying .cr-sh-paper::before, .pr .pr-paying .cr-sh-paper::after { display: none; }
+.pr .pr-pay h3 { font-size: 18px; font-weight: 700; margin: 8px 0 0; padding-top: 14px; border-top: 2px dashed; }
+.pr .cr-sh:has(.pr-pay) { width: min(514px, 100vw); }
 .pr .pr-pay { display: flex; flex-direction: column; padding: 0 0 4px 6px; line-height: 1.6; }
 .pr .pr-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-weight: 600; }
-.pr .pr-sum b { font-size: 30px; line-height: 1.4; font-weight: 700; }
+.pr .pr-sum b { font: 700 30px/1.4 var(--font-pk-cut), sans-serif; }
 .pr .pr-sum span { white-space: nowrap; }
-.pr .pr-pay-way { justify-content: flex-start; min-height: 104px; margin-top: 22px; padding: 10px 12px 10px 134px; font-size: 18px; line-height: 1.4; text-align: left; white-space: normal; }
+.pr .pr-pay-way { justify-content: flex-start; min-height: 92px; margin-top: 20px; padding: 10px 12px 10px 106px; font-size: 18px; line-height: 1.4; text-align: left; white-space: normal; }
 .pr .pr-pay-way > span, .pr .pr-pay-way small { display: block; }
 .pr .pr-pay-way small { font-weight: 500; font-size: 16px; }
 .pr .pr-pay-way i { display: inline-block; font-style: normal; }
 .pr .pr-pay-way .pr-pay-art { position: absolute; }
-.pr .pr-pay-way[data-way="promptpay"] .pr-pay-art { left: 22px; bottom: -4px; width: 88px; }
-.pr .pr-pay-way[data-way="card"] .pr-pay-art { left: -3px; top: 4px; width: 122px; }
+.pr .pr-pay-way[data-way="promptpay"] .pr-pay-art { left: 16px; bottom: 6px; width: 64px; }
+.pr .pr-pay-way[data-way="card"] .pr-pay-art { left: 1px; top: 10px; width: 94px; }
 .pr .pr-pay p:is([role]):not(:empty) { margin-top: 16px; font-weight: 600; }
 
 /* ---- Low or narrow windows: the letters keep their size, so the seats do not shrink along with the page ---- */
@@ -217,15 +222,15 @@
 /* ================= The phone has its own page ================= */
 @media (max-width: 760px) {
   /* --hd: the head. --pick: the switch under it, with what stands beside it. */
-  .pk.pr { --v: calc(100vw / 390); --s: calc(.722 * var(--v)); --t1: 16px; --t2: 18px; --t3: 22px; --hd: calc(300 * var(--v)); --pick: 107px; }
+  .pk.pr { --v: calc(100vw / 390); --s: calc(.722 * var(--v)); --t1: 16px; --t2: 18px; --t3: 22px; --hd: calc(244 * var(--v)); --pick: 107px; }
   .pr .pr-head { height: var(--hd); --rx: 74%; --ry: 52%; }
   .pr .pr-hall { right: 0; bottom: calc(-8 * var(--v)); width: 100%; }
   .pr .pr-cut { height: 10px; }
-  .pr .pr-mark { left: calc(14 * var(--v)); top: calc(7 * var(--v)); font-size: calc(60 * var(--v)); }
-  .pr .pr-off { left: calc(20 * var(--v)); top: calc(93 * var(--v)); gap: 8px; font-size: 22px; }
-  .pr .pr-off .pk-tt { --fs: calc(50 * var(--v)); }
+  .pr .pr-mark { left: calc(20 * var(--v)); top: calc(24 * var(--v)); font-size: calc(46 * var(--v)); }
+  .pr .pr-off { left: calc(20 * var(--v)); top: calc(93 * var(--v)); gap: 8px; font-size: 18px; }
+  .pr .pr-off .pk-tt { --fs: calc(40 * var(--v)); }
   .pr .cn-left { left: calc(18 * var(--v)); top: calc(144 * var(--v)); font-size: 16px; }
-  .pr .pr-star { left: auto; right: calc(4 * var(--v)); top: calc(84 * var(--v)); width: calc(142 * var(--v)); }
+  .pr .pr-star { left: auto; right: 16px; top: calc(76 * var(--v)); width: calc(124 * var(--v)); }
   .pk.pr.pr-noted { --hd: calc(266 * var(--v)); --pick: 163px; }
   .pr.pr-noted .pr-hall { bottom: calc(-42 * var(--v)); }
   .pk.pr.pr-out { --pick: 125px; }
@@ -234,7 +239,7 @@
   .pr .pr-rain { right: calc(-22 * var(--v)); bottom: 9px; width: calc(180 * var(--v)); }
   .pr .pr-ground { opacity: .6; }
 
-  .pr .pr-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 16px 20px 21px; }
+  .pr .pr-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 18px 14px 21px; }
   .pr .pr-me { padding: 0 2px; }
   .pr .pr-trial b { display: inline; margin-right: .4em; }
   .pk.pr:has(.pr-trial) { --hd: calc(276 * var(--v)); --pick: 139px; }
@@ -261,10 +266,10 @@
   .pr .pr-pro { --s: min(.722 * var(--v), (100svh - 136px - var(--hd) - var(--pick) + 10 * var(--v)) / 448); align-self: center; width: calc(500 * var(--s)); }
   .pr .pr-pro .pr-top { left: calc(77 * var(--s)); max-width: calc(368 * var(--s)); }
   .pr .pr-pro .pr-price { left: calc(72 * var(--s)); }
-  .pr .pr-pro .pr-terms { left: calc(79 * var(--s)); top: calc(218 * var(--s)); }
+  .pr .pr-pro .pr-terms { left: calc(79 * var(--s)); top: calc(203 * var(--s)); }
   .pr .pr-biz .pr-top { left: calc(88 * var(--s)); }
   .pr .pr-biz .pr-price { left: calc(86 * var(--s)); }
-  .pr .pr-biz .pr-terms { left: calc(96 * var(--s)); top: calc(236 * var(--s)); }
+  .pr .pr-biz .pr-terms { left: calc(96 * var(--s)); top: calc(233 * var(--s)); }
   .pr .pr-free { height: calc(344 * var(--s)); }
   .pr .pr-free .pr-fur { left: auto; right: 3%; width: 45%; }
   .pr .pr-free .pr-on > .pr-tag { left: 0; top: calc(-14 * var(--s)); }
@@ -290,7 +295,11 @@
   .pr .pr-way p, .pr .pr-way + .pr-way p { margin-left: 18px; padding-bottom: 18px; }
   .pr .pr-rest { gap: 30px; padding: 30px 0 48px; }
   .pr .pr-packs li { gap: 0 12px; }
-  .pr .pr-sum b { font-size: 28px; }
+  .pr .pr-paying .cr-sh-paper { padding: 12px 14px 20px; }
+  .pr .pr-sum b { font-size: 26px; }
+  .pr .pr-pay-way { padding-left: 89px; }
+  .pr .pr-pay-way[data-way="promptpay"] .pr-pay-art { left: 11px; bottom: 10px; width: 53px; }
+  .pr .pr-pay-way[data-way="card"] .pr-pay-art { top: 16px; width: 74px; }
 }
 @media (max-width: 760px) and (max-height: 740px) {
   .pk.pr { --hd: calc(170 * var(--v)); --pick: 97px; }
@@ -313,4 +322,13 @@
   .pr.pr-noted .pr-me b { display: inline; margin-right: .5em; }
   .pk.pr.pr-out { --hd: calc(106 * var(--v)); --pick: 115px; }
   .pr.pr-out .pr-mark { top: calc(4 * var(--v)); font-size: calc(35 * var(--v)); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pr .pr-fur { animation: pr-seat-in .475s cubic-bezier(.18,.92,.24,1.24) 60ms backwards; }
+  .pr .pr-pro .pr-fur { animation-delay: 104ms; }
+  .pr .pr-biz .pr-fur { animation-delay: 148ms; }
+  .pr .pr-mark { animation: pr-mark-in .475s cubic-bezier(.18,.92,.24,1.24) backwards; }
+  @keyframes pr-seat-in { from { translate: 0 16px; scale: .94; rotate: 1deg; } }
+  @keyframes pr-mark-in { from { translate: -9px 7px; rotate: 1deg; scale: .94; } }
 }

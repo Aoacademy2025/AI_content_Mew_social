@@ -194,3 +194,12 @@ html[data-look-pending~="cream"] .bg-background { background: #fff8ee; }
 /* See `EditorGate`: nothing of the editor before it is known that the editor is the page */
 html[data-editor-held] body { visibility: hidden; }
 @media (max-width: 760px) { .pk-blank { margin-bottom: calc(-64px - env(safe-area-inset-bottom)); } }
+
+/* Ink on the bottom edge ties the paper bar to the workspace. */
+.pk-top:not(.pk-on-red) { box-shadow: inset 0 -1px #0b0b0b24; }
+@media (prefers-reduced-motion: no-preference) {
+  .pk-menu[data-state=open], .pk-notes { animation: pk-unfold .24s cubic-bezier(.18,.92,.24,1.24) both; transform-origin: right top; }
+  .pk-bar :is(a,button), .pk-notes button, .pk-menu [role=menuitem] { transition: scale .19s cubic-bezier(.18,.92,.24,1.24); }
+  .pk-bar :is(a,button):active, .pk-notes button:active, .pk-menu [role=menuitem]:active { scale: .96; }
+}
+@keyframes pk-unfold { from { translate: 0 -7px; scale: .965; rotate: 1deg; } }

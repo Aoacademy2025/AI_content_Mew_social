@@ -8,7 +8,7 @@
  */
 import assert from "node:assert/strict";
 import type { Dialog, ElementHandle, Page } from "puppeteer";
-import { CLIP_SIZES, PATIENCE_MS, everySize, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
+import { CLIP_SIZES, PATIENCE_MS, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
 import { PRODUCTION, answersInTime, inView, overTheMenu, present, whole } from "./clip-edit-measures.mts";
 import { openStudio, type StudioClip, type StudioClipOptions } from "./clip-studio-server.ts";
 import { SAMPLE_OFFERS } from "./fixtures/clip-session.ts";
@@ -95,14 +95,6 @@ const until = <Given,>(page: Page, what: (given: Given) => boolean, given?: Give
 const ready = async (page: Page) => {
   await page.waitForSelector("[data-clip-page=edit][data-clip-state=ready]", { timeout });
   await overTheMenu(page);
-  // The measures wind the list and look in the same moment, before the browser has told the page about it.
-  await page.evaluate(() => {
-    const { over } = window.__look;
-    window.__look.over = (node, x, y) => {
-      if (over(node, x, y).includes("ed-more")) document.querySelector(".ed-col")!.dispatchEvent(new Event("scroll"));
-      return over(node, x, y);
-    };
-  });
   await land(page);
 };
 type Visit = OpenClip & { again: () => Promise<void> };
@@ -718,7 +710,7 @@ check("the detailed editor and back: a picture that is changed there is here, an
   const there = clip.stock("coffee-comic");
   await page.evaluate(() => { window.__editor = undefined!; });
   await goTo(page, `/video-editor?projectId=${clip.id}&detail=1`);
-  await page.waitForSelector("[data-clip-page=detailed]", { timeout });
+  await page.waitForSelector("[data-clip-page=detailed] > [data-clip-detail]", { timeout });
   await until(page, (src) => window.__editor?.windowEdits.get(1)?.src === src, here);
   await page.evaluate((src) => window.__editor.setWindowEdit(3, { src, kind: "stock", keyword: "coffee" }), there);
   await until(page, () => window.__editor.windowEdits.size === 2 && !window.__editor.hasUnsavedSubtitleEdits);
@@ -1337,7 +1329,21 @@ check("as it opens: right in every size, in the frame of the app", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
   await saved(page);
-  await everySize(page, "opened", { main: true, skip: FILM });
+  for (const [width, height] of CLIP_SIZES) {
+    const size = `${width}x${height}`;
+    await page.setViewport({ width, height });
+    await shoot(page, "opened");
+    // Measure the row count separately from the scrollable rows, just as for the open tools.
+    assert.deepEqual(await whole(page, { main: true, skip: FILM }), {}, `opened at ${size}`);
+    if (width > 760) continue;
+    // Check the last timestamps against their own background once they are on screen.
+    await page.$eval(".ed-col", (list) => { list.scrollTop = list.scrollHeight; });
+    await until(page, () => !!document.querySelector(".ed-more[hidden]") && !!document.querySelector(".ed-row:last-child:not([data-cut])"));
+    await shoot(page, "last-rows");
+    assert.equal((await wholeRows(page)).at(-1), LINES.length - 1, `last row fully visible at ${size}`);
+    assert.equal(await inView(page, ".ed-row:last-child .ed-hit"), "", `last row at ${size}`);
+    assert.deepEqual(await whole(page, { main: true, skip: FILM }), {}, `scrolled at ${size}`);
+  }
   await close();
 });
 

@@ -174,6 +174,13 @@ function Sheet({ tile, place, mayPlay, onReady }: {
         <video ref={video} className="im" src={clip} preload="auto" muted loop playsInline onLoadedData={onReady} onError={onReady} />
       )}
       <Still tile={tile} size="small" className="im cl" />
+      {onTop && (
+        <svg className="cr-rim" viewBox="0 0 90 160" preserveAspectRatio="none" focusable="false" aria-hidden="true">
+          {["mint", "ink", "red"].map((colour) => (
+            <path key={colour} className={colour} pathLength="100" d="M0 160V0H90V160Z" />
+          ))}
+        </svg>
+      )}
     </div>
   );
 }

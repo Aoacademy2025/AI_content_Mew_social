@@ -80,7 +80,7 @@ export function useStyleLibrary({
   const [facets, setFacets] = useState<Record<string, string>>({});
   const gallery = galleryFor(initialItems);
 
-  const turn = useLookTurn(look);
+  const turn = useLookTurn(look, viewer.authenticated);
   // Mark style-drop announcements as read once a signed-in creator lands on /styles
   useEffect(() => {
     if (!viewer.authenticated || !turn) return;

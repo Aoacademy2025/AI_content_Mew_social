@@ -13,18 +13,21 @@
 .cn-page .cn-logo img { width: auto; height: max(20px, 23 * var(--u)); }
 .cn-page .cn-in { display: flex; align-items: center; min-height: 44px; padding: 0 14px; font-weight: 600; font-size: var(--t1); }
 .cn-page .cn-in:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; }
-.cn-page .cn-what { position: absolute; left: calc(50% - 548 * var(--u)); top: calc(126 * var(--u)); z-index: 4; padding: .26em .7em .3em; rotate: -2deg; background: var(--pk-ink); color: var(--pk-paper); font-size: var(--t2); clip-path: polygon(0 5%, 99.5% 0, 100% 96%, .6% 100%); }
-.cn-page .cn-mark { position: absolute; left: 50%; top: calc(100 * var(--u)); z-index: 3; translate: -50% 0; --tilt: -2deg; --fs: calc(206 * var(--u)); transform-origin: 50% 50%; text-align: center; }
-.cn-page .cn-off { position: absolute; left: 50%; top: calc(397 * var(--u)); z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: calc(16 * var(--u)); font-weight: 700; font-size: calc(40 * var(--u)); white-space: nowrap; }
-.cn-page .cn-off .pk-tt { --fs: calc(100 * var(--u)); line-height: 1; }
-.cn-page .cn-act { position: absolute; left: 50%; top: calc(513 * var(--u)); z-index: 5; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: calc(20 * var(--u)); }
+.cn-page .cn-what { position: absolute; left: calc(50% - 358 * var(--u)); top: max(64px,82 * var(--u)); z-index: 4; padding: .26em .7em .3em; rotate: -2deg; background: var(--pk-ink); color: var(--pk-paper); font-size: var(--t2); clip-path: polygon(0 5%, 99.5% 0, 100% 96%, .6% 100%); }
+.cn-page .cn-mark { position: absolute; left: 50%; top: calc(136 * var(--u)); z-index: 3; translate: -50% 0; --tilt: -2deg; --fs: calc(140 * var(--u)); transform-origin: 50% 50%; text-align: center; }
+.cn-page .cn-off { position: absolute; left: 50%; top: calc(344 * var(--u)); z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: calc(16 * var(--u)); font-weight: 700; font-size: calc(32 * var(--u)); white-space: nowrap; }
+.cn-page .cn-off .pk-tt { --fs: calc(72 * var(--u)); line-height: 1; }
+.cn-page .cn-act { position: absolute; left: 50%; top: calc(494 * var(--u)); z-index: 5; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: calc(20 * var(--u)); }
 .cn-page .cn-act .cn-go { padding-top: .37em; padding-bottom: .45em; font-size: calc(40 * var(--u)); line-height: 1.4; }
 .cn-page .cn-left { font-size: var(--t2); }
 .cn-page .cn-room { position: absolute; left: 0; right: 0; bottom: 2px; z-index: 1; }
-.cn-page .cn-boy.cn-pic { position: absolute; left: calc(50% + 368 * var(--u)); top: calc(344 * var(--u)); z-index: 4; width: calc(344 * var(--u)); }
+.cn-page .cn-boy { position: absolute; left: calc(50% + 368 * var(--u)); top: calc(344 * var(--u)); z-index: 4; width: calc(344 * var(--u)); }
 .cn-page .cn-fly { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .cn-page .cn-fly i { position: absolute; left: calc(50% + var(--x) * var(--u)); top: calc(var(--y) * var(--u)); width: calc(var(--w) * var(--u)); rotate: var(--r); }
 @media (min-width: 761px) {
+  .cn-page .cn-photo { position: absolute; z-index: 2; left: calc(50% - 610 * var(--u)); width: calc(163 * var(--u)); top: calc(114 * var(--u)); rotate: -9deg; --rim-width: 2.8; --rim-start: 400ms; }
+  .cn-page .cn-photo + .cn-photo { left: calc(50% + 438 * var(--u)); rotate: 9deg; top: calc(71 * var(--u)); width: calc(140 * var(--u)); --rim-start: 565ms; }
+  .cn-page .cn-photo img { width: 100%; height: auto; outline: calc(7 * var(--u)) solid var(--pk-paper); box-shadow: -8px 10px 0 var(--pk-ink); }
   .cn-page .cn-open .cn-mark .rw { display: inline-block; font-size: 1em; }
 }
 /* Everybody has come: the hall starts under the button and ends at the edge of the paper, so all seats are whole. */
@@ -35,7 +38,7 @@
 /* No campaign: no yellow, no seats, only him and his popcorn. */
 .pk.cn-plain .cn-sunny { background: var(--pk-red); }
 .pk.cn-plain .cn-rays { display: none; }
-.cn-page .cn-none .cn-boy.cn-pic { left: 50%; top: auto; bottom: calc(16 * var(--u)); translate: -50% 0; width: calc(300 * var(--u)); }
+.cn-page .cn-none .cn-boy { left: 50%; top: auto; bottom: calc(16 * var(--u)); translate: -50% 0; width: calc(300 * var(--u)); }
 
 /* ---- What you get: red paper, three real clips ---- */
 .cn-page .cn-gets { position: relative; display: grid; grid-template-columns: calc(366 * var(--u)) repeat(3, calc(278 * var(--u))); column-gap: calc(44 * var(--u)); justify-content: center; padding: calc(186 * var(--u)) 0 calc(84 * var(--u)); background: var(--pk-red); }
@@ -144,14 +147,14 @@
   .cn-page .cn-act { top: 446px; gap: 14px; width: 100%; padding: 0 20px; }
   .cn-page .cn-act .cn-go { width: 100%; min-height: 66px; font-size: 29px; }
   .cn-page .cn-room { left: -6%; right: auto; width: 112%; }
-  .cn-page .cn-boy.cn-pic { left: auto; right: calc(2 * var(--v)); top: auto; bottom: calc(6 * var(--v)); width: calc(176 * var(--v)); }
+  .cn-page .cn-boy { left: auto; right: calc(2 * var(--v)); top: auto; bottom: calc(6 * var(--v)); width: calc(176 * var(--v)); }
   .cn-page .cn-fly i { left: calc(50% + var(--mx) * var(--v)); top: calc(var(--my) * 1px); width: calc(var(--w) * .5px); }
   .cn-page .cn-fly [data-wide] { display: none; }
   .cn-page :is(.cn-full, .cn-none) .cn-mark { top: 82px; --fs: calc(55 * var(--v)); }
   .cn-page :is(.cn-full, .cn-none) .cn-off { top: 252px; padding: 0 20px; font-size: 18px; text-align: center; white-space: normal; }
   .cn-page :is(.cn-full, .cn-none) .cn-act { top: 298px; }
   .cn-page .cn-full .cn-room { left: 16px; right: 16px; width: auto; }
-  .cn-page .cn-none .cn-boy.cn-pic { left: 50%; right: auto; width: calc(280 * var(--v)); }
+  .cn-page .cn-none .cn-boy { left: 50%; right: auto; width: calc(280 * var(--v)); }
 
   /* Clips left and right in turn */
   .cn-page .cn-gets { display: block; padding: 44px 18px 34px; }
@@ -215,11 +218,11 @@
   .cn-page .cn-off .pk-tt { --fs: 46px; }
   .cn-page .cn-act { top: 350px; gap: 10px; }
   .cn-page .cn-act .cn-go { min-height: 60px; font-size: 26px; }
-  .cn-page .cn-boy.cn-pic { width: calc(138 * var(--v)); }
+  .cn-page .cn-boy { width: calc(138 * var(--v)); }
   .cn-page :is(.cn-full, .cn-none) .cn-mark { top: 68px; --fs: calc(53 * var(--v)); }
   .cn-page :is(.cn-full, .cn-none) .cn-off { top: 216px; }
   .cn-page :is(.cn-full, .cn-none) .cn-act { top: 256px; }
-  .cn-page .cn-none .cn-boy.cn-pic { width: calc(220 * var(--v)); }
+  .cn-page .cn-none .cn-boy { width: calc(220 * var(--v)); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .cn-page .cn-fly i { animation: cn-fly 2.2s cubic-bezier(.35, 0, .65, 1) calc(var(--w) * -.05s) infinite alternate; }
@@ -228,3 +231,33 @@
   .cn-page .cn-follow, .cn-page .cn-follow[data-up] { transition: none; }
 }
 @keyframes cn-fly { from { transform: translateY(8px) rotate(-9deg); } to { transform: translateY(-10px) rotate(9deg); } }
+
+.cn-page .cn-average { position: absolute; z-index: 3; left: 50%; top: calc(431 * var(--u)); translate: -50% 0; font-size: var(--t2); font-weight: 600; white-space: nowrap; }
+.cn-page .cn-average b { white-space: nowrap; padding: 2px 6px; background: var(--pk-paper); }
+@media (max-width: 760px) {
+  .cn-page .cn-open { --v: min(100vw / 390, 1.04px); min-height: 740px; }
+  .cn-page .cn-open .cn-what { top: 60px; }
+  .cn-page .cn-open .cn-mark { top: 92px; font-size: min(20vw, 80px); }
+  .cn-page .cn-open .cn-off { top: calc(90px + 233 * var(--v)); font-size: 20px; }
+  .cn-page .cn-open .cn-off .pk-tt { --fs: 44px; }
+  .cn-page .cn-average { top: calc(172px + 233 * var(--v)); width: calc(100% - 32px); white-space: normal; text-align: center; text-wrap: balance; font-size: 16px; line-height: 1.45; }
+  .cn-page .cn-open .cn-act { top: calc(230px + 233 * var(--v)); }
+  .cn-page .cn-photo { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Animate only the artwork. The seat map measures the stationary wrappers. */
+  .cn-open .cn-boy > .cn-pic { transform-origin: 52% 96%; animation: cn-usher 850ms cubic-bezier(.17,.78,.25,1) 170ms backwards; }
+  .cn-photo { --from: -36%; }
+  .cn-photo + .cn-photo { --from: 36%; }
+  .cn-photo > * { animation: cn-photo 650ms cubic-bezier(.12,.78,.21,1) 60ms backwards; }
+  .cn-photo + .cn-photo > * { animation-delay: 175ms; }
+  @keyframes cn-photo {
+    from { transform: translate(var(--from),18%) scale(.8); opacity: 0; }
+    38% { opacity: 1; }
+  }
+  @keyframes cn-usher {
+    0% { transform: translateY(15%) rotate(-12deg) scale(.46); opacity: 0; }
+    19% { opacity: 1; }
+    53% { transform: translateY(-5%) rotate(4deg) scale(1.03); }
+  }
+}

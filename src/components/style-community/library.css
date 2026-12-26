@@ -1,0 +1,93 @@
+/* Shared by the paper library routes only. */
+.pk .lib-mast {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 24px 0 18px;
+  min-height: 146px;
+}
+.pk .lib-mast .pk-tt { font-size: clamp(42px, 4.1vw, 62px); --tilt: -2deg; margin: 6px 0 0 6px; }
+.lib-stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  background: var(--pk-red);
+  padding: 32px 0 38px;
+}
+.lib-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle, #751b0e55 2px, transparent 2.5px) 0 0 / 12px 12px;
+  mask: linear-gradient(145deg, #000, transparent 50%, #000);
+}
+.pk .lib-stage > :is(.st-big, .tp-print, .bw-print) {
+  width: 64%;
+  margin: 0;
+  transform: rotate(-1.6deg);
+  outline: 6px solid white;
+  box-shadow: -6px 8px 0 6px var(--pk-ink);
+}
+.lib-cat { position: absolute; bottom: -4%; right: -3%; width: 31%; pointer-events: none; z-index: 2; }
+.lib-cat .hp { opacity: 0; }
+.pk :is(.mc-fil, .st-grp, .tp-fil) button[aria-pressed=true] { color: var(--pk-paper); font-weight: 700; }
+.pk :is(.mc-fil, .st-grp, .tp-fil) button[aria-pressed=true]::before { background: var(--pk-ink); }
+.pk :is(.mc-fil, .tp-fil) [aria-pressed=true] :is(i,b) { color: inherit; }
+.pk :is(.st-find,.mc-find,.tp-find) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: white;
+  padding: 0 12px;
+  border: 1px solid #d8cbbb;
+  height: 46px;
+  max-width: 100%;
+}
+.pk :is(.st-find,.mc-find,.tp-find):focus-within { outline: 3px solid var(--pk-ink); outline-offset: 2px; }
+.pk :is(.st-find,.mc-find,.tp-find) input { min-width: 0; flex: 1; font-size: 16px; height: 100%; }
+@media (max-width: 760px) {
+  .pk .lib-mast { min-height: auto; gap: 12px; padding: 20px 0 24px; }
+  .pk .lib-mast .pk-tt { font-size: clamp(30px, 9vw, 44px); margin: 3px 0 0 4px; }
+  .lib-stage { padding: 18px 0 33px; }
+  .pk .lib-stage > :is(.st-big, .tp-print, .bw-print) { width: 73%; outline-width: 4px; box-shadow: -4px 5px 0 4px var(--pk-ink); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes lib-arrive {
+    from { translate: -12px 32px; rotate: var(--turn, 4deg); scale: .94; }
+    to { translate: 0 0; rotate: 0deg; scale: 1; }
+  }
+  @keyframes lib-salute {
+    0%,23%,100% { rotate: 0deg; translate: 0 0; }
+    6% { rotate: -6deg; translate: 0 -7%; }
+    12% { rotate: 5deg; translate: 0 -3%; }
+    17% { rotate: -3deg; }
+  }
+  @keyframes lib-glint { from { background-position: 100% 0; } to { background-position: 0 0; } }
+  .lib-cat, .mc-empty .mc-art { transform-origin: 50% 88%; animation: lib-salute 4s ease-in-out .55s infinite; }
+  :is(.st-smp,.mc-it:not(.gone),.tp-item,.tp-own):nth-child(-n+12), .lib-stage > :first-child {
+    animation: lib-arrive .475s cubic-bezier(.18,.92,.24,1.24) calc(.075s + var(--order, 0) * .044s) backwards;
+  }
+  .lib-stage > :first-child { --turn: -8deg; }
+  .lib-stage > :first-child::after {
+    pointer-events: none;
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(110deg,transparent 39%,#fff2 39% 43%,transparent 43% 46%,#fff5 46%,transparent 55%) 0 0 / 300% 100%;
+    animation: lib-glint .6s ease-out .68s backwards;
+  }
+  :is(.st-smp,.mc-it,.tp-item,.tp-own):nth-child(even) { --turn: -4deg; }
+  :is(.st-smp,.mc-it,.tp-item,.tp-own):nth-child(6n+2) { --order: 1; }
+  :is(.st-smp,.mc-it,.tp-item,.tp-own):nth-child(6n+3) { --order: 2; }
+  :is(.st-smp,.mc-it,.tp-item,.tp-own):nth-child(6n+4) { --order: 3; }
+  :is(.st-smp,.mc-it,.tp-item,.tp-own):nth-child(6n+5) { --order: 4; }
+  :is(.st-smp,.mc-it,.tp-item,.tp-own):nth-child(6n+6) { --order: 5; }
+  :is(.st-smp,.mc-hang,.tp-item .tp-print) { transition: translate .21s ease-out, scale .23s ease-out; }
+  @media (hover: hover) {
+    :is(.st-smp,.mc-hang,.tp-item .tp-print):is(:hover,:focus-visible) { translate: 0 -4px; scale: 1.02; z-index: 4; }
+  }
+}

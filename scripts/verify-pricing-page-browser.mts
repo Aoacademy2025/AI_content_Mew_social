@@ -5,13 +5,14 @@
  * Run: npm run verify:pricing-page   (PRICING_SHOTS=<dir> keeps the pictures, PRICING_ONLY=<words> runs some checks)
  */
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import type { PlanConfig } from "../src/lib/plan-config";
 import type { PricingProps } from "../src/components/prices/use-pricing";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
 
+const logo = readFileSync("public/brand/logo-row.svg");
 const shots = process.env.PRICING_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 const only = process.env.PRICING_ONLY ? new RegExp(process.env.PRICING_ONLY) : null;
@@ -134,6 +135,7 @@ async function visit(browser: Browser, world: World): Promise<Visit & { end: () 
     if (href === SLOW) return void setTimeout(() => { left = href; void request.respond({ contentType: "text/html", body: "<title>pay</title>" }).catch(() => { left = null; }); }, 13_000);
     if (hostname === "pay.test") { left = href; return void request.respond({ contentType: "text/html", body: "<title>pay</title>" }); }
     if (pathname === "/app.js") return void request.respond({ contentType: "text/javascript", body: appJs });
+    if (pathname === "/brand/logo-row.svg") return void request.respond({ contentType: "image/svg+xml", body: logo });
     if (pathname === "/app.css") return void request.respond({ contentType: "text/css", body: appCss });
     if (pathname === "/register") { left = pathname; return void request.respond({ contentType: "text/html", body: "<title>register</title>" }); }
     if (pathname === "/api/user/me") {
@@ -294,6 +296,7 @@ for (const [name, state] of Object.entries(states)) for (const size of state.siz
   checks.push([name + " " + size.join("x"), async (browser) => {
     const seen = await visit(browser, { ...state, look: "poster", size });
     await state.then?.(seen.page);
+    await seen.page.evaluate(() => Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".pk-logo img"), (img) => img.decode())));
     for (const words of state.words ?? []) await until(seen.page, words, ".pr");
     const problem = await looksRight(seen, name).then(() => null, (error: unknown) => error);
     await shoot(seen, name);

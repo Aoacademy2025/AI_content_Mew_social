@@ -4,7 +4,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { preload } from "react-dom";
-import { Drawing, GoLink, StopClips, Title, cx } from "./parts";
+import { InkAccent, PrintRim } from "@/components/cinema/ink-accent";
+import { Drawing, GoLink, HomeIcon, Icon, StopClips, Title, cx } from "./parts";
 import { TRY } from "./home-words";
 import { play, useClipsMove, useMotion, useSeen, useStopped, useWide } from "./use-home";
 
@@ -19,7 +20,7 @@ const CLIPS = [
 const FIRST_TURN = 5400;
 const TURN = 6200;
 
-const LINKS = [["/docs/mcp-agent", "วิธีเชื่อม AI"], ["#works", "ผลงาน"], ["/pricing", "ราคา"]] as const;
+const LINKS = [["/docs", "วิธีใช้งาน"], ["/docs/mcp-agent", "เชื่อม AI"], ["#works", "ผลงาน"], ["/pricing", "ราคา"]] as const;
 
 function Menu() {
   const box = useRef<HTMLDetailsElement>(null);
@@ -119,6 +120,7 @@ function Sheet({ file, place, next, moves, seen }: { file: string; place: number
       {/* No half words at the edges of a clip that waits. */}
       {/* eslint-disable-next-line @next/next/no-img-element -- already the right size */}
       {(place === 1 || place === 2) && <img className="hm-cl" src={`/home/first/${file}-print.webp`} alt="" />}
+      {top && <PrintRim />}
     </div>
   );
 }
@@ -192,7 +194,7 @@ function useDepth(stage: RefObject<HTMLElement | null>, on: boolean) {
   }, [stage, on]);
 }
 
-export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null> }) {
+export function FirstScreen({ ref: stage, trialMinutes }: { trialMinutes: number | null; ref: RefObject<HTMLElement | null> }) {
   for (const picture of ["girl", "girl-print"]) preload(`/home/first/${picture}.webp`, { as: "image", fetchPriority: "high" });
   const pile = useRef<HTMLDivElement>(null);
   const go = useRef<HTMLAnchorElement>(null);
@@ -222,11 +224,11 @@ export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null>
     wait = setTimeout(next, turn === 0 ? FIRST_TURN : TURN);
     return () => clearTimeout(wait);
   }, [moves, seen, loaded, turn]);
-  useHerEyes(stage, pile, go, n, motion && drawn);
-  useDepth(stage, motion);
+  useHerEyes(stage, pile, go, n, motion && drawn && !stopped);
+  useDepth(stage, motion && !stopped);
   const count = CLIPS.length;
   return (
-    <section className={cx("hm-stage", turn === 0 && "hm-first")} ref={stage} aria-label="HERO AI Creator Studio">
+    <section className={cx("hm-stage", turn === 0 && "hm-first", stopped && "hm-paused")} ref={stage} aria-label="HERO AI Creator Studio">
       <Print n={n} pile={pile} moves={moves && !stopped} />
       <div className="hm-box">
         <header className="hm-top">
@@ -245,11 +247,17 @@ export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null>
             return <Sheet key={file} file={file} place={(n - i + count) % count} next={loaded && moves && i === (n + 1) % count} moves={moves} seen={seen} />;
           })}
         </div>
-        <div className="hm-pile hm-pile-stop"><StopClips moves={moves} className="" /></div>
+        <div className="hm-reel hm-pile-stop" role="group" aria-label="ตัวอย่างคลิป">
+          <StopClips moves={moves} className="" />
+          <button type="button" aria-label={`ดูคลิปถัดไป ขณะนี้คลิปที่ ${n + 1} จาก ${count}`} onClick={() => setTurn((now) => now + 1)}>
+            <span>{n + 1} / {count}</span><HomeIcon name="next" />
+          </button>
+        </div>
         <div className="hm-fig hm-auntie hm-star" aria-hidden="true"><div><div className="hm-tw">
           {/* eslint-disable-next-line @next/next/no-img-element -- a drawing */}
           <img src="/home/art/hole.svg" alt="" />
           <Drawing key="her" name="woman" className="hm-her" eager onReady={ready} />
+          <InkAccent kind="wave" />
         </div></div></div>
         {CLIPS.map(({ prop }, i) => (i === n || (loaded && moves && i === (n + 1) % count)) && (
           <div key={prop} className={cx("hm-fig hm-act", `hm-prop-${prop}`, i === n && "hm-on")} aria-hidden="true">
@@ -258,9 +266,10 @@ export function FirstScreen({ ref: stage }: { ref: RefObject<HTMLElement | null>
           </div>
         ))}
         <i className="hm-desk" />
-        <p className="hm-say pk-pp">วางสคริปต์เดียว ได้คลิปสั้นพร้อมเสียงไทยและซับไทย</p>
+        <p className="hm-say">วางสคริปต์ ได้คลิปพร้อมเสียงพากย์และซับไทย</p>
         <GoLink ref={go} href="/register">{TRY}</GoLink>
-        <p className="hm-note">ไม่ต้องใช้บัตร <span>ครบ 7 วันระบบกลับเป็นแผน Free ให้เอง</span></p>
+        <a className="hm-how-link" href="#how"><Icon name="play" />ดูวิธีทำ</a>
+        <p className="hm-note">{trialMinutes !== null && `ทำคลิปได้รวม ${trialMinutes} นาที · `}ไม่ต้องใช้บัตร<span>ครบ 7 วัน กลับไปใช้แผนฟรีอัตโนมัติ</span></p>
       </div>
     </section>
   );

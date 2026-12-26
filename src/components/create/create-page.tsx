@@ -45,7 +45,7 @@ import { SoundButton, stopSound } from "./sound";
 import { ANSWER_WAIT_MS, newAttempt, readAccount, startClip, startedClip, type Attempt, type StartResult } from "./start-clip";
 import { clipOpened, tellStarted } from "./started-toast";
 import { clipStarted } from "@/lib/use-active-clips";
-import { Box, TILE_THINGS } from "./things";
+import { TILE_THINGS } from "./things";
 import { useClipsMayPlay, useMedia, useQuiet } from "./use-calm";
 import { geminiLabel, voiceSample, VoiceSheet } from "./voice-sheet";
 
@@ -376,20 +376,6 @@ export default function CreatePage() {
     onLocked: () => setData((now) => now && { ...now, scriptHelp: { ...now.scriptHelp, allowed: false, left: 0 } }),
   });
 
-  // The button takes the weight of the parcel that lands on it.
-  const lands = Boolean(tile && TILE_THINGS[tile.id]?.[0] === Box);
-  useEffect(() => {
-    if (!lands || !mayPlay || window.innerWidth <= 760) return;
-    const dip = goPlace.current?.animate([
-      { translate: "0 0", rotate: "0deg" },
-      { translate: "0 9px", rotate: "-1.3deg", offset: .22 },
-      { translate: "0 -3px", rotate: ".4deg", offset: .55 },
-      { translate: "0 0", rotate: "0deg" },
-    ], { duration: 460, delay: first ? 890 : 490, easing: "ease-out" });
-    return () => dip?.cancel();
-    // `first` only changes together with the tile.
-  }, [lands, mayPlay, first, tile?.id]);
-
   // ── The press ────────────────────────────────────────────────────────────
 
   async function start(chosen: CreateInputs, agreed: { minutes: number; credits: number }, count: CreateReceipt | null) {
@@ -573,28 +559,27 @@ export default function CreatePage() {
                   <span>ปรับเพิ่ม</span><KitIcon name="chev" className="ch" />
                 </button>
               </div>
-            </div>
-
-            <div className="cr-launch">
-              <i className="cr-no last" aria-hidden="true">3</i>
-              <div className="cr-go" ref={goPlace}>
-                <GoButton
-                  aria-describedby="create-cost"
-                  // While the page loads the button only says that it does not work yet: a real `disabled` drops the focus.
-                  disabled={line.press === "wait" && state !== "loading" && !pressed}
-                  aria-disabled={pressed || state === "loading" || undefined}
-                  data-pressed={pressed || undefined}
-                  icon={line.press === "plans" ? "plus" : undefined}
-                  onClick={press}
-                >
-                  {line.button}
-                </GoButton>
+              <div className="cr-launch">
+                <i className="cr-no last" aria-hidden="true">3</i>
+                <div className="cr-go" ref={goPlace}>
+                  <GoButton
+                    aria-describedby="create-cost"
+                    // While the page loads the button only says that it does not work yet: a real `disabled` drops the focus.
+                    disabled={line.press === "wait" && state !== "loading" && !pressed}
+                    aria-disabled={pressed || state === "loading" || undefined}
+                    data-pressed={pressed || undefined}
+                    icon={line.press === "plans" ? "plus" : undefined}
+                    onClick={press}
+                  >
+                    {line.button}
+                  </GoButton>
+                </div>
+                <p className="cr-cost" id="create-cost" aria-live="polite">
+                  <b aria-hidden={line.full ? true : undefined}>{whole(line.bold)}</b>
+                  {line.rest && <> <span>{whole(line.rest)}</span></>}
+                  {line.full && <span className="sr-only">{line.full}</span>}
+                </p>
               </div>
-              <p className="cr-cost pk-pp" id="create-cost" aria-live="polite">
-                <b aria-hidden={line.full ? true : undefined}>{whole(line.bold)}</b>
-                {line.rest && <> <span>{whole(line.rest)}</span></>}
-                {line.full && <span className="sr-only">{line.full}</span>}
-              </p>
             </div>
           </div>
         </div>

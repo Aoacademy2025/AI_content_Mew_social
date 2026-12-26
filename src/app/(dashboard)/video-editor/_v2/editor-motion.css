@@ -1,0 +1,50 @@
+/* The full editor keeps its precision controls and timeline on dark panels.
+   The paper mat belongs to the preview, outside the exported frame. */
+[data-clip-detail] {
+  --detail-paper: #fff8ec;
+  --detail-ink: #121110;
+  --detail-mint: #00d5c8;
+  --detail-red: #ff4528;
+}
+[data-clip-detail] :has(> [data-video-preview-frame]) {
+  background: radial-gradient(#4c271117 1px, transparent 1px) 0 0 / 6px 6px var(--detail-paper);
+  border-radius: 4px;
+  padding-block: 8px;
+}
+[data-clip-detail] [data-mobile-preview] {
+  background: linear-gradient(var(--detail-paper) min(40vh, 360px), var(--detail-ink) 0) !important;
+}
+[data-clip-detail] :is([data-video-preview-frame], [data-mobile-video-preview-frame]) {
+  box-shadow: 0 0 0 2px var(--detail-ink), -5px 4px var(--detail-red);
+  background: var(--detail-ink);
+}
+[data-clip-detail] [data-video-preview-frame] { border-radius: 16px; }
+[data-clip-detail] :is([data-editor-function-tabs] [role="tab"], [data-mobile-editor-action]) {
+  border-radius: 3px !important;
+  font-weight: 700 !important;
+}
+[data-clip-detail] :is([data-editor-function-tabs] [aria-selected="true"], [data-mobile-editor-action][aria-expanded="true"], [data-v2-primary]:enabled) {
+  background: var(--detail-mint) !important;
+  color: var(--detail-ink) !important;
+  box-shadow: -2px 2px var(--detail-paper) !important;
+  border-radius: 3px !important;
+}
+[data-clip-detail] :is([data-mobile-editor-action], [data-v2-primary], [role="tab"]):focus-visible {
+  outline: 2px solid var(--detail-paper);
+  outline-offset: 2px;
+}
+
+/* Keep drag targets and the video frame fixed while the tools arrive. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-clip-detail] :is([data-editor-function-tabs] [role="tab"], [data-mobile-editor-action]) {
+    animation: v2-tool-enter 475ms cubic-bezier(.18,.92,.24,1.24) var(--v2-delay, 50ms) backwards;
+    transition: scale .14s ease-out;
+    &:nth-child(2) { --v2-delay: 94ms; }
+    &:nth-child(3) { --v2-delay: 138ms; }
+    &:nth-child(n+4) { --v2-delay: 182ms; }
+  }
+  @keyframes v2-tool-enter { from { translate: -14px 0; scale: .96; } }
+  [data-clip-detail] :is([data-mobile-editor-action], [data-v2-primary], [role="tab"]):enabled:active {
+    scale: .96;
+  }
+}

@@ -27,6 +27,8 @@ const { appJs, appCss } = await bundleStudio(`
 import { Toaster } from "sonner";
 import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
+import { PublicStyleCommunityShell } from "./src/components/style-community/PublicStyleCommunityShell";
+import { StyleCommunityHubClient } from "./src/components/style-community/StyleCommunityHubClient";
 import { ShowcaseSwitch, StylesSwitch, StyleSwitch } from "./src/components/style-community/styles-switch";
 const PAGES = { wall: StylesSwitch, one: StyleSwitch, show: ShowcaseSwitch };
 function Body() {
@@ -34,7 +36,10 @@ function Body() {
   const Page = PAGES[window.__page];
   return path === window.__path ? <Page {...window.__props} /> : <p id="elsewhere">another page</p>;
 }
-const tree = <><DashboardLayout><Body /></DashboardLayout>${toaster}</>;`);
+function Frame() { return <>{window.__props?.viewer?.authenticated === false
+  ? <PublicStyleCommunityShell poster><StyleCommunityHubClient {...window.__props} /></PublicStyleCommunityShell>
+  : <DashboardLayout><Body /></DashboardLayout>}${toaster}</>; }
+const tree = <Frame />;`);
 
 // ── The fixed answers: the real catalogue of the repository ─────────────────
 
@@ -299,7 +304,8 @@ async function fits(page: Page, name: string) {
     if (phone) {
       view.scrollTop = view.scrollHeight;
       const last = [...view.querySelectorAll("a, button")].filter(seen).at(-1)!.getBoundingClientRect();
-      if (last.bottom > document.querySelector(".pk-nav")!.getBoundingClientRect().top) wrong.add("the menu lies over the last button");
+      const edge = document.querySelector(".guest-catalog") ? innerHeight : document.querySelector(".pk-nav")!.getBoundingClientRect().top;
+      if (last.bottom > edge) wrong.add("the menu lies over the last button");
       view.scrollTop = 0;
     }
     return [...wrong];
@@ -363,6 +369,20 @@ for (const [width, height] of WINDOWS) {
     }
   });
 }
+
+check("guest catalog: no brand, account tabs or private requests", async () => {
+  const what = wall("FREE");
+  what.props.viewer.authenticated = false;
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    const { page, world, close } = await open({ what, width, height });
+    await fits(page, "guest");
+    assert.equal(await page.$(".st-brd, a[href='/brands'], a[href='/my-templates']"), null);
+    assert.equal(await page.$eval(".st-ac button", (b) => b.textContent?.trim()), "เข้าสู่ระบบ");
+    assert.deepEqual(world.log.map((entry) => entry.path).filter((url) => /^\/api\/(?:brand-library|updates|user\/me)/.test(url)), []);
+    await shot(page, `guest-${width}x${height}`);
+    await close();
+  }
+});
 
 check("brand: loading, did not work, try again", async () => {
   const a = await open({ library: "hold" });

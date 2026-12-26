@@ -1,8 +1,9 @@
 "use client";
 
-/** The sample of a template as a print on paper. It never plays by itself: a press plays it, without sound at first. */
+/** Muted loop while browsing. Press to take over with native controls. */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { KitIcon } from "@/components/create/kit";
+import { useLibraryPreview } from "../style-community/use-library-preview";
 import { cn } from "@/lib/utils";
 
 const TURNS = [-.8, .7, -.5, .9, -.9, .5];
@@ -21,6 +22,8 @@ export function Print({ src, title, tag, place = 0, className, instead }: {
   const ref = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<"waiting" | "still" | "playing" | "failed">("waiting");
 
+  useLibraryPreview(ref, state === "still" ? src : null);
+
   // Loaded when it comes into sight, and quiet when it leaves.
   useEffect(() => {
     const video = ref.current!;
@@ -38,22 +41,24 @@ export function Print({ src, title, tag, place = 0, className, instead }: {
   const play = () => {
     const video = ref.current!;
     if (!video.hasAttribute("src")) video.src = src;
+    // Focus leaves the cover as the native controls take over. Stop managing this as a hover preview first.
+    video.dataset.manual = "true";
     if (video.currentTime) video.currentTime = 0;
     video.muted = true;
     video.play().then(() => setState("playing"))
       .catch((error: Error) => { if (error.name !== "AbortError") setState("failed"); });
   };
-  const again = () => { setState("waiting"); ref.current?.load(); };
+  const again = () => { setState("waiting"); delete ref.current!.dataset.manual; ref.current?.load(); };
 
   return (
-    <div className={cn("tp-print", className)} data-print={state} style={{ "--r": `${TURNS[place % TURNS.length]}deg` } as CSSProperties}>
+    <div data-preview-card className={cn("tp-print", className)} data-print={state} style={{ "--r": `${TURNS[place % TURNS.length]}deg` } as CSSProperties}>
       <video
-        ref={ref} aria-label={`ตัวอย่าง ${title}`} controls={state === "playing"} muted playsInline preload="metadata"
+        ref={ref} data-on-intent aria-label={`ตัวอย่าง ${title}`} controls={state === "playing"} loop={state === "still"} muted playsInline preload="metadata"
         // Just inside the clip: with parts of a file Chrome can be ready before there is a picture to show.
         onLoadedMetadata={(event) => { if (event.currentTarget.paused) event.currentTarget.currentTime = .1; }}
         onSeeked={(event) => {
           const video = event.currentTarget;
-          if (video.poster || state === "playing") return;
+          if (video.poster || state !== "waiting") return;
           const frame = document.createElement("canvas");
           frame.width = 360;
           frame.height = 640;

@@ -204,3 +204,24 @@
   /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
   .mk *, .mk *::before, .mk *::after { animation: none !important; transition: none !important; }
 }
+
+/* Each segment is a real pass of the press. Only the active ink moves. */
+.mk-steps .now .w { min-width: 0; }
+.mk-passes { display: flex; gap: 6px; height: 8px; margin: 9px 0; }
+@media (min-width: 761px) {
+  /* Fit the passes inside the lower margin, including a long job on a low screen. */
+  .mk-passes { position: absolute; left: calc(122 * var(--u)); right: calc(30 * var(--u)); bottom: calc(6 * var(--u)); height: calc(6 * var(--u)); margin: 0; }
+}
+@media (max-width: 760px) {
+  /* Leave the original clearance between the printer's hat and the clip title. */
+  .mk-passes { position: absolute; left: 16px; right: 16px; bottom: 4px; height: 5px; margin: 0; }
+}
+.mk-passes i { flex: 1; background: #5a5047; overflow: hidden; }
+.mk-passes i:is([data-pass="done"], [data-pass="now"]) { background: var(--pk-action); }
+.mk-steps .of { color: var(--pk-action); font-weight: 700; }
+@media (prefers-reduced-motion: no-preference) {
+  .mk-passes [data-pass="now"]::before { content: ""; display: block; width: calc(100% + 16px); height: 100%; background: repeating-linear-gradient(-45deg, transparent 0 5.66px, #0b0b0b80 5.66px 11.31px); animation: mk-pass .7s linear infinite; }
+  @keyframes mk-pass { from { transform: translateX(-16px); } }
+  .mk-poster { animation: mk-arrive 475ms cubic-bezier(.18,.92,.24,1.24) 60ms backwards; }
+  @keyframes mk-arrive { from { translate: -18px 22px; rotate: -5deg; scale: .94; } }
+}

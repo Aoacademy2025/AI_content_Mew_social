@@ -1,6 +1,7 @@
 "use client";
 
 /** 5: the prices on a cinema screen. With a campaign it is the campaign's own yellow hall; without one, no word of it is left. */
+import Link from "next/link";
 import { useRef } from "react";
 import { Hall, Rays, Star, seatsOf, starParts } from "@/components/cinema/cinema";
 import type { HomeData, HomePrice } from "./home-words";
@@ -39,7 +40,7 @@ export function Prices({ prices, founding }: Pick<HomeData, "prices" | "founding
           <>
             <Title className="hm-mark" text="ราคาผู้ก่อตั้ง" rows={["ราคาผู้ก่อตั้ง"]} />
             <p className="hm-off"><span>รายปีลด</span> <Title as="b" className="red" text={`${founding.percentOff}%`} rows={[`${founding.percentOff}%`]} /></p>
-            <p className="cn-left">เหลือ {founding.remaining} จาก {founding.total} ที่นั่ง</p>
+            <Link href="/founding" className="cn-left">เหลือ {founding.remaining} จาก {founding.total} ที่นั่ง</Link>
           </>
         ) : <Title className="hm-mark" text="ราคา" rows={["ราคา"]} />}
         <div className="hm-scrn">

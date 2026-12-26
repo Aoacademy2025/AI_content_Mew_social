@@ -80,6 +80,9 @@ async function open(state: string, [width, height]: readonly [number, number], s
     if (pathname === "/app.js") return void request.respond({ contentType: "text/javascript", body: run ? appJs : "" });
     if (pathname === "/app.css") return void request.respond({ contentType: "text/css", body: appCss });
     if (pathname === "/founding") return void request.respond({ contentType: "text/html; charset=utf-8", body: studioHtml(htmlOf[state]) });
+    if (pathname === "/home/first/boat.webp" || pathname === "/home/first/girl.webp") {
+      return void request.respond({ contentType: "image/webp", body: readFileSync(path.join("public", pathname)) });
+    }
     const type = pathname.endsWith(".svg") ? "image/svg+xml" : pathname.endsWith(".jpg") ? "image/jpeg" : pathname.endsWith(".mp4") ? "video/mp4" : null;
     if (!type || !/^\/(create|brand)\//.test(pathname)) return void request.respond({ status: 404, body: "" });
     return void request.respond({ contentType: type, body: readFileSync(path.join("public", pathname)) });
@@ -147,6 +150,7 @@ for (const state of Object.keys(states)) {
     jobs.push(() => check(`${state} ${size.join("x")}`, async () => {
       const { page, errors, end } = await open(state, size);
       await drawn(page);
+      await page.evaluate(() => Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".cn-photo img"), (img) => img.decode())));
       if (shots && (size[0] === 1440 || size[0] === 390 || size[0] === 820 || size[1] === 640 || size[1] === 600)) {
         await page.screenshot({ path: path.join(shots, `campaign-${state}-${size[0]}x${size[1]}.png`), fullPage: true });
       }

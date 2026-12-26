@@ -12,7 +12,7 @@ import { contrast, focusOrder, land, lettering, openHarness, PATIENCE_MS, shoot,
 const SIZES = [[1440, 900], [1366, 600], [820, 1100], [390, 844], [360, 640]] as const;
 
 /** What Clerk shows now. `window.__clerk(next)` changes it, as Clerk does by itself. */
-type Clerk = { load?: "slow" | "failed" | "ready"; step?: "start" | "code" | "other"; google?: boolean; alert?: string; error?: string; robot?: boolean };
+type Clerk = { load?: "slow" | "failed" | "ready"; step?: "start" | "code" | "forgot" | "reset" | "other"; google?: boolean; alert?: string; error?: string; robot?: boolean };
 
 const CLERK = `
 import { useSyncExternalStore } from "react";
@@ -36,6 +36,20 @@ const Form = ({ mode, fallback }) => {
   const box = mode === "login" ? "cl-signIn" : "cl-signUp";
   const send = (event) => { event.preventDefault(); sent.push(Object.fromEntries(new FormData(event.currentTarget))); };
   const said = alert && <div className="cl-alert"><p className="cl-alertText">{alert}</p></div>;
+  if (step === "forgot" || step === "reset") return (
+    <div className="cl-rootBox cl-signIn-root"><div className="cl-cardBox"><div className="cl-card">
+      <div className="cl-header"><h1 className="cl-headerTitle">{step === "forgot" ? "ลืมรหัสผ่าน" : "ตั้งรหัสผ่านใหม่"}</h1></div>
+      <div className="cl-main">{said}
+        <form className="cl-form" onSubmit={send}>
+          {step === "forgot" ? <Field name="identifier" label="อีเมล" type="email" /> : <>
+            <Field name="password" label="รหัสผ่านใหม่" type="password" />
+            <Field name="confirmPassword" label="ยืนยันรหัสผ่านใหม่" type="password" />
+          </>}
+          <button className="cl-formButtonPrimary">{step === "forgot" ? "ส่งรหัสไปที่อีเมล" : "บันทึกรหัสผ่านใหม่"}</button>
+        </form>
+        <a className="cl-backLink" href="#">กลับ</a>
+      </div></div></div></div>
+  );
   if (step !== "start") return (
     <div className={"cl-rootBox " + box + "-root"}><div className="cl-cardBox"><div className="cl-card">
       <div className="cl-header"><h1 className="cl-headerTitle">{step === "code" ? "ดูรหัสในอีเมล" : "ใช้วิธีอื่น"}</h1><p className="cl-headerSubtitle">ใส่รหัสที่ส่งไปที่อีเมลนี้</p>
@@ -183,6 +197,8 @@ const STATES: [string, Mode, Clerk, boolean?][] = [
   ["register-mail", "register", {}, true],
   ["login-error", "login", { alert: "ยังไม่ได้เชื่อมกับ Google ลองอีกครั้ง หรือใช้อีเมลก็ได้", error: "อีเมลยังไม่ถูก ลองดูตัวสะกดอีกครั้ง" }],
   ["code", "register", { step: "code" }],
+  ["forgot", "login", { step: "forgot" }],
+  ["reset", "login", { step: "reset" }],
   ["other-ways", "login", { step: "other" }],
 ];
 /** The eye stands in the password field and takes the end of it. The field is as high as the one above it. */

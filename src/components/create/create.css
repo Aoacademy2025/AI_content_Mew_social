@@ -20,17 +20,17 @@
 .cr-grant p { margin: 0; padding: 4px 0; text-wrap: balance; }
 
 .cr-stage {
-  --W: 100cqw; --H: calc(100cqh + var(--lift) - (100vh - 100svh)); --low: 600px;
-  --u: min(var(--W) / 1440, max(var(--H), 600px) / 900);
+  --W: 100cqw; --H: calc(100cqh + var(--lift) - (100vh - 100svh)); --low: 730px;
+  --u: min(var(--W) / 1440, max(var(--H), 730px) / 900);
   --dot: calc(14 * var(--u)); --gb: 1.3; --gy: 22%;
-  --k1: .98; --k2: 1.06; --g2: .48; --wx: 1.71em; --wy: -.17em; --ww: 2.98em; --gap: 3.13em;
+  --k1: .98; --k2: 1; --g2: 0; --wx: 1.71em; --wy: -.17em; --ww: 2.98em; --gap: 3.13em;
   position: relative; width: 100%; height: max(var(--H), var(--low)); margin-top: calc(-1 * var(--lift)); overflow: clip;
 }
-/* e = what a wide screen has over 1440u. The panel and the row take it, so the button stays under the figure */
-.cr-box { --e: calc(min(var(--W), 1560 * var(--u)) - 1440 * var(--u)); position: absolute; inset: 0 max(0px, (var(--W) - 1560 * var(--u)) / 2); }
+.cr-stage { --x: calc(114 * var(--u)); --work: calc(720 * var(--u)); }
+.cr-box { position: absolute; inset: 0 max(0px, (var(--W) - 1440 * var(--u)) / 2); }
 
 /* The ground: the chosen clip itself, printed live in deeper red dots on red. Never black */
-.cr-prn { position: absolute; inset: 0; overflow: hidden; mix-blend-mode: multiply; isolation: isolate; pointer-events: none; }
+.cr-prn { opacity: .46; position: absolute; inset: 0; overflow: hidden; mix-blend-mode: multiply; isolation: isolate; pointer-events: none; }
 .cr-prn::after { content: ""; position: absolute; inset: 0; background: rgb(212, 176, 132); mix-blend-mode: lighten; }
 .cr-press { position: absolute; inset: 0; overflow: hidden; background: #fff; filter: contrast(13); isolation: isolate; }
 .cr-press .im { position: absolute; inset: 0; overflow: hidden; background: #fff; }
@@ -40,48 +40,48 @@
 .cr-press .im { -webkit-mask-image: radial-gradient(circle farthest-side at var(--ox, 70%) var(--oy, 50%), #000 calc(var(--cr-r) - 46%), #0000 var(--cr-r)); mask-image: radial-gradient(circle farthest-side at var(--ox, 70%) var(--oy, 50%), #000 calc(var(--cr-r) - 46%), #0000 var(--cr-r)); }
 .cr-press .ring { position: absolute; inset: 0; background: radial-gradient(circle farthest-side at var(--ox, 70%) var(--oy, 50%), #0000 calc(var(--cr-r) - 52%), #0009 calc(var(--cr-r) - 30%), #0000 calc(var(--cr-r) - 8%)); }
 @keyframes cr-reach { from { --cr-r: 0%; } to { --cr-r: 190%; } }
-.cr-press .calm { position: absolute; inset: 0; background: linear-gradient(#fff calc(50 * var(--u)), #fff0 calc(118 * var(--u))), linear-gradient(90deg, #fff9, #fff5 46%, #fff0 62%), linear-gradient(#fff0 calc(322 * var(--u)), #fffd calc(350 * var(--u)), #fff9 calc(560 * var(--u)), #fff0 calc(650 * var(--u))); }
+.cr-press .calm { position: absolute; inset: 0; background: linear-gradient(#fff 4%, transparent 28%), radial-gradient(ellipse at 32% 42%, #fffd, transparent 66%); }
 .cr-press .scr { position: absolute; inset: -60%; opacity: .5; transform: rotate(18deg); background: #fff radial-gradient(circle closest-side, #000, #777 60%, #fff) 50% 50% / var(--dot) var(--dot); }
 
 /* The headline. One word of it is drawn, not typed: it stands in the gap the letters leave, and turns with them.
    Everything is cut from paper: it grows and bounces, it never fades */
-.cr .cr-head, .cr-word { position: absolute; z-index: 9; margin: 0; left: calc(40 * var(--u)); top: calc(92 * var(--u)); font-size: calc(105 * var(--u)); }
+.cr .cr-head, .cr-word { --tilt: -1.65deg; position: absolute; z-index: 9; margin: 0; left: var(--x); top: calc(143 * var(--u)); font-size: calc(55 * var(--u)); height: 1.2em; transform: rotate(var(--tilt)); }
+.cr .cr-head .ly { display: flex; align-items: baseline; gap: .44em; }
 .cr-head i { animation: cr-popup .42s cubic-bezier(.2, 1.5, .45, 1) calc(var(--i) * 26ms + .1s) both; }
 @keyframes cr-popup { from { transform: translateY(.45em) scale(0) rotate(-9deg); } }
 .cr-head .rw:nth-child(1) { --k: var(--k1); }
 .cr-head .rw:nth-child(2) { --k: var(--k2); margin-top: calc(var(--g2) * 1em / var(--k2)); }
 .cr-head .rw:nth-child(1) i:nth-child(4) { margin-left: var(--gap); }
-.cr-word { width: 0; height: calc(1.2em * (var(--k1) + var(--k2)) + 1em * var(--g2)); transform: rotate(-3deg); transform-origin: 0 50%; pointer-events: none; }
+.cr-word { width: 0; transform-origin: 0 50%; pointer-events: none; }
 .cr-word svg { position: absolute; left: var(--wx); top: var(--wy); width: var(--ww); max-width: none; height: auto; overflow: visible; }
 .cr-word g, .cr-word svg > path { transform-box: fill-box; transform-origin: 50% 90%; animation: cr-popup .46s cubic-bezier(.2, 1.5, .4, 1) calc(var(--i, 0) * 70ms + .2s) both; }
 /* the ink around the whole word lands with the swoosh, not before it: no black shape without letters */
 .cr-word svg > path { --i: 3; }
 
 /* 1 2 3: what to do first, then, last. The same ink disc on all three */
-.cr-no { flex: none; display: inline-grid; place-items: center; width: 1.62em; height: 1.62em; border-radius: 50%; background: var(--pk-ink); color: var(--pk-paper); font: normal 800 max(16px, 17 * var(--u))/1 var(--font-pk-cut), sans-serif; }
+.cr-no { flex: none; display: inline-grid; place-items: center; width: 1.6em; height: 1.6em; border-radius: 50%; background: var(--pk-ink); color: var(--pk-paper); font: normal 800 16px/1 var(--font-pk-cut), sans-serif; }
 .cr-stage:is([data-state=quota], [data-state=ended]) .cr-no { display: none; }
 .cr .nar { display: none; }
 
-.cr-step { position: absolute; z-index: 10; left: calc(40 * var(--u)); top: calc(395 * var(--u)); margin: 0; font-size: max(16px, 16 * var(--u)); font-weight: 600; line-height: 1.4; white-space: nowrap; }
-.cr-step b { display: inline-flex; align-items: center; margin-right: .5em; padding: .1em .6em .15em; background: var(--pk-ink); color: var(--pk-paper); font-weight: 700; clip-path: polygon(0 8%, 100% 0, 98% 100%, 2% 94%); }
-.cr-step b .cr-no { width: 1.36em; height: 1.36em; margin: 0 .45em 0 -.15em; background: var(--pk-paper); color: var(--pk-ink); }
+.cr-step { position: absolute; z-index: 10; left: var(--x); top: calc(241 * var(--u)); display: flex; align-items: center; gap: 10px; margin: 0; font-size: max(16px, 16 * var(--u)); font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.cr-step b { display: inline-flex; align-items: center; margin-right: .5em; padding: .27em .8em .33em .55em; background: var(--pk-ink); color: var(--pk-paper); font-size: max(16px, 18 * var(--u)); font-weight: 700; clip-path: polygon(0 4%, 100% 0, 98% 96%, 1% 100%); }
+.cr-step b .cr-no { margin-right: .45em; background: var(--pk-paper); color: var(--pk-ink); }
 
-/* Six prints pinned up, each a little over the last */
-.cr-wall { position: absolute; z-index: 10; left: calc(44 * var(--u)); top: calc(446 * var(--u)); display: flex; }
-.cr-pick { position: relative; flex: none; width: calc(112 * var(--u)); aspect-ratio: 5/8; transform: rotate(-1.4deg); transform-origin: 50% 100%; transition: transform .28s cubic-bezier(.2, 1.7, .4, 1); cursor: pointer; }
-.cr-pick + .cr-pick { margin-left: calc(-12.6 * var(--u) + var(--e) / 5); }
+/* Six sample prints */
+.cr-wall { position: absolute; z-index: 10; left: calc(var(--x) + 5 * var(--u)); top: calc(315 * var(--u)); display: flex; width: calc(var(--work) - 10 * var(--u)); justify-content: space-between; }
+.cr-pick { position: relative; flex: none; width: calc(98 * var(--u)); aspect-ratio: 9/16; transform: rotate(-1deg); transform-origin: 50% 100%; transition: transform .28s cubic-bezier(.2, 1.7, .4, 1); cursor: pointer; }
 .cr-pick .v { position: absolute; inset: 0; background: var(--pk-ink); outline: calc(4 * var(--u)) solid var(--pk-paper); }
 .cr-pick .im, .cr-sheet .im { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; }
 .cr-pick .pl { position: absolute; inset: calc(-4 * var(--u)); background: var(--pk-ink); transform: translate(calc(-4 * var(--u)), calc(6 * var(--u))); }
-.cr-pick .n { position: absolute; left: 50%; bottom: calc(-13 * var(--u)); transform: translateX(-50%); padding: .12em .42em .16em; background: var(--pk-paper); font-size: max(16px, 16 * var(--u)); font-weight: 600; line-height: 1.4; white-space: nowrap; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
+.cr-pick .n { position: absolute; left: 50%; bottom: -9px; text-align: center; min-width: 80%; font-weight: 700; transform: translateX(-50%); padding: .12em .42em .16em; background: var(--pk-paper); font-size: max(16px, 16 * var(--u)); line-height: 1.4; white-space: nowrap; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
 .cr-pick .n .f { display: none; }
 .cr-pick .lk { position: absolute; z-index: 2; left: 50%; top: calc(-12 * var(--u)); transform: translateX(-50%) rotate(-1.4deg); padding: .1em .5em .14em; background: var(--pk-ink); color: var(--pk-paper); font-size: 16px; font-weight: 700; line-height: 1.4; white-space: nowrap; clip-path: polygon(0 6%, 99% 0, 100% 94%, 2% 100%); }
-.cr .ok { position: absolute; z-index: 3; right: calc(-13 * var(--u)); top: calc(-15 * var(--u)); width: calc(42 * var(--u)); height: calc(42 * var(--u)); display: none; }
+.cr .ok { position: absolute; z-index: 3; right: -12px; top: -12px; width: 34px; height: 34px; display: none; }
 .cr .ok .ed { fill: var(--pk-ink); }
 .cr .ok .ti { fill: var(--pk-action); }
-.cr-pick:hover { transform: rotate(-1.4deg) translateY(-5px); }
-.cr-pick[data-chosen] { z-index: 4; transform: rotate(-1.4deg) translateY(calc(-9 * var(--u))); }
-.cr-pick[data-chosen] .pl { background: var(--pk-action); transform: translate(calc(-4 * var(--u)), calc(11 * var(--u))); }
+.cr-pick:is(:hover, :focus-visible) { transform: translateY(-4px) rotate(-1deg); }
+.cr-pick[data-chosen] { z-index: 4; transform: translateY(calc(-6 * var(--u))) rotate(-1deg); }
+.cr-pick[data-chosen] .v { outline: calc(5 * var(--u)) solid var(--pk-action); }
 .cr-pick[data-chosen] .n { background: var(--pk-ink); color: var(--pk-paper); }
 .cr-pick[data-chosen] .ok { display: block; animation: cr-stamp .34s cubic-bezier(.2, 1.6, .4, 1) both; }
 .cr-pick[data-chosen] .lk { left: 0; transform: rotate(-1.4deg); }
@@ -92,7 +92,7 @@
 .cr-sheet .cr-words > span { font-family: var(--font-pk-title), sans-serif; font-size: calc(40 * var(--u)); }
 
 /* The chosen clip, large, with its own words */
-.cr-pile { position: absolute; z-index: 5; right: calc(34 * var(--u)); top: calc(86 * var(--u)); width: calc(428 * var(--u)); aspect-ratio: 9/16; translate: calc(var(--mx, 0) * -5px) calc(var(--my, 0) * -4px); }
+.cr-pile { position: absolute; z-index: 5; right: calc(151 * var(--u)); top: calc(161 * var(--u)); width: calc(362 * var(--u)); aspect-ratio: 9/16; translate: calc(var(--mx, 0) * -5px) calc(var(--my, 0) * -4px); }
 .cr-sheet { position: absolute; inset: 0; background: var(--pk-ink); outline: calc(10 * var(--u)) solid var(--pk-paper); transition: transform .5s cubic-bezier(.3, 1.3, .5, 1); }
 /* a clip that waits behind shows its clean picture: no half captions at the edges */
 .cr-sheet .cl { transition: opacity 0s .16s; }
@@ -103,10 +103,10 @@
 @keyframes cr-paste { from { transform: translate(30%, 20%) rotate(22deg) scale(0); } }
 
 /* The brand: a small paper label stuck on the edge of the big clip, once the clip has landed */
-.cr-brand { position: absolute; z-index: 6; right: calc(100% - 132 * var(--u)); top: calc(34 * var(--u)); display: flex; align-items: center; gap: .5em; min-height: 44px; padding: .3em .85em .36em .5em; isolation: isolate; font-size: max(16px, 18 * var(--u)); font-weight: 700; line-height: 1.4; white-space: nowrap; transform: rotate(-2.2deg); transition: transform .22s cubic-bezier(.2, 1.7, .4, 1); }
+.cr-brand { position: absolute; z-index: 6; right: calc(-50 * var(--u)); top: calc(-28 * var(--u)); display: flex; align-items: center; gap: .5em; min-height: 44px; padding: .3em .85em .36em .5em; isolation: isolate; font-size: max(16px, 16 * var(--u)); font-weight: 700; line-height: 1.4; white-space: nowrap; transform: rotate(-2.2deg); transition: transform .22s cubic-bezier(.2, 1.7, .4, 1); }
 .cr-brand::before, .cr-brand::after { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--pk-paper); clip-path: polygon(0 5%, 99.2% 0, 100% 95%, 1.2% 100%); }
 .cr-brand::after { z-index: -2; background: var(--pk-ink); transform: translate(-5px, 6px); }
-.cr-brand .lo { flex: none; display: grid; place-items: center; width: 1.9em; height: 1.9em; border: 2.5px dashed var(--pk-ink); border-radius: 50%; }
+.cr-brand .lo { flex: none; display: grid; place-items: center; width: 1.6em; height: 1.6em; border: 2.5px dashed var(--pk-ink); border-radius: 50%; }
 .cr-brand .lo .pk-ic { width: 1.05em; height: 1.05em; }
 .cr-brand .lo img { width: 100%; height: 100%; object-fit: contain; }
 .cr-brand.has .lo { border: 0; border-radius: 0; }
@@ -116,34 +116,68 @@
 .cr-stage.first .cr-brand { animation: cr-pin .38s cubic-bezier(.2, 1.5, .4, 1) 1.5s both; }
 @keyframes cr-pin { from { scale: 1.9; opacity: 0; } }
 
-/* One drawn thing jumps out of the clip and lands on the button. The ship and the hand with the kettle come from behind it */
-.cr .cr-thing { position: absolute; z-index: 7; right: calc(var(--ax) * var(--u)); bottom: calc(var(--ay) * var(--u) + 100% - 900 * var(--u)); width: calc(var(--aw) * var(--u)); translate: calc(var(--mx, 0) * -14px) calc(var(--my, 0) * -6px); }
-.cr-stage.first .cr-thing:not(.heap) { --t: .5s; }
-.cr .cr-thing.kettle { --aw: 382; --ax: 309; --ay: 370; z-index: 4; translate: calc(var(--mx, 0) * -6px) 0; }
-.cr .cr-thing.ship { --aw: 380; --ax: 336; --ay: 228; z-index: 4; }
-.cr .cr-thing.sail { --aw: 314; --ax: 436; --ay: 226; }
-.cr .cr-thing.cup { --aw: 318; --ax: 416; --ay: 228; }
-.cr .cr-thing.jar { --aw: 296; --ax: 424; --ay: 240; }
-.cr .cr-thing.heap { --aw: 190; --ax: 556; --ay: 222; }
-.cr .cr-thing.box8 { --aw: 340; --ax: 424; --ay: 203; z-index: 16; translate: none; }
-.cr .cr-thing.pour { z-index: 16; right: calc(570 * var(--u)); top: calc(498 * var(--u)); bottom: auto; width: calc(240 * var(--u)); height: calc(210 * var(--u)); translate: calc(var(--mx, 0) * -6px) 0; }
-.cr-stage.first .cr-thing.pour { --d: 1s; }
 
-/* Writing is calm: plain paper, plain letters */
-.cr .cr-slab { position: absolute; z-index: 14; left: calc(40 * var(--u)); top: calc(656 * var(--u)); width: calc(610 * var(--u) + var(--e)); height: calc(218 * var(--u)); padding: calc(8 * var(--u)) calc(22 * var(--u)) calc(6 * var(--u)) calc(24 * var(--u)); display: flex; flex-direction: column; --cp: polygon(0 1.6%, 99.2% 0, 100% 98.4%, .7% 100%); }
-.cr .cr-slab::after { transform: translate(calc(-9 * var(--u)), calc(12 * var(--u))); }
+/* Ink is local to the moving paper. Only the selected print gets a pass. */
+.cr-rim { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .cr-rim, .cr-thing .pk-unbox {
+    display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .cr-rim { --cue: 205ms; stroke-width: 1.9; }
+  .cr-stage.first .cr-rim { --cue: 910ms; }
+  .cr-rim path { animation: cr-lap 1050ms cubic-bezier(.25,.55,.28,1) calc(var(--cue) + var(--lag)) both; }
+  .cr-rim .mint { stroke: var(--pk-action); --lag: 0ms; stroke-dasharray: 24 76; }
+  .cr-rim .ink { stroke: var(--pk-ink); --lag: 112ms; stroke-dasharray: 6 94; }
+  .cr-rim .red { stroke: var(--pk-red); --lag: 149ms; stroke-dasharray: 4 96; }
+  @keyframes cr-lap {
+    from { stroke-dashoffset: 24; opacity: 0; }
+    10%, 75% { opacity: 1; }
+    to { stroke-dashoffset: -92; opacity: 0; }
+  }
+  .cr-thing .pk-unbox { --cue: 420ms; }
+  .cr-stage.first .pk-unbox { --cue: 845ms; }
+  .cr-thing .pk-unbox path { stroke-dasharray: 1 1; animation: cr-pen 670ms cubic-bezier(.4,0,.25,1) calc(var(--cue) + var(--lag)) both; }
+  @keyframes cr-pen {
+    from { stroke-dashoffset: 1; opacity: 0; }
+    9%, 74% { opacity: 1; }
+    38%, 54% { stroke-dashoffset: 0; }
+    to { stroke-dashoffset: -1; opacity: 0; }
+  }
+}
+
+/* One drawing sits at the edge of the preview, clear of the writing surface. */
+.cr .cr-thing { --aw: 174; --ax: 44; --ay: 48; position: absolute; z-index: 8; right: calc(var(--ax) * var(--u)); top: calc((900 - var(--ay)) * var(--u)); width: calc(var(--aw) * var(--u)); transform: translateY(-100%); }
+.cr-stage.first .cr-thing:not(.heap) { --t: .5s; }
+.cr .cr-thing.heap { --aw: 118; --ax: 185; --ay: 43; }
+.cr .cr-thing.kettle { --aw: 212; --ax: 38; --ay: 133; scale: -1 1; z-index: 4; }
+.cr .cr-thing.ship { --aw: 245; --ax: 38; z-index: 4; }
+.cr .cr-thing.pour { --aw: 132; --ax: 9; top: calc(743 * var(--u)); height: calc(115 * var(--u)); transform: none; scale: -1 1; }
+.cr-stage.first .cr-thing.pour { --d: 1s; }
+@media (min-width: 761px) { .cr-thing .pk-unbox { transform: translateX(8%) scaleX(-1); } }
+
+/* The script, cost and action share a single sheet of paper. */
+.cr .cr-slab {
+  position: absolute; z-index: 14; left: var(--x); top: calc(535 * var(--u)); width: var(--work);
+  min-height: max(276px, 305 * var(--u)); padding: calc(13 * var(--u)) calc(28 * var(--u)) calc(29 * var(--u));
+  display: flex; flex-direction: column; --cp: polygon(0 .7%, 99.75% 0, 100% 99%, .3% 100%);
+}
+.cr .cr-slab::after { transform: translate(-7px, 9px); }
 .cr .cr-slab:has(textarea:focus)::after, .cr-stage[data-pressed] .cr-slab::after { background: var(--pk-action); }
-.cr-row { flex: none; display: flex; align-items: center; min-height: 44px; gap: calc(6 * var(--u)); }
+.cr-row { flex: none; display: flex; align-items: center; min-height: 44px; }
 .cr-row label, .cr-row p { margin: 0 auto 0 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: max(16px, 16 * var(--u)); line-height: 44px; font-weight: 700; white-space: nowrap; }
+.cr-row label { display: flex; align-items: center; font-size: max(16px, 18 * var(--u)); }
 .cr-row label .cr-no { margin-right: .45em; vertical-align: middle; }
-.cr-act { flex: none; display: flex; align-items: center; gap: .5em; min-height: 44px; padding: 0 calc(10 * var(--u)); font-weight: 600; font-size: max(16px, 16 * var(--u)); white-space: nowrap; cursor: pointer; }
-.cr-act:last-child { margin-right: calc(-8 * var(--u)); }
+.cr-act { flex: none; display: flex; align-items: center; gap: .5em; min-height: 44px; padding: 0 calc(15 * var(--u)); font-weight: 600; font-size: max(16px, 16 * var(--u)); white-space: nowrap; cursor: pointer; }
+.cr-act:last-child { margin-right: calc(-15 * var(--u)); }
+.cr-act + .cr-act { position: relative; }
+.cr-act + .cr-act::before { content: ""; position: absolute; left: 0; width: 1px; height: 18px; background: #0b0b0b44; }
 .cr-act:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
 .cr-act .ch { width: .9em; height: .9em; }
 .cr-act:disabled { cursor: default; }
 .cr-stage[data-state="loading"] .cr-act:disabled, .cr-stage[data-state="failed"] .cr-act:disabled { opacity: .45; text-decoration: none; }
-.cr-write { --pad: calc(6 * var(--u)); position: relative; flex: 1; min-height: 0; border: solid var(--pk-ink); border-width: 3px 0; }
-.cr .cr-write textarea { display: block; width: 100%; height: 100%; margin: 0; padding: var(--pad) 0 0; resize: none; outline: 0; box-shadow: none; border: 0; border-radius: 0; background: none; color: inherit; font-size: max(16px, 18 * var(--u)); line-height: 1.54; font-weight: 500; }
+.cr-write { --pad: calc(8 * var(--u)); position: relative; flex: 1 0 auto; min-height: calc(3.1em + var(--pad) + 3px); font-size: max(16px, 18 * var(--u)); border: solid #0b0b0b77; border-width: 1.5px 0; }
+.cr .cr-write textarea { position: absolute; inset: 0; display: block; width: 100%; height: 100%; margin: 0; padding: var(--pad) 0 0; resize: none; outline: 0; box-shadow: none; border: 0; border-radius: 0; background: none; color: inherit; font-size: max(16px, 18 * var(--u)); line-height: 1.52; font-weight: 500; }
 /* whole lines only: no line of the script is cut in half at the lower edge. The bar at the side says that there is more */
 @supports (height: round(down, 100px, 1lh)) { .cr .cr-write textarea { height: calc(round(down, 100% - var(--pad), 1lh) + var(--pad)); } }
 .cr-write textarea::-webkit-scrollbar { width: 6px; }
@@ -156,19 +190,16 @@
 .cr-hear { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-left: calc(-6 * var(--u)); cursor: pointer; }
 .cr-hear .pk-ic { width: 26px; height: 26px; }
 
-/* The button, the only big piece of the second colour, and what the clip costs */
-.cr-launch { position: absolute; left: calc(674 * var(--u) + var(--e)); top: calc(664 * var(--u)); height: calc(224 * var(--u)); display: flex; flex-direction: column; align-items: flex-start; }
-/* a third line under it takes its room from the button */
-.cr-go { position: relative; z-index: 15; flex: 0 1 calc(124 * var(--u)); min-height: calc(100 * var(--u)); width: calc(333 * var(--u)); }
-.cr .cr-go .pk-go { display: flex; width: 100%; height: 100%; min-height: 0; padding: calc(12 * var(--u)) 0 0 calc(18 * var(--u)); font-size: calc(47 * var(--u)); }
-.cr .cr-cost { z-index: 15; flex: none; max-width: max(290px, 304 * var(--u)); margin: calc(27 * var(--u)) 0 0; padding: .25em .8em .3em; font-size: max(16px, 16 * var(--u)); line-height: 1.5; font-weight: 600; --cp: polygon(0 5%, 99% 0, 100% 95%, 1% 100%); }
-.cr-cost b { display: block; font-weight: 700; }
-.cr-cost span { display: block; text-wrap: balance; }
-.cr-no.last { position: absolute; z-index: 17; pointer-events: none; left: -.5em; top: -.55em; width: 2em; height: 2em; font-size: max(17px, 21 * var(--u)); outline: 3px solid var(--pk-paper); }
+
+.cr-launch { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 49%; align-items: center; margin-top: calc(8 * var(--u)); }
+.cr-go { grid-area: 1 / 2; height: max(52px, 72 * var(--u)); }
+.cr .cr-go .pk-go { display: flex; width: 100%; height: 100%; min-height: 0; padding: 0 0 0 calc(22 * var(--u)); font-size: max(20px, 36 * var(--u)); }
+.cr .cr-cost { grid-area: 1 / 1; margin: 0; padding-right: 12px; font-size: max(16px, 16 * var(--u)); line-height: 1.5; font-weight: 600; text-wrap: balance; }
+.cr-cost b { display: block; font-size: max(16px, 18 * var(--u)); font-weight: 700; }
+.cr-no.last { grid-area: 1 / 2; justify-self: start; margin-left: calc(22 * var(--u)); z-index: 1; pointer-events: none; }
 .cr-stage:not([data-press=create], [data-press=write]):not([data-pressed]) .cr-no.last { display: none; }
 @media (min-width: 761px) {
-  /* a turquoise thing stands on a turquoise button: the ink line keeps them two things */
-  .cr-go .fc { stroke: var(--pk-ink); stroke-width: max(3px, 4 * var(--u)); stroke-linejoin: round; vector-effect: non-scaling-stroke; paint-order: stroke; }
+  .cr-go .fc { stroke: var(--pk-ink); stroke-width: 2px; stroke-linejoin: round; vector-effect: non-scaling-stroke; paint-order: stroke; }
 }
 /* pressed: the page holds still, only the button speaks */
 .cr-stage[data-pressed] { cursor: progress; }
@@ -183,204 +214,175 @@
 .cr-bars i:nth-child(2) { width: 78%; }
 .cr-bars i:nth-child(3) { width: 54%; }
 
-/* ── Computers that are not wide or not high ─────────────────────────────── */
+
+/* Leave room for the bar and the Thai labels even when the preview scales down. */
 @media (min-width: 761px) and (max-width: 1180px) {
   .cr-slab .wide { display: none; }
   .cr-slab .nar { display: inline; }
-  .cr-act + .cr-act { margin-left: 10px; }
-  /* smaller prints: names and tags get narrower, and two tags keep out of each other's way */
   .cr-pick .n, .cr-pick .lk { padding-inline: .2em; }
   .cr-pick .lk { left: -2px; transform: none; }
   .cr-pick:not([data-chosen]):has(.lk):not(:last-child) { z-index: 1; }
   .cr-pick:last-child .lk { left: auto; right: -2px; }
 }
-@media (min-width: 761px) and (max-width: 1060px) {
-  .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
-  .cr-act + .cr-act { margin-left: 0; }
-}
-@media (min-width: 761px) and (max-width: 900px) {
-  .cr .cr-slab { padding-inline: 10px 8px; }
-  .cr-row { gap: 0; }
-  .cr-act { padding: 0 4px; gap: 3px; }
+@media (min-width: 761px) and (max-width: 960px) {
+  .cr-box { top: 30px; }
+  .cr-wall { top: calc(336 * var(--u)); }
+  .cr-step > .wide, .cr-brand .wide, .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
+  .cr-brand .nar { display: inline; }
+  .cr-brand { right: -30px; top: -36px; }
+  .cr .cr-slab { top: calc(564 * var(--u)); padding: 6px 14px 18px; }
+  .cr-act { padding-inline: 5px; }
+  .cr-act:last-child { margin-right: -5px; }
+  .cr .cr-go .pk-go { font-size: 20px; }
+  .cr-no.last { margin-left: 9px; }
+  .cr .ok { width: 28px; height: 28px; right: -6px; }
 }
 @media (min-width: 761px) {
-  @container create (max-aspect-ratio: 3/2) {
-    /* the bar does not get lower than 56px: the page starts under it */
-    .cr-box { top: calc(var(--bar) - 64 * var(--u)); }
-    .cr .cr-slab { height: calc(218 * var(--u) + min(40px, max(var(--H), 600px) - 900 * var(--u))); }
+  @container create (max-height: 730px) {
+    .cr-stage { --u: min(var(--W) / 1440, max(var(--H), 600px) / 900); --low: 600px; }
+    .cr .cr-head, .cr-word { top: max(82px, 115 * var(--u)); }
+    .cr-step { top: calc(205 * var(--u)); }
+    .cr-wall { top: calc(280 * var(--u)); }
+    .cr .cr-slab { top: calc(488 * var(--u)); padding: 6px 14px 16px; min-height: 250px; }
+    .cr-go { height: 52px; }
+    .cr-slab .wide { display: none; }
+    .cr-slab .nar { display: inline; }
   }
-  /* a low computer screen: letters may not shrink under 16, so the headline and the row give 66u to the script */
-  @container create (max-height: 820px) {
-    .cr .cr-head, .cr-word { font-size: calc(84 * var(--u)); }
-    .cr-step { top: calc(329 * var(--u)); }
-    .cr-wall { top: calc(382 * var(--u)); }
-    .cr .cr-slab { top: calc(590 * var(--u)); height: calc(284 * var(--u)); }
-  }
-  /* no room for a third line: it lies further over the clip instead */
-  @container create (max-height: 700px) { .cr .cr-cost { max-width: 380px; } }
-  /* a low window: the big things get small, so the row, the script and the button stand on one screen */
   @container create (max-height: 599px) {
-    .cr-stage { --low: calc(778 * var(--u)); }
-    .cr-box { display: flex; flex-direction: column; align-items: flex-start; }
-    .cr-row { min-height: 40px; }
-    .cr-row label, .cr-row p { line-height: 40px; }
-    .cr-press .calm { background: linear-gradient(#fff calc(50 * var(--u)), #fff0 calc(118 * var(--u))), linear-gradient(90deg, #fff9, #fff5 46%, #fff0 62%); }
-    .cr .cr-head, .cr-word { top: calc(74 * var(--u)); font-size: calc(53 * var(--u)); }
-    .cr-step { top: calc(227 * var(--u)); }
-    .cr-wall { top: calc(286 * var(--u)); }
-    .cr .cr-slab { top: calc(494 * var(--u)); height: max(178px, 268 * var(--u)); }
-    .cr-pile { width: calc(350 * var(--u)); }
+    /* In landscape, park the composer beside the examples. Nothing floats over its voice and script buttons. */
+    .cr-stage { --low: 384px; --x: 22px; --work: min(38cqw, 490px); }
+    .cr-box { inset: 0 max(0px, (var(--W) - 1360px) / 2); }
+    .cr .cr-head, .cr-word { top: 90px; font-size: min(2.95cqw, 37px); }
+    .cr-step { top: 154px; }
+    .cr-wall { top: 210px; width: calc(var(--work) - 8px); }
+    .cr-pick { width: min(14%, 65px); }
+    .cr .cr-slab { left: calc(var(--x) + var(--work) + 30px); top: 91px; width: min(40cqw, 536px); min-height: 255px; }
+    .cr-pile { right: 48px; width: min(13cqw, 154px); top: 104px; }
     .cr .cr-thing { display: none; }
-    /* the button and the cost line stand where there is room for them, and stick to the lower edge where there is not */
-    .cr-box { --go: 504; }
-    .cr-box::before { content: ""; flex: none; height: calc(var(--go) * var(--u)); }
-    .cr-launch { position: sticky; z-index: 15; left: 0; top: auto; bottom: 6px; height: auto; margin-left: calc(674 * var(--u) + var(--e)); }
-    .cr .cr-cost { margin-top: calc(16 * var(--u)); }
+    .cr-step > .wide, .cr-brand .wide { display: none; }
+    .cr-brand .nar { display: inline; }
+    .cr-brand { right: -10px; }
+    .cr-pick .n { font-size: 16px; padding-inline: 3px; }
   }
-  @container create (max-height: 439px) {
-    .cr-stage { --low: calc(642 * var(--u)); }
-    .cr .cr-head, .cr-word { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    .cr-step { top: calc(84 * var(--u)); }
-    .cr-wall { top: calc(144 * var(--u)); }
-    .cr .cr-slab { top: calc(352 * var(--u)); }
-    .cr-box { --go: 362; }
-    .cr-pile { width: calc(270 * var(--u)); }
+  @container create (max-height: 599px) and (max-width: 1150px) {
+    .cr-stage { --work: 40cqw; --x: 14px; }
+    .cr .cr-slab { left: 45%; width: 53%; top: 80px; }
+    .cr-wall { gap: 16px; overflow-x: auto; padding: 8px 8px 20px; top: 194px; }
+    .cr-pick { width: 62px; }
+    .cr-pile { width: 0; top: 158px; left: calc(43% - 12px); }
+    .cr-pile > :not(.cr-brand) { display: none; }
+    .cr .cr-brand { top: -14px; right: 0; }
   }
-}
-@media (min-width: 761px) and (max-width: 1100px) {
-  @container create (max-height: 599px) { .cr-pick + .cr-pick { margin-left: calc(13 * var(--u)); } }
 }
 
-/* ── Phones ──────────────────────────────────────────────────────────────── */
+/* A tall phone shows all the examples. The selected radio is a tag on the preview. */
 @media (max-width: 760px) {
-  /* The slip is a part of the bar here, and the ground runs on under the height of the bar alone: flat red behind both */
   .pk-top:has(.pk-slip):has(~ div .cr:not([data-strip])):not(:has(~ [data-testid="past-due-banner"])) { background: var(--pk-red); }
-  /* the page also lies under the menu at the bottom edge */
   .cr { --bar: 52px; --foot: calc(60px + env(safe-area-inset-bottom)); margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
-  .cr .wide { display: none; }
-  .cr .nar { display: inline; }
-  .cr-stage { --u: 1px; --dot: 8px; --low: 640px; --k1: .92; --k2: 1; --g2: .4; --wx: 1.62em; --wy: -.06em; --ww: 2.66em; --gap: 2.94em; }
-  .cr-box { inset: 0; display: flex; flex-direction: column; }
-  .cr-press .calm { background: linear-gradient(#fff 40px, #fff0 84px), linear-gradient(#fff0 calc(100% - 380px), #fff calc(100% - 300px)); }
-  .cr .cr-head, .cr-word { left: 176px; top: 60px; font-size: calc((var(--W) - 188px) / 6.1); }
-
-  .cr-step { left: 174px; top: 148px; line-height: 1.5; }
-  .cr-step b { display: flex; width: max-content; margin: 0; padding: .02em .6em .06em; }
-  .cr-step > .nar { display: table; position: relative; margin: -1px 0 0 5px; padding: .02em .6em .08em; background: var(--pk-paper); clip-path: polygon(0 0, 99% 5%, 100% 96%, 1.5% 100%); }
-
-  .cr-pile { right: auto; left: 15px; top: 62px; width: 139px; }
+  .cr .wide, .cr-step > .nar { display: none; }
+  .cr-slab .nar, .cr-brand .nar, .cr-step b .wide { display: inline; }
+  .cr-stage {
+    --u: 1px; --dot: 8px; --work: min(var(--W) - 34px, 390px); --x: calc((var(--W) - var(--work)) / 2);
+    --col: calc((var(--work) * .535 - 26px) / 3); --shelf: calc(191px + var(--work) * .765);
+    --low: calc(var(--shelf) + 280px + var(--foot));
+  }
+  .cr-box { inset: 0; }
+  .cr .cr-head, .cr-word { top: 76px; font-size: calc(var(--work) / 13.05); }
+  .cr-step { top: 126px; }
+  .cr-step b { padding: .26em .75em .3em .5em; font-size: 16px; }
+  .cr-pile { right: auto; left: calc(var(--x) + 6px); top: 191px; width: calc(var(--work) * .395); }
   .cr-sheet { outline-width: 5px; }
   .cr-sheet[data-place="0"] { transform: rotate(-1.6deg); box-shadow: -7px 9px 0 var(--pk-ink); }
-  .cr-sheet[data-place="1"] { transform-origin: 100% 100%; transform: rotate(3.4deg) scale(.96); }
-  .cr-sheet[data-place="2"] { transform-origin: 0 100%; transform: rotate(-6deg) scale(.96); }
+  .cr-sheet[data-place="1"] { transform-origin: 100% 100%; transform: rotate(1deg) scale(.965); }
+  .cr-sheet[data-place="2"] { transform-origin: 0 100%; transform: rotate(-3.25deg) scale(.96); }
   .cr-sheet .cr-words > span { font-size: 17px; -webkit-line-clamp: 7; }
-
-  /* the row holds the other clips. the chosen one is already the large clip, so there it is only its name on the edge */
-  .cr-wallw { position: absolute; left: 163px; right: 0; top: 198px; }
-  .cr-wall { position: static; gap: 10px; padding: 10px 26px 26px 13px; overflow-x: auto; scrollbar-width: none; }
+  .cr-brand, .cr-brand.has { left: calc(var(--work) - 112px); right: auto; top: -69px; width: 106px; min-height: 44px; padding: 0; justify-content: center; gap: .4em; transform: rotate(-1deg); }
+  .cr-brand .lo { width: 22px; height: 22px; border-width: 2px; }
+  .cr-brand::after { transform: translate(-3px, 4px); }
+  .cr-wallw { position: absolute; left: calc(var(--x) + var(--work) * .46); top: 189px; width: calc(var(--work) * .54); }
+  .cr-wall { position: static; display: grid; grid-template-columns: repeat(3, var(--col)); gap: 25px 13px; width: auto; scrollbar-width: none; }
   .cr-wall::-webkit-scrollbar { display: none; }
-  .cr-pick { width: 57px; aspect-ratio: 9/16; }
-  .cr-pick + .cr-pick { margin-left: 0; }
-  .cr-pick:last-child:not([data-chosen]) { margin-left: 4px; }
+  .cr-pick { width: max(44px, var(--col)); }
+  .cr-pick:nth-child(4 of :not([data-chosen])) { grid-column: 2; }
   .cr-pick .v { outline-width: 3px; }
   .cr-pick .pl { inset: -3px; transform: translate(-3px, 5px); }
-  .cr-pick .n { bottom: -14px; }
+  .cr-pick .n { bottom: -14px; min-width: 100%; padding: .1em .2em .14em; }
   .cr-pick .lk { top: -9px; padding-inline: .14em; }
   .cr-pick .cr-words { padding: 4px 2px; }
-  .cr-pick[data-chosen] { position: absolute; left: -156px; top: 88px; z-index: 12; display: flex; align-items: center; width: max-content; height: 44px; margin: 0; aspect-ratio: auto; transform: rotate(-1.6deg); }
+  .cr-pick[data-chosen] { position: absolute; left: calc(var(--work) * -.46); top: calc(var(--work) * .7 - 32px); z-index: 12; display: flex; align-items: center; width: max-content; height: 44px; margin: 0; aspect-ratio: auto; transform: rotate(-1.6deg); }
   .cr-pick[data-chosen] :is(.v, .pl, .lk) { display: none; }
   .cr-pick[data-chosen] .n { position: static; transform: none; padding: .1em .6em .14em 2.1em; }
   .cr .ok { right: auto; left: -6px; top: 3px; width: 36px; height: 36px; }
-  /* blank paper has no name to show */
   .cr-stage:is([data-state=loading], [data-state=failed]) .cr-pick[data-chosen] { display: none; }
-
-  /* on a phone the clip has no free place: the label stands beside the words over the row, the logo above, one word under it */
-  .cr-brand, .cr-brand.has { right: auto; left: calc(var(--W) - 84px); top: 83px; width: 62px; min-height: 52px; padding: 4px 0 2px; flex-direction: column; justify-content: center; gap: 0; font-size: 16px; transform: rotate(1.6deg); }
-  .cr-brand::after { transform: translate(-3px, 4px); }
-  .cr-brand .lo { width: 25px; height: 25px; border-width: 2px; }
-  .cr-brand .nm { max-width: none; }
-  .cr .cr-thing { display: none; }
-
-  .cr .cr-slab { position: relative; left: 0; top: 0; flex: 1 1 0; width: auto; height: auto; min-height: 0; margin: 327px 8px 0 12px; padding: 2px 12px 2px 14px; }
+  .cr .cr-thing { left: calc(var(--x) + var(--work) * .395); top: calc(188px + var(--work) * .735); width: calc(var(--work) * .21); scale: -1 1; right: auto; --px: 2.4%; }
+  .cr .cr-thing.kettle { top: calc(160px + var(--work) * .735); }
+  .cr .cr-thing.pour { top: calc(150px + var(--work) * .735); width: 44px; height: 40px; left: calc(var(--x) + var(--work) * .48); }
+  .cr .cr-thing.heap, .cr .seven .cr-thing { display: none; }
+  .seven .cr-pick:nth-child(n):not([data-chosen]) { grid-column: auto; }
+  .cr .cr-slab { top: var(--shelf); bottom: calc(var(--foot) + 17px); padding: 5px 13px 8px; min-height: 0; }
   .cr .cr-slab::after { transform: translate(-6px, 8px); }
-  .cr-row { gap: 3px; }
-  .cr-act { padding: 0 4px; gap: 4px; }
+  .cr-act { padding: 0 5px; gap: 3px; }
   .cr-act:last-child { margin-right: -4px; }
-  /* With the way back to the earlier words there is room for the number of the step only */
+  .cr-row label { font-size: 16px; }
+  .cr-row label .cr-no { margin-right: 6px; }
   .cr-row:has(.cr-undo) label .nar { display: none; }
   .cr-act .pk-ic { width: 16px; height: 16px; }
   .cr-act .ch { width: 14px; height: 14px; }
-  /* the voice, then what you can do with it: an ink line stands between them, so they never read as one sentence */
-  .cr-vo, .cr-more { position: relative; padding: 0 9px 0 13px; }
-  .cr-more { padding-right: 4px; }
-  :is(.cr-vo, .cr-more)::before { content: ""; position: absolute; left: 0; top: 12px; width: 3px; height: 20px; background: var(--pk-ink); }
-  .cr-write { --pad: 1px; }
-  .cr .cr-write textarea { font-size: 16px; line-height: 1.44; }
+  .cr-vo, .cr-more { padding-inline: 10px; }
+  .cr-vo { border-left: 1px solid #0b0b0b44; }
+  .cr-hear { margin-left: -8px; }
+  .cr-hear .pk-ic { width: 22px; }
+  .cr-write { --pad: 7px; }
+  .cr .cr-write textarea { font-size: 16px; line-height: 1.5; }
   .cr .cr-use { left: 0; right: auto; bottom: 4px; padding: 0 12px; }
   .cr .cr-use::before { inset: 4px 0; }
   .cr .cr-use::after { display: none; }
-
-  .cr-launch { position: sticky; z-index: 15; left: 0; top: auto; bottom: var(--foot); flex: none; height: auto; min-height: 91px; align-items: stretch; justify-content: space-between; margin: 7px 10px calc(var(--foot) + 3px) 16px; }
-  .cr-go { flex: 1 0 46px; min-height: 0; max-height: 58px; width: auto; margin: 0 2px; }
+  .cr-launch { position: sticky; bottom: calc(var(--foot) + 8px); z-index: 1; grid-template-columns: 1fr; row-gap: 9px; margin-top: 9px; background: var(--pk-paper); box-shadow: 0 0 0 5px var(--pk-paper); }
+  .cr-go { grid-area: 1 / 1; height: 56px; }
+  .cr-no.last { grid-area: 1 / 1; margin-left: 16px; }
   .cr .cr-go .pk-go { padding: 0; font-size: 30px; }
-  .cr .cr-cost { max-width: none; margin-top: 5px; padding: 0; line-height: 23px; text-align: center; }
-  .cr .cr-cost::before, .cr .cr-cost::after { display: none; }
-  .cr-cost b, .cr-cost span { display: inline-block; }
-  .cr-no.last { left: -8px; top: -20px; width: 32px; height: 32px; font-size: 17px; }
-
-  /* the page does not fit: the button lies over what scrolls under it */
-  @container create (max-height: 639px) { .cr-launch { background: var(--pk-red); box-shadow: 0 0 0 9px var(--pk-red); } }
-
-  /* a normal phone: the big clip, then three clips, then what comes out of the big clip and two more clips */
-  @container create (min-width: 385px) and (min-height: 834px) {
-    .cr-stage { --k1: 1; --k2: 1.13; --g2: .49; --wx: 1.76em; --wy: -.08em; --ww: 3em; --gap: 3.1em; }
-    .cr-box { --g: clamp(0px, min((var(--W) - 390px) / 3, (var(--H) - 834px) / 3.5), 18px); --s: .248; --shelf: calc(491px + var(--g) * 3.5); }
-    .cr .cr-head, .cr-word { left: 14px; top: 51px; font-size: calc((var(--W) - 34px) / 7.5); }
-    .cr-step { left: 187px; top: 192px; }
-    .cr-pile { left: 13px; top: 193px; width: 160px; }
-    .cr-sheet[data-place="1"] { transform: rotate(1.4deg) scale(.97); }
-    .cr-brand, .cr-brand.has { left: calc(var(--W) - 82px); top: -3px; }
-    .cr-wallw { left: 190px; top: 252px; }
-    .cr-wall { display: grid; grid-template-columns: repeat(3, calc(54px + var(--g))); gap: 21px 12px; padding: 0; overflow: visible; }
-    .cr-pick { width: calc(54px + var(--g)); }
-    .cr-pick:nth-child(n):not([data-chosen]) { margin: 0; }
-    .cr-pick:nth-child(4 of :not([data-chosen])) { grid-column: 2; }
-    .cr-pick[data-chosen] { left: -184px; top: 189px; }
-    .cr-pick[data-chosen] .n .f { display: inline; }
-    .cr-pick[data-chosen] .n .s { display: none; }
-    .cr .cr-slab { margin-top: var(--shelf); }
-    .cr-write { --pad: 4px; }
-    .cr .cr-write textarea { line-height: 1.5; }
-    .cr-launch { min-height: 96px; margin: 12px 10px calc(var(--foot) + 4px) 16px; }
-    .cr-go { flex-basis: 50px; max-height: 62px; }
-    .cr .cr-cost { margin-top: 7px; }
-
-    /* what comes out of the clip: mirrored, small, on the top edge of the panel. every clip has its own thing for that place */
-    .cr .cr-thing { display: block; right: auto; bottom: auto; left: var(--lx); top: calc(var(--shelf) + var(--ly, 4px)); width: calc(var(--lw) + var(--g)); transform: translateY(-100%); scale: -1 1; translate: none; --px: 2.4%; --fx: 60%; }
-    .cr .cr-thing.cup { --lx: 164px; --lw: 86px; --ly: 5px; }
-    .cr .cr-thing.jar { --lx: 168px; --lw: 84px; --ly: -4px; }
-    .cr .cr-thing.box8 { --lx: 156px; --lw: 92px; --ly: 9px; }
-    .cr .cr-thing.sail { --lx: 166px; --lw: 84px; --ly: 6px; }
-    .cr .cr-thing.ship { --lx: 150px; --lw: 100px; }
-    .cr .cr-thing.kettle { left: calc(237px + var(--g) - 396px * var(--s)); top: calc(var(--shelf) - 138px * var(--s)); width: calc(382px * var(--s)); }
-    .cr .cr-thing.pour { left: calc(237px + var(--g) - 135px * var(--s)); top: calc(var(--shelf) - 168px * var(--s)); width: calc(240px * var(--s)); height: calc(210px * var(--s)); transform: none; }
-    .cr .cr-thing.heap { display: none; }
-    /* with the own last clip there are six beside the chosen one: they take the place of the thing */
-    .seven .cr-pick:nth-child(n):not([data-chosen]) { grid-column: auto; }
-    .cr .seven .cr-thing { display: none; }
+  .cr .cr-cost { grid-area: 2 / 1; padding: 0; line-height: 23px; text-align: center; }
+  .cr-cost b { display: inline; }
+  @container create (max-height: 799px) {
+    .cr-stage { --preview: clamp(96px, (var(--H) - 456px) / 2, min(142px, var(--W) - 234px)); --shelf: calc(96px + var(--preview) * 16 / 9); }
+    .cr-pile { top: 72px; width: var(--preview); }
+    .cr .cr-head, .cr-word, .cr-step { left: calc(var(--x) + var(--preview) + 24px); }
+    .cr .cr-head, .cr-word { top: 70px; font-size: calc((var(--work) - var(--preview) - 24px) / 13.05); }
+    .cr-step { top: 109px; }
+    .cr-step b { padding-inline: .45em; }
+    .cr-step b .wide, .cr-brand .nm, .cr .cr-thing { display: none; }
+    .cr-step b .nar { display: inline; }
+    .cr-brand, .cr-brand.has { top: 31px; width: 46px; left: calc(var(--work) - 52px); }
+    .cr-wallw { top: 153px; left: calc(var(--x) + var(--preview) + 17px); right: 0; width: auto; }
+    .cr-wall { display: flex; overflow-x: auto; padding: 9px 20px 23px 10px; gap: 13px; }
+    .cr-pick:not([data-chosen]) { width: max(48px, calc(var(--preview) - 56px)); }
+    .cr-pick[data-chosen] { top: calc(var(--preview) * 16 / 9 - 116px); left: calc(-17px - var(--preview)); }
+    .cr .cr-slab { padding-top: 0; bottom: calc(var(--foot) + 15px); }
+    .cr-launch { margin-top: 7px; row-gap: 7px; }
+    .cr-go { height: 53px; }
+    .cr-write { --pad: 3px; }
+    .cr .cr-write textarea { line-height: 1.44; }
   }
 }
-/* a narrow phone */
-@media (max-width: 374px) { .cr-brand, .cr-brand.has { left: calc(var(--W) - 75px); width: 56px; } }
-@media (max-width: 384px) {
+@media (max-width: 404px) {
   .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
-  .cr-row { gap: 0; }
-  .cr-vo { padding: 0 6px 0 9px; }
-  .cr-more { padding: 0 0 0 9px; }
-  .cr .cr-cost { margin-inline: -10px -4px; }
+  .cr-row label .cr-no { margin-right: 3px; }
+  .cr-vo, .cr-more { padding-inline: 6px; }
 }
+@media (max-width: 370px) {
+  .cr .cr-slab { padding-inline: 8px; }
+  .cr .cr-row .cr-act { padding-inline: 4px; }
+  .cr-row p { line-height: 1.4; white-space: normal; }
+  .cr-row label .nar { font-size: 16px; }
+  .cr-step b { padding-inline: .36em; }
+}
+@media (max-width: 345px) { .cr-row label .nar { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */
   .cr *, .cr *::before, .cr *::after { animation: none !important; transition: none !important; }
+}
+
+@media (max-width: 760px) and (max-height: 520px) {
+  .cr-launch { position: relative; bottom: auto; }
 }

@@ -14,6 +14,7 @@ import {
   CLIP_SIZES, PATIENCE_MS, contrast, firstScreen, focusOrder, land, lettering, openHarness, shoot, sidewaysScroll, targets,
   type Answerer, type OpenClip, type OpenOptions,
 } from "./clip-browser-harness.mts";
+import { inView, withoutMore, wrong } from "./clip-edit-measures.mts";
 import type { ClipSampleName } from "./fixtures/clip-session";
 
 const PC = [1440, 900] as const;
@@ -422,34 +423,6 @@ state("a tool cannot be used while the page is not ready", "puttingPicturesIn", 
 /** The words over the film are the clip's own. */
 const skip = ".cl-layers";
 const AWAY = "[data-away]";
-/** Lines behind the edge of a list or under "เสร็จแล้ว": their contrast is read where they stand free. */
-async function withoutMore<Found>(page: Page, measures: () => Promise<Found>): Promise<Found> {
-  const away = await page.addStyleTag({ content: ".ed-more { display: none !important } .ed-row[data-cut] { opacity: 1 !important; pointer-events: auto !important }" });
-  await page.evaluate(() => {
-    for (const box of document.querySelectorAll(".ed-col, .ed-sheet")) {
-      const { top, bottom } = box.getBoundingClientRect();
-      for (const part of box.querySelectorAll("[data-row], p")) {
-        const stands = part.getBoundingClientRect();
-        if (stands.top < top - 1 || stands.bottom > bottom + 1) part.setAttribute("data-away", "");
-      }
-    }
-  });
-  const found = await measures();
-  await page.evaluate(() => { for (const part of document.querySelectorAll("[data-away]")) part.removeAttribute("data-away"); });
-  await away.evaluate((style) => (style as HTMLElement).remove());
-  return found;
-}
-const wrong = (found: Record<string, string[]>) => Object.fromEntries(Object.entries(found).filter(([, problems]) => problems.length));
-/** Stands wholly inside the window, and nothing lies over its middle. */
-const inView = (page: Page, selector: string) => page.evaluate((what) => {
-  const node = document.querySelector(what);
-  if (!node) return `${what} is not there`;
-  const box = node.getBoundingClientRect();
-  if (box.top < -1 || box.bottom > window.innerHeight + 1 || !box.height) return `${what} stands from ${Math.round(box.top)} to ${Math.round(box.bottom)}`;
-  const over = window.__look.over(node);
-  return over ? `${what} is covered by ${over}` : "";
-}, selector);
-
 /** `again`: brings back what is open. Going through the page with Tab reaches the words of a line, and that closes it. */
 async function measured(page: Page, name: string, again: () => Promise<void>) {
   for (const [width, height] of CLIP_SIZES) {
@@ -462,15 +435,25 @@ async function measured(page: Page, name: string, again: () => Promise<void>) {
     if (phone) assert.equal(await inView(page, ".ed-done"), "");
     // Colours and the order of the keyboard are the same in the two sizes of a computer and in those of a phone.
     const whole = height === PC[1] || height === LOW_PHONE[1];
+    const colors = () => contrast(page, `${skip}, ${AWAY}, :disabled, :disabled + *`);
     const found = await withoutMore(page, async () => ({
       first: await firstScreen(page, !phone),
       sideways: await sidewaysScroll(page),
       targets: await targets(page, skip),
       lettering: await lettering(page, skip),
-      contrast: whole ? await contrast(page, `${skip}, ${AWAY}, :disabled, :disabled + *`) : [],
+      contrast: whole ? await colors() : [],
       focus: whole ? (await focusOrder(page, skip)).problems : [],
     }));
     assert.deepEqual(wrong(found), {}, `${name} at ${width}x${height}`);
+    // A tall panel can put the lower tools behind the download bar. Read them after scrolling.
+    if (!phone && whole) {
+      await again();
+      if (!await page.$eval(".ed-tools", (box) => box.scrollHeight > box.clientHeight)) continue;
+      await page.$eval(".ed-tool:last-of-type", (tool) => tool.scrollIntoView({ block: "center", behavior: "instant" }));
+      await land(page);
+      assert.equal(await inView(page, ".ed-tool:last-of-type"), "", `last tool in ${name}`);
+      assert.deepEqual(await withoutMore(page, colors), [], `scrolled tools in ${name}`);
+    }
   }
 }
 const reopen = (page: Page, tool: string) => async () => { if (!await page.$(".ed-panel")) await press(page, `[data-tool=${tool}]`); };

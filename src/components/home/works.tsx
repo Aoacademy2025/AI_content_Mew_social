@@ -2,7 +2,7 @@
 
 /** 2: a wall of clips that slides by, one whole clip at a time, so no title is ever cut while you read. */
 import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { Clip, GoLink, StopClips, Title } from "./parts";
+import { Clip, GoLink, HomeIcon, StopClips, Title } from "./parts";
 import { useClipsMove, useMotion, useSeen, useStopped } from "./use-home";
 
 const WORKS = ["ready", "nine", "boss", "globe", "songkran", "stamp", "fire-girl", "bowl"];
@@ -91,6 +91,9 @@ export function Works() {
       <div className="hm-bx">
         <Title text="ผลงานจากทีมเรา" rows={["ผลงานจากทีมเรา"]} phone={["ผลงาน", "จาก", { text: "ทีมเรา", k: 1.06 }]} />
         <p className="hm-who">คลิปของทีมงาน HERO <span className="hm-in-w">บางภาพทีมเตรียมเอง</span></p>
+        <button type="button" className="hm-more-work" onClick={() => { at.current.aim += 1; }}>
+          ดูชุดถัดไป<HomeIcon name="next" />
+        </button>
         <figure className="hm-dncr">
           {/* eslint-disable-next-line @next/next/no-img-element -- already the right size */}
           <img className="hm-st" src="/home/art/stage.webp" alt="" loading="lazy" />

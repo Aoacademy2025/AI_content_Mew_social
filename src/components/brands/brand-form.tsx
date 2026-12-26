@@ -8,6 +8,7 @@ import { useBrandStage } from "@/app/(dashboard)/brands/_components/BrandLiveSta
 import { useBrandWorkspace } from "@/app/(dashboard)/brands/_components/use-brand-workspace";
 import { NameSection, PictureSection } from "./form-look";
 import { ScriptSection, SoundSection, SubtitleSection } from "./form-words";
+import { LibraryStage } from "../style-community/library-stage";
 import { Print } from "./parts";
 import { StageTools } from "./stage-tools";
 
@@ -75,7 +76,7 @@ export function BrandForm({ kit, disabled }: { kit: Kit; disabled: boolean }) {
   return (
     <div className="bw-edit">
       <aside className="bw-side" aria-label="ตัวอย่างคลิปของแบรนด์นี้">
-        <Print>{stage.renderStageFrame(false, true)}</Print>
+        <LibraryStage><Print>{stage.renderStageFrame(false, true)}</Print></LibraryStage>
         <div className="bw-side-w">
           <p className="bw-cap">ตัวอย่างในคลิป</p>
           <StageTools stage={stage} />

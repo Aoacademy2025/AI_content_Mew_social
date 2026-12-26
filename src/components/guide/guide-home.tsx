@@ -49,7 +49,7 @@ export function GuideHome() {
               {part.items.map((chapter) => (
                 <li key={chapter.slug}>
                   <Link href={`${base}/${chapter.slug}`}>
-                    <i aria-hidden="true">{all.indexOf(chapter) + 1}</i>
+                    <i aria-hidden="true">{String(all.indexOf(chapter) + 1).padStart(2, "0")}</i>
                     <b>{chapter.title}</b>
                     <span>{chapter.summary}</span>
                     <KitIcon name="back" className="gd-flip" />

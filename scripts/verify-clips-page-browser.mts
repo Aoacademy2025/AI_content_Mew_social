@@ -251,7 +251,7 @@ check("a file is taken with its own name, and that is said", async () => {
   const files = await page.$$eval(".mc-it a[download]", (all) => all.map((node) => [node.getAttribute("href"), node.getAttribute("download")]));
   assert.equal(files.length, 3);
   assert.deepEqual(files[0], ["/create/chaophraya/big.mp4", `${FIRST}.mp4`]);
-  await press(page, "ดาวน์โหลด");
+  await press(page, `ดาวน์โหลด ${FIRST}`);
   assert.ok((await words(page)).includes("เริ่มดาวน์โหลดแล้ว"));
   await close();
 });

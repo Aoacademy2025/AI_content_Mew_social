@@ -5,16 +5,28 @@
  * Without `onChoose` it is a link to the page of that style.
  */
 import Link from "next/link";
-import type { CSSProperties, FocusEvent } from "react";
+import { useRef, useState } from "react";
 import { KitIcon } from "@/components/create/kit";
-import { useClipsMayPlay } from "@/components/create/use-calm";
+import { useLibraryPreview } from "../use-library-preview";
 import type { PublicStyleCommunitySummary } from "@/lib/style-community-contract";
-import { useStylePreview } from "../use-style-preview";
 import { detailHref, isLocked, Poster, StyleIcon } from "./parts";
 
-const TILT = [-.9, .8, -.6, 1, -1, .7];
+/** Only the poster is requested until this card is selected or in view. */
+export function Trailer({ src }: { src: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useLibraryPreview(ref, failed ? null : src);
+  return failed ? null : (
+    <video
+      ref={ref} data-style-preview preload="none" muted loop playsInline aria-hidden="true"
+      data-on={playing || undefined} onPlaying={() => setPlaying(true)}
+      onPause={() => setPlaying(false)} onError={() => setFailed(true)}
+    />
+  );
+}
 
-export function Sample({ item, at, chosen, saved, reasons, onChoose }: {
+export function Sample({ item, chosen, saved, reasons, onChoose }: {
   item: PublicStyleCommunitySummary;
   at: number;
   chosen?: boolean;
@@ -22,16 +34,12 @@ export function Sample({ item, at, chosen, saved, reasons, onChoose }: {
   reasons?: string[];
   onChoose?: (item: PublicStyleCommunitySummary) => void;
 }) {
-  const moves = useClipsMayPlay();
-  const { videoRef, playing, previewFailed, playPreview, hoverEvents, videoEvents } = useStylePreview(item);
   const locked = isLocked(item);
   const inside = (
     <>
       <span className="st-print">
         <Poster item={item} />
-        {item.previewVideoUrl && !previewFailed && (
-          <video ref={videoRef} {...videoEvents} data-style-preview preload="none" muted loop playsInline aria-hidden="true" data-on={playing || undefined} />
-        )}
+        {item.previewVideoUrl && !chosen && <Trailer src={item.previewVideoUrl} />}
         <span className="st-marks">
           {locked && <span className="st-mini"><StyleIcon name="lock" />Pro</span>}
           {item.resourceBadge === "uses_ai_image_credits" && <span className="st-mini">รูป AI</span>}
@@ -46,10 +54,7 @@ export function Sample({ item, at, chosen, saved, reasons, onChoose }: {
   const shared = {
     className: "st-smp",
     "data-style-slug": item.slug,
-    style: { "--r": `${TILT[at % 6]}deg` } as CSSProperties,
-    onFocus: (event: FocusEvent<HTMLElement>) => { if (moves && event.currentTarget.matches(":focus-visible")) playPreview(); },
-    onBlur: () => videoRef.current?.pause(),
-    ...hoverEvents,
+    "data-preview-card": true,
   };
   return onChoose
     ? <button type="button" aria-pressed={chosen} onClick={() => onChoose(item)} {...shared}>{inside}</button>

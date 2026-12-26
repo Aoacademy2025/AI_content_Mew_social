@@ -18,7 +18,7 @@ import { ClipPlayer } from "./clip-player";
 import { CLIP_STAGES, clipPose, type ClipPoseName, type ClipStageName } from "./clip-poses";
 import { clipDay, type ClipFile, type ClipPageProps } from "./clip-props";
 import { ClipRowsList, clock } from "./clip-rows-list";
-import { Confetti, useFirstVisit } from "./confetti";
+import { Confetti, PaperBurst, useFirstVisit } from "./confetti";
 import "./clip.css";
 
 const CREATE_HREF = "/dashboard";
@@ -145,6 +145,7 @@ function Stage({ stage, pose, dots, film, controls }: {
         <div className="cl-pic">{film ?? <div className="cl-empty" />}</div>
         {controls && <div className="cl-ctl">{controls}</div>}
       </div>
+      {dots && film && pose === "yay" && <PaperBurst phone={stage !== "wide"} />}
       <Printer pose={pose} stage={stage} />
     </div>
   );

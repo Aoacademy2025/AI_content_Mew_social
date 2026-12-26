@@ -55,7 +55,7 @@ export function useStylePreview(item: PublicStyleCommunitySummary) {
   const videoEvents = {
     onPlaying: (event: SyntheticEvent<HTMLVideoElement>) => {
       document.querySelectorAll<HTMLVideoElement>("video[data-style-preview]").forEach((video) => {
-        if (video !== event.currentTarget && !video.paused) video.pause();
+        if (video !== event.currentTarget && !video.paused && !video.closest("[data-preview-card]")) video.pause();
       });
       if (explicitPlay.current && !counted.current) {
         trackEvent("style_preview_played", {

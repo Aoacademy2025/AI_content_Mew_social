@@ -1,3 +1,4 @@
+import "./_v2/editor-motion.css";
 import { SubtitleFonts } from "@/components/subtitle-fonts";
 
 // The editor's subtitle style picker + live preview render text in all 12
