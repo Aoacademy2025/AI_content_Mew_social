@@ -26,7 +26,8 @@
 .hs-side { position: sticky; top: 0; align-self: start; padding-top: max(8px, 18 * var(--u)); }
 .hs-side h1 { font-size: max(43px, 50 * var(--u)); }
 .hs-kinds { display: flex; flex-direction: column; align-items: flex-start; margin: max(14px, 22 * var(--u)) 0 0 -14px; }
-.hs-kinds button { position: relative; isolation: isolate; min-height: 44px; padding: 0 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+/* Switch the label and its ink backing together, even with the global reduced-motion duration. */
+.hs-kinds button { position: relative; isolation: isolate; transition-property: none; min-height: 44px; padding: 0 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .hs-kinds [aria-pressed=true] { color: var(--pk-paper); font-weight: 700; }
 .hs-kinds [aria-pressed=true]::before { content: ""; position: absolute; inset: 3px 0; z-index: -1; background: var(--pk-ink); clip-path: polygon(0 5%, 99% 0, 100% 94%, 1% 100%); }
 .hs-kinds button:hover { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 5px; }
