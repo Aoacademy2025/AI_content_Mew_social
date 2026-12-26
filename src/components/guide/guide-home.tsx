@@ -28,8 +28,7 @@ export function GuideHome() {
             <span className="pk-tt gd-title" aria-hidden="true"><Lettering rows={[{ text: "คู่มือใช้งาน" }, { text: "Hero AI Creator Studio", k: .47 }]} /></span>
           </h1>
           <p className="gd-lead">
-            เปลี่ยนไอเดียเป็นคลิปสั้นแนวตั้ง 9:16 พร้อมลง TikTok / Reels / Shorts อัตโนมัติ —
-            ไม่ต้องตัดต่อเอง ไม่ต้องตั้งค่าคีย์ให้ยุ่งยาก เริ่มต้นได้ทันทีใน 3 นาที
+            ตั้งแต่สคริปต์แรก จนได้คลิปพร้อมลง
           </p>
           <GuideSearch />
         </div>
@@ -59,7 +58,7 @@ export function GuideHome() {
             </ol>
           </section>
         ))}
-        <p className="gd-fresh">คู่มือฉบับอัปเดตล่าสุด · พร้อมภาพประกอบทุกขั้นตอน</p>
+        <p className="gd-fresh">ภาพประกอบใช้ข้อมูลตัวอย่าง เมนูที่เห็นขึ้นอยู่กับหน้าตาและแพ็กเกจที่ใช้</p>
       </div>
     </main>
   );

@@ -206,13 +206,27 @@ function MotionInspectorThumbnail({
 // ── Bottom "อัปเดตวิดีโอ" bar — mounted at the PostPhase/PostPhaseMobile screen
 // level (not inside the inspector) so it stays visible while the user keeps editing
 // more windows with the inspector closed. ──────────────────────────────────────
-export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
+/** New look: what comes first while changed pictures are not in the video yet. */
+export function PicturesFirst({ count, label, busy }: { count: number; label: string | null | undefined; busy: boolean }) {
+  return (
+    <span data-pictures-first="" role="status" className="flex min-w-0 flex-col gap-0.5" style={{ fontSize: 13, lineHeight: 1.5 }}>
+      <strong style={{ color: color.text, fontWeight: 700 }}>
+        {label ?? `ขั้น 1: อัปเดตภาพที่เปลี่ยน ${count} จุดก่อน`}
+      </strong>
+      <span style={{ color: color.textSecondary }}>
+        {busy ? "เสร็จแล้วจึงส่งออกวิดีโอได้" : "กดปุ่มที่แถบล่าง แล้วจึงส่งออกวิดีโอ"}
+      </span>
+    </span>
+  );
+}
+
+export function WindowEditsBottomBar({ ed, newLook }: { ed: PostPhaseEditor; newLook?: boolean }) {
   if (ed.pendingBrollEditCount === 0) return null;
   const busy = !!ed.applyingWindows && ed.applyingWindows.phase !== "disconnected";
   const pending = !!ed.applyingWindows;
   return (
     <div
-      className="flex shrink-0 items-center justify-end gap-3 px-4 py-2"
+      className={`flex shrink-0 items-center justify-end gap-3 px-4 py-2 ${newLook ? "flex-wrap gap-y-1 sm:flex-nowrap" : ""}`}
       style={{
         position: "sticky",
         bottom: "0",
@@ -223,6 +237,12 @@ export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
         paddingBottom: "calc(8px + env(safe-area-inset-bottom))",
       }}
     >
+      {newLook && (
+        <span data-pictures-first="" className="w-full sm:hidden" style={{ fontSize: 13, color: color.text }}>
+          <strong>{ed.applyingWindowsLabel ?? `ขั้น 1 อัปเดตภาพ ${ed.pendingBrollEditCount} จุด`}</strong>
+          <span className="whitespace-nowrap"> → ขั้น 2 ส่งออกวิดีโอ</span>
+        </span>
+      )}
       <span className="mr-auto hidden sm:flex sm:flex-col" style={{ lineHeight: 1.35 }}>
         <span style={{ fontSize: 11.5, color: color.warning }}>
           {Array.from(ed.windowEdits.values()).some((edit) => edit.src && edit.enabled !== false)
@@ -230,7 +250,9 @@ export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
             : "ตัวอย่างยังเป็นวิดีโอเดิม"}
         </span>
         <span style={{ fontSize: 10.5, color: color.textFaint }}>
-          แก้ B-roll ไว้ {ed.pendingBrollEditCount} จุด · กดอัปเดตครั้งเดียวเพื่อเรนเดอร์ทั้งคลิป
+          {newLook
+            ? "ขั้น 1: อัปเดตภาพเข้าวิดีโอ ฟรี ไม่ใช้นาทีเพิ่ม · ขั้น 2: ส่งออกวิดีโอ"
+            : <>แก้ B-roll ไว้ {ed.pendingBrollEditCount} จุด · กดอัปเดตครั้งเดียวเพื่อเรนเดอร์ทั้งคลิป</>}
         </span>
       </span>
       <button
@@ -272,6 +294,7 @@ export function WindowEditsBottomBar({ ed }: { ed: PostPhaseEditor }) {
       >
         {busy ? ed.applyingWindowsLabel
           : pending ? "ตรวจสถานะอีกครั้ง"
+            : newLook ? `อัปเดตวิดีโอ ${ed.pendingBrollEditCount} จุด · ฟรี`
             : `อัปเดตวิดีโอ (${ed.pendingBrollEditCount} จุด) — ฟรี ไม่ใช้นาทีเพิ่ม`}
       </BtnPrimary>
     </div>

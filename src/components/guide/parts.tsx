@@ -5,13 +5,16 @@ import { KitIcon, Lettering } from "@/components/create/kit";
 import type { GuideKit } from "./guide-kit";
 import { anchorOf } from "./guide-place";
 
+// A phone uses a different arrangement of the controls. Show the actual screen at that width.
+const STUDIO_SHOTS = ["brand", "billing", "connect", "create", "edit", "finished", "making", "script", "styles"];
+const MOBILE_SHOTS = new Map(STUDIO_SHOTS.map((name) => [
+  `/docs/screenshots/studio-${name}.webp`, `/docs/screenshots/studio-${name}-mobile.webp`,
+]));
+
 /** The size of each picture, so the text under it does not jump while it loads. */
 export const PICTURE_SIZES: Record<string, [number, number]> = {
-  "/docs/screenshots/brand-kit-studio.webp": [1440, 1029],
-  "/docs/screenshots/hero-script-workspace.webp": [1440, 912],
-  "/docs/screenshots/mcp-agent-connect.webp": [1440, 1170],
-  "/docs/screenshots/settings-credits-hub.webp": [1280, 1040],
-  "/docs/screenshots/style-community-hub.webp": [1440, 960],
+  ...Object.fromEntries([...MOBILE_SHOTS.keys()].map((path) => [path, [1440, 900]])),
+  ...Object.fromEntries([...MOBILE_SHOTS.values()].map((path) => [path, [390, 844]])),
   "/docs/screenshots/subtitle-studio-timeline.webp": [1440, 924],
   "/docs/screenshots/video-editor-step1.webp": [1440, 866],
 };
@@ -43,10 +46,13 @@ export const NEW_PARTS: GuideKit = {
   Section: ({ title, children }) => <section className="gd-part"><h2 id={anchorOf(title)}>{title}</h2>{children}</section>,
   DocScreenshot: ({ src, alt, caption, highlights }) => {
     const size = PICTURE_SIZES[src];
+    const mobile = MOBILE_SHOTS.get(src);
     return (
       <figure className="gd-shot">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={alt} loading="lazy" width={size?.[0]} height={size?.[1]} />
+        <picture>
+          {mobile && <source media="(max-width: 760px)" srcSet={mobile} width={PICTURE_SIZES[mobile][0]} height={PICTURE_SIZES[mobile][1]} />}
+          <img src={src} alt={alt} loading="lazy" width={size?.[0]} height={size?.[1]} />
+        </picture>
         <figcaption>
           <p className="gd-name"><b>{alt}</b> <em>หน้าจอใช้งานจริง</em></p>
           {caption && <p>{caption}</p>}

@@ -1,5 +1,7 @@
 "use client";
 
+import { isCatalogTile } from "@/lib/create-catalog";
+
 /** One print on the line, and what can be done with it. */
 import Link from "next/link";
 import { useEffect, useRef, useState, type RefObject } from "react";
@@ -186,7 +188,7 @@ export function ClipPrint({ card, plays, state, now, actions }: {
   const { kind, name } = card;
   const src = (near && playableClip(card)) || look.clip;
   const day = kind === "done" ? lastDay(card.keepUntil ?? look.keepUntil, now) : null;
-  const example = card.tile ? `/create/${card.tile}/small.jpg` : null;
+  const example = card.tile && !isCatalogTile(card.tile) ? `/create/${card.tile}/small.jpg` : null;
   const more = canRename(card) || canSchedule(card) || canDelete(card);
   const open = () => { if (kind === "done" && card.projectId && !card.file) markProjectOpened(card.projectId); };
   const take = () => {

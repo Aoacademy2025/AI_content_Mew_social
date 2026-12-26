@@ -300,7 +300,8 @@ function PaidSeat({ plan, pricing, onChoose }: { plan: PaidTier; pricing: Pricin
             // Not "disabled": the focus comes back to it when the payment window is closed.
             aria-disabled={pricing.busy || undefined}
             aria-busy={(action === "loading" && !pricing.unknown) || undefined}
-            aria-haspopup="dialog"
+            aria-haspopup={pricing.guest ? undefined : "dialog"}
+            aria-label={pricing.guest ? `เข้าสู่ระบบเพื่อเลือก ${name}` : undefined}
             onClick={(event) => { if (!pricing.busy) onChoose(plan, event.currentTarget); }}
           >
             {label}
@@ -421,7 +422,7 @@ export default function PricingPage({ pricing }: { pricing: Pricing }) {
     <div className={cn("ve-no-padding pk pr", createFonts, anuphan.variable, !campaign && "pr-out", me && "pr-noted")}>
       <div className="pr-view">
         {campaign ? <FoundingHead founding={founding} /> : <PlainHead />}
-        <Notes pricing={pricing} paying={chosen !== null} />
+        {!pricing.guest && <Notes pricing={pricing} paying={chosen !== null} />}
         <Pick pricing={pricing} campaign={campaign} />
         <div className="pr-plans">
           <PaidSeat plan="PRO" pricing={pricing} onChoose={choose} />
@@ -442,8 +443,8 @@ export default function PricingPage({ pricing }: { pricing: Pricing }) {
           </div>
         </div>
         <div className="pr-rest">
-          {!appliedCoupon && <CodeForm onDiscount={(coupon) => { setAppliedCoupon(coupon); document.querySelector(".pr-pick")?.scrollIntoView({ block: "center" }); }} />}
-          {process.env.NEXT_PUBLIC_CREDITS_LIVE === "1" && <Credits pricing={pricing} />}
+          {!pricing.guest && !appliedCoupon && <CodeForm onDiscount={(coupon) => { setAppliedCoupon(coupon); document.querySelector(".pr-pick")?.scrollIntoView({ block: "center" }); }} />}
+          {!pricing.guest && process.env.NEXT_PUBLIC_CREDITS_LIVE === "1" && <Credits pricing={pricing} />}
           <Questions pricing={pricing} campaign={campaign} />
         </div>
       </div>

@@ -5,18 +5,22 @@ export type DoorMode = "login" | "register";
 
 /**
  * The one place where signing in and signing up are asked of Clerk. The old and the new page both use it: the same
- * component, the same way on (`/dashboard`), and so the same codes, passwords, Google, bot protection and errors.
- * A page chooses only how it looks. `at`: only for the preview addresses, so that Clerk's own link between the two
- * pages stays there; on the real addresses Clerk reads both from its settings, as always.
+ * component and authentication flows. Keep preview links on the preview, and keep validated
+ * public pricing and catalog destinations when switching between sign-in and registration.
  */
-export function ClerkForm({ mode, appearance, fallback, at }: {
+export function ClerkForm({ mode, appearance, fallback, at, returnTo = "/dashboard" }: {
   mode: DoorMode;
   appearance: ComponentProps<typeof SignIn>["appearance"];
   fallback?: ReactNode;
   at?: { login: string; register: string };
+  returnTo?: string;
 }) {
+  const links = at ?? (returnTo !== "/dashboard" ? {
+    login: `/login?redirect_url=${encodeURIComponent(returnTo)}`,
+    register: `/register?redirect_url=${encodeURIComponent(returnTo)}`,
+  } : null);
   if (mode === "register") {
-    return <SignUp forceRedirectUrl="/dashboard" appearance={appearance} fallback={fallback} {...(at && { signInUrl: at.login })} />;
+    return <SignUp forceRedirectUrl={returnTo} appearance={appearance} fallback={fallback} {...(links && { signInUrl: links.login })} />;
   }
-  return <SignIn forceRedirectUrl="/dashboard" appearance={appearance} fallback={fallback} {...(at && { signUpUrl: at.register })} />;
+  return <SignIn forceRedirectUrl={returnTo} appearance={appearance} fallback={fallback} {...(links && { signUpUrl: links.register })} />;
 }

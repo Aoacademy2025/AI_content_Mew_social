@@ -90,7 +90,7 @@ async function main() {
   }
   /** The whole way of one press: page, prepare, job. Compares what was shown with what was asked and accepted. */
   async function press(user: User, tileId: string, script: string, adjust: CreateAdjust = {}, more: Record<string, unknown> = {}) {
-    const { body: page } = await getPage(user);
+    const { body: page } = await getPage(user, undefined, tileId.includes(":") ? tileId : undefined);
     const tile = page.tiles.find((candidate) => candidate.id === tileId) as CreateTileData;
     assert.ok(tile, `${tileId} is on the page`);
     const shown = createReceipt({ data: page, tile, script, adjust });
@@ -173,6 +173,40 @@ async function main() {
     assert.deepEqual([project.draft.createTile, project.draft.script], ["news", "ประโยคแรกของคลิปนี้\nประโยคที่สองของคลิปนี้"]);
     assert.equal((await projectsOf(suspended)).length, 0);
     say(`PASS signed out, old look, suspended, and ${refused.length} malformed requests: refused, nothing written`);
+  }
+
+  // Catalog handoff, using the same real application, preparation and job routes.
+  {
+    const { POST: apply } = await import("../src/app/api/style-community/apply/route");
+    const user = await makeAccount("paid");
+    state.actingUserId = user.id;
+    const slug = "clip-thai-history";
+    const applyFromCatalog = (extra: Record<string, unknown>) => apply(new Request("http://localhost/api/style-community/apply", {
+      method: "POST", body: JSON.stringify({ slug, ...extra }),
+    }));
+    const link = await applyFromCatalog({ target: "create", useBrandColorsOverride: true });
+    assert.equal(link.status, 200);
+    const id = `brand:${slug}`;
+    assert.equal((await link.json()).redirectUrl, `/dashboard?style=${encodeURIComponent(id)}`);
+    assert.equal((await projectsOf(user)).length, 0);
+    const result = await press(user, id, "ประวัติศาสตร์ไทยในหนึ่งนาที");
+    assert.equal(result.tile.kind, "catalog");
+    assert.equal(result.page.selectedId, id);
+    assert.equal(result.project.draft.createTile, id);
+    const rows = await projectsOf(user);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].appliedStyleSlug, slug);
+    assert.equal(JSON.parse(rows[0].appliedStyleSnapshotJson!).useBrandColorsOverride, true);
+    assert.equal((await getPage(user, rows[0].id)).body.selectedId, id);
+    state.actingUserId = user.id;
+    assert.match((await (await applyFromCatalog({})).json()).redirectUrl, /^\/video-editor\?/);
+    const trial = await makeAccount("trial");
+    const locked = `catalog:${CREATE_EXAMPLES.ayutthaya.styleSlug}`;
+    assert.equal((await getPage(trial, undefined, locked)).body.catalogUnavailable, true);
+    assert.equal((await postPrepare(trial, requestOf(locked, { exampleClip: true }))).status, 403);
+    assert.equal((await postPrepare(user, requestOf("catalog:../bad"))).status, 400);
+    assert.equal((await projectsOf(trial)).length, 0);
+    say("PASS catalog: one project, exact style and brand policy through the job, classic unaffected, trial exception denied");
   }
 
   // -- 2. The ten examples, from the page to a started clip ----------------------------------------

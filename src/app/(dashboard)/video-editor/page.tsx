@@ -71,6 +71,7 @@ import { limitsForPlan, nextPlanFor, PLAN_LABEL } from "@/lib/plan-limits";
 import { useAudioPeaks } from "./_components/useAudioPeaks";
 import { useEditorV2 } from "./_v2/useEditorV2Flag";
 import { EditorV2Shell } from "./_v2/EditorV2Shell";
+import { useStudioLook } from "@/lib/use-studio-look";
 import { useBgm } from "./_hooks/useBgm";
 import { useCreditsQuota, CREDITS_LIVE_CLIENT } from "./_hooks/useCreditsQuota";
 import { useDraftAutosave } from "./_hooks/useDraftAutosave";
@@ -187,9 +188,11 @@ function hasBurnableCaptions(captions: Caption[]) {
 // Flag ปิด + ไม่มี override = LegacyVideoEditorPage ตรง ๆ พฤติกรรมเดิมทุกอย่าง
 export default function VideoEditorPage() {
   const v2 = useEditorV2();
+  // "classic" while the server's HTML is taken over, the person's own look right after. The frame asks the account.
+  const newLook = useStudioLook(false) === "poster";
   // The new look leads a finished clip to its own page (redesign step 4); everyone else gets the editor at once.
   // Whoever comes from there has picture changes saved too: they would be gone on the way back.
-  return <EditorGate editor={v2 ? <EditorV2Shell /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
+  return <EditorGate editor={v2 ? <EditorV2Shell newLook={newLook} /> : <LegacyVideoEditorPage />} detailed={v2 ? <EditorV2Shell savePictures /> : undefined} />;
 }
 
 function LegacyVideoEditorPage() {

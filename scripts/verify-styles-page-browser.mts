@@ -116,7 +116,9 @@ async function answer(world: World, method: string, pathname: string, body: Json
     world.library = library([brand("brand-9", (body?.payload as Json).name as string)]);
     return { body: { profileId: "brand-9", revisionId: "brand-9-r1", revision: 1, projectId: null } };
   }
-  if (pathname === "/api/style-community/apply") return world.apply;
+  if (pathname === "/api/style-community/apply") return body?.target === "create"
+    ? { body: { redirectUrl: `/dashboard?style=${body.useBrandColorsOverride ? "brand" : "catalog"}%3A${body.slug}` } }
+    : world.apply;
   if (pathname === "/api/style-community/bookmarks") return { body: { bookmarked: body?.bookmarked } };
   if (pathname === "/api/style-community/match") return world.match;
   if (pathname === "/api/style-community/requests") return { status: 201, body: { request: { ...WISHES[0], id: "w3", title: body?.title, votedByMe: true, voteCount: 1 } } };
@@ -411,7 +413,10 @@ async function same(name: string, options: Options, classic: (page: Page) => Pro
     results.push(sent(world));
     await close();
   }
-  assert.deepEqual(results[1], results[0], `${name}: the same requests`);
+  const expected = results[0] as ReturnType<typeof sent>;
+  assert.deepEqual(results[1], expected.map((entry) =>
+    (name === "one" || name === "use") && entry.path.endsWith("/apply")
+      ? { ...entry, body: { ...entry.body, target: "create" } } : entry), `${name}: requests`);
 }
 const posted = (to: string) => (world: World) => sent(world).some((entry) => entry.path.endsWith(to));
 
@@ -428,7 +433,7 @@ check("same requests: use a style, open the page it answers", async () => {
     await page.click(`.st-smp[data-style-slug="${first}"]`);
     await page.waitForFunction((name) => document.querySelector(".st-pick h3")?.textContent === name, {}, title);
     await press(page, "ใช้สไตล์นี้");
-    assert.equal(await away(page), OPENED.redirectUrl);
+    assert.equal(await away(page), `/dashboard?style=catalog%3A${first}`);
   }, posted("/apply"));
 });
 
@@ -463,7 +468,7 @@ check("same requests: one style, its own colours, into a clip that is there", as
   await same("one", { what: one(withParts) }, async (page) => {
     await colours(page);
     await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].find((node) => node.textContent?.includes("ใช้สไตล์นี้สร้างคลิปใหม่"))!.click());
-  }, async (page) => { await colours(page); await press(page, "ใช้สไตล์นี้"); assert.equal(await away(page), OPENED.redirectUrl); }, posted("/apply"));
+  }, async (page) => { await colours(page); await press(page, "ใช้สไตล์นี้"); assert.equal(await away(page), `/dashboard?style=brand%3A${withParts.slug}`); }, posted("/apply"));
   const projects = [{ id: "p-7", title: "ขนมครก", status: "draft" }, { id: "p-8", title: "ทิ้งแล้ว", status: "archived" }];
   const put = async (page: Page) => {
     await page.waitForFunction(() => [...document.querySelectorAll("main select option")].some((node) => node.getAttribute("value") === "p-7"));
@@ -614,7 +619,7 @@ check("showcase: next clip plays, is counted once and stands in the address", as
   await becomes(async () => (await events(page, "style_preview_played")).length, 1);
   assert.match(await page.evaluate(() => location.search), /^\?example=[a-z0-9-]+$/);
   await press(page, "ใช้สไตล์นี้");
-  assert.equal(await away(page), OPENED.redirectUrl);
+  assert.match(await away(page), /^\/dashboard\?style=catalog%3A[a-z0-9-]+$/);
   assert.equal(sent(world).length, 1);
   await close();
 });

@@ -55,7 +55,7 @@ export function GuideSearch({ className }: { className?: string }) {
         value={q}
         onChange={(event) => { setQ(event.target.value); setOpen(true); }}
         onFocus={() => setOpen(true)}
-        placeholder="ค้นหาวิธีใช้งาน…"
+        placeholder="ค้นหาคู่มือ เช่น แก้ซับ"
         aria-label="ค้นหาวิธีใช้งาน"
         aria-controls={shown ? list : undefined}
         enterKeyHint="search"

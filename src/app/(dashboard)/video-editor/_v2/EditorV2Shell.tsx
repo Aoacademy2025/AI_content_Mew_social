@@ -96,15 +96,20 @@ import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
 // `retryStep: keyof StepState | "runAll"` at video-editor/page.tsx:480.
 type RetryAction = { kind: "render" } | { kind: "confirm"; minutes: number };
 
-// The server renders the ordinary editor. Scope the detail styles to its existing
-// root at commit time, once the browser has chosen the clip's detailed editor.
-function markClipDetail(root: HTMLDivElement | null) {
+// The server renders the classic editor. The new look is put on its existing root at commit time, and on
+// <html> for the menus and dialogs that open outside that root. Which session it is (`savePictures`) plays no part.
+function markNewLook(root: HTMLDivElement | null) {
   if (!root) return;
+  const page = document.documentElement;
   root.setAttribute("data-clip-detail", "");
-  return () => root.removeAttribute("data-clip-detail");
+  page.setAttribute("data-editor-look", "");
+  return () => {
+    root.removeAttribute("data-clip-detail");
+    page.removeAttribute("data-editor-look");
+  };
 }
 
-export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {}) {
+export function EditorV2Shell({ savePictures, newLook = !!savePictures }: { savePictures?: boolean; newLook?: boolean } = {}) {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
   useDynamicThaiLoanwords();
@@ -668,7 +673,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
   return (
     <div
       {...editorDiagnostics}
-      ref={savePictures ? markClipDetail : undefined}
+      ref={newLook ? markNewLook : undefined}
       className={`${v2FontClass} flex h-full min-h-0 flex-1 flex-col`}
       style={{ background: color.bg0, color: color.text }}
     >
@@ -696,6 +701,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
       >
       {/* Topbar 58px — single unified bar (full-screen editor: no dashboard chrome) */}
       <header
+        data-editor-topbar=""
         className="flex h-[58px] shrink-0 items-center justify-between gap-2 px-4"
         style={{ borderBottom: `1px solid ${color.cardBorder}` }}
       >
@@ -716,10 +722,14 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
           </button>
 
           <div
+            data-editor-mark=""
             className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-[9px] text-[14px] font-semibold text-white lg:flex"
             style={{ background: color.gradientPrimary, fontFamily: font.heading }}
           >
-            H
+            {newLook
+              // eslint-disable-next-line @next/next/no-img-element
+              ? <img src="/brand/icon.svg" alt="" width={28} height={28} />
+              : "H"}
           </div>
 
           <DropdownMenu
@@ -973,6 +983,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
       </header>
 
       <div
+        data-editor-quota-row=""
         className="flex min-h-9 shrink-0 items-center justify-center px-2 py-1 lg:hidden"
         style={{ borderBottom: `1px solid ${color.cardBorder}`, background: color.bg1 }}
       >

@@ -202,10 +202,8 @@ export default function AiTemplatesDoc() {
           กดดูคลิปตัวอย่างให้ถูกใจ แล้วคลิกเข้าหน้ารายละเอียด กดปุ่ม <strong>รับฟรี</strong> → <strong>ยืนยันรับฟรี</strong>
         </Step>
 
-        <Step num={2} title="ดาวน์โหลด ZIP จาก «My Templates» แล้วแตกไฟล์เป็นโฟลเดอร์">
-          กดปุ่ม <strong>ดาวน์โหลดใน My Templates</strong> (หรือเข้าเมนู{" "}
-          <Link href="/my-templates" className={linkClass}>My Templates</Link>{" "}
-          ที่แถบด้านซ้าย) แล้วกดปุ่ม <strong>ดาวน์โหลด ZIP</strong>
+        <Step num={2} title="ดาวน์โหลด ZIP แล้วแตกไฟล์เป็นโฟลเดอร์">
+          เปิด <Link href="/my-templates" className={linkClass}>เทมเพลตของฉัน</Link> หรือ <strong>My Templates</strong> ในหน้าตาเดิม เลือกชุดที่รับไว้ แล้วกด <strong>ดาวน์โหลด</strong> เพื่อรับไฟล์ ZIP
           จากนั้นแตกไฟล์ ZIP ให้เป็นโฟลเดอร์ปกติก่อนใช้งาน (Mac ดับเบิลคลิกได้เลย · Windows คลิกขวาแล้วเลือก <em>Extract All</em>)
         </Step>
 

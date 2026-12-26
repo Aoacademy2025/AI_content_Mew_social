@@ -19,7 +19,7 @@ export function OldDocsHome() {
         <div className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-[11px] font-bold text-violet-200"
           style={{ background: "hsl(262 83% 58% / 0.18)", border: "1px solid hsl(262 83% 58% / 0.35)" }}>
           <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0" />
-          คู่มือฉบับอัปเดตล่าสุด · พร้อมภาพประกอบทุกขั้นตอน
+          ภาพประกอบใช้ข้อมูลตัวอย่าง เมนูที่เห็นขึ้นอยู่กับหน้าตาและแพ็กเกจที่ใช้
         </div>
 
         <div>
@@ -30,8 +30,7 @@ export function OldDocsHome() {
             คู่มือใช้งาน Hero AI Creator Studio
           </h1>
           <p className="mt-2 text-[14px] leading-relaxed" style={{ color: "#C8C3D8" }}>
-            เปลี่ยนไอเดียเป็นคลิปสั้นแนวตั้ง 9:16 พร้อมลง TikTok / Reels / Shorts อัตโนมัติ —
-            ไม่ต้องตัดต่อเอง ไม่ต้องตั้งค่าคีย์ให้ยุ่งยาก เริ่มต้นได้ทันทีใน 3 นาที
+            ตั้งแต่สคริปต์แรก จนได้คลิปพร้อมลง
           </p>
         </div>
 

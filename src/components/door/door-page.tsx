@@ -42,16 +42,17 @@ function Waiting() {
 }
 
 /** Signing in and signing up in the new look: one poster, the form of Clerk under it. */
-export function DoorPage({ mode, seats, trial, preview = false }: {
+export function DoorPage({ mode, seats, trial, preview = false, returnTo }: {
   mode: DoorMode;
   seats: FoundingSeats;
   trial: { days: number; minutes: number };
   preview?: boolean;
+  returnTo?: string;
 }) {
   const formRoot = useRef<HTMLDivElement>(null);
   const form = useDoorForm(formRoot);
   const [opened, setOpened] = useState(false);
-  // Read here, not on the server, so the page stays the same ready-made page for everyone.
+  // The chosen example is only a client-side illustration.
   const clip = useSyncExternalStore(never, () => chosenClip(location.search), () => null);
 
   const mail = opened || form.typed || form.alert || !form.google;
@@ -91,7 +92,7 @@ export function DoorPage({ mode, seats, trial, preview = false }: {
             </div>
           )}
           <div ref={formRoot} className="dr-form">
-            <ClerkForm mode={mode} appearance={APPEARANCE} fallback={<Waiting />} at={preview ? PREVIEW : undefined} />
+            <ClerkForm mode={mode} appearance={APPEARANCE} fallback={<Waiting />} at={preview ? PREVIEW : undefined} returnTo={returnTo} />
           </div>
           {askMail && (
             <button type="button" className="pk-b2 dr-mail" onClick={() => { focusField.current = true; setOpened(true); }}>ใช้อีเมล</button>

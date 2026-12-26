@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Captions, AudioLines, Palette, ShieldCheck } from "lucide-react";
 import type { DocMeta } from "./types";
 import { Section, Callout, DocScreenshot, QuickGrid, FeatureCard, Tips, Tip } from "../_components/ui";
@@ -8,16 +9,31 @@ export const meta: DocMeta = {
   category: "สร้างวิดีโอ",
   order: 40,
   keywords: [
-    "subtitle", "ซับ", "caption", "viral", "ไวรัล", "คาราโอเกะ", "karaoke",
+    "subtitle", "ซับ", "แก้ซับ", "แก้คลิป", "แก้ข้อความ", "เปลี่ยนภาพ", "caption", "viral", "ไวรัล", "คาราโอเกะ", "karaoke",
     "พาดหัว", "headline", "การ์ดสถิติ", "หลบใบหน้า", "face-safe", "กู้ร่างซับ", "timeline",
   ],
-  summary: "ซับไทยตรงคำพูดอัตโนมัติ ไฮไลต์คาราโอเกะ พาดหัวเปิดคลิป ระบบจัดวางหลบใบหน้าอัตโนมัติ และการแก้จังหวะบนไทม์ไลน์",
+  summary: "แก้คำผิดโดยไม่เปลี่ยนเสียงพากย์ เปลี่ยนภาพหรือพาดหัว แล้วดาวน์โหลดคลิปใหม่ หรือเปิดไทม์ไลน์เพื่อจัดจังหวะเอง",
 };
 
 export default function SubtitlesDoc() {
   return (
     <div className="space-y-5">
-      <Section title="2 สไตล์ความยาวซับ + ไฮไลต์คำตามจังหวะพูด" icon={<Captions className="h-4 w-4 text-violet-300" strokeWidth={2.25} />}>
+      <Section title="แก้คลิปที่ทำเสร็จแล้ว" icon={<Captions className="h-4 w-4" />}>
+        <p>เข้า <Link href="/videos" className="underline">คลิปของฉัน</Link> เปิดคลิปที่ต้องการ แล้วกด <strong>แก้คลิป</strong> หรือกดรูปดินสอข้างประโยคเพื่อข้ามไปช่วงนั้น</p>
+        <DocScreenshot
+          src="/docs/screenshots/studio-edit.webp"
+          alt="หน้าแก้คลิป แสดงเวลาของแต่ละช่วง ปุ่มแก้ข้อความ เปลี่ยนภาพ และเครื่องมือตกแต่งคลิป"
+          caption="กดประโยคเพื่อฟังช่วงนั้น ตัวอย่างภาพจะเปลี่ยนตามตำแหน่งที่เลือก"
+        />
+        <Tips>
+          <Tip><strong>แก้คำผิดบนจอ</strong> กด <strong>แก้ข้อความ</strong> พิมพ์คำใหม่แล้วกด <strong>เสร็จแล้ว</strong> เสียงที่ได้ยินยังเป็นเสียงเดิม</Tip>
+          <Tip><strong>เปลี่ยนภาพ</strong> ถ้าช่วงนั้นเปลี่ยนได้ กด <strong>เปลี่ยนภาพ</strong> แล้วเลือกภาพใหม่ ดูยอดเครดิตก่อนสั่งสร้างภาพ AI</Tip>
+          <Tip><strong>ปรับทั้งคลิป</strong> เลือก ซับ พาดหัว โลโก้ หรือเพลง ตรวจตัวอย่าง รอให้ขึ้น <strong>บันทึกแล้ว</strong> แล้วกด <strong>ดาวน์โหลดคลิป</strong> ไฟล์ที่เคยดาวน์โหลดไว้จะยังเป็นเวอร์ชันเดิม</Tip>
+        </Tips>
+      </Section>
+
+      <Section title="ใช้ไทม์ไลน์ในตัวตัดต่อแบบละเอียด" icon={<AudioLines className="h-4 w-4" />}>
+        <p>กด <strong>ปรับแบบละเอียด</strong> เพื่อจัดจังหวะเอง ถ้าใช้หน้าตาเดิม ให้เข้าขั้นแต่งซับใน Video Editor ได้เลย</p>
         <QuickGrid>
           <FeatureCard badge="ฮิตสุดใน TikTok/Reels" title="สั้น อ่านเร็ว (ซับไวรัล)">
             ตัดคำสั้นกระชับทีละจังหวะ พร้อมเอฟเฟกต์เด้งและไฮไลต์สีคำสำคัญตามเสียงพูด (Karaoke Word Highlight) ช่วยดึงสายตาคนดูที่ไถฟีดเร็ว

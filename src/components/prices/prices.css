@@ -3,6 +3,15 @@
    --u: one unit of the page. --s: one unit of the furniture; everything that lies on a seat is measured in it.
    --t1 small words, --t2 middle, --t3 large. */
 .pk.pr { --u: var(--pk-u); --s: var(--u); --t1: max(16px, 16 * var(--u)); --t2: max(18px, 21 * var(--u)); --t3: max(24px, 30 * var(--u)); position: relative; display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; background: var(--pk-paper); font-size: var(--t1); line-height: 1.5; }
+.pr-guest { display: flex; flex-direction: column; height: 100vh; height: 100dvh; background: var(--pk-paper); }
+.pr-guest > main { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pr-guest > nav { display: flex; justify-content: space-between; align-items: center; gap: clamp(12px, 3vw, 44px); padding: 8px clamp(16px, 3vw, 48px); font-size: clamp(16px, 1.25vw, 21px); font-weight: 700; }
+.pr-guest > nav a { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.pr-guest > nav a:first-child { margin-right: auto; }
+.pr-guest > nav img { width: clamp(144px, 28vw, 261px); height: auto; }
+.pr-guest > nav a:last-child { border-bottom: 4px solid var(--pk-action); }
+.pr-guest > nav a:hover { text-decoration: underline; text-underline-offset: .24em; }
+@media (max-width: 520px) { .pr-guest > nav a:not(:first-child, :last-child) { display: none; } }
 .pr .pr-view { position: relative; flex: 1 1 0; min-height: 0; overflow: hidden auto; }
 .pr:has(.cr-sh[open]) .pr-view { overflow-y: hidden; scrollbar-gutter: stable; }
 .pr .pr-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -124,6 +133,14 @@
 .pr .pr-free .pr-terms b { display: block; line-height: 1.35; }
 .pr .pr-free :is(.pr-go2, .pr-still) { position: absolute; left: 45%; top: calc(338 * var(--s)); translate: -50% 0; }
 .pr .pr-free .pr-go2 { min-height: max(48px, 54 * var(--s)); padding: 0 max(14px, 20 * var(--s)); font-size: var(--t2); }
+/* Keep the full seat button for Pro. The other choices are underlined links on the upholstery. */
+.pr-guest .pr :is(.pr-free .pr-go2, .pr-biz .pr-go) { color: inherit; font-size: clamp(16px, 1.3vw, 19px); text-decoration: underline; text-underline-offset: .32em; text-decoration-thickness: 2px; }
+.pr-guest .pr :is(.pr-free .pr-go2, .pr-biz .pr-go):is(:hover, :focus-visible) { text-decoration-thickness: 4px; outline-color: currentColor; }
+.pr-guest .pr :is(.pr-free .pr-go2, .pr-biz .pr-go)::before,
+.pr-guest .pr :is(.pr-free .pr-go2, .pr-biz .pr-go)::after { content: none; }
+@media (min-width: 761px) {
+  .pr-guest .pr .pr-free .pr-go2 { background: var(--pk-paper); }
+}
 
 /* ---- What you get: popcorn you can count ---- */
 .pr .pr-get { position: relative; min-width: 0; padding: calc(26 * var(--s)) calc(8 * var(--s)) calc(60 * var(--s)); }
@@ -261,6 +278,7 @@
   .pr .pr-terms { font-size: var(--t1); }
   .pr .pr-terms b { font-size: var(--t2); }
   .pr .cn-save.pr-save { padding: .4em .85em .5em; }
+  .pr-guest .pr .cn-save.pr-save { right: 5px; }
 
   /* His seat is a little smaller when its floor would run into the bar at the foot of the screen. */
   .pr .pr-pro { --s: min(.722 * var(--v), (100svh - 136px - var(--hd) - var(--pick) + 10 * var(--v)) / 448); align-self: center; width: calc(500 * var(--s)); }

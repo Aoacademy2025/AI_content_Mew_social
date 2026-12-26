@@ -295,7 +295,11 @@ export async function openStudio(meanwhile?: Promise<unknown>) {
       }),
       "/api/user/video-settings": () => ({ ttsProvider: "gemini", geminiVoiceName: "Kore" }),
       "/api/user/editor-style-presets": () => ({ presets: [] }),
-      "/api/videos/usage": () => ({ plan: "PRO", clipsUsed: 3, clipsLimit: 100 }),
+      "/api/videos/usage": () => ({
+        plan: "PRO", used: 3, limit: 100, remaining: 97,
+        resetAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+        minutes: { used: 3, limit: 80, remaining: 77 },
+      }),
       "/api/credits/balance": () => ({ granted: 0, promotional: 0, purchased: credits, total: credits, reserved: 0, live: true }),
       "/api/music": () => ({ tracks: [{ id: "calm", title: "Calm", filename: "calm.mp3", path: "/music/calm.mp3", url: "/music/calm.mp3" }], userTracks: [] }),
       "/api/thai-loanwords": () => ({ words: [], compounds: [], denylist: [] }),

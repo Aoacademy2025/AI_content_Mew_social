@@ -23,7 +23,7 @@ const waiting = { state: oneOf("loading", "queue", "working", "long", "offline",
 const EVENTS: Record<string, Record<string, Rule>> = {
   create_page_viewed: { state: oneOf("ready", "ended", "quota"), tiles: oneOf("with_ai_images", "without_ai_images"), lastClip: boolean },
   editor_create_engaged: { what: oneOf("tile", "typing", "pictures", "script-help", "own-clip", "voice", "more") },
-  editor_create_pressed: { tile: oneOf(...Object.keys(CREATE_EXAMPLES), "last"), aiImages: orNull(boolean), asksCredits: boolean },
+  editor_create_pressed: { tile: oneOf(...Object.keys(CREATE_EXAMPLES), "last", "catalog"), aiImages: orNull(boolean), asksCredits: boolean },
   editor_create_refused: { reason: code },
   create_more_opened: {},
   create_more_changed: { row: oneOf("pictures", "pictureCount", "music", "voiceSpeed", "transition") },

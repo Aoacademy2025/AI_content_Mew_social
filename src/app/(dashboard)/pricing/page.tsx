@@ -11,6 +11,8 @@ import {
 import { resolveUserExpiringGrantBanner } from "@/lib/grant-expiry-reminders.server";
 import type { ExpiringGrantBannerInfo } from "@/lib/grant-expiry-reminders";
 import { PricingLook } from "./pricing-look";
+import { GuestPricing } from "./guest-pricing";
+import { newHomeState } from "@/lib/new-home.server";
 
 /**
  * Server-rendered convert page. The h1 and plan prices must be in the first
@@ -20,12 +22,13 @@ import { PricingLook } from "./pricing-look";
 /** HERO-61 + HERO-99: resolve founding-member eligibility and expiring GRANT banner
  *  in one server pass. Display-only and fail-closed on error. */
 async function viewerPricingContext(): Promise<{
+  guest?: boolean;
   foundingMember: boolean;
   expiringGrant: ExpiringGrantBannerInfo | null;
 }> {
   try {
     const { userId: clerkId } = await auth();
-    if (!clerkId) return { foundingMember: false, expiringGrant: null };
+    if (!clerkId) return { guest: true, foundingMember: false, expiringGrant: null };
     const user = await prisma.user.findUnique({ where: { clerkId }, select: { id: true } });
     if (!user) return { foundingMember: false, expiringGrant: null };
     const [foundingMember, expiringGrant] = await Promise.all([
@@ -67,8 +70,9 @@ export default async function PricingPage({
   const resolvedPreferredPeriod =
     cancelReturn.period
     ?? (params.cycle === "annual" || params.cycle === "monthly" ? params.cycle : null);
+  const View = viewerContext.guest && newHomeState() === "on" ? GuestPricing : PricingLook;
   return (
-    <PricingLook
+    <View
       heading={(
         <div className="mx-auto max-w-6xl px-4 pt-4 md:px-6 md:pt-5">
           <div className="mb-3 text-center md:mb-4">

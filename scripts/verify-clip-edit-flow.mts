@@ -6,6 +6,7 @@
  * Run: node --conditions=react-server --import tsx scripts/verify-clip-edit-flow.mts
  * CLIP_SHOTS=<dir>, CLIP_ONLY=<words>: see `clip-browser-harness.mts`.
  */
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import type { Dialog, ElementHandle, Page } from "puppeteer";
 import { CLIP_SIZES, PATIENCE_MS, land, openHarness, shoot, type Answerer, type OpenClip } from "./clip-browser-harness.mts";
@@ -29,7 +30,7 @@ const NO_WORDS = "ไม่มีคำพูด";
 
 const view = String.raw`
 import { usePathname } from "next/navigation";
-import { DetailedEditor } from "the-detailed-editor";
+import { DetailedEditor, PlainEditor } from "the-detailed-editor";
 import { ClipGate, EditorGate } from "./src/components/clip/clip-gate";
 
 // The long waits of a page (asking how far a job is, saving once more) are eight times shorter here.
@@ -49,7 +50,7 @@ new MutationObserver(() => document.querySelectorAll("[data-clip-page=edit] :is(
 
 const View = () => {
   const pathname = usePathname();
-  if (pathname === "/video-editor") return <EditorGate editor={<main data-clip-page="editor">the editor</main>} detailed={<DetailedEditor />} />;
+  if (pathname === "/video-editor") return <EditorGate editor={location.search === "?new" ? <PlainEditor /> : <main data-clip-page="editor">the editor</main>} detailed={<DetailedEditor />} />;
   const found = /^\/clip\/([^/]+)(\/edit)?$/.exec(pathname);
   if (!found || found[1] === "sample-clip") return <main data-clip-page="away">another page</main>;
   return <ClipGate projectId={decodeURIComponent(found[1])} page={found[2] ? "edit" : "finished"} />;
@@ -58,9 +59,14 @@ const stubs = {
   // The faces of the subtitles are Google's and are fetched by the browser: no net in this check.
   "@/components/subtitle-fonts": "export const SubtitleFonts = () => null;",
   // The editor of the old look, as `/video-editor` gives it to who comes from a clip's page.
-  "the-detailed-editor": `import { EditorV2Shell } from "./src/app/(dashboard)/video-editor/_v2/EditorV2Shell";
-export const DetailedEditor = () => <div data-clip-page="detailed"><EditorV2Shell savePictures /></div>;`,
-  "./fonts": `export const v2FontClass = "";`,
+  "the-detailed-editor": `import "./src/app/(dashboard)/video-editor/_v2/editor-motion.css";
+import { EditorV2Shell } from "./src/app/(dashboard)/video-editor/_v2/EditorV2Shell";
+import { useStudioLook } from "@/lib/use-studio-look";
+export const DetailedEditor = () => <div data-clip-page="detailed" className="flex min-h-0 flex-1 flex-col"><EditorV2Shell savePictures /></div>;
+export const PlainEditor = () => <div data-clip-page="plain" className="flex min-h-0 flex-1 flex-col"><EditorV2Shell newLook={useStudioLook(false) === "poster"} /></div>;`,
+  // A face the harness has loaded, under the names next/font gives. Without them every size in a `font` is lost.
+  "./fonts": `for (const face of ["kanit", "noto-thai"]) document.documentElement.style.setProperty("--font-" + face, "Anuphan");
+export const v2FontClass = "";`,
   "./usePostPhaseEditor": `import * as real from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 export * from "./src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor";
 export const usePostPhaseEditor = (...given) => (window.__editor = real.usePostPhaseEditor(...given));`,
@@ -78,10 +84,12 @@ const router = { push: (href) => window.__go(href), replace: (href) => { history
 export const useRouter = () => router;`,
 };
 
+/** Read now, before the server has its own folder. */
+const EDITOR_PAGE = readFileSync("src/app/(dashboard)/video-editor/page.tsx", "utf8");
 const opening = openHarness({ frame: true, view, stubs });
 /** For the check of the speed: React as a customer gets it, and nobody notes the words. Built now, before the server has its own folder. */
 const NOTED = view.slice(view.indexOf("// Every word that stood"), view.indexOf("const View ="));
-const quick = openHarness({ frame: true, view: view.replace(NOTED, ""), stubs: { ...stubs, ...PRODUCTION, "the-detailed-editor": "export const DetailedEditor = () => null;" } });
+const quick = openHarness({ frame: true, view: view.replace(NOTED, ""), stubs: { ...stubs, ...PRODUCTION, "the-detailed-editor": "export const DetailedEditor = () => null; export const PlainEditor = DetailedEditor;" } });
 const studio = await openStudio(Promise.all([opening, quick]));
 const harness = await opening;
 const { check } = harness;
@@ -700,6 +708,89 @@ check("the first picture of a row comes back, after another one is in the clip a
   await close();
 });
 
+/** The full editor in the new look, as wide and as low as it gets: no violet, one main button, and everything can be reached. */
+async function theNewLook(page: Page) {
+  for (const [width, height] of [[1440, 900], [390, 844], [360, 640]] as const) {
+    await page.setViewport({ width, height });
+    await page.waitForSelector(width < 1024 ? "[data-mobile-editor-column]" : "[data-editor-timeline]", { timeout });
+    await land(page);
+    await shoot(page, "detail");
+    const seen = await page.evaluate(() => {
+      const editor = document.querySelector("[data-clip-detail]")!;
+      const drawn = [...editor.querySelectorAll<HTMLElement>("*")].filter((one) => one.checkVisibility() && !one.closest("[data-video-preview-frame], [data-mobile-video-preview-frame], [aria-hidden=true]"));
+      const violet = (value: string) => [...value.matchAll(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/g)]
+        .some(([, r, g, b, a]) => a !== "0" && +b > 150 && +b - +g > 60 && +r - +g > 15);
+      const name = (one: Element) => one.getAttribute("aria-label") || one.textContent!.trim().slice(0, 30) || one.outerHTML.slice(0, 80);
+      const reached = (one: HTMLElement) => {
+        one.scrollIntoView({ block: "center", inline: "center" });
+        const box = one.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return !!hit && (one === hit || one.contains(hit) || hit.contains(one));
+      };
+      const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      /** Colours laid over each other, the lowest first, as the screen shows them. */
+      const mixed = (colours: string[]) => {
+        pen.clearRect(0, 0, 1, 1);
+        for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); }
+        return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3);
+      };
+      const light = (rgb: number[]) => rgb.map((part) => part / 255).map((part) => part <= .04045 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)
+        .reduce((sum, part, at) => sum + part * [.2126, .7152, .0722][at]!, 0);
+      const faint = drawn.flatMap((one) => {
+        if (![...one.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim())) return [];
+        const grounds: string[] = [];
+        for (let at: Element | null = one; at; at = at.parentElement) {
+          const css = getComputedStyle(at);
+          // A button that cannot be pressed may be pale, and a picture has no one colour.
+          if (css.opacity !== "1" || css.backgroundImage !== "none" || at.matches(":disabled")) return [];
+          grounds.unshift(css.backgroundColor);
+        }
+        const [low, high] = [light(mixed(grounds)), light(mixed([...grounds, getComputedStyle(one).color]))].sort((a, b) => a - b);
+        const ratio = (high! + .05) / (low! + .05);
+        return ratio < 4.5 ? [`${name(one)} ${ratio.toFixed(1)}`] : [];
+      });
+      const column = editor.querySelector("[data-mobile-editor-column]");
+      /** Words and tools that end behind an edge. */
+      const cut = [...editor.querySelectorAll<HTMLElement>("[data-pictures-first], [data-pictures-first] *, [data-mobile-status] *, a[href^='/brands?new=1'], [data-mobile-editor-action], [data-v2-primary]")]
+        .filter((one) => { const box = one.getBoundingClientRect(); return one.checkVisibility() && (one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).display !== "inline" || box.left < 0 || box.right > innerWidth); }).map(name);
+      const faults = {
+        faint,
+        cut,
+        violet: drawn.filter((one) => { const css = getComputedStyle(one); return [css.color, css.backgroundColor, css.backgroundImage, css.borderTopColor, css.boxShadow].some(violet); }).map(name),
+        covered: column ? [...column.querySelectorAll<HTMLElement>("button, a")].filter((one) => one.checkVisibility() && !one.closest("[inert]") && !reached(one)).map(name) : [],
+        sideways: document.documentElement.scrollWidth - innerWidth,
+      };
+      column?.scrollTo(0, 0);
+      return { ...faults, main: [...editor.querySelectorAll("[data-v2-primary]")].filter((one) => one.checkVisibility() && getComputedStyle(one).backgroundColor === "rgb(0, 213, 200)").length };
+    });
+    const words = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-pictures-first] strong, [data-v2-primary]")].filter((one) => {
+      const box = one.getBoundingClientRect();
+      // On the screen as it opens, with nothing lying over it.
+      return one.checkVisibility() && one.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }).map((one) => one.innerText.trim()));
+    assert.deepEqual(words, [...(width < 1024 ? ["ขั้น 1 อัปเดตภาพ 2 จุด"] : ["ขั้น 1: อัปเดตภาพที่เปลี่ยน 2 จุดก่อน", "ขั้น 2: ส่งออกวิดีโอ"]), "อัปเดตวิดีโอ 2 จุด · ฟรี"], "the pictures first, then the file");
+    if (width < 640) {
+      assert.equal(await page.$eval("[data-pictures-first] span", (step) => {
+        const r = step.getBoundingClientRect();
+        return step.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) && step.textContent?.trim();
+      }), "→ ขั้น 2 ส่งออกวิดีโอ");
+    }
+    if (width >= 1024) {
+      // An 18 s clip opens at 58 px a second, and the person's own zoom still works from there.
+      // A clip is drawn 2 px narrower than its time.
+      const wide = (perSecond: number) => until(page, (px) => Math.abs(document.querySelector("[data-editor-timeline] [data-clip]")!.getBoundingClientRect().width + 2 - 3 * px) < 2, perSecond);
+      await wide(58);
+      await page.click("[data-editor-timeline] [aria-label='ซูมออก']");
+      await wide(52);
+      await page.click("[data-editor-timeline] [aria-label='ซูมเข้า']");
+      await wide(58);
+    }
+    assert.deepEqual(seen, { faint: [], cut: [], violet: [], covered: [], sideways: 0, main: 1 }, `${width}x${height}`);
+  }
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.waitForSelector("[data-editor-timeline]", { timeout });
+}
+
 check("the detailed editor and back: a picture that is changed there is here, and one from here is there", async () => {
   const clip = await studio.clip(CLIP);
   const { page, close } = await visit(clip);
@@ -714,12 +805,35 @@ check("the detailed editor and back: a picture that is changed there is here, an
   await until(page, (src) => window.__editor?.windowEdits.get(1)?.src === src, here);
   await page.evaluate((src) => window.__editor.setWindowEdit(3, { src, kind: "stock", keyword: "coffee" }), there);
   await until(page, () => window.__editor.windowEdits.size === 2 && !window.__editor.hasUnsavedSubtitleEdits);
+  await theNewLook(page);
   await goTo(page, `/clip/${clip.id}/edit`);
   await ready(page);
   const both = async (of: Page) => [await pictureOf(of, 1), await pictureOf(of, 3), (await shown(of)).rows];
   assert.deepEqual(await both(page), [here, there, ROWS]);
   assert.deepEqual(await elsewhere(clip, both), [here, there, ROWS]);
   await close();
+});
+
+check("the detailed editor's look: also for a new clip, and never in the old look", async () => {
+  assert.match(EDITOR_PAGE, /const newLook = useStudioLook\(false\) === "poster";[^]*<EditorV2Shell newLook=\{newLook\} \/>/, "the page tells the editor whose look it is");
+  const clip = await studio.clip(CLIP);
+  for (const look of ["poster", "classic"]) {
+    const { page, close } = await harness.open("ready", { answer: clip.answer, netErrors: true });
+    if (look === "classic") await page.evaluate(() => localStorage.setItem("studio-look-preference", "classic"));
+    await goTo(page, "/video-editor?new");
+    await page.waitForSelector("[data-clip-page=plain] [data-editor-topbar]", { timeout });
+    await land(page);
+    await shoot(page, `new-clip-${look}`);
+    const drawn = await page.evaluate(() => ({
+      root: !!document.querySelector("[data-clip-page=plain] > [data-clip-detail]"),
+      page: document.documentElement.hasAttribute("data-editor-look"),
+      hero: !!document.querySelector("[data-editor-mark] img, img[data-editor-mark]"),
+      paper: getComputedStyle(document.querySelector("[data-editor-topbar]")!).backgroundColor === "rgb(255, 248, 236)",
+    }));
+    const isNew = look === "poster";
+    assert.deepEqual(drawn, { root: isNew, page: isNew, hero: isNew, paper: isNew }, look);
+    await close();
+  }
 });
 
 check("the detailed editor: an AI agent writes when the pictures have just gone in, and no file is made of what nobody has seen", async () => {

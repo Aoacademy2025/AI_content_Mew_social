@@ -9,9 +9,13 @@ on `main`, and this switch decides who sees it.
 |---|---|
 | not set, or any other value | nobody |
 | `team` | accounts in the team list (`isInternalAiTester`, `src/lib/internal-ai-access.ts`), and the accounts named in `STUDIO_NEW_LOOK_ACCOUNTS` |
+| `signups` | the same testers plus accounts created at or after `STUDIO_NEW_LOOK_SINCE` |
+| `customers` | every signed-in account, including existing customers |
 
-There is no value for customers yet. The step that opens it to new sign-ups adds one, not before
-2 January 2027: AI Templates is being measured until then and its menu entry must not move for customers.
+Use an explicit UTC timestamp for the signup cutoff, for example `2027-01-01T00:00:00Z`. Use the
+actual launch instant and retain it for reporting. Missing or invalid cutoffs leave `signups` at team
+scope. There is no calendar trigger. `customers` ignores the timestamp. The browser still remembers
+an explicit preference for the classic interface. Older values such as `all` and `1` stay off.
 
 Changing it: edit `.env`, then `pm2 restart ai-content --update-env`. No build. An open page follows on its
 next full load. After switching the look off, a Create or waiting page that is still open keeps its new look and
@@ -26,7 +30,7 @@ tried with a customer's account (team accounts skip the First-Clip Path and the 
 
 - Account ids (`User.id` in our database, not the Clerk id and not an e-mail), separated by commas. Spaces
   and empty entries are ignored. An id counts only when it is the same, letter for letter.
-- It works only while `STUDIO_NEW_LOOK=team`. Switching the look off switches these accounts off too.
+- Named accounts are included in `team` and `signups`. Switching the look off switches these accounts off too.
 - It gives the look and nothing else: no AI Studio, no admin, and the account keeps its own plan, trial
   and credits. What the new pages themselves do comes with them, for example a first clip from the Create
   page keeps the look of the chosen example.
@@ -43,13 +47,34 @@ account switch above cannot decide who sees their new look. They have a switch o
 |---|---|
 | not set, or any other value | the old public pages. The preview addresses answer 404 |
 | `preview` | the old pages on their own addresses. The new ones only on `/preview/…`, kept out of search engines. Anyone who has the address can open them |
-| `on` | the new pages, for everyone, on their own addresses |
+| `on` | the new pages on their own addresses, including the guest pricing and catalog landing pages. The template store still requires its own flag |
 
-- Turning it on: first `preview`, look at every page, then `on`. Edit `.env`, then `pm2 restart ai-content --update-env`. No build.
-- Turning it back: take the line out of `.env` (or set it to `preview`) and restart the same way. The old pages are still there.
+- Test `preview` first. For a release, build and start the app with the same setting. Home and guide
+  pages may have been generated before the restart and can stay cached until revalidation.
+- To return to the old public pages, restore the previous value and restart. Verify the home page
+  and guide after revalidation. Restore the previous build if cached content is still inconsistent.
 - `on` is Mew's decision, not part of a deploy.
 - The two switches do not know of each other: signed-in pages follow `STUDIO_NEW_LOOK`, public pages follow `STUDIO_NEW_HOME`.
-- Until the new public pages are on `main`, the switch has nothing to show.
+
+## One release
+
+1. Check the merged commit's CI, the current production revision, and both previous switch values.
+   Keep the previous revision and settings available for rollback. Avoid mixing unrelated releases.
+2. Test the public pages and the signed-in flow in a production build with isolated accounts.
+   Check Google sign-in on a physical phone, style selection, creation, editing, download and pricing.
+   Use the payment provider's test environment for checkout. Do not charge a customer as a smoke test.
+3. For a combined launch, set `STUDIO_NEW_HOME=on` with either `STUDIO_NEW_LOOK=customers` for
+   everyone or `signups` and the UTC cutoff for a cohort. Apply both in the same release before the
+   build so prerendered content and runtime settings agree. Keep the old pages for rollback.
+4. Verify logged-out and signed-in navigation in fresh sessions on desktop and phone. Check an existing
+   account, a new account and a browser that chose classic. Confirm the plan, trial balance and price
+   still agree with the account. Record the launch time against the template experiment.
+5. For a visibility rollback restore both previous values and restart the app. Reload existing tabs.
+   Roll back the build too if static content or the build itself is affected. Check the public and
+   authenticated paths again.
+
+Use [the download report](clip-download-metric.md) for the seven-day outcome. Keep weeks crossing
+the launch separate from fully exposed weeks. The report excludes admins, not every named tester.
 
 ## What a person can do
 
@@ -70,9 +95,9 @@ account switch above cannot decide who sees their new look. They have a switch o
 | อัปเดต (`/updates`) and เขียนสคริปต์ (`/hero-script`), with the page of a plan that has no script writer | new, on cream. Same requests, same events |
 | `/video-creator` | no page of its own in the new look: it goes to Create and takes along what Create understands. The old look keeps the page |
 | AI Studio (team only) | old |
-| `/video-editor` | old, keeps its own full-screen bar, so no lamp and no slip there. New look only: a finished clip opens its own page instead (below), and a clip that is finished while its project is open counts as opened after 6 seconds |
+| `/video-editor` | keeps its own full-screen bar and timeline. A finished clip opens its own page instead (below), and a clip that is finished while its project is open counts as opened after 6 seconds |
 | `/admin` | old on purpose, not part of the redesign |
-| `/docs`, the home page, sign-in | old, new in step 7 behind `STUDIO_NEW_HOME` (above) |
+| `/docs`, the home page, sign-in and sign-up | public switch (above) |
 
 On the old look `/dashboard` is the page it always was, and `/making/…` and `/clip/…` send the person on to the editor.
 

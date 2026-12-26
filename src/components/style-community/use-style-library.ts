@@ -76,7 +76,7 @@ export function useStyleLibrary({
   const [matchResults, setMatchResults] = useState<StyleMatchCandidate[] | null>(null);
   const [proUpgradeSuggestion, setProUpgradeSuggestion] = useState<StyleMatchCandidate | null>(null);
 
-  const { applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleQuickApply(viewer);
+  const { applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleQuickApply(viewer, look === "poster");
   const [facets, setFacets] = useState<Record<string, string>>({});
   const gallery = galleryFor(initialItems);
 

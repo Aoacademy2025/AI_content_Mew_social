@@ -11,6 +11,7 @@ export function useStyleShowcase(
   items: PublicStyleCommunitySummary[],
   viewer: PublicStyleCommunityViewerInfo,
   initialId?: string,
+  create = false,
 ) {
   const entries = galleryFor(items);
   const [selected, setSelected] = useState(initialId);
@@ -18,7 +19,7 @@ export function useStyleShowcase(
     0,
     entries.findIndex((e) => e.example.id === selected),
   );
-  const apply = useStyleQuickApply(viewer);
+  const apply = useStyleQuickApply(viewer, create);
   const stage = useRef<HTMLDivElement>(null);
 
   function choose(next: number) {

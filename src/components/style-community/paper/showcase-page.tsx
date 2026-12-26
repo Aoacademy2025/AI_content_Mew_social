@@ -17,7 +17,7 @@ import { PARTS } from "./words";
 type Props = Parameters<typeof StyleShowcase>[0];
 
 export default function ShowcasePage({ items, viewer, initialId }: Props) {
-  const { entries, index, stage, choose, applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleShowcase(items, viewer, initialId);
+  const { entries, index, stage, choose, applyingSlug, lockedItem, setLockedItem, handleQuickApply } = useStyleShowcase(items, viewer, initialId, true);
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const now = entries[index];
   return (

@@ -43,6 +43,7 @@ import {
 import { isActiveStylePackId, type ActiveStylePackId } from "@/lib/style-pack-catalog";
 import { isSfxMode, type SfxMode } from "@/lib/transition-sfx";
 import { parseTtsProvider, type TtsProvider } from "@/lib/tts-providers";
+import { isCatalogTile, type CatalogTile } from "@/lib/create-catalog";
 
 /** The tiles of the Create page. "last" is "แบบล่าสุดของฉัน", the look of the person's own last clip. */
 export const CREATE_TILES = [
@@ -59,11 +60,11 @@ export const CREATE_TILES = [
   "last",
 ] as const;
 
-export type CreateTile = (typeof CREATE_TILES)[number];
+export type CreateTile = (typeof CREATE_TILES)[number] | CatalogTile;
 
 /** Reads the draft field `createTile`. Anything but a tile is dropped. */
 export function parseCreateTile(value: unknown): CreateTile | undefined {
-  return CREATE_TILES.find((tile) => tile === value);
+  return isCatalogTile(value) ? value : CREATE_TILES.find((tile) => tile === value);
 }
 
 /** What the request takes from the draft. */

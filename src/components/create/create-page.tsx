@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { anuphan } from "@/components/layout/poster/poster-font";
 import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { trackEvent } from "@/lib/client-telemetry";
+import { isCatalogTile } from "@/lib/create-catalog";
 import {
   canUseAiImages,
   chosenPictures,
@@ -55,9 +56,10 @@ const SHEET_TITLES = { "script-help": "ช่วยเขียนให้", "o
 const whole = (text: string) => text.replace(/ (?=\d)|(?<=\d) /g, "\u00a0");
 const drawnWord = { __html: HEADLINE_WORD };
 
-async function readPageData(from: string | null): Promise<CreatePageData | null> {
+async function readPageData(from: string | null, style: string | null): Promise<CreatePageData | null> {
   try {
-    const response = await authenticatedFetch(`/api/create-page${from ? `?from=${encodeURIComponent(from)}` : ""}`, {
+    const query = from ? `?from=${encodeURIComponent(from)}` : style ? `?style=${encodeURIComponent(style)}` : "";
+    const response = await authenticatedFetch(`/api/create-page${query}`, {
       cache: "no-store", signal: AbortSignal.timeout(ANSWER_WAIT_MS),
     });
     if (!response.ok) return null;
@@ -208,8 +210,11 @@ export default function CreatePage() {
 
   /** `again`: the page is counted anew, so the account is asked for anew as well. */
   const load = useCallback(async (again: boolean) => {
-    const from = new URLSearchParams(window.location.search).get("from");
-    const [account, answer] = await Promise.all([readAccount(again), readPageData(from)]);
+    const query = new URLSearchParams(window.location.search);
+    const from = query.get("from");
+    const style = query.get("style");
+    const selected = isCatalogTile(style) ? style : null;
+    const [account, initial] = await Promise.all([readAccount(again), readPageData(from, selected)]);
     if (!alive.current) return;
     if (account?.id) {
       // Someone else has signed in: this page is loaded again as theirs.
@@ -217,14 +222,24 @@ export default function CreatePage() {
       owner.current = account.id;
       setMe(account);
     }
+    // Also when the account could not be read again: the page is still of the one it was opened for.
+    const id = owner.current;
+    const saved = id ? readInputs(id) : null;
+    const remembered = own.current?.tileId ?? saved?.tileId;
+    const answer = initial && !from && !selected && isCatalogTile(remembered)
+      ? await readPageData(null, remembered) : initial;
+    if (!alive.current) return;
     setData(answer);
     setLoadFailed(!answer);
     const firstTime = !opened.current;
     const back = firstTime ? answer?.resume : null;
-    // Also when the account could not be read again: the page is still of the one it was opened for.
-    const id = owner.current;
-    const kept = firstTime && id ? readInputs(id) : null;
+    const kept = firstTime ? saved : null;
     let earlier = kept;
+    if (answer?.catalogUnavailable) toast.error("ใช้สไตล์ที่เลือกไม่ได้แล้ว เลือกตัวอย่างอื่นได้เลย");
+    if (firstTime && selected && answer?.selectedId === selected) {
+      // Keep a person's own script, but not the previous example's words or picture settings.
+      earlier = { ...(kept?.ownWords ? kept : NO_INPUTS), tileId: selected, adjust: {}, stockForTile: false };
+    }
     if (back) {
       earlier = {
         ...NO_INPUTS,
@@ -243,13 +258,17 @@ export default function CreatePage() {
       return;
     }
     opened.current = true;
-    if (!back) own.current ??= kept;
+    if (firstTime && (selected || isCatalogTile(back?.tileId) || answer.catalogUnavailable)) {
+      own.current = fitInputs(earlier ?? NO_INPUTS, answer);
+      if (id) keepInputs(id, own.current);
+    } else if (!back) own.current ??= kept;
     setInputs((now) => fitInputs(earlier ?? now, answer));
     if (!firstTime) return;
-    if (from) {
+    if (from || selected) {
       // From now on what the person changes here wins, also after a reload.
       const address = new URL(window.location.href);
       address.searchParams.delete("from");
+      address.searchParams.delete("style");
       window.history.replaceState(window.history.state, "", address);
     }
     trackEvent("create_page_viewed", {
@@ -392,7 +411,7 @@ export default function CreatePage() {
     setStamp((times) => times + 1);
     trackEvent("editor_create_pressed", {
       properties: {
-        tile: request.tileId,
+        tile: isCatalogTile(request.tileId) ? "catalog" : request.tileId,
         aiImages: count ? count.aiImages > 0 : null,
         asksCredits: agreed.credits > 0 && data.credits !== null,
       },
@@ -482,7 +501,7 @@ export default function CreatePage() {
               <span className="wide">คลิปของคุณจะออกมาแนวนี้</span><span className="nar">แนวที่ชอบ</span>
             </p>
             <ClipRow tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} playing={playing} onChoose={choose} />
-            <ClipPile tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} mayPlay={mayPlay} onReady={onBigReady}>
+            <ClipPile tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} script={inputs.script} mayPlay={mayPlay} onReady={onBigReady}>
               {data && <BrandSticker brand={data.brand} />}
             </ClipPile>
             {tile && TILE_THINGS[tile.id]?.map((Thing, index) => <Thing key={`${tile.id}-${index}`} className="cr-thing" />)}

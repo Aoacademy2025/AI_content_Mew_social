@@ -19,10 +19,18 @@ const only = process.env.PRICING_ONLY ? new RegExp(process.env.PRICING_ONLY) : n
 
 const { appJs, appCss } = await bundleStudio(`
 import { Toaster } from "sonner";
+import { usePathname } from "next/navigation";
 import { DashboardLayout } from "./src/components/layout/dashboard-layout";
 import { PricingLook } from "./src/app/(dashboard)/pricing/pricing-look";
-const Body = () => <PricingLook heading={<h1>เลือกแพ็กที่ใช่</h1>} {...globalThis.__props} />;
-const tree = <><DashboardLayout><Body /></DashboardLayout><Toaster /></>;`);
+import { GuestPricing, GuestPricingFrame } from "./src/app/(dashboard)/pricing/guest-pricing";
+const Body = () => {
+  // The auth routes leave the dashboard layout, as they do in the app.
+  if (usePathname() !== "/pricing") return null;
+  const { guest, ...props } = globalThis.__props;
+  if (guest) return <GuestPricingFrame><GuestPricing {...props} /></GuestPricingFrame>;
+  return <DashboardLayout><PricingLook heading={<h1>เลือกแพ็กที่ใช่</h1>} {...props} /></DashboardLayout>;
+};
+const tree = <><Body /><Toaster /></>;`);
 
 // ── The fixed answers ──────────────────────────────────────────────────────
 
@@ -72,7 +80,7 @@ const patience = setTimeout(() => { throw new Error("the check did not end withi
 
 type Asked = { address: string; body: unknown };
 type World = {
-  me: Account; look: "poster" | "classic"; size: readonly [number, number]; more?: Partial<PricingProps>;
+  me: Account; look: "poster" | "classic"; size: readonly [number, number]; more?: Partial<PricingProps> & { guest?: boolean };
   /** What the payment and coupon routes answer. */
   answer?: (address: string, body: Body) => { status?: number; body: Body; after?: number } | "cut";
   credits?: boolean; still?: boolean; hash?: string;
@@ -607,11 +615,33 @@ checks.push(["the sum to the satang", async (browser) => {
 checks.push(["nobody is signed in", async (browser) => {
   const seen = await visit(browser, { me: "nobody", look: "poster", size: DESKTOP });
   await seen.page.click("#plan-business .pr-go");
-  for (let i = 0; i < 400 && !seen.left(); i += 1) await new Promise((done) => setTimeout(done, 10));
-  assert.equal(seen.left(), "/register");
+  await seen.page.waitForFunction(() => location.pathname === "/register");
   assert.deepEqual(paying(seen.asked), []);
   await seen.end();
 }]);
+
+for (const size of [DESKTOP, PHONE, SMALL]) {
+  checks.push([`guest pricing ${size.join("x")}`, async (browser) => {
+    const more = { guest: true, paymentResult: "cancelled", cancelReturn: { plan: "PRO", period: "annual", method: "card" } } as const;
+    const html = await serverSays(more, true);
+    assert.match(html, /<h1/);
+    assert.match(html, /id="plan-pro"/);
+    assert.match(html, /฿250/);
+    const seen = await visit(browser, { me: "nobody", look: "poster", size, more, credits: true });
+    const { page, asked } = seen;
+    await looksRight(seen, "guest pricing");
+    assert.equal(await page.$(".pr-notes, .pr-credits, .pr-me, .pk-nav, [data-classic-frame]"), null);
+    assert.equal(await page.$eval("#plan-free a", (link) => link.getAttribute("href")), "/register");
+    assert.equal(await page.$eval(".pr-guest nav a:last-child", (link) => link.getAttribute("href")), "/login?redirect_url=%2Fpricing%3Fperiod%3Dannual");
+    await shoot(seen, "guest-pricing");
+    await page.click(".pr-tog input[value=monthly]");
+    await page.click("#plan-business .pr-go");
+    await page.waitForFunction(() => location.pathname === "/login");
+    assert.equal(new URL(page.url()).searchParams.get("redirect_url"), "/pricing?period=monthly#plan-business");
+    assert.deepEqual(asked, [], "a public visitor made no account or billing requests");
+    await seen.end();
+  }]);
+}
 
 checks.push(["the account does not answer", async (browser) => {
   const seen = await visit(browser, { me: "silent", look: "poster", size: DESKTOP });

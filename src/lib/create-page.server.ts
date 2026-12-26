@@ -11,6 +11,7 @@ import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_
 import { PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { backgroundMusicTrackFilename, normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { resolveBrandVisualAccessByUserId } from "@/lib/brand-visual-rollout.server";
+import { catalogChoice, isCatalogTile, type CatalogTile } from "@/lib/create-catalog";
 import {
   canUseAiImages,
   chosenPictures,
@@ -455,7 +456,33 @@ async function spokenWords(userId: string, project: SubtitleSource & { activeJob
   return captions.map((caption) => String(asObject(caption)?.text ?? "").trim()).filter(Boolean).join(" ");
 }
 
-export async function readCreatePage(user: User, from: string | null): Promise<CreatePageData> {
+/** Catalog selections never inherit the trial exception reserved for the ten examples. */
+async function openCatalogStyle(rights: Rights, id: CatalogTile) {
+  const style = await openStyleToApply({ userId: rights.user.id, now: rights.now, ...catalogChoice(id) });
+  const { recipe } = style.snapshot;
+  if (style.detail.status !== "published" || recipe.kind !== "clip_style" || recipe.presentationMode !== "faceless") {
+    throw new CreatePageError(404, "item_unavailable", "แนวนี้ยังไม่เปิดให้ใช้ เลือกแนวอื่นได้เลย");
+  }
+  return style;
+}
+
+async function catalogTile(rights: Rights, id: CatalogTile): Promise<CreateTileData> {
+  const { detail, snapshot } = await openCatalogStyle(rights, id);
+  const applied = resolveAppliedClipStyleProjectDefaults({ snapshot, brandChannelDefaults: rights.channel.channelDefaults });
+  const localMedia = (url: string | null) => url && /^\/(?![\/\\])/.test(url) ? url : null;
+  const poster = localMedia(detail.previewPosterUrl);
+  const video = localMedia(detail.previewVideoUrl);
+  return {
+    id, kind: "catalog", name: detail.thaiTitle, short: detail.thaiTitle.split(" · ", 1)[0], locked: false,
+    script: detail.starterScriptBlueprint?.sampleScript?.trim() ?? "",
+    pictures: picturesOf(applied, rights.mixIsAlwaysRecommended),
+    pictureCount: null,
+    voiceSpeed: storedVoiceSpeed(styleVoiceSpeed(applied.ttsSpeed, rights.channel.channelDefaults.ttsSpeed)),
+    media: { smallClip: null, bigClip: video, smallPicture: poster, bigPicture: poster },
+  };
+}
+
+export async function readCreatePage(user: User, from: string | null, style: string | null = null): Promise<CreatePageData> {
   const now = new Date();
   const rights = await readRights(user, now);
   const { viewer } = rights;
@@ -470,6 +497,20 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     readResume(user.id, from),
   ]);
   const tiles = last ? [last, ...examples] : examples;
+  const choice = resume ? resume.tileId : style;
+  let catalogUnavailable = false;
+  if (isCatalogTile(choice)) {
+    try {
+      const catalog = await catalogTile(rights, choice);
+      // The wall has room for seven, including the person's latest clip.
+      tiles.unshift(catalog);
+      if (tiles.length > 7) tiles.pop();
+    } catch (error) {
+      if (!(error instanceof StyleCommunityAccessError || error instanceof CreatePageError)
+        || (error.status !== 403 && error.status !== 404)) throw error;
+      catalogUnavailable = true;
+    }
+  }
   const clips = clipQuota && { limit: clipQuota.usageLimit, left: Math.max(0, clipQuota.usageLimit - clipQuota.usageCount) };
   const minuteCreditRate = creditCostFor("minute");
   const { postTrialFree } = resolveCreditBalanceEntitlementMeta({
@@ -482,7 +523,7 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     suspended: user.suspended,
     now,
   });
-  const selected = tiles.find((tile) => tile.id === resume?.tileId && !tile.locked)
+  const selected = tiles.find((tile) => tile.id === choice && !tile.locked)
     ?? tiles.find((tile) => !tile.locked)
     ?? tiles[0];
   return {
@@ -492,6 +533,7 @@ export async function readCreatePage(user: User, from: string | null): Promise<C
     plan: viewer.effectivePlan,
     tiles,
     selectedId: selected?.id ?? "",
+    ...(catalogUnavailable ? { catalogUnavailable } : {}),
     minutes,
     clips,
     maxClipMinutes: durationCapSecFor(viewer.effectivePlan) / 60,
@@ -800,7 +842,7 @@ async function buildProject(rights: Rights, request: CreatePrepareRequest): Prom
     project = await buildFromLastClip(rights, last, baseDraft);
     clip = last.facts;
   } else {
-    const style = await openStyleToApply({
+    const style = isCatalogTile(tileId) ? await openCatalogStyle(rights, tileId) : await openStyleToApply({
       userId: rights.user.id, slug: CREATE_EXAMPLES[tileId].styleSlug, exampleClip: true, now: rights.now,
     });
     if (style.detail.status !== "published") {
@@ -984,7 +1026,7 @@ export async function prepareCreateProject(user: User, body: unknown): Promise<C
       await recordStyleApplied({
         userId: user.id,
         projectId: stored.projectId,
-        slug: CREATE_EXAMPLES[request.tileId].styleSlug,
+        slug: isCatalogTile(request.tileId) ? catalogChoice(request.tileId).slug : CREATE_EXAMPLES[request.tileId].styleSlug,
         telemetrySession: request.telemetrySession,
       });
     }

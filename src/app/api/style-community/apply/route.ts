@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/clerk-auth";
 import { recordStyleApplied } from "@/lib/style-applied-telemetry.server";
-import { applyStyleCommunityItemToProject, StyleCommunityAccessError } from "@/lib/style-community.server";
+import { applyStyleCommunityItemToProject, openStyleToApply, StyleCommunityAccessError } from "@/lib/style-community.server";
+import { canSeeNewLook } from "@/lib/studio-look.server";
 
 export async function POST(req: Request) {
   let slug = "";
@@ -16,6 +17,18 @@ export async function POST(req: Request) {
     }
 
     const user = await getCurrentUser().catch(() => null);
+    // Create makes its own project once, at preparation. Never make an empty editor
+    // project or record an application just because the user previewed the style.
+    if (body.target === "create" && !body.projectId && user && canSeeNewLook(user)) {
+      const style = await openStyleToApply({
+        userId: user.id, slug, useBrandColorsOverride: body.useBrandColorsOverride === true, now: new Date(),
+      });
+      const { recipe } = style.snapshot;
+      if (style.detail.status === "published" && recipe.kind === "clip_style" && recipe.presentationMode === "faceless") {
+        const tile = `${style.snapshot.useBrandColorsOverride ? "brand" : "catalog"}:${style.detail.slug}`;
+        return NextResponse.json({ ok: true, redirectUrl: `/dashboard?style=${encodeURIComponent(tile)}` });
+      }
+    }
     const result = await applyStyleCommunityItemToProject({
       userId: user?.id ?? null,
       slug,

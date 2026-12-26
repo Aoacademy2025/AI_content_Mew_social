@@ -4,6 +4,7 @@
 // here, so the number a person sees is the number that is made and paid.
 
 import type { CreateTile } from "@/app/(dashboard)/video-editor/_v2/create-job-body";
+import type { CatalogTile } from "@/lib/create-catalog";
 import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_v2/estimate";
 import { PRESET_PROVIDERS, PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { buildReceipt, type ReceiptModel } from "@/app/(dashboard)/video-editor/_v2/receipt";
@@ -13,7 +14,7 @@ import type { TtsProvider } from "@/lib/tts-providers";
 
 // ── The examples ───────────────────────────────────────────────────────────
 
-export type CreateExampleTile = Exclude<CreateTile, "last">;
+export type CreateExampleTile = Exclude<CreateTile, "last" | CatalogTile>;
 
 /** The ten examples. Plan, cost and pictures are read from the style itself, never from here. */
 export const CREATE_EXAMPLES: Record<CreateExampleTile, {
@@ -203,7 +204,7 @@ export type CreatePageState = "ready" | "quota" | "ended";
 
 export type CreateTileData = {
   id: CreateTile;
-  kind: "example" | "last";
+  kind: "example" | "last" | "catalog";
   name: string;
   short: string;
   /** The words that go in the box; empty for "last". */
@@ -223,6 +224,8 @@ export type CreateTileData = {
 
 /** The answer of `GET /api/create-page`. */
 export type CreatePageData = {
+  /** The account can no longer use a previously selected catalog style. */
+  catalogUnavailable?: boolean;
   state: CreatePageState;
   plan: string;
   tiles: CreateTileData[];
@@ -411,7 +414,7 @@ export function createLine(input: {
       press: "wait",
     };
   }
-  const uses = `ใช้ประมาณ ${receipt.estMinutes} นาที`;
+  const uses = `ใช้โควตาประมาณ ${receipt.estMinutes} นาที`;
   const left = `เหลือ ${data.minutes.left} นาที`;
   // A trial that goes over its minutes can use all three: minutes, its pictures and credits.
   const trialImages = data.aiImages.paidBy === "trial" && aiImages > 0

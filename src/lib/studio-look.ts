@@ -11,11 +11,14 @@ export type StudioLook = "classic" | "poster";
 export const LOOK_AVAILABLE_KEY = "studio-look-available";
 export const LOOK_PREFERENCE_KEY = "studio-look-preference";
 
-/** `STUDIO_NEW_LOOK=team` is the only value that opens it, and only for the accounts
- *  the server picks (the team and the named test accounts). Any other value, or none,
- *  keeps the old frame for everyone. */
-export function isNewLookAvailable(switchValue: string | undefined, isPicked: boolean): boolean {
-  return switchValue?.trim() === "team" && isPicked;
+/** Existing team access stays available when admitting a signup cohort. Unknown modes stay off. */
+export function isNewLookAvailable(switchValue: string | undefined, isPicked: boolean, inCohort = false): boolean {
+  switch (switchValue?.trim()) {
+    case "team": return isPicked;
+    case "signups": return isPicked || inCohort;
+    case "customers": return true;
+    default: return false;
+  }
 }
 
 type ReadableStorage = Pick<Storage, "getItem">;
