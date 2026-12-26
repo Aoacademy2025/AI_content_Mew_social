@@ -24,6 +24,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { build, type Plugin } from "esbuild";
 import puppeteer, { type Browser, type Page } from "puppeteer";
+import { editorClerkStub, editorFontsStub } from "./editor-browser-stubs";
 import type { ClipExportResult, ClipSessionFromHook, WebDraftAdditions } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import {
   applyPicturesPatch, draftAdditions, mergePictures, picturesDiff, savedPictures, type DraftPictures,
@@ -2960,9 +2961,9 @@ const WATCHED: Record<string, string> = {
   }`,
 };
 const STUBS: Record<string, string> = {
-  "@clerk/nextjs": "export const getToken = async () => null; export const useAuth = () => ({ userId: 'clerk-1' }); export const useClerk = () => ({ signOut: async () => {} });",
+  "@clerk/nextjs": editorClerkStub,
   "next/navigation": "const router = { push() {}, replace() {}, refresh() {}, back() {} }; export const useRouter = () => router; export const usePathname = () => '/video-editor';",
-  "next/font/google": "export const Kanit = () => ({ variable: 'kanit' }); export const Noto_Sans_Thai = () => ({ variable: 'noto' }); export const Anuphan = () => ({ variable: 'anuphan' });",
+  "next/font/google": editorFontsStub,
   "next/link": "import React from 'react'; export default (props) => React.createElement('a', props, props.children);",
   "next/image": "import React from 'react'; export default (props) => React.createElement('img', { src: props.src, alt: props.alt });",
 };

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import puppeteer from "puppeteer";
+import { editorClerkStub, editorFontsStub } from "./editor-browser-stubs";
 
 const exactReactVersion = "19.3.0-canary-89d7b2b4-20261123";
 const worktree = process.cwd();
@@ -148,11 +149,11 @@ async function main() {
         }));
         pluginBuild.onLoad({ filter: /.*/, namespace: "editor-script-loop-stub" }, (args) => ({
           contents: args.path === "clerk-nextjs"
-            ? "export const getToken = async () => null; export const useClerk = () => ({ signOut: async () => {} });"
+            ? editorClerkStub
             : args.path === "next/navigation"
               ? "export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, back() {} }); export const usePathname = () => '/video-editor';"
               : args.path === "next/font/google"
-                ? "export const Kanit = () => ({ variable: 'kanit' }); export const Noto_Sans_Thai = () => ({ variable: 'noto' });"
+                ? editorFontsStub
                 : args.path === "next/link" || args.path === "next/image"
                   ? "import React from 'react'; export default function Stub(props) { return React.createElement(props.href ? 'a' : 'img', props, props.children); }"
                   : "export const DirectAvatarUpload = () => null;",
