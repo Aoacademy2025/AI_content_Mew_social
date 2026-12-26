@@ -2960,9 +2960,9 @@ const WATCHED: Record<string, string> = {
   }`,
 };
 const STUBS: Record<string, string> = {
-  "@clerk/nextjs": "export const getToken = async () => null; export const useClerk = () => ({ signOut: async () => {} });",
+  "@clerk/nextjs": "export const getToken = async () => null; export const useAuth = () => ({ userId: 'clerk-1' }); export const useClerk = () => ({ signOut: async () => {} });",
   "next/navigation": "const router = { push() {}, replace() {}, refresh() {}, back() {} }; export const useRouter = () => router; export const usePathname = () => '/video-editor';",
-  "next/font/google": "export const Kanit = () => ({ variable: 'kanit' }); export const Noto_Sans_Thai = () => ({ variable: 'noto' });",
+  "next/font/google": "export const Kanit = () => ({ variable: 'kanit' }); export const Noto_Sans_Thai = () => ({ variable: 'noto' }); export const Anuphan = () => ({ variable: 'anuphan' });",
   "next/link": "import React from 'react'; export default (props) => React.createElement('a', props, props.children);",
   "next/image": "import React from 'react'; export default (props) => React.createElement('img', { src: props.src, alt: props.alt });",
 };
@@ -2979,9 +2979,10 @@ const plugin: Plugin = {
   },
 };
 
-async function bundle(): Promise<string> {
+async function bundle() {
   const result = await build({
     stdin: { contents: ENTRY, loader: "tsx", resolveDir: ROOT, sourcefile: "clip-session-page.tsx" },
+    outfile: "bundle.js",
     bundle: true, write: false, platform: "browser", format: "iife", logLevel: "error",
     banner: { js: 'var process = { env: { NODE_ENV: "production", NEXT_PUBLIC_BROLL_WINDOW_EDIT: "1" } };' },
     define: { "process.env.NODE_ENV": '"production"' },
@@ -2991,7 +2992,10 @@ async function bundle(): Promise<string> {
     },
     plugins: [plugin],
   });
-  return result.outputFiles[0]!.text;
+  return {
+    script: result.outputFiles.find((file) => file.path.endsWith(".js"))!.text,
+    styles: result.outputFiles.find((file) => file.path.endsWith(".css"))?.text ?? "",
+  };
 }
 
 // ── Playing a scenario ───────────────────────────────────────────────────────────────────────────────────────────
@@ -3108,15 +3112,18 @@ async function main() {
     process.exitCode = failed ? 1 : 0;
     return;
   }
-  const script = await bundle();
+  const { script, styles } = await bundle();
   // Films never arrive and never fail, so no player says that the clip is gone.
   const server = createServer((request, response) => {
     if (request.url === "/bundle.js") {
       response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
       response.end(script);
+    } else if (request.url === "/bundle.css") {
+      response.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
+      response.end(styles);
     } else if (!request.url?.startsWith("/renders/") && !request.url?.startsWith("/music/")) {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end('<!doctype html><meta charset="utf-8"><div id="root"></div><script src="/bundle.js"></script>');
+      response.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/bundle.css"><div id="root"></div><script src="/bundle.js"></script>');
     }
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

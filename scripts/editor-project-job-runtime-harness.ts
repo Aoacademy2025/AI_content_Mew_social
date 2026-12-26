@@ -563,6 +563,8 @@ function mountEditorShell(input: {
       };
     }
     if (specifier === "@/components/layout/account-menu") return { AccountMenu: marker("AccountMenu") };
+    if (specifier === "@/components/layout/poster/studio-help") return { StudioHelp: marker("StudioHelp") };
+    if (specifier === "@/components/ui/support-modal") return { SupportModal: marker("SupportModal") };
     if (specifier === "@/components/layout/notification-bell") return { NotificationBell: marker("NotificationBell") };
     if (specifier === "@/components/quota-status") return { QuotaStatus: marker("QuotaStatus") };
     if (specifier === "@/components/ui/api-key-modal") return { ApiKeyModal: marker("ApiKeyModal") };
