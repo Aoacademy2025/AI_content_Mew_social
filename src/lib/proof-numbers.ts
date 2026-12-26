@@ -13,7 +13,7 @@ export interface ProofNumber {
 
 export const PROOF_NUMBERS: { clipsByChat: ProofNumber; clipsMade: ProofNumber } = {
   /** Clips ordered in an AI chat and finished. */
-  clipsByChat: { count: 1221, from: "2026-10-14", to: "2026-12-22" },
+  clipsByChat: { count: 1269, from: "2026-10-13", to: "2026-12-25" },
   /** All finished clips. */
-  clipsMade: { count: 4759, from: "2026-06-17", to: "2026-12-22" },
+  clipsMade: { count: 4827, from: "2026-06-17", to: "2026-12-25" },
 };

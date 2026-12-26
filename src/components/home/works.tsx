@@ -90,7 +90,7 @@ export function Works() {
       <div className="hm-wall-stop"><StopClips moves={slides} className="" /></div>
       <div className="hm-bx">
         <Title text="ผลงานจากทีมเรา" rows={["ผลงานจากทีมเรา"]} phone={["ผลงาน", "จาก", { text: "ทีมเรา", k: 1.06 }]} />
-        <p className="hm-who">ทีมงาน HERO <span className="hm-in-w">ทำด้วยระบบจริง</span></p>
+        <p className="hm-who">คลิปของทีมงาน HERO <span className="hm-in-w">บางภาพทีมเตรียมเอง</span></p>
         <figure className="hm-dncr">
           {/* eslint-disable-next-line @next/next/no-img-element -- already the right size */}
           <img className="hm-st" src="/home/art/stage.webp" alt="" loading="lazy" />
