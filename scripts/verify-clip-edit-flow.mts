@@ -710,7 +710,7 @@ check("the detailed editor and back: a picture that is changed there is here, an
   const there = clip.stock("coffee-comic");
   await page.evaluate(() => { window.__editor = undefined!; });
   await goTo(page, `/video-editor?projectId=${clip.id}&detail=1`);
-  await page.waitForSelector("[data-clip-page=detailed]", { timeout });
+  await page.waitForSelector("[data-clip-page=detailed] > [data-clip-detail]", { timeout });
   await until(page, (src) => window.__editor?.windowEdits.get(1)?.src === src, here);
   await page.evaluate((src) => window.__editor.setWindowEdit(3, { src, kind: "stock", keyword: "coffee" }), there);
   await until(page, () => window.__editor.windowEdits.size === 2 && !window.__editor.hasUnsavedSubtitleEdits);

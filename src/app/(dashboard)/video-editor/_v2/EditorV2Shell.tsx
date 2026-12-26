@@ -96,6 +96,14 @@ import { useDynamicThaiLoanwords } from "@/lib/use-dynamic-thai-loanwords";
 // `retryStep: keyof StepState | "runAll"` at video-editor/page.tsx:480.
 type RetryAction = { kind: "render" } | { kind: "confirm"; minutes: number };
 
+// The server renders the ordinary editor. Scope the detail styles to its existing
+// root at commit time, once the browser has chosen the clip's detailed editor.
+function markClipDetail(root: HTMLDivElement | null) {
+  if (!root) return;
+  root.setAttribute("data-clip-detail", "");
+  return () => root.removeAttribute("data-clip-detail");
+}
+
 export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {}) {
   // Hydrate DB-backed dynamic Thai loanwords & approved compounds so V2 subtitle
   // preview + manual split match the MCP worker and Remotion burn-in.
@@ -660,6 +668,7 @@ export function EditorV2Shell({ savePictures }: { savePictures?: boolean } = {})
   return (
     <div
       {...editorDiagnostics}
+      ref={savePictures ? markClipDetail : undefined}
       className={`${v2FontClass} flex h-full min-h-0 flex-1 flex-col`}
       style={{ background: color.bg0, color: color.text }}
     >
