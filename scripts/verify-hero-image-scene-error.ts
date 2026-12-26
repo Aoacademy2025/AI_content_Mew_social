@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
+import { sceneDirection } from "../src/lib/broll-scene-direction";
 import { VideoBudgetHoldError } from "../src/lib/mcp/video-budget-admission";
 import {
   isSqliteWriteContentionError,
@@ -39,6 +40,7 @@ async function exercise(error: Error | null) {
     aiTelemetry,
     stockTelemetry: { downloadFailCount: 0 },
     heroBriefByScene: new Map([[0, { includesInterface: false }]]),
+    direction: sceneDirection({ script: "synthetic scene", region: "global" }),
     brollPreference: { brollRegionPreference: "global", brollVisualStyle: "cinematic" },
     buildHeroImagePrompt: () => "synthetic scene prompt",
     resolveHeroImageProviderStyle: () => "cinematic",
@@ -84,6 +86,11 @@ async function exercise(error: Error | null) {
 }
 
 async function main() {
+  // Exercise the whole callback first so a missing dependency fails directly,
+  // instead of being masked by the budget rejection assertion.
+  const success = await exercise(null);
+  assert.equal(success.outcome.stopBatch, false, "successful scenes retain normal delivery and charge flow");
+
   const budgetHold = new VideoBudgetHoldError("image_ceiling");
   await assert.rejects(exercise(budgetHold), error => error === budgetHold, "budget refusal must escape unchanged for approval handling");
   const contention = await exercise(Object.assign(new Error("Socket timeout"), { code: "P1008" }));
@@ -100,8 +107,6 @@ async function main() {
 
   const output = await exercise(new Error("image output could not be persisted"));
   assert.equal(output.failure.code, "OUTPUT_INVALID", "other local failures retain their classification");
-  const success = await exercise(null);
-  assert.equal(success.outcome.stopBatch, false, "successful scenes retain normal delivery and charge flow");
   console.log("verify-hero-image-scene-error: ALL PASS");
 }
 
