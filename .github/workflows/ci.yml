@@ -154,6 +154,9 @@ jobs:
       - name: Verify daily audit 2026-12-26 MCP export line budget, manual window B-roll scorecard, SSH retries, and loanwords (HERO-217)
         run: npm run verify:hero-217
 
+      - name: Verify RFC 9728 MCP OAuth protected-resource metadata for ChatGPT & Claude connectors (HERO-218)
+        run: npm run verify:hero-218
+
       - name: Verify AI Templates funnel UX upgrades (HERO-208)
         run: npm run verify:hero-208
 

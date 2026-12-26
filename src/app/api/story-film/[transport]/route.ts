@@ -294,9 +294,11 @@ const verifyInternalToken = async (_request: Request, bearerToken?: string): Pro
   return undefined;
 };
 
+const mcpPublicOrigin = process.env.MCP_PUBLIC_ORIGIN?.trim().replace(/\/+$/, "") || undefined;
 const authHandler = withMcpAuth(handler, verifyInternalToken, {
   required: true,
-  resourceMetadataPath: "/.well-known/oauth-protected-resource/mcp",
+  resourceMetadataPath: "/.well-known/oauth-protected-resource/api/story-film/mcp",
+  ...(mcpPublicOrigin ? { resourceUrl: mcpPublicOrigin } : {}),
 });
 
 export { authHandler as GET, authHandler as POST, authHandler as DELETE };
