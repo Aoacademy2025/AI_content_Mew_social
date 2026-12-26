@@ -1507,12 +1507,20 @@ export function lintClipSample(sample: ClipAuditSample): ClipLintResult {
       || provider === "nasa"
       || provider === "met"
       || /[/_-][3-9]00000\d{4}\.mp4(?:[?#]|$)/i.test(src);
+    // HERO-217: Manual per-window stock picks (`POST /api/videos/broll-window/select`,
+    // saved as `stock-<userId>-window-(pexels|pixabay)-<sha1>.mp4`) are chosen directly by
+    // the creator and bypass the automated stock-video ranker, so they carry no ranker
+    // `relevanceScore` (matching `broll-upload-` and `auto-mix-photo:`).
+    const isManualWindowStockPick =
+      selectionReason === "manual-window-select"
+      || /\/stock-[^/]+-window-(?:pexels|pixabay)-[0-9a-f]+\.mp4(?:[?#]|$)/i.test(src);
     const relevanceApplicable =
       !isTimelineAligned
       && !isCustomerUploadedBroll
       && !isAiGeneratedBroll
       && !isLiveProceduralMotion
-      && !isPhotoFallbackBroll;
+      && !isPhotoFallbackBroll
+      && !isManualWindowStockPick;
 
     // 4a. Low relevanceScore (applies to stock search segments; customer uploads, timeline-aligned
     //     presenter cutaways, and prompt-generated AI stills have no stock ranker score)

@@ -215,15 +215,16 @@ export async function continueMcpRerenderChain(input: {
   if (raced) return { kind: "exists", exportJobId: raced.id };
 
   try {
+    const editorSnapshot = toEditorSnapshotDraft(state.draft, state.base.preview);
     const result = await enqueueEditorExport({
       user,
       brandVisualAccess: await resolveBrandVisualAccess(user),
       sourceJobId: rerender.id,
       subtitleOverlayConfig: toBurnConfig(state.draft, state.base),
-      editorSnapshot: toEditorSnapshotDraft(state.draft),
+      editorSnapshot,
       idempotencyKey,
       ...(script ? { exportScript: script } : {}),
-      exportSceneCount: state.draft.captions.length,
+      exportSceneCount: editorSnapshot.captions.length,
       rootJobId: root.id,
       // G12: clear the draft on success only when nothing is left pending in it — window
       // edits the agent added while the re-render ran stay for the next export_video.

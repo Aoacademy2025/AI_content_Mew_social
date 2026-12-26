@@ -647,8 +647,13 @@ export function parseSshLoanwordStoreEnvelope(stdout: string): LoanwordStore {
   return store;
 }
 
-const SSH_AUDIT_MAX_ATTEMPTS = 3;
-const SSH_AUDIT_RETRY_BASE_MS = 400;
+export const SSH_AUDIT_MAX_ATTEMPTS = 4;
+const SSH_AUDIT_RETRY_DELAYS_MS = [500, 1500, 3000] as const;
+
+export function sshAuditRetryDelayMs(attempt: number): number {
+  const idx = Math.max(0, Math.min(SSH_AUDIT_RETRY_DELAYS_MS.length - 1, attempt - 1));
+  return SSH_AUDIT_RETRY_DELAYS_MS[idx]!;
+}
 
 function sleepSyncMs(ms: number): void {
   if (ms <= 0) return;
@@ -684,7 +689,7 @@ export function runWithSshAuditRetry<T>(
       if (attempt >= maxAttempts || !isRetryableSshAuditError(err)) {
         throw err;
       }
-      sleepFn(SSH_AUDIT_RETRY_BASE_MS * attempt);
+      sleepFn(sshAuditRetryDelayMs(attempt));
     }
   }
   throw lastError;
