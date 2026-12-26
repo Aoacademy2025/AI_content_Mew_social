@@ -289,9 +289,11 @@ const verifyToken = async (req: Request, bearerToken?: string): Promise<AuthInfo
 // HERO-70: a client that hangs up mid-request must not become an unhandledRejection
 // (mcp-handler runs each request detached). Inside auth, so an unauthenticated request is
 // still refused before its body is read. See transport-disconnect.ts.
+const mcpPublicOrigin = process.env.MCP_PUBLIC_ORIGIN?.trim().replace(/\/+$/, "") || undefined;
 const authHandler = withMcpAuth(withClientDisconnectGuard(handler), verifyToken, {
   required: true,
-  resourceMetadataPath: "/.well-known/oauth-protected-resource/mcp",
+  resourceMetadataPath: "/.well-known/oauth-protected-resource/api/mcp",
+  ...(mcpPublicOrigin ? { resourceUrl: mcpPublicOrigin } : {}),
 });
 
 // T6: every request runs inside its own principal slot, so the server factory sees exactly
