@@ -7,7 +7,6 @@
 
 import React, { useState } from "react";
 import { Check } from "lucide-react";
-import "./editor-motion.css";
 import { color, radius, shadow, glass, font, fx } from "./tokens";
 
 type DivProps = React.HTMLAttributes<HTMLDivElement>;
