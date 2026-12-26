@@ -497,8 +497,7 @@ export default function CreatePage() {
             <div className="cr-word" aria-hidden="true"><svg viewBox={HEADLINE_WORD_VIEW_BOX} dangerouslySetInnerHTML={drawnWord} /></div>
 
             <p className="cr-step" id="create-step-1">
-              <b><i className="cr-no" aria-hidden="true">1</i><span className="wide">เลือกตัวอย่างที่ชอบ</span><span className="nar">เลือกคลิป</span></b>
-              <span className="wide">คลิปของคุณจะออกมาแนวนี้</span><span className="nar">แนวที่ชอบ</span>
+              <b><i className="cr-no" aria-hidden="true">1</i><span className="wide">เลือกตัวอย่าง</span><span className="nar">เลือกคลิป</span></b>
             </p>
             <ClipRow tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} playing={playing} onChoose={choose} />
             <ClipPile tiles={data?.tiles ?? []} chosenId={tile?.id ?? null} script={inputs.script} mayPlay={mayPlay} onReady={onBigReady}>
@@ -510,8 +509,7 @@ export default function CreatePage() {
               <div className="cr-row">
                 <label htmlFor="create-script">
                   <i className="cr-no" aria-hidden="true">2</i>
-                  <span className="wide">สคริปต์ของคุณ{inputs.script && !undo && " แก้ได้เลย"}</span>
-                  <span className="nar">{inputs.script ? "แก้สคริปต์ได้" : "สคริปต์"}</span>
+                  <span>สคริปต์</span>
                 </label>
                 <button type="button" className="cr-act cr-help" disabled={!tile || pressed} onClick={(event) => openSheet("script-help", event.currentTarget)}>
                   <KitIcon name="pen" /><span>ช่วยเขียนให้</span>
@@ -527,7 +525,7 @@ export default function CreatePage() {
                       box.current?.focus();
                     }}
                   >
-                    <span>เอาของเดิมกลับมา</span>
+                    <span>ใช้ข้อความเดิม</span>
                   </button>
                 ) : (
                   <button type="button" className="cr-act cr-own" disabled={!tile || pressed} onClick={(event) => openSheet("own-clip", event.currentTarget)}>
@@ -538,14 +536,13 @@ export default function CreatePage() {
               <div className="cr-write">
                 <textarea
                   id="create-script"
-                  // On a narrow screen the way back takes the place of the label's words.
-                  aria-label={undo ? "สคริปต์ของคุณ" : undefined}
+                  aria-label="สคริปต์"
                   ref={box}
                   value={inputs.script}
                   maxLength={20_000}
                   spellCheck={false}
                   readOnly={pressed || state === "loading"}
-                  placeholder={state === "loading" ? "" : "วางสคริปต์ หรือเล่าเรื่องของคุณตรงนี้"}
+                  placeholder={state === "loading" ? "" : "พิมพ์หรือวางสคริปต์"}
                   onChange={(event) => {
                     const script = event.target.value;
                     const ownWords = script !== tile?.script;
@@ -563,7 +560,7 @@ export default function CreatePage() {
                       box.current?.focus();
                     }}
                   >
-                    ลองใช้สคริปต์ของคลิปนี้
+                    ใช้สคริปต์ตัวอย่าง
                   </button>
                 )}
                 {state === "loading" && <div className="cr-bars" aria-hidden="true"><i /><i /><i /></div>}

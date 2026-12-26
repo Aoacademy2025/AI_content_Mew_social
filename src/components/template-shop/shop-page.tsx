@@ -8,7 +8,7 @@ import { useMedia } from "@/components/create/use-calm";
 import { LibraryStage } from "../style-community/library-stage";
 import { GuestTabs } from "../style-community/guest-catalog";
 import { PaperTabs } from "@/components/style-community/paper-tabs";
-import { collectionLabel, priceLabel } from "@/components/templates/TemplateGallery";
+import { priceLabel } from "@/components/templates/TemplateGallery";
 import { playVideoAt } from "@/components/templates/AiTemplatesHowtoPlayer";
 import { partitionGalleryTemplates, TEMPLATE_FUNNEL_EVENTS } from "@/lib/ai-template-funnel";
 import type { PublicTemplate } from "@/lib/ai-templates.server";
@@ -56,16 +56,22 @@ export default function ShopPage({ items, initialFree, countedRef, guest = false
             <LibraryStage><Print src={previewOf(featured.slug, featured.versionId)} title={featured.title} /></LibraryStage>
             <div>
               <h3>{guest ? <Link className="inline-flex min-h-11 items-center underline" href={`/templates/${featured.slug}`}>{featured.title}</Link> : featured.title}</h3>
-              <p>{priceLabel(featured.price)} · {collectionLabel(featured)}</p>
+              <p>{priceLabel(featured.price)} · {featured.category}</p>
               {guest ? <GoLink href={`/login?redirect_url=${encodeURIComponent("/templates/" + featured.slug)}`} icon="back">เข้าสู่ระบบ</GoLink> : <GoLink href={`/templates/${featured.slug}`} icon="back">{featured.price ? "ดูเทมเพลต" : "รับฟรี"}</GoLink>}
             </div>
           </section>
         )}
         <section className="tp-side tp-catalog" aria-label="เทมเพลตทั้งหมด">
-          <p className="tp-say"><b>ตัดต่อบนเครื่องของคุณ</b>ชุดไฟล์สำหรับแอป Claude Desktop (แท็บ Code) หรือ Codex Desktop ปลดล็อกครั้งเดียว ใช้ซ้ำได้ตลอด ไม่เสียนาทีของ HERO</p>
-          <div className="tp-words">
-            <button type="button" className="tp-word" onClick={watch}><KitIcon name="play" /><span>ดูคลิปสอนใช้ 3 นาที</span></button>
-            <GuideLink>คู่มือมือใหม่</GuideLink>
+          <div className="tp-help">
+            <p>ใช้กับ Claude Desktop (แท็บ Code) หรือ Codex Desktop</p>
+            <details>
+              <summary>วิธีใช้เทมเพลต</summary>
+              <p>ปลดล็อกครั้งเดียว ใช้ซ้ำได้ตลอด ไม่เสียนาที HERO</p>
+              <div className="tp-words">
+                <button type="button" className="tp-word" onClick={watch}><KitIcon name="play" /><span>ดูคลิปสอนใช้ 3 นาที</span></button>
+                <GuideLink>คู่มือมือใหม่</GuideLink>
+              </div>
+            </details>
           </div>
           {items.length > 0 && (
             <div className="tp-tools">
@@ -109,7 +115,7 @@ export default function ShopPage({ items, initialFree, countedRef, guest = false
                   <article key={item.versionId} className={item.price ? "tp-item" : "tp-item tp-lead"}>
                     <Print src={previewOf(item.slug, item.versionId)} title={item.title} tag={priceLabel(item.price)} place={index} />
                     <h3><Link href={`/templates/${item.slug}`}>{item.title}</Link></h3>
-                    <p className="tp-label">{collectionLabel(item)}</p>
+                    <p className="tp-label">{item.category}</p>
                   </article>
                 ))}
               </div>

@@ -33,7 +33,7 @@ const RED = "#ff3d1f";
 const COAL = "#2b2927";
 const Said = ({ children }: { children: ReactNode }) => <span className="cn-said">{children}</span>;
 const Title = ({ text, letters = 99, className }: { text: string; letters?: number; className?: string }) =>
-  <span className={cn("pk-tt", className)} style={vars({ "--fit": fit(text, letters) })}><Lettering rows={[text]} /></span>;
+  <span className={cn("pk-tt flat", className)} style={vars({ "--fit": fit(text, letters) })}><Lettering rows={[text]} /></span>;
 /** Words that stay together when the line breaks. */
 const Parts = ({ of }: { of: string[] }) => <>{of.map((part, index) => <Fragment key={index}>{index > 0 && " "}<span>{part}</span></Fragment>)}</>;
 
@@ -62,7 +62,9 @@ function Poster({ founding, open, pro }: { pro: FoundingPageProps["plans"]["pro"
         <Link href="/login" className="cn-in">เข้าสู่ระบบ</Link>
       </header>
       {open && <p className="cn-what">ทำคลิปสั้นพร้อมเสียงไทยและซับ</p>}
-      <h1 className="cn-mark pk-tt" aria-label={open ? "ราคาผู้ก่อตั้ง" : rows.map(({ text }) => text).join(" ")}><Lettering rows={rows} /></h1>
+      <h1 className="cn-mark pk-tt" aria-label={open ? "ราคาผู้ก่อตั้ง" : rows.map(({ text }) => text).join(" ")}>
+        {open ? rows.map(({ text, k }) => <span key={text} className="rw" style={vars({ "--k": k ?? 1 })}>{text}</span>) : <Lettering rows={rows} />}
+      </h1>
       {open
         ? <p className="cn-off"><span>รายปีลด</span> <Said>{percentOff}%</Said><Title text={`${percentOff}%`} className="red" /> <span className="cn-first">สำหรับ {total} คนแรก</span></p>
         : <p className="cn-off">{full ? "ราคาผู้ก่อตั้งเต็มแล้ว" : "ตอนนี้ไม่มีราคาผู้ก่อตั้ง"} ยังทดลองใช้ฟรีได้</p>}
@@ -101,7 +103,7 @@ function Poster({ founding, open, pro }: { pro: FoundingPageProps["plans"]["pro"
                   ? { rows: [14, 13, 14, 13, 14, 13], w: 437, top: 40, curve: 26, turn: 7, tall: short ? 200 : 250, seed: 5 }
                   : { rows: [26, 23, 20, 17, 14], w: 1440, top: 90, curve: 104, turn: 12, tall: 400, grow: 3, seed: 5 },
                 behind: [...find(".cn-act .cn-go, .cn-left, .cn-off, .cn-average, .cn-photo"), ...starParts(star), ...(phone ? [partOf(star, .52, .04, .7, .76)] : [])],
-                over: find(".cn-mark .ly.b .rw, .cn-fly i"),
+                over: find(".cn-mark > .rw, .cn-mark .ly.b .rw, .cn-fly i"),
                 floor: poster.current,
                 star: { element: star, at: [.55, .94] },
               };

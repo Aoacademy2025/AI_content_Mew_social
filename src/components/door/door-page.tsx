@@ -85,9 +85,12 @@ export function DoorPage({ mode, seats, trial, preview = false, returnTo }: {
           {form.step !== "later" && (
             <div className="dr-promise">
               {mode === "login" ? (
-                <><h2>กลับมาทำคลิปกันต่อ</h2><p>เลือกวิธีเข้าสู่บัญชี HERO ของคุณ</p></>
+                <h2>กลับมาทำคลิปกันต่อ</h2>
               ) : (
-                <><h2>ลองทำคลิปฟรี</h2><p>ทดลองใช้ {trial.days} วัน {trial.minutes} นาที ไม่ต้องใช้บัตร ครบ {trial.days} วันระบบจะเปลี่ยนเป็นแผนฟรีให้เอง</p></>
+                <>
+                  <h2>ทดลองใช้ {trial.days} วัน {trial.minutes} นาที</h2>
+                  <p>ไม่ต้องใช้บัตร ครบกำหนดเปลี่ยนเป็นแผนฟรีอัตโนมัติ</p>
+                </>
               )}
             </div>
           )}

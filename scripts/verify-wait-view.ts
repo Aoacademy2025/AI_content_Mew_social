@@ -25,19 +25,19 @@ const all = (shown: WaitView) => [
 /** The line under the headline, as it is read. */
 const told = (shown: WaitView) => shown.note && `${shown.note.bold} ${shown.note.rest}`;
 
-const LEAVE = { bold: "ปิดหน้านี้ได้เลย", rest: "คลิปจะไปรอที่คลิปของฉัน" };
+const LEAVE = { bold: "ปิดหน้านี้ได้เลย", rest: "เราจะทำต่อให้" };
 const USUAL = "ปกติใช้ 3 ถึง 6 นาที";
 const PRESENTER = "คลิปที่มีพิธีกร AI ใช้ 15 ถึง 25 นาที";
 
 function everyRow() {
   const queue = view({ status: "queued", currentStep: null, startedAt: null });
-  assert.deepEqual([queue.state, queue.heading, queue.strip], ["queue", "อยู่ในคิวแล้ว ไปพักได้เลย", {
-    text: "อยู่ในคิว เริ่มเองเมื่อถึงลำดับ", time: "ผ่านไป 3 นาที", usual: USUAL, presenter: null,
+  assert.deepEqual([queue.state, queue.heading, queue.strip], ["queue", "อยู่ในคิวแล้ว", {
+    text: "เริ่มอัตโนมัติเมื่อถึงคิว", time: "ผ่านไป 3 นาที", usual: USUAL, presenter: null,
   }]);
   assert.deepEqual([queue.note, queue.links.map((link) => link.text)], [LEAVE, ["ทำอีกคลิปหนึ่ง", "ยกเลิก"]]);
 
   const working = view();
-  assert.deepEqual([working.state, working.heading, working.strip], ["working", "กำลังทำคลิป ไปพักได้เลย", {
+  assert.deepEqual([working.state, working.heading, working.strip], ["working", "กำลังทำคลิป", {
     text: "กำลังหาภาพให้แต่ละฉาก", time: "ผ่านไป 2 นาที", usual: USUAL, presenter: null,
   }]);
   assert.deepEqual([working.note, working.links.map((link) => link.text)], [LEAVE, ["ทำอีกคลิปหนึ่ง", "ยกเลิก"]]);
@@ -48,7 +48,7 @@ function everyRow() {
 
   const long = view({ startedAt: ago(12) });
   assert.deepEqual([long.state, long.heading, long.strip?.time], ["long", "คลิปนี้นานกว่าปกติ", "ผ่านไป 12 นาที"]);
-  assert.deepEqual(long.note, { bold: "ยังทำอยู่ ไม่ต้องรอหน้านี้", rest: "คลิปจะไปรอที่คลิปของฉัน" });
+  assert.deepEqual(long.note, LEAVE);
   assert.equal(long.strip?.usual, USUAL);
 
   const offline = view({}, { online: false });
@@ -86,7 +86,7 @@ function theSteps() {
   }
   // A person's own file is still on its way: public status "queued", step "import".
   const file = view({ status: "queued", currentStep: "import", startedAt: null });
-  assert.deepEqual([file.state, file.step, file.heading, file.strip?.text], ["queue", 0, "อยู่ในคิวแล้ว ไปพักได้เลย", "กำลังรับไฟล์คลิปของคุณ"]);
+  assert.deepEqual([file.state, file.step, file.heading, file.strip?.text], ["queue", 0, "อยู่ในคิวแล้ว", "กำลังรับไฟล์คลิปของคุณ"]);
   assert.ok(file.steps.every((step) => step.is === "next"));
   // Asked for again after the server restarted: it waits in the queue, whatever step it had reached.
   const again = view({ status: "queued", currentStep: "stock", createdAt: ago(20), startedAt: ago(15) });
@@ -216,7 +216,7 @@ function firstTheTimeComesBack() {
 function whileItStops() {
   const shown = view({}, { stopping: true });
   assert.deepEqual([shown.state, shown.note, shown.links], ["working", LEAVE, [{ does: "another", text: "ทำอีกคลิปหนึ่ง" }, { does: "cancel", text: "กำลังหยุด", busy: true }]]);
-  assert.equal(shown.spoken, "กำลังทำคลิป ไปพักได้เลย กำลังหยุด");
+  assert.equal(shown.spoken, "กำลังทำคลิป กำลังหยุด");
   assert.equal(view({}, { stopping: false }).links[1].busy, undefined);
 }
 

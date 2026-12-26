@@ -50,7 +50,6 @@ function NotLoaded({ onAgain }: { onAgain: () => void }) {
       </div>
       <div>
         <h2>โหลดรายการคลิปไม่ได้</h2>
-        <p>คลิปของคุณไม่ได้หายไปไหน</p>
         <GoButton icon="again" onClick={onAgain}>ลองอีกครั้ง</GoButton>
       </div>
     </div>
@@ -229,7 +228,7 @@ export default function ClipsPage() {
     <div className="mc-empty">
       <Art name="cat" />
       <h2>ยังไม่มีคลิป</h2>
-      <p>เลือกสไตล์แล้วใส่เรื่องที่อยากเล่าเพื่อสร้างคลิปแรก</p>
+      <p>เลือกสไตล์เพื่อสร้างคลิปแรก</p>
     </div>
   );
   else if (!found.length) prints = (
@@ -267,9 +266,9 @@ export default function ClipsPage() {
                   : <GoButton icon="plus" onClick={make}>สร้างคลิปใหม่</GoButton>}
             </div>
             {ended
-              ? <p className="mc-say keep"><b>ช่วงทดลองจบแล้ว</b>{list.length > 0 && <>คลิปเดิมโหลดได้ถึงวันที่ใต้ชื่อ<br /></>}จะทำคลิปใหม่ เลือกแพ็กเกจก่อน</p>
+              ? <p className="mc-say keep"><b>ช่วงทดลองจบแล้ว</b>{list.length > 0 && <>คลิปเดิมโหลดได้ถึงวันที่ใต้ชื่อ<br /></>}เลือกแพ็กเกจเพื่อสร้างคลิปใหม่</p>
               : !cards && !failed
-                ? <p className="mc-say keep" role="status">กำลังหยิบคลิปมาให้</p>
+                ? <p className="mc-say keep" role="status">กำลังโหลดคลิป</p>
                 : null}
             {listed && (
               <label className="mc-find">
@@ -306,7 +305,6 @@ export default function ClipsPage() {
             className="mc-wall"
           >
             {prints}
-            {list.length === 1 && shown.length === 1 && shown[0].kind === "done" && <p className="mc-next">คลิปต่อไปจะมาแขวนตรงนี้</p>}
             {found.length > shown.length && <button type="button" className="pk-b2 mc-most" onClick={() => setMost(most + PAGE)}>ดูเพิ่ม<span>อีก {found.length - shown.length} คลิป</span></button>}
           </section>
         </div>

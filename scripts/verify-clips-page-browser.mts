@@ -137,7 +137,7 @@ const LOOK = { main: true, skip: ".mc-clip[aria-hidden=true]", mayScroll: ".mc-f
 check("the list with one of each kind", async () => {
   const { page, close } = await open(mixed());
   const said = await words(page);
-  for (const one of ["ทั้งหมด7", "เสร็จแล้ว4", "กำลังทำ1", "ทำไม่สำเร็จ1", "ฉบับร่าง1", "พรุ่งนี้จะถูกลบ", "ยังไม่ได้ทำไฟล์", "ยังไม่ได้สร้าง", "โหลดเก็บไว้"]) assert.ok(said.includes(one), one);
+  for (const one of ["ทั้งหมด7", "เสร็จ4", "กำลังทำ1", "ไม่สำเร็จ1", "ร่าง1", "พรุ่งนี้จะถูกลบ", "ยังไม่ได้ทำไฟล์", "ยังไม่ได้สร้าง", "โหลดเก็บไว้"]) assert.ok(said.includes(one), one);
   await everySize(page, "list", LOOK);
   assert.deepEqual((await contrast(page)).filter((one) => /^"\d+:\d\d"/.test(one)), [], "the length on the picture");
   await close();
@@ -145,7 +145,7 @@ check("the list with one of each kind", async () => {
 check("one clip", async () => {
   const world = many(1);
   const { page, close } = await open(world);
-  assert.ok((await words(page)).includes("คลิปต่อไปจะมาแขวนตรงนี้"));
+  assert.equal(await page.$$eval(".mc-wall > *", (cards) => cards.length), 1);
   await everySize(page, "one", LOOK);
   await close();
 });
@@ -166,14 +166,14 @@ check("no clip yet", async () => {
 });
 check("while it loads", async () => {
   const { page, close } = await open({ ...mixed(), own: ({ path }) => path === "/api/videos" ? "never" : undefined }, {}, "loading");
-  assert.ok((await words(page)).includes("กำลังหยิบคลิปมาให้"));
+  assert.ok((await words(page)).includes("กำลังโหลดคลิป"));
   await everySize(page, "loading", LOOK);
   await close();
 });
 check("the list does not come, then it does", async () => {
   let down = true;
   const { page, close } = await open({ ...mixed(), own: ({ path }) => path === "/api/videos" && down ? { status: 500, body: { error: "down" } } : undefined }, { netErrors: true }, "error");
-  assert.ok((await words(page)).includes("คลิปของคุณไม่ได้หายไปไหน"));
+  assert.equal(await page.$eval(".mc-err[role=alert] h2", (heading) => heading.textContent), "โหลดรายการคลิปไม่ได้");
   await everySize(page, "error", LOOK);
   down = false;
   await press(page, "ลองอีกครั้ง");

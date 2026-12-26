@@ -76,14 +76,10 @@ function FreeNote({ postTrial, mcpLocked }: { postTrial: boolean; mcpLocked: boo
       <span className="se-tag">
         {postTrial ? "สิทธิ์ทดลอง PRO สิ้นสุดแล้ว · บัญชี FREE" : mcpLocked ? "แพ็กเกจเดิมหมดอายุ · บัญชี FREE" : "บัญชีแผน FREE · เช็กก่อนเติมเครดิต"}
       </span>
-      <p><b>{templateStoreEnabled ? "ใช้ปลดล็อก AI Templates หรือทำคลิปเกินโควตาได้" : "ใช้เติมนาทีทำคลิปส่วนเกินได้"} ไม่ปลดล็อกฟีเจอร์แผน PRO</b></p>
-      <p>
-        การเติมแพ็กเครดิตด้านล่างไม่ปลดล็อกฟีเจอร์แผน PRO (เช่น การเชื่อมต่อผู้ช่วย AI Claude / Codex MCP, Hero Script และโควตา 80 นาที/เดือน)
-        {mcpLocked && " หากต้องการกลับมาเชื่อม Claude หรือ Codex MCP ต่อ ต้องอัปเกรดเป็นแผน PRO หรือ BUSINESS"}
-      </p>
-      <p>
-        เครดิตไม่ปลดล็อก Hero AI Image, AutoMix, Avatar หรือเสียงพรีเมียม และไม่เปิดสิทธิ์ Claude/Codex MCP บนแผน FREE ใช้{templateStoreEnabled && "รับ ZIP จาก AI Templates หรือ"}เติมนาทีทำคลิปส่วนเกินบนเว็บได้ (2 เครดิต = 1 นาที, คลิปยาวไม่เกิน 2 นาที และยังมีลายน้ำ)
-      </p>
+      <p><b>เติมเครดิตไม่ปลดล็อกฟีเจอร์แผน PRO</b></p>
+      <p>{templateStoreEnabled && "ใช้รับไฟล์ ZIP จาก AI Templates ได้ "}คลิปส่วนเกินบนเว็บยาวได้ไม่เกิน 2 นาทีและยังมีลายน้ำ</p>
+      <p>ไม่รวม 80 นาทีต่อเดือน, Hero Script, Hero AI Image, AutoMix, Avatar, เสียงพรีเมียม และการเชื่อม Claude/Codex MCP</p>
+      {mcpLocked && <p>หากต้องการเชื่อมอีกครั้ง ให้อัปเกรดเป็น PRO หรือ BUSINESS</p>}
       <p className="se-links">
         <Link className="pk-lk" href="/pricing?source=settings_credits_free_guard">อัปเกรดเป็น PRO</Link>
         <Link className="pk-lk" href="/pricing?source=settings_credits_guardrail">ดูราคารายปี</Link>
@@ -100,7 +96,7 @@ function Packs({ hub, isFree, quiet }: { hub: Hub; isFree: boolean; quiet: boole
   return (
     <section className="se-part" aria-labelledby="se-packs">
       <h3 id="se-packs">เติมเครดิต</h3>
-      <p className="se-quiet">จ่ายครั้งเดียว ไม่ตัดอัตโนมัติ ระบบหักเครดิตแถมและโปรโมชันก่อนเสมอ และเก็บเครดิตที่ซื้อไว้ใช้ลำดับสุดท้าย</p>
+      <p className="se-quiet">จ่ายครั้งเดียว ไม่ตัดอัตโนมัติ ใช้เครดิตแถมและโปรโมชันก่อนเครดิตที่ซื้อ</p>
       <fieldset className="se-packs" disabled={buying !== null}>
         <legend className="sr-only">เลือกแพ็กเครดิต</legend>
         {CREDIT_PACK_LIST.map((pack) => (
@@ -191,7 +187,7 @@ export default function CreditsSection({ returnTo }: { returnTo: string | null }
         {balance.total > 0 && (isFree
           ? `ใช้ทำคลิปส่วนเกินได้อีกประมาณ ${count(half)} นาที `
           : `สร้างรูป AI ได้อีกประมาณ ${count(half)} รูป (ประมาณ ${count(Math.floor(balance.total / 12))} คลิป) `)}
-        {templateStoreEnabled && "ปลดล็อก AI Templates หรือ"}
+        {templateStoreEnabled && !isFree && "ปลดล็อก AI Templates หรือ"}
         {isFree ? "ทำคลิปเกินโควต้าในอัตรา 2 เครดิต = 1 นาที" : "สร้างรูป AI ประกอบคลิป (2 เครดิต/รูป) หรือทำคลิปเกินโควต้านาที"} เครดิตที่ซื้อไม่หมดอายุ
       </p>
       {returnTo?.startsWith("/templates/") && (
@@ -202,7 +198,7 @@ export default function CreditsSection({ returnTo }: { returnTo: string | null }
         <Line title="โปรโมชัน" action={<b className="se-sum">{count(balance.promotional)}</b>}>ใช้ก่อนอัตโนมัติ</Line>
         <Line title="ที่ซื้อสะสม" action={<b className="se-sum">{count(balance.purchased)}</b>}>ไม่หมดอายุ</Line>
         {(balance.reserved ?? 0) > 0 && (
-          <Line title="กันไว้" action={<b className="se-sum">{count(balance.reserved)}</b>}>สำหรับงานที่กำลังสร้างอยู่ (หากงานไม่สำเร็จ ระบบคืนเข้ากระเป๋าอัตโนมัติ)</Line>
+          <Line title="กันไว้" action={<b className="se-sum">{count(balance.reserved)}</b>}>คืนให้อัตโนมัติหากงานไม่สำเร็จ</Line>
         )}
       </div>}
       {isFree && <FreeNote postTrial={postTrial} mcpLocked={mcpLocked} />}

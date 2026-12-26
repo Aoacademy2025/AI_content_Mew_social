@@ -23,7 +23,7 @@ import { GuestTabs } from "../guest-catalog";
 import { PaperTabs } from "../paper-tabs";
 import type { StyleCommunityHubClient } from "../StyleCommunityHubClient";
 import { resourceBadgeLabel } from "../style-community-labels";
-import { libraryTabs, matchesLibraryTab, startingPoint, type LibraryTab } from "../style-discovery";
+import { libraryTabs, matchesLibraryTab, type LibraryTab } from "../style-discovery";
 import { useStyleLibrary } from "../use-style-library";
 import { useStylePreview } from "../use-style-preview";
 import { MyBrand } from "./my-brand";
@@ -32,7 +32,7 @@ import { useLibraryPreview } from "../use-library-preview";
 import { Sample, Trailer } from "./sample";
 import { Themes } from "./themes";
 import { Wishes } from "./wishes";
-import { KINDS, KIND_TITLES, PARTS, PRESENTERS, STARTS, TECHNIQUES, TOPICS } from "./words";
+import { KINDS, KIND_TITLES, PRESENTERS, STARTS, TECHNIQUES, TOPICS } from "./words";
 
 type Props = Parameters<typeof StyleCommunityHubClient>[0];
 type Item = PublicStyleCommunitySummary;
@@ -83,11 +83,7 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
       </LibraryStage>
       <div className="st-tx">
         <h3>{item.thaiTitle}</h3>
-        <p>{item.tagline}</p>
-        <p className="st-soft">
-          {item.kind === "clip_style" ? STARTS[startingPoint(item)] : PARTS[item.subKind]} · {planLine(item)}
-          {item.usageCount > 0 && ` · ใช้แล้ว ${item.usageCount.toLocaleString("th-TH")} ครั้ง`}
-        </p>
+        <p className="st-soft">{planLine(item)}</p>
       </div>
       <div className="st-ac">
         <NextButton disabled={busy} onClick={(event) => onUse(event.currentTarget)}>
@@ -164,7 +160,7 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
     tabs.current?.querySelector<HTMLElement>(`[data-half="${next}"]`)?.focus();
   }
 
-  const tabWords: [Half, string][] = [["style", "สไตล์"], ["brand", "แบรนด์ของฉัน"]];
+  const tabWords: [Half, string][] = [["style", "สไตล์"], ["brand", "ตั้งค่าแบรนด์ด่วน"]];
   const brandSaved = useCallback((name: string) => setSaid(`บันทึกแล้ว ทุกคลิปใหม่ใช้แบรนด์ ${name}`), []);
   const clipsOnly = lib.modeTab === "clip_style";
   let count = 0;
@@ -211,10 +207,11 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                   onUse={(button) => { setOpener(button); void lib.handleQuickApply(chosen); }}
                 />
               ) : <p className="st-first">ยังไม่มีสไตล์ให้เลือก ลองเปิดหน้านี้ใหม่อีกครั้ง</p>}
-              <div className="st-extra">
-                <Link className="st-word" href="/styles/showcase">ดูผลงานตัวอย่าง <StyleIcon name="next" /></Link>
-                {!guest && !phone && <button type="button" className="st-word" onClick={() => open("brand")}><StyleIcon name="brand" />ตั้งค่าแบรนด์ด่วน</button>}
-              </div>
+              {!guest && !phone && (
+                <div className="st-extra">
+                  <button type="button" className="st-word" onClick={() => open("brand")}><StyleIcon name="brand" />ตั้งค่าแบรนด์ด่วน</button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -232,8 +229,8 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                 <KitIcon name="search" />
                 <input type="search" aria-label="ค้นหาสไตล์" placeholder="ค้นหาสไตล์" value={lib.searchQuery} onChange={(event) => lib.typeSearch(event.target.value)} />
               </label>
-              <button type="button" className="st-word" aria-expanded={lib.filtersOpen} aria-controls="st-filters" onClick={() => lib.setFiltersOpen(!lib.filtersOpen)}>
-                <StyleIcon name="filter" />ตัวกรอง
+              <button type="button" className="st-word" aria-expanded={lib.filtersOpen} aria-controls="st-filters" aria-label="ตัวกรอง" onClick={() => lib.setFiltersOpen(!lib.filtersOpen)}>
+                <StyleIcon name="filter" /><span>ตัวกรอง</span>
               </button>
               <button type="button" className="st-word" aria-expanded={lib.matchOpen} aria-controls="st-match" onClick={() => lib.setMatchOpen(!lib.matchOpen)}>
                 <KitIcon name="pen" />ให้ AI ช่วยเลือก
@@ -354,7 +351,7 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                 <h2>ไม่พบสไตล์แบบนี้</h2>
                 <p>ลองพิมพ์คำที่สั้นลง หรือล้างตัวกรองเพื่อดูทั้งหมด</p>
               </div>
-            ) : lib.sections.map((section) => (
+            ) : lib.sections.map((section, index) => (
               <div key={section.title} className="st-sec-wrap">
                 {section.kind === "other" && lib.gallery.length > 0 && (
                   <section className="st-sec" aria-labelledby="st-hero-title">
@@ -377,9 +374,11 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                   </section>
                 )}
                 <section className="st-sec" aria-label={section.title}>
-                  {section.kind !== "results" && <h2>{section.title === "เทมเพลตอื่น ๆ" ? "สไตล์อื่น ๆ" : section.title === "เทมเพลตทั้งคลิป" ? KIND_TITLES.clip_style : section.title}</h2>}
-                  {section.kind === "results" && !lib.activeFilterCount && <h2>{KIND_TITLES[lib.modeTab]}</h2>}
-                  {section.kind === "popular" && <p className="st-soft">เรียงตามจำนวนคนที่เลือกใช้</p>}
+                  <div className="st-sec-head">
+                    {section.kind !== "results" && <h2>{section.title === "เทมเพลตอื่น ๆ" ? "สไตล์อื่น ๆ" : section.title === "เทมเพลตทั้งคลิป" ? KIND_TITLES.clip_style : section.title}</h2>}
+                    {section.kind === "results" && !lib.activeFilterCount && <h2>{KIND_TITLES[lib.modeTab]}</h2>}
+                    {index === 0 && <Link className="st-word" href="/styles/showcase">ดูตัวอย่าง <StyleIcon name="next" /></Link>}
+                  </div>
                   <div className={section.items.length <= 4 ? "st-smps few" : "st-smps"}>
                     {section.items.map((item) => (
                       <Sample key={item.slug} item={item} at={count++} chosen={chosen?.slug === item.slug} saved={lib.bookmarkedSet.has(item.slug)} onChoose={choose} />
@@ -388,8 +387,8 @@ export default function StylesPage({ initialItems, popularSlugs = [], initialReq
                 </section>
               </div>
             ))}
-            {lib.gallery.length > 0 && !lib.sections.some((section) => section.kind === "other") && (
-              <Link className="pk-lk" href="/styles/showcase">ดูคลิปที่สร้างด้วย HERO AI</Link>
+            {!lib.sections.length && (
+              <Link className="pk-lk" href="/styles/showcase">ดูผลงานตัวอย่าง</Link>
             )}
 
             <Wishes requests={initialRequests} authenticated={!guest} />

@@ -82,8 +82,9 @@
 .cn-page .cn-top h3 { flex: none; font: inherit; --tilt: -2deg; }
 .cn-page .cn-tag { overflow: hidden; background: #fff; font-size: var(--t1); text-overflow: ellipsis; }
 .cn-page .cn-price { position: absolute; display: flex; align-items: center; gap: calc(10 * var(--s)); white-space: nowrap; }
-.cn-page .cn-price .pk-tt { line-height: 1.1; --tilt: -2deg; }
+.cn-page .cn-price .pk-tt { line-height: 1.1; }
 .cn-page .cn-price > span:last-child { margin-top: calc(8 * var(--s)); font-weight: 700; font-size: var(--t2); }
+.cn-page .cn-biz .pk-tt { --face: var(--pk-paper); }
 .cn-page .cn-once { position: absolute; font-weight: 700; font-size: var(--t2); line-height: 1.45; white-space: nowrap; }
 .cn-page .cn-half { position: absolute; right: calc(-6 * var(--s)); bottom: calc(var(--bt) + 24px); z-index: 3; rotate: -3deg; font-size: var(--t2); pointer-events: none; }
 .cn-page .cn-buy { position: absolute; white-space: normal; }

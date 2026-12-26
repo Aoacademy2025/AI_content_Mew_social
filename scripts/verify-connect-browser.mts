@@ -465,6 +465,11 @@ check("the tabs by keyboard", async () => {
     await page.keyboard.press("ArrowRight");
     await has(`.cx[data-s=${next}]`);
     assert.equal(await page.evaluate(() => document.activeElement?.id), `cx-t-${next}`);
+    if (next === "chatgpt" || next === "grok") {
+      const name = next === "chatgpt" ? "ChatGPT" : "Grok";
+      assert.ok((await opened.text("#cx-sheet")).includes(`ยังเชื่อม ${name} ไม่ได้`));
+      assert.match(await opened.text(mainButton), /ดูวิธีเชื่อม Claude/);
+    }
     assert.deepEqual(await page.$$eval("[role=tab]", (all) => all.filter((one) => one.getAttribute("aria-selected") === "true" && (one as HTMLElement).tabIndex === 0).length), 1);
   }
   await page.keyboard.press("ArrowLeft");

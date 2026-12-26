@@ -591,6 +591,13 @@ check("a sample plays only when pressed, stops out of sight, and can be loaded a
 check("the clip that teaches, in the page and over it", async () => {
   const { page, close } = await open("/templates");
   const playing = (at: number) => page.waitForFunction((from) => { const video = document.querySelector<HTMLVideoElement>(".tp-lesson video")!; return !video.paused && video.currentTime >= from && video.currentTime < from + 20; }, {}, at);
+  const help = ".tp-help details";
+  assert.equal(await page.$eval(help, (d) => d.hasAttribute("open")), false);
+  assert.ok(await page.$eval(".tp-help > p", (p) => p.innerText.includes("Claude Desktop") && p.innerText.includes("Codex Desktop")));
+  await page.focus(help + " summary");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(help + "[open] .tp-word", { visible: true });
+  await fits(page, "template help expanded");
   await press(page, "ดูคลิปสอนใช้ 3 นาที");
   await playing(0);
   await page.waitForFunction(() => { const box = document.querySelector(".tp-teach")!.getBoundingClientRect(); return box.top >= 0 && box.top < innerHeight * .7; });

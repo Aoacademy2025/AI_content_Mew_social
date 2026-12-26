@@ -33,7 +33,7 @@ function Owned({ item, place }: { item: MineItems[number]; place: number }) {
       <div className="tp-own-words">
         <h2>{title}</h2>
         <p className="tp-label">{category}</p>
-        <p>ได้มาเมื่อ <time dateTime={createdAt.toISOString()}>{date.format(createdAt)}</time> · <span className="tp-nb">{price === 0 ? "รับฟรี" : `ใช้ ${priceLabel(price)}`}</span></p>
+        <p><time dateTime={createdAt.toISOString()}>{date.format(createdAt)}</time> · <span className="tp-nb">{price === 0 ? "รับฟรี" : `ใช้ ${priceLabel(price)}`}</span></p>
         {current && (
           <>
             <p><b>รุ่น {current.version}</b> รุ่นปัจจุบัน{which(current)} · <span className="tp-nb">{fileSize(current.zipBytes)}</span></p>
@@ -43,7 +43,7 @@ function Owned({ item, place }: { item: MineItems[number]; place: number }) {
               : <a {...main!} className="pk-b2"><KitIcon name="down" />ดาวน์โหลด</a>}
           </>
         )}
-        {!current && !others.length && <p><b>ยังไม่มีรุ่นที่พร้อมให้ดาวน์โหลด</b> คุณยังมีสิทธิ์ในเทมเพลตนี้ กลับมาดูอีกครั้งภายหลัง</p>}
+        {!current && !others.length && <p><b>ยังไม่มีรุ่นที่พร้อมให้ดาวน์โหลด</b> สิทธิ์ของคุณยังอยู่ ลองใหม่ภายหลัง</p>}
         {others.length > 0 && (
           <ul className="tp-olds" aria-label={`รุ่นอื่นของ ${title}`}>
             {others.map((release) => (
@@ -72,7 +72,7 @@ export default function MinePage({ items }: { items: MineItems }) {
         <div className="lib-mast"><Title rows={HEAD} /><PaperTabs here="my-templates" /></div>
         <section className="tp-wall tp-owned" aria-label="เทมเพลตที่มีแล้ว" style={{ "--rows": 1 + Math.ceil((visible.length - 1) / 3), "--rows-sm": 1 + Math.ceil((visible.length - 1) / 2) } as CSSProperties}>
           <div className="tp-library-tools">
-          <p className="tp-say"><b>โหลดซ้ำได้เสมอ</b>รับรุ่นใหม่ฟรี แม้เปลี่ยนแพ็กเกจหรือหมดสมาชิก</p>
+          <p className="tp-say">โหลดซ้ำและรับรุ่นใหม่ฟรี แม้เปลี่ยนแพ็กเกจหรือหมดสมาชิก</p>
           <div className="tp-words">
             <LessonButton startAt={78}>ดูคลิปสอนใช้ 3 นาที</LessonButton>
             <GuideLink>วิธีใช้ไฟล์ ZIP</GuideLink>

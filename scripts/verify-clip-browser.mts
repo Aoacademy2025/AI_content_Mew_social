@@ -115,7 +115,7 @@ type State = {
   twin?: true;
   options?: OpenOptions;
 };
-const READY = "เย้! คลิปพร้อมแล้ว";
+const READY = "คลิปพร้อมแล้ว";
 const STATES: State[] = [
   { sample: "ready", say: [READY, "ดาวน์โหลดคลิป", "เก็บไว้ให้ถึง 26 ธ.ค."], main: true, links: [EDIT, NEXT] },
   { sample: "picturesFirst", twin: true, say: ["กำลังเตรียมไฟล์ให้คุณ", "กำลังใส่ภาพใหม่ก่อน"], never: [READY], main: false, links: [], rows: false },

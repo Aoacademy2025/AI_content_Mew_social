@@ -238,7 +238,6 @@
 /* Leave room for the bar and the Thai labels even when the preview scales down. */
 @media (min-width: 761px) and (max-width: 1180px) {
   .cr-slab .wide { display: none; }
-  .cr-slab .nar { display: inline; }
   .cr-pick .n, .cr-pick .lk { padding-inline: .2em; }
   .cr-pick .lk { left: -2px; transform: none; }
   .cr-pick:not([data-chosen]):has(.lk):not(:last-child) { z-index: 1; }
@@ -247,7 +246,7 @@
 @media (min-width: 761px) and (max-width: 960px) {
   .cr-box { top: 30px; }
   .cr-wall { top: calc(336 * var(--u)); }
-  .cr-step > .wide, .cr-brand .wide, .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
+  .cr-brand .wide, .cr-slab > .cr-row:first-child .cr-act .pk-ic { display: none; }
   .cr-brand .nar { display: inline; }
   .cr-brand { right: -30px; top: -36px; }
   .cr .cr-slab { top: calc(564 * var(--u)); padding: 6px 14px 18px; }
@@ -266,7 +265,6 @@
     .cr .cr-slab { top: calc(488 * var(--u)); padding: 6px 14px 16px; min-height: 250px; }
     .cr-go { height: 52px; }
     .cr-slab .wide { display: none; }
-    .cr-slab .nar { display: inline; }
   }
   @container create (max-height: 599px) {
     /* In landscape, park the composer beside the examples. Nothing floats over its voice and script buttons. */
@@ -279,7 +277,7 @@
     .cr .cr-slab { left: calc(var(--x) + var(--work) + 30px); top: 91px; width: min(40cqw, 536px); min-height: 255px; }
     .cr-pile { right: 48px; width: min(13cqw, 154px); top: 104px; }
     .cr .cr-thing { display: none; }
-    .cr-step > .wide, .cr-brand .wide { display: none; }
+    .cr-brand .wide { display: none; }
     .cr-brand .nar { display: inline; }
     .cr-brand { right: -10px; }
     .cr-pick .n { font-size: 16px; padding-inline: 3px; }
@@ -299,8 +297,8 @@
 @media (max-width: 760px) {
   .pk-top:has(.pk-slip):has(~ div .cr:not([data-strip])):not(:has(~ [data-testid="past-due-banner"])) { background: var(--pk-red); }
   .cr { --bar: 52px; --foot: calc(60px + env(safe-area-inset-bottom)); margin-bottom: calc(-64px - env(safe-area-inset-bottom)); }
-  .cr .wide, .cr-step > .nar { display: none; }
-  .cr-slab .nar, .cr-brand .nar, .cr-step b .wide { display: inline; }
+  .cr .wide { display: none; }
+  .cr-brand .nar, .cr-step b .wide { display: inline; }
   .cr-stage {
     --u: 1px; --dot: 8px; --work: min(var(--W) - 34px, 390px); --x: calc((var(--W) - var(--work)) / 2);
     --col: calc((var(--work) * .535 - 26px) / 3); --shelf: calc(191px + var(--work) * .765);
@@ -348,7 +346,7 @@
   .cr-act:last-child { margin-right: -4px; }
   .cr-row label { font-size: 16px; }
   .cr-row label .cr-no { margin-right: 6px; }
-  .cr-row:has(.cr-undo) label .nar { display: none; }
+  .cr-row:has(.cr-undo) label span { display: none; }
   .cr-act .pk-ic { width: 16px; height: 16px; }
   .cr-act .ch { width: 14px; height: 14px; }
   .cr-vo, .cr-more { padding-inline: 10px; }
@@ -405,10 +403,9 @@
   .cr .cr-slab { padding-inline: 8px; }
   .cr .cr-row .cr-act { padding-inline: 4px; }
   .cr-row p { line-height: 1.4; white-space: normal; }
-  .cr-row label .nar { font-size: 16px; }
   .cr-step b { padding-inline: .36em; }
 }
-@media (max-width: 345px) { .cr-row label .nar { display: none; } }
+@media (max-width: 345px) { .cr-row label span { display: none; } }
 
 @media (prefers-reduced-motion: reduce) {
   /* not in one :is(): it drops ::before and ::after without a word, and the site-wide .01ms makes an endless animation there flicker */

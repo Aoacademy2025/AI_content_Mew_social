@@ -188,7 +188,7 @@ const saying = (first: string) => sampleSession().captions.map((caption, place) 
 
 // ── Every state, with the real hooks ───────────────────────────────────────
 
-const READY = "เย้! คลิปพร้อมแล้ว";
+const READY = "คลิปพร้อมแล้ว";
 const edit = (clip: Clip) => `แก้คลิป /clip/${clip.id}/edit`;
 const NEXT = "ทำคลิปถัดไป /dashboard";
 /** A picture of the person's own, on the clip in place of the third one. */

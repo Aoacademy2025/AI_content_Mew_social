@@ -735,7 +735,7 @@ state("pressed", { jobs: ["hold"] }, { button: "กำลังสร้าง",
   assert.equal(await elsewhere(page), itsPage(world));
   assert.equal(posts(world, "/api/videos/jobs").length, 1, "a second press while it is busy does nothing");
   oneClip(world);
-  await page.waitForFunction(() => document.querySelector("h1")?.getAttribute("aria-label") === "อยู่ในคิวแล้ว ไปพักได้เลย", { timeout: 20_000 });
+  await page.waitForFunction(() => document.querySelector("h1")?.getAttribute("aria-label") === "อยู่ในคิวแล้ว", { timeout: 20_000 });
   assert.equal(await page.evaluate(() => (window as unknown as { __oldPageSeen: boolean }).__oldPageSeen), false, "nothing else is seen on the way");
 });
 state("grant-ends", { me: { ...person, expiringGrant: { plan: "PRO", daysLeft: 3, expiresAt: inDays(3) } } }, twelve, async (page) => {

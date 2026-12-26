@@ -41,7 +41,7 @@ type Head = {
 
 const LOADING: Head = { say: "กำลังเปิดคลิป", rows: [{ text: "กำลัง" }, { text: "เปิดคลิป", k: 1.1 }], pose: "roll" };
 const READY: Head = {
-  say: "เย้! คลิปพร้อมแล้ว", rows: [{ text: "เย้! คลิป", k: 1.08 }, { text: "พร้อมแล้ว", k: 1.24 }], phoneRow: "เย้! คลิปพร้อมแล้ว", pose: "yay",
+  say: "คลิปพร้อมแล้ว", rows: [{ text: "คลิปพร้อมแล้ว", k: .8 }], phoneRow: "คลิปพร้อมแล้ว", pose: "yay",
 };
 const MAKING: Head = { say: "กำลังเตรียมไฟล์ให้คุณ", rows: [{ text: "กำลังเตรียม" }, { text: "ไฟล์ให้คุณ", k: 1.08 }], pose: "roll" };
 const STARTED: Head = {
@@ -472,7 +472,7 @@ export function ClipPage({ session, file, surface, parts: { FileStatus, OfferStr
       {!busy && !started && (
         <div className="cl-row">
           {edit}
-          <Link className="pk-b2" href={CREATE_HREF}><KitIcon name="plus" />ทำคลิปถัดไป</Link>
+          <Link className="pk-lk" href={CREATE_HREF}><KitIcon name="plus" />ทำคลิปถัดไป</Link>
         </div>
       )}
       <div className="cl-offer">{file.handedOver && <OfferStrip page="finished" />}</div>

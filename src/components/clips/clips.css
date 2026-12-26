@@ -40,7 +40,6 @@
 .mc-clip > :is(img,video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 :is(a, button).mc-clip { cursor: pointer; }
 .mc-it:has(.mc-nm :focus-visible) .mc-clip, :is(a, button).mc-clip:hover { outline: 3px solid var(--pk-red); outline-offset: 3px; }
-.mc-wall > .mc-next { grid-column: auto; align-self: center; text-align: center; text-wrap: balance; font-weight: 600; }
 .mc-empty { text-align: center; padding: 4%; }
 .mc-empty .mc-art { margin: auto; width: 180px; }
 .mc-empty .hp { opacity: 0; }
@@ -119,8 +118,7 @@
 .mc-basket .c2 { left: 60%; transform: rotate(11deg); }
 .mc-basket .mc-peek { left: 28%; bottom: 88%; z-index: 2; width: 42%; translate: none; }
 .mc-basket .mc-paws { left: 30%; top: auto; bottom: 68%; z-index: 4; width: 38%; translate: none; }
-.mc-err h2 { font-size: 24px; font-weight: 700; line-height: 1.45; }
-.mc-err p { margin: 4px 0 26px; font-size: 16px; line-height: 1.6; }
+.mc-err h2 { margin-bottom: 26px; font-size: 24px; font-weight: 700; line-height: 1.45; }
 
 .mc-peek, .mc-paws { position: absolute; }
 @media (max-width: 1160px) { .mc-wall { grid-template-columns: repeat(3, minmax(0,1fr)); } }
@@ -134,13 +132,13 @@
   .mc-side .lib-mast .pk-tt { font-size: 8.3vw; }
   .mc-side .pk-go { min-width: 0; font-size: 16px; padding-inline: 12px; min-height: 50px; }
   .mc-wall { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 22px 14px; }
-  .mc-fil button { padding-inline: 7px; gap: 5px; font-size: 16px; }
+  .mc-fil button { min-width: 44px; padding-inline: 5px; gap: 4px; font-size: 16px; }
   .mc-find { width: 100%; }
   .mc-menu { position: fixed; left: 0 !important; right: 0; top: auto !important; bottom: var(--foot); z-index: 69; width: auto; padding: 12px 22px 18px; border-top: 4px solid var(--pk-ink); outline-width: 0; filter: none; }
   .mc-shade { display: block; position: fixed; inset: 0; z-index: 68; background: #fff8eed1; }
   .mc-err { display: flex; flex-direction: column; align-items: stretch; gap: 20px; min-height: 0; padding-top: min(14cqh, 94px); }
   .mc-basket { width: min(270px, 32cqh); margin: 0 auto; }
-  .mc-err p { margin-bottom: 14px; }
+  .mc-err h2 { margin-bottom: 14px; }
   .mc-err .pk-go { width: 100%; }
   .mc-none { padding-top: 26px; }
 

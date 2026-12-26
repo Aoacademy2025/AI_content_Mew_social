@@ -225,15 +225,15 @@ export default function BillingSection({ me, result, returnTo, onCredits }: {
       {result && <PaymentSlip result={result} returnTo={returnTo} />}
       <div className="se-plan">
         <div>
-          <span className="se-tag">แผนของคุณตอนนี้</span>
+          <span className="se-tag">แพ็กปัจจุบัน</span>
           <p className="se-big">{trial ? "ทดลองใช้ PRO" : plan === "FREE" ? "ฟรี" : plan}</p>
-          <p className="se-under">
-            {trial ? `ใช้ได้ถึงวันที่ ${thaiDay(trial)}`
-              : trialOver ? "ช่วงทดลองจบแล้ว จะใช้รูป AI และผู้ช่วยเขียนสคริปต์ต่อ เลือกแพ็กเกจก่อน"
-                : plan === "BUSINESS" ? "คุณใช้งานแพ็กเกจสูงสุดอยู่แล้ว"
-                  : plan === "PRO" ? "อยากได้นาทีมากกว่านี้ ดูแพ็กเกจ BUSINESS"
-                    : "แพ็กเกจเปิดให้ใช้รูป AI ผู้ช่วยเขียนสคริปต์ และเอาลายน้ำออก"}
-          </p>
+          {mustChoose && (
+            <p className="se-under">
+              {trial ? `ใช้ได้ถึงวันที่ ${thaiDay(trial)}`
+                : trialOver ? "ช่วงทดลองจบแล้ว เลือกแพ็กเกจเพื่อใช้รูป AI และผู้ช่วยเขียนสคริปต์ต่อ"
+                  : "อัปเกรดเพื่อใช้รูป AI ผู้ช่วยเขียนสคริปต์ และเอาลายน้ำออก"}
+            </p>
+          )}
           <div className="se-acts">
             {mustChoose
               ? <MainButton icon="clips" quiet={result !== null && result.state !== "failed" && result.state !== "cancelled"} onClick={plans}>ดูแพ็กเกจ</MainButton>

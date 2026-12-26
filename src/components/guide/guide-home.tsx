@@ -7,10 +7,10 @@ import { useGuidePlace } from "./guide-place";
 import { GuideSearch } from "./guide-search";
 
 const SHORTCUTS = [
-  { slug: "ai-templates", text: "ใหม่ · วิธีใช้งาน AI Templates สำหรับมือใหม่ (ชุดฟรี 0 เครดิต)" },
-  { slug: "style-community", text: "คลังสไตล์พร้อมใช้ (/styles)" },
-  { slug: "hero-script", text: "คิดสคริปต์ใน 1 คลิก" },
-  { slug: "minutes-credits", text: "โควตานาที & เติมเครดิต" },
+  { slug: "ai-templates", text: "ลองใช้เทมเพลตฟรี 0 เครดิต" },
+  { slug: "style-community", text: "เลือกสไตล์คลิป" },
+  { slug: "hero-script", text: "เขียนสคริปต์" },
+  { slug: "minutes-credits", text: "ดูนาทีและเติมเครดิต" },
 ];
 
 /** The first page of the guide: a poster with the search on it, and under it the contents of a book. */

@@ -41,7 +41,7 @@ export function OldDocsHome() {
             className="sm:col-span-2 flex min-h-11 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-violet-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
             style={{ background: "hsl(262 83% 58% / 0.18)", border: "1px solid hsl(262 83% 68% / 0.42)", color: "#F8F7FC" }}
           >
-            <span className="inline-flex items-center gap-2"><FileArchive aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> ใหม่ · วิธีใช้งาน AI Templates สำหรับมือใหม่ (ชุดฟรี 0 เครดิต)</span>
+            <span className="inline-flex items-center gap-2"><FileArchive aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> ลองใช้เทมเพลตฟรี 0 เครดิต</span>
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-violet-300" />
           </Link>
           <Link
@@ -57,7 +57,7 @@ export function OldDocsHome() {
             className="flex min-h-11 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
             style={{ background: "hsl(0 0% 100% / 0.06)", border: "1px solid hsl(0 0% 100% / 0.12)", color: "#F8F7FC" }}
           >
-            <span className="inline-flex items-center gap-2"><Layers aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> คลังสไตล์พร้อมใช้ (/styles)</span>
+            <span className="inline-flex items-center gap-2"><Layers aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> เลือกสไตล์คลิป</span>
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-violet-300" />
           </Link>
           <Link
@@ -65,7 +65,7 @@ export function OldDocsHome() {
             className="flex min-h-11 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
             style={{ background: "hsl(0 0% 100% / 0.06)", border: "1px solid hsl(0 0% 100% / 0.12)", color: "#F8F7FC" }}
           >
-            <span className="inline-flex items-center gap-2"><NotebookPen aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> คิดสคริปต์ใน 1 คลิก</span>
+            <span className="inline-flex items-center gap-2"><NotebookPen aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> เขียนสคริปต์</span>
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-violet-300" />
           </Link>
           <Link
@@ -73,7 +73,7 @@ export function OldDocsHome() {
             className="flex min-h-11 items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold transition hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-400"
             style={{ background: "hsl(0 0% 100% / 0.06)", border: "1px solid hsl(0 0% 100% / 0.12)", color: "#F8F7FC" }}
           >
-            <span className="inline-flex items-center gap-2"><Coins aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> โควตานาที &amp; เติมเครดิต</span>
+            <span className="inline-flex items-center gap-2"><Coins aria-hidden className="h-4 w-4 shrink-0 text-violet-300" /> ดูนาทีและเติมเครดิต</span>
             <ArrowRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-violet-300" />
           </Link>
         </div>

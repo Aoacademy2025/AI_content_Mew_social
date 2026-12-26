@@ -253,9 +253,10 @@ async function looksRight({ page, world }: Visit, name: string) {
   assert.ok(seen.turquoise <= 1, "one main button, " + at);
   assert.equal(seen.sunny, campaign, "yellow only while the founding price runs, " + at);
   // A member keeps the founding price on a bigger plan, and only there and without a running subscription.
-  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : campaign ? ["plan-pro", "plan-business"] : world.more?.foundingMember && world.me !== "pro" ? ["plan-business"] : [], "the founding price where it holds, " + at);
+  assert.deepEqual(seen.tickets, name.endsWith("month") ? [] : world.more?.foundingMember && world.me !== "pro" ? ["plan-business"] : [], "the founding price where it holds, " + at);
   if (campaign) {
-    const { remaining, total } = world.more?.initialFounding ?? props.initialFounding;
+    const { remaining, total, percentOff } = world.more?.initialFounding ?? props.initialFounding;
+    assert.ok(seen.words.includes(`รายปีลด ${percentOff}%`), "annual discount stays visible, " + at);
     assert.deepEqual([seen.free, seen.all], [remaining, total], "every seat can be counted, " + at);
   } else {
     assert.doesNotMatch(seen.words, world.more?.foundingMember ? /ผู้ก่อตั้ง|ที่นั่ง|คนแรก/u : /ผู้ก่อตั้ง|ที่นั่ง|คนแรก|ครึ่งราคา/u, "no word of the campaign, " + at);
@@ -279,7 +280,7 @@ async function shoot({ page, world }: Visit, name: string) {
 }
 
 const states: Record<string, Pick<World, "me" | "more" | "credits"> & { then?: (page: Page) => Promise<unknown>; words?: string[]; sizes?: (typeof DESKTOP | typeof PHONE | typeof SMALL | typeof LAPTOP | typeof TABLET)[] }> = {
-  "pricing": { me: "trial", words: ["เหลือ 72 จาก 100 ที่นั่ง", "ลด 50% สำหรับ 100 คนแรก", "เหลือ 15 นาที", "ลดครึ่งราคา"], sizes: [DESKTOP, PHONE, SMALL, LAPTOP, TABLET] },
+  "pricing": { me: "trial", words: ["เหลือ 72 จาก 100 ที่นั่ง", "เหลือ 15 นาที", "เฉลี่ย/เดือน", "จ่ายปีละครั้ง"], sizes: [DESKTOP, PHONE, SMALL, LAPTOP, TABLET] },
   "pricing-month": { me: "trial", then: (page) => page.click(".pr-tog input[value=monthly]"), words: ["฿599", "฿990", "จ่ายเดือนละครั้ง"] },
   "pricing-last-day": { me: "lastDay", words: ["ทดลองเหลือไม่ถึง 2 วัน", "จ่ายด้วย PromptPay วันที่เหลือไม่หาย", "จ่ายด้วยบัตรเริ่มรอบใหม่ทันที"] },
   "pricing-member": { me: "cashPro", more: { foundingMember: true }, words: ["฿499", "ลดครึ่งราคา"] },

@@ -346,6 +346,12 @@ for (const [width, height] of WINDOWS) {
     const a = await open(size);
     if (!phone) await brandReady(a.page);
     await fits(a.page, "wall");
+    assert.equal(await a.page.$eval(".st-sec-head .st-word", (a) => a.getAttribute("href")), "/styles/showcase");
+    if (width === 390) {
+      const peek = await a.page.$eval(".st-smp", (sample) =>
+        document.querySelector(".pk-nav")!.getBoundingClientRect().top - sample.getBoundingClientRect().top);
+      assert.ok(peek >= (height < 720 ? 44 : 120), `first samples have ${peek}px above the phone menu`);
+    }
     await shot(a.page, `wall-${width}x${height}`);
     if (width === 1440 || width === 390) await shot(a.page, `wall-full-${width}`, true);
     await press(a.page, "ตัวกรอง");
@@ -548,13 +554,13 @@ check("phone: the two tabs by touch and keyboard, and the address keeps the rest
   const { page, close } = await open({ width: 390, height: 844, query: "?from=menu&tab=brand" });
   await brandReady(page);
   const half = () => page.evaluate(() => [document.querySelector("[role=tab][aria-selected=true]")!.getAttribute("aria-label"), location.search, getComputedStyle(document.querySelector("#st-half-style")!).display]);
-  assert.deepEqual(await half(), ["แบรนด์ของฉัน", "?from=menu&tab=brand", "none"]);
+  assert.deepEqual(await half(), ["ตั้งค่าแบรนด์ด่วน", "?from=menu&tab=brand", "none"]);
   await page.focus("[role=tab][aria-selected=true]");
   await page.keyboard.press("ArrowLeft");
   await becomes(half, ["สไตล์", "?from=menu", "block"]);
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "สไตล์");
-  await press(page, "แบรนด์ของฉัน");
-  await becomes(half, ["แบรนด์ของฉัน", "?from=menu&tab=brand", "none"]);
+  await press(page, "ตั้งค่าแบรนด์ด่วน");
+  await becomes(half, ["ตั้งค่าแบรนด์ด่วน", "?from=menu&tab=brand", "none"]);
   await press(page, "แก้แบรนด์");
   assert.equal(await away(page), "/brands?brand=brand-1");
   await close();

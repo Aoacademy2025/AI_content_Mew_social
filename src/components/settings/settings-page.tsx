@@ -34,7 +34,7 @@ function Connect({ free }: { free: boolean }) {
   const router = useRouter();
   return (
     <div className="se-form">
-      <p className="se-lead">สั่งทำคลิปจาก Claude, Codex หรือผู้ช่วย AI ตัวอื่นได้โดยไม่ต้องเปิดหน้านี้ วิธีเชื่อมและลิงก์ส่วนตัวของคุณอยู่ในหน้าเดียว</p>
+      <p className="se-lead">เชื่อม HERO เพื่อสั่งทำคลิปจาก Claude หรือ Codex</p>
       {free && <p className="se-note">ใช้ได้กับแพ็กเกจ PRO และ BUSINESS</p>}
       <div className="se-acts"><GoButton icon="clips" onClick={() => router.push("/mcp")}>ไปหน้าเชื่อมต่อ</GoButton></div>
     </div>
@@ -95,8 +95,8 @@ export default function SettingsPage() {
               </section>
             )}
             <div className="se-help">
-              <p><b>ติดปัญหาการชำระเงินหรือการใช้งาน?</b>ตอบกลับทางอีเมลภายใน 24 ชม.</p>
               <button ref={helper} type="button" className="pk-lk" onClick={() => setSupport(true)}>ติดต่อทีมงาน</button>
+              <p className="se-quiet">ตอบทางอีเมลภายใน 24 ชม.</p>
             </div>
           </div>
         </div>

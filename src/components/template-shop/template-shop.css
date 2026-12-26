@@ -141,6 +141,7 @@
 .tp-buy { display: grid; justify-items: start; gap: 12px; margin-top: 8px; }
 .tp-buy .pk-go { margin: 0 0 12px 7px; min-height: max(60px, 66 * var(--u)); padding-inline: 1.3em; }
 .tp-terms { margin-top: 14px; color: #4a4138; text-wrap: pretty; }
+.tp-terms p + p { margin-top: 6px; }
 .tp-facts { position: relative; isolation: isolate; padding: max(44px, 48 * var(--u)) max(24px, 40 * var(--u)) 40px max(34px, 52 * var(--u)); }
 .tp-facts::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--pk-paper-shade); clip-path: polygon(22px 9px, 100% 0, 100% 100%, 0 100%); }
 .tp-facts h2 { font-size: 24px; }
@@ -237,7 +238,12 @@
 .tp-page .tp-feature { grid-area: 2 / 1; position: static; padding: 0; min-width: 0; }
 .tp-page .tp-wall { padding-top: 0; }
 .tp-page:has(.lib-mast):not(:has(.tp-feature)) .tp-wall { grid-column: 1 / -1; }
-.tp-wall .tp-say { margin: 0; max-width: 42em; }
+.tp-help { display: flex; align-items: center; flex-wrap: wrap; gap: 0 20px; line-height: 1.55; }
+.tp-help > p { color: #4a4138; text-wrap: pretty; }
+.tp-help details[open] { flex-basis: 100%; }
+.tp-help summary { width: fit-content; min-height: 44px; padding-block: 10px; font-weight: 600; cursor: pointer; list-style: disclosure-closed inside; }
+.tp-help details[open] summary { list-style-type: disclosure-open; }
+.tp-help + .tp-tools { margin-top: 4px; }
 .tp-wall .tp-words { flex-flow: row wrap; gap: 0 26px; }
 .tp-feature h2 { margin: 22px 0 4px; font-size: 26px; overflow-wrap: anywhere; }
 .tp-feature .tp-go { margin-top: 14px; min-width: 0; max-width: calc(100% - 10px); }
@@ -292,7 +298,9 @@
   .tp-owned:has(.tp-owns) .tp-library-tools { grid-column: 1 / -1; grid-row: 2; }
   .tp-feature .lib-stage > .tp-print { width: 73%; }
   .tp-tools .tp-fil { max-width: 100%; flex-flow: row nowrap; }
-  .tp-page .tp-catalog .tp-feature { margin-bottom: 20px; }
+  .tp-wall .tp-feature { margin-bottom: 18px; }
+  .tp .tp-wall .lib-mast { gap: 4px; padding: 12px 0 18px; }
+  .tp-help + .tp-tools { gap: 4px 12px; margin-bottom: 18px; }
   .tp-owns .tp-own.tp-feature { grid-area: 1 / 1 / 2 / -1; padding: 0; margin: 0; }
   .tp-page .tp-feature h3 { font-size: 21px; margin: 0; }
   .tp-feature h2 { font-size: 21px; margin-top: 0; }

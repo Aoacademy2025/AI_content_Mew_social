@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
 import puppeteer, { type Page } from "puppeteer";
 import type { FoundingPageProps } from "../src/components/prices/founding-page";
 import { bundleStudio, hydrationProblems, serverHtml, studioHtml } from "./studio-browser-harness.mts";
@@ -151,6 +152,19 @@ for (const state of Object.keys(states)) {
       const { page, errors, end } = await open(state, size);
       await drawn(page);
       await page.evaluate(() => Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".cn-photo img"), (img) => img.decode())));
+      // Check the painted phone viewport, not just the accessible name or a full-page capture.
+      if (state === "open" && size[0] <= 390) {
+        const first = await page.screenshot({ path: shots ? path.join(shots, `poster-${size.join("x")}.png`) : undefined });
+        const lines = await page.$$eval(".cn-mark .rw", (rows) => rows.map((row) => {
+          const { x, y, width, height } = row.getBoundingClientRect();
+          return { left: Math.round(x), top: Math.round(y), width: Math.floor(width), height: Math.floor(height) };
+        }));
+        assert.equal(lines.length, 2);
+        for (const rect of lines) {
+          const ink = await sharp(first).extract(rect).extractChannel("red").raw().toBuffer();
+          assert.ok(ink.filter((red) => red < 80).length > ink.length * .08, "dark lettering on both lines of the yellow poster");
+        }
+      }
       if (shots && (size[0] === 1440 || size[0] === 390 || size[0] === 820 || size[1] === 640 || size[1] === 600)) {
         await page.screenshot({ path: path.join(shots, `campaign-${state}-${size[0]}x${size[1]}.png`), fullPage: true });
       }

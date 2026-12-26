@@ -31,7 +31,7 @@ const CREATE = "/dashboard";
 const vars = (values: Record<string, string | number>) => values as CSSProperties;
 
 function Title({ text, letters = 99, className }: { text: string; letters?: number; className?: string }) {
-  return <span className={cn("pk-tt", className)} style={vars({ "--fit": fit(text, letters) })}><Lettering rows={[text]} /></span>;
+  return <span className={cn("pk-tt flat", className)} style={vars({ "--fit": fit(text, letters) })}><Lettering rows={[text]} /></span>;
 }
 /** Lettering is a picture to readers: the words stand beside it. */
 const Said = ({ children }: { children: ReactNode }) => <span className="pr-said">{children}</span>;
@@ -73,7 +73,7 @@ function FoundingHead({ founding }: { founding: Pricing["founding"] }) {
         </div>
         <div className="pr-cut" />
       </div>
-      <h1 className="pr-mark pk-tt" aria-label={FOUNDING}><Lettering rows={[FOUNDING]} /></h1>
+      <h1 className="pr-mark pk-tt flat" aria-label={FOUNDING}><Lettering rows={[FOUNDING]} /></h1>
       <p className="pr-off"><span>รายปีลด</span> <Said>{founding.percentOff}%</Said><Title text={`${founding.percentOff}%`} className="red" /></p>
       <p className="cn-left">เหลือ {founding.remaining} จาก {founding.total} ที่นั่ง</p>
       <Star className="pr-star" />
@@ -207,7 +207,7 @@ function Account({ pricing }: { pricing: Pricing }) {
 }
 
 function Pick({ pricing, campaign }: { pricing: Pricing; campaign: boolean }) {
-  const { period, setPeriod, founding, appliedCoupon, setAppliedCoupon, monthlyPromptpayShown } = pricing;
+  const { period, setPeriod, appliedCoupon, setAppliedCoupon, monthlyPromptpayShown } = pricing;
   const trial = trialWords(pricing, period === "annual" || monthlyPromptpayShown ? ["promptpay", "card"] : ["card"]);
   return (
     <div className="pr-pick">
@@ -217,7 +217,6 @@ function Pick({ pricing, campaign }: { pricing: Pricing; campaign: boolean }) {
         <label><input type="radio" name="pr-period" value="monthly" checked={period === "monthly"} onChange={() => setPeriod("monthly")} />รายเดือน</label>
         <label>
           <input type="radio" name="pr-period" value="annual" checked={period === "annual"} onChange={() => setPeriod("annual")} />รายปี
-          {campaign && <span className="pr-tag pr-sun">ลด {founding.percentOff}% สำหรับ {founding.total} คนแรก</span>}
         </label>
       </fieldset>
       {appliedCoupon ? (
@@ -248,8 +247,8 @@ function FreeSeat({ pricing }: { pricing: Pricing }) {
       <PlanSeat plan="FREE" className="pr-fur" />
       <div className="pr-on">
         {(onTrial || currentPlan === "FREE") ? <Tag dark>แผนของคุณตอนนี้</Tag> : planConfig.free.badge && <Tag>{planConfig.free.badge}</Tag>}
-        <h2 className="pr-name"><Said>{name}</Said><Title text={name} letters={4} className="red sm" /></h2>
-        <p className="pr-price"><Said>฿0</Said><Title text="฿0" className="red" /></p>
+        <h2 className="pr-name"><Said>{name}</Said><Title text={name} letters={4} className="sm" /></h2>
+        <p className="pr-price"><Said>฿0</Said><Title text="฿0" /></p>
         <p className="pr-terms">
           {onTrial ? <span>ทดลองใช้ฟรี <b>เหลือ {Math.max(0, left)} {trial.unit}</b></span>
             : currentPlan ? <span><b>{month.amount} {month.unit}</b> ใน 30 วัน</span>
@@ -289,9 +288,10 @@ function PaidSeat({ plan, pricing, onChoose }: { plan: PaidTier; pricing: Pricin
           <h2 className="pr-name"><Said>{name}</Said><Title text={name} letters={pro ? 7 : 9} className="sm" /></h2>
           {tag}
         </div>
-        <p className="pr-price"><Said>{price}</Said><Title text={price} letters={4} /> <span>ต่อเดือน</span></p>
+        <p className="pr-price"><Said>{price}</Said><Title text={price} letters={4} /> <span>{year ? "เฉลี่ย/เดือน" : "ต่อเดือน"}</span></p>
         <p className="pr-terms"><span>{year ? "จ่ายปีละครั้ง" : "จ่ายเดือนละครั้ง"}</span> <span><b>{amount} {unit}</b> ต่อเดือน</span></p>
-        {year && (isFounding ? <SaveTicket percentOff={pct} className="pr-save" /> : appliedCoupon && pct > 0 && <span className="pr-save pr-tag pr-dark">ใช้โค้ดแล้ว ลด {pct}%</span>)}
+        {year && isFounding && pricing.foundingMember && <SaveTicket percentOff={pct} className="pr-save" />}
+        {year && !isFounding && appliedCoupon && pct > 0 && <span className="pr-save pr-tag pr-dark">ใช้โค้ดแล้ว ลด {pct}%</span>}
         {action === "loading" || isPayable(action) ? (
           <Button
             className="pr-go"
