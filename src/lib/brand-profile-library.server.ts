@@ -1622,6 +1622,10 @@ type ProjectBrandRevisionInput = {
    * resolves the owner's own decision. `null` still pins the look — it only
    * withholds the managed-image grandfather clause. */
   admission: PinAdmission;
+  /** Pin the look only, and leave the project draft as the creator's page last saved it. For a pin
+   * the creator did not ask for: their open page cannot know of it, so writing the brand's defaults
+   * would replace choices they made and turn their next save into a second version of the project. */
+  keepDraft?: boolean;
 };
 
 async function pinProjectBrandRevisionInTransaction(
@@ -1684,10 +1688,13 @@ async function pinProjectBrandRevisionInTransaction(
   const lockedTreatmentPin = visualRecipe.treatmentPolicy === "locked"
     ? visualRecipe.lockedTreatmentPin
     : null;
-  const projectDraft = applyBrandRevisionDefaultsToProjectDraft({
-    draft: projectDraftRecord(project.draftJson),
-    payload: revisionPayload,
-  });
+  const draftFields = input.keepDraft ? {} : {
+    draftJson: JSON.stringify(applyBrandRevisionDefaultsToProjectDraft({
+      draft: projectDraftRecord(project.draftJson),
+      payload: revisionPayload,
+    })),
+    draftRevision: { increment: 1 },
+  };
   const updated = await tx.editorProject.update({
     where: { id: project.id },
     data: {
@@ -1698,8 +1705,7 @@ async function pinProjectBrandRevisionInTransaction(
       treatmentPresetVersion: lockedTreatmentPin?.version ?? null,
       treatmentPinSource: lockedTreatmentPin?.source ?? null,
       treatmentPinnedAt: lockedTreatmentPin ? new Date() : null,
-      draftJson: JSON.stringify(projectDraft),
-      draftRevision: { increment: 1 },
+      ...draftFields,
       // The pin and the image decision behind it commit together (#430). This
       // also RE-stamps: an owner who lost image access cannot keep an older
       // admission alive by pinning a new revision over it.

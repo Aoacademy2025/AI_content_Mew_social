@@ -52,7 +52,7 @@ async function main() {
     "next/headers": { cookies: legacy },
     "@prisma/client": { Prisma: {} },
     "@/lib/prisma": { prisma: { user: { findUnique: legacy } } },
-    "@/lib/trial": { grantTrial: legacy, TRIAL_DAYS_PUBLIC: 7 },
+    "@/lib/trial": { createUserWithTrial: legacy, grantTrial: legacy, TRIAL_DAYS_PUBLIC: 7 },
     "@/lib/entitlements": { syncUserEntitlement: legacy, classifyEntitlement: () => ({ action: "KEEP" }) },
     "@/lib/mcp/service-actor": { resolveServiceActor: legacy },
     "@/lib/affiliate-ref": { AFF_COOKIE: "fixture", sanitizeRefCode: legacy },
