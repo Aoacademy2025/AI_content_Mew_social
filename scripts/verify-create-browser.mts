@@ -3134,7 +3134,7 @@ check("คลิปของฉัน: finished clips without a file are all in 
   await page.waitForSelector("[data-clips-page=list]");
   const all = await cards(page);
   for (const { title } of long.projects.slice(0, 7)) assert.equal(all.filter((name) => name === title).length, 1, title);
-  assert.deepEqual(await kinds(page), ["ทั้งหมด10", "เสร็จแล้ว7", "กำลังทำ1", "ทำไม่สำเร็จ1", "ฉบับร่าง1"]);
+  assert.deepEqual(await kinds(page), ["ทั้งหมด10", "เสร็จ7", "กำลังทำ1", "ไม่สำเร็จ1", "ร่าง1"]);
   await picture(page, "my-clips");
   await page.setViewport({ width: 390, height: 844 });
   await picture(page, "my-clips");
