@@ -352,7 +352,12 @@ state("the subtitles of a very small clip stand in it as in a large one", "ready
   /** The box of the words, in parts of the clip. */
   const box = () => page.evaluate(() => {
     const film = document.querySelector(".cl-film")!.getBoundingClientRect();
-    const words = [...document.querySelectorAll<HTMLElement>(".cl-layers div")].find((node) => getComputedStyle(node).display === "inline-block" && getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)")!.getBoundingClientRect();
+    const plate = document.querySelector<HTMLElement>('.cl-subs [data-subtitle-plate="box-rounded"]');
+    if (!plate?.textContent?.trim() || getComputedStyle(plate).backgroundColor === "rgba(0, 0, 0, 0)") {
+      throw new Error("Expected a caption with text on a visible rounded background");
+    }
+    const words = plate.getBoundingClientRect();
+    if (!words.width || !words.height) throw new Error("The caption has no visible area");
     return { film: Math.round(film.width), wide: words.width / film.width, high: words.height / film.height, middle: (words.top + words.height / 2 - film.top) / film.height };
   });
   await hit(page, 3);

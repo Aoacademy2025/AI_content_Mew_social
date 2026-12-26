@@ -712,7 +712,7 @@ export function renderSubtitle(
     : fontWeight;
   const plate = subtitlePlate(preset, scaledSize);
   const lightPlate = preset === "box-white" || preset === "box-yellow";
-  const wrap = (inner: React.ReactNode) => plate ? <div style={plate}>{inner}</div> : inner;
+  const wrap = (inner: React.ReactNode) => plate ? <div data-subtitle-plate={preset} style={plate}>{inner}</div> : inner;
   const ink = "#050609";
   const edge = contrastEdge(color);
   const drop = "0 0.045em 0.085em rgba(0,0,0,0.7)";

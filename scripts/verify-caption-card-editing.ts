@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { renderToStaticMarkup } from "react-dom/server";
+import { renderSubtitle } from "../src/remotion/renderSubtitle";
 import {
   captionExportPreflight,
   commitCaptionHistory,
@@ -285,10 +287,6 @@ const timeline = readFileSync(
   path.join(root, "src/app/(dashboard)/video-editor/_v2/TimelinePanel.tsx"),
   "utf8",
 );
-const renderSubtitleSrc = readFileSync(
-  path.join(root, "src/remotion/renderSubtitle.tsx"),
-  "utf8",
-);
 
 assert.match(editorHook, /insertCaptionAtPlayhead/, "editor hook exposes playhead insertion");
 assert.match(editorHook, /deleteSelectedCaption/, "editor hook exposes selected-card deletion");
@@ -401,15 +399,17 @@ assert.match(
   "mobile Add-caption button is disabled when insertion is impossible (M5)",
 );
 
-// ── M6: renderSubtitle must bail on empty/whitespace-only text BEFORE any preset/effect
-// branch draws a container (box / box-rounded / karaoke-box / box-white / box-yellow /
-// news backgrounds, and the karaoke/typewriter wrapKaraoke() box wrapper) — otherwise an
-// empty card renders as a visible empty box in both the live preview and the burned MP4
-// (same function backs both, per the file's own header comment).
-const earlyReturnMatch = renderSubtitleSrc.match(/if \(!text\.trim\(\)\) return null;/);
-assert.ok(earlyReturnMatch, "renderSubtitle has an empty-text early return (M6)");
-const guardIndex = renderSubtitleSrc.indexOf(earlyReturnMatch[0]);
-const firstContainerIndex = renderSubtitleSrc.indexOf('background: "rgba(0,0,0');
-assert.ok(guardIndex > 0 && firstContainerIndex > guardIndex, "the empty-text guard runs BEFORE the first box-preset container is drawn (M6)");
+// M6: an inserted but unwritten card must leave no box in preview or export.
+for (const preset of ["box", "box-rounded", "karaoke-box", "box-white", "box-yellow", "news"] as const) {
+  for (const effect of ["fade", "karaoke", "highlight", "typewriter"] as const) {
+    const render = (text: string) => renderSubtitle(text, "#FFFFFF", 80, false, preset, "Kanit", 600, 29, 30, effect);
+    for (const empty of ["", " \t\n ", "\u00a0"]) {
+      assert.equal(render(empty), null, `M6: no empty ${preset} with ${effect}`);
+    }
+    const visible = renderToStaticMarkup(render("หนึ่ง"));
+    assert.ok(visible.includes(`data-subtitle-plate="${preset}"`), `M6: ${preset} draws a plate with ${effect}`);
+    assert.match(visible, /หนึ่ง/u, `M6: ${preset} still shows the caption with ${effect}`);
+  }
+}
 
 console.log("caption-card-editing: all checks passed");
