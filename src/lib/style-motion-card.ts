@@ -11,6 +11,7 @@ import {
   type MotionTemplateId,
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
+import { narrativeMotionDirection } from "./motion-narrative";
 import {
   normalizeStyleCommunityWindowOverrides,
   type StyleCommunityWindowOverrideMap,
@@ -168,6 +169,7 @@ export function placeStyleMotionCard(input: {
   brandPalette?: readonly string[] | null;
   fontFamily?: string | null;
   accentColor?: string | null;
+  clipLook?: MotionBrandCi;
 }): StyleCommunityWindowOverrideMap | undefined {
   const explicit = normalizeStyleCommunityWindowOverrides(input.explicitOverrides);
   if (explicit) return writePickedInsertsFromScript(explicit, input.windows);
@@ -185,18 +187,28 @@ export function placeStyleMotionCard(input: {
   if (phrases.length < 2) return undefined;
 
   const themeId = motionTemplateEntry(card.templateId).themeId;
-  const motionTemplate = cardFromScript({
-    templateId: card.templateId,
+  const story = input.clipLook?.narrative ? input.clipLook.direction
+    : narrativeMotionDirection(windows.map(w => w.text).join(" "), card.itemSlug);
+  const shared = {
     windowIndex: index,
     totalWindows: windows.length,
     spokenText,
-    brandCi: resolveMotionBrandCiFromPalette({
+    brandCi: input.clipLook ?? resolveMotionBrandCiFromPalette({
       themeId,
       palette: card.palette ?? input.brandPalette,
       fontFamily: input.fontFamily,
       accentColor: card.palette ? null : input.accentColor,
     }),
-  });
+  };
+  // A featured card is an automatic suggestion. Only picked inserts above
+  // are entitled to pin a layout independently of the script.
+  const motionTemplate = story
+    ? planMotionSceneForWindow({
+        ...shared,
+        themeId,
+        brandCi: { ...shared.brandCi, narrative: true, direction: story },
+      })
+    : cardFromScript({ ...shared, templateId: card.templateId });
 
   return {
     [String(index)]: { motionTemplate, itemSlug: card.itemSlug, version: card.version },

@@ -409,7 +409,58 @@ export function paintClipMotionArt(
       for (let i = 0; i < 4; i++) ctx.fillRect(276 + (i % 2) * 14, 402 + Math.floor(i / 2) * 19, 11, 16);
       ctx.globalAlpha = 1;
     }
-    if (!night && /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text)) {
+    const port = !night && /เรือสินค้า|เรือสำเภา|ท่าเรือ|เมืองท่า|จอดเต็มท่า|merchant ships?|harbou?r/i.test(text);
+    if (port) {
+      // A trading port has several depths. Only use local architecture when
+      // the narration places it in Siam. Other river scenes keep the ferry.
+      const siam = /อยุธยา|กรุงศรี|สยาม|เจ้าพระยา|ayutthaya|siam/i.test(text);
+      ctx.save();
+      ctx.translate((p - .5) * 8, 0);
+      if (siam) {
+        for (const [x, h] of [[72, 60], [125, 119], [166, 72], [452, 90]]) {
+          const tip = 390 - h;
+          line(shadow, 0, x - 22, 397, x - 16, tip + 46, x - 6, tip + 24, x, tip, x + 6, tip + 24, x + 16, tip + 46, x + 22, 397);
+          line(light + "99", 1.5, x, tip, x + 6, tip + 24, x + 16, tip + 46);
+          for (let j = 0; j < 3; j++) line(primary + "88", 2, x - 15 - j, tip + 46 + j * 6, x + 15 + j, tip + 46 + j * 6);
+        }
+      }
+      for (let i = 0; i < 13; i++) {
+        const x = i * 46 - 9, y = 370 + i * 13 % 19;
+        line(shadow, 0, x - 28, y, x, y - 19, x + 28, y, x + 21, y, x + 21, 414, x - 21, 414, x - 21, y);
+        line(primary, 2, x - 28, y, x, y - 19, x + 28, y);
+        ctx.fillStyle = accent + "99";
+        ctx.fillRect(x - 10, y + 4, 5, 8);
+      }
+      ctx.restore();
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 414, 540, 122);
+      const vessel = (x: number, y: number, scale: number, hull: string) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, Math.abs(scale));
+        ctx.rotate(.014 * sway);
+        line(hull, 0, -107, -31, -61, -15, 56, -12, 106, -36, 69, 5, -67, 5);
+        line(shadow, 3, -87, -20, -58, -9, 57, -7, 87, -21);
+        for (const [mast, height] of [[-33, 136], [29, 100]]) {
+          line(hull, 3, mast, -10, mast, -height);
+          line(hull, 0, mast, -height + 6, mast - 20, -height + 10, mast, -height + 13);
+          line(hull, 0, mast + 10, -height + 18, mast - 23, -height + 32, mast - 40, -48, mast - 33, -26, mast + 17, -33);
+          for (let i = 0; i < 5; i++) {
+            const yy = -height + 22 + (height - 58) * i / 4;
+            line(shadow + "A0", 1.8, mast - 22 - i * 3, yy + 11, mast + 11 + i, yy);
+          }
+        }
+        ctx.restore();
+      };
+      vessel(77 + p * 18, 416 + sway, .48, primary);
+      vessel(461 - p * 22, 428 - sway, -.62, primary);
+      vessel(230 + p * 38, 451 + sway * 2, 1.06, accent);
+      for (let i = 0; i < 56; i++) {
+        const x = (i * 137 + sway * 6) % 540;
+        const y = 423 + i * 41 % 81;
+        line(accent + "66", 1, x, y, x + 7 + i % 5 * 5, y);
+      }
+    } else if (!night && /เรือ(?!น)|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text)) {
       // River, longboat and sail, kept separate from the nocturnal forest.
       ctx.fillStyle = paper;
       ctx.fillRect(0, 415, 540, 120);

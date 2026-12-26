@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
 import {
-  DEFAULT_V2_SUB, FONTS_LIST, buildV2BurnConfig, resolveSmartDefaultV2Sub,
+  DEFAULT_V2_SUB, subtitleFontOption, buildV2BurnConfig, resolveSmartDefaultV2Sub,
   mergeCaptionWithNext, splitCaption, regroupCaptions, enforceV2ExportCardLineBudget,
   type V2CardLen, type V2SubConfig, type V2Caption, type V2CardOverrides,
 } from "./subtitle-style";
@@ -62,6 +62,7 @@ import {
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
+import { positionOpeningTitle } from "@/lib/title-placement";
 import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import type { SubmitExportInput, SubmitResult, V2JobState } from "./useV2Job";
 import type { ClipExportCode, ClipExportResult, WebDraftOverlays } from "./clip-session-types";
@@ -594,12 +595,13 @@ export function usePostPhaseEditor(
     || effectiveFullText?.trim()
     || captions.map((caption) => caption.text).join(" ").trim()
   ), [captions, effectiveFullText, script]);
-  const resolvedHeadlineHook = useMemo(
+  const requestedTitle = useMemo(
     () =>
       resolveInitialPostPhaseHeadlineHook({
         headlineOverride,
         initialHeadlineHook: headlineHook,
         hasSavedSnapshot: Boolean(editSnapshot || agentDraft),
+        activeTemplateId,
         activeTemplateHookPreset:
           activeTemplateId && isActiveStylePackId(activeTemplateId)
             ? stylePack(activeTemplateId).headlineHookPreset
@@ -626,6 +628,16 @@ export function usePostPhaseEditor(
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
   const [headlineSuggestionState, setHeadlineSuggestionState] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [headlineSuggestionError, setHeadlineSuggestionError] = useState("");
+  const resolvedHeadlineHook = useMemo(() => {
+    const base = preview?.config as {
+      shotFaceZones?: Parameters<typeof positionOpeningTitle>[1];
+      bgVideos?: Parameters<typeof positionOpeningTitle>[1];
+      faceSafePlacement?: boolean;
+    } | undefined;
+    if (base?.faceSafePlacement === false) return requestedTitle;
+    return positionOpeningTitle(requestedTitle, base?.shotFaceZones ?? base?.bgVideos, cfg.verticalPos);
+  }, [requestedTitle, preview?.config, cfg.verticalPos]);
+
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 
   function setHeadlineHook(patch: Partial<HeadlineHookConfig>) {
@@ -2884,9 +2896,7 @@ export function usePostPhaseEditor(
       headlineSourceText,
       totalDurationMs,
     });
-    const matchedFont = FONTS_LIST.find(
-      (f) => f.value.toLowerCase() === resolved.subtitleConfig.fontFamily.toLowerCase(),
-    )?.value ?? resolved.subtitleConfig.fontFamily;
+    const matchedFont = subtitleFontOption(resolved.subtitleConfig.fontFamily);
     const nextCfg: V2SubConfig = {
       ...resolved.subtitleConfig,
       fontFamily: matchedFont,

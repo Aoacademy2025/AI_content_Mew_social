@@ -1,3 +1,4 @@
+import type { ActiveStylePackId } from "./style-pack-catalog";
 import { loanwordSpans } from "./thai-loanwords";
 import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
 
@@ -16,6 +17,11 @@ export const HEADLINE_HOOK_FONTS = [
   { value: "Kanit", label: "Kanit — หนา ชัด", cssFamily: "'Kanit', 'Noto Sans Thai', sans-serif" },
   { value: "Prompt", label: "Prompt — โมเดิร์น", cssFamily: "'Prompt', 'Noto Sans Thai', sans-serif" },
   { value: "Sarabun", label: "Sarabun — อ่านง่าย", cssFamily: "'Sarabun', 'Noto Sans Thai', sans-serif" },
+  { value: "Chonburi", label: "Chonburi — ละคร", cssFamily: "'Chonburi', 'Noto Sans Thai', sans-serif" },
+  { value: "Fahkwang", label: "Fahkwang — หรูหรา", cssFamily: "'Fahkwang', 'Noto Sans Thai', sans-serif" },
+  { value: "Pridi", label: "Pridi — สารคดี", cssFamily: "'Pridi', 'Noto Sans Thai', serif" },
+  { value: "IBM Plex Sans Thai", label: "IBM Plex Sans Thai — ข้อมูล", cssFamily: "'IBM Plex Sans Thai', 'Noto Sans Thai', sans-serif" },
+  { value: "K2D", label: "K2D — สนุก", cssFamily: "'K2D', 'Noto Sans Thai', sans-serif" },
   { value: "Mitr", label: "Mitr — เป็นกันเอง", cssFamily: "'Mitr', 'Noto Sans Thai', sans-serif" },
   { value: "Noto Sans Thai", label: "Noto Sans Thai — เรียบกลาง", cssFamily: "'Noto Sans Thai', sans-serif" },
 ] as const;
@@ -34,6 +40,8 @@ export type HeadlineHookConfig = {
   subheadline?: string;
   durationMs: number;
   preset: HeadlineHookPreset;
+  /** Optional for old projects and manually styled hooks. */
+  artDirection?: ActiveStylePackId;
   /**
    * % from the top edge of the 1080×1920 canvas to the headline's vertical CENTER — the value
    * the renderer (`HeadlineHookOverlay`/`HeadlineHookPreview`) actually reads.
@@ -72,6 +80,64 @@ export type HeadlineHookSuggestion = {
   headline: string;
   subheadline?: string;
 };
+
+type TitleDirection = {
+  font: HeadlineHookFontFamily;
+  accent: string;
+  top: number;
+  layout: "cinema" | "editorial" | "data" | "bulletin" | "ink" | "soft";
+  enterMs: number;
+};
+
+export const TITLE_DIRECTIONS: Record<ActiveStylePackId, TitleDirection> = {
+  "thai-ghost": { font: "Chonburi", accent: "#FF674B", top: 24, layout: "cinema", enterMs: 520 },
+  "thai-history": { font: "Pridi", accent: "#FFDA91", top: 21, layout: "editorial", enterMs: 440 },
+  "life-drama": { font: "Sarabun", accent: "#FFE1C9", top: 45, layout: "cinema", enterMs: 420 },
+  "finance-clear": { font: "IBM Plex Sans Thai", accent: "#83C5FF", top: 19, layout: "data", enterMs: 250 },
+  "news-fast": { font: "Kanit", accent: "#FF5948", top: 47, layout: "bulletin", enterMs: 170 },
+  "health-simple": { font: "Prompt", accent: "#99F3CB", top: 17, layout: "soft", enterMs: 320 },
+  "premium-product": { font: "Fahkwang", accent: "#FFF0C7", top: 21, layout: "editorial", enterMs: 480 },
+  "comic-story": { font: "K2D", accent: "#FFD978", top: 16, layout: "ink", enterMs: 210 },
+  "shop-review": { font: "Mitr", accent: "#FFF084", top: 17, layout: "bulletin", enterMs: 200 },
+  "listicle-fast": { font: "Kanit", accent: "#FFC367", top: 18, layout: "data", enterMs: 180 },
+  "ai-tech-doc": { font: "IBM Plex Sans Thai", accent: "#7EEAFF", top: 19, layout: "data", enterMs: 300 },
+  "true-crime": { font: "Pridi", accent: "#FF9885", top: 46, layout: "bulletin", enterMs: 380 },
+  "self-growth": { font: "Prompt", accent: "#FFDB8D", top: 20, layout: "cinema", enterMs: 360 },
+  "event-mission-vlog": { font: "Mitr", accent: "#93F4DF", top: 18, layout: "ink", enterMs: 220 },
+  "proud-moment-highlight": { font: "Fahkwang", accent: "#FFE3AB", top: 22, layout: "editorial", enterMs: 460 },
+  "product-beat-showcase": { font: "K2D", accent: "#FFEF86", top: 16, layout: "ink", enterMs: 180 },
+};
+
+export function isTitleDirection(id: unknown): id is ActiveStylePackId {
+  return typeof id === "string" && Object.prototype.hasOwnProperty.call(TITLE_DIRECTIONS, id);
+}
+
+/** Only move the generated position. An authored anchor, offset or font wins. */
+export function directTemplateTitle(
+  current: Partial<HeadlineHookConfig> | null | undefined,
+  id: unknown,
+): Partial<HeadlineHookConfig> {
+  if (!isTitleDirection(id)) return { artDirection: undefined };
+  const previous = current?.artDirection;
+  const priorTop = isTitleDirection(previous) ? TITLE_DIRECTIONS[previous].top : DEFAULT_HEADLINE_HOOK_TOP_PERCENT;
+  if ((current?.topPercent !== undefined && current.topPercent !== priorTop)
+    || (current?.anchor && !previous)) return { artDirection: id };
+  const topPercent = TITLE_DIRECTIONS[id].top;
+  return {
+    artDirection: id, topPercent,
+    anchor: topPercent > MAX_HEADLINE_HOOK_TOP_PERCENT ? "bottom" : undefined,
+    offsetPercent: topPercent > MAX_HEADLINE_HOOK_TOP_PERCENT ? 100 - topPercent : undefined,
+  };
+}
+
+export function titleEnterMs(hook?: HeadlineHookConfig | null): number {
+  return isTitleDirection(hook?.artDirection) ? TITLE_DIRECTIONS[hook.artDirection].enterMs : 240;
+}
+
+export function resolvedTitleFont(hook: HeadlineHookConfig): HeadlineHookFontFamily {
+  return hook.fontFamily ?? (isTitleDirection(hook.artDirection)
+    ? TITLE_DIRECTIONS[hook.artDirection].font : DEFAULT_HEADLINE_HOOK_FONT);
+}
 
 export const MIN_HEADLINE_HOOK_DURATION_MS = 3_000;
 export const MAX_HEADLINE_HOOK_DURATION_MS = 20_000;
@@ -346,6 +412,7 @@ export function normalizeHeadlineHook(
       finiteOr(input.durationMs, autoHeadlineHookDurationMs(totalDurationMs)),
       totalDurationMs,
     ),
+    ...(isTitleDirection(input.artDirection) ? { artDirection: input.artDirection } : {}),
     preset: isHeadlineHookPreset(input.preset)
       ? input.preset
       : DEFAULT_HEADLINE_HOOK_PRESET,
@@ -477,6 +544,8 @@ export function applyHeadlineHookPatchWithFallback(
   totalDurationMs: number,
 ): HeadlineHookConfig {
   const merged: HeadlineHookConfig = { ...current, ...patch };
+  // A manual preset replaces the template layout even if its fallback preset is the same.
+  if (patch.preset && !patch.artDirection) delete merged.artDirection;
   if (patch.enabled === true && !merged.headline.trim()) {
     const fallbackHeadline = createDefaultHeadlineHook(sourceText, totalDurationMs).headline;
     if (fallbackHeadline) {
@@ -755,6 +824,7 @@ export type ResolveInitialPostPhaseHeadlineHookInput = {
   headlineOverride?: HeadlineHookConfig;
   initialHeadlineHook?: HeadlineHookConfig;
   hasSavedSnapshot?: boolean;
+  activeTemplateId?: string | null;
   activeTemplateHookPreset?: HeadlineHookPreset | null;
   captions: ReadonlyArray<SmartDefaultHeadlineCaptionInput>;
   headlineSourceText: string;
@@ -795,7 +865,7 @@ export function resolveInitialPostPhaseHeadlineHook(
   if (input.activeTemplateHookPreset && input.headlineSourceText.length > 0) {
     const seeded = applyHeadlineHookPatchWithFallback(
       baseDefault,
-      { preset: input.activeTemplateHookPreset, enabled: true },
+      { ...directTemplateTitle(null, input.activeTemplateId), preset: input.activeTemplateHookPreset, enabled: true },
       input.headlineSourceText,
       input.totalDurationMs,
     );

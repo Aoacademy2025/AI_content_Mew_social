@@ -63,6 +63,7 @@ import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-co
 import { shiftCaptionOverrides } from "@/lib/caption-card-editing";
 import {
   applyHeadlineHookPatchWithFallback,
+  directTemplateTitle,
   createDefaultHeadlineHook,
   HEADLINE_HOOK_ANCHORS,
   HEADLINE_HOOK_CANVAS_HEIGHT_PX,
@@ -1147,7 +1148,10 @@ function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShap
   if (args.headline !== undefined) fields.headline = args.headline;
   if (args.subheadline !== undefined) fields.subheadline = args.subheadline;
   if (args.durationMs !== undefined) fields.durationMs = args.durationMs;
-  if (args.preset !== undefined) fields.preset = args.preset;
+  if (args.preset !== undefined) {
+    fields.preset = args.preset;
+    fields.artDirection = undefined;
+  }
   if (args.topPercent !== undefined) fields.topPercent = args.topPercent;
   if (args.anchor !== undefined) fields.anchor = args.anchor;
   if (args.offsetPx !== undefined) fields.offsetPx = args.offsetPx;
@@ -1607,7 +1611,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     plannedMotion = normalizeMotionTemplateConfig({
       ...autoPlanned.props,
       templateId: finalTemplateId,
-      themeId,
+      themeId: autoPlanned.themeId,
       headerText: args.motionHeaderText ?? autoPlanned.headerText,
       title: args.motionTitle ?? autoPlanned.title,
       subtitle: args.motionSubtitle ?? autoPlanned.subtitle,
@@ -1616,7 +1620,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       rightText: args.motionRightText ?? autoPlanned.rightText,
       items: autoPlanned.items,
       mascot: args.motionMascot ?? autoPlanned.mascot,
-      brandCi,
+      brandCi: autoPlanned.brandCi,
     });
     source = "motion-template";
     importStatus = "ready";
@@ -1879,9 +1883,10 @@ function applyMotionThemeAcrossDraftWindows(
   preview: VideoJobPreviewData,
   themeId: MotionThemeId,
   mascot?: MotionMascotId,
+  templateId?: string,
 ): number {
   const spans = previewWindowSpans(preview);
-  const brandCi = directionForInsert(preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig) ?? {
+  const brandCi = directionForInsert(preview.config, templateId, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig) ?? {
     primaryColor: draft.subtitleConfig.accentColor,
     accentColor: draft.subtitleConfig.textColor,
     fontFamily: draft.subtitleConfig.fontFamily,
@@ -2034,7 +2039,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
         return [nextEdit];
       });
       if (args.motionThemeId !== undefined) {
-        motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, draft, state.base.preview, args.motionThemeId, args.motionMascot);
+        motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, draft, state.base.preview, args.motionThemeId, args.motionMascot, pack.id);
       }
     }
 
@@ -2355,6 +2360,7 @@ export async function applyStyleCommunityItemTool(
       const patched = normalizeHeadlineHook(
         {
           ...draft.headlineHook,
+          ...directTemplateTitle(draft.headlineHook, resolvedDefaults.titleDirection),
           preset: resolvedDefaults.headlineHookPreset,
           enabled: true,
         },
@@ -2365,7 +2371,7 @@ export async function applyStyleCommunityItemTool(
     } else {
       const seededHook = applyHeadlineHookPatchWithFallback(
         createDefaultHeadlineHook(sourceText, totalDurationMs),
-        { preset: resolvedDefaults.headlineHookPreset, enabled: true },
+        { ...directTemplateTitle(null, resolvedDefaults.titleDirection), preset: resolvedDefaults.headlineHookPreset, enabled: true },
         sourceText,
         totalDurationMs,
       );
@@ -2413,6 +2419,8 @@ export async function applyStyleCommunityItemTool(
           draft,
           state.base.preview,
           resolvedDefaults.motionThemeId,
+          undefined,
+          resolvedDefaults.stylePackId ?? undefined,
         );
       }
     }
@@ -3074,7 +3082,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
 
     // (d.2) Whole-clip Motion Theme lock (after subtitle style so Brand CI colors/fonts are up to date)
     if (args.motionThemeId !== undefined && canRerenderBroll) {
-      motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, nextDraft, state.base.preview, args.motionThemeId, args.motionMascot);
+      motionWindowsPlanned = applyMotionThemeAcrossDraftWindows(root, nextDraft, state.base.preview, args.motionThemeId, args.motionMascot, pack?.id);
       ops.push(`motion_theme:${args.motionThemeId}(${motionWindowsPlanned})`);
     }
 
@@ -3095,6 +3103,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       if (args.headlineHookDurationMs !== undefined) patch.durationMs = args.headlineHookDurationMs;
 
       const merged = { ...(nextDraft.headlineHook ?? {}), ...patch };
+      if (patch.preset) delete merged.artDirection;
       const normalized = normalizeHeadlineHook(merged, totalDurationMs, nextDraft.subtitleConfig.verticalPos);
       if (!normalized) {
         const message = "ค่าพาดหัวไม่ถูกต้อง";

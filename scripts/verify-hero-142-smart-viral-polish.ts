@@ -462,9 +462,10 @@ console.log("\n[3] Active Style Packs & AutoMix Motion B-Roll Beat Planner");
   ] as const;
   for (const id of expectedUpgradedPacks) {
     const pack = stylePack(id);
+    const narrative = id === "thai-history" || id === "life-drama" || id === "true-crime";
     check(
-      `active Style Pack '${id}' enables highlightKeywords=true and statCards=true`,
-      pack.highlightKeywords === true && pack.statCards === true,
+      "Style Pack " + id + " highlights keywords and reserves stat cards for non-narrative packs",
+      pack.highlightKeywords === true && pack.statCards === !narrative,
     );
   }
   check(

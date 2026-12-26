@@ -626,6 +626,42 @@ function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | und
   return values.length > 0 ? values.join(", ") : undefined;
 }
 
+// Pick the more legible edge against each glyph, including custom dark fills.
+function contrastEdge(fill: string) {
+  const { r, g, b } = hexToRgb(fill);
+  const linear = (channel: number) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  return luminance > 0.179 ? "#050609" : "#ffffff";
+}
+
+function subtitlePlate(preset: SubtitleStylePreset, fontSize: number): React.CSSProperties | null {
+  const shell: React.CSSProperties = {
+    fontSize, display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
+    background: "rgba(10,14,24,0.89)", padding: "0.09em 0.28em 0.11em",
+    borderRadius: "0.08em",
+    boxShadow: "inset 0 0.016em rgba(255,255,255,0.18), 0 0.06em 0.16em rgba(0,0,0,0.25)",
+  };
+  switch (preset) {
+    case "box": return shell;
+    case "box-rounded": return { ...shell, borderRadius: "0.34em", paddingInline: "0.36em" };
+    case "karaoke-box": return { ...shell, borderRadius: "0.2em", background: "rgba(6,12,24,0.92)" };
+    case "news": return { ...shell, background: "#111522", borderRadius: 0, paddingBlock: "0.05em" };
+    case "box-white":
+    case "box-yellow":
+      return {
+        ...shell,
+        background: preset === "box-white" ? "#FFFFFF" : "#FFE500",
+        borderRadius: preset === "box-white" ? "0.19em" : "0.06em",
+        border: "0.04em solid #111827",
+        boxShadow: "0 0.055em #111827, 0 0.1em 0.18em rgba(0,0,0,0.22)",
+      };
+    default: return null;
+  }
+}
+
 export function renderSubtitle(
   text: string,
   color: string,
@@ -651,6 +687,8 @@ export function renderSubtitle(
   const cleanedText = sanitizeSubtitleDisplayText(text);
   if (!cleanedText) return null;
   text = cleanedText;
+  if (typeof color !== "string" || !color.trim()) color = "#ffffff";
+  if (typeof accentColor !== "string" || !accentColor.trim()) accentColor = "#FFE500";
 
   const scaledSize = resolveSubtitleFontSize(text, size);
   // T2: a display-only balanced break, inserted before protection so karaoke/highlight's
@@ -672,254 +710,172 @@ export function renderSubtitle(
   const opticalWeight = hasThai
     ? (fontWeight >= 800 ? 600 : fontWeight >= 600 ? 500 : 400)
     : fontWeight;
-  const outlineSize = Math.max(1, Math.min(12, Math.round(decorations.outlineSize ?? (hasThai ? 1 : 2))));
-  const manualShadow = decorations.shadow
-    ? (hasThai
-        ? "0 3px 12px rgba(0,0,0,0.86), 0 1px 3px rgba(0,0,0,0.78)"
-        : "0 5px 14px rgba(0,0,0,0.95), 0 2px 4px rgba(0,0,0,0.9)")
-    : undefined;
-
-  const withDecorations = (style: React.CSSProperties): React.CSSProperties => {
-    if (!decorations.shadow && !decorations.outline) return style;
-    const next: React.CSSProperties = { ...style };
-    if (decorations.outline && style.WebkitTextStroke !== "0px transparent") {
-      next.WebkitTextStroke = `${outlineSize}px rgba(0,0,0,0.9)`;
-      next.paintOrder = "stroke fill";
+  const plate = subtitlePlate(preset, scaledSize);
+  const lightPlate = preset === "box-white" || preset === "box-yellow";
+  const wrap = (inner: React.ReactNode) => plate ? <div style={plate}>{inner}</div> : inner;
+  const ink = "#050609";
+  const edge = contrastEdge(color);
+  const drop = "0 0.045em 0.085em rgba(0,0,0,0.7)";
+  const rim = (tone: string, width = hasThai ? 0.082 : 0.094): React.CSSProperties => ({
+    WebkitTextStroke: `${width}em ${tone}`, paintOrder: "stroke fill",
+  });
+  const glow = (fill: string, intensity = 1): React.CSSProperties => {
+    const { r, g, b } = hexToRgb(fill);
+    // Keep the light behind a solid keyline so it cannot wash out tone marks.
+    return {
+      color: fill, ...rim(contrastEdge(fill), 0.096),
+      textShadow: `0 0.045em 0.055em #050609, 0 0 0.17em rgba(${r},${g},${b},${0.78 * intensity}), 0 0 0.36em rgba(${r},${g},${b},${0.58 * intensity})`,
+    };
+  };
+  const presetStyle = (): React.CSSProperties => {
+    switch (preset) {
+      case "plain": return {};
+      case "shadow": return { textShadow: `0 0 0.032em ${edge}, 0 0 0.052em ${edge}, 0 0.024em 0.06em ${edge}, ${drop}` };
+      case "glow": return glow(color);
+      case "neon-green": return glow("#00ff88");
+      case "neon-red": return glow("#ff3344");
+      case "neon-blue": return glow("#00cfff");
+      case "pastel": return { color: "#ffb3d9", ...rim("#431834"), textShadow: "0 0.052em #6a214a, 0 0.08em 0.18em #ec65a7" };
+      case "retro": return { color: "#ff730e", ...rim("#25100a"), textShadow: "0.035em 0.048em #41140d, 0.067em 0.083em #c43016" };
+      case "hormozi": return { color: "#fff5b8", fontStyle: "italic", ...rim(ink, 0.14), textShadow: `0 0.058em #8b132b, ${drop}` };
+      case "beast": return { color: "#ffffff", ...rim("#401600", 0.1), textShadow: `0 0.072em #ff8800, 0.025em 0.1em #441701, ${drop}` };
+      case "classic-yellow": return { color: "#FFE500", ...rim(ink, 0.106), textShadow: `0 0.047em #000, ${drop}` };
+      case "bold-shadow": return { ...rim(edge), textShadow: `0 0.074em ${edge}, 0 0.11em 0.18em rgba(0,0,0,0.6)` };
+      case "pop-outline": return { ...rim(edge, 0.112), textShadow: `0 0.055em ${edge}, ${drop}` };
+      case "outline-only":
+      case "sharp-outline": {
+        const sharp = preset === "sharp-outline";
+        const outline = edge === ink ? ink : color;
+        return { color: "#ffffff", ...rim(outline, sharp ? 0.11 : 0.068), textShadow: sharp ? `0 0.052em ${outline}, 0 0.085em ${color}, ${drop}` : undefined };
+      }
+      case "box-yellow":
+      case "box-white": return { color: "#111827", textShadow: "none", WebkitTextStroke: "0px transparent" };
+      case "news": return { color: "#ffffff", letterSpacing: hasThai ? "0.018em" : "0.04em", textShadow: "none" };
+      case "box":
+      case "box-rounded":
+      case "karaoke-box": return edge === ink ? {} : rim(edge);
+      default: return { ...rim(edge), textShadow: drop };
     }
-    if (manualShadow && style.textShadow !== "none") {
-      next.textShadow = mergeTextShadow(next.textShadow, manualShadow);
-    }
-    return next;
   };
 
-  // NOTE: renderSubtitle renders the TEXT + per-character/word effects only
-  // (glow-pulse / highlight / karaoke / typewriter). The container ENTRANCE
-  // animation (pop/bounce/slide/flip scale+translate) is owned by the caller —
-  // AnimatedSubtitle for render, and a matching wrapper in the editor preview —
-  // so do NOT add entrance transforms here, or render would double-animate.
-
-  const base: React.CSSProperties = {
-    fontFamily,
-    fontSize: `${scaledSize}px`,
-    fontWeight: opticalWeight,
+  const style: React.CSSProperties = {
+    fontFamily, fontSize: `${scaledSize}px`, fontWeight: opticalWeight,
     lineHeight: hasThai ? 1.38 : 1.25,
-    display: "block",
-    textAlign: "center",
-    width: "100%",
+    display: "block", textAlign: "center", width: "100%",
     letterSpacing: hasThai ? "0.015em" : "0.01em",
     whiteSpace: "pre-line",
-    // Never use overflow-wrap:anywhere here: it allows Chromium to cut Thai
-    // proper names at an arbitrary character when the line is nearly full.
-    wordBreak: "keep-all",
-    overflowWrap: "normal",
-    color,
+    // Protect proper names from arbitrary Thai character breaks.
+    wordBreak: "keep-all", overflowWrap: "normal",
+    color, ...presetStyle(),
+  };
+  const fill = style.color ?? color;
+  const locked = ["classic-yellow", "hormozi", "beast", "neon-green", "neon-red", "neon-blue",
+    "pastel", "retro", "box-yellow", "news"].includes(preset);
+  if (!locked && textEffect === "glow-pulse" && !lightPlate) {
+    // A single swell, with a stable face and edge. No whole-card brightness pulse.
+    const t = Math.max(0, frame) / Math.max(1, captionDurFrames - 1);
+    Object.assign(style, glow(fill, 0.68 + 0.32 * Math.sin(Math.PI * t) ** 2));
+  }
+  if (decorations.outline && style.WebkitTextStroke !== "0px transparent") {
+    const sizePx = Math.max(1, Math.min(12, Math.round(decorations.outlineSize ?? (hasThai ? 1 : 2))));
+    style.WebkitTextStroke = `${sizePx * scaledSize / Math.max(1, lineBudgetSize)}px ${contrastEdge(fill)}`;
+    style.paintOrder = "stroke fill";
+  }
+  if (decorations.shadow && style.textShadow !== "none") {
+    style.textShadow = mergeTextShadow(style.textShadow, "0 0.06em 0.16em rgba(0,0,0,0.84), 0 0.015em 0.04em rgba(0,0,0,0.75)");
+  }
+
+  // A local ink wash keeps small Thai marks readable across cuts from
+  // shadow to reflected light without turning the whole line into a banner.
+  if (!plate && preset !== "outline-only" && (preset !== "plain" || decorations.shadow)) {
+    const tone = contrastEdge(fill);
+    const wash = tone === ink ? "rgba(5,6,9,0.66)" : "rgba(255,255,255,0.8)";
+    style.background = wash;
+    style.boxShadow = `0 0 0.24em 0.09em ${wash}`;
+    style.borderRadius = "0.14em";
+    style.width = "fit-content";
+    style.maxWidth = "100%";
+    style.marginInline = "auto";
+    style.textShadow = mergeTextShadow(
+      `0 0 0.055em ${tone}, 0 0 0.12em ${tone}, 0 0 0.21em ${tone}`,
+      style.textShadow,
+    );
+  }
+
+  const accent = fill.toLowerCase() === accentColor.toLowerCase()
+    ? (fill.toLowerCase() === "#ffffff" ? "#FFE500" : "#FFFFFF")
+    : accentColor;
+  const accentEdge = contrastEdge(accent);
+  // On a white or yellow card put bright accents on a dark patch. A dark
+  // accent on a dark card needs the reverse. Keep changes paint-only so the
+  // line doesn't move when a different word becomes active.
+  const accentNeedsPatch = lightPlate ? accentEdge === ink : accentEdge !== ink;
+  const accentStyle: React.CSSProperties = {
+    color: accent,
+    ...(!plate && accentEdge !== contrastEdge(fill) ? rim(accentEdge) : {}),
+    ...(plate && accentNeedsPatch
+      ? { background: accentEdge, borderRadius: "0.12em", textShadow: "none" }
+      : {}),
+    ...(plate ? { WebkitTextStroke: "0px transparent" } : {}),
   };
 
-  // Caption Styles that fully own their own rendering (ignore Text Effect)
-  const LOCKED_PRESETS: SubtitleStylePreset[] = [
-    "classic-yellow", "hormozi", "beast", "neon-green", "neon-red", "neon-blue",
-    "pastel", "retro", "box-yellow", "news",
-  ];
+  if (!locked && (textEffect === "highlight" || textEffect === "karaoke")) {
+    const lines = tokenLines(text);
+    const highlight = textEffect === "highlight";
+    const active = frame < 0 ? -1 : activeTokenIndex(
+      lines, frame, captionDurFrames, highlight ? 0 : KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES, decorations.wordTimings,
+    );
+    if (active < 0) return wrap(<span style={style}>{text}</span>);
+    const { r, g, b } = hexToRgb(accent);
+    const tintedMarker = lightPlate && accentEdge === ink;
+    const marker: React.CSSProperties = highlight ? {
+      background: tintedMarker ? `rgba(${r},${g},${b},0.55)` : accentEdge,
+      color: tintedMarker ? "#0f172a" : accent,
+      borderRadius: "0.16em",
+      boxShadow: `inset 0 -0.055em ${accent}`,
+      textShadow: "none",
+      WebkitTextStroke: "0px transparent",
+      boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
+    } : accentStyle;
+    let tokenIdx = 0;
+    return wrap(
+      <span style={style}>
+        {lines.map((line, lineIdx) => (
+          <React.Fragment key={lineIdx}>
+            {line.parts.map((part, partIdx) => {
+              if (!part.isWordLike) return <React.Fragment key={partIdx}>{part.text}</React.Fragment>;
+              const isActive = tokenIdx++ === active;
+              return (
+                <span key={partIdx} data-active-word={highlight && isActive ? "true" : undefined}
+                  style={isActive ? marker : { color: fill }}>{part.text}</span>
+              );
+            })}
+            {lineIdx < lines.length - 1 ? <br /> : null}
+          </React.Fragment>
+        ))}
+      </span>,
+    );
+  }
 
-  // ── Text Effects that render special inline content ────────────────────────
-  if (!LOCKED_PRESETS.includes(preset)) {
-    if (textEffect === "glow-pulse") {
-      const { r, g, b } = hexToRgb(color);
-      const pulse = 0.6 + 0.4 * Math.sin((frame / captionDurFrames) * Math.PI * 4);
-      return (
-        <span style={withDecorations({
-          ...base,
-          textShadow: `0 0 ${20 + pulse * 20}px rgba(${r},${g},${b},${0.7 + pulse * 0.3}), 0 0 ${40 + pulse * 30}px rgba(${r},${g},${b},0.5), 0 2px 4px rgba(0,0,0,0.8)`,
-        })}>{text}</span>
-      );
-    }
-
-    if (textEffect === "highlight") {
-      const isWhiteCard = preset === "box-white";
-      const isDarkCard = preset === "box" || preset === "box-rounded" || preset === "karaoke-box";
-      const accentRgb = hexToRgb(accentColor);
-      const wrapHighlightCard = (inner: React.ReactNode) => {
-        if (isWhiteCard) {
-          return (
-            <div style={{
-              display: "inline-block",
-              background: "#FFFFFF",
-              border: "3px solid rgba(17,24,39,0.88)",
-              boxShadow: "0 8px 24px rgba(0,0,0,0.22)",
-              padding: "16px 32px 18px",
-              borderRadius: 20,
-              maxWidth: "92%",
-            }}>
-              {inner}
-            </div>
-          );
-        }
-        if (preset === "box-rounded" || preset === "karaoke-box") {
-          return (
-            <div style={{
-              display: "inline-block",
-              background: "rgba(10, 15, 28, 0.86)",
-              border: "1.5px solid rgba(255,255,255,0.16)",
-              boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
-              padding: "14px 30px 16px",
-              borderRadius: 20,
-              maxWidth: "90%",
-            }}>
-              {inner}
-            </div>
-          );
-        }
-        if (preset === "box") {
-          return (
-            <div style={{ display: "inline-block", background: "rgba(10, 15, 28, 0.82)", padding: "10px 24px 12px", borderRadius: 12 }}>
-              {inner}
-            </div>
-          );
-        }
-        return inner;
-      };
-      const baseTextColor = isWhiteCard ? "#111827" : color;
-      if (frame < 0) {
-        return wrapHighlightCard(<span style={withDecorations({ ...base, color: baseTextColor, display: "inline", textShadow: isWhiteCard ? "none" : undefined })}>{text}</span>);
-      }
-      const lines = tokenLines(text);
-      const active = activeTokenIndex(lines, frame, captionDurFrames, 0, decorations.wordTimings);
-      if (active < 0) {
-        return wrapHighlightCard(<span style={withDecorations({ ...base, color: baseTextColor, display: "inline", textShadow: isWhiteCard ? "none" : undefined })}>{text}</span>);
-      }
-      // Keep consistent light-on-dark polarity on dark cards & video footage: instead of
-      // flipping the active word into harsh black-on-yellow (which glares and smears Thai
-      // vowels), illuminate the active word in crisp `accentColor` over a soft tinted glass pill.
-      let tokenIdx = 0;
-      const activeTextWeight = hasThai ? Math.min(700, opticalWeight + 100) : Math.max(opticalWeight, 700);
-      return wrapHighlightCard(
-        <span style={{ ...base, color: baseTextColor, display: "inline", textShadow: "none", WebkitTextStroke: "0px transparent" }}>
-          {lines.map((line, lineIdx) => (
-            <React.Fragment key={lineIdx}>
-              {line.parts.map((part, partIdx) => {
-                if (!part.isWordLike) {
-                  return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-                }
-                const currentIdx = tokenIdx++;
-                const isActive = currentIdx === active;
-                const activeBg = isWhiteCard
-                  ? `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.34)`
-                  : isDarkCard
-                    ? `rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.18)`
-                    : "rgba(10, 15, 28, 0.78)";
-                const activeFg = isWhiteCard ? "#0F172A" : accentColor;
-                return (
-                  <span key={`${lineIdx}-${partIdx}`} data-active-word={isActive ? "true" : undefined} style={{
-                    background: isActive ? activeBg : "transparent",
-                    color: isActive ? activeFg : baseTextColor,
-                    fontWeight: isActive ? activeTextWeight : opticalWeight,
-                    borderRadius: "0.26em",
-                    padding: isActive ? "0.05em 0.2em 0.08em" : undefined,
-                    textShadow: isWhiteCard
-                      ? "none"
-                      : isActive
-                        ? `0 1px 8px rgba(0,0,0,0.72), 0 0 18px rgba(${accentRgb.r}, ${accentRgb.g}, ${accentRgb.b}, 0.24)`
-                        : isDarkCard
-                          ? "0 1px 4px rgba(0,0,0,0.55)"
-                          : "0 2px 8px rgba(0,0,0,0.92)",
-                    WebkitTextStroke: isActive || isWhiteCard || isDarkCard ? "0px transparent" : "1px rgba(0,0,0,0.78)",
-                    paintOrder: "stroke fill",
-                    boxDecorationBreak: "clone",
-                    WebkitBoxDecorationBreak: "clone",
-                  } as React.CSSProperties}>{part.text}</span>
-                );
-              })}
-              {lineIdx < lines.length - 1 ? <br /> : null}
-            </React.Fragment>
-          ))}
-        </span>,
-      );
-    }
-
-    if (textEffect === "karaoke") {
-      const stroke = "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 8px rgba(0,0,0,0.95)";
-      const lines = tokenLines(text);
-      const wrapKaraoke = (inner: React.ReactNode) => {
-        if (preset === "box") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.65)", padding: "6px 20px 8px", borderRadius: 4 }}>{inner}</div>;
-        if (preset === "box-rounded") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.72)", padding: "8px 24px 10px", borderRadius: 16 }}>{inner}</div>;
-        if (preset === "karaoke-box") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.75)", padding: "8px 22px 10px", borderRadius: 12 }}>{inner}</div>;
-        return inner;
-      };
-      if (frame < 0) {
-        return wrapKaraoke(
-          <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>{text}</span>,
-        );
-      }
-      const active = activeTokenIndex(
-        lines,
-        frame,
-        captionDurFrames,
-        KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES,
-        decorations.wordTimings,
-      );
-      if (active < 0) {
-        return wrapKaraoke(
-          <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>{text}</span>,
-        );
-      }
-      let tokenIdx = 0;
-      const inner = (
-        <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>
-          {lines.map((line, lineIdx) => (
-            <React.Fragment key={lineIdx}>
-              {line.parts.map((part, partIdx) => {
-                if (!part.isWordLike) {
-                  return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-                }
-                const currentIdx = tokenIdx++;
-                const isActive = currentIdx === active;
-                return (
-                  <span key={`${lineIdx}-${partIdx}`} style={{
-                    // Keep every token readable throughout playback. Karaoke is
-                    // communicated by the accent color, not by making future
-                    // words translucent against unpredictable video footage.
-                    color: isActive ? accentColor : color,
-                    fontWeight: isActive ? fontWeight : Math.min(fontWeight, 500),
-                  }}>{part.text}</span>
-                );
-              })}
-              {lineIdx < lines.length - 1 ? <br /> : null}
-            </React.Fragment>
-          ))}
-        </span>
-      );
-      return wrapKaraoke(inner);
-    }
-
-    if (textEffect === "typewriter") {
-      // Reveal a complete grapheme: UTF-16 slicing can separate Thai tone marks
-      // from their base or cut a surrogate/ZWJ emoji between differently colored spans.
-      // Without Segmenter, show the whole caption rather than corrupting its text.
-      const segmenter = getSegmenter("th", "grapheme");
-      const graphemes = segmenter ? Array.from(segmenter.segment(sourceText)) : [];
-      const count = frame < 0
-        ? graphemes.length
-        : Math.max(0, Math.min(graphemes.length, Math.floor((frame / Math.max(1, captionDurFrames)) * graphemes.length) + 1));
-      const lastVisible = graphemes[count - 1];
-      const charsToShow = !segmenter || frame < 0
-        ? sourceText.length
-        : lastVisible ? lastVisible.index + lastVisible.segment.length : 0;
-      const stroke = "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 2px 8px rgba(0,0,0,0.95)";
-      const inner = (
-        <span style={withDecorations({ ...base, display: "inline", textShadow: stroke })}>
-          <span style={{ color }}>{protectSubtitleWordBreaks(sourceText.slice(0, charsToShow))}</span>
-          <span style={{ visibility: "hidden" }}>{protectSubtitleWordBreaks(sourceText.slice(charsToShow))}</span>
-        </span>
-      );
-      if (preset === "box") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.65)", padding: "6px 20px 8px", borderRadius: 4 }}>{inner}</div>;
-      if (preset === "box-rounded") return <div style={{ display: "inline-block", background: "rgba(0,0,0,0.72)", padding: "8px 24px 10px", borderRadius: 16 }}>{inner}</div>;
-      return inner;
-    }
+  if (!locked && textEffect === "typewriter") {
+    // Reveal complete graphemes and leave the last quarter for reading.
+    const segmenter = getSegmenter("th", "grapheme");
+    const graphemes = segmenter ? Array.from(segmenter.segment(sourceText)) : [];
+    const reveal = Math.max(1, Math.floor(captionDurFrames * 0.75));
+    const count = Math.min(graphemes.length, Math.ceil(((frame + 1) / reveal) * graphemes.length));
+    const last = graphemes[count - 1];
+    const end = !last || frame < 0 ? sourceText.length : last.index + last.segment.length;
+    return wrap(
+      <span style={style}>
+        <span style={{ color: fill }}>{protectSubtitleWordBreaks(sourceText.slice(0, end))}</span>
+        <span style={{ visibility: "hidden" }}>{protectSubtitleWordBreaks(sourceText.slice(end))}</span>
+      </span>,
+    );
   }
   void isHighlight; // legacy parameter — coloring is now driven by `color`
 
   // EP5 #2: Auto-highlight 1–2 salient keywords/numbers per card with accentColor.
-  const renderContent = (cardTextColor = color): React.ReactNode => {
+  const renderContent = (): React.ReactNode => {
     if (!decorations.highlightKeywords) return text;
     // Keep conjunctions/particles separate so keyword highlighting never colors adjacent "และ"/"หรือ"/"ที่".
     const lines = tokenLines(text, false);
@@ -927,9 +883,6 @@ export function renderSubtitle(
     const baseHighlighted = selectHighlightedTokenIndices(allParts, 2);
     const highlighted = expandUnitCompanionIndices(allParts, baseHighlighted);
     if (highlighted.size === 0) return text;
-    const resolvedAccent = cardTextColor.trim().toUpperCase() === accentColor.trim().toUpperCase()
-      ? (accentColor.trim().toUpperCase() === "#FFFFFF" ? "#FFE500" : "#FFFFFF")
-      : accentColor;
     const keywordWeight = hasThai ? Math.min(700, opticalWeight + 100) : Math.max(opticalWeight, 800);
     let tokenIdx = 0;
     return lines.map((line, lineIdx) => (
@@ -947,7 +900,7 @@ export function renderSubtitle(
               key={`${lineIdx}-${partIdx}`}
               data-keyword-highlight="true"
               style={{
-                color: resolvedAccent,
+                ...accentStyle,
                 fontWeight: keywordWeight,
               }}
             >
@@ -960,160 +913,5 @@ export function renderSubtitle(
     ));
   };
 
-  // bounce / quick / fade / slide / flip / glow-pulse on locked presets — fall through to preset switch
-
-  switch (preset) {
-    case "plain":
-      return <span style={withDecorations({ ...base })}>{renderContent(color)}</span>;
-    case "shadow":
-      return <span style={withDecorations({ ...base, textShadow: "0 4px 16px rgba(0,0,0,1), 0 2px 4px rgba(0,0,0,0.9)" })}>{renderContent(color)}</span>;
-    case "box":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.65)", padding: "6px 20px 8px", borderRadius: 4 }}>
-          <span style={withDecorations({ ...base, textShadow: "0 2px 8px rgba(0,0,0,0.9)" })}>{renderContent(color)}</span>
-        </div>
-      );
-    case "box-rounded":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.72)", padding: "8px 24px 10px", borderRadius: 16 }}>
-          <span style={withDecorations({ ...base, textShadow: "0 2px 8px rgba(0,0,0,0.8)" })}>{renderContent(color)}</span>
-        </div>
-      );
-    case "glow": {
-      const { r, g, b } = hexToRgb(color);
-      return (
-        <span style={withDecorations({
-          ...base,
-          textShadow: `0 0 20px rgba(${r},${g},${b},0.9), 0 0 40px rgba(${r},${g},${b},0.6), 0 2px 4px rgba(0,0,0,0.8)`,
-        })}>{renderContent(color)}</span>
-      );
-    }
-    case "outline-only":
-      return (
-        <span style={withDecorations({
-          ...base,
-          color: "#fff",
-          WebkitTextStroke: `3px ${color}`,
-          paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#ffffff")}</span>
-      );
-
-    case "neon-green":
-      return <span style={withDecorations({ ...base, color: "#00ff88", textShadow: "0 0 8px #00ff88, 0 0 20px #00ff88, 0 0 40px #00cc66" })}>{renderContent("#00ff88")}</span>;
-
-    case "neon-red":
-      return <span style={withDecorations({ ...base, color: "#ff3344", textShadow: "0 0 8px #ff3344, 0 0 20px #ff1133, 0 0 40px #cc0022" })}>{renderContent("#ff3344")}</span>;
-
-    case "neon-blue":
-      return <span style={withDecorations({ ...base, color: "#00cfff", textShadow: "0 0 8px #00cfff, 0 0 20px #0099ff, 0 0 40px #0055cc" })}>{renderContent("#00cfff")}</span>;
-
-    case "bold-shadow":
-      return <span style={withDecorations({ ...base, fontWeight, textShadow: "0 6px 0 rgba(0,0,0,0.9), 0 10px 20px rgba(0,0,0,0.8), 0 2px 0 rgba(0,0,0,1)" })}>{renderContent(color)}</span>;
-
-    case "karaoke-box":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.75)", padding: "8px 22px 10px", borderRadius: 12 }}>
-          <span style={withDecorations({ ...base })}>{renderContent(color)}</span>
-        </div>
-      );
-
-    case "pop-outline": {
-      const cInv = color === "#ffffff" || color === "#fff" || color === "#FFFFFF" ? "rgba(8, 12, 22, 0.88)" : "#ffffff";
-      return (
-        <span style={withDecorations({
-          ...base,
-          WebkitTextStroke: `${hasThai ? "1.3px" : "2px"} ${cInv}`,
-          paintOrder: "stroke fill",
-          textShadow: "0 3px 12px rgba(0,0,0,0.78)",
-        } as React.CSSProperties)}>{renderContent(color)}</span>
-      );
-    }
-
-    case "pastel":
-      return <span style={withDecorations({ ...base, color: "#ffb3d9", textShadow: "0 2px 8px rgba(255,100,180,0.5), 0 1px 0 rgba(0,0,0,0.5)" })}>{renderContent("#ffb3d9")}</span>;
-
-    case "classic-yellow":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#FFE500",
-          textShadow: "-2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 4px 12px rgba(0,0,0,0.9)",
-          WebkitTextStroke: "1.5px #000", paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#FFE500")}</span>
-      );
-
-    case "hormozi":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ff2244", fontStyle: "italic", fontWeight,
-          textShadow: "-2px -2px 0 #fff, 2px -2px 0 #fff, -2px 2px 0 #fff, 2px 2px 0 #fff, 0 4px 16px rgba(200,0,30,0.6)",
-          WebkitTextStroke: "1px #fff", paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#ff2244")}</span>
-      );
-
-    case "beast":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ffffff",
-          textShadow: "-2px -2px 0 #ff8800, 2px -2px 0 #ff8800, -2px 2px 0 #ff8800, 2px 2px 0 #ff8800, 0 0 20px rgba(255,140,0,0.5)",
-          WebkitTextStroke: "2px #ff8800", paintOrder: "stroke fill",
-        } as React.CSSProperties)}>{renderContent("#ffffff")}</span>
-      );
-
-    case "box-white":
-      return (
-        <div style={{
-          display: "inline-block",
-          background: "#FFFFFF",
-          border: "4px solid #111827",
-          boxShadow: "0 6px 0 rgba(17,24,39,0.28), 0 10px 24px rgba(0,0,0,0.35)",
-          padding: "10px 28px 12px",
-          borderRadius: 16,
-          maxWidth: "88%",
-        }}>
-          <span style={withDecorations({ ...base, color: "#111827", textShadow: "none", WebkitTextStroke: "0px transparent" })}>{renderContent("#111827")}</span>
-        </div>
-      );
-
-    case "box-yellow":
-      return (
-        <div style={{ display: "inline-block", background: "#FFE500", padding: "6px 20px 8px", borderRadius: 6 }}>
-          <span style={withDecorations({ ...base, color: "#111111", textShadow: "none" })}>{renderContent("#FFE500")}</span>
-        </div>
-      );
-
-    case "retro":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ff6600",
-          textShadow: "2px 2px 0 #cc3300, 4px 4px 0 rgba(150,0,0,0.5), 0 6px 16px rgba(200,50,0,0.4)",
-        })}>{renderContent("#ff6600")}</span>
-      );
-
-    case "sharp-outline":
-      return (
-        <span style={withDecorations({
-          ...base, color: "#ffffff",
-          WebkitTextStroke: `3px ${color}`, paintOrder: "stroke fill",
-          textShadow: "0 3px 10px rgba(0,0,0,0.8)",
-        } as React.CSSProperties)}>{renderContent("#ffffff")}</span>
-      );
-
-    case "news":
-      return (
-        <div style={{ display: "inline-block", background: "rgba(0,0,0,0.88)", padding: "5px 18px 7px" }}>
-          <span style={withDecorations({ ...base, color: "#ffffff", textShadow: "none", letterSpacing: "0.05em" })}>{renderContent("#ffffff")}</span>
-        </div>
-      );
-
-    case "stroke":
-    default:
-      return (
-        <span style={withDecorations({
-          ...base,
-          WebkitTextStroke: hasThai ? "1.3px rgba(0,0,0,0.88)" : "2px #000",
-          paintOrder: "stroke fill",
-          textShadow: hasThai ? "0 3px 10px rgba(0,0,0,0.72)" : undefined,
-        } as React.CSSProperties)}>{renderContent(color)}</span>
-      );
-  }
+  return wrap(<span style={style}>{renderContent()}</span>);
 }

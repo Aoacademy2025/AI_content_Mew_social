@@ -1,9 +1,9 @@
 import type { AiImageStyle } from "@/lib/ai-image-policy";
 import { latinLetteringOnly } from "@/lib/image-prompt-script";
+import { imageSceneDirection, VERTICAL_FOCUS, type SceneDirection } from "./broll-scene-direction";
 import {
   pointingGestureRequested,
   sceneDiversityClause,
-  shotScaleForAction,
 } from "@/lib/scene-brief-diversity";
 import {
   normalizeBrollRegionPreference,
@@ -238,7 +238,8 @@ For every target scene:
 - Choose visualMode semantically. Do not rotate styles by scene number.
 - Avoid generic office teams, handshakes, laptops, phone mockups, dashboards, neon tech rooms, and staged stock-photo poses unless the story explicitly calls for them.
 - includesInterface may be true only when seeing a screen or interface is necessary to communicate this exact beat.
-- Keep continuity where the same subject/place continues, while varying camera and palette only when the story motivates it.
+- Keep recurring subjects, places, time period and materials consistent. Move from context to action to a revealing detail when the story progresses.
+- Preserve named locations and local details. Thai narration alone does not imply a Thai setting. Keep the focal action near center above a quiet lower third.
 - Use believable, context-specific colors. Do not default every scene to bright colorful gradients, teal-orange, or mockup styling.
 - Write every field in English, whatever language the script is in. Be concise and visually concrete.
 - Lettering that genuinely belongs to the scene may appear; give its wording in English using the Latin alphabet, and describe lettering in no other writing system.
@@ -340,12 +341,13 @@ export function resolveHeroImageProviderStyle(
 export function buildHeroImagePrompt(
   brief: HeroImageSceneBrief,
   opts?: {
+    direction?: SceneDirection;
     region?: string | null;
     style?: string | null;
   },
 ): string {
   const explicitStyle = normalizeBrollVisualStyle(opts?.style);
-  const region = normalizeBrollRegionPreference(opts?.region);
+  const region = normalizeBrollRegionPreference(opts?.region) ?? (opts?.direction?.thaiSetting ? "thai" : undefined);
   // This is the diffusion boundary, so it is where ADR 0007's writing-system
   // rule is enforced rather than requested. The planner is asked for English
   // fields; a brief that comes back in Thai anyway must not reach a model that
@@ -357,12 +359,14 @@ export function buildHeroImagePrompt(
   const settingText = promptText(brief.setting, "the setting named by this scene");
   const actionText = promptText(brief.action, "the action named by this scene");
   const subjectText = promptText(brief.subject, "the subject the story is about");
+  const camera = promptText(brief.camera, MODE_CAMERA_FALLBACK[brief.visualMode]);
   const clauses = [
     `${MODE_PROMPT[brief.visualMode]} of ${subjectText}`,
     `in ${settingText}`,
     actionText,
+    `${camera}, vertical 9:16, ${VERTICAL_FOCUS}`,
+    imageSceneDirection(opts?.direction),
     `story purpose: ${promptText(brief.narrativeBeat, "the current story beat")}`,
-    `${promptText(brief.camera, "a natural eye-level view")}, vertical 9:16 single-camera composition filling the entire canvas`,
     promptText(brief.lighting, "believable light motivated by the setting"),
     `context-specific palette and materials: ${promptText(brief.palette, "natural colors appropriate to the subject")}`,
     explicitStyle ? EXPLICIT_STYLE_LOOK[explicitStyle] : "",
@@ -392,10 +396,12 @@ export function buildHeroImagePrompt(
       : "",
     "specific lived-in detail and believable materials captured with natural observational timing",
     "one uninterrupted edge-to-edge camera view with one primary framing and one consistent perspective",
-    sceneDiversityClause({
+    region === "no-people" ? "" : sceneDiversityClause({
       setting: settingText,
       action: actionText,
-      shotScale: shotScaleForAction(actionText),
+      // The director already picked a scale. A second hash-based pick can
+      // turn a macro brief into a contradictory distant establishing shot.
+      shotScale: camera,
       allowPointing: pointingGestureRequested(`${subjectText} ${actionText} ${settingText}`),
     }),
   ].filter(Boolean);

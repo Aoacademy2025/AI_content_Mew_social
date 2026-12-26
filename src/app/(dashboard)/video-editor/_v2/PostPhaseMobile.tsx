@@ -28,7 +28,7 @@ import { useStudioLook } from "@/lib/use-studio-look";
 import { color, font, radius, themed } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Chip, GroupLabel, Segmented } from "./ui";
 import {
-  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST,
+  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, subtitleFontOption,
   EDITABLE_EFFECT_PRESETS_DATA, BUILT_IN_EFFECT_PRESETS_DATA,
   V2_TEXT_COLORS, V2_ACCENT_COLORS,
   LOCKED_EFFECT_PRESETS, LOCKED_COLOR_PRESETS, LOCKED_ACCENT_PRESETS,
@@ -1293,7 +1293,7 @@ export function PostPhaseMobile({
             <GroupLabel>ฟอนต์ · น้ำหนัก · ขนาด ({ed.cfg.fontSize}px)</GroupLabel>
             <div className="flex items-center gap-2">
               <select
-                value={ed.cfg.fontFamily}
+                value={subtitleFontOption(ed.cfg.fontFamily)}
                 onChange={(e) => ed.set("fontFamily", e.target.value)}
                 className="min-w-0 flex-1"
                 style={{ padding: "11px 12px", borderRadius: radius.control, fontSize: 13, background: "rgba(255,255,255,.05)", border: "1px solid rgba(255,255,255,.10)", color: color.text, fontFamily: font.body }}

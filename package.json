@@ -201,6 +201,7 @@
     "verify:card-line-budget": "node --import ./scripts/register-server-only-node.mjs --import tsx scripts/verify-card-line-budget.ts",
     "verify:subtitle-fit-v2": "tsx scripts/verify-subtitle-fit-v2.ts && tsx scripts/verify-subtitle-manual-newlines.ts && tsx scripts/verify-subtitle-fit-v2-remotion.ts",
     "verify:headline-hook": "tsx scripts/verify-headline-hook.ts",
+    "verify:clip-art-direction": "tsx scripts/verify-template-direction.ts && tsx scripts/verify-narrative-motion.ts && tsx scripts/verify-subtitle-legibility.ts && tsx scripts/verify-broll-scene-direction.ts",
     "verify:stat-cards-preview": "tsx scripts/verify-stat-cards-preview.ts",
     "verify:headline-thai-wrap": "tsx scripts/verify-headline-thai-wrap.ts",
     "verify:subtitle-karaoke": "tsx scripts/verify-subtitle-render-text.ts && tsx scripts/verify-subtitle-karaoke-integration.ts && tsx scripts/verify-subtitle-typewriter-graphemes.ts && tsx scripts/verify-subtitle-balanced-break.ts",

@@ -26,6 +26,7 @@ import { sanitizeEditorProjectTitle } from "@/lib/editor-project-title";
 import { encodeEditorProjectDraft } from "@/lib/editor-projects";
 import {
   applyHeadlineHookPatchWithFallback,
+  directTemplateTitle,
   createDefaultHeadlineHook,
   normalizeHeadlineHook,
   type HeadlineHookConfig,
@@ -1033,6 +1034,7 @@ export async function buildClipStyleProject(input: {
     const patched = normalizeHeadlineHook(
       {
         ...existingHook,
+        ...directTemplateTitle(existingHook, resolvedDefaults.titleDirection),
         preset: resolvedDefaults.headlineHookPreset,
         enabled: true,
       },
@@ -1043,7 +1045,7 @@ export async function buildClipStyleProject(input: {
   } else {
     const seededHook = applyHeadlineHookPatchWithFallback(
       createDefaultHeadlineHook(scriptForHook, 60_000),
-      { preset: resolvedDefaults.headlineHookPreset, enabled: true },
+      { ...directTemplateTitle(null, resolvedDefaults.titleDirection), preset: resolvedDefaults.headlineHookPreset, enabled: true },
       scriptForHook,
       60_000,
     );

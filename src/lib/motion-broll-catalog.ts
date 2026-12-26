@@ -18,6 +18,7 @@ export const MOTION_URI_PREFIX = "motion://";
 import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
 import { motionTextBoundaries, motionQuantities } from "./motion-text";
+import { narrativeMotionDirection, stripNonMetricDatesAndClockTimes } from "./motion-narrative";
 
 export const MOTION_THEME_IDS = [
   "doodle-explainer",
@@ -87,6 +88,8 @@ const DIRECTIONS = ["night", "wellness", "illustrated", "archive", "editorial", 
 export type MotionBrandCi = {
   /** Frozen on newly planned inserts only. Legacy configs keep their original theme. */
   direction?: typeof DIRECTIONS[number];
+  /** Distinguishes a dramatic story from a news report in the same editorial palette. */
+  narrative?: true;
   /** New directed inserts opt in. An explicitly chosen brand stays fixed. */
   followFootage?: true;
   footage?: Footage;
@@ -851,6 +854,7 @@ export function normalizeMotionBrandCi(
   const direction = DIRECTIONS.find(value => value === obj.direction);
   return {
     primaryColor, accentColor, backgroundColor, fontFamily, ...(direction ? { direction } : {}),
+    ...(direction && obj.narrative === true ? { narrative: true as const } : {}),
     ...(direction && obj.followFootage === true ? {
       followFootage: true as const,
       ...(validFootage(obj.footage) ? { footage: obj.footage } : {}),
@@ -1226,13 +1230,36 @@ export function planMotionSceneForWindow(input: {
   const isFirst = windowIndex === 0;
   const isLast = totalWindows > 1 && windowIndex === totalWindows - 1;
 
+  // Required motion windows still need an illustration. Directed paper cards
+  // keep the complete spoken sentence, including any dates or times, together.
+  // A pinned template is an authored insert and bypasses this automatic choice.
+  const look = input.brandCi;
+  const story = look?.narrative || look?.direction === "night" || look?.direction === "archive"
+    ? look.direction : narrativeMotionDirection([input.clipTitle, text].join(" "));
+  if (!input.templateId && story) {
+    const timeline = story === "archive" && (!input.allowedTemplateIds?.length
+      || input.allowedTemplateIds.includes("paper.chronicle-timeline"));
+    const entry = motionTemplateEntry(timeline ? "paper.chronicle-timeline" : "paper.headline-highlighter");
+    const subtitle = trimPhraseAtWordBoundary(text, 120);
+    const props = normalizeMotionSceneProps({
+      copySource: "script", title: subtitle.length <= 80 ? subtitle : undefined, subtitle,
+      ...input.propsOverride,
+    }, entry.id);
+    return {
+      templateId: entry.id, themeId: entry.themeId, archetypeId: entry.archetypeId,
+      brandCi: normalizeMotionBrandCi({ ...look, direction: story, narrative: true }, entry.themeId),
+      props, ...props,
+    };
+  }
+
   // Do not lift a condition, denial or estimate into an asserted standalone label.
   const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
   const uncertainPattern = /คร่าว|ประเมินว่า|คาดคะเน|(?:^|\s)ราว|เหมือน|ควร|เป้าหมาย|ขึ้นไป|ลงมา|เป็นอย่าง|อย่างต่ำ|อย่างสูง/iu;
   const scoped = scopePattern.test(text) || uncertainPattern.test(text);
   const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
   const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
-  const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text);
+  const metricText = input.templateId ? text : stripNonMetricDatesAndClockTimes(text);
+  const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(metricText);
   const reduction = !scoped && /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
   const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
   const contrast = !scoped && /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
@@ -1321,7 +1348,7 @@ export function planMotionSceneForWindow(input: {
   // A later independent denial/condition cannot erase an earlier exact value.
   // A condition before the value still scopes all subsequent clauses.
   let conditional = false;
-  const metricClause = text.split(/แต่(?!ละ)/u).find(clause => {
+  const metricClause = metricText.split(/แต่(?!ละ)/u).find(clause => {
     conditional ||= /ถ้า|หาก|\bif\b/iu.test(clause);
     return !conditional && !scopePattern.test(clause)
       && !uncertainPattern.test(clause) && !/หรือ/u.test(clause)
@@ -1455,7 +1482,7 @@ export function planMotionSceneForWindow(input: {
       ...(scripted
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
-      headerText: stepHeader,
+      headerText: scripted && templateId === "hyperframe.kinetic-stat" && !cleanHeader ? undefined : stepHeader,
       title: extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
         && !cleanHeader ? extractedPhrases[0] : shortTitle,
       subtitle:

@@ -2,7 +2,9 @@
 
 import { Check, Sparkles } from "lucide-react";
 import {
-  DEFAULT_HEADLINE_HOOK_FONT,
+  directTemplateTitle,
+  isTitleDirection,
+  resolvedTitleFont,
   HEADLINE_HOOK_ANCHORS,
   HEADLINE_HOOK_CANVAS_HEIGHT_PX,
   HEADLINE_HOOK_FONTS,
@@ -24,6 +26,7 @@ import {
   type HeadlineHookFontFamily,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
+import { stylePack } from "@/lib/style-pack-catalog";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { color, font, radius } from "./tokens";
 import { GroupLabel } from "./ui";
@@ -159,6 +162,7 @@ export function HeadlineHookControls({
   logoOverlay?: LogoOverlayConfig;
 }) {
   const hook = editor.headlineHook;
+  const template = isTitleDirection(editor.activeTemplateId) ? stylePack(editor.activeTemplateId) : null;
   const autoDuration = autoHeadlineHookDurationMs(editor.totalDurationMs);
   const maxDuration = Math.min(MAX_HEADLINE_HOOK_DURATION_MS, editor.totalDurationMs);
   const minDuration = Math.min(MIN_HEADLINE_HOOK_DURATION_MS, maxDuration);
@@ -173,7 +177,7 @@ export function HeadlineHookControls({
   const isAutoFontSize = hook.fontSize === undefined;
   const isAutoSubheadlineFontSize = hook.subheadlineFontSize === undefined;
   const selectedFontWeight = hook.fontWeight ?? 900;
-  const selectedFont = hook.fontFamily ?? DEFAULT_HEADLINE_HOOK_FONT;
+  const selectedFont = resolvedTitleFont(hook);
   const logo = normalizeLogoOverlayConfig(logoOverlay);
   const overlapsTopLogo = !!(
     hook.enabled
@@ -378,9 +382,23 @@ export function HeadlineHookControls({
 
         <section className="flex flex-col gap-2">
           <GroupLabel>รูปแบบพาดหัว</GroupLabel>
+          {template && (
+            <button
+              type="button"
+              aria-pressed={hook.artDirection === template.id}
+              onClick={() => editor.setHeadlineHook({
+                ...directTemplateTitle(hook, template.id), preset: template.headlineHookPreset,
+              })}
+              className="flex items-center gap-2 text-left"
+              style={{ padding: 8, borderRadius: radius.control, color: color.text, border: "1px solid " + color.cardBorder }}
+            >
+              {hook.artDirection === template.id && <Check size={16} aria-hidden />}
+              ตามเทมเพลต {template.thaiLabel}
+            </button>
+          )}
           <div className="grid grid-cols-3 gap-2">
             {HEADLINE_HOOK_PRESETS.map((preset) => {
-              const selected = preset === hook.preset;
+              const selected = !hook.artDirection && preset === hook.preset;
               return (
                 <button
                   key={preset}

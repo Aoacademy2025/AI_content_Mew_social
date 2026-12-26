@@ -29,6 +29,7 @@ import * as stylePackSnapshotModule from "../src/lib/style-pack-snapshot";
 import * as styleCommunityWindowOverridesModule from "../src/lib/style-community-window-overrides";
 import * as transitionSfxModule from "../src/lib/transition-sfx";
 import * as motionBrollCatalogModule from "../src/lib/motion-broll-catalog";
+import * as motionNarrativeModule from "../src/lib/motion-narrative";
 import * as storyDirectorPlannerModule from "../src/lib/story-director-planner";
 import * as brandVisualPinAdmissionModule from "../src/lib/brand-visual-pin-admission";
 
@@ -306,7 +307,10 @@ const automixPlanPath = "src/lib/automix-plan.ts";
 const automixPlanModule = loadPlainModule(
   readFileSync(automixPlanPath, "utf8"),
   automixPlanPath,
-  (specifier) => { throw new Error(`unhandled automix-plan import: ${specifier}`); },
+  (specifier) => {
+    if (specifier === "./motion-narrative") return motionNarrativeModule;
+    throw new Error(`unhandled automix-plan import: ${specifier}`);
+  },
 );
 const estimatePath = "src/app/(dashboard)/video-editor/_v2/estimate.ts";
 const estimateModule = loadPlainModule(

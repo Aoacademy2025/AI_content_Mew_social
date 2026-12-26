@@ -7,6 +7,7 @@ import {
 import type { GeminiVoiceStyleId } from "@/lib/gemini-voice-styles";
 import {
   applyHeadlineHookPatchWithFallback,
+  directTemplateTitle,
   createDefaultHeadlineHook,
   normalizeHeadlineHook,
   type HeadlineHookConfig,
@@ -88,14 +89,14 @@ export function resolveStep1TemplateDefaults(
   let headlineHook: HeadlineHookConfig | undefined;
   if (existingHook && existingHook.headline.trim().length > 0) {
     headlineHook = normalizeHeadlineHook(
-      { ...existingHook, preset: pack.headlineHookPreset, enabled: true },
+      { ...existingHook, ...directTemplateTitle(existingHook, templateId), preset: pack.headlineHookPreset, enabled: true },
       durationMs,
       subtitleDefault.verticalPos,
     ) ?? undefined;
   } else if (sourceText.length > 0) {
     const seeded = applyHeadlineHookPatchWithFallback(
       createDefaultHeadlineHook(sourceText, durationMs),
-      { preset: pack.headlineHookPreset, enabled: true },
+      { ...directTemplateTitle(null, templateId), preset: pack.headlineHookPreset, enabled: true },
       sourceText,
       durationMs,
     );
@@ -162,7 +163,7 @@ export function resolveTemplatePostEdit(input: {
     : createDefaultHeadlineHook(sourceText, durationMs);
   const patchedHook = applyHeadlineHookPatchWithFallback(
     baseHook,
-    { preset: pack.headlineHookPreset, enabled: true },
+    { ...directTemplateTitle(existing, input.templateId), preset: pack.headlineHookPreset, enabled: true },
     sourceText,
     durationMs,
   );

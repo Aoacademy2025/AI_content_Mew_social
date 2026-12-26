@@ -681,8 +681,19 @@ export function paintMotionBrollCanvas(
     const badge = props.badgeText && !title.includes(props.badgeText) ? props.badgeText : "";
     drawWrappedText(ctx, title, 270, 246 + topShift, 448, 36, 700, font, "center", "#F8FAFC", 3);
     if (badge) {
-      drawCard(42, 352 + topShift, 456, 160, hexToRgba(brand.primaryColor, .14), 26, brand.accentColor, 2);
-      drawWrappedText(ctx, badge, 270, 436 + topShift, 412, 46, 700, font, "center", "#F8FAFC", 3);
+      // Reveal the exact value once. Never interpolate a fabricated statistic.
+      const reveal = easeOutCubic(clamp01(p / 0.22));
+      ctx.save();
+      ctx.globalAlpha *= 0.4 + reveal * 0.6;
+      ctx.translate(0, 20 * (1 - reveal));
+      if (badge.length <= 12) {
+        drawFittedText(ctx, badge, 270, 424 + topShift, 438, 128, 44, 800, font, "center", "#F8FAFC");
+      } else {
+        drawWrappedText(ctx, badge, 270, 426 + topShift, 416, 46, 700, font, "center", "#F8FAFC", 3);
+      }
+      ctx.fillStyle = brand.primaryColor;
+      ctx.fillRect(270 - 54 * reveal, 510 + topShift, 108 * reveal, 6);
+      ctx.restore();
     }
     // Keep independently authored details; do not replace them with sample copy.
     const details = (props.items ?? []).filter(item => !title.includes(item) && !badge.includes(item));

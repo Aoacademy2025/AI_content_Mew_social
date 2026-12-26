@@ -735,6 +735,7 @@ export type ResolvedClipStyleProjectDefaults = {
   /** Voice speed the style's pacing asks for (1 = normal: nothing to set). */
   ttsSpeed: number;
   musicMood: MusicMood;
+  titleDirection?: ActiveStylePackId;
   stylePackId?: ActiveStylePackId;
   /** Voice tone of the style's template; absent for a style built on no template. */
   geminiVoiceStyle?: GeminiVoiceStyleId;
@@ -744,6 +745,26 @@ export type ResolvedClipStyleProjectDefaults = {
   logoOverlay?: LogoOverlayConfig;
   useBrandColorsOverride: boolean;
 };
+
+export function styleTitleDirection(slug?: string, fallback?: ActiveStylePackId): ActiveStylePackId | undefined {
+  switch (slug) {
+    case "clip-2d-myth-folklore-twist": return "thai-ghost";
+    case "clip-3d-diorama-ancient-mystery": return "true-crime";
+    case "clip-3d-diorama-world-history":
+    case "clip-2d-chronicle-legend":
+    case "clip-2d-biography-turning-point":
+    case "clip-era-comparison-split":
+    case "clip-timeline-fast-recap": return "thai-history";
+    case "clip-ai-news-60s-radar":
+    case "clip-split-screen-news-take": return "news-fast";
+    case "clip-faceless-doodle-explainer": return "comic-story";
+    case "clip-salaryman-wealth-formula": return "finance-clear";
+    case "clip-tiktok-affiliate-unboxing":
+    case "clip-value-vs-price-battle": return "shop-review";
+    case "clip-technician-3-tips-authority": return "listicle-fast";
+    default: return fallback;
+  }
+}
 
 function normalizeValidBrandPalette(
   palette: [string, string, string] | null | undefined,
@@ -761,7 +782,7 @@ function normalizeValidBrandPalette(
  * inherit from แบรนด์ของฉัน without ever mutating the saved Brand Profile.
  */
 export function resolveAppliedClipStyleProjectDefaults(input: {
-  snapshot: Pick<AppliedStyleSnapshot, "recipe" | "useBrandColorsOverride">;
+  snapshot: Pick<AppliedStyleSnapshot, "recipe" | "useBrandColorsOverride"> & { itemSlug?: string };
   brandChannelDefaults?: BrandChannelInheritanceInput | null;
 }): ResolvedClipStyleProjectDefaults {
   const { snapshot, brandChannelDefaults } = input;
@@ -814,6 +835,9 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
       ? { ...brandChannelDefaults.logoOverlay }
       : undefined;
 
+  // Title art is independent of the render pack. A history or folklore style
+  // can have its own art without inheriting another pack's B-roll or voice.
+  const titleDirection = styleTitleDirection(snapshot.itemSlug, recipe.stylePackId);
   const firstMotionTheme = recipe.featuredMotionTemplateIds[0]
     ? normalizeMotionTemplateConfig(undefined, recipe.featuredMotionTemplateIds[0])?.themeId
     : undefined;
@@ -827,6 +851,7 @@ export function resolveAppliedClipStyleProjectDefaults(input: {
     palette: effectivePalette,
     subtitle: effectiveSubtitle,
     headlineHookPreset: recipe.headlineHookPreset,
+    ...(titleDirection ? { titleDirection } : {}),
     highlightKeywords: recipe.highlightKeywords,
     statCards: recipe.statCards,
     sfxMode: recipe.sfxMode,

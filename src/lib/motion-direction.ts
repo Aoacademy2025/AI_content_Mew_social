@@ -1,4 +1,5 @@
 import { isActiveStylePackId, stylePack } from "./style-pack-catalog";
+import { narrativeMotionDirection } from "./motion-narrative";
 import { normalizeMotionBrandCi, type MotionBrandCi } from "./motion-broll-catalog";
 
 type Direction = NonNullable<MotionBrandCi["direction"]>;
@@ -12,7 +13,7 @@ const palettes: Record<Direction, readonly string[]> = {
 };
 
 // Decide once from the whole project. A single caption or a source change
-// must not switch genres. A deliberately chosen look wins over inference.
+// must not switch genres. A story style wins over inferred narrative cues.
 export function clipDirection(input: {
   styleSlug?: string | null;
   templateId?: unknown;
@@ -26,16 +27,15 @@ export function clipDirection(input: {
   const id = input.styleSlug || pack?.id || "";
   const text = input.text ?? "";
   let direction: Direction | undefined;
-  if (/thai-ghost|true-crime|myth-folklore|dark-story|^mystery$/.test(id)) direction = "night";
+  const story = narrativeMotionDirection(text, id || input.templateId);
+  if (story) direction = story;
   else if (/health-simple/.test(id)) direction = "wellness";
   else if (/comic-story|doodle-explainer/.test(id)) direction = "illustrated";
-  else if (/chronicle|diorama|thai-history|biography/.test(id)) direction = "archive";
   else if (/news-fast|news-60s|split-screen-news/.test(id)) direction = "editorial";
   else if (/shop-review|affiliate-unboxing|premium-product|product-beat|value-vs-price|pixza-bio-shop/.test(id)) direction = "product";
   else if (!id && input.motionThemeId === "doodle-explainer") direction = "illustrated";
   else if (!id) {
-    if (/เรื่องผี(?!เสื้อ)|ผีสิง|บ้านร้าง|วิญญาณ|ลี้ลับ|สยองขวัญ|หลอน|ghost story|haunted/i.test(text)) direction = "night";
-    else if (/สุขภาพ|นอนหลับ|โภชนาการ|ออกกำลังกาย|wellness/i.test(text)) direction = "wellness";
+    if (/สุขภาพ|นอนหลับ|โภชนาการ|ออกกำลังกาย|wellness/i.test(text)) direction = "wellness";
     else if (/การ์ตูน|ภาพวาด|stick ?man|doodle/i.test(text)) direction = "illustrated";
   }
   // Bento already uses its own brand palette and mobile layout when selected.
@@ -45,7 +45,7 @@ export function clipDirection(input: {
   const chosen = input.palette?.length ? input.palette : pack?.palette ?? base;
   const colors = base.map((c, i) => /^#[a-f0-9]{6}$/iu.test(chosen[i] ?? "") ? chosen[i] : c);
   return normalizeMotionBrandCi({
-    direction, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
+    direction, narrative: !!story, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
     fontFamily: input.fontFamily || "Kanit",
   });
 }
@@ -55,7 +55,10 @@ export function directionForInsert(config: unknown, templateId: unknown, text: s
   const frozen = normalizeMotionBrandCi(preview?.motionLook);
   // Changing the template in the editor explicitly changes the direction.
   if (frozen.direction && (!templateId || templateId === preview?.motionLookTemplateId)) {
-    return { ...frozen, fontFamily: subtitle.fontFamily || frozen.fontFamily };
+    // Old previews predate the narrative marker. Preserve the frozen palette.
+    const story = narrativeMotionDirection(text, templateId ?? preview?.motionLookTemplateId ?? preview?.templateId);
+    return { ...frozen, ...(story && !frozen.narrative ? { direction: story, narrative: true as const } : {}),
+      fontFamily: subtitle.fontFamily || frozen.fontFamily };
   }
   return clipDirection({ templateId: templateId ?? preview?.motionLookTemplateId ?? preview?.templateId, text, fontFamily: subtitle.fontFamily });
 }

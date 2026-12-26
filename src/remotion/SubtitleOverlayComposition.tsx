@@ -1,3 +1,4 @@
+import { positionOpeningTitle } from "../lib/title-placement";
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
 import { logoOverlayFrame } from "../lib/logo-overlay";
@@ -27,7 +28,7 @@ import { setDynamicCompounds } from "../lib/thai-compounds";
 export function SubtitleOverlayComposition({
   videoUrl,
   keywordPopups,
-  headlineHook,
+  headlineHook: requestedTitle,
   fontFamily,
   subtitleStylePreset = "stroke",
   subtitleTextEffect = "pop",
@@ -67,6 +68,9 @@ export function SubtitleOverlayComposition({
   const preset: SubtitleStylePreset = subtitleStylePreset ?? "stroke";
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
+  const headlineHook = requestedTitle && faceSafePlacement
+    ? positionOpeningTitle(requestedTitle, shotFaceZones, keywordPopups?.[0]?.topPercent)
+    : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
   // EP5 U7: the music was changed after creation. The base carries voice + the OLD music baked
   // together, so it is muted and the voice track is mixed with the new music instead.

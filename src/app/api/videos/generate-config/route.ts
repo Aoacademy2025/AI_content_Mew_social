@@ -20,6 +20,7 @@ import {
   planMotionSceneForWindow,
   resolveMotionBrandCiFromPalette,
 } from "@/lib/motion-broll-catalog";
+import { narrativeMotionDirection } from "@/lib/motion-narrative";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 
 export const maxDuration = 120; // 2 min â€” 100+ captions config generation
@@ -773,6 +774,7 @@ export async function POST(req: Request) {
   }
   // HERO-44: with auto B-roll off the planned windows survive as empty slots the customer
   // fills in the editor. No windows (legacy callers) still means an empty timeline.
+  const storyDirection = narrativeMotionDirection(popupCaptions.map(c => c.text).join(" "));
   bgVideos = brollDisabled
     ? buildPlaceholderBgVideos(brollWindows, audioDurationSec)
     : process.env.DEDUPE_CLIP_BROLL !== "0"
@@ -794,7 +796,7 @@ export async function POST(req: Request) {
               windowIndex: idx,
               totalWindows: total,
               spokenText: overlappingCap?.text || seg.keyword || scenes[0] || "",
-              brandCi,
+              brandCi: storyDirection ? { ...brandCi, direction: storyDirection, narrative: true } : brandCi,
             });
             return {
               ...seg,

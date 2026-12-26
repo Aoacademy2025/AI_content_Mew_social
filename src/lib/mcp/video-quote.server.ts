@@ -27,7 +27,7 @@ import {
   type ResolvedMcpAppliedStyleMeta,
   type ResolvedMcpStyleForQuote,
 } from "./style-community-job.server";
-import { normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import { directTemplateTitle, normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveBgm, resolveMusicMoodTrack, isNoneInput } from "./bgm-resolve";
@@ -463,7 +463,10 @@ async function resolveQuoteExecution(
         60_000,
         subtitle.design.verticalPos,
       ) ?? baseHeadlineHook)
-    : baseHeadlineHook;
+    : baseHeadlineHook && !input.headlineHookStyle && !input.visualHookStyle && (clipDefaults?.titleDirection || !brandVd?.headlineHookPreset)
+      ? normalizeHeadlineHook({ ...baseHeadlineHook, ...directTemplateTitle(null, clipDefaults?.titleDirection ?? effectiveTemplateId) },
+          60_000, subtitle.design.verticalPos) ?? baseHeadlineHook
+      : baseHeadlineHook;
   const resolvedPunchZoom = input.punchZoom ?? clipDefaults?.punchZoom ?? brandVd?.punchZoom ?? templatePack?.punchZoom;
   // Motion themes default to subtle pop/whoosh SFX unless the caller explicitly asked for "none".
   const resolvedSfxMode =

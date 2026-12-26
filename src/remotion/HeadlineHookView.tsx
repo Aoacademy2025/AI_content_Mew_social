@@ -3,6 +3,10 @@ import { baseGraphemeCount } from "../lib/card-line-budget";
 import {
   HEADLINE_HOOK_CANVAS_WIDTH_PX,
   headlineHookFontCssFamily,
+  resolvedTitleFont,
+  titleEnterMs,
+  isTitleDirection,
+  TITLE_DIRECTIONS,
   headlineHookFontSizes,
   headlineHookFontWeights,
   type HeadlineHookConfig,
@@ -105,6 +109,24 @@ function bindTrailingThaiOrphans(segmented: string, oneLineBudget: number): stri
     .join("\n");
 }
 
+function balancedTitleBreak(text: string): [string, string] | null {
+  let selected: [string, string] | null = null;
+  let distance = Infinity;
+  for (const match of text.matchAll(/[ \u200B]+/gu)) {
+    const a = text.slice(0, match.index);
+    const b = text.slice(match.index + match[0].length);
+    const first = baseGraphemeCount(a.replace(/[\u2060\u200B]/gu, ""));
+    const last = baseGraphemeCount(b.replace(/[\u2060\u200B]/gu, ""));
+    if (first < 3 || last < 3 || first > 11 || last > 10 || /[0-9๐-๙]$/u.test(a)) continue;
+    const delta = Math.abs(first - last);
+    if (delta < distance) {
+      selected = [a, b];
+      distance = delta;
+    }
+  }
+  return selected;
+}
+
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const easeOutQuart = (value: number) => 1 - Math.pow(1 - clamp01(value), 4);
 const easeInQuart = (value: number) => Math.pow(clamp01(value), 4);
@@ -113,14 +135,18 @@ const easeInQuart = (value: number) => Math.pow(clamp01(value), 4);
 export function headlineHookMotionAt(
   elapsedMs: number,
   durationMs: number,
+  hook?: HeadlineHookConfig,
 ): HeadlineHookMotion {
-  const enter = easeOutQuart(elapsedMs / 240);
+  const direction = isTitleDirection(hook?.artDirection) ? TITLE_DIRECTIONS[hook.artDirection] : null;
+  const t = clamp01(elapsedMs / titleEnterMs(hook));
+  const dissolve = direction?.layout === "cinema" || direction?.layout === "editorial";
+  const enter = dissolve ? t * t * (3 - 2 * t) : easeOutQuart(t);
   const exitStart = Math.max(0, durationMs - 220);
   const exit = elapsedMs <= exitStart ? 0 : easeInQuart((elapsedMs - exitStart) / 220);
   return {
     opacity: Math.min(enter, 1 - exit),
-    translateY: 14 * (1 - enter) - 8 * exit,
-    scale: 0.96 + 0.04 * enter,
+    translateY: (direction?.layout === "bulletin" ? 32 : 14) * (1 - enter) - 8 * exit,
+    scale: dissolve ? 1.018 - 0.018 * enter : 0.96 + 0.04 * enter,
   };
 }
 
@@ -154,7 +180,7 @@ export function HeadlineHookView({
   const presetMetrics = PRESET_WRAP_METRICS[hook.preset] ?? PRESET_WRAP_METRICS.viral;
   const headlineSize = sizes.headline * frameScale;
   const subheadlineSize = sizes.subheadline * frameScale;
-  const fontFamily = headlineHookFontCssFamily(hook.fontFamily);
+  const fontFamily = headlineHookFontCssFamily(resolvedTitleFont(hook));
   const headlineBudget = headlineOneLineBudget(
     sizes.headline * presetMetrics.headlineScale,
     presetMetrics.horizontalChromePx,
@@ -216,6 +242,74 @@ export function HeadlineHookView({
     overflowWrap: subheadlineOverflowWrap,
     ...cleanContour(frameScale, hasThai ? 1.0 : 1.8),
   };
+
+  if (isTitleDirection(hook.artDirection)) {
+    const { accent, layout } = TITLE_DIRECTIONS[hook.artDirection];
+    const left = layout === "data" || layout === "bulletin";
+    const display = layout === "cinema" || layout === "editorial";
+    const ink = layout === "ink";
+    const news = hook.artDirection === "news-fast";
+    const ghost = hook.artDirection === "thai-ghost";
+    const dark = "rgba(5, 9, 17, 0.92)";
+    const glow = display ? "rgba(14, 8, 5, .81)" : "rgba(3, 9, 20, .82)";
+    const width = baseGraphemeCount(hook.headline);
+    // Only use a two-tier title when both halves can stand alone and fit.
+    // Keep author line breaks, Thai compounds, model numbers and units intact.
+    const split = !hook.subheadline && !hook.fontSize && width <= 19 && !headlineText.includes("\n")
+      ? balancedTitleBreak(headlineText) : null;
+    const scale = hook.fontSize ? 1 : split ? 1.34 : width <= 14 ? 1.14 : width <= 22 ? 1.02 : 0.94;
+    const mainSize = headlineSize * scale * (news && split ? 1.12 : 1);
+    const shadow = "0 " + (3 * frameScale) + "px " + (12 * frameScale) + "px " + dark;
+    return (
+      <div
+        data-headline-hook-text="true"
+        data-headline-hook-preset={hook.preset}
+        data-title-direction={hook.artDirection}
+        style={{
+          width: "100%", minWidth: 0, position: "relative", isolation: "isolate",
+          textAlign: left ? "left" : "center",
+          opacity: motion.opacity,
+          transform: "translateY(" + motion.translateY * frameScale + "px) scale(" + motion.scale + ")",
+          transformOrigin: left ? "left center" : "center",
+        }}
+      >
+        <div aria-hidden style={{
+          position: "absolute", inset: "-55% -8%", zIndex: -1,
+          background: layout === "soft" ? undefined
+            : "radial-gradient(ellipse 75% 51% at " + (left ? "32%" : "50%") + " 50%, " + glow + " 32%, transparent)",
+          opacity: hook.artDirection === "premium-product" ? 0.61 : ink ? 0.68 : 1,
+        }} />
+        <div style={{
+          display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
+          padding: (10 * frameScale) + "px " + (22 * frameScale) + "px",
+          borderLeft: layout === "bulletin" ? (11 * frameScale) + "px solid " + accent : undefined,
+          borderRadius: layout === "soft" ? 34 * frameScale : 0,
+          background: layout === "soft" ? "rgba(3,28,34,0.78)" : undefined,
+        }}>
+          <p style={{
+            ...commonHeadline, textAlign: "inherit", fontSize: mainSize,
+            fontWeight: hook.fontWeight ? effectiveHeadlineWeight : display ? (hook.artDirection === "premium-product" ? 500 : 600) : 700,
+            color: display ? "#FFF5DF" : "#FFFFFF",
+            textShadow: shadow, lineHeight: 1.34, overflowWrap: "break-word",
+            WebkitTextStroke: ink ? (9 * frameScale) + "px " + dark : "0px",
+            transform: ink ? "rotate(-2deg)" : news ? "skewX(-6deg)" : undefined,
+          }}>
+            {split ? <>
+              <span style={{ display: "block", fontSize: "0.74em", fontWeight: hook.fontWeight ? effectiveHeadlineWeight : 500 }}>{split[0]}</span>
+              <span style={{ display: "block", color: ghost ? "#FFF1D8" : accent, fontSize: "1.09em" }}>
+                {ghost && /[?!]$/u.test(split[1])
+                  ? <>{split[1].slice(0, -1)}<span style={{ color: accent }}>{split[1].slice(-1)}</span></>
+                  : split[1]}
+              </span>
+            </> : headlineText}
+          </p>
+          {subheadlineText && <p style={{ ...commonSubheadline, textAlign: "inherit", color: accent, textShadow: shadow }}>
+            {subheadlineText}
+          </p>}
+        </div>
+      </div>
+    );
+  }
 
   const softCardShadow = `0 ${12 * frameScale}px ${34 * frameScale}px rgba(0, 0, 0, 0.42)`;
   const subtleTextShadow = `0 ${2 * frameScale}px ${10 * frameScale}px rgba(0, 0, 0, 0.65)`;

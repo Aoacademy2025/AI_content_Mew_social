@@ -2882,6 +2882,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : !upExplicitHookDisabled && input.previewMode && upDurMs >= 8_000
           ? 3_000
           : 0;
+      const upLook = directionFor([input.title, ...upCaps.map(c => c.text)].join(" "), resolvedSubtitleDesign.fontFamily);
       const upStock = (!motionThemeId && upAligned.windows.length > 0)
         ? await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
             {
@@ -2900,7 +2901,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
               ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
               ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
-              ...(typeof input.allowMotionBeats === "boolean"
+              ...(upLook?.narrative ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
                 ? { allowMotionBeats: input.allowMotionBeats }
                 : externalOwnershipPlan
                   ? { allowMotionBeats: false }
@@ -2998,7 +2999,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               totalWindows: arr.length,
               spokenText: winText,
               clipTitle: input.title,
-              brandCi: upMotionBrandCi,
+              brandCi: upLook ?? upMotionBrandCi,
               mascot: motionMascot,
             });
             return {
@@ -3036,7 +3037,6 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
-      const upLook = directionFor(upCaps.map(c => c.text).join(" "), resolvedSubtitleDesign.fontFamily);
       const upBaseConfig = {
         ...rawUpConfig,
         ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
@@ -3895,8 +3895,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             })
             .then((project) => styleMotionCardFromSnapshotJson(project?.appliedStyleSnapshotJson))
             .catch(() => null);
+    const look = directionFor([input.title, input.script].join(" "), resolvedSubtitleDesign.fontFamily);
     const styleWindowOverrides = placeStyleMotionCard({
       card: styleMotionCard,
+      clipLook: look,
       windows: rawBrollWindows,
       headlineEndMs: scriptHeadlineHookEndMs,
       explicitOverrides: input.styleCommunityWindowOverrides,
@@ -3967,7 +3969,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
         ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
         ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
-        ...(typeof input.allowMotionBeats === "boolean"
+        ...(look?.narrative ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
           ? { allowMotionBeats: input.allowMotionBeats }
           : input.brollSource === "external"
             ? { allowMotionBeats: false }
@@ -4104,7 +4106,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             totalWindows: arr.length,
             spokenText: winText,
             clipTitle: input.title,
-            brandCi: scriptMotionBrandCi,
+            brandCi: look ?? scriptMotionBrandCi,
             mascot: motionMascot,
           });
           return {
@@ -4145,7 +4147,6 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // `baseConfig` so Step 8's `SubtitleOverlayComposition` burn renders transition SFX
     // cleanly ONCE instead of double-baking SFX across both `baseConfig` and `burn`.
     const bakeSfxIntoBase = Boolean(input.previewMode) && resolvedSfxMode === "subtle";
-    const look = directionFor(input.script ?? "", resolvedSubtitleDesign.fontFamily);
     const baseConfig = {
       ...rawScriptConfig,
       ...(look ? { motionLook: look, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),

@@ -113,7 +113,7 @@ export type SubtitleStylePreset =
   | "pop-outline"   // fill color + contrasting outline
   | "pastel"        // soft pastel pink
   | "classic-yellow"// yellow text + black stroke (Hormozi-style)
-  | "hormozi"       // red italic + white stroke
+  | "hormozi"       // cream italic + dark rim and red shadow
   | "beast"         // white + orange stroke
   | "box-white"     // white box bg
   | "box-yellow"    // yellow box bg

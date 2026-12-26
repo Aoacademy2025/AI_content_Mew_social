@@ -396,7 +396,7 @@ async function main() {
     check("template defaults: subtitle preset/fontSize/accentColor from shop-review", sub1.preset === "hormozi" && sub1.fontSize === 66 && sub1.accentColor === "#FEF08A");
     check("template defaults: highlightKeywords & statCards inherited from shop-review", sub1.highlightKeywords === true && sub1.statCards === true);
     check("template defaults: subtitleCardLen === '2'", exec1.jobInput.subtitleCardLen === "2");
-    check("template defaults: headlineHookStyle & seeded headlineHook preset === 'banner'", exec1.jobInput.headlineHookStyle === "banner" && hook1?.preset === "banner" && typeof hook1?.headline === "string" && hook1.headline.length > 0);
+    check("template defaults: headlineHookStyle & seeded headlineHook preset === 'banner'", exec1.jobInput.headlineHookStyle === "banner" && hook1?.preset === "banner" && hook1.artDirection === "shop-review" && typeof hook1?.headline === "string" && hook1.headline.length > 0);
     check("template defaults: sfxMode === 'subtle', punchZoom === true, brollTransition === 'cut'", exec1.jobInput.sfxMode === "subtle" && exec1.jobInput.punchZoom === true && exec1.jobInput.brollTransition === "cut");
     check("template defaults: bgmFile auto-resolved from upbeat musicMood", exec1.jobInput.bgmFile === "/music/fresh-pop-cart.mp3" && exec1.musicTitle === "Fresh Pop Cart");
     // The job title is a label for the customer's list, not copy for the screen: the seeded
@@ -435,7 +435,7 @@ async function main() {
     check("override wins: subtitle preset/fontSize/colors", sub2.preset === "sharp-outline" && sub2.fontSize === 78 && sub2.textColor === "#FAFAFA" && sub2.accentColor === "#00E5FF");
     check("override wins: highlightKeywords === false & statCards === false", sub2.highlightKeywords === false && sub2.statCards === false);
     check("override wins: subtitleCardLen === 'sentence'", exec2.jobInput.subtitleCardLen === "sentence");
-    check("override wins: headlineHook text & headlineHookStyle === 'news'", exec2.jobInput.headlineHookStyle === "news" && hook2?.preset === "news" && hook2?.headline === "ลดแรงวันนี้เท่านั้น");
+    check("override wins: headlineHook text & headlineHookStyle === 'news'", exec2.jobInput.headlineHookStyle === "news" && hook2?.preset === "news" && !hook2.artDirection && hook2?.headline === "ลดแรงวันนี้เท่านั้น");
     check("override wins: sfxMode === 'none' & punchZoom === false", exec2.jobInput.sfxMode === "none" && exec2.jobInput.punchZoom === false);
     check("override wins: bgmFile: 'none' disables template music", exec2.jobInput.bgmFile === undefined && exec2.musicTitle === null);
 
@@ -474,7 +474,8 @@ async function main() {
     check("apply_video_template(news-fast) regroups 8 Thai words into 4 two-word cards (cardLen '2')", appliedNews.cardLen === "2" && appliedNews.cardCount === 4);
     check(
       "apply_video_template(news-fast) preserves hook text while switching preset to 'news'",
-      (appliedNews.headlineHook as { preset?: string; headline?: string })?.preset === "news"
+      (appliedNews.headlineHook as { artDirection?: string })?.artDirection === "news-fast"
+      && (appliedNews.headlineHook as { preset?: string; headline?: string })?.preset === "news"
       && Boolean((appliedNews.headlineHook as { headline?: string })?.headline),
     );
     check(
@@ -520,6 +521,7 @@ async function main() {
       && draftAfterHealth.subtitleConfig?.highlightKeywords === true
       && draftAfterHealth.subtitleConfig?.statCards === true
       && draftAfterHealth.headlineHook?.preset === "question-pill"
+      && draftAfterHealth.headlineHook?.artDirection === "health-simple"
       && draftAfterHealth.sfxMode === "none"
       && draftAfterHealth.backgroundMusic?.track === "/music/lofi-peaceful-breeze.mp3"
       && draftAfterHealth.backgroundMusic?.ducking === true,
@@ -552,6 +554,7 @@ async function main() {
     check(
       "exported burn config carries health-simple headlineHook preset ('question-pill') and box-rounded stylePreset",
       (overlay?.headlineHook as { preset?: string } | undefined)?.preset === "question-pill"
+      && (overlay?.headlineHook as { artDirection?: string })?.artDirection === "health-simple"
       && overlay?.subtitleStylePreset === "box-rounded"
       && overlay?.subtitleHighlightKeywords === true
       && overlay?.subtitleStatCards === true,

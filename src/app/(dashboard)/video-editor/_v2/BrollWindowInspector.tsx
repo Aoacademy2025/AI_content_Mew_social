@@ -522,7 +522,6 @@ export function BrollWindowInspector({
       setMotionRight(initialMotion.rightText ?? "");
     } else if (span && index != null) {
       const targetTheme = forcedMotionTheme ?? motionThemeFilter;
-      if (forcedMotionTheme) setMotionThemeFilter(forcedMotionTheme);
       const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
       const planned = planMotionSceneForWindow({
         themeId: targetTheme,
@@ -532,6 +531,7 @@ export function BrollWindowInspector({
         brandCi: currentBrandCi(),
         mascot: motionMascot,
       });
+      setMotionThemeFilter(planned.themeId);
       setSelectedMotionTemplateId(planned.templateId);
       setMotionHeader(planned.headerText ?? "");
       setMotionTitle(planned.title ?? "");
@@ -547,7 +547,6 @@ export function BrollWindowInspector({
     if (!fullBrollEditEnabled || index == null || !span) return;
     if (initialTab === "motion") setTab("motion");
     if (!initialMotionThemeId) return;
-    setMotionThemeFilter(initialMotionThemeId);
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
     const planned = planMotionSceneForWindow({
       themeId: initialMotionThemeId,
@@ -557,6 +556,7 @@ export function BrollWindowInspector({
       brandCi: currentBrandCi(),
       mascot: motionMascot,
     });
+    setMotionThemeFilter(planned.themeId);
     setSelectedMotionTemplateId(planned.templateId);
     setMotionHeader(planned.headerText ?? "");
     setMotionTitle(planned.title ?? "");
@@ -746,7 +746,7 @@ export function BrollWindowInspector({
       brandCi: currentBrandCi(),
     });
     const tpl = motionTemplate(planned.templateId);
-    setMotionThemeFilter(themeId);
+    setMotionThemeFilter(planned.themeId);
     setSelectedMotionTemplateId(planned.templateId);
     setMotionHeader(planned.headerText ?? "");
     setMotionTitle(planned.title ?? "");
@@ -785,6 +785,7 @@ export function BrollWindowInspector({
         stagedEnabled: ed.windowEdits.get(s.index)?.enabled,
       });
       if (s.index === index) {
+        setMotionThemeFilter(planned.themeId);
         setSelectedMotionTemplateId(planned.templateId);
         setMotionHeader(planned.headerText ?? "");
         setMotionTitle(planned.title ?? "");

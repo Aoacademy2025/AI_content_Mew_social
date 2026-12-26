@@ -1,8 +1,9 @@
 "use client";
 
 import React, { memo, useEffect, useRef, useState } from "react";
+import { subtitleMotionStyle } from "@/lib/subtitle-motion";
 import { renderSubEl } from "../_components/subtitle-renderer";
-import type { SubPreset, SubTextEffect } from "../_components/types";
+import type { SubPreset } from "../_components/types";
 import { resolveV2FontWeight, type V2Caption, type V2CardOverrides, type V2SubConfig } from "./subtitle-style";
 import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
 
@@ -11,14 +12,12 @@ import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
  * (สี preset/นีออน/กล่อง + เอฟเฟกต์ per-word ตรงกับไฟล์ที่ burn 100%) แทน
  * approximation เดิมที่ทำให้ "นีออนไม่เขียว/เอฟเฟกต์ไม่ขยับ" (QA 07-03).
  *
- * ENTRANCE animation math คัดลอก 1:1 จาก _components/ActiveCaptionOverlay.tsx:73-84
- * (ซึ่ง match AnimatedSubtitle ของ ShortVideoComposition) — แก้ที่โน่นต้องแก้ที่นี่ด้วย
- * ห้าม "ปรับ easing ให้สวยขึ้น" ฝั่งเดียว เดี๋ยว preview ≠ ไฟล์จริง
+ * ใช้จังหวะเดียวกับ AnimatedSubtitle และตัวประกอบภาพตอนส่งออก
  *
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0,
+  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -87,20 +86,17 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   // preview stays pixel-consistent with the frame that will be burned.
   const frame = subtitlePreviewEffectFrame({ elapsedMs, fps: PREVIEW_FPS });
 
-  // ── ENTRANCE — คัดลอก 1:1 จาก ActiveCaptionOverlay.tsx:73-84 ──
-  const f = playing ? Math.max(0, Math.round((elapsedMs / 1000) * PREVIEW_FPS)) : 9999;
-  const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
-  const easeBack = (t: number) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
-  const prog = (dur: number) => Math.min(1, f / dur);
-  const fadeIn = Math.min(1, f / 5);
-  const effect: SubTextEffect = cfg.effect;
-  let tf = "", op = 1;
-  if (effect === "pop")        { const t = easeOut(prog(12)); tf = `translateY(${6 * (1 - t)}px) scale(${0.76 + 0.24 * t})`; }
-  else if (effect === "bounce"){ const t = easeBack(prog(18)); tf = `translateY(${14 * (1 - Math.min(1, t))}px) scale(${0.5 + 0.5 * t})`; }
-  else if (effect === "quick") { const t = easeOut(prog(6));  tf = `translateY(${8 * (1 - t)}px) scale(${0.6 + 0.4 * t})`; }
-  else if (effect === "fade")  { op = Math.min(1, f / 8); }
-  else if (effect === "slide") { const t = easeOut(prog(16)); tf = `translateY(${40 * (1 - t)}px)`; op = fadeIn; }
-  else if (effect === "flip")  { const t = easeOut(prog(14)); tf = `perspective(600px) rotateX(${90 * (1 - t)}deg)`; op = Math.min(1, f / 6); }
+  const prev = captions[activeIdx - 1];
+  const next = captions[activeIdx + 1];
+  const toFrame = (ms: number) => Math.round(ms * PREVIEW_FPS / 1000);
+  const motion = subtitleMotionStyle({
+    textEffect: cfg.effect,
+    localFrame: frame,
+    captionDurFrames: capDurFrames,
+    fps: PREVIEW_FPS,
+    contiguousPrev: Boolean(prev && toFrame(cap.startMs) - toFrame(prev.endMs) <= 2),
+    contiguousNext: Boolean(next && toFrame(next.startMs) - toFrame(cap.endMs) <= 2),
+  }, scale);
 
   const ov = overrides[activeIdx] ?? {};
   const textColor = ov.textColor ?? cfg.textColor;
@@ -129,7 +125,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
         ↕ ลากปรับตำแหน่ง · {cfg.verticalPos}%
       </div>
       <div style={{ width: "100%", textAlign: "center" }}>
-        <div style={{ transform: tf || undefined, opacity: op, transformOrigin: effect === "flip" ? "center top" : "center" }}>
+        <div style={{ ...motion, display: "flex", justifyContent: "center", alignItems: "center" }}>
           {renderSubEl(
             cap.text, textColor, accentColor, isHook,
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),

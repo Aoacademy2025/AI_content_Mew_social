@@ -522,7 +522,7 @@ const KOREA_CUE_RE =
 const EAST_ASIA_CUE_RE =
   /จีน|ปักกิ่ง|เซี่ยงไฮ้|เสิ่นเจิ้น|กว่างโจว|ไต้หวัน|ไทเป|ฮ่องกง|หยวน|\b(china|chinese|beijing|shanghai|shenzhen|taiwan|taipei|hong kong)\b/gi;
 const THAILAND_CUE_RE =
-  /ประเทศไทย|เมืองไทย|กรุงเทพ|เชียงใหม่|ภูเก็ต|พัทยา|ขอนแก่น|โคราช|อยุธยา|เยาวราช|สุขุมวิท|สยาม|รถไฟฟ้า|ตุ๊กตุ๊ก|วัดไทย|\b(thailand|bangkok|chiang mai|phuket)\b/gi;
+  /ประเทศไทย|เมืองไทย|กรุงเทพ|เชียงใหม่|ภูเก็ต|พัทยา|ขอนแก่น|โคราช|อยุธยา|สุโขทัย|รัตนโกสินทร์|แม่น้ำเจ้าพระยา|ประวัติศาสตร์ไทย|เยาวราช|สุขุมวิท|สยาม|รถไฟฟ้า|ตุ๊กตุ๊ก|วัดไทย|\b(thailand|bangkok|chiang mai|phuket|ayutthaya|sukhothai|chao phraya)\b/gi;
 const WESTERN_CUE_RE =
   /ยุโรป|อังกฤษ|ลอนดอน|ปารีส|ฝรั่งเศส|เยอรมัน|อิตาลี|โรม|สวิส|นิวยอร์ก|อเมริกา|สหรัฐ|\b(europe|london|paris|france|germany|italy|rome|switzerland|new york|america|usa)\b/gi;
 

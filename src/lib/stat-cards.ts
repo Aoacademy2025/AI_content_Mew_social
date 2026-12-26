@@ -1,3 +1,5 @@
+import { narrativeMotionDirection } from "./motion-narrative";
+
 /**
  * EP5/S2 Backlog #6 — Animated Infographics / Stat Cards (`statCards: boolean`).
  *
@@ -178,6 +180,10 @@ export function planStatCardsForCaptions(
   if (!opts.enabled || !Array.isArray(captions) || captions.length === 0) {
     return [];
   }
+
+  // Keep dates, elapsed time and counts inside the narration in story-led clips.
+  // Explicitly placed graphics are independent of this automatic planner.
+  if (narrativeMotionDirection(captions.map((c) => c?.text).join(" "))) return [];
 
   const headlineHookEndMs = typeof opts.headlineHookEndMs === "number" && opts.headlineHookEndMs > 0
     ? opts.headlineHookEndMs

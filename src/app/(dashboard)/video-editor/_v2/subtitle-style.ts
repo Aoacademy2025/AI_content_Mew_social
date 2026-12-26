@@ -41,6 +41,11 @@ import { effectiveSfxMode, type SfxMode } from "@/lib/transition-sfx";
 
 export { PRESETS_DATA, EFFECTS_DATA, FONTS_LIST };
 
+/** Older projects and style packs store a bare family; the picker uses a CSS stack. */
+export function subtitleFontOption(value: string): string {
+  return FONTS_LIST.find((font) => font.value === value || font.value.split("'")[1] === value)?.value ?? value;
+}
+
 /** โปรไฟล์ด่วน 4 แบบตามดีไซน์ 4b — ทางลัดไปยัง preset+effect จริง
  *  (เด้งไวรัล vs เงาเข้ม ต้องต่างกันทั้ง preset และ effect — QA 07-03) */
 export const V2_QUICK_STYLES: { key: string; label: string; desc: string; preset: SubPreset; effect: SubTextEffect }[] = [

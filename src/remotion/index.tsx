@@ -1,6 +1,6 @@
 import "./render-fonts.css";
 import { withRenderFonts } from "./webfont-gate";
-import { headlineHookFontCssFamily } from "../lib/headline-hook";
+import { headlineHookFontCssFamily, resolvedTitleFont } from "../lib/headline-hook";
 import { CAPTION_STYLES, DEFAULT_CAPTION_STYLE } from "./captionStyles";
 import React from "react";
 import { Composition, registerRoot } from "remotion";
@@ -22,7 +22,7 @@ type AnyFC = React.ComponentType<Record<string, unknown>>;
 function overlayFonts({ fontFamily, headlineHook }: ShortVideoConfig | SubtitleOverlayConfig) {
   return [
     fontFamily || "Kanit", "Noto Sans Thai",
-    headlineHook?.enabled ? headlineHookFontCssFamily(headlineHook.fontFamily) : null,
+    headlineHook?.enabled ? headlineHookFontCssFamily(resolvedTitleFont(headlineHook)) : null,
   ];
 }
 
