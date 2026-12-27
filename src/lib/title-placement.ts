@@ -12,7 +12,7 @@ import {
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { readNumberScene } from "./motion-number-scene";
 import { pairQuestion } from "./opening-title";
-import { shownPieces, textKey, TITLE_TAIL_MS } from "./shown-text";
+import { textKey, TITLE_TAIL_MS } from "./shown-text";
 import { titleLineEm } from "./title-width";
 import { pictureStandsAlone } from "../remotion/number-scene-picture";
 
@@ -101,30 +101,36 @@ function paperInkOf(scene: OpeningScene): string | undefined {
 const isCard = (scene: OpeningScene) => Boolean(scene.motionTemplate) || isMotionBrollUri(scene.src);
 const startOf = (scene: OpeningScene) => scene.startMs ?? (scene.start ?? 0) * 1000;
 
-/** The moments the title can leave without cutting its own line short, the last word of it last. */
+/**
+ * The moments the title can leave without cutting its own line short, the last word of it last.
+ * Empty when the voice does not say all of it: a title that only starts like the script is
+ * someone's own line.
+ */
 function spokenEnds(headline: string, captions: readonly SpokenLine[]): number[] {
-  const { key } = textKey(headline);
+  const letters = (text: string) => textKey(text).key.replaceAll("|", "");
+  const key = letters(headline);
+  const lines = captions.filter(({ startMs }) => startMs < 20_000).map((line) => ({ ...line, said: letters(line.text) }));
+  const from = lines.map(({ said }) => said).join("").indexOf(key);
+  const to = from + key.length;
   const ends: number[] = [];
+  if (!key || from < 0) return ends;
   let read = 0;
-  for (const { text, startMs, endMs } of captions) {
-    const said = textKey(text).key;
-    if (!said) continue;
-    if (read + said.length <= key.length + 2 && shownPieces(text, [headline])) {
-      if (!ends.length) read = Math.max(0, key.indexOf(said));
-      ends.push(endMs);
-      read += said.length;
-      continue;
-    }
-    const rest = key.slice(read);
-    const at = !rest ? -1 : ends.length ? (said.startsWith(rest) ? 0 : -1) : said.indexOf(rest);
+  for (const { said, startMs, endMs } of lines) {
+    const before = read;
+    read += said.length;
     // A greeting can come before the line the title is made of.
-    if (!ends.length && at < 0 && endMs < SMART_DEFAULT_HEADLINE_DURATION_MS) continue;
-    // This caption finishes the title and goes on. It is read as a caption, unless the title
-    // would be gone too soon without it.
-    if (at >= 0 && !((ends.at(-1) ?? 0) >= MIN_OPENING_TITLE_MS)) {
-      ends.push(startMs + (endMs - startMs) * (at + rest.length) / said.length);
+    if (read <= from) {
+      if (endMs >= SMART_DEFAULT_HEADLINE_DURATION_MS) break;
+    } else if (read <= to) {
+      ends.push(endMs);
+    } else {
+      // This caption finishes the title and goes on. It is read as a caption, unless the title
+      // would be gone too soon without it.
+      if (before < to && !((ends.at(-1) ?? 0) >= MIN_OPENING_TITLE_MS)) {
+        ends.push(startMs + (endMs - startMs) * (to - before) / said.length);
+      }
+      break;
     }
-    break;
   }
   return ends;
 }
@@ -227,12 +233,16 @@ export function positionOpeningTitle(
     const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
     const first = visible.find((scene) => startOf(scene) < 100);
     const card = first && isCard(first) ? first : undefined;
-    // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
+    // Only the standard opening beat follows the voice. A chosen duration and words someone
+    // wrote stay as long as they were given.
     const pair = openingPair(visible);
-    const end = hook.durationMs !== SMART_DEFAULT_HEADLINE_DURATION_MS ? undefined
+    const end = hook.typed || hook.durationMs !== SMART_DEFAULT_HEADLINE_DURATION_MS ? undefined
       : pair?.text === hook.headline ? Math.max(readMs(hook.headline), Math.min(pair.untilMs, MAX_OPENING_TITLE_MS))
       : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words);
-    const paperInk = card && paperInkOf(card);
+    // The ink is for that card only, so not for a title that outlives it.
+    const gone = end ?? hook.durationMs;
+    const paperInk = card && !(hook.typed && visible.some((scene) => scene !== card && startOf(scene) < gone))
+      ? paperInkOf(card) : undefined;
     placed = { ...hook };
     delete placed.paperInk;
     delete placed.leaveAtMs;
@@ -243,7 +253,6 @@ export function positionOpeningTitle(
     if (card && (autoDirection || untouched) && !isSplitScreenTitle(hook)) rest = CARD_TITLE_TOP;
     else {
       // While it says what is spoken there is no caption under it to keep away from.
-      const gone = end ?? hook.durationMs;
       const alone = captions?.length && spokenEnds(hook.headline, captions).some((said) => said >= gone - NEAR_CUT_MS);
       const low = alone ? Math.min(LONE_TITLE_TOP, (subtitleTop ?? 100) - LONE_TITLE_GAP)
         : Math.min(PILL_TITLE_TOP, (subtitleTop ?? 100) - HEADLINE_SUBTITLE_COLLISION_PERCENT);
