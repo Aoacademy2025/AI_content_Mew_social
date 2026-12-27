@@ -1067,6 +1067,32 @@ async function main() {
             JSON.stringify(stock),
           );
 
+          // A style whose picture is its cards: what the job stores decides how they look.
+          for (const [slug, look] of [["clip-avatar-expert-bento", 2], ["clip-avatar-expert-bento", undefined], ["clip-faceless-doodle-explainer", 2], ["clip-faceless-doodle-explainer", undefined]] as const) {
+            const args = { script: SCRIPT, styleSlug: slug, exportMode: "hold", ...(slug.includes("avatar") ? { avatarMode: "none" } : {}) };
+            const { quoteId } = await callTool(proToken, "prepare_video_job", args);
+            const created = await callTool(proToken, "create_video_job", { ...args, quoteId });
+            check(`${slug}: the clip can be made`, typeof created.jobId === "string", JSON.stringify(created));
+            if (typeof created.jobId !== "string") continue;
+            const jobId = created.jobId, name = `${slug}, job ${look ? "with" : "from before"} the current look`;
+            const stored = JSON.parse((await prisma.videoJob.findUniqueOrThrow({ where: { id: jobId } })).inputJson) as Json;
+            check(`${name}: a job made today stores its look`, stored.look === 2, JSON.stringify(created));
+            await prisma.videoJob.update({ where: { id: jobId }, data: { inputJson: JSON.stringify({ ...stored, look }) } });
+            const done = await runJob(jobId, proCustomer.id);
+            const preview = (JSON.parse(done.outputJson ?? "{}") as { preview?: { config?: Json; captions?: Json[] } }).preview;
+            const config = preview?.config ?? {}, cards = (config.bgVideos as Json[] ?? []).flatMap((row) => row.motionTemplate ? [row.motionTemplate as Json] : []);
+            const drawn = cards.filter((card) => (card.brandCi as Json).study || (card.props as Json).revealAtMs);
+            check(`${name}: its cards, title and captions are all of one look`,
+              done.status === "done" && cards.length > 0 && (look ? !slug.includes("avatar") || drawn.length === cards.length : !drawn.length)
+                && config.look === look && Boolean(config.captionTrack) === Boolean(look)
+                && (config.headlineHook as Json | undefined)?.look === (config.headlineHook ? look : undefined),
+              JSON.stringify({ status: done.status, cards: cards.length, drawn: drawn.length, look: config.look, track: config.captionTrack, title: config.headlineHook }));
+            const again = await callTool(proToken, "apply_style_community_item", { jobId, slug });
+            const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: String(created.projectId) } });
+            check(`${name}: its own style applied again changes no window`,
+              again.ok === true && !(JSON.parse(project.pendingEditJson ?? "{}").windowEdits ?? []).length, JSON.stringify(again));
+          }
+
           // Conversion Trial user attempting external-cost PRO style on Held Preview gets style_plan_required
           const trialHeld = await callTool(trialToken, "create_video_job", {
             script: SCRIPT,

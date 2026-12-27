@@ -1,4 +1,5 @@
 import { isActiveStylePackId, stylePack } from "./style-pack-catalog";
+import { isFirstLookText } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { normalizeMotionBrandCi, resolveMotionBrandCiFromPalette, type MotionBrandCi } from "./motion-broll-catalog";
 
@@ -11,6 +12,13 @@ const palettes: Record<Direction, readonly string[]> = {
   editorial: ["#111827","#DC2626","#F8FAFC"],
   product: ["#18181B","#F43F5E","#FEF08A"],
 };
+
+/** The dark and the archive palettes as they were chosen before looks were numbered. */
+function firstLookStory(id: string, text: string): Direction | undefined {
+  if (/thai-ghost|true-crime|myth-folklore|dark-story|^mystery$/.test(id)) return "night";
+  if (/chronicle|diorama|thai-history|biography/.test(id)) return "archive";
+  if (!id && /เรื่องผี(?!เสื้อ)|ผีสิง|บ้านร้าง|วิญญาณ|ลี้ลับ|สยองขวัญ|หลอน|ghost story|haunted/i.test(text)) return "night";
+}
 
 // Decide once from the whole project. A single caption or a source change
 // must not switch genres. A story style wins over inferred narrative cues.
@@ -27,7 +35,8 @@ export function clipDirection(input: {
   const id = input.styleSlug || pack?.id || "";
   const text = input.text ?? "";
   let direction: Direction | undefined;
-  const story = narrativeMotionDirection(text, id || input.templateId);
+  const firstLook = isFirstLookText();
+  const story = firstLook ? firstLookStory(id, text) : narrativeMotionDirection(text, id || input.templateId);
   if (story) direction = story;
   else if (/health-simple/.test(id)) direction = "wellness";
   else if (/comic-story|doodle-explainer/.test(id)) direction = "illustrated";
@@ -40,7 +49,7 @@ export function clipDirection(input: {
   }
   // Only the selected published style opts into its dedicated arrangement.
   // A similar topic or a plain Bento insert should retain its own composition.
-  const study = input.styleSlug === "clip-pixza-bio-shop-promo" ? "shop"
+  const study = firstLook ? undefined : input.styleSlug === "clip-pixza-bio-shop-promo" ? "shop"
     : input.styleSlug === "clip-avatar-expert-bento" ? "expert" : undefined;
   if (!direction && study === "expert") return {
     ...resolveMotionBrandCiFromPalette({
@@ -54,7 +63,7 @@ export function clipDirection(input: {
   const chosen = input.palette?.length ? input.palette : pack?.palette ?? base;
   const colors = base.map((c, i) => /^#[a-f0-9]{6}$/iu.test(chosen[i] ?? "") ? chosen[i] : c);
   return normalizeMotionBrandCi({
-    study, direction, narrative: !!story, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
+    study, direction, narrative: !!story && !firstLook, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
     fontFamily: input.fontFamily || "Kanit",
   });
 }

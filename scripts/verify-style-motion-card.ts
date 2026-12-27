@@ -10,11 +10,17 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { CURRENT_LOOK, withLookText } from "../src/lib/look";
+import { ownStyleCards, presenterWindows } from "../src/lib/restyled-cards";
+import { hasRoomForCards } from "../src/lib/study-cards";
+import { closingMarks } from "../src/remotion/expert-steps";
+
 import {
   MOTION_TEMPLATE_IDS,
   motionTemplateEntry,
   normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
+  resolveMotionBrandCiFromPalette,
   yieldMotionHeadersToHeadline,
   type MotionTemplateConfig,
   type MotionTemplateId,
@@ -695,7 +701,134 @@ console.log("\n9. A card replaces footage only when it shows what is said");
 
   const orchestrator = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
   check("behind the cards a styled clip uses the style's colours before the account's",
-    /const resolvedBrandPalette = brollDisabled\s*\? \(motionPalette\?\.length \? \[\.\.\.motionPalette\] : await resolveBrandPalette\(\)\)/u.test(orchestrator));
+    /const backdropPalette = currentLook \? motionPalette : input\.brandPalette;\s*const resolvedBrandPalette = brollDisabled\s*\? \(backdropPalette\?\.length \? \[\.\.\.backdropPalette\] : await resolveBrandPalette\(\)\)/u.test(orchestrator));
+}
+
+console.log("\n9b. A clip that is already made keeps its presenter and its own cards");
+{
+  const SCRIPTS = [
+    "ตื่นเช้าให้สดชื่น นอนก่อนห้าทุ่ม วางมือถือไกลเตียง เปิดม่านรับแดด ดื่มน้ำหนึ่งแก้ว แล้วยืดตัวสองนาที",
+    "ทำไมลูกค้าทักแล้วหาย? เพราะตอบช้า ตั้งข้อความตอบกลับไว้ บอกราคาให้ครบ แล้วถามต่อทันที",
+    "ค่าไฟเดือนก่อน 2,400 บาท เดือนนี้เหลือ 1,650 บาท แค่ล้างแอร์ ปรับเป็น 26 องศา แล้วถอดปลั๊กก่อนนอน",
+    "ใช้ Google Sheet คุมสต็อก เปิด template ใส่ชื่อสินค้า ใส่จำนวน แล้วแชร์ให้ทีม",
+    "ร้านใหม่ใกล้ BTS อารีย์ ลด 20% ถึงสิ้นเดือน",
+    "วันนี้จะมาเล่าวิธีเก็บเงินก้อนแรกแบบที่คนเงินเดือนน้อยก็ทำได้จริง",
+    "แต่ก่อนส่งของต้องเขียนจ่าหน้าเอง ตอนนี้พิมพ์ใบปะหน้าทีเดียวร้อยใบ ประหยัดเวลาไปครึ่งวัน เอาเวลาไปตอบลูกค้าได้มากขึ้น ยอดขายก็โตตาม",
+  ];
+  const styles = ALL_SEEDED_STYLE_ITEMS.flatMap(({ slug, recipe }) =>
+    recipe.kind === "clip_style" && recipe.brollStrategy === "motion_heavy"
+      ? [{ slug, recipe, layouts: recipe.featuredMotionTemplateIds as MotionTemplateId[], themeId: motionTemplateEntry(recipe.featuredMotionTemplateIds![0])!.themeId }] : []);
+  const MODES = ["none", "bookend", "bookend-both", "full"];
+  /** A clip as the render makes it: windows, cards, and who is on screen. */
+  const made = (slug: string, script: string, avatarMode: string, seconds = 5, palette?: string[]) => {
+    const { recipe, layouts, themeId } = styles.find((style) => style.slug === slug)!;
+    let at = 0;
+    const captions = spokenPhrases(script).map((text) => {
+      const startMs = at;
+      at += 500 + baseGraphemeCount(text) * 170;
+      return { text, startMs, endMs: at, tag: "body" };
+    });
+    const brandCi = clipDirection({
+      styleSlug: slug, palette: palette ?? recipe.palette, lockPalette: !!palette, text: script, motionThemeId: themeId,
+      fontFamily: recipe.subtitle.fontFamily,
+    })!;
+    const presenter = { mode: avatarMode, introSecs: seconds, tailSecs: seconds };
+    const study = brandCi.study && !brandCi.narrative ? planStudyCards({
+      study: brandCi.study, captions, audioEndMs: at, clock: phraseClock({ script, captions, audioEndMs: at }),
+      presenter: avatarMode.startsWith("bookend") ? presenter : null,
+    }) : null;
+    const windows = study?.windows ?? buildBrollWindows(captions as BrollWindowCaption[], 4, at);
+    const spans = windows.map(({ startMs, endMs }, index) => ({ index, startMs, endMs }));
+    const room = hasRoomForCards(presenter, at);
+    const bgVideos = timeMotionWindows(windows.map((window, i) => {
+      const row = { start: window.startMs / 1_000, end: window.endMs / 1_000 };
+      return !room || study?.copy[i] === null ? { ...row, brollEnabled: false } : { ...row, motionTemplate: planMotionSceneForWindow({
+        themeId, allowedTemplateIds: layouts, propsOverride: study?.copy[i] ?? undefined, windowIndex: i,
+        totalWindows: windows.length, spokenText: window.text, brandCi,
+      }) };
+    }), captions)!;
+    const preview = { config: { look: CURRENT_LOOK, bgVideos, motionLook: brandCi }, captions, avatarMode, avatarIntroSecs: seconds, avatarTailSecs: seconds };
+    const again = (change: Partial<Parameters<typeof ownStyleCards>[0]> = {}) => ownStyleCards({
+      preview, spans, captions, themeId, layouts, palette: recipe.palette, brandCi, madeWithTheme: true, stylePalette: true, ...change,
+    });
+    return { preview, spans, captions, endMs: at, brandCi, room, bgVideos, again, themeId };
+  };
+  check("there are card styles to test", styles.length >= 3, styles.map((style) => style.slug).join(" "));
+  for (const { slug } of styles) for (const mode of MODES) {
+    const moved: string[] = [], given: string[] = [];
+    for (const script of SCRIPTS) for (const seconds of [2, 5]) {
+      const clip = made(slug, script, mode, seconds);
+      if (clip.again().some((kept) => kept !== "stays")) moved.push(`${seconds} s ${script}`);
+      const theirs = presenterWindows(clip.preview, clip.spans, clip.endMs);
+      const covered = clip.spans.filter(({ startMs, endMs }) => mode.startsWith("bookend")
+        && (!clip.room || endMs <= seconds * 1_000 || mode === "bookend-both" && startMs >= clip.endMs - seconds * 1_000));
+      if (covered.some(({ index }) => !theirs.has(index)) || !mode.startsWith("bookend") && theirs.size
+        || clip.spans.some(({ index }) => clip.bgVideos[index].brollEnabled === false && !theirs.has(index))) given.push(`${seconds} s ${script} ${[...theirs]}`);
+    }
+    check(`${slug}, presenter ${mode}: its own style again changes no window`, !moved.length, moved[0]);
+    check(`${slug}, presenter ${mode}: no window of the presenter gets a card`, !given.length, given[0]);
+  }
+
+  const expert = made("clip-avatar-expert-bento", SCRIPTS[0], "bookend-both", 4);
+  const theirs = presenterWindows(expert.preview, expert.spans, expert.endMs);
+  check("the presenter's first and last window stay when another style is chosen, the cards do not",
+    theirs.has(0) && theirs.has(expert.spans.length - 1) && theirs.size === 2 && expert.spans.length > 2
+      && expert.again({ themeId: "doodle-explainer", madeWithTheme: false, stylePalette: false }).every((kept) => kept === null));
+  const at = expert.spans.findIndex(({ index }) => !theirs.has(index)), before = expert.bgVideos[at].motionTemplate as MotionTemplateConfig;
+  const step = expert.captions.find((caption) => before.props!.items![0] === caption.text)!;
+  const edited = expert.again({ captions: expert.captions.map((caption) => caption === step ? { ...caption, text: "ปิดจอก่อนนอน" } : caption) });
+  const card = edited[at] as MotionTemplateConfig;
+  check("a caption typed anew is on the card too, and nothing else on it changes",
+    card.props?.items?.join("|") === before.props!.items!.map((row) => row === step.text ? "ปิดจอก่อนนอน" : row).join("|")
+      && JSON.stringify(card.brandCi) === JSON.stringify(before.brandCi) && edited.every((kept, i) => i === at || kept === "stays"), JSON.stringify(edited));
+  const regrouped = expert.captions.flatMap((caption) => {
+    const middle = (caption.startMs + caption.endMs) / 2, cut = Math.ceil(caption.text.length / 2);
+    return [{ ...caption, endMs: middle, text: caption.text.slice(0, cut) }, { ...caption, startMs: middle, text: caption.text.slice(cut) }];
+  });
+  check("captions that are only grouped differently change no card", expert.again({ captions: regrouped }).every((kept) => kept === "stays"));
+  const branded = made("clip-avatar-expert-bento", SCRIPTS[0], "bookend-both", 4, ["#102A43", "#E11D48", "#FDE68A"]);
+  const recoloured = expert.again({ brandCi: branded.brandCi, palette: ["#102A43", "#E11D48", "#FDE68A"], stylePalette: false })[at] as MotionTemplateConfig;
+  check("brand colours change the colours of a card, not its words",
+    recoloured.brandCi?.primaryColor !== before.brandCi?.primaryColor && recoloured.props?.items?.join("|") === before.props!.items!.join("|")
+      && recoloured.props?.revealAtMs?.join() === before.props!.revealAtMs!.join());
+
+  // A clip from before looks were numbered: its cards were planned plain, window by window.
+  for (const { slug, recipe, layouts, themeId } of styles) {
+    const moved = SCRIPTS.filter((script) => {
+      const clip = made(slug, script, "none"), text = script;
+      const config = withLookText(undefined, () => {
+        const motionLook = clipDirection({ styleSlug: slug, palette: recipe.palette, text, motionThemeId: themeId, fontFamily: recipe.subtitle.fontFamily });
+        const brandCi = motionLook ?? resolveMotionBrandCiFromPalette({ themeId, palette: recipe.palette, fontFamily: recipe.subtitle.fontFamily });
+        return { ...(motionLook ? { motionLook } : {}), bgVideos: clip.spans.map(({ startMs, endMs }, i) => ({
+          start: startMs / 1_000, end: endMs / 1_000, motionTemplate: planMotionSceneForWindow({
+            themeId, allowedTemplateIds: layouts, windowIndex: i, totalWindows: clip.spans.length, brandCi,
+            spokenText: clip.captions.filter((caption) => caption.startMs >= startMs && caption.endMs <= endMs).map((caption) => caption.text).join(" "),
+          }) })) };
+      });
+      return clip.again({ preview: { ...clip.preview, config } }).some((kept) => kept !== "stays");
+    });
+    check(`${slug}: a clip in the first look keeps its cards when its own style is applied again`, !moved.length, moved[0]);
+  }
+
+  const speaker = { avatarModel: "upload-cutaway", cutawayPersonRanges: [{ start: 0, end: 3 }, { start: 9, end: 12 }],
+    config: { bgVideos: [[0, 3], [3, 6], [6, 9], [9, 12]].map(([start, end], i) => ({ start, end, brollEnabled: i === 1 || i === 2 })) } };
+  const windows = [0, 1, 2, 3].map((index) => ({ index, startMs: index * 3_000, endMs: index * 3_000 + 3_000 }));
+  check("an uploaded speaker keeps the windows without a cutaway", [...presenterWindows(speaker, windows, 12_000)].join() === "0,3");
+
+  check("less than a second and a half between the presenter's turns is no time for a card",
+    !hasRoomForCards({ mode: "bookend-both", introSecs: 5, tailSecs: 5 }, 11_000) && hasRoomForCards({ mode: "bookend-both", introSecs: 5, tailSecs: 5 }, 11_500)
+      && !hasRoomForCards({ mode: "bookend", introSecs: 5, tailSecs: 5 }, 6_200) && hasRoomForCards({ mode: "full", introSecs: 5, tailSecs: 5 }, 6_200)
+      && hasRoomForCards({ mode: null, introSecs: 5, tailSecs: 5 }, 1_000));
+
+  // A job stored before the release gets the cards of its time.
+  for (const { slug, recipe, themeId } of styles) {
+    const wrong = SCRIPTS.filter((text) => {
+      const at = (look?: number) => withLookText(look, () => clipDirection({ styleSlug: slug, palette: recipe.palette, text, motionThemeId: themeId }));
+      const first = at(), now = at(CURRENT_LOOK);
+      return first?.study || first?.narrative || slug === "clip-avatar-expert-bento" && !now?.study;
+    });
+    check(`${slug}: only a job with the current look gets the drawn cards`, !wrong.length, wrong[0]);
+  }
 }
 
 console.log("\n10. A look that draws its own cards cuts them where the speaker starts a phrase");
@@ -709,8 +842,8 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
     });
     return { captions, endMs };
   };
-  const plan = (study: "shop" | "expert", script: string, mode?: string, seconds = 5, rows: readonly string[] = spokenPhrases(script)) => {
-    const { captions, endMs } = timed(rows);
+  const plan = (study: "shop" | "expert", script: string, mode?: string, seconds = 5, rows: readonly string[] = spokenPhrases(script), pace = 1) => {
+    const { captions, endMs } = timed(rows, pace);
     const title = scriptHeadline(script).headline;
     const planned = planStudyCards({
       study, captions, audioEndMs: endMs, title, clock: phraseClock({ script, captions, audioEndMs: endMs }),
@@ -746,8 +879,8 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
       const at = `${endMs} ms, ${introSecs}+${tailSecs} s: ${JSON.stringify(planned)}`;
       const { windows = [], copy = [] } = planned ?? {};
       const opens = introSecs * 1_000, closes = mode === "bookend" ? endMs : endMs - tailSecs * 1_000;
-      if (closes - opens < 400) {
-        // The presenter's own seconds fill the clip.
+      if (closes - opens < 1_500) {
+        // No time to read a card between the presenter's own seconds.
         if (copy.length !== 1 || copy[0] !== null || windows[0].endMs !== endMs) wrong.seconds.push(at);
         continue;
       }
@@ -778,7 +911,7 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
         && Math.min(caption.endMs, closes) - Math.max(caption.startMs, opens) > 180);
       if (heardOffCard && !copy.every((one) => one === null || one.captionBelow)) wrong.caption.push(at);
       const cards = overlayMotionCards({ bgVideos: shots, durationInFrames: Math.round(endMs * .03) }, { presenter: { avatarMode: mode, avatarIntroSecs: introSecs, avatarTailSecs: tailSecs } });
-      for (const { popup, visibleStart, dur } of previewCaptions(captions, { fps: 30, topPercent: 78, motionCards: cards })) {
+      for (const { popup, visibleStart, dur } of previewCaptions(captions, { fps: 30, topPercent: 78, motionCards: cards, look: CURRENT_LOOK })) {
         const from = visibleStart / .03, to = (visibleStart + dur) / .03;
         if (dur > 0 && cards.some(({ texts }) => texts.some((line) => spokenKey(line.text) === spokenKey(popup.text)
           && Math.min(line.toMs, to) - Math.max(line.fromMs, from) > 100))) wrong.twice.push(`${popup.text} ${from}-${to} ${at}`);
@@ -792,7 +925,7 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
     check(`${name} what no card says has room for its caption`, !wrong.caption.length, wrong.caption[0]);
     check(`${name} no words stand on the card and in the caption at once`, !wrong.twice.length, wrong.twice[0]);
   }
-  const teaching = plan("expert", SCRIPTS[0], "bookend").planned!;
+  const teaching = plan("expert", SCRIPTS[0], "bookend", 5, undefined, 2).planned!;
   check("an opening-only presenter leaves the summing up to a caption under the finished list",
     teaching.copy.length === 2 && teaching.copy[1]!.captionBelow === true && teaching.copy[1]!.items!.join("|") === "เลือกหัวข้อ|ยกตัวอย่าง|ลองทำตาม");
   const long = plan("expert", "เตรียมไลฟ์ขายของ จัดไฟหน้าโต๊ะ เช็กเสียงไมค์ ตั้งกล้องให้ตรง เปิดเพลงคลอ เขียนราคาบนป้าย ทดสอบสัญญาณเน็ต กดเริ่มไลฟ์ตรงเวลา", "bookend", 9).planned!;
@@ -803,6 +936,21 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
   check("every step of a lesson has its own picture",
     new Set(teaching.copy[1]!.items!.map((step) => stepPicture(step))).size === teaching.copy[1]!.items!.length
       && teaching.copy[1]!.items!.every(stepPicture));
+  const closings = SPOKEN.flatMap((script) => [.7, 1, 1.6, 3].flatMap((pace) => [2, 3, 5].flatMap((seconds) => {
+    const { planned, endMs } = plan("expert", script, "bookend", seconds, undefined, pace);
+    return (planned?.copy ?? []).flatMap((copy, i) => {
+      if (!copy) return [];
+      const { startMs } = planned!.windows[i], total = (planned!.windows[i].endMs - startMs) / 1_000;
+      const at = copy.items!.map((_, row) => row * Math.max(0, total - 1.2) / copy.items!.length);
+      return [{ marks: closingMarks(at, total, copy.items!.at(-1)!), at, total, endMs }];
+    });
+  })));
+  check("the closing marks of a finished list come in order, after its last line was heard, and leave the picture still for 0.8 s",
+    closings.some(({ marks }) => marks) && closings.every(({ marks, at, total }) => !marks
+      || marks.length === at.length && marks[0] >= at.at(-1)! + 1.2 - 1e-6 && marks.at(-1)! + .5 <= total - .8 + 1e-6
+        && marks.every((mark, i) => !i || mark - marks[i - 1] >= .26 - 1e-6)),
+    JSON.stringify(closings.find(({ marks }) => marks)));
+  check("a card that leaves soon after its last line gets no closing", closingMarks([0, 1.5, 3], 5, "ลองทำตาม") === null);
   check("a script without a break is cut where its captions change",
     plan("expert", "วันนี้จะมาแชร์เทคนิคการตั้งเป้าหมายให้ทำได้จริงแบบไม่กดดันตัวเองจนเกินไปนะครับ", "bookend", 5,
       ["วันนี้จะมาแชร์เทคนิค", "การตั้งเป้าหมายให้ทำได้จริง", "แบบไม่กดดันตัวเอง", "จนเกินไปนะครับ"]).planned?.copy[1]?.items?.join("|") === "แบบไม่กดดันตัวเอง|จนเกินไปนะครับ");

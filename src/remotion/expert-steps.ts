@@ -288,6 +288,25 @@ function wrapped(c: Canvas, text: string, width: number, font: (size: number) =>
 
 const CAPTION_LINE = 682;
 
+/** The finished picture stands still this long before the card ends, in seconds. */
+const STILL = .8;
+/** From one mark to the next, and how long the last one takes. */
+const MARK_GAP = [.26, .4] as const;
+const LAST_MARK = .5;
+
+/**
+ * When each line of a finished list gets its closing mark, or null when the card leaves too
+ * soon after its last line. The marks land as late as they can, with the last words.
+ */
+export function closingMarks(at: readonly number[], total: number, lastLine: string): number[] | null {
+  const gaps = at.length - 1, end = total - STILL - LAST_MARK;
+  const heard = at[gaps] + Math.max(1.2, .3 + .085 * lastLine.length);
+  const room = end - heard;
+  if (room < gaps * MARK_GAP[0]) return null;
+  const gap = gaps ? Math.min(MARK_GAP[1], room / gaps) : 0;
+  return at.map((_, i) => end - (gaps - i) * gap);
+}
+
 /** The lines of an expert's card: each lights up as it is said, with its own picture above. */
 export function paintExpertSteps(
   c: Canvas, b: Brushes, glass: Glass, config: MotionTemplateConfig, p: number,
@@ -300,8 +319,12 @@ export function paintExpertSteps(
   const { linear, radial, box, oval, stroke, line, glow, star } = b;
   const heading = props.title ? 1 : 0;
   const clock = motionClock(config, items.length + heading, options.durationMs);
-  const t = p * clock.total, at = clock.at.slice(heading);
+  const at = clock.at.slice(heading);
   const count = items.length, steps = props.listStyle === "steps";
+  const marks = clock.spoken ? closingMarks(at, clock.total, items[count - 1]) : null;
+  const t = marks ? Math.min(p * clock.total, clock.total - STILL) : p * clock.total;
+  const marked = (i: number) => marks ? clamp((t - marks[i]) / .34) : 0;
+  const closed = marks ? ease(t, marks[count - 1], LAST_MARK) : 0;
   const current = Math.max(0, at.findLastIndex((start) => t >= start));
   const family = config.brandCi?.fontFamily || "Kanit";
   const font = (size: number) => `700 ${size}px "${family}", "Kanit", "Noto Sans Thai", sans-serif`;
@@ -329,7 +352,7 @@ export function paintExpertSteps(
   glow(307, cy, 136, panelH * .45, blue + "45");
   for (const side of [-1, 1]) for (let i = 0; i < 12; i++) {
     const pulse = Math.sin(i * 1.9 + 3.4 * t + side) ** 2;
-    const h = 3 + open * (6 + 34 * pulse) * Math.sin((i + 1) * Math.PI / 13);
+    const h = 3 + open * (6 + 34 * pulse * (1 - .7 * closed)) * Math.sin((i + 1) * Math.PI / 13);
     box(270 + side * (112 * size + 10 + i * 8) - 2, cy - h, 4, h * 2, 2, side < 0 ? "#bfafff" : "#8eeaff");
   }
   c.translate(270, cy);
@@ -346,9 +369,8 @@ export function paintExpertSteps(
   const glint = -.25 * turn + turn * reached;
   glow(99 * Math.cos(glint), 99 * Math.sin(glint), 30, 30, "#bbffffc9");
   star(99 * Math.cos(glint), 99 * Math.sin(glint), 11, "#ffffff");
-  const picture = (i: number, scale: number, alpha: number) => {
+  const picture = (i: number, scale: number, alpha: number, kind = stepPicture(items[i])) => {
     if (alpha <= 0) return;
-    const kind = stepPicture(items[i]);
     const ink = linear(-46, -46, 46, 48, "#b8a0ff", "#f7fbff", "#74deff");
     c.save();
     c.globalAlpha *= alpha;
@@ -365,12 +387,15 @@ export function paintExpertSteps(
   };
   const change = current ? clamp((t - at[current]) / .32) : 1;
   if (change < 1) picture(current - 1, 1 - .25 * change, 1 - change * 2);
-  picture(current, .72 + .28 * (1 - (1 - change) ** 3), clamp(change * 1.6));
+  picture(current, .72 + .28 * (1 - (1 - change) ** 3), clamp(change * 1.6) * clamp(1 - closed * 2));
+  picture(current, .8 + .2 * closed, clamp(closed * 2 - 1), "summary");
   c.restore();
 
   items.forEach((text, i) => {
     const lit = i === 0 ? 1 : ease(t, at[i], .34);
-    const active = i === current ? lit : 0;
+    // At the end the light goes over the lines once more and stays on none of them.
+    const mark = marked(i);
+    const active = Math.max(i === current ? lit * (1 - marked(0)) : 0, .8 * Math.sin(Math.PI * mark));
     const enter = ease(t, .035 * i, .36);
     const y = top + panelH + 18 + i * (rowH + gap) + 26 * (1 - enter);
     const middle = y + rowH / 2;
@@ -400,8 +425,17 @@ export function paintExpertSteps(
       c.textBaseline = "middle";
       c.font = `800 ${Math.round(r * 1.22)}px "Kanit", "Noto Sans Thai", sans-serif`;
       c.fillStyle = lit > .5 ? "#10143a" : "#dfe4ff";
+      c.save();
+      c.globalAlpha *= clamp(1 - mark * 3.4);
       c.fillText(String(i + 1 + (props.stepOffset ?? 0)), left, middle + 2);
-    } else star(left, middle, r * .62, lit > .5 ? "#a9e8ff" : "#8f9ae0");
+      c.restore();
+      if (mark > .32) {
+        const drawn = clamp((mark - .32) / .6), short = Math.min(1, drawn / .35), long = clamp((drawn - .35) / .65);
+        const x = left - r * .46, y = middle + r * .04, ax = r * .34, ay = r * .36, bx = r * .62, by = -r * .74;
+        if (long) line("#10143a", r * .2, x, y, x + ax, y + ay, x + ax + bx * long, y + ay + by * long);
+        else line("#10143a", r * .2, x, y, x + ax * short, y + ay * short);
+      }
+    } else star(left, middle, r * (.62 + .2 * Math.sin(Math.PI * mark)), lit > .5 ? "#a9e8ff" : "#8f9ae0");
     const kind = stepPicture(text);
     if (kind) {
       c.save();

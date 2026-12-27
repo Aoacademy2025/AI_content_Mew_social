@@ -1,4 +1,5 @@
 import { timeMotionCard } from "@/lib/motion-insert-copy";
+import { fontName, ownStyleCards, presenterWindows } from "@/lib/restyled-cards";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { clipDirection, directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
@@ -144,7 +145,7 @@ import {
   buildMcpUpgradeNext,
   MCP_PRO_UPGRADE_OFFER,
 } from "@/lib/mcp/plan-upgrade-cta";
-import { brandSubtitleStyleToV2SubConfig } from "@/lib/mcp/orchestrator-steps";
+import { brandSubtitleStyleToV2SubConfig, resolvedMcpSubtitleDesignFromInput } from "@/lib/mcp/orchestrator-steps";
 import { evaluateStyleCommunityItemAccess } from "@/lib/style-community-access";
 import { resolveStyleCommunityViewerContext } from "@/lib/style-community-access.server";
 import {
@@ -1921,7 +1922,9 @@ function applyMotionThemeAcrossDraftWindows(
   style?: { styleSlug: string; palette: string[]; lockPalette: boolean; layouts: MotionTemplateId[] },
 ): number {
   const spans = previewWindowSpans(preview);
-  const text = draft.captions.map(c => c.text).join(" ");
+  const rootInput = parseRecord(root.inputJson) ?? {};
+  // The clip's genre comes from its title and script, as when it was made. A caption never changes it.
+  const text = [rootInput.title, preview.fullText?.trim() || draft.captions.map(c => c.text).join(" ")].filter(Boolean).join(" ");
   const brandCi = (style ? clipDirection({
     styleSlug: style.styleSlug, palette: style.palette, lockPalette: style.lockPalette,
     templateId, text, motionThemeId: themeId, fontFamily: draft.subtitleConfig.fontFamily,
@@ -1930,6 +1933,16 @@ function applyMotionThemeAcrossDraftWindows(
     accentColor: draft.subtitleConfig.textColor,
     fontFamily: draft.subtitleConfig.fontFamily,
   };
+  const madeIn = resolvedMcpSubtitleDesignFromInput(rootInput).design;
+  const presenter = presenterWindows(preview, spans, previewDurationMs(preview));
+  const own = ownStyleCards({
+    preview, spans, captions: draft.captions, words: draft.words, themeId, brandCi, layouts: style?.layouts, mascot,
+    palette: style?.palette, accentColor: draft.subtitleConfig.accentColor, stylePalette: style && !style.lockPalette,
+    madeWithTheme: rootInput.motionThemeId === themeId
+      && (Boolean(style) || (!templateId || rootInput.templateId === templateId)
+        && madeIn.accentColor === draft.subtitleConfig.accentColor && madeIn.textColor === draft.subtitleConfig.textColor
+        && fontName(madeIn.fontFamily) === fontName(draft.subtitleConfig.fontFamily)),
+  });
   const byIndex = new Map<number, PendingEditWindowEdit>(
     draft.windowEdits.map((e) => [e.index, { ...e }]),
   );
@@ -1937,17 +1950,29 @@ function applyMotionThemeAcrossDraftWindows(
   for (let posIdx = 0; posIdx < spans.length; posIdx += 1) {
     const span = spans[posIdx];
     if (presenterHookLocked(root, preview, span.index)) continue;
-    if (!byIndex.has(span.index) && byIndex.size >= MAX_DRAFT_WINDOW_EDITS) break;
+    const prev = byIndex.get(span.index);
+    const kept = presenter.has(span.index) ? "presenter" : own[posIdx];
+    if (kept === "stays" || kept === "presenter") {
+      // Only a card from an earlier pass goes, never one picked by hand.
+      if (prev?.appliedMotionStyle) {
+        const windowStyle = windowEditStyle(prev);
+        if (Object.keys(windowStyle).length) {
+          byIndex.set(span.index, { index: span.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...windowStyle });
+        } else byIndex.delete(span.index);
+      }
+      if (kept === "stays") plannedCount += 1;
+      continue;
+    }
+    if (!prev && byIndex.size >= MAX_DRAFT_WINDOW_EDITS) break;
     const sceneText = draft.captions
       .filter((c) => c.endMs > span.startMs && c.startMs < span.endMs)
       .map((c) => c.text)
       .join(" ")
       .trim();
     if (!sceneText) continue;
-    const prev = byIndex.get(span.index);
     if (style && prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND) continue;
     const baseWindow = bgVideoAt(preview.config, span.index);
-    const planned = planMotionSceneForWindow({
+    const planned = kept ?? planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: spans.length,
@@ -1962,7 +1987,7 @@ function applyMotionThemeAcrossDraftWindows(
       src: buildMotionBrollUri(planned.templateId),
       replacementKind: "motion",
       motionTemplate: planned,
-      ...(style ? { appliedMotionStyle: true as const } : {}),
+      appliedMotionStyle: true as const,
       ...(prev ? windowEditStyle(prev) : {}),
     });
     plannedCount += 1;
