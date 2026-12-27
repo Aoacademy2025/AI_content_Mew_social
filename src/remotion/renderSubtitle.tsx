@@ -13,6 +13,7 @@ import {
 } from "../lib/subtitle-text-sanitization";
 import {
   expandUnitCompanionIndices,
+  isThingWithModifier,
   isStandaloneSubtitleFunctionWord,
   mergeNumericAffixTokens,
   selectHighlightedTokenIndices,
@@ -287,41 +288,17 @@ export function applyDisplayLineBreak(text: string, size: number): string {
 // real words; it also handles spaced scripts (English) correctly.
 type TokenPart = { text: string; isWordLike: boolean };
 
-const UNSPACED_THAI_PREFIX_PARTICLES = new Set([
-  "ที่",
-  "ที",
-  "ทีละ",
-  "ก็",
-  "จะ",
-  "ให้",
-  "ใน",
-  "แต่",
-  "และ",
-  "หรือ",
-  "ของ",
-  "ได้",
-  "ไม่",
-  "แค่",
-  "ว่า",
-  "กับ",
-  "จาก",
-  "ถึง",
-  "การ",
-  "ความ",
-  "ผู้",
-  "นัก",
-]);
-
-const UNSPACED_THAI_SUFFIX_PARTICLES = new Set([
-  "ครับ",
-  "ค่ะ",
-  "คะ",
-  "นะ",
-  "เลย",
-  "ด้วย",
-  "เอง",
-  "กัน",
-]);
+// Helpers that are said together with the word after them (ที่บ้าน, ไม่ได้, สักนิด) ...
+const THAI_LEANS_ON_NEXT = new Set((
+  "ที่ ทีละ ก็ จะ ให้ ใน แต่ และ หรือ ของ ได้ ไม่ แค่ ว่า กับ จาก ถึง การ ความ ผู้ นัก "
+  + "บน ใต้ โดย เพื่อ เมื่อ ถ้า ซึ่ง คือ เป็น อย่า ห้าม ต้อง ควร อยาก เคย ยัง กำลัง ค่อย จึง สัก ทุก อีก ช่วย ลอง ชาว ไป มา"
+).split(" "));
+// ... and with the word before them (ยกขึ้น, พักไว้, เสร็จแล้ว).
+const THAI_LEANS_ON_PREVIOUS = new Set((
+  "ครับ ค่ะ คะ นะ เลย ด้วย เอง กัน ขึ้น ลง เข้า ออก ไป มา ไว้ อยู่ แล้ว ได้ นี้ นั้น นี่ ไหม มั้ย ล่ะ สิ เถอะ หน่อย นิด มาก"
+).split(" "));
+// A longer run is a phrase, not a word.
+const MAX_SPOKEN_WORD_GRAPHEMES = 10;
 
 const WORD_CONTROL_CHAR = /[\u2060\u200B\uFEFF]/u;
 
@@ -330,57 +307,36 @@ function stripWordControls(raw: string): string {
 }
 
 /**
- * Merges tiny unspaced Thai function particles (e.g. `ที`, `ที่`, `ก็`, `จะ`, `ให้`, `ใน`)
- * with their adjacent unspaced Thai content word so word-by-word highlight/karaoke advances
- * on natural prosodic words instead of flashing 1-syllable function particles. Never merges
- * across whitespace or into numeric tokens.
+ * Joins a one-syllable helper to the word it is said with, and a thing to the word that ends
+ * its name (ชา|ร้อน), so word-by-word effects stop on what a listener hears as one word.
+ * Never joins across a space or into a number.
  */
 function mergeUnspacedThaiParticles(parts: TokenPart[]): TokenPart[] {
-  if (parts.length <= 1) return parts;
-  const pass1: TokenPart[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const cur = parts[i]!;
-    const next = parts[i + 1];
-    const curClean = stripWordControls(cur.text);
-    const nextClean = next ? stripWordControls(next.text) : "";
-    if (
-      cur.isWordLike
-      && next?.isWordLike
-      && THAI_SCRIPT_CHAR.test(curClean)
-      && THAI_SCRIPT_CHAR.test(nextClean)
-      && !/\p{N}/u.test(curClean)
-      && !/\p{N}/u.test(nextClean)
-      && UNSPACED_THAI_PREFIX_PARTICLES.has(curClean)
-      && baseGraphemeCount(curClean + nextClean) <= 10
-    ) {
-      pass1.push({ text: cur.text + WORD_JOINER + next.text, isWordLike: true });
-      i += 1;
-      continue;
+  const units = parts.map((part) => {
+    const clean = stripWordControls(part.text);
+    return {
+      ...part, clean, last: clean, helper: THAI_LEANS_ON_NEXT.has(clean),
+      joins: part.isWordLike && THAI_SCRIPT_CHAR.test(clean) && !/\p{N}/u.test(clean),
+    };
+  });
+  const pass = (bound: (left: typeof units[number], right: typeof units[number]) => boolean) => {
+    for (let i = 0; i < units.length - 1;) {
+      const left = units[i]!, right = units[i + 1]!;
+      if (!left.joins || !right.joins || baseGraphemeCount(left.clean + right.clean) > MAX_SPOKEN_WORD_GRAPHEMES || !bound(left, right)) {
+        i++;
+        continue;
+      }
+      units.splice(i, 2, {
+        ...left, text: left.text + WORD_JOINER + right.text, clean: left.clean + right.clean,
+        last: right.last, helper: left.helper && right.helper,
+      });
     }
-    pass1.push({ ...cur });
-  }
-  const pass2: TokenPart[] = [];
-  for (let i = 0; i < pass1.length; i++) {
-    const cur = pass1[i]!;
-    const prev = pass2.at(-1);
-    const curClean = stripWordControls(cur.text);
-    const prevClean = prev ? stripWordControls(prev.text) : "";
-    if (
-      prev?.isWordLike
-      && cur.isWordLike
-      && THAI_SCRIPT_CHAR.test(prevClean)
-      && THAI_SCRIPT_CHAR.test(curClean)
-      && !/\p{N}/u.test(prevClean)
-      && !/\p{N}/u.test(curClean)
-      && UNSPACED_THAI_SUFFIX_PARTICLES.has(curClean)
-      && baseGraphemeCount(prevClean + curClean) <= 10
-    ) {
-      prev.text += WORD_JOINER + cur.text;
-      continue;
-    }
-    pass2.push(cur);
-  }
-  return pass2;
+  };
+  pass((left, right) => isThingWithModifier(left.clean, right.clean));
+  pass((left, right) => THAI_LEANS_ON_PREVIOUS.has(right.clean)
+    && (!left.helper || THAI_LEANS_ON_PREVIOUS.has(left.last)));
+  pass((left) => left.helper);
+  return units.map(({ text, isWordLike }) => ({ text, isWordLike }));
 }
 
 /** Joins the pieces of one spoken word: dictionary compounds (ผิด|หวัง) and a word with its ๆ. */
@@ -664,29 +620,156 @@ function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | und
   return values.length > 0 ? values.join(", ") : undefined;
 }
 
-// Pick the more legible edge against each glyph, including custom dark fills.
-function contrastEdge(fill: string) {
-  const { r, g, b } = hexToRgb(fill);
+function luminanceOf(color: string): number {
+  const { r, g, b } = hexToRgb(color);
   const linear = (channel: number) => {
     const value = channel / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   };
-  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  return luminance > 0.179 ? "#050609" : "#ffffff";
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 }
 
-function subtitlePlate(preset: SubtitleStylePreset, fontSize: number, effect: SubtitleTextEffect): React.CSSProperties | null {
+// Pick the more legible edge against each glyph, including custom dark fills.
+function contrastEdge(fill: string) {
+  return luminanceOf(fill) > 0.183 ? "#050609" : "#ffffff";
+}
+
+/** The accent with only its lightness moved until it reads at 4.5:1 on a ground of this luminance. */
+function readableAccent(accent: string, ground: number): string {
+  const lighter = ground < 0.183;
+  const passes = (color: string) => {
+    const own = luminanceOf(color);
+    return lighter ? own >= 4.5 * (ground + 0.05) - 0.05 : own <= (ground + 0.05) / 4.5 - 0.05;
+  };
+  if (passes(accent)) return accent;
+  const { r, g, b } = hexToRgb(accent);
+  const [red, green, blue] = [r / 255, g / 255, b / 255];
+  const max = Math.max(red, green, blue), min = Math.min(red, green, blue), spread = max - min;
+  const light = (max + min) / 2;
+  const saturation = spread === 0 ? 0 : spread / (1 - Math.abs(2 * light - 1));
+  const hue = spread === 0 ? 0 : max === red ? ((green - blue) / spread + 6) % 6 : max === green ? (blue - red) / spread + 2 : (red - green) / spread + 4;
+  const at = (lightness: number) => {
+    const half = saturation * Math.min(lightness, 1 - lightness);
+    const channel = (n: number) => {
+      const k = (n + hue * 2) % 12;
+      return Math.round(255 * (lightness - half * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+    };
+    return `#${channel(0)}${channel(8)}${channel(4)}`;
+  };
+  for (let step = 1; step <= 100; step++) {
+    const lightness = lighter ? light + step / 100 : light - step / 100;
+    if (lightness <= 0 || lightness >= 1) break;
+    if (passes(at(lightness))) return at(lightness);
+  }
+  return lighter ? "#ffffff" : "#050609";
+}
+
+// Drawn size of Thai in each caption font, in em from the middle of the line: half of the
+// line's own box, the top of the highest tone mark, the bottom of the lowest vowel.
+const THAI_INK: Record<string, readonly [half: number, up: number, down: number]> = {
+  kanit: [0.75, 0.745, 0.62], prompt: [0.755, 0.75, 0.615], mitr: [0.785, 0.735, 0.715],
+  notosansthai: [0.755, 0.74, 0.575], sarabun: [0.65, 0.875, 0.78], k2d: [0.65, 0.89, 0.77],
+  baijamjuree: [0.625, 0.835, 0.735], krub: [0.65, 0.825, 0.71], pridi: [0.775, 0.785, 0.675],
+  chonburi: [0.6, 0.72, 0.64], itim: [0.6, 0.635, 0.69], ibmplexsansthai: [0.825, 0.855, 0.655],
+  chakrapetch: [0.65, 0.855, 0.71], fahkwang: [0.65, 0.87, 0.67], charm: [0.775, 1.32, 0.835],
+  sriracha: [0.885, 0.87, 0.765],
+};
+const UNKNOWN_THAI_INK = [0.7, 0.8, 0.7] as const;
+const LATIN_INK = [0.7, 0.5, 0.6] as const;
+const MARK_ROOM = 0.03;
+
+function thaiInk(fontFamily: string): readonly [half: number, up: number, down: number] {
+  const stack = fontFamily.toLowerCase().replace(/[^a-z0-9]/g, "");
+  let first = Infinity, ink: readonly [number, number, number] = UNKNOWN_THAI_INK;
+  for (const [name, value] of Object.entries(THAI_INK)) {
+    const at = stack.indexOf(name);
+    if (at >= 0 && at < first) { first = at; ink = value; }
+  }
+  return ink;
+}
+
+// ── The running box of the karaoke-box preset ──────────────────────────────
+// Everything is in em of the caption, so the preview, the overlay and the burn draw the same box.
+const BOX = { side: 0.105, space: 0.08, gap: 0.07, radius: 0.24, glide: 6, lead: 2 };
+type BoxCover = { from: number; to: number; startsHere: boolean; endsHere: boolean };
+
+/**
+ * The part of every token that lies under the running box at `frame`. The front edge leaves first
+ * and slows down over the new word; the back edge follows, so the box stretches and settles
+ * instead of jumping. It starts just before the word is said and always arrives before the next.
+ */
+function runningBoxCover(
+  parts: readonly TokenPart[], frame: number, durFrames: number, wordAt: (frame: number) => number,
+): Map<number, BoxCover> {
+  const words = parts.flatMap((part, i) => part.isWordLike ? [i] : []);
+  const cover = new Map<number, BoxCover>();
+  if (words.length === 0) return cover;
+  const at = frame + BOX.lead;
+  const word = frame < 0 ? 0 : wordAt(at);
+  const to = words[word] ?? words[0]!;
+  let from = to, progress = 1;
+  for (let back = 1; frame >= 0 && back < BOX.glide && at - back >= 0; back++) {
+    const before = wordAt(at - back);
+    if (before === word) continue;
+    let steps = back;
+    while (steps < BOX.glide && frame + steps - back + 1 < durFrames && wordAt(at + steps - back + 1) === word) steps++;
+    if (before < word) { from = words[before] ?? to; progress = back / steps; }
+    break;
+  }
+  if (progress >= 1 || from === to) return cover.set(to, { from: 0, to: 1, startsHere: true, endsHere: true });
+
+  const weight = (i: number) => Math.max(0.5, baseGraphemeCount(stripWordControls(parts[i]!.text)));
+  const travel = (first: number, last: number, share: number): [number, number] => {
+    let left = 0;
+    for (let i = first; i <= last; i++) left += weight(i);
+    left *= share;
+    for (let i = first; i < last; i++) {
+      if (left <= weight(i)) return [i, left / weight(i)];
+      left -= weight(i);
+    }
+    return [last, Math.min(1, left / weight(last))];
+  };
+  const [tail, tailShare] = travel(from, to - 1, progress * progress * (3 - 2 * progress));
+  const [head, headShare] = travel(from + 1, to, 1 - (1 - progress) ** 2);
+  for (let i = tail; i <= head; i++) {
+    cover.set(i, { from: i === tail ? tailShare : 0, to: i === head ? headShare : 1, startsHere: i === tail, endsHere: i === head });
+  }
+  return cover;
+}
+
+/** The x of a box edge inside a token of width `full`; `out` is -1 for the back edge, 1 for the front. */
+function boxEdge(share: number, out: -1 | 1, isWord: boolean, full = "100%"): string {
+  const space = isWord ? BOX.space : 0;
+  const shift = out * (BOX.side - BOX.space) - space;
+  return `${shift.toFixed(3)}em + (${full} + ${(2 * space).toFixed(3)}em) * ${share.toFixed(4)}`;
+}
+
+type PlateRoom = { top: number; bottom: number };
+
+/** `room` is what the marks (and a lit word's bar) need above and below the line. */
+function subtitlePlate(
+  preset: SubtitleStylePreset, fontSize: number, effect: SubtitleTextEffect, room: PlateRoom,
+): React.CSSProperties | null {
+  const block = (top: number, bottom: number): React.CSSProperties => ({
+    paddingTop: `${+Math.max(top, room.top).toFixed(3)}em`, paddingBottom: `${+Math.max(bottom, room.bottom).toFixed(3)}em`,
+  });
   const shell: React.CSSProperties = {
     fontSize, display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
-    background: "rgba(10,14,24,0.89)", padding: "0.09em 0.28em 0.11em",
+    background: "rgba(10,14,24,0.89)", ...block(0.09, 0.11), paddingInline: "0.28em",
     borderRadius: "0.08em",
     boxShadow: "inset 0 0.016em rgba(255,255,255,0.18), 0 0.06em 0.16em rgba(0,0,0,0.25)",
   };
   switch (preset) {
     case "box": return shell;
     case "box-rounded": return { ...shell, borderRadius: "0.34em", paddingInline: "0.36em" };
-    case "karaoke-box": return { ...shell, borderRadius: "0.2em", background: "rgba(6,12,24,0.92)" };
-    case "news": return { ...shell, background: "#111522", borderRadius: 0, paddingBlock: "0.05em" };
+    case "karaoke-box": return {
+      ...shell, borderRadius: "0.2em", background: "rgba(6,12,24,0.92)",
+      // The same gap all round the running box, and corners that follow its own.
+      ...(effect === "karaoke" ? {
+        ...block(0, 0), paddingInline: `${+(BOX.gap + BOX.side - BOX.space).toFixed(3)}em`, borderRadius: `${+(BOX.radius + BOX.gap).toFixed(3)}em`,
+      } : {}),
+    };
+    case "news": return { ...shell, background: "#111522", borderRadius: 0, ...block(0.05, 0.05) };
     case "box-white":
     case "box-yellow":
       return {
@@ -740,7 +823,9 @@ export function renderSubtitle(
   // font — so a scaled preview and the burn break identically, in the configured-size mode
   // and in the NEXT_PUBLIC_SUBTITLE_FIT_V2=0 rollback alike (PR-A review B1, T2 review F1).
   const lineBudgetSize = resolveSubtitleFontSize(text, decorations.lineBudgetSize ?? size);
-  const withLineBreak = applyDisplayLineBreak(text, lineBudgetSize);
+  // The running box needs a little air between the words, so its lines hold a little less.
+  const runningBox = preset === "karaoke-box" && textEffect === "karaoke";
+  const withLineBreak = applyDisplayLineBreak(text, runningBox ? Math.round(lineBudgetSize * 1.1) : lineBudgetSize);
   const sourceText = withLineBreak;
   text = protectSubtitleWordBreaks(withLineBreak);
   const hasThai = THAI_SCRIPT_CHAR.test(sourceText);
@@ -751,8 +836,24 @@ export function renderSubtitle(
   const opticalWeight = hasThai
     ? (fontWeight >= 800 ? 600 : fontWeight >= 600 ? 500 : 400)
     : fontWeight;
-  const plate = subtitlePlate(preset, scaledSize, textEffect);
   const lightPlate = preset === "box-white" || preset === "box-yellow";
+  const locked = ["classic-yellow", "hormozi", "beast", "neon-green", "neon-red", "neon-blue",
+    "pastel", "retro", "box-yellow", "news"].includes(preset);
+  const [half, inkUp, inkDown] = hasThai ? thaiInk(fontFamily) : LATIN_INK;
+  // The running box gets a little more below, so a word without tone marks does not sit low in it.
+  const barUp = inkUp + MARK_ROOM, barDown = inkDown + MARK_ROOM + (runningBox ? 0.04 : 0);
+  const lineHeight = Math.max(hasThai ? 1.38 : 1.25, runningBox ? barUp + barDown + 0.04 : 0);
+  // Whether a word can sit on its own bar is decided by the style, so every card is equally tall.
+  const lightsWords = Boolean(decorations.highlightKeywords) || (!locked && (textEffect === "karaoke" || textEffect === "highlight"));
+  const wordBar = !runningBox && lightsWords && (lightPlate ? contrastEdge(accentColor) !== "#ffffff" : contrastEdge(accentColor) === "#ffffff");
+  // On the news strip the bar fills the strip; on the other plates it keeps a small even gap.
+  const strip = preset === "news" ? lineHeight / 2 + 0.05 : 0;
+  const wordUp = Math.max(half, barUp, strip), wordDown = Math.max(half, barDown, strip);
+  const barGap = runningBox ? BOX.gap : wordBar && preset !== "news" ? 0.05 : 0;
+  const plate = subtitlePlate(preset, scaledSize, textEffect, {
+    top: (wordBar ? wordUp : barUp) + barGap - lineHeight / 2,
+    bottom: (wordBar ? wordDown : barDown) + barGap - lineHeight / 2,
+  });
   const wrap = (inner: React.ReactNode) => plate ? <div data-subtitle-plate={preset} style={plate}>{inner}</div> : inner;
   const ink = "#050609";
   const edge = contrastEdge(color);
@@ -801,7 +902,7 @@ export function renderSubtitle(
 
   const style: React.CSSProperties = {
     fontFamily, fontSize: `${scaledSize}px`, fontWeight: opticalWeight,
-    lineHeight: hasThai ? 1.38 : 1.25,
+    lineHeight: +lineHeight.toFixed(3),
     display: "block", textAlign: "center", width: "100%",
     letterSpacing: hasThai ? "0.015em" : "0.01em",
     whiteSpace: "pre-line",
@@ -810,8 +911,6 @@ export function renderSubtitle(
     color, ...presetStyle(),
   };
   const fill = style.color ?? color;
-  const locked = ["classic-yellow", "hormozi", "beast", "neon-green", "neon-red", "neon-blue",
-    "pastel", "retro", "box-yellow", "news"].includes(preset);
   if (!locked && textEffect === "glow-pulse" && !lightPlate) {
     // A single swell, with a stable face and edge. No whole-card brightness pulse.
     const t = Math.max(0, frame) / Math.max(1, captionDurFrames - 1);
@@ -843,9 +942,17 @@ export function renderSubtitle(
     );
   }
 
-  const accent = fill.toLowerCase() === accentColor.toLowerCase()
+  const chosenAccent = fill.toLowerCase() === accentColor.toLowerCase()
     ? (fill.toLowerCase() === "#ffffff" ? "#FFE500" : "#FFFFFF")
     : accentColor;
+  // What a word lit by colour alone sits on: the plate, or the wash with the shadow around the glyphs.
+  const ground = plate
+    ? preset === "box-white" ? 1 : preset === "box-yellow" ? 0.77 : preset === "news" ? 0.008 : 0.022
+    : style.background ? (contrastEdge(fill) === ink ? 0.022 : 0.75) : null;
+  const colorOnly = plate
+    ? !runningBox && (lightPlate ? contrastEdge(chosenAccent) !== ink : contrastEdge(chosenAccent) === ink)
+    : ground !== null && (contrastEdge(fill) === ink || contrastEdge(chosenAccent) !== ink);
+  const accent = colorOnly && ground !== null ? readableAccent(chosenAccent, ground) : chosenAccent;
   const accentEdge = contrastEdge(accent);
   // On a white or yellow card put bright accents on a dark patch. A dark accent
   // on a dark card becomes the bar itself, with light text. Keep changes
@@ -853,7 +960,8 @@ export function renderSubtitle(
   const accentNeedsPatch = lightPlate ? accentEdge === ink : accentEdge !== ink;
   // A filled bar behind one word. The margin gives back what the padding takes, so no word moves.
   const bar: React.CSSProperties = {
-    background: accent, color: accentEdge, padding: "0 0.035em", margin: "0 -0.035em",
+    background: accent, color: accentEdge, margin: "0 -0.035em",
+    padding: `${+(wordUp - half).toFixed(3)}em 0.035em ${+(wordDown - half).toFixed(3)}em`,
     textShadow: "none", WebkitTextStroke: "0px transparent",
     boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
   };
@@ -862,8 +970,8 @@ export function renderSubtitle(
     ...(!plate && accentEdge !== contrastEdge(fill) ? rim(accentEdge) : {}),
     ...(plate && accentNeedsPatch
       ? lightPlate
-        ? { background: accentEdge, borderRadius: "0.12em", textShadow: "none" }
-        : { ...bar, borderRadius: "0.1em" }
+        ? { ...bar, background: accentEdge, color: accent, borderRadius: "0.12em" }
+        : { ...bar, borderRadius: preset === "news" ? 0 : "0.1em" }
       : {}),
     ...(plate ? { WebkitTextStroke: "0px transparent" } : {}),
   };
@@ -871,17 +979,72 @@ export function renderSubtitle(
   if (!locked && (textEffect === "highlight" || textEffect === "karaoke")) {
     const lines = tokenLines(text);
     const highlight = textEffect === "highlight";
-    const active = frame < 0 ? -1 : activeTokenIndex(
-      lines, frame, captionDurFrames, highlight ? 0 : KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES, decorations.wordTimings,
+    const wordAt = (at: number) => activeTokenIndex(
+      lines, at, captionDurFrames, highlight ? 0 : KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES, decorations.wordTimings,
     );
+    const parts = lines.flatMap((line) => line.parts);
+    // A token too long for one line can wrap inside itself; there the lit word keeps a plain bar.
+    if (runningBox && parts.every((part) => baseGraphemeCount(stripWordControls(part.text)) <= MAX_PROTECTED_SEGMENT_GRAPHEMES)) {
+      const cover = runningBoxCover(parts, frame, captionDurFrames, wordAt);
+      const resting = cover.size === 1;
+      let index = -1;
+      return wrap(
+        <span style={{ ...style, position: "relative", isolation: "isolate" }}>
+          {lines.map((line, lineIdx) => (
+            <React.Fragment key={lineIdx}>
+              {line.parts.map((part, partIdx) => {
+                index++;
+                const word = part.isWordLike, under = cover.get(index);
+                if (!word && !under) return <React.Fragment key={partIdx}>{part.text}</React.Fragment>;
+                // A box that runs on to the next line ends on this one and starts again there.
+                const starts = Boolean(under && (under.startsHere || partIdx === 0));
+                const ends = Boolean(under && (under.endsHere || partIdx === line.parts.length - 1));
+                const left = under && (starts ? boxEdge(under.from, -1, word) : `${word ? -BOX.space : 0}em - 0.03em`);
+                const right = under && (ends ? boxEdge(under.to, 1, word) : `100% + ${word ? BOX.space : 0}em + 0.03em`);
+                const radius = `${BOX.radius}em`;
+                const whole = Boolean(under && under.from === 0 && under.to === 1);
+                const inside = (share: number, out: -1 | 1) => `calc(0.05em + ${boxEdge(share, out, word, "100% - 0.1em")})`;
+                const words: React.CSSProperties = !under ? { color: fill } : whole ? { color: accentEdge, textShadow: "none", WebkitTextStroke: "0px transparent" } : {
+                  // While an edge crosses the word, its letters change colour exactly at that edge.
+                  backgroundImage: `linear-gradient(90deg, ${fill} ${inside(under.from, -1)}, ${accentEdge} ${inside(under.from, -1)}, ${accentEdge} ${inside(under.to, 1)}, ${fill} ${inside(under.to, 1)})`,
+                  backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent",
+                  padding: "0.4em 0.05em", margin: "0 -0.05em", textShadow: "none", WebkitTextStroke: "0px transparent",
+                };
+                return (
+                  <span key={partIdx} style={{ position: "relative", ...(word ? { margin: `0 ${BOX.space}em` } : {}) }}>
+                    {under ? (
+                      <span aria-hidden="true" data-running-box={whole && resting ? "rest" : "move"} style={{
+                        position: "absolute", zIndex: -1, background: accent,
+                        top: `calc(50% - ${+barUp.toFixed(3)}em)`, height: `${+(barUp + barDown).toFixed(3)}em`,
+                        left: `calc(${left})`, right: `calc(100% - (${right}))`,
+                        borderRadius: `${starts ? radius : 0} ${ends ? radius : 0} ${ends ? radius : 0} ${starts ? radius : 0}`,
+                      }} />
+                    ) : null}
+                    <span data-active-word={whole && resting ? "true" : undefined} style={words}>{part.text}</span>
+                  </span>
+                );
+              })}
+              {lineIdx < lines.length - 1 ? <br /> : null}
+            </React.Fragment>
+          ))}
+        </span>,
+      );
+    }
+    const active = frame < 0 ? -1 : wordAt(frame);
     if (active < 0) return wrap(<span style={style}>{text}</span>);
     const { r, g, b } = hexToRgb(accent);
     const tintedMarker = lightPlate && accentEdge === ink;
+    const markerFill = tintedMarker ? `rgba(${r},${g},${b},0.55)` : accentEdge;
+    const above = +Math.max(0, barUp - half).toFixed(3), below = +Math.max(0, barDown - half).toFixed(3);
     const marker: React.CSSProperties = highlight ? {
-      background: tintedMarker ? `rgba(${r},${g},${b},0.55)` : accentEdge,
+      background: markerFill,
       color: tintedMarker ? "#0f172a" : accent,
       borderRadius: "0.16em",
-      boxShadow: `inset 0 -0.055em ${accent}`,
+      // Shadows make the marker taller than the font's own line box without moving the text.
+      boxShadow: tintedMarker ? `inset 0 -0.055em ${accent}` : [
+        ...(above ? [`0 -${above}em ${markerFill}`] : []),
+        ...(below ? [`0 ${below}em ${markerFill}`, `0 ${+(below + 0.055).toFixed(3)}em ${accent}`] : [`inset 0 -0.055em ${accent}`]),
+      ].join(", "),
       textShadow: "none",
       WebkitTextStroke: "0px transparent",
       boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",

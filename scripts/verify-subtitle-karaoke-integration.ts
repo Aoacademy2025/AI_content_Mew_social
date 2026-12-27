@@ -110,9 +110,12 @@ async function verifyPausedEditorPreview(): Promise<void> {
       return { color: style.color, opacity: style.opacity, width: rect.width, height: rect.height };
     });
     assert.ok(playingNumeric, "playing preview renders the numeric token");
-    await page.waitForFunction(() => [...document.querySelectorAll("#spoken span")].some((node) => (
-      getComputedStyle(node).backgroundColor === "rgb(245, 158, 11)" && node.textContent?.replace(/\u2060/g, "") === "ลง"
-    )), { timeout: 5_000 }).catch(() => assert.fail("editor preview lights the word that is being said, like the file"));
+    await page.waitForFunction(() => {
+      const bar = document.querySelector('#spoken [data-running-box="rest"]'), word = document.querySelector('#spoken [data-active-word="true"]');
+      if (!bar || !word || getComputedStyle(bar).backgroundColor !== "rgb(245, 158, 11)") return false;
+      const box = bar.getBoundingClientRect(), said = word.getBoundingClientRect();
+      return word.textContent?.replace(/\u2060/g, "") === "ถ้วยลง" && box.left < said.left && box.right > said.right;
+    }, { timeout: 5_000 }).catch(() => assert.fail("editor preview boxes the word that is being said, like the file"));
     assert.equal(playingNumeric.color, "rgb(255, 229, 0)", "playing preview keeps inactive numbers fully opaque");
     assert.equal(playingNumeric.opacity, "1", "playing preview does not hide inactive numbers with element opacity");
     assert.ok(playingNumeric.width > 0 && playingNumeric.height > 0, "playing preview lays out visible numeric glyphs");

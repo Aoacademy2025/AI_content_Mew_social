@@ -14,6 +14,7 @@ import { isSpelledInitials } from "./tts-timing";
  * 2. A result, turning point, warning or benefit (`สำเร็จ`, `ล้มเหลว`, `ฟรี`, `พกพา`), or a
  *    Latin name. A negation in front belongs to it: `ไม่ยอมแพ้` never lights up as `ยอมแพ้`.
  * 3. The thing the card names (`กุญแจ`, `สถานีรถไฟ`), when other words are left to contrast.
+ *    A vague thing (`มุม`, `เวลา`) needs the rest of its name first.
  * Anything else stays plain. A connector is never lit, and no word is chosen for its length.
  */
 
@@ -276,6 +277,15 @@ const OBJECT_WORDS = new Set((
 const OBJECT_MODIFIERS = new Set((
   "เก่า ใหม่ ใหญ่ เล็ก ร้อน เย็น หิน ไม้ เหล็ก ทองคำ โบราณ ลับ แดง ดำ ขาว เขียว สีแดง สีดำ สีขาว กว้าง แคบ สด ดริป ดิจิทัล ออนไลน์ ริมน้ำ ริมทะเล ริมทาง ข้างทาง ข้างบ้าน ด้านหน้า ด้านหลัง ด้านใน ด้านนอก ลึก ร่มไม้ ใต้ดิน กลางคืน ทำงาน มือใหม่ เปิดใหม่"
 ).split(" "));
+/** True for a thing and the word that ends its name: ชา + ร้อน, สถานี + รถไฟ. */
+export function isThingWithModifier(thing: string, next: string): boolean {
+  return OBJECT_WORDS.has(thing) && (OBJECT_MODIFIERS.has(next) || OBJECT_WORDS.has(thing + next));
+}
+
+// Things that say nothing alone (อีกมุมที่คนไม่ค่อยเห็น). They count only when their name goes on
+// (มุมร่มไม้, แสงแดด); otherwise the card stays plain.
+const VAGUE_WORDS = new Set("มุม พื้น หน้า เวลา สี แสง ภาพ รูป เสียง ลม กลิ่น ข้อมูล แผน ประเด็น ทีม".split(" "));
+
 const NEGATION_RE = /^(?:ไม่|อย่า|ห้าม)(?:เคย|มี|ได้|ต้อง|ค่อย|ยอม)?$/u;
 const NEGATION_LINK_RE = /^(?:เคย|มี|ได้|ต้อง|ค่อย|ใช่|ให้|ยอม)$/u;
 
@@ -444,7 +454,9 @@ export function selectHighlightedTokenIndices(
       continue;
     }
     const thing = runLength(words, at, OBJECT_WORDS);
-    if (thing && thing < words.length) {
+    const named = !(thing === 1 && VAGUE_WORDS.has(words[at]!.clean)) || (touches(words[at], words[at + 1])
+      && Math.max(runLength(words, at + 1, OBJECT_MODIFIERS), runLength(words, at + 1, OBJECT_WORDS)) > 0);
+    if (thing && named && thing < words.length) {
       candidates.push({ at, length: thing, rank: OBJECT, score: 0 });
       at += thing - 1;
     }
@@ -531,19 +543,21 @@ export function expandUnitCompanionIndices(
  */
 export function mergeNumericAffixTokens(parts: readonly HighlightableToken[]): HighlightableToken[] {
   const merged: HighlightableToken[] = [];
+  // Layout controls between a number and its sign do not part them.
+  const bare = (text: string) => text.replace(/[\u2060\u200B\uFEFF]/gu, "");
   for (let i = 0; i < parts.length; i++) {
     const cur = parts[i];
     const next = parts[i + 1];
     if (
       !cur.isWordLike
-      && /^[+$฿€¥]+$/u.test(cur.text)
+      && /^[+$฿€¥]+$/u.test(bare(cur.text))
       && next?.isWordLike
-      && /^[\d\u0E50-\u0E59]/u.test(next.text)
+      && /^[\d\u0E50-\u0E59]/u.test(bare(next.text))
     ) {
       let combinedText = cur.text + next.text;
       let skip = 1;
       const afterNext = parts[i + 2];
-      if (afterNext && !afterNext.isWordLike && /^%$/u.test(afterNext.text)) {
+      if (afterNext && !afterNext.isWordLike && /^%$/u.test(bare(afterNext.text))) {
         combinedText += afterNext.text;
         skip = 2;
       }
@@ -553,10 +567,10 @@ export function mergeNumericAffixTokens(parts: readonly HighlightableToken[]): H
     }
     if (
       cur.isWordLike
-      && /[\d\u0E50-\u0E59]$/u.test(cur.text)
+      && /[\d\u0E50-\u0E59]$/u.test(bare(cur.text))
       && next
       && !next.isWordLike
-      && /^%$/u.test(next.text)
+      && /^%$/u.test(bare(next.text))
     ) {
       merged.push({ text: cur.text + next.text, isWordLike: true });
       i += 1;
