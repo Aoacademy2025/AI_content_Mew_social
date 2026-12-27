@@ -103,7 +103,9 @@ class HookRuntime {
   async settle(waitMs = 0): Promise<void> {
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
     for (let attempt = 0; attempt < 30; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      // Flush promise-driven state without adding 30 timer ticks to the
+      // requested wait. On Windows those ticks can outlast the debounce.
+      await new Promise<void>((resolve) => setImmediate(resolve));
       if (!this.dirty) continue;
       this.dirty = false;
       this.render();
