@@ -776,7 +776,7 @@ export async function applyStyleCommunityItemToProject(
       // Text order: the project's own headline, else the script's first line, else none yet
       // (the editor fills it once a script exists). Never the style's catalog title.
       const title = existingHook?.headline?.trim()
-        ? { headline: existingHook.headline.trim(), leadText: existingHook.leadText }
+        ? { headline: existingHook.headline.trim(), leadText: existingHook.leadText, typed: existingHook.typed }
         : scriptHeadline(typeof nextDraft.script === "string" ? nextDraft.script : "");
       const candidateHook: HeadlineHookConfig = {
         enabled: true,

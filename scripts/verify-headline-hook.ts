@@ -22,7 +22,7 @@ import {
   scriptHeadline,
   visibleCaptionRangeAfterHeadline,
 } from "@/lib/headline-hook";
-import { keyLines } from "@/lib/opening-title";
+import { keyLines, pairQuestion } from "@/lib/opening-title";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
 import { coordinateSubtitlePopups, subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import { headlineHookMotionAt } from "@/remotion/HeadlineHookView";
@@ -448,4 +448,31 @@ for (const [leaveAtMs, kept] of [[1_600, 1_600], [6_500, 6_500], [900, undefined
 assert.equal(headlineHookEndMs(opening, 12_000), 4_200, "the title leaves with its own words");
 assert.equal(headlineHookEndMs({ ...opening, leaveAtMs: 2_000 }, 12_000), 2_000);
 assert.equal(headlineHookEndMs({ ...opening, leaveAtMs: undefined }, 12_000), 3_000);
+
+// Two sides of a comparison as a question. Null keeps the title the script gives.
+for (const [name, reason, otherName, otherReason, question] of [
+  ["แก้วฝาปิด", "เหมาะกับคนขับรถ", "แก้วหูจับ", "เหมาะกับโต๊ะทำงาน", "แก้วฝาปิด หรือแก้วหูจับ?"],
+  ["รองเท้าทรงกว้าง", "ใส่เดินทั้งวัน", "ทรงแคบ", "วิ่งได้เร็ว", "รองเท้าทรงกว้าง หรือทรงแคบ?"],
+  ["กาแฟ", "เหมาะกับช่วงเช้า", "มัทฉะ", "เหมาะกับช่วงบ่าย", "กาแฟ หรือมัทฉะ?"],
+  ["รุ่น 128GB", "เหมาะกับคนถ่ายรูป", "รุ่น 256GB", "เหมาะกับคนถ่ายคลิป", "รุ่น 128GB หรือรุ่น 256GB?"],
+  ["Canva", "เหมาะกับมือใหม่", "Photoshop", "เหมาะกับมือโปร", "Canva หรือ Photoshop?"],
+  ["แพ็กเล็ก เดือนละ", "99 บาท", "แพ็กใหญ่ เดือนละ", "199 บาท", "แพ็กเล็ก หรือแพ็กใหญ่?"],
+  ["แบบเดิม", "ใช้เวลาทั้งวัน", "แบบใหม่", "ใช้เวลาชั่วโมงเดียว", null],
+  ["เมื่อก่อน", "เหมาะกับร้านเล็ก", "ตอนนี้", "เหมาะกับร้านใหญ่", null],
+  ["เพราะแบบนี้", "ลูกค้าหาย", "ร้านแบบนั้น", "เลยขายดี", null],
+  ["ค่าเช่า", "8,000 บาท", "ค่าน้ำ", "300 บาท", null],
+  ["แก้ว 1", "ลิตร เหมาะกับบ้าน", "แก้ว 2", "ลิตร เหมาะกับออฟฟิศ", null],
+  ["ขาตั้งกล้องแบบพับเก็บใส่กระเป๋าได้", "เหมาะกับเดินทาง", "แบบปรับสูง", "เหมาะกับโต๊ะ", null],
+  ["แบบพับ", "", "แบบปรับสูง", "เหมาะกับโต๊ะ", null],
+] as const) {
+  const asked = pairQuestion({ name, reason, text: `${name} ${reason}` }, { name: otherName, reason: otherReason, text: `ส่วน${otherName} ${otherReason}` });
+  assert.equal(asked?.text ?? null, question, `${name} / ${otherName}`);
+  if (asked) assert.ok(asked.text.startsWith(`${asked.lead} หรือ`), "each side has its own line");
+}
+
+// Words someone wrote are remembered as theirs, until the title is cleared and written again.
+const typedTitle = applyHeadlineHookPatchWithFallback(automatic, { headline: "พาดหัวของฉันเอง" }, "สคริปต์ของคลิปนี้", 12_000)!;
+assert.equal(typedTitle.typed, true);
+assert.equal(normalizeHeadlineHook(JSON.parse(JSON.stringify(typedTitle)), 12_000)?.typed, true, "it survives a save");
+assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from the script is not marked");
 console.log("headline-hook: all checks passed including HERO-178");

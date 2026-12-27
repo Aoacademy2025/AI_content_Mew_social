@@ -3112,7 +3112,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             )
           : upConfiguredBgVideos;
       // A motion card in the opening seconds gives up its own header to the headline.
-      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs), upPlacedBgVideos ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
+      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs), timeMotionWindows(upPlacedBgVideos, upWords, upCaps) ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
       const effectiveUpConfiguredBgVideos =
         upPlacedBgVideos && upTitle.topPercent <= 45
           ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upTitle.endMs ?? upHeadlineHookEndMs)
@@ -4290,7 +4290,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
-    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs), scriptPlacedBgVideos ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
+    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs), timeMotionWindows(scriptPlacedBgVideos, capRes.words, captions) ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
     const effectiveScriptConfiguredBgVideos =
       scriptPlacedBgVideos && scriptTitleOver.topPercent <= 45
         ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitleOver.endMs ?? scriptHeadlineHookEndMs)

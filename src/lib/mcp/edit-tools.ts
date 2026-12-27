@@ -1148,7 +1148,7 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
 function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShape>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
   if (args.enabled !== undefined) fields.enabled = args.enabled;
-  if (args.headline !== undefined) fields.headline = args.headline;
+  if (args.headline !== undefined) Object.assign(fields, { headline: args.headline, typed: true });
   if (args.subheadline !== undefined) fields.subheadline = args.subheadline;
   if (args.durationMs !== undefined) fields.durationMs = args.durationMs;
   if (args.preset !== undefined) {
@@ -2275,7 +2275,7 @@ export async function applyStyleCommunityItemTool(
           enabled: true,
           // Never the style's catalog title: fall back to the clip's own opening line.
           ...(draft.headlineHook?.headline?.trim()
-            ? { headline: draft.headlineHook.headline.trim(), leadText: draft.headlineHook.leadText }
+            ? { headline: draft.headlineHook.headline.trim(), leadText: draft.headlineHook.leadText, typed: draft.headlineHook.typed }
             : scriptHeadline(draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim())),
           ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
           ...recipe.headline,
@@ -3132,7 +3132,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       const patch: Record<string, unknown> = {};
       if (args.headlineHookEnabled !== undefined) patch.enabled = args.headlineHookEnabled;
       if (args.headlineHookText !== undefined) {
-        patch.headline = args.headlineHookText;
+        Object.assign(patch, { headline: args.headlineHookText, typed: true });
         // When headline text is supplied without an explicit enabled flag and no prior hook was active, enable it by default.
         if (args.headlineHookEnabled === undefined && nextDraft.headlineHook?.enabled === undefined && args.headlineHookText.trim()) {
           patch.enabled = true;

@@ -82,6 +82,8 @@ export type HeadlineHookConfig = {
    * and hand-made titles, which keep the layout they were saved with.
    */
   leadText?: string;
+  /** Words someone wrote over such a title. They are never exchanged for another automatic one. */
+  typed?: true;
   /** Ink for the key line when the title opens on a light motion card (`positionOpeningTitle`). */
   paperInk?: string;
   /** The title is gone from this moment on: its last word was spoken (`positionOpeningTitle`). */
@@ -497,13 +499,14 @@ function openingTitleFields(
   headline: string,
   durationMs: number,
   topPercent: number,
-): Pick<HeadlineHookConfig, "leadText" | "paperInk" | "leaveAtMs" | "shade" | "placedTop"> {
+): Pick<HeadlineHookConfig, "leadText" | "typed" | "paperInk" | "leaveAtMs" | "shade" | "placedTop"> {
   if (typeof input.leadText !== "string" || !headline.trim()) return {};
   const lead = input.leadText.replace(/\s+/gu, " ").trim();
   // Edited words no longer open with the old lead: the whole title is the key line then.
   const leadText = headline.startsWith(lead) && headline.slice(lead.length).trim() ? lead : "";
   return {
     leadText,
+    ...(input.typed === true ? { typed: true as const } : {}),
     ...(typeof input.paperInk === "string" && /^#[0-9a-f]{6}$/iu.test(input.paperInk)
       ? { paperInk: input.paperInk } : {}),
     ...(input.shade === true ? { shade: true as const } : {}),
@@ -578,11 +581,13 @@ export function applyHeadlineHookPatchWithFallback(
   const merged: HeadlineHookConfig = { ...current, ...patch };
   // A manual preset replaces the template layout even if its fallback preset is the same.
   if (patch.preset && !patch.artDirection) delete merged.artDirection;
+  if (patch.headline?.trim() && patch.headline !== current.headline) merged.typed = true;
   if (patch.enabled === true && !merged.headline.trim()) {
     const fallback = createDefaultHeadlineHook(sourceText, totalDurationMs);
     if (fallback.headline) {
       merged.headline = fallback.headline;
       merged.leadText = fallback.leadText;
+      delete merged.typed;
     }
   }
   return merged;

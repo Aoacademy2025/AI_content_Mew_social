@@ -25,6 +25,8 @@ type Stage = {
   total: number;
   /** When text number `i` of `count` is spoken. */
   said: (i: number, count: number) => number;
+  /** When the statement about each side of a comparison is spoken. */
+  statements?: readonly number[];
   /** Whether each of `count` texts has its own time from the voice. */
   timed: (count: number) => boolean;
   /** When that text may be on the card: never while the clip's headline is still over it. */
@@ -1114,7 +1116,8 @@ function versusScene(s: Stage, scene: VersusScene) {
     if (reason) {
       // Without its own time, the reason follows the name at the pace of the voice.
       const pace = (i === later ? s.total - turn : turn - start) * name.length / Math.max(1, text.length);
-      const spoken = Math.min(i === later ? Math.max(start, s.last - 0.1) : Math.max(start, turn - 0.5), start + Math.min(2.2, Math.max(0.3, pace)));
+      const heard = s.statements?.[i];
+      const spoken = heard !== undefined ? Math.max(start + (s.held ? 0.3 : 0), Math.min(s.last, heard)) : Math.min(i === later ? Math.max(start, s.last - 0.1) : Math.max(start, turn - 0.5), start + Math.min(2.2, Math.max(0.3, pace)));
       const ry = y + h * (art ? 0.75 : 0.52), rh = y + h - 14 - ry;
       enter(s, spoken, () => {
         box(c, x + 14, ry, w - 28, rh, 18, color);
@@ -1217,6 +1220,7 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   c.save();
   draw[scene.kind]({
     c, t, now: clamp(p) * total, total, said, held,
+    statements: scene.kind === "versus" && times.length === 2 + (scene.title ? 1 : 0) ? config.props?.statementAtMs?.map(ms => ms / 1000) : undefined,
     timed: count => times.length === count,
     at: (i, count) => held ? Math.max(said(i, count), held + i * HELD_STEP_MS / 1000) : said(i, count),
     // The jar of a savings card gets smaller, so it can make room for the sum while the headline fades.

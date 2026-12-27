@@ -12,7 +12,8 @@ import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTempla
 import { countDigits, numberParts, readNumberScene } from "../src/lib/motion-number-scene";
 import { versusPlace } from "../src/remotion/number-scene-picture";
 import { motionVisibleCopy } from "../src/lib/motion-visible-copy";
-import { titleOver } from "../src/lib/title-placement";
+import { timeMotionCard } from "../src/lib/motion-insert-copy";
+import { positionOpeningTitle, titleOfPair, titleOver } from "../src/lib/title-placement";
 import { boardStepArt } from "../src/remotion/board-step-art";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { computeBurnRenderPlan, computeOverlayFrameSchedule } from "../src/lib/render/burn-overlay-compositor";
@@ -297,6 +298,42 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.equal(titleOver(title, [{ start: 0, end: 9, provider: "motion" }] as Parameters<typeof titleOver>[1], 78, lines).endMs, 4_500, "the title stays until its last word is said");
     const planner = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
     assert.equal(planner.match(/titleOver\(\w+ \?\? titleToCome\(/gu)?.length, 2, "both render paths plan for a title that is still to come");
+  }
+  // Over a comparison from the script the title asks about both sides, and is gone before the first answer.
+  {
+    type Scenes = NonNullable<Parameters<typeof titleOfPair>[1]>;
+    const opening = (said: string[], left: string, right: string) => {
+      const lines = said.map((text, i) => ({ text, startMs: i * 2_250, endMs: (i + 1) * 2_250 }));
+      const card = timeMotionCard({ templateId: "cue.before-after-split", props: { copySource: "script", leftText: left, rightText: right } }, { startMs: 0, endMs: said.length * 2_250 }, lines)!;
+      const scenes = (props: MotionSceneProps = card.props!) => [{ start: 0, end: said.length * 2.25, provider: "motion", src: "motion://cue.before-after-split", motionTemplate: { ...card, props } }] as unknown as Scenes;
+      const hook = { ...createDefaultHeadlineHook(said.join(" "), 3_000), durationMs: 3_000, preset: "banner" as const };
+      return { lines, card, hook, scenes, titled: titleOfPair(hook, scenes()) };
+    };
+    const stand = opening(["ขาตั้งแบบพับได้", "เหมาะกับการพกพา", "ส่วนแบบปรับสูง", "เหมาะกับโต๊ะทำงาน"], "ขาตั้งแบบพับได้ เหมาะกับการพกพา", "ส่วนแบบปรับสูง เหมาะกับโต๊ะทำงาน");
+    assert.deepEqual([stand.titled.leadText, stand.titled.headline], ["ขาตั้งแบบพับได้", "ขาตั้งแบบพับได้ หรือแบบปรับสูง?"]);
+    assert.deepEqual(stand.card.props!.revealAtMs, [0, 4_500]);
+    assert.deepEqual(stand.card.props!.statementAtMs, [2_250, 6_750], "each statement has the moment it is said");
+    assert.deepEqual(normalizeMotionTemplateConfig(JSON.parse(JSON.stringify(stand.card)))!.props!.statementAtMs, [2_250, 6_750], "a saved card keeps those moments");
+    const over = titleOver(stand.hook, stand.scenes() as Parameters<typeof titleOver>[1], 78, stand.lines);
+    assert.ok(over.endMs >= 1_800 && over.endMs < 2_250, `the title is read and gone before the first answer (${over.endMs})`);
+    const placed = positionOpeningTitle(stand.hook, undefined, 78, stand.scenes(), stand.lines);
+    assert.deepEqual([placed.headline, placed.leaveAtMs], [stand.titled.headline, over.endMs], "the editor and the plan agree");
+    assert.deepEqual(positionOpeningTitle(placed, undefined, 78, stand.scenes(), stand.lines), placed, "placing it again changes nothing");
+
+    const { statementAtMs: _said, ...older } = stand.card.props!;
+    assert.equal(titleOfPair(stand.hook, stand.scenes(older)).headline, stand.hook.headline, "a card saved before keeps its title");
+    const typed = { ...stand.hook, typed: true as const };
+    assert.equal(titleOfPair(typed, stand.scenes()), typed, "a typed title stays");
+    const own = { ...stand.hook, headline: "เลือกขาตั้งให้ถูกงาน" };
+    assert.equal(titleOfPair(own, stand.scenes()), own, "a title with other words stays");
+    assert.equal(titleOfPair(stand.hook, [{ start: 0, end: 9, src: "https://example.com/a.mp4" }] as unknown as Scenes), stand.hook, "only over the comparison itself");
+    const change = opening(["เมื่อก่อนตัดคลิปเอง", "ใช้เวลา 3 ชั่วโมง", "ตอนนี้ใช้ระบบช่วย", "เหลือ 10 นาที"], "เมื่อก่อนตัดคลิปเอง ใช้เวลา 3 ชั่วโมง", "ตอนนี้ใช้ระบบช่วย เหลือ 10 นาที");
+    assert.equal(change.titled, change.hook, "before and after is no choice");
+
+    // The statement comes with its own words, not with the name.
+    const says = (props: MotionSceneProps, seconds: number, words: string) => draw("cue.before-after-split", props, seconds, 9, over.endMs).some(row => row.text.includes(words));
+    assert.ok(!says(stand.card.props!, 6.2, "กับโต๊ะทำงาน") && says(stand.card.props!, 7.4, "กับโต๊ะทำงาน"), "the second statement waits until it is said");
+    assert.ok(says(stand.card.props!, 6.2, "แบบปรับสูง"), "its name does not");
   }
   // A comparison shows where a side is used only when that side says so.
   for (const [text, place] of [

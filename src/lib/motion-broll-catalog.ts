@@ -151,6 +151,11 @@ export type MotionSceneProps = {
    * [title?, badgeText, ...items] on a number card. Absent = reveal at an even pace.
    */
   revealAtMs?: number[];
+  /**
+   * When the statement about each side of a comparison is spoken, [left, right], in ms from the
+   * start of the card. `revealAtMs` is when the side is named. Absent = follows the pace of the voice.
+   */
+  statementAtMs?: number[];
   /** Steps already shown on earlier cards of the same insert, so numbering continues. */
   stepOffset?: number;
   /** The card shows its items one by one as they are said: numbered steps, or plain lines. */
@@ -183,6 +188,7 @@ export type MotionTemplateConfig = {
   mascot?: MotionMascotId;
   hyperframeCode?: string;
   revealAtMs?: number[];
+  statementAtMs?: number[];
   stepOffset?: number;
   listStyle?: "steps" | "lines";
   copySource?: "script";
@@ -950,10 +956,14 @@ export function normalizeMotionSceneProps(
   const mascotRaw = pick("mascot");
   const mascot = isMotionMascotId(mascotRaw) ? mascotRaw : defaults.mascot;
   const hyperframeCode = cleanShortString(pick("hyperframeCode"), 4000);
-  const revealRaw = pick("revealAtMs");
-  const revealAtMs = fromScript && Array.isArray(revealRaw) && revealRaw.length > 0 && revealRaw.length <= 9
-    && revealRaw.every(ms => typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
-    ? revealRaw.map(ms => Math.round(ms)) : undefined;
+  const spokenTimes = (key: string, max: number) => {
+    const raw = pick(key);
+    return fromScript && Array.isArray(raw) && raw.length > 0 && raw.length <= max
+      && raw.every(ms => typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
+      ? raw.map(ms => Math.round(ms)) : undefined;
+  };
+  const revealAtMs = spokenTimes("revealAtMs", 9);
+  const statementAtMs = revealAtMs && spokenTimes("statementAtMs", 2);
   const stepRaw = pick("stepOffset");
   const stepOffset = fromScript && typeof stepRaw === "number" && Number.isInteger(stepRaw) && stepRaw > 0 && stepRaw < 100
     ? stepRaw : undefined;
@@ -975,6 +985,7 @@ export function normalizeMotionSceneProps(
     ...(mascot ? { mascot } : {}),
     ...(hyperframeCode ? { hyperframeCode } : {}),
     ...(revealAtMs ? { revealAtMs } : {}),
+    ...(statementAtMs?.length === 2 ? { statementAtMs } : {}),
     ...(stepOffset ? { stepOffset } : {}),
     ...(listStyle ? { listStyle } : {}),
     ...(fromScript ? { copySource: "script" as const } : {}),
