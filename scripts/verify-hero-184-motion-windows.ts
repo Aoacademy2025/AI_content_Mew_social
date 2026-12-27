@@ -27,7 +27,7 @@ function automatic(row: typeof inputs[number], overrides: Record<string, unknown
     input: { script: row.script }, timedCaptionInput: row.captions, durMs: row.audioEndMs,
     brollWindowSec: 4, scriptCadenceMultiplier: row.cadenceMultiplier, brollDisabled: true,
     brollWindowsRaw: buildBrollWindows(row.captions, row.cadenceSec, row.audioEndMs, { cadenceMultiplier: row.cadenceMultiplier }),
-    scriptShouldCapAuto: false, buildScriptedMotionWindows, capFillYourselfBrollWindows, ...overrides,
+    scriptShouldCapAuto: false, starterWindows: null, buildScriptedMotionWindows, capFillYourselfBrollWindows, ...overrides,
   }) as ReturnType<typeof buildScriptedMotionWindows>;
 }
 

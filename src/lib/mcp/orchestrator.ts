@@ -11,10 +11,15 @@ import {
 } from "@/lib/style-community-window-overrides";
 import {
   motionCopyWindows,
+  wholeClipStarter,
   placeStyleMotionCard,
+  planPresenterCard,
+  planStyleCard,
+  stockWithCards,
   styleMotionPlan,
   writePickedInsertsFromScript,
 } from "@/lib/style-motion-card";
+import { phraseClock, planInsertWindows, retimeMotionWindows, timeMotionWindows } from "@/lib/motion-insert-copy";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -1447,6 +1452,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every window procedurally from the script + Brand CI at the config stage.
     const motionThemeId = isMotionThemeId(input.motionThemeId) ? input.motionThemeId : undefined;
     const motionStarter = Boolean(motionThemeId && input.styleCommunityWindowOverrides?.["0"]?.scope === "starter");
+    // An untouched starter is the picture of the whole clip, not only of its first window.
+    const wholeStarter = motionStarter && !input.storyBgVideos?.length && input.brollSource !== "external"
+      ? wholeClipStarter(input.styleCommunityWindowOverrides) : null;
     const motionMascot = isMotionMascotId(input.motionMascot) ? input.motionMascot : undefined;
     // Motion scenes take the applied clip style's colours. An MCP job already sends them as
     // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
@@ -1971,7 +1979,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // customer-adjusted cut points and uploaded clips are never split or rebalanced.
       const rrBaseConfig: Record<string, unknown> = {
         ...(preview.config as Record<string, unknown>),
-        bgVideos: mergeRes.bgVideos,
+        bgVideos: retimeMotionWindows(mergeRes.bgVideos, preview.words, preview.captions),
         keywordPopups: [] as unknown[],
         // EP5 #11: a new project default lives in the base config, so every later re-render
         // and export (which burns onto this base) keeps it. Absent = the source's own value.
@@ -2713,7 +2721,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         autoMixWeights: input.autoMixWeights,
         autoMixProviders: input.autoMixProviders,
       });
-      const upWindows = brollDisabled
+      const upPlannedWindows = brollDisabled
         ? capFillYourselfBrollWindows(
             upWindowsRaw,
             upCaptionWindowsInput,
@@ -2725,6 +2733,58 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               { enforcePacingWindow: true },
             )
           : upWindowsRaw;
+      const upHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+        input as unknown as Record<string, unknown>,
+        upDurMs,
+        resolvedSubtitleDesign.verticalPos,
+        upFullText,
+      );
+      const upExplicitHookDisabled =
+        typeof input.headlineHook === "object"
+        && input.headlineHook !== null
+        && input.headlineHook.enabled === false;
+      const upHeadlineHookEndMs = upHeadlineHook?.enabled
+        ? upHeadlineHook.durationMs
+        : !upExplicitHookDisabled && input.previewMode && upDurMs >= 8_000
+          ? 3_000
+          : 0;
+      const upLook = directionFor([input.title, ...upCaps.map(c => c.text)].join(" "), resolvedSubtitleDesign.fontFamily);
+      // Only the news split recipe pairs the speaker with its first real
+      // cutaway. Keep this intent on the preview so subsequent edits re-plan
+      // the intro using the new footage rather than the original shot.
+      const splitScreenNews = clipStyleSlug === "clip-split-screen-news-take"
+        && input.cutawayLayout !== "fillYourself" && input.presenterFit !== "contain"
+        && input.brollSource !== "external" && !brollDisabled;
+      const upStylePlan = styleMotionPlan({
+        automaticTimeline: input.brollSource !== "external" && input.cutawayLayout !== "fillYourself"
+          && upManualWindowCount === 0,
+        brollDisabled, snapshot: motionSnapshot, explicitOverrides: input.styleCommunityWindowOverrides,
+      });
+      const upStyleCard = upStylePlan.picked ? null : planPresenterCard({
+        card: upStylePlan.card,
+        clock: phraseClock({ script: upFullText, captions: upCaptionWindowsInput, words: upWords, audioEndMs: upDurMs }),
+        captions: upCaptionWindowsInput,
+        windows: upPlannedWindows,
+        headlineEndMs: upHeadlineHookEndMs,
+        headlineOnTop: (upHeadlineHook?.topPercent ?? 20) <= 45,
+        clipLook: upLook,
+        keepFirstPiece: splitScreenNews && upPlannedWindows.length > 1,
+      });
+      const upWindows = upStyleCard?.windows ?? upPlannedWindows;
+      const upCardOverrides = upStyleCard ? placeStyleMotionCard({
+        card: upStylePlan.card,
+        at: upStyleCard.at,
+        clipLook: upLook,
+        windows: upWindows,
+        headlineEndMs: upHeadlineHookEndMs,
+        brandPalette: motionPalette,
+        fontFamily: resolvedSubtitleDesign.fontFamily,
+        accentColor: resolvedSubtitleDesign.accentColor,
+      }) : undefined;
+      // Stock counts only the pieces away from the presenter.
+      const upStockCard = upStyleCard && upCardOverrides
+        ? { [String(Math.floor(upStyleCard.at.index / 2))]: upCardOverrides[String(upStyleCard.at.index)] }
+        : undefined;
       // Plan the final composite before any provider request. The uploaded presenter
       // covers every `person` range, so media generated for those ranges can never be
       // seen and must not consume image credits.
@@ -2746,7 +2806,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const visibleBrollRanges = new Set(
         upCutawayPlan.broll.map((range) => `${range.startMs}:${range.endMs}`),
       );
-      const upVisibleWindows = upWindows.filter((window) =>
+      // In a clip too short for footage the card is the only piece away from the presenter,
+      // and it is drawn, so nothing is looked up or paid for.
+      const upVisibleWindows = upStyleCard && upPlannedWindows.length === 1 ? [] : upWindows.filter((window) =>
         visibleBrollRanges.has(`${window.startMs}:${window.endMs}`),
       );
       const upBrollUnits = brollWindowCaptions(upVisibleWindows);
@@ -2870,22 +2932,6 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upTotalDur = upAligned.windows.length > 0
         ? Math.round(upDurMs / 1000)
         : (upKw.sceneDurations ?? []).reduce((a, b) => a + b, 0) || Math.round(upDurMs / 1000);
-      const upHeadlineHook = resolveInitialHeadlineHookFromJobInput(
-        input as unknown as Record<string, unknown>,
-        upDurMs,
-        resolvedSubtitleDesign.verticalPos,
-        upFullText,
-      );
-      const upExplicitHookDisabled =
-        typeof input.headlineHook === "object"
-        && input.headlineHook !== null
-        && input.headlineHook.enabled === false;
-      const upHeadlineHookEndMs = upHeadlineHook?.enabled
-        ? upHeadlineHook.durationMs
-        : !upExplicitHookDisabled && input.previewMode && upDurMs >= 8_000
-          ? 3_000
-          : 0;
-      const upLook = directionFor([input.title, ...upCaps.map(c => c.text)].join(" "), resolvedSubtitleDesign.fontFamily);
       const upStock = (!motionThemeId && upAligned.windows.length > 0)
         ? await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
             {
@@ -2905,7 +2951,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
               ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
               ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
-              ...(upLook?.narrative ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
+              ...(upLook?.narrative || upStyleCard ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
                 ? { allowMotionBeats: input.allowMotionBeats }
                 : externalOwnershipPlan
                   ? { allowMotionBeats: false }
@@ -2918,6 +2964,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               ...(resolvedSubtitleDesign.accentColor ? { motionAccentColor: resolvedSubtitleDesign.accentColor } : {}),
               ...(resolvedSubtitleDesign.fontFamily ? { motionFontFamily: resolvedSubtitleDesign.fontFamily } : {}),
               ...(input.stockProviders?.length ? { stockProviders: input.stockProviders } : {}),
+              ...(upStockCard ? { styleCommunityWindowOverrides: upStockCard } : {}),
             },
             !forceStockBroll && input.stockSource === "kie-image" && input.imageEngine === "runpod",
             upAiGen,
@@ -2942,7 +2989,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upBackgroundTimeline = buildCutawayBackgroundTimeline({
         windows: upWindows.map((window) => ({ startMs: window.startMs, endMs: window.endMs })),
         brollRanges: upCutawayPlan.broll,
-        brollAssets: (upStock.results ?? []) as Record<string, unknown>[],
+        brollAssets: stockWithCards(upStock.results ?? [], upStockCard, upVisibleWindows) as Record<string, unknown>[],
         presenterAsset: {
           videoUrl: input.clipUrl,
           keyword: "uploaded presenter clip",
@@ -3022,14 +3069,18 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           : undefined);
       // An insert the customer picked but never edited still carries the catalog's sample
       // text; it is written from what is said in its window, exactly as on the script path.
-      const upWindowOverrides = writePickedInsertsFromScript(
-        normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
+      const upWindowOverrides = upCardOverrides ?? writePickedInsertsFromScript(
+        wholeStarter
+          ? Object.fromEntries(upWindows.flatMap((window, i) =>
+              visibleBrollRanges.has(`${window.startMs}:${window.endMs}`) ? [[String(i), wholeStarter]] : []))
+          : normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
         upWindows,
       );
       const upPlacedBgVideos =
         upBaseBgVideos && upWindowOverrides
           ? applyStyleCommunityWindowOverridesToBgVideos(
-              upBaseBgVideos,
+              upStyleCard ? upBaseBgVideos.map((segment, i) => i === upStyleCard.at.index
+                ? { ...segment, timelineAligned: false } : segment) : upBaseBgVideos,
               upWindowOverrides,
             )
           : upConfiguredBgVideos;
@@ -3041,18 +3092,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
-      // Only the news split recipe pairs the speaker with its first real
-      // cutaway. Keep this intent on the preview so subsequent edits re-plan
-      // the intro using the new footage rather than the original shot.
-      const splitScreenNews = clipStyleSlug === "clip-split-screen-news-take"
-        && input.cutawayLayout !== "fillYourself" && input.presenterFit !== "contain"
-        && !externalOwnershipPlan && !brollDisabled;
       const upBaseConfig = {
         ...rawUpConfig,
         ...(splitScreenNews ? { splitScreenNews: true } : {}),
         ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
         ...(effectiveUpConfiguredBgVideos || (upLook && upBaseBgVideos)
-          ? { bgVideos: directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook) } : {}),
+          ? { bgVideos: timeMotionWindows(
+              directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook), upWords, upCaps) } : {}),
         keywordPopups: [] as unknown[],
         ...(input.bgmFile
           ? {
@@ -3876,6 +3922,32 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
         ? 3_000
         : 0;
+    const scriptStockIsPaced = !brollDisabled && shouldCapAutoBrollWindows({
+      brollDisabled,
+      brollSource: input.brollSource,
+      stockSource: input.stockSource,
+      forceStockBroll,
+      hasManualCount: Boolean(input.targetClipCount && input.targetClipCount > 0),
+      hasNarrativePreflightWindows: false,
+      maxAiImages: input.maxAiImages,
+      autoMixWeights: input.autoMixWeights,
+      autoMixProviders: input.autoMixProviders,
+    });
+    // An AI picture is described for one exact window. Without any to draw the cuts can move.
+    const drawsPlannedPictures = Boolean(narrativeAlignedWindows) && !brollDisabled && !forceStockBroll
+      && (input.stockSource === "kie-image" || (input.stockSource === "auto-mix" && input.maxAiImages !== 0));
+    const cutsAreFixed = Boolean(input.targetClipCount && input.targetClipCount > 0) || drawsPlannedPictures;
+    // One card for the script when the starter's layout holds every phrase, otherwise the
+    // same layout again from where the last card stopped.
+    const starterWindows = wholeStarter && manualBrollCount === 0 && !narrativeAlignedWindows
+      ? planInsertWindows({
+          templateId: wholeStarter.motionTemplate.templateId,
+          script: input.script ?? "",
+          captions: timedCaptionInput,
+          words: capRes.words,
+          audioEndMs: durMs,
+        })
+      : null;
     const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
       && !narrativeAlignedWindows && Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0
       && !input.storyBgVideos?.length && input.brollSource !== "external"
@@ -3887,7 +3959,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           cadenceMultiplier: scriptCadenceMultiplier,
         })
       : null;
-    const rawBrollWindows = scriptedMotionWindows ?? (brollDisabled
+    const rawBrollWindows = starterWindows ?? scriptedMotionWindows ?? (brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -3912,21 +3984,48 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every ai_image style on Hero AI Image renders that way, and fetch-stock skips the
     // image for the card's window exactly as it does for an insert the customer picked.
     // Fail-open: an unreadable project means no card, never a failed render.
-    const styleMotionCard = stylePlan.card;
     const look = directionFor([input.title, input.script].join(" "), resolvedSubtitleDesign.fontFamily);
-    const styleWindowOverrides = placeStyleMotionCard({
-      card: styleMotionCard,
-      clipLook: look,
-      windows: motionCopyWindows(rawBrollWindows, input.script),
+    const styleMotionCard = planStyleCard({
+      card: stylePlan.card,
+      comparison: motionThemeId ? stylePlan.comparison : null,
+      windows: rawBrollWindows,
+      fixed: stylePlan.picked || cutsAreFixed,
+      clock: phraseClock({
+        script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
+      }),
+      captions: timedCaptionInput,
       headlineEndMs: scriptHeadlineHookEndMs,
-      explicitOverrides: input.styleCommunityWindowOverrides,
+      headlineOnTop: (scriptInitialHook?.topPercent ?? 20) <= 45,
+      clipLook: look,
+      cut: (partCaptions, endMs, text) => motionThemeId
+        ? buildScriptedMotionWindows({
+            script: text, captions: partCaptions, audioEndMs: endMs,
+            cadenceSec: brollWindowSec * 0.68, cadenceMultiplier: scriptCadenceMultiplier,
+          })
+        : scriptStockIsPaced
+          ? capAutoBrollWindows(
+              buildPacedAutoBrollWindows(partCaptions, brollWindowSec, endMs, { cadenceMultiplier: scriptCadenceMultiplier }),
+              partCaptions,
+              { cadenceMultiplier: scriptCadenceMultiplier, enforcePacingWindow: true },
+            )
+          : buildBrollWindows(partCaptions, brollWindowSec, endMs, { cadenceMultiplier: scriptCadenceMultiplier }),
+    });
+    const styleWindowOverrides = placeStyleMotionCard({
+      card: styleMotionCard.card,
+      at: styleMotionCard.at,
+      clipLook: look,
+      windows: motionCopyWindows(styleMotionCard.windows, input.script),
+      headlineEndMs: scriptHeadlineHookEndMs,
+      explicitOverrides: wholeStarter
+        ? Object.fromEntries(rawBrollWindows.map((_, i) => [String(i), wholeStarter]))
+        : input.styleCommunityWindowOverrides,
       brandPalette: motionPalette,
       fontFamily: resolvedSubtitleDesign.fontFamily,
       accentColor: resolvedSubtitleDesign.accentColor,
     });
     const brollWindows = styleWindowOverrides
       ? enforceMotionOverrideWindowMinHoldMs(
-          rawBrollWindows,
+          styleMotionCard.windows,
           styleWindowOverrides,
           durMs,
           { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_500 },
@@ -3986,7 +4085,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
         ...(!forceStockBroll && input.autoMixWeights ? { autoMixWeights: input.autoMixWeights } : {}),
         ...(typeof input.maxAiImages === "number" && !forceStockBroll ? { maxAiImages: input.maxAiImages } : {}),
-        ...(look?.narrative ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
+        // One card per clip: a second one in another layout would not look like the same style.
+        ...(look?.narrative || styleMotionCard.at ? { allowMotionBeats: false } : typeof input.allowMotionBeats === "boolean"
           ? { allowMotionBeats: input.allowMotionBeats }
           : input.brollSource === "external"
             ? { allowMotionBeats: false }
@@ -4042,7 +4142,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // 5. Config
     await step("config", 65);
     const resolvedBrandPalette = brollDisabled
-      ? (input.brandPalette && input.brandPalette.length > 0 ? input.brandPalette : await resolveBrandPalette())
+      ? (motionPalette?.length ? [...motionPalette] : await resolveBrandPalette())
       : [];
     // Window mode → empty sceneClipCounts so generate-config takes the window branch (one clip
     // per window) instead of per-caption cycling; brollWindows below carries the spans (mirrors
@@ -4056,23 +4156,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // (preserving `isProtectedBrollSegment` on AI/motion/upload slots) so a short probed
     // Pexels clip swaps cleanly instead of trimming a 2.2s flash or compacting a 5.3s hold.
     const scriptShouldForwardPacingWindow =
-      scriptShouldCapAuto
-      || (
-        Boolean(narrativeAlignedWindows)
-        && shouldCapAutoBrollWindows({
-          brollDisabled,
-          brollSource: input.brollSource,
-          stockSource: input.stockSource,
-          forceStockBroll,
-          hasManualCount: Boolean(input.targetClipCount && input.targetClipCount > 0),
-          hasNarrativePreflightWindows: false,
-          maxAiImages: input.maxAiImages,
-          autoMixWeights: input.autoMixWeights,
-          autoMixProviders: input.autoMixProviders,
-        })
-      );
+      scriptShouldCapAuto || (Boolean(narrativeAlignedWindows) && scriptStockIsPaced);
     const scriptForwardedBrollPacingWindow: { minSec: number; maxSec: number } | false =
-      scriptShouldForwardPacingWindow
+      scriptShouldForwardPacingWindow && !starterWindows
         ? {
             minSec: (narrativeAlignedWindows ? narrativeMinWindowMs : AUTO_BROLL_MIN_WINDOW_MS) / 1000,
             maxSec: narrativeAlignedWindows
@@ -4089,7 +4175,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           ? { brollDisabled: true, backgroundColors: resolvedBrandPalette }
           : {}),
         ...buildConfigPayload(
-        captions, stock.results ?? [], tts.voiceUrl || "__story_real_moments__", durMs, captions.map((c) => c.text),
+        captions, stockWithCards(stock.results ?? [], styleWindowOverrides, aligned.windows), tts.voiceUrl || "__story_real_moments__", durMs, captions.map((c) => c.text),
         kw.keywordsPerScene ?? 5, sceneClipCounts, kw.sceneDurations ?? [],
         aligned.windows.map((w) => ({ startMs: w.startMs, endMs: w.endMs })),
         // Task 5: when window mode is off (aligned.windows empty) and this is an AI-gen /
@@ -4181,7 +4267,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             ...(storyScaled.shotFaceZones.length > 0 ? { shotFaceZones: storyScaled.shotFaceZones } : {}),
           }
         : effectiveScriptConfiguredBgVideos || (look && scriptBaseBgVideos)
-          ? { bgVideos: directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look) }
+          ? { bgVideos: timeMotionWindows(
+              directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look),
+              capRes.words, captions) }
           : {}),
       ...(standaloneStoryOverlays.length > 0 ? { storyOverlays: standaloneStoryOverlays } : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),

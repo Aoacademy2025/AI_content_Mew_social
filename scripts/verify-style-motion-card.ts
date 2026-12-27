@@ -19,11 +19,23 @@ import {
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "../src/lib/motion-broll-catalog";
+import {
+  buildBrollWindows, buildFixedCountBrollWindows, buildPacedAutoBrollWindows, capAutoBrollWindows,
+  type BrollWindowCaption,
+} from "../src/lib/broll-windows";
+import { baseGraphemeCount } from "../src/lib/card-line-budget";
+import { clipDirection } from "../src/lib/motion-direction";
+import { motionCardTexts, phraseClock, spokenKey, spokenPhrases } from "../src/lib/motion-insert-copy";
+import { buildScriptedMotionWindows } from "../src/lib/motion-windows";
 import { ALL_SEEDED_STYLE_ITEMS } from "../src/lib/style-community-batch1-data";
 import {
   SCRIPT_FILLED_MOTION_CARD_TEMPLATES,
   placeStyleMotionCard,
+  planPresenterCard,
+  planStyleCard,
+  stockWithCards,
   styleMotionCardFromSnapshotJson,
+  styleMotionPlan,
   writePickedInsertsFromScript,
   type StyleMotionCard,
 } from "../src/lib/style-motion-card";
@@ -525,6 +537,129 @@ console.log("\n8. A card under the headline gives up its own header");
     "both the script render and the upload render tell their opening cards about the headline",
     (orchestrator.match(/yieldMotionHeadersToHeadline\(/g) ?? []).length >= 2,
   );
+}
+
+console.log("\n9. A card replaces footage only when it shows what is said");
+{
+  type Look = { strategy: string; featured: readonly string[]; palette: readonly string[]; person?: boolean };
+  const LOOKS = {
+    news: { strategy: "stock", featured: ["paper.headline-highlighter", "hyperframe.kinetic-stat"], palette: ["#111827", "#DC2626", "#E5E7EB"] },
+    list: { strategy: "stock", featured: ["cue.step-checklist", "doodle.three-cards-progression"], palette: ["#FFFFFF", "#7C3AED", "#FDE047"] },
+    food: { strategy: "stock", featured: ["paper.headline-highlighter", "chat.dm-conversation"], palette: ["#292524", "#EA580C", "#FEF3C7"] },
+    repair: { strategy: "stock", featured: ["cue.step-checklist", "bento.glass-metrics"], palette: ["#FFFFFF", "#111827", "#F59E0B"] },
+    money: { strategy: "auto_mix", featured: ["bento.glass-metrics", "doodle.chart-vs-reality"], palette: ["#0B132B", "#FACC15", "#F8FAFC"] },
+    review: { strategy: "stock", featured: ["bento.pricing-verdict", "doodle.price-slash-cta"], palette: ["#18181B", "#F43F5E", "#FEF08A"] },
+    versus: { strategy: "motion_heavy", featured: ["cue.before-after-split", "bento.pricing-verdict"], palette: ["#0F172A", "#10B981", "#FDE047"] },
+    talk: { strategy: "cutaway", featured: ["paper.quote-stamp", "bento.glass-metrics"], palette: ["#111827", "#F59E0B", "#F9FAFB"], person: true },
+  } satisfies Record<string, Look>;
+
+  const plan = (name: keyof typeof LOOKS, script: string, fixed = false) => {
+    const style: Look = LOOKS[name];
+    const base = JSON.parse(snapshotJson("clip-news-fast"));
+    const snapshot = JSON.stringify({ ...base, itemSlug: `clip-${name}-test`, recipe: {
+      ...base.recipe, brollStrategy: style.strategy, featuredMotionTemplateIds: style.featured, palette: style.palette,
+    } });
+    let endMs = 0;
+    const captions = spokenPhrases(script).map((text) => {
+      const startMs = endMs;
+      endMs += 250 + baseGraphemeCount(text) * 115;
+      return { text, startMs, endMs };
+    });
+    const { card, comparison } = styleMotionPlan({ snapshot, brollDisabled: false, automaticTimeline: true });
+    const cut = (part: BrollWindowCaption[], partEndMs: number, text: string) => style.strategy === "motion_heavy"
+      ? buildScriptedMotionWindows({ script: text, captions: part, audioEndMs: partEndMs, cadenceSec: 2.72 })
+      : capAutoBrollWindows(buildPacedAutoBrollWindows(part, 4, partEndMs), part, { enforcePacingWindow: true });
+    const clipLook = clipDirection({ styleSlug: `clip-${name}-test`, palette: style.palette, text: script, fontFamily: "Mitr" });
+    const shared = {
+      captions, clipLook, clock: phraseClock({ script, captions, audioEndMs: endMs }), headlineEndMs: 3_000, headlineOnTop: true,
+    };
+    const before = style.person
+      ? endMs < 10_000 ? buildFixedCountBrollWindows(captions, 1, endMs, 120) : buildBrollWindows(captions, 4, endMs)
+      : cut(captions, endMs, script);
+    const planned = style.person
+      ? planPresenterCard({ ...shared, card, windows: before })
+      : planStyleCard({ ...shared, card, comparison, windows: before, fixed, cut });
+    const windows = planned?.windows ?? before;
+    const placed = planned?.at && placeStyleMotionCard({
+      card: card ?? comparison, at: planned.at, windows, headlineEndMs: 3_000, clipLook,
+    });
+    return { before, windows, endMs, index: planned?.at?.index ?? -1, template: placed && Object.values(placed)[0]!.motionTemplate };
+  };
+
+  // Places, repairs, food, packing lists and advice: a page with those words says less than the picture.
+  const FOOTAGE: readonly (readonly [keyof typeof LOOKS, string])[] = [
+    ["food", "ตลาดน้อยวันเสาร์ เดินจากริมน้ำเข้าซอยเล็ก ผ่านศาลเจ้าเก่า แวะกินก๋วยเตี๋ยว จบที่ร้านกาแฟในบ้านไม้"],
+    ["repair", "ท่อน้ำรั่วใต้อ่าง ปิดวาล์วก่อนเลย คลายข้อต่อออก พันเทปใหม่ให้แน่น เปิดน้ำแล้วเช็กอีกที"],
+    ["food", "ข้าวขาหมูร้านนี้ต้มทั้งคืน หนังนุ่มละลายในปาก น้ำจิ้มรสจัด กินคู่ไข่ต้ม มาก่อนเที่ยงไม่งั้นหมด"],
+    ["list", "จัดกระเป๋าไปทะเล ใส่ครีมกันแดด หมวกปีกกว้าง ผ้าเช็ดตัวแห้งไว อย่าลืมถุงกันน้ำ"],
+    ["news", "ขนส่งเพิ่มรอบรถช่วงวันหยุด คนเริ่มเดินทางตั้งแต่เย็นนี้ เผื่อเวลาหน่อยนะ จองตั๋วผ่านแอป BUSGO ได้เลย"],
+    ["news", "วันนี้ฝนตกหนักทั่วกรุงเทพระวังน้ำท่วมขัง"],
+    ["review", "รองเท้าคู่นี้ใส่วิ่งมาสามเดือน พื้นยังนุ่มเหมือนเดิม ระบายอากาศดี ส่งฟรีทั่วไทย กดตะกร้าได้เลย"],
+    ["money", "ค่าไฟขึ้นทุกเดือน ไม่ต้องจ่ายเพิ่ม 500 บาทก็ได้ แค่ปิดแอร์ก่อนนอน ถอดปลั๊กที่ไม่ใช้ ลองทำเดือนนี้เลย"],
+    ["money", "ถ้าขายได้ 900 บาทต่อวันจะพอไหม ลองคิดต้นทุนก่อน ค่าเช่าเท่าไหร่ ค่าของเท่าไหร่ แล้วค่อยตัดสินใจ"],
+    ["versus", "พาวเวอร์แบงก์ตัวนี้ชาร์จไว ใส่กระเป๋ากางเกงได้ ไฟบอกแบตชัด สายอยู่ในตัว เหมาะกับสายเที่ยว"],
+    ["talk", "วันนี้มาคุยกับเจ้าของร้านหนังสือ ร้านเปิดมาสิบปีแล้ว ลูกค้าส่วนใหญ่เป็นเด็กแถวนี้ ตอนเย็นจะคนเยอะหน่อย เดี๋ยวพาไปดูหลังร้านกัน"],
+  ];
+  for (const [look, script] of FOOTAGE) {
+    const { template, windows: kept, before } = plan(look, script);
+    check(`${look}: "${script.slice(0, 28)}…" keeps its pictures and its cuts`,
+      !template && JSON.stringify(kept) === JSON.stringify(before), JSON.stringify(template));
+  }
+
+  // The sentence each layout was made for, in scripts nobody wrote the rule from.
+  const CARDS: readonly (readonly [keyof typeof LOOKS, MotionTemplateId, string, readonly string[]])[] = [
+    ["money", "bento.glass-metrics", "เงินเดือนออกแล้วหายไปไหน ลองแบ่งก่อนใช้ เก็บก่อนเลยเดือนละ 3,000 บาท ครบหนึ่งปีจะมี 36,000 บาท ที่เหลือค่อยใช้ให้สบายใจ เดือนหน้าลองเริ่มกันดู", ["3,000 บาท", "36,000 บาท"]],
+    ["money", "bento.glass-metrics", "เริ่มต้นง่าย ๆ หยอดกระปุกวันละ 50 บาท หนึ่งเดือนได้ 1,500 บาท ลองดูนะ", ["50 บาท", "1,500 บาท"]],
+    ["news", "hyperframe.kinetic-stat", "อัปเดตเช้านี้ น้ำท่วมถนนสายหลัก รถติดยาวกว่า 5 กิโลเมตร เจ้าหน้าที่เร่งสูบน้ำออก คาดว่าเปิดทางได้ช่วงบ่าย เลี่ยงไปใช้ทางด่วนก่อน", ["5 กิโลเมตร"]],
+    ["review", "bento.pricing-verdict", "รีวิวกระทะใบนี้หลังใช้มาสองเดือน ทอดไข่ไม่ติดเลย ราคาปกติ 590 บาท ตอนนี้เหลือ 390 บาท น้ำหนักเบาล้างง่าย ใครทำกับข้าวทุกวันลองดูได้", ["590 บาท", "390 บาท"]],
+    ["versus", "cue.before-after-split", "แก้วแบบฝาปิด เหมาะกับคนขับรถ ส่วนแบบหูจับ เหมาะกับโต๊ะทำงาน", ["แบบฝาปิด", "คนขับรถ", "แบบหูจับ", "โต๊ะทำงาน"]],
+    ["versus", "cue.before-after-split", "เลือกหูฟังตัวไหนดี รุ่นครอบหู เสียงเต็มใส่นานสบาย ส่วนรุ่นอินเอียร์ เบาพกง่ายใส่ออกกำลังกาย งบเท่ากันเลือกตามที่ใช้จริง", ["รุ่นครอบหู", "ใส่นานสบาย", "รุ่นอินเอียร์", "เบาพกง่าย"]],
+    ["talk", "paper.quote-stamp", "ทำงานเก่งแต่ไม่มีใครเห็น เรื่องนี้เจอกันบ่อยมาก หัวใจคือการเล่าให้คนอื่นเข้าใจ ไม่ใช่การทำให้มากขึ้น ลองสรุปงานสั้น ๆ ทุกวันศุกร์ ส่งให้หัวหน้าอ่านในหนึ่งนาที แล้วดูว่าเดือนหน้าเปลี่ยนไปไหม", ["หัวใจคือ", "ไม่ใช่การทำให้มากขึ้น"]],
+    ["talk", "paper.quote-stamp", "เปิดร้านกาแฟปีแรกเหนื่อยมาก อย่าเพิ่งขายทุกอย่าง เลือกของเดียวให้คนจำ แล้วค่อยเพิ่มเมนูใหม่ทีหลัง", ["อย่าเพิ่งขายทุกอย่าง"]],
+  ];
+  for (const [look, templateId, script, shown] of CARDS) {
+    const { template, windows: planned, before, endMs, index } = plan(look, script);
+    const window = planned[index];
+    const texts = template ? motionCardTexts(template) : [];
+    const name = `${look}: "${script.slice(0, 28)}…"`;
+    check(`${name} gets ${templateId} with what it says`,
+      template?.templateId === templateId && shown.every((words) => texts.join(" ").includes(words)), JSON.stringify(template?.props));
+    if (!window || !template) continue;
+    check(`${name}: the card holds every word of its window and no other`,
+      spokenKey(texts.join("")) === spokenKey(window.text) && script.includes(window.text), `${texts.join("|")} / ${window.text}`);
+    check(`${name}: the clip is still covered without a gap, a flash or an extra shot`,
+      planned[0]!.startMs === 0 && planned.at(-1)!.endMs === endMs
+        && planned.every((w, i) => i === 0 || w.startMs === planned[i - 1]!.endMs)
+        && planned.every((w) => w.endMs - w.startMs >= 1_500) && window.endMs - window.startMs >= 3_000
+        && planned.length <= Math.max(before.length, LOOKS[look] === LOOKS.talk ? 3 : 1),
+      JSON.stringify(planned.map((w) => [w.startMs, w.endMs])));
+    check(`${name}: the card wears the style's own colours and font`,
+      [template.brandCi?.backgroundColor, template.brandCi?.primaryColor, template.brandCi?.accentColor].join() === LOOKS[look].palette.join()
+        && template.brandCi?.fontFamily === "Mitr", JSON.stringify(template.brandCi));
+  }
+
+  const [, , savings] = CARDS[0]!;
+  const waiting = plan("money", savings, true);
+  check("pictures already ordered for these cuts keep them",
+    waiting.index === -1 && JSON.stringify(waiting.windows) === JSON.stringify(waiting.before));
+
+  const { windows: shots, index, template } = plan("money", savings);
+  const found = shots.map((_, i) => ({ videoUrl: `/clip-${i}.mp4`, provider: "pexels" }));
+  const overrides = { [String(index)]: { motionTemplate: template!, itemSlug: "clip-money-test", version: "1" } };
+  const filled = stockWithCards(found, overrides, shots) as { provider: string; videoUrl: string; duration: number }[];
+  check("the card itself fills its window, so pacing never cuts it, and other shots keep their place",
+    filled.length === found.length && filled[index]!.provider === "motion"
+      && filled[index]!.duration * 1_000 >= shots[index]!.endMs - shots[index]!.startMs
+      && filled.every((shot, i) => i === index || shot.videoUrl === `/clip-${i}.mp4`));
+  check("without a card the stock is untouched", JSON.stringify(stockWithCards(found, undefined, shots)) === JSON.stringify(found));
+
+  check("an amount and the time that follows it are two phrases",
+    JSON.stringify(spokenPhrases("เก็บวันละ 20 บาท สิบวันได้ 200 บาท")) === JSON.stringify(["เก็บวันละ 20 บาท", "สิบวันได้ 200 บาท"])
+      && spokenPhrases("แพ็กเกจ 99 บาท 1 เดือน").length === 1);
+
+  const orchestrator = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
+  check("behind the cards a styled clip uses the style's colours before the account's",
+    /const resolvedBrandPalette = brollDisabled\s*\? \(motionPalette\?\.length \? \[\.\.\.motionPalette\] : await resolveBrandPalette\(\)\)/u.test(orchestrator));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

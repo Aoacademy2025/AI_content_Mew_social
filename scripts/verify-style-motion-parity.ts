@@ -9,8 +9,11 @@ import {
   planMotionSceneForWindow, splitMeaningfulPhrases, type MotionTemplateId,
 } from "../src/lib/motion-broll-catalog";
 import { motionQuantities } from "../src/lib/thai-quantities";
-import { motionCopyWindows, placeStyleMotionCard, styleMotionPlan } from "../src/lib/style-motion-card";
-import { motionWindowCopy } from "../src/lib/picked-motion-insert";
+import {
+  motionCardTexts, motionInsertCopy, planInsertWindows, timeMotionCard, timeMotionWindows,
+} from "../src/lib/motion-insert-copy";
+import { motionCopyWindows, placeStyleMotionCard, styleMotionPlan, wholeClipStarter } from "../src/lib/style-motion-card";
+import { motionWindowCopy, pickedMotionInsert } from "../src/lib/picked-motion-insert";
 import { shotPlan } from "../src/lib/stock-shot-plan";
 
 const pick = (id: MotionTemplateId) => ({
@@ -165,4 +168,128 @@ test("scene direction keeps era and subject cues even without a motion card", ()
   assert.ok(stockSceneFit("AC unit", "", "ช่างแอร์", terms).score > stockSceneFit("cellar", "", "ช่างแอร์", terms).score);
   assert.deepEqual(shotPlan("clip-technician-3-tips-authority", ["บ้าน", "แผ่นกรอง", "ล้างแอร์", "ลมเย็น"]),
     ["place", "detail", "action", "outcome"]);
+});
+
+/** Speech at an even pace: what a transcript of `script` looks like. */
+function spoken(script: string, ms: number) {
+  const parts = script.split(/\s+/);
+  const total = parts.join("").length;
+  let at = 0;
+  const words = parts.map((text) => {
+    const startMs = Math.round(at);
+    at += ms * text.length / total;
+    return { word: text, text, startMs, endMs: Math.round(at) };
+  });
+  return { words, captions: words.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })) };
+}
+
+/** The cards a starter gets for a whole clip, the way the orchestrator plans them. */
+function wholeClip(id: MotionTemplateId, script: string, ms: number) {
+  const { words, captions } = spoken(script, ms);
+  const starter = { ...pick(id)[0], itemSlug: "a-picked-insert", version: "1", scope: "starter" as const };
+  const entry = wholeClipStarter({ 0: starter })!;
+  assert.ok(entry);
+  const windows = planInsertWindows({ templateId: id, script, captions, words, audioEndMs: ms })!;
+  const placed = placeStyleMotionCard({
+    card: null, headlineEndMs: 0, windows,
+    explicitOverrides: Object.fromEntries(windows.map((_, i) => [String(i), entry])),
+  })!;
+  const rows = windows.map((window, i) => ({
+    start: window.startMs / 1000, end: window.endMs / 1000, motionTemplate: placed[String(i)].motionTemplate,
+  }));
+  return { windows, words, captions, cards: timeMotionWindows(rows, words, captions)!.map(row => row.motionTemplate) };
+}
+
+test("a picked insert keeps a whole short script on one card, each phrase timed when it is said", () => {
+  const cases: [MotionTemplateId, string, string[]][] = [
+    ["cue.step-checklist", "วิธีชงกาแฟดริป ต้มน้ำ บดเมล็ด เทน้ำวน", ["วิธีชงกาแฟดริป", "ต้มน้ำ", "บดเมล็ด", "เทน้ำวน"]],
+    ["cue.step-checklist", "ล้างหน้า ทาครีม ทากันแดด", ["ล้างหน้า", "ทาครีม", "ทากันแดด"]],
+    ["hyperframe.kinetic-stat", "วันนี้ขายได้ 120 แก้ว มากกว่าเดือนก่อน", ["วันนี้ขายได้", "120 แก้ว", "มากกว่าเดือนก่อน"]],
+    ["bento.glass-metrics", "ลูกค้าพอใจ 4 จาก 5 คน", ["ลูกค้าพอใจ", "4 จาก 5 คน"]],
+    ["bento.pricing-verdict", "คอร์สนี้ ปกติ 2,500 บาท เหลือ 990 บาท", ["คอร์สนี้", "ปกติ 2,500 บาท", "เหลือ 990 บาท"]],
+    ["doodle.before-after-split", "เดิมตอบแชตเอง ตอนนี้ให้ AI ช่วย", ["เดิมตอบแชตเอง", "ตอนนี้ให้ AI ช่วย"]],
+    ["paper.evidence-dossier", "แมวหายจากบ้าน ขนบนรั้ว ชามว่าง ประตูแง้ม", ["แมวหายจากบ้าน", "ขนบนรั้ว", "ชามว่าง", "ประตูแง้ม"]],
+    ["paper.headline-highlighter", "iPhone 17 ลดราคา วันศุกร์นี้", ["iPhone 17", "ลดราคา", "วันศุกร์นี้"]],
+    ["chat.dm-conversation", "มีไซซ์ M ไหมคะ มีค่ะ รับสีไหนดีคะ", ["มีไซซ์ M ไหมคะ", "มีค่ะ", "รับสีไหนดีคะ"]],
+    ["chat.notification-stack", "ออเดอร์เข้า 12 รายการ แพ็กเสร็จ รถมารับแล้ว", ["ออเดอร์เข้า 12 รายการ", "แพ็กเสร็จ", "รถมารับแล้ว"]],
+    ["doodle.hook-character", "ทำไมร้านข้าง ๆ คนแน่นทุกวัน", ["ทำไมร้านข้าง ๆ คนแน่นทุกวัน"]],
+  ];
+  for (const [id, script, texts] of cases) {
+    const { cards, words } = wholeClip(id, script, 6_000);
+    assert.equal(cards.length, 1, script);
+    assert.deepEqual(motionCardTexts(cards[0]), texts, script);
+    const at = cards[0].props!.revealAtMs!;
+    assert.equal(at.length, texts.length, script);
+    assert.deepEqual(at, texts.map((_, i) => {
+      const said = texts.slice(0, i).join(" ").split(/\s+/).filter(Boolean).length;
+      return words[said].startMs;
+    }), script);
+    // Saved and read back, the times stay with the card.
+    assert.deepEqual(normalizeMotionTemplateConfig(JSON.parse(JSON.stringify(cards[0])))!.props!.revealAtMs, at);
+  }
+});
+
+test("a script too long for one card continues the same card instead of starting again", () => {
+  const scripts: [MotionTemplateId, string, number][] = [
+    ["cue.step-checklist", "ก่อนออกทริป เช็กพาสปอร์ต แพ็กเสื้อผ้า ชาร์จแบต จองรถไปสนามบิน โหลดแผนที่ แลกเงิน ปิดน้ำปิดไฟ ล็อกบ้าน", 20_000],
+    ["chat.notification-stack", "ออเดอร์ใหม่ 3 รายการ โอนแล้ว 1,250 บาท แพ็กของเสร็จ รถมารับแล้ว ลูกค้าได้รับของ รีวิว 5 ดาว", 12_000],
+    ["bento.glass-metrics", "ยอดขายโต 35% ลูกค้าใหม่ 200 คน กำไร 12,000 บาท", 8_000],
+  ];
+  for (const [id, script, ms] of scripts) {
+    const { cards, windows } = wholeClip(id, script, ms);
+    assert.ok(cards.length > 1, script);
+    assert.equal(windows[0].startMs, 0);
+    assert.equal(windows.at(-1)!.endMs, ms);
+    windows.slice(1).forEach((window, i) => assert.equal(window.startMs, windows[i].endMs));
+    assert.ok(cards.every(card => card.templateId === id && card.props!.revealAtMs));
+    assert.equal(new Set(cards.map(card => JSON.stringify(card.brandCi))).size, 1);
+    assert.equal(cards.map(motionCardTexts).flat().join(" "), script);
+  }
+  const { cards } = wholeClip(...scripts[0]);
+  assert.equal(cards[0].props!.title, "ก่อนออกทริป");
+  let steps = 0;
+  cards.forEach((card, i) => {
+    if (i) assert.equal(card.props!.title, undefined);
+    assert.equal(card.props!.stepOffset ?? 0, steps);
+    steps += card.props!.items!.length;
+  });
+  assert.equal(steps, 8);
+});
+
+test("the website and an MCP edit write and time one picked card the same way", () => {
+  for (const [id, script] of [
+    ["cue.step-checklist", "เตรียมไลฟ์สด จัดฉาก เช็กไมค์ กดเริ่ม"],
+    ["hyperframe.kinetic-stat", "เดือนที่แล้ว วิ่งไป 42 กม."],
+    ["bento.pricing-verdict", "จาก 1,290 บาท เหลือ 990 บาท"],
+    ["chat.dm-conversation", "สินค้าถึงแล้ว สวยมาก ขอบคุณค่ะ"],
+  ] as [MotionTemplateId, string][]) {
+    const { cards, words, captions } = wholeClip(id, script, 5_000);
+    const picked = pickedMotionInsert({
+      template: pick(id)[0].motionTemplate, index: 0, count: 1, captionText: script,
+      span: { startMs: 0, endMs: 5_000 }, speech: [words, captions],
+    })!;
+    assert.deepEqual(motionCardTexts(picked), motionCardTexts(cards[0]), script);
+    assert.deepEqual(picked.props!.revealAtMs, cards[0].props!.revealAtMs, script);
+  }
+});
+
+test("a card gets no spoken times when it does not say all that is heard, or the customer wrote it", () => {
+  const { words } = spoken("ล้างหน้า ทาครีม ทากันแดด แล้วออกจากบ้าน", 6_000);
+  const card = (props: Record<string, unknown>) => normalizeMotionTemplateConfig(
+    { templateId: "cue.step-checklist", props }, "cue.step-checklist")!;
+  const span = { startMs: 0, endMs: 6_000 };
+  const partial = timeMotionCard(card({ copySource: "script", items: ["ล้างหน้า", "ทาครีม"] }), span, words);
+  assert.equal(partial.props!.revealAtMs, undefined);
+  const typed = timeMotionCard(card({ items: ["ล้างหน้า", "ทาครีม", "ทากันแดด", "แล้วออกจากบ้าน"] }), span, words);
+  assert.equal(typed.props?.revealAtMs, undefined);
+  const whole = card({ copySource: "script", items: ["ล้างหน้า", "ทาครีม", "ทากันแดด", "แล้วออกจากบ้าน"] });
+  assert.equal(timeMotionCard(whole, span, words).props!.revealAtMs!.length, 4);
+  assert.equal(timeMotionCard(whole, span, null).props!.revealAtMs, undefined);
+});
+
+test("a denied, guessed or conditional amount is never put up as a result", () => {
+  for (const text of ["ไม่ลดราคาจาก 200 บาท เหลือ 100 บาท", "ถ้าขายได้ 100 ชิ้น จะแจกของ", "ยอดขายอาจเพิ่ม 35%", "เป้าหมาย 50 คน"]) {
+    assert.equal(motionInsertCopy("hyperframe.kinetic-stat", text)?.badgeText, undefined, text);
+  }
+  assert.equal(motionInsertCopy("bento.pricing-verdict", "ไม่ลดราคาจาก 200 บาท เหลือ 100 บาท"), null);
 });
