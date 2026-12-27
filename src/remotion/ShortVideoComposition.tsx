@@ -858,7 +858,8 @@ export function ShortVideoComposition({
   const accentColor = subtitleAccentColor ?? "#FFE500";
   const headlineHook = requestedTitle && faceSafePlacement
     ? positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos,
-      keywordPopups.map(p => ({ text: p.text, startMs: p.start / fps * 1000, endMs: p.end / fps * 1000 })))
+      keywordPopups.map(p => ({ text: p.text, startMs: p.start / fps * 1000, endMs: p.end / fps * 1000 })),
+      keywordPopups.flatMap(p => p.words ?? []).map(w => ({ startMs: w.startFrame / fps * 1000, endMs: w.endFrame / fps * 1000 })))
     : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
 

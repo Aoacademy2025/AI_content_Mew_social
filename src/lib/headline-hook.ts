@@ -450,7 +450,9 @@ export function normalizeHeadlineHook(
       MAX_HEADLINE_HOOK_OFFSET_PERCENT,
     );
     const rawCenterPercent = anchor === "bottom" ? 100 - clampedRequested : clampedRequested;
-    topPercent = clampHeadlineHookCenterPercent(rawCenterPercent, anchor, subtitleVerticalPos);
+    // A title placed by `positionOpeningTitle` has no caption under it while it is there.
+    const isPlaced = typeof input.leadText === "string" && input.placedTop === Math.round(rawCenterPercent);
+    topPercent = clampHeadlineHookCenterPercent(rawCenterPercent, anchor, isPlaced ? 100 : subtitleVerticalPos);
     offsetPercent = Math.round(anchor === "bottom" ? 100 - topPercent : topPercent);
   }
 
