@@ -31,7 +31,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
-import { titleForPreview } from "@/lib/title-placement";
+import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
@@ -512,7 +512,7 @@ export function seedPendingEditDraft(input: {
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
     : undefined;
-  const headlineHook = projectDraft.headlineHook !== undefined
+  const requestedHook = projectDraft.headlineHook !== undefined
     ? projectHeadlineHook && fillHeadlineFromScript(
         projectHeadlineHook,
         fullText?.trim() || captions.map((caption) => caption.text).join(" ").trim(),
@@ -525,6 +525,9 @@ export function seedPendingEditDraft(input: {
         subtitleConfig.verticalPos,
         fullText?.trim() || captions.map(c => c.text).join(" "),
       );
+  // The agent reads and edits the words the picture shows.
+  const { bgVideos, faceSafePlacement } = (preview.config ?? {}) as { bgVideos?: OpeningScene[]; faceSafePlacement?: boolean };
+  const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos) : requestedHook;
   const logoOverlay = normalizeLogoOverlayConfig(projectDraft.logoOverlay);
   const backgroundMusic = normalizeBackgroundMusicEdit(projectDraft.backgroundMusic);
   return {

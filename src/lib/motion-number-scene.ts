@@ -106,7 +106,13 @@ function side(text: string): PriceSide | undefined {
   return label.length > 28 || note.length > 20 ? undefined : { label, value: found[0].trim(), note, parts };
 }
 
-const opening = (text: string) => text.trim().replace(/^(?:ส่วน|แต่|และ|กับ|หรือ)\s*(?=\S{3})/u, "");
+const opening = (text: string) => text.trim().replace(/^(?:ส่วน|แต่|และ|กับ|หรือ|(?:ใน)?ขณะที่|เทียบกับ|vs\.?(?=\s))\s*(?=\S{3})/iu, "");
+/** "iPhone 16" and "MacBook Air M4" are one name. "Netflix 4 จอ" is a name and an amount. */
+function latinName(words: readonly string[]): number {
+  let end = 0;
+  while (end < words.length - 1 && (end ? /^[A-Za-z0-9][A-Za-z0-9.+-]*$/u : /^[A-Za-z][A-Za-z0-9.+-]*$/u).test(words[end])) end += 1;
+  return end > 1 && /^[0-9.]+$/u.test(words[end - 1]) && (COUNTED.test(words[end]) || SECONDS[words[end]] || words[end].length < 4) ? end - 1 : end;
+}
 
 function versusSide(text: string, reason?: string): VersusSide {
   const copy = opening(text);
@@ -114,7 +120,7 @@ function versusSide(text: string, reason?: string): VersusSide {
   const amount = side(text);
   if (amount?.label && !amount.note) return { name: opening(amount.label), reason: amount.value, text };
   const words = copy.split(/\s+/u);
-  const head = words.length > 2 && words[0].length < 5 ? 2 : 1;
+  const head = latinName(words) || (words.length > 2 && words[0].length < 5 ? 2 : 1);
   return { name: words.slice(0, head).join(" "), reason: words.slice(head).join(" "), text };
 }
 

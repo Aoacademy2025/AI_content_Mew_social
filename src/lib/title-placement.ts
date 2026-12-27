@@ -10,8 +10,11 @@ import {
   parseMotionTemplateIdFromUri,
 } from "./motion-broll-catalog";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
+import { readNumberScene } from "./motion-number-scene";
+import { pairQuestion } from "./opening-title";
 import { shownPieces, textKey, TITLE_TAIL_MS } from "./shown-text";
 import { titleLineEm } from "./title-width";
+import { pictureStandsAlone } from "../remotion/number-scene-picture";
 
 /** The cuts under the title, as the preview knows them. */
 export type OpeningScene = OverlayShot & { src?: unknown; motionTemplate?: unknown; motionBackdrop?: unknown };
@@ -58,6 +61,9 @@ const ONE_LINE_LIFT = 3;
 const isOneLine = (hook: HeadlineHookConfig) => hook.leadText === ""
   && titleLineEm(hook.headline, resolvedTitleFont(hook)) < 8.6;
 const READ_MS_PER_LETTER = 70;
+const readMs = (headline: string) => Math.max(1_800, baseGraphemeCount(headline) * READ_MS_PER_LETTER);
+/** The question over a comparison is gone this long before the first answer, so the card can grow. */
+const BEFORE_ANSWER_MS = 250;
 /** Up to here a title waits for its last words. Past it, only when they are nearly over. */
 const LONG_TITLE_MS = 5_500;
 /** A cut this close to the last word takes the title with it. */
@@ -139,8 +145,7 @@ function openingTitleEnd(
   if (said === undefined) {
     // Its words are not in the captions. It leaves with the shot it opened on once it can be read,
     // sooner for a card with its own message. On a card of its own it stays until that card ends.
-    const readMs = Math.max(1_800, baseGraphemeCount(headline) * READ_MS_PER_LETTER);
-    const cut = cuts.find((scene) => startOf(scene) >= (isCard(scene) ? 1_800 : readMs) && startOf(scene) < fixedMs)
+    const cut = cuts.find((scene) => startOf(scene) >= (isCard(scene) ? 1_800 : readMs(headline)) && startOf(scene) < fixedMs)
       ?? (card && cuts[0] && startOf(cuts[0]) >= fixedMs ? cuts[0] : undefined);
     return cut && startOf(cut) <= 5_000 ? startOf(cut) : undefined;
   }
@@ -163,6 +168,33 @@ function openingTitleEnd(
     : at <= next && at - end <= NEAR_CUT_MS)) ?? end;
 }
 
+/** The two sides of a comparison written from the script, when the clip opens on that card. */
+function openingPair(scenes: readonly OpeningScene[]) {
+  const scene = scenes.find((item) => startOf(item) < 100);
+  if (!scene || !isCard(scene) || scene.motionBackdrop) return undefined;
+  const card = normalizeMotionTemplateConfig(scene.motionTemplate, parseMotionTemplateIdFromUri(scene.src) ?? undefined);
+  const { statementAtMs, revealAtMs } = card?.props ?? {};
+  const sides = card?.props && statementAtMs && revealAtMs?.length === 2 ? readNumberScene(card.templateId, card.props) : undefined;
+  if (sides?.kind !== "versus" || sides.title) return undefined;
+  const question = pairQuestion(sides.left, sides.right);
+  if (!question) return undefined;
+  const inTurn = revealAtMs![0] <= revealAtMs![1] ? [sides.left, sides.right] : [sides.right, sides.left];
+  // A card that is all picture waits for the title. Any other one keeps its words below it.
+  const until = pictureStandsAlone(sides) ? Math.min(...statementAtMs!) - BEFORE_ANSWER_MS : Math.max(...revealAtMs!);
+  return { ...question, said: textKey(inTurn.map((side) => side.text).join(" ")).key, untilMs: startOf(scene) + until };
+}
+
+/**
+ * A title that only repeats the start of a comparison asks about both sides instead. Words
+ * that someone wrote stay, and so does a title over any other picture.
+ */
+export function titleOfPair(hook: HeadlineHookConfig, scenes: readonly OpeningScene[] | undefined): HeadlineHookConfig {
+  if (hook.leadText === undefined || hook.typed || hook.subheadline || !Array.isArray(scenes)) return hook;
+  const pair = openingPair(scenes.filter((scene) => scene && scene.brollEnabled !== false));
+  const { key } = textKey(hook.headline);
+  return pair && key && pair.said.startsWith(key) ? { ...hook, headline: pair.text, leadText: pair.lead } : hook;
+}
+
 /**
  * Pick one stable band for the entire opening, including cuts. Never track
  * faces frame by frame or relocate an author's custom placement.
@@ -182,7 +214,7 @@ export function positionOpeningTitle(
 ): HeadlineHookConfig {
   if (!requested.enabled) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
-  const hook = Array.isArray(scenes) ? unplacedTitle(requested) : requested;
+  const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes) : requested;
   const generated = hook.leadText !== undefined;
   const untouched = !hook.artDirection && !hook.anchor
     && hook.offsetPercent === undefined && hook.topPercent === DEFAULT_HEADLINE_HOOK_TOP_PERCENT;
@@ -196,8 +228,10 @@ export function positionOpeningTitle(
     const first = visible.find((scene) => startOf(scene) < 100);
     const card = first && isCard(first) ? first : undefined;
     // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
-    const end = hook.durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS
-      ? openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words) : undefined;
+    const pair = openingPair(visible);
+    const end = hook.durationMs !== SMART_DEFAULT_HEADLINE_DURATION_MS ? undefined
+      : pair?.text === hook.headline ? Math.max(readMs(hook.headline), Math.min(pair.untilMs, MAX_OPENING_TITLE_MS))
+      : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words);
     const paperInk = card && paperInkOf(card);
     placed = { ...hook };
     delete placed.paperInk;

@@ -7,6 +7,7 @@ import {
 } from "@/lib/motion-broll-catalog";
 import { stripNonMetricDatesAndClockTimes } from "./motion-narrative";
 import { baseGraphemeCount } from "./card-line-budget";
+import { readNumberScene } from "./motion-number-scene";
 import { motionQuantities } from "./thai-quantities";
 
 /**
@@ -118,7 +119,7 @@ function continues(prev: string, row: string): boolean {
   if (ENDS_IN_AMOUNT.test(prev) && STARTS_PERIOD.test(row)) return false;
   if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
   if (/^(?:แต่|ส่วน|เพราะ|ถ้า|หาก|คือ|เช่น|แล้วก็|ก็|พอ|โดย)$/u.test(prev)) return true;
-  if (/(?:คือ|เช่น|ว่า|ได้แก่|กับ|และ|หรือ|เป็น)$/u.test(prev)) return true;
+  if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|เป็น)$/u.test(prev)) return true;
   // The condition and what follows from it are one statement.
   if (/^(?:ถ้า|หาก|แม้|เพราะ)/u.test(prev) && !/\s/u.test(prev)) return true;
   if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
@@ -174,7 +175,7 @@ function gather(rows: readonly string[], limit: number): string[] {
 
 const BEFORE = /(?:เมื่อก่อน|แต่ก่อน|ก่อน(?:หน้านี้|ปรับ|แก้|ใช้|ทำ|ซ่อม|เริ่ม)|แบบเดิม|ของเดิม|เดิม(?:ที)?|ราคา(?:เดิม|เต็ม|ปกติ)|จาก(?:ราคา)?(?=\s*[0-9๐-๙]))/u;
 const AFTER = /(?:ตอนนี้|เดี๋ยวนี้|ทุกวันนี้|ปัจจุบัน|หลัง(?:จาก|ปรับ|แก้|ใช้|ทำ|ซ่อม|เริ่ม)|แบบใหม่|ของใหม่|(?:ลด|เพิ่ม|ขึ้น|กลาย)?(?:ลง|ขึ้น)?(?:เหลือ|เป็น)|วันนี้(?=.*[0-9๐-๙]))/u;
-const OTHER_SIDE = /^(?:ส่วน|แต่|แทนที่จะ|เทียบกับ|กับ|อีก(?:แบบ|ตัว|รุ่น|ฝั่ง|อัน)|vs\.?)/iu;
+const OTHER_SIDE = /^(?:ส่วน|แต่|แทนที่จะ|เทียบกับ|(?:ใน)?ขณะที่|กับ|อีก(?:แบบ|ตัว|รุ่น|ฝั่ง|อัน)|vs\.?)/iu;
 /** What two compared things are called: "แบบพับ" and "แบบสูง", "รุ่นเล็ก" and "รุ่นใหญ่". */
 const SORT = /แบบ|รุ่น|ตัว|สี|ไซซ์|ขนาด|แบรนด์|ยี่ห้อ|เครื่อง|แพ็กเกจ|ฝั่ง|ร้าน|คอร์ส|สูตร|กลุ่ม|สาย/u;
 
@@ -351,12 +352,8 @@ function heardAt(texts: readonly string[], speech: Speech, aroundMs: number) {
   }
   if (from < 0) return null;
   let cursor = from;
-  const times = keys.map(key => {
-    const time = speech.start[cursor];
-    cursor += key.length;
-    return time;
-  });
-  return { from, to: cursor, times };
+  const places = keys.map(key => (cursor += key.length) - key.length);
+  return { from, to: cursor, places, times: places.map(place => speech.start[place]) };
 }
 
 /** Counting what comes next is not a result: "3 วิธี" opens a list. */
@@ -505,6 +502,7 @@ export function timeMotionCard(
   const props = { ...config.props };
   const plain = { ...config, props } as MotionTemplateConfig;
   delete props.revealAtMs;
+  delete props.statementAtMs;
   delete plain.revealAtMs;
   if (props.copySource !== "script") return plain;
   const texts = motionCardTexts(plain);
@@ -515,15 +513,24 @@ export function timeMotionCard(
     // The side called "before" can be the one said last.
     if (!heard && texts.length === 2 && props.leftText && props.rightText) {
       const swapped = heardAt([texts[1], texts[0]], speech, span.startMs);
-      heard = swapped && { ...swapped, times: [swapped.times[1], swapped.times[0]] };
+      heard = swapped && { ...swapped, places: [...swapped.places].reverse(), times: [...swapped.times].reverse() };
     }
     if (!heard) continue;
     const { from, to, times } = heard;
     const leftOut = speech.key.length > 0 && speech.start.some((start, i) => (i < from || i >= to)
       && start >= span.startMs + EDGE_MS && speech.end[i] <= span.endMs - EDGE_MS);
     if (leftOut || times.some(time => time > span.endMs) || speech.end[to - 1] <= span.startMs + EDGE_MS) continue;
-    const revealAtMs = times.map(time => Math.max(0, Math.round(time - span.startMs)));
-    return { ...plain, revealAtMs, props: { ...props, revealAtMs } };
+    const onCard = (time: number) => Math.max(0, Math.round(time - span.startMs));
+    const revealAtMs = times.map(onCard);
+    const scene = readNumberScene(plain.templateId, props);
+    const said = scene?.kind === "versus" && props.leftText && props.rightText
+      ? [scene.left, scene.right].map(({ text, reason }, i) => {
+        const [whole, statement] = [spokenKey(text), spokenKey(reason)];
+        return statement && whole.endsWith(statement)
+          ? speech.start[heard.places[i + texts.length - 2] + whole.length - statement.length] : NaN;
+      }) : [];
+    const statementAtMs = said.length && said.every(Number.isFinite) ? said.map(onCard) : undefined;
+    return { ...plain, revealAtMs, props: { ...props, revealAtMs, ...(statementAtMs ? { statementAtMs } : {}) } };
   }
   return plain;
 }

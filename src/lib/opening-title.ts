@@ -321,3 +321,41 @@ export function openingTitle(source: string): OpeningTitle {
   if (first.units <= 13 && second.units <= (ENDS_IN_AMOUNT.test(second.text) ? MAX_WHOLE_KEY : 15) && !heading && !MOVES_ON.test(second.text)) return pair(second.text);
   return alone(first);
 }
+
+/** One side of a comparison: "แบบปรับสูง" + "เหมาะกับโต๊ะทำงาน", with the whole line it comes from. */
+export type ComparedSide = { name: string; reason: string; text: string };
+
+/** Kinds of things people choose between, and words that weigh one against the other. */
+const KIND = /แบบ|รุ่น|สี|ไซ[ซส]์|ขนาด|ทรง|เนื้อ|แบรนด์|ยี่ห้อ|เกรด|สูตร|โหมด|แพ็[กค]|คอร์ส|แพลน|ร้าน|เครื่อง|ห้อง|ตัว(?=เล็ก|ใหญ่|ถูก|แพง|บาง|หนา)/gu;
+const WEIGHED = ["เหมาะ", "กว่า", "เด่น", "เน้น", "ถนัด"];
+/** The same thing at two moments, a cause with its result, a condition, or one thing already pointed at. */
+const NO_CHOICE = /ก่อน|หลัง|เดิม|เก่า|ใหม่|เคย|อดีต|ปัจจุบัน|เดี๋ยว|วันนี้|ตอนนี้|ตอนแรก|ที่แล้ว|ทำให้|เพราะ|นี้|นั้น|เรา(?!ะ)|ไหน|ไหม|อะไร|ใคร|[?？]|^(?:ถ้า|หาก|เมื่อ|พอ|จึง|เลย|แล้ว|ดังนั้น|สุดท้าย|ผล|ไม่|อย่า(?!ง)|ห้าม|ต้อง|ควร|จะ|อยาก|อีก|ทั้ง|ทุก|บาง|คือ|เป็น|มี|ยัง|ก็)|\b(?:before|after|old|new|then|now)\b/iu;
+/** "ส่วนลด" and "ส่วนใหญ่" do not open the other side. */
+const NO_OTHER_SIDE = /^ส่วน(?:ใหญ่|มาก|น้อย|ลด|ผสม|ประกอบ|เกิน|บุคคล|กลาง|แบ่ง|รวม|ตัว(?!เล็ก|ใหญ่|ถูก|แพง|บาง|หนา))/u;
+/** "ร้านแรก ขาย 120 บาท" and "แพ็กเล็ก เดือนละ 99 บาท" are about the shop and the pack. */
+const PRICED = /\s*(?:(?:ขาย|ราคา|เริ่มต้น|เริ่ม|เพียง|แค่|อยู่|ค่าตัว)(?:ที่)?|(?:วัน|คืน|เดือน|ปี|ชั่วโมง|ชิ้น|คน|ครั้ง)ละ)$/u;
+
+/**
+ * The title over a comparison: both sides as a question, "ขาตั้งแบบพับได้" over "หรือแบบปรับสูง?",
+ * so it does not give one of the answers away. Null when "or" would not be true of the two, or when
+ * a name is too long for its line.
+ */
+export function pairQuestion(left: ComparedSide, right: ComparedSide): Required<OpeningTitle> | null {
+  if (!left.reason || !right.reason || NO_OTHER_SIDE.test(right.text) || !/[\u0E00-\u0E7F]/u.test(left.text + right.text)) return null;
+  const [first, second] = [left, right].map(({ name, reason }) => {
+    let named = name.trim();
+    if (/^[0-9๐-๙]/u.test(reason)) while (PRICED.test(named)) named = named.replace(PRICED, "");
+    return named;
+  });
+  const kinds = first.match(KIND) ?? [];
+  if (!kinds.some((kind) => second.includes(kind))
+    && !WEIGHED.some((word) => left.reason.includes(word) && right.reason.includes(word))) return null;
+  // "แก้ว 1" + "ลิตร เหมาะกับบ้าน" and "แก้ว" + "500 มล. เหมาะกับบ้าน": the size was cut off the name.
+  if ([left, right].some(({ name, reason }) => (/(?<![A-Za-z]\s*)[0-9๐-๙]$/u.test(name) || /^[0-9๐-๙]/u.test(reason)) && /\s\D{4}/u.test(reason))) return null;
+  const [a, b] = [first, second].map((name) => name.replace(/\s/gu, "").toLowerCase());
+  if (units(first) < 2 || units(second) < 2 || a.includes(b) || b.includes(a)) return null;
+  // A name in several parts is only sure to be a name when the parts are a model or a size.
+  if ([first, second].some((name) => NO_CHOICE.test(name) || !/^\S+(?:\s+[A-Za-z0-9๐-๙][^\s]*)*$|^\S{1,4}\s+\S+$/u.test(name))) return null;
+  const key = `หรือ${/^[A-Za-z0-9๐-๙]/u.test(second) ? " " : ""}${second}?`;
+  return units(first) > MAX_LEAD || units(key) > MAX_KEY ? null : { text: `${first} ${key}`, lead: first };
+}
