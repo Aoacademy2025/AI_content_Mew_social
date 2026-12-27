@@ -32,7 +32,7 @@ import {
 } from "../src/lib/broll-windows";
 import { baseGraphemeCount } from "../src/lib/card-line-budget";
 import { clipDirection } from "../src/lib/motion-direction";
-import { motionCardTexts, phraseClock, retimeMotionWindows, spokenKey, spokenPhrases, timeMotionWindows } from "../src/lib/motion-insert-copy";
+import { motionCardTexts, phraseClock, retimeMotionWindows, spokenKey, spokenPhrases, timeMotionCard, timeMotionWindows } from "../src/lib/motion-insert-copy";
 import { buildScriptedMotionWindows } from "../src/lib/motion-windows";
 import { ALL_SEEDED_STYLE_ITEMS } from "../src/lib/style-community-batch1-data";
 import {
@@ -1042,8 +1042,34 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
   for (const script of [
     "สามารถจองคิวนี้ได้เลย เลือกวันที่ว่าง แจ้งชื่อเล่น รอข้อความยืนยัน มาก่อนเวลานัด",
     "ร้านนี้เปิดมา 3 ปี กาแฟหอมมาก ขนมอบใหม่ทุกวัน ที่นั่งเยอะ จอดรถสะดวก",
-    SCRIPTS[3], SCRIPTS[4],
+    SCRIPTS[3], SCRIPTS[4], "ผสมปูนฉาบเอง ปูน 1 ส่วน ทราย 2 ส่วน น้ำครึ่งส่วน คนให้เข้ากัน",
   ]) check(`no list was announced, so no number: "${script.slice(0, 24)}…"`, !/(?:: |\| )\d/u.test(marksOf(script)), marksOf(script));
+  for (const [script, want] of [
+    ["เคล็ดลับ 3 ข้อ: ตื่นเช้า ออกกำลัง อ่านหนังสือ แล้ววันของคุณจะดีขึ้น", "1 ตื่นเช้า | 2 ออกกำลัง | 3 อ่านหนังสือ"],
+    ["ผิวแห้งทั้งปี ลอง 3 วิธีนี้ ดื่มน้ำบ่อย ทาครีมหลังอาบน้ำ เพราะผิวยังหมาด นอนก่อนเที่ยงคืน", "3 นอนก่อนเที่ยงคืน"],
+    ["ซื้อมือถือใหม่ ดู 3 จุด กล้อง AI สวย แบตอึด จอลื่น", "1 กล้อง AI สวย | 2 แบตอึด | 3 จอลื่น"],
+  ] as const) check(`the points of the list are told apart: ${want}`, marksOf(script).includes(want), marksOf(script));
+  const unsure = marksOf("ก่อนซื้อครีมกันแดด ดู 3 จุด ค่า SPF เนื้อครีม วันหมดอายุ แล้วลองทาที่แขนก่อน");
+  check("a list whose points can be read in two ways has no numbers", !/(?:: |\| )\d/u.test(unsure), unsure);
+  const LISTS = [
+    "ร้านเงียบเพราะสองเรื่องนี้ ตอบแชตช้า แพ็กของไม่ดี แก้สองข้อนี้ ยอดกลับมา ลูกค้าบอกต่อ",
+    "3 ข้อห้ามก่อนนอน เล่นมือถือ กินมื้อดึก ดื่มกาแฟ เลิก 3 ข้อนี้ ตื่นมาสดชื่น หน้าใส อารมณ์ดี",
+    "ก่อนออกทริปเช็ก 3 อย่างนี้ เช็กลมยาง เช็กน้ำมัน เช็กไฟหน้า แล้วพก 3 อย่างนี้ พกน้ำ พกยา พกไฟฉาย",
+  ].map((script) => ["bookend", "bookend-both"].flatMap((mode) => [.7, 1, 1.6, 2.4].flatMap((pace) => [2, 3, 5, 7].flatMap((intro) => drawn(script, mode, intro, 2, undefined, pace)))));
+  check("points named again are not counted as new ones", LISTS.slice(0, 2).flat().every((card) => !/\d (?:ยอดกลับมา|ลูกค้าบอกต่อ|ตื่นมาสดชื่น|หน้าใส|อารมณ์ดี)/u.test(card)),
+    LISTS.slice(0, 2).flat().find((card) => /\d (?:ยอดกลับมา|ลูกค้าบอกต่อ|ตื่นมาสดชื่น|หน้าใส|อารมณ์ดี)/u.test(card)));
+  check("a second list of its own keeps its numbers", LISTS[2].some((card) => card.includes("1 พกน้ำ | 2 พกยา | 3 พกไฟฉาย")), LISTS[2].join(" / "));
+  const announcedRow = /: [^|]*(?:สองเรื่องนี้|สองข้อนี้|3 ข้อห้าม|3 ข้อนี้|3 อย่างนี้)[^|]* \||\| [^|]*(?:สองเรื่องนี้|สองข้อนี้|3 ข้อห้าม|3 ข้อนี้|3 อย่างนี้)/u;
+  check("what announces a list is never one of the rows", LISTS.flat().every((card) => !announcedRow.test(card)), LISTS.flat().find((card) => announcedRow.test(card)));
+  {
+    const { captions } = timed(["ร้านเงียบเพราะสองเรื่อง", "ตอบแชตช้า", "แพ็กของไม่ดี", "แก้ให้ครบ", "ยอดจะกลับมา"]);
+    const list = (from: number) => timeMotionCard({
+      templateId: "bento.feature-matrix", themeId: "bento-grid-tech", brandCi: { study: "expert", direction: "neutral" },
+      props: { items: ["ตอบแชตช้า", "แพ็กของไม่ดี"], listStyle: "lines", captionBelow: true, copySource: "script" },
+    } as never, { startMs: captions[from].startMs, endMs: captions[4].endMs }, captions).props?.revealAtMs;
+    check("rows that were all said before the card comes stand there from its start", list(3)?.join("|") === "0|0", JSON.stringify(list(3)));
+    check("rows that are still to be said come with the voice", list(1)?.[0] === 0 && list(1)![1] > 500, JSON.stringify(list(1)));
+  }
   check("every step of a lesson has its own picture",
     new Set(teaching.copy[1]!.items!.map((step) => stepPicture(step))).size === teaching.copy[1]!.items!.length
       && teaching.copy[1]!.items!.every(stepPicture));

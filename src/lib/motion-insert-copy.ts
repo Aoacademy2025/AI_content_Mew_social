@@ -116,6 +116,10 @@ export function spokenPhrases(text: string): string[] {
 function continues(prev: string, row: string): boolean {
   if (/[.!?…。]$/u.test(prev) || /[,;]$/u.test(prev)) return false;
   if (/^[0-9๐-๙]+[.)](?![0-9๐-๙])/u.test(row)) return false;
+  // "5 tips for better sleep: no coffee": the first point stands by itself.
+  if (/[:：]$/u.test(prev) && announcedList(prev)) return false;
+  // "ปูน 1 ส่วน ทราย 2 ส่วน": a share, not "as for".
+  if (row === "ส่วน" && /(?<![0-9๐-๙.,])[0-9๐-๙]{1,2}$/u.test(prev)) return true;
   if (ENDS_IN_AMOUNT.test(prev) && STARTS_PERIOD.test(row)) return false;
   if (/^ๆ/u.test(row)) return true;
   if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
@@ -566,7 +570,9 @@ export function timeMotionCard(
     const { from, to, times } = heard;
     const leftOut = !props.captionBelow && speech.key.length > 0 && speech.start.some((start, i) => (i < from || i >= to)
       && start >= span.startMs + EDGE_MS && speech.end[i] <= span.endMs - EDGE_MS);
-    if (leftOut || times.some(time => time > span.endMs) || speech.end[to - 1] <= span.startMs + EDGE_MS) continue;
+    // A card with a caption of its own may repeat a list that is already over: all of it stands there at once.
+    const over = !props.captionBelow && speech.end[to - 1] <= span.startMs + EDGE_MS;
+    if (leftOut || over || times.some(time => time > span.endMs)) continue;
     const onCard = (time: number) => Math.max(0, Math.round(time - span.startMs));
     const revealAtMs = times.map(onCard);
     const scene = readNumberScene(plain.templateId, props);

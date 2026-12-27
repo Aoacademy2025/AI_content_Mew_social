@@ -2,9 +2,10 @@ import { baseGraphemeCount } from "./card-line-budget";
 import { MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS } from "./headline-hook";
 import type { MotionSceneProps } from "./motion-broll-catalog";
 import {
-  CALL_TO_ACTION, isStep, listsActions, namesTopic, opensWithHeading, phrasesInTitle, type InsertWindow, type PhraseClock,
+  announcedList, CALL_TO_ACTION, isStep, listsActions, namesTopic, opensWithHeading, phrasesInTitle, speechOf, spokenKey,
+  type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
-import { CLOSES_LIST, spokenLists, SUPPORTS, type SpokenList } from "./spoken-list";
+import { CLOSES_LIST, openListPhrases, spokenLists, SUPPORTS, type SpokenList } from "./spoken-list";
 
 /** The two looks that draw their own heading and picture: the shop mascot and the glass expert. */
 export type StudyLook = "shop" | "expert";
@@ -99,13 +100,36 @@ function windowOf(captions: readonly Caption[], startMs: number, endMs: number, 
   return { startMs, endMs, text, captionStartIdx: inside[0] ?? near, captionEndIdx: inside.at(-1) ?? near };
 }
 
+/** The clock with the points of a list apart that were written as one phrase. */
+function withOpenLists(clock: PhraseClock, captions: readonly Caption[]): PhraseClock {
+  const phrases = openListPhrases(clock.phrases);
+  if (phrases.length === clock.phrases.length) return clock;
+  const speech = speechOf(captions), at: number[] = [];
+  let i = -1, letters = 0, left = 0;
+  for (const phrase of phrases) {
+    const size = spokenKey(phrase).length;
+    if (left <= 0) {
+      left = spokenKey(clock.phrases[++i]).length;
+      at.push(clock.at[i]);
+    } else {
+      const whole = spokenKey(clock.phrases[i]).length;
+      const heard = speech.start[letters] ?? clock.at[i] + (clock.at[i + 1] - clock.at[i]) * (1 - left / whole);
+      at.push(Math.min(clock.at[i + 1], Math.max(clock.at[i], Math.round(heard))));
+    }
+    letters += size;
+    left -= size;
+  }
+  return { phrases: [...phrases], at: [...at, clock.at[clock.at.length - 1]] };
+}
+
 function cutCards(
   input: { study: StudyLook; title?: string; captions: readonly Caption[]; numbers?: boolean },
-  clock: PhraseClock | null,
+  spoken: PhraseClock | null,
   /** The part of the clip between the presenter's turns. */
   free: { startMs: number; endMs: number } | null,
 ): StudyPlan | null {
-  if (!clock || !free && clock.phrases.length < 2) return null;
+  if (!spoken || !free && spoken.phrases.length < 2) return null;
+  const clock = input.study === "expert" ? withOpenLists(spoken, input.captions) : spoken;
   const { phrases, at } = clock;
   if (phrases.some((phrase) => !phrase || phrase.length > MAX_ROW)) return null;
   const count = phrases.length;
@@ -119,13 +143,17 @@ function cutCards(
   const { from, to } = phrasesBetween(clock, said, free);
   // Steps the presenter has said already are shown as done where they fit. Without them the
   // points of an announced list keep the numbers they were announced with.
-  const list = lists.find((one) => from >= one.from && from < one.to);
+  // What only announces a list, new or named again, says nothing by itself: at the end it is a caption.
+  const announces = (i: number) => input.study === "expert" && !!announcedList(phrases[i])?.plain && !lists.some((one) => one.points.has(i));
+  const list = lists.find((one) => from >= one.from && from < one.to)
+    ?? (to - 1 === from && announces(from) ? lists.find((one) => one.to === from) : undefined);
   let before = from;
   if (list) {
     const start = list.announced >= said ? list.announced : list.from;
     if ([...list.points.keys()].filter((i) => i < from).length < SHAPE.expert.rows) before = Math.max(start, 0);
   } else if (!lists.length) while (before > said && isStep(phrases[before - 1])) before--;
-  const ends = (start: number) => to === count && free.endMs === at[count] && leavesLastToCaption(clock, start, lists) ? to - 1 : to;
+  const ends = (start: number) => to - 1 > start && announces(to - 1)
+    || to === count && free.endMs === at[count] && leavesLastToCaption(clock, start, lists) ? to - 1 : to;
   const between = (start: number) => ends(start) > start
     ? cardsOf(input, clock, said, lists, { from: start, to: ends(start), now: from, ...free }) : null;
   const recap = before < from && (list || from - before < SHAPE.expert.rows) ? between(before) : null;
@@ -150,22 +178,25 @@ function cardsOf(
   { from, to, now = from, startMs = 0, endMs = spokenAt[to] }: { from: number; to: number; now?: number; startMs?: number; endMs?: number },
 ) {
   const count = phrases.length;
-  const at = spokenAt.map((ms, i) => i <= now ? startMs : i >= to ? endMs : Math.min(endMs, Math.max(startMs, ms)));
+  const at = spokenAt.map((ms, i) => i >= to ? endMs : i <= now ? startMs : Math.min(endMs, Math.max(startMs, ms)));
   const { targetMs, minMs, rows, rowChars } = SHAPE[study];
   // The shop's title leaves with the first picture, so the next card starts on fresh words.
   const opening = study === "shop" && said < count && at[said] >= MIN_OPENING_TITLE_MS && at[said] <= MAX_OPENING_TITLE_MS ? said : 0;
   const points = new Map(lists.flatMap((list) => [...list.points]));
+  /** Says how many points come next. That is a heading, never a row of its own. */
+  const announces = (i: number) => study === "expert" && !points.has(i) && !!announcedList(phrases[i])?.plain;
   const heading = (a: number, b: number) => {
     if (study === "shop") return 0;
     // What is announced stands above its points: it is none of them.
     const list = lists.find((one) => one.announced >= a && one.from < b);
     if (list) {
       const lead = phrases.slice(a, list.from).join(" ");
-      if (list.announced === a || a === 0 && list.announced === said || list.announced === a + 1 && lead.length <= MAX_LEAD) {
+      if (list.announced === a || a === 0 && list.announced === said || list.announced === a + 1 && !points.has(a) && lead.length <= MAX_LEAD) {
         if (lead.length <= MAX_ROW) return list.from - a;
       }
     }
     if (a === 0 && said > 0 && said < b) return said;
+    if (b - a > 1 && announces(a)) return 1;
     if (b - a < 3 || points.has(a)) return 0;
     return (a ? namesTopic(phrases[a]) && !LEANS_BACK.test(phrases[a]) : opensWithHeading(phrases.slice(0, b))) ? 1 : 0;
   };
@@ -186,6 +217,7 @@ function cardsOf(
       + (long && shown > rows / 2 ? 1.5 : 0)
       + (study === "expert" && shown === 1 ? .5 : 0)
       + torn(a, b)
+      + 100 * phrases.slice(a + heading(a, b), b).filter((_, row) => announces(a + heading(a, b) + row)).length
       + (a > from && LEANS_BACK.test(phrases[a]) ? 1 : 0)
       + (b < count && LEANS_ON.test(phrases[b - 1]) ? 2 : 0)
       // Of two equal plans the one that groups the earlier phrases reads as a set.
@@ -232,7 +264,8 @@ function phrasesBetween(
 ): { from: number; to: number } {
   const count = phrases.length;
   let from = at.findLastIndex((ms, i) => i < count && ms <= startMs);
-  if (from + 1 < count && at[from + 1] - startMs < MIN_REST_MS && !LEANS_BACK.test(phrases[from + 1])) from++;
+  const next = phrases[from + 1];
+  if (from + 1 < count && at[from + 1] - startMs < MIN_REST_MS && (!LEANS_BACK.test(next) || announcedList(next)?.plain)) from++;
   let to = count;
   if (endMs < at[count]) {
     to = at.findLastIndex((ms, i) => i < count && ms < endMs) + 1;

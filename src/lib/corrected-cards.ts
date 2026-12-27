@@ -313,7 +313,7 @@ export function plainCard(
   const now = b > a ? corrected(text.slice(...withSigns(text, places[a], places[b - 1] + 1)), { a, b }, changes) : null;
   const items = now ? spokenPhrases(now) : [];
   if (!items.length || items.length > MAX_ROWS || !items.every(fits)) return null;
-  const { badgeText: _badge, leftText: _left, rightText: _right, rowMarks: _marks, stepOffset: _offset, ...props } = card.props ?? {};
   const copy = { title: undefined, items, subtitle: undefined, listStyle: "lines" as const };
-  return timeMotionCard({ ...card, ...copy, props: { ...props, ...copy } }, span, corrections.captions);
+  const others = { badgeText: undefined, leftText: undefined, rightText: undefined, rowMarks: undefined, stepOffset: undefined };
+  return timeMotionCard({ ...card, ...copy, props: { ...card.props, ...copy, ...others } }, span, corrections.captions);
 }
