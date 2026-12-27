@@ -2400,9 +2400,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // Read from the video that is burned, never from the client.
       const withPresenter = exportOverlayConfig.videoUrl !== preview.compositeBaseUrl;
       // Captions without `look` never make room for a card, so their overlay stays as it was.
-      const { motionCards } = isCurrentLook(exportOverlayConfig.look)
+      const { motionCards, presenterTurns } = isCurrentLook(exportOverlayConfig.look)
         ? motionCardsField(preview.config, { presenter: withPresenter ? preview : null }) : {};
-      exportOverlayConfig = { ...exportOverlayConfig, motionCards };
+      exportOverlayConfig = { ...exportOverlayConfig, motionCards, presenterTurns };
 
       await step("burn", 20);
       const durableBurn = await prisma.renderJob.findFirst({

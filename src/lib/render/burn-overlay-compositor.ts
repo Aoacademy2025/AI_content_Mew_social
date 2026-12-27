@@ -209,6 +209,7 @@ export function computeOverlayFrameSchedule(
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           motionCards: cfg.motionCards,
+          presenterTurns: cfg.presenterTurns,
           accentColor,
         },
       )
@@ -417,6 +418,7 @@ export function computeBurnRenderPlan(
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           motionCards: cfg.motionCards,
+          presenterTurns: cfg.presenterTurns,
           accentColor,
         },
       )

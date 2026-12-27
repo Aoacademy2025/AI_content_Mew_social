@@ -3481,7 +3481,7 @@ export function usePostPhaseEditor(
     onNewProject();
   }
 
-  const { motionCards } = useMemo(() => {
+  const { motionCards, presenterTurns } = useMemo(() => {
     const base = previewConfig as { bgVideos?: unknown[] } | null;
     const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergeWindowEdits(
       base.bgVideos, Array.from(windowEdits, ([index, e]) => ({ ...e, index, start: e.startSec, end: e.endSec })),
@@ -3502,6 +3502,7 @@ export function usePostPhaseEditor(
       totalDurationMs,
       shots: overlayShots,
       motionCards,
+      presenterTurns,
       accentColor: cfg.accentColor,
       look: cfg.look,
     }),
@@ -3515,6 +3516,7 @@ export function usePostPhaseEditor(
       totalDurationMs,
       overlayShots,
       motionCards,
+      presenterTurns,
     ],
   );
   // The switch is there only while this style numbers a list in this clip, on or off.
