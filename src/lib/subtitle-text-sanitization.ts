@@ -19,7 +19,7 @@
  */
 
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
-import { isFirstLookText, withLookText } from "./look";
+import { isCurrentLook, isFirstLookText, withLookText } from "./look";
 import { getActiveCompounds } from "./thai-compounds";
 import { getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
 import { motionQuantities } from "./thai-quantities";
@@ -414,6 +414,14 @@ export function formatSubtitleCardDisplayText(
   const cleaned = sanitizeSubtitleDisplayText(text);
   if (!cleaned) return "";
   return balanceThaiTwoLineWrap(cleaned, subtitleSize);
+}
+
+/** A caption as the file draws it. `source`: its text without the line break that was put in for display. */
+export function subtitleCardText(raw: string, size: number | undefined, look: unknown): { text: string; source?: string } {
+  return withLookText(look, () => {
+    const text = formatSubtitleCardDisplayText(raw, size), source = sanitizeSubtitleDisplayText(raw);
+    return { text, ...(isCurrentLook(look) && source !== text ? { source } : {}) };
+  });
 }
 
 // ── 3. Safe Flash-Card (<400ms) Timing Smoothing ─────────────────────────────

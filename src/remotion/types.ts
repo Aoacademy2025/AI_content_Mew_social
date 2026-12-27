@@ -165,6 +165,8 @@ export interface KeywordPopupItem {
   contiguousNext?: boolean;
   /** Place in a list the script announces (1 to 7). Drawn beside the words, never part of them. */
   pointNumber?: number;
+  /** `text` without the line break that was put in for display. Absent = there is none. */
+  source?: string;
 }
 
 export interface ThaiWordBreakOverrides {

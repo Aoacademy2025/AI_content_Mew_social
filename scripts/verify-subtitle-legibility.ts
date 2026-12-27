@@ -196,6 +196,8 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
     [3000, 3500, 3200, [3000, 3500]], // most of a short one is said without the card
     [3000, 3500, 3300, null],
   ] as const) assert.deepEqual(drawn([{ text: line, startMs, endMs }], onCard(line, 2000, cardTo)), [expected], `card until ${cardTo}, caption ${startMs}-${endMs}`);
+  // A card that brings the words a moment after the voice speaks for the caption; a later one lets it come first.
+  for (const [cardFrom, expected] of [[3450, null], [3700, [3000, 3700]]] as const) assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 4300 }], onCard(line, cardFrom, 6000)), [expected], `card from ${cardFrom}`);
   const title = (headline: string) => ({ headlineHook: { enabled: true, headline, durationMs: 3000, preset: "viral", topPercent: 30 } as unknown as NonNullable<Parameters<typeof previewCaptions>[1]["headlineHook"]> });
   assert.deepEqual(drawn([{ text: "วันนี้มารีวิว", startMs: 1500, endMs: 2900 }, { text: "ครีมกันแดดตัวนี้", startMs: 2900, endMs: 4400 }], title("ครีมกันแดดตัวนี้ดีจริงไหม")),
     [[1500, 2900], [2900, 4400]], "a title that is about to leave does not speak for a caption");
@@ -265,6 +267,11 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
   const internals = Internals as unknown as Record<string, { Provider: Parameters<typeof createElement>[0] }>;
   const composition = { id: "overlay", component: SubtitleOverlayComposition, width: 1080, height: 1920, fps: 30, durationInFrames: 300, defaultProps: {}, props: {} };
   const provide = (name: string, value: unknown, child: ReactElement) => createElement(internals[name].Provider, { value } as object, child);
+  const inFile = (burn: ReturnType<typeof buildV2BurnConfig>, frame: number) => renderToStaticMarkup(createElement(internals.CanUseRemotionHooksProvider as unknown as Parameters<typeof createElement>[0], null,
+    provide("CompositionManager", { compositions: [composition], folders: [], currentCompositionMetadata: composition, canvasContent: { type: "composition", compositionId: "overlay" } },
+      provide("ResolveCompositionContext", { overlay: { type: "success", result: composition } },
+        provide("TimelineContext", { frame: { overlay: frame }, playing: false, rootId: "root", playbackRate: 1, imperativePlaying: { current: false }, audioAndVideoTags: { current: [] } },
+          createElement(SubtitleOverlayComposition, { ...burn, omitBaseVideo: true })))))).replace(/<style[\s\S]*?<\/style>/gu, "");
   const height = (html: string) => Number(/top:\s*([\d.]+)%/u.exec(html)?.[1]);
   for (const verticalPos of [78, 62]) {
     const cfg = { ...DEFAULT_V2_SUB, verticalPos, look: 2 as const };
@@ -273,11 +280,7 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
     const plan = computeBurnRenderPlan(burn, dims), schedule = computeOverlayFrameSchedule(burn, dims);
     const seen = captions.map((caption, index) => {
       const frame = Math.round((caption.startMs + caption.endMs) / 2 * .03);
-      const remotion = renderToStaticMarkup(createElement(internals.CanUseRemotionHooksProvider as unknown as Parameters<typeof createElement>[0], null,
-        provide("CompositionManager", { compositions: [composition], folders: [], currentCompositionMetadata: composition, canvasContent: { type: "composition", compositionId: "overlay" } },
-          provide("ResolveCompositionContext", { overlay: { type: "success", result: composition } },
-            provide("TimelineContext", { frame: { overlay: frame }, playing: false, rootId: "root", playbackRate: 1, imperativePlaying: { current: false }, audioAndVideoTags: { current: [] } },
-              createElement(SubtitleOverlayComposition, { ...burn, omitBaseVideo: true })))))).replace(/<style[\s\S]*?<\/style>/gu, "");
+      const remotion = inFile(burn, frame);
       const web = previewCaptions(captions, { fps: 30, headlineHook, motionCards, topPercent: verticalPos, look: 2 })[index];
       const inWeb = web.dur > 0, inBurn = schedule.leaderFrames[frame] !== -1 && plan.actions[frame].kind !== "transparent";
       const times = squeeze(remotion.replace(/<[^>]*>/gu, "")).split(squeeze(caption.text)).length - 1;
@@ -290,6 +293,39 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
     });
     assert.deepEqual(seen, verticalPos === 78 ? [null, 78, null, 74, null, 78] : [null, 62, null, 62, null, 62],
       "a caption keeps a height the customer chose, and moves off the art otherwise");
+  }
+  // A long sentence of which a card says the middle: the rest stands below in its own time, in all three.
+  {
+    const sentence = "เมื่อก่อนจดมือทุกวัน ลืมงานบ่อยมาก แต่ตอนนี้อัดเสียงไว้ ชีวิตง่ายขึ้นเยอะเลย";
+    const long = [{ text: sentence, startMs: 0, endMs: 8000, tag: "body" }, { text: "ลองดูนะ", startMs: 8000, endMs: 10_000, tag: "body" }];
+    const said = [["เมื่อก่อนจดมือทุกวัน", 0, 2000], ["ลืมงานบ่อยมาก", 2000, 4000], ["แต่ตอนนี้อัดเสียงไว้", 4000, 6000], ["ชีวิตง่ายขึ้นเยอะเลย", 6000, 8000], ["ลองดูนะ", 8000, 10_000]] as const;
+    const words = said.map(([word, startMs, endMs]) => ({ word, startMs, endMs }));
+    const middle = [{ startMs: 1800, endMs: 6000, texts: said.slice(1, 3).map(([text, at]) => ({ text, fromMs: at + 200, toMs: 6000 })) }];
+    const cfg = { ...DEFAULT_V2_SUB, effect: "karaoke" as const, look: 2 as const };
+    const web = previewCaptions(long, { fps: 30, topPercent: 78, look: 2, motionCards: middle, words });
+    assert.deepEqual(web.map(({ popup, startMs, endMs, dur }) => [popup.index, popup.text, dur ? [startMs, endMs] : null]), [
+      [0, "เมื่อก่อนจดมือทุกวัน", [0, 2000]], [0, "ลืมงานบ่อยมาก แต่ตอนนี้อัดเสียงไว้", null], [0, "ชีวิตง่ายขึ้นเยอะเลย", [6000, 8000]], [1, "ลองดูนะ", [8000, 10_000]]]);
+    assert.deepEqual(web.map(({ popup }) => popup.words?.map(({ word }) => word).join("")), [said[0][0], said[1][0] + said[2][0], said[3][0], said[4][0]], "each part follows its own words");
+    const burn = { ...buildV2BurnConfig("base.mp4", long, 10_000, cfg, 30, {}, undefined, undefined, undefined, 0, undefined, words), motionCards: middle };
+    assert.deepEqual(burn.keywordPopups.map(popup => squeeze(popup.text)), long.map(({ text }) => squeeze(text)), "the file keeps the whole sentence");
+    const pop = { ...burn, subtitleTextEffect: "pop" as const }, dims = { width: 1080, height: 1920, fps: 30, durationInFrames: 300 }, plan = computeBurnRenderPlan(pop, dims);
+    for (let frame = 6; frame < 294; frame += 12) {
+      const here = web.find(({ visibleStart, dur }) => frame >= visibleStart && frame < visibleStart + dur)?.popup.text ?? "";
+      assert.equal(squeeze(inFile(burn, frame).replace(/<[^>]*>/gu, "")), squeeze(here), `file and web preview at frame ${frame}`);
+      const action = plan.actions[frame];
+      const drawn = action.kind === "transparent" ? "" : "masterFrame" in action ? squeeze(inFile({ ...pop, fastBurnStaticCardFrames: plan.fastBurnStaticCardFrames }, action.masterFrame).replace(/<[^>]*>/gu, "")) : "?";
+      assert.equal(drawn, squeeze(here), `fast burn and web preview at frame ${frame}`);
+    }
+    const parts = (text: string, texts: string[]) => previewCaptions([{ text, startMs: 0, endMs: 6000 }], { fps: 30, topPercent: 78, look: 2, motionCards: [{ startMs: 0, endMs: 6000, texts: texts.map(line => ({ text: line, fromMs: 0, toMs: 6000 })) }] })
+      .map(({ popup, dur }) => dur ? popup.text : `(${popup.text})`).join(" | ");
+    for (const [text, card, expected] of [
+      ["ค่าไฟลดลง 45% แค่ปรับแอร์เป็น 26 องศา", ["ค่าไฟลดลง 45%"], "(ค่าไฟลดลง 45%) | แค่ปรับแอร์เป็น 26 องศา"],
+      ["แค่ปรับแอร์เป็น 26 องศา ค่าไฟลดลงทันที", ["26 องศา"], "แค่ปรับแอร์เป็น 26 องศา ค่าไฟลดลงทันที"], // never between a number and its words
+      ["Cook at home. Walk to work every day.", ["Cook at home"], "(Cook at home.) | Walk to work every day."],
+      ["Cook at home and walk to work", ["Cook at home"], "Cook at home and walk to work"],
+      ["วันนี้เราไม่ กินมื้อดึกก่อนนอน", ["กินมื้อดึกก่อนนอน"], "วันนี้เราไม่ กินมื้อดึกก่อนนอน"], // a corrected caption is not split from its denial
+      ["เริ่มจากงดของหวานก่อน ดี", ["เริ่มจากงดของหวานก่อน"], "เริ่มจากงดของหวานก่อน ดี"], // too short to stand alone
+    ] as const) assert.equal(parts(text, [...card]), expected);
   }
   // The editor's own layer, at the start of a clip that opens on the card.
   const opening = overlayMotionCards({ ...base, bgVideos: [{ ...base.bgVideos[0], start: 0, end: 5 }] });

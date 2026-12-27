@@ -227,7 +227,7 @@ import { planSplitIntro } from "@/lib/cutaway-composite";
 import { normalizeTrustedLogoRenderInput } from "@/lib/logo-export.server";
 import { enforceCardLineBudget, type ScriptCard, type TtsTiming } from "@/lib/tts-timing";
 import {
-  formatSubtitleCardDisplayText,
+  subtitleCardText,
   sanitizeSubtitleDisplayText,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
@@ -738,8 +738,8 @@ function retimeSubtitleOverlayConfig(
     const popupSize = typeof candidateRec.size === "number" && Number.isFinite(candidateRec.size) && candidateRec.size > 0
       ? candidateRec.size
       : undefined;
-    const displayText = withLookText(subtitleOverlayConfig.look, () => formatSubtitleCardDisplayText(caption.text, popupSize));
-    if (!displayText) continue;
+    const shown = subtitleCardText(caption.text, popupSize, subtitleOverlayConfig.look);
+    if (!shown.text) continue;
     const rawStart = Math.round((caption.startMs / 1_000) * fps);
     const rawEnd = Math.round((caption.endMs / 1_000) * fps);
     const start = Math.min(Math.max(frameCursor, rawStart), durationInFrames - 1);
@@ -747,7 +747,8 @@ function retimeSubtitleOverlayConfig(
     frameCursor = end;
     rawPopups.push({
       ...candidateRec,
-      text: displayText,
+      source: undefined,
+      ...shown,
       start,
       end,
       tag: caption.tag ?? (index === 0 ? "hook" : "body"),

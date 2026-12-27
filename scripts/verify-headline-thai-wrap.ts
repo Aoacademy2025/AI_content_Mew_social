@@ -92,7 +92,7 @@ function makeHook(
   // A caption stays away while any title, in any style, already shows all of its words.
   for (const title of [custom, { ...custom, artDirection: "thai-history" as const }, { ...custom, preset: "bold" as HeadlineHookConfig["preset"] }]) {
     const drawn = (text: string, startMs: number, endMs: number) => previewCaptions(
-      [{ text, startMs, endMs }, { text: "ตอนจบ", startMs: 20_000, endMs: 22_000 }], { fps: 30, headlineHook: title, topPercent: 78, look: 2 })[0].dur > 0;
+      [{ text, startMs, endMs }, { text: "ตอนจบ", startMs: 20_000, endMs: 22_000 }], { fps: 30, headlineHook: title, topPercent: 78, look: 2 }).some(({ popup, dur }) => popup.index === 0 && dur > 0);
     assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", 0, 1600));
     assert.ok(drawn("ราคาใหม่ เริ่มวันนี้เท่านั้น", 0, 1600), "a word the title leaves out keeps its caption");
     assert.ok(drawn("ราคาใหม่", title.durationMs, title.durationMs + 1600));

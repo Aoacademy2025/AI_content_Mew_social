@@ -1,7 +1,7 @@
 "use client";
 
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
-import { matchCaptionTimedWords, type CaptionTimedWordInput } from "@/lib/caption-timed-words";
+import type { CaptionTimedWordInput } from "@/lib/caption-timed-words";
 import { firstLookMotionStyle, subtitleMotionStyle } from "@/lib/subtitle-motion";
 import { isCurrentLook } from "@/lib/look";
 import { captionPointNumbers } from "@/lib/numbered-points";
@@ -93,32 +93,24 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   function onPointerUp() { dragRef.current = null; setDragging(false); }
 
   const activeIdx = shown.findIndex((c) => c.dur > 0 && videoMs >= c.startMs && videoMs < c.endMs);
-  const cap = activeIdx >= 0 ? captions[activeIdx] : null;
+  const popup = shown[activeIdx]?.popup;
+  const cap = popup ? captions[popup.index] : null;
   const visibleFromMs = shown[activeIdx]?.startMs ?? 0;
   const followsWords = cfg.effect === "karaoke" || cfg.effect === "highlight";
   const wordTimings = useMemo(() => {
-    if (!cap || !followsWords) return undefined;
+    if (!followsWords || !popup?.words?.length) return undefined;
     const origin = toPreviewFrame(visibleFromMs);
-    const matched = matchCaptionTimedWords({
-      captionText: cap.text,
-      startMs: cap.startMs,
-      endMs: cap.endMs,
-      startFrame: toPreviewFrame(cap.startMs),
-      endFrame: toPreviewFrame(cap.endMs),
-      fps: PREVIEW_FPS,
-      timedWords: words,
-    });
-    return matched.length ? matched.map((word) => ({
+    return popup.words.map((word) => ({
       word: word.word,
       startFrame: Math.max(0, word.startFrame - origin),
       endFrame: Math.max(1, word.endFrame - origin),
-    })) : undefined;
-  }, [cap, followsWords, visibleFromMs, words]);
-  if (!cap) return <div ref={rootRef} className="hidden" />;
-  const topPercent = overlayCaptionTop(cap.text, dragging ? cfg.verticalPos : shown[activeIdx].topPercent, videoMs, statCards);
+    }));
+  }, [popup, followsWords, visibleFromMs]);
+  if (!cap || !popup) return <div ref={rootRef} className="hidden" />;
+  const topPercent = overlayCaptionTop(popup.text, dragging ? cfg.verticalPos : shown[activeIdx].topPercent, videoMs, statCards);
   if (topPercent === null) return <div ref={rootRef} className="hidden" />;
 
-  const { startMs: visibleStartMs, endMs: visibleEndMs, popup } = shown[activeIdx];
+  const { startMs: visibleStartMs, endMs: visibleEndMs } = shown[activeIdx];
   const capDurMs = Math.max(1, visibleEndMs - visibleStartMs);
   const capDurFrames = Math.max(1, Math.round((capDurMs / 1000) * PREVIEW_FPS));
   const elapsedMs = Math.max(0, Math.min(capDurMs, videoMs - visibleStartMs));
@@ -137,7 +129,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
     contiguousNext: popup.contiguousNext,
   }, scale);
 
-  const ov = overrides[activeIdx] ?? {};
+  const ov = overrides[popup.index] ?? {};
   const textColor = ov.textColor ?? cfg.textColor;
   const accentColor = ov.accentColor ?? cfg.accentColor;
   const isHook = cap.tag === "hook" && cfg.preset !== "karaoke-box";
@@ -166,7 +158,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
       <div style={{ width: "100%", textAlign: "center" }}>
         <div style={{ ...motion, display: "flex", justifyContent: "center", alignItems: "center" }}>
           {renderSubEl(
-            cap.text, textColor, accentColor, isHook,
+            popup.text, textColor, accentColor, isHook,
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),
             scale, cfg.effect, frame, capDurFrames,
             cfg.shadow, cfg.outline, cfg.outlineSize,

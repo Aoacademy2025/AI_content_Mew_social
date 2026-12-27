@@ -86,13 +86,16 @@ function cleanCut({ key, edges, gaps }: TextKey, at: number, taken: number): boo
 }
 
 // Next to these the rest of a line means something else: "ไม่ฟรี" and "ฟรี", "สี่ร้อย" and "ร้อย", "ดีไหม" and "ดี".
+const DENIES = "ไม่|มิ|ไร้|ห้าม|อย่า|งด|เลิก|หยุด|เลี่ยง|เกือบ|แทบ|ถ้า|หาก|ก่อน|ต้อง|ได้|ควร|เคย|ยัง|เพิ่ง|จะ|ลอง|ใช่|not|no|non|never|without|stop|avoid|if|almost|dont|doesnt|didnt|isnt|arent|wasnt|cant|cannot|wont";
+const ASKS = "ไม่|ไหม|มั้ย|(?:หรือ|รึ)(?:ไม่|ยัง|เปล่า)|ยาก|น้อย|เท่า|กว่า|not|free|less";
 const COUNTED = "[0-9]|ศูนย์|หนึ่ง|เอ็ด|สอง|สาม|สี่|ห้า(?!ม|ง)|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|ครึ่ง|%";
-const TURNS_BEFORE = new RegExp(
-  "(?:ไม่|มิ|ไร้|ห้าม|อย่า|งด|เลิก|หยุด|เลี่ยง|เกือบ|แทบ|ถ้า|หาก|ก่อน|ต้อง|ได้|ควร|เคย|ยัง|เพิ่ง|จะ|ลอง|ใช่|not|no|non|never|without|stop|avoid|if|almost|dont|doesnt|didnt|isnt|arent|wasnt|cant|cannot|wont"
-  + `|[-+]|${COUNTED})$`, "u",
-);
-const TURNS_AFTER = new RegExp(`^(?:ไม่|ไหม|มั้ย|(?:หรือ|รึ)(?:ไม่|ยัง|เปล่า)|ยาก|น้อย|เท่า|กว่า|not|free|less|${COUNTED})`, "u");
+const TURNS_BEFORE = new RegExp(`(?:${DENIES}|[-+]|${COUNTED})$`, "u");
+const TURNS_AFTER = new RegExp(`^(?:${ASKS}|${COUNTED})`, "u");
+const DENIED = new RegExp(`(?:${DENIES})$`, "u"), ASKED = new RegExp(`^(?:${ASKS})`, "u");
 const bare = (key: string) => key.replaceAll("|", "");
+
+/** Whether a phrase of a caption still means the same without what is said right before and after it. */
+export const phraseStands = (before: string, after: string) => !DENIED.test(before) && !ASKED.test(after);
 
 /** Whether the words of `said` from `from` to `to`, found in `line` at `hit`, say there what the caption says. */
 function sameMeaning(said: TextKey, from: number, to: number, line: TextKey, hit: number, card: number | undefined, around: SaidAround | undefined): boolean {
