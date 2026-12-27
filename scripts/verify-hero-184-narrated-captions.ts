@@ -203,6 +203,43 @@ test("relative clauses keep a legitimate verb-object tail readable in modes 3/4"
   }
 });
 
+const shown = (text: string, mode: number, size = 64) =>
+  groupTimedCaptionWords(timed(text), mode, text, size).map(c => c.text);
+
+test("cards end where the writer put a space, never tail plus next head", () => {
+  for (const [text, mode] of [
+    ["ร้านนี้ขายดีมาก ลูกค้าแน่นทุกวัน อยากลองต้องจองก่อน", 3],
+    ["ฝนตกหนักตั้งแต่เช้า รถติดทั้งเมือง เผื่อเวลาด้วยนะ", 3],
+    ["เปิดแอปก่อน กดปุ่มสีเขียว แล้วรอสักครู่", 2],
+    ["สุนัขตัวนี้ถูกทิ้ง มันรอเจ้าของทุกเย็น จนมีคนรับไปเลี้ยง", 4],
+    ["ตื่นเช้า ดื่มน้ำ ยืดเส้น เริ่มวันใหม่", 2],
+    ["ใช้ ChatGPT สรุปงาน ประหยัดเวลา 2 ชั่วโมง ต่อวัน", 3],
+  ] as const) {
+    const thaiPhrases = text.split(/(?<=[ก-๎]) (?=[ก-๙])/u);
+    for (const card of shown(text, mode)) {
+      assert.ok(thaiPhrases.some(phrase => phrase.includes(card)
+        || card.split(" ").every(part => thaiPhrases.includes(part))), `${card} crosses a phrase edge in ${shown(text, mode).join(" | ")}`);
+    }
+  }
+});
+
+test("a number keeps its unit, a word stays whole, no loose word is left over", () => {
+  for (const [text, whole] of [
+    ["เก็บเงินวันละ 50 บาท ครบสามสิบวันมีเงิน 1,500 บาท", ["50 บาท", "สามสิบวัน", "1,500 บาท"]],
+    ["เขาล้มเหลวหลายครั้งแต่ไม่เคยยอมแพ้", ["ล้มเหลว", "หลายครั้ง", "ยอมแพ้"]],
+    ["นั่งบีทีเอสไปต่อเอ็มอาร์ทีแล้วเดินอีก 5 นาที", ["บีทีเอส", "เอ็มอาร์ที", "5 นาที"]],
+    ["ให้เอไอช่วยตอบคำถามลูกค้าในแชต", ["เอไอ", "คำถาม", "ลูกค้า"]],
+  ] as const) for (const mode of [2, 3, 4]) {
+    const cards = shown(text, mode);
+    for (const word of whole) assert.ok(cards.some(card => card.includes(word)), `${word} is split: ${cards.join(" | ")}`);
+  }
+  for (const card of shown("ลองพักสักครู่ แล้วค่อยกลับมานั่งทำงานต่อ", 3)) assert.ok(tokenizeWords(card).length > 1, card);
+});
+
+test("one word per card still gives one word per card", () => {
+  assert.deepEqual(shown("ของดี สุดคุ้ม ลดแรง ซื้อเลย", 1), ["ของดี", "สุด", "คุ้ม", "ลด", "แรง", "ซื้อ", "เลย"]);
+});
+
 for (const [text, mode, size] of [
   ["เราอยากบันทึกลงเครื่อง ได้ไหม?", 3, 80],
   ["ลองเลือกกระดาษด้าน?", 2, 120],

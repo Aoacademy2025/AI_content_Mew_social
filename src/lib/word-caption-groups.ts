@@ -30,10 +30,28 @@ const THAI_ERA_OR_TITLE_PREFIX_RE = /^(?:ค\.?ศ|พ\.?ศ|จ\.?ศ|ร\.?ศ
 const THAI_NUMBER_UNITS = new Set([
   "ปี", "วัน", "เดือน", "ชั่วโมง", "นาที", "วินาที", "บาท", "ล้าน", "แสน", "หมื่น", "พัน", "ร้อย", "ข้อ", "ครั้ง", "ชิ้น", "กล่อง", "คน", "สี",
 ]);
-const CLAUSE_POLITE_PARTICLE_RE = /^(?:ครับ|ค่ะ|คะ|นะ|นะครับ|นะคะ)$/u;
-const CLAUSE_STARTER_RE = /^(?:ข้อ|จุด|ค\.?ศ|พ\.?ศ|บทเรียน|สรุป|ดังนั้น|แค่นี้|หรือ|และ|แต่)/u;
-const CLAUSE_BINDING_NEXT_RE = /^(?:ที่|ซึ่ง|ของ|ใน|บน|กับ|ให้|เพื่อ|จาก|ถึง|โดย|แบบ|อย่าง|ได้|ไป|มา|กว่า|ที่สุด|และ|หรือ|ว่า|แต่|เพราะ|ถ้า|เมื่อ|เป็น|คือ|การ|ความ)$/u;
 const THAI_COUNT_RE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)$/u;
+const THAI_NUMERAL_RE = /^(?:[0-9๐-๙][0-9๐-๙,.]*|(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ยี่|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+)$/u;
+// Words that lean on the next one: a count or a verb is not finished without it.
+const THAI_QUANTIFIERS = new Set(["สัก", "ทุก", "หลาย", "บาง", "แต่ละ", "กี่", "ครึ่ง", "ตี", "ทั้ง", "อีก", "เกือบ", "ประมาณ", "แค่", "เพียง"]);
+const THAI_LEADS_VERB = new Set(["ค่อย", "เคย", "ยัง", "อย่า", "ก็", "จึง", "ที่", "ซึ่ง", "ผ่าน"]);
+const ENGLISH_BINDS_NEXT_RE = /^(?:a|an|the|of|to|in|on|for|and|or|with|is|my|your)$/iu;
+// Words that finish the one before them.
+const THAI_CLOSES_PHRASE = new Set([
+  "นี้", "นั้น", "นี่", "เอง", "กัน", "เลย", "ด้วย", "ไหม", "มั้ย", "อะไร", "ยังไง", "ไหน", "เท่าไหร่", "ว่า", "ล่ะ", "สิ", "หน่อย", "เดิม", "เดียวกัน", "กว่า", "หนึ่ง", "เกินไป", "แรก",
+]);
+const THAI_ENDS_THOUGHT = new Set(["แล้ว", "ทันที", "เสมอ", "ครับ", "ค่ะ", "คะ", "นะ", "นะครับ", "นะคะ", "ไว้"]);
+const THAI_MOTION_VERBS = new Set(["กลับ", "เข้า", "ออก", "ขึ้น", "ลง", "เดิน", "วิ่ง", "พา", "นำ", "ส่ง", "หยิบ", "ยก", "เอา", "ลุก", "ทอด", "เกิน", "หาย"]);
+const THAI_DIRECTIONS = new Set(["ไป", "มา", "ออก", "เข้า", "กลับ"]);
+// A new part of the sentence starts here.
+const THAI_CONNECTS_CLAUSE_RE = /^(?:แล้ว(?:ค่อย|ก็|จึง)|เพราะ|ถ้า|เมื่อ|แต่|และ|หรือ|เพื่อ|ซึ่ง|คือ)/u;
+const THAI_OPENS_PHRASE = new Set([
+  "ที่", "ใน", "บน", "ใต้", "กับ", "จาก", "ถึง", "แบบ", "ให้", "โดย", "จน", "ก็", "จึง", "ส่วน", "ต้อง", "ตอน", "ตั้งแต่", "ทุก", "หลาย", "สัก", "ทั้ง", "อีก", "เข้า", "เป็น", "ของ", "สำหรับ", "ผ่าน", "ไป", "มา",
+]);
+const CUT_PLAIN = 2;
+const CUT_MOTION = 5;
+const CUT_BOUND = 8;
+const CUT_INSIDE_VALUE = 24;
 
 // Observed whole-token compounds, not substring substitutions. Keep the small
 // lexical repairs shared with sentence cuts; never infer a new timed boundary.
@@ -43,6 +61,19 @@ const CAPTION_PAIRS = new Map([
   ["ใบ", "เสร็จ"], ["พรุ่ง", "นี้"], ["วัน", "นี้"], ["ทุก", "วัน"], ["ต้น", "ตำรับ"],
   ["ไม่", "ได้"], ["พ่าย", "แพ้"],
 ]);
+// Single dictionary words the segmenter returns as two tokens.
+const CAPTION_WORDS = new Set((
+  "ล้ม|เหลว ผิด|หวัง ผิด|พลาด ผิด|ปกติ พก|พา ต่อ|เนื่อง ต่อ|รอง ต่อ|เติม แข็ง|แรง เหนื่อย|ล้า ไข|มัน กล้าม|เนื้อ กำลัง|กาย เบา|หวาน เบา|หวิว "
+  + "น้ำ|หนัก น้ำ|ร้อน น้ำ|เย็น น้ำ|แข็ง น้ำ|ท่วม ผล|ไม้ ผ้า|อ้อม ตู้|เย็น มือ|ถือ ผิว|หน้า กลาง|คืน กลาง|วัน เมื่อ|วาน เมื่อ|คืน เช้า|นี้ เย็น|นี้ คืน|นี้ สุด|สัปดาห์ "
+  + "คำ|ตอบ คำ|สั่ง คำ|พูด คำ|แนะนำ บัตร|เครดิต เครื่อง|บิน สนาม|บิน ท่อง|เที่ยว เดิน|ทาง พัก|ผ่อน ติด|ตั้ง แลก|เปลี่ยน เปรียบ|เทียบ ตัดสิน|ใจ เร่ง|ด่วน ไฟ|ไหม้ คุ้ม|ค่า เจ้า|นาย ลูก|น้อง ยัง|ไง "
+  + "ข้าง|ล่าง มือ|ใหม่ ข้าง|ใน ข้าง|นอก ข้าง|ทาง ข้าง|หน้า ข้าง|หลัง "
+  + "ขา|ตั้ง ยอม|แพ้ ปวด|หลัง ทาง|เข้า ทาง|ออก ริม|น้ำ หน้า|จอ ยอด|ขาย ยอด|วิว คุณ|แม่ คุณ|พ่อ ห้อง|น้ำ ห้อง|นอน ห้อง|ครัว ลิ้น|มังกร พลู|ด่าง นัก|ประดิษฐ์ แกะ|กล่อง"
+).split(" "));
+
+/** Two neighbouring tokens that are really one dictionary word. */
+export function isCaptionWordPair(left: string, right: string): boolean {
+  return CAPTION_PAIRS.get(left) === right || CAPTION_WORDS.has(`${left}|${right}`);
+}
 
 // A quantity can cross whitespace, punctuation and several timed tokens.
 // Block only interior cuts; preserve both source offsets and the word clock.
@@ -58,7 +89,7 @@ export function captionQuantityEdges(text: string): Set<number> {
 // Only join adjacent whole tokens. Do not consume the tail of เดินทาง or
 // turn a space/pause written into the script into a compound.
 export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
-  if (CAPTION_PAIRS.get(left) === right) return true;
+  if (isCaptionWordPair(left, right)) return true;
   if (left === "ทุกวัน" && right === "นี้") return true;
   if (left === "สูตร" && right === "ต้น" && text.startsWith("ต้นตำรับ", edge)) return true;
   if (left === "สูตรต้น" && right === "ตำรับ") return true;
@@ -90,6 +121,57 @@ export function bindsCaptionPair(text: string, edge: number, left: string, right
   return left === "เปลี่ยน" && right === "ทาง" && text.slice(0, edge).endsWith("แม่น้ำเปลี่ยน");
 }
 
+interface CaptionUnit { first: number; last: number; word: string; startChar: number; endChar: number; count: number }
+
+/** How much a reader loses when a card ends between two words of one phrase. */
+function phraseCutCost(left: CaptionUnit, right: CaptionUnit, gap: string, afterRight: string, opensPhrase: boolean, n: number): number {
+  const spaced = /\s/u.test(gap);
+  const thai = /[ก-๙]$/u.test(left.word) && /^[ก-๙]/u.test(right.word);
+  if (!spaced && THAI_COUNT_RE.test(left.word) && right.word === "อย่าง") return CUT_INSIDE_VALUE;
+  if (!spaced && (right.word === "ละ" || left.word === "ละ" && THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
+  if (THAI_NUMERAL_RE.test(left.word) && (THAI_NUMBER_UNITS.has(right.word) || THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
+  // One word per card is what the customer asked for: only a true function word leans there.
+  const leaning = n === 1 ? CUT_PLAIN : CUT_BOUND;
+  if (THAI_QUANTIFIERS.has(left.word)) return THAI_BINDS_NEXT.has(left.word) ? CUT_BOUND : leaning;
+  if (THAI_CONNECTS_CLAUSE_RE.test(right.word + afterRight)) return 0;
+  if (left.word === "ได้") return CUT_PLAIN;
+  if (left.word === "แล้ว" && (opensPhrase || /^(?:ค่อย|ก็|จึง)$/u.test(right.word)) || left.word.endsWith("ผู้ที่")) return leaning;
+  if (THAI_BINDS_NEXT.has(left.word)) return CUT_BOUND;
+  if (THAI_LEADS_VERB.has(left.word) || ENGLISH_BINDS_NEXT_RE.test(left.word)) return leaning;
+  if (spaced && /[A-Za-z]$/.test(left.word) && /^[0-9]/.test(right.word)) return CUT_BOUND;
+  if (THAI_CLOSES_PHRASE.has(right.word) && !(n === 1 && !THAI_BINDS_PREVIOUS.has(right.word))) return CUT_BOUND;
+  if (THAI_BINDS_PREVIOUS.has(right.word) && !(spaced && /[A-Za-z]$/.test(left.word))) return CUT_BOUND;
+  if (THAI_MOTION_VERBS.has(left.word) && THAI_DIRECTIONS.has(right.word)) return CUT_MOTION;
+  // Thai is written with a space around Latin words and numbers, so that space says little;
+  // the word after them starts something new, the word itself belongs to what came before.
+  if (left.word.endsWith("ๆ") || spaced && /^[ก-๙]/u.test(right.word)) return 0.5;
+  if (THAI_OPENS_PHRASE.has(right.word) || right.word.startsWith("สำหรับ")) return 0;
+  if (THAI_CLOSES_PHRASE.has(left.word) || THAI_ENDS_THOUGHT.has(left.word)) return 0.5;
+  if (right.word.startsWith("ไม่")) return 1;
+  // Thai compounds are built from short syllables that the segmenter often separates
+  // (ผิด|หวัง, พก|พา); prefer the cut beside a longer word.
+  return CUT_PLAIN + (thai && Math.max(baseGraphemeCount(left.word), baseGraphemeCount(right.word)) <= 3 ? 1 : 0);
+}
+
+/** Readability of one card holding `count` words when the customer asked for `n`. */
+function cardLengthCost(count: number, width: number, n: number, alone: boolean, repeated: boolean): number {
+  const over = count - n;
+  const long = over <= 0 ? 0
+    : n === 1 ? 6 * over
+    : over === 1 ? 1.5
+    : over === 2 ? (n < 4 && width <= 12 ? 0.5 : width <= 18 ? 3.5 : 6)
+    : 6 * over;
+  const orphan = !alone && n > 1 && count === 1 && !repeated ? 4 : 0;
+  const short = !alone && n > 2 && count > 1 && count < n ? 0.5 : 0;
+  return long + orphan + short + width * width * 0.005;
+}
+
+/**
+ * Caption cards for word-count modes. The writer's own spaces and punctuation are the
+ * phrase edges; a phrase stays on one card when it fits the line, and only a longer one is
+ * divided, at the word edges that cost the reader least and into even parts.
+ * A card never joins the end of one phrase to the start of the next.
+ */
 export function groupTimedCaptionWords(
   words: readonly CaptionTimedWord[],
   n: number,
@@ -100,17 +182,6 @@ export function groupTimedCaptionWords(
   const oneLine = maxCardCharsFor(subtitleSize);
   const quantityEdges = captionQuantityEdges(fullText);
   const out: {text: string; startMs: number; endMs: number}[] = [];
-  let group: CaptionTimedWord[] = [];
-  let textCursor = 0;
-  const flush = (endChar: number) => {
-    if (!group.length) return;
-    // Keep closing/sentence separators with the preceding group. Slicing only to the final
-    // word's end dropped ?, periods and the colon in 08:30 from exported cards.
-    const text = fullText.slice(textCursor, endChar).replace(/\s+/g, " ").trim();
-    if (text) out.push({text, startMs: group[0].startMs, endMs: group[group.length - 1].endMs});
-    textCursor = endChar;
-    group = [];
-  };
   // Closing punctuation stays on this card; an opening delimiter belongs to
   // the next word. Use exactly the same endpoint for budgeting and flushing.
   const cardEdge = (end: number, nextStart: number) => {
@@ -122,130 +193,97 @@ export function groupTimedCaptionWords(
     }
     return nextStart;
   };
-  const retainedEnd = (index: number) => words[index + 1]
-    ? cardEdge(words[index].endChar, words[index + 1].startChar) : fullText.length;
+  const startEdge = (index: number) => index ? cardEdge(words[index - 1].endChar, words[index].startChar) : 0;
+  const endEdge = (index: number) => index + 1 < words.length ? startEdge(index + 1) : fullText.length;
+  const cardText = (first: number, last: number) => fullText.slice(startEdge(first), endEdge(last)).replace(/\s+/g, " ").trim();
+  const width = (first: number, last: number) => baseGraphemeCount(cardText(first, last));
+
+  // 1. Words that are one readable value or compound never separate.
+  const units: CaptionUnit[] = [];
   for (let i = 0; i < words.length; i++) {
-    let word = words[i];
-    while (i + 1 < words.length) {
-      const next = words[i + 1];
-      const quantity = quantityEdges.has(word.endChar) && quantityEdges.has(next.startChar);
-      if (!quantity && (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word))) break;
-      if (baseGraphemeCount(fullText.slice(word.startChar, retainedEnd(i + 1)).trim()) > oneLine) break;
-      word = { ...word, word: fullText.slice(word.startChar, next.endChar), endChar: next.endChar, endMs: next.endMs };
-      i++;
-    }
-    if (group.length) {
-      const previous = group[group.length - 1];
-      const gap = fullText.slice(previous.endChar, word.startChar);
+    const unit: CaptionUnit = { first: i, last: i, word: words[i].word, startChar: words[i].startChar, endChar: words[i].endChar, count: 1 };
+    while (unit.last + 1 < words.length) {
+      const next = words[unit.last + 1];
+      const gap = fullText.slice(unit.endChar, next.startChar);
+      const quantity = quantityEdges.has(unit.endChar) && quantityEdges.has(next.startChar);
+      const compound = gap === "" && bindsCaptionPair(fullText, next.startChar, unit.word, next.word);
       // Times, decimals, dates and grouped numbers are one readable value.
-      const timeAbbreviation = /^[^\S\r\n]*$/.test(gap) && /^น\.?$/.test(word.word)
-        && fullText.slice(word.startChar, word.endChar + 1).startsWith("น.")
-        && /[0-9๐-๙]{1,2}[:.][0-9๐-๙]{2}\s*$/.test(fullText.slice(textCursor, word.startChar));
-      const numericJoin = timeAbbreviation || (/^[.,:/-]$/.test(gap)
-        && /[0-9๐-๙]$/.test(previous.word) && /^[0-9๐-๙]/.test(word.word));
+      const numeric = /^[.,:/-]$/.test(gap) && /[0-9๐-๙]$/.test(unit.word) && /^[0-9๐-๙]/.test(next.word);
+      const clock = /^[^\S\r\n]*$/.test(gap) && /^น\.?$/.test(next.word)
+        && fullText.slice(next.startChar, next.endChar + 1).startsWith("น.")
+        && /[0-9๐-๙]{1,2}[:.][0-9๐-๙]{2}\s*$/.test(fullText.slice(unit.startChar, next.startChar));
       // Thai era / title abbreviations ("ค.ศ. 1351", "พ.ศ. 2569", "ดร.") must not break at `.`.
-      const abbrevDotGap = THAI_ABBREV_TOKEN_RE.test(previous.word) && /^\.\s*$/u.test(gap);
-      const abbrevJoin = abbrevDotGap
-        && (/^[0-9๐-๙]/u.test(word.word) || THAI_ERA_OR_TITLE_PREFIX_RE.test(previous.word));
-      const repetition = word.word.trim() === "ๆ" && !/[\n.!?]/.test(gap);
-      const hardBoundary = !numericJoin && !abbrevDotGap && SENTENCE_BOUNDARY_RE.test(gap);
-      // A relative-purpose introducer is indivisible, but still consumes its
-      // three source words. Its predicate closes the prefix; a following short
-      // verb-object phrase is a valid card, not an orphan ending.
-      const wordCount = group.reduce((count, token) => count + (token.word === "สำหรับผู้ที่" ? 3 : 1), 0);
-      const relativePredicate = previous.word === "สำหรับผู้ที่";
-      const natural = n <= 3 && wordCount === n
-        && (
-          THAI_BINDS_NEXT.has(previous.word)
-          || THAI_BINDS_PREVIOUS.has(word.word)
-          || (/[0-9๐-๙]$/u.test(previous.word) && THAI_NUMBER_UNITS.has(word.word))
-          || (THAI_COUNT_RE.test(previous.word) && word.word === "อย่าง" && gap === "")
-        );
-      const closing = n <= 2 && group.length === n + 1 && word.word === "ได้";
-      const next = words[i + 1];
-      const followingGap = next ? fullText.slice(word.endChar, next.startChar) : "";
-      const endsClause = !next || SENTENCE_BOUNDARY_RE.test(followingGap)
-        || /\s/u.test(followingGap) && /^[ก-๙]/u.test(next.word) && next.word !== "ๆ"
-          && !CLAUSE_BINDING_NEXT_RE.test(next.word)
-          && (!THAI_BINDS_PREVIOUS.has(next.word) || next.word === "แล้ว");
-      // A single remaining Thai word may close a card, with at most two extra
-      // tokens. This avoids orphan endings without merging across authored pauses.
-      const terminal = n > 1 && wordCount >= n && wordCount <= n + 1
-        && gap === "" && endsClause && /^[ก-๙]+$/u.test(word.word);
-      // The joined relative-purpose prefix belongs with its following clause.
-      // Counting it as one token otherwise spends a mode-4 card on both the
-      // preceding action and half of that clause, despite fitting the glyph cap.
-      const purposeClauseBreak = group.length >= 2 && word.word === "สำหรับผู้ที่";
-      const durationValueBreak = /\s/u.test(gap) && /ใช้เวลา$/u.test(previous.word) && /^[0-9๐-๙]/u.test(word.word);
-      // A space after one short word need not create an orphan card. Keep
-      // the next phrase intact and respect both the narration and line budget.
-      const fitsAfterLead = n >= 3 && n <= 4 && wordCount === 1 && gap === " "
-        && (previous.startChar === 0 || /\s/u.test(fullText[previous.startChar - 1]))
-        && previous.endMs === word.startMs && followingGap === "" && next
-        && /^[ก-๙]+$/u.test(next.word)
-        && (i + 2 === words.length || words[i + 2].startChar > next.endChar)
-        && baseGraphemeCount(fullText.slice(textCursor, retainedEnd(i + 1)).trim()) <= oneLine;
-      const clauseSpaceBreak =
-        /\s/u.test(gap)
-        && !numericJoin
-        && !abbrevJoin
-        && !repetition
-        && (!THAI_BINDS_NEXT.has(previous.word) || previous.word === "อย่าง")
-        && (!THAI_BINDS_PREVIOUS.has(word.word) || word.word === "แล้ว")
-        && (
-          CLAUSE_POLITE_PARTICLE_RE.test(previous.word)
-          || CLAUSE_STARTER_RE.test(word.word)
-          || (
-            (n <= 4 ? !fitsAfterLead : group.length >= Math.max(2, n - 1))
-            && /[ก-๙]$/u.test(previous.word)
-            && /^[ก-๙]/u.test(word.word)
-            && !CLAUSE_BINDING_NEXT_RE.test(word.word)
-          )
-        );
-      // Adding this word would push the group past one line: start a new Caption here,
-      // unless the word cannot stand first (ๆ, the rest of a numeric value).
-      const overBudget = !numericJoin && !abbrevJoin && !repetition
-        && baseGraphemeCount(fullText.slice(textCursor, retainedEnd(i)).replace(/\s+/g, " ").trim()) > oneLine;
-      if (hardBoundary || overBudget || clauseSpaceBreak || purposeClauseBreak || durationValueBreak || (wordCount >= n && !relativePredicate && !numericJoin && !abbrevJoin && !repetition && !natural && !closing && !terminal)) {
-        // Opening delimiters belong to the following word; a straight quote
-        // alternates between opening and closing in the authoritative text.
-        const opening = /["“‘«(\[{]\s*$/u.exec(gap);
-        const edge = cardEdge(previous.endChar, word.startChar);
-        // When a non-punctuated flush leaves a trailing bound prefix (การ/บน/ใน/ค.ศ./และ)
-        // at the end of `group`, pull up to 2 bound tail words onto the next card if it fits `oneLine`.
-        let backtracked = false;
-        if (!hardBoundary && !clauseSpaceBreak && !purposeClauseBreak && !opening && group.length >= 2) {
-          const popped: CaptionTimedWord[] = [];
-          while (popped.length < 2 && group.length >= 2) {
-            const tail = group[group.length - 1];
-            if (!THAI_BINDS_NEXT.has(tail.word) && !THAI_ERA_OR_TITLE_PREFIX_RE.test(tail.word)) break;
-            const prevRemaining = group[group.length - 2];
-            const innerGap = fullText.slice(prevRemaining.endChar, tail.startChar);
-            if (innerGap === "" && tail.word === "อย่าง" && THAI_COUNT_RE.test(prevRemaining.word)) break;
-            if (SENTENCE_BOUNDARY_RE.test(innerGap)) break;
-            const carriedText = fullText.slice(tail.startChar, retainedEnd(i)).replace(/\s+/g, " ").trim();
-            if (baseGraphemeCount(carriedText) > oneLine) break;
-            popped.unshift(group.pop()!);
-          }
-          if (popped.length > 0) {
-            const flushedText = fullText.slice(textCursor, popped[0].startChar).replace(/\s+/g, " ").trim();
-            if (flushedText) {
-              out.push({ text: flushedText, startMs: group[0].startMs, endMs: group[group.length - 1].endMs });
-              textCursor = popped[0].startChar;
-              group = popped;
-              backtracked = true;
-            } else {
-              group.push(...popped);
-            }
-          }
-        }
-        if (!backtracked) {
-          flush(edge);
-        }
+      const abbreviation = THAI_ABBREV_TOKEN_RE.test(unit.word) && /^\.\s*$/u.test(gap)
+        && (/^[0-9๐-๙]/u.test(next.word) || THAI_ERA_OR_TITLE_PREFIX_RE.test(unit.word));
+      const repetition = next.word.trim() === "ๆ" && !/[\n.!?]/.test(gap);
+      if (!numeric && !clock && !abbreviation && !repetition
+        && (!(quantity || compound) || width(unit.first, unit.last + 1) > oneLine)) break;
+      unit.last++;
+      unit.endChar = next.endChar;
+      unit.word = fullText.slice(unit.startChar, unit.endChar);
+      // A relative-purpose introducer is indivisible, but still reads as three words.
+      unit.count = unit.word === "สำหรับผู้ที่" ? 3 : 1;
+    }
+    units.push(unit);
+    i = unit.last;
+  }
+
+  // 2. Phrases end at the writer's spaces between Thai words, at punctuation and at new lines.
+  const gapBefore = (index: number) => fullText.slice(units[index - 1].endChar, units[index].startChar);
+  const phrases: CaptionUnit[][] = [];
+  units.forEach((unit, index) => {
+    const gap = index ? gapBefore(index) : "";
+    const abbreviated = index > 0 && THAI_ABBREV_TOKEN_RE.test(units[index - 1].word) && /^\.\s*$/u.test(gap);
+    const ends = !abbreviated && SENTENCE_BOUNDARY_RE.test(gap)
+      || /\s/u.test(gap) && /[ก-๎]$/u.test(units[index - 1].word) && /^[ก-๙]/u.test(unit.word)
+      // A measured duration is the point of its phrase and gets its own card.
+      || /\s/u.test(gap) && /ใช้เวลา$/u.test(units[index - 1].word) && /^[0-9๐-๙]/u.test(unit.word);
+    if (!index || ends) phrases.push([unit]);
+    else phrases[phrases.length - 1].push(unit);
+  });
+
+  // 3. One loose word joins the neighbour it belongs to; nothing else crosses a phrase edge.
+  const joined: CaptionUnit[][] = [];
+  for (let i = 0; i < phrases.length; i++) {
+    const phrase = phrases[i], previous = joined[joined.length - 1], next = phrases[i + 1];
+    const only = phrase.length === 1 ? phrase[0] : null;
+    const spaceOnly = (left: CaptionUnit, right: CaptionUnit) => /^[^\S\r\n]+$/.test(fullText.slice(left.endChar, right.startChar));
+    if (only && previous && THAI_BINDS_PREVIOUS.has(only.word) && spaceOnly(previous[previous.length - 1], only)
+      && width(previous[0].first, only.last) <= oneLine) { previous.push(only); continue; }
+    if (only && next && spaceOnly(only, next[0]) && words[only.last].endMs === words[next[0].first].startMs
+      && width(only.first, next[next.length - 1].last) <= oneLine
+      && (THAI_BINDS_NEXT.has(only.word) || n >= 3 && next.length === 2)) {
+      joined.push([only, ...next]);
+      i++;
+      continue;
+    }
+    joined.push(phrase);
+  }
+
+  // 4. Divide each phrase at its cheapest word edges.
+  for (const phrase of joined) {
+    const best = [0], from = [0];
+    for (let end = 1; end <= phrase.length; end++) {
+      best[end] = Infinity;
+      let count = 0;
+      for (let start = end - 1; start >= 0; start--) {
+        const first = phrase[start], last = phrase[end - 1];
+        count += first.count;
+        const size = width(first.first, last.last);
+        if (size > oneLine && start < end - 1) break;
+        const alone = start === 0 && end === phrase.length;
+        const cut = start === 0 ? 0 : 1 + phraseCutCost(phrase[start - 1], first,
+          fullText.slice(phrase[start - 1].endChar, first.startChar), fullText.slice(first.endChar), start === 1, n);
+        const cost = best[start] + cut + cardLengthCost(count, size, n, alone, last.word.endsWith("ๆ"));
+        if (cost < best[end]) { best[end] = cost; from[end] = start; }
       }
     }
-    group.push(word);
+    const cards: [number, number][] = [];
+    for (let end = phrase.length; end > 0; end = from[end]) cards.unshift([phrase[from[end]].first, phrase[end - 1].last]);
+    for (const [first, last] of cards) {
+      const text = cardText(first, last);
+      if (text) out.push({ text, startMs: words[first].startMs, endMs: words[last].endMs });
+    }
   }
-  flush(fullText.length);
   return out;
 }

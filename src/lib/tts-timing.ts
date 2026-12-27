@@ -139,6 +139,41 @@ function isValidThaiWordStart(fullText: string, index: number): boolean {
   return true;
 }
 
+// Initials spelled out in Thai letters (อาร์ซีเอ, เอไอ, บีทีเอส, เอ็มอาร์ที) are one name.
+// The segmenter divides them letter by letter and sometimes hands the last letter to the
+// next word ("เอ|สกับ"), so a run of letter names is read as a single word.
+const SPELLED_LETTER = "ดับเบิลยู|เอ็กซ์|เอ็ม|เอ็น|เอฟ|เอช|เอส|แอล|อาร์|คิว|วาย|แซด|เอ|บี|ซี|ดี|อี|จี|ไอ|เจ|เค|โอ|พี|ที|ยู|วี";
+const SPELLED_LETTER_END = "(?![ะ-ฺ็-๎])";
+const SPELLED_RUN_RE = new RegExp(`(?:(?:${SPELLED_LETTER})${SPELLED_LETTER_END}){2,}`, "gu");
+const SPELLED_LETTER_RE = new RegExp(`(?:${SPELLED_LETTER})${SPELLED_LETTER_END}`, "gu");
+// These letters are also everyday words or word endings (ดี, ที, โอ, อี).
+const SPELLED_COMMON_RE = /^(?:ดี|ที|โอ|อี)$/u;
+const SPELLED_CLEAR_END_RE = /(?:เอ็กซ์|เอ็ม|เอ็น|เอฟ|เอช|เอส|แอล|อาร์)$/u;
+
+/** True for a name read out letter by letter, such as เอไอ or บีทีเอส. */
+export function isSpelledInitials(word: string): boolean {
+  const letters = word.match(SPELLED_LETTER_RE) ?? [];
+  return letters.length > 1 && letters.join("") === word && word !== "โอเค"
+    && !letters.every((letter) => SPELLED_COMMON_RE.test(letter));
+}
+
+function spelledInitialSpans(text: string, edges: ReadonlySet<number>): { start: number; end: number }[] {
+  const spans: { start: number; end: number }[] = [];
+  for (const match of text.matchAll(SPELLED_RUN_RE)) {
+    const letters = [...match[0].matchAll(SPELLED_LETTER_RE)].map((m) => ({ name: m[0], start: match.index + m.index }));
+    while (letters.length && !edges.has(letters[0].start)) letters.shift();
+    const endOf = (i: number) => letters[i].start + letters[i].name.length;
+    while (letters.length && !edges.has(endOf(letters.length - 1))
+      && !(letters.length > 2 && SPELLED_CLEAR_END_RE.test(letters[letters.length - 1].name)
+        && isValidThaiWordStart(text, endOf(letters.length - 1)))) letters.pop();
+    const common = letters.filter((letter) => SPELLED_COMMON_RE.test(letter.name)).length;
+    if (letters.length < 2 || common === letters.length
+      || letters.length === 2 && letters.some((letter) => letter.name === "ดี")) continue;
+    spans.push({ start: letters[0].start, end: endOf(letters.length - 1) });
+  }
+  return spans;
+}
+
 // Word-boundary positions of the FULL text, from the same segmenter that
 // drives the word timeline — the single source of truth for where a cut is
 // allowed. Tokenizing a truncated window instead is how "โมเดลธุ|รกิจ" cuts
@@ -153,11 +188,25 @@ export function wordBoundaries(fullText: string): number[] {
   // stays a single token. This feeds BOTH card-edge snapping (sentence/viral) and
   // the word timeline (tokenizeWords → MCP word-count + web split modes), closing
   // the gap where isValidThaiWordStart only re-glued garan clusters, not loanwords.
-  const spans = loanwordSpans(fullText);
+  const tokens = [...seg.segment(fullText)];
+  const segmenterEdges = new Set([...tokens.map((token) => token.index), fullText.length]);
+  const initials = spelledInitialSpans(fullText, segmenterEdges);
+  const spans = [...loanwordSpans(fullText), ...initials];
   const insideLoanword = (i: number) => spans.some((s) => i > s.start && i < s.end);
   const set = new Set<number>([0, fullText.length]);
   const suppressed = new Set<number>();
-  const tokens = [...seg.segment(fullText)];
+  // Where the segmenter had given the last letter to the next word, read that word again
+  // from its real start until both readings agree ("เอ|สบ|อก" becomes "เอส|บอก").
+  for (const { end } of initials) {
+    if (segmenterEdges.has(end)) continue;
+    let reached = end;
+    for (const token of seg.segment(fullText.slice(end, end + 40))) {
+      reached = end + token.index + token.segment.length;
+      if (segmenterEdges.has(reached)) break;
+      if (isValidThaiWordStart(fullText, reached) && !insideLoanword(reached)) set.add(reached);
+    }
+    for (const edge of segmenterEdges) if (edge > end && edge < reached) suppressed.add(edge);
+  }
   for (const [index, tok] of tokens.entries()) {
     if (tok.index > 0 && !suppressed.has(tok.index) && isValidThaiWordStart(fullText, tok.index) && !insideLoanword(tok.index)) {
       set.add(tok.index);
@@ -186,8 +235,8 @@ export function wordBoundaries(fullText: string): number[] {
   // occurrences, but no catalog entry may force a token edge before a Thai
   // combining/garan cluster even if a future span source bypasses that guard.
   for (const s of spans) {
-    if (s.start > 0 && isValidThaiWordStart(fullText, s.start)) set.add(s.start);
-    if (s.end < fullText.length && isValidThaiWordStart(fullText, s.end)) set.add(s.end);
+    if (s.start > 0 && isValidThaiWordStart(fullText, s.start) && !insideLoanword(s.start)) set.add(s.start);
+    if (s.end < fullText.length && isValidThaiWordStart(fullText, s.end) && !insideLoanword(s.end)) set.add(s.end);
   }
   return [...set].sort((a, b) => a - b);
 }
