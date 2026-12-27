@@ -43,6 +43,7 @@ export function SubtitleOverlayComposition({
   storyOverlays,
   faceSafePlacement = true,
   shotFaceZones,
+  motionCards,
   bgmFile,
   bgmVolume = 0.12,
   audioMix,
@@ -94,6 +95,7 @@ export function SubtitleOverlayComposition({
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs: (baseDurationInFrames / fps) * 1000,
           shots: faceSafePlacement ? shotFaceZones : undefined,
+          motionCards,
           accentColor,
         },
       )

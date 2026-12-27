@@ -110,8 +110,8 @@ export function StagedBrollPreview({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !motionConfig) return;
-    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop });
-  }, [motionConfig, progress, backdrop]);
+    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop, durationMs: durationSec * 1000 });
+  }, [motionConfig, progress, backdrop, durationSec]);
 
   if (!overlay) return null;
   if (isMotion && motionConfig) {

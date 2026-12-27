@@ -5,6 +5,7 @@ import { paintClipMotionArt } from "./ClipMotionArt";
 import { paintStudyBento } from "./study-bento";
 import { paintStudyChat } from "./study-chat";
 import { paintStudyDoodle } from "./study-doodle";
+import { paintStudyNumbers } from "./study-numbers";
 import { paintStudyPaper, paintStudyQuote } from "./study-paper";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
@@ -319,6 +320,12 @@ export function paintMotionBrollCanvas(
   if (painter && !props.hyperframeCode && !options?.overFootage) {
     const revealAtMs = (config.props as { revealAtMs?: number[] } | undefined)?.revealAtMs;
     painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand }, p, suppressTopHeader, options?.durationMs);
+    ctx.restore();
+    return;
+  }
+  // A card that knows its spoken times paints its own picture. Older cards keep theirs.
+  if (fromScript && props.revealAtMs && !options?.overFootage
+      && paintStudyNumbers(ctx, { ...config, props, brandCi: brand }, p, suppressTopHeader, options?.durationMs)) {
     ctx.restore();
     return;
   }
