@@ -10,7 +10,7 @@
 // webpack config (run-render.ts, webpackOverride: config => config) has no alias
 // resolution configured. A relative path resolves to the identical file under tsc/Next.
 import { loanwordSpans } from "./thai-loanwords";
-import { bindsCaptionPair } from "./word-caption-groups";
+import { bindsCaptionPair, captionQuantityEdges } from "./word-caption-groups";
 import { baseGraphemeCount, cardLineCount, maxCardCharsFor } from "./card-line-budget";
 
 export type CaptionTag = "hook" | "body" | "cta";
@@ -1361,8 +1361,10 @@ export function mapCardTextsToRangesTolerant(
 // Keep compound captions intact without retokenizing the narration or changing
 // alignment. ICU can expose three separate words in เดิน|ทาง|เดินเล่น.
 function captionWordBoundaries(text: string) {
+  const quantityEdges = captionQuantityEdges(text);
   return wordBoundaries(text).filter((edge, i, bounds) => {
     if (!i || i === bounds.length - 1) return true;
+    if (quantityEdges.has(edge)) return false;
     const previous = text.slice(bounds[i - 1], edge);
     const next = text.slice(edge, bounds[i + 1]);
     return !bindsCaptionPair(text, edge, previous, next);

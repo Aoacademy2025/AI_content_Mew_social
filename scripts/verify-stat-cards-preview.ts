@@ -6,6 +6,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
+import { overlayFaceZones } from "../src/lib/overlay-face-zones";
+import { computeBurnRenderPlan, computeOverlayFrameSchedule } from "../src/lib/render/burn-overlay-compositor";
 import {
   STAT_CARD_DEFAULT_TOP_PERCENT,
   STAT_CARD_ZERO_MATCH_HINT,
@@ -55,9 +58,104 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     {
       enabled: true,
       headlineHookEndMs: (hookEndFrame / fps) * 1000,
+      totalDurationMs: ((burn.durationInFrames - (burn.tailHoldFrames ?? 0)) / fps) * 1000,
+      shots: burn.faceSafePlacement === false ? undefined : burn.shotFaceZones,
       accentColor,
     },
   );
+}
+
+// A short stat insert may reach the editor split at a caption boundary.
+{
+  const split = [
+    { text: "เก็บสัปดาห์ละ", tag: "hook", startMs: 0, endMs: 1667 },
+    { text: "80 บาท", tag: "cta", startMs: 1667, endMs: 5000 },
+  ];
+  const opts = { enabled: true, totalDurationMs: 5000 };
+  const joined = [{ text: split.map(c => c.text).join(" "), startMs: 0, endMs: 5000 }];
+  const cards = planEditorStatCards({ ...opts, captions: split }).activeCards;
+  assert.deepEqual(cards, planEditorStatCards({ ...opts, captions: joined }).activeCards);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].labelText, split[0].text);
+  assert.equal(cards[0].valueText, "80บาท");
+  assert.equal(overlayCaptionTop(split[0].text, 78, 800, cards), null);
+  assert.equal(overlayCaptionTop(split[1].text, 78, 2400, cards), null);
+  assert.equal(overlayCaptionTop(split[1].text, 78, 4200, cards), 78);
+  assert.equal(overlayCaptionTop("80 บาทต่อคน", 78, 2400, cards), 78);
+  const plan = (text: string, startMs = 1667) =>
+    planStatCardsForCaptions([split[0], { ...split[1], text, startMs }], opts);
+  assert.equal(plan("80 บาท", 2300).length, 0, "do not borrow across pauses");
+  assert.equal(plan("80").length, 0, "do not promote a bare number");
+  assert.equal(plan("20 เปอร์เซ็นต์")[0]?.valueText, "20%");
+  assert.equal(planStatCardsForCaptions(split, { ...opts, headlineHookEndMs: 3000 }).length, 0);
+  assert.equal(planStatCardsForCaptions(split, { ...opts, totalDurationMs: 16000 }).length, 0);
+  assert.deepEqual(split.map(c => c.endMs), [1667, 5000]);
+}
+
+// Never present a question or a competing number as one unqualified claim.
+for (const text of ["ไม่ได้ลด 20% แต่ลด 10%", "ลดจาก 100 บาท เหลือ 50 บาท", "ยอดโต 20% ไม่ใช่ 50%", "ผลตอบแทน 200%?", "ไม่ได้ลด 20%"]) {
+  const cards = planStatCardsForCaptions([{ text, startMs: 0, endMs: 2500 }], { enabled: true });
+  assert.equal(cards.length, 0, `ambiguous claim must stay in the caption: ${text}`);
+}
+{
+  const cards = planStatCardsForCaptions([{ text: "ลดราคา 20 เปอร์เซ็นต์", startMs: 0, endMs: 2500 }], { enabled: true });
+  assert.equal(overlayCaptionTop("ลดราคา 20 เปอร์เซ็นต์", 78, 500, cards), null);
+  for (const text of ["ลดราคา 20%?", "ลดราคา 20%!", "ลดราคา 20% วันนี้", "ไม่ได้ลดราคา 20%"]) {
+    assert.equal(overlayCaptionTop(text, 78, 500, cards), 78, `keep source qualifiers: ${text}`);
+  }
+}
+
+// Separate comparison beats remain eligible.
+{
+  const pair = [
+    { startMs: 0, endMs: 2133, text: "ราคาเดิม ฿90" },
+    { startMs: 2200, endMs: 4367, text: "ราคาใหม่ ฿65" },
+  ];
+  const opts = { enabled: true, totalDurationMs: 4400 };
+  const cards = planStatCardsForCaptions(pair, opts);
+  assert.deepEqual(cards.map(c => c.valueText), ["฿90", "฿65"]);
+  assert.equal(overlayCaptionTop(pair[1].text, 78, 3400, cards), null);
+  assert.equal(planStatCardsForCaptions(pair, { ...opts, minGapMs: 800 }).length, 1);
+  assert.equal(planStatCardsForCaptions(pair, { ...opts, maxCards: 1 }).length, 1);
+  assert.equal(planStatCardsForCaptions(pair, { ...opts, totalDurationMs: 15_000 }).length, 1);
+  assert.equal(planStatCardsForCaptions([...pair, { ...pair[1], startMs: 4400, endMs: 5500 }], opts).length, 1);
+  assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], text: pair[0].text }], opts).length, 1);
+  assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], endMs: 3100 }], opts).length, 1);
+  assert.equal(planStatCardsForCaptions([pair[0], { ...pair[1], startMs: 2100 }], opts).length, 1);
+  assert.equal(planStatCardsForCaptions(pair, { ...opts, headlineHookEndMs: 3000 }).length, 0);
+  for (const fps of [24, 30, 60]) {
+    const dims = { fps, durationInFrames: Math.round(fps * 4.4), width: 1080, height: 1920 };
+    const keywordPopups = pair.map(c => ({
+      start: Math.round(c.startMs * fps / 1000), end: Math.round(c.endMs * fps / 1000),
+      text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
+    }));
+    const cfg = { videoUrl: "test.mp4", durationInFrames: dims.durationInFrames, keywordPopups, subtitleStatCards: true };
+    const plan = computeBurnRenderPlan(cfg, dims);
+    const schedule = computeOverlayFrameSchedule(cfg, dims);
+    for (const frame of [fps, 3 * fps]) {
+      assert.equal(plan.actions[frame].kind, "chromium_direct");
+      assert.equal(schedule.leaderFrames[frame], frame);
+    }
+    const longPlan = computeBurnRenderPlan(cfg, { ...dims, durationInFrames: fps * 20 });
+    assert.equal(longPlan.actions[3 * fps].kind, "synthetic_resting");
+  }
+
+  const shots = [{ start: 1, end: 2.2, faceBoxes: [{ x: 0.3, y: 0.28, width: 0.4, height: 0.26 }] }];
+  const shifted = planStatCardsForCaptions(pair, { ...opts, shots });
+  assert.equal(shifted[0].topPercent, 70, "a mid-card cut affects placement for the whole card");
+  assert.equal(shifted[1].topPercent, undefined, "a shot ending at the next card does not affect it");
+  const editor = planEditorStatCards({ ...opts, captions: pair, shots: overlayFaceZones(shots) });
+  assert.deepEqual(editor.activeCards.map(c => c.topPercent), shifted.map(c => c.topPercent));
+  const preview = renderToStaticMarkup(React.createElement(StatCardPreview, {
+    cards: shifted, videoRef: { current: null }, timeMs: 400, playing: false,
+  }));
+  assert.ok(preview.includes("top:70%"));
+  const blocked = planStatCardsForCaptions(pair, { ...opts, shots: [
+    ...shots, { start: 0, end: 1, faceBoxes: [{ x: 0.3, y: 0.5, width: 0.4, height: 0.4 }] },
+  ] });
+  assert.deepEqual(blocked.map(c => c.valueText), ["฿65"], "keep the caption when there is no face-safe card band");
+  assert.equal(overlayCaptionTop(pair[0].text, 78, 1200, blocked), 78);
+  assert.deepEqual(planStatCardsForCaptions(pair, { ...opts, shots: [{ ...shots[0], brollEnabled: false }] }), cards);
 }
 
 // ── 1. Planner parity between Editor preview and Remotion export ────────────────────────────
@@ -285,6 +383,17 @@ assert.equal(afterEditPlan.status.helperText, null);
 
 // ── 3. Playback timing, paused visibility, and SSR preview markup parity ────────────────────
 const firstCard = editorPlan.activeCards[0]!;
+assert.equal(STAT_CARD_DEFAULT_TOP_PERCENT, 50);
+const sourceText = captions[1]!.text;
+assert.equal(overlayCaptionTop(sourceText, 78, firstCard.startMs, editorPlan.activeCards), null);
+assert.equal(overlayCaptionTop(sourceText, 78, firstCard.endMs, editorPlan.activeCards), 78);
+assert.equal(overlayCaptionTop(sourceText, 50, firstCard.startMs, []), 50);
+assert.equal(overlayCaptionTop("คำพูดอื่น", 50, firstCard.startMs, editorPlan.activeCards), 78);
+assert.equal(overlayCaptionTop("คำพูดอื่น", 14, firstCard.startMs, editorPlan.activeCards), 14);
+const longText = "ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับช่วงเวลาเดียวกันของปีก่อน";
+const abbreviated = planStatCardsForCaptions([{ text: longText, startMs: 0, endMs: 2500 }], { enabled: true });
+assert.ok(abbreviated[0]?.labelText.endsWith("…"));
+assert.equal(overlayCaptionTop(longText, 78, 500, abbreviated), 78, "do not lose omitted words");
 assert.equal(findActiveStatCard(editorPlan.activeCards, firstCard.startMs - 1), null);
 assert.equal(findActiveStatCard(editorPlan.activeCards, firstCard.startMs)?.id, firstCard.id);
 assert.equal(findActiveStatCard(editorPlan.activeCards, firstCard.endMs - 1)?.id, firstCard.id);
@@ -319,6 +428,9 @@ assert.ok(activePreviewHtml.includes('data-stat-card-preview="true"'), "active p
 assert.ok(activePreviewHtml.includes("pointer-events-none"), "preview overlay is non-blocking (pointer-events-none)");
 assert.ok(activePreviewHtml.includes(`top:${STAT_CARD_DEFAULT_TOP_PERCENT}%`), "preview matches Remotion topPercent");
 assert.ok(activePreviewHtml.includes(expectedBadgeHtml), "preview renders the exact shared StatCardBadge markup");
+assert.ok(expectedBadgeHtml.includes("flex-direction:column"));
+assert.ok(expectedBadgeHtml.includes(firstCard.valueText) && expectedBadgeHtml.includes(firstCard.labelText));
+assert.ok(expectedBadgeHtml.includes(firstCard.accentColor!));
 
 const inactivePreviewHtml = renderToStaticMarkup(
   React.createElement(StatCardPreview, {

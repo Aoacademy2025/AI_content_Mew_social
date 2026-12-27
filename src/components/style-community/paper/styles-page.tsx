@@ -30,6 +30,7 @@ import { MyBrand } from "./my-brand";
 import { detailHref, isLocked, LockedSheet, NextButton, planLine, Poster, StyleIcon, StylePaper } from "./parts";
 import { useLibraryPreview } from "../use-library-preview";
 import { Sample, Trailer } from "./sample";
+import { studyCopy } from "./study-copy";
 import { Themes } from "./themes";
 import { Wishes } from "./wishes";
 import { KINDS, KIND_TITLES, PRESENTERS, STARTS, TECHNIQUES, TOPICS } from "./words";
@@ -54,6 +55,7 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
 }) {
   const moves = useClipsMayPlay();
   const { media, exampleId, silent } = featuredStylePreview(item);
+  const study = studyCopy(item, exampleId);
   const { videoRef, playing, previewFailed, playPreview, togglePreview, videoEvents, countPlay } = useStylePreview(media, exampleId);
   const viewer = useRef<HTMLDialogElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -99,15 +101,19 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
         )}
         <button type="button" onClick={() => viewer.current?.close()}>ปิด</button>
         {silent && <span>พาดหัวและซับ · ไม่มีเสียง</span>}
-        {exampleId === "study" && <span>ตัวอย่างนี้ผ่านการตัดต่อเพิ่มเติม</span>}
+        {study && <p className="px-2 py-1.5 text-center text-balance">{study.caption}</p>}
       </dialog>
       <div className="st-tx">
         <h3>{item.thaiTitle}</h3>
-        <p className="st-soft">{planLine(item)}<br />{resourceBadgeLabel(item.resourceBadge)}</p>
+        {study && <p>{study.claim && <b>{study.claim} · </b>}{study.source}</p>}
+        <p className="st-soft">
+          {study ? `${item.accessTier === "PRO" ? "Pro ขึ้นไป" : "ทุกแพ็กเกจ"} · ` : <>{planLine(item)}<br /></>}
+          {resourceBadgeLabel(item.resourceBadge)}
+        </p>
       </div>
       <div className="st-ac">
         <NextButton disabled={busy} onClick={(event) => onUse(event.currentTarget)}>
-          {busy ? "กำลังเปิด" : guest ? "เข้าสู่ระบบ" : locked ? "ปลดล็อก Pro" : "ใช้สไตล์นี้"}
+          {busy ? "กำลังเปิด" : guest ? "เข้าสู่ระบบ" : locked ? "ปลดล็อก Pro" : study?.motion ? "เริ่มคลิปใหม่" : "ใช้สไตล์นี้"}
         </NextButton>
         <Link className="pk-lk" href={detailHref(item)}>
           {examples ? `ดู ${examples + Number(Boolean(item.previewVideoUrl))} ตัวอย่างและโครงคลิป` : "ดูโครงคลิป"}

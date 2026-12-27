@@ -778,8 +778,96 @@ async function main() {
       );
     });
 
+    await section("Clip style narration speed and AutoMix quote", async () => {
+      // 61 spoken words cross the 24s AutoMix boundary at normal speed but not
+      // at the news style's fast pace. Quote through the same public tool.
+      const args = { styleSlug: "clip-news-fast", script: "news ".repeat(61).trim(), brollSource: "automix" };
+      const quote = (overrides: Json) => callTool(proToken, "prepare_video_job", { ...args, ...overrides });
+      const inherited = await quote({});
+      const explicit = await quote({ ttsSpeed: 1.08 });
+      const normal = await quote({ ttsSpeed: 1 });
+      const targeted = await quote({ targetDurationSec: 5 });
+      check(
+        "style pace matches an explicit speed for both duration and image ceiling",
+        inherited.durationSeconds === 22.59 && inherited.durationSeconds === explicit.durationSeconds
+          && inherited.imageCountCeiling === 1 && inherited.imageCountCeiling === explicit.imageCountCeiling
+          && inherited.imageCreditCeiling === explicit.imageCreditCeiling,
+        JSON.stringify({ inherited, explicit }),
+      );
+      check("explicit normal speed overrides the style", normal.durationSeconds === 24.4 && normal.imageCountCeiling === 2, JSON.stringify(normal));
+      check(
+        "target duration takes priority and reports clamping",
+        targeted.durationSeconds === 20.33 && Array.isArray(targeted.warnings) && targeted.warnings.length > 0,
+        JSON.stringify(targeted),
+      );
+    });
+
     // ── Section C: prepare_video_job & create_video_job Integration ──
     await section("C. prepare_video_job & create_video_job with styleSlug / autoMatchStyle / useBrandColorsOverride / insertSlug", async () => {
+      const avatarMissing = await callTool(proToken, "prepare_video_job", {
+        script: SCRIPT, styleSlug: "clip-avatar-expert-bento",
+      });
+      check("an avatar style needs a choice before quoting",
+        avatarMissing.error === "invalid_input" && !avatarMissing.quoteId && String(avatarMissing.next).includes("avatarMode"),
+        JSON.stringify(avatarMissing),
+      );
+      const noAvatar = await callTool(proToken, "prepare_video_job", {
+        script: SCRIPT, styleSlug: "clip-avatar-expert-bento", avatarMode: "none",
+      });
+      const noAvatarRow = await prisma.mcpVideoQuote.findUnique({ where: { id: String(noAvatar.quoteId) } });
+      const noAvatarJob = JSON.parse(noAvatarRow?.executionJson ?? "{}").jobInput;
+      check("an explicit avatar opt-out quotes the layout without HeyGen",
+        noAvatarJob?.avatarMode === "none" && !noAvatarJob.avatarId && !String(noAvatar.externalCharges).includes("HeyGen"),
+        JSON.stringify(noAvatar),
+      );
+      const uploadMissing = await callTool(proToken, "prepare_video_job", {
+        script: SCRIPT, styleSlug: "clip-real-person-cutaway-coach",
+      });
+      check("a presenter style asks for the missing media",
+        uploadMissing.error === "invalid_input" && !uploadMissing.quoteId && String(uploadMissing.next).includes("clipUploadId"),
+        JSON.stringify(uploadMissing),
+      );
+      const standalone = await callTool(proToken, "prepare_video_job", {
+        script: SCRIPT, insertSlug: "motion-doodle-hook-character",
+      });
+      const standaloneRow = await prisma.mcpVideoQuote.findUnique({ where: { id: String(standalone.quoteId) } });
+      const starterJob = JSON.parse(standaloneRow?.executionJson ?? "{}").jobInput;
+      check("a standalone motion quote uses the full theme with no stock and identifies the first window",
+        starterJob?.motionThemeId === "doodle-explainer" && starterJob.stockSource === "none"
+          && starterJob.styleCommunityWindowOverrides?.["0"]?.scope === "starter"
+          && String(standalone.warnings).includes("ไม่มีคำพูด"),
+        JSON.stringify(standalone),
+      );
+      const smartDefaults = process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0";
+      for (const insertSlug of ["insert-stat-card-pop", "insert-headline-viral-hook"]) {
+        const prepareInsert = async (overrides: Json) => {
+          const reply = await callTool(proToken, "prepare_video_job", { script: SCRIPT, insertSlug, ...overrides });
+          const row = await prisma.mcpVideoQuote.findUnique({ where: { id: String(reply.quoteId) } });
+          return JSON.parse(row?.executionJson ?? "{}").jobInput;
+        };
+        const starter = await prepareInsert({});
+        const stat = insertSlug === "insert-stat-card-pop";
+        check(`${insertSlug} uses the web editor's standalone defaults`,
+          starter?.subtitleDesign?.preset === (stat ? "box-rounded" : "stroke")
+            && starter.subtitleCardLen === (stat ? "3" : "sentence")
+            && starter.subtitleDesign.fontSize === (stat ? 62 : 80)
+            && starter.subtitleDesign.highlightKeywords === smartDefaults
+            && starter.subtitleDesign.statCards === (stat || smartDefaults)
+            && (starter.sfxMode ?? "none") === (smartDefaults ? "subtle" : "none"),
+          JSON.stringify(starter),
+        );
+        const custom = await prepareInsert({
+          subtitleStyle: "clean", subtitleMode: "2", subtitleSize: 68, subtitleAccentColor: "#AABBCC",
+          highlightKeywords: false, statCards: false, sfxMode: "none",
+        });
+        check(`${insertSlug} preserves explicit subtitle, highlight and sound choices`,
+          custom?.subtitleDesign?.effect === "fade" && custom.subtitleCardLen === "2"
+            && custom.subtitleDesign.fontSize === 68 && custom.subtitleDesign.accentColor === "#AABBCC"
+            && custom.subtitleDesign.highlightKeywords === false && custom.subtitleDesign.statCards === false
+            && custom.sfxMode === "none",
+          JSON.stringify(custom),
+        );
+      }
       // 1) FREE starter-trial user requesting PRO styleSlug -> G14 style_plan_required
       const freeProStyleRefusal = await callTool(freshFreeToken, "prepare_video_job", {
         script: SCRIPT,
@@ -846,6 +934,12 @@ async function main() {
         const jobInput = JSON.parse(jobRow.inputJson) as Json;
         const subDesign = jobInput.subtitleDesign as Json | undefined;
         const winOverrides = jobInput.styleCommunityWindowOverrides as Record<string, Json> | undefined;
+        const storedDraft = JSON.parse(projRow.draftJson ?? "{}") as Json;
+        check("the web editor can reopen the approved MCP script, subtitle design and targeted insert",
+          storedDraft.script === SCRIPT
+            && (storedDraft.brandSubtitleDefault as Json)?.accentColor === "#FF5500"
+            && (storedDraft.styleCommunityWindowOverrides as Record<string, Json>)?.["1"]?.scope === "window",
+        );
         const projLook = projRow.projectLookJson ? JSON.parse(projRow.projectLookJson) as Json : null;
         check(
           "useBrandColorsOverride: true overrode subtitle accentColor and brandPalette to #FF5500",
@@ -898,6 +992,38 @@ async function main() {
               && appliedInsert.windowIndex === 0
               && appliedInsert.pending === true,
             JSON.stringify(appliedInsert),
+          );
+
+          const pendingWindows = async () => {
+            const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: projRow.id } });
+            return JSON.parse(project.pendingEditJson ?? "{}").windowEdits ?? [];
+          };
+          const manual = await callTool(proToken, "replace_broll_window", {
+            jobId: heldRow.id, windowIndex: 0, source: "motion-template",
+            motionTemplateId: "doodle.hook-character", motionTitle: "ข้อความที่เขียนเอง",
+          });
+          const first = (await pendingWindows()).find((edit: Json) => edit.index === 0)?.motionTemplate;
+          check("explicit MCP edit keeps the chosen layout and authored title",
+            manual.ok === true && first?.catalogSample && first.title === "ข้อความที่เขียนเอง" && first.props.title === first.title,
+            JSON.stringify(manual),
+          );
+          const themed = await callTool(proToken, "apply_style_community_item", {
+            jobId: heldRow.id, slug: "clip-faceless-doodle-explainer",
+          });
+          const themedWindows = await pendingWindows();
+          check("whole-style motion preserves the manual first window and fills the other one",
+            themed.ok === true && themedWindows.some((edit: Json) => edit.index === 1 && edit.appliedMotionStyle)
+              && themedWindows.find((edit: Json) => edit.index === 0)?.motionTemplate?.title === "ข้อความที่เขียนเอง",
+            JSON.stringify(themed),
+          );
+          const stock = await callTool(proToken, "apply_style_community_item", {
+            jobId: heldRow.id, slug: "clip-shop-review",
+          });
+          const restored = await pendingWindows();
+          check("returning to footage releases only pending automatic cards",
+            stock.ok === true && !restored.some((edit: Json) => edit.index === 1 && edit.motionTemplate)
+              && restored.find((edit: Json) => edit.index === 0)?.motionTemplate?.title === "ข้อความที่เขียนเอง",
+            JSON.stringify(stock),
           );
 
           // Conversion Trial user attempting external-cost PRO style on Held Preview gets style_plan_required

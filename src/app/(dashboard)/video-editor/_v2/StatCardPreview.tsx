@@ -25,7 +25,7 @@ export const StatCardPreview = memo(function StatCardPreview({
   timeMs,
   playing,
   fontFamily,
-  topPercent = STAT_CARD_DEFAULT_TOP_PERCENT,
+  topPercent,
 }: {
   cards: readonly StatCardItem[];
   videoRef: React.RefObject<HTMLVideoElement | null>;
@@ -78,7 +78,7 @@ export const StatCardPreview = memo(function StatCardPreview({
       style={{
         left: "6%",
         right: "6%",
-        top: `${topPercent}%`,
+        top: `${topPercent ?? active.topPercent ?? STAT_CARD_DEFAULT_TOP_PERCENT}%`,
         transform: "translateY(-50%)",
         display: "flex",
         justifyContent: "center",

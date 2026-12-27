@@ -78,6 +78,8 @@ export type PendingEditWindowEdit = {
   fit?: BrollFit;
   /** Procedural Canvas / HyperFrames Motion B-Roll scene configuration. */
   motionTemplate?: MotionTemplateConfig;
+  /** Only a pending whole-style pass owns this card. Manual picks omit this marker. */
+  appliedMotionStyle?: true;
   /** From here on only the web writes: the window's new time (seconds), its switch (absent = as the
    *  picture says), and what the page must get back with a picture it chose itself. */
   start?: number;
@@ -259,6 +261,8 @@ function parseWindowEdits(value: unknown): PendingEditWindowEdit[] | null {
       ...(isBrollTransitionEdit(item.transition) ? { transition: item.transition } : {}),
       ...(isBrollFit(item.fit) ? { fit: item.fit } : {}),
       ...(motionTemplate ? { motionTemplate } : {}),
+      ...(motionTemplate && item.replacementKind === "motion" && item.appliedMotionStyle === true
+        ? { appliedMotionStyle: true as const } : {}),
       // After the older fields: a re-render finds the entries it applied by their exact JSON.
       ...(isSeconds(item.start) ? { start: item.start } : {}),
       ...(isSeconds(item.end) ? { end: item.end } : {}),
@@ -513,6 +517,7 @@ export function seedPendingEditDraft(input: {
         rootInput as Record<string, unknown>,
         totalDurationMs,
         subtitleConfig.verticalPos,
+        fullText?.trim() || captions.map(c => c.text).join(" "),
       );
   const logoOverlay = normalizeLogoOverlayConfig(projectDraft.logoOverlay);
   const backgroundMusic = normalizeBackgroundMusicEdit(projectDraft.backgroundMusic);

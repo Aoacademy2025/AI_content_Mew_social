@@ -1,6 +1,6 @@
 import { isActiveStylePackId, stylePack } from "./style-pack-catalog";
 import { narrativeMotionDirection } from "./motion-narrative";
-import { normalizeMotionBrandCi, type MotionBrandCi } from "./motion-broll-catalog";
+import { normalizeMotionBrandCi, resolveMotionBrandCiFromPalette, type MotionBrandCi } from "./motion-broll-catalog";
 
 type Direction = NonNullable<MotionBrandCi["direction"]>;
 const palettes: Record<Direction, readonly string[]> = {
@@ -38,14 +38,23 @@ export function clipDirection(input: {
     if (/สุขภาพ|นอนหลับ|โภชนาการ|ออกกำลังกาย|wellness/i.test(text)) direction = "wellness";
     else if (/การ์ตูน|ภาพวาด|stick ?man|doodle/i.test(text)) direction = "illustrated";
   }
-  // Bento already uses its own brand palette and mobile layout when selected.
+  // Only the selected published style opts into its dedicated arrangement.
+  // A similar topic or a plain Bento insert should retain its own composition.
+  const study = input.styleSlug === "clip-pixza-bio-shop-promo" ? "shop"
+    : input.styleSlug === "clip-avatar-expert-bento" ? "expert" : undefined;
+  if (!direction && study === "expert") return {
+    ...resolveMotionBrandCiFromPalette({
+      themeId: "apple-bento-glass", palette: input.palette, fontFamily: input.fontFamily,
+    }),
+    study,
+  };
   if (!direction && id && !/avatar-expert-bento/.test(id) && (input.palette?.length || pack)) direction = "editorial";
   if (!direction) return;
   const base = palettes[direction];
   const chosen = input.palette?.length ? input.palette : pack?.palette ?? base;
   const colors = base.map((c, i) => /^#[a-f0-9]{6}$/iu.test(chosen[i] ?? "") ? chosen[i] : c);
   return normalizeMotionBrandCi({
-    direction, narrative: !!story, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
+    study, direction, narrative: !!story, followFootage: !input.lockPalette, backgroundColor: colors[0], primaryColor: colors[1], accentColor: colors[2],
     fontFamily: input.fontFamily || "Kanit",
   });
 }
@@ -54,7 +63,7 @@ export function directionForInsert(config: unknown, templateId: unknown, text: s
   const preview = config as {motionLook?: unknown; motionLookTemplateId?: unknown; templateId?: unknown} | undefined;
   const frozen = normalizeMotionBrandCi(preview?.motionLook);
   // Changing the template in the editor explicitly changes the direction.
-  if (frozen.direction && (!templateId || templateId === preview?.motionLookTemplateId)) {
+  if ((frozen.direction || frozen.study) && (!templateId || templateId === preview?.motionLookTemplateId)) {
     // Old previews predate the narrative marker. Preserve the frozen palette.
     const story = narrativeMotionDirection(text, templateId ?? preview?.motionLookTemplateId ?? preview?.templateId);
     return { ...frozen, ...(story && !frozen.narrative ? { direction: story, narrative: true as const } : {}),
@@ -69,7 +78,8 @@ export function directMotionWindows(windows: Record<string, unknown>[] | undefin
     const motion = row.motionTemplate;
     if (!motion || typeof motion !== "object" || Array.isArray(motion)) return row;
     const card = motion as { copySource?: string; props?: { copySource?: string }; brandCi?: MotionBrandCi };
-    if (card.brandCi?.direction || (card.copySource !== "script" && card.props?.copySource !== "script")) return row;
-    return { ...row, motionTemplate: { ...motion, brandCi: look } };
+    if (card.brandCi?.direction || card.brandCi?.study || (card.copySource !== "script" && card.props?.copySource !== "script")) return row;
+    // A picked insert belongs to its own renderer, even inside a Bento clip.
+    return { ...row, motionTemplate: { ...motion, brandCi: look.study ? { ...look, study: undefined } : look } };
   });
 }

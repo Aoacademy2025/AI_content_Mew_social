@@ -2,7 +2,7 @@
  * No recipe, pricing, preview or sample-script copies: the live catalog stays authoritative.
  * Project snapshots never read this table. A later authored version opts out automatically.
  */
-type ClipEditorialUpgrade = { tagline?: string; cueNotes: string[] };
+type ClipEditorialUpgrade = { tagline?: string; cueNotes: string[]; whiteCapsule?: true };
 
 export const CLIP_EDITORIAL_UPGRADES: Readonly<Record<string, ClipEditorialUpgrade>> = {
   "clip-2d-biography-turning-point": {
@@ -151,6 +151,7 @@ export const CLIP_EDITORIAL_UPGRADES: Readonly<Record<string, ClipEditorialUpgra
     ],
   },
   "clip-walking-neighborhood-tour": {
+    whiteCapsule: true,
     tagline: "เตรียมฟุตเทจเดิน ป้าย และแลนด์มาร์กในย่านเดียวกัน: พาเดินทีละจุดพร้อมพาดหัวและซับแคปซูลขาว",
     cueNotes: [
       "เตรียมฟุตเทจเดิน ป้ายทาง และแลนด์มาร์กของย่านที่เล่า สต็อกทั่วไปไม่รับประกันสถานที่เดียวกับตัวอย่าง",

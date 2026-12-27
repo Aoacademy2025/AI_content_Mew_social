@@ -9,7 +9,7 @@ import { estimateScriptPacedDurationSec } from "@/app/(dashboard)/video-editor/_
 import { PRESET_PROVIDERS, PRESET_WEIGHTS } from "@/app/(dashboard)/video-editor/_v2/mix-presets";
 import { buildReceipt, type ReceiptModel } from "@/app/(dashboard)/video-editor/_v2/receipt";
 import { EDITOR_DEFAULT_DRAFT } from "@/lib/editor-default-draft";
-import { MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "@/lib/headline-hook";
+import { firstHeadlineLine, MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "@/lib/headline-hook";
 import type { TtsProvider } from "@/lib/tts-providers";
 
 // ── The examples ───────────────────────────────────────────────────────────
@@ -355,7 +355,7 @@ function partWithRoom(message: string): string {
     if (!fits(shown + sentence)) break;
     shown += sentence;
   }
-  return shown.trim() || `${truncateAtWordBoundary(message, REFUSAL_LETTERS)}…`;
+  return shown.trim() || `${truncateAtWordBoundary(message, REFUSAL_LETTERS, "message")}…`;
 }
 
 /** Why it did not start, in two parts. */
@@ -440,18 +440,9 @@ export function createLine(input: {
 
 // ── The headline ───────────────────────────────────────────────────────────
 
-/** More than any headline needs; a last clip can hold a line without end. */
-const HEADLINE_READS_CHARS = 400;
-
-/**
- * The headline of a clip: the first line of its script that has words, whole when it fits, else cut at the end of
- * a word. The editor's own first headline runs on into the next line, which cuts these short scripts in odd places.
- */
+/** Keep a short opening line verbatim. Longer lines share the editor/MCP phrase cuts. */
 export function createHeadline(script: string): string {
-  const firstWord = script.search(/[^\s#*_`>]/);
-  if (firstWord < 0) return "";
-  const [line] = script.slice(firstWord, firstWord + HEADLINE_READS_CHARS).split("\n", 1);
-  const words = line.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
+  const words = firstHeadlineLine(script);
   return Array.from(words).length <= MAX_AUTO_HEADLINE_HOOK_CHARS
     ? words
     : truncateAtWordBoundary(words, MAX_AUTO_HEADLINE_HOOK_CHARS);

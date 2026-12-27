@@ -100,11 +100,16 @@ export function protectSubtitleWordBreaks(value: string): string {
   for (let index = 0; index < graphemes.length; index++) {
     const current = graphemes[index];
     const next = graphemes[index + 1];
-    output += current.segment;
-    if (!next) continue;
     while (spanIndex < merged.length && current.index >= merged[spanIndex].end) spanIndex++;
     const span = merged[spanIndex];
-    if (span && current.index >= span.start && next.index < span.end) output += WORD_JOINER;
+    const bound = span && next && current.index >= span.start && next.index < span.end;
+    // Chromium can still wrap an ordinary space flanked by WORD JOINERs.
+    // Use a nonbreaking space only for display, keeping the number intact
+    // as a separate karaoke token (including its decimal separators).
+    output += bound && current.segment === " " ? "\u00A0" : current.segment;
+    if (bound
+      && !/^\s/u.test(next.segment)
+      && !(/[\p{N}.,]$/u.test(current.segment) && /^[\p{N}.,]/u.test(next.segment))) output += WORD_JOINER;
   }
   return output;
 }
@@ -188,7 +193,8 @@ function segmentThaiDisplayLine(line: string): string {
  *   - Inserts ZERO WIDTH SPACE (U+200B) at safe unspaced Thai word boundaries
  *     (including between adjacent protected loanwords such as อัลกอริทึม|แพลตฟอร์ม).
  *   - Preserves manual newlines and every authored character verbatim when
- *     invisible layout controls (U+2060 / U+200B) are stripped.
+ *     invisible layout controls (U+2060 / U+200B) are stripped and display
+ *     nonbreaking spaces in quantities are converted back to spaces.
  */
 export function segmentThaiDisplayWordBreaks(value: string): string {
   if (!value || !THAI_SCRIPT_CHAR.test(value)) return value;
@@ -637,7 +643,7 @@ function contrastEdge(fill: string) {
   return luminance > 0.179 ? "#050609" : "#ffffff";
 }
 
-function subtitlePlate(preset: SubtitleStylePreset, fontSize: number): React.CSSProperties | null {
+function subtitlePlate(preset: SubtitleStylePreset, fontSize: number, effect: SubtitleTextEffect): React.CSSProperties | null {
   const shell: React.CSSProperties = {
     fontSize, display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
     background: "rgba(10,14,24,0.89)", padding: "0.09em 0.28em 0.11em",
@@ -655,6 +661,9 @@ function subtitlePlate(preset: SubtitleStylePreset, fontSize: number): React.CSS
         ...shell,
         background: preset === "box-white" ? "#FFFFFF" : "#FFE500",
         borderRadius: preset === "box-white" ? "0.19em" : "0.06em",
+        // The tour uses short quick-cut pills. Keep the broader white cards
+        // for explanatory and karaoke effects at their original radius.
+        ...(preset === "box-white" && effect === "quick" ? { borderRadius: "1em", paddingInline: "0.55em" } : {}),
         border: "0.04em solid #111827",
         boxShadow: "0 0.055em #111827, 0 0.1em 0.18em rgba(0,0,0,0.22)",
       };
@@ -710,7 +719,7 @@ export function renderSubtitle(
   const opticalWeight = hasThai
     ? (fontWeight >= 800 ? 600 : fontWeight >= 600 ? 500 : 400)
     : fontWeight;
-  const plate = subtitlePlate(preset, scaledSize);
+  const plate = subtitlePlate(preset, scaledSize, textEffect);
   const lightPlate = preset === "box-white" || preset === "box-yellow";
   const wrap = (inner: React.ReactNode) => plate ? <div data-subtitle-plate={preset} style={plate}>{inner}</div> : inner;
   const ink = "#050609";

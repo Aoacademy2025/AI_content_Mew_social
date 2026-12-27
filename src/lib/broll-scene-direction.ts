@@ -1,9 +1,23 @@
 import { narrativeMotionDirection } from "./motion-narrative";
 import { scoreCandidateSoft, type RelevanceTerms } from "./relevance-spec";
 
+// Shot composition, not a new subject. Both image providers already supply
+// the scene, region and any rendering style the customer explicitly chose.
+const framing = {
+  "3d-diorama-world-history": "elevated three-quarter view, readable miniature scale and layered foreground silhouettes",
+  "3d-diorama-ancient-mystery": "tactile miniature depth, a single archaeological detail in sharp focus",
+  "2d-chronicle-legend": "layered silhouettes, directional light separating foreground detail from the distant setting",
+  "2d-biography-turning-point": "intimate editorial framing, a decisive moment with surroundings faithful to the period in the story",
+  "walking-neighborhood-tour": "pedestrian eye level, continuous street geography and a clear landmark in the middle distance",
+  "technician-3-tips-authority": "clear instructional close-up of the relevant working part and its condition",
+  "heritage-streetfood-story": "observational framing, natural texture of the ingredients and preparation process",
+  "tiktok-affiliate-unboxing": "clean product focus, consistent packaging and proportions, realistic material detail",
+} as const;
+
 export type SceneDirection = {
   genre: "horror" | "history" | null;
   thaiSetting: boolean;
+  framing?: keyof typeof framing;
 };
 
 /** Resolve once per project. Language alone does not establish a location. */
@@ -18,25 +32,26 @@ export function sceneDirection(input: {
   const id = style || input.moodId;
   let genre: SceneDirection["genre"] = null;
   if (id === "thai-ghost" || id === "dark-story" || id === "2d-myth-folklore-twist") genre = "horror";
-  else if (id === "thai-history" || id === "2d-chronicle-legend" || id === "3d-diorama-world-history") genre = "history";
+  else if (id === "thai-history" || id === "2d-chronicle-legend" || id === "3d-diorama-world-history" || id === "3d-diorama-ancient-mystery") genre = "history";
   else if (!id) {
     const story = narrativeMotionDirection(input.script);
     if (story === "night" || /เรื่องผี(?!เสื้อ)|ผีสิง|สยองขวัญ|บ้านผี|วิญญาณหลอน|\b(horror|ghost story|haunted)\b/i.test(input.script)) genre = "horror";
     else if (story === "archive" || /สมัยอยุธยา|กรุงศรีอยุธยา|ประวัติศาสตร์ไทย|โบราณกาล|\b(ancient history|medieval|historical reenactment)\b/i.test(input.script)) genre = "history";
   }
   const thaiSetting = input.region === "thai" || ((!input.region || input.region === "auto") && input.locale === "thailand");
-  return { genre, thaiSetting };
+  return { genre, thaiSetting, ...(Object.hasOwn(framing, style) ? { framing: style as keyof typeof framing } : {}) };
 }
 
 // Positive composition only. Naming overlays in an image prompt can draw them.
 export const VERTICAL_FOCUS = "main detail near frame center, quiet low-contrast foreground below";
 
 export function imageSceneDirection(direction?: SceneDirection): string {
-  switch (direction?.genre) {
-    case "horror": return "restrained suspense, deep layered shadows with readable detail and a single motivated light source";
-    case "history": return "period-accurate materials and construction for the narrated era, weathered tactile detail";
-    default: return "";
-  }
+  const atmosphere = direction?.genre === "horror"
+    ? "restrained suspense, deep layered shadows with readable detail and a single motivated light source"
+    : direction?.genre === "history"
+      ? "period-accurate materials and construction for the narrated era, weathered tactile detail"
+      : "";
+  return [atmosphere, direction?.framing && framing[direction.framing]].filter(Boolean).join(", ");
 }
 
 export type StockSceneTerms = RelevanceTerms & { direction?: SceneDirection };
@@ -45,12 +60,14 @@ export type StockSceneTerms = RelevanceTerms & { direction?: SceneDirection };
 // office, but that does not make a smiling corporate sales team a good match.
 const conflicts = {
   horror: [
+    /\b(charts?|graphs?|spreadsheets?|financial dashboards?)\b|กราฟ(?!ฟ?ิก)|แผนภูมิ/i,
     /\b(smiling|laughing|cheerful|happy|celebrating)\b|ยิ้ม|หัวเราะ|ดีใจ/i,
     /\b(office|corporate|business meeting|boardroom)\b|ออฟฟิศ|สำนักงาน|ห้องประชุม/i,
     /\b(sunny|sunshine|bright daylight|daytime)\b|แดดจ้า|กลางวัน/i,
     /\b(party|nightclub|carnival)\b|งานเลี้ยง|ปาร์ตี้/i,
   ],
   history: [
+    /\b(charts?|graphs?|spreadsheets?|financial dashboards?)\b|กราฟ(?!ฟ?ิก)|แผนภูมิ/i,
     /\b(smartphones?|cell ?phones?|laptops?|computers?|tablet computers?)\b|มือถือ|โทรศัพท์|คอมพิวเตอร์/i,
     /\b(skyscrapers?|modern skyline|neon|high rise)\b|ตึกสูง|นีออน/i,
     /\b(office|corporate|boardroom)\b|สำนักงาน|ออฟฟิศ/i,
@@ -90,6 +107,15 @@ const subjects: readonly [RegExp, RegExp][] = [
   [/หยดเซรั่ม|ปลายนิ้ว/, /\b(serum drops?|fingertips?)\b/i],
   [/กาแฟ|เอสเปรสโซ/, /\b(coffee|espresso)\b/i],
   [/มัทฉะ/, /\bmatcha\b/i],
+  [/ร้านกาแฟ|คาเฟ่/, /\b(caf[eé]s?|coffee shops?|baristas?)\b/i],
+  [/ชงกาแฟ|ดริปกาแฟ/, /\b(brewing|pour over|drip coffee|baristas?)\b/i],
+  [/เดินชม|เดินเล่น|ทางเท้า|ตรอก|ซอย/, /\b(pedestrians?|walking|sidewalks?|alleys?|lanes?)\b/i],
+  [/ร้านริมทาง|สตรีทฟู้ด|อาหารข้างทาง|ร้านรถเข็น/, /\b(street food|food stalls?|food carts?)\b/i],
+  [/ผัด(?!วัน)|กระทะ/, /\b(woks?|stir[- ]fry|frying pans?)\b/i],
+  [/เครื่องปรับอากาศ|ช่างแอร์|ล้างแอร์|แอร์ไม่เย็น/, /\b(air conditioners?|air conditioning|hvac|ac units?)\b/i],
+  [/แผ่นกรอง|ฟิลเตอร์/, /\b(air filters?|filter screens?)\b/i],
+  [/พอดแคสต์|ไมโครโฟน/, /\b(podcasts?|microphones?|recording studio)\b/i],
+  [/ตั้งเวลาโพสต์|ปฏิทิน/, /\b(calendars?|scheduling|planners?)\b/i],
 ];
 
 function captionSubjectScore(title: string, subtitle: string): number {

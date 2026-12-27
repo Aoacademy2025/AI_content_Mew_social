@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  avatarSetupProblem,
   buildCreateJobBody,
   disclosedAiSlotsForCreateJob,
   storyRealMomentsSec,
@@ -33,7 +34,6 @@ import {
   type QuotaExceededInfo,
 } from "@/lib/quota-error";
 import { avatarFullDurationViolation } from "@/lib/avatar-duration";
-import { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE } from "@/lib/heygen-avatar-engine";
 import { createClientPoller, type ClientPoller } from "@/lib/client-polling";
 import { restorePostExportEditorState } from "./export-edit-state";
 import type { BackgroundMusicEdit } from "@/lib/background-music";
@@ -431,9 +431,8 @@ export function useV2Job(p: V2Project, clip?: {
     }
     if (existingAttempt?.promise) return existingAttempt.promise;
     if (!p.canRunProjectOperation()) return { ok: false, message: PROJECT_OPERATION_BLOCKED_MESSAGE };
-    if (p.mode === "script" && p.useAvatar && p.avatarId && p.avatarEngine === "") {
-      return { ok: false, message: HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE };
-    }
+    const avatarProblem = avatarSetupProblem(p);
+    if (avatarProblem) return { ok: false, message: avatarProblem };
     const realMomentsSec = storyRealMomentsSec(p);
     const fullAvatarDurationViolation = avatarFullDurationViolation({
       mode: p.mode === "script" && p.useAvatar && realMomentsSec === null ? p.avatarMode : null,

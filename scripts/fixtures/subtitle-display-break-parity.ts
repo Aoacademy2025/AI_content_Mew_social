@@ -25,6 +25,7 @@ function displayedText(node: React.ReactNode): string {
     .replace(/<br\s*\/?\s*>/g, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/\u2060/gu, "")
+    .replace(/\u00A0/gu, " ") // display-only nonbreaking spaces in quantities
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")

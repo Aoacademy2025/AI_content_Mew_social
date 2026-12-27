@@ -1,4 +1,5 @@
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
+import { motionQuantities } from "./thai-quantities";
 
 /** Shared by editor regrouping and pipeline captions. Offsets reference the
  * authoritative narration text; grouping never estimates a new word clock. */
@@ -39,13 +40,28 @@ const THAI_COUNT_RE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้�
 const CAPTION_PAIRS = new Map([
   ["ถ่าย", "รูป"], ["แผ่น", "กรอง"], ["หน้า", "ร้าน"], ["ขาย", "ดี"],
   ["ข้าง", "บน"], ["ลด", "ลง"], ["ซิ", "งก์"],
-  ["ใบ", "เสร็จ"],
+  ["ใบ", "เสร็จ"], ["พรุ่ง", "นี้"], ["วัน", "นี้"], ["ทุก", "วัน"], ["ต้น", "ตำรับ"],
+  ["ไม่", "ได้"], ["พ่าย", "แพ้"],
 ]);
+
+// A quantity can cross whitespace, punctuation and several timed tokens.
+// Block only interior cuts; preserve both source offsets and the word clock.
+export function captionQuantityEdges(text: string): Set<number> {
+  const edges = new Set<number>();
+  for (const match of motionQuantities(text)) {
+    const start = match.index!;
+    for (let i = 1; i < match[0].length; i++) edges.add(start + i);
+  }
+  return edges;
+}
 
 // Only join adjacent whole tokens. Do not consume the tail of เดินทาง or
 // turn a space/pause written into the script into a compound.
 export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
   if (CAPTION_PAIRS.get(left) === right) return true;
+  if (left === "ทุกวัน" && right === "นี้") return true;
+  if (left === "สูตร" && right === "ต้น" && text.startsWith("ต้นตำรับ", edge)) return true;
+  if (left === "สูตรต้น" && right === "ตำรับ") return true;
   // Preserve the alternate locative readings: เนื้อในหม้อ and กระดาษด้านหน้า.
   // Bind the observed content noun before its predicate, or at a phrase end.
   const afterRight = text.slice(edge + right.length);
@@ -82,6 +98,7 @@ export function groupTimedCaptionWords(
 ) {
   // Card Line Budget: a word-count Caption stays within one rendered line at subtitleSize.
   const oneLine = maxCardCharsFor(subtitleSize);
+  const quantityEdges = captionQuantityEdges(fullText);
   const out: {text: string; startMs: number; endMs: number}[] = [];
   let group: CaptionTimedWord[] = [];
   let textCursor = 0;
@@ -111,9 +128,10 @@ export function groupTimedCaptionWords(
     let word = words[i];
     while (i + 1 < words.length) {
       const next = words[i + 1];
-      if (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word)
-        || baseGraphemeCount(fullText.slice(word.startChar, retainedEnd(i + 1)).trim()) > oneLine) break;
-      word = { ...word, word: word.word + next.word, endChar: next.endChar, endMs: next.endMs };
+      const quantity = quantityEdges.has(word.endChar) && quantityEdges.has(next.startChar);
+      if (!quantity && (word.endChar !== next.startChar || !bindsCaptionPair(fullText, next.startChar, word.word, next.word))) break;
+      if (baseGraphemeCount(fullText.slice(word.startChar, retainedEnd(i + 1)).trim()) > oneLine) break;
+      word = { ...word, word: fullText.slice(word.startChar, next.endChar), endChar: next.endChar, endMs: next.endMs };
       i++;
     }
     if (group.length) {

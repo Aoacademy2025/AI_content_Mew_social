@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { renderSubtitle } from "../src/remotion/renderSubtitle";
+import { renderSubtitle, segmentThaiDisplayWordBreaks, applyDisplayLineBreak } from "../src/remotion/renderSubtitle";
 
 function assert(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(`FAIL: ${message}`);
@@ -12,7 +12,8 @@ function textContent(markup: string) {
   return markup
     .replace(/<br\s*\/?\s*>/g, "\n")
     .replace(/<[^>]*>/g, "")
-    .replace(/\u2060/gu, "");
+    .replace(/\u2060/gu, "")
+    .replace(/\u00A0/gu, " ");
 }
 
 function markup(text: string, effect: "karaoke" | "highlight", frame: number) {
@@ -110,5 +111,22 @@ assert(
   trailingNumericAccentFrames.filter((frame) => frame < 24).length >= 4,
   "trailing numeric token is active before the final 4-frame caption fade",
 );
+
+for (const [text, phrase] of [
+  ["ห้าทุ่มแล้วพรุ่งนี้จะโพสต์อะไรดี", "พรุ่งนี้"],
+  ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "วันนี้"],
+  ["ชิมขนมสูตรต้นตำรับทุกวัน", "สูตรต้นตำรับ"],
+  ["คะแนน 5 ดาว เพราะตอบใน 3 วิ", "5 ดาว"],
+  ["คะแนน 5 ดาว เพราะตอบใน 3 วิ", "3 วิ"],
+]) {
+  const display = segmentThaiDisplayWordBreaks(text);
+  const segmented = display.replace(/\u00A0/gu, " ");
+  assert(segmented.replace(/[\u2060\u200B]/gu, "") === text, "layout leaves source text intact");
+  assert(segmented.replace(/\u2060/gu, "").includes(phrase), `no soft split inside ${phrase}`);
+  if (phrase.includes(" ")) assert(display.replace(/\u2060/gu, "").includes(phrase.replace(" ", "\u00A0")), "bind the unit after a space");
+  for (const size of [62, 80, 120]) {
+    assert(applyDisplayLineBreak(text, size).includes(phrase), `no forced split inside ${phrase} at ${size}`);
+  }
+}
 
 console.log("\n✅ SUBTITLE TEXT RENDER CHECKS PASSED");

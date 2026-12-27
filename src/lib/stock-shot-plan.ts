@@ -10,18 +10,26 @@ const shots = {
 type Shot = keyof typeof shots;
 export type ShotPlan = (Shot | undefined)[];
 
+const directedStyles = new Set([
+  "clip-news-fast", "clip-2d-chronicle-legend", "clip-3d-diorama-world-history",
+  "clip-3d-diorama-ancient-mystery", "clip-2d-biography-turning-point", "clip-thai-ghost",
+  "clip-creator-cutaway-painpoint", "clip-walking-neighborhood-tour", "clip-split-screen-news-take",
+  "clip-technician-3-tips-authority", "clip-heritage-streetfood-story",
+  "clip-tiktok-affiliate-unboxing", "clip-podcast-dual-cutaway",
+]);
+
 export function shotPlan(style: unknown, subtitles: string[], eligible?: number[]): ShotPlan {
+  if (typeof style !== "string" || !directedStyles.has(style)) return [];
   const product = style === "clip-tiktok-affiliate-unboxing";
-  if (!product && style !== "clip-news-fast" && style !== "clip-2d-chronicle-legend") return [];
   const indices = eligible ?? subtitles.map((_, i) => i);
   if (indices.length < 2) return [];
   const roles: ShotPlan = Array.from({ length: subtitles.length });
   indices.forEach((index, position) => {
-    const text = subtitles[index] ?? "";
+    const text = (subtitles[index] ?? "").replace(/\s+/gu, "");
     if (position === 0) roles[index] = product ? "product" : "place";
+    else if (/รายละเอียด|เนื้อผ้า|วัสดุ|พื้นผิว|ตะเข็บ|ฉลาก|จารึก|เอกสาร|ป้ายประกาศ|แผนที่|ป้ายร้าน|เมนู|แผ่นกรอง|วัตถุดิบ|รอยเท้า|ลูกบิด/.test(text)) roles[index] = "detail";
+    else if (/ลงพื้นที่|สาธิต|ทดลอง|ลองใช้|ลองใส่|เคลื่อน|กำลัง|สัมภาษณ์|เลี้ยว|เดินต่อ|ชงกาแฟ|ผัดบน|ตักใส่|ถอดฝา|ล้างแอร์|เปิดประตู|เคาะประตู/.test(text)) roles[index] = "action";
     else if (position === indices.length - 1) roles[index] = "outcome";
-    else if (/รายละเอียด|เนื้อผ้า|วัสดุ|พื้นผิว|ตะเข็บ|ฉลาก|จารึก|เอกสาร|ป้ายประกาศ|แผนที่/.test(text)) roles[index] = "detail";
-    else if (/ลงพื้นที่|สาธิต|ทดลอง|ลองใช้|ลองใส่|เคลื่อน|กำลัง|สัมภาษณ์/.test(text)) roles[index] = "action";
     else if (position === 1) roles[index] = product ? "detail" : "action";
     else roles[index] = roles[indices[position - 1]] === "detail" ? "action" : "detail";
   });

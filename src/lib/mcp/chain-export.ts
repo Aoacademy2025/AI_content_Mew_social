@@ -619,6 +619,7 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
     previewInput,
     sourcePreview.audioDurationMs,
     design.verticalPos,
+    sourcePreview.fullText?.trim() || captions.map(c => c.text).join(" "),
   );
   const rawBgVideos = Array.isArray((sourcePreview.config as { bgVideos?: unknown } | undefined)?.bgVideos)
     ? ((sourcePreview.config as { bgVideos: Array<{ start?: number; brollEnabled?: boolean; src?: string }> }).bgVideos)

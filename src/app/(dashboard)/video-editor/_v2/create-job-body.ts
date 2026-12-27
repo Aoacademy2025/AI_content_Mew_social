@@ -27,8 +27,12 @@ import {
   type EditorNarrativeSourceKind,
 } from "@/lib/editor-default-draft";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
+import {
+  normalizeSubtitleStylePresetConfig,
+  type SubtitleStylePresetConfig,
+} from "@/lib/editor-style-preset-contract";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
-import type { HeyGenAvatarEngine } from "@/lib/heygen-avatar-engine";
+import { HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE, type HeyGenAvatarEngine } from "@/lib/heygen-avatar-engine";
 import {
   isMotionMascotId,
   isMotionThemeId,
@@ -67,6 +71,13 @@ export function parseCreateTile(value: unknown): CreateTile | undefined {
   return isCatalogTile(value) ? value : CREATE_TILES.find((tile) => tile === value);
 }
 
+/** Check before quoting the cost, and again if the editor submits directly. */
+export function avatarSetupProblem(p: Pick<CreateJobInput, "mode" | "useAvatar" | "avatarId" | "avatarEngine">): string | null {
+  if (p.mode !== "script" || !p.useAvatar) return null;
+  if (!p.avatarId?.trim()) return "เลือกอวตารในขั้นองค์ประกอบ หรือปิดอวตารก่อนเริ่มเรนเดอร์";
+  return p.avatarEngine === "" ? HEYGEN_ENGINE_INCOMPATIBLE_MESSAGE : null;
+}
+
 /** What the request takes from the draft. */
 export type CreateJobDraftFields = {
   mode: EditorDraftMode;
@@ -89,6 +100,7 @@ export type CreateJobDraftFields = {
   targetClipCount: number;
   brollRegionPreference: BrollRegionPreference;
   motionThemeId: MotionThemeId | null;
+  brandSubtitleDefault?: SubtitleStylePresetConfig;
   motionMascot: MotionMascotId | null;
   styleCommunityWindowOverrides: StyleCommunityWindowOverrideMap | undefined;
   voiceEngine: TtsProvider;
@@ -188,6 +200,14 @@ export function buildCreateJobBody(p: CreateJobInput): Record<string, unknown> {
     ? effectiveManualCutawayPieceCount(p.targetClipCount, p.clipDurationSec * 1_000)
     : p.targetClipCount;
   const hasMotionTheme = Boolean(p.motionThemeId);
+  // The preview plans cuts around caption groups. Send the same preset the
+  // editor opens with, leaving motion starters to their own theme defaults.
+  const subtitlePreset = p.projectId && !hasMotionTheme && !hasStoryFootage(p)
+    ? normalizeSubtitleStylePresetConfig(p.brandSubtitleDefault)
+    : null;
+  const subtitleDefaults = hasMotionTheme && p.styleCommunityWindowOverrides?.["0"]?.scope === "starter"
+    ? {}
+    : subtitlePreset ? { subtitlePreset } : { subtitleMode: "sentence", subtitlePosition: "bottom" };
   const disclosedAiSlots = disclosedAiSlotsForCreateJob(p);
   const maxAiImages = disclosedAiSlots === null
     ? null
@@ -231,8 +251,7 @@ export function buildCreateJobBody(p: CreateJobInput): Record<string, unknown> {
     ...(!hasMotionTheme && !p.isAdmin && p.brollSource === "automix" ? { autoMixWeights: PRESET_WEIGHTS[p.mixPreset] } : {}),
     ...(maxAiImages !== null ? { maxAiImages } : {}),
     ...bgmInput,
-    subtitleMode: "sentence",
-    subtitlePosition: "bottom",
+    ...subtitleDefaults,
     ...startedFrom,
   } : {
     idempotencyKey,
@@ -295,8 +314,7 @@ export function buildCreateJobBody(p: CreateJobInput): Record<string, unknown> {
     ...(!hasMotionTheme && p.brollSource === "automix" ? { autoMixProviders: p.autoMixProviders } : {}),
     ...(!hasMotionTheme && !p.isAdmin && p.brollSource === "automix" ? { autoMixWeights: PRESET_WEIGHTS[p.mixPreset] } : {}),
     ...(maxAiImages !== null ? { maxAiImages } : {}),
-    subtitleMode: "sentence",
-    subtitlePosition: "bottom",
+    ...subtitleDefaults,
     ...startedFrom,
   };
 }
@@ -357,6 +375,7 @@ export function createJobInputFromDraft(draft: object, context: CreateJobContext
     targetClipCount: present(stored.targetClipCount, defaults.targetClipCount),
     brollRegionPreference: filled(stored.brollRegionPreference, defaults.brollRegionPreference),
     motionThemeId: isMotionThemeId(stored.motionThemeId) ? stored.motionThemeId : null,
+    brandSubtitleDefault: normalizeSubtitleStylePresetConfig(stored.brandSubtitleDefault) ?? undefined,
     motionMascot: isMotionMascotId(stored.motionMascot) ? stored.motionMascot : null,
     styleCommunityWindowOverrides: normalizeStyleCommunityWindowOverrides(stored.styleCommunityWindowOverrides),
     voiceEngine: parseTtsProvider(stored.voiceEngine),

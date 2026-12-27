@@ -19,6 +19,7 @@ import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { color, font } from "./tokens";
 import { GlassPanel, BtnPrimary, BtnSecondary, GroupLabel } from "./ui";
 import { buildReceipt } from "./receipt";
+import { avatarSetupProblem } from "./create-job-body";
 import { estimateScriptPacedDurationSec } from "./estimate";
 import { PRESET_WEIGHTS, presetUsesAi } from "./mix-presets";
 import { creditCostFor, HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
@@ -26,6 +27,7 @@ import { CREDITS_LIVE_CLIENT } from "../_hooks/useCreditsQuota";
 import type { V2Project } from "./useV2Project";
 import { fetchClientJson } from "@/lib/client-request-cache";
 import { estimatedCutawayPieceCount } from "@/lib/cutaway-plan";
+import { motionCopyIsCatalogSample } from "@/lib/motion-broll-catalog";
 
 type CreditBalanceResponse = { total?: number; reserved?: number };
 type VisualContextResponse = {
@@ -192,6 +194,10 @@ export function RenderReceiptDialog({ p, open, submitting, onConfirm, onCancel, 
   const insufficientCredits = disclosedLines.some((l) => l.key === "insufficient" || l.key === "allowance-insufficient");
 
   if (!open) return null;
+  const avatarProblem = avatarSetupProblem(p);
+  const insertWindows = Object.entries(p.styleCommunityWindowOverrides ?? {})
+    .filter(([, entry]) => motionCopyIsCatalogSample(entry.motionTemplate))
+    .map(([index]) => Number(index) + 1);
 
   return (
     <div
@@ -200,7 +206,7 @@ export function RenderReceiptDialog({ p, open, submitting, onConfirm, onCancel, 
       onClick={() => { if (!submitting) onCancel(); }}
     >
       <GlassPanel
-        className="flex w-[440px] max-w-full flex-col overflow-hidden"
+        className="flex max-h-full w-[440px] max-w-full flex-col overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -209,6 +215,15 @@ export function RenderReceiptDialog({ p, open, submitting, onConfirm, onCancel, 
         <div className="px-5 pb-1 pt-4"><GroupLabel>สรุปก่อนเรนเดอร์</GroupLabel></div>
 
         <div className="flex flex-col gap-2 px-5 pb-4 pt-2">
+          {avatarProblem && (
+            <p role="alert" className="text-sm" style={{ color: color.warning }}>{avatarProblem}</p>
+          )}
+          {insertWindows.length > 0 && (
+            <p className="text-xs leading-relaxed" style={{ color: color.textSecondary }}>
+              {p.motionThemeId ? "ใช้ธีมโมชันทั้งคลิป · " : ""}ใส่การ์ดช่วงที่ {insertWindows.slice(0, 3).join(", ")}
+              {insertWindows.length > 3 ? ` และอีก ${insertWindows.length - 3} ช่วง` : ""} หากไม่มีคำพูดจะข้ามการ์ด
+            </p>
+          )}
           {regeneration && (
             <p className="text-xs leading-relaxed" style={{ color: color.textSecondary }}>
               การสร้างใหม่จะสร้างเสียงและวิดีโออีกชุด ใช้โควตาสร้างคลิปอีกครั้ง และอาจมีค่าบริการเสียง/อวตารจากผู้ให้บริการตามบัญชีและคีย์ที่เลือก
@@ -269,11 +284,11 @@ export function RenderReceiptDialog({ p, open, submitting, onConfirm, onCancel, 
             <BtnPrimary
               className="flex-1"
               onClick={() => onConfirm(model.estMinutes)}
-              disabled={submitting || insufficientCredits}
-              title={insufficientCredits ? "เครดิตไม่พอ — เติมเครดิตก่อนเริ่มเรนเดอร์" : undefined}
+              disabled={submitting || insufficientCredits || !!avatarProblem}
+              title={avatarProblem ?? (insufficientCredits ? "เครดิตไม่พอ — เติมเครดิตก่อนเริ่มเรนเดอร์" : undefined)}
               style={submitting
                 ? { opacity: 0.6, cursor: "wait" }
-                : insufficientCredits
+                : insufficientCredits || avatarProblem
                   ? { opacity: 0.5, cursor: "not-allowed" }
                   : undefined}
             >

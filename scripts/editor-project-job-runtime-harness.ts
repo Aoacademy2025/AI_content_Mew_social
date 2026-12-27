@@ -3462,6 +3462,17 @@ async function narrationReviewRequiresDeliberateConfirmedSubmit(): Promise<void>
 }
 
 export async function verifyProjectJobRuntimeGate(): Promise<void> {
+  for (const avatarId of ["", "  "]) {
+    const project = { ...makeJobRuntimeProject("create"), activeJobId: null, useAvatar: true, avatarId };
+    let sent = false;
+    const runner = mountAttemptJobHook(jobSource, project, async () => { sent = true; });
+    const submit = runner.current.submit as () => Promise<{ ok: boolean; message?: string }>;
+    const result = await submit();
+    runner.unmount();
+    assert.equal(result.ok, false);
+    assert.match(result.message ?? "", /เลือกอวตาร/);
+    assert.equal(sent, false, "an enabled avatar cannot silently become a faceless job");
+  }
   await narrationReviewRequiresDeliberateConfirmedSubmit();
   await queuedPollSurfacesPosition(jobSource);
   await finishedJobSaysWhichClip(jobSource);

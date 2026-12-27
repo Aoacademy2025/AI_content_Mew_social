@@ -20,6 +20,7 @@ import {
 } from "@/lib/face-safe-placement";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import { headlineHookEndFrame, titleEnterMs } from "@/lib/headline-hook";
+import { positionOpeningTitle } from "@/lib/title-placement";
 import { getSubtitleMotion } from "@/lib/subtitle-motion";
 import { logoOverlayFrame } from "@/lib/logo-overlay";
 import { findActiveStatCard, planStatCardsForCaptions } from "@/lib/stat-cards";
@@ -201,6 +202,8 @@ export function computeOverlayFrameSchedule(
         {
           enabled: true,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
+          shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           accentColor,
         },
       )
@@ -222,7 +225,9 @@ export function computeOverlayFrameSchedule(
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: cfg.headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+    headlineHook: cfg.headlineHook && cfg.faceSafePlacement !== false
+      ? positionOpeningTitle(cfg.headlineHook, shotFaceZones, popups.length ? popups[0]?.topPercent : null)
+      : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
   });
@@ -403,6 +408,8 @@ export function computeBurnRenderPlan(
         {
           enabled: true,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
+          shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           accentColor,
         },
       )
@@ -424,7 +431,9 @@ export function computeBurnRenderPlan(
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
     resolveFaceBoxesAtMs,
-    headlineHook: cfg.headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+    headlineHook: cfg.headlineHook && cfg.faceSafePlacement !== false
+      ? positionOpeningTitle(cfg.headlineHook, shotFaceZones, popups.length ? popups[0]?.topPercent : null)
+      : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
   });

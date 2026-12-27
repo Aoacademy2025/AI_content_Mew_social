@@ -10,8 +10,9 @@ import {
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
 import {
+  motionCopyWindows,
   placeStyleMotionCard,
-  styleMotionCardFromSnapshotJson,
+  styleMotionPlan,
   writePickedInsertsFromScript,
 } from "@/lib/style-motion-card";
 import type { BrollVideo } from "@/remotion/types";
@@ -152,7 +153,8 @@ import {
   cardsByWordCount, v2SubConfigToHeroDesign, resolvedMcpSubtitleDesignFromInput,
   resolveExportCardLineBudget,
 } from "@/lib/mcp/orchestrator-steps";
-import type { V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { tagRegroupedCaptions, type V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { createBlankBrandProfileSeed } from "@/lib/brand-profile-seed";
 import type { SubtitleCardLen } from "@/lib/editor-style-preset-contract";
 import {
   PACING_CADENCE_MULTIPLIER,
@@ -213,6 +215,7 @@ import {
   reconstructCutawayPersonRanges,
   type CutawayBrollSegment,
 } from "@/lib/cutaway-plan";
+import { planSplitIntro } from "@/lib/cutaway-composite";
 import { normalizeTrustedLogoRenderInput } from "@/lib/logo-export.server";
 import { enforceCardLineBudget, type ScriptCard, type TtsTiming } from "@/lib/tts-timing";
 import {
@@ -265,7 +268,6 @@ import { ensureUploadContentPreflight } from "@/lib/upload-content-preflight.ser
 import { sceneContentPolicyFromPreference, type SceneContentPolicy } from "@/lib/scene-content-policy";
 import { pinProjectVisualContextToVideoJob } from "@/lib/project-look.server";
 import {
-  ContentPreflightError,
   contentPreflightFailureDetails,
   narrativeVisualWindowsForPreflight,
 } from "@/lib/content-preflight.server";
@@ -1444,6 +1446,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // Motion B-Roll (`motionThemeId`) also skips external keyword/stock calls and fills
     // every window procedurally from the script + Brand CI at the config stage.
     const motionThemeId = isMotionThemeId(input.motionThemeId) ? input.motionThemeId : undefined;
+    const motionStarter = Boolean(motionThemeId && input.styleCommunityWindowOverrides?.["0"]?.scope === "starter");
     const motionMascot = isMotionMascotId(input.motionMascot) ? input.motionMascot : undefined;
     // Motion scenes take the applied clip style's colours. An MCP job already sends them as
     // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
@@ -1459,8 +1462,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       : appliedClipStylePaletteFromJson(motionSnapshot) ?? undefined;
     const applied = parseAppliedStyleSnapshot(motionSnapshot);
     const motionRecipe = applied?.recipe;
+    const clipStyleSlug = applied?.recipe.kind === "clip_style" ? applied.itemSlug : undefined;
     const directionFor = (text: string, fontFamily: string | undefined) => clipDirection({
-      styleSlug: applied?.recipe.kind === "clip_style" ? applied.itemSlug : undefined,
+      styleSlug: clipStyleSlug,
       templateId: input.templateSnapshot?.id ?? input.templateId,
       palette: motionPalette,
       lockPalette: Boolean(applied?.useBrandColorsOverride || (input.brandPalette?.length && motionRecipe?.kind !== "clip_style")),
@@ -2048,6 +2052,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               (typeof rrBaseConfig.bgmFile === "string" && rrBaseConfig.bgmFile.length > 0)
               || rrBaseConfig.sfxMode === "subtle";
             const rrDissolveLeadInSec = rrBaseConfig.brollTransition === "cut" ? 0 : 8 / 30;
+            const rrSplitIntro = planSplitIntro(
+              rrBaseConfig.splitScreenNews === true, mergeRes.bgVideos, rrCutawayPersonRanges,
+              preview.avatarVideoUrl ?? "", rrDissolveLeadInSec,
+            );
             const rrComp = await caller.post<{ videoUrl: string }>("/api/heygen/composite", {
               avatarVideoUrl: preview.avatarVideoUrl,
               bgVideoUrl: rrNewBase,
@@ -2055,6 +2063,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               personRanges: rrCutawayPersonRanges,
               cutawayAudioFromBackground: rrHasBaseAudioOverlay,
               cutawayDissolveLeadInSec: rrDissolveLeadInSec,
+              ...(rrSplitIntro ? { cutawaySplitIntro: rrSplitIntro } : {}),
               ...(rrBaseConfig.punchZoom === true
                 ? { punchZoom: true, punchZoomCuesSec: rrPunchZoomCuesSec }
                 : {}),
@@ -2872,6 +2881,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         input as unknown as Record<string, unknown>,
         upDurMs,
         resolvedSubtitleDesign.verticalPos,
+        upFullText,
       );
       const upExplicitHookDisabled =
         typeof input.headlineHook === "object"
@@ -2893,6 +2903,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
               }, true, upAligned.windows, {
                 fullScript: upCaps.map((caption) => caption.text).join("\n"),
               }),
+              ...(clipStyleSlug && !externalOwnershipPlan ? { stockNarrativeStyleSlug: clipStyleSlug } : {}),
               ...(!forceStockBroll && input.kieModel ? { kieModel: input.kieModel } : {}),
               ...(!forceStockBroll && input.imageEngine ? { imageEngine: input.imageEngine } : {}),
               ...(!forceStockBroll && input.imageModel ? { imageModel: input.imageModel } : {}),
@@ -3037,8 +3048,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
         : [];
+      // Only the news split recipe pairs the speaker with its first real
+      // cutaway. Keep this intent on the preview so subsequent edits re-plan
+      // the intro using the new footage rather than the original shot.
+      const splitScreenNews = clipStyleSlug === "clip-split-screen-news-take"
+        && input.cutawayLayout !== "fillYourself" && input.presenterFit !== "contain"
+        && !externalOwnershipPlan && !brollDisabled;
       const upBaseConfig = {
         ...rawUpConfig,
+        ...(splitScreenNews ? { splitScreenNews: true } : {}),
         ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
         ...(effectiveUpConfiguredBgVideos || (upLook && upBaseBgVideos)
           ? { bgVideos: directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook) } : {}),
@@ -3074,6 +3092,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       else if (upDurMs > 0) personRanges.push({ start: 0, end: upDurMs / 1000 });
       const upCutawayDissolveLeadInSec =
         (upBaseConfig as { brollTransition?: unknown }).brollTransition === "cut" ? 0 : 8 / 30;
+      const upSplitIntro = planSplitIntro(
+        splitScreenNews, upBaseConfig.bgVideos, personRanges, input.clipUrl, upCutawayDissolveLeadInSec,
+      );
       const comp = await caller.post<{ videoUrl: string }>("/api/heygen/composite", {
         mode: "cutaway",
         avatarVideoUrl: input.clipUrl,
@@ -3081,6 +3102,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         personRanges,
         cutawayAudioFromBackground: Boolean(input.bgmFile) || effectiveSfxMode(input.sfxMode) === "subtle",
         cutawayDissolveLeadInSec: upCutawayDissolveLeadInSec,
+        ...(upSplitIntro ? { cutawaySplitIntro: upSplitIntro } : {}),
         ...(input.punchZoom === true
           ? { punchZoom: true, punchZoomCuesSec }
           : {}),
@@ -3596,7 +3618,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // 3. Deterministic timing repair: blank cards dropped, cards clamped inside the audio,
       //    monotonic, never shorter than the render floor.
       const repairedTiming = repairCaptionTiming(sanitizedCaptions, durMs);
-      captions = repairedTiming.captions;
+      // Fresh word groups have no tags. Mirror the editor's hook/CTA assignment
+      // after all splits and merges, without retagging edits or sentence cards.
+      captions = !wantsSentenceCards && motionStarter
+        ? tagRegroupedCaptions(repairedTiming.captions)
+        : repairedTiming.captions;
       subtitleQa = validateSubtitleQuality({
         script: capRes.fullText,
         captions,
@@ -3734,7 +3760,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     }
     const brollWindowMode = isInternalAiBetaEnabledFor(user, process.env.NEXT_PUBLIC_BROLL_WINDOW_MODE === "1");
     const brollWindowSec = Number(process.env.NEXT_PUBLIC_BROLL_WINDOW_SEC) || 4;
-    const pinnedBrandVisualWindows = effectiveContentPreflightId && job.projectVisualContextJson && job.projectId
+    // The web first-clip path can infer image beats while generating the preview.
+    // For a motion starter, keep caption-paced cuts unless a plan was already
+    // pinned at submission. Explicit counts, story timelines and templates win.
+    const useMotionCadence = motionStarter && !job.contentPreflightId && !input.templateId
+      && !input.targetClipCount && !input.storyBgVideos?.length && input.brollSource !== "external";
+    const pinnedBrandVisualWindows = !useMotionCadence && effectiveContentPreflightId && job.projectVisualContextJson && job.projectId
       ? await narrativeVisualWindowsForPreflight({
           userId,
           projectId: job.projectId,
@@ -3800,8 +3831,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // painted from the brand palette by the composition instead.
     // HERO-44: the windows are still planned — always, even where window mode is off —
     // because they are the empty slots the customer fills in the editor afterwards.
+    // A picked insert needs an indexed window even on accounts without the
+    // optional window-mode flag. Preserve authored story/external timelines.
+    const automaticTimeline = input.brollSource !== "external" && !input.storyBgVideos?.length;
+    const stylePlan = styleMotionPlan({
+      automaticTimeline, brollDisabled, snapshot: motionSnapshot,
+      explicitOverrides: input.styleCommunityWindowOverrides,
+    });
     const brollWindowsRaw = (narrativeAlignedWindows
-      ?? (brollWindowMode || manualBrollCount > 0 || brollDisabled
+      ?? (brollWindowMode || manualBrollCount > 0 || brollDisabled || stylePlan.needsWindows
         ? manualBrollCount > 0
         ? buildFixedCountBrollWindows(
             timedCaptionInput,
@@ -3881,25 +3919,12 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every ai_image style on Hero AI Image renders that way, and fetch-stock skips the
     // image for the card's window exactly as it does for an insert the customer picked.
     // Fail-open: an unreadable project means no card, never a failed render.
-    const styleMotionCard =
-      motionThemeId
-      || brollDisabled
-      || input.brollSource === "external"
-      || (Array.isArray(input.storyBgVideos) && input.storyBgVideos.length > 0)
-      || !job.projectId
-        ? null
-        : await prisma.editorProject
-            .findFirst({
-              where: { id: job.projectId, userId },
-              select: { appliedStyleSnapshotJson: true },
-            })
-            .then((project) => styleMotionCardFromSnapshotJson(project?.appliedStyleSnapshotJson))
-            .catch(() => null);
+    const styleMotionCard = stylePlan.card;
     const look = directionFor([input.title, input.script].join(" "), resolvedSubtitleDesign.fontFamily);
     const styleWindowOverrides = placeStyleMotionCard({
       card: styleMotionCard,
       clipLook: look,
-      windows: rawBrollWindows,
+      windows: motionCopyWindows(rawBrollWindows, input.script),
       headlineEndMs: scriptHeadlineHookEndMs,
       explicitOverrides: input.styleCommunityWindowOverrides,
       brandPalette: motionPalette,
@@ -3961,9 +3986,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(!forceStockBroll && input.kieModel ? { kieModel: input.kieModel } : {}),
         ...(!forceStockBroll && input.imageEngine ? { imageEngine: input.imageEngine } : {}),
         ...(!forceStockBroll && input.imageModel ? { imageModel: input.imageModel } : {}),
-        // Only the automatic script path has a frozen style card here. No
-        // presenter, external, pre-authored story or manual replacement jobs.
-        ...(styleMotionCard ? { stockNarrativeStyleSlug: styleMotionCard.itemSlug } : {}),
+        // Direction applies even if this recipe has no featured motion card.
+        ...(clipStyleSlug && automaticTimeline ? { stockNarrativeStyleSlug: clipStyleSlug } : {}),
         videoJobId: jobId,
         pipelineRunId,
         ...(!forceStockBroll && input.autoMixProviders?.length ? { autoMixProviders: input.autoMixProviders } : {}),
@@ -4007,6 +4031,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         select: { brandProfileRevision: { select: { visualRecipeJson: true } } },
       });
       const raw = project?.brandProfileRevision?.visualRecipeJson;
+      // Web creates a neutral first-clip brand. Use the same backdrop for
+      // unpinned starters without creating a brand or overriding a saved one.
+      if (motionStarter && !project?.brandProfileRevision && !job.projectVisualContextJson) {
+        return createBlankBrandProfileSeed().visual.palette;
+      }
       if (!raw) return [];
       try {
         const parsed = JSON.parse(raw) as { brandVisualLanguage?: { palette?: unknown } | null };

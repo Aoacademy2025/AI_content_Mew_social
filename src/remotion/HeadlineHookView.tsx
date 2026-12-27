@@ -1,4 +1,5 @@
 import React from "react";
+import { OverlayGlint } from "./OverlayGlint";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import {
   HEADLINE_HOOK_CANVAS_WIDTH_PX,
@@ -115,6 +116,7 @@ function balancedTitleBreak(text: string): [string, string] | null {
   for (const match of text.matchAll(/[ \u200B]+/gu)) {
     const a = text.slice(0, match.index);
     const b = text.slice(match.index + match[0].length);
+    if (a.endsWith(WORD_JOINER) || b.startsWith(WORD_JOINER)) continue;
     const first = baseGraphemeCount(a.replace(/[\u2060\u200B]/gu, ""));
     const last = baseGraphemeCount(b.replace(/[\u2060\u200B]/gu, ""));
     if (first < 3 || last < 3 || first > 11 || last > 10 || /[0-9๐-๙]$/u.test(a)) continue;
@@ -143,6 +145,14 @@ export function headlineHookMotionAt(
   const enter = dissolve ? t * t * (3 - 2 * t) : easeOutQuart(t);
   const exitStart = Math.max(0, durationMs - 220);
   const exit = elapsedMs <= exitStart ? 0 : easeInQuart((elapsedMs - exitStart) / 220);
+  // Fast burn reuses the resting frame. Finish the pop before titleEnterMs.
+  if (!direction && hook?.preset === "viral") {
+    return {
+      opacity: Math.min(enter, 1 - exit),
+      translateY: 42 * (1 - enter) - 22 * exit,
+      scale: 1 + (t - 1) ** 2 * (0.66 * t - 0.2) - 0.08 * exit,
+    };
+  }
   return {
     opacity: Math.min(enter, 1 - exit),
     translateY: (direction?.layout === "bulletin" ? 32 : 14) * (1 - enter) - 8 * exit,
@@ -245,7 +255,8 @@ export function HeadlineHookView({
 
   if (isTitleDirection(hook.artDirection)) {
     const { accent, layout } = TITLE_DIRECTIONS[hook.artDirection];
-    const left = layout === "data" || layout === "bulletin";
+    const newsCard = hook.artDirection === "news-fast" && hook.preset === "banner" && hook.anchor === "bottom";
+    const left = !newsCard && (layout === "data" || layout === "bulletin");
     const display = layout === "cinema" || layout === "editorial";
     const ink = layout === "ink";
     const news = hook.artDirection === "news-fast";
@@ -277,7 +288,7 @@ export function HeadlineHookView({
           position: "absolute", inset: "-55% -8%", zIndex: -1,
           background: layout === "soft" ? undefined
             : "radial-gradient(ellipse 75% 51% at " + (left ? "32%" : "50%") + " 50%, " + glow + " 32%, transparent)",
-          opacity: hook.artDirection === "premium-product" ? 0.61 : ink ? 0.68 : 1,
+          opacity: newsCard ? 0 : hook.artDirection === "premium-product" ? 0.61 : ink ? 0.68 : 1,
         }} />
         <div style={{
           display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
@@ -285,6 +296,10 @@ export function HeadlineHookView({
           borderLeft: layout === "bulletin" ? (11 * frameScale) + "px solid " + accent : undefined,
           borderRadius: layout === "soft" ? 34 * frameScale : 0,
           background: layout === "soft" ? "rgba(3,28,34,0.78)" : undefined,
+          ...(newsCard ? {
+            background: "#FAFCFF", borderLeft: 0, borderRadius: 18 * frameScale,
+            boxShadow: "0 " + 9 * frameScale + "px #0899BE, 0 " + 15 * frameScale + "px " + 30 * frameScale + "px #020A2390",
+          } : {}),
         }}>
           <p style={{
             ...commonHeadline, textAlign: "inherit", fontSize: mainSize,
@@ -293,20 +308,81 @@ export function HeadlineHookView({
             textShadow: shadow, lineHeight: 1.34, overflowWrap: "break-word",
             WebkitTextStroke: ink ? (9 * frameScale) + "px " + dark : "0px",
             transform: ink ? "rotate(-2deg)" : news ? "skewX(-6deg)" : undefined,
+            ...(newsCard ? { color: "#0A1935", textShadow: "none", fontSize: mainSize * .89 } : {}),
           }}>
             {split ? <>
               <span style={{ display: "block", fontSize: "0.74em", fontWeight: hook.fontWeight ? effectiveHeadlineWeight : 500 }}>{split[0]}</span>
-              <span style={{ display: "block", color: ghost ? "#FFF1D8" : accent, fontSize: "1.09em" }}>
+              <span style={{ display: "block", color: newsCard ? "#005E86" : ghost ? "#FFF1D8" : accent, fontSize: "1.09em" }}>
                 {ghost && /[?!]$/u.test(split[1])
                   ? <>{split[1].slice(0, -1)}<span style={{ color: accent }}>{split[1].slice(-1)}</span></>
                   : split[1]}
               </span>
             </> : headlineText}
           </p>
-          {subheadlineText && <p style={{ ...commonSubheadline, textAlign: "inherit", color: accent, textShadow: shadow }}>
+          {subheadlineText && <p style={{ ...commonSubheadline, textAlign: "inherit", color: newsCard ? "#005E86" : accent, textShadow: newsCard ? "none" : shadow }}>
             {subheadlineText}
           </p>}
         </div>
+      </div>
+    );
+  }
+
+  if (hook.preset === "viral") {
+    // A short, single auto-sized phrase can use both tiers. Never repartition
+    // an authored line break, explicit typography or a separate subheading.
+    const length = baseGraphemeCount(hook.headline);
+    const split = !subheadlineText && !hook.fontSize && !hook.subheadlineFontSize
+      && !headlineText.includes("\n") && length >= 10 && length <= 19
+      ? balancedTitleBreak(headlineText) : null;
+    const lead = split?.[0] ?? headlineText;
+    const follow = split?.[1] ?? subheadlineText;
+    const count = (text: string) => Math.max(1, baseGraphemeCount(text.replace(/[\u2060\u200B]/gu, "")));
+    // Wide Latin capitals need more horizontal room than Thai base glyphs.
+    const widthUnits = (text: string) => count(text) + (text.match(/[A-Z]/gu)?.length ?? 0) * 0.5
+      + (text.match(/[MW]/gu)?.length ?? 0) * 0.5;
+    const px = (n: number) => `${n * frameScale}px`;
+    const short = count(lead) <= 11 && !lead.includes("\n");
+    const titlePx = hook.fontSize ? sizes.headline : short
+      ? Math.min(168, 1370 / widthUnits(lead)) : sizes.headline;
+    const followPx = hook.subheadlineFontSize || hook.fontSize || !follow
+      ? sizes.subheadline : Math.min(122, Math.max(sizes.subheadline, 1460 / widthUnits(follow)));
+    return (
+      <div
+        data-headline-hook-text="true"
+        data-headline-hook-preset={hook.preset}
+        style={{
+          width: "100%", minWidth: 0, textAlign: "center",
+          display: "flex", flexDirection: "column", alignItems: "center",
+          opacity: motion.opacity,
+          transform: `translateY(${px(motion.translateY)}) scale(${motion.scale})`,
+        }}
+      >
+        <div data-viral-pill="true" style={{
+          position: "relative", boxSizing: "border-box", maxWidth: "100%",
+          padding: short ? `0 ${px(74)}` : `${px(14)} ${px(38)}`,
+          borderRadius: short ? px(160) : px(74),
+          background: "linear-gradient(180deg, #ff6b72, #f52b53 32%, #dc123a 65%, #ad0335)",
+          border: `${px(8)} solid #fffbed`,
+          boxShadow: `0 0 0 ${px(6)} #080b24, 0 ${px(14)} 0 ${px(6)} #080b24, 0 ${px(25)} ${px(48)} #03052099, inset 0 ${px(8)} ${px(14)} #ffffff38`,
+        }}>
+          <div aria-hidden style={{
+            position: "absolute", left: "10%", top: px(9), width: "32%", height: px(5),
+            background: "linear-gradient(90deg,#fffce5bd,transparent)", borderRadius: px(6),
+          }} />
+          <OverlayGlint size={48 * frameScale} style={{ left: px(-17), top: "10%" }} />
+          <OverlayGlint size={35 * frameScale} style={{ right: px(-12), bottom: "14%" }} />
+          <p style={{
+            ...commonHeadline, fontSize: px(titlePx), color: "#fffdf8",
+            lineHeight: short ? 1.22 : commonHeadline.lineHeight,
+            textShadow: `0 ${px(6)} 0 #700528, 0 ${px(8)} ${px(18)} #240223a8`,
+          }}>{lead}</p>
+        </div>
+        {follow && <p style={{
+          ...commonSubheadline, marginTop: px(22), fontSize: px(followPx),
+          maxWidth: "100%", color: "#ffea62",
+          WebkitTextStroke: `${px(7)} #080b24`,
+          textShadow: `0 ${px(5)} ${px(3)} #080b24, 0 ${px(8)} ${px(22)} #030520`,
+        }}>{follow}</p>}
       </div>
     );
   }
@@ -480,7 +556,7 @@ export function HeadlineHookView({
         </p>
       )}
     </div>
-  ) : hook.preset === "question-pill" ? (
+  ) : (
     <div
       style={{
         display: "inline-block",
@@ -516,21 +592,6 @@ export function HeadlineHookView({
         >
           {subheadlineText}
         </p>
-      )}
-    </div>
-  ) : (
-    <div
-      style={{
-        display: "inline-block",
-        maxWidth: "100%",
-        boxSizing: "border-box",
-        padding: `${16 * frameScale}px ${22 * frameScale}px`,
-        background: "radial-gradient(closest-side, rgba(6, 9, 18, 0.42) 0%, rgba(6, 9, 18, 0.16) 56%, rgba(6, 9, 18, 0) 100%)",
-      }}
-    >
-      <p style={{ ...commonHeadline, fontSize: headlineSize * 0.96 }}>{headlineText}</p>
-      {subheadlineText && (
-        <p style={{ ...commonSubheadline, fontSize: subheadlineSize * 0.96 }}>{subheadlineText}</p>
       )}
     </div>
   );

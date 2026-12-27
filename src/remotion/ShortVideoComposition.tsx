@@ -24,7 +24,8 @@ import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
 import { brollCutAfter, effectiveBrollFit, type BrollFit } from "../lib/broll-window-style";
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
-import { planStatCardsForCaptions } from "../lib/stat-cards";
+import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
+import { overlayCaptionTop } from "../lib/overlay-caption-placement";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -711,6 +712,8 @@ export function AnimatedSubtitle({
   outlineSize = 2,
   highlightKeywords = false,
   sequenceStartFrame,
+  statCards,
+  headlineHook,
   staticResting = false,
 }: {
   popup: NonNullable<ShortVideoConfig["keywordPopups"]>[number];
@@ -724,12 +727,20 @@ export function AnimatedSubtitle({
   outlineSize?: number;
   highlightKeywords?: boolean;
   sequenceStartFrame?: number;
+  statCards?: readonly StatCardItem[];
+  headlineHook?: ShortVideoConfig["headlineHook"];
   /** Fast-burn static master render (HERO-150): draw the settled resting frame (scale=1,
    *  translateY=-50%, opacity=1) so Node can synthesize 2D entrance/exit animation frames. */
   staticResting?: boolean;
 }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+
+  const topPercent = overlayCaptionTop(
+    popup.text, popup.topPercent ?? 72, (((sequenceStartFrame ?? popup.start) + frame) / fps) * 1000,
+    statCards, headlineHook,
+  );
+  if (topPercent === null) return null;
 
   const motion = subtitleMotionStyle({
     textEffect,
@@ -744,7 +755,7 @@ export function AnimatedSubtitle({
     <AbsoluteFill style={{ pointerEvents: "none" }}>
       <div style={{
         position: "absolute",
-        top: `${popup.topPercent ?? 72}%`,
+        top: `${topPercent}%`,
         left: 0,
         right: 0,
         transform: `translateY(-50%) ${motion.transform}`,
@@ -846,7 +857,7 @@ export function ShortVideoComposition({
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
   const headlineHook = requestedTitle && faceSafePlacement
-    ? positionOpeningTitle(requestedTitle, bgVideos, keywordPopups?.[0]?.topPercent)
+    ? positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null)
     : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
 
@@ -861,6 +872,8 @@ export function ShortVideoComposition({
         {
           enabled: true,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs,
+          shots: faceSafePlacement ? bgVideos : undefined,
           accentColor,
         },
       )
@@ -1145,6 +1158,8 @@ export function ShortVideoComposition({
               outlineSize={subtitleOutlineSize}
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
+              statCards={plannedStatCards}
+              headlineHook={headlineHook}
             />
           </Sequence>
         );

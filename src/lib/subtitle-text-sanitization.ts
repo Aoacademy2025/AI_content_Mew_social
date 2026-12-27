@@ -21,6 +21,7 @@
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
 import { getActiveCompounds } from "./thai-compounds";
 import { getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
+import { motionQuantities } from "./thai-quantities";
 import { cardCutBoundaries } from "./tts-timing";
 
 const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
@@ -37,6 +38,13 @@ export const THAI_DISPLAY_NO_BREAK_TERMS = [
   "ผลกระทบ",
   "ต่อเนื่อง",
   "ทุกเรื่อง",
+  "ทุกวัน",
+  "วันนี้",
+  "พรุ่งนี้",
+  "สูตรต้นตำรับ",
+  "ต้นตำรับ",
+  "ไม่ได้",
+  "พ่ายแพ้",
   "มองไม่เห็น",
   "หลงทาง",
   "ครีเอเตอร์",
@@ -162,6 +170,10 @@ export function computeProtectedSubtitleSpans(value: string): ProtectedSpan[] {
   const addSpan = (start: number, end: number) => {
     if (end > start) spans.push({ start, end });
   };
+
+  for (const match of motionQuantities(value)) {
+    addSpan(match.index!, match.index! + match[0].length);
+  }
 
   for (const match of value.matchAll(/[^\s]+/gu)) {
     const token = match[0];

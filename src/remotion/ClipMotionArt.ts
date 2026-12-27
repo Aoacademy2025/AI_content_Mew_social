@@ -1,4 +1,5 @@
 import { motionAction, motionSubject, paintAction } from "./MotionAction";
+import { paintArchiveArt } from "./archive-art";
 import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
 
@@ -291,6 +292,21 @@ export function paintClipMotionArt(
     ctx.globalAlpha = 1;
   }
   ctx.save();
+  // An authored event takes precedence over a generic subject (a drawing
+  // of a bridge, for example, is a different shot from crossing a bridge).
+  if (direction === "archive" && automatic && full && paintArchiveArt(ctx, full, p, accent)) {
+    ctx.restore();
+    if (coveredByCaptions) return;
+    ctx.textBaseline = "middle";
+    const change = full.match(/^(ก่อน\s+.+?)\s+(หลัง\s+.+)$/u);
+    if (change) {
+      label(change[1], 550, 33, ink, 2);
+      ctx.globalAlpha = rise(.2);
+      line(primary, 3, 206, 604, 206 + 128 * rise(.2), 604);
+      label(change[2], 678, 36, ink, 2);
+    } else label(full, 605, 39, ink, 3);
+    return;
+  }
   if (action && full) {
     // Only step through an explicit three-part instruction. Thai spaces
     // alone don't establish that three phrases are separate stages.

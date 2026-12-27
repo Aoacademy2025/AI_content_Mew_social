@@ -217,6 +217,7 @@ export function PostPhase({
   });
   const newLook = useStudioLook(false) === "poster";
   const { pendingBrollEditCount, applyingWindowsLabel, applyingWindows } = ed;
+  const { plannedStatCards, headlineHook: previewTitle } = ed;
   const picturesWait = brollEditEnabled && pendingBrollEditCount > 0;
   const picturesFirst = newLook && picturesWait;
   const handleRightTabChange = (next: "hook" | "subtitle" | "logo" | "music") => {
@@ -588,6 +589,8 @@ export function PostPhase({
                 playing={ed.playing}
                 onVerticalPos={(p) => ed.set("verticalPos", p)}
                 suppressUntilMs={ed.subtitleSuppressionEndMs}
+                statCards={plannedStatCards}
+                headlineHook={previewTitle}
               />
               {ed.adjustingAvatar && ed.canAdjustAvatar && ed.preview && (
                 <AvatarAdjustOverlay

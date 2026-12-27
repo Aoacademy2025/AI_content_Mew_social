@@ -30,7 +30,9 @@ export function narrativeMotionDirection(text: string, style?: unknown): Narrati
 // A duration ("ใช้เวลา 30 นาที") is distinct from a clock reading
 // ("เวลา 02:30 น."). Strip only for detecting a metric, never for display.
 const DATE = /(?:พ\.?\s*ศ\.?|ค\.?\s*ศ\.?|ปี)\s*[\d๐-๙]{4}(?![\d๐-๙])|(?:วันที่\s*)?[\d๐-๙]{1,2}\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)|วันที่\s*[\d๐-๙]{1,2}/gu;
-const CLOCK = /(?:ตอน|เวลา|บ่าย|ตี)\s*[\d๐-๙]{1,2}[:.][\d๐-๙]{2}|[\d๐-๙]{1,2}:[\d๐-๙]{2}(?::[\d๐-๙]{2})?|[\d๐-๙]{1,2}(?:\.[\d๐-๙]{2})?\s*(?:โมง(?:เช้า|เย็น)?|ทุ่ม|น\.|am\b|pm\b)|(?:ตี|บ่าย)\s*[\d๐-๙]{1,2}/giu;
+// A decimal after เวลา can still be a duration or a reduction ("ลดเวลา
+// 12.50%"). Never remove the first two digits of a longer decimal.
+const CLOCK = /(?:ตอน|เวลา|บ่าย|ตี)\s*[\d๐-๙]{1,2}\.[\d๐-๙]{2}(?![\d๐-๙]|\s*(?:วิ|นาที|ชั่วโมง|ชม\.?|%|เปอร์เซ็นต์|เท่า|วัน(?!นี้|นั้น)|เดือน|ปี))|[\d๐-๙]{1,2}:[\d๐-๙]{2}(?::[\d๐-๙]{2})?|[\d๐-๙]{1,2}(?:\.[\d๐-๙]{2})?\s*(?:โมง(?:เช้า|เย็น)?|ทุ่ม|น\.|am\b|pm\b)|(?:ตี|บ่าย)\s*[\d๐-๙]{1,2}/giu;
 
 export function stripNonMetricDatesAndClockTimes(text: string): string {
   return text.replace(DATE, " ").replace(CLOCK, " ").replace(/\s+/gu, " ").trim();

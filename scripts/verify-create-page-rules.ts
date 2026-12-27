@@ -28,7 +28,7 @@ import {
 } from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import { PRESET_WEIGHTS } from "../src/app/(dashboard)/video-editor/_v2/mix-presets";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
-import { MAX_AUTO_HEADLINE_HOOK_CHARS } from "../src/lib/headline-hook";
+import { createDefaultHeadlineHook, MAX_AUTO_HEADLINE_HOOK_CHARS, truncateAtWordBoundary } from "../src/lib/headline-hook";
 import { STYLE_BATCH_1_ITEMS } from "../src/lib/style-community-batch1-data";
 import { FOUNDING_STYLE_ITEMS } from "../src/lib/style-community-seed-data";
 import FIXTURE from "./fixtures/create-example-styles.json";
@@ -85,6 +85,25 @@ function headline() {
   assert.equal(createHeadline(""), "");
   assert.equal(createHeadline(" \n\t\n"), "");
   assert.equal(createHeadline("ใครก็ทำได้ และ\nบรรทัดสอง"), "ใครก็ทำได้ และ", "a line that fits is not changed");
+  for (const [source, expected] of [
+    ["ร้านขนมเก่าแก่ในย่านชุมชนเมืองที่ส่งต่อสูตรต้นตำรับมาหลายชั่วอายุคน", "ร้านขนมเก่าแก่ในย่านชุมชนเมือง"],
+    ["อาณาจักรที่ยิ่งใหญ่ที่สุดในโลกโบราณไม่ได้พ่ายแพ้ในสงครามเพียงคืนเดียว", "อาณาจักรที่ยิ่งใหญ่ที่สุดในโลกโบราณ"],
+    ["ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามาทุกวันครับ", "ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามา"],
+    ["อยากเปิดร้านใน Bio ให้ขายของและรับ PromptPay ได้เลยไหม?", "อยากเปิดร้านใน Bio ให้ขายของ"],
+    ["รับ PromptPay ได้แล้ว", "รับ PromptPay ได้แล้ว"],
+    ["วันนี้ออกไปข้างนอกไม่ได้", "วันนี้ออกไปข้างนอกไม่ได้"],
+  ]) {
+    const script = source + "\nข้อความต่อมา";
+    assert.equal(createHeadline(script), expected, "web headline ends at a readable phrase");
+    assert.equal(createDefaultHeadlineHook(script, 12_000).headline, expected, "MCP fallback uses the same opening line");
+  }
+  for (const [base, rest, clipped] of [
+    ["ลองชิมขนม", "สูตรต้นตำรับ", "สูตรต้น"],
+    ["สมัครวันนี้", "รับ PromptPay ได้เลย", "รับ"],
+    ["ยอดรวม", " 1,250.50 บาท", " 1,250.50"],
+    ["ได้คะแนน", " 5 ดาว", " 5"],
+    ["ใช้เวลา", " 3 วิ", " 3"],
+  ]) assert.equal(truncateAtWordBoundary(base + rest, Array.from(base + clipped).length), base);
   const long = "วันนี้เราจะมาเล่าเรื่องการเก็บเงินของคนทำงานที่ไม่เคยเก็บเงินได้เลยแม้แต่บาทเดียวตลอดสิบปีที่ผ่านมา";
   const cut = createHeadline(`${long}\nบรรทัดสอง`);
   assert.ok(long.startsWith(cut) && cut.length > 10 && Array.from(cut).length <= MAX_AUTO_HEADLINE_HOOK_CHARS, "cut at a word");

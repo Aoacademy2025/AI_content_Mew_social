@@ -86,6 +86,8 @@ export type MotionMascotId = (typeof MOTION_MASCOT_IDS)[number];
 const DIRECTIONS = ["night", "wellness", "illustrated", "archive", "editorial", "product"] as const;
 
 export type MotionBrandCi = {
+  /** A selected clip recipe with its own composition. Unset on legacy cards. */
+  study?: "shop" | "expert";
   /** Frozen on newly planned inserts only. Legacy configs keep their original theme. */
   direction?: typeof DIRECTIONS[number];
   /** Distinguishes a dramatic story from a news report in the same editorial palette. */
@@ -854,6 +856,7 @@ export function normalizeMotionBrandCi(
   const direction = DIRECTIONS.find(value => value === obj.direction);
   return {
     primaryColor, accentColor, backgroundColor, fontFamily, ...(direction ? { direction } : {}),
+    ...(obj.study === "shop" || obj.study === "expert" ? { study: obj.study } : {}),
     ...(direction && obj.narrative === true ? { narrative: true as const } : {}),
     ...(direction && obj.followFootage === true ? {
       followFootage: true as const,
@@ -1114,7 +1117,7 @@ function stripLeadingConjunction(s: string): string {
 
 export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars = 26): string[] {
   const body = text
-    .replace(/^(?:\d+[.)]\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
+    .replace(/^(?:\d+[.)](?!\d)\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
     .trim();
 
   // 1. Explicit enumerations ("ทั้ง A B C และ D" / "ตั้งแต่ A B C ไปจนถึง D")
@@ -1140,7 +1143,7 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
 
   // 3. Explicit discourse-conjunction clauses
   const explicitClauses = body
-    .split(/(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u)
+    .split(/(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)/u)
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 3);
   if (explicitClauses.length >= 2) {
@@ -1148,13 +1151,9 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
   }
 
   // 4. Space-delimited natural breath groups (only when each group is a real phrase >= 4 base graphemes)
-  const quantities = motionQuantities(body);
-  const edges = [0, ...[...body.matchAll(/\s+/gu)].filter(gap =>
-    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
-      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), body.length];
-  const spaceParts = edges.slice(1).map((edge, i) => body.slice(edges[i], edge))
+  const spaceParts = scriptBodyGroups(body)
     .map((s) => stripLeadingConjunction(s.trim()))
-    .filter((s) => baseGraphemeCount(s) >= 4 && !/^\d+[.)]?$/u.test(s));
+    .filter((s) => (baseGraphemeCount(s) >= 4 || motionQuantities(s).length > 0) && !/^\d+[.)]?$/u.test(s));
   if (spaceParts.length >= 2) {
     return spaceParts.slice(0, maxItems).map((c) => trimPhraseAtWordBoundary(c, maxItemChars));
   }
@@ -1177,10 +1176,23 @@ const DEFAULT_CUE_STEP_STACK = [
  * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
 function scriptBodyGroups(text: string): string[] {
   const quantities = motionQuantities(text);
-  const edges = [0, ...[...text.matchAll(/\s+/gu)].filter(gap =>
-    !quantities.some(q => gap.index! >= q.index! && gap.index! < q.index! + q[0].length
-      || gap.index! + gap[0].length === q.index!)).map(gap => gap.index!), text.length];
-  return edges.slice(1).map((edge, i) => text.slice(edges[i], edge).trim()).filter(Boolean);
+  const groups: string[] = [];
+  let start = 0;
+  for (const gap of text.matchAll(/\s+/gu)) {
+    const end = gap.index!;
+    const next = end + gap[0].length;
+    const clause = text.slice(start, end);
+    // Keep a unit with its number and the number with its subject. Preserve
+    // the second half of "ทำไม 90% ถึง..." and the object of "พร้อม CTA".
+    if (quantities.some(q => end >= q.index! && end < q.index! + q[0].length || next === q.index!)
+      || /(?:พร้อม|ภายใน|ระหว่าง|ตามด้วย|มาพร้อมกับ|ต้องใช้|ให้คะแนน|ด้วยคำว่า)$/u.test(clause)
+      || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next)))) continue;
+    if (clause.trim()) groups.push(clause.trim());
+    start = next;
+  }
+  const last = text.slice(start).trim();
+  if (last) groups.push(last);
+  return groups;
 }
 
 function checklistRows(text: string, groups: string[]): string[] {
@@ -1253,13 +1265,14 @@ export function planMotionSceneForWindow(input: {
   }
 
   // Do not lift a condition, denial or estimate into an asserted standalone label.
-  const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
+  const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|มั้ย|ทำไม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
   const uncertainPattern = /คร่าว|ประเมินว่า|คาดคะเน|(?:^|\s)ราว|เหมือน|ควร|เป้าหมาย|ขึ้นไป|ลงมา|เป็นอย่าง|อย่างต่ำ|อย่างสูง/iu;
   const scoped = scopePattern.test(text) || uncertainPattern.test(text);
   const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
   const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
-  const metricText = input.templateId ? text : stripNonMetricDatesAndClockTimes(text);
-  const metric = /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(metricText);
+  const metricText = stripNonMetricDatesAndClockTimes(text);
+  const metric = !scoped && motionQuantities(metricText).some(q =>
+    /(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วิ|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)$/iu.test(q[0]));
   const reduction = !scoped && /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
   const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
   const contrast = !scoped && /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
@@ -1313,7 +1326,9 @@ export function planMotionSceneForWindow(input: {
       templateId = rotation[rotationIndex % rotation.length];
     }
   } else if (themeId === "apple-bento-glass") {
-    templateId = reduction && permits("bento.pricing-verdict") ? "bento.pricing-verdict"
+    // The shop layout also has a neutral storefront face. No crossed-out
+    // price, comparison labels or invented percentage on questions.
+    templateId = (look?.study === "shop" || reduction) && permits("bento.pricing-verdict") ? "bento.pricing-verdict"
       : metric && !/จาก.+(?:เป็น|ถึง|เหลือ)/.test(text) && permits("bento.glass-metrics") ? "bento.glass-metrics"
       : "bento.feature-matrix";
   } else {
@@ -1324,6 +1339,15 @@ export function planMotionSceneForWindow(input: {
   }
 
   const entry = motionTemplateEntry(templateId);
+  // A quiet beat inside a selected Bento style has art but no sales copy.
+  // It is distinct from a gallery fallback with no project context.
+  if (!text && !input.templateId && themeId === "apple-bento-glass" && look?.study) {
+    const props = normalizeMotionSceneProps({ ...input.propsOverride, copySource: "script" }, entry.id);
+    return {
+      templateId, themeId, archetypeId: entry.archetypeId,
+      brandCi: normalizeMotionBrandCi(look, themeId), props, ...props,
+    };
+  }
   // With a script to read, the card says only what the script says. The catalog's sample
   // text stands in only when there is no script at all (a gallery preview).
   const scripted = text.length > 0;
@@ -1461,7 +1485,32 @@ export function planMotionSceneForWindow(input: {
     ? reportedSpeech[0] : undefined;
   const chatBody = reportedSpeech.length > 1
     ? reportedSpeech.slice(chatContext ? 1 : 0) : scoped ? [text] : bodyGroups;
+  // An explicit contrast can have multiple breath groups on each side.
+  // Keep the speaker's own labels and qualifiers, including all units.
+  const comparison = templateId === "doodle.before-after-split" && !scoped
+    ? text.match(/^((?:เมื่อก่อน|แต่ก่อน|ก่อน(?:ปรับ|แก้|ใช้)?|แบบเดิม|เดิม)\s*.+?)\s+((?:ตอนนี้|หลัง(?:ปรับ|แก้|ใช้)?|แบบใหม่|ปัจจุบัน)\s*.+)$/u)
+    : null;
   const structuredCopy: Partial<MotionSceneProps> = !scripted ? {}
+    : comparison ? {
+      title: cleanHeader || undefined,
+      leftText: comparison[1], rightText: comparison[2],
+      items: undefined, badgeText: undefined,
+    }
+    : themeId === "apple-bento-glass" && look?.study && !input.templateId ? {
+      headerText: undefined,
+      title: undefined,
+      leftText: reduction ? autoBeforeText : undefined,
+      rightText: reduction ? autoAfterText : undefined,
+      items: scoped ? undefined : items,
+    } : templateId === "paper.evidence-dossier" && !cleanHeader && bodyGroups.length >= 2 ? {
+      title: bodyGroups[0],
+      items: bodyGroups.slice(1),
+      badgeText: undefined,
+    } : templateId === "paper.headline-highlighter" && !cleanHeader && /^ทำไม/u.test(text) ? {
+      title: bodyGroups[0],
+      items: bodyGroups.slice(1),
+      badgeText: undefined,
+    }
     : templateId === "hyperframe.kinetic-stat" && !cleanHeader ? {
       title: kineticTitle,
       // An oversized first clause stays in the sentence/subtitle role; it must
@@ -1521,7 +1570,8 @@ export function planMotionSceneForWindow(input: {
     templateId,
     themeId,
     archetypeId: entry.archetypeId,
-    brandCi: normalizeMotionBrandCi(input.brandCi, themeId),
+    // A pinned template is the author's layout, not a generated clip scene.
+    brandCi: normalizeMotionBrandCi(input.templateId && look?.study ? { ...look, study: undefined } : look, themeId),
     props,
     ...props,
   };

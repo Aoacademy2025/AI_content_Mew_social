@@ -8,6 +8,8 @@ export type StyleCommunityWindowOverrideEntry = {
   motionTemplate: MotionTemplateConfig;
   itemSlug?: string;
   version?: string;
+  /** A starter belongs to the whole look. A window was picked separately by the editor. */
+  scope?: "starter" | "window";
 };
 
 export type StyleCommunityWindowOverrideMap = Record<string, StyleCommunityWindowOverrideEntry>;
@@ -44,6 +46,7 @@ export function normalizeStyleCommunityWindowOverrides(
       motionTemplate: normalizedMotion,
       ...(itemSlug ? { itemSlug } : {}),
       ...(version ? { version } : {}),
+      ...(record.scope === "starter" || record.scope === "window" ? { scope: record.scope } : {}),
     };
     count += 1;
     if (count >= 48) break;

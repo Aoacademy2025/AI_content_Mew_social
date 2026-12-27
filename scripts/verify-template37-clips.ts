@@ -93,6 +93,18 @@ async function main() {
       const raw = (await prisma.styleCommunityItem.findUniqueOrThrow({ where: { slug: item.slug } }));
       const detail = (await getStyleCommunityDetail({ slug: item.slug, userId: user.id, now })).item;
       assert(detail, item.slug);
+      if (item.slug === "clip-walking-neighborhood-tour" && item.version === "v1.0.0") {
+        const original = structuredClone(recipe);
+        recipe.subtitle = { ...recipe.subtitle, preset: "box-white", textColor: "#111827", accentColor: "#075985", shadow: false };
+        check("tour capsule is a fresh published-v1 default only", () => {
+          assert.equal(recipe.subtitle.fontFamily, "Kanit");
+          assert.deepEqual(detail.recipe, recipe);
+          assert.deepEqual(contract.toPublicStyleCommunityDetail({ ...raw, version: "v2.0.0" })!.recipe, original);
+          assert.deepEqual(contract.toPublicStyleCommunityDetail({ ...raw, status: "draft" })!.recipe, original);
+          const custom = { ...original, subtitle: { ...original.subtitle, accentColor: "#BB4400" } };
+          assert.deepEqual(contract.toPublicStyleCommunityDetail({ ...raw, recipeJson: JSON.stringify(custom) })!.recipe, custom);
+        });
+      }
       check(`${item.slug} editorial guidance`, () => {
         assert(detail.starterScriptBlueprint!.cueNotes.length > item.starterScriptBlueprint!.cueNotes.length);
         contract.starterScriptBlueprintSchema.parse(detail.starterScriptBlueprint);

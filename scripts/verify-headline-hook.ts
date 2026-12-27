@@ -16,6 +16,7 @@ import {
   normalizeHeadlineHook,
   normalizeHeadlineHookDraft,
   normalizeHeadlineHookSuggestions,
+  resolveInitialHeadlineHookFromJobInput,
   visibleCaptionRangeAfterHeadline,
 } from "@/lib/headline-hook";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
@@ -107,6 +108,26 @@ const generatedDefault = createDefaultHeadlineHook(
 assert.equal(generatedDefault.enabled, true);
 assert.equal(generatedDefault.headline, "นี่คือประเด็นแรกที่ต้องรู้!");
 assert.equal(generatedDefault.durationMs, 10_000);
+
+// Fresh clip styles get a short opening beat, including an upload that
+// only acquires its text after the initial job is created.
+for (const durationMs of [3_000, 7_250]) {
+  const waiting = { enabled: false, headline: "", headlineFromScript: true, preset: "clean", durationMs };
+  const upload = resolveInitialHeadlineHookFromJobInput({ headlineHook: waiting }, 18_000, 78, "เปิดร้านวันนี้\nประโยคที่สอง");
+  assert.equal(upload?.headline, "เปิดร้านวันนี้");
+  assert.equal(upload?.enabled, true);
+  assert.equal(upload?.durationMs, durationMs);
+  assert.equal(upload?.headlineFromScript, undefined);
+  assert.equal(waiting.headline, "");
+  const disabled = resolveInitialHeadlineHookFromJobInput(
+    { headlineHook: { ...waiting, headlineFromScript: undefined } }, 18_000, 78, "เห็นเฉพาะในซับ",
+  );
+  assert.equal(disabled?.enabled, false);
+  assert.equal(disabled?.headline, "");
+  assert.equal(resolveInitialHeadlineHookFromJobInput({
+    headlineHook: "คำของฉัน", headlineHookDurationMs: durationMs,
+  }, 18_000, 78, "อย่าแทนที่คำเดิม")?.durationMs, durationMs);
+}
 
 const blankDisabledHook = normalizeHeadlineHookDraft(
   { enabled: false, headline: "" },

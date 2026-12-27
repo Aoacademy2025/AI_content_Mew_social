@@ -2,6 +2,9 @@
 
 import React, { memo, useEffect, useRef, useState } from "react";
 import { subtitleMotionStyle } from "@/lib/subtitle-motion";
+import { overlayCaptionTop } from "@/lib/overlay-caption-placement";
+import type { StatCardItem } from "@/lib/stat-cards";
+import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import { renderSubEl } from "../_components/subtitle-renderer";
 import type { SubPreset } from "../_components/types";
 import { resolveV2FontWeight, type V2Caption, type V2CardOverrides, type V2SubConfig } from "./subtitle-style";
@@ -17,7 +20,7 @@ import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0,
+  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -27,6 +30,8 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   onVerticalPos: (pos: number) => void;
   /** Hide the visual overlay until this point without changing source caption timing. */
   suppressUntilMs?: number;
+  statCards?: readonly StatCardItem[];
+  headlineHook?: HeadlineHookConfig | null;
 }) {
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
   // usePlaybackMsDisplay ของ v1 แต่ผูกกับ videoRef ตรง ๆ ไม่ใช้ singleton ร่วม)
@@ -76,6 +81,8 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
     : captions.findIndex((c) => videoMs >= c.startMs && videoMs < c.endMs);
   const cap = activeIdx >= 0 ? captions[activeIdx] : null;
   if (!cap) return <div ref={rootRef} className="hidden" />;
+  const topPercent = overlayCaptionTop(cap.text, cfg.verticalPos, videoMs, statCards, headlineHook);
+  if (topPercent === null) return <div ref={rootRef} className="hidden" />;
 
   const PREVIEW_FPS = 30;
   const visibleStartMs = Math.max(cap.startMs, suppressUntilMs);
@@ -108,7 +115,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
       ref={rootRef}
       className="absolute z-20 group"
       style={{
-        top: `${cfg.verticalPos}%`, left: "4%", right: "4%",
+        top: `${topPercent}%`, left: "4%", right: "4%",
         transform: "translateY(-50%)",
         cursor: dragging ? "grabbing" : "grab",
         touchAction: "none",

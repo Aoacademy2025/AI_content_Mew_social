@@ -23,7 +23,9 @@ import {
 } from "../src/lib/headline-hook";
 import { setDynamicLoanwords } from "../src/lib/thai-loanwords";
 import { setDynamicCompounds } from "../src/lib/thai-compounds";
-import { HeadlineHookView } from "../src/remotion/HeadlineHookView";
+import { HeadlineHookView, headlineHookMotionAt } from "../src/remotion/HeadlineHookView";
+import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
+import { positionOpeningTitle } from "../src/lib/title-placement";
 import {
   hasExtremeUnbreakableToken,
   protectSubtitleWordBreaks,
@@ -40,7 +42,7 @@ function check(ok: unknown, message: string): asserts ok {
 }
 
 function stripInvisibleControls(value: string): string {
-  return value.replace(/[\u2060\u200B]/gu, "");
+  return value.replace(/[\u2060\u200B]/gu, "").replace(/\u00A0/gu, " ");
 }
 
 function joinWithWordJoiner(term: string): string {
@@ -69,6 +71,37 @@ function makeHook(
   );
   assert.ok(normalized, `expected valid HeadlineHookConfig for ${JSON.stringify(headline)}`);
   return normalized;
+}
+
+{
+  const hook = makeHook("คะแนน 5 ดาวเต็ม");
+  const render = (config: HeadlineHookConfig) => renderToStaticMarkup(React.createElement(HeadlineHookView, { hook: config }));
+  for (const artDirection of [undefined, "thai-history", "thai-ghost"] as const) {
+    const markup = render({ ...hook, artDirection });
+    assert.equal(markup.includes("data-viral-pill"), !artDirection);
+    const lines = stripInvisibleControls(markup.replace(/<\/(?:p|span)>/gu, "\n").replace(/<[^>]*>/gu, ""));
+    assert.ok(lines.includes("5 ดาว"), "a balanced title must not break a protected rating at its space");
+  }
+  const custom = { ...hook, headline: "ราคาใหม่", subheadline: "เริ่มวันนี้", fontSize: 82, subheadlineFontSize: 54 };
+  const paragraphs = extractParagraphs(render(custom));
+  assert.deepEqual(paragraphs.map(p => stripInvisibleControls(p.rawText)), [custom.headline, custom.subheadline]);
+  assert.match(paragraphs[0].style, /font-size:82px/);
+  assert.match(paragraphs[1].style, /font-size:54px/);
+  assert.equal(overlayCaptionTop("ราคาใหม่ เริ่มวันนี้", 78, 800, [], custom), null);
+  assert.equal(overlayCaptionTop("ราคาใหม่ เริ่มวันนี้เท่านั้น", 78, 800, [], custom), 78);
+  assert.equal(overlayCaptionTop("ราคาใหม่", 78, custom.durationMs, [], custom), 78);
+  assert.ok(headlineHookMotionAt(120, 5000, hook).scale > 1);
+  assert.deepEqual(headlineHookMotionAt(240, 5000, hook), headlineHookMotionAt(4700, 5000, hook));
+  assert.equal(headlineHookMotionAt(5000, 5000, hook).opacity, 0);
+  const portraits = [
+    { start: 0, end: 2, faceBoxes: [{ x: 0.2, y: 0.02, width: 0.6, height: 0.24 }] },
+    { start: 2, end: 4, faceBoxes: [{ x: 0.2, y: 0.22, width: 0.6, height: 0.28 }] },
+  ];
+  assert.ok(positionOpeningTitle(hook, portraits, null).topPercent >= 63);
+  const manual = { ...hook, topPercent: 25 };
+  assert.equal(positionOpeningTitle(manual, portraits, null), manual);
+  const anchored = { ...hook, anchor: "top" as const, offsetPercent: hook.topPercent };
+  assert.equal(positionOpeningTitle(anchored, portraits, null), anchored);
 }
 
 // ── 1. Source contract: shared helpers, no raw overflowWrap: "anywhere", preview ≡ burn ──
@@ -532,7 +565,7 @@ async function verifyInChromium(): Promise<void> {
               || boxRect.width > anchorRect.width + 2;
 
             return {
-              lines: lines.map((line) => line.replace(/[\u2060\u200B]/gu, "")),
+              lines: lines.map((line) => line.replace(/[\u2060\u200B]/gu, "").replace(/\u00A0/gu, " ")),
               overflowsAnchor,
               scrollWidth: Math.round(p.scrollWidth),
               clientWidth: Math.round(p.clientWidth),
@@ -545,6 +578,17 @@ async function verifyInChromium(): Promise<void> {
         { hook, frameScale, mode },
       );
     };
+
+    for (const [headline, phrase] of [
+      ["ห้าทุ่มแล้วพรุ่งนี้จะโพสต์อะไรดี", "พรุ่งนี้"],
+      ["ได้คะแนน 5 ดาว จากลูกค้าทุกวัน", "5 ดาว"],
+      ["ตอบกลับภายใน 3 วิ ได้ยังไง", "3 วิ"],
+    ]) {
+      for (const [mode, scale] of [["overlay", 1], ["preview", 0.3]] as const) {
+        const [para] = await measure(makeHook(headline, { fontSize: 108, preset: "clean" }), scale, mode);
+        assert.ok(para.lines.some(line => line.includes(phrase)), `${mode}: split ${phrase} in ${para.lines.join("|")}`);
+      }
+    }
 
     // 5a. Thai compound/loanword headlines & sub-lines never split protected words across lines
     // Test at larger fontSize (96 / 108) too so wrapping is guaranteed to exercise multi-line breaks

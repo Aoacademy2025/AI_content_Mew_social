@@ -71,9 +71,9 @@ export const createVideoJobInputShape = {
   useBrandColorsOverride: z.boolean().optional()
     .describe("true = คงสูตรตัดต่อของ styleSlug / autoMatchStyle แต่ปรับชุดสีและสีเน้นซับให้ตรงกับสีแบรนด์ใน แบรนด์ของฉัน"),
   insertSlug: z.string().min(2).max(96).optional()
-    .describe("รหัสโมชัน & อินเสิร์ตแยกชิ้น (motion_insert) จาก search_styles เพื่อใส่เพิ่มเฉพาะจุดในคลิปใหม่นี้ (เช่น การ์ดสถิติ, พาดหัวฮุค, สไตล์ซับ หรือฉาก motion_broll)"),
+    .describe("รหัส motion_insert จาก search_styles เช่น การ์ดสถิติ พาดหัว หรือซับ หากเลือก motion_broll เดี่ยว ๆ กับสคริปต์ใหม่ จะใช้ธีมทั้งคลิปและวางการ์ดในช่วงแรก ระบุ insertWindowIndex เพื่อใส่เฉพาะช่วง"),
   insertWindowIndex: z.number().int().min(0).max(119).optional()
-    .describe("ลำดับช่วง B-roll (เริ่มที่ 0; ค่าเริ่มต้น 0) สำหรับวาง insertSlug ชนิด motion_broll"),
+    .describe("ลำดับช่วง B-roll เริ่มที่ 0 สำหรับวาง motion_broll เฉพาะช่วงนั้น หากช่วงนั้นไม่มีคำพูดจะข้ามการ์ด"),
   motionThemeId: z.enum(MOTION_THEME_IDS).optional()
     .describe("ธีมฉาก Motion B-Roll / HyperFrames วาดด้วยโค้ดทั้งคลิป (doodle-explainer | cue-step-board | hyperframe-kinetic) — เมื่อระบุ ระบบจะสร้างฉากแอนิเมชันจากบทพูดและซิงค์สี/ฟอนต์ Brand CI อัตโนมัติตั้งแต่รอบแรกโดยไม่ใช้เครดิตสร้างภาพและไม่ต้องใช้คีย์สต็อก"),
   motionMascot: z.enum(MOTION_MASCOT_IDS).optional()

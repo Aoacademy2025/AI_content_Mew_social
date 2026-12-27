@@ -1,6 +1,6 @@
 import type { ActiveStylePackId } from "./style-pack-catalog";
 import { loanwordSpans } from "./thai-loanwords";
-import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
+import { computeProtectedSubtitleSpans, sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
 
 export const HEADLINE_HOOK_PRESETS = [
   "viral",
@@ -468,15 +468,18 @@ export function normalizeHeadlineHookDraft(
 // A caption or a character budget can end immediately after a connector.
 // Match whole tokens so words like "ทะเล" and "ตั้งแต่" are never trimmed by suffix.
 const CONNECTOR = /^(?:และ|หรือ|แต่|เพราะ|เพราะว่า|เพื่อ|เพื่อให้|ซึ่ง|โดย|ถ้า|ว่า|กับ|ของ|ที่|ใน|จาก|เมื่อ|จึง|เช่น|and|or|but|because)$/iu;
+const REQUIRES_COMPLEMENT = /^(?:ทุก|ไม่|ไม่ได้|ไม่ใช่|จะ|กำลัง|ต้อง|ควร|ยัง|ให้|รับ|คือ|เป็น|แค่|เพียง|สำหรับ)$/u;
 
-export function truncateAtWordBoundary(value: string, maxChars: number): string {
+export function truncateAtWordBoundary(value: string, maxChars: number, kind: "headline" | "message" = "headline"): string {
   const segmenter = typeof Intl.Segmenter === "function"
     ? new Intl.Segmenter("th", { granularity: "word" })
     : null;
   const words = segmenter
     ? segmenter.segment(value)
     : Array.from(value.matchAll(/\S+/gu), m => ({ index: m.index, segment: m[0] }));
-  const spans = loanwordSpans(value);
+  const spans = kind === "headline" ? computeProtectedSubtitleSpans(value) : loanwordSpans(value);
+  const shortening = Array.from(value).length > maxChars;
+  const minClause = Math.floor(maxChars * 0.55);
   let best = "";
   let clause = "";
   for (const { index, segment } of words) {
@@ -487,13 +490,21 @@ export function truncateAtWordBoundary(value: string, maxChars: number): string 
     if (!segment.trim()) {
       // Prefer an existing phrase break over borrowing a word from the next
       // line. Retain the previous minimum so a short opening label can grow.
-      if (Array.from(best).length >= Math.floor(maxChars * 0.55)) clause = best;
+      if (Array.from(best).length >= minClause) clause = best;
       continue;
     }
     if (THAI_COMBINING_OR_REPEAT_RE.test(value.slice(end))) continue;
     if (spans.some(span => end > span.start && end < span.end)) continue;
-    if (CONNECTOR.test(segment)) {
-      if (!/^(?:กับ|ของ|ที่|ใน|จาก)$/u.test(segment)) clause = best;
+    // ICU tokenizes ไม่|ได้ and may also return ไม่ได้ as one token. Neither
+    // is a safe endpoint before a predicate. A complete line ending in ได้
+    // (or a creator's manually typed hook) must still be allowed.
+    if (kind === "headline" && shortening && /\S/u.test(value.slice(end))
+      && (REQUIRES_COMPLEMENT.test(segment) || (segment === "ได้" && prefix.endsWith("ไม่ได้")))) continue;
+    if (CONNECTOR.test(segment) && !(kind === "headline" && prefix.endsWith("ขายของ"))) {
+      // Prefer a self-contained subject over half of a relative clause.
+      if (!/^(?:กับ|ของ|ที่|ใน|จาก)$/u.test(segment)
+        || (segment === "ที่" && kind === "headline"
+          && Array.from(best).length >= minClause)) clause = best;
       continue;
     }
     if (/^[,;:·•&/\-–—]+$/u.test(segment)) {
@@ -503,15 +514,22 @@ export function truncateAtWordBoundary(value: string, maxChars: number): string 
     if (/^[.!?…ฯ]+$/u.test(segment) && best !== value.slice(0, index).trimEnd()) continue;
     best = prefix;
   }
-  if (Array.from(value).length > maxChars && clause.length >= 4) return clause;
+  if (shortening && clause.length >= 4) return clause;
   return /[\p{L}\p{N}]/u.test(best) ? best : "";
 }
 
-function firstMeaningfulExcerpt(text: string): string {
-  const normalized = text
+/** Read only the opening line, even for a full-length narration. */
+export function firstHeadlineLine(text: string): string {
+  const firstWord = text.search(/[^\s#*_`>]/u);
+  if (firstWord < 0) return "";
+  return text.slice(firstWord, firstWord + 400).split(/[\r\n]/u, 1)[0]
     .replace(/[#*_`>]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function firstMeaningfulExcerpt(text: string): string {
+  const normalized = firstHeadlineLine(text);
   if (!normalized) return "";
 
   const sentence = normalized.split(/(?<=[.!?…ฯ])\s+/u)[0] ?? normalized;
@@ -690,10 +708,14 @@ export function resolveInitialHeadlineHookFromJobInput(
   input: InitialHeadlineHookJobInput | Record<string, unknown> | null | undefined,
   totalDurationMs = 60_000,
   subtitleVerticalPos?: number,
+  transcript?: string,
 ): HeadlineHookConfig | undefined {
   if (!input || typeof input !== "object") return undefined;
   if (typeof input.headlineHook === "object" && input.headlineHook !== null) {
-    return normalizeHeadlineHook(input.headlineHook, totalDurationMs, subtitleVerticalPos) ?? undefined;
+    const hook = normalizeHeadlineHook(input.headlineHook, totalDurationMs, subtitleVerticalPos);
+    return hook && transcript
+      ? fillHeadlineFromScript(hook, transcript, totalDurationMs, subtitleVerticalPos)
+      : hook ?? undefined;
   }
   const rawHeadline = typeof input.headlineHook === "string" && input.headlineHook.trim().length > 0
     ? input.headlineHook

@@ -74,6 +74,42 @@ export function styleMotionCardFromSnapshotJson(
 
 type CardWindow = { startMs: number; endMs: number; text: string };
 
+/** One decision for stock planning and final placement, including accounts
+ * using the legacy (per-caption) stock path. Story/external plans own their cuts. */
+export function styleMotionPlan(input: {
+  snapshot?: string | null;
+  explicitOverrides?: unknown;
+  brollDisabled: boolean;
+  automaticTimeline: boolean;
+}) {
+  const card = input.automaticTimeline && !input.brollDisabled
+    ? styleMotionCardFromSnapshotJson(input.snapshot) : null;
+  const needsWindows = input.automaticTimeline
+    && Boolean(card || normalizeStyleCommunityWindowOverrides(input.explicitOverrides));
+  return { card, needsWindows };
+}
+
+/** Timed captions may break a Thai word into two cards. Use the author's
+ * spaces for motion copy only if every spoken character aligns in order.
+ * Never move text between windows or fill a silent window from the script. */
+export function motionCopyWindows<T extends { text: string }>(windows: readonly T[], script?: string) {
+  if (!script?.trim() || !windows.length) return windows;
+  const spoken = windows.map(w => w.text.replace(/\s/gu, ""));
+  if (spoken.join("") !== script.replace(/\s/gu, "")) return windows;
+  let cursor = 0;
+  return windows.map((window, index) => {
+    let remaining = spoken[index].length;
+    if (!remaining) return window;
+    const start = cursor;
+    while (cursor < script.length && remaining) {
+      if (!/\s/u.test(script[cursor])) remaining--;
+      cursor++;
+    }
+    const text = script.slice(start, cursor).trim();
+    return text === window.text ? window : { ...window, text };
+  });
+}
+
 /**
  * What is said while a card is on screen. A card is held ~4 s, usually into the
  * next window, so a thin window reads the one after it as well.

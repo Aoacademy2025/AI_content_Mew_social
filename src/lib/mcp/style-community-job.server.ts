@@ -3,7 +3,7 @@ import "server-only";
 import type { User } from "@prisma/client";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
-import { markMotionCatalogSample, normalizeMotionTemplateConfig, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { markMotionCatalogSample, type MotionThemeId } from "@/lib/motion-broll-catalog";
 import { prisma } from "@/lib/prisma";
 import type { ProjectLookSnapshot } from "@/lib/project-look.server";
 import { projectVisualContextSchema } from "@/lib/project-visual-context";
@@ -60,6 +60,7 @@ export type ResolvedMcpStyleForQuote = {
   clipStyleTtsSpeed?: number;
   clipStyleMusicMood?: MusicMood;
   insertWindowOverrides?: StyleCommunityWindowOverrideMap;
+  starterMotionThemeId?: MotionThemeId;
   statCardInsert?: { accentColor: string; fontFamily: string };
   headlineInsertConfig?: HeadlineHookConfig;
   subtitleInsertPreset?: SubtitleStylePresetConfig;
@@ -324,6 +325,7 @@ export async function resolveMcpStyleForQuote(params: {
       version: detail.version,
       accessTier: detail.accessTier,
       useBrandColorsOverride: useBrandColors,
+      ...(input.motionThemeId ? { motionThemeFromStyle: false } : {}),
       recipe: clipRecipe,
       appliedAt: now.toISOString(),
     };
@@ -355,6 +357,7 @@ export async function resolveMcpStyleForQuote(params: {
   }
 
   let insertWindowOverrides: StyleCommunityWindowOverrideMap | undefined;
+  let starterMotionThemeId: MotionThemeId | undefined;
   let statCardInsert: { accentColor: string; fontFamily: string } | undefined;
   let headlineInsertConfig: HeadlineHookConfig | undefined;
   let subtitleInsertPreset: SubtitleStylePresetConfig | undefined;
@@ -435,11 +438,22 @@ export async function resolveMcpStyleForQuote(params: {
         typeof input.insertWindowIndex === "number" && Number.isInteger(input.insertWindowIndex)
           ? Math.max(0, Math.min(119, input.insertWindowIndex))
           : 0;
+      // Only an unqualified insert on a fresh script starts a whole motion
+      // clip. Explicit footage, a chosen window or another style owns the rest.
+      const starter = !clipStyleDefaults && !hasPresenter && !hasStoryFootage
+        && !input.templateId && !input.motionThemeId && !explicitBrollSource
+        && input.insertWindowIndex === undefined && input.cutawayLayout !== "fillYourself";
+      if (starter) starterMotionThemeId = insertRecipe.motionTemplate.themeId;
+      if (appliedStyle.snapshot.itemKind === "motion_insert") appliedStyle.snapshot.motionThemeFromStyle = starter;
+      warnings.push(starter
+        ? "ใช้ธีมโมชันทั้งคลิป วางการ์ดที่เลือกในช่วงแรก ถ้าช่วงนั้นไม่มีคำพูดจะข้ามการ์ด"
+        : `วางการ์ดโมชันเฉพาะช่วงที่ ${targetIdx + 1} ถ้าไม่มีช่วงนี้หรือไม่มีคำพูดจะข้ามการ์ด`);
       insertWindowOverrides = normalizeStyleCommunityWindowOverrides({
         [String(targetIdx)]: {
           motionTemplate: markMotionCatalogSample(insertRecipe.motionTemplate),
           itemSlug: insertDetail.slug,
           version: insertDetail.version,
+          scope: starter ? "starter" : "window",
         },
       });
     } else if (insertRecipe.insertKind === "stat_card") {
@@ -465,6 +479,7 @@ export async function resolveMcpStyleForQuote(params: {
     ...(clipStyleTtsSpeed !== undefined ? { clipStyleTtsSpeed } : {}),
     ...(clipStyleMusicMood ? { clipStyleMusicMood } : {}),
     ...(insertWindowOverrides ? { insertWindowOverrides } : {}),
+    ...(starterMotionThemeId ? { starterMotionThemeId } : {}),
     ...(statCardInsert ? { statCardInsert } : {}),
     ...(headlineInsertConfig ? { headlineInsertConfig } : {}),
     ...(subtitleInsertPreset ? { subtitleInsertPreset } : {}),

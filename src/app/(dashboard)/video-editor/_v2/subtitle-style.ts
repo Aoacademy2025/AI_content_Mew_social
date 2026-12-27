@@ -5,7 +5,7 @@ import {
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
-import { enforceCardLineBudget } from "@/lib/tts-timing";
+import { enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
  * _components/constants — ห้าม hardcode ซ้ำ) + โปรไฟล์ด่วน 4 แบบตามดีไซน์
@@ -281,17 +281,8 @@ export const V2_CARD_LEN_OPTIONS: { value: V2CardLen; label: string }[] = [
 
 type V2TimedWord = { word: string; startMs: number; endMs: number; startChar: number; endChar: number };
 
-function tagCards(cards: V2Caption[]): V2Caption[] {
+export function tagRegroupedCaptions(cards: V2Caption[]): (V2Caption & { tag: "hook" | "body" | "cta" })[] {
   return cards.map((c, i) => ({ ...c, tag: i === 0 ? "hook" : i === cards.length - 1 ? "cta" : "body" }));
-}
-
-function segmentWords(text: string): string[] {
-  try {
-    const seg = new Intl.Segmenter("th", { granularity: "word" });
-    return Array.from(seg.segment(text)).map((s) => s.segment).filter((w) => w.trim().length > 0);
-  } catch {
-    return text.split(/\s+/).filter(Boolean);
-  }
 }
 
 /**
@@ -324,26 +315,29 @@ export function regroupCaptions(
     // HERO-187: Mirror orchestrator's final enforceCardLineBudget pass so join exceptions
     // (numericJoin / abbrevJoin / repetition) or oversized single tokens never escape past
     // the 1-line Card Line Budget at the active subtitleSize.
-    return tagCards(enforceCardLineBudget(grouped, words, fullText, len, budgetSize));
+    return tagRegroupedCaptions(enforceCardLineBudget(grouped, words, fullText, len, budgetSize));
   }
 
-  // fallback: interpolate เวลาในการ์ดเดิมตามสัดส่วนคำ (v1 page.tsx:3546-3561)
+  // Older uploads have only card timestamps. Interpolate within each source
+  // card, then use the same phrase cuts and original text slices as timed TTS.
   const out: V2Caption[] = [];
   for (const cap of original) {
-    const ws = segmentWords(cap.text.trim());
-    if (!ws.length) continue;
+    const tokens = tokenizeWords(cap.text);
+    if (!tokens.length) continue;
     const dur = cap.endMs - cap.startMs;
-    for (let i = 0; i < ws.length; i += n) {
-      const chunk = ws.slice(i, i + n);
-      const s = cap.startMs + (i / ws.length) * dur;
-      const e = cap.startMs + (Math.min(i + n, ws.length) / ws.length) * dur;
-      out.push({ text: joinThaiWords(chunk), startMs: Math.round(s), endMs: Math.round(e), tag: "body" });
+    const localWords = tokens.map((token, index) => ({
+      ...token,
+      startMs: Math.round(cap.startMs + index / tokens.length * dur),
+      endMs: Math.round(cap.startMs + (index + 1) / tokens.length * dur),
+    }));
+    for (const card of groupTimedCaptionWords(localWords, n, cap.text, budgetSize)) {
+      out.push({ ...card, tag: "body" });
     }
   }
   // HERO-187: Wordless fallback (upload_transcription / cutaway / legacy clips) must also
   // honor the active Card Line Budget so export never flags card_exceeds_line_budget.
   const fallbackFullText = fullText || out.map((c) => c.text).join(" ");
-  return tagCards(enforceCardLineBudget(out, [], fallbackFullText, len, budgetSize));
+  return tagRegroupedCaptions(enforceCardLineBudget(out, [], fallbackFullText, len, budgetSize));
 }
 
 /**
@@ -392,17 +386,6 @@ export function enforceV2ExportCardLineBudget(
     }
   }
   return { captions: nextCaptions, overrides: nextOverrides };
-}
-
-/** ต่อคำไทยไม่แทรกช่องว่าง แทรกเฉพาะรอยต่อที่มีละติน/ตัวเลข (เหมือน joinWords ของ v1) */
-function joinThaiWords(ws: string[]): string {
-  let out = "";
-  for (const w of ws) {
-    if (!out) { out = w; continue; }
-    const noSpace = isThaiCharacter(out[out.length - 1]) && isThaiCharacter(w[0]);
-    out += noSpace ? w : ` ${w}`;
-  }
-  return out;
 }
 
 /** subtitleOverlayConfig — key ครบเท่ากับ burn ของ v1 (page.tsx burnSubtitlesCore) */

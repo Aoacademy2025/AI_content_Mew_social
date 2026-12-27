@@ -14,7 +14,8 @@
  */
 
 import { directionForInsert } from "@/lib/motion-direction";
-import { useEffect, useRef, useState } from "react";
+import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { emptyWindowHint, offWindowHint, pickTurnsWindowOn, seedSearchKeyword, windowSourceLabelOverride } from "@/lib/broll-window-ux";
 import {
   brollWindowSearchErrorMessage,
@@ -49,9 +50,9 @@ import type { BrollRegionPreference } from "@/lib/broll-preferences";
 import {
   DEFAULT_THEME_BRAND_CI,
   MOTION_MASCOT_IDS,
-  MOTION_TEMPLATES,
   MOTION_THEMES,
   buildMotionBrollUri,
+  markMotionCatalogSample,
   isMotionBrollUri,
   isNewMotionTheme,
   motionTemplate,
@@ -450,15 +451,11 @@ export function BrollWindowInspector({
 
   const rawEntry = index != null ? rawBgVideoAt(ed.previewConfig, index) : null;
 
-  function captionTextForSpan(targetSpan: { startMs: number; endMs: number } | null): string {
-    if (!targetSpan) return "";
-    const caps = ed.captions;
-    if (!Array.isArray(caps)) return "";
-    return caps
-      .filter((c) => typeof c.startMs === "number" && typeof c.endMs === "number" && c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
-      .map((c) => (typeof c.text === "string" ? c.text.trim() : ""))
-      .filter(Boolean)
-      .join(" ");
+  const windowCopy = useMemo(() => index != null && Array.isArray(ed.captions)
+    ? motionWindowCopy(spans, ed.captions, ed.preview)
+    : [], [index, spans, ed.captions, ed.preview]);
+  function captionTextForSpan(targetSpan: typeof span): string {
+    return targetSpan ? windowCopy[spans.indexOf(targetSpan)]?.text ?? "" : "";
   }
 
   function currentBrandCi() {
@@ -533,12 +530,7 @@ export function BrollWindowInspector({
       });
       setMotionThemeFilter(planned.themeId);
       setSelectedMotionTemplateId(planned.templateId);
-      setMotionHeader(planned.headerText ?? "");
-      setMotionTitle(planned.title ?? "");
-      setMotionSubtitle(planned.subtitle ?? "");
-      setMotionBadge(planned.badgeText ?? "");
-      setMotionLeft(planned.leftText ?? "");
-      setMotionRight(planned.rightText ?? "");
+      showMotionCopy(captionTextForSpan(span) ? planned : null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullBrollEditEnabled, index]);
@@ -548,22 +540,21 @@ export function BrollWindowInspector({
     if (initialTab === "motion") setTab("motion");
     if (!initialMotionThemeId) return;
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const planned = planMotionSceneForWindow({
+    const request = {
       themeId: initialMotionThemeId,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       brandCi: currentBrandCi(),
       mascot: motionMascot,
-    });
-    setMotionThemeFilter(planned.themeId);
+    };
+    // A deliberate theme launch wins over automatic narrative direction.
+    const suggested = planMotionSceneForWindow(request);
+    const planned = suggested.themeId === initialMotionThemeId ? suggested
+      : planMotionSceneForWindow({ ...request, templateId: motionTemplatesForTheme(initialMotionThemeId)[0]?.id });
+    setMotionThemeFilter(initialMotionThemeId);
     setSelectedMotionTemplateId(planned.templateId);
-    setMotionHeader(planned.headerText ?? "");
-    setMotionTitle(planned.title ?? "");
-    setMotionSubtitle(planned.subtitle ?? "");
-    setMotionBadge(planned.badgeText ?? "");
-    setMotionLeft(planned.leftText ?? "");
-    setMotionRight(planned.rightText ?? "");
+    showMotionCopy(request.captionText ? planned : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullBrollEditEnabled, initialTab, initialMotionThemeId, initialMotionRequestKey]);
 
@@ -680,38 +671,33 @@ export function BrollWindowInspector({
     );
   }
 
-  function showMotionCopy(config: MotionTemplateConfig) {
-    setMotionHeader(config.headerText ?? "");
-    setMotionTitle(config.title ?? "");
-    setMotionSubtitle(config.subtitle ?? "");
-    setMotionBadge(config.badgeText ?? "");
-    setMotionLeft(config.leftText ?? "");
-    setMotionRight(config.rightText ?? "");
+  function showMotionCopy(config: MotionTemplateConfig | null) {
+    setMotionHeader(config?.headerText ?? "");
+    setMotionTitle(config?.title ?? "");
+    setMotionSubtitle(config?.subtitle ?? "");
+    setMotionBadge(config?.badgeText ?? "");
+    setMotionLeft(config?.leftText ?? "");
+    setMotionRight(config?.rightText ?? "");
   }
 
-  /**
-   * The card for the open window, written from what is said in it. Lines the customer
-   * typed replace the script's; a box left empty stays empty on the card. The catalog's
-   * sample text never fills a gap — it only shows where the window has no captions at all.
-   */
   function scriptedMotionConfig(
-    tplId: MotionTemplateId,
-    typed?: NonNullable<Parameters<typeof planMotionSceneForWindow>[0]["propsOverride"]>,
-  ): MotionTemplateConfig {
-    const tpl = motionTemplate(tplId) ?? MOTION_TEMPLATES[0];
-    return planMotionSceneForWindow({
-      themeId: tpl.themeId,
-      templateId: tpl.id,
-      windowIndex: Math.max(0, spans.findIndex((s) => s.index === index)),
-      totalWindows: Math.max(1, spans.length),
+    template: MotionTemplateId | MotionTemplateConfig,
+    typed?: Parameters<typeof pickedMotionInsert>[0]["typed"],
+  ) {
+    const config = pickedMotionInsert({
+      template,
+      index: Math.max(0, spans.findIndex((s) => s.index === index)),
+      count: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-      ...(typed ? { propsOverride: typed } : {}),
+      typed,
     });
+    if (!config) toast.error("ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น");
+    return config;
   }
 
-  function buildActiveMotionConfig(): MotionTemplateConfig {
+  function buildActiveMotionConfig() {
     return scriptedMotionConfig(selectedMotionTemplateId, {
       headerText: motionHeader.slice(0, 60),
       title: motionTitle.slice(0, 80),
@@ -730,12 +716,20 @@ export function BrollWindowInspector({
     // A different layout reads the window again: the previous layout's lines
     // ("SPECIAL REPORT", a badge) do not belong on the new one.
     const config = scriptedMotionConfig(tpl.id);
+    if (!config) {
+      showMotionCopy(null);
+      return;
+    }
     showMotionCopy(config);
     markEdited("motion", buildMotionBrollUri(tpl.id), tpl.id, `โมชัน · ${tpl.thaiLabel}`, undefined, undefined, false, config);
   }
 
   function handleAutoPlanCurrentWindow(themeId: MotionThemeId = motionThemeFilter) {
     if (index == null || !span) return;
+    if (!captionTextForSpan(span)) {
+      toast.error("ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น");
+      return;
+    }
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
     const planned = planMotionSceneForWindow({
       themeId,
@@ -770,12 +764,14 @@ export function BrollWindowInspector({
     if (spans.length === 0) return;
     const brandCi = currentBrandCi();
     const themeMeta = MOTION_THEMES.find((t) => t.id === themeId);
-    const updates = spans.map((s, posIdx) => {
+    const updates = spans.flatMap((s, posIdx) => {
+      const captionText = captionTextForSpan(s);
+      if (!captionText) return [];
       const planned = planMotionSceneForWindow({
         themeId,
         windowIndex: posIdx,
         totalWindows: spans.length,
-        captionText: captionTextForSpan(s),
+        captionText,
         mascot: motionMascot,
         brandCi,
       });
@@ -808,8 +804,13 @@ export function BrollWindowInspector({
         },
       };
     });
+    if (!updates.length) {
+      toast.error("ยังไม่มีคำพูดสำหรับทำการ์ดโมชัน");
+      return;
+    }
     ed.setWindowEdits(updates);
-    toast.success(`คุมธีม "${themeMeta?.thaiLabel ?? themeId}" + Brand CI ทั้งคลิป (${updates.length} ฉาก) แล้ว`);
+    const skipped = spans.length - updates.length;
+    toast.success(`ใช้ธีม "${themeMeta?.thaiLabel ?? themeId}" แล้ว ${updates.length} ฉาก${skipped ? ` ข้าม ${skipped} ช่วงที่ไม่มีคำพูด` : ""}`);
   }
 
   function effectiveAsset(windowIndex: number): {
@@ -1536,12 +1537,12 @@ export function BrollWindowInspector({
           <div className="grid grid-cols-2 gap-2">
             {motionTemplatesForTheme(motionThemeFilter).map((tpl) => {
               const isSelected = selectedMotionTemplateId === tpl.id;
-              const thumbConfig = normalizeMotionTemplateConfig({
+              const thumbConfig = markMotionCatalogSample(normalizeMotionTemplateConfig({
                 templateId: tpl.id,
                 themeId: tpl.themeId,
                 mascot: motionMascot,
                 brandCi: currentBrandCi(),
-              })!;
+              })!);
               return (
                 <button
                   key={tpl.id}
@@ -1625,6 +1626,7 @@ export function BrollWindowInspector({
             <BtnSecondary
               onClick={() => {
                 const cfg = buildActiveMotionConfig();
+                if (!cfg) return;
                 const tpl = motionTemplate(cfg.templateId);
                 markEdited(
                   "motion",
@@ -1941,7 +1943,8 @@ export function BrollWindowInspector({
         }
         // The insert brings its layout; its words come from this window, not from
         // the sample text shown in the Style Community gallery.
-        const normalizedCfg = scriptedMotionConfig(detail.recipe.motionTemplate.templateId);
+        const normalizedCfg = scriptedMotionConfig(detail.recipe.motionTemplate);
+        if (!normalizedCfg) return;
         setMotionThemeFilter(normalizedCfg.themeId);
         setSelectedMotionTemplateId(normalizedCfg.templateId);
         showMotionCopy(normalizedCfg);

@@ -49,6 +49,7 @@ import { LayerVisibilityControls } from "./LayerVisibilityControls";
 import { HeadlineHookControls } from "./HeadlineHookControls";
 import { HeadlineHookPreview } from "./HeadlineHookPreview";
 import { StatCardPreview, StatCardToggleBadge, StatCardToggleHint } from "./StatCardPreview";
+import { findActiveStatCard } from "@/lib/stat-cards";
 import { MobileSheet } from "./MobileSheet";
 import {
   BrollWindowInspector,
@@ -214,6 +215,9 @@ export function PostPhaseMobile({
     onAutoExportTriggered,
   });
   const newLook = useStudioLook(false) === "poster";
+  const { plannedStatCards, headlineHook: previewTitle, timeMs: previewMs } = ed;
+  const activeStat = findActiveStatCard(plannedStatCards, previewMs);
+  const playButtonTop = !activeStat ? "50%" : (activeStat.topPercent ?? 50) > 50 ? "28%" : "72%";
   const picturesWait = brollEditEnabled && ed.pendingBrollEditCount > 0;
   const [styleOpen, setStyleOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
@@ -549,13 +553,15 @@ export function PostPhaseMobile({
             playing={ed.playing}
             onVerticalPos={(p) => ed.set("verticalPos", p)}
             suppressUntilMs={ed.subtitleSuppressionEndMs}
+            statCards={plannedStatCards}
+            headlineHook={previewTitle}
           />
           {!ed.playing && !ed.adjustingAvatar && !busy && (
             <button
               onClick={togglePlay}
               aria-label="เล่น"
               className="absolute flex items-center justify-center"
-              style={{ top: "50%", left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,.42)", border: "1.5px solid rgba(255,255,255,.55)", cursor: "pointer", backdropFilter: "blur(3px)" }}
+              style={{ top: playButtonTop, left: "50%", transform: "translate(-50%,-50%)", width: 52, height: 52, borderRadius: "50%", background: "rgba(0,0,0,.42)", border: "1.5px solid rgba(255,255,255,.55)", cursor: "pointer", backdropFilter: "blur(3px)" }}
             >
               <Play size={20} fill="#fff" color="#fff" style={{ marginLeft: 3 }} />
             </button>

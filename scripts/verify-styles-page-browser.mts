@@ -97,7 +97,7 @@ type Answer = { status?: number; body: unknown };
 type World = {
   me: Json; page: string; path: string; props: Json; html: string;
   library: unknown | "hold" | "refuse"; setup: "accept" | "refuse"; apply: Answer; match: Answer; projects: unknown[]; holdMe: boolean;
-  held: (() => void)[]; log: { method: string; path: string; body: unknown }[];
+  held: (() => void)[]; log: { method: string; path: string; body: Json | null }[];
 };
 const worlds = new Map<string, World>();
 
@@ -191,7 +191,7 @@ const OPENED = { redirectUrl: "/video-editor?projectId=p-1&appliedStyle=x" };
 let count = 0;
 async function open(options: Options = {}) {
   const id = String(count += 1);
-  const what = options.what ?? wall();
+  const what: NonNullable<Options["what"]> = options.what ?? wall();
   const world: World = {
     me: person, library: mine, setup: "accept", apply: { body: OPENED }, projects: [], holdMe: false, held: [], log: [], ...what,
     match: { body: { matches: [{ slug: clips[2].slug, thaiTitle: clips[2].thaiTitle, reasonsThai: ["เหมาะกับเรื่องเล่า"] }], proUpgradeSuggestion: null } },
@@ -652,10 +652,13 @@ check("a style study stays consistent on the wall, enlarged and in detail, with 
   const tile = '.st-smp[data-style-slug="clip-thai-ghost"]';
   await a.page.click(tile);
   await a.page.waitForSelector(`.st-big img[src="${study}.jpg"]`);
+  assert.match(await a.page.$eval(".st-tx", (node) => node.textContent ?? ""), /เริ่มจากบทของคุณ/);
+  assert.match(await a.page.$eval(".st-tx .st-soft", (node) => node.textContent ?? ""), /Pro ขึ้นไป · ใช้เครดิตภาพ AI/);
   assert.equal(await a.page.$eval(tile + " img", (node) => node.getAttribute("src")), study + ".jpg");
   await a.page.click(".st-enlarge");
   await a.page.waitForSelector(`dialog[open] video[src="${study}.mp4"][poster="${study}.jpg"]`);
-  assert.match(await a.page.$eval("dialog[open]", (node) => node.textContent ?? ""), /ตัดต่อเพิ่มเติม/);
+  const caption = await a.page.$eval("dialog[open] p", (node) => node.innerText);
+  assert.match(caption, /เรนเดอร์จาก HERO.*สมมติ.*ผลขึ้นกับบทและสื่อ/);
   await becomes(() => events(a.page, "style_preview_played"), [{ slug: ghost.slug, example: "study", surface: "library" }]);
   await a.close();
 
@@ -664,15 +667,17 @@ check("a style study stays consistent on the wall, enlarged and in detail, with 
   const b = await open({ what: one(published) });
   const source = () => b.page.$eval("video.st-watch", (node) => node.getAttribute("src"));
   assert.equal(await source(), study + ".mp4");
-  assert.match(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ตัดต่อเพิ่มเติม/);
+  assert.equal(await b.page.$eval(".st-clip .st-soft", (node) => node.textContent), caption);
+  assert.match(await b.page.$eval(".st-lead", (node) => node.textContent ?? ""), /เริ่มจากบทของคุณ/);
   assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /Gemini|ไม่มีเสียง/);
   await b.page.$eval("video.st-watch", (video) => (video as HTMLVideoElement).play());
   await becomes(() => events(b.page, "style_preview_played"), [{ slug: ghost.slug, example: "study", surface: "detail" }]);
   await press(b.page, "พาดหัวและซับ");
   assert.equal(await source(), "/style-type/thai-ghost.mp4");
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /เรนเดอร์จาก HERO/);
   await press(b.page, "ต้นฉบับ");
   assert.equal(await source(), published.previewVideoUrl);
-  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ตัดต่อเพิ่มเติม/);
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /เรนเดอร์จาก HERO/);
   await press(b.page, "ตัวอย่างสไตล์");
   assert.equal(await source(), study + ".mp4");
   await b.close();
@@ -680,6 +685,7 @@ check("a style study stays consistent on the wall, enlarged and in detail, with 
   const c = await open({ what: one({ ...published, version: "v2.0.0" }, "PRO", { initialExample: "study" }) });
   assert.equal(await c.page.$eval("video.st-watch", (node) => node.getAttribute("src")), published.previewVideoUrl);
   assert.equal(await c.page.$(".st-grp"), null);
+  assert.equal(await c.page.$eval(".st-lead", (node) => node.textContent), published.tagline);
   await c.close();
 
   const classic = await open({ what: one(published), look: "classic" });
@@ -692,9 +698,62 @@ check("an insert study keeps the original poster available", async () => {
   const stat = rows.find((row) => row.slug === "insert-stat-card-pop")!;
   const { page, close } = await open({ what: one(stat) });
   await page.waitForSelector('video.st-watch[src="/style-studies/insert-stat-card-pop.mp4"]');
+  assert.match(await page.$eval(".st-clip", (node) => node.textContent ?? ""), /ตัวเลขสมมติ/);
+  assert.match(await page.$eval(".st-lead", (node) => node.textContent ?? ""), /เมื่อตรวจพบตัวเลขในบท/);
   await press(page, "ภาพต้นฉบับ");
   assert.equal(await page.$eval(".st-big img", (node) => node.getAttribute("src")), stat.previewPosterUrl);
   await close();
+});
+
+check("study requirements follow the chosen style, including clips outside the seed batch", async () => {
+  const list = wall("PRO", { modeTab: "all_new" });
+  const items = list.props.initialItems;
+  const clip = items.find((item) => item.slug === "clip-thai-ghost")!;
+  items.push(
+    { ...clip, slug: "clip-creator-cutaway-painpoint", subKind: "real_person", presentationMode: "real_person" },
+    { ...clip, slug: "clip-tiktok-affiliate-unboxing" },
+  );
+  const { page, close } = await open({ what: list, width: 390, height: 667, still: true });
+  for (const [slug, requirement] of [
+    ["clip-creator-cutaway-painpoint", /คลิปคนพูด/],
+    ["clip-tiktok-affiliate-unboxing", /คลิปสินค้าจริง/],
+    ["clip-avatar-expert-bento", /เลือกอวตารก่อนยืนยัน/],
+    ["insert-headline-viral-hook", /ใส่พาดหัว.*บท/],
+    ["motion-chat-notification-stack", /ยอดและรีวิวสมมติ/],
+    ["motion-paper-evidence-dossier", /ธีมทั้งคลิป.*ช่วงแรก.*ต้องมีคำพูด/],
+  ] as const) {
+    await page.click(`.st-smp[data-style-slug="${slug}"]`);
+    await page.waitForSelector(`.st-big img[src="/style-studies/${slug}.jpg"]`);
+    assert.match(await page.$eval(".st-tx", (node) => node.textContent ?? ""), requirement);
+  }
+  await fits(page, "motion study on a short phone");
+  await shot(page, "study-library-390");
+  await page.click(".st-enlarge");
+  await page.waitForSelector("dialog[open] video");
+  assert.ok(await page.$eval("dialog[open] p", (node) => node.getBoundingClientRect().bottom <= innerHeight));
+  await shot(page, "study-expanded-390");
+  await close();
+});
+
+check("motion study applies a theme and first insert to a new clip, only the selected window to a draft", async () => {
+  const row = rows.find((item) => item.slug === "motion-paper-evidence-dossier")!;
+  for (const existing of [false, true]) {
+    const { page, world, close } = await open({ what: one(row), projects: existing ? [{ id: "p-7", title: "เรื่องเล่า", status: "draft" }] : [] });
+    assert.match(await page.$eval(".st-lead", (node) => node.textContent ?? ""), /ธีมทั้งคลิป.*ช่วงแรก.*ต้องมีคำพูด/);
+    if (existing) {
+      await page.waitForSelector(".st-put");
+      assert.match(await page.$eval(".st-put", (node) => node.textContent ?? ""), /1 ช่วงที่มีคำพูด/);
+      await page.select(".st-put label:last-of-type select", "2");
+      await shot(page, "study-existing");
+    }
+    await press(page, existing ? "ใส่ในคลิปนี้" : "เริ่มคลิปใหม่ด้วยชิ้นนี้");
+    await away(page);
+    assert.deepEqual(sent(world).filter((req) => req.path.endsWith("/apply")).map((req) => req.body), [{
+      slug: row.slug, telemetrySession: "session-1", projectId: existing ? "p-7" : null,
+      ...(existing ? { targetWindowIndex: 2 } : {}),
+    }]);
+    await close();
+  }
 });
 
 check("a still-only clip style previews its typography without hiding cost or implying sound", async () => {

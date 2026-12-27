@@ -1,5 +1,5 @@
-import { writePickedInsertsFromScript } from "@/lib/style-motion-card";
-import { directionForInsert } from "@/lib/motion-direction";
+import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
+import { clipDirection, directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
 import { validateExternalMediaExport, ownedDraftImports, type ExternalMediaRefusal } from "@/lib/external-media.server";
 import { resolvePendingWindowMedia } from "@/lib/pending-broll-media";
@@ -65,6 +65,7 @@ import {
   applyHeadlineHookPatchWithFallback,
   directTemplateTitle,
   createDefaultHeadlineHook,
+  SMART_DEFAULT_HEADLINE_DURATION_MS,
   HEADLINE_HOOK_ANCHORS,
   HEADLINE_HOOK_CANVAS_HEIGHT_PX,
   HEADLINE_HOOK_FONTS,
@@ -124,7 +125,6 @@ import {
   isMotionTemplateId,
   isMotionThemeId,
   motionTemplate,
-  markMotionCatalogSample,
   normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
   type MotionMascotId,
@@ -1583,11 +1583,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
   } else if (args.source === "motion-template") {
     if (await linkedRerenderInFlight(user.id, root, loaded.state.projectId)) return ORIGINAL_DURING_RERENDER;
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const sceneText = loaded.state.draft.captions
-      .filter((c) => c.endMs > targetSpan.startMs && c.startMs < targetSpan.endMs)
-      .map((c) => c.text)
-      .join(" ")
-      .trim() || loaded.state.draft.captions[index]?.text || "";
+    const sceneText = motionWindowCopy(spans, loaded.state.draft.captions, base.preview)[posIdx].text;
     const baseWindow = bgVideoAt(base.preview.config, index);
     const brandCi = directionForInsert(base.preview.config, null,
       loaded.state.draft.captions.map(c => c.text).join(" "), loaded.state.draft.subtitleConfig) ?? {
@@ -1608,7 +1604,22 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       brandCi,
     });
     const finalTemplateId: MotionTemplateId = explicitTpl?.id ?? autoPlanned.templateId;
-    plannedMotion = normalizeMotionTemplateConfig({
+    plannedMotion = explicitTpl || !sceneText ? pickedMotionInsert({
+      template: finalTemplateId,
+      captionText: sceneText,
+      index: posIdx,
+      count: spans.length,
+      brandCi,
+      mascot: args.motionMascot,
+      typed: {
+        headerText: args.motionHeaderText,
+        title: args.motionTitle,
+        subtitle: args.motionSubtitle,
+        badgeText: args.motionBadgeText,
+        leftText: args.motionLeftText,
+        rightText: args.motionRightText,
+      },
+    }) : normalizeMotionTemplateConfig({
       ...autoPlanned.props,
       templateId: finalTemplateId,
       themeId: autoPlanned.themeId,
@@ -1622,6 +1633,9 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       mascot: args.motionMascot ?? autoPlanned.mascot,
       brandCi: autoPlanned.brandCi,
     });
+    if (!plannedMotion) return editToolFailure(
+      "invalid_input", "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด", "ระบุ motionTitle หรือเลือกช่วงที่มีคำพูด",
+    );
     source = "motion-template";
     importStatus = "ready";
   } else {
@@ -1884,9 +1898,14 @@ function applyMotionThemeAcrossDraftWindows(
   themeId: MotionThemeId,
   mascot?: MotionMascotId,
   templateId?: string,
+  style?: { styleSlug: string; palette: string[]; lockPalette: boolean; layouts: MotionTemplateId[] },
 ): number {
   const spans = previewWindowSpans(preview);
-  const brandCi = directionForInsert(preview.config, templateId, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig) ?? {
+  const text = draft.captions.map(c => c.text).join(" ");
+  const brandCi = (style ? clipDirection({
+    styleSlug: style.styleSlug, palette: style.palette, lockPalette: style.lockPalette,
+    templateId, text, motionThemeId: themeId, fontFamily: draft.subtitleConfig.fontFamily,
+  }) : directionForInsert(preview.config, templateId, text, draft.subtitleConfig)) ?? {
     primaryColor: draft.subtitleConfig.accentColor,
     accentColor: draft.subtitleConfig.textColor,
     fontFamily: draft.subtitleConfig.fontFamily,
@@ -1903,7 +1922,10 @@ function applyMotionThemeAcrossDraftWindows(
       .filter((c) => c.endMs > span.startMs && c.startMs < span.endMs)
       .map((c) => c.text)
       .join(" ")
-      .trim() || draft.captions[posIdx]?.text || "";
+      .trim();
+    if (!sceneText) continue;
+    const prev = byIndex.get(span.index);
+    if (style && prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND) continue;
     const baseWindow = bgVideoAt(preview.config, span.index);
     const planned = planMotionSceneForWindow({
       themeId,
@@ -1913,15 +1935,15 @@ function applyMotionThemeAcrossDraftWindows(
       keyword: typeof baseWindow?.keyword === "string" ? baseWindow.keyword : undefined,
       mascot,
       brandCi,
+      allowedTemplateIds: style?.layouts,
     });
-    const prev = byIndex.get(span.index);
-    const style = prev ? windowEditStyle(prev) : {};
     byIndex.set(span.index, {
       index: span.index,
       src: buildMotionBrollUri(planned.templateId),
       replacementKind: "motion",
       motionTemplate: planned,
-      ...style,
+      ...(style ? { appliedMotionStyle: true as const } : {}),
+      ...(prev ? windowEditStyle(prev) : {}),
     });
     plannedCount += 1;
   }
@@ -2205,29 +2227,28 @@ export async function applyStyleCommunityItemTool(
       if (recipe.insertKind === "motion_broll" && targetWindowIndex !== undefined) {
         const previous = draft.windowEdits.find((candidate) => candidate.index === targetWindowIndex);
         const style = previous ? windowEditStyle(previous) : {};
-        const span = previewWindowSpans(base.preview).find(s => s.index === targetWindowIndex)!;
-        const captionText = draft.captions.filter(c => c.endMs > span.startMs && c.startMs < span.endMs)
-          .map(c => c.text).join(" ");
-        const look = directionForInsert(base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
-        const picked = writePickedInsertsFromScript({
-          [String(targetWindowIndex)]: {
-            motionTemplate: markMotionCatalogSample({
-              ...recipe.motionTemplate, brandCi: look ?? recipe.motionTemplate.brandCi,
-            }),
-          },
-        }, Array.from({ length: targetWindowIndex + 1 }, (_, index) => ({
-          text: index === targetWindowIndex ? captionText : "",
-        })));
+        const spans = previewWindowSpans(state.base.preview);
+        const position = spans.findIndex(s => s.index === targetWindowIndex);
+        const span = spans[position];
+        if (!span) return { ok: false, code: "invalid_input", message: "ไม่พบช่วงที่เลือก กรุณาตรวจสอบช่วงอีกครั้ง" };
+        const captionText = motionWindowCopy(spans, draft.captions, state.base.preview)[position].text;
+        const look = directionForInsert(state.base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
+        const picked = pickedMotionInsert({
+          template: recipe.motionTemplate,
+          captionText,
+          index: position,
+          count: spans.length,
+          brandCi: look ?? recipe.motionTemplate.brandCi,
+        });
+        if (!picked) return {
+          ok: false, code: "invalid_input",
+          message: "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด กรุณาเลือกช่วงที่มีคำพูดหรือเพิ่มข้อความก่อน",
+        };
         const edit: PendingEditWindowEdit = {
           index: targetWindowIndex,
           src: buildMotionBrollUri(recipe.motionTemplate.templateId),
           replacementKind: "motion",
-          motionTemplate: picked?.[String(targetWindowIndex)]?.motionTemplate
-            ?? normalizeMotionTemplateConfig({
-              templateId: recipe.motionTemplate.templateId,
-              brandCi: look ?? recipe.motionTemplate.brandCi,
-              props: { copySource: "script" },
-            })!,
+          motionTemplate: picked,
           ...style,
         };
         const others = draft.windowEdits.filter((candidate) => candidate.index !== targetWindowIndex);
@@ -2371,7 +2392,11 @@ export async function applyStyleCommunityItemTool(
     } else {
       const seededHook = applyHeadlineHookPatchWithFallback(
         createDefaultHeadlineHook(sourceText, totalDurationMs),
-        { ...directTemplateTitle(null, resolvedDefaults.titleDirection), preset: resolvedDefaults.headlineHookPreset, enabled: true },
+        {
+          ...directTemplateTitle(null, resolvedDefaults.titleDirection),
+          durationMs: draft.headlineHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
+          preset: resolvedDefaults.headlineHookPreset, enabled: true,
+        },
         sourceText,
         totalDurationMs,
       );
@@ -2401,7 +2426,11 @@ export async function applyStyleCommunityItemTool(
       draft.windowEdits = draft.windowEdits.flatMap((edit) => {
         const baseWindow = bgVideoAt(state.base.preview.config, edit.index);
         const baseHasOwnTransition = isBrollTransition(baseWindow?.transition);
-        const nextEdit: PendingEditWindowEdit = { ...edit };
+        // Returning to a footage style restores the underlying preview. Only
+        // release generated cards from a previous pass, never hand-picked media.
+        const nextEdit: PendingEditWindowEdit = edit.appliedMotionStyle
+          ? { index: edit.index, src: null, replacementKind: STYLE_ONLY_REPLACEMENT_KIND, ...windowEditStyle(edit) }
+          : { ...edit };
         if (baseHasOwnTransition) nextEdit.transition = BROLL_TRANSITION_FOLLOW_DEFAULT;
         else delete nextEdit.transition;
         if (
@@ -2421,6 +2450,8 @@ export async function applyStyleCommunityItemTool(
           resolvedDefaults.motionThemeId,
           undefined,
           resolvedDefaults.stylePackId ?? undefined,
+          { styleSlug: detail.slug, palette: resolvedDefaults.palette, lockPalette: resolvedDefaults.useBrandColorsOverride,
+            layouts: recipe.featuredMotionTemplateIds },
         );
       }
     }

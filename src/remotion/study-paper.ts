@@ -1,0 +1,833 @@
+import type { MotionSceneProps, MotionTemplateConfig } from "../lib/motion-broll-catalog";
+
+type Surface = CanvasRenderingContext2D;
+type Paint = string | CanvasGradient;
+const ink = "#151415";
+const tau = Math.PI * 2;
+const clamp = (n: number) => Math.max(0, Math.min(1, n));
+const words = new Intl.Segmenter("th", { granularity: "word" });
+
+function mix(a: string, b: string, t: number) {
+  return "#" + [1, 3, 5].map(i => {
+    const channel = (c: string) => parseInt(c.slice(i, i + 2), 16);
+    return Math.round(channel(a) * (1 - t) + channel(b) * t).toString(16).padStart(2, "0");
+  }).join("");
+}
+
+// The planner often supplies the entire narration as subtitle and excerpts of
+// it in several other slots. Restore connectors and qualifiers between excerpts.
+function paperCopy(props: MotionSceneProps, dossier: boolean) {
+  let title = props.title?.trim() || "";
+  const subtitle = props.subtitle?.trim() || "";
+  const key = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+  let rows: string[] = [];
+  const covered = (s: string) => [title, ...rows].some(line => key(line).includes(key(s)));
+  const add = (s?: string) => {
+    if (!s?.trim() || covered(s)) return;
+    if (!title || key(s).startsWith(key(title))) title = s.trim();
+    else rows.push(s.trim());
+  };
+  props.items?.forEach(add);
+  if (subtitle && !covered(subtitle)) {
+    const lines = [title, ...rows].filter(Boolean);
+    const starts = lines.map((line, i) => {
+      const start = subtitle.indexOf(line);
+      // A shortened excerpt may omit a conjunction attached to its first word.
+      const wordStart = subtitle.lastIndexOf(" ", start) + 1;
+      return i && start > 0 && wordStart > subtitle.indexOf(lines[i - 1]) + lines[i - 1].length
+        ? wordStart : start;
+    });
+    if (starts.length && starts.every((start, i) => start >= 0 && (!i || start >= starts[i - 1] + lines[i - 1].length))) {
+      const phrases = starts.map((start, i) => subtitle.slice(i ? start : 0, starts[i + 1]).trim());
+      if (phrases.length > 1 && phrases[0].length <= 3 && /^\d/.test(phrases[1])) {
+        phrases.splice(0, 2, subtitle.slice(0, starts[2]).trim());
+      }
+      [title, ...rows] = phrases;
+    } else if (!lines.some(line => key(subtitle).includes(key(line)))) {
+      add(subtitle);
+    }
+  }
+  const captions: string[] = [];
+  for (const label of [props.leftText, props.rightText]) {
+    if (!label || covered(label) || captions.includes(label)) continue;
+    if (dossier && label.length < 24 && (rows.length !== 1 || !captions.length)) captions.push(label);
+    else add(label);
+  }
+  const badge = props.badgeText && !covered(props.badgeText) && !captions.includes(props.badgeText)
+    ? props.badgeText : "";
+  const header = props.headerText && !covered(props.headerText) && !captions.includes(props.headerText)
+    && props.headerText !== badge ? props.headerText : "";
+  return { title, rows, header, badge, captions };
+}
+
+function randomSequence(seed: number) {
+  return () => (seed = seed * 16807 % 2147483647) / 2147483647;
+}
+
+// Reuse the same screen of fine paper fibres on every frame, including seeks.
+let grain: HTMLCanvasElement | undefined;
+function paperGrain(ctx: Surface) {
+  if (typeof document === "undefined") return;
+  if (!grain) {
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 384;
+    const g = tile.getContext("2d");
+    if (!g) return;
+    const noise = g.createImageData(384, 384);
+    const rand = randomSequence(3817);
+    for (let i = 0; i < noise.data.length; i += 4) {
+      const value = rand() * 255;
+      noise.data[i] = noise.data[i + 1] = noise.data[i + 2] = value;
+      noise.data[i + 3] = 31;
+    }
+    g.putImageData(noise, 0, 0);
+    grain = tile;
+  }
+  const pattern = ctx.createPattern(grain, "repeat");
+  if (pattern) {
+    ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = pattern;
+    ctx.fillRect(0, 0, 540, 960);
+  }
+}
+
+export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: number, suppress: boolean): void {
+  const dossier = config.templateId === "paper.evidence-dossier";
+  const { title, rows, header, badge, captions } = paperCopy(config.props ?? config, dossier);
+  const { primaryColor = "#DC2626", accentColor = "#FDE047", backgroundColor = "#F6F1E3", fontFamily = "Kanit" } = config.brandCi ?? {};
+  const lightness = (hex: string) => [1, 3, 5].reduce((sum, i, j) =>
+    sum + parseInt(hex.slice(i, i + 2), 16) * [.213, .715, .072][j], 0);
+  const primary = mix(primaryColor, "#220f09", Math.max(.22, 1 - 86 / lightness(primaryColor)));
+  const accent = mix(accentColor, "#fff6d7", Math.max(.05, (163 - lightness(accentColor)) / 190));
+  const paper = mix(backgroundColor, "#fffef6", .68);
+  const font = "'" + fontFamily + "', 'Kanit', 'Noto Sans Thai', sans-serif";
+  const scale = (ctx.canvas?.width || 540) / 540;
+  const smooth = (a: number, b: number) => {
+    const x = clamp((p - a) / (b - a));
+    return x * x * (3 - 2 * x);
+  };
+  const land = (a: number, b: number) => 1 - (1 - clamp((p - a) / (b - a))) ** 3;
+
+  function at(x: number, y: number, angle = 0, zoom = 1, opacity = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(zoom, zoom);
+    ctx.globalAlpha *= clamp(opacity);
+  }
+  function shadow(blur = 0, dy = 0, color = "#301b0a59") {
+    ctx.shadowBlur = blur * scale;
+    ctx.shadowOffsetX = dy * .44 * scale;
+    ctx.shadowOffsetY = dy * scale;
+    ctx.shadowColor = color;
+  }
+  function gradient(g: CanvasGradient, colors: string[]) {
+    colors.forEach((color, i) => g.addColorStop(i / (colors.length - 1), color));
+    return g;
+  }
+  function wash(w: number, h: number, ...colors: string[]) {
+    return gradient(ctx.createLinearGradient(0, 0, w, h), colors);
+  }
+  function box(x: number, y: number, w: number, h: number, color: Paint) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+  }
+  function dot(x: number, y: number, r: number, color: Paint) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, tau);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  function stroke(color: string, width = 1) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+  function line(x: number, y: number, u: number, v: number, color = ink, width = 1) {
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(u, v);
+    stroke(color, width);
+  }
+  function shape(d: string, color: Paint = ink) {
+    if (typeof Path2D === "undefined") return;
+    ctx.fillStyle = color;
+    ctx.fill(new Path2D(d));
+  }
+  function tear(x: number, y: number, w: number, h: number, color: Paint, rough: number, depth = 1) {
+    const rand = randomSequence(2539 + Math.round(w * h));
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    for (let side = 0; side < 4; side++) {
+      const count = Math.ceil((side % 2 ? h : w) / 4);
+      for (let j = 0; j <= count; j++) {
+        const f = j / count;
+        const d = rough * (rand() - .5 + .26 * Math.sin(f * 17 + side) + .17 * Math.sin(f * 47));
+        if (side === 0) ctx.lineTo(w * f, d);
+        if (side === 1) ctx.lineTo(w + d * .6, h * f);
+        if (side === 2) ctx.lineTo(w * (1 - f), h + d);
+        if (side === 3) ctx.lineTo(d * .6, h * (1 - f));
+      }
+    }
+    ctx.closePath();
+    shadow(8 * depth, 5 * depth);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+  function tape(x: number, y: number, angle: number, w: number) {
+    at(x, y, angle);
+    tear(-w / 2, -14, w, 28, "#e7cf96e0", 4, .32);
+    for (let i = -12; i <= 12; i++) line(2 - w / 2, i, w / 2 - 2, i + .5, i % 3 ? "#fff6da4d" : "#79532920", .52);
+    ctx.restore();
+  }
+  function desk() {
+    const rand = randomSequence(2345);
+    const kraft = dossier ? "#b67e44" : "#a28e6a";
+    box(0, 0, 540, 960, wash(480, 960, "#e0c59c", kraft));
+    for (let i = 0; i < 2; i++) {
+      at(270, 480 + (i ? -4 : 6) * p, i ? .109 : -.157);
+      tear(-335, i ? -417 : -494, 625, 906, i ? mix(backgroundColor, kraft, .29) : kraft, 10);
+      for (let x = -320; x < 278; x += 124) {
+        line(x, -389, x, 462, "#583a2238");
+        for (let y = -382; y < 462; y += 6) line(x + 4, y, x + 81 + rand() * 38, y, "#4e301d36", 1.8);
+      }
+      ctx.restore();
+    }
+    box(0, 0, 540, 960, wash(380, 830, "#341b0955", "#402a1200", "#6b300e26"));
+  }
+
+  function setFont(size: number, weight: number) {
+    ctx.font = weight + " " + size + "px " + font;
+  }
+  const width = (text: string) => ctx.measureText(text).width;
+  // Balance by measured width. Break at a word boundary, keeping Thai combining
+  // marks and decimal values intact even when a line must fit a narrow clipping.
+  function split(text: string, ratio = .5) {
+    const target = width(text) * ratio;
+    let best = Infinity;
+    let index = 0;
+    for (const part of words.segment(text)) {
+      const i = part.index;
+      if (!i || !part.isWordLike || /[\d.,]$/.test(text.slice(0, i)) && /^\d/.test(part.segment)) continue;
+      const penalty = /\s$/.test(text.slice(0, i)) ? 0 : target * .13;
+      const distance = Math.abs(width(text.slice(0, i).trim()) - target) + penalty;
+      if (distance < best) {
+        best = distance;
+        index = i;
+      }
+    }
+    return index ? [text.slice(0, index).trim(), text.slice(index).trim()] : [text];
+  }
+  function fit(text: string, w: number, max: number, weight: number) {
+    setFont(max, weight);
+    return max * Math.min(1, w / Math.max(1, width(text)));
+  }
+  function label(text: string, x: number, y: number, w: number, max: number, weight = 700, color = ink, left = false) {
+    if (!text) return;
+    const size = fit(text, w, max, weight);
+    setFont(size, weight);
+    ctx.textAlign = left ? "left" : "center";
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y + size * .31, w);
+  }
+  function mark(x: number, y: number, w: number, h: number, k: number) {
+    if (k <= 0) return;
+    const rand = randomSequence(3134);
+    at(x, y, -.017);
+    ctx.globalCompositeOperation = "multiply";
+    const span = w * k;
+    ctx.beginPath();
+    ctx.moveTo(-3, h / 2);
+    ctx.lineTo(1, -h / 2 + 1);
+    ctx.lineTo(span + 3, -h / 2);
+    ctx.lineTo(span, h / 2 - 1);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    for (let i = 0; i < 20; i++) {
+      const dy = (i % 2 ? 1 : -1) * (h / 2 + rand() * 4 - 3);
+      line(rand() * 6 - 4, dy + 1, span + rand() * 6 - 2, dy, accentColor + "70", rand() * 2);
+    }
+    ctx.restore();
+  }
+  function pencil(x: number, y: number, w: number, k: number) {
+    if (!k) return;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + w * k * .45, y - 4 * k, x + w * k, y - Math.sin(k * Math.PI) * 3);
+    stroke(primary, 3.1);
+    if (k > .8) line(x + 7, y + 3, x + (k - .8) * 4.8 * w, y + 1, primary, 1.2);
+  }
+  const number = /\d+(?:[.,]\d+)*(?:\s?%)?/;
+  function headlineType(text: string, top: number, h: number) {
+    const value = number.exec(text);
+    const before = value && text.slice(0, value.index).trim();
+    const after = value && text.slice(value.index + value[0].length).trim();
+    const metric = value && before && after && before.length <= 10 && after.length <= 24
+      && /\s/.test(text[value.index + value[0].length] ?? "");
+    const k = smooth(.065, .21);
+    let x = 270;
+    let y = top + h * .5;
+    let span: number;
+    let size: number;
+    if (metric) {
+      y = top + h * .27;
+      span = 208;
+      x = 363;
+      size = fit(value[0], span, Math.min(110, h * .51), 800);
+      label(before, 146, y + 5, 178, Math.min(79, h * .38), 800);
+      label(after, 270, top + h * .76, 423, Math.min(79, h * .36), 800);
+      mark(x - span / 2 - 9, y + 5, span + 18, size * .84, k);
+      label(value[0], x, y, span, size, 800);
+    } else {
+      setFont(78, 800);
+      const parts = width(text) > 508 ? split(text) : [text];
+      const lines = parts.flatMap(part => width(part) > 1050 ? split(part) : [part]);
+      const focus = Math.max(0, lines.findIndex(s => number.test(s)));
+      const step = Math.min(96, h / lines.length);
+      size = Math.min(90, step * .74, ...lines.map(s => fit(s, 406, 90, 800)));
+      setFont(size, 800);
+      y += (focus - (lines.length - 1) / 2) * step;
+      const phrase = lines[focus];
+      const match = number.exec(phrase);
+      span = width(match?.[0] ?? phrase);
+      if (match) x += width(phrase.slice(0, match.index)) + span / 2 - width(phrase) / 2;
+      mark(x - span / 2 - 6, y + 5, span + 12, size * .89, k);
+      lines.forEach((s, i) => label(s, 270, y + (i - focus) * step, 406, size, 800));
+    }
+    const circle = smooth(.18, .315);
+    if (!value && span) {
+      pencil(x - span / 2, y + size * .58, span, circle);
+    } else if (circle && span) {
+      at(x, y + (metric ? 3 : 0), metric ? -.067 : -.032);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, span / 2 + 17, size * (metric ? .51 : .615) + 4, 0, -1.36, -1.36 + circle * tau * 1.115);
+      stroke(primary, 3.6);
+      ctx.restore();
+    }
+  }
+
+  // An original two-ink illustration. The hair, irises and screen move on
+  // separate planes within a fixed press crop.
+  function portrait(y: number, h: number) {
+    const z = 1.11 - .1 * smooth(.04, .68);
+    at(270, y + h / 2);
+    ctx.beginPath();
+    ctx.rect(-218, -h / 2, 436, h);
+    ctx.clip();
+    box(-220, -h / 2, 440, h, ink);
+    at(0, 0, 0, z * Math.max(1, h / 226));
+    ctx.translate(-218, -75);
+    shape("M-10 -90 H390 L355 78 321 199 192 290 29 180Z", wash(347, 35, "#958f81", "#efe6d2", "#b6afa1"));
+    shape("M10 -10 L289 30 257 75 200 78 117 56 43 90 48 151Z M264 84 L317 67 270 173 244 162Z", "#878072");
+    shape("M261 80 L270 91 260 153 278 173 264 175 250 158Z M315 164 L352 62 372 34 345 142Z", "#f8eed9");
+    shape("M280 74 L263 95 252 158 277 173 256 155 268 98Z M137 95 Q184 115 217 92 Q191 113 137 95");
+    for (let i = 0; i < 2; i++) {
+      at(i ? 357 : 93, i ? 54 : 51, i ? -.075 : .064);
+      if (i) ctx.scale(-.72, 1);
+      shape("M7 1 Q46 4 119 31 Q37 58 7 1Z", "#fff8e6");
+      ctx.save();
+      if (typeof Path2D !== "undefined") ctx.clip(new Path2D("M7 1 Q46 4 119 31 Q37 58 7 1Z"));
+      const gaze = (i ? -1 : 1) * (5 - 8 * smooth(.16, .41));
+      at(68 + gaze, 15);
+      dot(0, 0, 23, ink);
+      dot(0, 0, 18, "#4c4944");
+      for (let j = 0; j < 21; j++) {
+        ctx.rotate(tau / 21);
+        line(0, 10, 0, 17, "#b1ac996d", 1.4);
+      }
+      dot(0, 0, 12, "#080808");
+      dot(i ? 10 : -10, 4, 4.5, "#fff9ef");
+      dot(i ? -5 : 5, 9, 1.9, "#fff9ef");
+      ctx.restore();
+      ctx.restore();
+      shape("M-18 -11 Q46 -7 130 28 L106 23 122 34 Q55 10 20 9 Q36 34 71 38 Q34 38 10 9Z M-11 -19 Q37 -20 90 8 Q37 -13 -11 -19 M-28 -43 Q21 -40 136 14 L124 20 59 -4Z");
+      ctx.restore();
+    }
+    ctx.translate(5 * smooth(.05, .8), 0);
+    shape("M-45 -142 H493 V206 H351 Q381 91 358 60 L329 73 Q370 25 356 -12 Q344 34 291 48 Q313 31 315 5 Q289 52 239 79 Q284 30 267 -32 Q259 18 219 43 L236 7 Q197 33 148 33 Q201 20 211 -18 Q149 33 77 32 L121 9 Q73 30 57 85 L53 37 27 106 -8 54 -17 146 -45 130Z");
+    shape("M240 -20 Q201 58 127 53 Q188 41 240 -20 M285 -55 Q327 21 226 91 Q290 34 285 -55 M117 -25 Q41 39 44 127 Q33 53 117 -25 M385 -35 Q393 40 330 97 Q374 40 385 -35");
+    for (let i = 0; i < 26; i++) {
+      const x = 47 + i * 15;
+      line(x, -33, x - 31, 8 + Math.sin(i) * 11, "#eae0d048", i % 3 ? 1 : 2);
+    }
+    ctx.restore();
+    at(0, 0, .28);
+    for (let i = -310; i < 310; i += 3.6) {
+      line(i, -310, i, 310, "#19161162", 1.4);
+      line(-310, i, 310, i, "#1916115c", 1.1);
+    }
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function newspaper() {
+    const arrive = land(0, .13);
+    at(270, 473 + 30 * (1 - arrive) - 5 * smooth(.3, .8), -.026 + .014 * smooth(.1, .98),
+      1.017 - .024 * smooth(.02, .31) + .016 * smooth(.51, 1));
+    ctx.translate(-270, -470);
+    tear(26, 61, 490, 824, "#fffef8", 10, 1.5);
+    tear(27, 55, 486, 821, wash(418, 845, "#fffffb", paper, mix(paper, backgroundColor, .45)), 10, .24);
+    tape(270, 54, .04, 136);
+    if (!suppress) {
+      at(72, 110, -.21);
+      for (const r of [20, 14, 7]) {
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r, 20, 0, 0, tau);
+        stroke(ink, r === 20 ? 2 : 1.2);
+      }
+      for (const dy of [-10, 0, 10]) {
+        const w = Math.sqrt(400 - dy * dy);
+        line(-w, dy, w, dy);
+      }
+      ctx.restore();
+      ctx.letterSpacing = ".8px";
+      label(header, 108, 111, badge ? 252 : 375, 20, 700, ink, true);
+      ctx.letterSpacing = "0px";
+      if (badge) {
+        box(372, 93, 115, 33, primary);
+        label(badge, 429, 110, 105, 18, 700, "#ffffff");
+      }
+      line(52, 144, 487, 144, ink, 4);
+      line(52, 150, 487, 150);
+    }
+    const top = suppress ? 238 : 161;
+    const cutline = rows.length > 2 && rows[rows.length - 1] === (config.props ?? config).subtitle ? rows.pop() : "";
+    const body = Math.min(suppress ? 312 : 338, rows.length * 97);
+    const bottom = 836 - body - (cutline ? 31 : 0);
+    const photoY = top + (title ? Math.min(rows.length ? 235 : 305, (bottom - top) * .57) : 0);
+    if (title) headlineType(title, top, photoY - top);
+    portrait(photoY + 5, bottom - photoY - 18);
+    if (cutline) label(cutline, 270, bottom + 3, 429, 18, 600);
+    const start = 836 - body;
+    line(53, start, 487, start, ink, 2);
+    rows.forEach((text, i) => {
+      const h = body / rows.length;
+      const y = start + (i + .5) * h;
+      const t = i === 0 ? -.08 : .11 + i * .42 / Math.max(2, rows.length - 1);
+      const k = land(t, t + .1);
+      if (i) line(54, start + i * h, 486, start + i * h, "#44332380");
+      if (!k) return;
+      at(12 * (1 - k), y, 0, 1, k);
+      const max = Math.min(32, h * .39);
+      setFont(max, 700);
+      const parts = width(text) > 434 ? split(text, .575) : [text];
+      const size = Math.min(max, h / parts.length * .66, ...parts.map(s => fit(s, 368, max, 700)));
+      const dy = size * 1.29;
+      const indexY = -(parts.length - 1) * dy / 2;
+      if (/^\d+[.)]\s/u.test(text)) dot(76, indexY, 5, primary);
+      else label(String(i + 1).padStart(2, "0"), 76, indexY, 43, 30, 800, primary);
+      parts.forEach((s, j) => {
+        const cy = (j - (parts.length - 1) / 2) * dy;
+        setFont(size, 700);
+        const m = number.exec(s);
+        const sweep = smooth(Math.max(.18, t + .053), Math.max(.28, t + .16));
+        if (m || (j === 0 && !number.test(text))) {
+          const x = 114 + (m ? width(s.slice(0, m.index)) : 0);
+          const span = Math.min(width(s) - x + 114, m ? Math.max(width(m[0]), 145) : width(s.split(" ")[0]) || 120);
+          if (i % 2 && !m) pencil(x, cy + size * .52, span, sweep);
+          else {
+            mark(x - 3, cy + 2, span + 7, size * .97, sweep);
+            if (i === rows.length - 1) pencil(x, cy + size * .54, span, smooth(.68, .78));
+          }
+        }
+        label(s, 114, cy, 369, size, 700, ink, true);
+      });
+      ctx.restore();
+    });
+    line(52, 837, 487, 837, ink, 3);
+    ctx.restore();
+  }
+
+  // Monochrome film stills drawn in a 182 x 132 gate. The same figure
+  // appears in a corridor, on a rooftop and in a close-up against the light.
+  function still(i: number, t: number) {
+    const rand = randomSequence(314 + i);
+    const scene = i % 3;
+    at(91, 66, 0, 1.12 - .105 * smooth(t, t + .45));
+    ctx.translate(-91, -66);
+    box(-8, -8, 200, 148, wash(175, 65, "#504c47", "#fffbea", "#9e9b91"));
+    if (scene === 0) {
+      shape("M0 0H182V132H0Z M62 9V114H125V9Z", "#292828");
+      box(65, 9, 57, 103, wash(132, 55, "#3a3835", "#e0dbcf", "#fffcee"));
+      shape("M68 110 L116 110 164 132 25 132Z", "#dbd6ca");
+      shape("M65 10 L95 23 95 99 65 110Z", "#55514c");
+      for (const x of [2, 13, 43, 54, 126, 135, 158, 176]) {
+        box(x, 0, 5, 132, "#111010");
+        line(x - 1, 0, x - 1, 132, "#a7a49b");
+      }
+      for (let j = 0; j < 4; j++) line(55, 3 + 4 * j, 130, 3 + 4 * j, "#403b35", 2);
+    } else {
+      dot(110, 48, 31, "#fffef1");
+      for (let layer = 0; layer < 3; layer++) {
+        for (let x = -6; x < 184;) {
+          const w = 9 + rand() * 21;
+          const y = 43 + layer * 24 + rand() * 48;
+          box(x, y, w, 134 - y, ["#969187", "#55514d", "#211f1f"][layer]);
+          line(x + 4, y, x + 4, y - rand() * 20, "#544d49");
+          for (let a = x + 3; a < x + w - 3; a += 5) {
+            for (let b = y + 3; b < 132; b += 7) if (rand() > .54) box(a, b, 2.5, 3, "#fffae29e");
+          }
+          x += w;
+        }
+      }
+      for (const x of [1, 11, 165, 173]) line(x, 0, x, 132, "#161514", 6);
+      for (const y of [15, 86, 100]) line(0, y, 182, y - 8, ink, 3);
+      shape("M0 122 L182 111 V132 H0Z");
+    }
+    for (let j = 0; j < 100; j++) {
+      const x = rand() * 182, y = rand() * 132;
+      line(x, y, x + 1, y + rand() * 33, "#fffbe52a", .6);
+    }
+    at(scene === 0 ? 97 : 94, scene === 2 ? 50 : 48, 0, [1, 1.21, 3.35][scene]);
+    if (scene === 1) ctx.scale(-1, 1);
+    shape("M-4 6 Q-14 3 -10 -8 Q-4 -18 5 -12 L10 -8 8 -6 10 -3 9 -2 12 2 9 3 8 7 3 7 3 10 12 9 11 13 Q18 16 19 27 L24 41 20 43 12 32 11 39 15 48 12 49 12 72 20 77 20 80 7 79 1 50 -7 65 -12 76 -10 80 -22 80 -16 73 -13 56 -9 44 -22 47 -15 26 -24 39 -27 38 -18 17 -10 13 -11 9 -4 10Z", "#090909");
+    shape("M-10 -4 Q-7 -17 6 -11 L-4 -9Z M-12 12 L4 11 -12 14 -19 24Z M10 15 L15 26 13 28Z M-14 38 L-1 24 -4 33Z", "#6c6861");
+    line(1, 11, 10, 10, "#fff9e6", .8);
+    ctx.restore();
+    if (scene === 2) {
+      for (let j = 0; j < 5; j++) line(0, 40 + j * 28, 182, -28 + j * 28, "#12111080", 8);
+    }
+    ctx.restore();
+  }
+
+  function pin(x: number, y: number, k: number) {
+    if (!k) return;
+    at(x, y, 0, 1 + (1 - k) * .6, k);
+    shadow(5, 4, "#230802a0");
+    dot(1, 2, 11, mix(primary, ink, .6));
+    shadow();
+    dot(0, 0, 11, gradient(ctx.createRadialGradient(-4, -5, 0, -4, -5, 17),
+      [mix(primaryColor, "#ffffff", .6), primaryColor, primary, mix(primary, ink, .6)]));
+    dot(-3.5, -4.5, 2.3, "#ffffffa0");
+    ctx.restore();
+  }
+  function thread(x: number, y: number, u: number, v: number, k: number) {
+    if (!k) return;
+    ctx.save();
+    ctx.beginPath();
+    for (let j = 0; j <= Math.ceil(k * 60); j++) {
+      const a = Math.min(k, j / 60);
+      const sag = (33 + 20 * (1 - k)) * Math.sin(Math.PI * a);
+      ctx.lineTo(x + (u - x) * a, y + (v - y) * a + sag);
+    }
+    shadow(2, 2);
+    stroke(mix(primary, ink, .33), 4);
+    shadow();
+    ctx.setLineDash([2, 3]);
+    stroke(mix(primaryColor, "#fff9ed", .43), 1.6);
+    ctx.restore();
+  }
+  function photo(i: number, dir: number, t: number) {
+    shadow(9, 6);
+    box(-101, -8, 202, 183, "#fffef9");
+    shadow();
+    at(-91, 4);
+    ctx.beginPath();
+    ctx.rect(0, 0, 182, 132);
+    ctx.clip();
+    still(i, t);
+    ctx.restore();
+    if (captions[i]) label(captions[i], 0, 154, 178, 22);
+    else {
+      line(-65, 151, 65, 151);
+      line(-42, 158, 42, 158);
+    }
+    tape(dir * 62, 4, dir * .35, 74);
+  }
+  function slip(text: string, w: number, h: number, t: number) {
+    const half = h / 2;
+    tear(-w / 2, -half, w, h, "#fffdf2", 6, .53);
+    const prefix = /^([^:：]{1,24})[:：]\s*(.+)$/u.exec(text);
+    const inner = w - 21;
+    const heading = prefix ? Math.min(43, h * .29) : 0;
+    if (prefix) {
+      label(prefix[1], 0, -half + heading * .64, inner, heading * .54, 700, primary);
+      line(-w * .35, -half + heading + 5, w * .35, -half + heading + 5, "#92796399");
+    }
+    const body = prefix?.[2] ?? text;
+    setFont(34, 700);
+    const metric = /(?:ทุก\s*)?\d+(?:[.,]\d+)*(?:%|\s+\S{1,4})?$/u.exec(body);
+    const parts = metric && metric.index > 0 && width(body) > inner
+      ? [body.slice(0, metric.index).trim(), metric[0]]
+      : width(body) > inner * 1.12 ? split(body) : [body];
+    const lines = parts.flatMap(part => width(part) > inner * 1.63 ? split(part) : [part]);
+    const step = Math.min(48, (h - heading - 9) / lines.length);
+    const focus = number.test(body) ? lines.findIndex(s => number.test(s)) : lines.length - 1;
+    lines.forEach((s, i) => {
+      const y = heading / 2 + step * (i - (lines.length - 1) / 2);
+      const bold = number.test(s) && s.length < 8;
+      const max = Math.min(bold ? 46 : 35, step * (bold ? .96 : .77));
+      const size = fit(s, inner, max, bold ? 800 : 700);
+      setFont(size, bold ? 800 : 700);
+      const span = width(s);
+      if (i === focus) mark(-span / 2 - 4, y + 3, span + 9, size * .87, smooth(t + .112, t + .203));
+      label(s, 0, y, inner, size, bold ? 800 : 700);
+    });
+  }
+  function folder() {
+    at(270, 476 + 15 * (1 - smooth(.03, .49)), .013 - .02 * smooth(.08, .69),
+      1.023 - .032 * smooth(.03, .58) + .017 * smooth(.65, 1));
+    ctx.translate(-270, -480);
+    shadow(13, 8);
+    shape("M16 98 H318 L345 54 Q351 45 364 45 H494 Q509 45 509 59 V902 H16Z", wash(380, 830, "#c79651", "#f0cb8c", "#bf8345"));
+    shadow();
+    box(24, 100, 478, 788, "#b28349");
+    box(28, 94, 476, 789, "#fffef6");
+    box(32, 96, 477, 790, wash(420, 866, paper, mix(backgroundColor, "#f7e9c3", .62)));
+    for (let x = 46; x < 504; x += 23) for (let y = 109; y < 878; y += 23) dot(x, y, 1, "#75553138");
+    if (!suppress) {
+      for (let i = 0; i < 40; i++) box(357 + i * 3, 58, i % 3 ? 1 : 2.3, 25, ink);
+      if (header) {
+        at(137, 104, -.035);
+        tear(-102, -22, 204, 44, ink, 4, .8);
+        ctx.letterSpacing = "1.1px";
+        label(header, 0, 0, 187, 18, 700, "#fffdf3");
+        ctx.restore();
+      }
+    }
+    const top = suppress ? 240 : 142;
+    setFont(46, 800);
+    const parts = width(title) > 590 ? split(title) : [title];
+    const lines = parts.flatMap(part => width(part) > 814 ? split(part) : [part]);
+    const height = title ? Math.max(75, lines.length * 54) : 0;
+    lines.forEach((text, i) => label(text, 270, top + (i + .5) * height / lines.length,
+      434, lines.length > 1 ? 38 : 46, 800));
+    const start = top + height;
+    line(51, start, 489, start, ink, 2);
+    const pins: { x: number; y: number; t: number }[] = [];
+    const count = rows.length || 2;
+    const available = 860 - start - (badge ? 44 : 0);
+    const unit = available / count;
+    for (let i = 0; i < count; i++) {
+      const dir = i % 2 ? 1 : -1;
+      const t = i ? .17 + (i - 1) * .29 / Math.max(1, count - 2) : -.115;
+      const k = land(t, t + .11);
+      const wide = count === 1 || !rows.length;
+      const size = Math.min(wide ? 1.69 : 1.02, unit / 204);
+      const x = wide ? 270 + (count === 1 ? -8 : dir * 43) : 270 + dir * 126;
+      const y = start + (i + .5) * unit - (count === 1 ? unit * .22 : 0) - 75 * size;
+      // Anchor the thread at the edge of a full-size print, clear of the face.
+      pins.push({ x: wide ? x + (count === 1 ? -38 : 40) * size : x, y, t });
+      if (!k) continue;
+      at(x + dir * 24 * (1 - k), y - 36 * (1 - k), dir * (.075 + .07 * (1 - k)), size * (1 + .12 * (1 - k)), k);
+      photo(i, dir, t);
+      ctx.restore();
+      if (rows[i]) {
+        const a = land(t + .043, t + .135);
+        const noteY = count === 1 ? start + unit * .79 : y + size * 88;
+        const noteX = count === 1 ? 284 : 270 - dir * 115;
+        at(noteX + dir * 12 * (a - 1), noteY, -dir * .028, 1, a);
+        slip(rows[i], count === 1 ? 371 : 224, count === 1 ? unit * .29 : Math.min(152, unit * .705), t);
+        ctx.restore();
+        if (count === 1) pins.push({ x: 133, y: noteY - unit * .145 + 8, t: .24 });
+      }
+    }
+    for (let i = 1; i < pins.length; i++) {
+      const a = pins[i - 1], b = pins[i];
+      thread(a.x, a.y, b.x, b.y, smooth(b.t + .035, b.t + .151));
+    }
+    for (const { x, y, t } of pins) pin(x, y, land(t + .062, t + .11));
+    const stamp = land(.64, .73);
+    if (badge && stamp) {
+      at(386, 848, -.115, 1 + .45 * (1 - stamp), stamp);
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(-91, -23, 182, 46);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-86, -18, 172, 36);
+      ctx.letterSpacing = "2px";
+      label(badge, 0, 0, 159, 27, 700, primary);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function quoteScene() {
+    const props = config.props ?? config;
+    const white = "#fff9e9";
+    const dark = mix(backgroundColor, "#0a0813", lightness(backgroundColor) > 110 ? .83 : .51);
+    const gold = mix(primaryColor, "#ffce84", .36);
+    const tint = lightness(accentColor) > 235 ? mix(gold, "#ffef8a", .54) : accent;
+    const stampInk = mix(primaryColor, "#9e111e", .78);
+    const rand = randomSequence(1328);
+    const glow = (x: number, y: number, r: number, color: string, alpha: string) =>
+      dot(x, y, r, gradient(ctx.createRadialGradient(x, y, 0, x, y, r), [color + alpha, color + "00"]));
+
+    box(0, 0, 540, 960, wash(240, 960, dark, mix(dark, "#35241e", .38), dark));
+    for (let i = 0; i < 19; i++) {
+      const x = i * 21 - 6 * p;
+      box(x, 0, 15, 960, gradient(ctx.createLinearGradient(x, 0, x + 15, 0), ["#c9914910", "#05030617"]));
+    }
+    glow(25, 463, 415, gold, "51");
+    glow(520, 530, 367, backgroundColor, "90");
+    for (let i = 0; i < 42; i++) {
+      const x = rand() * 580 - 20 + 8 * Math.sin(i + p * 3);
+      const y = rand() * 950 + 13 * Math.cos(i + p * 3);
+      const r = rand() * 34 + 6;
+      dot(x, y, r, gradient(ctx.createRadialGradient(x, y, 0, x, y, r), [gold + "0c", gold + "14", gold + "00"]));
+    }
+
+    // Brushed metal broadcast microphone, its yoke and a woven grille.
+    at(435 + p * 8, 106 + 8 * p, -.56 + .025 * p, .88, suppress ? .17 : .8);
+    const metal = (colors: string[]) => gradient(ctx.createLinearGradient(-89, 0, 89, 0), colors);
+    const brass = metal(["#61341c", gold, "#a27041", "#38221a", "#e2b575", "#613a25"]);
+    const steel = metal(["#806653", "#383337", "#191921", "#0c0c15", "#342722"]);
+    line(0, 183, 0, 420, "#040306", 30);
+    ctx.beginPath();
+    ctx.moveTo(-108, 35);
+    ctx.lineTo(-108, 128);
+    ctx.quadraticCurveTo(-108, 177, -56, 177);
+    ctx.lineTo(56, 177);
+    ctx.quadraticCurveTo(108, 177, 108, 128);
+    ctx.lineTo(108, 35);
+    stroke("#080712", 19);
+    stroke("#755237", 2);
+    for (const x of [-108, 108]) {
+      box(x - 11, 23, 22, 46, brass);
+      line(x - 6, 25, x - 6, 66, "#ffdeab78", 3);
+    }
+    ctx.beginPath();
+    ctx.roundRect(-84, -171, 168, 313, 75);
+    ctx.fillStyle = steel;
+    ctx.fill();
+    stroke("#c2986880", 3);
+    ctx.clip();
+    box(-84, -171, 168, 173, metal(["#ac7041", "#705239", "#30282a", "#111118", "#050509", "#734623"]));
+    ctx.beginPath();
+    for (let j = 0; j < 40; j++) for (let i = -19; i <= 19; i++) {
+      const u = (i + (j % 2) * .5) / 13;
+      const x = Math.sin(u) * 84;
+      const y = j * 4.5 - 170 + 3 * Math.cos(u);
+      ctx.moveTo(x + 2, y);
+      ctx.ellipse(x, y, 2.5 * Math.cos(u), 1.7, 0, 0, tau);
+    }
+    ctx.fillStyle = "#07070ce0";
+    ctx.fill();
+    for (let j = 0; j < 6; j++) {
+      const y = j * 25 - 147;
+      box(-84, y, 168, 11, steel);
+      box(-84, y, 168, 1.2, brass);
+    }
+    box(-8, -172, 16, 174, steel);
+    box(-2, -172, 4, 174, brass);
+    box(-84, 0, 168, 11, brass);
+    dot(0, 57, 28, brass);
+    dot(0, 57, 26, "#111016");
+    for (let i = -4; i <= 4; i++) {
+      const h = [13, 7, 10, 6, 3][Math.abs(i)];
+      line(i * 4, 57 - h, i * 4, 57 + h, gold, 2.4);
+    }
+    for (let i = 0; i < 6; i++) box(-84, 97 + i * 6, 168, 2, i ? "#080810" : brass);
+    glow(-62, -130, 127, gold, "3f");
+    ctx.restore();
+    box(0, 0, 540, 960, wash(0, 960, "#07071650", "#12102022", "#06040c44"));
+
+    // Use the full narrated phrase, including any tail omitted by the planner's
+    // shorter title. A supplied badge may be stamped only once.
+    const parts = [title, ...rows].filter(Boolean);
+    const subtitle = props.subtitle?.trim();
+    if (subtitle && props.title && subtitle.startsWith(props.title) && !parts.join(" ").includes(subtitle)) {
+      const extras = parts.filter(s => !subtitle.includes(s));
+      parts.splice(0, parts.length, subtitle, ...extras);
+    }
+    if (props.title && subtitle === parts[0] && subtitle.startsWith(props.title + " ")) {
+      parts.splice(0, 1, props.title, subtitle.slice(props.title.length).trim());
+    }
+    const stamp = badge && !parts.some(s => s.includes(badge)) ? badge : "";
+    const runningHead = header !== "EDITORIAL VERDICT" && !suppress && !parts.some(s => s.includes(header)) ? header : "";
+    setFont(50, 700);
+    const lines = parts.flatMap(s => width(s) > 575 ? split(s) : [s])
+      .flatMap(s => width(s) > 760 ? split(s) : [s]);
+    const sheetHeight = Math.min(suppress ? 414 : 490, Math.max(322, lines.length * 69 + 140) + (runningHead ? 32 : 0));
+    const half = sheetHeight / 2;
+    const cy = (suppress ? 508 : 439) + 24 * (1 - land(0, .14));
+    const impact = smooth(.45, .56);
+    const jolt = Math.sin(impact * Math.PI);
+    const center = Math.max(cy, half + (suppress ? 266 : 155));
+    const waveY = Math.min(834, Math.max(748, center + half + 113));
+    for (let i = 0; i < 94; i++) {
+      const x = 60 + i * 4.5;
+      const envelope = Math.sin(Math.PI * i / 93);
+      const h = 2 + envelope * (4 + 21 * rand()) * (.63 + .37 * Math.cos(i * .21 + p * 8)) + 6 * rand();
+      line(x, waveY - h, x, waveY + h, i / 94 < .12 + .78 * p ? gold : white + "7c", 2.7);
+    }
+    at(270, center + jolt * 3, -.052 + .03 * p, .969 + .031 * land(0, .16) - .008 * jolt);
+    tear(-224, -half, 448, sheetHeight, wash(136, 168, "#fffdf6", mix(backgroundColor, "#fff9ed", .96)), 6, 2.1);
+    for (let y = -half + 15; y < half - 5; y += 17) line(-221, y, 221, y, "#895f3521", .7);
+    tape(0, -half, -.052, 105);
+    at(-199, -half + 24, 0, lines.length > 2 ? .73 : .96);
+    for (let i = 0; i < 2; i++) {
+      shape("M20 0 Q0 6 0 23 A10 10 0 1 0 10 13 Q12 6 22 3Z", mix(gold, "#885b3b", .32));
+      ctx.translate(25, 0);
+    }
+    ctx.restore();
+    if (runningHead) label(runningHead, 0, -half + 39, 282, 19, 600, primary);
+    const step = Math.min(83, (sheetHeight - (runningHead ? 145 : 117)) / Math.max(1, lines.length));
+    lines.forEach((s, i) => {
+      const y = (runningHead ? 7 : lines.length > 2 ? 0 : -11) + step * (i - (lines.length - 1) / 2);
+      const max = Math.min(step * .75, i ? 46 : 61);
+      const size = fit(s, 387, max, 700);
+      const span = Math.min(410, width(s) * size / max + 34);
+      const k = smooth(0, .25);
+      if (!i) {
+        at(-span / 2, y + 3, -.012);
+        box(0, -size * .6, span * k, size * 1.2, tint);
+        box(1, size * .6, span * k, 2, gold + "a3");
+        ctx.restore();
+      }
+      const enter = i ? land(.09 + .18 * i / lines.length, .22 + .18 * i / lines.length) : 1;
+      at(0, y + 7 * (1 - enter), 0, 1, enter);
+      label(s, 0, 0, 388, size, 700);
+      ctx.restore();
+    });
+    if (impact) {
+      // With no supplied stamp wording, strike a microphone insignia.
+      const w = stamp ? 262 : 179;
+      at(stamp ? 47 : 83, half - 5, -.134, 1 + .36 * (1 - impact), impact);
+      shadow(5, 4);
+      box(-w / 2, -34, w, 68, white);
+      shadow();
+      for (const inset of [0, 6]) {
+        ctx.beginPath();
+        ctx.roundRect(-w / 2 + inset, -34 + inset, w - 2 * inset, 68 - 2 * inset, 8 - inset);
+        stroke(stampInk, inset ? 1.3 : 3.4);
+      }
+      if (stamp) label(stamp, 0, 0, w - 29, 31, 700, stampInk);
+      else {
+        ctx.beginPath();
+        ctx.roundRect(-7, -19, 14, 24, 7);
+        ctx.fillStyle = stampInk;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(0, -2, 12, 0, Math.PI);
+        stroke(stampInk, 3);
+        line(0, 11, 0, 17, stampInk, 3);
+        line(-7, 17, 7, 17, stampInk, 3);
+        for (const side of [-1, 1]) for (let j = 0; j < 12; j++) {
+          const h = 2 + rand() * 10;
+          line(side * (23 + j * 4.5), -h, side * (23 + j * 4.5), h, stampInk, 2.7);
+        }
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.lineJoin = ctx.lineCap = "round";
+  ctx.textBaseline = "alphabetic";
+  if (config.templateId === "paper.quote-stamp") quoteScene();
+  else {
+    desk();
+    if (dossier) folder();
+    else newspaper();
+  }
+  paperGrain(ctx);
+  ctx.restore();
+}
+
+export function paintStudyQuote(ctx: Surface, config: MotionTemplateConfig, p: number, suppress: boolean): void {
+  paintStudyPaper(ctx, config, p, suppress);
+}

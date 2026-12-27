@@ -736,6 +736,18 @@ async function main() {
   });
 
   await section("6. Modular motion_insert preserves existing project script & whole-clip snapshot", async () => {
+    const chat = await applyStyleCommunityItemToProject({
+      userId: users.paidPro.id,
+      slug: "motion-chat-notification-stack",
+      now,
+    });
+    const chatProject = await prisma.editorProject.findUniqueOrThrow({ where: { id: chat.projectId } });
+    const chatSub = JSON.parse(chatProject.draftJson!).brandSubtitleDefault;
+    check(
+      "A fresh chat starter uses the motion subtitle look and avoids duplicate stat cards",
+      chatSub?.preset === "box-white" && chatSub.cardLen === "3" && chatSub.fontSize === 56
+        && chatSub.verticalPos === 82 && chatSub.highlightKeywords === true && chatSub.statCards === false,
+    );
     const baseClip = await applyStyleCommunityItemToProject({
       userId: users.paidPro.id,
       slug: "clip-listicle-fast",
@@ -755,6 +767,11 @@ async function main() {
     const afterProj = await prisma.editorProject.findUnique({ where: { id: baseClip.projectId } });
     const afterDraft = JSON.parse(afterProj!.draftJson!);
 
+    check(
+      "A window insert preserves the existing subtitle choices",
+      !!beforeDraft.brandSubtitleDefault
+        && JSON.stringify(afterDraft.brandSubtitleDefault) === JSON.stringify(beforeDraft.brandSubtitleDefault),
+    );
     check(
       "Modular apply updates existing project without creating new row",
       !insertApplied.createdNewProject && insertApplied.replacedWindowIndex === 2,

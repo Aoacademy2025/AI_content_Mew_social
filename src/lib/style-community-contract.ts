@@ -293,6 +293,7 @@ export const appliedStyleSnapshotSchema = z.object({
   version: z.string().trim().min(1).max(32),
   accessTier: z.enum(STYLE_ACCESS_TIERS),
   useBrandColorsOverride: z.boolean(),
+  motionThemeFromStyle: z.boolean().optional(),
   recipe: styleCommunityRecipeSchema,
   appliedAt: z.string().datetime(),
 });
@@ -303,6 +304,8 @@ export type AppliedStyleSnapshot = {
   version: string;
   accessTier: StyleAccessTier;
   useBrandColorsOverride: boolean;
+  /** False for a separately selected theme, even when it matches the style's default. */
+  motionThemeFromStyle?: boolean;
   recipe: StyleCommunityRecipe;
   appliedAt: string;
 };
@@ -684,10 +687,22 @@ export function toPublicStyleCommunityDetail(
   });
   const starter = starterParsed?.success ? starterParsed.data : null;
   const editorial = clipEditorialUpgradeFor(row);
+  const recipe = recipeParsed.data as StyleCommunityRecipe;
+  // Upgrade only the original published tour defaults when applying a fresh
+  // style. Existing snapshots, authored recipes and later overrides stay intact.
+  if (editorial?.whiteCapsule && recipe.kind === "clip_style"
+    && recipe.subtitle.preset === "box-rounded" && recipe.subtitle.effect === "quick"
+    && recipe.subtitle.fontFamily === "Kanit" && recipe.subtitle.textColor === "#FFFFFF"
+    && recipe.subtitle.accentColor === "#38BDF8") {
+    recipe.subtitle = {
+      ...recipe.subtitle,
+      preset: "box-white", textColor: "#111827", accentColor: "#075985", shadow: false,
+    };
+  }
 
   return {
     ...summary,
-    recipe: recipeParsed.data as StyleCommunityRecipe,
+    recipe,
     anatomy: anatomyParsed.success ? anatomyParsed.data : [],
     starterScriptBlueprint: starter && editorial
       ? { ...starter, cueNotes: [...new Set([...starter.cueNotes, ...editorial.cueNotes])].slice(0, 8) }

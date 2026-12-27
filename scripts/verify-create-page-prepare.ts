@@ -40,7 +40,6 @@ async function main() {
   const { EDITOR_DEFAULT_DRAFT } = await import("../src/lib/editor-default-draft");
   const { createJobKey } = await import("../src/lib/create-page.server");
   const { estimateScriptPacedDurationSec } = await import("../src/app/(dashboard)/video-editor/_v2/estimate");
-  const { autoHeadlineHookDurationMs } = await import("../src/lib/headline-hook");
   const { DEFAULT_AUTO_MIX_PROVIDERS } = await import("../src/app/(dashboard)/video-editor/_components/types");
   const { isInternalAiTester } = await import("../src/lib/internal-ai-access");
 
@@ -110,6 +109,27 @@ async function main() {
     const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: answer.body.jobId } });
     const input = JSON.parse(job.inputJson) as Record<string, unknown>;
     return { page, tile, shown, project, body, job, input };
+  }
+
+  // Cuts are timed before export. Keep the saved design through the jobs route,
+  // honour explicit controls and never store an unchecked client object.
+  for (const scenario of ["preset", "explicit", "invalid"]) {
+    const user = await makeAccount("paid", { credits: 5_000 });
+    const request = requestOf("unboxing");
+    const project = await prepared(user, request);
+    project.draft.brandSubtitleDefault = { ...SUBTITLE, cardLen: "2", fontSize: 64 };
+    const body = jobBody(user, request.attemptId, project, 1, true);
+    assert.deepEqual(body.subtitlePreset, project.draft.brandSubtitleDefault);
+    if (scenario === "explicit") Object.assign(body, { subtitleMode: "1", subtitlePosition: "top" });
+    if (scenario === "invalid") body.subtitlePreset = { ...SUBTITLE, fontSize: 999 };
+    const answer = await postJob(user, body);
+    assert.equal(answer.status, 200, JSON.stringify(answer.body));
+    const job = await prisma.videoJob.findUniqueOrThrow({ where: { id: answer.body.jobId } });
+    const input = JSON.parse(job.inputJson);
+    assert.equal(input.subtitlePreset, undefined);
+    assert.deepEqual([input.subtitleCardLen, input.subtitleDesign?.fontSize, input.subtitleDesign?.verticalPos],
+      scenario === "invalid" ? [undefined, undefined, undefined]
+        : scenario === "explicit" ? ["1", 64, 12] : ["2", 64, 78]);
   }
 
   // -- 1. Who may ask, and requests the page does not send -----------------------------------------
@@ -265,7 +285,7 @@ async function main() {
           assert.equal(project.draft.headlineHook?.headline, createHeadline(script), label);
           assert.equal(project.draft.headlineHook?.enabled, true, label);
           const clipMs = estimateScriptPacedDurationSec(script, { ttsSpeed: Number(project.draft.ttsSpeed ?? 1) }) * 1000;
-          assert.equal(project.draft.headlineHook?.durationMs, clipMs < 30_000 ? autoHeadlineHookDurationMs(clipMs) : 10_000, `${label}: the headline leaves room for the subtitles`);
+          assert.equal(project.draft.headlineHook?.durationMs, 3_000, `${label}: the clip style uses the same opening beat as MCP`);
           if (clipMs < 30_000) assert.ok(project.draft.headlineHook!.durationMs! <= Math.max(3_000, clipMs / 4 + 1), `${label}: a quarter of a short clip`);
           const { title } = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
           assert.deepEqual([title, project.draft.projectTitle], [createHeadline(script), createHeadline(script)], `${label}: named after its own words`);
@@ -834,10 +854,10 @@ async function main() {
     const empty = await prepared(user, requestOf("unboxing", { script: "", target: "editor" }));
     assert.deepEqual([empty.draft.script, empty.draft.mode], ["", "script"], "the sample script of the style does not come in");
     assert.deepEqual([empty.draft.headlineHook?.headline, empty.draft.headlineHook?.headlineFromScript], ["", true], "and the headline is not from it");
-    assert.equal(empty.draft.headlineHook?.durationMs, 10_000, "nothing is known about its length");
+    assert.equal(empty.draft.headlineHook?.durationMs, 3_000, "an empty script keeps the clip style's opening beat");
     assert.ok(empty.draft.projectTitle && empty.draft.projectTitle !== SECRET, "without words it keeps the name of the style");
     const upload = await prepared(user, requestOf("ayutthaya", { script: SECRET, target: "upload" }));
-    assert.deepEqual([upload.draft.projectTitle, upload.draft.headlineHook?.durationMs], [EDITOR_DEFAULT_DRAFT.projectTitle, 10_000], "these are not the words of an own clip, and the name of the style is not its name");
+    assert.deepEqual([upload.draft.projectTitle, upload.draft.headlineHook?.durationMs], [EDITOR_DEFAULT_DRAFT.projectTitle, 3_000], "the upload keeps the style timing without copying the sample's name");
     assert.deepEqual([upload.draft.mode, upload.draft.script, upload.draft.targetClipCount, upload.draft.createTile], ["upload", SECRET, 0, "ayutthaya"], "an own clip has no number to count yet");
     const emptyUpload = await prepared(user, requestOf("doodle", { script: "", target: "upload", adjust: { pictures: "stock", pictureCount: 6 } }));
     assert.deepEqual([emptyUpload.draft.mode, emptyUpload.draft.script, emptyUpload.draft.targetClipCount], ["upload", "", 6]);

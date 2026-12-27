@@ -63,6 +63,7 @@ import {
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
 import { positionOpeningTitle } from "@/lib/title-placement";
+import { overlayFaceZones, type OverlayShot } from "@/lib/overlay-face-zones";
 import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import type { SubmitExportInput, SubmitResult, V2JobState } from "./useV2Job";
 import type { ClipExportCode, ClipExportResult, WebDraftOverlays } from "./clip-session-types";
@@ -628,15 +629,18 @@ export function usePostPhaseEditor(
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
   const [headlineSuggestionState, setHeadlineSuggestionState] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [headlineSuggestionError, setHeadlineSuggestionError] = useState("");
-  const resolvedHeadlineHook = useMemo(() => {
+  const overlayShots = useMemo(() => {
     const base = preview?.config as {
-      shotFaceZones?: Parameters<typeof positionOpeningTitle>[1];
-      bgVideos?: Parameters<typeof positionOpeningTitle>[1];
+      shotFaceZones?: readonly OverlayShot[];
+      bgVideos?: readonly OverlayShot[];
       faceSafePlacement?: boolean;
     } | undefined;
-    if (base?.faceSafePlacement === false) return requestedTitle;
-    return positionOpeningTitle(requestedTitle, base?.shotFaceZones ?? base?.bgVideos, cfg.verticalPos);
-  }, [requestedTitle, preview?.config, cfg.verticalPos]);
+    if (base?.faceSafePlacement === false) return undefined;
+    return base?.shotFaceZones?.length ? base.shotFaceZones : base?.bgVideos;
+  }, [preview?.config]);
+  const resolvedHeadlineHook = useMemo(() => positionOpeningTitle(
+    requestedTitle, overlayShots, captions.length ? cfg.verticalPos : null,
+  ), [requestedTitle, overlayShots, captions.length, cfg.verticalPos]);
 
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 
@@ -3175,14 +3179,14 @@ export function usePostPhaseEditor(
         preview?.words,
       );
       const baseCfgRecord = (preview?.config ?? {}) as Record<string, unknown>;
+      const shotFaceZones = overlayFaceZones(overlayShots);
       const overlay = {
         ...baseOverlay,
         ...(Array.isArray(baseCfgRecord.storyOverlays) && baseCfgRecord.storyOverlays.length > 0
           ? { storyOverlays: baseCfgRecord.storyOverlays }
           : {}),
-        ...(Array.isArray(baseCfgRecord.shotFaceZones) && baseCfgRecord.shotFaceZones.length > 0
-          ? { shotFaceZones: baseCfgRecord.shotFaceZones }
-          : {}),
+        ...(shotFaceZones.length ? { shotFaceZones } : {}),
+        ...(baseCfgRecord.faceSafePlacement === false ? { faceSafePlacement: false } : {}),
         ...(dualTikTokExport ? { dualTikTokExport: true } : {}),
       };
       let carried = sentRevision;
@@ -3421,6 +3425,8 @@ export function usePostPhaseEditor(
       enabled: Boolean(cfg.statCards),
       subtitlesVisible: effectiveLayerVisibility.subtitles,
       headlineHookEndMs: headlineEndMs,
+      totalDurationMs,
+      shots: overlayShots,
       accentColor: cfg.accentColor,
     }),
     [
@@ -3429,6 +3435,8 @@ export function usePostPhaseEditor(
       cfg.accentColor,
       effectiveLayerVisibility.subtitles,
       headlineEndMs,
+      totalDurationMs,
+      overlayShots,
     ],
   );
 

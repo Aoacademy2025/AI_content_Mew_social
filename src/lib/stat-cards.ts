@@ -1,4 +1,5 @@
 import { narrativeMotionDirection } from "./motion-narrative";
+import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 
 /**
  * EP5/S2 Backlog #6 — Animated Infographics / Stat Cards (`statCards: boolean`).
@@ -7,7 +8,7 @@ import { narrativeMotionDirection } from "./motion-narrative";
  * - Scans caption cards for salient statistics, percentages, multipliers, currency amounts,
  *   or quantified claims (e.g. `"300%"`, `"10x"`, `"฿990"`, `"3 เท่า"`, `"7 วัน"`, `"1,500 คน"`).
  * - Extracts `{ valueText, labelText }` so the Remotion & preview `StatCardOverlay` can render
- *   a sleek glassmorphic stat callout card without colliding with the opening `headlineHook`
+ *   a centered stat callout card without colliding with the opening `headlineHook`
  *   or crowding back-to-back scenes.
  */
 
@@ -18,6 +19,8 @@ export type StatCardItem = {
   startMs: number;
   endMs: number;
   accentColor?: string;
+  /** Omitted for a centered card. */
+  topPercent?: number;
 };
 
 export type StatCaptionInput = {
@@ -31,7 +34,9 @@ export type PlanStatCardsOptions = {
   enabled?: boolean;
   /** End timestamp (ms) of an active opening `headlineHook` so stat cards never overlap it. */
   headlineHookEndMs?: number;
-  /** Minimum spacing (ms) between consecutive stat cards (default 3500ms). */
+  totalDurationMs?: number;
+  shots?: readonly OverlayShot[];
+  /** Explicit spacing wins over the normal 3s gap and short comparison timing. */
   minGapMs?: number;
   /** Maximum stat cards across a short video (default 4). */
   maxCards?: number;
@@ -74,6 +79,21 @@ function scoreStatMatchTier(valueText: string): number {
   if (TIER3_UNIT_RE.test(valueText)) return 3;
   if (TIER2_UNIT_RE.test(valueText)) return 2;
   return 1;
+}
+
+export function compactStatValue(text: string): string {
+  return text.replace(/\s+/gu, "").replace(/(?:เปอร์เซ็นต์|percent)$/iu, "%");
+}
+
+// An automatic single-value card cannot faithfully represent a question,
+// a denied claim or two competing amounts. Keep those in the narration.
+export function isAmbiguousStatCaption(text: string): boolean {
+  if (/[?？]|ไม่ได้|ไม่ใช่|ไม่ถึง|ไม่เกิน|ไม่ลด|ไม่เพิ่ม|ไม่รับประกัน|ยังไม่|\b(?:not|never)\b/iu.test(text)) return true;
+  let metrics = 0;
+  for (const match of text.matchAll(STAT_CANDIDATE_RE)) {
+    if (MEANINGFUL_UNIT_RE.test(match[0]) && ++metrics > 1) return true;
+  }
+  return false;
 }
 
 /**
@@ -146,7 +166,7 @@ export function extractStatCalloutFromText(rawText: string): { valueText: string
     }
 
     // Normalize spelled-out Thai/English percent into compact "%" for crisp badge layout
-    const valueText = compactRaw.replace(/(?:เปอร์เซ็นต์|percent)$/iu, "%");
+    const valueText = compactStatValue(compactRaw);
 
     const combinedLabel = [before, after]
       .filter((part) => part.length > 0)
@@ -170,6 +190,24 @@ export function extractStatCalloutFromText(rawText: string): { valueText: string
   return best ? { valueText: best.valueText, labelText: best.labelText } : null;
 }
 
+/** A word-count editor can put a short label and its entire amount in
+ * separate captions. Reconstruct only an exact pair for display planning,
+ * without changing the source captions, timing, or per-word overrides. */
+function joinedStatBeat(first: StatCaptionInput, second: StatCaptionInput): StatCaptionInput | null {
+  if (second.startMs - first.endMs > 120 || first.endMs <= first.startMs || second.endMs <= second.startMs) return null;
+  if (typeof first.text !== "string" || typeof second.text !== "string") return null;
+  const left = first.text.trim();
+  const right = second.text.trim();
+  if (!left || !right || /[.!?…]$/u.test(left)) return null;
+  const text = left + " " + right;
+  const stat = extractStatCalloutFromText(text);
+  if (!stat || /[0-9๐-๙]/u.test(stat.labelText)) return null;
+  const matches = (label: string, amount: string) =>
+    label.replace(/\s+/gu, " ") === stat.labelText && compactStatValue(amount) === stat.valueText;
+  return matches(left, right) || matches(right, left)
+    ? { text, startMs: first.startMs, endMs: second.endMs } : null;
+}
+
 /**
  * Plans non-overlapping animated stat callout cards across a caption timeline.
  */
@@ -188,42 +226,62 @@ export function planStatCardsForCaptions(
   const headlineHookEndMs = typeof opts.headlineHookEndMs === "number" && opts.headlineHookEndMs > 0
     ? opts.headlineHookEndMs
     : 0;
+  // A two-beat comparison has no intervening narration. Both values need
+  // a full reading beat and must be distinct. Keep normal pacing elsewhere.
+  const [first, second] = captions;
+  const shortPair = captions.length === 2 && first && second
+    && (opts.totalDurationMs ?? second.endMs) <= 6000 && second.endMs <= 6000
+    && second.startMs >= first.endMs && second.startMs - first.endMs <= 500;
+  const joined = shortPair ? joinedStatBeat(first, second) : null;
+  const beats = joined ? [joined] : captions;
+  const comparison = shortPair && !joined
+    && first.endMs - first.startMs >= 1500 && second.endMs - second.startMs >= 1500;
   const minGapMs = typeof opts.minGapMs === "number" && opts.minGapMs >= 0
     ? opts.minGapMs
-    : 3_000;
+    : comparison ? 0 : 3_000;
   const maxCards = typeof opts.maxCards === "number" && opts.maxCards > 0
     ? Math.floor(opts.maxCards)
     : 4;
 
   const cards: StatCardItem[] = [];
+  const zones = overlayFaceZones(opts.shots);
   let lastEndMs = -Infinity;
 
-  for (let i = 0; i < captions.length; i++) {
+  for (let i = 0; i < beats.length; i++) {
     if (cards.length >= maxCards) break;
-    const cap = captions[i];
+    const cap = beats[i];
     if (!cap || typeof cap.text !== "string") continue;
 
     // Avoid overlapping the opening headline hook
     if (headlineHookEndMs > 0 && cap.startMs < headlineHookEndMs) continue;
-    // Enforce spacing between consecutive stat cards
-    if (cap.startMs - lastEndMs < minGapMs) continue;
+    // Compare on the same millisecond grid: adjacent frames at 24/30/60fps
+    // may otherwise look like a sub-millisecond overlap.
+    const startMs = Math.max(0, Math.round(cap.startMs));
+    if (startMs - lastEndMs < minGapMs) continue;
 
     const extracted = extractStatCalloutFromText(cap.text);
-    if (!extracted) continue;
+    if (!extracted || isAmbiguousStatCaption(cap.text)) continue;
+    if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) continue;
 
     const rawDuration = cap.endMs - cap.startMs;
     if (rawDuration < 700) continue;
 
     const durationMs = Math.min(Math.max(rawDuration, 1200), 3200);
-    const startMs = Math.max(0, Math.round(cap.startMs));
     const endMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
 
+    const faces = facesDuringOverlay(zones, startMs, endMs);
+    // Reserve 16% either side for the rim, entrance overshoot and a wrapped
+    // label. If every band is occupied, leave the original caption in place.
+    const topPercent = STAT_CENTERS.find(center => faces.every(face =>
+      center + 16 <= face.y * 100 || center - 16 >= (face.y + face.height) * 100));
+    if (topPercent === undefined) continue;
     cards.push({
       id: `stat-${i}-${startMs}`,
       valueText: extracted.valueText,
       labelText: extracted.labelText,
       startMs,
       endMs,
+      ...(topPercent === STAT_CARD_DEFAULT_TOP_PERCENT ? {} : { topPercent }),
       ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
     });
     lastEndMs = endMs;
@@ -232,7 +290,8 @@ export function planStatCardsForCaptions(
   return cards;
 }
 
-export const STAT_CARD_DEFAULT_TOP_PERCENT = 18;
+export const STAT_CARD_DEFAULT_TOP_PERCENT = 50;
+const STAT_CENTERS = [STAT_CARD_DEFAULT_TOP_PERCENT, 45, 55, 40, 60, 35, 65, 30, 70, 25, 20];
 
 export const STAT_CARD_ZERO_MATCH_HINT =
   "ขึ้นอัตโนมัติเฉพาะซับที่มีตัวเลข เช่น 300%, 5 เท่า, 10,000 บาท";
@@ -249,6 +308,8 @@ export type EditorStatCardsPlanInput = {
   enabled: boolean;
   subtitlesVisible?: boolean;
   headlineHookEndMs?: number;
+  totalDurationMs?: number;
+  shots?: readonly OverlayShot[];
   accentColor?: string;
 };
 
@@ -306,12 +367,16 @@ export function planEditorStatCards({
   enabled,
   subtitlesVisible = true,
   headlineHookEndMs = 0,
+  totalDurationMs,
+  shots,
   accentColor = "#FFE500",
 }: EditorStatCardsPlanInput): EditorStatCardsPlan {
   const resolvedAccent = accentColor || "#FFE500";
   const detectedCards = planStatCardsForCaptions(captions, {
     enabled: true,
     headlineHookEndMs,
+    totalDurationMs,
+    shots,
     accentColor: resolvedAccent,
   });
   const activeCards = enabled && subtitlesVisible ? detectedCards : [];

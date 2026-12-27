@@ -55,7 +55,7 @@ export function resolveAvatarRequest(args: AvatarArgs, user: AvatarUser): Avatar
   if (mode !== "full" && mode !== "bookend" && mode !== "bookend-both")
     return { kind: "error", payload: { error: "bad_request", message: `avatarMode ไม่ถูกต้อง: ${mode}` } };
   if (!user.heygenKey) return { kind: "error", payload: missingKeyError("heygen") };
-  const avatarId = args.avatarId ?? user.heygenAvatarId ?? "";
+  const avatarId = (args.avatarId ?? user.heygenAvatarId ?? "").trim();
   if (!avatarId) return { kind: "error", payload: missingAvatarError() };
   if (args.avatarEngine !== undefined && !isHeyGenAvatarEngine(args.avatarEngine)) {
     return { kind: "error", payload: { error: "bad_request", message: "avatarEngine ไม่ถูกต้อง" } };

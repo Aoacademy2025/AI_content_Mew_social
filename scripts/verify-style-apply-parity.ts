@@ -171,13 +171,19 @@ async function main() {
     const first = await applyStyleCommunityItemToProject({ userId: user.id, slug: fastSlug, now });
     const before = await prisma.editorProject.findUnique({ where: { id: first.projectId } });
     const draft = JSON.parse(before!.draftJson ?? "{}") as Record<string, unknown>;
+    const opening = draft.headlineHook as { durationMs?: number };
+    ok(opening.durationMs === 3_000, "a new clip style uses the same 3-second opening as an MCP quote");
     await prisma.editorProject.update({
       where: { id: first.projectId },
-      data: { draftJson: JSON.stringify({ ...draft, musicTrack: "my-own-track.mp3", musicTrackKind: "user" }) },
+      data: { draftJson: JSON.stringify({
+        ...draft, musicTrack: "my-own-track.mp3", musicTrackKind: "user",
+        headlineHook: { ...opening, headline: "คำที่เลือกเอง", durationMs: 7_250 },
+      }) },
     });
     await applyStyleCommunityItemToProject({ userId: user.id, slug: normalSlug, projectId: first.projectId, now });
     const after = await prisma.editorProject.findUnique({ where: { id: first.projectId } });
     const afterDraft = JSON.parse(after!.draftJson ?? "{}") as Record<string, unknown>;
+    ok((afterDraft.headlineHook as typeof opening).durationMs === 7_250, "reapplying a clip style preserves the chosen duration");
     ok(afterDraft.musicTrack === "my-own-track.mp3", "a track the customer picked is never replaced by the style");
     ok(
       afterDraft.ttsSpeed === undefined,
@@ -256,6 +262,97 @@ async function main() {
       /resolvedDefaults\.ttsSpeed/.test(mcpJob) && !/TEMPLATE_TTS_SPEED_BY_PACING/.test(mcpJob),
       "MCP takes the voice speed from the shared defaults, not from its own table lookup",
     );
+  }
+
+  // A new whole-clip style replaces the previous recipe, never the person's
+  // script or the inserts they put on specific windows.
+  {
+    const { createJobInputFromDraft, buildCreateJobBody } = await import(
+      "../src/app/(dashboard)/video-editor/_v2/create-job-body"
+    );
+    const script = "ลูกค้าให้ 5 ดาว เพราะเราใส่ใจทุกขั้นตอน";
+    const insertSlug = "motion-doodle-hook-character";
+    const { pickedMotionInsert } = await import("../src/lib/picked-motion-insert");
+    const pick = { template: "doodle.hook-character", captionText: "", index: 2, count: 4 } as const;
+    ok(!pickedMotionInsert(pick), "an editor insert never borrows a line for a silent window");
+    const typed = { title: "เขียนเอง", subtitle: "" };
+    const silent = pickedMotionInsert({ ...pick, typed });
+    const revised = pickedMotionInsert({ ...pick, typed, captionText: script });
+    ok([silent, revised].every(card => card?.title === typed.title && card.props?.title === typed.title
+      && card.catalogSample && card.copySource === "script" && !card.subtitle),
+    "a hand-written title and cleared subtitle survive normalization in a picked layout");
+    const motionClip = "clip-faceless-doodle-explainer";
+    const apply = (slug: string, projectId?: string, targetWindowIndex?: number) =>
+      applyStyleCommunityItemToProject({ userId: user.id, now, slug, projectId, targetWindowIndex });
+    const draftOf = async (id: string) => JSON.parse(
+      (await prisma.editorProject.findUniqueOrThrow({ where: { id } })).draftJson ?? "{}",
+    ) as Record<string, unknown>;
+    const save = (id: string, draft: Record<string, unknown>) =>
+      prisma.editorProject.update({ where: { id }, data: { draftJson: JSON.stringify(draft) } });
+    const inputOf = async (id: string) => createJobInputFromDraft(await draftOf(id), {
+      projectId: id, idempotencyKey: "switch", hasPersistedVisualPin: true, brandVisualAllowed: true, isAdmin: false,
+    });
+    for (const from of [insertSlug, motionClip]) {
+      for (const [to, source] of [["clip-thai-ghost", "kie-image"], ["clip-shop-review", "stock"]] as const) {
+        const { projectId } = await apply(from);
+        const draft = await draftOf(projectId);
+        // Legacy projects do not have an explicit scope marker.
+        if (from === insertSlug && source === "stock") {
+          delete (draft.styleCommunityWindowOverrides as Record<string, { scope?: string }>)["0"].scope;
+        }
+        await save(projectId, { ...draft, script });
+        await apply(to, projectId);
+        const body = buildCreateJobBody(await inputOf(projectId));
+        ok(body.stockSource === source && !body.motionThemeId && !body.styleCommunityWindowOverrides
+          && body.script === script, `${from} → ${to} sends ${source} and the original script`);
+      }
+    }
+    const { projectId } = await apply(insertSlug);
+    await apply(insertSlug, projectId, 0);
+    await apply(insertSlug, projectId, 2);
+    await apply(normalSlug, projectId);
+    const windows = (await inputOf(projectId)).styleCommunityWindowOverrides;
+    ok(windows?.["0"]?.scope === "window" && windows?.["2"]?.scope === "window",
+      "explicit first and third windows survive a whole-clip switch");
+    await apply(insertSlug, projectId);
+    ok(!(await inputOf(projectId)).motionThemeId, "an editor insert never replaces the whole theme");
+
+    const separate = (await apply(insertSlug, undefined, 2)).projectId;
+    await save(separate, { ...await draftOf(separate), motionThemeId: "doodle-explainer" });
+    await apply(normalSlug, separate);
+    const independent = await inputOf(separate);
+    ok(independent.motionThemeId === "doodle-explainer" && independent.styleCommunityWindowOverrides?.["2"]?.scope === "window",
+      "an explicit window does not own a separately selected theme even when the IDs coincide");
+
+    const manual = (await apply(insertSlug)).projectId;
+    const custom = await inputOf(manual);
+    const template = custom.styleCommunityWindowOverrides!["0"].motionTemplate;
+    template.props = { ...template.props, title: "หัวเรื่องของฉัน" };
+    template.title = "หัวเรื่องของฉัน";
+    await save(manual, {
+      ...await draftOf(manual), motionThemeId: "paper-cutout-doc",
+      styleCommunityWindowOverrides: custom.styleCommunityWindowOverrides,
+    });
+    await apply(normalSlug, manual);
+    const kept = await inputOf(manual);
+    ok(kept.motionThemeId === "paper-cutout-doc"
+      && kept.styleCommunityWindowOverrides?.["0"].motionTemplate.title === "หัวเรื่องของฉัน",
+    "a custom theme and authored text on the starter survive");
+
+    const resolveInsert = (target?: number, explicit = false) => resolveMcpStyleForQuote({
+      user, effectivePlan: "PRO", input: { script, insertSlug, insertWindowIndex: target, brollSource: "stock" },
+      explicitBrollSource: explicit, hasPresenter: false, hasStoryFootage: false, now, toolName: "prepare_video_job",
+    });
+    const standalone = await resolveInsert();
+    ok(!("error" in standalone) && standalone.starterMotionThemeId === "doodle-explainer"
+      && standalone.insertWindowOverrides?.["0"].scope === "starter"
+      && standalone.warnings.some((warning) => warning.includes("ไม่มีคำพูด")),
+    "a standalone insert starts the same theme on MCP and warns about silent windows");
+    for (const result of [await resolveInsert(0), await resolveInsert(2), await resolveInsert(undefined, true)]) {
+      ok(!("error" in result) && !result.starterMotionThemeId
+        && Object.values(result.insertWindowOverrides ?? {})[0]?.scope === "window",
+      "an explicit MCP window or footage source only receives one card");
+    }
   }
 
   await prisma.$disconnect();

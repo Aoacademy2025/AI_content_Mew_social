@@ -19,6 +19,7 @@ import {
   type CreateJobContext,
 } from "../src/app/(dashboard)/video-editor/_v2/create-job-body";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
+import { motionThemeDefaultSubtitlePreset } from "../src/lib/motion-subtitle-preset";
 import { captureCreateRequest, type CapturedCreateRequest } from "./editor-project-job-runtime-harness";
 import { openStoredProject } from "./editor-project-recovery-hook-runtime-harness";
 
@@ -198,7 +199,7 @@ const CASES: RequestCase[] = [
     const { avatarEngine: _engine, ...legacy } = presenter({ avatarMode: "bookend-both", avatarIntroSecs: 8, avatarTailSecs: 4 });
     return legacy;
   })()),
-  request("presenter on without one chosen", presenter({ avatarId: "" })),
+  request("presenter explicitly turned off", presenter({ useAvatar: false, avatarId: "" })),
 
   // Voice
   request("Gemini voice with a mood", draft({ geminiVoiceName: "Charon", geminiVoiceStyle: "warm" })),
@@ -364,6 +365,22 @@ async function verifyCreateTile(): Promise<void> {
   }
 }
 
+async function verifyPresetTiming(): Promise<void> {
+  for (const [source, cardLen, fontSize] of [[draft, "2", 64], [upload, "3", 60]] as const) {
+    const preset = { ...motionThemeDefaultSubtitlePreset("cue-step-board"), cardLen, fontSize };
+    const input = request("saved clip preset", source({ brandSubtitleDefault: { ...preset, extra: true } }));
+    const built = buildFromDraft(input);
+    assert.deepEqual(built.body.subtitlePreset, preset, "keep the timing and design, drop unknown keys");
+    assert.equal("subtitleMode" in built.body || "subtitlePosition" in built.body, false);
+    assert.equal((await pressCreate(input)).text, built.text, "editor and stored project agree on preview groups");
+    const invalid = request("invalid preset", source({ brandSubtitleDefault: { ...preset, cardLen: "8" } }));
+    assert.equal(buildFromDraft(invalid).text, buildFromDraft(request("legacy", source())).text);
+    for (const override of [{ motionThemeId: "cue-step-board" }, { storyBgVideos: FOOTAGE }]) {
+      assert.equal("subtitlePreset" in buildFromDraft(request("other flow", source({ ...override, brandSubtitleDefault: preset }))).body, false);
+    }
+  }
+}
+
 /** The builder runs on the server, on the Create page and on the waiting page, so nothing it loads may
  *  belong to one of them. `tsc` does not see that; this follows the real imports. */
 function verifyBuilderRunsAnywhere(): void {
@@ -427,6 +444,7 @@ async function main(): Promise<void> {
     assert.deepEqual(undefinedKeys(built.body), expected.undefinedKeys ?? [], `${input.name}: and the same undefined keys`);
   }
   await verifyCreateTile();
+  await verifyPresetTiming();
   verifyBuilderRunsAnywhere();
   console.log(`verify-create-job-body: PASS ${CASES.length} requests, byte for byte, from the editor and from the stored draft`);
 }

@@ -33,6 +33,30 @@ function check(name: string, ok: boolean, detail?: string) {
 
 console.log("HERO-187: Editor V2 regroupCaptions & export Card Line Budget");
 
+// A legacy upload has no per-word clock. Keep its original intervals and
+// punctuation while applying the same Thai phrase protections as new clips.
+{
+  const original = [
+    { text: "ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", startMs: 200, endMs: 5200, tag: "hook" as const },
+    { text: "พรุ่งนี้ตอบใน 3 วิ!", startMs: 5800, endMs: 8100, tag: "cta" as const },
+  ];
+  const before = structuredClone(original);
+  for (const len of ["1", "2", "3", "4"] as const) {
+    const cards = regroupCaptions(original, len, []);
+    for (const phrase of ["วันนี้", "1470 บาท", "5 ดาว", "พรุ่งนี้", "3 วิ"]) {
+      assert.ok(cards.some(c => c.text.includes(phrase)), `${len} split ${phrase}`);
+    }
+    for (const source of original) {
+      const part = cards.filter(c => c.startMs >= source.startMs && c.endMs <= source.endMs);
+      assert.equal(part[0].startMs, source.startMs);
+      assert.equal(part.at(-1)!.endMs, source.endMs);
+      assert.equal(part.map(c => c.text).join("").replace(/\s/gu, ""), source.text.replace(/\s/gu, ""));
+    }
+  }
+  assert.deepEqual(regroupCaptions(original, "sentence", []), before);
+  assert.deepEqual(original, before);
+}
+
 // 1. Upload / wordless fallback (`words = []`) with 3 long tokens exceeding 24 base graphemes at 80px.
 {
   const longUploadCard = {

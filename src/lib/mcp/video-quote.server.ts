@@ -19,7 +19,8 @@ import { getAvatarPreset, resolveAvatarLayout } from "@/lib/avatar-preset";
 import { resolveMcpBrandSubtitleStyle, listActiveBrandProfilesForMcp, type McpBrandSubtitleLookup } from "@/lib/brand-profile-library.server";
 import { isPaid } from "@/lib/plan-limits";
 import { TEMPLATE_TTS_SPEED_BY_PACING, TEMPLATE_VOICE_STYLE_BY_ID } from "@/lib/video-template-apply";
-import { isSmartViralDefaultsEnabled } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { isSmartViralDefaultsEnabled, resolveSmartDefaultV2Sub } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { statCardSubtitlePreset } from "@/lib/style-community.server";
 import { resolveMcpSubtitleDesign } from "./orchestrator-steps";
 import {
   buildProjectVisualPinFromLookSnapshot,
@@ -27,7 +28,7 @@ import {
   type ResolvedMcpAppliedStyleMeta,
   type ResolvedMcpStyleForQuote,
 } from "./style-community-job.server";
-import { directTemplateTitle, normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import { directTemplateTitle, normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput, SMART_DEFAULT_HEADLINE_DURATION_MS } from "@/lib/headline-hook";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveBgm, resolveMusicMoodTrack, isNoneInput } from "./bgm-resolve";
@@ -231,13 +232,6 @@ export async function prepareVideoQuote(
     durationSeconds = tightenResolved.enabled
       ? Math.max(1, Math.round(((stitchedPlan.totalDurationMs / 1000) / tightenResolved.speed) * 100) / 100)
       : stitchedPlan.totalDurationMs / 1000;
-  } else if (durationSeconds > 0 && (input.ttsSpeed !== undefined || input.targetDurationSec !== undefined)) {
-    const paced = estimatePacedDurationSeconds(durationSeconds, {
-      ttsSpeed: input.ttsSpeed,
-      targetDurationSec: input.targetDurationSec,
-    });
-    durationSeconds = paced.durationSeconds;
-    if (paced.warning) quoteWarnings = [paced.warning];
   }
   if (!(durationSeconds > 0) || !Number.isFinite(durationSeconds)) return quoteFailure("invalid_input", "ไม่พบเนื้อหาที่ใช้สร้างวิดีโอ", "ส่ง script ที่มีคำพูด หรือคลิปพิธีกรที่นำเข้าสำเร็จแล้ว");
   const quoteNow = new Date();
@@ -253,6 +247,31 @@ export async function prepareVideoQuote(
     toolName: opts?.toolName ?? "prepare_video_job",
   });
   if ("error" in styleResolution) return styleResolution;
+  // A clip style can set the narration speed even when the caller omitted it.
+  // Pace once before the duration gates and AutoMix estimate. Recorded media
+  // already has a measured duration and gets no generated narration.
+  const ttsSpeed = input.ttsSpeed ?? styleResolution.clipStyleTtsSpeed;
+  if (!presenter && !storyRealMomentsSec && (ttsSpeed !== undefined || input.targetDurationSec !== undefined)) {
+    const paced = estimatePacedDurationSeconds(durationSeconds, { ttsSpeed, targetDurationSec: input.targetDurationSec });
+    durationSeconds = paced.durationSeconds;
+    if (paced.warning) quoteWarnings.push(paced.warning);
+  }
+  // An avatar is a separate provider charge. Never silently opt in, or
+  // quietly send a faceless job when the caller selected an avatar recipe.
+  if (styleResolution.clipStyleDefaults?.useAvatar && !input.avatarMode && !presenter) {
+    return quoteFailure(
+      "invalid_input",
+      "สไตล์นี้ต้องเลือกวิธีใช้อวตารก่อน",
+      "ส่ง avatarMode เป็น bookend, bookend-both หรือ full พร้อมตั้งค่า HeyGen หรือเลือก none เพื่อทำคลิปแบบไม่ใช้อวตาร",
+    );
+  }
+  if (styleResolution.clipStyleDefaults?.presentationMode === "real_person" && !presenter && !storyPlan) {
+    return quoteFailure(
+      "invalid_input",
+      "สไตล์นี้ต้องใช้คลิปพูดหน้ากล้อง",
+      "นำเข้าคลิปแล้วส่ง clipUploadId หรือเลือกสไตล์ที่ใช้สคริปต์พากย์ได้",
+    );
+  }
   if (styleResolution.warnings.length > 0) {
     quoteWarnings = [...quoteWarnings, ...styleResolution.warnings];
   }
@@ -368,11 +387,20 @@ async function resolveQuoteExecution(
     ? input.motionThemeId
     : (explicitBrollSource && resolvedBrollSource !== "external"
       ? undefined
-      : (clipDefaults?.motionThemeId ?? brandMotionThemeId));
+      : (clipDefaults ? clipDefaults.motionThemeId : styleResolution.starterMotionThemeId ?? brandMotionThemeId));
   const resolvedMotionMascot = isMotionMascotId(input.motionMascot)
     ? input.motionMascot
     : brandMotionMascot;
+  // Only standalone cards/hooks start with the editor's fresh-project defaults.
+  // Explicit MCP subtitle fields still merge last in resolveMcpSubtitleDesign.
+  const standaloneInsert = !clipDefaults && !templatePack && !brandStyle && !resolvedMotionThemeId
+    && input.insertWindowIndex === undefined && (styleResolution.statCardInsert || styleResolution.headlineInsertConfig);
+  const insertSubtitle = standaloneInsert && styleResolution.statCardInsert
+    ? statCardSubtitlePreset(styleResolution.statCardInsert) : undefined;
+  const insertDefaults = standaloneInsert
+    ? resolveSmartDefaultV2Sub({ brandSubtitleConfig: insertSubtitle }) : null;
   const baseSubtitleStyle = styleResolution.subtitleInsertPreset
+    ?? insertSubtitle
     ?? (input.templateId && templatePack
       ? stylePackSubtitlePreset(templatePack)
       : (clipDefaults?.subtitle
@@ -393,7 +421,8 @@ async function resolveQuoteExecution(
         input.highlightKeywords
         ?? clipDefaults?.highlightKeywords
         ?? brandVd?.highlightKeywords
-        ?? templatePack?.highlightKeywords,
+        ?? templatePack?.highlightKeywords
+        ?? insertDefaults?.highlightKeywords,
       statCards:
         input.statCards
         ?? (styleResolution.statCardInsert ? true : undefined)
@@ -430,6 +459,8 @@ async function resolveQuoteExecution(
     && (templatePack || clipDefaults || styleResolution.headlineInsertConfig || brandVd?.headlineHookEnabled)
       ? createDefaultHeadlineHook(input.script?.trim() || input.title?.trim() || styleResolution.headlineInsertConfig?.headline || "", 60_000).headline.trim()
       : "";
+  // A presenter upload may have no words until transcription. Keep the
+  // chosen style and timing ready for the first export, before any edits.
   const baseHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     {
       ...input,
@@ -438,7 +469,13 @@ async function resolveQuoteExecution(
     },
     60_000,
     subtitle.design.verticalPos,
-  );
+  ) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
+    ? normalizeHeadlineHook({
+        enabled: false, headline: "", headlineFromScript: true,
+        preset: resolvedHeadlineHookStyle, subheadline: input.headlineHookSubtext,
+        durationMs: input.headlineHookDurationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
+      }, 60_000, subtitle.design.verticalPos) ?? undefined
+    : undefined);
   const initialHeadlineHook = styleResolution.headlineInsertConfig
     ? (normalizeHeadlineHook(
         {
@@ -474,7 +511,7 @@ async function resolveQuoteExecution(
     ?? clipDefaults?.sfxMode
     ?? brandVd?.sfxMode
     ?? templatePack?.sfxMode
-    ?? (resolvedMotionThemeId ? "subtle" : undefined);
+    ?? (resolvedMotionThemeId ? "subtle" : insertDefaults?.sfxMode);
   const resolvedBrollTransition =
     clipDefaults?.brollTransition
     ?? brandVd?.brollTransition

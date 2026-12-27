@@ -98,6 +98,29 @@ test("negative controls, punctuation, narrow budgets and all 50 previous scripts
   assert.ok(cardCutBoundaries("ลด ลง").includes(2));
 });
 
+test("Thai word-count and sentence cards preserve dates, compounds and quantities with original clocks", () => {
+  for (const [text, phrase] of [
+    ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "วันนี้"],
+    ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "1470 บาท"],
+    ["ยอดเข้าวันนี้ 1470 บาท ลูกค้าให้ 5 ดาว", "5 ดาว"],
+    ["ห้าทุ่มแล้วพรุ่งนี้จะโพสต์อะไรดี", "พรุ่งนี้"],
+    ["ขอชิมสูตรต้นตำรับทุกวันได้ไหม", "สูตรต้นตำรับ"],
+    ["ขอชิมสูตรต้นตำรับทุกวันได้ไหม", "ทุกวัน"],
+    ["ตอบใน 3 วิ", "3 วิ"],
+    ["ส่วนลด ๕๙๐ บาท", "๕๙๐ บาท"],
+    ["จ่าย 1,250.50 บาท", "1,250.50 บาท"],
+  ]) {
+    const start = text.indexOf(phrase);
+    assert.ok(start >= 0);
+    assert.ok(!cardCutBoundaries(text).some(b => b > start && b < start + phrase.length), phrase);
+    for (const n of [1, 2, 3, 4]) {
+      const cards = checked(text, timed(text), n);
+      assert.ok(cards.some(c => c.includes(phrase)), `${n}: split ${phrase}: ${cards.join("|")}`);
+    }
+  }
+  assert.ok(cardCutBoundaries("วัน นี้").includes(3), "retain deliberate spacing");
+});
+
 test("supplied legacy token shapes and neighboring tokens do not need guessed timestamps", () => {
   for (const parts of [["เช็", "กรอบ", "รถ"], ["ที", "ละ", "นิด"], ["ลด", "ลง"], ["บันทึก", "ลง", "เครื่อง"], ["ซิ", "งก์"]]) {
     const text = parts.join("");

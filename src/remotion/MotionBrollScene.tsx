@@ -2,6 +2,10 @@ import { MotionBackdropLayer } from "./MotionBackdrop";
 import type { MotionBackdrop } from "./types";
 import { assertedVisualClauses, paintAction } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
+import { paintStudyBento } from "./study-bento";
+import { paintStudyChat } from "./study-chat";
+import { paintStudyDoodle } from "./study-doodle";
+import { paintStudyPaper, paintStudyQuote } from "./study-paper";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { motionTextBoundaries } from "../lib/motion-text";
@@ -15,6 +19,19 @@ import {
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "../lib/motion-broll-catalog";
+
+// Explicit catalog inserts keep their artwork when the editor replaces sample
+// copy with speech. Automatic narrative art and custom code have separate paths.
+const insertPainters: Partial<Record<MotionTemplateId, typeof paintStudyChat>> = {
+  "chat.notification-stack": paintStudyChat,
+  "chat.dm-conversation": paintStudyChat,
+  "paper.headline-highlighter": paintStudyPaper,
+  "paper.evidence-dossier": paintStudyPaper,
+  "paper.quote-stamp": paintStudyQuote,
+  "doodle.hook-character": paintStudyDoodle,
+  "doodle.before-after-split": paintStudyDoodle,
+  "cue.step-checklist": paintStudyDoodle,
+};
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
@@ -292,6 +309,18 @@ export function paintMotionBrollCanvas(
   ctx.save();
   ctx.clearRect(0, 0, W, H);
   ctx.scale(s, s);
+  const painter = brand.study && config.templateId.startsWith("bento.")
+    ? paintStudyBento
+    : config.templateId === "paper.quote-stamp" && brand.direction === "editorial" && !options?.coveredByCaptions
+      ? paintStudyQuote
+    : config.catalogSample || (!fromScript && !brand.direction)
+      ? insertPainters[config.templateId]
+      : undefined;
+  if (painter && !props.hyperframeCode && !options?.overFootage) {
+    painter(ctx, { ...config, props, brandCi: brand }, p, suppressTopHeader);
+    ctx.restore();
+    return;
+  }
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
       drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext);
@@ -3039,13 +3068,17 @@ export function MotionBrollScene({
   const { width, height } = useVideoConfig();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const resolvedConfig: MotionTemplateConfig = motionTemplate ?? {
-    templateId: fallbackTemplateId,
-    themeId: motionTemplateEntry(fallbackTemplateId).themeId,
-    archetypeId: motionTemplateEntry(fallbackTemplateId).archetypeId,
-    brandCi: DEFAULT_THEME_BRAND_CI[motionTemplateEntry(fallbackTemplateId).themeId],
-    props: motionTemplateEntry(fallbackTemplateId).defaultProps,
-  };
+  const resolvedConfig = React.useMemo<MotionTemplateConfig>(() => {
+    if (motionTemplate) return motionTemplate;
+    const entry = motionTemplateEntry(fallbackTemplateId);
+    return {
+      templateId: fallbackTemplateId,
+      themeId: entry.themeId,
+      archetypeId: entry.archetypeId,
+      brandCi: DEFAULT_THEME_BRAND_CI[entry.themeId],
+      props: entry.defaultProps,
+    };
+  }, [motionTemplate, fallbackTemplateId]);
 
   const progress = clamp01(frame / Math.max(1, segDurFrames));
   const fadeIn =

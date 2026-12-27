@@ -67,6 +67,13 @@ for (const effect of ["highlight", "karaoke", "typewriter", "glow-pulse"] as con
   assert.match(markup("box-white", effect), /background:#FFFFFF/);
   assert.match(markup("karaoke-box", effect), /background:rgba/);
 }
+const tour = renderToStaticMarkup(renderSubtitle("เดินชมย่านเก่า", "#111827", 62, false, "box-white", "Kanit", 900, 10, 60, "quick", "#075985"));
+assert.match(tour, /background:#FFFFFF/);
+assert.match(tour, /border-radius:1em/);
+assert.match(tour, /color:#111827/);
+assert.match(tour, /font-family:Kanit/);
+assert.match(markup("box-white", "highlight"), /border-radius:0.19em/, "keep existing white explanation cards");
+assert.match(markup("box-rounded", "quick"), /border-radius:0.34em/, "keep other quick-cut styles");
 for (const frame of [0, 30, 59]) {
   const highlighted = markup("stroke", "highlight", frame);
   assert.match(highlighted, /data-active-word="true"/);

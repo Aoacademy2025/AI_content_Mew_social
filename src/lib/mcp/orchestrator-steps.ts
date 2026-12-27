@@ -8,6 +8,8 @@ import type { PacingLevel, StylePackId } from "@/lib/style-pack-catalog";
 import { stylePackSnapshotFromJson, type StyleRenderFacets } from "@/lib/style-pack-snapshot";
 import { buildHeroSubtitleOverlayConfig, type HeroSubtitleDesign } from "@/lib/hero-editorial";
 import type { SubtitleCardLen, SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
+import { isMotionThemeId, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { motionThemeDefaultSubtitlePreset } from "@/lib/motion-subtitle-preset";
 import {
   DEFAULT_V2_SUB,
   V2_QUICK_STYLES,
@@ -359,77 +361,7 @@ export function brandSubtitleStyleToV2SubConfig(preset: SubtitleStylePresetConfi
   return design;
 }
 
-import { isMotionThemeId, type MotionThemeId } from "@/lib/motion-broll-catalog";
-
-/** Production-grade subtitle preset tailored for each Motion B-Roll / HyperFrames theme.
- *  - `doodle-explainer`: crisp white rounded card (`box-white`) with dark border, Brand CI
- *    karaoke active-word highlight pill (`highlight`) at 82% vertical position.
- *  - `cue-step-board` / `hyperframe-kinetic`: floating white pill (`box-white`) with `pop`
- *    and keyword accent coloring at 55% vertical position (above the presenter desk), paired
- *    with short 3-word (`"3"`) single-line phrase cards. */
-export function motionThemeDefaultSubtitlePreset(
-  motionThemeId: MotionThemeId,
-  brandStyle?: SubtitleStylePresetConfig | null,
-): SubtitleStylePresetConfig {
-  const fontFamily = brandStyle?.fontFamily || "Kanit";
-  if (motionThemeId === "doodle-explainer" || motionThemeId === "paper-cutout-doc") {
-    return {
-      preset: "box-white",
-      effect: "highlight",
-      fontFamily,
-      fontSize: 64,
-      fontWeight: 600,
-      bold: true,
-      textColor: "#111827",
-      accentColor:
-        brandStyle?.accentColor ||
-        (motionThemeId === "paper-cutout-doc" ? "#FACC15" : "#38BDF8"),
-      outline: false,
-      outlineSize: 4,
-      shadow: true,
-      verticalPos: 82,
-      highlightKeywords: false,
-      statCards: false,
-      cardLen: "sentence",
-    };
-  }
-  if (motionThemeId === "social-chat-sim" || motionThemeId === "apple-bento-glass") {
-    return {
-      preset: "box-white",
-      effect: "pop",
-      fontFamily,
-      fontSize: 56,
-      fontWeight: 600,
-      bold: true,
-      textColor: "#111827",
-      accentColor: brandStyle?.accentColor || "#38BDF8",
-      outline: false,
-      outlineSize: 4,
-      shadow: true,
-      verticalPos: 82,
-      highlightKeywords: true,
-      statCards: false,
-      cardLen: "3",
-    };
-  }
-  return {
-    preset: "box-white",
-    effect: "pop",
-    fontFamily,
-    fontSize: 54,
-    fontWeight: 600,
-    bold: true,
-    textColor: "#111827",
-    accentColor: brandStyle?.accentColor || "#2563EB",
-    outline: false,
-    outlineSize: 4,
-    shadow: true,
-    verticalPos: 55,
-    highlightKeywords: true,
-    statCards: false,
-    cardLen: "3",
-  };
-}
+export { motionThemeDefaultSubtitlePreset };
 
 export type McpSubtitleStyleArgs = {
   subtitleSize?: number;

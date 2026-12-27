@@ -13,6 +13,7 @@ import { useStyleDetail } from "../use-style-detail";
 import { ExampleVideo } from "./example-video";
 import { LockedSheet, NextButton, planLine, Poster, StyleIcon, StylePaper } from "./parts";
 import { Sample } from "./sample";
+import { studyCopy } from "./study-copy";
 import { PARTS, PRESENTERS, TECHNIQUES, TOPICS } from "./words";
 
 type Props = Parameters<typeof StyleCommunityDetailClient>[0];
@@ -28,6 +29,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
   const one = useStyleDetail({ item, viewer, autoApply, initialExample, look: "poster" });
   const { examples, applying } = one;
   const featured = featuredStylePreview(item);
+  const study = studyCopy(item, featured.exampleId);
   const typeSample = styleTypeSample(item);
   const previews = [
     ...(featured.exampleId === "study" ? [{ id: "study", title: "ตัวอย่างสไตล์", media: featured.media }] : []),
@@ -80,7 +82,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
             ) : <Poster item={item} />}
           </div></LibraryStage>
           {silent && <p className="st-soft">ตัวอย่างพาดหัวและซับ · ไม่มีเสียง</p>}
-          {selected === "study" && <p className="st-soft">ตัวอย่างนี้ผ่านการตัดต่อเพิ่มเติม</p>}
+          {selected === "study" && study && <p className="st-soft">{study.caption}</p>}
           {choices.length > 1 && (
             <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
               {choices.map((clip) => (
@@ -96,7 +98,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
 
         <div className="st-about">
           <h1>{item.thaiTitle}</h1>
-          <p className="st-lead">{item.tagline}</p>
+          <p className="st-lead">{study?.source ?? item.tagline}</p>
 
           <div className="st-use">
             {!one.canApply ? (
@@ -120,7 +122,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
                 {one.existingProjects.length > 0 && (
                   <div className="st-put">
                     <label>
-                      <span>หรือใส่ในคลิปที่ทำค้างไว้ บทเดิมอยู่ครบ</span>
+                      <span>{study?.motion ? "หรือเลือกคลิปเดิม" : "หรือใส่ในคลิปที่ทำค้างไว้ บทเดิมอยู่ครบ"}</span>
                       <select className="st-in" value={one.selectedProjectId} onChange={(event) => one.setSelectedProjectId(event.target.value)}>
                         {one.existingProjects.map((project) => (
                           <option key={project.id} value={project.id}>{project.title} ({PROJECT_STATUS[project.status] ?? project.status})</option>
@@ -129,7 +131,7 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
                     </label>
                     {one.isMotionBrollInsert && (
                       <label>
-                        <span>ใส่ตรงไหน</span>
+                        <span>{study?.motion ? "เลือกแทรก 1 ช่วงที่มีคำพูด" : "ใส่ตรงไหน"}</span>
                         <select className="st-in" value={one.targetWindowIndex} onChange={(event) => one.setTargetWindowIndex(Number(event.target.value))}>
                           {Array.from({ length: 8 }, (_, at) => <option key={at} value={at}>ภาพช่วงที่ {at + 1}</option>)}
                         </select>

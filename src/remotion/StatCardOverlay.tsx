@@ -15,7 +15,7 @@ export { StatCardBadge, statCardMotionAt, type StatCardMotion };
 
 export function StatCardOverlay({
   cards,
-  topPercent = STAT_CARD_DEFAULT_TOP_PERCENT,
+  topPercent,
   fontFamily,
 }: {
   cards: readonly StatCardItem[];
@@ -42,7 +42,7 @@ export function StatCardOverlay({
           position: "absolute",
           left: "6%",
           right: "6%",
-          top: `${topPercent}%`,
+          top: `${topPercent ?? active.topPercent ?? STAT_CARD_DEFAULT_TOP_PERCENT}%`,
           transform: "translateY(-50%)",
           display: "flex",
           justifyContent: "center",

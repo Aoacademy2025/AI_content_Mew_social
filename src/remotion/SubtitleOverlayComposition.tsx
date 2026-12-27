@@ -69,7 +69,7 @@ export function SubtitleOverlayComposition({
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
   const headlineHook = requestedTitle && faceSafePlacement
-    ? positionOpeningTitle(requestedTitle, shotFaceZones, keywordPopups?.[0]?.topPercent)
+    ? positionOpeningTitle(requestedTitle, shotFaceZones, keywordPopups.length ? keywordPopups[0]?.topPercent : null)
     : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
   // EP5 U7: the music was changed after creation. The base carries voice + the OLD music baked
@@ -92,6 +92,8 @@ export function SubtitleOverlayComposition({
         {
           enabled: true,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs: (baseDurationInFrames / fps) * 1000,
+          shots: faceSafePlacement ? shotFaceZones : undefined,
           accentColor,
         },
       )
@@ -285,6 +287,8 @@ export function SubtitleOverlayComposition({
               outlineSize={subtitleOutlineSize}
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
+              statCards={plannedStatCards}
+              headlineHook={headlineHook}
             />
           </Sequence>
         );

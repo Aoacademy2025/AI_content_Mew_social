@@ -364,7 +364,7 @@ async function main() {
     stylePresetsHookSource.includes("input.onApplyHeadline(preset.config)"),
     "headline apply restores the saved style through the editor's headline mutation boundary",
   );
-  const applyFnMatch = stylePresetsHookSource.match(/function apply\(preset: EditorStylePreset\) \{[\s\S]*?\n  \}\n/);
+  const applyFnMatch = stylePresetsHookSource.match(/function apply\(preset: EditorStylePreset\) \{[\s\S]*?\n  \}\r?\n/);
   ok(!!applyFnMatch, "useEditorStylePresets exposes an apply() function to source-check (M2/M9 contract present)");
   const applyFn = applyFnMatch![0];
   ok(
