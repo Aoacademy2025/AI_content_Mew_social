@@ -13,7 +13,7 @@ import {
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
 import {
-  CALL_TO_ACTION, beatCopy, cardBeats, motionInsertCopy, spokenKey, spokenPhrases,
+  CALL_TO_ACTION, beatCopy, cardBeats, motionInsertCopy, phrasesInTitle, spokenKey, spokenPhrases,
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
@@ -148,6 +148,8 @@ function styleCardPlace(input: {
   /** Anything shorter than this next to the card is a flash. */
   minRestMs: number;
   clipLook?: MotionBrandCi;
+  /** What the title on screen says, so the card can bring something else. */
+  title?: string;
   /** A presenter opens and closes the clip in person. */
   keepEnds?: boolean;
   accepts?: (place: StyleCardPlace) => boolean;
@@ -164,7 +166,7 @@ function styleCardPlace(input: {
   const settle = (templateId: MotionTemplateId, beat: Beat): StyleCardPlace | null => {
     let { from, to } = beat;
     const opens = Boolean(beat.builds) && input.headlineOnTop && !input.keepEnds;
-    const closes = Boolean(beat.builds) && !input.keepEnds;
+    const closes = beat.closes || Boolean(beat.builds) && !input.keepEnds;
     const free = (i: number) => i === 0 ? opens : at[i] >= opensAtMs;
     const ends = (i: number) => i === count ? closes : at[count] - at[i] >= minRestMs;
     const neutral = (i: number) => !CALL_TO_ACTION.test(phrases[i]) && (!draws(phrases[beat.from]) || !draws(phrases[i]));
@@ -184,8 +186,9 @@ function styleCardPlace(input: {
     return beatCopy(templateId, phrases.slice(from, to).join(" "), draws)
       && (!input.accepts || input.accepts(place)) ? place : null;
   };
+  const said = phrasesInTitle(phrases, input.title);
   for (const templateId of card.templateIds ?? [card.templateId]) {
-    for (const beat of cardBeats(templateId, phrases, draws)) {
+    for (const beat of cardBeats(templateId, phrases, draws, said)) {
       const place = settle(templateId, beat);
       if (place) return place;
     }
@@ -265,6 +268,7 @@ export function planStyleCard<W extends InsertWindow>(input: {
   captions: readonly Caption[];
   headlineEndMs: number;
   headlineOnTop: boolean;
+  title?: string;
   clipLook?: MotionBrandCi;
   cut: (captions: Caption[], endMs: number, text: string) => InsertWindow[];
 }): { card: StyleMotionCard | null; windows: readonly InsertWindow[]; at?: CardAt } {
@@ -279,7 +283,7 @@ export function planStyleCard<W extends InsertWindow>(input: {
   };
   const place = styleCardPlace({
     card, clock, clipLook: input.clipLook, minRestMs: input.card ? FOOTAGE_REST_MS : CARD_REST_MS,
-    headlineEndMs: input.headlineEndMs, headlineOnTop: input.headlineOnTop,
+    headlineEndMs: input.headlineEndMs, headlineOnTop: input.headlineOnTop, title: input.title,
     accepts: (candidate) => around(candidate) !== null,
   });
   const plan = place && around(place);
@@ -289,7 +293,7 @@ export function planStyleCard<W extends InsertWindow>(input: {
 }
 
 /**
- * The style's card on a clip with a presenter, who opens and closes it. The card takes over one
+ * The style's card on a clip with a presenter, who opens it and nearly always closes it. The card takes over one
  * of the pieces that already leave the presenter, or is the only one in a clip too short for
  * footage. Null leaves the clip as it was planned.
  */
@@ -300,6 +304,7 @@ export function planPresenterCard(input: {
   windows: readonly InsertWindow[];
   headlineEndMs: number;
   headlineOnTop: boolean;
+  title?: string;
   clipLook?: MotionBrandCi;
   /** The first piece away from the presenter must stay footage. */
   keepFirstPiece?: boolean;
@@ -308,6 +313,7 @@ export function planPresenterCard(input: {
   if (!card || !clock || tellsStory(card, clock.phrases.join(" "), input.clipLook)) return null;
   const take = (place: StyleCardPlace) => {
     const { startMs, endMs } = place;
+    const closes = place.to === clock.phrases.length;
     const windows = input.windows.length === 1
       ? [0, 1, 2].map(() => ({ ...input.windows[0] }))
       : input.windows.map((window) => ({ ...window }));
@@ -315,10 +321,11 @@ export function planPresenterCard(input: {
       i % 2 === 1 && (i > 1 || !input.keepFirstPiece)
       && window.startMs < endMs && window.endMs > startMs
       && startMs - windows[i - 1].startMs >= PRESENTER_REST_MS
-      && (windows[i + 1]?.endMs ?? 0) - endMs >= PRESENTER_REST_MS);
+      && (closes || (windows[i + 1]?.endMs ?? 0) - endMs >= PRESENTER_REST_MS));
     if (index < 0) return null;
     windows[index - 1].endMs = startMs;
-    windows[index + 1].startMs = endMs;
+    if (closes) windows.length = index + 1;
+    else windows[index + 1].startMs = endMs;
     Object.assign(windows[index], { startMs, endMs });
     for (const window of windows.slice(index - 1, index + 2)) {
       const inside = captionsIn(captions, window.startMs, window.endMs);
@@ -333,7 +340,7 @@ export function planPresenterCard(input: {
   };
   const place = styleCardPlace({
     card, clock, clipLook: input.clipLook, minRestMs: PRESENTER_REST_MS, keepEnds: true,
-    headlineEndMs: input.headlineEndMs, headlineOnTop: input.headlineOnTop,
+    headlineEndMs: input.headlineEndMs, headlineOnTop: input.headlineOnTop, title: input.title,
     accepts: (candidate) => take(candidate) !== null,
   });
   return place && take(place);

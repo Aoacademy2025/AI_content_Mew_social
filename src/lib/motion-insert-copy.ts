@@ -133,7 +133,24 @@ const STEP_MARK = /^(?:[0-9๐-๙]+[.)]|ขั้น(?:ตอน)?(?:แรก|
 const TOPIC = /^ของ(?=ที่|ใช้|เข้า|ฝาก)|วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|สูตร|เช็กลิสต์|รายการ|สิ่งที่|(?:[0-9๐-๙]+|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ข้อ|อย่าง|ขั้น|สเต็ป|วิธี|สิ่ง|จุด|เรื่อง)|^(?:ก่อน|หลัง|เวลา|อยาก|ใคร|ทำไม|มา(?=ทำ|ดู|ลอง))|^เตรียม(?:ตัว|พร้อม|ถ่าย|ออก|เดิน|เปิด|ทำ|ไป|นอน|สอบ|ขาย|ไลฟ์|สัมภาษณ์|พรีเซนต์|ประชุม|เที่ยว|ย้าย|แต่ง|จัด|รับ|ส่ง|เข้า)|[?？:]$/u;
 const ACTION = /^(?:แล้ว|จากนั้น|ค่อย|ก็|อย่าลืม|ห้ามลืม)*(?:จัด|จับ|เช็[กค]|ตรวจ|กด|เล่า|พูด|บอก|สรุป|ถาม|คุย|ใช้|ขอ|ยก|แก้|ปรับ|เปลี่ยน|ขึ้น|ลง|เซ็[ตท]|อัป|โหลด|เติม|หมัก|ตี|คั่ว|ละลาย|เคี่ยว|ตัก|เกริ่น|คิด|เริ่ม|วิเคราะห์|ทดสอบ|ทวน|ติดตั้ง|สั่ง|เปิด|ปิด|ล้าง|หั่น|ใส่|เท(?!ศ)|ผสม|ต้ม|ทอด|นวด|พัก|วาง(?!แผน)|ตั้ง|เลือก|พิมพ์|เขียน|ถ่าย|อัด|ตัด|ต่อ|โพสต์|แชร์|ดู|อ่าน|ฟัง|จด|คลิก|แตะ|เสียบ|ถอด|เช็ด|เก็บ|หยิบ|พับ|ม้วน|แพ็[กค]|ส่ง|โทร|นัด|จอง|ซื้อ|ชั่ง|ตวง|วัด|บด|ชง|คน(?=ให้|ส่วน)|กรอง|รอ|ปล่อย|ทา|ฉีด|ขัด|ย้าย|ลาก|หมุน|บันทึก|สมัคร|กรอก|ยืนยัน|โอน|จ่าย|ยืด|วิ่ง|เดิน|หายใจ|ลุก|นั่ง|ดื่ม|กิน|ลบ|เพิ่ม|ลด|แยก|รวม|เข้า|สแกน|ปัก|แช่|อบ|นึ่ง|ปอก|โรย|เตรียม|ลอง|หา|รีด|กวาด|ถู|พก)/u;
 
-function opensWithHeading(phrases: readonly string[]): boolean {
+/** A list of things to do, in order. One row may add to the step before it. */
+export function listsActions(rows: readonly string[]): boolean {
+  const acts = rows.map(row => ACTION.test(row) || STEP_MARK.test(row));
+  return acts.length > 1 && acts[0] && acts.filter(act => !act).length <= (acts.length > 2 ? 1 : 0);
+}
+
+/** Names what comes next, and is no step itself. */
+export const namesTopic = (phrase: string) => TOPIC.test(phrase) && !ACTION.test(phrase) && !STEP_MARK.test(phrase);
+
+/** How many phrases from the start the title on screen already says. */
+export function phrasesInTitle(phrases: readonly string[], title: string | undefined): number {
+  const key = spokenKey(title ?? "");
+  let said = "";
+  const next = phrases.findIndex(phrase => !key.startsWith(said += spokenKey(phrase)));
+  return next < 0 ? phrases.length : next;
+}
+
+export function opensWithHeading(phrases: readonly string[]): boolean {
   const [first, ...rest] = phrases;
   if (!rest.length || STEP_MARK.test(first)) return false;
   if (TOPIC.test(first)) return true;
@@ -403,12 +420,19 @@ const CLAIM = /^(?:หัวใจ|เคล็ดลับ|เริ่ม(?:�
 const LINKED = /^(?:แล้ว|ก็|ซึ่ง|ที่(?!สำคัญ)|และ|เพราะ|แต่|หรือ|กับ|จน|ทำให้|เลย)/u;
 
 /** A statement worth reading again, between the opening and the sign-off. */
-function quoteBeats(phrases: readonly string[]): Beat[] {
+function quoteBeats(phrases: readonly string[], said: number): Beat[] {
   const beats: Beat[] = [];
   for (let from = 1; from < phrases.length - 1; from++) for (const rows of [2, 1, 3]) {
     const to = from + rows;
     if (to >= phrases.length || LINKED.test(phrases[from]) || !CLAIM.test(phrases[from])) continue;
     if (!phrases.slice(from, to).some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) beats.push({ from, to, edge: "start" });
+  }
+  // The title made the statement. What follows from it is still to be read.
+  if (phrases.slice(0, said).some(phrase => CLAIM.test(phrase))) for (const rows of [2, 1, 3]) {
+    const next = phrases.slice(said, said + rows);
+    if (next.length === rows && !next.some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) {
+      beats.push({ from: said, to: said + rows, edge: "start", closes: true });
+    }
   }
   return beats;
 }
@@ -416,18 +440,32 @@ function quoteBeats(phrases: readonly string[]): Beat[] {
 /**
  * Phrases `from` up to `to`. `builds`: they only make sense shown together, from the first one.
  * `edge`: the side where no other phrase may join them, because it would change what they say.
+ * `closes`: the clip may end on them, even one with a presenter.
  */
-export type Beat = { from: number; to: number; builds?: boolean; edge?: "start" | "end" };
+export type Beat = { from: number; to: number; builds?: boolean; edge?: "start" | "end"; closes?: boolean };
 
 /**
  * The phrases a layout was made for, best first: an amount for a number card, two named sides
  * for a comparison, a statement for a quote, and for every other layout something the card can
  * really draw. Empty when the script has none, so whatever is on screen can stay.
+ * `said`: phrases the title already shows. A card that only repeats them comes last.
  */
 export function cardBeats(
   templateId: MotionTemplateId,
   phrases: readonly string[],
   draws: (text: string) => boolean,
+  said = 0,
+): Beat[] {
+  const beats = beatsOf(templateId, phrases, draws, said);
+  const news = (beat: Beat) => beat.builds ? beat.to > said : beat.from >= said;
+  return [...beats.filter(news), ...beats.filter(beat => !news(beat))];
+}
+
+function beatsOf(
+  templateId: MotionTemplateId,
+  phrases: readonly string[],
+  draws: (text: string) => boolean,
+  said: number,
 ): Beat[] {
   const { kind } = LAYOUTS[templateId];
   if (kind === "number") return amountBeats(phrases);
@@ -437,7 +475,7 @@ export function cardBeats(
     const changed = changedBeat(phrases);
     return judges || changed.length ? changed : comparedBeat(phrases);
   }
-  if (templateId === "paper.quote-stamp") return quoteBeats(phrases);
+  if (templateId === "paper.quote-stamp") return quoteBeats(phrases, said);
   return phrases.flatMap((phrase, i) => i > 0 && draws(phrase) ? [{ from: i, to: i + 1 }] : []);
 }
 

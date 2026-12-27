@@ -20,6 +20,7 @@ import {
   writePickedInsertsFromScript,
 } from "@/lib/style-motion-card";
 import { phraseClock, planInsertWindows, retimeMotionWindows, timeMotionWindows } from "@/lib/motion-insert-copy";
+import { planStudyCards } from "@/lib/study-cards";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -295,6 +296,7 @@ import { tightenPresenterVideoFile } from "@/lib/presenter-tighten.server";
 import { applyTtsPaceToGeneratedAudio } from "@/lib/tts-pace.server";
 import {
   resolveInitialHeadlineHookFromJobInput,
+  scriptHeadline,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { titleForPreview, titleTopOver } from "@/lib/title-placement";
@@ -1820,7 +1822,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             avatarSfxMode,
             avatarSfxCues,
           ),
-          ...motionCardsField(checkpoint.baseConfig, { presenter: input }),
+          ...motionCardsField(checkpoint.baseConfig, {
+            presenter: {
+              avatarMode: checkpoint.avatar.mode,
+              avatarIntroSecs: checkpoint.avatar.introSecs,
+              avatarTailSecs: checkpoint.avatar.tailSecs,
+            },
+          }),
         },
         parentJobId: jobId,
       });
@@ -2775,6 +2783,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         windows: upPlannedWindows,
         headlineEndMs: upHeadlineHookEndMs,
         headlineOnTop: (upHeadlineHook?.topPercent ?? 20) <= 45,
+        title: upHeadlineHook?.enabled ? upHeadlineHook.headline
+          : upHeadlineHookEndMs > 0 ? scriptHeadline(upFullText).headline : undefined,
         clipLook: upLook,
         keepFirstPiece: splitScreenNews && upPlannedWindows.length > 1,
       });
@@ -3957,6 +3967,21 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           audioEndMs: durMs,
         })
       : null;
+    const look = directionFor([input.title, input.script].join(" "), resolvedSubtitleDesign.fontFamily);
+    const scriptClock = phraseClock({
+      script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
+    });
+    const scriptTitle = scriptInitialHook?.enabled ? scriptInitialHook.headline
+      : scriptHeadlineHookEndMs > 0 ? scriptHeadline(input.script ?? "").headline : undefined;
+    const studyPlan = motionThemeId && automaticTimeline && !stylePlan.picked && !starterWindows && !cutsAreFixed
+      && look?.study && !look.narrative
+      ? planStudyCards({
+          study: look.study, clock: scriptClock, captions: timedCaptionInput, audioEndMs: durMs, title: scriptTitle,
+          presenter: input.avatarMode?.startsWith("bookend")
+            ? { mode: input.avatarMode, introSecs: input.avatarIntroSecs ?? 5, tailSecs: input.avatarTailSecs ?? 5 }
+            : null,
+        })
+      : null;
     const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
       && !narrativeAlignedWindows && Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0
       && !input.storyBgVideos?.length && input.brollSource !== "external"
@@ -3968,7 +3993,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           cadenceMultiplier: scriptCadenceMultiplier,
         })
       : null;
-    const rawBrollWindows = starterWindows ?? scriptedMotionWindows ?? (brollDisabled
+    const rawBrollWindows = starterWindows ?? studyPlan?.windows ?? scriptedMotionWindows ?? (brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -3993,18 +4018,16 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every ai_image style on Hero AI Image renders that way, and fetch-stock skips the
     // image for the card's window exactly as it does for an insert the customer picked.
     // Fail-open: an unreadable project means no card, never a failed render.
-    const look = directionFor([input.title, input.script].join(" "), resolvedSubtitleDesign.fontFamily);
     const styleMotionCard = planStyleCard({
       card: stylePlan.card,
-      comparison: motionThemeId ? stylePlan.comparison : null,
+      comparison: motionThemeId && !studyPlan?.presenter ? stylePlan.comparison : null,
       windows: rawBrollWindows,
       fixed: stylePlan.picked || cutsAreFixed,
-      clock: phraseClock({
-        script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
-      }),
+      clock: scriptClock,
       captions: timedCaptionInput,
       headlineEndMs: scriptHeadlineHookEndMs,
       headlineOnTop: (scriptInitialHook?.topPercent ?? 20) <= 45,
+      title: scriptTitle,
       clipLook: look,
       cut: (partCaptions, endMs, text) => motionThemeId
         ? buildScriptedMotionWindows({
@@ -4040,6 +4063,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           { minOpeningWindowMs: scriptHeadlineHookEndMs > 0 ? scriptHeadlineHookEndMs : 2_500 },
         )
       : rawBrollWindows;
+    const studyCopy = studyPlan && styleMotionCard.windows === rawBrollWindows ? studyPlan.copy : undefined;
     const brollUnits = brollWindows.length > 0 ? brollWindowCaptions(brollWindows) : captions;
 
     // 3. Keywords
@@ -4215,10 +4239,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       : cfgRes.config;
     const scriptConfiguredBgVideos = motionThemeId && scriptMotionBrandCi && Array.isArray((rawScriptConfig as { bgVideos?: unknown }).bgVideos)
       ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos).map((seg, idx, arr) => {
+          // The presenter is on screen here.
+          if (studyCopy?.[idx] === null) return seg;
           const winText = aligned.windows[idx]?.text ?? captions[idx]?.text ?? String(seg.keyword ?? "");
           const planned = planMotionSceneForWindow({
             themeId: motionThemeId,
             allowedTemplateIds: motionLayouts,
+            propsOverride: studyCopy?.[idx] ?? undefined,
             windowIndex: idx,
             totalWindows: arr.length,
             spokenText: winText,
@@ -4253,9 +4280,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
+    // It keeps it when the title leaves with the shot before.
+    const titleLeavesMs = studyCopy && scriptInitialHook
+      ? titleForPreview(scriptInitialHook, { bgVideos: scriptPlacedBgVideos }, resolvedSubtitleDesign.verticalPos).leaveAtMs
+      : undefined;
     const effectiveScriptConfiguredBgVideos =
       scriptPlacedBgVideos && titleTopOver(scriptInitialHook, scriptPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
-        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptHeadlineHookEndMs)
+        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, Math.min(scriptHeadlineHookEndMs, titleLeavesMs ?? Infinity))
         : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)
@@ -4320,11 +4351,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // malformed job rather than generating with avatarModel=undefined.
       if (!input.avatarId) throw new Error("avatar job missing avatarId");
       await step("avatar", 80);
-      const introSecs = input.avatarIntroSecs ?? 5;
-      const tailSecs = input.avatarTailSecs ?? 5;
+      // A look made of presenter, card, presenter spends the approved seconds on both ends.
+      const avatarMode = studyPlan?.presenter?.mode ?? input.avatarMode;
+      const introSecs = studyPlan?.presenter?.introSecs ?? input.avatarIntroSecs ?? 5;
+      const tailSecs = studyPlan?.presenter?.tailSecs ?? input.avatarTailSecs ?? 5;
       const preparedAudio = await prepareAvatarAudio(caller, {
         ttsAudioUrl: tts.voiceUrl,
-        avatarMode: input.avatarMode,
+        avatarMode,
         introSecs,
         tailSecs,
       });
@@ -4347,7 +4380,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         subtitleVerification,
         baseConfig,
         avatar: {
-          mode: input.avatarMode,
+          mode: avatarMode,
           id: input.avatarId,
           engine: input.avatarEngine ?? "avatar_iii",
           apiVersion: input.avatarEngine === "avatar_iv" || input.avatarEngine === "avatar_v" ? "v3" : "v2",

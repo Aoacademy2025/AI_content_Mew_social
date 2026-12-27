@@ -1,5 +1,8 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionTextBoundaries } from "../lib/motion-text";
+import { paintExpertSteps } from "./expert-steps";
+import { motionClock } from "./motion-reveal";
+import { paintShopScreen, shopScreen, type ShopScreen } from "./study-shop-screens";
 
 type Canvas = CanvasRenderingContext2D;
 type Ink = string | CanvasGradient;
@@ -64,7 +67,7 @@ function brushes(c: Canvas) {
   }
   return { linear, radial, fill, stroke, box, oval, glow, line, star };
 }
-type Brushes = ReturnType<typeof brushes>;
+export type Brushes = ReturnType<typeof brushes>;
 
 type Product = "book" | "template" | "course" | "bag";
 
@@ -266,10 +269,10 @@ function placeProfileLink(c: Canvas, b: Brushes, p: number, orange: string, labe
   c.restore();
 }
 
-function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checkout" | "profile", p: number, orange: string, ink: string, linkLabel = "Link") {
+function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checkout" | "profile", p: number, orange: string, ink: string, linkLabel = "Link", own?: { side: 1 | -1; paint: () => void }) {
   const { box, linear, radial, oval, stroke, line, glow } = b;
-  const solo = screen === "grid" || screen === "checkout" || screen === "profile";
-  const side = screen === "shop" || screen === "grid" ? 1 : -1;
+  const solo = !!own || screen === "grid" || screen === "checkout" || screen === "profile";
+  const side = own?.side ?? (screen === "shop" || screen === "grid" ? 1 : -1);
   const open = enter(p, screen === "shop" ? .04 : 0, .23);
   c.save();
   if (solo) {
@@ -288,7 +291,7 @@ function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checko
   box(-94, -184, 188, 372, 25, linear(0, -184, 0, 180, "#fffefc", "#f5eadc"));
   c.save();
   c.clip();
-  if (screen === "shop" || screen === "grid") {
+  if (!own && (screen === "shop" || screen === "grid")) {
     // Striped scalloped awning and a miniature shop window.
     if (screen === "shop") box(-83, -122, 166, 190, 13, linear(-68, -120, 54, 67, "#f6c88f", "#ffedcf", "#f0c28b"));
     glow(0, -79, 105, 37, "#68341f65");
@@ -297,7 +300,9 @@ function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checko
       box(i * 24 - 12, -140, 24.2, 50, 12, linear(0, -139, 0, -90, ...tint));
     }
   }
-  if (screen === "profile") {
+  if (own) {
+    own.paint();
+  } else if (screen === "profile") {
     profileScreen(c, b, orange);
   } else if (screen === "grid") {
     productGrid(c, b, p, orange);
@@ -356,7 +361,7 @@ function phone(c: Canvas, b: Brushes, screen: "link" | "shop" | "grid" | "checko
   c.fillStyle = linear(-98, -120, 94, 34, "#ffffff40", "#ffffff04", "#ffffff19");
   c.fillRect(-94, -184, 188, 372);
   c.restore();
-  if (screen === "profile") placeProfileLink(c, b, p, orange, linkLabel);
+  if (!own && screen === "profile") placeProfileLink(c, b, p, orange, linkLabel);
   c.restore();
 }
 
@@ -554,7 +559,78 @@ function shopScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string
   mascot(c, b, p, orange, 218, 1);
 }
 
-function expertScene(c: Canvas, b: Brushes, p: number, violet: string, blue: string) {
+const WHOLE_SCENE = /ขายไฟล์|ไฟล์ดิจิทัล|digital files?|เปิดจอง|จองบริการ|bookings?|เปิดร้าน|เริ่มขาย|launch (?:a |your )?shop|อีบุ๊?[กค]|e-?book|เทมเพล[ตท]|template|คอร์ส|หลักสูตร|course|ลูกค้า.*(?:เปิดดู|กดดู|กดเข้า|เข้ามา|เห็น)|ลิง[กค]์|link/iu;
+
+/** Lines that are said one after another: the phone shows what each one is about while it is heard. */
+function shopTurns(c: Canvas, b: Brushes, t: number, at: number[], total: number, orange: string, ink: string, items: string[]) {
+  const whole = items.join(" ");
+  const named = items.map((item) => shopScreen(item) ?? (WHOLE_SCENE.test(item) ? "scene" as const : undefined));
+  if (/(?:bio|ไบโอ|โปรไฟล์)/iu.test(whole) && /ลิงก์|ลิงค์|link/iu.test(whole) || !named.some((name) => name && name !== "scene")) {
+    shopScene(c, b, t / total, orange, ink, whole);
+    return;
+  }
+  // A line that names nothing keeps the picture that is up.
+  const shows = named.map((name, i) => name ?? named.slice(0, i).findLast(Boolean) ?? named.find(Boolean)!);
+  const scenes: { from: number; to: number }[] = [];
+  shows.forEach((show, i) => {
+    if (i && (show === "scene") === (shows[i - 1] === "scene")) scenes[scenes.length - 1].to = i + 1;
+    else scenes.push({ from: i, to: i + 1 });
+  });
+  const start = (i: number) => i ? at[i] : 0;
+  const drawScene = ({ from, to }: { from: number; to: number }) => {
+    const p = clamp((t - start(from)) / ((to < items.length ? at[to] : total) - start(from)));
+    if (shows[from] === "scene") return shopScene(c, b, p, orange, ink, items.slice(from, to).join(" "));
+    const pays = ["slip", "qr", "checkout"].includes(shows[from]);
+    const x = pays ? 405 : 135;
+    c.fillStyle = b.linear(0, 280, 0, 940, "#eedbc000", "#eedbc09a", "#e8d7c3", "#fcf3e800");
+    c.fillRect(0, 280, 540, 680);
+    b.glow(225, 510, 430, 370, "#fffdf3");
+    b.glow(540 - x, 818, 207, 28, "#67321177");
+    b.glow(x, 848, 164, 26, "#633a2270");
+    const screen = (i: number) => {
+      const show = shows[i] as ShopScreen;
+      const next = shows.findIndex((other, j) => j > i && other !== show);
+      const local = t - start(i), length = (next > 0 ? at[next] : total) - start(i);
+      if (show === "grid") productGrid(c, b, clamp(local / length), orange);
+      else if (show === "checkout") checkout(c, b, clamp(local / length), orange);
+      else paintShopScreen(c, b, show, local, orange, items[i], (kind, px, py, scale, tilt = 0) => {
+        c.save();
+        c.translate(px, py);
+        c.rotate(tilt);
+        c.scale(scale, scale);
+        product(c, b, kind, orange);
+        c.restore();
+      });
+    };
+    phone(c, b, "link", clamp((t - start(from)) * .46), orange, ink, undefined, {
+      side: pays ? -1 : 1,
+      paint: () => {
+        let current = from;
+        for (let i = from + 1; i < to; i++) if (t >= at[i] && shows[i] !== shows[current]) current = i;
+        const before = shows.slice(from, current).findLastIndex((show) => show !== shows[current]);
+        let first = from + before;
+        while (first > from && shows[first - 1] === shows[first]) first--;
+        const slide = before < 0 ? 1 : enter(t, at[current], .4);
+        for (const [i, dx] of slide < 1 ? [[first, -188 * slide], [current, 188 * (1 - slide)]] : [[current, 0]]) {
+          c.save();
+          c.translate(dx, 0);
+          screen(i);
+          c.restore();
+        }
+      },
+    });
+    mascot(c, b, p, orange, x, pays ? -.72 : .72);
+  };
+  const current = scenes.findLast(({ from }) => t >= start(from)) ?? scenes[0];
+  const change = current.from ? clamp((t - at[current.from]) / .18) : 1;
+  if (change < 1) drawScene(scenes[scenes.indexOf(current) - 1]);
+  c.save();
+  c.globalAlpha *= change;
+  drawScene(current);
+  c.restore();
+}
+
+function expertScene(c: Canvas, b: Brushes, p: number, violet: string, blue: string, config?: MotionTemplateConfig, titleAbove = false, durationMs?: number) {
   const { linear, radial, box, oval, stroke, line, glow, star, fill } = b;
   const phase = turn * p;
   const open = enter(p, 0, .24);
@@ -591,6 +667,10 @@ function expertScene(c: Canvas, b: Brushes, p: number, violet: string, blue: str
     c.globalAlpha = active;
     glow(x + w / 2, y + h * .55, w * .67, h * .77, blue + "63");
     c.restore();
+  }
+  if (config?.props?.listStyle && config.props.items?.length) {
+    paintExpertSteps(c, b, glass, config, p, { violet, blue, titleAbove, durationMs });
+    return;
   }
 
   c.save();
@@ -679,19 +759,21 @@ function expertScene(c: Canvas, b: Brushes, p: number, violet: string, blue: str
   }
 }
 
-function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boolean, p: number) {
+function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boolean, p: number, durationMs?: number) {
   const props = config.props ?? config;
-  const title = props.title || props.headerText || props.subtitle || props.items?.[0];
+  const spoken = props.listStyle ? shop ? [props.title, ...props.items ?? []].filter((line): line is string => !!line) : [] : null;
+  const title = spoken ? props.title || spoken[0] : props.title || props.headerText || props.subtitle || props.items?.[0];
   if (!title) return;
   // A short, complete question can be split between the title and subtitle slots.
-  const full = props.subtitle?.trim();
+  const full = spoken ? undefined : props.subtitle?.trim();
   const text = (full && full.startsWith(title) && full.length <= 80 ? full : title).trim();
   const family = config.brandCi?.fontFamily || "Kanit";
   const font = (size: number) => `800 ${size}px "${family}", "Kanit", "Noto Sans Thai", sans-serif`;
   c.font = font(48);
   const width = (s: string) => c.measureText(s).width;
-  let lines = [text];
-  if (width(text) > 442) {
+  const split = (text: string) => {
+    let lines = [text];
+    if (width(text) <= 442) return lines;
     let best = Infinity;
     for (const i of motionTextBoundaries(text)) {
       const a = text.slice(0, i).trim(), z = text.slice(i).trim();
@@ -704,7 +786,29 @@ function headline(c: Canvas, b: Brushes, config: MotionTemplateConfig, shop: boo
         best = score;
       }
     }
+    return lines;
+  };
+  if (spoken && spoken.length > 1) {
+    const clock = motionClock(config, spoken.length, durationMs);
+    const rows = spoken.flatMap((line, i) => split(line).map((words) => ({ words, i })));
+    const step = rows.length === 2 ? 71 : Math.min(56, 170 / (rows.length - 1));
+    c.textAlign = "center";
+    c.textBaseline = "alphabetic";
+    rows.forEach(({ words, i }, row) => {
+      const last = i === spoken.length - 1;
+      const largest = rows.length === 2 ? last ? 60 : 48 : Math.min(last ? 48 : 42, step * .84);
+      c.font = font(48);
+      c.font = font(Math.min(largest, 48 * 462 / width(words)));
+      c.fillStyle = last ? "#c54508" : "#351d12";
+      const shown = i ? enter(p * clock.total, clock.at[i], .3) : 1;
+      c.save();
+      c.globalAlpha *= shown;
+      c.fillText(words, 270, 224 - step * (rows.length - 1 - row) + 14 * (1 - shown), 462);
+      c.restore();
+    });
+    return;
   }
+  const lines = split(text);
   const sizes = lines.map((s, i) => Math.min(i ? 60 : 48, 48 * 462 / width(s)));
   c.textAlign = "center";
   c.textBaseline = "alphabetic";
@@ -724,6 +828,7 @@ export function paintStudyBento(
   config: MotionTemplateConfig,
   p: number,
   suppress: boolean,
+  durationMs?: number,
 ): void {
   const brand = config.brandCi;
   const shop = brand?.study === "shop";
@@ -741,10 +846,15 @@ export function paintStudyBento(
   if (shop) {
     const props = config.props ?? config;
     const copy = props.subtitle || props.title || props.items?.join(" ") || props.headerText || "";
-    shopScene(ctx, b, p, palette?.primaryColor ?? "#f97316", palette?.accentColor ?? "#1f2937", copy);
+    const orange = palette?.primaryColor ?? "#f97316", ink = palette?.accentColor ?? "#1f2937";
+    if (props.listStyle && props.items?.length) {
+      const extra = props.title ? 1 : 0;
+      const clock = motionClock(config, props.items.length + extra, durationMs);
+      shopTurns(ctx, b, p * clock.total, clock.at.slice(extra), clock.total, orange, ink, props.items);
+    } else shopScene(ctx, b, p, orange, ink, copy);
   } else {
-    expertScene(ctx, b, p, palette?.primaryColor ?? "#8b5cf6", palette?.accentColor ?? "#38bdf8");
+    expertScene(ctx, b, p, palette?.primaryColor ?? "#8b5cf6", palette?.accentColor ?? "#38bdf8", config, suppress, durationMs);
   }
-  if (!suppress) headline(ctx, b, config, shop, p);
+  if (!suppress) headline(ctx, b, config, shop, p, durationMs);
   ctx.restore();
 }
