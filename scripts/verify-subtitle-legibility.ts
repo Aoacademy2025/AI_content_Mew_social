@@ -66,6 +66,11 @@ for (const textEffect of effects) {
   }
 }
 
+// A soft fade is still soft, and its words can be read by the third frame.
+const fadeAt = (localFrame: number) => getSubtitleMotion({ textEffect: "fade", localFrame, captionDurFrames: 60, fps: 30 }).opacity;
+assert.ok(fadeAt(0) < 0.45 && fadeAt(1) < 0.75 && fadeAt(2) >= 0.8 && fadeAt(5) > 0.99);
+assert.deepEqual([57, 58, 59].map(fadeAt), [0.75, 0.5, 0.25], "the way out is unchanged");
+
 function markup(preset: SubtitleStylePreset, textEffect: SubtitleTextEffect = "pop", frame = 0, size = 80) {
   return renderToStaticMarkup(renderSubtitle(text, "#FFFFFF", size, false, preset, "Kanit", 900, frame, 60,
     textEffect, "#FFE500", { lineBudgetSize: 80 }));

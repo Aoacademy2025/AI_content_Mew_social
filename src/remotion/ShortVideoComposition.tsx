@@ -795,7 +795,8 @@ export function AnimatedSubtitle({
 }
 
 // ─── Fade to black at end ─────────────────────────────────────────────────────
-const FADE_OUT_FRAMES = 12; // 0.4s at 30fps
+// Short, so the picture is still clear under the last word. Same value as in fast-broll-compositor.ts.
+const FADE_OUT_FRAMES = 8;
 
 function EndFade({ totalFrames }: { totalFrames: number }) {
   const frame = useCurrentFrame();

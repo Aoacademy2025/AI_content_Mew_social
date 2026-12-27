@@ -30,7 +30,7 @@ import type { ShortVideoConfig } from "@/remotion/types";
 const SAMPLE_RATE = 48_000;
 const CHANNELS = 2;
 const CROSSFADE_FRAMES = 8;
-const FADE_OUT_FRAMES = 12;
+const FADE_OUT_FRAMES = 8;
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const DEFAULT_CACHE_DIR = "/tmp/heroai-broll-seg-cache";
 const MAX_CACHE_BYTES = Math.round(1.5 * 1024 * 1024 * 1024); // 1.5 GB
@@ -2396,7 +2396,7 @@ export async function renderFastBrollComposition(opts: {
       // HERO-209: Keyframe-aligned seam-only crossfade stitch.
       // Stage 1 forced IDR keyframes at `n = CROSSFADE_FRAMES` and `n = N - CROSSFADE_FRAMES`.
       // Stream-copy untouched interior frames (`-c:v copy -f h264`, bit-exact, zero second-gen
-      // loss), xfade-encode only the 8-frame seams (+ optional 12-frame tail fade on the final
+      // loss), xfade-encode only the 8-frame seams (+ optional tail fade on the final
       // window), byte-concat Annex-B streams, and remux once at exact CFR 30000 timescale.
       const ticksPerFrame = VIDEO_TRACK_TIMESCALE / fps;
       const stitchEncodeConfig = resolveFastBrollEncodeConfig(env);

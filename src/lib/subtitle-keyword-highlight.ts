@@ -16,6 +16,7 @@ import { isSpelledInitials } from "./tts-timing";
  * 3. The thing the card names (`กุญแจ`, `สถานีรถไฟ`), when other words are left to contrast.
  *    A vague thing (`มุม`, `เวลา`) needs the rest of its name first.
  * Anything else stays plain. A connector is never lit, and no word is chosen for its length.
+ * A word that names a colour (`สีเขียว`) is lit in that colour or not at all (`tintNamedColors`).
  */
 
 export type HighlightableToken = {
@@ -277,6 +278,20 @@ const OBJECT_WORDS = new Set((
 const OBJECT_MODIFIERS = new Set((
   "เก่า ใหม่ ใหญ่ เล็ก ร้อน เย็น หิน ไม้ เหล็ก ทองคำ โบราณ ลับ แดง ดำ ขาว เขียว สีแดง สีดำ สีขาว กว้าง แคบ สด ดริป ดิจิทัล ออนไลน์ ริมน้ำ ริมทะเล ริมทาง ข้างทาง ข้างบ้าน ด้านหน้า ด้านหลัง ด้านใน ด้านนอก ลึก ร่มไม้ ใต้ดิน กลางคืน ทำงาน มือใหม่ เปิดใหม่"
 ).split(" "));
+
+// The colours a card can name, each with the tone that shows it on a dark card.
+// An empty tone is a colour that text on a dark card cannot show.
+const COLOR_TONES = new Map(Object.entries({
+  แดง: "#FF5C5C", ส้ม: "#FB923C", เหลือง: "#FACC15", เขียว: "#4ADE80", ฟ้า: "#7DD3FC", น้ำเงิน: "#60A5FA", คราม: "#818CF8",
+  ม่วง: "#C084FC", ชมพู: "#F9A8D4", ทอง: "#EAB308", ทองคำ: "#EAB308", น้ำตาล: "", เทา: "", ดำ: "", ขาว: "", เงิน: "", ครีม: "",
+}));
+const FULL_COLORS = new Set([...COLOR_TONES.keys()].map((name) => `สี${name}`));
+for (const name of FULL_COLORS) OBJECT_WORDS.add(name);
+// These are colours without สี in front too. The others also name a thing (ส้ม ฟ้า น้ำตาล ทอง เงิน ครีม).
+const BARE_COLORS = new Set("แดง เขียว เหลือง น้ำเงิน ม่วง ชมพู ดำ ขาว เทา".split(" "));
+// Before these the word is no colour: เขียว|หวาน, แดง|เดือด, ดำ|น้ำ.
+const NOT_A_COLOR_BEFORE = new Set("หวาน เดือด น้ำ นา".split(" "));
+
 /** True for a thing and the word that ends its name: ชา + ร้อน, สถานี + รถไฟ. */
 export function isThingWithModifier(thing: string, next: string): boolean {
   return OBJECT_WORDS.has(thing) && (OBJECT_MODIFIERS.has(next) || OBJECT_WORDS.has(thing + next));
@@ -534,6 +549,42 @@ export function expandUnitCompanionIndices(
     }
   }
   return expanded;
+}
+
+/**
+ * The tint of each lit word (counted like `tokenIdx`); undefined is the accent. A run that names a
+ * colour takes that colour: `show` gets its tone and answers with the tint to draw, or null when this
+ * card cannot show it. Then the colour's name stays plain and only the thing before it is lit.
+ */
+export function tintNamedColors(
+  parts: readonly HighlightableToken[],
+  lit: ReadonlySet<number>,
+  show: (tone: string) => string | undefined | null,
+): Map<number, string | undefined> {
+  const words = wordsOf(parts);
+  const tints = new Map<number, string | undefined>();
+  for (let first = 0; first < words.length; first++) {
+    if (!lit.has(first)) continue;
+    let last = first;
+    while (lit.has(last + 1) && touches(words[last], words[last + 1])) last++;
+    let from = -1, tone = "";
+    for (let at = first; at <= last; at++) {
+      const full = runLength(words, at, FULL_COLORS);
+      const length = full || (at > first ? runLength(words, at, BARE_COLORS) : 0);
+      const end = at + length - 1, next = words[end + 1];
+      if (!length || end > last || (!full && touches(words[end], next) && NOT_A_COLOR_BEFORE.has(next!.clean))) continue;
+      const name = words.slice(at, end + 1).map((word) => word.clean).join("");
+      const own = COLOR_TONES.get(full ? name.slice("สี".length) : name) ?? "";
+      tone = from < 0 || tone === own ? own : "";
+      // A vague thing says nothing without its colour (แสง|สีทอง).
+      if (from < 0) from = at === first + 1 && VAGUE_WORDS.has(words[first]!.clean) ? first : at;
+      at = end;
+    }
+    const tint = from < 0 ? undefined : tone ? show(tone) : null;
+    for (let i = first; i <= last && (tint !== null || i < from); i++) tints.set(i, tint ?? undefined);
+    first = last;
+  }
+  return tints;
 }
 
 /**
