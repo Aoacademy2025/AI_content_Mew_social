@@ -673,17 +673,17 @@ function waves(s: Stage, y: number, h: number, q: number) {
   c.restore();
 }
 
-const numberLands = (s: Stage, spoken: number) => Math.min(s.settle, Math.max(1, Math.min(spoken + 0.3, s.total - 1.2)));
-function numberProgress(s: Stage, spoken: number, start = 0.2) {
-  // The counter lands on the exact value while it is being said.
-  const end = numberLands(s, spoken);
+/** The counter is on the exact value when that is said: from then on no caption has to say it. One said at once counts in quickly. */
+const numberLands = (s: Stage, spoken: number) => Math.min(s.settle, Math.max(0.3, Math.min(spoken, s.total - 1.2)));
+function numberProgress(s: Stage, spoken: number, from = 0.2) {
+  const end = numberLands(s, spoken), start = Math.min(from, end - 0.4);
   const x = end > start ? clamp((s.t - start) / (end - start)) : 1;
   return 1 - (1 - x) ** 1.5;
 }
 
 /** Finished books and the open one on top. A book counts once it lies in the pile; `next` is the way of the one coming in. */
 function bookPile(s: Stage, spoken: number, whole: number) {
-  const start = 0.15, end = start + (numberLands(s, spoken) - start) * 0.75;
+  const lands = numberLands(s, spoken), start = Math.min(0.15, lands - 0.3), end = start + (lands - start) * 0.75;
   const done = (whole - 1) * (1 - (1 - clamp((s.t - start) / (end - start))) ** 1.25), under = Math.min(whole - 1, Math.floor(done + 0.6));
   // With all of them read, one more page turns before the picture rests.
   const last = end + 0.25, stop = Math.min(last + 1.1, s.total - HOLD);
@@ -1233,8 +1233,8 @@ function savingScene(s: Stage, scene: SavingScene) {
   const done = runs ? savingDoneLine(scene) : -1;
   // The sum is final, and its name is written, before the picture rests.
   const rest = s.settle - 0.3;
-  const land = Math.min(rest, Math.max(spoken + (done >= 0 && s.held ? 0.3 : 0.6), done >= 0 ? Math.min(said[done] + 0.4, end + 0.35) : end + 0.35));
-  const paid = done >= 0 ? Math.min(rest, Math.max(land, end + 0.1)) : land;
+  const land = Math.min(rest, Math.max(spoken + (done >= 0 && s.held ? 0.3 : 0.6), done >= 0 ? Math.min(said[done], end) : end));
+  const paid = done >= 0 ? Math.min(rest, Math.max(land, end)) : land;
   lines.slice(from, -1).forEach((line, i) => {
     const lead = isAmount(line), size = lead ? (low ? 38 : 50) : low ? 31 : 40, weight = lead ? 700 : 600;
     // A long line takes a second row before it turns too small to read.

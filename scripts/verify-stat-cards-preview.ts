@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
+import { overlayCaptionTop, previewCaptions } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
 import { countDigits, numberParts, readNumberScene, savingDoneLine } from "../src/lib/motion-number-scene";
@@ -311,6 +311,27 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       for (let t = said + 0.75; t <= total; t += 0.4) assert.ok(shows(t, text), `${id}: ${text} is on screen at ${t.toFixed(1)}`);
     }
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still`);
+  }
+
+  // The amount is final the moment it is said, so no caption has to say it below. Said at once, it counts in half a second.
+  for (const [title, badgeText, spoken, value, total] of [
+    ["โครงการนี้ เสร็จไปแล้ว", "60%", 3333, "60%", 5], ["ปีนี้วิ่งไปแล้ว", "420 กิโลเมตร", 1500, "420", 5], ["แบตเหลือ", "12%", 600, "12%", 4], [undefined, "35%", 0, "35%", 4],
+  ] as [string | undefined, string, number, string, number][]) for (const id of ["bento.glass-metrics", "hyperframe.kinetic-stat", "cue.chart-vs-reality"] as const) {
+    const props = { ...(title ? { title } : {}), badgeText, items: ["ของทั้งหมด"], revealAtMs: [...(title ? [0] : []), spoken, spoken + 900] };
+    for (const after of [0.05, 0.2]) {
+      const row = draw(id, props, Math.max(0.35, spoken / 1000 + after), total).map(({ text }) => text).join("");
+      assert.ok(row.includes(value), `${id}: ${badgeText} is final when it is said (${row})`);
+    }
+  }
+  // The voice says "60" where the card says "60%". Card and caption still take the word's own time.
+  for (const [title, badgeText, number] of [["โครงการนี้ เสร็จไปแล้ว", "60%", "60"], ["ค่าส่งวันนี้ เหลือ", "฿40", "40"], ["แบตเตอรี่ตอนนี้ เหลือ", "12.5%", "12.5"], ["เดือนนี้ อ่านจบ", "8 เล่ม", "8"]] as const) {
+    const [first, second] = title.split(" "), at = (word: string, startMs: number, endMs: number) => ({ word, startMs, endMs });
+    const words = [at(first, 0, 1_100), at(second, 1_500, 3_300), at(number, 3_300, 3_900), ...(badgeText.endsWith("เล่ม") ? [at("เล่ม", 3_900, 4_300)] : [])];
+    const captions = [{ text: first, startMs: 0, endMs: 1_400 }, { text: `${second} ${badgeText}`, startMs: 1_500, endMs: 5_000 }];
+    const card = timeMotionCard({ templateId: "bento.glass-metrics", props: { copySource: "script", title, badgeText } }, { startMs: 0, endMs: 5_000 }, words, captions)!;
+    assert.deepEqual(card.props!.revealAtMs, [0, 3_300], `${badgeText} has the time of its word`);
+    const motionCards = [{ startMs: 0, endMs: 5_000, texts: motionVisibleCopy(card as Parameters<typeof motionVisibleCopy>[0], 5_000) }];
+    assert.deepEqual(previewCaptions(captions, { fps: 30, topPercent: 78, look: 2, words, motionCards }).map(caption => caption.dur), [0, 0], `${badgeText} is not said twice`);
   }
 
   // However short the card is, its last six frames show the finished amount.
