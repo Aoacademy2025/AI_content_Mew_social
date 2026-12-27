@@ -21,6 +21,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   resolveInitialPostPhaseHeadlineHook,
   scriptHeadline,
+  timeOfStyle,
   visibleCaptionRangeAfterHeadline,
   titleInLook,
 } from "@/lib/headline-hook";
@@ -473,10 +474,56 @@ for (const [name, reason, otherName, otherReason, question] of [
   ["แก้ว 1", "ลิตร เหมาะกับบ้าน", "แก้ว 2", "ลิตร เหมาะกับออฟฟิศ", null],
   ["ขาตั้งกล้องแบบพับเก็บใส่กระเป๋าได้", "เหมาะกับเดินทาง", "แบบปรับสูง", "เหมาะกับโต๊ะ", null],
   ["แบบพับ", "", "แบบปรับสูง", "เหมาะกับโต๊ะ", null],
+  ["เสื้อสีดำ", "ซ่อนรอยเปื้อนดีกว่า", "สีขาว", "เย็นกว่า", "เสื้อสีดำ หรือสีขาว?"],
+  ["ห้องแอร์", "คืนละ 700 บาท", "ห้องพัดลม", "คืนละ 400 บาท", "ห้องแอร์ หรือห้องพัดลม?"],
+  ["เครื่องบดมือ", "เหมาะกับคนชงแก้วเดียว", "เครื่องบดไฟฟ้า", "เหมาะกับคนชงหลายแก้ว", "เครื่องบดมือ หรือเครื่องบดไฟฟ้า?"],
+  ["แบบแรก", "เหมาะกับมือใหม่", "แบบที่สอง", "เหมาะกับมือโปร", "แบบแรก หรือแบบที่สอง?"],
+  ["iPad", "จอสวยกว่า", "Galaxy Tab", "ราคาดีกว่า", "iPad หรือ Galaxy Tab?"],
+  // Not two of the same kind, or not something people pick.
+  ["ขนาดคุณยาย", "ใช้เวลา 5 นาที", "ขนาดหลาน", "ใช้เวลา 3 นาที", null],
+  ["เครื่องเขียน", "ลด 20%", "เครื่องครัว", "ลด 40%", null],
+  ["ห้องครัว", "เหมาะกับไฟขาว", "ห้องนอน", "เหมาะกับไฟส้ม", null],
+  ["สีข้าว", "3 ชั่วโมง", "สีซอ", "2 ชั่วโมง", null],
+  ["ร้านอาหาร", "ลด 10%", "ร้านตัดผม", "ลด 30%", null],
+  ["ค่าไฟ", "แพงกว่า", "ค่าน้ำ", "ถูกกว่า", null],
+  ["วัยรุ่นไทย", "นอน 6 ชั่วโมง", "วัยรุ่นญี่ปุ่น", "นอน 7 ชั่วโมง", null],
+  ["แบบฝึกหัด", "10 ข้อ", "แบบทดสอบ", "20 ข้อ", null],
+  ["ลูกค้าแบบต่อราคา", "ซื้อ 1 ชิ้น", "ลูกค้าแบบเงียบๆ", "ซื้อ 5 ชิ้น", null],
+  ["ผิวแห้ง", "เหมาะกับครีม", "ผิวมัน", "เหมาะกับเจล", null],
+  ["สูตรแรกพัง", "3 รอบ", "สูตรสองสำเร็จ", "1 รอบ", null],
+  ["รุ่นแรก", "ขายได้ 10 ชิ้น", "รุ่นสอง", "ขายได้ 200 ชิ้น", null],
+  ["แบบที่ผมใช้", "5 นาที", "แบบที่แฟนใช้", "20 นาที", null],
+  ["แบบเล็กและแบบกลาง", "99 บาท", "แบบใหญ่", "199 บาท", null],
+  ["ไม้แขวน", "เหมาะกับเสื้อเชิ้ต", "กล่องพลาสติก", "เหมาะกับถุงเท้า", null],
 ] as const) {
   const asked = pairQuestion({ name, reason, text: `${name} ${reason}` }, { name: otherName, reason: otherReason, text: `ส่วน${otherName} ${otherReason}` });
   assert.equal(asked?.text ?? null, question, `${name} / ${otherName}`);
   if (asked) assert.ok(asked.text.startsWith(`${asked.lead} หรือ`), "each side has its own line");
+}
+
+// A time somebody set stays, also when it is the standard one. Only the standard time that nobody set follows the voice.
+{
+  const said = [{ text: "ก่อนนอนคืนนี้", startMs: 0, endMs: 2_600 }, { text: "ปิดปลั๊กให้ครบ", startMs: 2_600, endMs: 5_400 }, { text: "แล้วค่อยนอน", startMs: 5_400, endMs: 7_000 }];
+  const leaves = (hook: ReturnType<typeof normalizeHeadlineHook>) => headlineHookEndMs(
+    titleForPreview(normalizeHeadlineHook(JSON.parse(JSON.stringify(hook)), 60_000)!, { bgVideos: [{ start: 0, end: 7 }, { start: 7, end: 14 }] }, 78, said), 60_000,
+  );
+  const script = "ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ แล้วค่อยนอน";
+  const standard = { ...createDefaultHeadlineHook(script, 60_000), durationMs: 3_000 };
+  const patch = (hook: typeof standard, change: object) => applyHeadlineHookPatchWithFallback(hook, change, script, 60_000)!;
+  assert.equal(leaves(standard), 5_400, "with its last word");
+  const chosen = patch(standard, { durationMs: 3_000, timeChosen: true });
+  assert.equal(leaves(chosen), 3_000, "exactly as long as asked");
+  assert.equal(leaves(patch(chosen, { preset: "news", fontSize: 90 })), 3_000, "another style keeps the time");
+  assert.equal(leaves(patch(patch(standard, { durationMs: 5_000 }), { durationMs: 3_000 })), 3_000, "back to the standard time by hand");
+  assert.equal(leaves(patch(standard, { preset: "news" })), 5_400, "nobody set a time");
+  assert.equal(leaves(patch(chosen, { durationMs: 3_000, timeChosen: undefined })), 5_400, "undo takes both back");
+
+  const job = (more: object) => resolveInitialHeadlineHookFromJobInput({ headlineHook: standard.headline, look: 2, ...more }, 60_000, 78, script)!;
+  assert.deepEqual([job({}).timeChosen, job({ headlineHookDurationMs: 3_000 }).timeChosen], [undefined, true], "asked for in the chat");
+  for (const [style, current, kept] of [
+    [{ durationMs: 3_000 }, undefined, undefined], [{ durationMs: 3_000 }, standard, undefined], [{ durationMs: 3_000 }, chosen, true],
+    [{ durationMs: 3_000 }, { ...chosen, durationMs: 6_000 }, undefined], [{ durationMs: 3_000, timeChosen: true }, standard, true],
+  ] as const) assert.deepEqual(timeOfStyle(style, current), { durationMs: 3_000, timeChosen: kept }, "a style hands on its time and who set it");
 }
 
 // Words someone wrote are remembered as theirs, until the title is cleared and written again.

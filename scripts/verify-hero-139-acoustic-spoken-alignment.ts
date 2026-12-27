@@ -8,6 +8,7 @@ import {
   ACOUSTIC_SPOKEN_NORMALIZER_VERSION,
   THAI_CTC_VOCAB_CHARS,
   buildSpokenSpansForAcousticAlignment,
+  spokenSpansForDesign,
 } from "../src/lib/acoustic-spoken-tokens";
 import {
   ACOUSTIC_CLOCK_VERSION,
@@ -25,7 +26,19 @@ import {
   acousticCacheKey,
   runRunpodSubtitleAlign,
 } from "../src/lib/runpod-subtitle-align";
+import { withLookText } from "../src/lib/look";
 import { tokenizeWords } from "../src/lib/tts-timing";
+
+{
+  // The clock divides the words as the captions of the job do, or the two would not fit together.
+  const text = "แบตอึด 2 วันเต็ม";
+  const words = (design?: { look?: 2 }) => spokenSpansForDesign(text, design).map((span) => text.slice(span.startChar, span.endChar));
+  for (const design of [{}, { look: 2 }] as const) {
+    assert.deepEqual(words(design), withLookText(design.look, () => tokenizeWords(text)).map(({ word }) => word), "one way to divide them");
+  }
+  assert.notDeepEqual(words({}), words({ look: 2 }), "a job from before looks were numbered keeps its own way");
+  assert.deepEqual(spokenSpansForDesign(text), buildSpokenSpansForAcousticAlignment(text));
+}
 
 function makeAlignedCharactersFromSpans(
   spans: Array<{ startChar: number; endChar: number; spokenThai: string }>,

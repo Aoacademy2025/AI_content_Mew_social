@@ -52,7 +52,7 @@ import { classifyEntitlement } from "@/lib/entitlements";
 import { requiresFirstClipScript } from "@/lib/first-clip-path";
 import { FIRST_CLIP_AUTOMATIC_BRAND, resolveFirstClipPath } from "@/lib/first-clip-path.server";
 import { GEMINI_VOICES, resolveGeminiVoiceId } from "@/lib/gemini-voices";
-import { autoHeadlineHookDurationMs, normalizeHeadlineHook, scriptHeadline } from "@/lib/headline-hook";
+import { autoHeadlineHookDurationMs, normalizeHeadlineHook, scriptHeadline, unplacedTitle } from "@/lib/headline-hook";
 import { CURRENT_LOOK } from "@/lib/look";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
 import { heroScriptGenerationLimit, SCRIPT_WINDOW_DAYS } from "@/lib/hero-script.server";
@@ -758,8 +758,13 @@ function lastHeadline(source: Draft, draft: Draft) {
   if (!old && !title.headline) return null;
   const enabled = old?.enabled !== false;
   const verticalPos = asObject(draft.brandSubtitleDefault)?.verticalPos;
+  // These belong to the words and the pictures of the last clip, not to how its headline looks.
+  const itsOwn = { typed: undefined, paperInk: undefined, shade: undefined, leaveAtMs: undefined };
   return normalizeHeadlineHook(
-    { ...(old ?? { look: CURRENT_LOOK }), enabled, ...title, subheadline: "", headlineFromScript: enabled && !title.headline ? true : undefined },
+    {
+      ...(old ? unplacedTitle(old) : { look: CURRENT_LOOK }), ...itsOwn, enabled, ...title,
+      subheadline: "", headlineFromScript: enabled && !title.headline ? true : undefined,
+    },
     60_000,
     typeof verticalPos === "number" ? verticalPos : undefined,
   );

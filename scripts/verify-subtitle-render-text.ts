@@ -183,6 +183,7 @@ for (const [text, expected] of [
   ["ทำไมคนถึงไม่ค่อยออมเงิน", "ทำไม|คน|ถึงไม่ค่อยออม|เงิน"],
   ["เดินไปสถานีรถไฟกันเถอะ", "เดินไป|สถานีรถไฟกัน|เถอะ"],
   ["แบตหมดเร็วทำยังไงดี", "แบต|หมด|เร็ว|ทำ|ยังไง|ดี"],
+  ["แบตเตอรี่หมดเร็ว", "แบตเตอรี่|หมด|เร็ว"],
 ] as const) assert(stops(text) === expected, `spoken words of ${text}: ${expected}`);
 
 // The box and the plate leave room for stacked marks in every caption font.

@@ -15,6 +15,7 @@ const same = (one: unknown, two: unknown) => one === two || JSON.stringify(one) 
 const TITLE_GROUPS: ReadonlyArray<ReadonlyArray<keyof HeadlineHookConfig>> = [
   ["topPercent", "anchor", "offsetPercent", "placedTop"],
   ["enabled", "headline", "leadText", "typed", "headlineFromScript"],
+  ["durationMs", "timeChosen"],
 ];
 
 function swapped<T extends object>(current: T, from: T, to: T, groups: ReadonlyArray<ReadonlyArray<keyof T>> = []): T {

@@ -117,6 +117,7 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(titled(...shop, [cardAt(0, 9)]).leaveAtMs, 3830, "over one long card it still goes with the voice");
   assert.equal(titled(...shop, [footage, footageFrom(3.6)]).leaveAtMs, 3600, "a cut on its last word takes it along");
   assert.equal(titled(...shop, undefined, { durationMs: 5000 }).leaveAtMs, undefined, "a chosen duration wins");
+  assert.equal(titled(...shop, undefined, { timeChosen: true }).leaveAtMs, undefined, "also when it is the standard one");
   assert.equal(titled("คำที่พิมพ์เอง", "", two).leaveAtMs, undefined, "words nobody says keep the standard beat");
   assert.deepEqual(titleForPreview(saved, { bgVideos: [footage] }, 78, two), saved, "and so does a title saved before");
   // It must be the whole title that is said. One that only starts like the script is someone's own line.
