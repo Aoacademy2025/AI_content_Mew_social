@@ -21,6 +21,7 @@ import {
   formatStatCardToggleStatus,
   planEditorStatCards,
   planStatCardsForCaptions,
+  type StatCardItem,
 } from "../src/lib/stat-cards";
 import {
   headlineHookEndFrame,
@@ -257,19 +258,22 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   }
 
   // Under the clip's headline a number card with a drawing shows only that; the words come in once the headline has gone.
-  const headed: [MotionTemplateId, MotionSceneProps, number, number, string[]][] = [
-    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 1500, 4000, 6000] }, 8, 3, ["สมมติว่าเรา", "ออมวันละ 20 บาท", "ครบสิบวัน", "ก็มีเงิน", "200 บาท"]],
+  const headed: [MotionTemplateId, MotionSceneProps, number, number, string[], string[]?][] = [
+    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 1500, 4000, 6000] }, 8, 3, ["ครบสิบวัน", "ก็มีเงิน", "200 บาท"], ["สมมติว่าเรา", "20 บาท ครบ"]],
+    // Every line above the total was said under the headline: the last one still explains it.
+    ["hyperframe.kinetic-stat", { title: "ออมวันละ", badgeText: "50 บาท", items: ["ครบหกวัน", "ก็มีเงิน 300 บาท"], revealAtMs: [0, 900, 2000, 4500] }, 7, 3, ["ครบหกวัน", "ก็มีเงิน", "300 บาท"], ["ออมวันละ"]],
     ["cue.before-after-split", { leftText: "ขาตั้งแบบพับ พกง่าย", rightText: "แบบปรับสูง วางบนโต๊ะ", revealAtMs: [0, 4000] }, 7, 3, ["ขาตั้งแบบพับ", "พกง่าย", "แบบปรับสูง", "วางบนโต๊ะ"]],
     ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 1800] }, 6, 3, ["โครงการนี้", "60%"]],
     ["hyperframe.kinetic-stat", { title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม", revealAtMs: [0, 1500] }, 6, 3, ["เดือนนี้", "8", "เล่ม"]],
     // The headline stays longer than this card can wait: the words still get their time.
     ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 900] }, 3, 3, ["โครงการนี้", "60%"]],
   ];
-  for (const [id, props, total, gone, words] of headed) {
+  for (const [id, props, total, gone, words, left = []] of headed) {
     const at = (seconds: number) => draw(id, props, seconds, total, gone * 1000);
     const written = (seconds: number) => at(seconds).filter(row => /[\u0e00-\u0e7f0-9]/u.test(row.text)).map(row => row.text).join(" ");
     for (let t = 0; t < Math.min(gone, total - 1.35) - 0.1; t += 0.3) assert.equal(written(t).replaceAll("฿", "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
     for (const word of words) assert.ok(written(total).includes(word), `${id}: ${word} is on the finished card (${written(total)})`);
+    for (const word of left) for (let t = gone; t <= total; t += 0.5) assert.ok(!written(t).includes(word), `${id}: ${word} was read under the headline already`);
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still after a headline`);
   }
   // Without a drawing there would be nothing to look at, so the words stay.
@@ -288,6 +292,27 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.deepEqual([open(1), open(1.8), open(3), open(4.6)], [["01", "02", "03"], ["02", "03"], ["03"], []]);
   assert.deepEqual(open(4, { ...steps, revealAtMs: [0, 1250, 2500, 4900] }), [], "the finished list stays up for a second");
   assert.deepEqual(open(0.3, { items: ["ตัดต่อ", "ใส่ซับ"], stepOffset: 3, revealAtMs: [800, 2400] }), ["04", "05"]);
+}
+
+// The label reads in the order it is said: words before the amount above it, words after it below.
+{
+  const read = (card: Pick<StatCardItem, "valueText" | "labelText" | "aboveText">) => renderToStaticMarkup(React.createElement(StatCardBadge, { card: { id: "a", startMs: 0, endMs: 2500, ...card } }))
+    .replace(/<[^>]*>/gu, "|").split(/\|+/u).filter(Boolean).join("|");
+  for (const [said, shown] of [
+    ["ครบปีได้ 7,300 บาท", "ครบปีได้|7,300|บาท"],
+    ["300 บาท ต่อเดือน", "300|บาท|ต่อเดือน"],
+    ["ประหยัดได้ 45% ทุกเดือน", "ประหยัดได้|45%|ทุกเดือน"],
+    ["- กำไรโต 5 เท่า -", "กำไรโต|5|เท่า"],
+    ["ใช้เวลาแค่ 15 นาที!", "ใช้เวลาแค่|15|นาที"],
+    ["10x faster than before", "10x|faster than before"],
+    ["Save ฿990 today", "Save|฿990|today"],
+    ["ลูกค้าใหม่ที่เข้ามาจากคลิปสั้นเพิ่มขึ้น 80%", "ลูกค้าใหม่ที่เข้ามาจากคลิปส…|80%"],
+    ["ยอดขายเพิ่มขึ้น 300% เมื่อเทียบกับปีก่อนหน้านี้", "ยอดขายเพิ่มขึ้น|300%|เมื่อเทียบก…"],
+  ]) {
+    const [card] = planStatCardsForCaptions([{ text: said, startMs: 0, endMs: 2500 }], { enabled: true });
+    assert.equal(read(card), shown, said);
+  }
+  assert.equal(read({ valueText: "20บาท", labelText: "ต่อวัน" }), "20|บาท|ต่อวัน", "a label without a side keeps its place below");
 }
 
 // The amount is the script's own from the first frame on. A small unit keeps its space.
@@ -646,7 +671,7 @@ assert.ok(activePreviewHtml.includes("pointer-events-none"), "preview overlay is
 assert.ok(activePreviewHtml.includes(`top:${STAT_CARD_DEFAULT_TOP_PERCENT}%`), "preview matches Remotion topPercent");
 assert.ok(activePreviewHtml.includes(expectedBadgeHtml), "preview renders the exact shared StatCardBadge markup");
 assert.ok(expectedBadgeHtml.includes("flex-direction:column"));
-assert.ok(expectedBadgeHtml.includes(firstCard.valueText) && expectedBadgeHtml.includes(firstCard.labelText));
+assert.ok(expectedBadgeHtml.includes(firstCard.valueText) && firstCard.labelText.split(" ").every(word => expectedBadgeHtml.includes(word)));
 assert.ok(expectedBadgeHtml.includes(firstCard.accentColor!));
 
 const inactivePreviewHtml = renderToStaticMarkup(

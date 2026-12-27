@@ -173,11 +173,11 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   assert.deepEqual(motionVisibleCopy(config, 8000).map(line => line.text), ["สมมติว่าเรา", "ออมวันละ 20 บาท", "ครบสิบวัน", "ก็มีเงิน 200 บาท"]);
   assert.ok(from({})[0] === 400 && from({})[1] < 3000);
   const held = from({ suppressTopHeader: true, titleUntilMs: 3000 });
-  assert.ok(held.every(ms => ms >= 3000) && held[2] === 4000 && held[3] === 6000, JSON.stringify(held));
+  assert.deepEqual(held, [4000, 6000], "lines said under the headline stay with the captions");
   const cards = (texts: ReturnType<typeof motionVisibleCopy>) => [{ startMs: 0, endMs: 8000, texts }];
   const left = previewCaptions([{ text: "ออมวันละ 20 บาท", startMs: 3300, endMs: 4000 }, { text: "ครบสิบวัน", startMs: 4000, endMs: 5000 }],
     { fps: 30, topPercent: 78, motionCards: cards(motionVisibleCopy(config, 8000, { suppressTopHeader: true, titleUntilMs: 3000 })) });
-  assert.deepEqual(left.map(caption => caption.dur > 0), [false, false], "a caption split over two texts of the card is left out as well");
+  assert.deepEqual(left.map(caption => caption.dur > 0), [true, false], "only the line that the card shows leaves the captions");
 }
 
 // A card leaves its own copy out when the captions carry it, so exactly one of them speaks.

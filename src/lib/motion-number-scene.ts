@@ -176,6 +176,13 @@ export function savingLineTimes({ starts, count }: SavingScene, at: (i: number, 
   });
 }
 
+/** The first line above the total that a card brings in once its headline has gone. The lines
+ * said under the headline were read as captions; the last one always stays, so the total is explained. */
+export function savingLinesFrom(scene: SavingScene, said: (i: number, count: number) => number, held: number): number {
+  const steps = savingLineTimes(scene, said).slice(0, -1), next = steps.findIndex(at => at >= held);
+  return Math.max(0, next < 0 ? steps.length - 1 : next);
+}
+
 /** Lines that waited for the headline to leave come in one after the other, this far apart. */
 export const HELD_STEP_MS = 120;
 

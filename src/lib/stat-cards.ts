@@ -16,6 +16,9 @@ export type StatCardItem = {
   id: string;
   valueText: string;
   labelText: string;
+  /** The start of `labelText` that is said before the amount and stands above it.
+   * Without it the whole label stands below. */
+  aboveText?: string;
   startMs: number;
   endMs: number;
   accentColor?: string;
@@ -101,6 +104,11 @@ export function isAmbiguousStatCaption(text: string): boolean {
   return false;
 }
 
+export type StatCallout = Pick<StatCardItem, "valueText" | "labelText" | "aboveText">;
+
+const LABEL_START_RE = /^[!?:;,\-–—·•]+/u;
+const LABEL_EDGE_RE = /^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu;
+
 /**
  * Extracts a `{ valueText, labelText }` callout from a caption string when it contains a salient
  * number/statistic and enough surrounding context for a concise label.
@@ -109,11 +117,11 @@ export function isAmbiguousStatCaption(text: string): boolean {
  * years, clock times, episode/chapter ordinals, and bare single digits) and picks the highest-signal
  * creator metric (percentage, multiplier, currency, rating, views, people scale, duration, or list count).
  */
-export function extractStatCalloutFromText(rawText: string): { valueText: string; labelText: string } | null {
+export function extractStatCalloutFromText(rawText: string): StatCallout | null {
   const text = (rawText || "").replace(/\s+/g, " ").trim();
   if (!text) return null;
 
-  let best: { valueText: string; labelText: string; tier: number; index: number } | null = null;
+  let best: { callout: StatCallout; tier: number } | null = null;
 
   for (const match of text.matchAll(STAT_CANDIDATE_RE)) {
     const rawMatched = match[0];
@@ -176,7 +184,7 @@ export function extractStatCalloutFromText(rawText: string): { valueText: string
     const combinedLabel = [before, after]
       .filter((part) => part.length > 0)
       .join(" ")
-      .replace(/^[!?:;,\-–—·•]+|[!?:;,\-–—·•]+$/gu, "")
+      .replace(LABEL_EDGE_RE, "")
       .trim();
 
     if (combinedLabel.length < 2) continue;
@@ -188,11 +196,13 @@ export function extractStatCalloutFromText(rawText: string): { valueText: string
 
     const tier = scoreStatMatchTier(valueText);
     if (!best || tier > best.tier) {
-      best = { valueText, labelText, tier, index: matchIndex };
+      const above = before.replace(LABEL_EDGE_RE, "").length ? before.replace(LABEL_START_RE, "") : "";
+      const aboveText = labelText.slice(0, above.length);
+      best = { callout: { valueText, labelText, ...(aboveText ? { aboveText } : {}) }, tier };
     }
   }
 
-  return best ? { valueText: best.valueText, labelText: best.labelText } : null;
+  return best?.callout ?? null;
 }
 
 type CardShot = OverlayShot & {
@@ -336,6 +346,7 @@ export function planStatCardsForCaptions(
       id: `stat-${i}-${startMs}`,
       valueText: extracted.valueText,
       labelText: extracted.labelText,
+      ...(extracted.aboveText ? { aboveText: extracted.aboveText } : {}),
       startMs,
       endMs,
       ...(topPercent === STAT_CARD_DEFAULT_TOP_PERCENT ? {} : { topPercent }),
