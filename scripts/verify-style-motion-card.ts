@@ -10,6 +10,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
+import { CURRENT_LOOK, withLookText } from "../src/lib/look";
+import { ownStyleCards, presenterWindows } from "../src/lib/restyled-cards";
+import { hasRoomForCards } from "../src/lib/study-cards";
+import { closingMarks } from "../src/remotion/expert-steps";
+
 import {
   MOTION_TEMPLATE_IDS,
   motionTemplateEntry,
@@ -47,10 +52,8 @@ import {
 import { scriptHeadline } from "../src/lib/headline-hook";
 import { motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
 import { previewCaptions } from "../src/lib/overlay-caption-placement";
-import { hasRoomForCards, planStudyCards } from "../src/lib/study-cards";
-import { CURRENT_LOOK, withLookText } from "../src/lib/look";
-import { ownStyleCards, presenterWindows } from "../src/lib/restyled-cards";
-import { closingMarks, stepPicture } from "../src/remotion/expert-steps";
+import { planStudyCards } from "../src/lib/study-cards";
+import { stepPicture } from "../src/remotion/expert-steps";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { shopScreen } from "../src/remotion/study-shop-screens";
 
