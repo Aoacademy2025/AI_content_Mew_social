@@ -47,10 +47,10 @@ check("2: covering soil hides the seed, planting alone leaves it visible", () =>
 check("6: mixing starts with separate colours and leaves paint at brush contact", () => {
   const early = drawing("illustrated", "ผสมสีบนจาน", .05);
   const late = drawing("illustrated", "ผสมสีบนจาน", .81);
-  // The mixing area starts as two distinct, unmixed deposits.
-  const left = early.pixels(300, 375, 1, 1), right = early.pixels(338, 375, 1, 1);
-  assert.ok(!left.equals(right), "mixing area is already one colour before stirring");
-  assert.ok(!late.pixels(300, 375, 1, 1).equals(left));
+  // Two paints wait on the board, and nothing is mixed before the brush has fetched them.
+  const left = early.pixels(192, 280, 1, 1), right = early.pixels(329, 262, 1, 1);
+  assert.ok(!left.equals(right), "both waiting paints have one colour");
+  assert.ok(!late.pixels(338, 375, 1, 1).equals(early.pixels(338, 375, 1, 1)), "nothing was mixed");
 });
 check("7: flat and pleated sheets carry identical visible loads", () => {
   const { blocks } = drawing("illustrated", fixtures[6].script, .9);

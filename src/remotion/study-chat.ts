@@ -1,6 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
 import { cardCutBoundaries } from "../lib/tts-timing";
+import { motionClock } from "./motion-reveal";
 
 type Paint = string | CanvasGradient;
 type Context = CanvasRenderingContext2D;
@@ -19,23 +20,70 @@ function mix(a: string, b: string, ratio: number) {
   }).join("");
 }
 
+/** Complete messages of the card, each with the position of its first authored item. */
+function chatRows(items: readonly string[] | undefined, script: boolean) {
+  const rows: { text: string; index: number }[] = [];
+  for (const [index, raw] of (items ?? []).entries()) {
+    const text = raw.trim();
+    if (!text || rows.some(row => compact(row.text) === compact(text))) continue;
+    const last = rows.at(-1)?.text;
+    if (last && (/[0-9๐-๙]$/u.test(last) && /^(?:ชุด|รายการ|บาท|คน|ชิ้น|วัน|ครั้ง|กล่อง|เล่ม|ห้อง|%)/u.test(text)
+      || /^(?:และ|แล้ว|หรือ|จากนั้น|ถ้า|แต่|ไม่เกิน|อย่างน้อย|ปี)$/u.test(last)
+      || (script && /(?:พิมพ์คำว่า|คำว่า|อีก|เพิ่ม|จำนวน)$/u.test(last))
+      || (script && /^ใต้คลิป/u.test(text)))) {
+      rows[rows.length - 1].text += " " + text;
+    } else rows.push({ text, index });
+  }
+  return rows;
+}
+
+type NoticeKind = "money" | "parcel" | "rating" | "order" | "person" | "heart" | "calendar" | "chat" | "bell";
+const NOTICE_KINDS: [NoticeKind, RegExp][] = [
+  ["rating", /ดาว(?!น์|เทียม|เคราะห์|โหลด)|รีวิว|คะแนน/u],
+  ["parcel", /พัสดุ|จัดส่ง|ขนส่ง|ส่ง(?:ของ|สินค้า|กล่อง|แล้ว|ถึง|ฟรี)|(?:ของ|สินค้า|กล่อง)(?:มา)?(?:ถึง|ส่ง)|แพ็[กค]/u],
+  ["money", /บาท|฿|ยอด(?:เงิน|เข้า|ขาย|โอน|รับ|รวม)|เงิน(?:เข้า|โอน)|โอน(?:เงิน|แล้ว|เข้า)|รายได้|กำไร|ชำระ|จ่าย(?:เงิน|แล้ว)/u],
+  ["order", /ออ(?:ร์)?เดอร์|คำสั่งซื้อ|สั่ง(?:ซื้อ|เพิ่ม|แล้ว)|ตะกร้า|\border\b/iu],
+  ["calendar", /นัด|จอง(?!เวร)|คิว|ตาราง/u],
+  ["heart", /ไล[กค]์|ถูกใจ|กดใจ|หัวใจ/u],
+  ["person", /ผู้ติดตาม|คนติดตาม|สมาชิก|ลูกค้าใหม่|คนใหม่/u],
+  ["chat", /ข้อความ|แช[ตท]|คอมเมน|ความเห็น|ทัก|ตอบ|ถาม|\b(?:dm|line|chat|inbox)\b/iu],
+];
+
+/** The picture of a notice follows what the notice says, never its position. */
+export function chatNoticeKind(text: string): NoticeKind {
+  return NOTICE_KINDS.find(([, words]) => words.test(text))?.[0] ?? "bell";
+}
+
+const STAR_WORDS: Record<string, number> = { หนึ่ง: 1, สอง: 2, สาม: 3, สี่: 4, ห้า: 5 };
+/**
+ * Stars that a whole statement gives, 0 when it gives none. A quoted example,
+ * condition, question or negation must not light up a rating.
+ */
+export function chatStars(text: string): number {
+  const given = text.trim().match(/^(?:(?:ลูกค้า|ผู้ซื้อ|คนซื้อ|ผู้ใช้)(?:ให้(?:คะแนน)?|รีวิว)|ได้(?:รับ)?(?:รีวิว|คะแนน)?|(?:รีวิว|คะแนน)(?:รีวิว|เฉลี่ย|รวม)*)\s*([0-5๐-๕](?:\.[0-9๐-๙])?|หนึ่ง|สอง|สาม|สี่|ห้า)\s*ดาว(?:เต็ม|แล้ว|เลย|ด้วย)*(?:ค่ะ|ครับ|นะคะ|นะครับ)?[.!。]?$/u)?.[1];
+  if (!given) return 0;
+  const value = STAR_WORDS[given] ?? Number(given.replace(/[๐-๙]/gu, d => String("๐๑๒๓๔๕๖๗๘๙".indexOf(d))));
+  return value >= 1 && value <= 5 ? value : 0;
+}
+
+/** A trailing amount is the news of its notice, so it can be set large under its label. */
+function noticeValue(text: string): [string, string] {
+  const last = [...motionQuantities(text)].at(-1);
+  const cut = last && last.index! + last[0].length === text.length ? last.index! : 0;
+  const label = text.slice(0, cut).trim();
+  const value = text.slice(cut).trim();
+  return label && value.length <= 13 && /^[+−-]?[฿$]?[0-9๐-๙]/u.test(value) ? [label, value] : [text, ""];
+}
+
+const warmMessage = (text: string) => /ขอบคุณ|ขอบใจ|ประทับใจ|ดีใจ|ชอบ|น่ารัก|ถูกใจ|ยินดี|รักเลย|thank/iu.test(text)
+  && !/ไม่(?:ค่อย)?(?:ชอบ|ถูกใจ|ประทับใจ)/u.test(text);
+
 // A script subtitle is often the entire transcript repeated under its constituent
 // messages. Keep the reported-speech context even when the clip owns the header.
 function chatCopy(config: MotionTemplateConfig) {
   const props = config.props ?? config;
   const script = props.copySource === "script";
-  const rows: string[] = [];
-  for (const raw of props.items ?? []) {
-    const text = raw.trim();
-    if (!text || rows.some(row => compact(row) === compact(text))) continue;
-    const last = rows.at(-1);
-    if (last && (/[0-9๐-๙]$/u.test(last) && /^(?:ชุด|รายการ|บาท|คน|ชิ้น|วัน|ครั้ง|กล่อง|เล่ม|ห้อง|%)/u.test(text)
-      || /^(?:และ|แล้ว|หรือ|จากนั้น|ถ้า|แต่|ไม่เกิน|อย่างน้อย|ปี)$/u.test(last)
-      || (script && /(?:พิมพ์คำว่า|คำว่า|อีก|เพิ่ม|จำนวน)$/u.test(last))
-      || (script && /^ใต้คลิป/u.test(text)))) {
-      rows[rows.length - 1] += " " + text;
-    } else rows.push(text);
-  }
+  const rows = chatRows(props.items, script).map(row => row.text);
   const body = compact(rows.join(""));
   let title = props.title?.trim() ?? "";
   let subtitle = props.subtitle?.trim() ?? "";
@@ -74,7 +122,8 @@ function wrap(ctx: Context, text: string, maxWidth: number) {
   if (!text || width(text) <= maxWidth) return text ? [text] : [];
   const quantities = [...motionQuantities(text),
     ...text.matchAll(/[+−-]?[฿$]?[0-9๐-๙]+(?:[.,][0-9๐-๙]+)*(?:\s*(?:ชุด|รายการ|กล่อง|ครั้ง|บาท|ชิ้น|%))?/gu)];
-  const safe = (cut: number) => !quantities.some(q => cut > q.index! && cut < q.index! + q[0].length)
+  const loans = [...text.matchAll(/แช[ตท]|แพ[็]?[กค]|คอมเม[น้]*[ทต]?์?|เม้นท?์?|อินบ็อกซ์/gu)];
+  const safe = (cut: number) => !loans.some(q => cut > q.index! && cut < q.index! + q[0].length) && !quantities.some(q => cut > q.index! && cut < q.index! + q[0].length)
     && !(text.slice(0, cut).endsWith("ราย") && text.slice(cut).startsWith("ละเอียด"));
   const preferred = new Set(motionTextBoundaries(text));
   const cuts = [0, ...cardCutBoundaries(text).filter(safe), text.length];
@@ -88,7 +137,7 @@ function wrap(ctx: Context, text: string, maxWidth: number) {
       const ratio = width(line) / maxWidth;
       if (ratio > 1 && j > i + 1) break;
       const penalty = j === cuts.length - 1 ? 0 : /\s/u.test(text.slice(cuts[j] - 1, cuts[j] + 1))
-        ? 0 : preferred.has(cuts[j]) ? .08 : .23;
+        ? 0 : preferred.has(cuts[j]) ? .08 : .4;
       const score = cost[j] + 1 + (1 - ratio) ** 2 + penalty + 50 * Math.max(0, ratio - 1);
       if (score < cost[i]) {
         next[i] = j;
@@ -101,7 +150,7 @@ function wrap(ctx: Context, text: string, maxWidth: number) {
   return lines;
 }
 
-export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: number, suppress: boolean): void {
+export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: number, suppress: boolean, durationMs?: number): void {
   const notice = config.templateId === "chat.notification-stack";
   const { script, title, subtitle, rows, shortChat, amount, fiveStars } = chatCopy(config);
   const brand = config.brandCi;
@@ -198,10 +247,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
   }
   for (let i = 1; i <= 47; i++) dot(i * 137 % 540, (i * i * 43 - 13 * time + 960) % 960, .6 + (i % 5) * .29, "#cef8ff40");
 
-  function bell() {
+  function bell(rings: readonly number[]) {
     let angle = .13 + .045 * Math.sin(time * 3);
-    for (const start of starts) {
-      const t = (local - start) * 5;
+    for (const t of rings) {
       if (t > 0) angle += .24 * Math.sin(t * 21) * Math.exp(-4.6 * t);
     }
     glow(0, 0, 138, accent + "66");
@@ -301,6 +349,15 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.restore();
   }
 
+  function starShape(r: number) {
+    ctx.beginPath();
+    for (let j = 0; j < 10; j++) {
+      const a = j * Math.PI / 5 - Math.PI / 2;
+      ctx.lineTo(Math.cos(a) * (j % 2 ? r * .54 : r), Math.sin(a) * (j % 2 ? r * .54 : r));
+    }
+    ctx.closePath();
+  }
+
   function rating(elapsed: number) {
     for (let i = 0; i < 5; i++) {
       const scale = pop((elapsed - .055 - i * .036) / .095);
@@ -317,6 +374,308 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       paint(gradient(-10, -22, 9, 24, "#fffad4", "#ffdc48", "#ff9f06"), "#ffe283", 2);
       ctx.restore();
     }
+  }
+
+  /** One tile per meaning, drawn large enough to read at phone size. */
+  function noticeIcon(kind: NoticeKind) {
+    const tile: Record<NoticeKind, string> = {
+      money: primary, parcel: "#d98a3d", rating: "#f5a611", order: accent, person: accent,
+      heart: "#f0476b", calendar: mix(blue, "#ba53fb", .66), chat: accent, bell: mix(blue, "#ba53fb", .5),
+    };
+    const color = tile[kind];
+    shadow(14, 6);
+    box(-43, -43, 86, 86, 25, gradient(-18, -42, 18, 42, mix(color, white, .5), color, mix(color, ink, .42)), "#ffffff8c", 1.4);
+    shadow();
+    ctx.save();
+    ctx.scale(1.28, 1.28);
+    if (kind === "money") {
+      dot(3, 4, 21, mix(color, ink, .55));
+      dot(0, 0, 21, gradient(-10, -20, 10, 20, "#fffdf0", "#ffe98d", "#f2b52b"), "#fff6cf", 1.6);
+      dot(0, 0, 15.5, null, "#b97a10", 1.6);
+      font(23, 700);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#8a5606";
+      ctx.fillText("฿", 0, 8);
+    } else if (kind === "parcel") {
+      path("M0 -21 L22 -11 L0 0 L-22 -11Z", "#fff0d6");
+      path("M-22 -11 L0 0 V24 L-22 13Z", "#f7cf97");
+      path("M22 -11 L0 0 V24 L22 13Z", "#dda260");
+      path("M-13 -15 L9 -5 V5 L15 2 V-8 L-7 -18Z", "#ffffffcf");
+      path("M-22 -11 L0 0 L22 -11 M0 0 V24", null, "#7a4312", 1.8);
+    } else if (kind === "rating") {
+      ctx.translate(0, 2);
+      starShape(23);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = white;
+      ctx.stroke();
+      paint(white);
+    } else if (kind === "order") {
+      path("M-17 -7 H17 L20 20 Q20 23 17 23 H-17 Q-20 23 -20 20Z", white);
+      path("M-9 -2 V-9 Q-9 -20 0 -20 Q9 -20 9 -9 V-2", null, white, 4);
+      path("M-7 8 L-2 14 L8 3", null, color, 4);
+    } else if (kind === "person") {
+      dot(-3, -8, 10, white);
+      path("M-22 20 Q-22 5 -3 5 Q16 5 16 20Z", white);
+      path("M17 -17 V-3 M10 -10 H24", null, white, 4);
+    } else if (kind === "heart") {
+      heart(0, 1, 23, white);
+    } else if (kind === "calendar") {
+      box(-20, -17, 40, 37, 7, white);
+      box(-20, -17, 40, 12, [7, 7, 0, 0], mix(color, ink, .35));
+      path("M-9 -21 V-13 M9 -21 V-13", null, white, 4);
+      path("M-9 7 L-2 13 L10 1", null, color, 4);
+    } else if (kind === "chat") {
+      path("M-21 0 C-22 -25 20 -25 21 -3 Q23 15 3 15 L-17 20 L-15 10 Q-21 6 -21 0", white);
+      for (const x of [-9, 0, 9]) dot(x, -2, 2.9, color);
+    } else {
+      path("M0 -21 C-13 -21 -15 -10 -15 -2 Q-15 8 -21 12 H21 Q15 8 15 -2 C15 -10 13 -21 0 -21", white);
+      dot(0, 17, 5, white);
+    }
+    ctx.restore();
+  }
+
+  function givenStars(value: number, elapsed: number, x: number, y: number) {
+    for (let i = 0; i < 5; i++) {
+      at(x + i * 63, y);
+      starShape(27);
+      paint("#ffffff1f", "#ffffff4d", 1.6);
+      const scale = pop((elapsed - .16 - i * .11) / .3);
+      const part = clamp(value - i);
+      if (scale > 0 && part > 0) {
+        ctx.scale(scale, scale);
+        ctx.rotate(-.5 * (1 - scale));
+        shadow(14, 2, "#ffb51980");
+        ctx.save();
+        if (part < 1) { ctx.beginPath(); ctx.rect(-32, -32, 64 * (.08 + .84 * part), 64); ctx.clip(); } starShape(29);
+        paint(gradient(-10, -22, 9, 24, "#fffad4", "#ffdc48", "#ff9f06"), "#ffe283", 2);
+        ctx.restore();
+        shadow();
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Largest size for the fewest lines. A slightly smaller whole phrase reads better than a broken one. */
+  const fitText = (text: string, width: number, from: number, to: number, limit: number, weight = 600) => {
+    let size = from;
+    let lines: string[] = [];
+    for (let count = 1; count <= limit; count++) {
+      const least = count === limit ? to : Math.max(to, Math.ceil(from * .74));
+      for (size = from; size >= least; size--) {
+        font(size, weight);
+        lines = wrap(ctx, text, width);
+        if (lines.length <= count && lines.every(line => measure(line) <= width)) {
+          return { size, lines, height: lines.length * size * 1.34, weight, fits: true };
+        }
+      }
+    }
+    return { size: size + 1, lines, height: lines.length * (size + 1) * 1.34, weight, fits: false };
+  };
+
+  function scriptCard() {
+    const props = config.props ?? config;
+    const items = props.items ?? [];
+    let heading = props.title?.trim() ?? "";
+    let rowsOf = chatRows(items, true);
+    if (rowsOf.some(row => compact(row.text) === compact(heading))) heading = "";
+    if (!rowsOf.length) {
+      rowsOf = [{ text: heading || props.subtitle?.trim() || "", index: 0 }].filter(row => row.text);
+      heading = "";
+    }
+    const lead = props.title?.trim() ? 1 : 0;
+    const clock = motionClock(config, Math.max(lead + items.length, 1), durationMs);
+    const now = p * clock.total;
+    const headAt = heading ? clock.at[0] : 0;
+    const list = rowsOf.map((row, i) => ({
+      text: row.text, at: clock.at[Math.min(clock.at.length - 1, items.length ? lead + row.index : 0)], right: !notice && i % 2 === 1,
+    }));
+    // Without spoken times the narration may still be captioned below the card.
+    const floor = clock.spoken ? 812 : 668;
+    const ceiling = suppress ? 250 : 44;
+    const area = floor - ceiling;
+    const gap = notice ? 20 : 34;
+    const head = heading ? fitText(heading, 452, 54, 34, 2, 700) : null;
+    const headH = head ? head.height + 26 : 0;
+
+    const mark = suppress ? 0 : notice ? 140 : 196;
+    const old = notice ? .9 : 1;
+    const layout = (wide: number) => list.map(row => {
+      let stars = notice ? chatStars(row.text) : 0;
+      let [label, value] = notice && !stars ? noticeValue(row.text) : [row.text, ""];
+      const room = (notice ? 322 : 330) * wide;
+      let copy = value || stars ? fitText(label, room, value ? 38 : 48, 29, 1) : null;
+      if (!copy?.fits) {
+        [label, value, stars] = [row.text, "", 0];
+        copy = notice ? fitText(label, room, 48, 29, 3) : fitText(label, room, list.length > 3 ? 44 : 54, 31, 3);
+      }
+      font(copy.size);
+      const width = notice ? 474 * wide : Math.min(room, Math.max(...copy.lines.map(measure))) + 62;
+      const height = notice ? (value ? 194 : stars ? 212 : Math.max(136, copy.height + 58)) : Math.max(116, copy.height + 54);
+      return { ...row, value, stars, copy, width, height, kind: notice ? chatNoticeKind(row.text) : "chat" as NoticeKind };
+    });
+    const heightOf = (stack: ReturnType<typeof layout>) => headH
+      + stack.reduce((sum, card, i) => sum + card.height * (i < stack.length - 1 ? old : 1) + (i ? gap : 0), 0);
+    // Fit the finished card first. A conversation too long for one screen scrolls,
+    // the newest message always in view.
+    const scaleOf = (height: number) => Math.min(1, Math.max(.76, area / (height + mark)));
+    // A tall stack is drawn smaller, so its cards take back the freed width.
+    const wide = 1 / scaleOf(heightOf(layout(1)));
+    const cards = layout(wide);
+    const full = heightOf(cards);
+    const k = scaleOf(full);
+    const side = 170 / k;
+    const seen = (start: number, length = .34) => ease((now - start) / length);
+    const heights = cards.map((card, i) => {
+      const newer = i + 1 < cards.length ? seen(cards[i + 1].at) : 0;
+      return { scale: 1 - (1 - old) * newer, shown: seen(card.at) };
+    });
+    const grown = headH + cards.reduce((sum, card, i) =>
+      sum + heights[i].shown * (card.height * heights[i].scale + (i ? gap : 0)), 0);
+    const markNow = Math.min(mark, Math.max(0, area / k - full));
+    const stack = (grown + markNow) * k;
+    // Resting place: the finished picture is centred; a young stack starts lower and rises.
+    let y = ceiling + Math.max(0, area - stack) * (notice ? .5 : .42) - Math.max(0, stack - area);
+    ctx.save();
+    if (stack > area) { ctx.beginPath(); ctx.rect(0, ceiling - 24, 540, 960); ctx.clip(); }
+    ctx.translate(270, 0);
+    ctx.scale(k, k);
+    ctx.translate(-270, 0);
+    y /= k;
+    if (markNow > 60) {
+      at(270, y + markNow * .47 + 4 * Math.sin(now * 2.4), markNow / (notice ? 160 : 156));
+      if (notice) bell(cards.map(card => now - card.at)); else heroBubble();
+      ctx.restore();
+    }
+    y += markNow;
+    if (head) {
+      ctx.save();
+      ctx.globalAlpha *= seen(headAt);
+      ctx.textAlign = "center";
+      font(head.size, 700);
+      ctx.fillStyle = white;
+      for (const [i, line] of head.lines.entries()) ctx.fillText(line, 270, y + head.size + i * head.size * 1.34, 456);
+      ctx.restore();
+      y += headH;
+    }
+    for (const [i, card] of cards.entries()) {
+      const { scale, shown } = heights[i];
+      const elapsed = now - card.at;
+      const h = card.height * scale;
+      if (!notice && elapsed < 0) {
+        const wait = card.at - (i ? cards[i - 1].at + .45 : 0);
+        const typing = Math.min(1.1, wait);
+        if (typing > .2 && elapsed > -typing) {
+          at(270 + (card.right ? side : -side), y + (i ? gap : 0) + 32, ease((elapsed + typing) / .2));
+          box(card.right ? -112 : 0, -30, 112, 60, [30, 30, card.right ? 8 : 30, card.right ? 30 : 8], card.right ? mix(mint, base, .62) : "#33475a", "#ffffff30", 1.2);
+          for (let d = 0; d < 3; d++) dot((card.right ? -112 : 0) + 30 + d * 26, -6 * Math.max(0, Math.sin(now * 9 - d * .9)), 6.5, d === 1 ? mint : white);
+          ctx.restore();
+        }
+      }
+      if (elapsed <= 0) continue;
+      y += i ? gap * shown : 0;
+      const enter = pop(elapsed / .42);
+      ctx.save();
+      ctx.globalAlpha *= ease(elapsed / .2);
+      if (notice) noticeCard(card, y + h / 2, scale, enter, elapsed, i === cards.length - 1 || now < cards[i + 1].at);
+      else message(card, y + h / 2, enter, elapsed, i === cards.length - 1);
+      ctx.restore();
+      y += h * shown;
+    }
+    // A kind last message ends the chat warmly. The hearts rise in the free space
+    // below it and fade before they reach the words.
+    const final = cards.at(-1);
+    if (!notice && final && clock.spoken && warmMessage(final.text)) {
+      const roof = y + 46;
+      for (let i = 0; i < 13; i++) {
+        const t = now - final.at - .3 - i * .09;
+        const from = 1000 / k;
+        if (t <= 0 || roof > from - 80) continue;
+        const rise = ease(t / (1.5 + i * 3 % 4 * .22));
+        const stop = roof + (from - 60 - roof) * (i * 7 % 13) / 13;
+        at(36 + 468 * (i * 5 % 13) / 12 + 13 * Math.sin(now * 1.7 + i), from + (stop - from) * rise, pop(t / .4), .22 * Math.sin(now * 1.4 + i * 2));
+        ctx.globalAlpha *= 1 - .3 * (1 - (stop - roof) / (from - roof));
+        heart(0, 0, 12 + (i * 5 % 4) * 7, i % 4 === 1 ? gradient(0, -20, 0, 20, white, mint) : gradient(0, -22, 0, 20, "#ffb3ae", "#ff4f6e", "#df1f49"));
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+
+    type Card = (typeof cards)[number];
+    function noticeCard(card: Card, cy: number, scale: number, enter: number, elapsed: number, newest: boolean) {
+      at(270, cy + 74 * (1 - enter), scale * (.88 + .12 * enter), .03 * (1 - enter));
+      const { width: w, height: h, copy } = card;
+      const tint = card.kind === "money" ? mint : card.kind === "rating" ? "#ffd45c" : card.kind === "parcel" ? "#f4bd7d" : mix(accent, white, .35);
+      const lit = newest ? 1 : 1 - ease((now - cards[cards.indexOf(card) + 1].at) / .4);
+      if (lit > 0) { ctx.save(); ctx.globalAlpha *= .55 * lit; glow(-150, 0, 215, tint + "70"); ctx.restore(); }
+      shadow(22, 13);
+      box(-w / 2, -h / 2, w, h, 38, gradient(-215, -h / 2, 204, h / 2, mix(blue, "#7687ad", .74), mix(base, "#4a5f8c", .7),
+        mix(base, "#41567e", .62), mix(blue, "#42558c", .76)), gradient(0, -h / 2, 0, h / 2, "#f0f8ffcc", "#a3d5ff5c", "#859aff50"), 1.5);
+      shadow();
+      if (lit > 0) {
+        ctx.save();
+        ctx.globalAlpha *= lit;
+        ctx.strokeStyle = tint;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.restore();
+      }
+      const ix = -w / 2 + 70;
+      at(ix, 0, .7 + .3 * pop((elapsed - .06) / .34), .05 * Math.sin(elapsed * 16) * Math.exp(-3.4 * elapsed));
+      ctx.scale(1.08, 1.08);
+      noticeIcon(card.kind);
+      ctx.restore();
+      const x = -w / 2 + 138;
+      ctx.textAlign = "left";
+      font(copy.size, copy.weight);
+      ctx.fillStyle = card.value ? "#dbeaff" : white;
+      const first = card.value ? -h / 2 + 68 : card.stars ? -h / 2 + 78 : -copy.height / 2 + copy.size * 1.02;
+      for (const [j, line] of copy.lines.entries()) ctx.fillText(line, x, first + j * copy.size * 1.34);
+      if (card.value) {
+        let size = 84;
+        font(size, 700);
+        while (size > 44 && measure(card.value) > 308) font(--size, 700);
+        shadow(22, 0, tint + "66");
+        ctx.fillStyle = gradient(0, 0, 0, h / 2 - 12, white, mix(tint, white, .36), tint);
+        ctx.fillText(card.value, x - 2, h / 2 - 40, 322);
+        shadow();
+      }
+      if (card.stars) givenStars(card.stars, elapsed, x + 27, h / 2 - 62);
+      ctx.restore();
+    }
+
+    function message(card: Card, cy: number, enter: number, elapsed: number, last: boolean) {
+      const { width: w, height: h, right, copy } = card;
+      at(270 + (right ? side : -side), cy + 30 * (1 - enter), .82 + .18 * enter, (right ? -.04 : .04) * (1 - enter));
+      const left = right ? -w : 0;
+      avatar(right, h / 2 - 34, enter);
+      shadow(17, 10);
+      box(left, -h / 2, w, h, right ? [34, 34, 8, 34] : [34, 34, 34, 8],
+        right ? gradient(0, -58, 44, 60, mix(mint, white, .44), mint, mix(mint, ink, .11)) : gradient(0, -60, 50, 60, "#ffffff", "#e6f0f3"), "#ffffff99", 1.2);
+      shadow();
+      ctx.textAlign = "center";
+      font(copy.size, copy.weight);
+      ctx.fillStyle = ink;
+      for (const [j, line] of copy.lines.entries()) {
+        ctx.fillText(line, left + w / 2, (j - (copy.lines.length - 1) / 2) * copy.size * 1.34 + copy.size * .35);
+      }
+      const reaction = pop((elapsed - .3) / .3);
+      if (reaction > 0) {
+        at(right ? left + 14 : w - 12, h / 2 - 2, reaction, right ? -.12 : .1);
+        shadow(5, 3);
+        dot(0, 0, 24, "#203044", "#ffffff66", 1.4);
+        shadow();
+        if (right) sparkle(0, 0, 17, "#ffda65");
+        else heart(0, 1, 15 + (last ? 1.6 * Math.sin(elapsed * 6) : 0), gradient(0, -13, 0, 12, "#ffaba7", "#ff4160", "#ef224c"));
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+
+  if (script) {
+    scriptCard();
+    ctx.restore();
+    return;
   }
 
   // Leave the caption band free on scripted inserts. The poster recipes have
@@ -376,7 +735,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
   const headY = top + heroScale * 161;
   if (heroScale > .35) {
     at(270, top + heroScale * 74 + 4 * Math.sin(time * 2.4), heroScale);
-    if (notice) bell(); else heroBubble();
+    if (notice) bell(starts.map(start => (local - start) * 5)); else heroBubble();
     ctx.restore();
   }
 

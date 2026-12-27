@@ -1,5 +1,10 @@
 import { motionAction, motionSubject, paintAction } from "./MotionAction";
 import { paintArchiveArt } from "./archive-art";
+import { paintPaintMix } from "./paint-mix-art";
+import { sceneSubject } from "./clip-art-subject";
+import { OBJECTS } from "./object-art";
+import { doodleProp, paintDoodleProp } from "./study-doodle";
+import { mixesPaint } from "../lib/paint-mix";
 import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
 
@@ -12,6 +17,19 @@ export function inkFor(hex: string) {
     return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
   });
   return r * .2126 + g * .7152 + b * .0722 > .179 ? "#000000" : "#FFFFFF";
+}
+
+/** The everyday objects a list names, each with its place in the sentence from 0 to 1. */
+function thingsInTurn(direction: "editorial" | "product", full: string, context: readonly string[]) {
+  const out: { kind: NonNullable<ReturnType<typeof motionSubject>>; at: number }[] = [];
+  let said = 0;
+  for (const phrase of full.split(/\s+/u)) {
+    const kind = motionSubject(direction, phrase, context);
+    if (kind && (kind in OBJECTS || kind === "lamp-off") && kind !== out[out.length - 1]?.kind)
+      out.push({ kind, at: out.length ? said / full.length * .92 : 0 });
+    said += phrase.length + 1;
+  }
+  return out;
 }
 
 // Rely on the visible subtitle track only when it carries the entire line.
@@ -48,6 +66,7 @@ export function paintClipMotionArt(
   overFootage = false,
   coveredByCaptions = false,
   artContext: readonly string[] = [],
+  durationMs?: number,
 ) {
   const { direction, footage } = brand;
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
@@ -307,6 +326,48 @@ export function paintClipMotionArt(
     } else label(full, 605, 39, ink, 3);
     return;
   }
+  if (action === "palette" && full) {
+    // Neighbouring pictures are one session at the same palette, so this one starts where the last stopped.
+    const here = artContext.indexOf(full);
+    const near = (texts: readonly string[]) => texts.filter(copy => mixesPaint(copy));
+    const before = near(artContext.slice(0, Math.max(0, here))), after = here < 0 ? [] : near(artContext.slice(here + 1));
+    const top = suppressTopHeader ? 446 : coveredByCaptions ? 404 : 350;
+    for (let x = 15; x < 540; x += 25) for (let y = 12; y < 712; y += 25) dot(x, y, 1, ink + "16");
+    const long = full.length > 32;
+    const focus = paintPaintMix(ctx, full, before, after, p, durationMs ? durationMs / 1000 : 3.5, {paper, ink, primary, accent},
+      {x: 318, y: top, scale: .95, sum: coveredByCaptions ? top + 254 : long ? null : top + 210});
+    const guide = {x: 78, y: top + 104};
+    ctx.translate(guide.x, guide.y);
+    ctx.scale(.84, .84);
+    presenter({x: focus.x - guide.x + 98, y: focus.y - guide.y + 428});
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    if (!coveredByCaptions) label(full, long ? top + 272 : top + 316, long ? 35 : 42, ink, long ? 3 : 2);
+    return;
+  }
+  // A list of things ("เก็บกุญแจ … ปิดไฟ … พกร่ม") turns to each one as it is said.
+  const list = full && (direction === "editorial" || direction === "product") ? thingsInTurn(direction, full, artContext) : [];
+  if (list.length > 1 && full) {
+    const now = list.reduce((last, item, i) => p >= item.at ? i : last, 0);
+    const until = list[now + 1]?.at ?? 1, enter = now ? Math.min(1, (p - list[now].at) / .07) : 1;
+    if (coveredByCaptions) ctx.translate(0, 82);
+    if (suppressTopHeader) { ctx.translate(270, 548); ctx.scale(.8, .8); ctx.translate(-270, -548); }
+    ctx.save();
+    ctx.translate(70 * (1 - enter) ** 2, 0);
+    ctx.globalAlpha *= enter;
+    paintAction(ctx, list[now].kind, Math.min(1, (p - list[now].at) / Math.max(.01, until - list[now].at)), {paper, primary: subjectColor, accent, ink}, full);
+    ctx.restore();
+    const wide = 64, step = wide + 12, left = 270 - (step * list.length - 12) / 2;
+    list.forEach((item, i) => {
+      line(ink + "30", 5, left + i * step, 558, left + i * step + wide, 558);
+      const k = i < now ? 1 : i > now ? 0 : Math.min(1, (p - item.at) / Math.max(.01, until - item.at) * 1.15);
+      if (k > 0) line(primary, 5, left + i * step, 558, left + i * step + wide * k, 558);
+    });
+    ctx.restore();
+    ctx.textBaseline = "middle";
+    if (!coveredByCaptions) label(full, 644, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    return;
+  }
   if (action && full) {
     // Only step through an explicit three-part instruction. Thai spaces
     // alone don't establish that three phrases are separate stages.
@@ -380,7 +441,9 @@ export function paintClipMotionArt(
     });
     return;
   }
-  if (direction === "archive" && /บันทึก|หนังสือ|สมุด|เอกสาร|จดหมาย/.test(text)) {
+  const scene = sceneSubject(direction, text);
+  const thing = direction === "illustrated" && automatic && full ? doodleProp(full) : null;
+  if (scene === "book") {
     glow(270, 357, 260, primary + "45");
     ctx.translate(270, 355);
     for (const side of [-1, 1]) {
@@ -520,7 +583,7 @@ export function paintClipMotionArt(
     ctx.fillStyle = inkFor(primary);
     ctx.globalAlpha = .84;
     ctx.beginPath();
-    if (/นอน|พักผ่อน|sleep/i.test(text)) {
+    if (scene === "sleep") {
       ctx.arc(270, 353, 53, .09 * Math.PI, 1.41 * Math.PI);
       ctx.bezierCurveTo(231, 361, 273, 391, 321, 368);
     } else {
@@ -552,6 +615,20 @@ export function paintClipMotionArt(
     }
   } else if (direction === "illustrated") {
     for (let x = 15; x < 540; x += 25) for (let y = 12; y < 510; y += 25) dot(x, y, 1, ink + "16");
+    if (thing) {
+      // The guide shows the object the words name.
+      const focus = {x: 360, y: 322};
+      ctx.save();
+      ctx.translate(focus.x, focus.y);
+      ctx.scale(rise(.02), rise(.02));
+      dot(0, 0, 132, accent + "66");
+      ctx.translate(0, 62 + 5 * sway); ctx.scale(1.34, 1.34);
+      paintDoodleProp(ctx, thing, p * (durationMs ? durationMs / 1000 : 4), brand);
+      ctx.restore();
+      ctx.translate(112, 376);
+      ctx.scale(.92, .92);
+      presenter({x: focus.x - 112 + 98, y: focus.y - 376 + 428});
+    } else {
     ctx.translate(251, 351 + 4 * sway);
     presenter();
     ctx.translate(102, -87);
@@ -571,18 +648,19 @@ export function paintClipMotionArt(
       ctx.rotate(Math.PI / 4);
       line(primary, 4, 0, 39, 0, 48 + 3 * sway);
     }
+    }
   } else {
     glow(270, 345, 255, primary + "45");
     ctx.save();
     ctx.translate(270, 356 + 3 * sway);
-    if (/ราคา|บาท|ส่วนลด|ลดเหลือ/.test(text)) {
+    if (scene === "price") {
       ctx.rotate(-.23 + .15 * rise(0));
       line(primary, 0, -137, -72, 65, -72, 141, 0, 65, 72, -137, 72);
       dot(82, 0, 14, paper);
       line(accent, 4, 82, 0, 183, -102, 205, -92);
       const mark = inkFor(primary);
       for (let i = 0; i < 3; i++) line(mark, 9, -96, i * 27 - 28, -96 + (i ? 75 : 116) * rise(.07 * i), i * 27 - 28);
-    } else if (/ชาร์จ|แบตเตอรี่/.test(text)) {
+    } else if (scene === "battery") {
       ctx.lineWidth = 9;
       ctx.strokeStyle = ink;
       ctx.beginPath();
@@ -592,17 +670,17 @@ export function paintClipMotionArt(
       // A lightning bolt indicates charging without claiming a charge percentage.
       ctx.scale(.85 + .15 * rise(.02), .85 + .15 * rise(.02));
       line(primary, 0, 6, -51, -48, 8, -10, 8, -23, 53, 37, -12, 0, -12);
-    } else if (/แก้ว|มิลลิลิตร|ขวด|น้ำดื่ม/.test(text)) {
+    } else if (scene === "glass") {
       line(accent, 0, -79, -40 + 6 * sway, 79, -40 - 6 * sway, 58, 95, -58, 95);
       line(ink, 7, -96, -104, -62, 108, 62, 108, 96, -104, -96, -104);
       line(primary, 8, -68, -78, -49, 45);
-    } else if (/กรัม|น้ำหนัก|กิโล/.test(text)) {
+    } else if (scene === "scale") {
       line(primary, 0, -122, 99, -87, -38, 87, -38, 122, 99);
       line(ink, 8, -119, -66, 119, -66);
       dot(0, 28, 47, paper);
       line(ink, 6, 0, 28, 22 * rise(.11), 1);
       dot(0, 28, 6, ink);
-    } else if (/ฝน|พายุ/.test(text)) {
+    } else if (scene === "rain") {
       dot(-66, -39, 43, ink);
       dot(0, -68, 63, ink);
       dot(68, -42, 46, ink);
@@ -611,7 +689,7 @@ export function paintClipMotionArt(
         const y = 23 + (i * 41 + p * 200) % 89;
         line(accent, 6, -80 + i * 28, y, -87 + i * 28, y + 16);
       }
-    } else if (/เวลา|นาที|ชั่วโมง|วินาที|นาฬิกา/.test(text)) {
+    } else if (scene === "clock") {
       dot(0, 0, 110, primary);
       dot(0, 0, 100, paper);
       for (let i = 0; i < 12; i++) dot(82 * Math.sin(i * Math.PI / 6), 82 * Math.cos(i * Math.PI / 6), 3, ink);
@@ -622,7 +700,7 @@ export function paintClipMotionArt(
       line(accent, 0, -100, -48, -5, 2, -5, 119, -100, 65);
       line(primary, 0, 100, -48, 5, 2, 5, 119, 100, 65);
       line(paper, 9, -53, -81, 54, -30, 54, 10);
-    } else if (/เมือง|ตึก|อาคาร|ตลาด|กรุงเทพ|city|town/i.test(text)) {
+    } else if (scene === "city") {
       ctx.translate(-270, -356 - 3 * sway);
       for (let i = 0; i < 12; i++) {
         const h = (70 + (i * 113) % 145) * rise(i * .018);
