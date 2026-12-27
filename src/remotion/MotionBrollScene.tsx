@@ -1,6 +1,6 @@
 import { MotionBackdropLayer } from "./MotionBackdrop";
 import type { MotionBackdrop } from "./types";
-import { assertedVisualClauses } from "./MotionAction";
+import { assertedVisualClauses, paintAction } from "./MotionAction";
 import { paintClipMotionArt } from "./ClipMotionArt";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
@@ -42,6 +42,21 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 const THAI_SCRIPT_RE = /[\u0E00-\u0E7F]/u;
+
+// A downward arrow is a claim. Require a complete, unqualified old/new pair
+// with matching units and compare the amounts without changing the spoken copy.
+function bahtReduction(pair: string[], script?: string) {
+  if (pair.length !== 2 || pair.join("").replace(/\s/g, "") !== script?.replace(/\s/g, "")) return;
+  const before = /^(ราคาเดิม)\s*(.+บาท)$/u.exec(pair[0]);
+  const after = /^((?:ตอนนี้)?เหลือ)\s*(.+บาท)$/u.exec(pair[1]);
+  if (!before || !after) return;
+  const value = (raw: string) => {
+    const digits = raw.replace(/[๐-๙]/gu, n => String(n.charCodeAt(0) - 0x0e50));
+    const amount = /^((?:\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.\d{1,2})?)\s*บาท$/u.exec(digits);
+    return amount ? Number(amount[1].replace(/,/g, "")) : NaN;
+  };
+  if (value(before[2]) > value(after[2])) return [before, after];
+}
 
 function cleanDisplayString(raw: string): string {
   return (raw || "")
@@ -653,6 +668,35 @@ export function paintMotionBrollCanvas(
     const lines = [props.leftText, props.rightText].filter((line): line is string => Boolean(line));
     const pair = lines.length ? lines : (props.items ?? []).slice(0, 2);
     const heading = props.title ?? props.subtitle ?? "";
+    const prices = config.templateId === "bento.pricing-verdict"
+      && heading === pair[0] && bahtReduction(pair, props.subtitle);
+    if (prices) {
+      const reveal = easeOutCubic((p - .42) / .13);
+      ctx.save();
+      ctx.translate(270, 237 + topShift);
+      ctx.scale(.66, .66);
+      ctx.translate(-270, -350);
+      paintAction(ctx, "price", p, {
+        primary: brand.accentColor, accent: "#101323", paper: "#101323", ink,
+      }, pair.join(" "));
+      ctx.restore();
+      ctx.textBaseline = "middle";
+      prices.forEach(([, label, amount], i) => {
+        if (i && !reveal) return;
+        const enter = i ? reveal : easeOutCubic(p / .14);
+        const y = 350 + topShift + i * 154 + 18 * (1 - enter);
+        ctx.save();
+        ctx.globalAlpha *= i ? enter : .5 + .5 * enter;
+        drawCard(45, y, 450, i ? 166 : 134, i ? "#DEF5FF" : "#1C2039",
+          26, i ? brand.accentColor : "#7985A5", i ? 3 : 1.5);
+        const color = i ? "#0F1931" : ink;
+        drawFittedText(ctx, label, 270, y + 34, 392, 26, 24, 600, font, "center", color);
+        drawFittedText(ctx, amount, 270, y + (i ? 102 : 86), 392, i ? 78 : 56, 34, 800, font, "center", color);
+        ctx.restore();
+      });
+      ctx.restore();
+      return;
+    }
     if (!pair.includes(heading)) drawWrappedText(ctx, heading, 270, 208 + topShift,
       448, 34, 700, font, "center", ink, 3);
     pair.forEach((line, i) => {

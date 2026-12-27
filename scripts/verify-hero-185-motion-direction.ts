@@ -61,6 +61,36 @@ for (const spokenText of ["ราคาเดิม 590 บาท เหลื�
   assert.equal(lines.join("").replace(/\s/g,""),spokenText.replace(/\s/g,""));
 }
 
+// The scripted Bento price tag must never signal an unspoken reduction.
+function priceLines(spokenText: string, progress: number, title?: string) {
+  const canvas = createCanvas(540, 960);
+  const lines: string[] = [];
+  canvas.getContext("2d").fillText = text => { lines.push(text); };
+  const card = planMotionSceneForWindow({
+    themeId: "apple-bento-glass", templateId: "bento.pricing-verdict",
+    windowIndex: 0, totalWindows: 1, spokenText,
+  });
+  if (title) card.props = { ...card.props, title };
+  const saved = JSON.stringify(card);
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, card, progress);
+  assert.equal(JSON.stringify(card), saved);
+  return lines;
+}
+const sale = "ราคาเดิม 590 บาท ตอนนี้เหลือ 490 บาท";
+assert.deepEqual(priceLines(sale, .25), ["ราคาเดิม", "590 บาท"]);
+assert.deepEqual(priceLines(sale, .75), ["ราคาเดิม", "590 บาท", "ตอนนี้เหลือ", "490 บาท"]);
+assert.deepEqual(priceLines("ราคาเดิม ๑,๒๙๐ บาท เหลือ ๙๙๐ บาท", .75),
+  ["ราคาเดิม", "๑,๒๙๐ บาท", "เหลือ", "๙๙๐ บาท"]);
+assert.ok(priceLines(sale, .75, "ตัวเลือกของฉัน").includes("ตัวเลือกของฉัน"));
+for (const text of [
+  "ราคาเดิม 590 บาท เหลือ 690 บาท", "ราคาเดิม 590 บาท เหลือ 590 บาท",
+  "ราคาเดิม 590 บาท เหลือ 490 ชิ้น", "ถ้าราคาเดิม 590 บาท เหลือ 490 บาท",
+  "ราคาเดิม 590 บาท เหลือ 490 บาทไหม", "ราคาเดิม 5,90 บาท เหลือ 490 บาท",
+]) {
+  assert.ok(!priceLines(text, .75).includes("ราคาเดิม"), text);
+}
+console.log("PASS scripted Bento price order, Thai digits, units, qualifiers and preserved titles");
+
 // Compare the illustrated area only. Changing the text alone is insufficient.
 function artwork(styleSlug:string, spokenText:string, checklist=false) {
   const canvas = createCanvas(270,480);

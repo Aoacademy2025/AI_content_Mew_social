@@ -33,6 +33,30 @@ assert.equal(stockSceneFit("Bangkok traffic at night", "city", "ยุคโบ�
 assert.equal(stockSceneFit("Bangkok traffic at night", "city", "ปัจจุบัน", archive).conflict, false);
 assert.equal(stockSceneFit("ancient stone tablet", "inscription", "จารึก", archive).conflict, false);
 
+// Broad searches and shared pools are common when only a few stock queries
+// are available. The Thai line distinguishes scenes within the same topic.
+const neutral = { ...terms, direction: undefined };
+for (const [caption, subject, alternative] of [
+  ["คืนนั้นมีเสียงเคาะ ประตู", "old wooden door", "old wooden chair"],
+  ["กองเรือสำเภาออกจากท่า", "historic sailing ship", "historic palace"],
+  ["ไฟในห้องเซิร์ฟ เวอร์", "data center", "customer service"],
+  ["หยิบโทรศัพท์ขึ้นมา", "hands on smartphone", "hands on laptop"],
+  ["แกะกล่องพัสดุ", "unboxing package", "office high rise"],
+  ["หยอดเหรียญใส่กระปุกออมสิน", "gold coins", "gold necklace"],
+  ["ไปออกกำลังกายในสวนสาธารณะตอนเช้า", "วิ่ง,สวนสาธารณะ,ออกกำลังกาย", "ดื่มน้ำ,ตอนเช้า"],
+]) {
+  const fit = (title: string) => stockSceneFit(title, "detail", caption, neutral);
+  assert.ok(fit(subject).score > fit(alternative).score, caption);
+  assert.equal(fit("").score, 0);
+}
+const thaiTag = (title: string) => stockSceneFit(title, "detail", "ห้องประชุมทีมงาน", neutral).score;
+assert.equal(thaiTag("ประชุม,ประชุม,ห้องประชุม"), thaiTag("ประชุม"));
+assert.equal(thaiTag("teamwork,ทีมงาน,ทีมงาน"), thaiTag("ทีมงาน"));
+assert.equal(thaiTag("meeting meeting"), thaiTag("meeting"));
+assert.equal(stockSceneFit("servers", "detail", "พรุ่งนี้", neutral).score, 0);
+assert.equal(stockSceneFit("old wooden door", "detail", "กาแฟ", neutral).score, 0);
+assert.equal(stockSceneFit("smartphone near a sailing ship", "detail", "กองเรือสำเภา", archive).conflict, true);
+
 const hero = buildHeroImagePrompt({
   sceneIndex: 1, subject: "a stone inscription", setting: "Sukhothai", narrativeBeat: script,
   action: "light falls across the stone", camera: "close detail", lighting: "late afternoon",
