@@ -156,7 +156,7 @@ function normalizeSubtitleConfig(value: unknown): EditorExportSubtitleConfig | n
     outlineSize,
     verticalPos,
     ...(typeof input.highlightKeywords === "boolean" ? { highlightKeywords: input.highlightKeywords } : {}),
-    ...(input.numberPoints ? { numberPoints: true } : {}),
+    ...(typeof input.numberPoints === "boolean" ? { numberPoints: input.numberPoints } : {}),
     ...(typeof input.statCards === "boolean" ? { statCards: input.statCards } : {}),
     ...(input.sfxMode === "none" || input.sfxMode === "subtle" ? { sfxMode: input.sfxMode } : {}),
   };
