@@ -1,4 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { spokenClock, type SpokenClock } from "../lib/thai-clock";
+import { breakLines } from "./motion-lines";
+import { motionClock } from "./motion-reveal";
 
 type Paint = string | CanvasGradient;
 const { PI, sin, cos, pow, abs } = Math;
@@ -33,6 +36,52 @@ function divide(value: string, ratio = 0.5): [string, string] {
   }
   return best ? [value.slice(0, best).trim(), value.slice(best).trim()] : [value, ""];
 }
+
+const PROPS = {
+  mic: /อัด(?:เสียง|พอดแคสต์)|ไมค์|ไมโครโฟน|พากย์|พอดแคสต์|podcast|เสียงพูด/iu,
+  notebook: /จด(?!หมาย|ทะเบียน)|เขียน(?!โค้ด|โปรแกรม)|สมุด|กระดาษ|ลายมือ/u,
+  camera: /ถ่าย(?!โอน|เท|เอกสาร)|กล้อง|วิดีโอ|วีดีโอ|คลิป|video/iu,
+  laptop: /คอม(?:พิวเตอร์)?(?!เมนต์|มู|โบ|เพล|แพ)|โน้ตบุ๊ก|โค้ด|โปรแกรม|เว็บ|อัตโนมัติ|เทมเพลต|ระบบ|ออนไลน์|\bAI\b|เอไอ|excel/iu,
+  phone: /มือถือ|โทรศัพท์|แอป|สแกน|แช[ทต]|โทร(?!ม|ทัศน์|เลข)|ไลน์(?!ผลิต)|สมาร์[ตท]โฟน/u,
+  parcel: /พัสดุ|กล่อง|แพ็[กค]|ส่งของ|ขนส่ง/u,
+  bag: /ซื้อ|ช้อป|ตลาด|กระเป๋า|ห้าง|ของขวัญ/u,
+  cash: /เงิน|บาท|ขาย|กำไร|ขาดทุน|จ่าย|ราคา|รายได้|หนี้|ยอด|เก็บออม|[฿$]/u,
+  bowl: /กิน(?!กาแฟ|ชา|ยา|น้ำ|ขนม|เวลา|เนื้อที่|ไฟ)|อาหาร|ข้าว|ก๋วยเตี๋ยว|ทำกับข้าว|ต้ม|เมนู|บะหมี่|ซุป|มื้อ/u,
+  cup: /กาแฟ|ชา(?:เขียว|เย็น|นม|ร้อน)|คาเฟ่|ลาเต้/u,
+  book: /อ่าน|หนังสือ(?!เดินทาง)|เรียน|สอบ|ตำรา/u,
+  car: /ขับ|รถ(?!ไฟ|เมล์|เข็น|ถัง)|เดินทาง/u,
+  house: /บ้าน|คอนโด|หอพัก|ห้องเช่า/u,
+  clock: /เวลา|นาฬิกา|ชั่วโมง|นาที|ตื่น|เข้านอน|สาย(?=$|\s|ตลอด|ทุก|แล้ว)|ทันไหม/u,
+} as const;
+export type DoodleProp = keyof typeof PROPS;
+
+/** The thing a phrase is about, or null when it names none this style can draw. */
+export function doodleProp(text: string): DoodleProp | null {
+  const absent = text.search(/ไม่(?:ต้อง|ใช้|มี|พก|เคย|ใช่)|เลิก|หยุด|ไร้/u);
+  let found: DoodleProp | null = null;
+  let first = Infinity;
+  for (const kind of Object.keys(PROPS) as DoodleProp[]) {
+    const at = text.search(PROPS[kind]);
+    if (at >= 0 && at < first && (absent < 0 || at < absent)) {
+      first = at;
+      found = kind;
+    }
+  }
+  return found;
+}
+
+const BAD = /แย่(?!ง)|เหนื่อย|ขาดทุน|เงียบ|(?<!เร็วกว่า)ช้า|แพง|เครียด|ปวด|พัง|หนี้|เสีย(?!ง)|ล้มเหลว|ลำบาก|วุ่น|ยุ่ง|เบื่อ|ท้อ|เศร้า|ขี้เกียจ|เจ็บ|โดนโกง|หมดแรง|ร้องไห้|ยังไม่|ไม่(?:ทัน|ได้|มี|ไหว|เสร็จ|พอ|ดี|ออก)|หาย(?=$|\s|ไป)|ตก(?=$|\s)/u;
+const RELIEF = /ไม่ต้อง|ไม่(?:เหนื่อย|เครียด|ปวด|แพง|ช้า|ยุ่ง|เบื่อ|พัง)/u;
+const GOOD = /(ไม่(?:ค่อย|ได้)?)?(?:ดีขึ้น|เร็วขึ้น|ง่าย|สบาย|กำไร|สำเร็จ|ขายดี|สนุก|หายดี|หายปวด|แข็งแรง|ชนะ|รวย|ทันที|ประหยัด|ลงตัว|คล่อง|ยิ้ม(?!ไม่)|หัวเราะ(?!ไม่)|มีความสุข|ภูมิใจ|ดีใจ|สดใส)/u;
+/** How the speaker feels about a phrase, when the words say so. */
+export function doodleMood(text: string): "sad" | "happy" | null {
+  if (RELIEF.test(text)) return "happy";
+  const good = text.match(GOOD);
+  if (good) return good[1] ? "sad" : "happy";
+  return BAD.test(text) ? "sad" : null;
+}
+
+const TIME_WORDS = /^(?:แต่|ส่วน)?\s*(?:เมื่อก่อน|แต่ก่อน|สมัยก่อน|ก่อนหน้านี้|ก่อน(?:ใช้|ทำ|ปรับ|แก้|เรียน)?|ตอนนี้|เดี๋ยวนี้|ทุกวันนี้|วันนี้|ปัจจุบัน|หลัง(?:จาก|ใช้|ทำ|ปรับ|แก้|เรียน)?|แบบเดิม|แบบใหม่|ของเดิม|ของใหม่|เดิมที|(?:ปี|เดือน|อาทิตย์|สัปดาห์)(?:ที่แล้ว|ก่อน|นี้)|before|after)(?=\s|[^\p{L}\p{M}]|\p{L})/iu;
 
 function mix(a: string, b: string, amount: number) {
   return (
@@ -77,12 +126,19 @@ function grain(ctx: CanvasRenderingContext2D) {
   for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) ctx.drawImage(texture, i * 360, j * 480);
 }
 
+/** One object of this style on its own, standing on the origin, about 180 wide. */
+export function paintDoodleProp(ctx: CanvasRenderingContext2D, kind: DoodleProp, seconds: number, brand: NonNullable<MotionTemplateConfig["brandCi"]>): void {
+  paintStudyDoodle(ctx, { templateId: "doodle.hook-character", themeId: "doodle-explainer", brandCi: brand } as MotionTemplateConfig, 0, false, undefined, { kind, seconds });
+}
+
 /** The caller owns the 540 × 960 transform. All beats use a five-second design timeline. */
 export function paintStudyDoodle(
   ctx: CanvasRenderingContext2D,
   config: MotionTemplateConfig,
   p: number,
   suppress: boolean,
+  durationMs?: number,
+  only?: { kind: DoodleProp; seconds: number },
 ): void {
   const c = ctx,
     props = config.props ?? config,
@@ -151,7 +207,7 @@ export function paintStudyDoodle(
   function disc(x: number, y: number, r: number, f: Paint | null, s?: Paint, l?: number) {
     oval(x, y, r, r, f, s, l);
   }
-  function rect(x: number, y: number, w: number, h: number, f: Paint, r = 0, s?: Paint, l?: number) {
+  function rect(x: number, y: number, w: number, h: number, f: Paint, r: number | number[] = 0, s?: Paint, l?: number) {
     c.beginPath();
     c.roundRect(x, y, w, h, r);
     paint(f, s, l);
@@ -386,7 +442,7 @@ export function paintStudyDoodle(
     cactus(83 - t * 41, 994, 1.2);
   }
 
-  function alarm(x: number, y: number, z: number, t: number, label: string) {
+  function alarm(x: number, y: number, z: number, t: number, label: string, set?: { time: SpokenClock | null; spin: number }) {
     group(x, y, z, 0.12 + 0.055 * sin(t * 4), () => {
       line("M-53 80l-16 28M54 80l17 28M-52 -73l-17 -37M52 -73l17 -37M0 -80v-36", ink, 12);
       rect(-17, -123, 34, 13, yellow, 6, ink, 5);
@@ -403,8 +459,16 @@ export function paintStudyDoodle(
         group(0, 0, 1, (i * PI) / 30, () =>
           line(i % 5 ? "M0 -74v3" : "M0 -74v11", i % 5 ? "#aa8883" : ink, i % 5 ? 1.5 : 5),
         );
-      group(0, 0, 1, -0.9 + ease(ramp(0.5, 3)) * 1.57, () => line("M0 7V-37", ink, 9));
-      group(0, 0, 1, TAU * t * 0.61, () => line("M0 14V-59", red, 5));
+      if (set?.time) {
+        // Settle on the time that was said, from two hours before it.
+        const hour = set.time.hour + set.time.minute / 60 - 2 * (1 - set.spin);
+        group(0, 0, 1, (TAU * hour) / 12, () => line("M0 7V-37", ink, 9));
+        group(0, 0, 1, TAU * hour, () => line("M0 14V-59", red, 6));
+      } else {
+        const turn = set ? set.spin * 7 : 0;
+        group(0, 0, 1, set ? turn / 12 * TAU - 0.9 : -0.9 + ease(ramp(0.5, 3)) * 1.57, () => line("M0 7V-37", ink, 9));
+        group(0, 0, 1, set ? turn * TAU : TAU * t * 0.61, () => line("M0 14V-59", red, 5));
+      }
       disc(0, 0, 9, yellow, ink, 4);
 
       if (label) {
@@ -570,13 +634,440 @@ export function paintStudyDoodle(
       );
     }
   }
-  function split() {
-    const open = smooth(ramp(0.95, 1.65)),
-      sep = 607 - 337 * open,
-      dx = 270 - 138 * open;
+  /** The object the words name, standing where the laptop stands in the sample. */
+  function prop(kind: DoodleProp, t: number, held = false) {
+    // Steam goes round a face that is behind the bowl, never across it.
+    const steamX = (i: number, gap: number) => held ? [-88, 96, -108][i + 1] : i * gap;
+    const beat = sin(t * 8);
+    if (kind === "notebook") {
+      group(-8, -28, 1, -0.05, () => {
+        rect(-70, -62, 140, 124, "#d95b52", 9, ink, 6);
+        rect(-63, -57, 126, 113, white, 5, ink, 4);
+        const wrote = (t * 0.55) % 1.25;
+        for (let i = 0; i < 5; i++) {
+          line("M-48 " + (-30 + i * 19) + "H48", "#c9cbe2", 2);
+          const k = sat(wrote * 5 - i);
+          if (k <= 0) continue;
+          let path = "M-47 " + (-34 + i * 19);
+          for (let j = 1; j <= 15 * k; j++) path += "Q" + (-50 + j * 6) + " " + (-43 + i * 19 + (j % 3) * 3) + " " + (-47 + j * 6) + " " + (-34 + i * 19);
+          line(path, "#4b4a74", 3.2);
+        }
+        for (let i = 0; i < 7; i++) {
+          disc(-51 + i * 17, -57, 4, ink);
+          line("M" + (-51 + i * 17) + " -55v-15", "#8e93a8", 4.5);
+        }
+        const row = Math.min(4, Math.floor(wrote * 5)), along = (wrote * 5) % 1;
+        group(-44 + 90 * (wrote > 1 ? 1 : along), -36 + row * 19, 1, 1.05 - row * 0.13 + beat * 0.06, () => {
+          d("M0 0L-7 -17L7 -17Z", "#ffd9a5", ink, 4);
+          rect(-8, -78, 16, 62, yellow, 2, ink, 4.5);
+          line("M0 -73V-20", "#c98e10", 2.5);
+          rect(-8, -88, 16, 12, "#ff9a93", 4, ink, 4);
+          disc(3, -39, 15, white, ink, 5);
+        });
+      });
+    } else if (kind === "mic") {
+      for (const i of [-1, 1])
+        for (let j = 0; j < 3; j++) {
+          const k = (t * 1.5 + j / 3) % 1;
+          fade(1 - k, () => line("M" + i * (42 + k * 46) + " " + (-66 - k * 22) + "Q" + i * (60 + k * 54) + " -44 " + i * (42 + k * 46) + " " + (-22 + k * 22), ink, 5));
+        }
+      oval(0, 15, 52, 12, "#5b6278", ink, 6);
+      line("M0 12V-12", ink, 14);
+      line("M0 10V-12", "#9aa1b7", 5);
+      line("M-37 -62V-45Q-37 -12 0 -12T37 -45V-62", ink, 11);
+      group(0, 0, 1, 0.03 * beat, () => {
+        rect(-27, -104, 54, 82, "#66d7ed", 27, ink, 6);
+        d("M-27 -62H27V-49Q27 -22 0 -22T-27 -49Z", red, ink, 5);
+        for (let i = 0; i < 4; i++) line("M" + (-17 + (i % 3 === 0 ? 4 : 0)) + " " + (-92 + i * 8) + "H" + (17 - (i % 3 === 0 ? 4 : 0)), "#23607a", 3);
+        line("M-18 -84Q-17 -94 -8 -98", white, 5);
+      });
+    } else if (kind === "phone") {
+      group(0, -38, 1, 0.09 + 0.03 * beat, () => {
+        rect(-43, -66, 86, 132, ink, 17);
+        rect(-36, -58, 72, 116, "#e8f8ff", 10);
+        rect(-36, -58, 72, 22, "#66d7ed", [10, 10, 0, 0]);
+        rect(-12, -54, 24, 6, ink, 3);
+        for (let i = 0; i < 3; i++) {
+          const k = back(sat(((t * 0.8) % 2.4) * 2 - i));
+          group(i % 2 ? 12 : -10, -20 + i * 27, sat(k), 0, () => {
+            rect(-20, -10, 40, 20, i % 2 ? yellow : white, 8, ink, 3.5);
+            line("M-11 0h" + (i === 1 ? 15 : 21), ink, 3.5);
+          });
+        }
+      });
+    } else if (kind === "camera") {
+      group(0, -34, 1, 0.03 * beat, () => {
+        rect(-74, -44, 112, 82, "#66d7ed", 13, ink, 6);
+        d("M40 -20L78 -40V32L40 13Z", "#9488b7", ink, 6);
+        disc(-19, -2, 29, white, ink, 5);
+        disc(-19, -2, 18, "#38385c", ink, 4);
+        disc(-25, -9, 6, white);
+        rect(-58, -61, 40, 17, yellow, 5, ink, 5);
+        if (sin(t * 7) > -0.3) disc(23, -29, 7, red, ink, 3);
+      });
+      line("M-18 6L-46 22M-18 6L12 22", ink, 7);
+    } else if (kind === "laptop") {
+      group(0, 0, 1, 0, () => {
+        d("M-80 -82Q-88 -82 -85 -68L-69 13H71L86 -69Q88 -82 79 -82Z", "#66d7ed", ink, 6);
+        d("M-72 -70L-61 1H63L74 -70Z", white, ink, 3);
+        rect(-90, 9, 181, 14, white, 7, ink, 5);
+        for (let i = 0; i < 4; i++) {
+          const k = ease(sat((t * 0.9) % 2.6 - i * 0.25)), h = [18, 30, 24, 44][i] * k;
+          if (h > 1) rect(-44 + i * 24, -11 - h, 15, h, [red, yellow, "#9488b7", "#59c98a"][i], 2, ink, 3.5);
+        }
+        line("M-52 -10H52", ink, 4);
+      });
+    } else if (kind === "cash") {
+      for (let i = 3; i >= 0; i--) {
+        group(-14, 2 - i * 14, 1, (i % 2 ? -1 : 1) * 0.045, () => {
+          rect(-64, -17, 128, 34, i % 2 ? "#8fe0a5" : "#62c98a", 4, ink, 5);
+          if (!i) return;
+          line("M-52 9H52", "#327a58", 2.5);
+        });
+      }
+      group(-14, -58, 1, -0.05, () => {
+        rect(-66, -21, 132, 42, "#a4ecb6", 5, ink, 5.5);
+        disc(0, 0, 14, white, "#327a58", 4);
+        line("M-50 -10h13M37 10h13", "#327a58", 4);
+      });
+      group(63, -14 + 5 * beat, Math.max(0.2, abs(cos(t * 2.6))), 0, () => {
+        disc(3, 3, 29, ink);
+        disc(0, 0, 28, yellow, ink, 5);
+        txt("฿", 0, 1, 34, 40, "#8a5a00", 900);
+      }, 1);
+    } else if (kind === "parcel") {
+      d("M-66 -66H66V16H-66Z", "#e8a65c", ink, 6);
+      d("M-66 -66L-49 -90H49L66 -66Z", "#f6c583", ink, 6);
+      d("M-13 -90H13L16 -66V-34L8 -40L0 -34L-8 -40L-16 -34V-66Z", "#fff0c4", ink, 4);
+      rect(22, -24, 33, 26, white, 3, ink, 4);
+      line("M29 -15h19M29 -7h12", ink, 3);
+      line("M-52 4h18M-52 -5h10", "#9c5b22", 4);
+    } else if (kind === "bag") {
+      line("M-24 -60C-24 -112 24 -112 24 -60", ink, 13);
+      line("M-24 -60C-24 -112 24 -112 24 -60", yellow, 5);
+      d("M-56 -66H56L66 17H-66Z", red, ink, 6);
+      line("M-45 -53L-52 4", white, 5);
+      disc(-24, -52, 4, ink);
+      disc(24, -52, 4, ink);
+      d("M0 -8C-28 -26 -16 -46 0 -33C16 -46 28 -26 0 -8Z", white, ink, 4);
+    } else if (kind === "bowl") {
+      for (let i = -1; i < 2; i++) {
+        const y = -76 - ((t * 24 + i * 9 + 30) % 26);
+        fade(0.75, () => line("M" + steamX(i, 24) + " " + y + "q-9 -9 0 -18t0 -18", white, 6));
+      }
+      d("M-66 -42Q-40 -66 -14 -53Q6 -74 28 -55Q54 -64 66 -42Z", "#ffe39a", ink, 5);
+      disc(28, -50, 14, white, ink, 4);
+      disc(28, -50, 6, "#ffa227");
+      line("M34 -54L108 -92M44 -46L116 -78", ink, 9);
+      line("M34 -54L108 -92M44 -46L116 -78", "#e8a65c", 4);
+      d("M-76 -42H76Q68 16 26 18H-26Q-68 16 -76 -42Z", red, ink, 6);
+      line("M-58 -24Q-50 -2 -34 5", white, 5);
+      line("M-10 -24l10 10 10 -10 10 10 10 -10 10 10", white, 5);
+    } else if (kind === "cup") {
+      for (let i = -1; i < 2; i++) {
+        const y = -70 - ((t * 24 + i * 9 + 30) % 26);
+        fade(0.75, () => line("M" + steamX(i, 22) + " " + y + "q-9 -9 0 -18t0 -18", white, 6));
+      }
+      d("M48 -46C92 -50 88 6 42 0", null, ink, 15);
+      d("M48 -46C92 -50 88 6 42 0", null, white, 5);
+      d("M-54 -58H54L46 8Q44 18 32 18H-32Q-44 18 -46 8Z", white, ink, 6);
+      oval(0, -58, 54, 12, "#7a4a2b", ink, 5);
+      d("M0 0C-26 -16 -14 -36 0 -24C14 -36 26 -16 0 0Z", red);
+    } else if (kind === "book") {
+      d("M0 10C-26 -12 -62 -10 -86 4V-78C-60 -92 -26 -90 0 -70C26 -90 60 -92 86 -78V4C62 -10 26 -12 0 10Z", "#9488b7", ink, 6);
+      d("M0 2C-24 -18 -56 -16 -77 -6V-74C-54 -84 -24 -82 0 -64C24 -82 54 -84 77 -74V-6C56 -16 24 -18 0 2Z", white, ink, 4);
+      line("M0 -64V2", ink, 4);
+      for (let i = 0; i < 4; i++) line("M-64 " + (-61 + i * 13) + "Q-36 " + (-69 + i * 13) + " -13 " + (-53 + i * 13) + "M64 " + (-61 + i * 13) + "Q36 " + (-69 + i * 13) + " 13 " + (-53 + i * 13), "#817389", 3.5);
+    } else if (kind === "car") {
+      group(0, 3 * abs(beat), 1, 0, () => {
+        d("M-90 -2V-30Q-88 -40 -70 -42L-52 -74Q-46 -82 -34 -82H28Q38 -82 46 -74L66 -44Q88 -40 91 -28V-2Z", red, ink, 6);
+        d("M-54 -44L-40 -68H-8V-44Z M4 -44V-68H28L48 -44Z", "#c8f3ff", ink, 4);
+        rect(76, -32, 14, 11, yellow, 4, ink, 3);
+        line("M-4 -26h13", ink, 5);
+      });
+      for (const x of [-50, 50]) {
+        disc(x, 0, 19, ink);
+        disc(x, 0, 9, "#c9ccdb");
+      }
+    } else if (kind === "house") {
+      rect(33, -92, 17, 34, "#9488b7", 0, ink, 5);
+      rect(-58, -48, 116, 66, white, 0, ink, 6);
+      d("M-78 -44L0 -106L78 -44Z", red, ink, 6);
+      rect(-12, -26, 27, 44, "#e8a65c", 2, ink, 5);
+      rect(-46, -32, 23, 23, yellow, 2, ink, 4);
+      rect(28, -32, 20, 23, yellow, 2, ink, 4);
+      disc(8, -3, 2.6, ink);
+    } else alarm(0, -46, 0.62, t, "", { time: null, spin: t * 0.12 });
+  }
+  /** The mascot with the thing the words name, or gesturing on its own when they name none. */
+  function mascot(kind: DoodleProp | null, mood: "sad" | "happy", t: number) {
+    const ok = mood === "happy", bob = sin(t * (ok ? 5 : 9)) * 5;
+    oval(0, 141, kind ? 109 : 92, 13, "#41163150");
+    if (!kind)
+      for (const i of [-1, 1]) {
+        line("M" + i * 13 + " 86V124", ink, 13);
+        shoe(i * 19 - 6, 129, 0);
+      }
+    group(0, (kind ? -30 : -46) + bob, 0.94, ok ? -0.1 + 0.05 * sin(t * 6) : 0.12 + 0.04 * cos(t * 7), () => {
+      scarf(t, ok ? 1 : -1);
+      shirt();
+      face(ok ? "happy" : "sad", false, ok ? -6 : 0);
+      collar();
+      if (ok || !kind)
+        for (const i of [-1, 1]) {
+          const y = ok ? 16 + i * 7 + sin(t * 8) * 7 : 62 + i * 3 + sin(t * 11) * 3;
+          line("M" + i * 30 + " 108Q" + i * (ok ? 66 : 108) + " " + (ok ? 94 : 124) + " " + i * (ok ? 90 : 84) + " " + y, ink, 13);
+          disc(i * (ok ? 90 : 84), y, 16, white, ink, 5);
+        }
+      else
+        for (const i of [-1, 1]) {
+          const y = 110 + sin(t * 17 + i * 2) * 6;
+          line("M" + i * 33 + " 111Q" + i * 100 + " 132 " + i * 80 + " " + y, ink, 13);
+          disc(i * 80, y, 15, white, ink, 5);
+        }
+      if (!ok) group(-56, -34 + 9 * sin(t * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
+    });
+    // Tall things stand lower and aside, so the face stays whole.
+    if (kind) group(kind === "phone" ? 26 : 0, 122, kind === "phone" || kind === "house" ? 0.88 : kind === "mic" ? 0.95 : 1.08, 0, () => prop(kind, t, true));
+    if (ok) {
+      star(-98, -108, 22 + sin(t * 7) * 6, white, ink);
+      star(100, -84, 16 + 5 * sin(t * 6), white, ink, 0.25);
+    } else
+      group(7, kind ? -146 : -160, 0.8, 0.12 * sin(t * 11), () =>
+        line("M-51 0 C-66 -17 -31 -24 1 -14S67 2 53 10S-48 21 -37 6S19 -32 31 -16S0 19 -25 13S-18 -18 18 -7S28 7 1 7S-20 -10 -8 -8", ink, 5));
+  }
+  const typeWidth = (size: number) => (text: string) => {
+    setFont(size, 900);
+    return c.measureText(text).width;
+  };
+  /** One side of a comparison: its time word on the page, the news on a ribbon. */
+  function ribbon(text: string, x: number, y: number, h: number, w: number, tone: string, k: number, tilt: number) {
+    if (k <= 0) return;
+    const lead = TIME_WORDS.exec(text)?.[0] ?? "";
+    const rest = text.slice(lead.length).trim();
+    const head = rest.length > 1 ? lead.trim() : "";
+    const body = head ? rest : text;
+    // A long line needs the room more than its time word does.
+    const headSize = head ? Math.min(66, h * (body.length > 20 ? 0.26 : 0.36)) : 0;
+    const room = h - headSize * 1.25;
+    const set = breakLines(body, typeWidth(72), { width: w - 66, height: room - 20, max: 72, lines: 3, leading: 1.24 });
+    const step = set.size * 1.24, band = set.lines.length * step + 18;
+    const total = headSize * 1.2 + band;
+    group(x, y, 0.55 + 0.45 * k, tilt, () => {
+      const top = -total / 2;
+      if (head) txt(head, 0, top + headSize * 0.56, headSize, w * 0.8, foreground(paper), 900, undefined, 0, 0, "center", headSize);
+      const cy = top + headSize * 1.2 + band / 2;
+      const half = Math.min(w / 2, Math.max(...set.lines.map(typeWidth(set.size))) / 2 + 36);
+      const flag = (dx: number, dy: number, f: string, s?: string) =>
+        d(`M${-half + dx} ${-band / 2 + 4 + cy + dy}L${half - 5 + dx} ${-band / 2 - 3 + cy + dy}L${half - 17 + dx} ${cy + dy}L${half + 6 + dx} ${band / 2 - 5 + cy + dy}L${-half + 8 + dx} ${band / 2 + 3 + cy + dy}L${-half + 17 + dx} ${cy + dy}Z`, f, s ?? null, 5);
+      flag(5, 8, ink);
+      flag(0, 0, tone, ink);
+      const light = foreground(tone) === white || tone === red;
+      set.lines.forEach((value, i) =>
+        txt(value, 0, cy + (i - (set.lines.length - 1) / 2) * step, set.size, 2 * half - 40, light ? white : ink, 900, light ? ink : undefined, 6, 2, "center", step));
+      const edge = half + 15;
+      line(`M${-edge} ${cy - 8}l-26 -9M${-edge} ${cy + 12}l-24 9M${edge} ${cy - 11}l24 -12M${edge + 2} ${cy + 8}l25 3`, foreground(paper), 5);
+    });
+  }
+  function splitCard(left: string, right: string, heading: string) {
+    const timed = motionClock(config, heading ? 3 : 2, durationMs);
+    const [leftAt, rightAt] = !timed.spoken ? [0, timed.total * 0.36] : heading ? timed.at.slice(1) : timed.at;
+    const now = sat(p) * timed.total, turn = Math.max(0.5, rightAt);
+    const open = smooth(sat((now - turn + 0.3) / 0.55));
+    // Labels sit on the page above and below the picture. With the clip's own title or
+    // captions on screen those strips are taken, so each label moves inside its panel.
+    const bands = timed.spoken && !suppress && !heading;
+    const sep = 640 - 370 * open, cx = 270 - 138 * open;
+    const top = bands ? 230 : heading ? 232 : suppress ? 268 : 96;
+    const bottom = bands ? 866 - 216 * open : timed.spoken ? 866 : 728;
+    const middle = bands ? 548 - 94 * open : top + (bottom - top) * (suppress || heading ? 0.45 : 0.42);
+    const zoom = bands ? 1.42 - 0.42 * open : suppress || heading ? 1 - 0.08 * open : 1.18 - 0.2 * open;
+    const leftMood = doodleMood(left), rightMood = doodleMood(right);
+    const worse = rightMood === "sad" && leftMood !== "sad";
+    const leftProp = doodleProp(left), rightProp = doodleProp(right);
+
     rect(0, 0, 540, 960, paper);
     dots(0, 0, 540, 960, 13, 1.55, "#ce967b65");
+    const pane = `M-6 ${top + 40}L546 ${top - 8}V${bottom - 8}L-6 ${bottom + 40}Z`;
+    c.save();
+    if (typeof Path2D !== "undefined") c.clip(new Path2D(pane));
+    rect(0, top - 10, 540, bottom + 60 - top, primary === "#ef4444" ? "#ff9182" : mix(red, white, 0.44));
+    dots(0, top - 10, 540, bottom + 60 - top, 10, 2.4, red + "8a");
+    if (!leftProp || leftProp === "notebook" || leftProp === "laptop" || leftProp === "book")
+      for (let i = 0; i < 8; i++) {
+        const a = (random(i + 5) + now * 0.24) % 1;
+        fade(0.62, () =>
+          paperSheet(((random(i * 2 + 13) * (560 - 190 * open) + now * 10) % (560 - 190 * open)) - 28, bottom - a * (bottom - top + 60), 0.6 + random(i) * 0.4, (i % 2 ? 1 : -1) * (now + i)));
+      }
+    group(cx, middle, zoom, 0, () => mascot(leftProp, worse ? "happy" : "sad", now));
+    if (open > 0) {
+      const seam = `M${sep + 24} 40l-3 135 -45 274 29 -8 -33 147 33 -20 -55 400H640V40Z`;
+      d(seam, yellow, ink, 8);
+      c.save();
+      if (typeof Path2D !== "undefined") c.clip(new Path2D(seam));
+      speed(407, middle, 30, 118, 470, mix(yellow, white, 0.5), 1.7);
+      dots(230, bottom - 130, 330, 180, 10, 2.2, mix(yellow, red, 0.3) + "99");
+      group(407 + 150 * (1 - open), middle - 14, 1.02 * back(sat((now - turn) / 0.5)) * zoom / (bands ? 1.02 : 0.98), 0, () => mascot(rightProp, worse ? "sad" : "happy", now));
+      c.restore();
+      group(sep - 2, middle - 6, back(sat((now - turn - 0.22) / 0.34)), -0.16, () => {
+        disc(0, 3, 33, ink);
+        disc(0, 0, 33, white, ink, 5);
+        line("M-15 0H15M1 -13L15 0L1 13", ink, 7);
+      });
+    }
+    if (!bands) {
+      const y = bottom - (bottom - top) * 0.135;
+      const inside = (text: string, x: number, w: number, after: boolean, k: number) => {
+        if (k <= 0) return;
+        const set = breakLines(text, typeWidth(54), { width: w, height: (bottom - top) * 0.29, max: 54, lines: 4, leading: 1.2 });
+        group(x, y, 0.5 + 0.5 * k, -0.045, () => set.lines.forEach((value, i) =>
+          txt(value, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, w, after ? ink : white, 900, after ? white : ink, after ? 7 : 8, after ? 0 : 4, "center", set.size * 1.16)));
+      };
+      inside(left, 270 - 144 * open, 440 - 214 * open, false, back(sat((now - leftAt + 0.3) / 0.36)));
+      inside(right, 402 + 150 * (1 - open), 232, true, back(sat((now - turn) / 0.42)));
+    }
+    c.restore();
+    line(pane, ink, 6);
+    if (bands) {
+      ribbon(left, 270, 136, 196, 500, red, back(sat((now - leftAt + 0.3) / 0.36)), -0.05);
+      ribbon(right, 270, 788, 186, 500, yellow, back(sat((now - turn) / 0.42)), -0.05);
+    } else if (heading) {
+      const set = breakLines(heading, typeWidth(76), { width: 470, height: 172, max: 76, lines: 2, leading: 1.2 });
+      group(270, suppress ? 190 : 134, back(sat((now + 0.3) / 0.36)) * (suppress ? 0.7 : 1), -0.05, () => set.lines.forEach((value, i) =>
+        txt(value, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, 480, foreground(paper), 900, undefined, 0, 0, "center", set.size * 1.16)));
+    }
+  }
 
+  /** The question is the only text. The mascot walks in, meets the thing it is about, and reacts. */
+  function hookCard() {
+    const texts = [title, ...items.filter(item => item !== title)].filter(Boolean);
+    const story = texts.join(" ") || subtitle;
+    if (!story) return hook();
+    const timed = motionClock(config, texts.length || 1, durationMs);
+    const total = timed.total, now = sat(p) * total;
+    // One sentence can hold several breaths. Space them by how much is said before each.
+    const parts = texts.length > 1 ? texts.map((text, i) => ({ text, at: timed.at[i] }))
+      : (() => {
+        const said = story.split(/\s+/u).reduce<string[]>((out, word) => {
+          const last = out[out.length - 1];
+          const joins = last && (/[A-Za-z0-9๐-๙]$/u.test(last) || /^[A-Za-z0-9๐-๙]/u.test(word) || /^(?:ไหม|มั้ย|นะ|คะ|ค่ะ|ครับ|แล้ว|ๆ|[?？!]+)$/u.test(word) || last.length < 4);
+          if (joins) out[out.length - 1] = last + " " + word;
+          else out.push(word);
+          return out;
+        }, []);
+        const speech = Math.max(0.6, total - timed.at[0] - 0.4);
+        let before = 0;
+        return said.map(text => {
+          const at = timed.at[0] + speech * before / Math.max(1, story.length);
+          before += text.length + 1;
+          return { text, at: at <= timed.at[0] ? at : Math.max(0, at - 0.14) };
+        });
+      })();
+    // Up to three phrases stand together; a longer script turns the page.
+    const pages: { text: string; at: number }[][] = [];
+    for (const part of parts) {
+      const page = pages[pages.length - 1];
+      if (page && page.length < 3 && page.reduce((sum, item) => sum + item.text.length, 0) + part.text.length <= 46) page.push(part);
+      else pages.push([part]);
+    }
+    const asks = (text: string) => /[?？]|^(?:ทำไม|ใคร(?!ๆ)|เมื่อไ(?:ร|หร่)|อะไร|ที่ไหน|อย่างไร|ยังไง)|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|ไหน|อะไร|ทำไม|ยังไง|อย่างไร|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่))(?:คะ|ครับ|นะ|ดี|กัน|บ้าง)*[?？]?$/u.test(text.trim());
+    const ask = [...parts].reverse().find(part => asks(part.text));
+    const last = parts[parts.length - 1];
+    const wonder = Math.min(total - 1.5, Math.max(1.05, ask ? ask.at + 0.15 : total * 0.36));
+    const settle = Math.min(total - 0.9, Math.max(wonder + 0.75, last.at + 0.5));
+    const low = doodleMood(story) === "sad";
+    const walk = sat(now / Math.min(2.3, wonder + 0.35)), phase = walk * 8 * PI;
+    const run = 1 - smooth(sat((walk - 0.8) / 0.2));
+    const x = 118 + 58 * walk, y = 520 - abs(sin(phase)) * 16 * run + 4 * sin(now * 5);
+    const kind = doodleProp(story);
+    const time = spokenClock(story);
+    desert(now * 5 / Math.max(5, total));
+    c.save();
+    if (suppress) c.translate(0, 84);
+    const show = back(sat((now - 0.35) / 0.6)), lift = sin(now * 4);
+    if (!kind || kind === "clock" || time)
+      alarm(398, 452 + lift * 9, show * 0.98, now, "", { time, spin: time ? ease(sat((now - 0.6) / 1.6)) : smooth(sat(now / (total - 0.5))) });
+    else
+      group(396, 470 + lift * 9, show, 0.03 * sin(now * 3), () => {
+        halo(0, -10, 150, "#fff7c4d9");
+        for (let i = 0; i < 12; i++)
+          group(0, -12, 1, (i * TAU) / 12 + now * 0.25, () => line("M0 -132v-" + (i % 2 ? 12 : 22), white, 6));
+        group(0, 54, 1.34, 0, () => prop(kind, now));
+      });
+    for (let i = 0; i < 5; i++) {
+      const a = (i * 0.2 + now * 1.7) % 1;
+      fade((1 - a) * run, () => disc(x - 58 - a * 132, 784 - a * 45, 7 + 13 * a, white, "#ac533a", 2));
+    }
+    oval(x, 802, 116, 14, "#99372e66");
+    const wow = now > wonder && now < settle, sad = now >= settle && low, glad = now >= settle && !low && !ask;
+    group(x, y, 1.13, 0.08 * run, () => {
+      for (const i of [-1, 1]) {
+        const swing = sin(phase) * run * i, dx = 25 * i + 51 * swing,
+          dy = 231 - abs(swing) * 19 - Math.max(0, cos(phase) * i) * 28 * run;
+        line("M" + i * 16 + " 150 Q" + (dx * 0.63 + 20 * run) + " 188 " + dx + " " + dy, ink, 14);
+        shoe(dx, dy, -0.19 * swing + 0.44 * run * Math.max(-swing, 0));
+      }
+      scarf(now);
+      shirt();
+      const point = ease(sat((now - wonder + 0.3) / 0.45)), droop = ease(sat((now - settle) / 0.4));
+      for (const i of [-1, 1]) {
+        // Pointing at the object, then a hand to the cheek when the answer is a sorry one.
+        const pose = i === 1 ? point : 0, worry = low ? droop : 0;
+        const xx = i * (60 + sin(phase) * run * 32 + 40 * pose - 18 * worry), yy = 151 + 20 * cos(phase) * run * i - 91 * pose - (i === 1 ? -6 : 84) * worry;
+        line("M" + i * 29 + " 109 Q" + i * (71 - 14 * pose + 22 * worry) + " " + (135 - 20 * pose) + " " + xx + " " + yy, ink, 13);
+        disc(xx, yy, 14, white, ink, 5);
+      }
+      group(0, 0, 1, -0.1 * ease(sat((now - wonder) / 0.35)) + 0.04 * sin(phase) * run + (sad ? 0.05 * sin(now * 5) : 0), () => {
+        face(sad ? "sad" : glad ? "happy" : wow || now >= settle ? "wow" : "smile", abs(now - 0.8) < 0.07, 17);
+        if (sad) group(-54, -30 + 8 * sin(now * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
+      });
+      collar();
+    });
+    if (ask) {
+      const turned = pages[pages.findIndex(page => page.includes(ask)) + 1]?.[0].at;
+      const q = back(sat((now - wonder) / 0.42)) * (turned === undefined ? 1 : 1 - smooth(sat((now - turned) / 0.3)));
+      group(x - 22, 352 + 6 * sin(now * 5), q * 1.06, -0.2 + 0.06 * sin(now * 3), () => {
+        txt("?", 0, 0, 104, 80, yellow, 900, ink, 10, 6);
+        line("M-48 -8l-20 -9M-43 -27l-10 -15M46 -9l14 -12", ink, 5);
+      });
+    }
+    c.restore();
+    pages.forEach((page, index) => {
+      const next = pages[index + 1]?.[0].at;
+      const enter = index ? smooth(sat((now - page[0].at + 0.25) / 0.34)) : 1, leave = next === undefined ? 0 : smooth(sat((now - next + 0.25) / 0.34));
+      if (enter <= 0 || leave >= 1) return;
+      const room = suppress ? 150 : 246, top = suppress ? 116 : 38;
+      // The phrase that asks, or the last one said, is the loud line.
+      const loud = Math.max(0, page.findIndex(part => part === ask)) || page.length - 1;
+      const sets = page.map((part, i) => ({
+        ...part,
+        loud: i === loud,
+        ...breakLines(part.text, typeWidth(118), { width: 452, height: room * (page.length === 1 ? 1 : (i === loud ? 1.06 : 0.94) / page.length), max: page.length > 1 && i !== loud ? 98 : 118, lines: page.length > 1 ? 2 : 3, leading: 1.16 }),
+      }));
+      const height = sets.reduce((sum, set) => sum + set.lines.length * set.size * 1.16, 0);
+      let cy = top + (room - height) / 2;
+      group(270 + 605 * (1 - enter) - 605 * leave, 0, 1, 0, () => sets.forEach((set, i) => {
+        const k = i || set.at > 0.2 ? back(sat((now - set.at) / 0.36)) : back(sat((now + 0.16) / 0.4));
+        set.lines.forEach((value, j) => {
+          const step = set.size * 1.16, line1 = page.length === 1 && set.lines.length > 1 && j < set.lines.length - 1;
+          // The opening phrase fills the page until the next one is said.
+          const alone = i || !sets[1] ? 0 : 1 - smooth(sat((now - sets[1].at + 0.3) / 0.36));
+          const grow = 1 + alone * (Math.min(1.7, room / (set.lines.length * step), 458 / Math.max(...set.lines.map(typeWidth(set.size)))) - 1);
+          const home = cy + step / 2, free = top + room / 2 + (j - (set.lines.length - 1) / 2) * step * grow;
+          if (k > 0) group(0, home + (free - home) * alone + 16 * (1 - k), (0.7 + 0.3 * k) * grow, -0.045, () =>
+            txt(value, 0, 0, set.size, 470, set.loud && !line1 ? yellow : white, 900, ink, 13, 7, "center", step * 1.02));
+          cy += step;
+        });
+      }));
+    });
+    if (!suppress) {
+      star(30, 268, 15 + 4 * lift, white, ink, now * 0.3);
+      star(512, 296, 17 - 4 * lift, yellow, ink, -0.2);
+    }
+    star(505, 640, 13 + 4 * lift, white, ink);
+  }
+
+  function split() {
     const rawLeft = props.leftText?.trim() || "",
       rawRight = props.rightText?.trim() || "";
     const plain = items.filter((v) => !v.includes("→"));
@@ -614,6 +1105,12 @@ export function paintStudyDoodle(
         ![left, right, heading, kicker].some((label) => v === label || (scripted && label.includes(v))),
     );
     if (!scripted && subtitle && ![...rows, ...labels, heading, kicker].includes(subtitle)) rows.push(subtitle);
+    if (scripted && left && right && left !== right && !rows.length && !kicker) return splitCard(left, right, heading);
+    const open = smooth(ramp(0.95, 1.65)),
+      sep = 607 - 337 * open,
+      dx = 270 - 138 * open;
+    rect(0, 0, 540, 960, paper);
+    dots(0, 0, 540, 960, 13, 1.55, "#ce967b65");
     const paperInk = foreground(paper);
     const unheaded = !heading && !kicker;
     const bookends = !suppress && unheaded && !rows.length && !!left && !!right && left !== right;
@@ -963,8 +1460,14 @@ export function paintStudyDoodle(
   c.save();
   c.lineJoin = "round";
   c.lineCap = "round";
+  if (only) {
+    prop(only.kind, only.seconds);
+    c.restore();
+    return;
+  }
   if (cue) board();
   else if (config.templateId === "doodle.before-after-split") split();
+  else if (scripted) hookCard();
   else hook();
   grain(c);
   c.restore();

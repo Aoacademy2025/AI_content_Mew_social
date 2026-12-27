@@ -1,4 +1,9 @@
 import type { MotionSceneProps, MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { motionQuantities } from "../lib/motion-text";
+import { spokenClock } from "../lib/thai-clock";
+import { breakLines as breakSpoken } from "./motion-lines";
+import { motionClock } from "./motion-reveal";
+import { clueKind, paintClue, paintPressClock, pressPlace } from "./study-paper-art";
 
 type Surface = CanvasRenderingContext2D;
 type Paint = string | CanvasGradient;
@@ -91,9 +96,16 @@ function paperGrain(ctx: Surface) {
   }
 }
 
-export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: number, suppress: boolean): void {
+export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: number, suppress: boolean, durationMs?: number): void {
   const dossier = config.templateId === "paper.evidence-dossier";
   const { title, rows, header, badge, captions } = paperCopy(config.props ?? config, dossier);
+  const authored = config.props ?? config;
+  const script = authored.copySource === "script";
+  // A card that knows its spoken times carries the whole script of its span, in order.
+  const spokenRows = (authored.items ?? []).map((text, i) => ({ text: text.trim(), slot: i + (authored.title?.trim() ? 1 : 0) }));
+  const clock = motionClock(config, spokenRows.length + (authored.title?.trim() ? 1 : 0), durationMs);
+  const now = p * clock.total;
+  const reveal = (start: number, length = .36) => 1 - (1 - clamp((now - start) / length)) ** 3;
   const { primaryColor = "#DC2626", accentColor = "#FDE047", backgroundColor = "#F6F1E3", fontFamily = "Kanit" } = config.brandCi ?? {};
   const lightness = (hex: string) => [1, 3, 5].reduce((sum, i, j) =>
     sum + parseInt(hex.slice(i, i + 2), 16) * [.213, .715, .072][j], 0);
@@ -644,6 +656,331 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     ctx.restore();
   }
 
+  type Line = { text: string; size: number; value: boolean }[];
+  /** The figure or time of day a phrase turns on. */
+  function valueOf(text: string) {
+    const time = spokenClock(text);
+    if (time) return time;
+    const found = /\d+\s*ใน\s*\d+(?:\s*(?:คน|ร้าน|ราย|ครั้ง|ข้อ|บ้าน))?/u.exec(text) ?? motionQuantities(text)[0]
+      ?? /[฿$]?\d[\d.,:]*(?:\s*%|\s?\p{Script=Thai}{1,9}(?=\s|$))?/u.exec(text);
+    return found ? { text: found[0].trim(), index: found.index! + found[0].length - found[0].trimStart().length } : null;
+  }
+  function breakLines(text: string, w: number, max: number, h: number) {
+    setFont(max, 800);
+    return breakSpoken(text, width, { width: w, height: h, max });
+  }
+  /** Set a phrase as large as it fits, its figure or time biggest of all. */
+  function typeset(text: string, w: number, max: number, h: number): Line[] {
+    const plain = (s: string, size: number, room: number): Line[] => {
+      const set = breakLines(s, w, size, room);
+      return set.lines.map(line => [{ text: line, size: set.size, value: false }]);
+    };
+    const value = valueOf(text);
+    if (!value) return plain(text, max, h);
+    const before = text.slice(0, value.index).trim();
+    const after = text.slice(value.index + value.text.length).trim();
+    const big = max * 1.2, small = max * .82;
+    const row = (parts: Line) => {
+      const total = parts.reduce((sum, part) => { setFont(part.size, 800); return sum + width(part.text); }, 0) + gapOf(parts) * (parts.length - 1);
+      const k = Math.min(1, (parts.length > 1 ? w : w - 26) / total);
+      return { k, line: parts.map(part => ({ ...part, size: part.size * k })) };
+    };
+    const figure = { text: value.text, size: big, value: true };
+    const lead = { text: before, size: small, value: false }, tail = { text: after, size: small, value: false };
+    const single = row([...before ? [lead] : [], figure, ...after ? [tail] : []]);
+    if (single.k >= .74 || !before && !after) return [single.line];
+    if (!after) return [...plain(before, small, h * .5), row([figure]).line];
+    const last = row([figure, tail]);
+    const close = last.k >= .72 ? [last.line] : [row([figure]).line, ...plain(after, small, h * .4)];
+    return before ? [...plain(before, small, h * .4), ...close] : close;
+  }
+  const gapOf = (parts: Line) => Math.max(...parts.map(part => part.size)) * (parts.some(part => part.value) ? .26 : .13);
+  const lineHeight = (line: Line) => Math.max(...line.map(part => part.size)) * 1.3;
+
+  // A story from the script: its lead-in flies up to become the kicker, the next
+  // phrase is the headline, and the figure or time in it is marked by hand.
+  function pressCard() {
+    const list = clock.spoken
+      ? [...(authored.title?.trim() ? [{ text: authored.title.trim(), at: clock.at[0] }] : []), ...spokenRows.map(row => ({ text: row.text, at: clock.at[row.slot] }))]
+      : [title, ...rows].filter(Boolean).map((text, i, all) => ({ text, at: i * Math.min(clock.total * .5, 1.1 * (all.length - 1)) / Math.max(1, all.length - 1) }));
+    const story = list.map(item => item.text).join(" ");
+    const [first, ...others] = list;
+    if (!first) return;
+    const leads = others.length > 0 && first.text.length <= 28 && !valueOf(first.text)
+      && (others.length === 1 || others.slice(0, 2).some(item => valueOf(item.text)) || /^(?:ข่าว|ด่วน|ประกาศ|อัปเดต|อัพเดต|รายงาน|สรุป|แจ้ง)/u.test(first.text));
+    const count = !leads ? 0 : others[1] && !valueOf(others[0].text) && valueOf(others[1].text) ? 2 : 1;
+    const heads = leads ? others.slice(0, count) : [first];
+    const rest = others.slice(count);
+
+    const arrive = 1 - (1 - clamp(now / .55)) ** 3;
+    at(270, 473 + 26 * (1 - arrive) - 4 * smooth(.3, .8), -.026 + .014 * smooth(.02, .8), 1.012 - .012 * smooth(.02, .31) + .012 * smooth(.4, 1));
+    ctx.translate(-270, -470);
+    tear(26, 61, 490, 824, "#fffef8", 10, 1.5);
+    tear(27, 55, 486, 821, wash(418, 845, "#fffffb", paper, mix(paper, backgroundColor, .45)), 10, .24);
+    tape(270, 54, .04, 136);
+    let y = suppress ? 246 : 166;
+    if (!suppress) {
+      at(74, 111, -.21);
+      for (const r of [20, 14, 7]) { ctx.beginPath(); ctx.ellipse(0, 0, r, 20, 0, 0, tau); stroke(ink, r === 20 ? 2 : 1.2); }
+      for (const dy of [-10, 0, 10]) { const w = Math.sqrt(400 - dy * dy); line(-w, dy, w, dy); }
+      ctx.restore();
+      ctx.letterSpacing = ".8px";
+      label(header || "NEWS", 110, 112, 375, 22, 700, ink, true);
+      ctx.letterSpacing = "0px";
+      line(52, 144, 487, 144, ink, 4);
+      line(52, 150, 487, 150);
+    }
+    const blocks = heads.map(item => ({ ...item, lines: typeset(item.text, 424, heads.length > 1 || leads ? 82 : 92, 250) }));
+    const headH = blocks.reduce((sum, block) => sum + block.lines.reduce((h, l) => h + lineHeight(l), 0), 0);
+    const kickerH = leads ? 58 : 0;
+    const floor = 838;
+    const rowH = rest.length ? Math.min(92, Math.max(60, (floor - y - kickerH - headH - 190) / rest.length)) : 0;
+    const squeeze = Math.min(1, (floor - y - kickerH - rest.length * rowH - 170) / headH);
+    const zone = y + kickerH;
+    const headEnd = zone + headH * squeeze + 12;
+    // The lead-in is out of the headline's place before the headline is set there.
+    const clears = leads ? Math.max(first.at + .5, heads[0].at) : 0;
+
+    if (leads) {
+      // One label, first as the opening headline and then as the kicker.
+      const move = reveal(clears - .4, .4);
+      setFont(74, 800);
+      const open = 74 * Math.min(1, 392 / width(first.text));
+      const size = open + (Math.min(open, 34) - open) * move;
+      const span = width(first.text) * size / 74 + 34 - 12 * move;
+      const slam = reveal(first.at - .3, .3);
+      const cx = 270 + (52 + span / 2 - 270) * move;
+      const cy = (zone + headEnd) / 2 - 24 + (y + 27 - (zone + headEnd) / 2 + 24) * move;
+      at(cx, cy, -.02 * (1 - move), 1 + .1 * (1 - slam), .3 + .7 * slam);
+      const bandH = size * (1.62 - .12 * move);
+      tear(-span / 2, -bandH / 2, span, bandH, primary, 5, .5);
+      label(first.text, 0, size * .01, span - 18, size, 800, "#fffaf0");
+      ctx.restore();
+    }
+    y = zone;
+    for (const block of blocks) {
+      const k = leads || block.at > .2 ? reveal(Math.max(block.at, clears - .06), .34) : 1;
+      for (const parts of block.lines) {
+        const h = lineHeight(parts) * squeeze;
+        const gap = gapOf(parts) * squeeze;
+        const spans = parts.map(part => { setFont(part.size * squeeze, 800); return width(part.text); });
+        let x = 270 - (spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1)) / 2;
+        const base = y + h * .5;
+        if (k > 0) {
+          at(270, base, 0, 1 + .09 * (1 - k), k);
+          ctx.translate(-270, -base);
+          parts.forEach((part, i) => {
+            const size = part.size * squeeze;
+            const middle = base + (Math.max(...parts.map(q => q.size)) * squeeze - size) * .3;
+            if (part.value) mark(x - 9, middle + 4, spans[i] + 18, size * .96, clamp((now - block.at - .2) / .34));
+            label(part.text, x, middle, spans[i] + 4, size, 800, ink, true);
+            x += spans[i] + gap;
+          });
+          ctx.restore();
+          x = 270 - (spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1)) / 2;
+          parts.forEach((part, i) => {
+            const circle = part.value ? clamp((now - block.at - .42) / .42) : 0;
+            if (circle) {
+              const size = part.size * squeeze;
+              // The loop leans away from a neighbouring word, never through it.
+              const left = i ? 13 : 20, right = i < parts.length - 1 ? 13 : 20;
+              at(x + spans[i] / 2 + (right - left) / 2, base + 2, -.045);
+              ctx.beginPath();
+              ctx.ellipse(0, 0, spans[i] / 2 + (left + right) / 2, size * .64 + 3, 0, -1.36, -1.36 + (1 - (1 - circle) ** 2) * tau * 1.1);
+              stroke(primary, 4.2);
+              ctx.restore();
+            }
+            x += spans[i] + gap;
+          });
+        }
+        y += h;
+      }
+      if (!leads && !valueOf(block.text)) {
+        setFont(70, 800);
+        pencil(120, y + 1, 300, clamp((now - .5) / .5));
+      }
+    }
+
+    // The clock belongs to a story about a time, not to one that mentions it in passing.
+    const time = heads.map(item => ({ time: spokenClock(item.text), at: item.at })).find(item => item.time);
+    const drawPicture = (top: number, h: number) => {
+      box(50, top - 2, 440, h + 4, ink);
+      if (time?.time) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(52, top, 436, h);
+        ctx.clip();
+        ctx.translate(52, top);
+        paintPressClock(ctx, 436, h, time.time, pressPlace(story), now, now - time.at);
+        ctx.restore();
+      } else portrait(top, h);
+    };
+    const listH = rest.length * rowH;
+    // Without spoken times a caption may still run over the lower part, so the
+    // reading matter goes above the picture there.
+    const listTop = clock.spoken ? floor - listH : headEnd + 6;
+    const picture = clock.spoken ? [headEnd + 4, listTop - headEnd - 18] : [listTop + listH + 12, floor - listTop - listH - 14];
+    if (picture[1] > 60) drawPicture(picture[0], picture[1]);
+    if (rest.length) line(53, listTop, 487, listTop, ink, 2);
+    rest.forEach((item, i) => {
+      const k = reveal(item.at, .34);
+      const cy = listTop + (i + .5) * rowH;
+      if (i) line(54, listTop + i * rowH, 486, listTop + i * rowH, "#44332380");
+      if (!k) return;
+      at(14 * (1 - k), cy, 0, 1, k);
+      setFont(36, 700);
+      const { lines: parts, size } = breakLines(item.text, 372, 36, rowH - 8);
+      const step = size * 1.3;
+      label(String(i + 1).padStart(2, "0"), 76, 0, 43, 32, 800, primary);
+      const value = valueOf(item.text)?.text ?? "";
+      parts.forEach((s, j) => {
+        const dy = (j - (parts.length - 1) / 2) * step;
+        setFont(size, 700);
+        const start = value ? s.indexOf(value) : -1;
+        const sweep = clamp((now - item.at - .2) / .36);
+        if (start >= 0) mark(114 + width(s.slice(0, start)) - 4, dy + 2, width(value) + 9, size, sweep);
+        else if (!value && j === parts.length - 1) pencil(114, dy + size * .56, width(s), sweep);
+        label(s, 114, dy, 374, size, 700, ink, true);
+      });
+      ctx.restore();
+    });
+    line(52, floor + 2, 487, floor + 2, ink, 3);
+    ctx.restore();
+  }
+
+  // Every clue is photographed as the thing it names. The string reaches a print
+  // when the narrator does.
+  function caseFile() {
+    const heading = clock.spoken ? authored.title?.trim() ?? "" : title;
+    const clues = clock.spoken ? spokenRows.map(row => ({ text: row.text, at: clock.at[row.slot] }))
+      : rows.map((text, i) => ({ text, at: .25 + i * Math.min(1.15, clock.total * .5 / Math.max(1, rows.length - 1)) }));
+    const only = !clues.length && heading ? [{ text: heading, at: 0 }] : clues;
+    at(270, 476 + 13 * (1 - smooth(.03, .49)), .013 - .018 * smooth(.04, .69), 1.02 - .024 * smooth(.03, .58) + .012 * smooth(.65, 1));
+    ctx.translate(-270, -480);
+    shadow(13, 8);
+    shape("M16 98 H318 L345 54 Q351 45 364 45 H494 Q509 45 509 59 V902 H16Z", wash(380, 830, "#c79651", "#f0cb8c", "#bf8345"));
+    shadow();
+    box(24, 100, 478, 788, "#b28349");
+    box(28, 94, 476, 789, "#fffef6");
+    box(32, 96, 477, 790, wash(420, 866, paper, mix(backgroundColor, "#f7e9c3", .62)));
+    for (let x = 46; x < 504; x += 23) for (let y = 109; y < 878; y += 23) dot(x, y, 1, "#75553138");
+    if (!suppress) {
+      for (let i = 0; i < 40; i++) box(357 + i * 3, 58, i % 3 ? 1 : 2.3, 25, ink);
+      if (header) {
+        at(137, 104, -.035);
+        tear(-102, -22, 204, 44, ink, 4, .8);
+        ctx.letterSpacing = "1.1px";
+        label(header, 0, 0, 187, 20, 700, "#fffdf3");
+        ctx.restore();
+      }
+    }
+    let start = suppress ? 240 : 134;
+    if (heading && clues.length) {
+      setFont(58, 800);
+      const { lines, size } = breakLines(heading, 436, 58, 128);
+      const k = reveal(clock.spoken ? clock.at[0] - .3 : -.3, .3);
+      lines.forEach((text, i) => {
+        at(270, start + 12 + (i + .5) * size * 1.3, 0, 1 + .07 * (1 - k), .25 + .75 * k);
+        label(text, 0, 0, 440, size, 800);
+        ctx.restore();
+      });
+      start += lines.length * size * 1.3 + 22;
+      line(51, start, 489, start, ink, 2.4);
+    }
+    const floor = clock.spoken ? 872 : 712;
+    const count = Math.max(1, only.length);
+    const unit = (floor - start) / count;
+    const zoom = Math.min(count === 1 ? 1.75 : count === 2 ? 1.16 : 1.14, (unit - 8) / 187);
+    const pins = only.map((clue, i) => {
+      const dir = i % 2 ? 1 : -1;
+      const x = count === 1 ? 270 : 270 + dir * (246 - 109 * zoom - 6);
+      return { ...clue, dir, x, y: start + (i + .5) * unit - (count === 1 ? unit * .13 : 0) - 82 * zoom + 3 };
+    });
+    pins.forEach((clue, i) => {
+      const { dir, x, y, text } = clue;
+      const k = reveal(clue.at, .4);
+      if (k < 1) {
+        // Photo corners wait on the page for a clue still to come.
+        at(x, y + 84 * zoom, dir * .052, zoom, .5 * (1 - k));
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(sx * 96, sy * 60);
+          ctx.lineTo(sx * 96, sy * 86);
+          ctx.lineTo(sx * 70, sy * 86);
+          ctx.closePath();
+          ctx.fillStyle = "#6b4a24";
+          ctx.fill();
+        }
+        ctx.setLineDash([9, 8]);
+        ctx.strokeStyle = "#6b4a24";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-91, -81, 182, 162);
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      if (!k) return;
+      const noteW = count === 1 ? 400 : 490 - 220 * zoom - 6;
+      const noteH = count === 1 ? unit * .24 : Math.min(168, unit * .64);
+      const note = reveal(clue.at + .12, .34);
+      if (note) {
+        at(count === 1 ? 270 : (dir < 0 ? 506 - noteW / 2 - 8 : 36 + noteW / 2 + 8) - dir * 16 * (1 - note), count === 1 ? floor - noteH * .6 : y + 84 * zoom, -dir * .026, 1, note);
+        clueNote(text, noteW, noteH, clue.at);
+        ctx.restore();
+      }
+      at(x + dir * 30 * (1 - k), y - 44 * (1 - k), dir * (.052 + .09 * (1 - k)), zoom * (1 + .16 * (1 - k)), k);
+      shadow(9, 6);
+      box(-101, -8, 202, 183, "#fffef9");
+      shadow();
+      ctx.save();
+      ctx.translate(-91, 4);
+      ctx.beginPath();
+      ctx.rect(0, 0, 182, 132);
+      ctx.clip();
+      const push = 1.1 - .1 * reveal(clue.at, 1.4);
+      ctx.translate(91, 66);
+      ctx.scale(push, push);
+      ctx.translate(-91, -66);
+      paintClue(ctx, clueKind(text), i, primaryColor, font, scale);
+      ctx.restore();
+      line(-65, 151, 65, 151, ink, 1.4);
+      line(-42, 160, 42, 160, ink, 1.4);
+      tape(dir * 66, 3, dir * .35, 72);
+      ctx.restore();
+    });
+    for (let i = 1; i < pins.length; i++) {
+      const a = pins[i - 1], b = pins[i];
+      thread(a.x, a.y + 4, b.x, b.y + 4, reveal(b.at + .1, .5));
+    }
+    for (const pinned of pins) pin(pinned.x, pinned.y + 4, reveal(pinned.at + .16, .22));
+    ctx.restore();
+  }
+  function clueNote(text: string, w: number, h: number, start: number) {
+    tear(-w / 2, -h / 2, w, h, "#fffdf2", 6, .53);
+    let lines = typeset(text, w - 34, Math.min(54, h * .42), h - 18);
+    if (lines.length > 2 && Math.min(...lines.flat().map(part => part.size)) < 30) {
+      const set = breakLines(text, w - 30, 40, h - 14);
+      const value = valueOf(text)?.text;
+      lines = set.lines.map(line => [{ text: line, size: set.size, value: Boolean(value && line.includes(value)) }]);
+    }
+    const total = lines.reduce((sum, l) => sum + lineHeight(l), 0);
+    const k = Math.min(1, (h - 16) / total);
+    let y = -total * k / 2;
+    lines.forEach((parts, i) => {
+      const height = lineHeight(parts) * k;
+      const gap = gapOf(parts) * k * .7;
+      const spans = parts.map(part => { setFont(part.size * k, 800); return width(part.text); });
+      const total = spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1);
+      let x = -total / 2;
+      const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === lines.length - 1;
+      if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - start - .32) / .36));
+      parts.forEach((part, j) => {
+        label(part.text, x, y + height / 2, spans[j] + 3, part.size * k, 800, ink, true);
+        x += spans[j] + gap;
+      });
+      y += height;
+    });
+  }
+
   function quoteScene() {
     const props = config.props ?? config;
     const white = "#fff9e9";
@@ -670,7 +1007,8 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     }
 
     // Brushed metal broadcast microphone, its yoke and a woven grille.
-    at(435 + p * 8, 106 + 8 * p, -.56 + .025 * p, .88, suppress ? .17 : .8);
+    if (script) at(424 + p * 10, 150 + 8 * p, -.5 + .03 * p, 1.02, suppress ? .42 : 1);
+    else at(435 + p * 8, 106 + 8 * p, -.56 + .025 * p, .88, suppress ? .17 : .8);
     const metal = (colors: string[]) => gradient(ctx.createLinearGradient(-89, 0, 89, 0), colors);
     const brass = metal(["#61341c", gold, "#a27041", "#38221a", "#e2b575", "#613a25"]);
     const steel = metal(["#806653", "#383337", "#191921", "#0c0c15", "#342722"]);
@@ -723,6 +1061,8 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     glow(-62, -130, 127, gold, "3f");
     ctx.restore();
     box(0, 0, 540, 960, wash(0, 960, "#07071650", "#12102022", "#06040c44"));
+
+    if (script) return quoteCard(gold, tint, white, stampInk, rand);
 
     // Use the full narrated phrase, including any tail omitted by the planner's
     // shorter title. A supplied badge may be stamped only once.
@@ -815,19 +1155,116 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     ctx.restore();
   }
 
+  // The narrator's own words, pressed onto the sheet as they are spoken.
+  function quoteCard(gold: string, tint: string, white: string, stampInk: string, rand: () => number) {
+    const phrases = clock.spoken
+      ? [...(authored.title?.trim() ? [{ text: authored.title.trim(), at: clock.at[0] }] : []), ...spokenRows.map(row => ({ text: row.text, at: clock.at[row.slot] }))]
+      : [title, ...rows].filter(Boolean).map((text, i, all) => ({ text, at: i * Math.min(clock.total * .5, 1.2 * (all.length - 1)) / Math.max(1, all.length - 1) }));
+    if (!phrases.length) return;
+    const cy = clock.spoken ? 500 : 436;
+    const room = clock.spoken ? 360 : 264;
+    const sets = phrases.map((phrase, i) => ({ ...phrase, ...breakLines(phrase.text, 398, i ? 58 : 72, room * (i ? .8 : 1) / Math.max(1, phrases.length * .82)) }));
+    const gap = 20;
+    const total = sets.reduce((sum, set) => sum + set.lines.length * set.size * 1.32, 0) + gap * (sets.length - 1);
+    const squeeze = Math.min(1, room / total);
+    const sheetH = Math.max(270, total * squeeze + 158);
+    const half = sheetH / 2;
+    const last = sets[sets.length - 1].at;
+    const stampAt = Math.min(clock.total - 1.25, last + .75);
+    const impact = clamp((now - stampAt) / .2);
+    const jolt = Math.sin(impact * Math.PI);
+
+    const waveY = clock.spoken ? Math.min(850, cy + half + 92) : 708;
+    const played = clamp(now / Math.max(.1, clock.total - .4));
+    for (let i = 0; i < 94; i++) {
+      const x = 60 + i * 4.5;
+      const envelope = Math.sin(Math.PI * i / 93) ** .7;
+      const live = Math.exp(-(((i / 94 - played) * 13) ** 2)) * (.6 + .4 * Math.sin(now * 17 + i * 1.7));
+      const h = 3 + envelope * (5 + 19 * rand()) * (.7 + .3 * Math.cos(i * .21 + now * 1.6)) + 5 * rand() + live * 17;
+      line(x, waveY - h, x, waveY + h, i / 94 < played ? gold : white + "70", 2.8);
+    }
+    dot(60 + played * 418, waveY, 13, gold + "38");
+    dot(60 + played * 418, waveY, 6, white);
+
+    const land = 1 - (1 - clamp((now + .12) / .42)) ** 3;
+    at(270, cy + 26 * (1 - land) + jolt * 3, -.04 + .016 * p, .95 + .05 * land - .008 * jolt);
+    at(9, 13, .022);
+    tear(-229, -half, 458, sheetH, mix(paper, gold, .34), 6, 1.4);
+    ctx.restore();
+    tear(-232, -half, 464, sheetH, wash(136, 168, "#fffdf6", mix(backgroundColor, "#fff9ed", .96)), 6, 2.1);
+    for (let y = -half + 15; y < half - 5; y += 17) line(-229, y, 229, y, "#895f3521", .7);
+    tape(0, -half, -.052, 118);
+    at(-206, -half + 22, 0, 1.32);
+    for (let i = 0; i < 2; i++) {
+      shape("M20 0 Q0 6 0 23 A10 10 0 1 0 10 13 Q12 6 22 3Z", mix(gold, "#885b3b", .32));
+      ctx.translate(25, 0);
+    }
+    ctx.restore();
+    let y = -total * squeeze / 2 + (sets.length > 1 ? 2 : -2);
+    sets.forEach((set, i) => {
+      const k = i || set.at > .2 ? reveal(set.at, .36) : 1;
+      const step = set.size * 1.32 * squeeze;
+      const size = set.size * squeeze;
+      set.lines.forEach((text, j) => {
+        const base = y + (j + .5) * step;
+        setFont(size, 800);
+        const span = width(text);
+        const sweep = clamp((now - set.at - .12 - j * .26) / .36);
+        if (k > 0) {
+          if (!i && (set.lines.length < 3 || j === set.lines.length - 1)) {
+            at(-span / 2 - 15, base + 3, -.012, 1, k);
+            box(0, -size * .6, (span + 30) * sweep, size * 1.2, tint);
+            box(1, size * .6, (span + 30) * sweep, 2, gold + "a3");
+            ctx.restore();
+          } else if (i && j === set.lines.length - 1) pencil(-span / 2, base + size * .6, span, sweep);
+          at(0, base + 9 * (1 - k), 0, 1 + .05 * (1 - k), k);
+          label(text, 0, 0, span + 4, size, 800);
+          ctx.restore();
+        }
+      });
+      y += set.lines.length * step + gap * squeeze;
+    });
+    if (impact) {
+      at(126, half - 4, -.12, 1 + .4 * (1 - impact), impact);
+      shadow(5, 4);
+      box(-84, -31, 168, 62, white);
+      shadow();
+      for (const inset of [0, 6]) {
+        ctx.beginPath();
+        ctx.roundRect(-84 + inset, -31 + inset, 168 - 2 * inset, 62 - 2 * inset, 8 - inset);
+        stroke(stampInk, inset ? 1.3 : 3.4);
+      }
+      ctx.beginPath();
+      ctx.roundRect(-7, -18, 14, 23, 7);
+      ctx.fillStyle = stampInk;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, -2, 12, 0, Math.PI);
+      stroke(stampInk, 3);
+      line(0, 10, 0, 16, stampInk, 3);
+      line(-7, 16, 7, 16, stampInk, 3);
+      for (const side of [-1, 1]) for (let j = 0; j < 11; j++) {
+        const h = 2 + rand() * 10;
+        line(side * (23 + j * 4.6), -h, side * (23 + j * 4.6), h, stampInk, 2.7);
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.lineJoin = ctx.lineCap = "round";
   ctx.textBaseline = "alphabetic";
   if (config.templateId === "paper.quote-stamp") quoteScene();
   else {
     desk();
-    if (dossier) folder();
-    else newspaper();
+    if (dossier) (script ? caseFile : folder)();
+    else (script ? pressCard : newspaper)();
   }
   paperGrain(ctx);
   ctx.restore();
 }
 
-export function paintStudyQuote(ctx: Surface, config: MotionTemplateConfig, p: number, suppress: boolean): void {
-  paintStudyPaper(ctx, config, p, suppress);
+export function paintStudyQuote(ctx: Surface, config: MotionTemplateConfig, p: number, suppress: boolean, durationMs?: number): void {
+  paintStudyPaper(ctx, config, p, suppress, durationMs);
 }

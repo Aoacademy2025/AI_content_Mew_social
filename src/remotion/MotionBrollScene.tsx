@@ -282,7 +282,7 @@ export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[] },
+  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; durationMs?: number },
 ) {
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
@@ -309,7 +309,7 @@ export function paintMotionBrollCanvas(
   ctx.save();
   ctx.clearRect(0, 0, W, H);
   ctx.scale(s, s);
-  const painter = brand.study && config.templateId.startsWith("bento.")
+  const painter: ((ctx: CanvasRenderingContext2D, config: MotionTemplateConfig, p: number, suppress: boolean, durationMs?: number) => void) | undefined = brand.study && config.templateId.startsWith("bento.")
     ? paintStudyBento
     : config.templateId === "paper.quote-stamp" && brand.direction === "editorial" && !options?.coveredByCaptions
       ? paintStudyQuote
@@ -317,13 +317,14 @@ export function paintMotionBrollCanvas(
       ? insertPainters[config.templateId]
       : undefined;
   if (painter && !props.hyperframeCode && !options?.overFootage) {
-    painter(ctx, { ...config, props, brandCi: brand }, p, suppressTopHeader);
+    const revealAtMs = (config.props as { revealAtMs?: number[] } | undefined)?.revealAtMs;
+    painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand }, p, suppressTopHeader, options?.durationMs);
     ctx.restore();
     return;
   }
   if (brand.direction && fromScript && !props.hyperframeCode) {
     paintClipMotionArt(ctx, config.templateId, props, brand, p, (text, y, size, color, lines) =>
-      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext);
+      drawWrappedText(ctx, text, 270, y, 448, size, 700, font, "center", color, lines, 1.22), suppressTopHeader, options?.overFootage, options?.coveredByCaptions, options?.artContext, options?.durationMs);
     ctx.restore();
     return;
   }
@@ -3065,7 +3066,8 @@ export function MotionBrollScene({
   artContext?: readonly string[];
 }) {
   const frame = useCurrentFrame();
-  const { width, height } = useVideoConfig();
+  const { width, height, fps } = useVideoConfig();
+  const durationMs = segDurFrames / fps * 1000;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const resolvedConfig = React.useMemo<MotionTemplateConfig>(() => {
@@ -3096,8 +3098,8 @@ export function MotionBrollScene({
 
   const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions, captionEndChar, artContext]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, durationMs });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions, captionEndChar, artContext, durationMs]);
 
   return (
     <AbsoluteFill style={{ opacity }}>

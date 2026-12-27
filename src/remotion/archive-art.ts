@@ -284,13 +284,18 @@ function blueprint(ctx: Context, p: number) {
   if (reveal > .8) glint(423, 192, 12 * ease(reveal, .8, 1));
 }
 
-export function paintArchiveArt(ctx: Context, text: string, p: number, accent: string): boolean {
+/** The one event of an archive line that has its own drawing. */
+export function archiveEvent(text: string): "sword" | "blueprint" | undefined {
   const clauses = assertedVisualClauses(text)
     .filter(s => !/ปราศจาก|ยกเว้น|เว้นแต่|มิได้|มิใช่|หาได้|งดใช้/u.test(s))
     .map(s => s.replace(/\s/gu, ""));
-  const blade = clauses.some(s => /ดาบ(?!ตำรวจ|สองคม)/u.test(s));
-  const plan = clauses.some(s => /(?:ร่าง|เขียน)แบบ/u.test(s) && /สะพาน(?!ฟัน|จมูก)/u.test(s));
-  if (!blade && !plan) return false;
+  if (clauses.some(s => /ดาบ(?!ตำรวจ|สองคม)/u.test(s))) return "sword";
+  if (clauses.some(s => /(?:ร่าง|เขียน)แบบ/u.test(s) && /สะพาน(?!ฟัน|จมูก)/u.test(s))) return "blueprint";
+}
+
+export function paintArchiveArt(ctx: Context, text: string, p: number, accent: string): boolean {
+  const event = archiveEvent(text);
+  if (!event) return false;
 
   ctx.save();
   ctx.lineJoin = "round";
@@ -306,7 +311,7 @@ export function paintArchiveArt(ctx: Context, text: string, p: number, accent: s
     const r = .9 + .7 * Math.sin(i * 5 + 8 * p);
     oval(x, y, r, r, "#FFE4A69E");
   }
-  if (blade) sword(ctx, p);
+  if (event === "sword") sword(ctx, p);
   else blueprint(ctx, p);
   ctx.restore();
   return true;

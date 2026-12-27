@@ -3,7 +3,16 @@ import { planAutoMixMotionBeatIndices, planSemanticAutoMixSources } from "../src
 import { MOTION_THEME_IDS, normalizeMotionTemplateConfig, planMotionSceneForWindow } from "../src/lib/motion-broll-catalog";
 import { clipDirection, directionForInsert } from "../src/lib/motion-direction";
 import { narrativeMotionDirection } from "../src/lib/motion-narrative";
+import { mixesPaint, readPaintMix } from "../src/lib/paint-mix";
 import { placeStyleMotionCard } from "../src/lib/style-motion-card";
+import { spokenClock } from "../src/lib/thai-clock";
+import { clipArtSubject } from "../src/remotion/clip-art-subject";
+import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
+import { breakLines } from "../src/remotion/motion-lines";
+import { chatNoticeKind, chatStars } from "../src/remotion/study-chat";
+import { doodleMood, doodleProp } from "../src/remotion/study-doodle";
+import { clueKind } from "../src/remotion/study-paper-art";
+import { createCanvas } from "@napi-rs/canvas";
 
 const windowInput = { windowIndex: 1, totalWindows: 3, spokenText: "อีก 30 นาทีต่อมา เขาเดินกลับไปตามทางเดิม" };
 const stories = [
@@ -56,3 +65,90 @@ assert.equal(narrativeMotionDirection("ตำนานผีไทย"), "night"
 assert.equal(narrativeMotionDirection("เวลา 03:00 น. มีเสียงฝีเท้าที่หน้าประตู"), "night");
 assert.deepEqual(planAutoMixMotionBeatIndices([{ text: "ยอดขายเพิ่ม 35%" }]), [0]);
 console.log("PASS narrative motion across themes, style cards, AutoMix, explicit picks and data controls");
+
+// The picture on a card follows the words of its script.
+const sum = (text: string, before: string[] = [], after: string[] = []) => {
+  const mix = readPaintMix(text, before, after);
+  return `${mix.parts.map(part => part.hue).join("+")}=${mix.result?.hue ?? (mix.open ? "?" : "")}`;
+};
+for (const [text, before, after, expected] of [
+  ["แตะสีแดง แล้วผสมสีเหลือง จะได้สีส้ม", [], [], "red+yellow=orange"],
+  ["สีแดงกับสีน้ำเงิน ผสมกันได้สีม่วง", [], [], "red+blue=purple"],
+  ["ผสมสีแดงกับสีขาว", [], [], "red+white=pink"],
+  ["สีม่วงได้จากสีแดงกับสีน้ำเงิน", [], [], "red+blue=purple"],
+  ["ตักสีเหลือง ใส่สีฟ้า", [], ["คนจนเป็นสีเขียว"], "yellow+sky=?"],
+  ["คนจนเป็นสีเขียว", ["ตักสีเหลือง ใส่สีฟ้า"], [], "yellow+sky=green"],
+] as const) assert.equal(sum(text, [...before], [...after]), expected, text);
+assert.ok(mixesPaint("ผสมสีแดงกับสีเหลือง") && !mixesPaint("เสื้อสีแดงกับกางเกงสีดำ") && !mixesPaint("ใส่น้ำตาลกับครีมแล้วคน"));
+
+for (const [text, hour, minute] of [
+  ["ถึงสองทุ่ม", 20, 0], ["เปิดเก้าโมงเช้า", 9, 0], ["ปิดเที่ยงคืน", 0, 0], ["เริ่ม 18.30 น.", 18, 30],
+] as const) {
+  const clock = spokenClock(text);
+  assert.deepEqual([clock?.hour, clock?.minute], [hour, minute], text);
+}
+for (const text of ["ลดเหลือ 199 บาท", "ใช้เวลาสองชั่วโมง", "มีสองทุ่งนา"]) assert.equal(spokenClock(text), null, text);
+
+assert.equal(chatStars("ได้ 5 ดาว"), 5);
+assert.equal(chatStars("ส่งของแล้ว"), 0);
+assert.equal(new Set(["เงินเข้า 1,200 บาท", "ส่งของแล้ว", "ได้ 5 ดาว"].map(chatNoticeKind)).size, 3);
+assert.equal(clueKind("กุญแจ"), "key");
+assert.equal(clueKind("พยานปากสำคัญ"), null, "an unknown clue is tagged, not drawn as something else");
+assert.equal(doodleProp("เข้านอนเร็วขึ้น"), "clock");
+assert.equal(doodleProp("ความสุขของการให้"), null);
+assert.deepEqual(["ขายไม่ได้เลย", "ยิ้มได้ทั้งวัน", "ยิ้มไม่ออก", "ไม่ค่อยสนุก", "ไม่เหนื่อยแล้ว", "เดินผ่านหน้าร้าน"].map(doodleMood),
+  ["sad", "happy", "sad", "sad", "happy", null]);
+
+for (const text of ["เมื่อก่อนต้องนั่งตอบแชตลูกค้าเองทุกคืน", "ห้องสมุดเปิดดึก", "ผสมสีน้ำเงินกับสีเหลือง", "ใช้ TikTok ขายของออนไลน์"]) {
+  const lines = breakLines(text, line => [...line].length * 20, { width: 210, height: 600, max: 54 })?.lines ?? [];
+  assert.equal(lines.join("").replace(/\s/gu, ""), text.replace(/\s/gu, ""), text);
+  assert.ok(lines.every(line => !/^[\u0E31\u0E33-\u0E3A\u0E45-\u0E4E]/u.test(line)), text);
+  for (const word of ["แชต", "ลูกค้า", "ห้องสมุด", "น้ำเงิน", "TikTok"])
+    if (text.includes(word)) assert.ok(lines.some(line => line.includes(word)), `${word} is cut: ${lines.join("|")}`);
+}
+
+// A line without a fitting picture says so, and the caller keeps the footage.
+for (const [direction, text, subject] of [
+  ["editorial", "อย่าลืมพกร่ม", "umbrella"], ["editorial", "เก็บกุญแจเข้ากระเป๋า", "key-bag"],
+  ["editorial", "ปิดไฟทุกห้อง", "house-lights"], ["product", "ล็อกประตูบ้าน", "door-lock"],
+  ["editorial", "เดินกลับจากตลาด", "market"], ["editorial", "ตลาดน้ำยามเช้า", "market"],
+  ["editorial", "ตลาดหุ้นวันนี้", null], ["editorial", "คนหายไปจากตลาดแรงงาน", null],
+  ["editorial", "แป้งบางแค่ไหน", null], ["editorial", "ถึงลานกว้าง", null], ["editorial", "เริ่มเป็นตอนไหน", null],
+  ["editorial", "คนในบ้านล็อกอินไม่ได้", null], ["editorial", "ไม่ต้องพกร่ม", null], ["editorial", "หยิบร่มหรือหมวก", null],
+] as const) assert.equal(clipArtSubject(direction, text), subject, text);
+
+/** Texts on a card at one moment, with the place each is painted at. */
+function painted(templateId: string, props: Record<string, unknown>, seconds: number, total: number) {
+  const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d");
+  const texts: { text: string; x: number; y: number }[] = [];
+  ctx.fillText = (text, x, y) => {
+    const m = ctx.getTransform();
+    if (ctx.globalAlpha > .5) texts.push({ text, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
+  };
+  const spokenText = [props.title, props.leftText, props.rightText, ...((props.items as string[]) ?? [])].filter(Boolean).join(" ");
+  const base = planMotionSceneForWindow({ ...windowInput, themeId: "paper-cutout-doc", templateId: templateId as never, spokenText });
+  const config = { ...base, catalogSample: {}, props: { copySource: "script", subtitle: spokenText, backgroundVariant: base.props?.backgroundVariant, ...props } } as typeof base;
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, seconds / total, { durationMs: total * 1000 });
+  return texts;
+}
+const key = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+for (const [templateId, props, order] of [
+  ["paper.headline-highlighter", { title: "ข่าวด่วน", items: ["รถไฟฟ้าหยุดวิ่ง", "ถึงเที่ยงคืน"] }, ["ข่าวด่วน", "รถไฟฟ้าหยุดวิ่ง", "เที่ยงคืน"]],
+  ["paper.evidence-dossier", { title: "ใครกินเค้ก", items: ["รอยเท้าแมว", "จานเปล่า"] }, ["ใครกินเค้ก", "รอยเท้าแมว", "จานเปล่า"]],
+  ["chat.notification-stack", { items: ["ออเดอร์ใหม่", "แพ็กของแล้ว", "ถึงมือลูกค้า"] }, ["ออเดอร์ใหม่", "แพ็กของแล้ว", "ถึงมือลูกค้า"]],
+  ["chat.dm-conversation", { items: ["มีของไหมคะ", "มีค่ะ พร้อมส่ง", "เอาสองชิ้นค่ะ"] }, ["มีของไหมคะ", "มีค่ะ พร้อมส่ง", "เอาสองชิ้นค่ะ"]],
+  ["doodle.before-after-split", { leftText: "เดินไปทำงาน", rightText: "ปั่นจักรยานไป" }, ["เดินไปทำงาน", "ปั่นจักรยานไป"]],
+] as const) {
+  const total = 6, revealAtMs = order.map((_, i) => i * 1500);
+  const at = (seconds: number) => painted(templateId, { ...props, revealAtMs }, seconds, total);
+  const copy = (seconds: number) => at(seconds).map(row => key(row.text)).join("");
+  for (const [i, text] of order.entries()) {
+    assert.ok(copy(total - .8).includes(key(text)), `${templateId} misses ${text}: ${copy(total - .8)}`);
+    if (i) assert.ok(!copy(revealAtMs[i] / 1000 - .4).includes(key(text)), `${templateId} shows ${text} before it is said`);
+  }
+  // The finished card holds still long enough to be read.
+  const held = at(total - .8), end = at(total - .04);
+  assert.equal(held.length, end.length, templateId);
+  held.forEach((row, i) => assert.ok(row.text === end[i].text && Math.hypot(row.x - end[i].x, row.y - end[i].y) < 4, `${templateId} still moves ${row.text}`));
+}
+console.log("PASS script cards: colours, clocks, clues, props, whole words, spoken order and a still ending");
