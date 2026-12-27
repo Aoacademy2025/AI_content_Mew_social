@@ -265,7 +265,7 @@ export function BrandStyleWorkspace({
     headlineEnabled, headlinePreset, activeMusicMood, activeTtsSpeed, activeSfxMode, activeBrollTransition,
     highlightKeywords, statCards, punchZoom, patchBrand, patchBrandMark, patchVoice, patchScript, setName,
     setVoice, selectBrandMark, selectTreatmentPolicy, setTransitionSound, setHighlightKeywords, setStatCards,
-    selectQuickStyle, selectSubtitlePreset, selectVisualMode, selectMotionTheme, selectMotionMascot,
+    selectQuickStyle, selectTitleStyle, selectSubtitlePreset, selectVisualMode, selectMotionTheme, selectMotionMascot,
     updateSubtitleConfig, updateVideoDefaults, runScriptAnalyze, runNicheDrilldown, addBannedWord,
     removeBannedWord, helperDisabled, proposedFormatLabel,
   } = useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, library, disabled, busy, proposal });
@@ -1037,7 +1037,7 @@ export function BrandStyleWorkspace({
                         type="button"
                         disabled={disabled}
                         aria-pressed={active}
-                        onClick={() => updateVideoDefaults({ headlineHookEnabled: true, headlineHookPreset: preset })}
+                        onClick={() => selectTitleStyle(preset)}
                         className={cn(
                           "flex min-h-12 flex-col items-start justify-center rounded-lg border px-3 py-2 text-left transition-colors",
                           active

@@ -298,9 +298,10 @@ import {
   createDefaultHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
   scriptHeadline,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
-import { lookField, withLookText, type Look } from "@/lib/look";
+import { isCurrentLook, lookField, withLookText, type Look } from "@/lib/look";
 import { titleForPreview, titleOver } from "@/lib/title-placement";
 import {
   effectiveSfxMode,
@@ -643,8 +644,8 @@ export function buildLogoExportCompletedTelemetryProperties(
  * A web preview is rendered before it has a title: the editor writes one from the script. The
  * cards under it make room for that one, for as long as it will really stay.
  */
-function titleToCome(script: string, durationMs: number): HeadlineHookConfig | undefined {
-  return durationMs > 0 ? { ...createDefaultHeadlineHook(script, durationMs), durationMs, preset: "banner" } : undefined;
+function titleToCome(script: string, durationMs: number, look: unknown): HeadlineHookConfig | undefined {
+  return durationMs > 0 ? titleInLook({ ...createDefaultHeadlineHook(script, durationMs), durationMs, preset: "banner" }, look) : undefined;
 }
 
 function brollWindowCaptions(windows: BrollWindow[]): OrchCaption[] {
@@ -1071,8 +1072,11 @@ export async function alignNarrationOnce(args: {
   budgetMs: number;
   audioDurationMs: number;
   ttsCaptions: Array<{ startMs: number; endMs: number }>;
+  /** The caption design the cards are for. Left out: the current word rules. */
+  design?: { look?: unknown };
 }): Promise<SubtitleAlignmentAttempt> {
   const startedAt = Date.now();
+  const inLook = <T>(step: () => T): T => (args.design ? withLookText(args.design.look, step) : step());
   const ttsCaptions = args.ttsCaptions;
   const controller = new AbortController();
   const routeWorkMs = Math.max(
@@ -1132,21 +1136,22 @@ export async function alignNarrationOnce(args: {
     if (responseWords.length === 0) {
       return { status: "failed", code: "word_timing_incomplete", durationMs: Date.now() - startedAt, ttsCaptions, ...evidence };
     }
-    const alignment = alignTranscriptWordsToSourceDetailed(args.narrationText, responseWords);
+    const alignment = inLook(() => alignTranscriptWordsToSourceDetailed(args.narrationText, responseWords));
     if (alignment.status !== "aligned") {
       // HERO-13: one bad chunk of a multi-chunk transcript used to discard every
       // word the other chunks measured. Keep the measured part and span the rest
       // between it, exactly as the acoustic clock does, when enough of the script
       // is covered. Below the threshold this is null and the ladder is unchanged.
-      const partial = alignment.partialWords?.length
-        ? buildPartialAlignmentClock({
+      const measuredWords = alignment.partialWords ?? [];
+      const partial = measuredWords.length
+        ? inLook(() => buildPartialAlignmentClock({
             fullText: args.narrationText,
-            measuredWords: alignment.partialWords,
+            measuredWords,
             audioDurationMs: args.audioDurationMs,
-          })
+          }))
         : null;
       const partialCaptions = partial
-        ? buildCanonicalCaptionsFromAlignedWords(args.narrationText, partial.words, args.maxCardChars)
+        ? inLook(() => buildCanonicalCaptionsFromAlignedWords(args.narrationText, partial.words, args.maxCardChars))
         : null;
       if (partial && partialCaptions?.length && hasPlausibleAlignedWordTiming(partial.words)) {
         // Group the spanned stretch into fewer, longer cards: an approximate
@@ -1182,7 +1187,7 @@ export async function alignNarrationOnce(args: {
     }
     // Reuse only proven word timestamps; every visible character still comes from the
     // canonical narration so ASR normalisation can never rewrite what the viewer reads.
-    const captions = buildCanonicalCaptionsFromAlignedWords(args.narrationText, alignment.words, args.maxCardChars);
+    const captions = inLook(() => buildCanonicalCaptionsFromAlignedWords(args.narrationText, alignment.words, args.maxCardChars));
     if (!captions || captions.length === 0) {
       return {
         status: "failed",
@@ -1461,6 +1466,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       resolvedMcpSubtitleDesignFromInput(input);
     const heroSubtitleDesign = v2SubConfigToHeroDesign(resolvedSubtitleDesign);
     const cardBudgetSize = resolvedSubtitleDesign.fontSize;
+    /** Cards are cut by the word rules of the design they are for. */
+    const inLook = <T>(step: () => T): T => withLookText(resolvedSubtitleDesign.look, step);
     // HERO-42: the customer asked for a video with no B-roll. Declared once here so
     // every stage below — window planning, keyword extraction, the provider call and
     // the preflight degrade path — reads the same decision.
@@ -1834,13 +1841,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             avatarSfxMode,
             avatarSfxCues,
           ),
-          ...motionCardsField(checkpoint.baseConfig, {
+          ...(isCurrentLook(resolvedSubtitleDesign.look) ? motionCardsField(checkpoint.baseConfig, {
             presenter: {
               avatarMode: checkpoint.avatar.mode,
               avatarIntroSecs: checkpoint.avatar.introSecs,
               avatarTailSecs: checkpoint.avatar.tailSecs,
             },
-          }),
+          }) : {}),
         },
         parentJobId: jobId,
       });
@@ -2386,7 +2393,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const voiceModel = await resolveExportGalleryVoiceModel(src, userId, user);
       // Read from the video that is burned, never from the client.
       const withPresenter = exportOverlayConfig.videoUrl !== preview.compositeBaseUrl;
-      exportOverlayConfig = { ...exportOverlayConfig, motionCards: motionCardsField(preview.config, { presenter: withPresenter ? preview : null }).motionCards };
+      // Captions without `look` never make room for a card, so their overlay stays as it was.
+      const { motionCards } = isCurrentLook(exportOverlayConfig.look)
+        ? motionCardsField(preview.config, { presenter: withPresenter ? preview : null }) : {};
+      exportOverlayConfig = { ...exportOverlayConfig, motionCards };
 
       await step("burn", 20);
       const durableBurn = await prisma.renderJob.findFirst({
@@ -2675,13 +2685,13 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : Math.max(...upRawCaps.map((c) => c.endMs));
       // Apply the same Card Line Budget + monotonic timing repair used by the script TTS path
       // so ASR upload captions stay crisp 1–2 line cards instead of overflowing into 3–4 lines.
-      const upBudgetedCaps = enforceCardLineBudget(
+      const upBudgetedCaps = inLook(() => enforceCardLineBudget(
         upRawCaps,
         upWords,
         upFullText,
         resolvedSubtitleCardLen,
         cardBudgetSize,
-      );
+      ));
       const upSanitizedCaps = upBudgetedCaps.map((c) => ({
         ...c,
         text: sanitizeSubtitleDisplayText(c.text),
@@ -3115,7 +3125,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             )
           : upConfiguredBgVideos;
       // A motion card in the opening seconds gives up its own header to the headline.
-      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs), timeMotionWindows(upPlacedBgVideos, upWords, upCaps) ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
+      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs, resolvedSubtitleDesign.look), timeMotionWindows(upPlacedBgVideos, upWords, upCaps) ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
       const effectiveUpConfiguredBgVideos =
         upPlacedBgVideos && upTitle.topPercent <= 45
           ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upTitle.endMs ?? upHeadlineHookEndMs)
@@ -3487,11 +3497,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // 1. The provider clock always renders unless something better is proven. It is exact
       //    by arithmetic for ElevenLabs and deterministic for Gemini/Hero AI Voice.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      capRes = captionsFromTtsTiming(tts.timing as any, audioDurationMs, maxCardCharsFor(cardBudgetSize), viralCards);
+      capRes = inLook(() => captionsFromTtsTiming(tts.timing as any, audioDurationMs, maxCardCharsFor(cardBudgetSize), viralCards));
       if (!capRes || capRes.captions.length === 0) {
         // The provider returned no usable timing (the tts-gemini single-call fallback):
         // spread the exact narration over the measured duration instead of refusing the clip.
-        capRes = captionsFromSpokenScript(narrationText, audioDurationMs, maxCardCharsFor(cardBudgetSize));
+        capRes = inLook(() => captionsFromSpokenScript(narrationText, audioDurationMs, maxCardCharsFor(cardBudgetSize)));
         subtitleTimingSource = "avatar_script_clock";
       }
       if (!capRes || capRes.captions.length === 0) {
@@ -3557,6 +3567,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           budgetMs: verifyBudgetMs,
           audioDurationMs,
           ttsCaptions,
+          design: resolvedSubtitleDesign,
         });
         emitTelemetry({
           name: "subtitle_verification_done",
@@ -3660,8 +3671,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       subtitleVerification = subtitleVerificationEvidence(verification);
 
       const baseCaptions = capRes.captions as OrchCaption[];
+      const { words: clockWords, fullText: clockText } = capRes;
       const rawWordModeCaptions = resolvedSubtitleCardLen !== "sentence"
-        ? cardsByWordCount(capRes.words, parseInt(resolvedSubtitleCardLen), capRes.fullText, cardBudgetSize)
+        ? inLook(() => cardsByWordCount(clockWords, parseInt(resolvedSubtitleCardLen), clockText, cardBudgetSize))
         : baseCaptions;
       // Word mode rebuilds the cards from scratch. Use uncertainty from the
       // clock that actually won, including when CTC was off or unavailable.
@@ -3679,8 +3691,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       durMs = capRes.audioDurationMs || audioDurationMs;
       // 2b. Card Line Budget, once over the finished track (after LLM cards and merges): an
       //     over-budget card splits at Thai word boundaries; everything else is untouched.
-      const budgetedCaptions = enforceCardLineBudget(wordModeCaptions, capRes.words, capRes.fullText,
-        resolvedSubtitleCardLen, cardBudgetSize);
+      const budgetedCaptions = inLook(() => enforceCardLineBudget(wordModeCaptions, clockWords, clockText,
+        resolvedSubtitleCardLen, cardBudgetSize));
       // 2c. Strip stray Markdown, raw ellipsis, and Thai spacing anomalies without altering
       //     spoken lexical tokens (preserving acoustic words[] alignment & Narration Master).
       const sanitizedCaptions = budgetedCaptions.map((c) => ({
@@ -4294,7 +4306,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
-    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs), timeMotionWindows(scriptPlacedBgVideos, capRes.words, captions) ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
+    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs, resolvedSubtitleDesign.look), timeMotionWindows(scriptPlacedBgVideos, capRes.words, captions) ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
     const effectiveScriptConfiguredBgVideos =
       scriptPlacedBgVideos && scriptTitleOver.topPercent <= 45
         ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitleOver.endMs ?? scriptHeadlineHookEndMs)
@@ -4534,7 +4546,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       ...(Array.isArray((baseConfig as { shotFaceZones?: unknown }).shotFaceZones)
         ? { shotFaceZones: (baseConfig as { shotFaceZones: unknown }).shotFaceZones }
         : {}),
-      ...motionCardsField(baseConfig, { presenter: input }),
+      ...(isCurrentLook(resolvedSubtitleDesign.look) ? motionCardsField(baseConfig, { presenter: input }) : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),
     };
     const r2 = await caller.post<{ jobId: string }>("/api/videos/render", {

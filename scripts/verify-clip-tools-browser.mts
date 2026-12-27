@@ -128,12 +128,12 @@ const BARE = { preset: "shadow", effect: "fade", ...WHITE };
 
 state("ซับ: the three looks and the three sizes hand over exactly their values", "ready", "subtitle", async (clip) => {
   const { page } = clip;
-  // The clip was made in a look that is one of the three: there is nothing to add for "as the clip was made".
-  assert.deepEqual(await choices(page), ["ปกติ *", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
+  const { session: { madeLook: made } } = await clip.now();
+  // The clip was made in ปกติ before the looks were redrawn: ปกติ here is today's, and its own can be had back.
+  assert.deepEqual(await choices(page), ["แบบของคลิปนี้ *", "ปกติ", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
   assert.deepEqual(await heads(page), ["หน้าตาซับ", "ขนาด กลาง"]);
-  assert.equal(await now(page, "subtitle"), "ปกติ");
-  // The clip was made before the looks were redrawn: another look is today's, its own is drawn as it was.
-  for (const [word, look] of [["เน้นคำ", { ...WORDS, look: 2 }], ["ไม่มีกรอบ", { ...BARE, look: 2 }], ["ปกติ", PLAIN]] as const) {
+  assert.equal(await now(page, "subtitle"), "แบบของคลิปนี้");
+  for (const [word, look] of [["ปกติ", { ...PLAIN, look: 2 }], ["เน้นคำ", { ...WORDS, look: 2 }], ["ไม่มีกรอบ", { ...BARE, look: 2 }], ["แบบของคลิปนี้", { ...PLAIN, accentColor: made.accentColor }], ["ปกติ", { ...PLAIN, look: 2 }]] as const) {
     const before = (await handed(clip, "setLook")).length;
     await pick(page, word);
     assert.deepEqual(await handed(clip, "setLook", before), [look], word);
@@ -151,6 +151,17 @@ state("ซับ: the three looks and the three sizes hand over exactly their va
   await pick(page, "กลาง");
   await pick(page, "ปกติ");
   assert.deepEqual(await handed(clip, "setLook", before), []);
+  // An older clip put on ปกติ before the looks were redrawn: ปกติ again is today's.
+  const older = { ...made, preset: "beast" as const, effect: "pop" as const };
+  await clip.change({ session: { look: made, madeLook: older } });
+  assert.equal(await now(page, "subtitle"), "ปกติ");
+  const pressed = (await handed(clip, "setLook")).length;
+  await pick(page, "ปกติ");
+  assert.deepEqual(await handed(clip, "setLook", pressed), [{ ...PLAIN, look: 2 }]);
+  // A clip of today in one of the three has nothing to add for "as the clip was made".
+  const today = { ...made, look: 2 as const };
+  await clip.change({ session: { look: today, madeLook: today } });
+  assert.deepEqual(await choices(page), ["ปกติ *", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
 });
 
 state("ซับ: a look and a size of none of the choices stay, and the look of the clip can be had back", "ready", "subtitle", async (clip) => {

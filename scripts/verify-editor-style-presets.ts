@@ -328,8 +328,9 @@ async function main() {
   ok(!!stylePresetsCallMatch, "usePostPhaseEditor wires useEditorStylePresets (M1/M2 source contract present)");
   const stylePresetsCall = stylePresetsCallMatch![0];
   ok(
-    /onApplySubtitle:\s*\(config,\s*presetCardLen\)\s*=>\s*\{\s*setCfg\(config\);\s*applyCardLen\(presetCardLen\);\s*\}/.test(stylePresetsCall),
-    "M1: apply(subtitle preset) restores card length through applyCardLen, which also clears stale per-card overrides",
+    /onApplySubtitle:\s*\(config,\s*presetCardLen\)\s*=>\s*chooseStyle\([^\n]*\bcfg: [^\n]*\bconfig\b[^\n]*\{\s*captions: regroupCaptions\([^\n]*\bpresetCardLen\b[^\n]*\),\s*cardLen: presetCardLen,/.test(stylePresetsCall)
+      && /if \(words\) commitCaptionChange\(words\.captions, \{\}, 0, words\.cardLen, next\);/.test(postPhaseEditorSource),
+    "M1: apply(subtitle preset) restores card length and clears stale per-card overrides, as one step of Undo with the style",
   );
   ok(
     /canApplyLogo:\s*canRunProjectOperation/.test(stylePresetsCall),
@@ -346,7 +347,7 @@ async function main() {
   const applyCardLenMatch = postPhaseEditorSource.match(/function applyCardLen\([\s\S]*?\n {2}\}/);
   ok(!!applyCardLenMatch, "usePostPhaseEditor still defines applyCardLen");
   ok(
-    /regroupCaptions\(originalCapsRef\.current, len, effectiveWords, effectiveFullText, cfg\.fontSize\)/.test(
+    /regroupCaptions\(originalCapsRef\.current, len, effectiveWords, effectiveFullText, cfg\.fontSize, cfg\)/.test(
       applyCardLenMatch![0],
     ),
     "A1: applyCardLen passes the editor's current subtitle size into regroupCaptions's Card Line Budget",

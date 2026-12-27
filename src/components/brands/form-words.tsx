@@ -136,7 +136,7 @@ export function SubtitleSection({ kit, desk, disabled }: FormProps) {
           {HEADLINE_HOOK_PRESETS.map((preset) => (
             <Choice
               key={preset} on={desk.headlinePreset === preset} disabled={disabled} label={HEADLINE_HOOK_PRESET_META[preset].label}
-              onPick={() => desk.updateVideoDefaults({ headlineHookEnabled: true, headlineHookPreset: preset })}
+              onPick={() => desk.selectTitleStyle(preset)}
             />
           ))}
         </Group>

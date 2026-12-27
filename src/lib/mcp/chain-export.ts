@@ -621,7 +621,7 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
   // A direct export skips the editor. Apply its word-count preset here too,
   // keeping the original transcript available for a later sentence-mode edit.
   const captions = cardLen === "sentence" || isFirstLookClip(sourcePreview) ? originalCaptions
-    : freshWordCaptions(sourcePreview, cardLen, design.fontSize);
+    : freshWordCaptions(sourcePreview, cardLen, design);
   const initialHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     previewInput,
     sourcePreview.audioDurationMs,

@@ -28,7 +28,7 @@ import {
   type ResolvedMcpAppliedStyleMeta,
   type ResolvedMcpStyleForQuote,
 } from "./style-community-job.server";
-import { directTemplateTitle, normalizeHeadlineHook, resolveInitialHeadlineHookFromJobInput, scriptHeadline, SMART_DEFAULT_HEADLINE_DURATION_MS } from "@/lib/headline-hook";
+import { directTemplateTitle, normalizeHeadlineHook, resolveInitialHeadlineHookFromJobInput, scriptHeadline, SMART_DEFAULT_HEADLINE_DURATION_MS, titleInLook } from "@/lib/headline-hook";
 import { CURRENT_LOOK } from "@/lib/look";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
@@ -417,6 +417,9 @@ async function resolveQuoteExecution(
       // A clip's own motion theme controls its artwork. Its subtitle preset
       // still owns type and timing, unless the caller chose a theme explicitly.
       ...(resolvedMotionThemeId && !clipDefaults?.subtitle ? { motionThemeId: resolvedMotionThemeId } : {}),
+      // Asked for now, so the whole clip is in today's look. What a brand saved keeps its own.
+      styleChosen: Boolean(input.headlineHookStyle || input.visualHookStyle || styleResolution.headlineInsertConfig
+        || styleResolution.statCardInsert || isMotionThemeId(input.motionThemeId)),
       ...(!input.subtitleAccentColor && styleResolution.statCardInsert
         ? { subtitleAccentColor: styleResolution.statCardInsert.accentColor }
         : {}),
@@ -483,7 +486,7 @@ async function resolveQuoteExecution(
         durationMs: input.headlineHookDurationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
       }, 60_000, subtitle.design.verticalPos) ?? undefined
     : undefined);
-  const initialHeadlineHook = styleResolution.headlineInsertConfig
+  const initialHeadlineHook = titleInLook(styleResolution.headlineInsertConfig
     ? (normalizeHeadlineHook(
         {
           ...styleResolution.headlineInsertConfig,
@@ -511,7 +514,7 @@ async function resolveQuoteExecution(
     : baseHeadlineHook && !input.headlineHookStyle && !input.visualHookStyle && (clipDefaults?.titleDirection || !brandVd?.headlineHookPreset)
       ? normalizeHeadlineHook({ ...baseHeadlineHook, ...directTemplateTitle(null, clipDefaults?.titleDirection ?? effectiveTemplateId, baseHeadlineHook.preset) },
           60_000, subtitle.design.verticalPos) ?? baseHeadlineHook
-      : baseHeadlineHook;
+      : baseHeadlineHook, subtitle.design.look);
   const resolvedPunchZoom = input.punchZoom ?? clipDefaults?.punchZoom ?? brandVd?.punchZoom ?? templatePack?.punchZoom;
   // Motion themes default to subtle pop/whoosh SFX unless the caller explicitly asked for "none".
   const resolvedSfxMode =

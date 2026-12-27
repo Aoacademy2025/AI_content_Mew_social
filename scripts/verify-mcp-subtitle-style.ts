@@ -125,6 +125,16 @@ console.log("B) resolveMcpSubtitleDesign resolution order");
   const unknownStyleId = resolveMcpSubtitleDesign({ subtitleStyle: "not-a-real-style" }, null);
   check("an unrecognized subtitleStyle id is ignored (schema already rejects it; defensive here too)",
     unknownStyleId.design.preset === DEFAULT_V2_SUB.preset && unknownStyleId.design.effect === DEFAULT_V2_SUB.effect);
+
+  const lookOf = (args: Parameters<typeof resolveMcpSubtitleDesign>[0], style: SubtitleStylePresetConfig | null = brandStyle) =>
+    resolveMcpSubtitleDesign(args, style).design.look;
+  check("a saved brand style keeps its drawing while only size, colour, place, card length or switches are asked for",
+    [{}, { subtitleSize: 100 }, { subtitleColor: "#111111", subtitleAccentColor: "#222222" }, { subtitlePosition: "top" as const },
+      { subtitleMode: "3" as const }, { highlightKeywords: false, statCards: true }, { motionThemeId: "apple-bento-glass" as const }]
+      .every((args) => lookOf(args) === undefined));
+  check("a style named in the request is today's, also for a title or motion style and for the brand's own style named again",
+    [{ subtitleStyle: "viral" }, { subtitleStyle: "clean", subtitleSize: 100 }, { styleChosen: true }].every((args) => lookOf(args) === 2));
+  check("no brand style, or one saved in today's look, is today's", lookOf({}, null) === 2 && lookOf({}, { ...brandStyle, look: 2 }) === 2);
 }
 
 // ── C. resolvedMcpSubtitleDesignFromInput: read-back for a persisted job ───────────────
@@ -142,6 +152,15 @@ console.log("C) resolvedMcpSubtitleDesignFromInput read-back (T3's QA helper)");
   const emptyJob = resolvedMcpSubtitleDesignFromInput({});
   check("a job with neither field falls back to DEFAULT_V2_SUB + sentence",
     JSON.stringify(emptyJob.design) === JSON.stringify(DEFAULT_V2_SUB) && emptyJob.cardLen === "sentence");
+
+  check("a job without a stored design is drawn in the look the job carries",
+    resolvedMcpSubtitleDesignFromInput({ look: 2 }).design.look === 2
+    && resolvedMcpSubtitleDesignFromInput({ motionThemeId: "apple-bento-glass", look: 2 }).design.look === 2
+    && resolvedMcpSubtitleDesignFromInput({ motionThemeId: "apple-bento-glass" }).design.look === undefined);
+  check("numbers that are off stay off in the design the renderer gets",
+    v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: false }).numberPoints === false
+    && v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: true }).numberPoints === true
+    && !("numberPoints" in v2SubConfigToHeroDesign(DEFAULT_V2_SUB)));
 }
 
 // ── C2. brandSubtitleStyleMissingWarning (T7 Part B): fires only when a brand WAS

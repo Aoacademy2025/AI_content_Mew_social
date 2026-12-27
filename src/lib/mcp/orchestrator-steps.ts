@@ -166,10 +166,10 @@ export interface OrchCaption { text: string; startMs: number; endMs: number; tag
 export function freshWordCaptions(
   preview: VideoJobPreviewData,
   cardLen: Exclude<SubtitleCardLen, "sentence">,
-  fontSize: number,
+  design: { fontSize: number; look?: unknown },
 ): OrchCaption[] {
   const cards = preview.avatarModel === "upload-cutaway"
-    ? regroupCaptions(preview.captions, cardLen, preview.words, preview.fullText, fontSize)
+    ? regroupCaptions(preview.captions, cardLen, preview.words, preview.fullText, design.fontSize, design)
     : preview.captions;
   return tagRegroupedCaptions(cards.length ? cards : preview.captions);
 }
@@ -365,7 +365,7 @@ export function v2SubConfigToHeroDesign(cfg: V2SubConfig): HeroSubtitleDesign {
     outline: cfg.outline,
     outlineSize: cfg.outlineSize,
     ...(cfg.highlightKeywords ? { highlightKeywords: true } : {}),
-    ...(cfg.numberPoints ? { numberPoints: true } : {}),
+    ...(cfg.numberPoints !== undefined ? { numberPoints: cfg.numberPoints } : {}),
     ...(cfg.statCards ? { statCards: true } : {}),
     ...lookField(cfg.look),
   };
@@ -392,6 +392,8 @@ export type McpSubtitleStyleArgs = {
   highlightKeywords?: boolean;
   statCards?: boolean;
   motionThemeId?: MotionThemeId;
+  /** The caller asked for a title, card or motion style in this very request. */
+  styleChosen?: boolean;
 };
 
 /** Resolve one job's subtitle design + card length from explicit MCP args and an
@@ -414,8 +416,8 @@ export function resolveMcpSubtitleDesign(
   const design: V2SubConfig = {
     ...base,
     ...(quickStyle ? { preset: quickStyle.preset, effect: quickStyle.effect } : {}),
-    // A saved brand style keeps the drawing it was saved with until another style is chosen.
-    ...(!brandStyle || quickStyle || args.motionThemeId ? { look: CURRENT_LOOK } : {}),
+    // A saved brand style keeps the drawing it was saved with until somebody chooses a style.
+    ...lookField(!brandStyle || quickStyle || args.styleChosen ? CURRENT_LOOK : brandStyle.look),
     ...(args.subtitleSize !== undefined ? { fontSize: args.subtitleSize } : {}),
     ...(args.subtitleColor ? { textColor: args.subtitleColor } : {}),
     ...(args.subtitleAccentColor ? { accentColor: args.subtitleAccentColor } : {}),
@@ -457,6 +459,7 @@ export type ResolvedMcpSubtitleJobInput = {
   subtitleMode?: string;
   subtitlePosition?: "top" | "middle" | "bottom";
   motionThemeId?: MotionThemeId;
+  look?: unknown;
 };
 
 /** Read back what `resolveMcpSubtitleDesign` persisted into job `inputJson` (T4). A
@@ -473,13 +476,14 @@ export function resolvedMcpSubtitleDesignFromInput(
     return {
       design: {
         ...baseDesign,
+        ...lookField(input.look),
         ...(input.subtitlePosition ? { verticalPos: POSITION_TOP_PERCENT[input.subtitlePosition] } : {}),
       },
       cardLen: (input.subtitleMode as SubtitleCardLen | undefined) ?? motionPreset.cardLen ?? "sentence",
     };
   }
   return {
-    design: input.subtitleDesign ?? DEFAULT_V2_SUB,
+    design: input.subtitleDesign ?? { ...DEFAULT_V2_SUB, ...lookField(input.look) },
     cardLen: input.subtitleCardLen ?? (input.subtitleMode as SubtitleCardLen | undefined) ?? "sentence",
   };
 }

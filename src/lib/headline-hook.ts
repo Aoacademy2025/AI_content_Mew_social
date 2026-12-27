@@ -169,6 +169,26 @@ export function unplacedTitle<T extends Partial<HeadlineHookConfig>>(hook: T): T
   return { ...hook, ...bandAt(home), placedTop: undefined };
 }
 
+/**
+ * The title in the look of the clip's captions, so that one clip never shows two looks. The words
+ * stay. Back in the former look it loses what only today's titles have.
+ */
+export function titleInLook<T extends HeadlineHookConfig | null | undefined>(hook: T, look: unknown): T {
+  if (!hook || isCurrentLook(look) === hasCurrentTitleLook(hook)) return hook;
+  if (isCurrentLook(look)) return { ...hook, look };
+  const {
+    look: _look, artDirection, leadText: _lead, typed: _typed, paperInk: _ink, leaveAtMs: _leave, shade: _shade,
+    placedTop: _placed, anchor, offsetPercent, topPercent, ...title
+  } = unplacedTitle<HeadlineHookConfig>(hook);
+  const moved = !isTitleDirection(artDirection) || !isDirectionTop(artDirection, topPercent);
+  return {
+    ...title,
+    topPercent: moved ? topPercent : DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
+    ...(moved && anchor ? { anchor } : {}),
+    ...(moved && offsetPercent !== undefined ? { offsetPercent } : {}),
+  } as T;
+}
+
 /** Only move the generated position. An authored anchor, offset or font wins. */
 export function directTemplateTitle(
   saved: Partial<HeadlineHookConfig> | null | undefined,
@@ -601,13 +621,9 @@ function firstLookDefault(sourceText: string, totalDurationMs: number): Headline
   };
 }
 
-/** A style other than the one the title has. The same choice again, or new words, is not. */
-export function isOtherTitleStyle(
-  current: Partial<HeadlineHookConfig> | null | undefined,
-  patch: Partial<HeadlineHookConfig>,
-): boolean {
-  if (patch.artDirection) return patch.artDirection !== current?.artDirection;
-  return Boolean(patch.preset && (patch.preset !== current?.preset || current?.artDirection));
+/** Somebody chose a style for the title, the one it has included. New words are not a choice of style. */
+export function isTitleStylePick(patch: Partial<HeadlineHookConfig>): boolean {
+  return Boolean(patch.preset || patch.artDirection);
 }
 
 /**
@@ -624,7 +640,7 @@ export function applyHeadlineHookPatchWithFallback(
   const merged: HeadlineHookConfig = { ...current, ...patch };
   // A manual preset replaces the template layout even if its fallback preset is the same.
   if (patch.preset && !patch.artDirection) delete merged.artDirection;
-  if ("look" in patch ? isCurrentLook(patch.look) : isOtherTitleStyle(current, patch)) merged.look = CURRENT_LOOK;
+  if ("look" in patch ? isCurrentLook(patch.look) : isTitleStylePick(patch)) merged.look = CURRENT_LOOK;
   // A style saved before looks were numbered brings its own drawing along.
   else if ("look" in patch) {
     delete merged.look;
@@ -632,11 +648,11 @@ export function applyHeadlineHookPatchWithFallback(
   }
   if (patch.headline?.trim() && patch.headline !== current.headline && !("typed" in patch)) merged.typed = true;
   if (patch.enabled === true && !merged.headline.trim()) {
-    const fallback = createDefaultHeadlineHook(sourceText, totalDurationMs);
+    const current = hasCurrentTitleLook(merged);
+    const fallback = current ? createDefaultHeadlineHook(sourceText, totalDurationMs) : firstLookDefault(sourceText, totalDurationMs);
     if (fallback.headline) {
       merged.headline = fallback.headline;
-      merged.leadText = fallback.leadText;
-      merged.look = CURRENT_LOOK;
+      if (current) merged.leadText = fallback.leadText;
       delete merged.typed;
     }
   }
@@ -775,10 +791,22 @@ export type InitialHeadlineHookJobInput = {
  * `headlineHook` object or flat MCP job creation fields (`headlineHook` / `visualHook`,
  * `headlineHookSubtext`, `headlineHookStyle` / `visualHookStyle`, `headlineHookDurationMs`).
  * Defaults `durationMs` to 3000ms (0–3s hook window) when not specified on flat inputs.
+ * A job with a saved caption design gets its title in the look of that design.
  */
 export function resolveInitialHeadlineHookFromJobInput(
   input: InitialHeadlineHookJobInput | Record<string, unknown> | null | undefined,
   totalDurationMs = 60_000,
+  subtitleVerticalPos?: number,
+  transcript?: string,
+): HeadlineHookConfig | undefined {
+  const title = readJobTitle(input, totalDurationMs, subtitleVerticalPos, transcript);
+  const design = (input as { subtitleDesign?: { look?: unknown } } | null | undefined)?.subtitleDesign;
+  return design ? titleInLook(title, design.look) : title;
+}
+
+function readJobTitle(
+  input: InitialHeadlineHookJobInput | Record<string, unknown> | null | undefined,
+  totalDurationMs: number,
   subtitleVerticalPos?: number,
   transcript?: string,
 ): HeadlineHookConfig | undefined {

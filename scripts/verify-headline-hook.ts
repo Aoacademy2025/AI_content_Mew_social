@@ -22,6 +22,7 @@ import {
   resolveInitialPostPhaseHeadlineHook,
   scriptHeadline,
   visibleCaptionRangeAfterHeadline,
+  titleInLook,
 } from "@/lib/headline-hook";
 import { keyLines, pairQuestion } from "@/lib/opening-title";
 import { titleForPreview } from "@/lib/title-placement";
@@ -490,10 +491,11 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
   const change = (patch: Parameters<typeof applyHeadlineHookPatchWithFallback>[1], from: Parameters<typeof applyHeadlineHookPatchWithFallback>[0] = saved) =>
     applyHeadlineHookPatchWithFallback(from, patch, "สคริปต์ของคลิปนี้", 20_000)!;
   for (const patch of [
-    { headline: "ร้านปิดแล้ว" }, { subheadline: "ถึงสองทุ่ม" }, { preset: "viral" as const }, { fontSize: 90 }, { topPercent: 40 }, { durationMs: 7_000 },
+    { headline: "ร้านปิดแล้ว" }, { subheadline: "ถึงสองทุ่ม" }, { fontSize: 90 }, { topPercent: 40 }, { durationMs: 7_000 },
   ]) assert.ok(!("look" in change(patch)), `${Object.keys(patch)[0]} alone keeps the saved drawing`);
   const restyled = change({ preset: "banner" });
   assert.equal(restyled.look, 2, "another preset is a title of today");
+  assert.equal(change({ preset: "viral" }).look, 2, "and so is the same one, chosen again");
   assert.equal(change({ headline: "คำใหม่" }, restyled).look, 2, "and new words keep it");
   assert.ok(!("look" in change({ ...saved, look: undefined }, restyled)), "undo and an older saved style bring their own drawing back");
   assert.equal(change({ artDirection: "thai-history" }).look, 2);
@@ -503,6 +505,24 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
     assert.equal(normal.look, kept, `look ${String(look)}`);
     assert.equal("look" in normal, kept === 2, "an old title gets no new field");
     assert.equal(resolveInitialHeadlineHookFromJobInput({ headlineHook: { ...saved, look } }, 20_000, 78, "")?.look, kept);
+  }
+
+  // One clip, one look: the title goes with the captions, and back with them.
+  const lifted = titleInLook(saved, 2);
+  assert.deepEqual(lifted, { ...saved, look: 2 });
+  assert.deepEqual(titleInLook(lifted, undefined), saved);
+  assert.equal(titleInLook(saved, undefined), saved);
+  assert.equal(titleInLook(undefined, 2), undefined);
+  for (const sentence of ["เปิดร้านวันนี้", "กาแฟแก้วนี้ขมไหม ลองทำตาม 3 ข้อ", "ลดค่าไฟเดือนละ 500 บาท", "Notion กับ Trello เลือกอะไรดี"]) {
+    const title = createDefaultHeadlineHook(sentence, 20_000);
+    const back = titleInLook({ ...title, shade: true }, undefined);
+    assert.equal(back.headline, title.headline, "every word stays");
+    for (const field of ["look", "artDirection", "leadText", "shade"]) assert.ok(!(field in back), `${field} is of today`);
+  }
+  for (const [design, look] of [[{ look: 2 }, 2], [{}, undefined]] as const) {
+    for (const hook of [saved, lifted]) {
+      assert.equal(resolveInitialHeadlineHookFromJobInput({ headlineHook: hook, subtitleDesign: design }, 20_000, 78, "")?.look, look, "a job's title is drawn like its captions");
+    }
   }
   const place = (look?: 2) => titleForPreview({ ...saved, ...(look ? { look } : {}) }, { bgVideos: [{ start: 0, end: 6, faceBoxes: [{ x: 0.2, y: 0.02, width: 0.6, height: 0.24 }] }] }, 78,
     [{ text: saved.headline, startMs: 0, endMs: 1_900 }], []);

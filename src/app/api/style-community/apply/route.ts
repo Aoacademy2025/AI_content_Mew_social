@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/clerk-auth";
 import { recordStyleApplied } from "@/lib/style-applied-telemetry.server";
 import { applyStyleCommunityItemToProject, openStyleToApply, StyleCommunityAccessError } from "@/lib/style-community.server";
 import { canSeeNewLook } from "@/lib/studio-look.server";
+import { savedClipCaptions, takeSavedCaptionsToCurrentLook } from "@/lib/web-subtitle-draft.server";
 
 export async function POST(req: Request) {
   let slug = "";
@@ -29,16 +30,23 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: true, redirectUrl: `/dashboard?style=${encodeURIComponent(tile)}` });
       }
     }
+    const projectId = typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : null;
     const result = await applyStyleCommunityItemToProject({
       userId: user?.id ?? null,
       slug,
-      projectId: typeof body.projectId === "string" && body.projectId.trim() ? body.projectId.trim() : null,
+      projectId,
+      clipCaptions: user && projectId ? (await savedClipCaptions(user.id, projectId))?.saved.subtitleConfig : null,
       targetWindowIndex: typeof body.targetWindowIndex === "number" ? body.targetWindowIndex : undefined,
       useBrandColorsOverride:
         typeof body.useBrandColorsOverride === "boolean" ? body.useBrandColorsOverride : undefined,
       replaceScriptWithStarter:
         typeof body.replaceScriptWithStarter === "boolean" ? body.replaceScriptWithStarter : undefined,
     });
+
+    const { recipe } = result.snapshot;
+    if (!result.createdNewProject && user && (recipe.kind === "clip_style" || recipe.insertKind === "headline_hook")) {
+      await takeSavedCaptionsToCurrentLook(user.id, result.projectId);
+    }
 
     if (result.createdNewProject && user) {
       await recordStyleApplied({
