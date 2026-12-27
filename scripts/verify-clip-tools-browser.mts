@@ -233,9 +233,9 @@ state("พาดหัว: the words and how long it stands", "ready", "headline
   assert.deepEqual(again[0], { enabled: true, headline: "ใ" });
   assert.deepEqual(again.at(-1), { headline: "ใหม่" });
   for (const [word, patch] of [
-    ["ตลอดคลิป", { enabled: true, durationMs: 18_700 }],
+    ["ตลอดคลิป", { enabled: true, durationMs: 18_700, timeChosen: true }],
     ["ไม่ใส่พาดหัว", { enabled: false }],
-    ["แค่ช่วงแรก", { enabled: true, durationMs: FIRST }],
+    ["แค่ช่วงแรก", { enabled: true, durationMs: FIRST, timeChosen: true }],
   ] as const) {
     const before = (await handed(clip, "setHeadline")).length;
     await pick(page, word);
@@ -252,7 +252,7 @@ state("พาดหัว: long clips, a length of none of the choices, and no h
   assert.deepEqual(await choices(page), ["แค่ช่วงแรก", "20 วินาทีแรก *", "ไม่ใส่พาดหัว"]);
   assert.equal(await now(page, "headline"), "20 วินาทีแรก");
   await pick(page, "แค่ช่วงแรก");
-  assert.deepEqual((await handed(clip, "setHeadline")).at(-1), { enabled: true, durationMs: 10_000 });
+  assert.deepEqual((await handed(clip, "setHeadline")).at(-1), { enabled: true, durationMs: 10_000, timeChosen: true });
   await clip.change({ session: { headline: { ...headline, durationMs: 7_000 } } });
   assert.deepEqual(await choices(page), ["แค่ช่วงแรก", "20 วินาทีแรก", "ไม่ใส่พาดหัว"]);
   assert.equal(await now(page, "headline"), "");
