@@ -16,6 +16,7 @@ async function verifyPausedEditorPreview(): Promise<void> {
 
     function Fixture() {
       const videoRef = useRef(null);
+      const spokenRef = useRef({ currentTime: 0.4 });
       const [playing, setPlaying] = useState(true);
       return <div style={{ position: "relative", width: 540, height: 960, background: "#5A3828" }}>
         <video ref={videoRef} style={{ display: "none" }} />
@@ -41,6 +42,24 @@ async function verifyPausedEditorPreview(): Promise<void> {
           playing={playing}
           onVerticalPos={() => {}}
         />
+        <div id="spoken" style={{ position: "relative", width: 540, height: 300 }}>
+          <V2CaptionOverlay
+            captions={[{ text: "วางถ้วยลง", startMs: 0, endMs: 1000, tag: "body" }]}
+            overrides={{}}
+            cfg={{
+              preset: "karaoke-box", effect: "karaoke", fontFamily: "Arial, sans-serif", bold: true, fontSize: 66,
+              textColor: "#FFFFFF", accentColor: "#F59E0B", shadow: false, outline: false, outlineSize: 2, verticalPos: 50,
+            }}
+            videoRef={spokenRef}
+            playing={false}
+            onVerticalPos={() => {}}
+            words={[
+              { word: "วาง", startMs: 0, endMs: 100 },
+              { word: "ถ้วย", startMs: 100, endMs: 200 },
+              { word: "ลง", startMs: 200, endMs: 1000 },
+            ]}
+          />
+        </div>
       </div>;
     }
 
@@ -91,6 +110,9 @@ async function verifyPausedEditorPreview(): Promise<void> {
       return { color: style.color, opacity: style.opacity, width: rect.width, height: rect.height };
     });
     assert.ok(playingNumeric, "playing preview renders the numeric token");
+    await page.waitForFunction(() => [...document.querySelectorAll("#spoken span")].some((node) => (
+      getComputedStyle(node).backgroundColor === "rgb(245, 158, 11)" && node.textContent?.replace(/\u2060/g, "") === "ลง"
+    )), { timeout: 5_000 }).catch(() => assert.fail("editor preview lights the word that is being said, like the file"));
     assert.equal(playingNumeric.color, "rgb(255, 229, 0)", "playing preview keeps inactive numbers fully opaque");
     assert.equal(playingNumeric.opacity, "1", "playing preview does not hide inactive numbers with element opacity");
     assert.ok(playingNumeric.width > 0 && playingNumeric.height > 0, "playing preview lays out visible numeric glyphs");

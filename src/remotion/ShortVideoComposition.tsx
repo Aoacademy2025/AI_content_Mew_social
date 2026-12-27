@@ -861,24 +861,6 @@ export function ShortVideoComposition({
     : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
 
-  const plannedStatCards = subtitleStatCards
-    ? planStatCardsForCaptions(
-        keywordPopups.map((p) => ({
-          text: p.text,
-          startMs: (p.start / fps) * 1000,
-          endMs: (p.end / fps) * 1000,
-          tag: p.tag,
-        })),
-        {
-          enabled: true,
-          headlineHookEndMs: (hookEndFrame / fps) * 1000,
-          totalDurationMs,
-          shots: faceSafePlacement ? bgVideos : undefined,
-          accentColor,
-        },
-      )
-    : [];
-
   const baseSfxCues = effectiveSfxMode(sfxMode) === "subtle"
     ? (sfxCues && sfxCues.length > 0
       ? sfxCues
@@ -912,6 +894,24 @@ export function ShortVideoComposition({
   const motionCards = placedSubtitles.length
     ? overlayMotionCards({ bgVideos, durationInFrames }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
   const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards });
+  const plannedStatCards = subtitleStatCards
+    ? planStatCardsForCaptions(
+        keywordPopups.map((p) => ({
+          text: p.text,
+          startMs: (p.start / fps) * 1000,
+          endMs: (p.end / fps) * 1000,
+          tag: p.tag,
+        })),
+        {
+          enabled: true,
+          headlineHookEndMs: (hookEndFrame / fps) * 1000,
+          totalDurationMs,
+          shots: faceSafePlacement ? bgVideos : undefined,
+          motionCards: motionCards.length ? motionCards : null,
+          accentColor,
+        },
+      )
+    : [];
 
   return (
     <AbsoluteFill style={{

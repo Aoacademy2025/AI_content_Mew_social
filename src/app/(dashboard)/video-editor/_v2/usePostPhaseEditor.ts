@@ -3438,6 +3438,7 @@ export function usePostPhaseEditor(
       headlineHookEndMs: headlineEndMs,
       totalDurationMs,
       shots: overlayShots,
+      motionCards,
       accentColor: cfg.accentColor,
     }),
     [
@@ -3448,6 +3449,7 @@ export function usePostPhaseEditor(
       headlineEndMs,
       totalDurationMs,
       overlayShots,
+      motionCards,
     ],
   );
 

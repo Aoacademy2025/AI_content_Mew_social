@@ -1,7 +1,8 @@
 import React from "react";
 import type { SubtitleStylePreset, SubtitleTextEffect } from "./types";
 import { baseGraphemeCount } from "../lib/card-line-budget";
-import { cardCutBoundaries } from "../lib/tts-timing";
+import { cardCutBoundaries, wordBoundaries } from "../lib/tts-timing";
+import { isCaptionWordPair } from "../lib/word-caption-groups";
 import { getActiveLoanwords } from "../lib/thai-loanwords";
 import { getActiveCompounds } from "../lib/thai-compounds";
 import {
@@ -307,6 +308,8 @@ const UNSPACED_THAI_PREFIX_PARTICLES = new Set([
   "ถึง",
   "การ",
   "ความ",
+  "ผู้",
+  "นัก",
 ]);
 
 const UNSPACED_THAI_SUFFIX_PARTICLES = new Set([
@@ -319,6 +322,8 @@ const UNSPACED_THAI_SUFFIX_PARTICLES = new Set([
   "เอง",
   "กัน",
 ]);
+
+const WORD_CONTROL_CHAR = /[\u2060\u200B\uFEFF]/u;
 
 function stripWordControls(raw: string): string {
   return raw.replace(/[\u2060\u200B\uFEFF]/gu, "").trim();
@@ -378,34 +383,59 @@ function mergeUnspacedThaiParticles(parts: TokenPart[]): TokenPart[] {
   return pass2;
 }
 
-function segmentParts(s: string, mergeParticles = true): TokenPart[] {
-  const seg = getSegmenter("th", "word");
-  if (seg) {
-    const protectedSpans = computeProtectedSpans(s);
-    const out: TokenPart[] = [];
-    for (const { segment, index, isWordLike } of seg.segment(s)) {
-      const wordLike = isWordLike === true && segment.trim().length > 0;
-      const prev = out.at(-1);
-      // If this segment and the previous segment fall inside the same protected compound
-      // (e.g. ครีเอเตอร์ or คำอธิบาย), merge them so highlight/karaoke treats the whole compound as one word.
-      const inSameProtected =
-        prev &&
-        wordLike &&
-        prev.isWordLike &&
-        protectedSpans.some((sp) => index > sp.start && index < sp.end);
-      if (inSameProtected && prev) {
-        prev.text += segment;
-      } else {
-        out.push({
-          text: segment,
-          isWordLike: wordLike,
-        });
+/** Joins the pieces of one spoken word: dictionary compounds (ผิด|หวัง) and a word with its ๆ. */
+function mergeWordPieces(parts: TokenPart[]): TokenPart[] {
+  const out: TokenPart[] = [];
+  for (const part of parts) {
+    const last = out.at(-1);
+    if (part.isWordLike && last?.isWordLike
+      && isCaptionWordPair(stripWordControls(last.text), stripWordControls(part.text))) {
+      last.text += part.text;
+      continue;
+    }
+    if (stripWordControls(part.text) === "ๆ") {
+      const spaced = Boolean(last && !last.isWordLike && !stripWordControls(last.text));
+      const word = spaced ? out.at(-2) : last;
+      if (word?.isWordLike) {
+        if (spaced) word.text += out.pop()!.text;
+        word.text += part.text;
+        continue;
       }
     }
-    if (out.length > 0) {
-      const numericMerged = mergeNumericAffixTokens(out);
-      return mergeParticles ? mergeUnspacedThaiParticles(numericMerged) : numericMerged;
-    }
+    out.push({ ...part });
+  }
+  return out;
+}
+
+// Reads words from the same boundaries as the narration clock, so a short card is never lit
+// as one block and each lit word is a word the voice timing knows. `s` may already hold
+// layout controls; they stay attached to the characters they follow.
+function segmentParts(s: string, mergeParticles = true): TokenPart[] {
+  let plain = "";
+  const sourceAt: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    if (WORD_CONTROL_CHAR.test(s[i])) continue;
+    sourceAt.push(i);
+    plain += s[i];
+  }
+  sourceAt.push(s.length);
+  const out: TokenPart[] = [];
+  const add = (from: number, to: number, isWordLike: boolean) => {
+    if (to > from) out.push({ text: s.slice(from === 0 ? 0 : sourceAt[from], sourceAt[to]), isWordLike });
+  };
+  const bounds = plain ? wordBoundaries(plain) : [];
+  for (let i = 0; i < bounds.length - 1; i++) {
+    const piece = plain.slice(bounds[i], bounds[i + 1]);
+    const core = /[\p{L}\p{N}](?:[^]*[\p{L}\p{M}\p{N}])?/u.exec(piece);
+    const start = bounds[i] + (core ? core.index : piece.length);
+    const end = core ? start + core[0].length : bounds[i + 1];
+    add(bounds[i], start, false);
+    if (core) add(start, end, true);
+    add(end, bounds[i + 1], false);
+  }
+  if (out.length > 0) {
+    const words = mergeWordPieces(mergeNumericAffixTokens(out));
+    return mergeParticles ? mergeUnspacedThaiParticles(words) : words;
   }
 
   const pieces = s.match(/\s+|[\p{L}\p{M}\p{N}]+|[^\s\p{L}\p{M}\p{N}]+/gu) ?? [];
@@ -503,8 +533,10 @@ function computeRawActiveTokenIndex(
       return tokens.length - 1;
     }
     // Map each wordTiming onto token character ranges when ICU tokenization splits compounds differently.
-    const tokenTotalChars = tokens.reduce((s, p) => s + Math.max(1, p.text.length), 0) || 1;
-    const wordTotalChars = wordTimings.reduce((s, w) => s + Math.max(1, w.word.trim().length), 0) || 1;
+    // Count only spoken characters: spaces and layout controls take no time.
+    const spoken = (value: string) => Math.max(1, value.replace(/[\s\u2060\u200B\uFEFF]/gu, "").length);
+    const tokenTotalChars = tokens.reduce((s, p) => s + spoken(p.text), 0) || 1;
+    const wordTotalChars = wordTimings.reduce((s, w) => s + spoken(w.word), 0) || 1;
     let activeWordIdx = wordTimings.length - 1;
     for (let i = 0; i < wordTimings.length; i++) {
       const wt = wordTimings[i]!;
@@ -519,12 +551,12 @@ function computeRawActiveTokenIndex(
     const intraProgress = Math.max(0, Math.min(0.999, (frame - activeWord.startFrame) / wordSpan));
     let charsBefore = 0;
     for (let i = 0; i < activeWordIdx; i++) {
-      charsBefore += Math.max(1, wordTimings[i]!.word.trim().length);
+      charsBefore += spoken(wordTimings[i]!.word);
     }
-    const charRatio = (charsBefore + intraProgress * Math.max(1, activeWord.word.trim().length)) / wordTotalChars;
+    const charRatio = (charsBefore + intraProgress * spoken(activeWord.word)) / wordTotalChars;
     let cumChars = 0;
     for (let idx = 0; idx < tokens.length; idx++) {
-      cumChars += Math.max(1, tokens[idx]!.text.length);
+      cumChars += spoken(tokens[idx]!.text);
       if (charRatio < cumChars / tokenTotalChars) return idx;
     }
     return tokens.length - 1;
@@ -815,15 +847,23 @@ export function renderSubtitle(
     ? (fill.toLowerCase() === "#ffffff" ? "#FFE500" : "#FFFFFF")
     : accentColor;
   const accentEdge = contrastEdge(accent);
-  // On a white or yellow card put bright accents on a dark patch. A dark
-  // accent on a dark card needs the reverse. Keep changes paint-only so the
-  // line doesn't move when a different word becomes active.
+  // On a white or yellow card put bright accents on a dark patch. A dark accent
+  // on a dark card becomes the bar itself, with light text. Keep changes
+  // paint-only so the line doesn't move when a different word becomes active.
   const accentNeedsPatch = lightPlate ? accentEdge === ink : accentEdge !== ink;
+  // A filled bar behind one word. The margin gives back what the padding takes, so no word moves.
+  const bar: React.CSSProperties = {
+    background: accent, color: accentEdge, padding: "0 0.035em", margin: "0 -0.035em",
+    textShadow: "none", WebkitTextStroke: "0px transparent",
+    boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
+  };
   const accentStyle: React.CSSProperties = {
     color: accent,
     ...(!plate && accentEdge !== contrastEdge(fill) ? rim(accentEdge) : {}),
     ...(plate && accentNeedsPatch
-      ? { background: accentEdge, borderRadius: "0.12em", textShadow: "none" }
+      ? lightPlate
+        ? { background: accentEdge, borderRadius: "0.12em", textShadow: "none" }
+        : { ...bar, borderRadius: "0.1em" }
       : {}),
     ...(plate ? { WebkitTextStroke: "0px transparent" } : {}),
   };
@@ -845,7 +885,7 @@ export function renderSubtitle(
       textShadow: "none",
       WebkitTextStroke: "0px transparent",
       boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
-    } : accentStyle;
+    } : preset === "karaoke-box" ? { ...bar, borderRadius: "0.14em" } : accentStyle;
     let tokenIdx = 0;
     return wrap(
       <span style={style}>
@@ -894,32 +934,45 @@ export function renderSubtitle(
     if (highlighted.size === 0) return text;
     const keywordWeight = hasThai ? Math.min(700, opticalWeight + 100) : Math.max(opticalWeight, 800);
     let tokenIdx = 0;
-    return lines.map((line, lineIdx) => (
-      <React.Fragment key={lineIdx}>
-        {line.parts.map((part, partIdx) => {
-          if (!part.isWordLike) {
-            return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-          }
-          const currentIdx = tokenIdx++;
-          if (!highlighted.has(currentIdx)) {
-            return <React.Fragment key={`${lineIdx}-${partIdx}`}>{part.text}</React.Fragment>;
-          }
-          return (
+    return lines.map((line, lineIdx) => {
+      // A number with its unit or a word with its negation is one emphasis, so one span.
+      const runs: { text: string; lit: boolean }[] = [];
+      let gap = "";
+      for (const part of line.parts) {
+        const lit = part.isWordLike && highlighted.has(tokenIdx);
+        if (part.isWordLike) tokenIdx++;
+        const last = runs.at(-1);
+        if (!part.isWordLike && last?.lit) { gap += part.text; continue; }
+        if (last && last.lit === lit) last.text += gap + part.text;
+        else {
+          if (gap) runs.push({ text: gap, lit: false });
+          const plain = runs.at(-1);
+          if (!lit && plain && !plain.lit) plain.text += part.text;
+          else runs.push({ text: part.text, lit });
+        }
+        gap = "";
+      }
+      if (gap) runs.push({ text: gap, lit: false });
+      return (
+        <React.Fragment key={lineIdx}>
+          {runs.map((run, runIdx) => run.lit ? (
             <span
-              key={`${lineIdx}-${partIdx}`}
+              key={runIdx}
               data-keyword-highlight="true"
               style={{
                 ...accentStyle,
                 fontWeight: keywordWeight,
               }}
             >
-              {part.text}
+              {run.text}
             </span>
-          );
-        })}
-        {lineIdx < lines.length - 1 ? "\n" : null}
-      </React.Fragment>
-    ));
+          ) : (
+            <React.Fragment key={runIdx}>{run.text}</React.Fragment>
+          ))}
+          {lineIdx < lines.length - 1 ? "\n" : null}
+        </React.Fragment>
+      );
+    });
   };
 
   return wrap(<span style={style}>{renderContent()}</span>);

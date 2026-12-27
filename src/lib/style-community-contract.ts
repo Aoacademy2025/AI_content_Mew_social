@@ -699,6 +699,13 @@ export function toPublicStyleCommunityDetail(
       preset: "box-white", textColor: "#111827", accentColor: "#075985", shadow: false,
     };
   }
+  // A published karaoke caption insert was stored with the bounce effect, which
+  // moves the whole card and lights no word. Rows that are out keep their old
+  // recipe, so read them as the word by word highlight they are sold as.
+  if (recipe.kind === "motion_insert" && recipe.insertKind === "subtitle_style"
+    && recipe.subtitle?.preset === "karaoke-box" && recipe.subtitle.effect === "bounce") {
+    recipe.subtitle = { ...recipe.subtitle, effect: "karaoke" };
+  }
 
   return {
     ...summary,

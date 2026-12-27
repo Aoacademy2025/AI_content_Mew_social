@@ -787,6 +787,29 @@ async function main() {
         && afterProj?.appliedStyleSlug === "clip-listicle-fast"
         && afterProj?.appliedStyleSnapshotJson === beforeProj?.appliedStyleSnapshotJson,
     );
+
+    // A row that is already published keeps the recipe it was stored with.
+    const karaoke = await prisma.styleCommunityItem.findUniqueOrThrow({ where: { slug: "insert-subtitle-karaoke-box" } });
+    const stored = JSON.parse(karaoke.recipeJson);
+    await prisma.styleCommunityItem.update({
+      where: { slug: karaoke.slug },
+      data: { recipeJson: JSON.stringify({ ...stored, subtitle: { ...stored.subtitle, effect: "bounce" } }) },
+    });
+    await applyStyleCommunityItemToProject({
+      userId: users.paidPro.id, slug: karaoke.slug, projectId: baseClip.projectId, now,
+    });
+    const karaokeProj = await prisma.editorProject.findUnique({ where: { id: baseClip.projectId } });
+    const karaokeSub = JSON.parse(karaokeProj!.draftJson!).brandSubtitleDefault;
+    check(
+      "The karaoke insert lights word by word, also from a row stored with the old effect",
+      karaokeSub?.preset === "karaoke-box" && karaokeSub.effect === "karaoke",
+      JSON.stringify(karaokeSub),
+    );
+    check(
+      "A clip style that chose the bounce in the same box keeps it",
+      beforeDraft.brandSubtitleDefault?.preset === "karaoke-box" && beforeDraft.brandSubtitleDefault.effect === "bounce",
+      JSON.stringify(beforeDraft.brandSubtitleDefault),
+    );
   });
 
   await section("7. Smart Matcher (history/horror/comparison/finance) + FREE fallback & usageCount", async () => {

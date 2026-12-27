@@ -1,6 +1,7 @@
 "use client";
 
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import { matchCaptionTimedWords, type CaptionTimedWordInput } from "@/lib/caption-timed-words";
 import { subtitleMotionStyle } from "@/lib/subtitle-motion";
 import { overlayCaptionTop, previewCaptions } from "@/lib/overlay-caption-placement";
 import type { OverlayMotionCard } from "@/lib/motion-visible-copy";
@@ -10,6 +11,9 @@ import { renderSubEl } from "../_components/subtitle-renderer";
 import type { SubPreset } from "../_components/types";
 import { resolveV2FontWeight, type V2Caption, type V2CardOverrides, type V2SubConfig } from "./subtitle-style";
 import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
+
+const PREVIEW_FPS = 30;
+const toPreviewFrame = (ms: number) => Math.round((ms / 1000) * PREVIEW_FPS);
 
 /**
  * ซับสดบน preview ของ v2 — ใช้ `renderSubEl` ตัวเดียวกับ Remotion render
@@ -21,7 +25,7 @@ import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards,
+  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -35,8 +39,9 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   headlineHook?: HeadlineHookConfig | null;
   /** What the motion cards of the base video say. */
   motionCards?: readonly OverlayMotionCard[];
+  /** When each word is said. Karaoke and highlight follow it here as they do in the file. */
+  words?: readonly CaptionTimedWordInput[] | null;
 }) {
-  const PREVIEW_FPS = 30;
   const shown = useMemo(
     () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos }),
     [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos],
@@ -86,6 +91,26 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
 
   const activeIdx = shown.findIndex((c) => c.dur > 0 && videoMs >= c.startMs && videoMs < c.endMs);
   const cap = activeIdx >= 0 ? captions[activeIdx] : null;
+  const visibleFromMs = shown[activeIdx]?.startMs ?? 0;
+  const followsWords = cfg.effect === "karaoke" || cfg.effect === "highlight";
+  const wordTimings = useMemo(() => {
+    if (!cap || !followsWords) return undefined;
+    const origin = toPreviewFrame(visibleFromMs);
+    const matched = matchCaptionTimedWords({
+      captionText: cap.text,
+      startMs: cap.startMs,
+      endMs: cap.endMs,
+      startFrame: toPreviewFrame(cap.startMs),
+      endFrame: toPreviewFrame(cap.endMs),
+      fps: PREVIEW_FPS,
+      timedWords: words,
+    });
+    return matched.length ? matched.map((word) => ({
+      word: word.word,
+      startFrame: Math.max(0, word.startFrame - origin),
+      endFrame: Math.max(1, word.endFrame - origin),
+    })) : undefined;
+  }, [cap, followsWords, visibleFromMs, words]);
   if (!cap) return <div ref={rootRef} className="hidden" />;
   const topPercent = overlayCaptionTop(cap.text, dragging ? cfg.verticalPos : shown[activeIdx].topPercent, videoMs, statCards);
   if (topPercent === null) return <div ref={rootRef} className="hidden" />;
@@ -140,7 +165,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),
             scale, cfg.effect, frame, capDurFrames,
             cfg.shadow, cfg.outline, cfg.outlineSize,
-            Boolean(cfg.highlightKeywords),
+            Boolean(cfg.highlightKeywords), wordTimings,
           )}
         </div>
       </div>

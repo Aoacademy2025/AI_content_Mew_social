@@ -633,6 +633,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
       subtitleSuppressionEndMs: editor.subtitleSuppressionEndMs,
       motionCards: editor.motionCards,
       onVideoError: actions.onVideoError,
+      words: editor.preview?.words,
     },
     durationMs,
     captions: ready ? captions : NO_CAPTIONS,
