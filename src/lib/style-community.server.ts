@@ -1084,7 +1084,6 @@ export async function buildClipStyleProject(input: {
     starterScriptApplied = true;
   }
 
-  const scriptForHook = typeof nextDraft.script === "string" ? nextDraft.script.trim() : "";
   const existingHook =
     nextDraft.headlineHook && typeof nextDraft.headlineHook === "object"
       ? (nextDraft.headlineHook as HeadlineHookConfig)
@@ -1105,6 +1104,11 @@ export async function buildClipStyleProject(input: {
     );
     if (patched) nextDraft.headlineHook = patched;
   } else {
+    // The starter is editable example copy. Let the editor fill this title from
+    // the final script or upload transcript, even after a palette change.
+    const scriptForHook = starterScriptApplied || existingHook?.headlineFromScript || nextDraft.mode === "upload"
+      ? ""
+      : existingScript;
     const seededHook = applyHeadlineHookPatchWithFallback(
       createDefaultHeadlineHook(scriptForHook, 60_000),
       {

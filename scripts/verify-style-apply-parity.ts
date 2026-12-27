@@ -31,6 +31,7 @@ async function main() {
     "../src/lib/video-template-apply"
   );
   const { applyStyleCommunityItemToProject } = await import("../src/lib/style-community.server");
+  const { resolveInitialPostPhaseHeadlineHook } = await import("../src/lib/headline-hook");
   const { resolveMcpStyleForQuote } = await import("../src/lib/mcp/style-community-job.server");
 
   const now = new Date("2026-12-08T12:00:00.000Z");
@@ -106,6 +107,7 @@ async function main() {
   };
 
   const compared: string[] = [];
+  const testedSources = new Set<string>();
   const speedDiff: string[] = [];
   const toneDiff: string[] = [];
   const moodDiff: string[] = [];
@@ -117,6 +119,21 @@ async function main() {
       web = await applyStyleCommunityItemToProject({ userId: user.id, slug: item.slug, now });
     } catch {
       continue; // a style this account may not apply is not a parity question
+    }
+    const project = await prisma.editorProject.findUniqueOrThrow({ where: { id: web.projectId } });
+    const draft = JSON.parse(project.draftJson ?? "{}") as Record<string, unknown>;
+    if (web.starterScriptApplied) {
+      const initialHeadlineHook = draft.headlineHook as import("../src/lib/headline-hook").HeadlineHookConfig;
+      const headlineSourceText = draft.mode === "upload" ? "เสียงจากคลิปที่อัปโหลด" : "บทใหม่ที่เขียนเอง";
+      const title = resolveInitialPostPhaseHeadlineHook({
+        initialHeadlineHook, headlineSourceText, captions: [], totalDurationMs: 12_000,
+      });
+      ok(
+        Boolean(draft.script) && title.enabled && title.headline === headlineSourceText
+          && title.preset === recipe.headlineHookPreset,
+        `${item.slug} opens with the creator's text instead of the starter script`,
+      );
+      testedSources.add(recipe.presentationMode);
     }
     const mcp = await resolveMcpStyleForQuote({
       user,
@@ -130,9 +147,6 @@ async function main() {
     } as Parameters<typeof resolveMcpStyleForQuote>[0]);
     if (!("clipStyleDefaults" in mcp) || !mcp.clipStyleDefaults) continue;
     compared.push(item.slug);
-
-    const project = await prisma.editorProject.findUnique({ where: { id: web.projectId } });
-    const draft = JSON.parse(project!.draftJson ?? "{}") as Record<string, unknown>;
 
     const webSpeed = typeof draft.ttsSpeed === "number" ? draft.ttsSpeed : 1;
     const mcpSpeed = mcp.clipStyleTtsSpeed ?? 1;
@@ -149,11 +163,12 @@ async function main() {
     if (draft.musicMoodDefault !== mcp.clipStyleMusicMood) {
       moodDiff.push(`${item.slug} web=${String(draft.musicMoodDefault)} mcp=${String(mcp.clipStyleMusicMood)}`);
     }
-    const webPalette = paletteOfLook(project!.projectLookJson);
+    const webPalette = paletteOfLook(project.projectLookJson);
     const mcpPalette = paletteOfLook(mcp.appliedStyle?.projectLookSnapshot ?? null);
     if (webPalette !== mcpPalette) paletteDiff.push(`${item.slug} web=${webPalette} mcp=${mcpPalette}`);
   }
   ok(compared.length >= 12, `compared ${compared.length} seeded clip styles through both paths`);
+  ok(testedSources.has("real_person") && testedSources.has("avatar"), "tested both upload transcripts and typed avatar scripts");
   ok(speedDiff.length === 0, `voice speed is the same on web and MCP (${speedDiff.join("; ") || "all equal"})`);
   ok(toneDiff.length === 0, `voice tone follows the style's template on both paths (${toneDiff.join("; ") || "all equal"})`);
   ok(moodDiff.length === 0, `music mood is the same on web and MCP (${moodDiff.join("; ") || "all equal"})`);
@@ -171,7 +186,7 @@ async function main() {
     const first = await applyStyleCommunityItemToProject({ userId: user.id, slug: fastSlug, now });
     const before = await prisma.editorProject.findUnique({ where: { id: first.projectId } });
     const draft = JSON.parse(before!.draftJson ?? "{}") as Record<string, unknown>;
-    const opening = draft.headlineHook as { durationMs?: number };
+    const opening = draft.headlineHook as import("../src/lib/headline-hook").HeadlineHookConfig;
     ok(opening.durationMs === 3_000, "a new clip style uses the same 3-second opening as an MCP quote");
     await prisma.editorProject.update({
       where: { id: first.projectId },
@@ -184,6 +199,11 @@ async function main() {
     const after = await prisma.editorProject.findUnique({ where: { id: first.projectId } });
     const afterDraft = JSON.parse(after!.draftJson ?? "{}") as Record<string, unknown>;
     ok((afterDraft.headlineHook as typeof opening).durationMs === 7_250, "reapplying a clip style preserves the chosen duration");
+    const chosen = resolveInitialPostPhaseHeadlineHook({
+      initialHeadlineHook: afterDraft.headlineHook as typeof opening,
+      headlineSourceText: "บทใหม่ที่เขียนเอง", captions: [], totalDurationMs: 12_000,
+    });
+    ok(chosen.headline === "คำที่เลือกเอง", "an existing custom title still wins after the script and style change");
     ok(afterDraft.musicTrack === "my-own-track.mp3", "a track the customer picked is never replaced by the style");
     ok(
       afterDraft.ttsSpeed === undefined,
