@@ -181,24 +181,24 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.notEqual(burnt({ motionCards: [{ startMs: 0, endMs: 8000, texts: [{ text: "ก็มีเงิน 200 บาท", fromMs: 6000, toMs: 8000 }] }] }), "chromium_direct");
 }
 
-// While a presenter is on screen the number stands under the chin, or not at all, in every render path.
+// While a presenter is on screen the number stands above the face like the title, or not at all, in every render path.
 {
   const captions = [{ text: "วันนี้มี 3 วิธี", startMs: 1000, endMs: 3000 }, { text: "ประหยัดได้ 500 บาท", startMs: 8000, endMs: 10_000 }];
   const tops = (extra: object, rows = captions) => planStatCardsForCaptions(rows, { enabled: true, totalDurationMs: 20_000, ...extra }).map(statCardTop);
   const presenterTurns = [{ startMs: 0, endMs: 5000 }];
   assert.deepEqual(tops({}), [50, 50]);
-  assert.deepEqual(tops({ presenterTurns }), [67, 50]);
-  assert.deepEqual(tops({ presenterTurns: [{ startMs: 0, endMs: 1000 }, { startMs: 9900, endMs: 20_000 }] }), [50, 67], "a turn counts from its first to its last moment");
+  assert.deepEqual(tops({ presenterTurns }), [17, 50]);
+  assert.deepEqual(tops({ presenterTurns: [{ startMs: 0, endMs: 1000 }, { startMs: 9900, endMs: 20_000 }] }), [50, 17], "a turn counts from its first to its last moment");
   assert.deepEqual(tops({ presenterTurns, look: undefined }), [18, 18], "an older design stays as it is");
-  assert.deepEqual(tops({ presenterTurns, shots: [{ startMs: 0, endMs: 5000, faceBoxes: [{ x: .3, y: .55, width: .3, height: .2 }] }] }), [50], "no room, no card");
-  for (const text of ["วันนี้มี 3 วิธี!", "ถ้าทำตามนี้ทุกวันโดยไม่หยุดเลยคุณจะประหยัดเงินได้ถึง 500 บาท"]) {
-    const rows = [{ text, startMs: 1000, endMs: 4000 }];
-    assert.equal(tops({}, rows).length, 1);
-    assert.deepEqual(tops({ presenterTurns }, rows), [], `the caption would have to stay beside it: ${text}`);
-  }
+  const highFace = [{ startMs: 0, endMs: 5000, faceBoxes: [{ x: .3, y: .1, width: .3, height: .25 }] }];
+  assert.deepEqual(tops({ shots: highFace }), [55, 50]);
+  assert.deepEqual(tops({ presenterTurns, shots: highFace }), [50], "no room, no card");
   const cards = planStatCardsForCaptions(captions, { enabled: true, totalDurationMs: 20_000, presenterTurns });
   assert.equal(overlayCaptionTop(captions[0].text, 78, 2000, cards), null, "the card takes the place of its caption");
-  assert.deepEqual(planEditorStatCards({ captions, enabled: true, totalDurationMs: 20_000, presenterTurns }).activeCards.map(statCardTop), [67, 50]);
+  const longText = "ถ้าทำตามนี้ทุกวันโดยไม่หยุดเลยคุณจะประหยัดเงินได้ถึง 500 บาท";
+  assert.equal(overlayCaptionTop(longText, 78, 2000, planStatCardsForCaptions([{ text: longText, startMs: 1000, endMs: 4000 }], { enabled: true, presenterTurns })), 78,
+    "a caption the card cannot carry whole stays under the face");
+  assert.deepEqual(planEditorStatCards({ captions, enabled: true, totalDurationMs: 20_000, presenterTurns }).activeCards.map(statCardTop), [17, 50]);
 
   const base = { durationInFrames: 600, bgVideos: [{ start: 0, end: 20 }] };
   const turns = (presenter: object | null, config: object = base) => motionCardsField(config, { presenter }).presenterTurns;
@@ -210,8 +210,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.deepEqual(motionCardsField(config, { presenter }), {}, "nothing is added to the export");
   }
 
-  const long = [{ text: "ถ้าทำตามนี้ทุกวันโดยไม่หยุดเลยคุณจะประหยัดเงินได้ถึง 500 บาท", startMs: 1000, endMs: 4000 }];
-  const cfg = { videoUrl: "test.mp4", durationInFrames: 600, look: 2 as const, subtitleStatCards: true, keywordPopups: long.map(c => ({
+  const cfg = { videoUrl: "test.mp4", durationInFrames: 600, look: 2 as const, subtitleStatCards: true, shotFaceZones: highFace, keywordPopups: [{ text: longText, startMs: 1000, endMs: 4000 }].map(c => ({
     start: c.startMs * .03, end: c.endMs * .03, text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
   })) };
   const dims = { fps: 30, durationInFrames: 600, width: 1080, height: 1920 };

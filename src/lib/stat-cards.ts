@@ -229,14 +229,9 @@ function shownMotionCards({ motionCards, shots }: PlanStatCardsOptions): ShownMo
   });
 }
 
-const plain = (raw: string) => toAsciiDigits(raw).replace(/\s+/gu, "").replace(/เปอร์เซ็นต์|percent/giu, "%").toLowerCase();
-
-/** Whether the card carries every word of its caption. */
-const saysAll = ({ valueText, labelText }: StatCallout, text: string): boolean =>
-  !labelText.endsWith("…") && plain(valueText + labelText).length === plain(text).length;
-
 /** Whether `text` shows this amount. "20บาท" is not shown by "120 บาท". */
 function showsAmount(text: string, valueText: string): boolean {
+  const plain = (raw: string) => toAsciiDigits(raw).replace(/\s+/gu, "").replace(/เปอร์เซ็นต์|percent/giu, "%").toLowerCase();
   const shown = plain(text), amount = plain(valueText);
   for (let at = shown.indexOf(amount); at >= 0; at = shown.indexOf(amount, at + 1)) {
     if (!/\d[.,]?$/u.test(shown.slice(0, at))) return true;
@@ -356,9 +351,7 @@ export function planStatCardsForCaptions(
     // Reserve 16% either side for the rim, entrance overshoot and a wrapped
     // label. If every band is occupied, leave the original caption in place.
     const presenter = current && opts.presenterTurns?.some(turn => turn.startMs < endMs && turn.endMs > startMs);
-    // A caption that stays beside the card would have to move up to the face.
-    if (presenter && !saysAll(extracted, cap.text)) continue;
-    const topPercent = (presenter ? BELOW_PRESENTER : STAT_CENTERS).find(center => faces.every(face =>
+    const topPercent = (presenter ? ABOVE_PRESENTER : STAT_CENTERS).find(center => faces.every(face =>
       center + 16 <= face.y * 100 || center - 16 >= (face.y + face.height) * 100));
     if (topPercent === undefined) continue;
     cards.push({
@@ -381,8 +374,8 @@ export const STAT_CARD_DEFAULT_TOP_PERCENT = 50;
 const FIRST_LOOK_TOP_PERCENT = 18;
 export const statCardTop = (card: StatCardItem) =>
   card.topPercent ?? (isCurrentLook(card.look) ? STAT_CARD_DEFAULT_TOP_PERCENT : FIRST_LOOK_TOP_PERCENT);
-/** Under the chin and the hands of a presenter, where a title without a caption stands too. */
-const BELOW_PRESENTER = [67];
+/** Above the face of a presenter, where the title stands too. */
+const ABOVE_PRESENTER = [17];
 const STAT_CENTERS = [STAT_CARD_DEFAULT_TOP_PERCENT, 45, 55, 40, 60, 35, 65, 30, 70, 25, 20];
 
 export const STAT_CARD_ZERO_MATCH_HINT =
