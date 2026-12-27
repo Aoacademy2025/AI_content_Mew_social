@@ -1915,7 +1915,7 @@ const OVERLAY_INSERT_ITEMS: StyleCommunitySeedItem[] = [
         fontFamily: "Kanit",
         bold: true,
         fontWeight: 900,
-        fontSize: 66,
+        fontSize: 84,
         textColor: "#FFFFFF",
         accentColor: "#F59E0B",
         shadow: false,
