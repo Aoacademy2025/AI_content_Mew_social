@@ -469,13 +469,19 @@ async function main() {
   const orphanHookHtml = renderToStaticMarkup(
     React.createElement(HeadlineHookView, { hook: orphanHook, frameScale: 1 }),
   );
+  const orphanText = orphanHookHtml.replace(/<[^>]*>/g, "");
+  const breakableText = orphanText.replace(/\u2060/gu, "");
+  const visibleText = breakableText.replace(/\u200B/gu, "").replace(/\u00A0/gu, " ");
   check(
     'HeadlineHookView binds trailing Thai orphan ("ทีละซีน!") with WORD JOINER and uses lineHeight 1.34 + text-wrap:balance',
-    !orphanHookHtml.includes("\u200Bซ\u2060ี\u2060น")
+    orphanText.includes("\u2060ซี") && breakableText.includes("ทีละซีน!")
       && orphanHookHtml.includes("line-height:1.34")
       && orphanHookHtml.includes("text-wrap:balance")
-      && orphanHookHtml.replace(/<[^>]*>/g, "").replace(/[\u2060\u200B]/g, "")
-        === "เลิกนั่งหา B-Roll เองทีละซีน!เปลี่ยน 5 ขั้นตอนวุ่นวาย ให้จบในที่เดียว",
+      && visibleText === "เลิกนั่งหา B-Roll เองทีละซีน!เปลี่ยน 5 ขั้นตอนวุ่นวาย ให้จบในที่เดียว",
+  );
+  check(
+    "HeadlineHookView keeps the number and classifier together in the subheadline",
+    breakableText.includes("5\u00A0ขั้นตอน"),
   );
 
   // BGM envelope: fade-in, speech ducking, fade-out

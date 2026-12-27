@@ -312,9 +312,13 @@ async function main() {
       "saveStatus is guarded by saveStatusRef to prevent redundant DefaultLane updates",
       projectSrc.includes("if (saveStatusRef.current === next) return;"),
     );
+    // Scope the check to the callback, regardless of the length of its validation logic.
+    const stageMutation = projectSrc.match(
+      /const stageExplicitUserDraftMutation = useCallback\(([\s\S]*?)\n  \}, \[/,
+    )?.[1];
     check(
       "stageExplicitUserDraftMutation synchronously sets saveStatus('saving') on user mutation",
-      /stageExplicitUserDraftMutation[\s\S]{0,1600}setSaveStatus\("saving"\)/.test(projectSrc),
+      !!stageMutation && /^    setSaveStatus\("saving"\);/m.test(stageMutation),
     );
     check(
       "passive autosave useEffect only calls setSaveStatus('saving') on explicit save retry",
