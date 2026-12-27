@@ -87,7 +87,7 @@ import {
   type HeadlineHookFontWeight,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
-import { CURRENT_LOOK, lookField } from "@/lib/look";
+import { CURRENT_LOOK, lookField, withLookText } from "@/lib/look";
 import { keepNumbers, numbersStayOff } from "@/lib/numbered-points";
 import { parseVideoJobOutput, type VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-hold";
@@ -1611,7 +1611,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
     };
     const explicitTpl = args.motionTemplateId ? motionTemplate(args.motionTemplateId) : null;
     const themeId: MotionThemeId = explicitTpl?.themeId ?? args.motionThemeId ?? "doodle-explainer";
-    const autoPlanned = planMotionSceneForWindow({
+    const autoPlanned = inClipLook(base.preview, () => planMotionSceneForWindow({
       themeId,
       templateId: explicitTpl?.id,
       windowIndex: posIdx,
@@ -1620,9 +1620,9 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       keyword: typeof baseWindow?.keyword === "string" ? baseWindow.keyword : undefined,
       mascot: args.motionMascot,
       brandCi,
-    });
+    }));
     const finalTemplateId: MotionTemplateId = explicitTpl?.id ?? autoPlanned.templateId;
-    plannedMotion = explicitTpl || !sceneText ? pickedMotionInsert({
+    plannedMotion = inClipLook(base.preview, () => explicitTpl || !sceneText ? pickedMotionInsert({
       template: finalTemplateId,
       captionText: sceneText,
       index: posIdx,
@@ -1652,7 +1652,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       items: autoPlanned.items,
       mascot: args.motionMascot ?? autoPlanned.mascot,
       brandCi: autoPlanned.brandCi,
-    }));
+    })));
     if (plannedMotion) plannedMotion = timeMotionCard(
       plannedMotion, targetSpan, loaded.state.draft.words, loaded.state.draft.captions,
     );
@@ -1909,6 +1909,10 @@ const BAD_INCLUDE_MUSIC = editToolFailure(
   "ส่ง includeMusic: true หรือ false",
 );
 
+/** A card is written by the rules of the clip that will draw it. */
+const inClipLook = <T>(preview: Pick<VideoJobPreviewData, "config">, plan: () => T): T =>
+  withLookText((preview.config as { look?: unknown } | null | undefined)?.look, plan);
+
 /**
  * Whole-clip Motion Theme lock: auto-plans every unlocked B-roll window in `preview` with the chosen
  * `motionThemeId` (`"doodle-explainer"` | `"cue-step-board"` | `"hyperframe-kinetic"`) and the draft's
@@ -1927,10 +1931,10 @@ function applyMotionThemeAcrossDraftWindows(
   const rootInput = parseRecord(root.inputJson) ?? {};
   // The clip's genre comes from its title and script, as when it was made. A caption never changes it.
   const text = [rootInput.title, preview.fullText?.trim() || draft.captions.map(c => c.text).join(" ")].filter(Boolean).join(" ");
-  const brandCi = (style ? clipDirection({
+  const brandCi = (style ? inClipLook(preview, () => clipDirection({
     styleSlug: style.styleSlug, palette: style.palette, lockPalette: style.lockPalette,
     templateId, text, motionThemeId: themeId, fontFamily: draft.subtitleConfig.fontFamily,
-  }) : directionForInsert(preview.config, templateId, text, draft.subtitleConfig)) ?? {
+  })) : directionForInsert(preview.config, templateId, text, draft.subtitleConfig)) ?? {
     primaryColor: draft.subtitleConfig.accentColor,
     accentColor: draft.subtitleConfig.textColor,
     fontFamily: draft.subtitleConfig.fontFamily,
@@ -1974,7 +1978,7 @@ function applyMotionThemeAcrossDraftWindows(
     if (!sceneText) continue;
     if (style && prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND) continue;
     const baseWindow = bgVideoAt(preview.config, span.index);
-    const planned = kept ?? planMotionSceneForWindow({
+    const planned = kept ?? inClipLook(preview, () => planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: spans.length,
@@ -1983,7 +1987,7 @@ function applyMotionThemeAcrossDraftWindows(
       mascot,
       brandCi,
       allowedTemplateIds: style?.layouts,
-    });
+    }));
     byIndex.set(span.index, {
       index: span.index,
       src: buildMotionBrollUri(planned.templateId),
@@ -2288,7 +2292,7 @@ export async function applyStyleCommunityItemTool(
         if (!span) return { ok: false, code: "invalid_input", message: "ไม่พบช่วงที่เลือก กรุณาตรวจสอบช่วงอีกครั้ง" };
         const captionText = motionWindowCopy(spans, draft.captions, state.base.preview)[position].text;
         const look = directionForInsert(state.base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
-        const picked = pickedMotionInsert({
+        const picked = inClipLook(state.base.preview, () => pickedMotionInsert({
           template: recipe.motionTemplate,
           captionText,
           index: position,
@@ -2296,7 +2300,7 @@ export async function applyStyleCommunityItemTool(
           brandCi: look ?? recipe.motionTemplate.brandCi,
           span,
           speech: [draft.words, draft.captions],
-        });
+        }));
         if (!picked) return {
           ok: false, code: "invalid_input",
           message: "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด กรุณาเลือกช่วงที่มีคำพูดหรือเพิ่มข้อความก่อน",

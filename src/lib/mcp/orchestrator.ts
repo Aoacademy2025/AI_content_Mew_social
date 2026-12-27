@@ -2981,6 +2981,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const upStock = (!motionThemeId && upAligned.windows.length > 0)
         ? await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
             {
+              ...lookField(input.look),
               ...buildStockPayload(upAligned.keywords, upTotalDur, upStockSource, upAligned.units, upKw.visualDirection, upAligned.alternatives, upKw.relevanceSpec, {
                 brollRegionPreference: input.brollRegionPreference,
                 brollVisualStyle: input.brollVisualStyle,
@@ -3045,7 +3046,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       });
       const upCfg = await caller.post<{ config: Record<string, unknown> }>(
         "/api/videos/generate-config",
-        buildConfigPayload(
+        { ...lookField(input.look), ...buildConfigPayload(
           upCaps, upBackgroundTimeline.assets, input.clipUrl, upDurMs, upCaps.map((c) => c.text),
           upKw.keywordsPerScene ?? 5, upScc, upKw.sceneDurations ?? [],
           upBackgroundTimeline.windows,
@@ -3053,7 +3054,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           upShouldCapAuto
             ? { minSec: AUTO_BROLL_MIN_WINDOW_MS / 1000, maxSec: AUTO_BROLL_MAX_WINDOW_MS / 1000 }
             : false,
-        ),
+        ) },
       );
 
       await step("render", 75);
@@ -4139,6 +4140,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const effectiveStockSource = forceStockBroll ? DEFAULT_STOCK_SOURCE : (input.stockSource ?? DEFAULT_STOCK_SOURCE);
     const stock = brollDisabled ? { results: [] as unknown[] } : await fetchStockWithHeroProviderRetry<{ results: unknown[] }>(
       {
+        ...lookField(input.look),
         ...buildStockPayload(aligned.keywords, totalDur, effectiveStockSource, aligned.units, kw.visualDirection, aligned.alternatives, kw.relevanceSpec, {
           brollRegionPreference: input.brollRegionPreference,
           brollVisualStyle: input.brollVisualStyle,
@@ -4244,6 +4246,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const cfgRes = await caller.post<{ config: Record<string, unknown> }>(
       "/api/videos/generate-config",
       {
+        ...lookField(input.look),
         ...(brollDisabled
           ? { brollDisabled: true, backgroundColors: resolvedBrandPalette }
           : {}),

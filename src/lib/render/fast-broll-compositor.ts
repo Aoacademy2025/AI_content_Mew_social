@@ -17,7 +17,8 @@ import {
   type SafeInputDemuxer,
 } from "@/lib/media-probe-args";
 import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
-import { captionsSpeakForCard, captionTrackPopups, clipEndsWithoutFade } from "@/lib/motion-visible-copy";
+import { isCurrentLook, lookField } from "@/lib/look";
+import { captionsSpeakForCard, captionTrackPopups, clipEnding } from "@/lib/motion-visible-copy";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
@@ -30,7 +31,6 @@ import type { ShortVideoConfig } from "@/remotion/types";
 const SAMPLE_RATE = 48_000;
 const CHANNELS = 2;
 const CROSSFADE_FRAMES = 8;
-const FADE_OUT_FRAMES = 8;
 const HEARTBEAT_INTERVAL_MS = 10_000;
 const DEFAULT_CACHE_DIR = "/tmp/heroai-broll-seg-cache";
 const MAX_CACHE_BYTES = Math.round(1.5 * 1024 * 1024 * 1024); // 1.5 GB
@@ -136,6 +136,7 @@ export function canUseSeamOnlyCrossfadeStitch(args: {
   durationInFrames: number;
   fps: number;
   endsOnCut: boolean;
+  fadeFrames?: number;
   env?: NodeJS.ProcessEnv;
 }): boolean {
   if (args.env?.FAST_BROLL_SEAM_STITCH === "0") return false;
@@ -160,7 +161,7 @@ export function canUseSeamOnlyCrossfadeStitch(args: {
 
   const lastItem = items[items.length - 1]!;
   const lastPrevOv = items[items.length - 2]!.overlapWithNext;
-  if (!args.endsOnCut && lastItem.frames - lastPrevOv < FADE_OUT_FRAMES) {
+  if (!args.endsOnCut && lastItem.frames - lastPrevOv < (args.fadeFrames ?? 12)) {
     return false;
   }
   return true;
@@ -352,12 +353,14 @@ export function computeMotionWindowCacheKey(args: {
   motionBackdrop?: ShortVideoConfig["bgVideos"][number]["motionBackdrop"];
   thaiWordBreaks?: unknown;
   captionTrack?: unknown;
+  look?: unknown;
 }): string {
   return createHash("sha256")
     .update(
       canonicalJsonForHash({
         // Identical script props now render content-specific illustrations.
-        version: "motion-hybrid-v7",
+        // A clip without `look` keeps the segments it already has.
+        version: isCurrentLook(args.look) ? "motion-hybrid-v7" : "motion-hybrid-v6",
         motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,
@@ -490,7 +493,7 @@ export function planFastBrollMotionHybrid(
     const fallbackTemplateId = parseMotionTemplateIdFromUri(item.seg.src) ?? "doodle.hook-character";
     const resolvedWordBreaks = opts.thaiWordBreaks ?? cfg.thaiWordBreaks;
     // The window is rendered on its own clock. Hand it the answer for its place in the clip.
-    const captionTrack = captionsSpeakForCard(
+    const captionTrack = isCurrentLook(cfg.look) && captionsSpeakForCard(
       item.seg.motionTemplate, captionTrackPopups(cfg.captionTrack, fps), item.startFrame, item.endFrame, fps,
     ) ? [{ text: item.seg.motionTemplate!.props!.subtitle!, startMs: 0, endMs: segDurFrames / fps * 1000 }] : undefined;
     const cacheKey = computeMotionWindowCacheKey({
@@ -504,6 +507,7 @@ export function planFastBrollMotionHybrid(
       motionBackdrop: item.seg.motionBackdrop,
       thaiWordBreaks: resolvedWordBreaks,
       captionTrack,
+      look: cfg.look,
     });
     const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
     const singleWindowShortConfig: ShortVideoConfig = {
@@ -525,6 +529,7 @@ export function planFastBrollMotionHybrid(
       watermark: false,
       ...(resolvedWordBreaks ? { thaiWordBreaks: resolvedWordBreaks } : {}),
       ...(captionTrack ? { captionTrack } : {}),
+      ...lookField(cfg.look),
     };
     windows.push({
       bgVideoIndex: item.bgVideoIndex,
@@ -569,7 +574,7 @@ export function applyPrerenderedMotionWindows(
   resolvedByBgVideoIndex: ReadonlyMap<number, { mp4Path: string; durationSec: number }>,
 ): ShortVideoConfig {
   // A drawn card loses its mark below, so its unfaded ending is written down first.
-  const lastIndex = clipEndsWithoutFade(cfg.bgVideos, cfg.brollTransition) ? cfg.bgVideos.length - 1 : -1;
+  const lastIndex = clipEnding(cfg).cut ? cfg.bgVideos.length - 1 : -1;
   return {
     ...cfg,
     bgVideos: cfg.bgVideos.map((seg, idx) => {
@@ -1728,7 +1733,7 @@ export async function renderFastBrollComposition(opts: {
     };
 
     const cutAfter = brollCutAfter(segs, cfg.brollTransition);
-    const endsOnCut = clipEndsWithoutFade(cfg.bgVideos, cfg.brollTransition);
+    const { cut: endsOnCut, fadeFrames } = clipEnding(cfg);
 
     const cfAt = (a: number, b: number) =>
       Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
@@ -2198,7 +2203,7 @@ export async function renderFastBrollComposition(opts: {
       // concat so even a 2.5-minute 1080x1920 placeholder renders in <2s instead of 200-249s.
       const resolvedBackdropPng = await ensureBackdropPng();
       const fadeTailFrames =
-        !endsOnCut && hasBackdropColors ? Math.min(durationInFrames, FADE_OUT_FRAMES) : 0;
+        !endsOnCut && hasBackdropColors ? Math.min(durationInFrames, fadeFrames) : 0;
       const staticFrames = durationInFrames - fadeTailFrames;
       const tileFrames = Math.max(1, fps);
 
@@ -2305,14 +2310,14 @@ export async function renderFastBrollComposition(opts: {
     const canUseStreamCopyConcat =
       allHardCuts &&
       exactConcatFrames &&
-      Boolean(lastSeg && (endsOnCut || lastSeg.frames >= FADE_OUT_FRAMES));
+      Boolean(lastSeg && (endsOnCut || lastSeg.frames >= fadeFrames));
 
     if (canUseStreamCopyConcat && lastSeg) {
       const concatPaths = stitchItems.map((it) => it.path);
       if (!endsOnCut) {
         const fadedTailPath = path.join(tmpDir, "faded-tail.mp4");
-        const fadeStartSec = (Math.max(0, lastSeg.frames - FADE_OUT_FRAMES) / fps).toFixed(6);
-        const fadeDurSec = (FADE_OUT_FRAMES / fps).toFixed(6);
+        const fadeStartSec = (Math.max(0, lastSeg.frames - fadeFrames) / fps).toFixed(6);
+        const fadeDurSec = (fadeFrames / fps).toFixed(6);
         await runTrackedExecFile(
           getFfmpegPath(),
           [
@@ -2390,6 +2395,7 @@ export async function renderFastBrollComposition(opts: {
         durationInFrames,
         fps,
         endsOnCut,
+        fadeFrames,
         env,
       })
     ) {
@@ -2535,8 +2541,8 @@ export async function renderFastBrollComposition(opts: {
               );
             } else {
               // Final segment with end fade-out (only this single window is re-encoded).
-              const fadeStartSec = (Math.max(0, job.countF - FADE_OUT_FRAMES) / fps).toFixed(6);
-              const fadeDurSec = (FADE_OUT_FRAMES / fps).toFixed(6);
+              const fadeStartSec = (Math.max(0, job.countF - fadeFrames) / fps).toFixed(6);
+              const fadeDurSec = (fadeFrames / fps).toFixed(6);
               const args: string[] = ["-hide_banner", "-loglevel", "error", "-y"];
               let vf: string;
               if (job.startF > 0) {
@@ -2773,7 +2779,7 @@ export async function renderFastBrollComposition(opts: {
       }
 
       const endFadeFilter = !endsOnCut
-        ? `,fade=t=out:st=${(Math.max(0, durationInFrames - FADE_OUT_FRAMES) / fps).toFixed(6)}:d=${(FADE_OUT_FRAMES / fps).toFixed(6)}`
+        ? `,fade=t=out:st=${(Math.max(0, durationInFrames - fadeFrames) / fps).toFixed(6)}:d=${(fadeFrames / fps).toFixed(6)}`
         : "";
       const postSuffix = `,trim=end_frame=${durationInFrames},setpts=PTS-STARTPTS${endFadeFilter}`;
       const { filterComplex } = buildXfadeAndConcatFilter(currentItems, fps, postSuffix);

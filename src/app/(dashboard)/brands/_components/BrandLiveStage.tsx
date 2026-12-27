@@ -7,6 +7,7 @@ import { stylePackSample } from "@/lib/style-pack-samples";
 import { stylePack } from "@/lib/style-pack-catalog";
 import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { renderSubtitle } from "@/remotion/renderSubtitle";
+import { CURRENT_LOOK } from "@/lib/look";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
 import {
   isMotionMascotId,
@@ -171,8 +172,8 @@ export function useBrandStage({ draft, library, basePackLabel }: {
     const shouldAnimate = playing && !reduced;
 
     if (!shouldAnimate) {
-      paintMotionBrollCanvas(desktopCanvas, motionConfig, 0.72);
-      paintMotionBrollCanvas(mobileCanvas, motionConfig, 0.72);
+      paintMotionBrollCanvas(desktopCanvas, motionConfig, 0.72, { look: CURRENT_LOOK });
+      paintMotionBrollCanvas(mobileCanvas, motionConfig, 0.72, { look: CURRENT_LOOK });
       return;
     }
 
@@ -180,8 +181,8 @@ export function useBrandStage({ draft, library, basePackLabel }: {
     const startedAt = performance.now();
     const tick = (now: number) => {
       const progress = (0.58 + (now - startedAt) / 3600) % 1;
-      paintMotionBrollCanvas(desktopCanvas, motionConfig, progress);
-      paintMotionBrollCanvas(mobileCanvas, motionConfig, progress);
+      paintMotionBrollCanvas(desktopCanvas, motionConfig, progress, { look: CURRENT_LOOK });
+      paintMotionBrollCanvas(mobileCanvas, motionConfig, progress, { look: CURRENT_LOOK });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

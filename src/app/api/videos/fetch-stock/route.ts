@@ -89,6 +89,7 @@ import {
   shouldEnableAutoMixMotionBeats,
 } from "@/lib/automix-plan";
 import { narrativeMotionDirection } from "@/lib/motion-narrative";
+import { withLookText } from "@/lib/look";
 import {
   buildMotionBrollUri,
   planMotionSceneForWindow,
@@ -1816,10 +1817,10 @@ async function handleFetchStock(req: Request) {
     const enableAutoMixMotionBeats =
       Boolean(download)
       && (weights.video > 0 || weights.photo > 0)
-      && !narrativeMotionDirection(
+      && !withLookText(body?.look, () => narrativeMotionDirection(
         [typeof clipTitle === "string" ? clipTitle : "", ...(Array.isArray(subtitleTexts) ? subtitleTexts : [])].join(" "),
         stockNarrativeStyleSlug,
-      )
+      ))
       && shouldEnableAutoMixMotionBeats({
         stockSource,
         allowMotionBeats: typeof allowMotionBeats === "boolean" ? allowMotionBeats : undefined,
@@ -4317,7 +4318,7 @@ async function handleFetchStock(req: Request) {
         fontFamily: motionFont,
         accentColor: motionAccent,
       });
-      const planned = planMotionSceneForWindow({
+      const planned = withLookText(body?.look, () => planMotionSceneForWindow({
         themeId: motionThemeId,
         windowIndex: ki,
         beatOrdinal,
@@ -4326,7 +4327,7 @@ async function handleFetchStock(req: Request) {
         clipTitle: motionClipTitle,
         keyword: keywords[ki],
         brandCi,
-      });
+      }));
       const motionUri = buildMotionBrollUri(planned.templateId);
       await retainResult({
         keyword: keywords[ki] ?? "",

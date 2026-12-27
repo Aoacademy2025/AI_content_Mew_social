@@ -7,6 +7,7 @@ import { paintStudyChat } from "./study-chat";
 import { paintStudyDoodle } from "./study-doodle";
 import { paintStudyNumbers } from "./study-numbers";
 import { paintStudyPaper, paintStudyQuote } from "./study-paper";
+import { isFirstLookText, withLookText } from "../lib/look";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { motionTextBoundaries } from "../lib/motion-text";
@@ -279,12 +280,20 @@ const STACK_PILL_PALETTE = [
  * Shared by Remotion's `<MotionBrollScene />` (1080×1920) and the interactive Studio Editor
  * preview so both surfaces render pixel-identically.
  */
+type PaintOptions = { suppressTopHeader?: boolean; titleUntilMs?: number; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; durationMs?: number };
+
+/** `look` is the clip's: a card in a clip without one is drawn as it was before looks were numbered. */
 export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean; titleUntilMs?: number; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; durationMs?: number },
+  options?: PaintOptions & { look?: unknown },
 ) {
+  withLookText(options?.look, () => paintCard(canvas, config, progress, options));
+}
+
+function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfig, progress: number, options?: PaintOptions) {
+  const firstLook = isFirstLookText();
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
 
@@ -317,14 +326,14 @@ export function paintMotionBrollCanvas(
     : config.catalogSample || (!fromScript && !brand.direction)
       ? insertPainters[config.templateId]
       : undefined;
-  if (painter && !props.hyperframeCode && !options?.overFootage) {
+  if (painter && !firstLook && !props.hyperframeCode && !options?.overFootage) {
     const revealAtMs = (config.props as { revealAtMs?: number[] } | undefined)?.revealAtMs;
     painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand }, p, suppressTopHeader, options?.durationMs);
     ctx.restore();
     return;
   }
   // A card that knows its spoken times paints its own picture. Older cards keep theirs.
-  if (fromScript && props.revealAtMs && !options?.overFootage
+  if (!firstLook && fromScript && props.revealAtMs && !options?.overFootage
       && paintStudyNumbers(ctx, { ...config, props, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs)) {
     ctx.restore();
     return;
@@ -705,7 +714,7 @@ export function paintMotionBrollCanvas(
     const lines = [props.leftText, props.rightText].filter((line): line is string => Boolean(line));
     const pair = lines.length ? lines : (props.items ?? []).slice(0, 2);
     const heading = props.title ?? props.subtitle ?? "";
-    const prices = config.templateId === "bento.pricing-verdict"
+    const prices = !firstLook && config.templateId === "bento.pricing-verdict"
       && heading === pair[0] && bahtReduction(pair, props.subtitle);
     if (prices) {
       const reveal = easeOutCubic((p - .42) / .13);
@@ -761,7 +770,10 @@ export function paintMotionBrollCanvas(
     const title = props.title ?? props.subtitle ?? "";
     const badge = props.badgeText && !title.includes(props.badgeText) ? props.badgeText : "";
     drawWrappedText(ctx, title, 270, 246 + topShift, 448, 36, 700, font, "center", "#F8FAFC", 3);
-    if (badge) {
+    if (badge && firstLook) {
+      drawCard(42, 352 + topShift, 456, 160, hexToRgba(brand.primaryColor, .14), 26, brand.accentColor, 2);
+      drawWrappedText(ctx, badge, 270, 436 + topShift, 412, 46, 700, font, "center", "#F8FAFC", 3);
+    } else if (badge) {
       // Reveal the exact value once. Never interpolate a fabricated statistic.
       const reveal = easeOutCubic(clamp01(p / 0.22));
       ctx.save();
@@ -3061,6 +3073,7 @@ export function MotionBrollScene({
   coveredByCaptions = false,
   captionCues,
   artContext,
+  look,
 }: {
   backdrop?: MotionBackdrop;
   motionTemplate?: MotionTemplateConfig | null;
@@ -3074,6 +3087,8 @@ export function MotionBrollScene({
   coveredByCaptions?: boolean;
   captionCues?: readonly { text: string; from: number }[];
   artContext?: readonly string[];
+  /** The clip's `look`. */
+  look?: unknown;
 }) {
   const frame = useCurrentFrame();
   const { width, height, fps } = useVideoConfig();
@@ -3108,8 +3123,8 @@ export function MotionBrollScene({
 
   const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, titleUntilMs, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, durationMs });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, titleUntilMs, backdrop, coveredByCaptions, captionEndChar, artContext, durationMs]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, titleUntilMs, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, durationMs, look });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, titleUntilMs, backdrop, coveredByCaptions, captionEndChar, artContext, durationMs, look]);
 
   return (
     <AbsoluteFill style={{ opacity }}>

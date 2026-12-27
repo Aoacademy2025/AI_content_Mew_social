@@ -1,5 +1,5 @@
 import { isActiveStylePackId, stylePack } from "./style-pack-catalog";
-import { isFirstLookText } from "./look";
+import { isCurrentLook, isFirstLookText, withLookText } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { normalizeMotionBrandCi, resolveMotionBrandCiFromPalette, type MotionBrandCi } from "./motion-broll-catalog";
 
@@ -14,10 +14,11 @@ const palettes: Record<Direction, readonly string[]> = {
 };
 
 /** The dark and the archive palettes as they were chosen before looks were numbered. */
-function firstLookStory(id: string, text: string): Direction | undefined {
+function firstLookStory(id: string, text: string, themeId?: string): Direction | undefined {
   if (/thai-ghost|true-crime|myth-folklore|dark-story|^mystery$/.test(id)) return "night";
-  if (/chronicle|diorama|thai-history|biography/.test(id)) return "archive";
-  if (!id && /เรื่องผี(?!เสื้อ)|ผีสิง|บ้านร้าง|วิญญาณ|ลี้ลับ|สยองขวัญ|หลอน|ghost story|haunted/i.test(text)) return "night";
+  if (/chronicle|diorama|thai-history|biography/.test(id) && !/health-simple|comic-story|doodle-explainer/.test(id)) return "archive";
+  // The drawn theme was a choice; the words of the script came after it.
+  if (!id && themeId !== "doodle-explainer" && /เรื่องผี(?!เสื้อ)|ผีสิง|บ้านร้าง|วิญญาณ|ลี้ลับ|สยองขวัญ|หลอน|ghost story|haunted/i.test(text)) return "night";
 }
 
 // Decide once from the whole project. A single caption or a source change
@@ -36,7 +37,7 @@ export function clipDirection(input: {
   const text = input.text ?? "";
   let direction: Direction | undefined;
   const firstLook = isFirstLookText();
-  const story = firstLook ? firstLookStory(id, text) : narrativeMotionDirection(text, id || input.templateId);
+  const story = firstLook ? firstLookStory(id, text, input.motionThemeId) : narrativeMotionDirection(text, id || input.templateId);
   if (story) direction = story;
   else if (/health-simple/.test(id)) direction = "wellness";
   else if (/comic-story|doodle-explainer/.test(id)) direction = "illustrated";
@@ -69,16 +70,18 @@ export function clipDirection(input: {
 }
 
 export function directionForInsert(config: unknown, templateId: unknown, text: string, subtitle: {fontFamily?: string}) {
-  const preview = config as {motionLook?: unknown; motionLookTemplateId?: unknown; templateId?: unknown} | undefined;
+  const preview = config as {look?: unknown; motionLook?: unknown; motionLookTemplateId?: unknown; templateId?: unknown} | undefined;
   const frozen = normalizeMotionBrandCi(preview?.motionLook);
   // Changing the template in the editor explicitly changes the direction.
   if ((frozen.direction || frozen.study) && (!templateId || templateId === preview?.motionLookTemplateId)) {
-    // Old previews predate the narrative marker. Preserve the frozen palette.
-    const story = narrativeMotionDirection(text, templateId ?? preview?.motionLookTemplateId ?? preview?.templateId);
+    // A clip from before looks were numbered keeps the direction it was made in.
+    const story = !isCurrentLook(preview?.look) ? undefined : narrativeMotionDirection(text, templateId ?? preview?.motionLookTemplateId ?? preview?.templateId);
     return { ...frozen, ...(story && !frozen.narrative ? { direction: story, narrative: true as const } : {}),
       fontFamily: subtitle.fontFamily || frozen.fontFamily };
   }
-  return clipDirection({ templateId: templateId ?? preview?.motionLookTemplateId ?? preview?.templateId, text, fontFamily: subtitle.fontFamily });
+  return withLookText(preview?.look, () => clipDirection({
+    templateId: templateId ?? preview?.motionLookTemplateId ?? preview?.templateId, text, fontFamily: subtitle.fontFamily,
+  }));
 }
 
 export function directMotionWindows(windows: Record<string, unknown>[] | undefined, look?: MotionBrandCi) {

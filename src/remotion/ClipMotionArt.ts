@@ -4,6 +4,7 @@ import { paintPaintMix } from "./paint-mix-art";
 import { sceneSubject } from "./clip-art-subject";
 import { OBJECTS } from "./object-art";
 import { doodleProp, paintDoodleProp } from "./study-doodle";
+import { isFirstLookText } from "../lib/look";
 import { mixesPaint } from "../lib/paint-mix";
 import { mixFrameColor as blend } from "../lib/motion-frames";
 import type { MotionBrandCi, MotionSceneProps, MotionTemplateId } from "../lib/motion-broll-catalog";
@@ -45,6 +46,7 @@ export function paintClipMotionArt(
   durationMs?: number,
 ) {
   const { direction, footage } = brand;
+  const firstLook = isFirstLookText();
   let { backgroundColor: paper, primaryColor: primary, accentColor: accent } = brand;
   let movement = 0;
   if (footage) {
@@ -289,7 +291,7 @@ export function paintClipMotionArt(
   ctx.save();
   // An authored event takes precedence over a generic subject (a drawing
   // of a bridge, for example, is a different shot from crossing a bridge).
-  if (direction === "archive" && automatic && full && paintArchiveArt(ctx, full, p, accent)) {
+  if (!firstLook && direction === "archive" && automatic && full && paintArchiveArt(ctx, full, p, accent)) {
     ctx.restore();
     if (coveredByCaptions) return;
     ctx.textBaseline = "middle";
@@ -302,7 +304,7 @@ export function paintClipMotionArt(
     } else label(full, 605, 39, ink, 3);
     return;
   }
-  if (action === "palette" && full) {
+  if (action === "palette" && full && !firstLook) {
     // Neighbouring pictures are one session at the same palette, so this one starts where the last stopped.
     const here = artContext.indexOf(full);
     const near = (texts: readonly string[]) => texts.filter(copy => mixesPaint(copy));
@@ -322,7 +324,7 @@ export function paintClipMotionArt(
     return;
   }
   // A list of things ("เก็บกุญแจ … ปิดไฟ … พกร่ม") turns to each one as it is said.
-  const list = full && (direction === "editorial" || direction === "product") ? thingsInTurn(direction, full, artContext) : [];
+  const list = full && !firstLook && (direction === "editorial" || direction === "product") ? thingsInTurn(direction, full, artContext) : [];
   if (list.length > 1 && full) {
     const now = list.reduce((last, item, i) => p >= item.at ? i : last, 0);
     const until = list[now + 1]?.at ?? 1, enter = now ? Math.min(1, (p - list[now].at) / .07) : 1;
@@ -391,7 +393,7 @@ export function paintClipMotionArt(
   }
   const steps = props.items ?? [];
   if (direction === "illustrated" && /checklist|progression|flow-diagram/.test(template)
-      && steps.length >= 2 && !/\d/.test(text) && !(coveredByCaptions && automatic)
+      && steps.length >= 2 && !/\d/.test(text) && !(coveredByCaptions && automatic && !firstLook)
       && props.title === steps[0] && steps.length <= 3) {
     // Draw a notebook and reveal the actual steps in order. No red crosses
     // or success marks that suggest the speaker has judged the outcome.
@@ -418,7 +420,7 @@ export function paintClipMotionArt(
     return;
   }
   const scene = sceneSubject(direction, text);
-  const thing = direction === "illustrated" && automatic && full ? doodleProp(full) : null;
+  const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full) : null;
   if (scene === "book") {
     glow(270, 357, 260, primary + "45");
     ctx.translate(270, 355);
@@ -464,7 +466,7 @@ export function paintClipMotionArt(
       for (let i = 0; i < 4; i++) ctx.fillRect(276 + (i % 2) * 14, 402 + Math.floor(i / 2) * 19, 11, 16);
       ctx.globalAlpha = 1;
     }
-    const port = !night && /เรือสินค้า|เรือสำเภา|ท่าเรือ|เมืองท่า|จอดเต็มท่า|merchant ships?|harbou?r/i.test(text);
+    const port = !firstLook && !night && /เรือสินค้า|เรือสำเภา|ท่าเรือ|เมืองท่า|จอดเต็มท่า|merchant ships?|harbou?r/i.test(text);
     if (port) {
       // A trading port has several depths. Only use local architecture when
       // the narration places it in Siam. Other river scenes keep the ferry.
@@ -515,7 +517,7 @@ export function paintClipMotionArt(
         const y = 423 + i * 41 % 81;
         line(accent + "66", 1, x, y, x + 7 + i % 5 * 5, y);
       }
-    } else if (!night && /เรือ(?!น)|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text)) {
+    } else if (!night && (firstLook ? /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i : /เรือ(?!น)|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i).test(text)) {
       // River, longboat and sail, kept separate from the nocturnal forest.
       ctx.fillStyle = paper;
       ctx.fillRect(0, 415, 540, 120);
@@ -676,7 +678,7 @@ export function paintClipMotionArt(
       line(accent, 0, -100, -48, -5, 2, -5, 119, -100, 65);
       line(primary, 0, 100, -48, 5, 2, 5, 119, 100, 65);
       line(paper, 9, -53, -81, 54, -30, 54, 10);
-    } else if (scene === "city") {
+    } else if (scene === "city" || firstLook && /เมือง|ตึก|อาคาร|ตลาด|กรุงเทพ|city|town/i.test(text)) {
       ctx.translate(-270, -356 - 3 * sway);
       for (let i = 0; i < 12; i++) {
         const h = (70 + (i * 113) % 145) * rise(i * .018);
@@ -705,7 +707,7 @@ export function paintClipMotionArt(
 
   // Keep the headline and caption zones clear. Numbers are typeset verbatim,
   // never converted into a percentage or an invented scale.
-  if (coveredByCaptions && automatic) return;
+  if (coveredByCaptions && automatic && !firstLook) return;
   ctx.textBaseline = "middle";
   if (automatic && (/\d/.test(full) || !props.items?.length)) {
     // Short titles and extracted list items can drop a unit, a second price or
@@ -713,7 +715,7 @@ export function paintClipMotionArt(
     // every label. Keep a separate path for an explicitly authored comparison.
     const reveal = rise(0);
     ctx.globalAlpha = .35 + .65 * reveal;
-    label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    if (!coveredByCaptions) label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
     return;
   }
   if (/versus|before-after|pricing-verdict/.test(template) && props.leftText && props.rightText

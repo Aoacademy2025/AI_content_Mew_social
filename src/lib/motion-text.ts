@@ -1,7 +1,7 @@
 import { cardCutBoundaries } from './tts-timing';
 import { baseGraphemeCount } from './card-line-budget';
-import { motionQuantities } from './thai-quantities';
-export { motionQuantities } from './thai-quantities';
+import { isFirstLookText } from './look';
+import { motionQuantities as currentQuantities } from './thai-quantities';
 
 const THAI = /[\u0E00-\u0E7F]/u;
 // Layout may break at a grammatical phrase opening, but dictionary words alone
@@ -9,6 +9,14 @@ const THAI = /[\u0E00-\u0E7F]/u;
 const PHRASE_OPENING = /^(?:ที่|ให้|ว่า|เมื่อ|เพราะ|เพื่อ|ซึ่ง|ถ้า|แต่|แล้ว|และ|หรือ|โดย|กับ|ใน|จาก|ของ)/u;
 const QUANTITY_TAIL = /[0-9๐-๙]\s*$/u;
 const UNIT_HEAD = /^\s*(?:บาท|กรัม|กิโล|มิลลิลิตร|ลิตร|วินาที|นาที|ชั่วโมง|วัน|เดือน|ปี|ชิ้น|เที่ยว|แห่ง|ระดับ|เท่า|เปอร์เซ็นต์|%|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|หน้า|คน|วิว|แอป|คลิก|ซีน|dB|LUFS)/iu;
+
+// The numbers a card kept in one piece before looks were numbered.
+const FIRST_NUMBER = String.raw`[+−-]?(?:[0-9๐-๙][0-9๐-๙,]*(?:\.[0-9๐-๙]+)?|(?:ศูนย์|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ยี่|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+)`;
+const FIRST_QUANTITY = new RegExp(String.raw`(?:(?:สูงสุด|ต่ำสุด|เริ่มต้น|มากกว่า|น้อยกว่า|อย่างน้อย|อย่างมาก|ไม่เกิน|ไม่ถึง|ขั้นต่ำ|ขั้นสูง|เกิน|ต่ำกว่า)\s*)?${FIRST_NUMBER}(?:\s*(?:[-–—]|ถึง)\s*${FIRST_NUMBER})?\s*(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:วินาทีแรก|วินาที|นาที|ชั่วโมง|ชม\.?|บาท|%|เปอร์เซ็นต์|เท่า|ข้อ|ขั้นตอน|ขั้น|ตอน|เล่ม|หน้า|คน|ชิ้น|วิว|วัน|เดือน|ปี|แอป|คลิก|ซีน|องศา|dB|LUFS)`, 'giu');
+
+export function motionQuantities(text: string): RegExpMatchArray[] {
+  return isFirstLookText() ? [...text.matchAll(FIRST_QUANTITY)] : currentQuantities(text);
+}
 
 /** Conservative, display-only phrase cuts. Does not change timed narration tokens. */
 export function motionTextBoundaries(text: string, whitespaceOnly = false): number[] {

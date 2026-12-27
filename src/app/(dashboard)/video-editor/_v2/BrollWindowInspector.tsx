@@ -15,6 +15,7 @@
 
 import { directionForInsert } from "@/lib/motion-direction";
 import { timeMotionCard } from "@/lib/motion-insert-copy";
+import { withLookText } from "@/lib/look";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emptyWindowHint, offWindowHint, pickTurnsWindowOn, seedSearchKeyword, windowSourceLabelOverride } from "@/lib/broll-window-ux";
@@ -170,10 +171,13 @@ type SearchCandidate = { id: string; provider: "pexels" | "pixabay"; thumb: stri
 
 function MotionInspectorThumbnail({
   config,
+  look,
   animate = true,
   className,
 }: {
   config: MotionTemplateConfig;
+  /** The open clip's, so the picture here is the one its next render draws. */
+  look: unknown;
   animate?: boolean;
   className?: string;
 }) {
@@ -182,19 +186,19 @@ function MotionInspectorThumbnail({
     const canvas = canvasRef.current;
     if (!canvas) return;
     if (!animate) {
-      paintMotionBrollCanvas(canvas, config, 0.72);
+      paintMotionBrollCanvas(canvas, config, 0.72, { look });
       return;
     }
     let raf = 0;
     const startedAt = performance.now();
     const tick = (now: number) => {
       const elapsedSec = ((now - startedAt) / 1000) % 3.2;
-      paintMotionBrollCanvas(canvas, config, elapsedSec / 3.2);
+      paintMotionBrollCanvas(canvas, config, elapsedSec / 3.2, { look });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [animate, config]);
+  }, [animate, config, look]);
   return (
     <canvas
       ref={canvasRef}
@@ -451,6 +455,9 @@ export function BrollWindowInspector({
   const [styleCommunityMotionOpen, setStyleCommunityMotionOpen] = useState(false);
 
   const rawEntry = index != null ? rawBgVideoAt(ed.previewConfig, index) : null;
+  const clipLook = (ed.previewConfig as { look?: unknown } | null)?.look;
+  /** A card is written by the rules of the clip that will draw it. */
+  const inClipLook = <T,>(plan: () => T): T => withLookText(clipLook, plan);
 
   const windowCopy = useMemo(() => index != null && Array.isArray(ed.captions)
     ? motionWindowCopy(spans, ed.captions, ed.preview)
@@ -521,14 +528,14 @@ export function BrollWindowInspector({
     } else if (span && index != null) {
       const targetTheme = forcedMotionTheme ?? motionThemeFilter;
       const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-      const planned = planMotionSceneForWindow({
+      const planned = inClipLook(() => planMotionSceneForWindow({
         themeId: targetTheme,
         windowIndex: posIdx,
         totalWindows: Math.max(1, spans.length),
         captionText: captionTextForSpan(span),
         brandCi: currentBrandCi(),
         mascot: motionMascot,
-      });
+      }));
       setMotionThemeFilter(planned.themeId);
       setSelectedMotionTemplateId(planned.templateId);
       showMotionCopy(captionTextForSpan(span) ? planned : null);
@@ -550,9 +557,9 @@ export function BrollWindowInspector({
       mascot: motionMascot,
     };
     // A deliberate theme launch wins over automatic narrative direction.
-    const suggested = planMotionSceneForWindow(request);
+    const suggested = inClipLook(() => planMotionSceneForWindow(request));
     const planned = suggested.themeId === initialMotionThemeId ? suggested
-      : planMotionSceneForWindow({ ...request, templateId: motionTemplatesForTheme(initialMotionThemeId)[0]?.id });
+      : inClipLook(() => planMotionSceneForWindow({ ...request, templateId: motionTemplatesForTheme(initialMotionThemeId)[0]?.id }));
     setMotionThemeFilter(initialMotionThemeId);
     setSelectedMotionTemplateId(planned.templateId);
     showMotionCopy(request.captionText ? planned : null);
@@ -685,7 +692,7 @@ export function BrollWindowInspector({
     template: MotionTemplateId | MotionTemplateConfig,
     typed?: Parameters<typeof pickedMotionInsert>[0]["typed"],
   ) {
-    const config = pickedMotionInsert({
+    const config = inClipLook(() => pickedMotionInsert({
       template,
       index: Math.max(0, spans.findIndex((s) => s.index === index)),
       count: Math.max(1, spans.length),
@@ -695,7 +702,7 @@ export function BrollWindowInspector({
       typed,
       span: span ?? undefined,
       speech: [ed.preview?.words, ed.captions],
-    });
+    }));
     if (!config) toast.error("ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น");
     return config;
   }
@@ -734,14 +741,14 @@ export function BrollWindowInspector({
       return;
     }
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const planned = timeMotionCard(planMotionSceneForWindow({
+    const planned = timeMotionCard(inClipLook(() => planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-    }), span, ed.preview?.words, ed.captions);
+    })), span, ed.preview?.words, ed.captions);
     const tpl = motionTemplate(planned.templateId);
     setMotionThemeFilter(planned.themeId);
     setSelectedMotionTemplateId(planned.templateId);
@@ -770,14 +777,14 @@ export function BrollWindowInspector({
     const updates = spans.flatMap((s, posIdx) => {
       const captionText = captionTextForSpan(s);
       if (!captionText) return [];
-      const planned = timeMotionCard(planMotionSceneForWindow({
+      const planned = timeMotionCard(inClipLook(() => planMotionSceneForWindow({
         themeId,
         windowIndex: posIdx,
         totalWindows: spans.length,
         captionText,
         mascot: motionMascot,
         brandCi,
-      }), s, ed.preview?.words, ed.captions);
+      })), s, ed.preview?.words, ed.captions);
       const tpl = motionTemplate(planned.templateId);
       const turnsOn = pickTurnsWindowOn({
         currentlyEnabled: ed.isBrollWindowEnabled(s.index),
@@ -1089,6 +1096,7 @@ export function BrollWindowInspector({
               <MotionInspectorThumbnail
                 key={`${currentAssetPreview.src}-${JSON.stringify(currentAssetPreview.motionTemplate)}`}
                 config={currentAssetPreview.motionTemplate}
+                look={clipLook}
                 animate
               />
             ) : (
@@ -1561,7 +1569,7 @@ export function BrollWindowInspector({
                   }}
                 >
                   <div style={{ aspectRatio: "9/12", width: "100%", overflow: "hidden", background: "#050508" }}>
-                    <MotionInspectorThumbnail config={thumbConfig} animate={false} className="h-full w-full object-cover" />
+                    <MotionInspectorThumbnail config={thumbConfig} look={clipLook} animate={false} className="h-full w-full object-cover" />
                   </div>
                   <div className="flex flex-col gap-0.5 p-2">
                     <span style={{ fontSize: 11, fontWeight: 600, color: color.text, lineHeight: 1.3 }}>

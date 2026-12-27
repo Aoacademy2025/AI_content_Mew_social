@@ -27,7 +27,7 @@ import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
 import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
-import { captionsSpeakForCard, captionTrackPopups, clipEndsWithoutFade, overlayMotionCards } from "../lib/motion-visible-copy";
+import { captionsSpeakForCard, captionTrackPopups, clipEnding, firstLookCaptionCover, overlayMotionCards } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -799,12 +799,9 @@ export function AnimatedSubtitle({
 }
 
 // ─── Fade to black at end ─────────────────────────────────────────────────────
-// Short, so the picture is still clear under the last word. Same value as in fast-broll-compositor.ts.
-const FADE_OUT_FRAMES = 8;
-
-function EndFade({ totalFrames }: { totalFrames: number }) {
+function EndFade({ totalFrames, fadeFrames }: { totalFrames: number; fadeFrames: number }) {
   const frame = useCurrentFrame();
-  const fadeStart = totalFrames - FADE_OUT_FRAMES;
+  const fadeStart = totalFrames - fadeFrames;
   const opacity = interpolate(frame, [fadeStart, totalFrames], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -857,7 +854,7 @@ export function ShortVideoComposition({
     return hit?.faceBoxes?.length ? normalizeFaceBoxes(hit.faceBoxes) : undefined;
   };
   // EP5 #11: the last window set to "cut" ends the video on a hard cut instead of the fade.
-  const endsOnCut = clipEndsWithoutFade(bgVideos, brollTransition);
+  const { cut: endsOnCut, fadeFrames } = clipEnding({ bgVideos, brollTransition, look });
 
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
   const preset = subtitleStylePreset ?? "stroke";
@@ -899,7 +896,7 @@ export function ShortVideoComposition({
   });
   // A base video is rendered without captions. `captionTrack` tells its cards what the
   // captions will say, so a card and the captions over it never repeat each other.
-  const spokenCaptions = placedSubtitles.length ? placedSubtitles : captionTrackPopups(captionTrack, fps);
+  const spokenCaptions = placedSubtitles.length || !isCurrentLook(look) ? placedSubtitles : captionTrackPopups(captionTrack, fps);
   const motionCards = placedSubtitles.length
     ? overlayMotionCards({ bgVideos, durationInFrames }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
   const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
@@ -1059,10 +1056,14 @@ export function ShortVideoComposition({
                   captionCues={spokenCaptions
                     .filter(c => c.visibleStart >= v.startFrame && c.visibleStart < v.endFrame)
                     .map(c => ({ text: c.popup.text, from: c.visibleStart - seqFrom }))}
-                  coveredByCaptions={captionsSpeakForCard(v.motionTemplate, spokenCaptions, v.startFrame, v.endFrame, fps)
-                    || v.motionTemplate?.templateId === "bento.feature-matrix" && captionCoversMotion(
-                      v.motionTemplate.props?.subtitle, placedSubtitles, v.startFrame, v.endFrame, fps,
-                    )}
+                  coveredByCaptions={!isCurrentLook(look)
+                    ? (!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix")
+                      && firstLookCaptionCover(v.motionTemplate.props?.subtitle, placedSubtitles, v.startFrame, v.endFrame, fps)
+                    : captionsSpeakForCard(v.motionTemplate, spokenCaptions, v.startFrame, v.endFrame, fps)
+                      || v.motionTemplate?.templateId === "bento.feature-matrix" && captionCoversMotion(
+                        v.motionTemplate.props?.subtitle, placedSubtitles, v.startFrame, v.endFrame, fps,
+                      )}
+                  look={look}
                 />
               </Sequence>
             );
@@ -1185,7 +1186,7 @@ export function ShortVideoComposition({
       })}
 
       {/* Fade to black at end (unless the last window ends on a hard cut) */}
-      {!endsOnCut && <EndFade totalFrames={durationInFrames} />}
+      {!endsOnCut && <EndFade totalFrames={durationInFrames} fadeFrames={fadeFrames} />}
 
       {/* FREE-tier watermark — sits above all content, invisible on paid plans */}
       {watermark && (

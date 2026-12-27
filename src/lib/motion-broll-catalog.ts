@@ -1196,8 +1196,9 @@ function stripLeadingConjunction(s: string): string {
 }
 
 export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars = 26): string[] {
+  const firstLook = isFirstLookText();
   const body = text
-    .replace(/^(?:\d+[.)](?!\d)\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
+    .replace(firstLook ? /^(?:\d+[.)]\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u : /^(?:\d+[.)](?!\d)\s*|ข้อ(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|\d+)\s*)/u, "")
     .trim();
 
   // 1. Explicit enumerations ("ทั้ง A B C และ D" / "ตั้งแต่ A B C ไปจนถึง D")
@@ -1223,7 +1224,9 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
 
   // 3. Explicit discourse-conjunction clauses
   const explicitClauses = body
-    .split(/(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)/u)
+    .split(firstLook
+      ? /(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)|(?:\s{2,})/u
+      : /(?<![0-9๐-๙]),|[\n·•|]+|(?:\s+(?:แต่|เพราะ|แทนที่จะ|ให้เหลือ(?:แค่)?|ไปจนถึง|จน|แล้ว|ส่วน|และ|หรือ)\s+)/u)
     .map((s) => stripLeadingConjunction(s.trim()))
     .filter((s) => baseGraphemeCount(s) >= 3);
   if (explicitClauses.length >= 2) {
@@ -1233,7 +1236,7 @@ export function splitMeaningfulPhrases(text: string, maxItems = 4, maxItemChars 
   // 4. Space-delimited natural breath groups (only when each group is a real phrase >= 4 base graphemes)
   const spaceParts = scriptBodyGroups(body)
     .map((s) => stripLeadingConjunction(s.trim()))
-    .filter((s) => (baseGraphemeCount(s) >= 4 || motionQuantities(s).length > 0) && !/^\d+[.)]?$/u.test(s));
+    .filter((s) => (baseGraphemeCount(s) >= 4 || !firstLook && motionQuantities(s).length > 0) && !/^\d+[.)]?$/u.test(s));
   if (spaceParts.length >= 2) {
     return spaceParts.slice(0, maxItems).map((c) => trimPhraseAtWordBoundary(c, maxItemChars));
   }
@@ -1255,6 +1258,7 @@ const DEFAULT_CUE_STEP_STACK = [
 /** Lossless body groups: unlike visual keywords these retain speakers, scope and
  * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
 export function scriptBodyGroups(text: string): string[] {
+  const firstLook = isFirstLookText();
   const quantities = motionQuantities(text);
   const groups: string[] = [];
   let start = 0;
@@ -1265,8 +1269,8 @@ export function scriptBodyGroups(text: string): string[] {
     // Keep a unit with its number and the number with its subject. Preserve
     // the second half of "ทำไม 90% ถึง..." and the object of "พร้อม CTA".
     if (quantities.some(q => end >= q.index! && end < q.index! + q[0].length || next === q.index!)
-      || /(?:พร้อม|ภายใน|ระหว่าง|ตามด้วย|มาพร้อมกับ|ต้องใช้|ให้คะแนน|ด้วยคำว่า)$/u.test(clause)
-      || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next)))) continue;
+      || !firstLook && (/(?:พร้อม|ภายใน|ระหว่าง|ตามด้วย|มาพร้อมกับ|ต้องใช้|ให้คะแนน|ด้วยคำว่า)$/u.test(clause)
+        || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next))))) continue;
     if (clause.trim()) groups.push(clause.trim());
     start = next;
   }
@@ -1326,7 +1330,9 @@ export function planMotionSceneForWindow(input: {
   // keep the complete spoken sentence, including any dates or times, together.
   // A pinned template is an authored insert and bypasses this automatic choice.
   const look = input.brandCi;
-  const story = look?.narrative || look?.direction === "night" || look?.direction === "archive"
+  // A clip without the current look gets the card it was planned with.
+  const firstLook = isFirstLookText();
+  const story = firstLook ? undefined : look?.narrative || look?.direction === "night" || look?.direction === "archive"
     ? look.direction : narrativeMotionDirection([input.clipTitle, text].join(" "));
   if (!input.templateId && story) {
     const timeline = story === "archive" && (!input.allowedTemplateIds?.length
@@ -1345,14 +1351,17 @@ export function planMotionSceneForWindow(input: {
   }
 
   // Do not lift a condition, denial or estimate into an asserted standalone label.
-  const scopePattern = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|มั้ย|ทำไม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
+  const scopePattern = firstLook
+    ? /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu
+    : /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|ไหม|มั้ย|ทำไม|หรือ(?:ยัง|เปล่า|ไม่)|[?？]|\b(?:not|never|if|may|might)\b/iu;
   const uncertainPattern = /คร่าว|ประเมินว่า|คาดคะเน|(?:^|\s)ราว|เหมือน|ควร|เป้าหมาย|ขึ้นไป|ลงมา|เป็นอย่าง|อย่างต่ำ|อย่างสูง/iu;
   const scoped = scopePattern.test(text) || uncertainPattern.test(text);
   const extractedPhrases = scoped ? [] : splitMeaningfulPhrases(text, 4, 26);
   const hasPriceOrCta = !scoped && /สั่งซื้อ|ทักแชต|พิมพ์คำว่า|คอมเมนต์คำว่า|กดติดตาม|คลิกลิงก์|จองเลย|ลดเหลือ/.test(text);
-  const metricText = stripNonMetricDatesAndClockTimes(text);
-  const metric = !scoped && motionQuantities(metricText).some(q =>
-    /(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วิ|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)$/iu.test(q[0]));
+  const metricText = firstLook ? text : stripNonMetricDatesAndClockTimes(text);
+  const metric = firstLook ? /\d[\d,.]*\s*(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)/iu.test(text)
+    : !scoped && motionQuantities(metricText).some(q =>
+      /(?:%|เปอร์เซ็นต์|เท่า|บาท|วิว|วิ|วินาที|นาที|ชั่วโมง|วัน|dB|LUFS)$/iu.test(q[0]));
   const reduction = !scoped && /จาก\s*\d[\d,.]*\s*[^\s\d]*\s*(?:ให้)?เหลือ(?:แค่)?\s*\d/u.test(text);
   const sequence = /ขั้น(?:ตอน|แรก|ที่)|สเต็ป|\bstep\b|จากนั้น|ต่อด้วย|แล้วจึง|1[.)].*2[.)]/iu.test(text);
   const contrast = !scoped && /แทนที่จะ.+(?:ลอง|เปลี่ยนมา)|(?:เดิม|ก่อน).+(?:ตอนนี้|หลังจาก|แบบใหม่)/u.test(text);
@@ -1567,7 +1576,7 @@ export function planMotionSceneForWindow(input: {
     ? reportedSpeech.slice(chatContext ? 1 : 0) : scoped ? [text] : bodyGroups;
   // An explicit contrast can have multiple breath groups on each side.
   // Keep the speaker's own labels and qualifiers, including all units.
-  const comparison = templateId === "doodle.before-after-split" && !scoped
+  const comparison = !firstLook && templateId === "doodle.before-after-split" && !scoped
     ? text.match(/^((?:เมื่อก่อน|แต่ก่อน|ก่อน(?:ปรับ|แก้|ใช้)?|แบบเดิม|เดิม)\s*.+?)\s+((?:ตอนนี้|หลัง(?:ปรับ|แก้|ใช้)?|แบบใหม่|ปัจจุบัน)\s*.+)$/u)
     : null;
   const structuredCopy: Partial<MotionSceneProps> = !scripted ? {}
@@ -1582,11 +1591,11 @@ export function planMotionSceneForWindow(input: {
       leftText: reduction ? autoBeforeText : undefined,
       rightText: reduction ? autoAfterText : undefined,
       items: scoped ? undefined : items,
-    } : templateId === "paper.evidence-dossier" && !cleanHeader && bodyGroups.length >= 2 ? {
+    } : !firstLook && templateId === "paper.evidence-dossier" && !cleanHeader && bodyGroups.length >= 2 ? {
       title: bodyGroups[0],
       items: bodyGroups.slice(1),
       badgeText: undefined,
-    } : templateId === "paper.headline-highlighter" && !cleanHeader && /^ทำไม/u.test(text) ? {
+    } : !firstLook && templateId === "paper.headline-highlighter" && !cleanHeader && /^ทำไม/u.test(text) ? {
       title: bodyGroups[0],
       items: bodyGroups.slice(1),
       badgeText: undefined,
@@ -1611,7 +1620,7 @@ export function planMotionSceneForWindow(input: {
       ...(scripted
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
-      headerText: scripted && templateId === "hyperframe.kinetic-stat" && !cleanHeader ? undefined : stepHeader,
+      headerText: !firstLook && scripted && templateId === "hyperframe.kinetic-stat" && !cleanHeader ? undefined : stepHeader,
       title: extractedPhrases.length && /^(?:paper\.(?:headline-highlighter|chronicle-timeline))$/.test(templateId)
         && !cleanHeader ? extractedPhrases[0] : shortTitle,
       subtitle:

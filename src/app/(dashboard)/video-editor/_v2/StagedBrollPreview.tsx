@@ -114,11 +114,12 @@ export function StagedBrollPreview({
     motionConfig, captionTrackPopups((config as { captionTrack?: unknown } | null)?.captionTrack, 30),
     startFrame, startFrame + Math.round(durationSec * 30), 30,
   ), [config, durationSec, motionConfig, startFrame]);
+  const look = (config as { look?: unknown } | null)?.look;
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !motionConfig) return;
-    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop, coveredByCaptions, durationMs: durationSec * 1000 });
-  }, [motionConfig, progress, backdrop, coveredByCaptions, durationSec]);
+    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop, coveredByCaptions, durationMs: durationSec * 1000, look });
+  }, [motionConfig, progress, backdrop, coveredByCaptions, durationSec, look]);
 
   if (!overlay) return null;
   if (isMotion && motionConfig) {

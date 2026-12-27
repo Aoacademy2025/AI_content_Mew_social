@@ -1,5 +1,6 @@
 import { mixFrameColor as mix } from "../lib/motion-frames";
 import type { MotionBrandCi } from "../lib/motion-broll-catalog";
+import { isFirstLookText } from "../lib/look";
 import { mixesPaint } from "../lib/paint-mix";
 import { paintPaintMix } from "./paint-mix-art";
 import { objectSubject, OBJECTS, remindedText, paintObject, type ObjectArt } from "./object-art";
@@ -90,7 +91,8 @@ export function motionAction(direction: Direction, text: string) {
 // question about drawing with string can show the tools without completing
 // a circle, and the clause after "แต่ไม่มี" must not add an accessory.
 export function motionSubject(direction: Direction, text: string, context: readonly string[] = []) {
-  if (direction === "editorial" || direction === "product") {
+  const firstLook = isFirstLookText();
+  if (!firstLook && (direction === "editorial" || direction === "product")) {
     const object = objectSubject(text);
     if (object) return object;
     if (/(?<!เ)ปิด(?:สวิตช์)?(?:ไฟ(?!ล์|ฟ้า|รถ|ฉาย|แดง|เขียว|เลี้ยว|ท้าย|ไหม้)|โคมไฟ)|ดับไฟก่อนนอน/u.test(remindedText(text))) return "lamp-off";
@@ -102,7 +104,7 @@ export function motionSubject(direction: Direction, text: string, context: reado
     if (/(?:ฝูง|รัง|ตัว)มด|(?<![หส])มด(?:แดง|ดำ|งาน|เดิน|ขน|ไต่)/.test(noun)) return "ants";
     if (/วงกลม/.test(noun) && /เชือก|ด้าย/.test(noun)) return "string";
     if (/กระดาษ/.test(noun) && /เป็นลอน|ลูกฟูก|จีบ/.test(noun)) return "pleats";
-    if (mixesPaint(text, context.filter(copy => copy !== text))) return "palette";
+    if (firstLook ? /จานสี|ผสมสี|สี.{0,12}ผสม/.test(noun) : mixesPaint(text, context.filter(copy => copy !== text))) return "palette";
     if (/ตั้งเวลา|จับเวลา|นาฬิกาจับ/.test(noun)) return "timer";
   }
   if ((direction === "product" || direction === "editorial") && /แผ่นกรอง|ไส้กรอง/.test(noun)) return "filter";
@@ -123,7 +125,7 @@ export function motionSubject(direction: Direction, text: string, context: reado
   }
   if (direction === "editorial" || direction === "archive") {
     // A place to walk through, not the stock or oil market.
-    if (/ตลาด(?:\s?ริม|น้ำ(?!มัน|ตาล|ดื่ม|แข็ง)|เช้า|เย็น|เก่า|นัด|สด)|(?:ไป|เดิน|แวะ|จาก|ถึง|เที่ยว|ผ่าน)ตลาด(?=\s|$)/.test(noun)
+    if (firstLook ? /ตลาด(?:น้ำ|เช้า|เย็น|เก่า|ริม|นัด|สด)/.test(noun) : /ตลาด(?:\s?ริม|น้ำ(?!มัน|ตาล|ดื่ม|แข็ง)|เช้า|เย็น|เก่า|นัด|สด)|(?:ไป|เดิน|แวะ|จาก|ถึง|เที่ยว|ผ่าน)ตลาด(?=\s|$)/.test(noun)
       && !/หุ้น|ดัชนี|ลงทุน|การตลาด/.test(noun)) return "market";
     if (/สะพาน(?!ฟัน|จมูก)/.test(noun)) return "bridge";
     if (/ริมคลอง|เลียบคลอง|ฝั่งคลอง/.test(noun)) return "canal";
@@ -219,7 +221,7 @@ export function paintAction(
     path(vein, 1.6, 0, 0, 0, -len * 0.78);
     ctx.restore();
   }
-  if (action === "palette") return paintPaintMix(ctx, actionText, [], [], p, 5, colors, { x: 270, y: 345, scale: 0.95, sum: null });
+  if (action === "palette" && !isFirstLookText()) return paintPaintMix(ctx, actionText, [], [], p, 5, colors, { x: 270, y: 345, scale: 0.95, sum: null });
   if (action in OBJECTS) {
     paintObject(ctx, action as ObjectArt, p, colors);
     return;
@@ -776,6 +778,40 @@ export function paintAction(
       ctx.restore();
     }
     return { x: 210 + 113 * p, y: y(210 + 113 * p) - 25 };
+  }
+  if (action === "palette") {
+    const t = phase(0.22, 0.83),
+      angle = 4 * pi * t;
+    oval(ink, 274, 365, 189, 125, -0.2);
+    oval(mix(paper, accent, 0.16), 270, 357, 184, 120, -0.2);
+    oval(paper, 151, 399, 26, 20, -0.45);
+    for (const [x, y, color] of [
+      [200, 308, primary],
+      [286, 281, accent],
+    ] as const) {
+      oval(color, x, y, 34, 25, -0.4);
+      oval(paper + "98", x - 8, y - 9, 11, 4, -0.4);
+    }
+    const x = 318 + 40 * Math.cos(angle),
+      y = 379 + 18 * Math.sin(angle);
+    oval(primary, 299, 379, 43, 31, -.14);
+    oval(accent, 342, 379, 36, 29, -.14);
+    // The mixed trail starts at the bristles, then accumulates along exactly
+    // the same stirring path. It is not a disconnected colour swatch.
+    const mixed = mix(primary, accent, .5);
+    for (let i = 0; t > 0 && i <= Math.floor(t * 80); i++) {
+      const a = 4 * pi * i / 80;
+      oval(mixed, 318 + 40 * Math.cos(a), 379 + 18 * Math.sin(a), 13 + t * 5, 12 + t * 5);
+    }
+    if (t > .4) {
+      ctx.save(); ctx.globalAlpha *= phase(.46, .78);
+      oval(mixed, 318, 379, 40, 23); ctx.restore();
+    }
+    path(ink, 21, x, y, x + 93, y - 189);
+    path(primary, 13, x + 21, y - 43, x + 93, y - 189);
+    path(paper, 13, x + 11, y - 22, x + 23, y - 47);
+    oval(t > 0 ? mixed : accent, x, y, 10, 19, 0.47);
+    return { x, y };
   }
   if (action === "pleats") {
     const supportsLoad = assertedVisualClauses(actionText, true).some(clause =>

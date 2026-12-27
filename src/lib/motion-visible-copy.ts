@@ -3,6 +3,7 @@ import {
   parseMotionTemplateIdFromUri, type MotionTemplateConfig, type MotionTemplateId,
 } from "./motion-broll-catalog";
 import { brollCutAfter } from "./broll-window-style";
+import { isCurrentLook } from "./look";
 import { HELD_STEP_MS, readNumberScene, savingLinesFrom, savingLineTimes } from "./motion-number-scene";
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
@@ -123,6 +124,32 @@ export function captionCoversMotion(
   // responsibility for a long card.
   const least = Math.min((end - start) * .6, Math.max(fps * 1.3, (end - start) * .45));
   return duration >= least && end - until <= fps * 1.5;
+}
+
+/** `captionCoversMotion` as it was before looks were numbered: the captions had to be the line itself. */
+export function firstLookCaptionCover(
+  sentence: string | undefined,
+  captions: readonly { popup: { text: string }; visibleStart: number; dur: number }[],
+  start: number, end: number, fps: number,
+) {
+  if (!sentence?.trim() || !captions.length || end <= start) return false;
+  const margin = Math.ceil(fps * .5);
+  let until = start;
+  let shown = "";
+  let duration = 0;
+  for (const {popup,visibleStart,dur} of captions) {
+    const stop = visibleStart + dur;
+    if (stop <= start || visibleStart >= end) continue;
+    if (visibleStart < until || stop > end || visibleStart - until > margin || dur < fps * .2) return false;
+    shown += popup.text;
+    duration += dur;
+    until = stop;
+  }
+  // Allow a short hold after speech, but don't give a fleeting caption
+  // responsibility for a long card.
+  const minDuration = Math.min((end-start)*.6, Math.max(fps*1.3,(end-start)*.45));
+  return duration >= minDuration && end-until <= fps*1.5
+    && shown.replace(/\s/gu,"") === sentence.replace(/\s/gu,"");
 }
 
 /** Whether a card is drawn as a picture without words, because the captions say them.
@@ -298,8 +325,20 @@ export function clipEndsWithoutFade(shots: readonly (Shot & { transition?: unkno
   return brollCutAfter([last], brollTransition)[0] || last.brollEnabled !== false && last.transition !== "dissolve" && hasCard(last);
 }
 
-/** `motionCards` for the captions that are drawn over this base video. */
+/** The end of a base video. One without `look` keeps its longer fade, after a card too. */
+export function clipEnding({ bgVideos, brollTransition, look }: {
+  bgVideos: Parameters<typeof clipEndsWithoutFade>[0]; brollTransition?: unknown; look?: unknown;
+}): { cut: boolean; fadeFrames: number } {
+  return isCurrentLook(look)
+    // Short, so the picture is still clear under the last word.
+    ? { cut: clipEndsWithoutFade(bgVideos, brollTransition), fadeFrames: 8 }
+    : { cut: bgVideos.length > 0 && brollCutAfter(bgVideos.slice(-1), brollTransition)[0], fadeFrames: 12 };
+}
+
+/** `motionCards` for the captions that are drawn over this base video. Cards from before looks
+ * were numbered are drawn otherwise, so no caption makes room for what they are thought to show. */
 export function motionCardsField(...args: Parameters<typeof overlayMotionCards>): { motionCards?: OverlayMotionCard[] } {
+  if (!isCurrentLook((args[0] as { look?: unknown } | null | undefined)?.look)) return {};
   const motionCards = overlayMotionCards(...args);
   return motionCards.length ? { motionCards } : {};
 }
