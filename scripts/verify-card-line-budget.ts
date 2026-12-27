@@ -44,7 +44,7 @@ import {
   type TtsTiming,
 } from "../src/lib/tts-timing";
 import { groupTimedCaptionWords } from "../src/lib/word-caption-groups";
-import { numberedPoints, numbersStayOff } from "../src/lib/numbered-points";
+import { keepNumbers, numberedPoints, numbersStayOff } from "../src/lib/numbered-points";
 import { buildHeroSubtitleOverlayConfig } from "../src/lib/hero-editorial";
 import { v2SubConfigToHeroDesign } from "../src/lib/mcp/orchestrator-steps";
 import { buildV2BurnConfig, DEFAULT_V2_SUB, type V2SubConfig } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -490,6 +490,20 @@ console.log("Mew's 48-card fixture");
     ["สั่งสามอย่าง | ข้าวมันไก่ | ข้าวขาหมู | ข้าวหมูแดง", "----"],
     ["ร้านดังขายสามอย่าง | ขายข้าว | ขายน้ำ | ขายขนม", "----"],
     ["เพื่อนผมทำสองอย่าง | ขายบ้าน | ขายรถ", "---"],
+    ["ผีจะมาเมื่อมีสัญญาณ 3 อย่าง | ไฟกะพริบ | ไฟดับ | ไฟไหม้", "----"],
+    ["ก่อนตึกถล่มมีสัญญาณ 3 อย่าง | เสียงลั่น | เสียงร้าว | เสียงดังสนั่น", "----"],
+    ["3 สัญญาณก่อนตาย | ตาพร่า | ตาลอย | ตาค้าง", "----"],
+    ["เจ้าชายต้องผ่าน 3 ขั้นตอน | ต้องข้ามน้ำ | ต้องข้ามเขา | ต้องข้ามทะเล", "----"],
+    // The count names its topic, also with English in it.
+    ["3 วิธีลดค่าไฟ | ปิดแอร์ก่อนนอน | ปิดไฟห้องว่าง | ปิดปลั๊กทุกคืน", "-123"],
+    ["3 วิธีใช้ AI ให้เร็ว | ใช้เสียงสั่ง | ใช้คำสั้น | ใช้ตัวอย่าง", "-123"],
+    ["3 สัญญาณว่าคุณนอนไม่พอ | ง่วงตอนเช้า | ง่วงตอนบ่าย | ง่วงตอนขับรถ", "-123"],
+    ["3 ways to save | Pay yourself first | Pay your cards | Pay in cash", "-123"],
+    ["Here are three easy tips | Use short words | Use one light | Use a script", "-123"],
+    // English that tells a story or counts by itself.
+    ["He gave me 3 reasons | No money | No time | No love", "----"],
+    ["3 things the killer left | His knife | His shoe | His ring", "----"],
+    ["3 steps to start | First open it | Second plug it | Third press it", "----"],
   ] as const) check(`(f) numbers ${expected} for ${list}`, numbers(list) === expected, numbers(list));
 
   const list = ["เช็กสามจุด", "ภาพชัดไหม", "เสียงดังไหม", "ไฟพอไหม"].map((text, i) => ({ text, startMs: i * 1000, endMs: (i + 1) * 1000, tag: "body" as const }));
@@ -502,6 +516,10 @@ console.log("Mew's 48-card fixture");
     numbersStayOff({ numberPoints: true }, { numberPoints: false }).numberPoints === false
     && numbersStayOff<{ numberPoints?: boolean }>({}, { numberPoints: false }).numberPoints === false
     && [undefined, null, {}, { numberPoints: true }].every((clip) => numbersStayOff({ numberPoints: true }, clip).numberPoints));
+  check("(f) a caption look added to a clip keeps the numbers the clip had",
+    keepNumbers<{ numberPoints?: boolean }>({}, { numberPoints: true }).numberPoints === true
+    && keepNumbers({ numberPoints: true }, { numberPoints: false }).numberPoints === false
+    && [undefined, null, {}].every((clip) => !("numberPoints" in keepNumbers<{ numberPoints?: boolean }>({}, clip))));
   check("(f) a word by word effect has no numbers", popups({ numberPoints: true, effect: "karaoke" }).every((popup) => !("pointNumber" in popup)));
   const mcp = buildHeroSubtitleOverlayConfig({ baseVideoUrl: "x.mp4", captions: list, durationMs: 4000, design: v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: true }) });
   check("(f) the two export builders agree", JSON.stringify((mcp.keywordPopups ?? []).map((popup) => popup.pointNumber)) === JSON.stringify(web.map((popup) => popup.pointNumber)));

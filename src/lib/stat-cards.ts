@@ -332,7 +332,9 @@ export function planStatCardsForCaptions(
     const rawDuration = cap.endMs - cap.startMs;
     if (rawDuration < 700) continue;
 
-    const durationMs = Math.min(Math.max(rawDuration, 1200), 3200);
+    // Its caption comes back when the card goes. A rest too short to read stays with the card.
+    const longestMs = current && rawDuration < 3800 ? 3800 : 3200;
+    const durationMs = Math.min(Math.max(rawDuration, 1200), longestMs);
     const endMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
 
     if (current

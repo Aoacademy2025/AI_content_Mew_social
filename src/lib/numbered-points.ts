@@ -14,18 +14,28 @@ const ANNOUNCES = new RegExp(
   "gu",
 );
 const HAS_OWN_NUMBER = new RegExp(
-  `^\\s*(?:${ANY_NUMBER}|สุดท้าย|(?:ข้อ|จุด|อย่าง|เรื่อง|วิธี|ขั้นตอน|ขั้น|สิ่ง)\\s*(?:ที่|แรก|สุดท้าย|${ANY_NUMBER}))`, "u",
+  `^\\s*(?:${ANY_NUMBER}|สุดท้าย|(?:ข้อ|จุด|อย่าง|เรื่อง|วิธี|ขั้นตอน|ขั้น|สิ่ง)\\s*(?:ที่|แรก|สุดท้าย|${ANY_NUMBER})|(?:first|second|third|fourth|fifth|one|two|three|four|five|six|seven|next|then|finally|last|lastly|step|tip|number|no\\.)(?![a-z]))`, "iu",
 );
+// "3 ways to save", "Here are five easy tips". Only as a heading: "He gave me 3 reasons" tells a story.
+const ENGLISH_NUMBERS = ["two", "three", "four", "five", "six", "seven"];
+const ENGLISH_ANNOUNCES = new RegExp(
+  "^(?:(?:here(?:'s|’s| are| is)|try|use|follow|remember|avoid|check|do|learn|you need|the|these|top|just|only)\\s+)*"
+  + `([2-7]|${ENGLISH_NUMBERS.join("|")})\\s+(?:(?:simple|easy|quick|smart|small|common|big|good|great|best|key|important|free|cheap|daily|more)\\s+)*`
+  + "(?:ways?|steps?|tips?|tricks?|hacks?|rules?|habits?|mistakes?|reasons?|signs?|things)"
+  + "(?=\\s*$|\\s+(?:to|for|that|you|your|you're|you’re|why|when|before|after|every|in|on|with|if|not|most|beginners?|people|everyone)(?![a-z]))", "iu",
+);
+const ENGLISH_STORY = /(?<![a-z])(?:he|she|they|him|his|her|them|their|we|us|our|i|i'm|i’m|me|my|was|were|had|did|found|saw|heard|took|gave|left|died|dead|killed?|killer|ghosts?|murder|police|happened|became|once|yesterday|ago|that night|last night)(?![a-z])/iu;
 const ASKS = /(?:ไหม|มั้ย|หรือยัง|รึยัง|หรือเปล่า|รึเปล่า)(?:ครับ|คะ|ค่ะ|นะ)?$/u;
 // Words that open or close any sentence say nothing about a list.
 const COMMON_EDGE = new Set((
-  "แล้ว และ แต่ ก็ ที่ ซึ่ง หรือ เพราะ ว่า คือ จะ ของ ใน ให้ มี เป็น นี้ นั้น นี่ ครับ ค่ะ คะ จ้า จ้ะ นะ เลย ด้วย กัน อยู่ ได้ มาก ไป มา ๆ"
+  "แล้ว และ แต่ ก็ ที่ ซึ่ง หรือ เพราะ ว่า คือ จะ ของ ใน ให้ มี เป็น นี้ นั้น นี่ ครับ ค่ะ คะ จ้า จ้ะ นะ เลย ด้วย กัน อยู่ ได้ มาก ไป มา ๆ "
+  + "a an the and or but so to of in on at for with by from is are be it its it's this that you your not"
 ).split(" "));
 
 const plain = (text: string) => text.replace(/[\u2060\u200B\uFEFF]/gu, "").replace(/\s+/gu, " ").replace(/[\s.!?…,]+$/u, "").trim();
 
 function sharedForms(text: string): Set<string> {
-  const words = tokenizeWords(text).map(({ word }) => word);
+  const words = tokenizeWords(text).map(({ word }) => word.toLowerCase());
   const forms = new Set<string>();
   if (ASKS.test(text)) forms.add("asks");
   const first = words[0], last = words[words.length - 1];
@@ -37,9 +47,16 @@ function sharedForms(text: string): Set<string> {
 // What may still follow the count: "สามจุดนี้ก่อน", "3 สิ่งที่ห้ามทำ". Anything else may already be the first point.
 const REST_OF_ANNOUNCEMENT = /^(?:นี้|ที่|ต่อไปนี้|ก่อน|ง่าย|หลัก|สำคัญ|ด้วยกัน|เลย|เท่านั้น|พอ|ครับ|ค่ะ|คะ|นะ|$)/u;
 
+// "3 วิธีใช้ AI ให้เร็ว": straight after one of these comes what the list is about.
+const NAMES_ITS_TOPIC = /(?:วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|เหตุผล|สาเหตุ|สัญญาณ|ข้อผิดพลาด)$/u;
+
 function announcedCount(text: string): number {
+  const english = ENGLISH_ANNOUNCES.exec(text)?.[1]?.toLowerCase();
+  if (english) return ENGLISH_NUMBERS.includes(english) ? ENGLISH_NUMBERS.indexOf(english) + 2 : Number(english);
   const found = [...text.matchAll(ANNOUNCES)];
-  if (found.length !== 1 || !REST_OF_ANNOUNCEMENT.test(text.slice(found[0]!.index + found[0]![0].length).trim())) return 0;
+  if (found.length !== 1) return 0;
+  const rest = text.slice(found[0]!.index + found[0]![0].length);
+  if (!REST_OF_ANNOUNCEMENT.test(rest.trim()) && !(NAMES_ITS_TOPIC.test(found[0]![0]) && /^\p{L}/u.test(rest))) return 0;
   const raw = found[0]![1]!;
   const spoken = THAI_NUMBERS.indexOf(raw);
   if (spoken >= 0) return spoken + 2;
@@ -48,7 +65,10 @@ function announcedCount(text: string): number {
 }
 
 // ── Does the list teach or advise? A story that only mentions a count gets no numbers. ──
-const LIST_NAME = /วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|ทริค|เหตุผล|สาเหตุ|สัญญาณ|บทเรียน|ข้อ(?:ผิดพลาด|ห้าม|ควร)/u;
+const LIST_NAME = /วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|ทริค|บทเรียน|ข้อ(?:ผิดพลาด|ห้าม|ควร)/u;
+// These also belong to stories ("ก่อนตึกถล่มมีสัญญาณ 3 อย่าง"), so only as a heading: "3 สาเหตุ", "สัญญาณเตือน 3 อย่าง".
+const CAUSE_NAME = /(?:เหตุผล|สาเหตุ|สัญญาณ)$/u;
+const CAUSE_HEADING = /^(?:เหตุผล|สาเหตุ|สัญญาณ)/u;
 const RULE = /ควร|ห้าม|อย่า(?!ง)|ที่(?:เรา|คุณ)?ต้อง(?!การ|สงสัย)/u;
 const CHECK = "เช็[กค]|ตรวจ|สังเกต|สำรวจ|ดู(?!แล|ด)";
 const ADVISE = "เตรียม|พก|ระวัง|(?:หลีก)?เลี่ยง|งด|จำ(?!เป็น|นวน|กัด|นำ|ได้)|ต้อง(?:รู้|มี|ทำ|ระวัง|เลี่ยง|เตรียม|พก|จำ)";
@@ -63,6 +83,7 @@ const ENDS_ON_CHECK = new RegExp(`(?:${CHECK})$`, "u");
 const ACTS_FOR_VIEWER = /^(?:ก่อน|ถ้า|หาก|เวลา|อยาก).+ทำ$/u;
 const ASKS_OPEN = /(?:ไหน|อะไร|เท่าไร|เท่าไหร่|ยังไง|อย่างไร|ใคร|ทำไม|เมื่อไร|เมื่อไหร่)$|\?\s*$/u;
 const STORY_TIME = /เมื่อ(?:วาน|คืน|เช้า|กี้)|(?:วัน|คืน|ตอน|ปี|เช้า)นั้น|(?:วัน|คืน|ครั้ง)หนึ่ง|จู่\s*ๆ|ทันใด|ในที่สุด/u;
+const TALE = /ผี(?!เสื้อ)|วิญญาณ|ศพ|คำสาป|หลอน|ก่อนตาย|ฆ่า|ฆาตกร|เหยื่อ|เจ้าชาย|เจ้าหญิง|พระราชา|ราชินี|กษัตริย์|แม่มด|มังกร/u;
 const SPEECH = /ถาม|บอก|พูด|ตอบ|เล่า|สั่ง|ฝาก|ขอร้อง|ตะโกน|กระซิบ|โทรมา|ทักมา/u;
 const NOT_A_PERSON = /แม่(?:บ้าน|ครัว|เหล็ก|กุญแจ)|เส้นผม|(?:สระ|ดูแล|บำรุง|ย้อม)ผม|ผม(?:ร่วง|แห้ง|เสีย|หงอก|บาง|มัน)/gu;
 const PEOPLE = new Set((
@@ -77,6 +98,8 @@ const namesAny = (text: string, people: ReadonlySet<string>) =>
 
 /** `said` is the whole announcement, `around` the captions next to the list, `asks` a list of questions. */
 function listTeaches(said: string, items: readonly string[], shared: readonly string[], around: readonly string[], asks: boolean): boolean {
+  if ([said, ...items].some((text) => TALE.test(text))) return false;
+  if (ENGLISH_ANNOUNCES.test(said)) return !asks && ![said, ...items, ...around].some((text) => ENGLISH_STORY.test(text));
   const found = [...said.matchAll(ANNOUNCES)].pop();
   if (!found) return false;
   const lead = said.slice(0, found.index).trim();
@@ -91,11 +114,12 @@ function listTeaches(said: string, items: readonly string[], shared: readonly st
   // "ดูสามเรื่อง" is as often three films as three things to look at.
   const checks = showsList ? CHECKS_FOR_VIEWER.test(phrase) || ENDS_ON_CHECK.test(phrase)
     : CHECKS_FOR_VIEWER.test(phrase) && !(phrase.endsWith("ดู") && found[0].endsWith("เรื่อง"));
+  const causes = CAUSE_NAME.test(found[0]) || CAUSE_HEADING.test(phrase);
   if (asks) {
-    return checks || /ถามตัวเอง|(?:ต้อง|ควร)ถาม/u.test(phrase) || /สัญญาณ/u.test(said);
+    return checks || /ถามตัวเอง|(?:ต้อง|ควร)ถาม/u.test(phrase) || (causes && /สัญญาณ/u.test(said));
   }
   const directs = DIRECTIVES.some((word) => shared.includes(`first:${word}`));
-  return LIST_NAME.test(said) || RULE.test(said) || ADVISES_VIEWER.test(phrase) || ACTS_FOR_VIEWER.test(phrase)
+  return LIST_NAME.test(said) || causes || RULE.test(said) || ADVISES_VIEWER.test(phrase) || ACTS_FOR_VIEWER.test(phrase)
     || (checks && (showsList || directs)) || (showsList && (directs || /(?:ทำ|ลอง|ใช้)$/u.test(phrase)));
 }
 
@@ -123,7 +147,7 @@ export function numberedPoints(captions: readonly { text: string }[], subtitleSi
     if (!shared.length || shared.some((form) => after.has(form))) continue;
     if (new Set(items).size !== count) continue;
     // "ให้เช็กเลย | 4 จุดนี้": a caption that is only the count belongs to the one before it.
-    const opens = at > 0 && texts[at]!.search(ANNOUNCES) === 0 ? at - 1 : at;
+    const opens = at > 0 && texts[at]!.search(ANNOUNCES) === 0 && !ENGLISH_ANNOUNCES.test(texts[at]!) ? at - 1 : at;
     const around = [...texts.slice(Math.max(0, opens - 2), opens), texts[first + count] ?? ""];
     const asks = items.some((text, index) => ASKS.test(text) || ASKS_OPEN.test(text) || ASKS_OPEN.test(captions[first + index]!.text));
     if (!listTeaches(texts.slice(opens, first).join(" "), items, shared, around, asks)) continue;
@@ -141,6 +165,11 @@ export function takesPointNumbers(style: { preset: string; effect: string; cardL
 /** Numbers somebody switched off in a clip stay off when another style, or the same one again, is put on it. */
 export function numbersStayOff<Style extends { numberPoints?: boolean }>(style: Style, clip: { numberPoints?: unknown } | null | undefined): Style {
   return clip?.numberPoints === false ? { ...style, numberPoints: false } : style;
+}
+
+/** A caption look put on a clip by itself does not decide about list numbers: the clip keeps what it had. */
+export function keepNumbers<Style extends { numberPoints?: boolean }>(style: Style, clip: { numberPoints?: unknown } | null | undefined): Style {
+  return clip?.numberPoints === true && style.numberPoints === undefined ? { ...style, numberPoints: true } : numbersStayOff(style, clip);
 }
 
 /** The number each caption shows in this style; empty for every style that did not ask for it. */

@@ -154,11 +154,24 @@ MOTION_TEMPLATE_IDS.forEach((templateId, n) => {
 });
 assert.ok(promised > 200, `the cards promise only ${promised} texts`);
 
+// The first line is there from the moment it is promised, on short cards and on long ones, picked or directed.
+for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 9000]) for (const kind of ["plain", "picked", "directed"]) {
+  const plain = card(templateId, speech[7], kind === "picked");
+  const config = kind === "directed" ? { ...plain, brandCi: { ...plain.brandCi, direction: "product" as const } } : plain;
+  const first = motionVisibleCopy(config, durationMs)[0];
+  if (!first) continue;
+  const canvas = createCanvas(270, 480), context = canvas.getContext("2d");
+  let drawn = "";
+  context.fillText = value => { if (context.globalAlpha > .5) drawn += squeeze(value); };
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, first.fromMs / durationMs, { durationMs });
+  assert.ok(drawn.includes(squeeze(first.text)), `${templateId} ${kind}: "${first.text}" is not drawn at ${first.fromMs} of ${durationMs} ms`);
+}
+
 // Spoken times of a card: a caption goes when the card shows its words, never before.
 {
   const config = card("cue.step-checklist", "เตรียมกระเป๋า พับเสื้อ ใส่สายชาร์จ", true);
   const timed = { ...config, props: { ...config.props, revealAtMs: [0, 1500, 4000] } };
-  assert.deepEqual(motionVisibleCopy(timed, 6000).map(line => line.fromMs), [400, 1500, 4000]);
+  assert.deepEqual(motionVisibleCopy(timed, 6000).map(line => line.fromMs), [300, 1500, 4000]);
   const cards = [{ startMs: 0, endMs: 6000, texts: motionVisibleCopy(timed, 6000) }];
   const windows = (captions: { text: string; startMs: number; endMs: number }[]) =>
     previewCaptions(captions, { fps: 30, motionCards: cards, topPercent: 78, look: 2 }).map(({ dur, startMs, endMs }) => dur ? [Math.round(startMs), Math.round(endMs)] : null);
@@ -169,6 +182,43 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   assert.equal(windows([{ text: "ใส่สายชาร์จแบบเร็ว", startMs: 4200, endMs: 6000 }])[0]?.[0], 4200);
 }
 
+// No spoken word without a readable text: a caption comes back when the picture lets go of its words.
+{
+  type Said = { text: string; startMs: number; endMs: number };
+  const drawn = (captions: Said[], surfaces: Partial<Parameters<typeof previewCaptions>[1]>) =>
+    previewCaptions(captions, { fps: 30, topPercent: 78, look: 2, ...surfaces }).map(({ dur, startMs, endMs }) => dur ? [Math.round(startMs), Math.round(endMs)] : null);
+  const onCard = (text: string, fromMs: number, toMs: number) => ({ motionCards: [{ startMs: fromMs, endMs: toMs, texts: [{ text, fromMs, toMs }] }] });
+  const line = "เล่าปัญหาให้เห็นภาพ";
+  for (const [startMs, endMs, cardTo, expected] of [
+    [3000, 4100, 3400, [3400, 4100]], // the presenter comes back over the card
+    [3000, 4100, 3900, null], // gone for a blink
+    [3000, 4100, 3700, [3500, 4100]], // the rest is too short to read, so it starts earlier
+    [3000, 3500, 3200, [3000, 3500]], // most of a short one is said without the card
+    [3000, 3500, 3300, null],
+  ] as const) assert.deepEqual(drawn([{ text: line, startMs, endMs }], onCard(line, 2000, cardTo)), [expected], `card until ${cardTo}, caption ${startMs}-${endMs}`);
+  const title = (headline: string) => ({ headlineHook: { enabled: true, headline, durationMs: 3000, preset: "viral", topPercent: 30 } as unknown as NonNullable<Parameters<typeof previewCaptions>[1]["headlineHook"]> });
+  assert.deepEqual(drawn([{ text: "วันนี้มารีวิว", startMs: 1500, endMs: 2900 }, { text: "ครีมกันแดดตัวนี้", startMs: 2900, endMs: 4400 }], title("ครีมกันแดดตัวนี้ดีจริงไหม")),
+    [[1500, 2900], [2900, 4400]], "a title that is about to leave does not speak for a caption");
+  assert.deepEqual(drawn([{ text: "ครีมกันแดดตัวนี้ดีจริงไหม", startMs: 0, endMs: 2800 }], title("ครีมกันแดดตัวนี้ดีจริงไหม")), [null]);
+  // The next card can carry the same words on.
+  assert.deepEqual(drawn([{ text: line, startMs: 3000, endMs: 5000 }], { motionCards: [2000, 4000].map(fromMs => ({ startMs: fromMs, endMs: fromMs + 2000, texts: [{ text: line, fromMs, toMs: fromMs + 2000 }] })) }), [null]);
+
+  // A corrected caption is not what an old card says.
+  for (const [corrected, printed, stays] of [
+    ["กินก่อนนอน", "ไม่กินก่อนนอน", true], ["ร้อยบาท", "สี่ร้อยบาท", true], ["ฟรี", "ไม่ฟรี", true], ["ร้านเปิดวันจันทร์", "ร้านเปิดวันจันทร์และอังคาร", true],
+    ["เช็กแบต จ่ายเงิน", "เช็กแบต", true], ["20%", "-20%", true], ["safe", "not safe", true], ["ราคา 1500 บาท", "ราคา 1,500 บาท", false], ["ลด 50 เปอร์เซ็นต์", "ลด 50%", false],
+  ] as const) assert.equal(drawn([{ text: "เริ่มเลย", startMs: 0, endMs: 1000 }, { text: corrected, startMs: 1000, endMs: 2600 }, { text: "จบแล้ว", startMs: 2600, endMs: 4000 }], onCard(printed, 900, 4000))[1] !== null, stays, `${corrected} on ${printed}`);
+  // A line cut by speech is still the same line.
+  assert.deepEqual(drawn([{ text: "ไม่", startMs: 1000, endMs: 1700 }, { text: "กินก่อนนอน", startMs: 1700, endMs: 3000 }], onCard("ไม่กินก่อนนอน", 900, 4000)), [null, null]);
+
+  // List numbers stand on every caption of the list or on none.
+  const list = ["งดน้ำหวาน", "งดของทอด", "งดมื้อดึก"].map((text, i) => ({ text, startMs: i * 1500, endMs: (i + 1) * 1500 }));
+  const numbers = (surfaces: Partial<Parameters<typeof previewCaptions>[1]>) => previewCaptions(list, { fps: 30, topPercent: 78, look: 2, pointNumbers: new Map([[0, 1], [1, 2], [2, 3]]), ...surfaces })
+    .map(({ popup }) => popup.pointNumber ?? 0);
+  assert.deepEqual(numbers({}), [1, 2, 3]);
+  assert.deepEqual(numbers(onCard("งดของทอด", 1400, 4500)), [0, 0, 0], "a list never shows only some of its numbers");
+}
+
 // Under a headline a number card holds its words back, so the captions stay until it shows them.
 {
   const words = { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 1500, 4000, 6000] };
@@ -176,7 +226,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   const config: MotionTemplateConfig = { templateId: base.templateId, themeId: base.themeId, brandCi: base.brandCi, props: { copySource: "script", ...words } };
   const from = (options: Parameters<typeof motionVisibleCopy>[2]) => motionVisibleCopy(config, 8000, options).map(line => line.fromMs);
   assert.deepEqual(motionVisibleCopy(config, 8000).map(line => line.text), ["สมมติว่าเรา", "ออมวันละ 20 บาท", "ครบสิบวัน", "ก็มีเงิน 200 บาท"]);
-  assert.ok(from({})[0] === 400 && from({})[1] < 3000);
+  assert.ok(from({})[0] === 300 && from({})[1] < 3000);
   const held = from({ suppressTopHeader: true, titleUntilMs: 3000 });
   assert.deepEqual(held, [4000, 6000], "lines said under the headline stay with the captions");
   const cards = (texts: ReturnType<typeof motionVisibleCopy>) => [{ startMs: 0, endMs: 8000, texts }];

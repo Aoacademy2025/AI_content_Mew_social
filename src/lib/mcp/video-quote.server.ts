@@ -40,6 +40,7 @@ import { mcpBrollJobFields } from "./broll-source";
 import { withVideoJobSqliteRetry } from "./video-job";
 import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { isMotionMascotId, isMotionThemeId, type MotionMascotId, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { keepNumbers } from "@/lib/numbered-points";
 import { analyzeUploadedFootageItems } from "@/lib/story-director-analyzer.server";
 import {
   buildStoryDirectorPlan,
@@ -400,7 +401,7 @@ async function resolveQuoteExecution(
     ? statCardSubtitlePreset(styleResolution.statCardInsert) : undefined;
   const insertDefaults = standaloneInsert
     ? resolveSmartDefaultV2Sub({ brandSubtitleConfig: insertSubtitle }) : null;
-  const baseSubtitleStyle = styleResolution.subtitleInsertPreset
+  const baseSubtitleStyle = (styleResolution.subtitleInsertPreset && keepNumbers(styleResolution.subtitleInsertPreset, clipDefaults?.subtitle))
     ?? insertSubtitle
     ?? (input.templateId && templatePack
       ? stylePackSubtitlePreset(templatePack)

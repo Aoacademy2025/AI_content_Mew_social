@@ -913,8 +913,10 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
       const cards = overlayMotionCards({ bgVideos: shots, durationInFrames: Math.round(endMs * .03) }, { presenter: { avatarMode: mode, avatarIntroSecs: introSecs, avatarTailSecs: tailSecs } });
       for (const { popup, visibleStart, dur } of previewCaptions(captions, { fps: 30, topPercent: 78, motionCards: cards, look: CURRENT_LOOK })) {
         const from = visibleStart / .03, to = (visibleStart + dur) / .03;
+        // A caption stays whole only when its words are said both before and after the card has them.
         if (dur > 0 && cards.some(({ texts }) => texts.some((line) => spokenKey(line.text) === spokenKey(popup.text)
-          && Math.min(line.toMs, to) - Math.max(line.fromMs, from) > 100))) wrong.twice.push(`${popup.text} ${from}-${to} ${at}`);
+          && Math.min(line.toMs, to) - Math.max(line.fromMs, from) > 300
+          && !(line.fromMs - popup.start / .03 > 300 && popup.end / .03 - line.toMs > 300)))) wrong.twice.push(`${popup.text} ${from}-${to} ${at}`);
       }
     }
     const name = `${mode}: "${script.slice(0, 26)}…"`;
@@ -923,7 +925,7 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
     check(`${name} cards say a stretch of the script, once and in order`, !wrong.words.length, wrong.words[0]);
     check(`${name} the last card is complete for its last second`, !wrong.held.length, wrong.held[0]);
     check(`${name} what no card says has room for its caption`, !wrong.caption.length, wrong.caption[0]);
-    check(`${name} no words stand on the card and in the caption at once`, !wrong.twice.length, wrong.twice[0]);
+    check(`${name} no words stand on the card and in the caption for longer than a blink`, !wrong.twice.length, wrong.twice[0]);
   }
   const teaching = plan("expert", SCRIPTS[0], "bookend", 5, undefined, 2).planned!;
   check("an opening-only presenter leaves the summing up to a caption under the finished list",

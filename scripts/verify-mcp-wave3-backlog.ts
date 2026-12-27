@@ -480,6 +480,14 @@ async function main() {
         const back = await savedDraft();
         check(`${name}: discard brings the look back`, back !== null && !("look" in back.subtitleConfig) && !("look" in (back.headlineHook ?? {})), JSON.stringify(back));
       }
+
+      // A caption look by itself says nothing about list numbers: a clip that has them keeps them.
+      await prisma.videoJob.update({ where: { id: jobId }, data: { inputJson: JSON.stringify({ ...jobInput, subtitleDesign: { ...oldCaptions, numberPoints: true }, headlineHook: oldTitle }) } });
+      for (const slug of ["insert-subtitle-hormozi", "insert-headline-viral-hook"]) {
+        await tools.discardEditsTool(user.id, jobId);
+        await shop(slug)();
+        check(`${slug}: list numbers that are on stay on`, (await savedDraft())?.subtitleConfig.numberPoints === true);
+      }
     }
   } finally {
     await prisma.$disconnect();

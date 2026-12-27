@@ -87,7 +87,7 @@ import {
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
 import { CURRENT_LOOK, lookField } from "@/lib/look";
-import { numbersStayOff } from "@/lib/numbered-points";
+import { keepNumbers, numbersStayOff } from "@/lib/numbered-points";
 import { parseVideoJobOutput, type VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-hold";
 import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
@@ -2326,7 +2326,7 @@ export async function applyStyleCommunityItemTool(
       } else if (recipe.insertKind === "subtitle_style") {
         const converted = brandSubtitleStyleToV2SubConfig(recipe.subtitle);
         const canonicalFont = canonicalizeFontFamily(converted.fontFamily) ?? converted.fontFamily;
-        draft.subtitleConfig = numbersStayOff({
+        draft.subtitleConfig = keepNumbers({
           ...converted,
           fontFamily: canonicalFont,
         }, draft.subtitleConfig);

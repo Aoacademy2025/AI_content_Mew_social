@@ -41,7 +41,7 @@ import {
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { CURRENT_LOOK } from "@/lib/look";
-import { numbersStayOff } from "@/lib/numbered-points";
+import { keepNumbers, numbersStayOff } from "@/lib/numbered-points";
 import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
 import { prisma } from "@/lib/prisma";
 import { buildStylePackProjectLookSnapshot, type ProjectLookSnapshot } from "@/lib/project-look.server";
@@ -805,7 +805,7 @@ export async function applyStyleCommunityItemToProject(
         nextDraft.brandSubtitleDefault = { ...captions, cardLen: "sentence" };
       }
     } else if (snapshot.recipe.insertKind === "subtitle_style") {
-      nextDraft.brandSubtitleDefault = numbersStayOff({ ...snapshot.recipe.subtitle }, input.clipCaptions ?? (baseDraft.brandSubtitleDefault as object | undefined));
+      nextDraft.brandSubtitleDefault = keepNumbers({ ...snapshot.recipe.subtitle }, input.clipCaptions ?? (baseDraft.brandSubtitleDefault as object | undefined));
     }
 
     const encodedDraft = encodeEditorProjectDraft(nextDraft);

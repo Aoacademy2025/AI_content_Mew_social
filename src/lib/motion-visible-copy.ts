@@ -61,11 +61,11 @@ const CAPTION_TOP: Partial<Record<MotionTemplateId, number>> = {
 /** The heading's place on a study card that starts under the clip's title. */
 const EMPTY_HEADING_TOP = 18;
 /** Share of the card by which an older layout has drawn its title and each next line. */
-const DRAWN_BY = [.1, .25, .38, .52, .52];
+const DRAWN_BY = [.06, .25, .38, .52, .52];
 const LAST_HOLD_MS = 1_200;
 const LINE_CHARS = 70;
 /** A text needs this long to come in. */
-const ENTER_MS = 400;
+const ENTER_MS = 300;
 /** "ราคาเดิม 990 บาท ลดเหลือ 590 บาท" keeps its amounts on the card. */
 const PRICE_CHANGE = /^ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท\s*(?:ลด)?เหลือ\s*\d[\d,.]*\s*บาท$/u;
 
@@ -175,7 +175,7 @@ export function motionVisibleCopy(
   const stamp = config.templateId === "paper.quote-stamp" && brand.direction === "editorial";
   if (picture && !stamp) {
     const sentence = subtitle?.trim();
-    const from = .14, to = options.overFootage ? .91 : 1;
+    const from = options.overFootage ? .14 : DRAWN_BY[0], to = options.overFootage ? .91 : 1;
     if (!sentence || [title, badgeText, leftText, rightText, ...items].some(text => text && !sentence.includes(text))) {
       return title && !leftText ? [until(title, from, to)] : [];
     }

@@ -149,6 +149,9 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.deepEqual(plan().map((card) => [card.labelText, card.valueText, "look" in card, statCardTop(card)]), [["ครบปีได้", "7,300บาท", false, 18]]);
   assert.deepEqual(plan(2).map((card) => [card.look, statCardTop(card)]), [[2, 50], [2, 50]]);
   assert.equal(overlayCaptionTop(split[2]!.text, 78, 3000, plan()), 78, "its caption stays under it");
+  // The card stays for a rest that is too short to read as a caption, and leaves a long rest to it.
+  const ends = (endMs: number, look?: 2) => planCards([{ text: "ครบปีได้ 7,300 บาท", startMs: 0, endMs }], { enabled: true, totalDurationMs: endMs, look })[0]!.endMs;
+  assert.deepEqual([ends(3000, 2), ends(3700, 2), ends(4400, 2), ends(3700)], [3000, 3700, 3200, 3200]);
   const drawn = (look?: 2) => renderToStaticMarkup(React.createElement(StatCardBadge, { card: { ...plan()[0]!, look } }));
   assert.ok(drawn().includes("display:inline-flex") && drawn().includes("font-size:56px"), "a small card, the amount beside its words");
   assert.ok(drawn(2).includes("flex-direction:column"));
@@ -393,7 +396,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       assert.ok(rows.length > 0, `the words get their time under a long headline at ${t}`);
       for (const row of rows) assert.ok(Number(/,(-?\d+)/u.exec(row.at)![1]) > 276, `${row.text} stays below the headline at ${t} (${row.at})`);
     }
-    assert.equal(motionVisibleCopy({ templateId: card[0], props: { copySource: "script", ...card[1] } } as Parameters<typeof motionVisibleCopy>[0], 3000, { suppressTopHeader: true, titleUntilMs: 3000 })[0]?.fromMs, 400);
+    assert.equal(motionVisibleCopy({ templateId: card[0], props: { copySource: "script", ...card[1] } } as Parameters<typeof motionVisibleCopy>[0], 3000, { suppressTopHeader: true, titleUntilMs: 3000 })[0]?.fromMs, 300);
   }
   // A web preview has no title yet, but its cards wait for the one the editor will write from the script.
   {
@@ -452,7 +455,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     ["hyperframe.kinetic-stat", { title: "เดินวันนี้", badgeText: "8,000 ก้าว", revealAtMs: [0, 1200] }, "เดินวันนี้"],
   ] as [MotionTemplateId, MotionSceneProps, string][]) {
     assert.ok(draw(id, props, 1.2, 6, 3000).some(row => row.text.includes(first)), `${id}: ${first} is under the headline`);
-    assert.equal(motionVisibleCopy({ templateId: id, props: { copySource: "script", ...props } } as Parameters<typeof motionVisibleCopy>[0], 6000, { suppressTopHeader: true, titleUntilMs: 3000 })[0]?.fromMs, 400, `${id}: the captions know`);
+    assert.equal(motionVisibleCopy({ templateId: id, props: { copySource: "script", ...props } } as Parameters<typeof motionVisibleCopy>[0], 6000, { suppressTopHeader: true, titleUntilMs: 3000 })[0]?.fromMs, 300, `${id}: the captions know`);
   }
 
   // Steps are ticked when they are said, and a later card keeps counting.

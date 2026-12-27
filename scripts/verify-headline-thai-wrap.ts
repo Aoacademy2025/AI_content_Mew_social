@@ -97,8 +97,8 @@ function makeHook(
     assert.ok(drawn("ราคาใหม่ เริ่มวันนี้เท่านั้น", 0, 1600), "a word the title leaves out keeps its caption");
     assert.ok(drawn("ราคาใหม่", title.durationMs, title.durationMs + 1600));
     const over = title.durationMs;
-    assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1200), "the short rest of its line does not come back");
-    assert.ok(drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1900), "a long rest does");
+    assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 300), "a rest nobody notices does not come back");
+    assert.ok(drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1200), "words said after the title has gone do");
   }
   assert.ok(headlineHookMotionAt(120, 5000, hook).scale > 1);
   assert.deepEqual(headlineHookMotionAt(240, 5000, hook), headlineHookMotionAt(4700, 5000, hook));

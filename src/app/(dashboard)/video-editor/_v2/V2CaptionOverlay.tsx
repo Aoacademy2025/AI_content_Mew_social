@@ -44,11 +44,11 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   /** When each word is said. Karaoke and highlight follow it here as they do in the file. */
   words?: readonly CaptionTimedWordInput[] | null;
 }) {
-  const shown = useMemo(
-    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos, look: cfg.look }),
-    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos, cfg.look],
-  );
   const pointNumbers = useMemo(() => captionPointNumbers(captions, cfg), [captions, cfg]);
+  const shown = useMemo(
+    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos, look: cfg.look, words, pointNumbers }),
+    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos, cfg.look, words, pointNumbers],
+  );
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
   // usePlaybackMsDisplay ของ v1 แต่ผูกกับ videoRef ตรง ๆ ไม่ใช้ singleton ร่วม)
   const [videoMs, setVideoMs] = useState(0);
@@ -170,7 +170,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),
             scale, cfg.effect, frame, capDurFrames,
             cfg.shadow, cfg.outline, cfg.outlineSize,
-            Boolean(cfg.highlightKeywords), wordTimings, pointNumbers.get(activeIdx), cfg.look,
+            Boolean(cfg.highlightKeywords), wordTimings, popup.pointNumber, cfg.look,
           )}
         </div>
       </div>
