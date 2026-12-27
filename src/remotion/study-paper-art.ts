@@ -484,7 +484,9 @@ export function paintPressClock(ctx: Surface, w: number, h: number, time: Spoken
   }
   const lit = night ? "#fff6d2" : "#4b463e";
   const stone = night ? ramp(0, ground - 160, 0, ground, "#59544b", "#8a8375", "#3a3732") : ramp(0, ground - 160, 0, ground, "#fffbef", "#ddd5c1", "#a39b89");
-  at(144, ground);
+  // A tall cut brings the place nearer.
+  const near = Math.min(1.26, Math.max(1, h / 330));
+  at(144 * near - 6 * (near - 1), ground, 0, near);
   if (place === "library") {
     fill("M-128 0 V-104 H128 V0Z", stone);
     fill("M-142 -103 L0 -165 L142 -103 V-93 H-142Z", night ? "#7f786b" : "#efe8d5");
@@ -522,7 +524,7 @@ export function paintPressClock(ctx: Surface, w: number, h: number, time: Spoken
   pen("M0 " + ground + " H436", ink, 3);
 
   // The clock hangs on its own bracket, sized to be read in a phone thumbnail.
-  const r = Math.min(88, h * .33);
+  const r = h < 267 ? h * .33 : Math.min(108, 88 + (h - 267) * .1);
   at(436 - r - 22, Math.min(h * .43, r + 34));
   pen("M" + (r + 30) + " " + -(r + 12) + " H0 V" + -r, ink, 9);
   ctx.shadowColor = "#000000a6";
@@ -532,8 +534,11 @@ export function paintPressClock(ctx: Surface, w: number, h: number, time: Spoken
   oval(0, 0, r + 6, r + 6, null, "#a9a18f", 3);
   oval(0, 0, r, r, "#fffdf2");
   for (let i = 0; i < 60; i++) { at(0, 0, i * tau / 60); slab(i % 5 ? -.8 : -2.7, -r + 5, i % 5 ? 1.6 : 5.4, i % 5 ? 5 : i % 15 ? 13 : 19, 0, ink); ctx.restore(); }
-  const settle = 1 - (1 - Math.min(1, Math.max(0, seconds / .9))) ** 3;
-  const minutes = time.hour % 12 * 60 + time.minute - 190 * (1 - settle);
+  // The hands creep up to the hour while the story leads to it, and land on it as it is said.
+  const settle = 1 - (1 - Math.min(1, Math.max(0, (seconds + .15) / .8))) ** 3;
+  const wait = now - seconds;
+  const creep = wait > .5 ? Math.min(1, Math.max(0, now / wait)) : settle;
+  const minutes = time.hour % 12 * 60 + time.minute - 12 * (1 - settle) - 33 * (1 - creep);
   at(0, 0, minutes / 720 * tau);
   slab(-5, -r * .54, 10, r * .54 + 12, 5, ink);
   ctx.restore();

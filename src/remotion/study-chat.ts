@@ -75,6 +75,10 @@ function noticeValue(text: string): [string, string] {
   return label && value.length <= 13 && /^[+−-]?[฿$]?[0-9๐-๙]/u.test(value) ? [label, value] : [text, ""];
 }
 
+const TOKENS = new Set<NoticeKind>(["money", "parcel", "rating", "heart"]);
+/** A question, a problem or something still missing is no moment for a cheerful sticker. */
+const DOUBTFUL = /ไม่|ยัง|หาย|พัง|เสีย|แตก|ผิด|ช้า|ร้องเรียน|คืน(?:เงิน|ของ)|[?？]|ไหม|มั้ย|หรือเปล่า|รึ|เมื่อไ|ทำไม|กี่|เท่าไ/u;
+
 const warmMessage = (text: string) => /ขอบคุณ|ขอบใจ|ประทับใจ|ดีใจ|ชอบ|น่ารัก|ถูกใจ|ยินดี|รักเลย|thank/iu.test(text)
   && !/ไม่(?:ค่อย)?(?:ชอบ|ถูกใจ|ประทับใจ)/u.test(text);
 
@@ -275,9 +279,10 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.restore();
   }
 
-  function heroBubble() {
-    at(-3, 0, 1.04, -.115 + .038 * Math.sin(2.6 * time) - .38 * (1 - ease(p / .13)));
-    glow(0, 0, 147, mint + "78");
+  function heroBubble(calm = false) {
+    const beat = calm ? .3 : 1;
+    at(-3, 0, 1.04, -.115 + .038 * beat * Math.sin(2.6 * time) - .38 * (1 - ease(p / .13)));
+    glow(0, 0, 147, mint + (calm ? "40" : "78"));
     const body = "M-70 -15 Q-70 -53 -31 -54 H33 Q70 -54 70 -15 V5 Q70 43 33 43 L-10 43 Q-19 59 -42 65 Q-48 66 -46 59 L-43 42 Q-70 36 -70 7Z";
     at(1, 7);
     shadow(24, 9);
@@ -286,9 +291,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     path(body, gradient(-35, -55, 20, 58, "#cafff9", mint, primary, mix(primary, ink, .45)), "#afffeab5", 1.4);
     path("M-60 -19 Q-58 -46 -29 -46 L11 -46 M60 -4 Q60 31 35 34", null, "#ecfffcc0", 4);
     shadow(4, 4);
-    heart(0, -4, 30 + 3 * Math.cos(4 * time), gradient(0, -29, 0, 29, "#ffffff", white, "#bcf4ed"));
+    heart(0, -4, 30 + 3 * beat * Math.cos(4 * time), gradient(0, -29, 0, 29, "#ffffff", white, "#bcf4ed"));
     ctx.restore();
-    at(61, 18 + 7 * Math.sin(time * 2 + .7), .82 + .21 * pop((p - .04) / .1), .2);
+    at(61, 18 + 7 * beat * Math.sin(time * 2 + .7), .82 + .21 * pop((p - .04) / .1), .2);
     shadow(10, 5);
     dot(0, 0, 27, gradient(-5, -28, 4, 27, "#ffbca9", "#ff5b73", "#d21749"), "#ffbdb98a");
     shadow();
@@ -376,6 +381,74 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     }
   }
 
+  /** The thing itself, about 44 units wide. Kinds without a thing of their own draw nothing. */
+  function token(kind: NoticeKind) {
+    if (kind === "money") {
+      dot(0, 0, 21, gradient(-10, -20, 10, 20, "#fffdf0", "#ffe98d", "#f2b52b"), "#fff6cf", 1.6);
+      dot(0, 0, 15.5, null, "#b97a10", 1.6);
+      font(23, 700);
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#8a5606";
+      ctx.fillText("฿", 0, 8);
+    } else if (kind === "parcel") {
+      path("M0 -21 L22 -11 L0 0 L-22 -11Z", "#fff0d6");
+      path("M-22 -11 L0 0 V24 L-22 13Z", "#f7cf97");
+      path("M22 -11 L0 0 V24 L22 13Z", "#dda260");
+      path("M-13 -15 L9 -5 V5 L15 2 V-8 L-7 -18Z", "#ffffffcf");
+      path("M-22 -11 L0 0 L22 -11 M0 0 V24", null, "#7a4312", 1.8);
+    } else if (kind === "rating") {
+      starShape(22);
+      paint(gradient(-8, -18, 8, 20, "#fffad4", "#ffdc48", "#ff9f06"), "#ffe283", 1.6);
+    } else if (kind === "heart") {
+      heart(0, 1, 21, gradient(0, -20, 0, 20, "#ffb3ae", "#ff4f6e", "#df1f49"));
+    }
+  }
+
+  /** What a message is about, cut out as the sticker people send right after it. */
+  function sticker(kind: NoticeKind, size: number) {
+    ctx.save();
+    ctx.scale(size / 120, size / 120);
+    const face = (y: number, gap: number) => {
+      for (const sign of [-1, 1]) {
+        dot(sign * gap, y, 4.2, ink);
+        dot(sign * gap - 1.2, y - 1.5, 1.4, white);
+        dot(sign * (gap + 9), y + 8, 4.6, "#ff8f8a");
+      }
+      path("M-6 " + (y + 5) + " Q0 " + (y + 14) + " 6 " + (y + 5) + "Z", "#b8383f", ink, 2);
+    };
+    const parcel = "M-38 -26 H38 Q42 -26 42 -22 V34 Q42 40 36 40 H-36 Q-42 40 -42 34 V-22 Q-42 -26 -38 -26Z";
+    const wide = "M-42 -14 L-52 -38 Q-53 -42 -49 -42 H49 Q53 -42 52 -38 L42 -14Z";
+    const outline = () => {
+      if (kind === "parcel") { path(parcel, white, white, 13); path(wide, white, white, 13); return; }
+      if (kind === "heart") { at(0, 0, 1.24); heart(0, 0, 42, white); ctx.restore(); return; }
+      if (kind === "rating") { starShape(48); paint(white, white, 17); } else dot(0, 0, 50, white);
+    };
+    shadow(16, 9);
+    outline();
+    shadow();
+    outline();
+    if (kind === "parcel") {
+      path(parcel, gradient(0, -26, 0, 40, "#f3bf80", "#e2a05a"));
+      path("M-10 -26 H10 V-8 L5 -12 L0 -8 L-5 -12 L-10 -8Z", "#fff1d8");
+      path(wide, gradient(0, -42, 0, -14, "#ffdcae", "#f2bd7e"), "#a5662b", 2);
+      path("M-12 -42 H12 L10 -14 H-10Z", "#fff1d8");
+      path(parcel, null, "#a5662b", 2);
+      face(8, 15);
+    } else if (kind === "money") {
+      dot(0, 0, 43, gradient(-20, -40, 20, 40, "#fffdf0", "#ffe98d", "#f2b52b"), "#c98a17", 2);
+      dot(0, 0, 35, null, "#d19a2c", 2.4);
+      face(-3, 14);
+    } else if (kind === "rating") {
+      starShape(46);
+      paint(gradient(-16, -40, 16, 40, "#fffad4", "#ffdc48", "#ff9f06"), "#e08d10", 2);
+      face(0, 11);
+    } else if (kind === "heart") {
+      heart(0, 0, 42, gradient(0, -36, 0, 36, "#ffb3ae", "#ff4f6e", "#df1f49"));
+      face(-6, 14);
+    }
+    ctx.restore();
+  }
+
   /** One tile per meaning, drawn large enough to read at phone size. */
   function noticeIcon(kind: NoticeKind) {
     const tile: Record<NoticeKind, string> = {
@@ -390,18 +463,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.scale(1.28, 1.28);
     if (kind === "money") {
       dot(3, 4, 21, mix(color, ink, .55));
-      dot(0, 0, 21, gradient(-10, -20, 10, 20, "#fffdf0", "#ffe98d", "#f2b52b"), "#fff6cf", 1.6);
-      dot(0, 0, 15.5, null, "#b97a10", 1.6);
-      font(23, 700);
-      ctx.textAlign = "center";
-      ctx.fillStyle = "#8a5606";
-      ctx.fillText("฿", 0, 8);
+      token(kind);
     } else if (kind === "parcel") {
-      path("M0 -21 L22 -11 L0 0 L-22 -11Z", "#fff0d6");
-      path("M-22 -11 L0 0 V24 L-22 13Z", "#f7cf97");
-      path("M22 -11 L0 0 V24 L22 13Z", "#dda260");
-      path("M-13 -15 L9 -5 V5 L15 2 V-8 L-7 -18Z", "#ffffffcf");
-      path("M-22 -11 L0 0 L22 -11 M0 0 V24", null, "#7a4312", 1.8);
+      token(kind);
     } else if (kind === "rating") {
       ctx.translate(0, 2);
       starShape(23);
@@ -439,7 +503,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       at(x + i * 63, y);
       starShape(27);
       paint("#ffffff1f", "#ffffff4d", 1.6);
-      const scale = pop((elapsed - .16 - i * .11) / .3);
+      const scale = pop((elapsed - .04 - i * .045) / .18);
       const part = clamp(value - i);
       if (scale > 0 && part > 0) {
         ctx.scale(scale, scale);
@@ -497,7 +561,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const head = heading ? fitText(heading, 452, 54, 34, 2, 700) : null;
     const headH = head ? head.height + 26 : 0;
 
-    const mark = suppress ? 0 : notice ? 140 : 196;
+    const mark = suppress ? 0 : notice ? 140 : 164;
     const old = notice ? .9 : 1;
     const layout = (wide: number) => list.map(row => {
       let stars = notice ? chatStars(row.text) : 0;
@@ -525,13 +589,29 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const k = scaleOf(full);
     const side = 170 / k;
     const seen = (start: number, length = .34) => ease((now - start) / length);
+    const markNow = Math.min(mark, Math.max(0, area / k - full));
+    // The first card has the screen to itself until the second one: it opens large
+    // and takes its place in the stack as the next arrives.
+    const opener = cards[0];
+    const wait = (cards[1]?.at ?? Infinity) - (opener?.at ?? 0);
+    const alone = clock.spoken && wait > .9 ? 1 - ease((now - (opener?.at ?? 0) - wait + .26) / .42) : 0;
+    const z = 1 / k;
+    const big = opener && notice ? Math.min(area * z - markNow - headH,
+      z * (opener.value ? 408 : opener.stars ? 334 : 218) + (opener.value || opener.stars ? 0 : opener.copy.height * 1.2)) : 0;
+    const swell = opener && !notice ? Math.max(1, Math.min(1.16, 404 * z / opener.width)) : 1;
+    const extra = opener ? alone * Math.max(0, notice ? big - opener.height : opener.height * (swell - 1)) : 0;
+    const topic = opener && !notice && clock.spoken && wait > .9 && !DOUBTFUL.test(opener.text) ? chatNoticeKind(opener.text) : "bell";
+    const hasSticker = topic === "parcel" || topic === "money" || topic === "rating" || topic === "heart";
+    const spare = area * z - full - markNow - 14;
+    const stickerRest = spare >= 96 ? Math.min(128, spare) : 0;
+    const stickerNow = hasSticker ? stickerRest + (Math.min(236 * z, Math.max(stickerRest, area * z - markNow - headH - opener.height * swell - 120)) - stickerRest) * alone : 0;
+    const stickerRow = stickerNow ? seen(opener.at + .16, .4) * (stickerNow + 14) : 0;
     const heights = cards.map((card, i) => {
       const newer = i + 1 < cards.length ? seen(cards[i + 1].at) : 0;
-      return { scale: 1 - (1 - old) * newer, shown: seen(card.at) };
+      return { scale: 1 - (1 - old) * newer, shown: seen(card.at), height: card.height + (i ? 0 : extra) };
     });
-    const grown = headH + cards.reduce((sum, card, i) =>
-      sum + heights[i].shown * (card.height * heights[i].scale + (i ? gap : 0)), 0);
-    const markNow = Math.min(mark, Math.max(0, area / k - full));
+    const grown = headH + stickerRow + cards.reduce((sum, _, i) =>
+      sum + heights[i].shown * (heights[i].height * heights[i].scale + (i ? gap : 0)), 0);
     const stack = (grown + markNow) * k;
     // Resting place: the finished picture is centred; a young stack starts lower and rises.
     let y = ceiling + Math.max(0, area - stack) * (notice ? .5 : .42) - Math.max(0, stack - area);
@@ -541,9 +621,10 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.scale(k, k);
     ctx.translate(-270, 0);
     y /= k;
+    if (notice && clock.spoken) drops();
     if (markNow > 60) {
-      at(270, y + markNow * .47 + 4 * Math.sin(now * 2.4), markNow / (notice ? 160 : 156));
-      if (notice) bell(cards.map(card => now - card.at)); else heroBubble();
+      at(270, y + markNow * (notice ? .47 : .42) + (notice ? 4 : 2) * Math.sin(now * 2.4), markNow / (notice ? 160 : 176));
+      if (notice) bell(cards.map(card => now - card.at)); else heroBubble(true);
       ctx.restore();
     }
     y += markNow;
@@ -560,12 +641,12 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     for (const [i, card] of cards.entries()) {
       const { scale, shown } = heights[i];
       const elapsed = now - card.at;
-      const h = card.height * scale;
+      const h = heights[i].height * scale;
       if (!notice && elapsed < 0) {
-        const wait = card.at - (i ? cards[i - 1].at + .45 : 0);
-        const typing = Math.min(1.1, wait);
+        const wait = card.at - (i ? cards[i - 1].at + .3 : 0);
+        const typing = Math.min(1.2, wait);
         if (typing > .2 && elapsed > -typing) {
-          at(270 + (card.right ? side : -side), y + (i ? gap : 0) + 32, ease((elapsed + typing) / .2));
+          at(270 + (card.right ? side : -side), y + (i ? gap : 0) + 32, 1.12 * ease((elapsed + typing) / .2));
           box(card.right ? -112 : 0, -30, 112, 60, [30, 30, card.right ? 8 : 30, card.right ? 30 : 8], card.right ? mix(mint, base, .62) : "#33475a", "#ffffff30", 1.2);
           for (let d = 0; d < 3; d++) dot((card.right ? -112 : 0) + 30 + d * 26, -6 * Math.max(0, Math.sin(now * 9 - d * .9)), 6.5, d === 1 ? mint : white);
           ctx.restore();
@@ -577,9 +658,16 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       ctx.save();
       ctx.globalAlpha *= ease(elapsed / .2);
       if (notice) noticeCard(card, y + h / 2, scale, enter, elapsed, i === cards.length - 1 || now < cards[i + 1].at);
-      else message(card, y + h / 2, enter, elapsed, i === cards.length - 1);
+      else message(card, y + h / 2, enter, elapsed, i === cards.length - 1, i ? 1 : 1 + (swell - 1) * alone);
       ctx.restore();
       y += h * shown;
+      if (!i && stickerRow) {
+        const land = pop((elapsed - .24) / .36);
+        at(270 - side + stickerNow * .56, y + 14 + stickerNow * .5, Math.max(0, land), -.05 + .05 * Math.sin(now * 2.1) * alone - .3 * (1 - land));
+        sticker(topic, stickerNow * .94);
+        ctx.restore();
+        y += stickerRow;
+      }
     }
     // A kind last message ends the chat warmly. The hearts rise in the free space
     // below it and fade before they reach the words.
@@ -601,12 +689,40 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.restore();
 
     type Card = (typeof cards)[number];
+    /** What a notice is about falls in behind the cards and heaps up at the foot of the frame. */
+    function drops() {
+      let placed = 0;
+      // A few pieces gather in the middle, a full drop covers the whole floor.
+      const floorSlots = wait > .9 && TOKENS.has(opener.kind) ? [0, 3, 6, 2, 5, 1, 4] : [3, 2, 4, 1, 5, 0, 6];
+      for (const [i, card] of cards.entries()) {
+        const count = !TOKENS.has(card.kind) ? 0 : i || !(wait > .9) ? 3 : 13;
+        if (placed + count > 19) break;
+        for (let j = 0; j < count; j++, placed++) {
+          const t = now - card.at - .1 - j * .055;
+          if (t <= 0) continue;
+          const row = placed < 7 ? 0 : placed < 13 ? 1 : 2;
+          const slot = row === 0 ? floorSlots[placed] : row === 1 ? (placed - 7) * 5 % 6 : [1, 4, 0, 3, 5, 2][(placed - 13) % 6];
+          const rest = 934 - row * 46 + (placed * 5 % 4) * 3;
+          const fall = clamp(t / .52), after = Math.max(0, t - .52);
+          const hop = Math.abs(Math.sin(after * 11)) * 26 * Math.exp(-6 * after);
+          at(270 + ((slot - (row === 0 ? 3 : 2.5)) * 82 + (placed * 7 % 5 - 2) * 5) / k,
+            (-70 + (rest + 70) * fall * fall - hop) / k, 1.42 / k, (placed * 5 % 7 - 3) * .13 + 3 * (1 - fall) * (j % 2 ? 1 : -1));
+          shadow(9, 5);
+          token(card.kind);
+          shadow();
+          ctx.restore();
+        }
+      }
+    }
     function noticeCard(card: Card, cy: number, scale: number, enter: number, elapsed: number, newest: boolean) {
       at(270, cy + 74 * (1 - enter), scale * (.88 + .12 * enter), .03 * (1 - enter));
-      const { width: w, height: h, copy } = card;
+      const { width: w, copy } = card;
+      const open = card === opener ? alone : 0;
+      const h = card.height + (open ? extra : 0);
+      const to = (row: number, large: number) => row + (large - row) * open;
       const tint = card.kind === "money" ? mint : card.kind === "rating" ? "#ffd45c" : card.kind === "parcel" ? "#f4bd7d" : mix(accent, white, .35);
       const lit = newest ? 1 : 1 - ease((now - cards[cards.indexOf(card) + 1].at) / .4);
-      if (lit > 0) { ctx.save(); ctx.globalAlpha *= .55 * lit; glow(-150, 0, 215, tint + "70"); ctx.restore(); }
+      if (lit > 0) { ctx.save(); ctx.globalAlpha *= .55 * lit; glow(to(-150, 0), to(0, -h * .2), to(215, 300), tint + "70"); ctx.restore(); }
       shadow(22, 13);
       box(-w / 2, -h / 2, w, h, 38, gradient(-215, -h / 2, 204, h / 2, mix(blue, "#7687ad", .74), mix(base, "#4a5f8c", .7),
         mix(base, "#41567e", .62), mix(blue, "#42558c", .76)), gradient(0, -h / 2, 0, h / 2, "#f0f8ffcc", "#a3d5ff5c", "#859aff50"), 1.5);
@@ -620,8 +736,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
         ctx.restore();
       }
       const ix = -w / 2 + 70;
-      at(ix, 0, .7 + .3 * pop((elapsed - .06) / .34), .05 * Math.sin(elapsed * 16) * Math.exp(-3.4 * elapsed));
-      ctx.scale(1.08, 1.08);
+      at(ix * (1 - open * open), to(0, -h / 2 + 104 * z), .7 + .3 * pop((elapsed - .06) / .34), .05 * Math.sin(elapsed * 16) * Math.exp(-3.4 * elapsed));
+      const tile = 1.08 + ((1.68 + .03 * Math.sin(now * 3)) * z - 1.08) * open * open;
+      ctx.scale(tile, tile);
       noticeIcon(card.kind);
       ctx.restore();
       const x = -w / 2 + 138;
@@ -629,23 +746,32 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       font(copy.size, copy.weight);
       ctx.fillStyle = card.value ? "#dbeaff" : white;
       const first = card.value ? -h / 2 + 68 : card.stars ? -h / 2 + 78 : -copy.height / 2 + copy.size * 1.02;
-      for (const [j, line] of copy.lines.entries()) ctx.fillText(line, x, first + j * copy.size * 1.34);
+      // Alone, the words stand centred under the picture. On the way to the row they slide and shrink.
+      const grow = to(1, Math.min(1.24 * z, (w - 56) / Math.max(...copy.lines.map(measure))));
+      for (const [j, line] of copy.lines.entries()) {
+        at(to(x, -measure(line) * grow / 2), to(first + j * copy.size * 1.34, -h / 2 + 196 * z + (j + .82) * copy.size * grow * 1.3), grow);
+        ctx.fillText(line, 0, 0);
+        ctx.restore();
+      }
       if (card.value) {
         let size = 84;
         font(size, 700);
         while (size > 44 && measure(card.value) > 308) font(--size, 700);
+        size = to(size, Math.min(132 * z, size * (w - 44) / measure(card.value)));
+        font(size, 700);
+        const foot = h / 2 - to(40, 44 * z);
         shadow(22, 0, tint + "66");
-        ctx.fillStyle = gradient(0, 0, 0, h / 2 - 12, white, mix(tint, white, .36), tint);
-        ctx.fillText(card.value, x - 2, h / 2 - 40, 322);
+        ctx.fillStyle = gradient(0, foot - size * .8, 0, foot + size * .24, white, mix(tint, white, .36), tint);
+        ctx.fillText(card.value, to(x - 2, -measure(card.value) / 2), foot);
         shadow();
       }
-      if (card.stars) givenStars(card.stars, elapsed, x + 27, h / 2 - 62);
+      if (card.stars) givenStars(card.stars, elapsed, to(x + 27, -126), h / 2 - 62);
       ctx.restore();
     }
 
-    function message(card: Card, cy: number, enter: number, elapsed: number, last: boolean) {
+    function message(card: Card, cy: number, enter: number, elapsed: number, last: boolean, grow: number) {
       const { width: w, height: h, right, copy } = card;
-      at(270 + (right ? side : -side), cy + 30 * (1 - enter), .82 + .18 * enter, (right ? -.04 : .04) * (1 - enter));
+      at(270 + (right ? side : -side), cy + 30 * (1 - enter), (.82 + .18 * enter) * grow, (right ? -.04 : .04) * (1 - enter));
       const left = right ? -w : 0;
       avatar(right, h / 2 - 34, enter);
       shadow(17, 10);

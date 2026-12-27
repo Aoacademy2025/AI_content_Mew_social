@@ -738,28 +738,39 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     const squeeze = Math.min(1, (floor - y - kickerH - rest.length * rowH - 170) / headH);
     const zone = y + kickerH;
     const headEnd = zone + headH * squeeze + 12;
-    // The lead-in is out of the headline's place before the headline is set there.
+    // The lead-in flies up as the headline is said and uncovers it on the way.
     const clears = leads ? Math.max(first.at + .5, heads[0].at) : 0;
+    const move = leads ? reveal(clears - .36, .36) : 1;
+    const opening = y + 196;
+    let wiped = 0;
 
     if (leads) {
       // One label, first as the opening headline and then as the kicker.
-      const move = reveal(clears - .4, .4);
       setFont(74, 800);
       const open = 74 * Math.min(1, 392 / width(first.text));
       const size = open + (Math.min(open, 34) - open) * move;
       const span = width(first.text) * size / 74 + 34 - 12 * move;
       const slam = reveal(first.at - .3, .3);
       const cx = 270 + (52 + span / 2 - 270) * move;
-      const cy = (zone + headEnd) / 2 - 24 + (y + 27 - (zone + headEnd) / 2 + 24) * move;
+      const cy = y + 98 - 71 * move;
       at(cx, cy, -.02 * (1 - move), 1 + .1 * (1 - slam), .3 + .7 * slam);
       const bandH = size * (1.62 - .12 * move);
+      wiped = cy + bandH / 2 + 5;
       tear(-span / 2, -bandH / 2, span, bandH, primary, 5, .5);
       label(first.text, 0, size * .01, span - 18, size, 800, "#fffaf0");
       ctx.restore();
     }
     y = zone;
-    for (const block of blocks) {
-      const k = leads || block.at > .2 ? reveal(Math.max(block.at, clears - .06), .34) : 1;
+    // The picture fills the page below the words set so far and gives way to the next ones.
+    let pictureTop = opening;
+    ctx.save();
+    if (move < 1) {
+      ctx.beginPath();
+      ctx.rect(0, wiped, 540, 960);
+      ctx.clip();
+    }
+    for (const [index, block] of blocks.entries()) {
+      const k = leads && !index ? reveal(clears - .24, .34) : leads || block.at > .2 ? reveal(Math.max(block.at - .06, clears), .3) : 1;
       for (const parts of block.lines) {
         const h = lineHeight(parts) * squeeze;
         const gap = gapOf(parts) * squeeze;
@@ -799,7 +810,10 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
         setFont(70, 800);
         pencil(120, y + 1, 300, clamp((now - .5) / .5));
       }
+      const room = index || leads ? reveal(index ? Math.max(block.at - .06, clears) : clears - .38, index ? .36 : .45) : 1;
+      pictureTop += (y + 16 - pictureTop) * room;
     }
+    ctx.restore();
 
     // The clock belongs to a story about a time, not to one that mentions it in passing.
     const time = heads.map(item => ({ time: spokenClock(item.text), at: item.at })).find(item => item.time);
@@ -819,13 +833,15 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     // Without spoken times a caption may still run over the lower part, so the
     // reading matter goes above the picture there.
     const listTop = clock.spoken ? floor - listH : headEnd + 6;
-    const picture = clock.spoken ? [headEnd + 4, listTop - headEnd - 18] : [listTop + listH + 12, floor - listTop - listH - 14];
+    const listed = rest.length && clock.spoken ? reveal(rest[0].at - .3, .45) : 1;
+    const pictureEnd = rest.length ? floor - 12 + (listTop - 14 - floor + 12) * listed : listTop - 14;
+    const picture = clock.spoken ? [pictureTop, pictureEnd - pictureTop] : [listTop + listH + 12, floor - listTop - listH - 14];
     if (picture[1] > 60) drawPicture(picture[0], picture[1]);
-    if (rest.length) line(53, listTop, 487, listTop, ink, 2);
+    if (rest.length && listed > .9) line(53, listTop, 487, listTop, ink, 2);
     rest.forEach((item, i) => {
       const k = reveal(item.at, .34);
       const cy = listTop + (i + .5) * rowH;
-      if (i) line(54, listTop + i * rowH, 486, listTop + i * rowH, "#44332380");
+      if (i && listed > .9) line(54, listTop + i * rowH, 486, listTop + i * rowH, "#44332380");
       if (!k) return;
       at(14 * (1 - k), cy, 0, 1, k);
       setFont(36, 700);
@@ -896,39 +912,13 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const x = count === 1 ? 270 : 270 + dir * (246 - 109 * zoom - 6);
       return { ...clue, dir, x, y: start + (i + .5) * unit - (count === 1 ? unit * .13 : 0) - 82 * zoom + 3 };
     });
-    pins.forEach((clue, i) => {
-      const { dir, x, y, text } = clue;
-      const k = reveal(clue.at, .4);
-      if (k < 1) {
-        // Photo corners wait on the page for a clue still to come.
-        at(x, y + 84 * zoom, dir * .052, zoom, .5 * (1 - k));
-        for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-          ctx.beginPath();
-          ctx.moveTo(sx * 96, sy * 60);
-          ctx.lineTo(sx * 96, sy * 86);
-          ctx.lineTo(sx * 70, sy * 86);
-          ctx.closePath();
-          ctx.fillStyle = "#6b4a24";
-          ctx.fill();
-        }
-        ctx.setLineDash([9, 8]);
-        ctx.strokeStyle = "#6b4a24";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(-91, -81, 182, 162);
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-      if (!k) return;
-      const noteW = count === 1 ? 400 : 490 - 220 * zoom - 6;
-      const noteH = count === 1 ? unit * .24 : Math.min(168, unit * .64);
-      const note = reveal(clue.at + .12, .34);
-      if (note) {
-        at(count === 1 ? 270 : (dir < 0 ? 506 - noteW / 2 - 8 : 36 + noteW / 2 + 8) - dir * 16 * (1 - note), count === 1 ? floor - noteH * .6 : y + 84 * zoom, -dir * .026, 1, note);
-        clueNote(text, noteW, noteH, clue.at);
-        ctx.restore();
-      }
-      at(x + dir * 30 * (1 - k), y - 44 * (1 - k), dir * (.052 + .09 * (1 - k)), zoom * (1 + .16 * (1 - k)), k);
-      shadow(9, 6);
+    // Until the first clue is said its print lies large under the glass, the rest of the
+    // roll behind it. Then every print goes to its place, and develops when it is named.
+    const wait = pins[0]?.at ?? 0;
+    const opens = wait > .7;
+    const dealt = opens ? reveal(wait - .32, .46) : 1;
+    const face = (i: number, developed: number) => {
+      const clue = pins[i];
       box(-101, -8, 202, 183, "#fffef9");
       shadow();
       ctx.save();
@@ -936,22 +926,92 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       ctx.beginPath();
       ctx.rect(0, 0, 182, 132);
       ctx.clip();
-      const push = 1.1 - .1 * reveal(clue.at, 1.4);
+      ctx.save();
+      const push = 1.1 - .1 * reveal(opens && !i ? 0 : clue.at, 1.4);
       ctx.translate(91, 66);
       ctx.scale(push, push);
       ctx.translate(-91, -66);
-      paintClue(ctx, clueKind(text), i, primaryColor, font, scale);
+      if (developed > 0) paintClue(ctx, clueKind(clue.text), i, primaryColor, font, scale);
+      ctx.restore();
+      if (developed < 1) {
+        ctx.globalAlpha *= 1 - developed;
+        box(0, 0, 182, 132, wash(150, 132, "#6a6051", "#40392f", "#2b2620"));
+        const sheen = -70 + 40 * Math.sin(now * 1.3 + i * 2);
+        ctx.beginPath();
+        ctx.moveTo(sheen + 60, 0); ctx.lineTo(sheen + 112, 0); ctx.lineTo(sheen + 60, 132); ctx.lineTo(sheen + 8, 132);
+        ctx.fillStyle = "#fff3d61f";
+        ctx.fill();
+      }
       ctx.restore();
       line(-65, 151, 65, 151, ink, 1.4);
       line(-42, 160, 42, 160, ink, 1.4);
+    };
+    for (let i = pins.length - 1; i >= 0; i--) {
+      const { dir, x, y, text, at: said } = pins[i];
+      const noteW = count === 1 ? 400 : 490 - 220 * zoom - 6;
+      const noteH = count === 1 ? unit * .24 : Math.min(168, unit * .64);
+      const note = reveal(said + .04, .3);
+      if (note) {
+        at(count === 1 ? 270 : (dir < 0 ? 506 - noteW / 2 - 8 : 36 + noteW / 2 + 8) - dir * 16 * (1 - note), count === 1 ? floor - noteH * .6 : y + 84 * zoom, -dir * .026, 1, note);
+        clueNote(text, noteW, noteH, said);
+        ctx.restore();
+      }
+      const big = count === 1 ? zoom : i ? 1.8 : 2.06;
+      const size = big + (zoom - big) * dealt;
+      const px = count === 1 ? x : 270 + (i ? (i % 2 ? 16 : -14) : 0) + (x - 270 - (i ? (i % 2 ? 16 : -14) : 0)) * dealt;
+      const home = count === 1 ? y + 84 * zoom : start + (floor - start) * .5 + (i ? 6 : 0);
+      const py = home + (y + 84 * zoom - home) * dealt;
+      const tilt = dir * .052 + (count === 1 ? 0 : (i ? (i % 2 ? .13 : -.17) : .02) * (1 - dealt));
+      const ready = i || !opens ? .3 * clamp((now - said + 1.1) / .8) + .7 * clamp((now - said + .3) / .36) : 1;
+      const beat = Math.sin(Math.PI * clamp((now - said + .12) / .36));
+      at(px, py, tilt, size * (1 + .09 * beat));
+      ctx.translate(0, -84);
+      shadow(9, 6);
+      face(i, ready);
+      if (!i && opens) {
+        const leave = reveal(wait - .32, .34);
+        if (leave < 1) {
+          const sweep = clamp(now / wait), path = sweep * sweep * (3 - 2 * sweep);
+          const lx = -46 + 92 * path + 90 * leave, ly = 62 + 13 * Math.sin(now * 2.6) + 60 * leave;
+          ctx.globalAlpha *= 1 - leave;
+          // The handle, then what the glass enlarges, then its rim.
+          ctx.save();
+          ctx.translate(lx, ly);
+          ctx.rotate(.72);
+          shadow(9, 7);
+          box(38, -6, 17, 12, "#8f8778");
+          ctx.beginPath();
+          ctx.roundRect(52, -9, 64, 18, 8);
+          ctx.fillStyle = primary;
+          ctx.fill();
+          shadow();
+          ctx.restore();
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(lx, ly, 38, 0, tau);
+          ctx.clip();
+          ctx.translate(lx, ly);
+          ctx.scale(1.55, 1.55);
+          ctx.translate(-lx, -ly);
+          face(0, 1);
+          ctx.restore();
+          dot(lx, ly, 38, gradient(ctx.createRadialGradient(lx - 12, ly - 14, 4, lx, ly, 38), ["#ffffff3d", "#ffffff0a", "#ffffff26"]));
+          ctx.beginPath();
+          ctx.arc(lx, ly, 39, 0, tau);
+          stroke(ink, 7);
+          ctx.beginPath();
+          ctx.arc(lx, ly, 39.5, -2.7, -1.3);
+          stroke("#fff8e4b0", 2);
+        }
+      }
       tape(dir * 66, 3, dir * .35, 72);
       ctx.restore();
-    });
+    }
     for (let i = 1; i < pins.length; i++) {
       const a = pins[i - 1], b = pins[i];
-      thread(a.x, a.y + 4, b.x, b.y + 4, reveal(b.at + .1, .5));
+      thread(a.x, a.y + 4, b.x, b.y + 4, reveal(b.at - .04, .46));
     }
-    for (const pinned of pins) pin(pinned.x, pinned.y + 4, reveal(pinned.at + .16, .22));
+    for (const pinned of pins) pin(pinned.x, pinned.y + 4, reveal(pinned.at + .06, .22));
     ctx.restore();
   }
   function clueNote(text: string, w: number, h: number, start: number) {
@@ -972,7 +1032,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const total = spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1);
       let x = -total / 2;
       const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === lines.length - 1;
-      if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - start - .32) / .36));
+      if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - start - .22) / .32));
       parts.forEach((part, j) => {
         label(part.text, x, y + height / 2, spans[j] + 3, part.size * k, 800, ink, true);
         x += spans[j] + gap;

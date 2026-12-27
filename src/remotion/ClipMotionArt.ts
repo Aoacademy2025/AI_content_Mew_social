@@ -311,7 +311,7 @@ export function paintClipMotionArt(
     for (let x = 15; x < 540; x += 25) for (let y = 12; y < 712; y += 25) dot(x, y, 1, ink + "16");
     const long = full.length > 32;
     const focus = paintPaintMix(ctx, full, before, after, p, durationMs ? durationMs / 1000 : 3.5, {paper, ink, primary, accent},
-      {x: 318, y: top, scale: .95, sum: coveredByCaptions ? top + 254 : long ? null : top + 210});
+      {x: 318, y: top, scale: .95, sum: coveredByCaptions ? top + 254 : long ? null : top + 210, roof: suppressTopHeader});
     const guide = {x: 78, y: top + 104};
     ctx.translate(guide.x, guide.y);
     ctx.scale(.84, .84);

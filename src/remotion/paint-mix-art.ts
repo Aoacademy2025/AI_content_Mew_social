@@ -9,7 +9,8 @@ const ease = (v: number) => { const t = sat(v); return t * t * (3 - 2 * t); };
 const pop = (v: number) => { const t = sat(v); return t ? 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2 : 0; };
 
 type Look = { paper: string; ink: string; primary: string; accent: string };
-type Stage = { x: number; y: number; scale: number; sum: number | null };
+/** `roof`: a title stands right above the board, so the brush leans over instead of reaching into it. */
+type Stage = { x: number; y: number; scale: number; sum: number | null; roof?: boolean };
 
 /** What the picture shows: the paints that are named, or two of the clip's own when none is. */
 function plan(text: string, before: readonly string[], after: readonly string[], look: Look) {
@@ -162,15 +163,18 @@ export function paintPaintMix(
     if (now > t && !mixed) load = parts[i].hex;
   });
   oval(ink + "2E", x + 6, y + 6, 16 + lift * .2, 7);
+  if (stage.roof) lift *= .6;
+  const handle = stage.roof ? 168 : 196;
+  const lean = stage.roof ? max(.6, Math.acos(sat((198 + y - lift) / (handle + 10)))) : .6;
   ctx.save();
-  ctx.translate(x, y - lift); ctx.rotate(.6 + .05 * sin(angle) * reach);
+  ctx.translate(x, y - lift); ctx.rotate(lean + .05 * sin(angle) * reach);
   const bar = (color: string, y0: number, y1: number, w0: number, w1: number) => {
     ctx.beginPath(); ctx.moveTo(-w0, y0); ctx.lineTo(w0, y0); ctx.lineTo(w1, y1); ctx.lineTo(-w1, y1); ctx.closePath();
     ctx.fillStyle = color; ctx.fill(); stroke(ink, 4.5);
   };
-  bar(look.primary, -62, -196, 9, 5);
-  ctx.beginPath(); ctx.moveTo(-3, -72); ctx.lineTo(-2, -186); stroke("#FFFFFF80", 3.5);
-  oval(ink, 0, -198, 7, 8);
+  bar(look.primary, -62, -handle, 9, 5);
+  ctx.beginPath(); ctx.moveTo(-3, -72); ctx.lineTo(-2, 10 - handle); stroke("#FFFFFF80", 3.5);
+  oval(ink, 0, -handle - 2, 7, 8);
   bar("#DCE1EA", -34, -64, 11, 9.5);
   ctx.beginPath(); ctx.moveTo(-10, -44); ctx.lineTo(10, -44); ctx.moveTo(-10, -53); ctx.lineTo(10, -53); stroke(ink, 2.5);
   const hair = () => { ctx.beginPath(); ctx.moveTo(-11, -34); ctx.bezierCurveTo(-19, -14, -9, -4, 0, 6); ctx.bezierCurveTo(9, -4, 19, -14, 11, -34); ctx.closePath(); };
@@ -185,18 +189,25 @@ export function paintPaintMix(
     const slot = !!result || open, count = parts.length + (slot ? 1 : 0), gap = min(108, 420 / count);
     const left = 270 - gap * (count - 1) / 2, size = min(30, gap * .3);
     const arrive = parts.map((_, i) => i < held ? 1 : pop((now - takes[i] - .1) / .34));
+    // Every place in the sum waits as an open ring, so the first paint is never a lone blob.
+    const laid = held ? 1 : sat(now / .3);
+    const ring = (x: number, alpha: number) => {
+      if (alpha <= 0) return;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.setLineDash([9, 8]); ctx.lineDashOffset = -now * 14;
+      ctx.beginPath(); ctx.arc(x, stage.sum!, size, 0, TAU); stroke(ink, 4); ctx.restore();
+    };
     for (let i = 0; i < count; i++) {
       const cx = left + i * gap;
       if (i < parts.length) {
+        ring(cx, laid * (1 - sat(arrive[i] * 1.6)));
         if (arrive[i] > 0) { ctx.save(); ctx.translate(cx, stage.sum); ctx.scale(arrive[i], arrive[i]); paint(parts[i].hex, 0, 0, size, size * .9, i * 1.7 + .4); ctx.restore(); }
       } else {
-        const known = settled ? 1 : pop((now - turn - .45) / .4), wait = arrive[parts.length - 1];
-        ctx.save(); ctx.globalAlpha *= sat(wait) * (1 - sat(known));
-        ctx.setLineDash([9, 8]); ctx.lineDashOffset = -now * 14; ctx.beginPath(); ctx.arc(cx, stage.sum, size, 0, TAU); stroke(ink, 4); ctx.restore();
+        const known = settled ? 1 : pop((now - turn - .45) / .4);
+        ring(cx, laid * (1 - sat(known)));
         if (known > 0 && result) { ctx.save(); ctx.translate(cx, stage.sum); ctx.scale(known * 1.18, known * 1.18); paint(result.hex, 0, 0, size, size * .9, 2.2); ctx.restore(); }
       }
       if (i) {
-        const mx = cx - gap / 2, equals = i === parts.length, shown = sat(equals ? arrive[parts.length - 1] : arrive[i]);
+        const mx = cx - gap / 2, equals = i === parts.length, shown = laid;
         if (shown > 0) {
           ctx.save(); ctx.globalAlpha *= shown; ctx.beginPath();
           if (equals) { ctx.moveTo(mx - 10, stage.sum - 6); ctx.lineTo(mx + 10, stage.sum - 6); ctx.moveTo(mx - 10, stage.sum + 6); ctx.lineTo(mx + 10, stage.sum + 6); }
