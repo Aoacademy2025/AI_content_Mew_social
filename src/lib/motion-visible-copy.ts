@@ -6,7 +6,7 @@ import { brollCutAfter } from "./broll-window-style";
 import { HELD_STEP_MS, readNumberScene, savingLinesFrom, savingLineTimes } from "./motion-number-scene";
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
-import { pictureStandsAlone } from "../remotion/number-scene-picture";
+import { headlineHoldMs } from "../remotion/number-scene-picture";
 
 type Layout = {
   /** Lines below the title that stay in view together. */
@@ -216,8 +216,8 @@ export function motionVisibleCopy(
     const scene = figures ? readNumberScene(config.templateId, { ...props, revealAtMs: times }) : undefined;
     if (scene) {
       // Under the clip's headline a number card is all picture; its words come in one after the other once that has gone.
-      const held = headed && pictureStandsAlone(scene) ? Math.min(latest, options.titleUntilMs ?? config.titleUntilMs ?? 0) : 0;
-      const at = (i: number) => Math.max(Math.min(latest, times[i] ?? 0), held && Math.min(latest, held + i * HELD_STEP_MS));
+      const held = headed ? headlineHoldMs(scene, options.titleUntilMs ?? config.titleUntilMs, durationMs) : 0;
+      const at = (i: number) => Math.max(Math.min(latest, times[i] ?? 0), held && held + i * HELD_STEP_MS);
       const inPlace = times.length === (scene.kind === "saving" ? scene.count : order.length);
       const from = held && scene.kind === "saving" && inPlace ? savingLinesFrom(scene, i => Math.min(latest, times[i] ?? 0), held - 100) : 0;
       const lines = scene.kind === "saving" && inPlace ? savingLineTimes(scene, at).map((ms, i) => ({ text: scene.lines[i], ms })).slice(from)

@@ -4,7 +4,7 @@ import { countDigits, HELD_STEP_MS, readNumberScene, savingLinesFrom, savingLine
 import { motionTextBoundaries } from "../lib/motion-text";
 import { inkFor } from "./ClipMotionArt";
 import { paintAction } from "./MotionAction";
-import { pictureStandsAlone, versusSubjects } from "./number-scene-picture";
+import { headlineHoldMs, versusPlace, versusSubjects, type VersusPlace } from "./number-scene-picture";
 
 type Ctx = CanvasRenderingContext2D;
 type Ink = string | CanvasGradient;
@@ -990,6 +990,45 @@ function foldingStand(s: Stage, color: string, open: number) {
   oval(c, -68, 100, 7, 7, deep);
 }
 
+/** The place a product is used, in plain page tones behind it. `floor` is where the product stands. */
+function setting(s: Stage, place: VersusPlace, floor: number) {
+  const { c } = s, tone = (part: number) => mix(s.bg, s.dark ? "#FFFFFF" : "#000000", part);
+  if (place === "desk") {
+    for (const x of [-104, 90]) box(c, x, floor + 12, 14, 70, 3, fade(c, 0, floor + 12, 0, floor + 82, tone(0.24), tone(0.14)));
+    box(c, 34, floor + 12, 62, 30, 4, tone(0.2));
+    box(c, 57, floor + 24, 16, 5, 2.5, tone(0.42));
+    box(c, -124, floor, 248, 14, 5, fade(c, 0, floor, 0, floor + 14, tone(0.5), tone(0.32)));
+    // A cup with pencils: this is where one works.
+    [[74, -0.16, s.accent], [84, 0.04, tone(0.7)], [94, 0.2, s.primary]].forEach(([x, turn, ink]) => {
+      c.save();
+      c.translate(x as number, floor - 26);
+      c.rotate(turn as number);
+      box(c, -3.5, -44, 7, 46, 1.5, ink as string);
+      shape(c, tone(0.85), -3.5, -44, 3.5, -44, 0, -54);
+      c.restore();
+    });
+    box(c, 66, floor - 40, 37, 40, 5, fade(c, 66, 0, 103, 0, tone(0.46), tone(0.3)));
+    return;
+  }
+  // A shoulder bag with its flap open to the product in front of it.
+  c.save();
+  c.lineCap = "round";
+  c.beginPath();
+  c.moveTo(-8, floor - 122);
+  c.bezierCurveTo(-4, floor - 214, 88, floor - 214, 92, floor - 122);
+  c.strokeStyle = tone(0.3);
+  c.lineWidth = 9;
+  c.stroke();
+  c.restore();
+  box(c, -30, floor - 136, 144, 136, 20, fade(c, 0, floor - 136, 0, floor, tone(0.27), tone(0.17)));
+  box(c, -30, floor - 136, 144, 62, 20, fade(c, 0, floor - 136, 0, floor - 74, tone(0.36), tone(0.28)));
+  box(c, 32, floor - 86, 20, 26, 5, tone(0.55));
+  c.save();
+  c.setLineDash([7, 6]);
+  trace(c, tone(0.4), 2, -14, floor - 14, 98, floor - 14);
+  c.restore();
+}
+
 function versusScene(s: Stage, scene: VersusScene) {
   const { c, top, low, primary, accent, ink, dark } = s;
   const shift = scene.title ? 1 : 0, from = s.at(shift, 2 + shift), to = s.at(1 + shift, 2 + shift);
@@ -1014,7 +1053,7 @@ function versusScene(s: Stage, scene: VersusScene) {
   sides.forEach((sideCopy, i) => {
     const color = i ? primary : second, start = i ? to : from, x = 28 + i * 247, w = 237, cx = x + w / 2;
     // The side being spoken about leads; both are at full strength once both are said.
-    const active = i === later ? smooth((s.t - turn) / 0.35) : 1 - 0.3 * smooth((s.t - turn) / 0.3) + 0.3 * smooth((s.t - turn - 1.1) / 0.5);
+    const active = i === later ? smooth((s.t - turn) / 0.35) : 1 - 0.3 * smooth((s.t - turn) / 0.3) + 0.3 * smooth((s.t - Math.min(turn + 1.1, s.total - HOLD - 0.5)) / 0.5);
     const shown = s.held ? 1 : i === later ? 0.3 + 0.7 * active : active;
     const { name, reason, text } = sideCopy;
     c.save();
@@ -1038,15 +1077,21 @@ function versusScene(s: Stage, scene: VersusScene) {
     glow(c, cx, artY, w * 0.62, artH * 0.6, ember(color), dark ? 0.4 : 0.2);
     if (art) {
       const subject = subjects[i], stand = subject === "stand";
-      const k = stand ? Math.min(0.88, artH / 318) : Math.min(0.86, artH / 330);
+      const place = stand ? versusPlace(text) : undefined, desk = place === "desk";
+      const k = stand ? Math.min(desk ? 0.84 : 0.88, artH / (desk ? 412 : 318)) : Math.min(0.86, artH / 330);
       c.beginPath();
       c.rect(x, y, w, artH);
       c.clip();
       c.translate(cx, artY);
       c.scale(k, k);
+      if (desk) c.translate(0, -30);
+      if (place) setting(s, place, 139);
       if (stand && /พับ/u.test(text)) {
         c.scale(1.12, 1.12);
-        foldingStand(s, color, 1 - Math.max(Math.sin(Math.PI * smooth(life)), dip) * 0.92);
+        // While a long headline speaks about this side it lies folded, and stands up again as that leaves.
+        const flat = i !== later && s.held > 3 ? smooth((s.t - 0.5) / 0.9) * (1 - smooth((s.t - s.held + 0.5) / 1.1))
+          : Math.max(Math.sin(Math.PI * smooth(life)), dip);
+        foldingStand(s, color, 1 - flat * 0.92);
       } else {
         const rises = stand && /สูง|ยืด|ปรับ/u.test(text);
         c.translate(-270, -350);
@@ -1061,14 +1106,15 @@ function versusScene(s: Stage, scene: VersusScene) {
       c.stroke();
     }
     c.restore();
-    enter(s, start, () => {
+    // The name waits in its own place until the picture has made room for it.
+    enter(s, s.held && art ? Math.max(start, Math.min(s.last, start + 0.2)) : start, () => {
       if (!reason && !art) write(s, name, cx, y + h / 2, w - 34, aloneSize, { min: Math.min(25, aloneSize), max: 5, lead: 1.28 });
-      else write(s, name, cx, art ? y + artH + h * 0.095 : y + h * 0.27, w - 26, nameSize, { min: Math.min(24, nameSize), max: nameMax, lead: 1.24 });
+      else write(s, name, cx, y + h * (art ? 0.655 : 0.27), w - 26, nameSize, { min: Math.min(24, nameSize), max: nameMax, lead: 1.24 });
     }, 10);
     if (reason) {
       // Without its own time, the reason follows the name at the pace of the voice.
-      const pace = (i === later ? s.last - turn : turn - start) * name.length / Math.max(1, text.length);
-      const spoken = Math.min(i === later ? s.last : Math.max(start, turn - 0.5), start + Math.min(1.6, Math.max(0.3, pace)));
+      const pace = (i === later ? s.total - turn : turn - start) * name.length / Math.max(1, text.length);
+      const spoken = Math.min(i === later ? Math.max(start, s.last - 0.1) : Math.max(start, turn - 0.5), start + Math.min(2.2, Math.max(0.3, pace)));
       const ry = y + h * (art ? 0.75 : 0.52), rh = y + h - 14 - ry;
       enter(s, spoken, () => {
         box(c, x + 14, ry, w - 28, rh, 18, color);
@@ -1162,9 +1208,9 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   if (!scene || !brand?.primaryColor || !brand.accentColor || !brand.backgroundColor) return false;
   const total = durationMs && durationMs > 0 ? durationMs / 1000 : 5, latest = Math.max(total * 0.4, total - HOLD - 0.45);
   const ink = inkFor(brand.backgroundColor);
-  // Under a headline whose end is known the card is all picture first, then takes the room the headline leaves.
-  // It starts on that a moment early, while the headline fades, so no frame is left without words.
-  const held = shifted && Number(config.titleUntilMs) > 0 && pictureStandsAlone(scene) ? Math.max(0.01, Math.min(latest, Number(config.titleUntilMs) / 1000 - 0.1)) : 0;
+  // Under a headline whose end is known the card is all picture first. It takes the room of the
+  // headline, and brings in its words, from the first frame without it.
+  const held = shifted ? headlineHoldMs(scene, config.titleUntilMs, total * 1000) / 1000 : 0;
   const t = Math.min(clamp(p) * total, Math.max(total * 0.8, total - HOLD)), low = shifted && !held;
   const said = (i: number, count: number) => Math.min(latest, times.length === count ? times[i] / 1000
     : scene.kind === "value" ? 0 : count < 2 ? 0 : i * Math.min(latest, total * (scene.kind === "saving" ? 0.55 : 0.42)) / (count - 1));
@@ -1172,9 +1218,10 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   draw[scene.kind]({
     c, t, now: clamp(p) * total, total, said, held,
     timed: count => times.length === count,
-    at: (i, count) => held ? Math.max(said(i, count), Math.min(latest, held + i * HELD_STEP_MS / 1000)) : said(i, count),
-    free: held ? smooth((t - held + 0.1) / 0.55) : 1,
-    last: latest,
+    at: (i, count) => held ? Math.max(said(i, count), held + i * HELD_STEP_MS / 1000) : said(i, count),
+    // The jar of a savings card gets smaller, so it can make room for the sum while the headline fades.
+    free: held ? smooth((t - held + (scene.kind === "saving" ? 0.2 : 0)) / 0.5) : 1,
+    last: Math.max(latest, held),
     top: low ? 276 : 92, low,
     font: `'${brand.fontFamily}', 'Kanit', 'Noto Sans Thai', sans-serif`,
     bg: brand.backgroundColor, primary: brand.primaryColor, accent: brand.accentColor,

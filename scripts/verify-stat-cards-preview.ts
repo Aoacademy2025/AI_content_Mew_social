@@ -10,7 +10,9 @@ import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
 import { countDigits, numberParts, readNumberScene } from "../src/lib/motion-number-scene";
+import { versusPlace } from "../src/remotion/number-scene-picture";
 import { motionVisibleCopy } from "../src/lib/motion-visible-copy";
+import { titleOver } from "../src/lib/title-placement";
 import { boardStepArt } from "../src/remotion/board-step-art";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { computeBurnRenderPlan, computeOverlayFrameSchedule } from "../src/lib/render/burn-overlay-compositor";
@@ -24,6 +26,7 @@ import {
   type StatCardItem,
 } from "../src/lib/stat-cards";
 import {
+  createDefaultHeadlineHook,
   headlineHookEndFrame,
   headlineHookEndMs,
   normalizeHeadlineHook,
@@ -265,17 +268,41 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     ["cue.before-after-split", { leftText: "ขาตั้งแบบพับ พกง่าย", rightText: "แบบปรับสูง วางบนโต๊ะ", revealAtMs: [0, 4000] }, 7, 3, ["ขาตั้งแบบพับ", "พกง่าย", "แบบปรับสูง", "วางบนโต๊ะ"]],
     ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 1800] }, 6, 3, ["โครงการนี้", "60%"]],
     ["hyperframe.kinetic-stat", { title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม", revealAtMs: [0, 1500] }, 6, 3, ["เดือนนี้", "8", "เล่ม"]],
-    // The headline stays longer than this card can wait: the words still get their time.
-    ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 900] }, 3, 3, ["โครงการนี้", "60%"]],
+    // A headline that speaks about the first side stays past the second: both sides still come after it.
+    ["cue.before-after-split", { leftText: "ขาตั้งแบบพับได้ เหมาะกับการพกพา", rightText: "แบบปรับสูง เหมาะกับโต๊ะทำงาน", revealAtMs: [0, 4600] }, 9, 4.5, ["ขาตั้งแบบพับได้", "กับการพกพา", "แบบปรับสูง", "กับโต๊ะทำงาน"]],
   ];
   for (const [id, props, total, gone, words, left = []] of headed) {
     const at = (seconds: number) => draw(id, props, seconds, total, gone * 1000);
     const written = (seconds: number) => at(seconds).filter(row => /[\u0e00-\u0e7f0-9]/u.test(row.text)).map(row => row.text).join(" ");
-    for (let t = 0; t < Math.min(gone, total - 1.35) - 0.1; t += 0.3) assert.equal(written(t).replaceAll("฿", "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
-    for (const word of words) assert.ok(written(total).includes(word), `${id}: ${word} is on the finished card (${written(total)})`);
+    for (let t = 0; t <= gone; t += 0.1) assert.equal(written(t).replaceAll("฿", "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
+    for (const word of words) assert.ok(written(total - 1).includes(word), `${id}: ${word} is on the finished card for a second (${written(total - 1)})`);
     for (const word of left) for (let t = gone; t <= total; t += 0.5) assert.ok(!written(t).includes(word), `${id}: ${word} was read under the headline already`);
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still after a headline`);
   }
+  // The headline stays longer than this card can wait: its words are said below it, never in its place.
+  {
+    const card: [MotionTemplateId, MotionSceneProps] = ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 900] }];
+    for (const t of [0.6, 1.7, 2.9]) {
+      const rows = draw(...card, t, 3, 3000).filter(row => /[\u0e00-\u0e7f0-9]/u.test(row.text) && !row.at.startsWith("0,0 "));
+      assert.ok(rows.length > 0, `the words get their time under a long headline at ${t}`);
+      for (const row of rows) assert.ok(Number(/,(-?\d+)/u.exec(row.at)![1]) > 276, `${row.text} stays below the headline at ${t} (${row.at})`);
+    }
+    assert.equal(motionVisibleCopy({ templateId: card[0], props: { copySource: "script", ...card[1] } } as Parameters<typeof motionVisibleCopy>[0], 3000, { suppressTopHeader: true, titleUntilMs: 3000 })[0]?.fromMs, 400);
+  }
+  // A web preview has no title yet, but its cards wait for the one the editor will write from the script.
+  {
+    const said = ["ขาตั้งแบบพับได้", "เหมาะกับการพกพา", "ส่วนแบบปรับสูง", "เหมาะกับโต๊ะทำงาน"];
+    const title = { ...createDefaultHeadlineHook(said.join(" "), 3_000), durationMs: 3_000, preset: "banner" as const };
+    const lines = said.map((text, i) => ({ text, startMs: i * 2_250, endMs: (i + 1) * 2_250 }));
+    assert.equal(titleOver(title, [{ start: 0, end: 9, provider: "motion" }] as Parameters<typeof titleOver>[1], 78, lines).endMs, 4_500, "the title stays until its last word is said");
+    const planner = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
+    assert.equal(planner.match(/titleOver\(\w+ \?\? titleToCome\(/gu)?.length, 2, "both render paths plan for a title that is still to come");
+  }
+  // A comparison shows where a side is used only when that side says so.
+  for (const [text, place] of [
+    ["แบบปรับสูง เหมาะกับโต๊ะทำงาน", "desk"], ["ตั้งในออฟฟิศสะดวก", "desk"], ["Best for your desk", "desk"], ["ขาตั้งแบบพับได้ เหมาะกับการพกพา", "bag"], ["พกง่าย", "bag"], ["ใส่กระเป๋าไปได้ทุกที่", "bag"],
+    ["ไม่เหมาะกับโต๊ะทำงาน", undefined], ["แข็งแรงทนทาน", undefined], ["จ่ายจากกระเป๋าเงิน", undefined], ["ราคา 590 บาท", undefined],
+  ] as const) assert.equal(versusPlace(text), place, text);
   // Without a drawing there would be nothing to look at, so the words stay.
   for (const [id, props, first] of [
     ["cue.before-after-split", { leftText: "Notion เหมาะกับจดงานทีม", rightText: "Excel เหมาะกับตัวเลข", revealAtMs: [0, 2600] }, "Notion"],
