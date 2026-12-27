@@ -4,6 +4,7 @@ import type { MotionSceneProps } from "./motion-broll-catalog";
 import {
   CALL_TO_ACTION, isStep, listsActions, namesTopic, opensWithHeading, phrasesInTitle, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
+import { CLOSES_LIST, spokenLists, SUPPORTS, type SpokenList } from "./spoken-list";
 
 /** The two looks that draw their own heading and picture: the shop mascot and the glass expert. */
 export type StudyLook = "shop" | "expert";
@@ -36,6 +37,8 @@ const MIN_ROW_LETTERS = 5;
 /** What a card can store: rows, and letters in one row. */
 const MAX_ROWS = 6;
 const MAX_ROW = 80;
+/** A lead and the announcement of the list may stand together above it. */
+const MAX_LEAD = 44;
 const LEANS_BACK = /^(?:แล้ว|ก่อน|ก็|ซึ่ง|และ|เพราะ|แต่|หรือ|จน|ทำให้|เลย|จึง)/u;
 const WRAPS_UP = /สรุป|ทบทวน|เท่านี้|แค่นี้|เพียงเท่านี้/u;
 const CONTINUES = /^(?:ที่|ให้|ไว้|กับ|ใน|ของ|โดย|ด้วย|ตาม|จาก|คือ|ว่า)/u;
@@ -67,6 +70,8 @@ export function planStudyCards(input: {
   /** What the title on screen says. */
   title?: string;
   presenter?: PresenterSeconds | null;
+  /** False: the customer switched the numbers of a list off. */
+  numbers?: boolean;
 }): StudyPlan | null {
   const { study, captions, audioEndMs, presenter } = input;
   if (!presenter) return cutCards(input, input.clock, null);
@@ -95,7 +100,7 @@ function windowOf(captions: readonly Caption[], startMs: number, endMs: number, 
 }
 
 function cutCards(
-  input: { study: StudyLook; title?: string; captions: readonly Caption[] },
+  input: { study: StudyLook; title?: string; captions: readonly Caption[]; numbers?: boolean },
   clock: PhraseClock | null,
   /** The part of the clip between the presenter's turns. */
   free: { startMs: number; endMs: number } | null,
@@ -105,21 +110,26 @@ function cutCards(
   if (phrases.some((phrase) => !phrase || phrase.length > MAX_ROW)) return null;
   const count = phrases.length;
   const said = phrasesInTitle(phrases, input.title);
+  const lists = input.study === "expert" ? spokenLists(phrases) : [];
   if (!free) {
-    const cards = cardsOf(input, clock, said, { from: 0, to: count });
+    const cards = cardsOf(input, clock, said, lists, { from: 0, to: count });
     return cards && { windows: cards.map((card) => card.window), copy: cards.map((card) => card.copy) };
   }
 
   const { from, to } = phrasesBetween(clock, said, free);
-  // Steps the presenter has said already are shown as done where they fit, or counted.
+  // Steps the presenter has said already are shown as done where they fit. Without them the
+  // points of an announced list keep the numbers they were announced with.
+  const list = lists.find((one) => from >= one.from && from < one.to);
   let before = from;
-  while (before > said && isStep(phrases[before - 1])) before--;
-  const done = from - before;
-  const ends = (start: number) => to === count && free.endMs === at[count] && leavesLastToCaption(clock, start) ? to - 1 : to;
-  const between = (start: number, stepOffset = 0) => ends(start) > start
-    ? cardsOf(input, clock, said, { from: start, to: ends(start), stepOffset, ...free }) : null;
-  const recap = done && done < SHAPE.expert.rows ? between(before) : null;
-  const cards = recap?.every((card) => card.copy.listStyle === "steps") ? recap : between(from, done);
+  if (list) {
+    const start = list.announced >= said ? list.announced : list.from;
+    if ([...list.points.keys()].filter((i) => i < from).length < SHAPE.expert.rows) before = Math.max(start, 0);
+  } else if (!lists.length) while (before > said && isStep(phrases[before - 1])) before--;
+  const ends = (start: number) => to === count && free.endMs === at[count] && leavesLastToCaption(clock, start, lists) ? to - 1 : to;
+  const between = (start: number) => ends(start) > start
+    ? cardsOf(input, clock, said, lists, { from: start, to: ends(start), now: from, ...free }) : null;
+  const recap = before < from && (list || from - before < SHAPE.expert.rows) ? between(before) : null;
+  const cards = recap && (list || recap.every((card) => card.copy.listStyle === "steps")) ? recap : between(from);
   if (!cards) return null;
   const presenter = (startMs: number, endMs: number) => windowOf(input.captions, startMs, endMs,
     phrases.filter((_, i) => at[i] < endMs && at[i + 1] > startMs).join(" "));
@@ -132,22 +142,38 @@ function cutCards(
 
 /** Cards for the phrases `from` up to `to`. With `startMs` and `endMs` they fill exactly that time. */
 function cardsOf(
-  { study, captions }: { study: StudyLook; captions: readonly Caption[] },
+  { study, captions, numbers }: { study: StudyLook; captions: readonly Caption[]; numbers?: boolean },
   { phrases, at: spokenAt }: PhraseClock,
   said: number,
-  { from, to, startMs = 0, endMs = spokenAt[to], stepOffset: earlier = 0 }: { from: number; to: number; startMs?: number; endMs?: number; stepOffset?: number },
+  lists: readonly SpokenList[],
+  /** `now`: the phrase heard when the first card comes up. The ones before it are over. */
+  { from, to, now = from, startMs = 0, endMs = spokenAt[to] }: { from: number; to: number; now?: number; startMs?: number; endMs?: number },
 ) {
   const count = phrases.length;
-  const at = spokenAt.map((ms, i) => i <= from ? startMs : i >= to ? endMs : Math.min(endMs, Math.max(startMs, ms)));
+  const at = spokenAt.map((ms, i) => i <= now ? startMs : i >= to ? endMs : Math.min(endMs, Math.max(startMs, ms)));
   const { targetMs, minMs, rows, rowChars } = SHAPE[study];
   // The shop's title leaves with the first picture, so the next card starts on fresh words.
   const opening = study === "shop" && said < count && at[said] >= MIN_OPENING_TITLE_MS && at[said] <= MAX_OPENING_TITLE_MS ? said : 0;
+  const points = new Map(lists.flatMap((list) => [...list.points]));
   const heading = (a: number, b: number) => {
     if (study === "shop") return 0;
+    // What is announced stands above its points: it is none of them.
+    const list = lists.find((one) => one.announced >= a && one.from < b);
+    if (list) {
+      const lead = phrases.slice(a, list.from).join(" ");
+      if (list.announced === a || a === 0 && list.announced === said || list.announced === a + 1 && lead.length <= MAX_LEAD) {
+        if (lead.length <= MAX_ROW) return list.from - a;
+      }
+    }
     if (a === 0 && said > 0 && said < b) return said;
-    if (b - a < 3) return 0;
+    if (b - a < 3 || points.has(a)) return 0;
     return (a ? namesTopic(phrases[a]) && !LEANS_BACK.test(phrases[a]) : opensWithHeading(phrases.slice(0, b))) ? 1 : 0;
   };
+  /** A list that is torn from what announced it, or shares a card with what is said after it. */
+  const torn = (a: number, b: number) => lists.reduce((sum, { announced, from: first, to: end }) => sum
+    + (announced >= a + heading(a, b) && announced < b ? 8 : 0)
+    + (announced >= a && b <= first && b < to ? 2 : 0)
+    + (a < end && b > end ? .4 : 0), 0);
   const cost = (a: number, b: number) => {
     if (opening && a < opening && (a > 0 || b !== opening)) return Infinity;
     const ms = at[b] - at[a];
@@ -159,6 +185,7 @@ function cardsOf(
       + 3 * Math.max(0, shown - rows)
       + (long && shown > rows / 2 ? 1.5 : 0)
       + (study === "expert" && shown === 1 ? .5 : 0)
+      + torn(a, b)
       + (a > from && LEANS_BACK.test(phrases[a]) ? 1 : 0)
       + (b < count && LEANS_ON.test(phrases[b - 1]) ? 2 : 0)
       // Of two equal plans the one that groups the earlier phrases reads as a set.
@@ -176,22 +203,24 @@ function cardsOf(
   while (cuts[0] > from) cuts.unshift(back[cuts[0]]);
 
   const rowsOf = (b: number, i: number) => phrases.slice(cuts[i] + heading(cuts[i], b), b);
-  // Numbers run through the whole clip, or there are none.
-  const listStyle = study === "expert" && cuts.slice(1).every((b, i) => listsActions(rowsOf(b, i))) ? "steps" as const : "lines" as const;
+  // Only an announced list is counted. Other things to do get a tick, and statements neither.
+  const acts = study === "expert" && !lists.length && cuts.slice(1).every((b, i) => listsActions(rowsOf(b, i)));
+  const markOf = (i: number) => points.has(i) ? numbers === false ? "check" : String(points.get(i))
+    : acts && ![CLOSES_LIST, CALL_TO_ACTION].some((other) => other.test(phrases[i]))
+      && (isStep(phrases[i]) || !SUPPORTS.test(phrases[i]) && !LEANS_BACK.test(phrases[i])) ? "check" : "";
+  const listStyle = points.size || acts ? "steps" as const : "lines" as const;
   // Some of what is said meanwhile is on no card, so its caption needs a place.
-  const captionBelow = spokenAt[from] - startMs > EDGE_MS || endMs - spokenAt[to] > EDGE_MS;
-  let steps = earlier;
+  const captionBelow = spokenAt[now] - startMs > EDGE_MS || endMs - spokenAt[to] > EDGE_MS;
   return cuts.slice(1).map((b, i) => {
     const a = cuts[i];
     const items = rowsOf(b, i);
     const title = phrases.slice(a, b - items.length).join(" ");
-    const stepOffset = listStyle === "steps" ? steps : 0;
-    steps += items.length;
+    const rowMarks = items.map((_, row) => markOf(b - items.length + row));
     const window = windowOf(captions, at[a], at[b], phrases.slice(a, b).join(" "));
     return { window, copy: {
       title: title || undefined, headerText: undefined, badgeText: undefined, leftText: undefined, rightText: undefined,
       items, listStyle, subtitle: window.text.length <= 120 ? window.text : undefined,
-      ...(stepOffset ? { stepOffset } : {}),
+      ...(listStyle === "steps" ? { rowMarks } : {}),
       ...(captionBelow ? { captionBelow } : {}),
     } };
   });
@@ -215,9 +244,10 @@ function phrasesBetween(
 }
 
 /** A clip that ends on a card may sum up in a caption under it, once the list above is complete. */
-function leavesLastToCaption({ phrases, at }: PhraseClock, from: number): boolean {
+function leavesLastToCaption({ phrases, at }: PhraseClock, from: number, lists: readonly SpokenList[]): boolean {
   const last = phrases.length - 1, phrase = phrases[last];
   if (last - from < 2 || at[last + 1] - at[last] > MAX_CLOSING_MS) return false;
+  if (lists.length) return last >= Math.max(...lists.map((list) => list.to)) || CALL_TO_ACTION.test(phrase);
   return WRAPS_UP.test(phrase) || CALL_TO_ACTION.test(phrase)
     || listsActions(phrases.slice(from, last)) && !isStep(phrase) && !LEANS_BACK.test(phrase) && !CONTINUES.test(phrase);
 }

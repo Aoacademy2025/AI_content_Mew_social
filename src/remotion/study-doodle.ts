@@ -1459,7 +1459,9 @@ export function paintStudyDoodle(
     const heading = introLine ? items[0] : title && !rows.includes(title) ? title : "";
     if (!rows.length && subtitle && subtitle !== heading) rows.push(subtitle);
     // Each step is ticked when it is said. The ticks stay evenly spaced without those times.
-    const { revealAtMs = [], stepOffset = 0 } = config.props ?? {};
+    const { revealAtMs = [], stepOffset = 0, rowMarks } = config.props ?? {};
+    // A row that is no point of the announced list has no number, and nothing to tick off.
+    const markOf = (i: number) => rowMarks?.length === rows.length ? rowMarks[i] : String(i + 1 + stepOffset);
     const lengthMs = durationMs || 5000;
     const spoken = revealAtMs.slice(-rows.length);
     const timed = rows.length === items.length - (introLine ? 1 : 0) && revealAtMs.length === rows.length + (heading ? 1 : 0);
@@ -1569,8 +1571,9 @@ export function paintStudyDoodle(
         group(82, y, Math.min(1, step / 68) * (1 + 0.17 * hit), 0, () => {
           halo(0, 0, 52, lime + (v > 0.25 ? "39" : "10"));
           const turn = timed && t >= turnAt(i);
+          if (!markOf(i)) return disc(0, 0, 9, v > 0.05 || turn ? lime : "#64839e");
           disc(0, 0, 25, "#112338", v > 0.05 || turn ? lime : "#64839e", turn ? 3.5 : 2);
-          if (v < 0.45) txt(String(i + 1 + stepOffset).padStart(2, "0"), 0, 0, 20, 41, turn ? lime : ice, 700);
+          if (v < 0.45) txt(markOf(i).padStart(2, "0"), 0, 0, 20, 41, turn ? lime : ice, 700);
           if (v > 0) disc(0, 0, 25 * ease(v), lime);
           if (v > 0.24) check(0, 0, 23, ramp(0.24, 0.92, v), "#091425", 5);
         });

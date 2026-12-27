@@ -1,4 +1,5 @@
 import {
+  fitCardCopy,
   markMotionCatalogSample,
   normalizeMotionTemplateConfig,
   type MotionBrandCi,
@@ -61,12 +62,12 @@ export function pickedMotionInsert(input: {
     templateId: template.templateId,
     brandCi,
     catalogSample: sample.catalogSample,
-    props: {
+    props: fitCardCopy({
       ...scripted?.props,
       ...typed,
       ...(input.mascot ? { mascot: input.mascot } : {}),
       copySource: "script",
-    },
+    }),
   });
   return card && input.span ? timeMotionCard(card, input.span, ...input.speech ?? []) : card;
 }

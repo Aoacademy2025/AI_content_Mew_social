@@ -18,7 +18,7 @@ import { motionQuantities } from "./thai-quantities";
  * returns null, so the caller can give the script a second card instead of losing a line.
  */
 type CardCopy = Pick<MotionSceneProps,
-  "title" | "subtitle" | "items" | "leftText" | "rightText" | "badgeText" | "stepOffset">;
+  "title" | "subtitle" | "items" | "leftText" | "rightText" | "badgeText" | "stepOffset" | "rowMarks">;
 
 type Layout = {
   kind: "steps" | "topic" | "messages" | "number" | "sides" | "sentence" | "planned";
@@ -64,7 +64,7 @@ const tidy = (text: string) => text.replace(/[,;]+$/u, "").trim();
 
 // Counted things a customer says that the caption rules do not need to know about.
 const COUNTED = /(?:เฉลี่ย|รวม|กว่า)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*)?(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ล้าน|แสน|หมื่น|พัน)(?![ก-ฮ]{2})/gu;
-const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก)(?![ก-ฮ]{2})/u;
+const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ฟอง|ช้อน|ซอง|เส้น|หยด|กลีบ|กระป๋อง)(?![ก-ฮ]{2})/u;
 
 const SHARE = /[0-9๐-๙][0-9๐-๙,.]*\s*(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:คน|ครั้ง|ร้าน|ข้อ|วัน(?!นี้|นั้น))?/gu;
 
@@ -120,10 +120,10 @@ function continues(prev: string, row: string): boolean {
   if (/^ๆ/u.test(row)) return true;
   if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
   if (/^(?:แต่|ส่วน|เพราะ|ถ้า|หาก|คือ|เช่น|แล้วก็|ก็|พอ|โดย)$/u.test(prev)) return true;
-  if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|เป็น)$/u.test(prev)) return true;
+  if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|(?<!จำ)เป็น)$/u.test(prev)) return true;
   // The condition and what follows from it are one statement.
   if (/^(?:ถ้า|หาก|แม้|เพราะ)/u.test(prev) && !/\s/u.test(prev)) return true;
-  if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
+  if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
   if (/^[0-9๐-๙]/u.test(row)) return true;
   const latinEnd = /[A-Za-z]$/u.test(prev);
   if (/^[A-Za-z]/u.test(row)) return latinEnd || baseGraphemeCount(prev.split(/\s/u).at(-1)!) <= 14;
@@ -133,9 +133,46 @@ function continues(prev: string, row: string): boolean {
 // A first phrase that is itself an action belongs in the list, not above it.
 const STEP_MARK = /^(?:[0-9๐-๙]+[.)]|ขั้น(?:ตอน)?(?:แรก|ที่)|ข้อ(?:แรก|ที่)|สเต็ป|อย่างแรก|อันดับแรก|เริ่ม(?:จาก|ด้วย|ที่))/u;
 const TOPIC = /^ของ(?=ที่|ใช้|เข้า|ฝาก)|วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|สูตร|เช็กลิสต์|รายการ|สิ่งที่|(?:[0-9๐-๙]+|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ข้อ|อย่าง|ขั้น|สเต็ป|วิธี|สิ่ง|จุด|เรื่อง)|^(?:ก่อน|หลัง|เวลา|อยาก|ใคร|ทำไม|มา(?=ทำ|ดู|ลอง))|^เตรียม(?:ตัว|พร้อม|ถ่าย|ออก|เดิน|เปิด|ทำ|ไป|นอน|สอบ|ขาย|ไลฟ์|สัมภาษณ์|พรีเซนต์|ประชุม|เที่ยว|ย้าย|แต่ง|จัด|รับ|ส่ง|เข้า)|[?？:]$/u;
-const ACTION = /^(?:แล้ว|จากนั้น|ค่อย|ก็|อย่าลืม|ห้ามลืม)*(?:จัด|จับ|เช็[กค]|ตรวจ|กด|เล่า|พูด|บอก|สรุป|ถาม|คุย|ใช้|ขอ|ยก|แก้|ปรับ|เปลี่ยน|ขึ้น|ลง|เซ็[ตท]|อัป|โหลด|เติม|หมัก|ตี|คั่ว|ละลาย|เคี่ยว|ตัก|เกริ่น|คิด|เริ่ม|วิเคราะห์|ทดสอบ|ทวน|ติดตั้ง|สั่ง|เปิด|ปิด|ล้าง|หั่น|ใส่|เท(?!ศ)|ผสม|ต้ม|ทอด|นวด|พัก|วาง(?!แผน)|ตั้ง|เลือก|พิมพ์|เขียน|ถ่าย|อัด|ตัด|ต่อ|โพสต์|แชร์|ดู|อ่าน|ฟัง|จด|คลิก|แตะ|เสียบ|ถอด|เช็ด|เก็บ|หยิบ|พับ|ม้วน|แพ็[กค]|ส่ง|โทร|นัด|จอง|ซื้อ|ชั่ง|ตวง|วัด|บด|ชง|คน(?=ให้|ส่วน)|กรอง|รอ|ปล่อย|ทา|ฉีด|ขัด|ย้าย|ลาก|หมุน|บันทึก|สมัคร|กรอก|ยืนยัน|โอน|จ่าย|ยืด|วิ่ง|เดิน|หายใจ|ลุก|นั่ง|ดื่ม|กิน|ลบ|เพิ่ม|ลด|แยก|รวม|เข้า|สแกน|ปัก|แช่|อบ|นึ่ง|ปอก|โรย|เตรียม|ลอง|หา|รีด|กวาด|ถู|พก)/u;
+const ACTION = /^(?:แล้ว|จากนั้น|ค่อย|ก็|อย่าลืม|ห้ามลืม)*(?:จัด|จับ|เช็[กค]|ตรวจ|กด|เล่า|พูด|บอก|สรุป|ถาม|คุย|ใช้|ขอ|ยก|แก้|ปรับ|เปลี่ยน|ขึ้น|ลง|เซ็[ตท]|อัป|โหลด|เติม|หมัก|ตี|คั่ว|ละลาย|เคี่ยว|ตัก|เกริ่น|คิด|เริ่ม|วิเคราะห์|ทดสอบ|ทวน|ติดตั้ง|สั่ง|เปิด|ปิด|ล้าง|หั่น|ใส่|เท(?!ศ)|ผสม|ต้ม|ทอด|นวด|พัก|วาง(?!แผน)|ตั้ง|เลือก|พิมพ์|เขียน|ถ่าย|อัด|ตัด|ต่อ|โพสต์|แชร์|ดู|อ่าน|ฟัง|จด|คลิก|แตะ|เสียบ|ถอด|เช็ด|เก็บ|หยิบ|พับ|ม้วน|แพ็[กค]|ส่ง|โทร|นัด|จอง|ซื้อ|ชั่ง|ตวง|วัด|บด|ชง|คน(?=ให้|ส่วน)|กรอง|รอ|ปล่อย|ทา|ฉีด|ขัด|ย้าย|ลาก|หมุน|บันทึก|สมัคร|กรอก|ยืนยัน|โอน|จ่าย|ยืด|วิ่ง|เดิน|หายใจ|ลุก|นั่ง|ดื่ม|กิน|ลบ|เพิ่ม|ลด|แยก|รวม|เข้า|สแกน|ปัก|แช่|อบ|นึ่ง|ปอก|โรย|เตรียม|ลอง|หา|รีด|กวาด|ถู|พก|ทิ้ง|งด|(?:หลีก)?เลี่ยง|ฝึก|ซ้อม|สร้าง|ห่อ)/u;
 
-export const isStep = (row: string) => ACTION.test(row) || STEP_MARK.test(row);
+const THAI_COUNTS = ["สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด", "แปด", "เก้า", "สิบ"];
+const ENGLISH_COUNTS = ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+const LIST_NOUN = "จุด(?!\\s*[0-9๐-๙])|ข้อ(?!มูล|ความ|ต่อ|เท้า|มือ|ศอก|เข่า|นิ้ว|พับ|สอบ)(?:ผิดพลาด|ห้าม|ควรรู้)?|เหตุผล|สาเหตุ|เคล็ด(?:ลับ)?|เทคนิค|ทริ[คก]|ทิป(?:ส์)?|สัญญาณ|อย่าง|เรื่อง|วิธี(?:การ)?|ขั้น(?:ตอน)?|สเต็ป|สเตป|สิ่ง|สูตร|ไอเดีย|หัวข้อ|ประเด็น|บทเรียน|นิสัย|กฎ(?!หมาย)|แนวทาง|คำถาม|ท่า(?!น(?!ี้)|เรือ|ที)";
+/** Time, money, people and other amounts are counted too, but nothing is listed after them. */
+const NO_LIST = "วัน|คืน|เดือน|ปี|สัปดาห์|อาทิตย์|ชั่วโมง|นาที|วินาที|วิ|บาท|คน|ครั้ง|รอบ|ร้าน|สาขา|เท่า|ล้าน|แสน|หมื่น|พัน|ร้อย";
+const STARTS_LIST = new RegExp(`^(?:${LIST_NOUN})`, "u");
+const ANNOUNCES = new RegExp(
+  "(?<![0-9๐-๙.,:/-]|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|ยี่|เท่า)(?<!(?:ทั้ง|ที่|ข้อ|เรื่อง|วิธี|ขั้นตอน|อีก)\\s*)"
+  + `(?:((?:1[0-5]|[2-9]|๑[๐-๕]|[๒-๙])(?![0-9๐-๙])|${THAI_COUNTS.join("|")})\\s*(?:${LIST_NOUN})`
+  // Any other noun only after digits: "สาม" also starts "สามารถ".
+  + `|([2-9๒-๙])\\s*(?!${NO_LIST})[ก-๎]{2,14}?(?=(?:ต่อไป)?นี้))(?!\\s*(?:แรก|สุดท้าย|ก่อนหน้า|ที่แล้ว|ที่ผ่านมา|ข้างต้น|นั้น|แล้ว))`, "u",
+);
+const ANNOUNCES_ENGLISH = new RegExp(
+  `(?:^|\\s)(1[0-5]|[2-9]|${ENGLISH_COUNTS.join("|")})\\s+(?:[a-z]+\\s+){0,2}?(?:steps|tips|ways|things|rules|ideas|reasons|hacks|tricks|mistakes|habits|secrets|signs|points|lessons|questions|tools|techniques)\\b`, "iu",
+);
+/** What may follow the count. Anything else is a topic ("3 วิธีลดน้ำหนัก") or already the first point. */
+const AFTER_COUNT = /^(?:$|(?:ต่อไป)?นี้|ดังนี้|ที่|ก่อน|ง่าย|หลัก|สำคัญ|ด้วยกัน|เลย|เท่านั้น|พอ|ครับ|ค่ะ|คะ|นะ|ให้|ได้|จำ|รู้|ห้าม|ควร|สำหรับ|เพื่อ|เกี่ยวกับ|ของ|ใน)/u;
+
+/** "3 ขั้นตอนนี้", "5 เทคนิคถ่ายรูป", "3 steps": how many points come next. Not a look back at a list that is over. */
+export function announcedList(phrase: string): { count: number; plain: boolean } | null {
+  const thai = phrase.match(ANNOUNCES);
+  if (thai) {
+    const rest = phrase.slice(thai.index! + thai[0].length).trim();
+    const lead = phrase.slice(0, thai.index).trim();
+    if (/ครบ$/u.test(lead) && !/^(?:ต่อไป)?นี้/u.test(rest)) return null;
+    if (!AFTER_COUNT.test(rest) && (/(?:มี|คือ|ได้แก่|ทำ|ลอง)$/u.test(lead) || lead && isStep(lead))) return null;
+    const spoken = THAI_COUNTS.indexOf(thai[1]);
+    const digits = (thai[1] ?? thai[2]).replace(/[๐-๙]/gu, (digit) => String("๐๑๒๓๔๕๖๗๘๙".indexOf(digit)));
+    return { count: spoken >= 0 ? spoken + 2 : Number(digits), plain: /^(?:ต่อไป)?นี้|^ดังนี้/u.test(rest) || !lead || /^(?:แค่|เพียง|มี|แจก|รวม|แชร์|บอก|เปิด)$/u.test(lead) };
+  }
+  const english = phrase.match(ANNOUNCES_ENGLISH);
+  if (!english || /\b(?:these|those|all|the|last)\s*$/iu.test(phrase.slice(0, english.index! + 1))) return null;
+  const spoken = ENGLISH_COUNTS.indexOf(english[1].toLowerCase());
+  return { count: spoken >= 0 ? spoken + 2 : Number(english[1]), plain: true };
+}
+
+/** Announcing the steps is not one of them, even when it opens with "เริ่มจาก". */
+export const isStep = (row: string): boolean => (ACTION.test(row) || STEP_MARK.test(row)) && !announcedList(row)?.plain;
 
 /** A list of things to do, in order. One row may add to the step before it. */
 export function listsActions(rows: readonly string[]): boolean {
@@ -156,7 +193,9 @@ export function phrasesInTitle(phrases: readonly string[], title: string | undef
 
 export function opensWithHeading(phrases: readonly string[]): boolean {
   const [first, ...rest] = phrases;
-  if (!rest.length || STEP_MARK.test(first)) return false;
+  if (!rest.length) return false;
+  if (announcedList(first)?.plain) return true;
+  if (STEP_MARK.test(first)) return false;
   if (TOPIC.test(first)) return true;
   if (ACTION.test(first) || rest.length < 2) return false;
   return rest.filter(phrase => ACTION.test(phrase)).length * 2 >= rest.length
@@ -281,6 +320,11 @@ export function motionInsertCopy(
   const condition = layout.kind === "steps" && !options.continued && phrases.length > 2
     ? phrases[0].match(/^((?:ถ้า|หาก)\S+)\s+(.+)$/u) : null;
   if (condition) phrases = [condition[1], condition[2], ...phrases.slice(1)];
+  // "จัดโต๊ะให้โล่ง | เริ่มจาก 3 ขั้นตอนนี้": both stand above the steps.
+  else if (layout.kind === "steps" && !options.continued && phrases.length > 3 && announcedList(phrases[1])?.plain) {
+    const lead = `${phrases[0]} ${phrases[1]}`;
+    if (lead.length <= TITLE_CHARS / 2) phrases = [lead, ...phrases.slice(2)];
+  }
   let copy: CardCopy | null = null;
   if (layout.kind === "sentence") {
     copy = { title: text.replace(/\s+/gu, " ").trim() };

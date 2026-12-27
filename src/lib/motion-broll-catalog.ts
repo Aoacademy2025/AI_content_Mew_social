@@ -19,6 +19,7 @@ import { validFootage, type Footage } from "./motion-frames";
 import { baseGraphemeCount } from "./card-line-budget";
 import { motionTextBoundaries, motionQuantities } from "./motion-text";
 import { narrativeMotionDirection, stripNonMetricDatesAndClockTimes } from "./motion-narrative";
+import { isFirstLookText } from "./look";
 
 export const MOTION_THEME_IDS = [
   "doodle-explainer",
@@ -160,6 +161,8 @@ export type MotionSceneProps = {
   stepOffset?: number;
   /** The card shows its items one by one as they are said: numbered steps, or plain lines. */
   listStyle?: "steps" | "lines";
+  /** What stands before each of `items`: its number in the list, "check", or "" for a line that is no step. */
+  rowMarks?: string[];
   /** The card stays above the usual place of the captions: something is said that is not on it. */
   captionBelow?: boolean;
   /**
@@ -193,6 +196,7 @@ export type MotionTemplateConfig = {
   statementAtMs?: number[];
   stepOffset?: number;
   listStyle?: "steps" | "lines";
+  rowMarks?: string[];
   captionBelow?: boolean;
   copySource?: "script";
   /**
@@ -858,6 +862,31 @@ function cleanStringArray(value: unknown, maxItems = 6, maxLen = 80): string[] |
   return out.length > 0 ? out : undefined;
 }
 
+/** `text` within `max` characters, cut after a whole word and never inside a value and its unit. */
+function cutAtWord(text: string, max: number): string {
+  const full = text.trim();
+  if (full.length <= max) return full;
+  const room = max - 1;
+  const phrase = motionTextBoundaries(full).filter(edge => edge <= room).at(-1) ?? 0;
+  const values = motionQuantities(full).map(q => [q.index!, q.index! + q[0].length]);
+  const word = phrase >= room * .7 ? phrase : Math.max(phrase, ...[...new Intl.Segmenter("th", { granularity: "word" }).segment(full)]
+    .map(part => part.index).filter(edge => edge <= room && !values.some(([from, to]) => edge > from && edge < to)));
+  return `${full.slice(0, word || room).replace(/[\s,;:·•\-–—(]+$/u, "")}…`;
+}
+
+const COPY_LIMITS = { headerText: 64, title: 80, subtitle: 140, leftText: 64, rightText: 64, badgeText: 40 } as const;
+
+/** New card copy, fitted to the lengths a stored card keeps, so storing it cuts no word in half. */
+export function fitCardCopy<T extends Partial<MotionSceneProps>>(copy: T): T {
+  if (isFirstLookText()) return copy;
+  const out: Partial<MotionSceneProps> = { ...copy };
+  for (const key of Object.keys(COPY_LIMITS) as (keyof typeof COPY_LIMITS)[]) {
+    if (typeof out[key] === "string") out[key] = cutAtWord(out[key], COPY_LIMITS[key]);
+  }
+  if (Array.isArray(out.items)) out.items = out.items.map(item => typeof item === "string" ? cutAtWord(item, 80) : item);
+  return out as T;
+}
+
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
 export function normalizeMotionBrandCi(
@@ -972,6 +1001,9 @@ export function normalizeMotionSceneProps(
     ? stepRaw : undefined;
   const listRaw = pick("listStyle");
   const listStyle = fromScript && (listRaw === "steps" || listRaw === "lines") ? listRaw : undefined;
+  const marksRaw = pick("rowMarks");
+  const rowMarks = fromScript && Array.isArray(marksRaw) && marksRaw.length === items?.length
+    && marksRaw.every((mark): mark is string => typeof mark === "string" && /^(?:check|[1-9]\d?)?$/u.test(mark)) ? marksRaw : undefined;
 
   return {
     ...(headerText ? { headerText } : {}),
@@ -991,6 +1023,7 @@ export function normalizeMotionSceneProps(
     ...(statementAtMs?.length === 2 ? { statementAtMs } : {}),
     ...(stepOffset ? { stepOffset } : {}),
     ...(listStyle ? { listStyle } : {}),
+    ...(rowMarks ? { rowMarks: [...rowMarks] } : {}),
     ...(listStyle && pick("captionBelow") === true ? { captionBelow: true } : {}),
     ...(fromScript ? { copySource: "script" as const } : {}),
   };
@@ -1043,6 +1076,7 @@ export function fillMotionCatalogCopy(config: MotionTemplateConfig, planned: Mot
     }
   }
   if (planned.props?.stepOffset && props.items === planned.props.items) props.stepOffset = planned.props.stepOffset;
+  if (planned.props?.rowMarks && props.items === planned.props.items) props.rowMarks = planned.props.rowMarks;
   return { ...config, ...props, props };
 }
 
@@ -1299,10 +1333,10 @@ export function planMotionSceneForWindow(input: {
       || input.allowedTemplateIds.includes("paper.chronicle-timeline"));
     const entry = motionTemplateEntry(timeline ? "paper.chronicle-timeline" : "paper.headline-highlighter");
     const subtitle = trimPhraseAtWordBoundary(text, 120);
-    const props = normalizeMotionSceneProps({
+    const props = normalizeMotionSceneProps(fitCardCopy({
       copySource: "script", title: subtitle.length <= 80 ? subtitle : undefined, subtitle,
       ...input.propsOverride,
-    }, entry.id);
+    }), entry.id);
     return {
       templateId: entry.id, themeId: entry.themeId, archetypeId: entry.archetypeId,
       brandCi: normalizeMotionBrandCi({ ...look, direction: story, narrative: true }, entry.themeId),
@@ -1388,7 +1422,7 @@ export function planMotionSceneForWindow(input: {
   // A quiet beat inside a selected Bento style has art but no sales copy.
   // It is distinct from a gallery fallback with no project context.
   if (!text && !input.templateId && themeId === "apple-bento-glass" && look?.study) {
-    const props = normalizeMotionSceneProps({ ...input.propsOverride, copySource: "script" }, entry.id);
+    const props = normalizeMotionSceneProps(fitCardCopy({ ...input.propsOverride, copySource: "script" }), entry.id);
     return {
       templateId, themeId, archetypeId: entry.archetypeId,
       brandCi: normalizeMotionBrandCi(look, themeId), props, ...props,
@@ -1573,7 +1607,7 @@ export function planMotionSceneForWindow(input: {
       items: scoped ? [text] : scriptStepRows(text, bodyGroups),
     } : {};
   const props = normalizeMotionSceneProps(
-    {
+    fitCardCopy({
       ...(scripted
         ? { copySource: "script" as const, boardStyle: entry.defaultProps.boardStyle, mascot: entry.defaultProps.mascot }
         : entry.defaultProps),
@@ -1608,7 +1642,7 @@ export function planMotionSceneForWindow(input: {
       ...(input.mascot ? { mascot: input.mascot } : {}),
       ...structuredCopy,
       ...(input.propsOverride ?? {}),
-    },
+    }),
     templateId,
   );
 

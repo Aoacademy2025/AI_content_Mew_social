@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { CURRENT_LOOK, withLookText } from "../src/lib/look";
-import { ownStyleCards, presenterWindows } from "../src/lib/restyled-cards";
+import { firstCardWindow, ownStyleCards, presenterWindows } from "../src/lib/restyled-cards";
+import { firstClearWindow, placeUnplacedInsert } from "../src/lib/style-community-window-overrides";
 import { hasRoomForCards } from "../src/lib/study-cards";
 import { closingMarks } from "../src/remotion/expert-steps";
 
@@ -367,6 +368,31 @@ console.log("\n5. Every motion template says only what the script says");
     "a gallery preview with no script still shows the catalog sample",
     preview !== null && drawnText(preview).some((line) => THAI.test(line)),
   );
+}
+
+{
+  const LONG = [
+    "รองเท้าวิ่งคู่นี้พื้นนุ่มใส่สบายเดินทั้งวันไม่เมื่อยเท้าและถ้าไม่พอใจเรายินดีคืนเงินให้ภายใน 7 วันโดยไม่ถามเหตุผล",
+    "ครีมกันแดดหลอดนี้เนื้อบางเบาไม่ทิ้งคราบขาวกันน้ำกันเหงื่อและคุมมันได้นานถึง 12 ชั่วโมงเหมาะกับอากาศเมืองไทย",
+    "คอร์สนี้สอนตั้งแต่เริ่มต้นจนขายของออนไลน์ได้จริงมีแบบฝึกหัดทุกบทและมีทีมงานคอยตอบคำถามตลอด 24 ชั่วโมง",
+    "Every order ships from our own warehouse within two business days and arrives with a full refund guarantee",
+  ];
+  const segments = (text: string) => [...new Intl.Segmenter("th", { granularity: "word" }).segment(text)].map((part) => part.index);
+  const cut = (text: string, props: object) => planMotionSceneForWindow({
+    themeId: "doodle-explainer", templateId: "doodle.before-after-split", windowIndex: 1, totalWindows: 4, spokenText: text, propsOverride: props,
+  }).props!;
+  const wrong = LONG.flatMap((text) => {
+    const { title, subtitle, items, leftText, rightText } = cut(text, { title: text, subtitle: text, items: [text], leftText: text, rightText: text });
+    return ([[title, 80], [subtitle, 140], [items?.[0], 80], [leftText, 64], [rightText, 64]] as const).filter(([line, max]) => {
+      if (line === text) return text.length > max;
+      return !line?.endsWith("…") || line.length > max || !text.startsWith(line.slice(0, -1))
+        || ![0, 1, 2].some((space) => segments(text).includes(line.length - 1 + space)) || /\d$/u.test(line.slice(0, -1));
+    }).map(([line]) => line);
+  });
+  check("a line too long for its card ends after a whole word with an ellipsis", !wrong.length, JSON.stringify(wrong));
+  const old = normalizeMotionTemplateConfig({ templateId: "doodle.before-after-split", props: { title: LONG[0], copySource: "script" } })!;
+  check("a card that is already stored keeps its text as it was", old.title === LONG[0].slice(0, 80)
+    && withLookText(undefined, () => cut(LONG[0], { title: LONG[0] })).title === LONG[0].slice(0, 80));
 }
 
 console.log("\n6. An insert the customer picked is written from the script too");
@@ -815,6 +841,16 @@ console.log("\n9b. A clip that is already made keeps its presenter and its own c
   const windows = [0, 1, 2, 3].map((index) => ({ index, startMs: index * 3_000, endMs: index * 3_000 + 3_000 }));
   check("an uploaded speaker keeps the windows without a cutaway", [...presenterWindows(speaker, windows, 12_000)].join() === "0,3");
 
+  const bookend = (avatarMode: string, avatarIntroSecs: number, avatarTailSecs = 2) => ({ avatarMode, avatarIntroSecs, avatarTailSecs, config: { bgVideos: [] } });
+  check("a card nobody gave a window goes to the first one that is not the presenter's",
+    firstCardWindow(bookend("bookend", 3), windows, 12_000) === 1 && firstCardWindow(bookend("bookend-both", 5), windows, 12_000) === 2
+      && firstCardWindow(speaker, windows, 12_000) === 1 && firstCardWindow({ avatarMode: "none", config: { bgVideos: [] } }, windows, 12_000) === 0
+      && firstCardWindow(bookend("bookend-both", 6, 5), windows, 12_000) === undefined);
+  const pick = (unplaced?: true) => ({ 0: { motionTemplate: normalizeMotionTemplateConfig(undefined, "cue.step-checklist")!, scope: "window" as const, ...(unplaced ? { unplaced } : {}) } });
+  const clear = windows.indexOf(firstClearWindow(windows, [{ startMs: 0, endMs: 3_000 }])!);
+  check("the same when the card is ordered with the clip, a chosen window stays chosen",
+    Object.keys(placeUnplacedInsert(pick(true), clear)!).join() === "1" && Object.keys(placeUnplacedInsert(pick(), clear)!).join() === "0");
+
   check("less than a second and a half between the presenter's turns is no time for a card",
     !hasRoomForCards({ mode: "bookend-both", introSecs: 5, tailSecs: 5 }, 11_000) && hasRoomForCards({ mode: "bookend-both", introSecs: 5, tailSecs: 5 }, 11_500)
       && !hasRoomForCards({ mode: "bookend", introSecs: 5, tailSecs: 5 }, 6_200) && hasRoomForCards({ mode: "full", introSecs: 5, tailSecs: 5 }, 6_200)
@@ -931,10 +967,42 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
   check("an opening-only presenter leaves the summing up to a caption under the finished list",
     teaching.copy.length === 2 && teaching.copy[1]!.captionBelow === true && teaching.copy[1]!.items!.join("|") === "เลือกหัวข้อ|ยกตัวอย่าง|ลองทำตาม");
   const long = plan("expert", "เตรียมไลฟ์ขายของ จัดไฟหน้าโต๊ะ เช็กเสียงไมค์ ตั้งกล้องให้ตรง เปิดเพลงคลอ เขียนราคาบนป้าย ทดสอบสัญญาณเน็ต กดเริ่มไลฟ์ตรงเวลา", "bookend", 9).planned!;
-  check("numbers count the steps the presenter said when they do not fit on the card",
-    long.copy[1]!.listStyle === "steps" && (long.copy[1]!.stepOffset ?? 0) > 2, JSON.stringify(long.copy));
-  check("spoken steps are numbered, statements are not",
-    teaching.copy[1]!.listStyle === "steps" && plan("expert", SCRIPTS[5], "bookend").planned!.copy[1]!.listStyle === "lines");
+  check("steps nobody counted out loud are ticked, never numbered",
+    long.copy[1]!.listStyle === "steps" && long.copy[1]!.rowMarks!.every((mark) => mark === "check"), JSON.stringify(long.copy));
+  check("spoken steps get a tick, statements stay plain",
+    teaching.copy[1]!.rowMarks!.join("|") === "check|check|check" && plan("expert", SCRIPTS[5], "bookend").planned!.copy[1]!.listStyle === "lines");
+
+  /** Every card of the clip as "heading: mark row | …". */
+  const drawn = (script: string, mode: string, intro: number, tail = 2, numbers?: boolean, pace = 1) => {
+    const { captions, endMs } = timed(spokenPhrases(script), pace);
+    return (planStudyCards({
+      study: "expert", captions, audioEndMs: endMs, title: scriptHeadline(script).headline, numbers,
+      clock: phraseClock({ script, captions, audioEndMs: endMs }), presenter: { mode, introSecs: intro, tailSecs: tail },
+    })?.copy ?? []).flatMap((card) => card ? [`${card.title ?? ""}: ${card.items!.map((row, i) => `${card.rowMarks?.[i] ?? ""} ${row}`).join(" | ")}`] : []);
+  };
+  const DESK = "จัดโต๊ะทำงานให้โล่ง เริ่มจาก 3 ขั้นตอนนี้ เก็บสายไฟ เก็บกระดาษเก่า เก็บแก้วน้ำ แค่นี้โต๊ะก็โล่งขึ้น กดติดตามไว้นะ";
+  for (const mode of ["bookend", "bookend-both"]) {
+    const [first] = drawn(DESK, mode, 3);
+    check(`${mode}: the announcement heads the card and the three steps are 1 to 3`,
+      first?.startsWith("เริ่มจาก 3 ขั้นตอนนี้: 1 เก็บสายไฟ | 2 เก็บกระดาษเก่า | 3 เก็บแก้วน้ำ"), first);
+    const numbered = [.7, 1, 1.6, 2.4].flatMap((pace) => [2, 3, 5, 7].flatMap((intro) => drawn(DESK, mode, intro, 2, undefined, pace)));
+    check(`${mode}: every step keeps its spoken number, whatever the presenter said first`,
+      numbered.some((card) => card.includes("3 เก็บแก้วน้ำ")) && numbered.every((card) => (card.match(/\d+ เก็บ\S+/gu) ?? [])
+        .every((row) => ["1 เก็บสายไฟ", "2 เก็บกระดาษเก่า", "3 เก็บแก้วน้ำ"].includes(row)) && !/(?:\d|check) (?:เริ่มจาก|แค่นี้|กดติดตาม)/u.test(card)),
+      JSON.stringify(numbered));
+    check(`${mode}: with the numbers switched off the card has ticks`,
+      drawn(DESK, mode, 3, 2, false)[0]?.includes("check เก็บสายไฟ | check เก็บกระดาษเก่า | check เก็บแก้วน้ำ"), drawn(DESK, mode, 3, 2, false)[0]);
+  }
+  const marksOf = (script: string, intro = 2) => drawn(script, "bookend", intro).join(" / ");
+  for (const [script, want] of [
+    ["นอนหลับยากทุกคืน ลอง 2 วิธีนี้ ปิดจอก่อนนอน ดื่มน้ำอุ่น แล้วคุณจะหลับง่ายขึ้น", "1 ปิดจอก่อนนอน | 2 ดื่มน้ำอุ่น"],
+    ["ผิวแห้งมากช่วงหน้าหนาว เลี่ยง 3 อย่างนี้ อาบน้ำร้อนจัด ขัดผิวบ่อย ลืมทาครีม", "1 อาบน้ำร้อนจัด | 2 ขัดผิวบ่อย | 3 ลืมทาครีม"],
+  ] as const) check(`the announced list is numbered: ${want}`, marksOf(script).includes(want), marksOf(script));
+  for (const script of [
+    "สามารถจองคิวนี้ได้เลย เลือกวันที่ว่าง แจ้งชื่อเล่น รอข้อความยืนยัน มาก่อนเวลานัด",
+    "ร้านนี้เปิดมา 3 ปี กาแฟหอมมาก ขนมอบใหม่ทุกวัน ที่นั่งเยอะ จอดรถสะดวก",
+    SCRIPTS[3], SCRIPTS[4],
+  ]) check(`no list was announced, so no number: "${script.slice(0, 24)}…"`, !/(?:: |\| )\d/u.test(marksOf(script)), marksOf(script));
   check("every step of a lesson has its own picture",
     new Set(teaching.copy[1]!.items!.map((step) => stepPicture(step))).size === teaching.copy[1]!.items!.length
       && teaching.copy[1]!.items!.every(stepPicture));

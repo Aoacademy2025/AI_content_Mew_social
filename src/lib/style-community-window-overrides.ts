@@ -10,6 +10,8 @@ export type StyleCommunityWindowOverrideEntry = {
   version?: string;
   /** A starter belongs to the whole look. A window was picked separately by the editor. */
   scope?: "starter" | "window";
+  /** Nobody chose the window: the clip decides it once its presenter and windows are known. */
+  unplaced?: true;
 };
 
 export type StyleCommunityWindowOverrideMap = Record<string, StyleCommunityWindowOverrideEntry>;
@@ -47,12 +49,31 @@ export function normalizeStyleCommunityWindowOverrides(
       ...(itemSlug ? { itemSlug } : {}),
       ...(version ? { version } : {}),
       ...(record.scope === "starter" || record.scope === "window" ? { scope: record.scope } : {}),
+      ...(record.unplaced === true ? { unplaced: true as const } : {}),
     };
     count += 1;
     if (count >= 48) break;
   }
 
   return count > 0 ? out : undefined;
+}
+
+/** The first window that shows at least a readable card beside the presenter's seconds. */
+export function firstClearWindow<T extends { startMs: number; endMs: number }>(
+  windows: readonly T[],
+  presenter: readonly { startMs: number; endMs: number }[],
+): T | undefined {
+  return windows.find((window) => window.endMs - window.startMs - presenter.reduce(
+    (sum, span) => sum + Math.max(0, Math.min(window.endMs, span.endMs) - Math.max(window.startMs, span.startMs)), 0,
+  ) >= 1_500);
+}
+
+/** Moves an insert nobody gave a window to `index`; one with a chosen window stays where it is. */
+export function placeUnplacedInsert(raw: unknown, index: number): StyleCommunityWindowOverrideMap | undefined {
+  const overrides = normalizeStyleCommunityWindowOverrides(raw);
+  if (!overrides || index < 0) return overrides;
+  return Object.fromEntries(Object.entries(overrides).map(([key, { unplaced, ...entry }]) =>
+    [unplaced ? String(index) : key, entry]));
 }
 
 export const MIN_MOTION_INSERT_HOLD_SEC = 4.2;

@@ -320,10 +320,16 @@ export function paintExpertSteps(
   const heading = props.title ? 1 : 0;
   const clock = motionClock(config, items.length + heading, options.durationMs);
   const at = clock.at.slice(heading);
-  const count = items.length, steps = props.listStyle === "steps";
+  const count = items.length;
+  const markOf = (i: number) => props.rowMarks ? props.rowMarks[i] ?? ""
+    : props.listStyle === "steps" ? String(i + 1 + (props.stepOffset ?? 0)) : "";
+  const numbered = (i: number) => /^\d/u.test(markOf(i));
   const marks = clock.spoken ? closingMarks(at, clock.total, items[count - 1]) : null;
   const t = marks ? Math.min(p * clock.total, clock.total - STILL) : p * clock.total;
   const marked = (i: number) => marks ? clamp((t - marks[i]) / .34) : 0;
+  // A step without a number is ticked when the next one starts, the last one once it was heard.
+  const ticked = (i: number) => clamp((t - (i + 1 < count ? at[i + 1]
+    : Math.max(at[i] + .3, Math.min(clock.total - STILL - .3, marks ? marks[i] : at[i] + .3 + .085 * items[i].length)))) / .3);
   const closed = marks ? ease(t, marks[count - 1], LAST_MARK) : 0;
   const current = Math.max(0, at.findLastIndex((start) => t >= start));
   const family = config.brandCi?.fontFamily || "Kanit";
@@ -375,13 +381,13 @@ export function paintExpertSteps(
     c.save();
     c.globalAlpha *= alpha;
     c.scale(1.28 * scale, 1.28 * scale);
-    if (kind || !steps) paintPicture(c, b, kind ?? "voice", ink, 5, t, currencySign(items[i], items));
+    if (kind || !numbered(i)) paintPicture(c, b, kind ?? (markOf(i) ? "check" : "voice"), ink, 5, t, currencySign(items[i], items));
     else {
       c.textAlign = "center";
       c.textBaseline = "middle";
       c.font = '800 88px "Kanit", "Noto Sans Thai", sans-serif';
       c.fillStyle = ink;
-      c.fillText(String(i + 1 + (props.stepOffset ?? 0)), 0, 6);
+      c.fillText(markOf(i), 0, 6);
     }
     c.restore();
   };
@@ -412,7 +418,7 @@ export function paintExpertSteps(
     // Still to come: there to be read, but quiet.
     c.globalAlpha *= .46 + .54 * lit;
     const r = Math.min(25, rowH * .31), left = 42 + 24 + r;
-    if (steps) {
+    if (markOf(i)) {
       oval(left, middle, r, r, "#151b43");
       stroke("#aab4ff", 2);
       if (lit > 0) {
@@ -421,16 +427,19 @@ export function paintExpertSteps(
         oval(left, middle, r, r, linear(left - r, middle - r, left + r, middle + r, "#c9b6ff", "#8fd9ff"));
         c.restore();
       }
-      c.textAlign = "center";
-      c.textBaseline = "middle";
-      c.font = `800 ${Math.round(r * 1.22)}px "Kanit", "Noto Sans Thai", sans-serif`;
-      c.fillStyle = lit > .5 ? "#10143a" : "#dfe4ff";
-      c.save();
-      c.globalAlpha *= clamp(1 - mark * 3.4);
-      c.fillText(String(i + 1 + (props.stepOffset ?? 0)), left, middle + 2);
-      c.restore();
-      if (mark > .32) {
-        const drawn = clamp((mark - .32) / .6), short = Math.min(1, drawn / .35), long = clamp((drawn - .35) / .65);
+      if (numbered(i)) {
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.font = `800 ${Math.round(r * 1.22)}px "Kanit", "Noto Sans Thai", sans-serif`;
+        c.fillStyle = lit > .5 ? "#10143a" : "#dfe4ff";
+        c.save();
+        c.globalAlpha *= clamp(1 - mark * 3.4);
+        c.fillText(markOf(i), left, middle + 2);
+        c.restore();
+      }
+      const drawn = numbered(i) ? clamp((mark - .32) / .6) : ticked(i);
+      if (drawn > 0) {
+        const short = Math.min(1, drawn / .35), long = clamp((drawn - .35) / .65);
         const x = left - r * .46, y = middle + r * .04, ax = r * .34, ay = r * .36, bx = r * .62, by = -r * .74;
         if (long) line("#10143a", r * .2, x, y, x + ax, y + ay, x + ax + bx * long, y + ay + by * long);
         else line("#10143a", r * .2, x, y, x + ax * short, y + ay * short);
@@ -445,8 +454,9 @@ export function paintExpertSteps(
       paintPicture(c, b, kind, "#cfe6ff", 6.4, 0, currencySign(text, items));
       c.restore();
     }
+    const own = numbered(i) ? text.replace(new RegExp(`^${markOf(i)}[.)]\\s*(?=\\S)`, "u"), "") : text;
     const from = left + r + 18, width = (kind ? 420 : 476) - from;
-    const { size: letters, lines } = wrapped(c, text, width, font, rowH > 90 ? 38 : rowH > 70 ? 34 : 28);
+    const { size: letters, lines } = wrapped(c, own, width, font, rowH > 90 ? 38 : rowH > 70 ? 34 : 28);
     c.textAlign = "left";
     c.textBaseline = "alphabetic";
     c.font = font(letters);

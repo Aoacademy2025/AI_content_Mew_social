@@ -17,6 +17,7 @@ import {
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
+import { checklistMarks } from "./spoken-list";
 import { isFirstLookText } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import {
@@ -441,6 +442,7 @@ function cardFromScript(input: {
   const continued = input.continued === true;
   const copy = isFirstLookText() ? undefined : motionInsertCopy(input.templateId, input.spokenText, { continued })
     ?? motionInsertCopy(input.templateId, input.spokenText, { continued, crowded: true });
+  const rowMarks = copy?.items && !continued && input.templateId === "cue.step-checklist" ? checklistMarks(input.spokenText, copy.items) : undefined;
   return planMotionSceneForWindow({
     themeId,
     templateId: input.templateId,
@@ -453,6 +455,7 @@ function cardFromScript(input: {
       // footage is not step three of anything.
       ...(themeId === "cue-step-board" ? { headerText: undefined } : {}),
       ...copy,
+      ...(rowMarks ? { rowMarks } : {}),
       // Without a label the amount is the first thing said. The sentence must not
       // stand above it as one.
       ...(copy?.badgeText && !copy.title ? { subtitle: undefined } : {}),
