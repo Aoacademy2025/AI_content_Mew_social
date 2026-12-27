@@ -9,7 +9,7 @@ import { spokenClock } from "../src/lib/thai-clock";
 import { clipArtSubject } from "../src/remotion/clip-art-subject";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { breakLines } from "../src/remotion/motion-lines";
-import { chatNoticeKind, chatStars } from "../src/remotion/study-chat";
+import { chatNoticeKind, chatSides, chatStars } from "../src/remotion/study-chat";
 import { doodleMood, doodleProp } from "../src/remotion/study-doodle";
 import { clueKind } from "../src/remotion/study-paper-art";
 import { createCanvas } from "@napi-rs/canvas";
@@ -92,6 +92,14 @@ for (const text of ["ลดเหลือ 199 บาท", "ใช้เวล�
 assert.equal(chatStars("ได้ 5 ดาว"), 5);
 assert.equal(chatStars("ส่งของแล้ว"), 0);
 assert.equal(new Set(["เงินเข้า 1,200 บาท", "ส่งของแล้ว", "ได้ 5 ดาว"].map(chatNoticeKind)).size, 3);
+// A chat bubble changes sides only when the words show that someone else is talking.
+const sides = (...texts: string[]) => chatSides(texts).map(right => (right ? "R" : "L")).join("");
+assert.equal(sides("ใส่แล้วสวยค่ะ", "ผ้านุ่มมาก", "แนะนำเลย", "ขอบคุณนะคะ"), "LLLL");
+assert.equal(sides("ใช้มา 7 วัน", "ผิวดีขึ้นจริง"), "LL");
+assert.equal(sides("มีไซซ์ L ไหมคะ", "มีครับ", "ราคาเท่าไหร่", "390 บาทครับ", "งั้นเอาหนึ่งตัวค่ะ"), "LRLRL");
+assert.equal(sides("ส่ง DHL ได้ไหม", "ได้เลย 2 วันถึง"), "LR");
+assert.equal(sides("ของแตกมาค่ะ", "กล่องบุบด้วย", "ขอโทษนะครับ", "เดี๋ยวส่งใหม่ให้ครับ"), "LLRR");
+assert.equal(sides("ลูกค้า: ส่งวันไหน", "แอดมิน: ส่งพรุ่งนี้ค่ะ", "ลูกค้า: ขอบคุณค่ะ"), "LRL");
 assert.equal(clueKind("กุญแจ"), "key");
 assert.equal(clueKind("พยานปากสำคัญ"), null, "an unknown clue is tagged, not drawn as something else");
 assert.equal(doodleProp("เข้านอนเร็วขึ้น"), "clock");
