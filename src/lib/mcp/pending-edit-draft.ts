@@ -21,6 +21,7 @@ import {
   type V2SubConfig,
 } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import {
+  freshWordCaptions,
   resolvedMcpSubtitleDesignFromInput,
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
@@ -496,12 +497,16 @@ export function seedPendingEditDraft(input: {
   const preview = input.base.preview;
   const rootInput = (record(parseJson(input.rootInputJson)) ?? {}) as ResolvedMcpSubtitleJobInput;
   const design = resolvedMcpSubtitleDesignFromInput(rootInput);
-  const captions = (edits?.captions ?? preview.captions).map((caption) => ({ ...caption }));
   const originalCaptions = (edits?.originalCaptions ?? preview.captions).map((caption) => ({ ...caption }));
   const words = snapshot?.preview.words ?? preview.words;
   const fullText = snapshot?.preview.fullText ?? preview.fullText;
   const projectDraft = record(parseJson(input.projectDraftJson)) ?? {};
   const subtitleConfig = (edits?.subtitleConfig as V2SubConfig | undefined) ?? { ...design.design };
+  // Match the editor's first open, including uploads with sentence-level ASR.
+  // Saved edits and snapshots already own their text, tags and timing.
+  const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length
+    ? freshWordCaptions(preview, design.cardLen, subtitleConfig.fontSize)
+    : (edits?.captions ?? originalCaptions).map(caption => ({ ...caption }));
   const totalDurationMs = draftDurationMs(preview, captions);
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)

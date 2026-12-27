@@ -202,7 +202,7 @@ export function buildCreateJobBody(p: CreateJobInput): Record<string, unknown> {
   const hasMotionTheme = Boolean(p.motionThemeId);
   // The preview plans cuts around caption groups. Send the same preset the
   // editor opens with, leaving motion starters to their own theme defaults.
-  const subtitlePreset = p.projectId && !hasMotionTheme && !hasStoryFootage(p)
+  const subtitlePreset = p.projectId && !hasStoryFootage(p)
     ? normalizeSubtitleStylePresetConfig(p.brandSubtitleDefault)
     : null;
   const subtitleDefaults = hasMotionTheme && p.styleCommunityWindowOverrides?.["0"]?.scope === "starter"

@@ -2652,15 +2652,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       }));
       const upRepaired = repairCaptionTiming(upSanitizedCaps, upDurMs);
       const upCaps = upRepaired.captions.length > 0 ? upRepaired.captions : upRawCaps;
-      // Advisory A (T3 fix round 1): this upload job's own resolved design — the web
-      // upload route (jobs/route.ts, mode "upload") never resolves/persists
-      // subtitleDesign/subtitleCardLen the way the MCP route does for T4, and there is no
-      // editSnapshot this early (that only exists on a later export), so
-      // resolvedSubtitleCardLen/cardBudgetSize deterministically fall back to
-      // DEFAULT_V2_SUB's size (80) + input.subtitleMode ?? "sentence" here — still the
-      // best available answer, and these captions skip T1's enforceCardLineBudget entirely
-      // (ASR output straight from /api/videos/transcribe), so they are structurally more
-      // likely to carry an over-budget card than the main TTS path.
+      // Validate the upload against the same resolved design used above.
+      // Legacy requests without a saved preset retain their original fallback.
       const uploadSubtitleQa = validateSubtitleQuality({
         script: upCaps.map((caption) => caption.text).join(""),
         captions: upCaps,

@@ -10,8 +10,11 @@ import { buildHeroSubtitleOverlayConfig, type HeroSubtitleDesign } from "@/lib/h
 import type { SubtitleCardLen, SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { isMotionThemeId, type MotionThemeId } from "@/lib/motion-broll-catalog";
 import { motionThemeDefaultSubtitlePreset } from "@/lib/motion-subtitle-preset";
+import type { VideoJobPreviewData } from "@/lib/mcp/video-job";
 import {
   DEFAULT_V2_SUB,
+  regroupCaptions,
+  tagRegroupedCaptions,
   V2_QUICK_STYLES,
   type V2SubConfig,
 } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -156,6 +159,19 @@ export function createStylePackRenderResolver(
 }
 
 export interface OrchCaption { text: string; startMs: number; endMs: number; tag: "hook" | "body" | "cta" }
+
+/** Only fresh word-mode previews. TTS already applied the word budget and
+ * repaired acoustic boundaries. Upload previews still contain ASR sentences. */
+export function freshWordCaptions(
+  preview: VideoJobPreviewData,
+  cardLen: Exclude<SubtitleCardLen, "sentence">,
+  fontSize: number,
+): OrchCaption[] {
+  const cards = preview.avatarModel === "upload-cutaway"
+    ? regroupCaptions(preview.captions, cardLen, preview.words, preview.fullText, fontSize)
+    : preview.captions;
+  return tagRegroupedCaptions(cards.length ? cards : preview.captions);
+}
 
 export const DEFAULT_STYLE = {
   fontFamily: "'Kanit', sans-serif",

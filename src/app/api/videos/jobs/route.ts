@@ -1097,7 +1097,7 @@ export async function POST(req: Request) {
 
     const subtitleMode = typeof body.subtitleMode === "string" && SUB_MODES.has(body.subtitleMode) ? body.subtitleMode : undefined;
     const subtitlePosition = typeof body.subtitlePosition === "string" && SUB_POSITIONS.has(body.subtitlePosition) ? body.subtitlePosition : undefined;
-    const subtitlePreset = projectId && !hasMotionTheme && !hasStoryBgVideos
+    const subtitlePreset = projectId && !hasStoryBgVideos
       ? normalizeSubtitleStylePresetConfig(body.subtitlePreset)
       : null;
     const subtitle = subtitlePreset ? resolveMcpSubtitleDesign({

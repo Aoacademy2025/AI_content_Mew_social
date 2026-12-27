@@ -816,6 +816,11 @@ async function main() {
       });
       const noAvatarRow = await prisma.mcpVideoQuote.findUnique({ where: { id: String(noAvatar.quoteId) } });
       const noAvatarJob = JSON.parse(noAvatarRow?.executionJson ?? "{}").jobInput;
+      check("a full Bento clip keeps its subtitle design instead of the generic motion preset",
+        noAvatarJob.motionThemeId === "apple-bento-glass" && noAvatarJob.subtitleCardLen === "3"
+          && noAvatarJob.subtitleDesign?.preset === "box-rounded" && noAvatarJob.subtitleDesign.fontSize === 64,
+        JSON.stringify(noAvatarJob.subtitleDesign),
+      );
       check("an explicit avatar opt-out quotes the layout without HeyGen",
         noAvatarJob?.avatarMode === "none" && !noAvatarJob.avatarId && !String(noAvatar.externalCharges).includes("HeyGen"),
         JSON.stringify(noAvatar),
@@ -856,6 +861,39 @@ async function main() {
             && (starter.sfxMode ?? "none") === (smartDefaults ? "subtle" : "none"),
           JSON.stringify(starter),
         );
+        if (stat) {
+          const { seedPendingEditDraft } = await import("../src/lib/mcp/pending-edit-draft");
+          const fullText = "one two three four five six";
+          const preview = {
+            captions: [{ text: fullText, startMs: 0, endMs: 3000 }],
+            config: {}, voiceUrl: "voice.mp3", audioDurationMs: 3000, fullText,
+            words: [...fullText.matchAll(/\S+/g)].map(([word], i) => ({
+              word, startChar: fullText.indexOf(word), endChar: fullText.indexOf(word) + word.length,
+              startMs: i * 500, endMs: (i + 1) * 500,
+            })),
+            avatarModel: "upload-cutaway",
+          };
+          const seed = {
+            rootJobId: "root", rootInputJson: JSON.stringify(starter),
+            base: { id: "base", videoUrl: "base.mp4", preview },
+            latestExportSnapshot: null, projectDraftJson: null,
+          };
+          const fresh = seedPendingEditDraft(seed);
+          check("fresh upload uses the three-word preset and keeps the original transcript",
+            fresh.captions.length === 2 && fresh.captions[0].tag === "hook"
+              && fresh.captions[1].tag === "cta" && fresh.captions[1].startMs === 1500
+              && fresh.originalCaptions.length === 1 && fresh.originalCaptions[0].text === fullText);
+          const edited = [{ text: "edited", startMs: 120, endMs: 2710, tag: "body" }];
+          const restored = seedPendingEditDraft({ ...seed, webDraft: { ...fresh, captions: edited } });
+          check("an edited caption keeps its text, timing and tag",
+            JSON.stringify(restored.captions) === JSON.stringify(edited));
+          const speech = seedPendingEditDraft({
+            ...seed, base: { ...seed.base, preview: { ...preview, avatarModel: "none", captions: edited } },
+          });
+          check("fresh speech keeps repaired TTS boundaries when assigning hook emphasis",
+            speech.captions.length === 1 && speech.captions[0].startMs === 120
+              && speech.captions[0].endMs === 2710 && speech.captions[0].tag === "hook");
+        }
         const custom = await prepareInsert({
           subtitleStyle: "clean", subtitleMode: "2", subtitleSize: 68, subtitleAccentColor: "#AABBCC",
           highlightKeywords: false, statCards: false, sfxMode: "none",

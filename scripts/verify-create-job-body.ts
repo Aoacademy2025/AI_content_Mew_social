@@ -375,9 +375,10 @@ async function verifyPresetTiming(): Promise<void> {
     assert.equal((await pressCreate(input)).text, built.text, "editor and stored project agree on preview groups");
     const invalid = request("invalid preset", source({ brandSubtitleDefault: { ...preset, cardLen: "8" } }));
     assert.equal(buildFromDraft(invalid).text, buildFromDraft(request("legacy", source())).text);
-    for (const override of [{ motionThemeId: "cue-step-board" }, { storyBgVideos: FOOTAGE }]) {
-      assert.equal("subtitlePreset" in buildFromDraft(request("other flow", source({ ...override, brandSubtitleDefault: preset }))).body, false);
-    }
+    const motion = request("clip with motion art", source({ motionThemeId: "apple-bento-glass", brandSubtitleDefault: preset }));
+    assert.deepEqual(buildFromDraft(motion).body.subtitlePreset, preset);
+    const story = request("story", source({ storyBgVideos: FOOTAGE, brandSubtitleDefault: preset }));
+    assert.equal("subtitlePreset" in buildFromDraft(story).body, false);
   }
 }
 

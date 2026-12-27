@@ -5,6 +5,7 @@ import { assertCurrentEditorExportSource, createEditorProject } from "@/lib/edit
 import { enqueueEditorExport } from "@/lib/editor-export-enqueue";
 import {
   buildBurnConfig,
+  freshWordCaptions,
   RENDER_FPS,
   resolvedMcpSubtitleDesignFromInput,
   v2SubConfigToHeroDesign,
@@ -609,12 +610,16 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
 
   const previewInput = jobInput(preview.inputJson) ?? {};
   const { design, cardLen } = resolvedMcpSubtitleDesignFromInput(previewInput as ResolvedMcpSubtitleJobInput);
-  const captions: OrchCaption[] = sourcePreview.captions.map((caption, index) => ({
+  const originalCaptions: OrchCaption[] = sourcePreview.captions.map((caption, index) => ({
     ...caption,
     tag: caption.tag === "hook" || caption.tag === "body" || caption.tag === "cta"
       ? caption.tag
       : (index === 0 ? "hook" : "body"),
   }));
+  // A direct export skips the editor. Apply its word-count preset here too,
+  // keeping the original transcript available for a later sentence-mode edit.
+  const captions = cardLen === "sentence" ? originalCaptions
+    : freshWordCaptions(sourcePreview, cardLen, design.fontSize);
   const initialHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     previewInput,
     sourcePreview.audioDurationMs,
@@ -676,7 +681,7 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
     editorSnapshot: {
       version: 1,
       captions,
-      originalCaptions: captions,
+      originalCaptions,
       subtitleConfig: design,
       cardLen,
       captionOverrides: {},

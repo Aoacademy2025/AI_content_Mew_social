@@ -1,4 +1,5 @@
 import "server-only";
+import { isSmartViralDefaultsEnabled } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import {
   buildMotionBrollUri,
   markMotionCatalogSample,
@@ -712,6 +713,14 @@ export async function applyStyleCommunityItemToProject(
       : { ...EDITOR_DEFAULT_DRAFT, autoMixProviders: [...EDITOR_DEFAULT_DRAFT.autoMixProviders] };
     const nextDraft: Record<string, unknown> = { ...baseDraft };
     let replacedWindowIndex: number | undefined;
+
+    // Like MCP, put fresh insert SFX in the base render. Export then sees
+    // the preview's SFX mode and won't add a second layer on subtitle burn.
+    if (!existingProject && input.targetWindowIndex === undefined
+      && (snapshot.recipe.insertKind === "stat_card" || snapshot.recipe.insertKind === "headline_hook")
+      && nextDraft.sfxMode === undefined && isSmartViralDefaultsEnabled()) {
+      nextDraft.sfxMode = "subtle";
+    }
 
     if (snapshot.recipe.insertKind === "motion_broll") {
       const windowIndex =

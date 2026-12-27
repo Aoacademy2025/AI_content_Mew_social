@@ -413,7 +413,9 @@ async function resolveQuoteExecution(
   const subtitle = resolveMcpSubtitleDesign(
     {
       ...input,
-      ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
+      // A clip's own motion theme controls its artwork. Its subtitle preset
+      // still owns type and timing, unless the caller chose a theme explicitly.
+      ...(resolvedMotionThemeId && !clipDefaults?.subtitle ? { motionThemeId: resolvedMotionThemeId } : {}),
       ...(!input.subtitleAccentColor && styleResolution.statCardInsert
         ? { subtitleAccentColor: styleResolution.statCardInsert.accentColor }
         : {}),

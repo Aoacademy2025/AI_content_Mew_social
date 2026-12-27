@@ -315,7 +315,15 @@ export function regroupCaptions(
     // HERO-187: Mirror orchestrator's final enforceCardLineBudget pass so join exceptions
     // (numericJoin / abbrevJoin / repetition) or oversized single tokens never escape past
     // the 1-line Card Line Budget at the active subtitleSize.
-    return tagRegroupedCaptions(enforceCardLineBudget(grouped, words, fullText, len, budgetSize));
+    const budgeted = enforceCardLineBudget(grouped, words, fullText, len, budgetSize);
+    // A preview may already use this exact split. Replacing its repaired
+    // boundaries with raw word times can move or drop the first highlight.
+    const sameCards = budgeted.length === original.length && budgeted.every((card, i) => {
+      const source = original[i];
+      return source.text === card.text && Number.isFinite(source.endMs)
+        && source.startMs >= (i ? original[i - 1].endMs : 0) && source.endMs > source.startMs;
+    });
+    return tagRegroupedCaptions(sameCards ? original : budgeted);
   }
 
   // Older uploads have only card timestamps. Interpolate within each source

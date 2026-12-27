@@ -156,6 +156,24 @@ console.log("HERO-187: Editor V2 regroupCaptions & export Card Line Budget");
   );
 }
 
+// Reopening a word-mode preview must not undo the pipeline's timing repair.
+{
+  const words = [
+    { word: "hello", startChar: 0, endChar: 5, startMs: 0, endMs: 160 },
+    { word: "world", startChar: 6, endChar: 11, startMs: 160, endMs: 950 },
+  ];
+  const repaired = [
+    { text: "hello", startMs: 0, endMs: 240 },
+    { text: "world", startMs: 240, endMs: 950 },
+  ];
+  const reopened = regroupCaptions(repaired, "1", words, "hello world", 62);
+  assert.deepEqual(reopened.map(c => [c.startMs, c.endMs, c.tag]), [[0, 240, "hook"], [240, 950, "cta"]]);
+  const changed = regroupCaptions(repaired, "2", words, "hello world", 62);
+  assert.deepEqual(changed.map(c => c.text), ["hello world"]);
+  const overlapping = regroupCaptions([{ ...repaired[0], endMs: 500 }, repaired[1]], "1", words, "hello world", 62);
+  assert.equal(overlapping[1].startMs, 160);
+}
+
 // 3. computeInitialSubtitleState resolves cfg BEFORE regrouping captions and passes cfg.fontSize.
 {
   const editorSrc = fs.readFileSync(
