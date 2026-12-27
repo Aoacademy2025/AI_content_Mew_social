@@ -532,6 +532,17 @@ export function followsVoice(hook: { typed?: unknown; timeChosen?: unknown }, du
   return hook.typed !== true && hook.timeChosen !== true && durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS;
 }
 
+/** A title taken from the script, with the words it was given there. */
+export const isScriptTitle = (hook: Partial<HeadlineHookConfig>) => hook.leadText !== undefined && !hook.typed;
+
+/** The time of a title nobody set one for: with the voice for a title from the script, else by the length of the clip. */
+export function automaticTitleTime(
+  hook: HeadlineHookConfig, totalDurationMs: number,
+): Pick<HeadlineHookConfig, "durationMs" | "timeChosen"> {
+  const durationMs = isScriptTitle(hook) ? SMART_DEFAULT_HEADLINE_DURATION_MS : autoHeadlineHookDurationMs(totalDurationMs);
+  return { durationMs: clampHeadlineHookDurationMs(durationMs, totalDurationMs), timeChosen: undefined };
+}
+
 /**
  * The time a saved style, or the title that was there before, hands on. It counts as set by somebody
  * when it was so there, or when the title already had that same time from somebody.

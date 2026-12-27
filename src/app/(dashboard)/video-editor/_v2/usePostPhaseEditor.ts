@@ -609,39 +609,30 @@ export function usePostPhaseEditor(
     || effectiveFullText?.trim()
     || captions.map((caption) => caption.text).join(" ").trim()
   ), [captions, effectiveFullText, script]);
-  const requestedTitle = useMemo(
-    () =>
-      titleInLook(resolveInitialPostPhaseHeadlineHook({
-        headlineOverride,
-        initialHeadlineHook: headlineHook,
-        hasSavedSnapshot: Boolean(editSnapshot || agentDraft),
-        activeTemplateId,
+  const hasSavedSnapshot = Boolean(editSnapshot || agentDraft);
+  /** The title a style puts on the screen over these cards, also when none is saved. */
+  const titleOnScreen = useCallback(
+    ({ title, cfg: design, templateId }: StyleInUse, cards: V2Caption[]) => {
+      const asked = titleInLook(resolveInitialPostPhaseHeadlineHook({
+        headlineOverride: title,
+        hasSavedSnapshot,
+        activeTemplateId: templateId,
         activeTemplateHookPreset:
-          activeTemplateId && isActiveStylePackId(activeTemplateId)
-            ? stylePack(activeTemplateId).headlineHookPreset
+          templateId && isActiveStylePackId(templateId)
+            ? stylePack(templateId).headlineHookPreset
             : null,
-        captions,
+        captions: cards,
         headlineSourceText,
         totalDurationMs,
-        subtitleVerticalPos: cfg.verticalPos,
-        accentColor: cfg.accentColor,
+        subtitleVerticalPos: design.verticalPos,
+        accentColor: design.accentColor,
         firstLook: isFirstLookClip(preview),
-      }), cfg.look),
-    [
-      headlineOverride,
-      headlineHook,
-      editSnapshot,
-      agentDraft,
-      activeTemplateId,
-      captions,
-      headlineSourceText,
-      totalDurationMs,
-      cfg.verticalPos,
-      cfg.accentColor,
-      cfg.look,
-      preview,
-    ],
+      }), design.look);
+      return titleForPreview(asked, preview?.config, cards.length ? design.verticalPos : null, cards, preview?.words);
+    },
+    [hasSavedSnapshot, headlineSourceText, totalDurationMs, preview],
   );
+  const savedTitle = headlineOverride ?? headlineHook;
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
   const [headlineSuggestionState, setHeadlineSuggestionState] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [headlineSuggestionError, setHeadlineSuggestionError] = useState("");
@@ -654,9 +645,10 @@ export function usePostPhaseEditor(
     if (base?.faceSafePlacement === false) return undefined;
     return base?.shotFaceZones?.length ? base.shotFaceZones : base?.bgVideos;
   }, [preview?.config]);
-  const resolvedHeadlineHook = useMemo(() => titleForPreview(
-    requestedTitle, preview?.config, captions.length ? cfg.verticalPos : null, captions, preview?.words,
-  ), [requestedTitle, preview?.config, preview?.words, captions, cfg.verticalPos]);
+  const resolvedHeadlineHook = useMemo(
+    () => titleOnScreen({ title: savedTitle, cfg, templateId: activeTemplateId }, captions),
+    [titleOnScreen, savedTitle, cfg, activeTemplateId, captions],
+  );
 
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 
@@ -692,10 +684,16 @@ export function usePostPhaseEditor(
   }
 
   /** The newest of the style, also for a key that was bound in an earlier render. */
-  const styleRef = useRef({ title: headlineOverride ?? headlineHook, templateId: activeTemplateId, putTitle, onTemplateSelect });
-  styleRef.current = { title: headlineOverride ?? headlineHook, templateId: activeTemplateId, putTitle, onTemplateSelect };
+  const styleNow = { title: savedTitle, shown: resolvedHeadlineHook, templateId: activeTemplateId, totalDurationMs, putTitle, onTemplateSelect };
+  const styleRef = useRef(styleNow);
+  styleRef.current = styleNow;
+  const transitionRef = useRef<{ now?: BrollTransition; put: (value: BrollTransition) => void }>({ put: () => {} });
+  /** Taken back while pictures were being put in. It can only be changed after that. */
+  const laterTransitionRef = useRef<BrollTransition | null>(null);
   function styleInUse(): StyleInUse {
-    return { cfg: currentSubtitleStateRef.current.cfg, title: styleRef.current.title, templateId: styleRef.current.templateId };
+    const { title, shown, templateId } = styleRef.current;
+    const transition = laterTransitionRef.current ?? transitionRef.current.now;
+    return { cfg: currentSubtitleStateRef.current.cfg, title, shown, templateId, ...(transition ? { transition } : {}) };
   }
 
   function putStyle(next: StyleInUse) {
@@ -705,6 +703,10 @@ export function usePostPhaseEditor(
     if (next.templateId !== now.templateId) {
       setActiveTemplateId(next.templateId);
       styleRef.current.onTemplateSelect?.(next.templateId ?? undefined);
+    }
+    if (next.transition && next.transition !== now.transition) {
+      if (pendingApplyRef.current) laterTransitionRef.current = next.transition;
+      else transitionRef.current.put(next.transition);
     }
   }
 
@@ -881,6 +883,13 @@ export function usePostPhaseEditor(
     (previewConfig as { brollTransition?: unknown } | null)?.brollTransition,
   );
   const brollTransitionDefault = brollTransitionDraft ?? baseBrollTransition;
+  transitionRef.current = { now: brollEditAvailable ? brollTransitionDefault : undefined, put: setBrollTransitionDefault };
+  useEffect(() => {
+    const later = laterTransitionRef.current;
+    if (!later || applyingWindows || pendingApplyRef.current) return;
+    laterTransitionRef.current = null;
+    transitionRef.current.put(later);
+  }, [applyingWindows]);
   const baseBrollTimelineSpans = useMemo(
     () => brollWindowSpans(previewConfig, totalDurationMs),
     [previewConfig, totalDurationMs],
@@ -2690,7 +2699,15 @@ export function usePostPhaseEditor(
 
   /** `from`: the other end of the same step. */
   function applyCaptionSnapshot(snapshot: CaptionEditSnapshot, from: CaptionEditSnapshot | undefined) {
-    if (snapshot.style && from?.style) putStyle(swapStyle(styleInUse(), from.style, snapshot.style));
+    if (snapshot.style && from?.style) {
+      const now = styleInUse();
+      const next = swapStyle(now, from.style, snapshot.style);
+      // Later words on the former style: the same rules as when they are typed there.
+      if (next.title !== now.title && next.title !== snapshot.style.title) {
+        next.title = normalizeHeadlineHookDraft(next.title, styleRef.current.totalDurationMs, next.cfg.verticalPos) ?? undefined;
+      }
+      putStyle(next);
+    }
     const nextCaptions = cloneCaptions(snapshot.captions);
     committedRef.current = cloneCaptions(nextCaptions);
     setCaptions(nextCaptions);
@@ -2802,7 +2819,8 @@ export function usePostPhaseEditor(
     const hasCardLenChange = cardLen !== nextCardLen;
 
     const style = styleInUse();
-    const newStyle = nextStyle && !sameStyle(style, nextStyle) ? nextStyle : undefined;
+    const newStyle = nextStyle && !sameStyle(style, nextStyle)
+      ? { ...nextStyle, shown: titleOnScreen(nextStyle, nextCaptions) } : undefined;
 
     setCaptions(nextCaptions);
     setOverrides(nextOverrides);
@@ -2978,12 +2996,14 @@ export function usePostPhaseEditor(
       statCards: resolved.statCards,
       sfxMode: resolved.sfxMode,
     }, cfg);
+    const inUse = styleInUse();
     chooseStyle({
       cfg: nextCfg,
       title: resolved.headlineHook
         ? normalizeHeadlineHookDraft(resolved.headlineHook, totalDurationMs, nextCfg.verticalPos) ?? undefined
-        : styleInUse().title,
+        : inUse.title,
       templateId: nextTemplateId,
+      ...(inUse.transition ? { transition: pendingApplyRef.current ? inUse.transition : resolved.brollTransition } : {}),
     }, {
       captions: regroupCaptions(
         originalCapsRef.current,
@@ -2996,9 +3016,6 @@ export function usePostPhaseEditor(
       cardLen: resolved.cardLen,
     });
     onTemplateSelect?.(nextTemplateId);
-    if (brollEditAvailable) {
-      setBrollTransitionDefault(resolved.brollTransition);
-    }
     trackEvent("editor_video_template_applied", {
       status: "done",
       properties: { surface, templateId: nextTemplateId },
