@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
-import { countDigits, numberParts, readNumberScene } from "../src/lib/motion-number-scene";
+import { countDigits, numberParts, readNumberScene, savingDoneLine } from "../src/lib/motion-number-scene";
 import { versusPlace } from "../src/remotion/number-scene-picture";
 import { motionVisibleCopy } from "../src/lib/motion-visible-copy";
 import { titleOver } from "../src/lib/title-placement";
@@ -194,6 +194,17 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.ok(scene?.kind === "price" && scene.lower === lower, left);
   }
   assert.equal(price("ร้านแรกขาย 120 บาท", "ร้านที่สองขาย 95 บาท")?.kind, "versus", "two shops are not a price cut");
+  // What a price cut saves is only worked out when both amounts are surely the price of one thing.
+  for (const [left, right, saved] of [
+    ["จากราคา 790 บาท", "ลดเหลือ 650 บาท", "140"], ["ราคาเดิม 1,290.50 บาท", "ตอนนี้เหลือ 990 บาท", "300.50"], ["หูฟังตัวนี้ จากราคา 2,590 บาท", "วันนี้เหลือเพียง 1,190 บาท", "1,400"],
+    ["ราคาปกติ 590 บาท", "ราคาพิเศษ 490 บาท เท่านั้น", "100"],
+    ["จากราคา 790 บาท", "ลดราคา 140 บาท"], ["จากราคา 790 บาท", "ลดแค่ 140 บาท"], ["จากราคา 790 บาท", "ลดเหลือวันละ 65 บาท"], ["ราคาเต็ม 12,000 บาท", "ผ่อนเหลือ 1,000 บาท"],
+    ["ราคาเต็ม 12,000 บาท", "เหลือ 1,000 บาท ต่อเดือน"], ["จากเงินเดือน 30,000 บาท", "ตอนนี้เหลือ 5,000 บาท"], ["ราคาปกติไซซ์ใหญ่ 790 บาท", "ไซซ์เล็กเหลือ 650 บาท"],
+    ["จากราคา 790 บาท", "ซื้อ 2 ชิ้นเหลือ 650 บาท"], ["จากราคาเกือบ 790 บาท", "ลดเหลือ 650 บาท"], ["จากราคา 650 บาท", "ตอนนี้เป็น 790 บาท"], ["เดิม 2 ชั่วโมง", "ตอนนี้เหลือ 45 นาที"],
+  ]) {
+    const scene = price(left, right);
+    assert.equal(scene?.kind === "price" ? scene.saved : "no price", saved, `${left} ${right}`);
+  }
   const stand = read("cue.before-after-split", { leftText: "ขาตั้งแบบพับได้ เหมาะกับการพกพา", rightText: "ส่วนแบบปรับสูง เหมาะกับโต๊ะทำงาน" });
   assert.ok(stand?.kind === "versus");
   assert.deepEqual([stand.left.name, stand.left.reason, stand.right.name, stand.right.reason], ["ขาตั้งแบบพับได้", "เหมาะกับการพกพา", "แบบปรับสูง", "เหมาะกับโต๊ะทำงาน"]);
@@ -208,6 +219,15 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     { lines: ["ออมวันละ 20 บาท", "ครบหกวัน", "ก็มีเงิน 120 บาท"], coins: 6, count: 4 }, "20 is not read off 120");
   assert.deepEqual(save({ title: "เก็บเดือนละ", badgeText: "500 บาท", items: ["ครบปีมี 6,000 บาท"] }), { lines: ["เก็บเดือนละ 500 บาท", "ครบปีมี 6,000 บาท"], coins: 12, count: 3 });
   assert.equal(save({ title: "ออมวันละ", badgeText: "20 บาท", items: ["ก็ยังไม่พอ", "ต้องใช้ 200 บาท"] }), "value");
+  for (const [title, badgeText, items, done] of [
+    ["ออมวันละ", "20 บาท", ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], "ครบสิบวัน"], ["ออมวันละ", "50 บาท", ["ทุกวัน", "ผ่านไป 1 ปี", "มีเงิน 18,250 บาท"], "ผ่านไป 1 ปี"],
+    ["หยอดกระปุกวันละ", "10 บาท", ["แค่นี้เอง", "สิ้นเดือน", "ได้ 300 บาท"], "สิ้นเดือน"], ["ฝากเดือนละ", "1,000 บาท", ["แบบนี้", "ก็มีเงินเก็บ 12,000 บาท"], "แบบนี้"],
+    ["เก็บวันละ", "100 บาท", ["เดือนละ 3,000 บาท", "มีเงินก้อน 36,000 บาท"], undefined], ["เก็บเดือนละ", "500 บาท", ["ครบปีมี 6,000 บาท"], undefined],
+  ] as const) {
+    const scene = read("hyperframe.kinetic-stat", { title, badgeText, items: [...items] });
+    assert.ok(scene?.kind === "saving");
+    assert.equal(scene.lines[savingDoneLine(scene)], done, `${title} ${badgeText}`);
+  }
 
   // A card that was not written from the script keeps its own layout.
   assert.equal(readNumberScene("bento.glass-metrics", { title: "เสร็จแล้ว", badgeText: "60%" }), undefined);
@@ -246,7 +266,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     ["bento.pricing-verdict", { leftText: "จากเดิม 1,500 บาท", rightText: "เหลือแค่ 900 บาท", revealAtMs: [2400, 0] }, 5, [["900", 0], ["1,500", 2.4]]],
     ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [0, 2600] }, 6, [["กาแฟดำ", 0], ["ชานม", 2.6]]],
     ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [2600, 0] }, 6, [["ชานม", 0], ["กาแฟดำ", 2.6]]],
-    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 2667, 4000, 6000] }, 8, [["สมมติว่าเรา", 0], ["ครบสิบวัน", 4], ["200", 6]]],
+    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 2667, 4000, 6000] }, 8, [["สมมติว่าเรา", 0], ["ครบสิบวัน", 4], ["200", 4], ["ก็มีเงิน", 6]]],
     ["hyperframe.kinetic-stat", { title: "ปีนี้วิ่งไปแล้ว", badgeText: "420 กิโลเมตร", items: ["เหลืออีก 80 กิโลเมตร"], revealAtMs: [0, 1500, 3000] }, 6, [["ปีนี้วิ่งไปแล้ว", 0], ["420", 1.5], ["เหลืออีก", 3]]],
     ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 3333] }, 5, [["โครงการนี้", 0], ["60%", 3.3]]],
   ];
@@ -258,6 +278,26 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       for (let t = said + 0.75; t <= total; t += 0.4) assert.ok(shows(t, text), `${id}: ${text} is on screen at ${t.toFixed(1)}`);
     }
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still`);
+  }
+
+  // A line that says the saving is done only stands next to the final total, with a headline or without.
+  for (const [items, times, final] of [
+    [["ครบสิบวัน", "ก็มีเงิน 200 บาท"], [0, 1500, 4000, 6000], "200"], [["ครบสิบวัน", "ก็มีเงิน 200 บาท"], [0, 900, 2000, 2700], "200"], [["ผ่านไปครึ่งปี", "ได้เงิน 3,600 บาท"], [0, 1500, 3300, 4400], "3,600"],
+  ] as [string[], number[], string][]) for (const gone of [undefined, 3000]) {
+    let ran = false, seen = false;
+    for (let t = 0; t <= 8; t += 1 / 30) {
+      const texts = draw("hyperframe.kinetic-stat", { title: "ออมวันละ", badgeText: "20 บาท", items, revealAtMs: times }, t, 8, gone).map(row => row.text);
+      const total = texts.find(text => /^[\d,]+ บาท$/u.test(text)), done = texts.includes(items[0]) || texts.includes(items[1].split(" ")[0]);
+      if (done) { seen = true; assert.equal(total, `${final} บาท`, `${items[0]} at ${t.toFixed(2)}`); } else ran ||= !!total && total !== `${final} บาท`;
+    }
+    assert.ok(seen && ran, `${items[0]}: the total runs first and is final from then on`);
+  }
+  // The saved amount closes a price cut, and never comes before both prices are read.
+  {
+    const at = (rightText: string, seconds: number) => draw("bento.pricing-verdict", { leftText: "จากราคา 790 บาท", rightText, revealAtMs: [0, 3000] }, seconds, 6).map(row => row.text);
+    for (let t = 0; t <= 3.7; t += 0.1) assert.ok(!at("ลดเหลือ 650 บาท", t).includes("-140"), `no saving yet at ${t.toFixed(1)}`);
+    for (const t of [5.1, 6]) assert.ok(at("ลดเหลือ 650 บาท", t).includes("-140"));
+    for (let t = 0; t <= 6; t += 0.1) assert.ok(!at("ลดเหลือวันละ 65 บาท", t).some(text => text.startsWith("-")), "a daily rate is no saving");
   }
 
   // Under the clip's headline a number card with a drawing shows only that; the words come in once the headline has gone.
