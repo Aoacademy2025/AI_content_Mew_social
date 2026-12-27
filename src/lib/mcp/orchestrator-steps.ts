@@ -166,10 +166,10 @@ export interface OrchCaption { text: string; startMs: number; endMs: number; tag
 export function freshWordCaptions(
   preview: VideoJobPreviewData,
   cardLen: Exclude<SubtitleCardLen, "sentence">,
-  fontSize: number,
+  design: { fontSize: number; look?: unknown },
 ): OrchCaption[] {
   const cards = preview.avatarModel === "upload-cutaway"
-    ? regroupCaptions(preview.captions, cardLen, preview.words, preview.fullText, fontSize)
+    ? regroupCaptions(preview.captions, cardLen, preview.words, preview.fullText, design.fontSize, design)
     : preview.captions;
   return tagRegroupedCaptions(cards.length ? cards : preview.captions);
 }

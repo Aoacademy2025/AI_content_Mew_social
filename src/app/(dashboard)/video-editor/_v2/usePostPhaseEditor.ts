@@ -372,6 +372,7 @@ function computeInitialSubtitleState(input: {
         preview?.words,
         preview?.fullText,
         cfg.fontSize,
+        cfg,
       );
     }
     return cloneCaptions(raw);
@@ -2893,7 +2894,7 @@ export function usePostPhaseEditor(
     // always budgets at 80 regardless of cfg.fontSize (too-short cards at a small font,
     // still-wrapping cards at a large one).
     commitCaptionChange(
-      regroupCaptions(originalCapsRef.current, len, effectiveWords, effectiveFullText, cfg.fontSize),
+      regroupCaptions(originalCapsRef.current, len, effectiveWords, effectiveFullText, cfg.fontSize, cfg),
       {},
       0,
       len,
@@ -2924,6 +2925,7 @@ export function usePostPhaseEditor(
         effectiveWords,
         effectiveFullText,
         nextCfg.fontSize,
+        nextCfg,
       ),
       {},
       0,
@@ -3171,6 +3173,7 @@ export function usePostPhaseEditor(
         effectiveFullText,
         cardLen,
         cfg.fontSize,
+        cfg,
       );
       const baseOverlay = buildV2BurnConfig(
         exportVideoUrl,

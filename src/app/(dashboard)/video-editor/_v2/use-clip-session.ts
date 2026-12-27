@@ -325,10 +325,10 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
   const ready = status === "ready";
 
   const { captions, overrides, cardLen, effectiveWords, effectiveFullText, windowEdits, previewConfig, brollTimelineSpans } = editor;
-  const { fontSize } = editor.cfg;
+  const { fontSize, look } = editor.cfg;
   const shown = useMemo(
-    () => enforceV2ExportCardLineBudget(captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize),
-    [captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize],
+    () => enforceV2ExportCardLineBudget(captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize, { look }),
+    [captions, overrides, effectiveWords, effectiveFullText, cardLen, fontSize, look],
   );
   const durationMs = ready || status === "file_only" ? editor.preview ? editor.totalDurationMs : 0 : 0;
   const presenterSpans = useMemo(

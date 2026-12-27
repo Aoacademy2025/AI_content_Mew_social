@@ -1052,7 +1052,7 @@ export async function regroupCaptionsTool(userId: string, args: ShapeArgs<typeof
     // Exactly like the web's applyCardLen: regroup from the UNTOUCHED original captions (any
     // prior merge/split is discarded, same as usePostPhaseEditor.ts), and reset per-card colour
     // overrides (the card structure is entirely new).
-    draft.captions = regroupCaptions(draft.originalCaptions, cardLen, draft.words, draft.fullText, draft.subtitleConfig.fontSize);
+    draft.captions = regroupCaptions(draft.originalCaptions, cardLen, draft.words, draft.fullText, draft.subtitleConfig.fontSize, draft.subtitleConfig);
     draft.cardLen = cardLen;
     draft.captionOverrides = {};
     return { ok: true, draft };
@@ -2041,6 +2041,7 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
         draft.words,
         draft.fullText,
         draft.subtitleConfig.fontSize,
+        draft.subtitleConfig,
       );
       draft.cardLen = resolved.cardLen;
       draft.captionOverrides = {};
@@ -2315,6 +2316,7 @@ export async function applyStyleCommunityItemTool(
             draft.words,
             draft.fullText,
             draft.subtitleConfig.fontSize,
+            draft.subtitleConfig,
           );
           draft.cardLen = recipe.subtitle.cardLen;
           draft.captionOverrides = {};
@@ -2398,6 +2400,7 @@ export async function applyStyleCommunityItemTool(
         draft.words,
         draft.fullText,
         draft.subtitleConfig.fontSize,
+        draft.subtitleConfig,
       );
       draft.cardLen = resolvedDefaults.subtitle.cardLen;
       draft.captionOverrides = {};
@@ -2998,6 +3001,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
           nextDraft.words,
           nextDraft.fullText,
           nextDraft.subtitleConfig.fontSize,
+          nextDraft.subtitleConfig,
         );
         nextDraft.cardLen = resolved.cardLen;
         nextDraft.captionOverrides = {};
@@ -3056,6 +3060,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         nextDraft.words,
         nextDraft.fullText,
         nextDraft.subtitleConfig.fontSize,
+        nextDraft.subtitleConfig,
       );
       nextDraft.cardLen = cardLen;
       nextDraft.captionOverrides = {};

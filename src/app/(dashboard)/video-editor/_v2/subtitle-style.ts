@@ -6,7 +6,7 @@ import {
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
 import { captionPointNumbers } from "@/lib/numbered-points";
-import { CURRENT_LOOK, lookField, withLookText, type Look } from "@/lib/look";
+import { CURRENT_LOOK, isFirstLookText, lookField, withLookText, type Look } from "@/lib/look";
 import { enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
@@ -315,6 +315,43 @@ export function tagRegroupedCaptions(cards: V2Caption[]): (V2Caption & { tag: "h
   return cards.map((c, i) => ({ ...c, tag: i === 0 ? "hook" : i === cards.length - 1 ? "cta" : "body" }));
 }
 
+/** Before looks were numbered, an upload without word times was cut every `n` segmenter tokens. */
+function firstLookWordlessCards(original: V2Caption[], n: number): V2Caption[] {
+  const out: V2Caption[] = [];
+  for (const cap of original) {
+    const ws = segmentWords(cap.text.trim());
+    if (!ws.length) continue;
+    const dur = cap.endMs - cap.startMs;
+    for (let i = 0; i < ws.length; i += n) {
+      const chunk = ws.slice(i, i + n);
+      const s = cap.startMs + (i / ws.length) * dur;
+      const e = cap.startMs + (Math.min(i + n, ws.length) / ws.length) * dur;
+      out.push({ text: joinThaiWords(chunk), startMs: Math.round(s), endMs: Math.round(e), tag: "body" });
+    }
+  }
+  return out;
+}
+
+function segmentWords(text: string): string[] {
+  try {
+    const seg = new Intl.Segmenter("th", { granularity: "word" });
+    return Array.from(seg.segment(text)).map((s) => s.segment).filter((w) => w.trim().length > 0);
+  } catch {
+    return text.split(/\s+/).filter(Boolean);
+  }
+}
+
+/** ต่อคำไทยไม่แทรกช่องว่าง แทรกเฉพาะรอยต่อที่มีละติน/ตัวเลข (เหมือน joinWords ของ v1) */
+function joinThaiWords(ws: string[]): string {
+  let out = "";
+  for (const w of ws) {
+    if (!out) { out = w; continue; }
+    const noSpace = isThaiCharacter(out[out.length - 1]) && isThaiCharacter(w[0]);
+    out += noSpace ? w : ` ${w}`;
+  }
+  return out;
+}
+
 /**
  * จัดกลุ่มการ์ดใหม่ตามความยาว — semantics เดียวกับ v1:
  * - "sentence" → ชุดต้นฉบับจาก pipeline
@@ -330,7 +367,10 @@ export function regroupCaptions(
   fullText?: string | null,
   /** Subtitle size for the one-line Card Line Budget (default 80, same as the pipeline). */
   subtitleSize?: number,
+  /** The caption design the cards are for: one without `look` is cut as it was before looks were numbered. */
+  design?: { look?: unknown },
 ): V2Caption[] {
+  if (design) return withLookText(design.look, () => regroupCaptions(original, len, words, fullText, subtitleSize));
   if (len === "sentence") return original.map((c) => ({ ...c }));
   const n = parseInt(len, 10);
   const budgetSize =
@@ -348,7 +388,7 @@ export function regroupCaptions(
     const budgeted = enforceCardLineBudget(grouped, words, fullText, len, budgetSize);
     // A preview may already use this exact split. Replacing its repaired
     // boundaries with raw word times can move or drop the first highlight.
-    const sameCards = budgeted.length === original.length && budgeted.every((card, i) => {
+    const sameCards = !isFirstLookText() && budgeted.length === original.length && budgeted.every((card, i) => {
       const source = original[i];
       return source.text === card.text && Number.isFinite(source.endMs)
         && source.startMs >= (i ? original[i - 1].endMs : 0) && source.endMs > source.startMs;
@@ -359,7 +399,7 @@ export function regroupCaptions(
   // Older uploads have only card timestamps. Interpolate within each source
   // card, then use the same phrase cuts and original text slices as timed TTS.
   const out: V2Caption[] = [];
-  for (const cap of original) {
+  for (const cap of isFirstLookText() ? [] : original) {
     const tokens = tokenizeWords(cap.text);
     if (!tokens.length) continue;
     const dur = cap.endMs - cap.startMs;
@@ -372,6 +412,7 @@ export function regroupCaptions(
       out.push({ ...card, tag: "body" });
     }
   }
+  if (isFirstLookText()) out.push(...firstLookWordlessCards(original, n));
   // HERO-187: Wordless fallback (upload_transcription / cutaway / legacy clips) must also
   // honor the active Card Line Budget so export never flags card_exceeds_line_budget.
   const fallbackFullText = fullText || out.map((c) => c.text).join(" ");
@@ -391,7 +432,13 @@ export function enforceV2ExportCardLineBudget(
   fullText: string | null | undefined,
   cardLen: V2CardLen,
   subtitleSize: number,
+  /** The caption design the cards are for, as in `regroupCaptions`. */
+  design?: { look?: unknown },
 ): { captions: V2Caption[]; overrides: V2CardOverrides } {
+  if (design) {
+    return withLookText(design.look, () =>
+      enforceV2ExportCardLineBudget(captions, overrides, words, fullText, cardLen, subtitleSize));
+  }
   if (captions.length === 0) return { captions, overrides };
   const budgetSize =
     typeof subtitleSize === "number" && Number.isFinite(subtitleSize) && subtitleSize > 0

@@ -1733,10 +1733,12 @@ function LegacyVideoEditorPage() {
       }
     }
 
-    const res = captionsFromTtsTiming(ttsTimingRef.current, pipe.current.audioDurationMs ?? 0, maxCardChars, viralCards);
+    // This editor draws its captions without `look`, so it cuts them the same way.
+    const timing = ttsTimingRef.current;
+    const res = withLookText(undefined, () => captionsFromTtsTiming(timing, pipe.current.audioDurationMs ?? 0, maxCardChars, viralCards));
     if (!res) return null;
 
-    const budgetedCaptions = enforceCardLineBudget(res.captions, res.words, res.fullText, "sentence", subFontSize);
+    const budgetedCaptions = withLookText(undefined, () => enforceCardLineBudget(res.captions, res.words, res.fullText, "sentence", subFontSize));
     const sceneCaptions = normalizeCaptionsForTimeline(budgetedCaptions, res.audioDurationMs);
     pipe.current.captions = sceneCaptions;
     pipe.current.sceneCaptions = sceneCaptions;
@@ -1774,13 +1776,13 @@ function LegacyVideoEditorPage() {
     if ((!res.ok || transcriptDesynced) && useAvatar) {
       const AVG_CHAR_WIDTH_RATIO = 0.47;
       const maxCardChars = Math.max(10, Math.floor((1080 - 160) / (subFontSize * AVG_CHAR_WIDTH_RATIO)));
-      const fallback = captionsFromSpokenScript(
+      const fallback = withLookText(undefined, () => captionsFromSpokenScript(
         cleanScriptForTx,
         pipe.current.audioDurationMs ?? 0,
         maxCardChars,
-      );
+      ));
       if (fallback) {
-        const budgetedFallback = enforceCardLineBudget(fallback.captions, fallback.words, fallback.fullText, "sentence", subFontSize);
+        const budgetedFallback = withLookText(undefined, () => enforceCardLineBudget(fallback.captions, fallback.words, fallback.fullText, "sentence", subFontSize));
         const sceneCaptions = normalizeCaptionsForTimeline(budgetedFallback, fallback.audioDurationMs);
         pipe.current.captions = sceneCaptions;
         pipe.current.sceneCaptions = sceneCaptions;

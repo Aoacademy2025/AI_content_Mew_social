@@ -29,6 +29,7 @@ import { resolveEffectiveEntitlement } from "@/lib/entitlements";
 import { projectHasAdmittedPersistedPin } from "@/lib/project-look.server";
 import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
 import { renderPreviewStill, resolvePreviewServeUrl } from "@/lib/render/preview-still";
+import { isCurrentLook } from "@/lib/look";
 import { motionCardsField } from "@/lib/motion-visible-copy";
 import { matchMotionFrames } from "@/lib/motion-frames";
 import { readMotionFrames } from "@/lib/motion-frames.server";
@@ -377,7 +378,7 @@ export async function planStill(
     compositionId: "SubtitleOverlayComposition",
     inputProps: {
       ...subtitleLayer,
-      ...motionCardsField(config, { presenter: base.preview }),
+      ...(isCurrentLook(burn.look) ? motionCardsField(config, { presenter: base.preview }) : {}),
       videoUrl,
       durationInFrames: burn.durationInFrames,
       // set_tail_hold: past the voice the export freezes the last video frame

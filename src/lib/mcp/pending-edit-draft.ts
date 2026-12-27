@@ -507,7 +507,7 @@ export function seedPendingEditDraft(input: {
   // Match the editor's first open, including uploads with sentence-level ASR.
   // Saved edits and snapshots already own their text, tags and timing.
   const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length && !isFirstLookClip(preview)
-    ? freshWordCaptions(preview, design.cardLen, subtitleConfig.fontSize)
+    ? freshWordCaptions(preview, design.cardLen, subtitleConfig)
     : (edits?.captions ?? originalCaptions).map(caption => ({ ...caption }));
   const totalDurationMs = draftDurationMs(preview, captions);
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
@@ -975,6 +975,7 @@ function enforcePendingDraftExportCardLineBudget(
     preview?.fullText,
     draft.cardLen,
     draft.subtitleConfig.fontSize,
+    draft.subtitleConfig,
   );
   return { captions, captionOverrides: overrides };
 }
