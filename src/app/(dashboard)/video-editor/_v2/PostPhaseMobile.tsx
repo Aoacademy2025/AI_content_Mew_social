@@ -555,6 +555,7 @@ export function PostPhaseMobile({
             suppressUntilMs={ed.subtitleSuppressionEndMs}
             statCards={plannedStatCards}
             headlineHook={previewTitle}
+            words={ed.preview?.words}
           />
           {!ed.playing && !ed.adjustingAvatar && !busy && (
             <button

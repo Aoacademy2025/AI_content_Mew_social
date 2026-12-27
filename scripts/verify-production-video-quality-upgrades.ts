@@ -404,8 +404,8 @@ async function main() {
     clean35.includes('data-active-word="true"')
       && clean35.includes("color:#FFE500")
       && !clean35.includes("color:#111827")
-      && clean35.indexOf('data-active-word="true"') < clean35.indexOf("คำแรกสั้น")
-      && clean52.indexOf('data-active-word="true"') > clean52.indexOf("คำแรกสั้น"),
+      && clean35.indexOf('data-active-word="true"') < clean35.indexOf("หลัง</span>")
+      && clean52.indexOf('data-active-word="true"') > clean52.indexOf("สั้น</span>"),
     clean35,
   );
   check(

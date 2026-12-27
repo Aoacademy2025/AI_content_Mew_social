@@ -1910,7 +1910,7 @@ const OVERLAY_INSERT_ITEMS: StyleCommunitySeedItem[] = [
       insertKind: "subtitle_style",
       subtitle: {
         preset: "karaoke-box",
-        effect: "bounce",
+        effect: "karaoke",
         cardLen: "2",
         fontFamily: "Kanit",
         bold: true,

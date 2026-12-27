@@ -129,4 +129,33 @@ for (const [text, phrase] of [
   }
 }
 
+// The highlight of a karaoke box is a bar that stops on every word, also on a short card.
+const boxMarkup = (text: string, frame: number, words: readonly (readonly [string, number, number])[]) => renderToStaticMarkup(
+  renderSubtitle(
+    text, "#FFFFFF", 66, false, "karaoke-box", "Kanit", 900, frame, 30, "karaoke", "#F59E0B",
+    { highlightKeywords: true, wordTimings: words.map(([word, startFrame, endFrame]) => ({ word, startFrame, endFrame })) },
+  ),
+).replace(/[\u2060\u200B]/gu, "");
+const activeWord = (html: string) => /background:#F59E0B[^>]*>([^<]+)</u.exec(html)?.[1];
+const pour = [["วาง", 0, 6], ["ถ้วย", 6, 20], ["ลง", 20, 30]] as const;
+assert(
+  [2, 5, 7, 19, 21, 29].map((frame) => activeWord(boxMarkup("วางถ้วยลง", frame, pour))).join(" ") === "วาง วาง ถ้วย ถ้วย ลง ลง",
+  "karaoke box lights each word of a short card while that word is said",
+);
+const bar = boxMarkup("วางถ้วยลง", 10, pour);
+assert(/background:#F59E0B;color:#[0-9A-F]{6}/iu.test(bar), "the word being said sits on a bar in the accent colour");
+assert(!bar.includes("data-keyword-highlight"), "karaoke has one moving focus, no second lit word");
+assert(
+  [0, 10, 29].every((frame) => boxMarkup("วางถ้วยลง", frame, pour).replace(/<[^>]+>/gu, "") === "วางถ้วยลง"),
+  "the moving bar never changes the text",
+);
+
+// A dark accent on a dark plate is the bar itself with light text, never a white patch.
+const litWord = (preset: Parameters<typeof renderSubtitle>[4], accent: string) => /style="([^"]*)" data-keyword-highlight|data-keyword-highlight="true" style="([^"]*)"/u.exec(
+  renderToStaticMarkup(renderSubtitle("ไปถึงสถานีรถไฟ", preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { highlightKeywords: true })),
+)?.slice(1).join("") ?? "";
+assert(/color:#ffffff;background:#DC2626/iu.test(litWord("news", "#DC2626")), "dark red on the news plate is a red bar with white text");
+assert(/color:#FACC15/iu.test(litWord("news", "#FACC15")) && !litWord("news", "#FACC15").includes("background"), "a bright accent on the news plate stays coloured text");
+assert(/background:#050609/iu.test(litWord("box-white", "#FACC15")), "a bright accent on a white plate keeps its dark patch");
+
 console.log("\n✅ SUBTITLE TEXT RENDER CHECKS PASSED");

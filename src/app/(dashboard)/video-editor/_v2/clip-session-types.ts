@@ -228,6 +228,8 @@ export type ClipPlayback = Pick<
 > & {
   /** The file of the clip did not load. */
   onVideoError: () => void;
+  /** When each word is said. A caption that lights word by word follows it. */
+  words?: NonNullable<PostPhaseEditor["preview"]>["words"];
 };
 
 /** An AI picture can be made for this clip. */

@@ -591,6 +591,7 @@ export function PostPhase({
                 suppressUntilMs={ed.subtitleSuppressionEndMs}
                 statCards={plannedStatCards}
                 headlineHook={previewTitle}
+                words={ed.preview?.words}
               />
               {ed.adjustingAvatar && ed.canAdjustAvatar && ed.preview && (
                 <AvatarAdjustOverlay
