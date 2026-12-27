@@ -129,11 +129,13 @@ const wordsOf = new Intl.Segmenter("th", { granularity: "word" });
  * no new price, and what costs 80 baht has to be the thing that cost 120.
  */
 function replaces(title: string, before: PriceSide, after: PriceSide, lower: boolean): boolean {
-  if (moneyUse(after.label, after.note) === "off" || /ลด/u.test(before.label.replace(/ก่อนลด/gu, "")) || !lower && /เหลือ|ลด|เพียง|แค่/u.test(after.label)) return false;
+  if (["off", "spared"].includes(moneyUse(after.label, after.note, { last: "old" })) || /ลด/u.test(before.label.replace(/ก่อนลด/gu, "")) || !lower && /เหลือ|ลด|เพียง|แค่/u.test(after.label)) return false;
   if ([before, after].some(({ label, note }) => RENEWED.test(`${label} ${note}`)) || /เฉพาะ|สำหรับ|เมื่อ|(?<!ตัด)ต่อ(?!เนื่อง)|ละ(?:\s|$)/u.test(after.note)) return false;
   if (/บาท$/u.test(after.parts.unit)) {
-    const plain = (label: string) => label.replace(/เกือบ|ประมาณ|(?<!เรื่อง)ราว/gu, "");
-    if (!["old", "price"].includes(moneyUse(plain(before.label))) || !["final", "price"].includes(moneyUse(plain(after.label), after.note)) || /ผ่อน|งวด|ดาวน์|มัดจำ|จอง/u.test(after.label)) return false;
+    // A fee may fall too: "ค่าส่งปกติ 60 บาท" to "ค่าส่งเหลือ 20 บาท".
+    const fee = /^ค่า\S*?(?=\s*(?:ราคา)?(?:ปกติ|เดิม|เต็ม|เคย|จาก))/u.exec(before.label)?.[0] ?? "";
+    const plain = (label: string) => (fee && label.startsWith(fee) ? label.slice(fee.length) : label).replace(/เกือบ|ประมาณ|(?<!เรื่อง)ราว/gu, "");
+    if (!["old", "price"].includes(moneyUse(plain(before.label), before.note)) || !["final", "price"].includes(moneyUse(plain(after.label), after.note, { last: "old" })) || /ผ่อน|งวด|ดาวน์|มัดจำ|จอง/u.test(after.label)) return false;
   }
   const known = squash(`${title} ${before.label}`);
   return [...wordsOf.segment(after.label.replace(SAME_PRICE, " "))].every(({ segment, isWordLike }) => !isWordLike || FILLER.test(segment) || known.includes(segment));
