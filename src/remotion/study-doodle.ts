@@ -442,12 +442,13 @@ export function paintStudyDoodle(
     cactus(83 - t * 41, 994, 1.2);
   }
 
-  function alarm(x: number, y: number, z: number, t: number, label: string, set?: { time: SpokenClock | null; spin: number }) {
-    group(x, y, z, 0.12 + 0.055 * sin(t * 4), () => {
+  function alarm(x: number, y: number, z: number, t: number, label: string, set?: { time: SpokenClock | null; spin: number; rush?: number }) {
+    const rush = set?.rush ?? 0;
+    group(x, y, z, 0.12 + 0.055 * sin(t * 4) + 0.05 * rush * sin(t * 37), () => {
       line("M-53 80l-16 28M54 80l17 28M-52 -73l-17 -37M52 -73l17 -37M0 -80v-36", ink, 12);
       rect(-17, -123, 34, 13, yellow, 6, ink, 5);
       for (const i of [-1, 1])
-        group(i * 77, -87, 1, i * 0.69 + sin(t * 31) * 0.06, () => {
+        group(i * 77, -87, 1, i * 0.69 + sin(t * 31) * (0.06 + 0.13 * rush), () => {
           d("M-40 0A40 33 0 0 1 40 0Z", red, ink, 6);
           line("M-25 -12Q-18 -24 -9 -22", white, 5);
           line("M-43 0h86", ink, 7);
@@ -585,6 +586,16 @@ export function paintStudyDoodle(
       d("M16 -42L16 -26H31Z", "#d5d0e4", ink, 3);
       line("M-19 -13H18M-19 -2H7M-19 10H19M-19 21H10", "#817389", 4);
     });
+  }
+  /** Pages lying on top of each other. The one being added drops onto the rest. */
+  function pile(x: number, y: number, z: number, pages: number) {
+    for (let i = 0; i < Math.ceil(pages); i++) {
+      const land = sat(pages - i);
+      group(x + (random(i + 3) - 0.5) * 24, y - i * 15 * z - 170 * (1 - land) * (1 - land), z, (random(i + 21) - 0.5) * 0.13 - 0.5 * (1 - land), () => fade(sat(land * 3), () => {
+        d("M-70 -5L58 -9L72 5L-56 11Z", i % 4 === 2 ? "#e9e2f4" : white, ink, 4);
+        line("M-56 11L-70 -5M-40 2L30 -1", "#81738999", 3);
+      }));
+    }
   }
   function laptop(x: number, y: number, angle: number, ok = false) {
     group(x, y, 1, angle, () => {
@@ -841,8 +852,11 @@ export function paintStudyDoodle(
     return c.measureText(text).width;
   };
   /** One side of a comparison: its time word on the page, the news on a ribbon. */
-  function ribbon(text: string, x: number, y: number, h: number, w: number, tone: string, k: number, tilt: number) {
+  function ribbon(text: string, x: number, y: number, h: number, w: number, tone: string, k: number, tilt: number, max = 72, quiet = 0) {
     if (k <= 0) return;
+    const strong = tone;
+    tone = quiet ? mix(tone, paper, 0.52 * quiet) : tone;
+    const dark = quiet ? mix(ink, paper, 0.42 * quiet) : ink;
     const lead = TIME_WORDS.exec(text)?.[0] ?? "";
     const rest = text.slice(lead.length).trim();
     const head = rest.length > 1 ? lead.trim() : "";
@@ -850,30 +864,33 @@ export function paintStudyDoodle(
     // A long line needs the room more than its time word does.
     const headSize = head ? Math.min(66, h * (body.length > 20 ? 0.26 : 0.36)) : 0;
     const room = h - headSize * 1.25;
-    const set = breakLines(body, typeWidth(72), { width: w - 66, height: room - 20, max: 72, lines: 3, leading: 1.24 });
+    const set = breakLines(body, typeWidth(max), { width: w - 66, height: room - 20, max, lines: 3, leading: 1.24 });
     const step = set.size * 1.24, band = set.lines.length * step + 18;
     const total = headSize * 1.2 + band;
-    group(x, y, 0.55 + 0.45 * k, tilt, () => {
+    group(x, y, (0.55 + 0.45 * k) * (1 - 0.2 * quiet), tilt, () => {
       const top = -total / 2;
-      if (head) txt(head, 0, top + headSize * 0.56, headSize, w * 0.8, foreground(paper), 900, undefined, 0, 0, "center", headSize);
+      if (head) txt(head, 0, top + headSize * 0.56, headSize, w * 0.8, quiet ? mix(foreground(paper), paper, 0.42 * quiet) : foreground(paper), 900, undefined, 0, 0, "center", headSize);
       const cy = top + headSize * 1.2 + band / 2;
       const half = Math.min(w / 2, Math.max(...set.lines.map(typeWidth(set.size))) / 2 + 36);
       const flag = (dx: number, dy: number, f: string, s?: string) =>
         d(`M${-half + dx} ${-band / 2 + 4 + cy + dy}L${half - 5 + dx} ${-band / 2 - 3 + cy + dy}L${half - 17 + dx} ${cy + dy}L${half + 6 + dx} ${band / 2 - 5 + cy + dy}L${-half + 8 + dx} ${band / 2 + 3 + cy + dy}L${-half + 17 + dx} ${cy + dy}Z`, f, s ?? null, 5);
-      flag(5, 8, ink);
-      flag(0, 0, tone, ink);
-      const light = foreground(tone) === white || tone === red;
+      flag(5, 8, dark);
+      flag(0, 0, tone, dark);
+      const light = foreground(strong) === white || strong === red;
       set.lines.forEach((value, i) =>
-        txt(value, 0, cy + (i - (set.lines.length - 1) / 2) * step, set.size, 2 * half - 40, light ? white : ink, 900, light ? ink : undefined, 6, 2, "center", step));
+        txt(value, 0, cy + (i - (set.lines.length - 1) / 2) * step, set.size, 2 * half - 40, light ? white : dark, 900, light ? dark : undefined, 6, 2, "center", step));
       const edge = half + 15;
-      line(`M${-edge} ${cy - 8}l-26 -9M${-edge} ${cy + 12}l-24 9M${edge} ${cy - 11}l24 -12M${edge + 2} ${cy + 8}l25 3`, foreground(paper), 5);
+      fade(1 - quiet, () => line(`M${-edge} ${cy - 8}l-26 -9M${-edge} ${cy + 12}l-24 9M${edge} ${cy - 11}l24 -12M${edge + 2} ${cy + 8}l25 3`, foreground(paper), 5));
     });
   }
   function splitCard(left: string, right: string, heading: string) {
     const timed = motionClock(config, heading ? 3 : 2, durationMs);
     const [leftAt, rightAt] = !timed.spoken ? [0, timed.total * 0.36] : heading ? timed.at.slice(1) : timed.at;
     const now = sat(p) * timed.total, turn = Math.max(0.5, rightAt);
-    const open = smooth(sat((now - turn + 0.3) / 0.55));
+    const open = smooth(sat((now - turn + 0.42) / 0.5));
+    // The old way piles up until the new one is said, then it steps back.
+    const work = smooth(sat(now / Math.max(0.6, turn - 0.4))), quiet = timed.spoken ? smooth(sat((now - turn + 0.05) / 0.5)) : 0;
+    const past = timed.spoken && now > turn ? turn + (now - turn) * 0.4 : now;
     // Labels sit on the page above and below the picture. With the clip's own title or
     // captions on screen those strips are taken, so each label moves inside its panel.
     const bands = timed.spoken && !suppress && !heading;
@@ -881,10 +898,10 @@ export function paintStudyDoodle(
     const top = bands ? 230 : heading ? 232 : suppress ? 268 : 96;
     const bottom = bands ? 866 - 216 * open : timed.spoken ? 866 : 728;
     const middle = bands ? 548 - 94 * open : top + (bottom - top) * (suppress || heading ? 0.45 : 0.42);
-    const zoom = bands ? 1.42 - 0.42 * open : suppress || heading ? 1 - 0.08 * open : 1.18 - 0.2 * open;
+    const leftProp = doodleProp(left), rightProp = doodleProp(right);
+    const zoom = bands ? (1.34 + (leftProp ? 0.16 : 0.08) * work) * (1 - open) + open : suppress || heading ? 1 - 0.08 * open : 1.18 - 0.2 * open;
     const leftMood = doodleMood(left), rightMood = doodleMood(right);
     const worse = rightMood === "sad" && leftMood !== "sad";
-    const leftProp = doodleProp(left), rightProp = doodleProp(right);
 
     rect(0, 0, 540, 960, paper);
     dots(0, 0, 540, 960, 13, 1.55, "#ce967b65");
@@ -893,13 +910,20 @@ export function paintStudyDoodle(
     if (typeof Path2D !== "undefined") c.clip(new Path2D(pane));
     rect(0, top - 10, 540, bottom + 60 - top, primary === "#ef4444" ? "#ff9182" : mix(red, white, 0.44));
     dots(0, top - 10, 540, bottom + 60 - top, 10, 2.4, red + "8a");
-    if (!leftProp || leftProp === "notebook" || leftProp === "laptop" || leftProp === "book")
+    if (!leftProp || leftProp === "notebook" || leftProp === "laptop" || leftProp === "book") {
       for (let i = 0; i < 8; i++) {
         const a = (random(i + 5) + now * 0.24) % 1;
-        fade(0.62, () =>
+        fade(0.62 - 0.3 * quiet, () =>
           paperSheet(((random(i * 2 + 13) * (560 - 190 * open) + now * 10) % (560 - 190 * open)) - 28, bottom - a * (bottom - top + 60), 0.6 + random(i) * 0.4, (i % 2 ? 1 : -1) * (now + i)));
       }
-    group(cx, middle, zoom, 0, () => mascot(leftProp, worse ? "happy" : "sad", now));
+      if (bands && !worse && leftProp) {
+        const grown = 1.4 + 11 * work, z = 1.12 - 0.42 * open;
+        pile(72 - 30 * open, bottom + 16, z, grown);
+        pile(470, bottom - 14, z, Math.max(0.01, grown - 2.6));
+      }
+    }
+    group(cx, middle, zoom, 0, () => mascot(leftProp, worse ? "happy" : "sad", past));
+    if (quiet) fade(0.28 * quiet, () => rect(0, top - 10, 540, bottom + 60 - top, paper));
     if (open > 0) {
       const seam = `M${sep + 24} 40l-3 135 -45 274 29 -8 -33 147 33 -20 -55 400H640V40Z`;
       d(seam, yellow, ink, 8);
@@ -907,9 +931,9 @@ export function paintStudyDoodle(
       if (typeof Path2D !== "undefined") c.clip(new Path2D(seam));
       speed(407, middle, 30, 118, 470, mix(yellow, white, 0.5), 1.7);
       dots(230, bottom - 130, 330, 180, 10, 2.2, mix(yellow, red, 0.3) + "99");
-      group(407 + 150 * (1 - open), middle - 14, 1.02 * back(sat((now - turn) / 0.5)) * zoom / (bands ? 1.02 : 0.98), 0, () => mascot(rightProp, worse ? "sad" : "happy", now));
+      group(407 + 150 * (1 - open), middle - 14, 1.02 * back(sat((now - turn + 0.24) / 0.46)) * (bands ? 1 : zoom) / (bands ? 1.02 : 0.98), 0, () => mascot(rightProp, worse ? "sad" : "happy", now));
       c.restore();
-      group(sep - 2, middle - 6, back(sat((now - turn - 0.22) / 0.34)), -0.16, () => {
+      group(sep - 2, middle - 6, back(sat((now - turn - 0.1) / 0.34)), -0.16, () => {
         disc(0, 3, 33, ink);
         disc(0, 0, 33, white, ink, 5);
         line("M-15 0H15M1 -13L15 0L1 13", ink, 7);
@@ -923,14 +947,14 @@ export function paintStudyDoodle(
         group(x, y, 0.5 + 0.5 * k, -0.045, () => set.lines.forEach((value, i) =>
           txt(value, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, w, after ? ink : white, 900, after ? white : ink, after ? 7 : 8, after ? 0 : 4, "center", set.size * 1.16)));
       };
-      inside(left, 270 - 144 * open, 440 - 214 * open, false, back(sat((now - leftAt + 0.3) / 0.36)));
+      inside(left, 270 - 144 * open, 440 - 214 * open, false, back(sat((now - leftAt + 0.3) / 0.36)) * (1 - 0.24 * quiet));
       inside(right, 402 + 150 * (1 - open), 232, true, back(sat((now - turn) / 0.42)));
     }
     c.restore();
     line(pane, ink, 6);
     if (bands) {
-      ribbon(left, 270, 136, 196, 500, red, back(sat((now - leftAt + 0.3) / 0.36)), -0.05);
-      ribbon(right, 270, 788, 186, 500, yellow, back(sat((now - turn) / 0.42)), -0.05);
+      ribbon(left, 270, 136, 196, 500, red, back(sat((now - leftAt + 0.3) / 0.36)), -0.05, 72, quiet);
+      ribbon(right, 270, 798, 214, 500, yellow, back(sat((now - turn) / 0.42)), -0.05, timed.spoken ? 94 : 72);
     } else if (heading) {
       const set = breakLines(heading, typeWidth(76), { width: 470, height: 172, max: 76, lines: 2, leading: 1.2 });
       group(270, suppress ? 190 : 134, back(sat((now + 0.3) / 0.36)) * (suppress ? 0.7 : 1), -0.05, () => set.lines.forEach((value, i) =>
@@ -976,6 +1000,12 @@ export function paintStudyDoodle(
     const wonder = Math.min(total - 1.5, Math.max(1.05, ask ? ask.at + 0.15 : total * 0.36));
     const settle = Math.min(total - 0.9, Math.max(wonder + 0.75, last.at + 0.5));
     const low = doodleMood(story) === "sad";
+    // A question about time or unfinished work does not rest: the clock runs away, the
+    // pages heap up and the mascot loses its head.
+    const work = /เสร็จ|ทัน(?!สมัย|ที|ต)|ค้าง|(?<!พนัก|โรง)งาน(?!แต่ง|เลี้ยง|บุญ|วัด)|เดดไลน์|เส้นตาย|เอกสาร/u.test(story);
+    const pressed = low && (work || /เวลา|สาย|รีบ|นาฬิกา/u.test(story));
+    const hurry = settle + Math.max(0, total - settle) * 0.28;
+    const panic = pressed ? smooth(sat((now - hurry) / 0.3)) : 0;
     const walk = sat(now / Math.min(2.3, wonder + 0.35)), phase = walk * 8 * PI;
     const run = 1 - smooth(sat((walk - 0.8) / 0.2));
     const x = 118 + 58 * walk, y = 520 - abs(sin(phase)) * 16 * run + 4 * sin(now * 5);
@@ -986,8 +1016,12 @@ export function paintStudyDoodle(
     if (suppress) c.translate(0, 84);
     const show = back(sat((now - 0.35) / 0.6)), lift = sin(now * 4);
     if (!kind || kind === "clock" || time)
-      alarm(398, 452 + lift * 9, show * 0.98, now, "", { time, spin: time ? ease(sat((now - 0.6) / 1.6)) : smooth(sat(now / (total - 0.5))) });
-    else
+    {
+      if (pressed && work) pile(404, 792, 1.02, 0.01 + 3 * sat((now - wonder) / Math.max(0.3, hurry - wonder)) + 9 * sat((now - hurry) / Math.max(0.4, total - 0.7 - hurry)));
+      if (panic) fade(panic, () => { for (let i = 0; i < 14; i++) group(398, 452, 1, i * TAU / 14 + 0.1, () => line("M0 -" + (142 + 7 * sin(now * 19 + i * 2)) + "v-" + (i % 2 ? 14 : 25), white, 6)); });
+      const race = pressed ? 1.1 * sat((now - hurry) / Math.max(0.4, total - 0.3 - hurry)) ** 1.6 : 0;
+      alarm(398, 452 + lift * 9, show * (0.98 + 0.08 * panic), now, "", { time, rush: panic, spin: time ? ease(sat((now - 0.6) / 1.6)) : smooth(sat(now / (total - 0.5))) + race });
+    } else
       group(396, 470 + lift * 9, show, 0.03 * sin(now * 3), () => {
         halo(0, -10, 150, "#fff7c4d9");
         for (let i = 0; i < 12; i++)
@@ -1000,7 +1034,7 @@ export function paintStudyDoodle(
     }
     oval(x, 802, 116, 14, "#99372e66");
     const wow = now > wonder && now < settle, sad = now >= settle && low, glad = now >= settle && !low && !ask;
-    group(x, y, 1.13, 0.08 * run, () => {
+    group(x + 2.5 * panic * sin(now * 41), y, 1.13, 0.08 * run, () => {
       for (const i of [-1, 1]) {
         const swing = sin(phase) * run * i, dx = 25 * i + 51 * swing,
           dy = 231 - abs(swing) * 19 - Math.max(0, cos(phase) * i) * 28 * run;
@@ -1010,7 +1044,7 @@ export function paintStudyDoodle(
       scarf(now);
       shirt();
       const point = ease(sat((now - wonder + 0.3) / 0.45)), droop = ease(sat((now - settle) / 0.4));
-      for (const i of [-1, 1]) {
+      if (panic < 0.5) for (const i of [-1, 1]) {
         // Pointing at the object, then a hand to the cheek when the answer is a sorry one.
         const pose = i === 1 ? point : 0, worry = low ? droop : 0;
         const xx = i * (60 + sin(phase) * run * 32 + 40 * pose - 18 * worry), yy = 151 + 20 * cos(phase) * run * i - 91 * pose - (i === 1 ? -6 : 84) * worry;
@@ -1018,10 +1052,20 @@ export function paintStudyDoodle(
         disc(xx, yy, 14, white, ink, 5);
       }
       group(0, 0, 1, -0.1 * ease(sat((now - wonder) / 0.35)) + 0.04 * sin(phase) * run + (sad ? 0.05 * sin(now * 5) : 0), () => {
-        face(sad ? "sad" : glad ? "happy" : wow || now >= settle ? "wow" : "smile", abs(now - 0.8) < 0.07, 17);
+        face(panic > 0.5 ? "wow" : sad ? "sad" : glad ? "happy" : wow || now >= settle ? "wow" : "smile", abs(now - 0.8) < 0.07, 17);
         if (sad) group(-54, -30 + 8 * sin(now * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
+        if (panic) for (const i of [-1, 1]) {
+          const drip = (now * 1.6 + (i + 1) * 0.25) % 1;
+          group(i * (98 + 26 * drip), -58 + 60 * drip * drip, panic * (1 - drip * 0.4), -i * 0.5, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
+        }
       });
       collar();
+      if (panic >= 0.5) for (const i of [-1, 1]) {
+        // Both hands on the head, over the face.
+        const grip = back(sat((panic - 0.5) * 2)), hx = i * (70 + 8 * (1 - grip)), hy = -46 + 40 * (1 - grip) + 3 * sin(now * 23 + i);
+        line("M" + i * 29 + " 109 Q" + i * 122 + " 74 " + hx + " " + hy, ink, 13);
+        disc(hx, hy, 17, white, ink, 5);
+      }
     });
     if (ask) {
       const turned = pages[pages.findIndex(page => page.includes(ask)) + 1]?.[0].at;

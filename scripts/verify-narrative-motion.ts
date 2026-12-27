@@ -120,10 +120,10 @@ for (const [direction, text, subject] of [
 /** Texts on a card at one moment, with the place each is painted at. */
 function painted(templateId: string, props: Record<string, unknown>, seconds: number, total: number) {
   const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d");
-  const texts: { text: string; x: number; y: number }[] = [];
+  const texts: { text: string; x: number; y: number; size: number }[] = [];
   ctx.fillText = (text, x, y) => {
     const m = ctx.getTransform();
-    if (ctx.globalAlpha > .5) texts.push({ text, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
+    if (ctx.globalAlpha > .5) texts.push({ text, x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f, size: Math.hypot(m.a, m.b) * parseFloat(ctx.font.match(/([\d.]+)px/)?.[1] ?? "0") });
   };
   const spokenText = [props.title, props.leftText, props.rightText, ...((props.items as string[]) ?? [])].filter(Boolean).join(" ");
   const base = planMotionSceneForWindow({ ...windowInput, themeId: "paper-cutout-doc", templateId: templateId as never, spokenText });
@@ -145,10 +145,32 @@ for (const [templateId, props, order] of [
   for (const [i, text] of order.entries()) {
     assert.ok(copy(total - .8).includes(key(text)), `${templateId} misses ${text}: ${copy(total - .8)}`);
     if (i) assert.ok(!copy(revealAtMs[i] / 1000 - .4).includes(key(text)), `${templateId} shows ${text} before it is said`);
+    if (i) assert.ok(copy(revealAtMs[i] / 1000 + .2).includes(key(text)), `${templateId} is late with ${text}`);
   }
   // The finished card holds still long enough to be read.
   const held = at(total - .8), end = at(total - .04);
   assert.equal(held.length, end.length, templateId);
   held.forEach((row, i) => assert.ok(row.text === end[i].text && Math.hypot(row.x - end[i].x, row.y - end[i].y) < 4, `${templateId} still moves ${row.text}`));
+}
+// The first card uses the screen while it is alone, and the old side steps back for the new one.
+const sizeOf = (templateId: string, props: Record<string, unknown>, text: string, seconds: number) =>
+  Math.max(0, ...painted(templateId, props, seconds, 5).filter(row => key(text).includes(key(row.text)) && key(row.text)).map(row => row.size));
+for (const [templateId, items] of [
+  ["chat.notification-stack", ["มีออเดอร์ใหม่", "แพ็กของแล้ว", "ถึงมือลูกค้า"]],
+  ["chat.notification-stack", ["ค่าคอมเข้า 2,300 บาท", "ปิดยอดวันนี้"]],
+  ["chat.dm-conversation", ["สวัสดีค่ะ", "สนใจคอร์สนี้ค่ะ", "เริ่มเมื่อไหร่คะ"]],
+] as const) {
+  const props = { items, revealAtMs: items.map((_, i) => i * 1700) };
+  assert.ok(sizeOf(templateId, props, items[0], 1) > 1.1 * sizeOf(templateId, props, items[0], 4.8), `${templateId}: ${items[0]} opens small`);
+}
+for (const [leftText, rightText, title] of [["เมื่อก่อนเดินไปทำงาน", "ตอนนี้ปั่นจักรยาน"], ["ซักมือทุกวัน", "ใช้เครื่องซัก"], ["พูดไม่ได้", "พูดคล่อง", "สามเดือนผ่านไป"]]) {
+  const props = { leftText, rightText, ...(title ? { title, revealAtMs: [0, 900, 2200] } : { revealAtMs: [0, 2200] }) };
+  const before = sizeOf("doodle.before-after-split", props, leftText, 1.5), after = sizeOf("doodle.before-after-split", props, leftText, 4.8);
+  assert.ok(after < .9 * before && after < sizeOf("doodle.before-after-split", props, rightText, 4.8), `${leftText} stays as loud as ${rightText}`);
+}
+// A question about time gets busier near its end, never wordier.
+for (const title of ["งานค้างเยอะ ทำไมทำไม่ทัน", "เวลาหายไปไหน ทำไมยังไม่เสร็จ", "ทำไมแมวชอบกล่อง"]) {
+  const words = painted("doodle.hook-character", { title, revealAtMs: [0] }, 4.6, 5).map(row => key(row.text)).join("");
+  assert.equal(words, key(title), title);
 }
 console.log("PASS script cards: colours, clocks, clues, props, whole words, spoken order and a still ending");
