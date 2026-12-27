@@ -26,7 +26,7 @@ import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
 import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
-import { captionsSpeakForCard, captionTrackPopups, overlayMotionCards } from "../lib/motion-visible-copy";
+import { captionsSpeakForCard, captionTrackPopups, clipEndsWithoutFade, overlayMotionCards } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -850,7 +850,7 @@ export function ShortVideoComposition({
     return hit?.faceBoxes?.length ? normalizeFaceBoxes(hit.faceBoxes) : undefined;
   };
   // EP5 #11: the last window set to "cut" ends the video on a hard cut instead of the fade.
-  const endsOnCut = bgVideos.length > 0 && brollCutAfter(bgVideos.slice(-1), brollTransition)[0] === true;
+  const endsOnCut = clipEndsWithoutFade(bgVideos, brollTransition);
 
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
   const preset = subtitleStylePreset ?? "stroke";
@@ -1045,6 +1045,7 @@ export function ShortVideoComposition({
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
+                  titleUntilMs={hookOverlapsMotion ? (hookEndFrame - seqFrom) / fps * 1000 : undefined}
                   captionCues={spokenCaptions
                     .filter(c => c.visibleStart >= v.startFrame && c.visibleStart < v.endFrame)
                     .map(c => ({ text: c.popup.text, from: c.visibleStart - seqFrom }))}

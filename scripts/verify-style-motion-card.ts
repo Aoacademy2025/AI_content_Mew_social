@@ -531,6 +531,12 @@ console.log("\n8. A card under the headline gives up its own header");
     normalizeMotionTemplateConfig(JSON.parse(JSON.stringify(yieldedCard)))?.suppressTopHeader === true
       && normalizeMotionTemplateConfig(JSON.parse(JSON.stringify(opening)))?.suppressTopHeader === undefined,
   );
+  const stored = (value: object) => normalizeMotionTemplateConfig(JSON.parse(JSON.stringify({ ...opening, ...value })))?.titleUntilMs;
+  check(
+    "the card knows when the headline has gone, and only a card under a headline does",
+    yieldedCard.titleUntilMs === 3_000 && stored(yieldedCard) === 3_000
+      && stored({ suppressTopHeader: true, titleUntilMs: -5 }) === undefined && stored({ titleUntilMs: 3_000 }) === undefined,
+  );
 
   const orchestrator = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
   check(

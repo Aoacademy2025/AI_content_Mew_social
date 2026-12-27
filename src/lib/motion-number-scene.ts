@@ -168,6 +168,17 @@ function saving(props: MotionSceneProps): SavingScene | undefined {
   return { kind: "saving", lines, starts, count: props.badgeText && props.title && props.items?.length ? props.items.length + 2 : lines.length, goal, ...(Number.isInteger(times) && times >= 2 && times <= 21 ? { coins: times } : {}) };
 }
 
+/** When each line of a savings card is said, from the time each text of the card is said. */
+export function savingLineTimes({ starts, count }: SavingScene, at: (i: number, count: number) => number): number[] {
+  return starts.map(start => {
+    const i = Math.floor(start), from = at(i, count);
+    return start > i ? from + (at(i + 1, count) - from) * (start - i) : from;
+  });
+}
+
+/** Lines that waited for the headline to leave come in one after the other, this far apart. */
+export const HELD_STEP_MS = 120;
+
 function value(props: MotionSceneProps): ValueScene | undefined {
   const badge = props.badgeText?.trim();
   if (!badge || !new RegExp(`[${DIGIT}]|[ก-๙]`, "u").test(badge)) return;

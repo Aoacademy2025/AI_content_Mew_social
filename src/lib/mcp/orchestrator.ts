@@ -297,7 +297,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
-import { titleForPreview, titleTopOver } from "@/lib/title-placement";
+import { titleEndOver, titleForPreview, titleTopOver } from "@/lib/title-placement";
 import {
   effectiveSfxMode,
   planTransitionSfxCues,
@@ -3095,7 +3095,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // A motion card in the opening seconds gives up its own header to the headline.
       const effectiveUpConfiguredBgVideos =
         upPlacedBgVideos && titleTopOver(upHeadlineHook, upPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
-          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upHeadlineHookEndMs)
+          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, titleEndOver(upHeadlineHook, upPlacedBgVideos, upDurMs) || upHeadlineHookEndMs)
           : upPlacedBgVideos;
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
@@ -4255,7 +4255,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // A motion card in the opening seconds gives up its own header to the headline.
     const effectiveScriptConfiguredBgVideos =
       scriptPlacedBgVideos && titleTopOver(scriptInitialHook, scriptPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
-        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptHeadlineHookEndMs)
+        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, titleEndOver(scriptInitialHook, scriptPlacedBgVideos, durMs) || scriptHeadlineHookEndMs)
         : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)

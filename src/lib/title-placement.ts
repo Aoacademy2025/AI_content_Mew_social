@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, isDirectionTop, isSplitScreenTitle, isTitleDirection,
+  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
   MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_SHOT_MS, MIN_OPENING_SHOT_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
   unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
@@ -28,6 +28,11 @@ export function titleTopOver(
   hook: HeadlineHookConfig | undefined, bgVideos: readonly OpeningScene[], subtitleTop: number,
 ): number {
   return hook ? titleForPreview(hook, { bgVideos }, subtitleTop).topPercent : DEFAULT_HEADLINE_HOOK_TOP_PERCENT;
+}
+
+/** When that title is gone, for the cards that hold their words back until then. 0 without a title. */
+export function titleEndOver(hook: HeadlineHookConfig | undefined, bgVideos: readonly OpeningScene[], totalMs: number): number {
+  return hook ? headlineHookEndMs(titleForPreview(hook, { bgVideos }, null), totalMs) : 0;
 }
 
 /** The empty band a motion card leaves for the title when it gives up its own header. */

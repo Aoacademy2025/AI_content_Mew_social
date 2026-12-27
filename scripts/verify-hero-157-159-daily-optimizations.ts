@@ -23,6 +23,7 @@ import {
 } from "../src/lib/headline-hook";
 import { MANAGED_STOCK_MAX_QUERIES_PER_KEYWORD, selectManagedKeywordQueries } from "../src/lib/managed-stock";
 import { validateSubtitleQuality } from "../src/lib/mcp/subtitle-quality";
+import { clipEndsWithoutFade } from "../src/lib/motion-visible-copy";
 import {
   applyPrerenderedMotionWindows,
   checkFastBrollRenderEligibility,
@@ -106,6 +107,12 @@ check("HERO-157: planFastBrollMotionHybrid accepts mixed stock + motion config a
   assert.equal(rewritten.bgVideos[1]!.motionTemplate, undefined);
   assert.equal(rewritten.bgVideos[1]!.isUploadedMovingVideo, true);
   assert.equal(rewritten.bgVideos[1]!.fit, "cover");
+  assert.equal(rewritten.bgVideos[1]!.transition, undefined);
+  // The stitched card no longer says it is a card, so its unfaded ending is kept as a cut.
+  const last = { ...cfg, bgVideos: cfg.bgVideos.slice(0, 2) };
+  const ending = applyPrerenderedMotionWindows(last, new Map([[1, { mp4Path: "card.mp4", durationSec: 4 }]]));
+  assert.equal(ending.bgVideos[1]!.transition, "cut");
+  assert.equal(clipEndsWithoutFade(ending.bgVideos, ending.brollTransition), clipEndsWithoutFade(last.bgVideos, last.brollTransition));
 });
 
 check("HERO-157: planFastBrollMotionHybrid respects DOM overlay blockers, env opt-out, and frame share cap", () => {

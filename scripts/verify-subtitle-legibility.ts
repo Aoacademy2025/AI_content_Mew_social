@@ -164,6 +164,22 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   assert.equal(windows([{ text: "ใส่สายชาร์จแบบเร็ว", startMs: 4200, endMs: 6000 }])[0]?.[0], 4200);
 }
 
+// Under a headline a number card holds its words back, so the captions stay until it shows them.
+{
+  const words = { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 1500, 4000, 6000] };
+  const base = card("hyperframe.kinetic-stat", "สมมติว่าเรา ออมวันละ 20 บาท ครบสิบวัน ก็มีเงิน 200 บาท");
+  const config: MotionTemplateConfig = { templateId: base.templateId, themeId: base.themeId, brandCi: base.brandCi, props: { copySource: "script", ...words } };
+  const from = (options: Parameters<typeof motionVisibleCopy>[2]) => motionVisibleCopy(config, 8000, options).map(line => line.fromMs);
+  assert.deepEqual(motionVisibleCopy(config, 8000).map(line => line.text), ["สมมติว่าเรา", "ออมวันละ 20 บาท", "ครบสิบวัน", "ก็มีเงิน 200 บาท"]);
+  assert.ok(from({})[0] === 400 && from({})[1] < 3000);
+  const held = from({ suppressTopHeader: true, titleUntilMs: 3000 });
+  assert.ok(held.every(ms => ms >= 3000) && held[2] === 4000 && held[3] === 6000, JSON.stringify(held));
+  const cards = (texts: ReturnType<typeof motionVisibleCopy>) => [{ startMs: 0, endMs: 8000, texts }];
+  const left = previewCaptions([{ text: "ออมวันละ 20 บาท", startMs: 3300, endMs: 4000 }, { text: "ครบสิบวัน", startMs: 4000, endMs: 5000 }],
+    { fps: 30, topPercent: 78, motionCards: cards(motionVisibleCopy(config, 8000, { suppressTopHeader: true, titleUntilMs: 3000 })) });
+  assert.deepEqual(left.map(caption => caption.dur > 0), [false, false], "a caption split over two texts of the card is left out as well");
+}
+
 // A card leaves its own copy out when the captions carry it, so exactly one of them speaks.
 {
   const brandCi = { direction: "product" as const, followFootage: true };

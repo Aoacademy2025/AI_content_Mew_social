@@ -189,6 +189,8 @@ export type MotionTemplateConfig = {
    * the preview is rendered before the headline is laid over it.
    */
   suppressTopHeader?: boolean;
+  /** Ms from the card's start at which that headline is gone. Until then a number card keeps its words back. */
+  titleUntilMs?: number;
   /** Frozen published copy at apply time; compare per field to preserve later edits. */
   catalogSample?: MotionSceneProps;
 };
@@ -1066,6 +1068,8 @@ export function normalizeMotionTemplateConfig(
     props,
     ...props,
     ...(obj.suppressTopHeader === true ? { suppressTopHeader: true } : {}),
+    ...(obj.suppressTopHeader === true && Number.isFinite(obj.titleUntilMs) && Number(obj.titleUntilMs) > 0
+      ? { titleUntilMs: Math.round(Number(obj.titleUntilMs)) } : {}),
     ...(obj.catalogSample && typeof obj.catalogSample === "object"
       ? { catalogSample: normalizeMotionSceneProps(obj.catalogSample, entry.id) } : {}),
   };
@@ -1088,13 +1092,14 @@ export function yieldMotionHeadersToHeadline<T extends Record<string, unknown>>(
   return bgVideos.map((segment) => {
     if (segment.brollEnabled === false) return segment;
     if (!segment.motionTemplate && !isMotionBrollUri(segment.src)) return segment;
-    if (Math.round((Number(segment.start) || 0) * 1000) >= headlineEndMs) return segment;
+    const startMs = Math.round((Number(segment.start) || 0) * 1000);
+    if (startMs >= headlineEndMs) return segment;
     const config = normalizeMotionTemplateConfig(
       segment.motionTemplate,
       parseMotionTemplateIdFromUri(segment.src) ?? undefined,
     );
     if (!config) return segment;
-    return { ...segment, motionTemplate: { ...config, suppressTopHeader: true } };
+    return { ...segment, motionTemplate: { ...config, suppressTopHeader: true, titleUntilMs: headlineEndMs - startMs } };
   });
 }
 
