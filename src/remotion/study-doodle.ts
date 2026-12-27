@@ -1528,13 +1528,15 @@ export function paintStudyDoodle(
       // The first step is lit from the start, the next one when its turn comes.
       const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
       if (timed) {
-        let place = 0;
-        for (let i = 1; i < rows.length; i++) place += ease(ramp(turnAt(i), turnAt(i) + 0.26));
         const leave = 1 - smooth(ramp(tickAt(rows.length - 1) + 0.4, tickAt(rows.length - 1) + 0.7));
-        const y = first + step * place, h = Math.min(step - 10, 92);
-        fade(0.3 + 0.7 * leave, () => {
-          rect(48, y - h / 2, 444, h, grad(48, 0, 492, 0, lime + "40", lime + "0d"), 14, lime + "8c", 2);
-          rect(48, y - h / 2 + 12, 5, h - 24, lime, 3);
+        const h = Math.min(step - 10, 92);
+        // Each step has a bar of its own, so the light is never seen between two rows.
+        rows.forEach((_, i) => {
+          const y = first + step * i, on = ramp(turnAt(i) - 0.04, turnAt(i) + 0.06) * (i + 1 < rows.length ? 1 - ramp(turnAt(i + 1) - 0.02, turnAt(i + 1) + 0.1) : 1);
+          if (on > 0) fade(on * (0.3 + 0.7 * leave), () => {
+            rect(48, y - h / 2, 444, h, grad(48, 0, 492, 0, lime + "40", lime + "0d"), 14, lime + "8c", 2);
+            rect(48, y - h / 2 + 12, 5, h - 24, lime, 3);
+          });
         });
       }
       rows.forEach((str, i) => {

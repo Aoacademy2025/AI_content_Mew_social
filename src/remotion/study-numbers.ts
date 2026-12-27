@@ -1,6 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
-import { countDigits, HELD_STEP_MS, readNumberScene, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
+import { countDigits, HELD_STEP_MS, readNumberScene, savingLinesFrom, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { inkFor } from "./ClipMotionArt";
 import { paintAction } from "./MotionAction";
@@ -25,6 +25,8 @@ type Stage = {
   total: number;
   /** When text number `i` of `count` is spoken. */
   said: (i: number, count: number) => number;
+  /** Whether each of `count` texts has its own time from the voice. */
+  timed: (count: number) => boolean;
   /** When that text may be on the card: never while the clip's headline is still over it. */
   at: (i: number, count: number) => number;
   /** When the headline over the card is gone, 0 without one. */
@@ -253,8 +255,8 @@ function closedBook(s: Stage, x: number, y: number, w: number, h: number, cover:
   c.restore();
 }
 
-/** The open book lies with its spine foot on (x, y); `flip` 0..1 turns one page. */
-function openBook(s: Stage, x: number, y: number, k: number, flip: number) {
+/** The open book lies with its spine foot on (x, y); `flip` 0..1 turns one page, `rise` high at the middle. */
+function openBook(s: Stage, x: number, y: number, k: number, flip: number, rise = 46) {
   const { c, primary } = s;
   c.save();
   c.translate(x, y);
@@ -292,7 +294,7 @@ function openBook(s: Stage, x: number, y: number, k: number, flip: number) {
   text(-1, 116, 0, 1);
   text(1, 116, 0, 1);
   if (flip > 0 && flip < 1) {
-    const angle = Math.PI * flip, reach = 116 * Math.cos(angle), lift = 46 * Math.sin(angle);
+    const angle = Math.PI * flip, reach = 116 * Math.cos(angle), lift = rise * Math.sin(angle);
     leaf(Math.sign(reach) || 1, Math.max(4, Math.abs(reach)), lift, flip < 0.5 ? fade(c, 0, 0, reach, 0, "#DDEBEA", "#FFFFFF") : fade(c, 0, 0, reach, 0, "#BFE3F2", "#F2FBFF"));
     if (Math.abs(reach) > 40) text(Math.sign(reach), Math.abs(reach), lift, 0.7);
   }
@@ -704,7 +706,7 @@ function valueScene(s: Stage, scene: ValueScene) {
   if (h < 96) return;
   if (scene.art === "books") {
     // The book being read stays on top; every finished one slides in under it.
-    const under = whole - 1, room = h - 104, thick = Math.min(34, room / Math.max(1, under)), read = Math.max(1, Math.ceil(q * whole));
+    const under = whole - 1, room = h - 132, thick = Math.min(34, room / Math.max(1, under)), read = Math.max(1, Math.ceil(q * whole));
     const covers = [primary, "#E9F6FB", accent, mix(primary, s.bg, 0.45), mix(accent, "#FFFFFF", 0.45), mix(primary, "#FFFFFF", 0.4)];
     const step = clamp(q * whole - (read - 1)) , settle = read > 1 ? out(step * 1.8) : 1;
     const lifted = (read - 2 + settle) * thick * (read > 1 ? 1 : 0);
@@ -716,11 +718,13 @@ function valueScene(s: Stage, scene: ValueScene) {
       closedBook(s, 270 - w / 2 + ((i * 29) % 26 - 13) + (i % 2 ? 1 : -1) * 190 * slide, BOTTOM - (i + 1) * thick, w, thick - 2, covers[i % covers.length], i);
       c.restore();
     }
-    openBook(s, 270, BOTTOM - Math.max(0, lifted) - 6, 1.02, read > 1 ? step : 0);
+    // The turning page stops short of the number above the pile.
+    const foot = BOTTOM - Math.max(0, lifted) - 6;
+    openBook(s, 270, foot, 1.02, read > 1 ? step : 0, clamp((foot - artTop - 110) / 46) * 46);
   } else if (scene.art === "pages") {
-    const k = Math.min(1.75, h / 124), turns = parts ? Math.min(6, Math.max(2, whole / 7)) : 4;
+    const k = Math.min(1.75, h / 140), turns = parts ? Math.min(6, Math.max(2, whole / 7)) : 4;
     oval(c, 270, BOTTOM + 4, 150 * k, 12, "#00000066");
-    openBook(s, 270, BOTTOM - 8 * k, k, q < 1 ? (q * turns) % 1 : 0);
+    openBook(s, 270, BOTTOM - 8 * k, k, q < 1 ? (q * turns) % 1 : 0, Math.min(46, h / k - 112));
   } else if (scene.art === "coins") {
     coins(s, 270, BOTTOM - 16, 430, h - 10, 15, q * 15);
   } else if (scene.art === "clock") clock(s, 270, mid, Math.min(120, h / 2 - 14), scene, q);
@@ -777,7 +781,7 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
   const { parts } = scene;
   // The amount lights up as it lands and stays lit; a ring of light runs out from it.
   const since = (s.now - Math.max(numberLands(s, s.said(scene.order.value, scene.order.count)), s.held)) / 0.45, lit = smooth(since * 2);
-  const landed = 1 + 0.08 * lit + 0.12 * Math.sin(Math.PI * clamp(since)) * (1 - 0.4 * clamp(since));
+  const landed = 1 + 0.08 * Math.sin(Math.PI * clamp(since)) * (1 - 0.4 * clamp(since));
   if (since > 0 && since < 1) {
     c.save();
     c.globalAlpha *= 0.8 * (1 - since);
@@ -788,16 +792,17 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
     c.stroke();
     c.restore();
   }
-  if (lit > 0) glow(c, 270, cy, r * 0.94, r * 0.94, accent, (dark ? 0.42 : 0.2) * lit);
-  const digits = lit ? mix(ink, legible(accent, mix(s.bg, primary, 0.2), ink), lit) : ink;
+  if (lit > 0) glow(c, 270, cy, r * 0.94, r * 0.94, accent, (dark ? 0.24 : 0.2) * lit);
+  // On a dark dial the amount stays light, and the accent is its glow.
+  const digits = dark ? mix(ink, accent, 0.1 * lit) : lit ? mix(ink, legible(accent, mix(s.bg, primary, 0.2), ink), lit) : ink;
   c.save();
   if (s.held) c.globalAlpha *= out((s.t - s.held) / 0.35);
-  if (lit && dark) { c.shadowColor = accent; c.shadowBlur = 12 * lit; }
+  if (lit && dark) { c.shadowColor = accent; c.shadowBlur = 20 * lit; }
   c.translate(270, cy + 4);
   c.scale(landed, landed);
   if (parts) {
     c.font = `800 100px ${s.font}`;
-    const f = Math.min(low ? 84 : 116, (r * 2 - 58) * 100 / c.measureText(scene.value).width);
+    const f = Math.min(low ? 84 : 116, (r * 2 - 62) * 100 / c.measureText(scene.value).width);
     write({ ...s }, scene.value.replace(parts.digits, countDigits(parts, q)), 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
   } else {
     // "3 จาก 5 ข้อ": the first number leads, the whole sits under it.
@@ -1084,17 +1089,19 @@ function savingScene(s: Stage, scene: SavingScene) {
   const hue = chroma(s.accent) > chroma(s.primary) ? s.accent : s.primary;
   backdrop(s, low ? 520 : 430);
   const isAmount = (line: string) => /[0-9๐-๙]/u.test(line);
-  const steps = lines.slice(0, -1), rowH = low ? 44 : s.held ? 54 : 60;
-  let y = top + (low ? 10 : s.held ? 30 : 56);
-  steps.forEach((line, i) => {
-    enter(s, said[i], () => {
+  const rowH = low ? 44 : s.held ? 54 : 60;
+  // After a headline only the lines it did not cover stand above the total, and the jar keeps its size.
+  const from = s.held && s.timed(scene.count) ? savingLinesFrom(scene, s.said, s.held) : 0;
+  let y = top + (low ? 10 : s.held ? 6 : 56);
+  lines.slice(from, -1).forEach((line, i) => {
+    enter(s, said[from + i], () => {
       const lead = isAmount(line);
       write(s, line, 270, y, 460, lead ? (low ? 38 : 50) : low ? 31 : 40, { min: 25, max: 1, weight: lead ? 700 : 600, ink: lead ? mix(hue, "#FFFFFF", dark ? 0.12 : 0) : ink });
     }, 14);
     y += rowH;
   });
   // The total climbs coin by coin and reaches the script's amount as it is said.
-  const boxY = y - rowH * 0.5 + (low ? 8 : 18), boxH = low ? 150 : 178;
+  const boxY = y - rowH * 0.5 + (low ? 8 : s.held ? 12 : 18), boxH = low ? 150 : s.held ? 168 : 178;
   const spoken = said[Math.max(0, lines.findIndex(isAmount))] + (s.held ? 0.15 : 0.35);
   // Under the headline the coins fall from the start; the sum joins them when the headline has gone.
   const begin = s.held ? 0.1 : spoken, land = Math.max(spoken + 0.6, end + 0.35);
@@ -1126,12 +1133,12 @@ function savingScene(s: Stage, scene: SavingScene) {
     const text = s.t >= land || !runs ? goal.value : goal.value.replace(goal.parts.digits, countDigits(goal.parts, Math.floor(landed) / total));
     c.font = `800 100px ${s.font}`;
     const size = Math.min(low ? 94 : 112, 41600 / c.measureText(goal.value).width);
-    write(s, text, 270, boxY + boxH * (goal.label ? 0.52 + 0.12 * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1, ink: figures });
+    write(s, text, 270, boxY + boxH * (goal.label ? 0.52 + (s.held ? 0.135 : 0.12) * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1, ink: figures });
     c.globalAlpha *= named;
-    write(s, goal.label, 270, boxY + boxH * 0.235, 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: full > 0.5 ? onHue : mix(ink, hue, 0.35) });
+    write(s, goal.label, 270, boxY + boxH * (s.held ? 0.215 : 0.235), 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: full > 0.5 ? onHue : mix(ink, hue, 0.35) });
     c.restore();
   }
-  const artTop = boxY + boxH + (s.held ? 30 : 40);
+  const artTop = boxY + boxH + (s.held ? 16 : 40);
   const tall = BOTTOM - 6 - artTop;
   if (s.held) jar(s, 270, BOTTOM - 6, tall + (BOTTOM - 6 - UNDER_TITLE - 16 - tall) * (1 - s.free), total, landed, hue, (boxY + boxH + 4) * s.free);
   else coins(s, 270, BOTTOM - 18, 440, BOTTOM - 18 - artTop, total, landed, true);
@@ -1164,6 +1171,7 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   c.save();
   draw[scene.kind]({
     c, t, now: clamp(p) * total, total, said, held,
+    timed: count => times.length === count,
     at: (i, count) => held ? Math.max(said(i, count), Math.min(latest, held + i * HELD_STEP_MS / 1000)) : said(i, count),
     free: held ? smooth((t - held + 0.1) / 0.55) : 1,
     last: latest,

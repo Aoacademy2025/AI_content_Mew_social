@@ -67,6 +67,12 @@ function statValueLines(valueText: string) {
   return { number, unit };
 }
 
+/** The label in the order it is said: words before the amount stand above it. */
+export function statLabelLines({ labelText, aboveText = "" }: Pick<StatCardItem, "labelText" | "aboveText">) {
+  const above = labelText.startsWith(aboveText) ? aboveText : "";
+  return { above: above.trim(), below: labelText.slice(above.length).trim() };
+}
+
 export function StatCardBadge({
   card,
   frameScale = 1,
@@ -86,14 +92,31 @@ export function StatCardBadge({
   const { number, unit } = statValueLines(card.valueText);
   const sheen = motion.sheen ?? 0;
   const units = baseGraphemeCount(number) - (number.match(/[.,]/gu)?.length ?? 0) * 0.6 + (unit ? baseGraphemeCount(unit) * 0.6 + 0.3 : 0);
-  const labelLength = baseGraphemeCount(card.labelText);
-  const compact = units <= 4.5 && labelLength <= 12;
+  const { above, below } = statLabelLines(card);
+  const labelLength = Math.max(baseGraphemeCount(above), baseGraphemeCount(below));
+  const ruled = labelLength <= 14 && !(above && below);
+  const compact = units <= 4.5 && labelLength <= 11;
   const numberSize = Math.min(234, 1210 / Math.max(1, units));
-  const labelSize = Math.min(69, Math.max(52, 1180 / Math.max(1, labelLength)));
+  const labelSize = Math.min(80, Math.max(56, 1180 / Math.max(1, labelLength)));
   const rule: React.CSSProperties = {
     width: px(80), height: px(4), minWidth: 0,
     background: "linear-gradient(90deg, transparent, #f7c842)",
   };
+  const label = (text: string, place: "above" | "below") => (
+    <div
+      data-stat-card-label={place}
+      style={{
+        display: "flex", alignItems: "center", gap: px(23), maxWidth: "100%",
+        fontSize: px(labelSize), fontWeight: 700, lineHeight: 1.28, color: "#fffdf8",
+        // Digits leave the top of their line empty.
+        marginBottom: place === "above" ? px(-20) : undefined,
+      }}
+    >
+      {ruled && <span aria-hidden style={rule} />}
+      <span style={{ minWidth: 0, overflowWrap: "break-word", textWrap: "balance" }}>{text}</span>
+      {ruled && <span aria-hidden style={{ ...rule, transform: "rotate(180deg)" }} />}
+    </div>
+  );
   return (
     <div
       data-stat-card="true"
@@ -125,6 +148,7 @@ export function StatCardBadge({
       )}
       <OverlayGlint size={52 * frameScale} style={{ top: px(-28), right: px(38) }} />
       <OverlayGlint size={30 * frameScale} style={{ bottom: px(-9), left: px(22) }} />
+      {above && label(above, "above")}
       <span
         data-stat-card-number="true"
         style={{
@@ -141,17 +165,7 @@ export function StatCardBadge({
         {number}
         {unit && <span style={{ fontSize: "0.6em", marginLeft: "0.22em" }}>{unit}</span>}
       </span>
-      <div
-        data-stat-card-label="true"
-        style={{
-          display: "flex", alignItems: "center", gap: px(23), maxWidth: "100%",
-          fontSize: px(labelSize), fontWeight: 600, lineHeight: 1.28, color: "#fffdf8",
-        }}
-      >
-        {labelLength <= 14 && <span aria-hidden style={rule} />}
-        <span style={{ minWidth: 0, overflowWrap: "break-word", textWrap: "balance" }}>{card.labelText}</span>
-        {labelLength <= 14 && <span aria-hidden style={{ ...rule, transform: "rotate(180deg)" }} />}
-      </div>
+      {below && label(below, "below")}
     </div>
   );
 }
