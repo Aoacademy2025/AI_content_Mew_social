@@ -122,8 +122,8 @@ async function hit(page: Page, row: number) {
   await page.click(line);
   await land(page);
 }
-/** Words over the film are cut into lines and parts. */
-const tight = (text: string) => text.replace(/\s+/g, "");
+/** Ignore line breaks and display-only Thai break hints, including the joiner in "30 วินาที". */
+const tight = (text: string) => text.replace(/[\s\u200b\u2060]+/g, "");
 const press = async (page: Page, selector: string) => { await page.click(selector); await land(page); };
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 90) ?? "");
 const filmAt = (page: Page) => page.$eval(".cl-film video", (video) => (video as HTMLVideoElement).currentTime);
@@ -267,7 +267,8 @@ state("words are in the clip and in the row at once, and nothing waits for the f
   assert.equal(said.length, " ใหม่ ก".length, "every letter is told");
   assert.deepEqual(said.at(-1), ["edits.setRowText", 0, `${before} ใหม่ ก`]);
   assert.equal(await page.$eval("textarea", (node) => node.value), `${before} ใหม่ ก`, "a space stays while somebody types");
-  assert.ok(tight(await page.$eval(skip, (node) => node.textContent ?? "")).includes(tight(`${before} ใหม่ ก`)), "the clip shows it");
+  const preview = await page.$eval(".cl-subs", (node) => node.textContent ?? "");
+  assert.ok(tight(preview).includes(tight(`${before} ใหม่ ก`)), "the subtitle shows the edit while typing");
   assert.equal(await page.$eval("[data-save]", (node) => node.textContent), "กำลังบันทึก");
   await page.keyboard.press("Enter");
   await land(page);
