@@ -123,9 +123,28 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   const busy = [{ ...footage, end: 3 }, { ...footageFrom(3), ...face(0, 1) }];
   assert.equal(titled(...shop, busy).leaveAtMs, 3000, "no clear place in the next shot: it stays with its own");
   const low = titled(...shop, undefined, { preset: "viral" });
-  assert.equal(low.topPercent, 59, "no caption under it: a pill goes below the chin");
+  assert.equal(low.topPercent, 67, "no caption under it: a pill takes its room, below the chin and the neck");
   const lowSaved = JSON.parse(JSON.stringify(low));
   assert.deepEqual(normalizeHeadlineHook(lowSaved, 15_000, 78), lowSaved, "and the export keeps it there");
+  const spoken = (...words: Array<readonly [startMs: number, endMs: number]>) => words.map(([startMs, endMs]) => ({ startMs, endMs }));
+  // The caption stays on through the pause after its last word. A cut in that pause takes the title with it.
+  for (const [headline, lead, captions, cut, words, end, why] of [
+    ["แกะกล่อง หูฟังไร้สาย", "แกะกล่อง", lines(["แกะกล่อง หูฟังไร้สาย", 2700], ["เสียงดีเกินราคา", 4600]), 1.9, spoken([0, 600], [600, 1500], [2750, 4400]), 1900, "gone at the cut"],
+    ["ปลูกผักสวนครัวในคอนโด", "ปลูกผัก", lines(["ปลูกผักสวนครัวในคอนโด", 3000], ["แค่มีระเบียงก็พอ", 5000]), 2, spoken([0, 900], [900, 2800], [3050, 4800]), 3000, "still being said: it stays"],
+    ["เช็กก่อนซื้อรถมือสอง", "เช็กก่อนซื้อ", lines(["เช็กก่อนซื้อรถมือสอง", 2600], ["เริ่มจากใต้ท้องรถ", 4500]), 1.4, spoken([0, 1300], [2650, 4300]), 2600, "too soon to read it"],
+    ["เที่ยวน่าน 3 วัน 2 คืน", "เที่ยวน่าน", lines(["เที่ยวน่าน 3 วัน 2 คืน", 4200], ["งบไม่ถึงสามพัน", 6000]), 2.4, spoken([0, 2300], [4250, 5800]), 4200, "a long pause: the line would come back"],
+    ["ผิวแห้งหน้าหนาว ทำยังไงดี", "ผิวแห้งหน้าหนาว", lines(["ผิวแห้งหน้าหนาว", 1500], ["ทำยังไงดี", 3300], ["ลองสามข้อนี้", 5000]), 2.6, spoken([0, 1300], [1550, 2700], [3350, 4800]), 2600, "the ring of the last word can cross the cut"],
+    ["ทำไมกาแฟร้านนี้ถึงขม", "ทำไมกาแฟ", lines(["ทำไมกาแฟร้านนี้ถึงขม", 2400], ["คำตอบอยู่ที่น้ำ", 4300]), 1.8, undefined, 2400, "without word times it keeps to the caption"],
+  ] as const) {
+    const shots = [{ ...footage, end: cut }, footageFrom(cut)];
+    const place = (more: object = {}) => titleForPreview({ ...plain, headline, leadText: lead, ...more }, { bgVideos: shots }, 78, captions, words);
+    assert.equal(place().leaveAtMs, end, `${headline}: ${why}`);
+    assert.equal(place({ durationMs: 4000 }).leaveAtMs, undefined, `${headline}: a chosen duration wins`);
+    assert.deepEqual(titleForPreview(place(), { bgVideos: shots }, 78, captions, words), place(), "placing it again changes nothing");
+  }
+  const paused = [{ text: "ออมเงินแบบคนขี้ลืม", startMs: 0, endMs: 2000 }, { text: "ตั้งโอนอัตโนมัติ", startMs: 2600, endMs: 4400 }];
+  assert.equal(titled("ออมเงินแบบคนขี้ลืม", "ออมเงิน", paused, [{ ...footage, end: 2.2 }, footageFrom(2.2)]).leaveAtMs, 2200, "nobody speaks yet: it stays with its picture");
+  assert.equal(titled("ออมเงินแบบคนขี้ลืม", "ออมเงิน", paused, [{ ...footage, end: 2.7 }, footageFrom(2.7)]).leaveAtMs, 2000, "but never over the next line");
   assert.equal(titled("ร้านเงียบไปไหม", "", lines(["ร้านเงียบไปไหม", 1930])).topPercent, 14, "one line hangs as high as two do");
   assert.equal(low.shade, true);
   assert.equal(titled(...shop, [cardAt(0, 9)]).shade, undefined, "a card is not darkened");

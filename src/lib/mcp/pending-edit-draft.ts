@@ -1016,7 +1016,7 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
     draft.logoOverlay,
     undefined,
     draft.headlineHook
-      && titleForPreview(draft.headlineHook, base.preview.config, exportCaptions.length ? draft.subtitleConfig.verticalPos : null, exportCaptions),
+      && titleForPreview(draft.headlineHook, base.preview.config, exportCaptions.length ? draft.subtitleConfig.verticalPos : null, exportCaptions, base.preview.words),
     draft.tailHoldMs,
     effectiveSfx,
     base.preview.words,
