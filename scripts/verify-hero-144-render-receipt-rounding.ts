@@ -31,6 +31,8 @@ import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import { EDITOR_DEFAULT_DRAFT } from "../src/lib/editor-default-draft";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
 import * as geminiVoiceStylesModule from "../src/lib/gemini-voice-styles";
+import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
+import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
 import { minutesFromSeconds } from "../src/lib/minute-round";
@@ -368,6 +370,8 @@ async function invokeRealJobsPostRoute(body: Record<string, unknown>) {
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
     if (specifier === "@/lib/headline-hook") return headlineHookModule;
     if (specifier === "@/lib/broll-fill-yourself") return brollFillYourselfModule;
+    if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
+    if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled jobs route import in HERO-144 test: ${specifier}`);
   };

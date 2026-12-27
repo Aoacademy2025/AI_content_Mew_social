@@ -7,6 +7,8 @@ import * as cutawayPlanModule from "../src/lib/cutaway-plan";
 import * as quotaErrorModule from "../src/lib/quota-error";
 import * as renderPlanPreflightModule from "../src/lib/render-plan-preflight";
 import * as avatarDurationModule from "../src/lib/avatar-duration";
+import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
+import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
 import * as sceneContentPolicyModule from "../src/lib/scene-content-policy";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
@@ -2436,6 +2438,8 @@ async function jobsRouteReplaysSameUserIdempotentJob(source: string): Promise<vo
     if (specifier === "@/lib/transition-sfx") return transitionSfxModule;
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
+    if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
+    if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled jobs route import: ${specifier}`);
   };
@@ -2868,6 +2872,8 @@ async function runExactReplayRouteScenario(input: {
     if (specifier === "@/lib/transition-sfx") return transitionSfxModule;
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
+    if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
+    if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
     if (specifier === "@/lib/style-community-window-overrides") return styleCommunityWindowOverridesModule;
     throw new Error(`unhandled exact-replay route import: ${specifier}`);
   };
