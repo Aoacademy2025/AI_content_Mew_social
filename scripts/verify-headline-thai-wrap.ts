@@ -24,7 +24,7 @@ import {
 import { setDynamicLoanwords } from "../src/lib/thai-loanwords";
 import { setDynamicCompounds } from "../src/lib/thai-compounds";
 import { HeadlineHookView, headlineHookMotionAt } from "../src/remotion/HeadlineHookView";
-import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
+import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { positionOpeningTitle } from "../src/lib/title-placement";
 import {
   hasExtremeUnbreakableToken,
@@ -87,9 +87,14 @@ function makeHook(
   assert.deepEqual(paragraphs.map(p => stripInvisibleControls(p.rawText)), [custom.headline, custom.subheadline]);
   assert.match(paragraphs[0].style, /font-size:82px/);
   assert.match(paragraphs[1].style, /font-size:54px/);
-  assert.equal(overlayCaptionTop("ราคาใหม่ เริ่มวันนี้", 78, 800, [], custom), null);
-  assert.equal(overlayCaptionTop("ราคาใหม่ เริ่มวันนี้เท่านั้น", 78, 800, [], custom), 78);
-  assert.equal(overlayCaptionTop("ราคาใหม่", 78, custom.durationMs, [], custom), 78);
+  // A caption stays away while any title, in any style, already shows all of its words.
+  for (const title of [custom, { ...custom, artDirection: "thai-history" as const }, { ...custom, preset: "bold" as HeadlineHookConfig["preset"] }]) {
+    const drawn = (text: string, startMs: number, endMs: number) => previewCaptions(
+      [{ text, startMs, endMs }, { text: "ตอนจบ", startMs: 20_000, endMs: 22_000 }], { fps: 30, headlineHook: title, topPercent: 78 })[0].dur > 0;
+    assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", 0, 1600));
+    assert.ok(drawn("ราคาใหม่ เริ่มวันนี้เท่านั้น", 0, 1600), "a word the title leaves out keeps its caption");
+    assert.ok(drawn("ราคาใหม่", title.durationMs, title.durationMs + 1600));
+  }
   assert.ok(headlineHookMotionAt(120, 5000, hook).scale > 1);
   assert.deepEqual(headlineHookMotionAt(240, 5000, hook), headlineHookMotionAt(4700, 5000, hook));
   assert.equal(headlineHookMotionAt(5000, 5000, hook).opacity, 0);

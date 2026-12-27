@@ -20,6 +20,7 @@ import {
 } from "@/lib/face-safe-placement";
 import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import { headlineHookEndFrame, titleEnterMs } from "@/lib/headline-hook";
+import { settleCaptions } from "@/lib/overlay-caption-placement";
 import { positionOpeningTitle } from "@/lib/title-placement";
 import { getSubtitleMotion } from "@/lib/subtitle-motion";
 import { logoOverlayFrame } from "@/lib/logo-overlay";
@@ -221,7 +222,7 @@ export function computeOverlayFrameSchedule(
     cfg.storyOverlays,
     (totalFrames / fps) * 1000,
   );
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups,
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
@@ -231,7 +232,7 @@ export function computeOverlayFrameSchedule(
       : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  });
+  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards });
 
   const leaderFrames = new Int32Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -428,7 +429,7 @@ export function computeBurnRenderPlan(
     cfg.storyOverlays,
     (totalFrames / fps) * 1000,
   );
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups,
     fps,
     faceSafePlacement: cfg.faceSafePlacement !== false,
@@ -438,7 +439,7 @@ export function computeBurnRenderPlan(
       : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  });
+  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards });
 
   const actions: BurnFrameAction[] = new Array(totalFrames);
   const uniqueSet = new Set<number>();

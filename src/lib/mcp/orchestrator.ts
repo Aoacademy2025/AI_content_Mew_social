@@ -208,6 +208,7 @@ import {
   capFillYourselfBrollWindows,
   type BrollWindow,
 } from "@/lib/broll-windows";
+import { captionTrackField, motionCardsField } from "@/lib/motion-visible-copy";
 import { buildScriptedMotionWindows } from "@/lib/motion-windows";
 import {
   buildCutawayBackgroundTimeline,
@@ -1807,16 +1808,19 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           })
         : undefined;
       const render = await caller.post<{ jobId: string }>("/api/videos/render", {
-        subtitleOverlayConfig: buildBurnConfig(
-          compositeUrl,
-          captions,
-          checkpoint.audioDurationMs,
-          heroSubtitleDesign,
-          RENDER_FPS,
-          avatarHook,
-          avatarSfxMode,
-          avatarSfxCues,
-        ),
+        subtitleOverlayConfig: {
+          ...buildBurnConfig(
+            compositeUrl,
+            captions,
+            checkpoint.audioDurationMs,
+            heroSubtitleDesign,
+            RENDER_FPS,
+            avatarHook,
+            avatarSfxMode,
+            avatarSfxCues,
+          ),
+          ...motionCardsField(checkpoint.baseConfig, { presenter: input }),
+        },
         parentJobId: jobId,
       });
       const burnedUrl = await pollRender(
@@ -2359,6 +2363,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         }
       }
       const voiceModel = await resolveExportGalleryVoiceModel(src, userId, user);
+      // Read from the video that is burned, never from the client.
+      const withPresenter = exportOverlayConfig.videoUrl !== preview.compositeBaseUrl;
+      exportOverlayConfig = { ...exportOverlayConfig, motionCards: motionCardsField(preview.config, { presenter: withPresenter ? preview : null }).motionCards };
 
       await step("burn", 20);
       const durableBurn = await prisma.renderJob.findFirst({
@@ -3100,6 +3107,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           ? { bgVideos: timeMotionWindows(
               directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook), upWords, upCaps) } : {}),
         keywordPopups: [] as unknown[],
+        ...captionTrackField(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upCaps),
         ...(input.bgmFile
           ? {
               bgmFile: input.bgmFile,
@@ -4274,6 +4282,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       ...(standaloneStoryOverlays.length > 0 ? { storyOverlays: standaloneStoryOverlays } : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),
       keywordPopups: [] as unknown[],
+      ...captionTrackField(storyScaled?.bgVideos ?? effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, captions),
       ...(input.bgmFile
         ? {
             bgmFile: input.bgmFile,
@@ -4481,6 +4490,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       ...(Array.isArray((baseConfig as { shotFaceZones?: unknown }).shotFaceZones)
         ? { shotFaceZones: (baseConfig as { shotFaceZones: unknown }).shotFaceZones }
         : {}),
+      ...motionCardsField(baseConfig, { presenter: input }),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),
     };
     const r2 = await caller.post<{ jobId: string }>("/api/videos/render", {

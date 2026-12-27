@@ -25,7 +25,8 @@ import { brollCutAfter, effectiveBrollFit, type BrollFit } from "../lib/broll-wi
 import { bgmEnvelopeGainAt, speechSegments } from "../lib/background-music";
 import { headlineHookEndFrame } from "../lib/headline-hook";
 import { planStatCardsForCaptions, type StatCardItem } from "../lib/stat-cards";
-import { overlayCaptionTop } from "../lib/overlay-caption-placement";
+import { overlayCaptionTop, settleCaptions } from "../lib/overlay-caption-placement";
+import { captionsSpeakForCard, captionTrackPopups, overlayMotionCards } from "../lib/motion-visible-copy";
 import { effectiveSfxMode, getTransitionSfxDataUrl, planTransitionSfxCues } from "../lib/transition-sfx";
 import { HeadlineHookOverlay } from "./HeadlineHookOverlay";
 import { StatCardOverlay } from "./StatCardOverlay";
@@ -713,7 +714,6 @@ export function AnimatedSubtitle({
   highlightKeywords = false,
   sequenceStartFrame,
   statCards,
-  headlineHook,
   staticResting = false,
 }: {
   popup: NonNullable<ShortVideoConfig["keywordPopups"]>[number];
@@ -728,7 +728,6 @@ export function AnimatedSubtitle({
   highlightKeywords?: boolean;
   sequenceStartFrame?: number;
   statCards?: readonly StatCardItem[];
-  headlineHook?: ShortVideoConfig["headlineHook"];
   /** Fast-burn static master render (HERO-150): draw the settled resting frame (scale=1,
    *  translateY=-50%, opacity=1) so Node can synthesize 2D entrance/exit animation frames. */
   staticResting?: boolean;
@@ -738,7 +737,7 @@ export function AnimatedSubtitle({
 
   const topPercent = overlayCaptionTop(
     popup.text, popup.topPercent ?? 72, (((sequenceStartFrame ?? popup.start) + frame) / fps) * 1000,
-    statCards, headlineHook,
+    statCards,
   );
   if (topPercent === null) return null;
 
@@ -836,6 +835,7 @@ export function ShortVideoComposition({
   backgroundColors,
   brollTransition,
   thaiWordBreaks,
+  captionTrack,
 }: ShortVideoConfig) {
   if (thaiWordBreaks) {
     setDynamicLoanwords(thaiWordBreaks.loanwords, thaiWordBreaks.denylist);
@@ -897,7 +897,7 @@ export function ShortVideoComposition({
   const storySfxCues = planStoryOverlaySfxCues(resolvedStoryOverlays, durationInFrames / fps);
   const activeSfxCues = [...baseSfxCues, ...storySfxCues];
   const hookEndMs = headlineHook?.enabled && hookEndFrame > 0 ? (hookEndFrame / fps) * 1000 : 0;
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const placedSubtitles = coordinateSubtitlePopups({
     popups: keywordPopups,
     fps,
     faceSafePlacement: faceSafePlacement !== false,
@@ -906,6 +906,12 @@ export function ShortVideoComposition({
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
   });
+  // A base video is rendered without captions. `captionTrack` tells its cards what the
+  // captions will say, so a card and the captions over it never repeat each other.
+  const spokenCaptions = placedSubtitles.length ? placedSubtitles : captionTrackPopups(captionTrack, fps);
+  const motionCards = placedSubtitles.length
+    ? overlayMotionCards({ bgVideos, durationInFrames }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
+  const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards });
 
   return (
     <AbsoluteFill style={{
@@ -1039,12 +1045,13 @@ export function ShortVideoComposition({
                   tailFrames={tailFrames}
                   headFrames={headFrames}
                   suppressTopHeader={hookOverlapsMotion}
-                  captionCues={coordinatedSubtitles
+                  captionCues={spokenCaptions
                     .filter(c => c.visibleStart >= v.startFrame && c.visibleStart < v.endFrame)
                     .map(c => ({ text: c.popup.text, from: c.visibleStart - seqFrom }))}
-                  coveredByCaptions={(!!v.motionTemplate?.brandCi?.direction || v.motionTemplate?.templateId === "bento.feature-matrix") && captionCoversMotion(
-                    v.motionTemplate.props?.subtitle, coordinatedSubtitles, v.startFrame, v.endFrame, fps,
-                  )}
+                  coveredByCaptions={captionsSpeakForCard(v.motionTemplate, spokenCaptions, v.startFrame, v.endFrame, fps)
+                    || v.motionTemplate?.templateId === "bento.feature-matrix" && captionCoversMotion(
+                      v.motionTemplate.props?.subtitle, placedSubtitles, v.startFrame, v.endFrame, fps,
+                    )}
                 />
               </Sequence>
             );
@@ -1143,6 +1150,7 @@ export function ShortVideoComposition({
 
       {/* Subtitles (face-safe + coordinated so they never overlap Hero Freeze cards or center faces) */}
       {coordinatedSubtitles.map(({ popup: adjustedPopup, visibleStart, dur }) => {
+        if (dur <= 0) return null;
         const capPreset = adjustedPopup.stylePreset ?? preset;
         return (
           <Sequence key={`sub-${adjustedPopup.start}-${adjustedPopup.end}-${visibleStart}`} from={visibleStart} durationInFrames={dur} layout="none">
@@ -1159,7 +1167,6 @@ export function ShortVideoComposition({
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
               statCards={plannedStatCards}
-              headlineHook={headlineHook}
             />
           </Sequence>
         );

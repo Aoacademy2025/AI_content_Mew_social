@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
+import { createCanvas } from "@napi-rs/canvas";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { Internals } from "remotion";
+import { V2CaptionOverlay } from "../src/app/(dashboard)/video-editor/_v2/V2CaptionOverlay";
+import { buildV2BurnConfig, DEFAULT_V2_SUB } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import {
+  MOTION_TEMPLATE_IDS, motionTemplateEntry, planMotionSceneForWindow, type MotionTemplateConfig, type MotionTemplateId,
+} from "../src/lib/motion-broll-catalog";
+import { captionTrackField, motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
+import { previewCaptions } from "../src/lib/overlay-caption-placement";
+import { shownPieces } from "../src/lib/shown-text";
+import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
+import { SubtitleOverlayComposition } from "../src/remotion/SubtitleOverlayComposition";
 import { getSubtitleMotion, subtitleMotionStyle } from "../src/lib/subtitle-motion";
 import {
   computeBurnRenderPlan, computeOverlayFrameSchedule, evalSubtitleTransformAt, isSyntheticSubtitleEffect,
@@ -81,3 +94,141 @@ for (const frame of [0, 30, 59]) {
 }
 assert.equal(markup("stroke", "typewriter", 45), markup("stroke", "typewriter", -1));
 console.log("PASS subtitle edges, Thai marks, word emphasis, motion and frame reuse at 24/30/60 fps");
+
+// ── A caption stays away while the picture already shows all of its words ──
+for (const [caption, texts, covered] of [
+  ["จัดไฟ เช็กเสียง", ["เตรียมถ่ายคลิป", "จัดไฟ", "เช็กเสียง"], true],
+  ["จัดไฟ เช็กเสียง แล้ว กดอัด", ["จัดไฟ", "เช็กเสียง", "กดอัด"], true],
+  ["ลด 50 เปอร์เซ็นต์", ["ลด 50% ทุกแก้ว"], true],
+  ["จริงๆ แล้ว ดีมาก!!!", ["จริง ๆ แล้วดีมาก"], true],
+  ["ราคา 1500 บาท", ["ราคา 1,500 บาท"], true],
+  ["ใช้ AI ช่วยเขียน", ["ใช้ ai ช่วยเขียนแคปชัน"], true],
+  // A number, a denial, a condition or a name is never lost.
+  ["ราคา 500 บาท", ["ราคา 1,500 บาท"], false],
+  ["1.5 ลิตร", ["15 ลิตร"], false],
+  ["ไม่ กดอัด", ["กดอัด"], false],
+  ["ถ้า ฝนตก", ["ฝนตก"], false],
+  ["ใช้ iPhone 15 Pro", ["iPhone 15"], false],
+  ["เช็กเสียง จัดไฟ", ["จัดไฟ", "เช็กเสียง"], false],
+  ["แมว", ["แมวน้ำตัวใหญ่"], false],
+] as const) assert.equal(Boolean(shownPieces(caption, texts)), covered, `${caption} on ${texts.join(" | ")}`);
+
+const speech = [
+  "เวลาไปไหน ทำไมยังไม่เสร็จ", "เตรียมกระเป๋า พับเสื้อ ใส่สายชาร์จ เช็กพาสปอร์ต", "ร้านกาแฟเปิดใหม่ ลด 50% ทุกแก้วถึงสิ้นเดือน",
+  "เดิมตัดต่อ 3 ชั่วโมง ตอนนี้เหลือ 10 นาที", "อย่าเพิ่งซื้อกล้องใหม่ ถ้ายังไม่ได้ลองจัดไฟให้หน้าสว่างก่อน",
+  "ลูกค้าถามว่ามีไซซ์ M ไหม ตอบว่ามีค่ะ ส่งพรุ่งนี้", "AI ช่วยเขียนแคปชันได้ แต่คุณต้องตรวจเองเสมอ", "รอยเท้า",
+  "วันนี้เราจะมาดูวิธีเก็บเงินแบบคนไม่มีเวลา เริ่มจากแยกบัญชี แล้วตั้งโอนอัตโนมัติทุกวันที่หนึ่ง",
+];
+const squeeze = (value: string) => value.replace(/[\s\u200b\u2060]+/gu, "").toLowerCase();
+const card = (templateId: MotionTemplateId, spokenText: string, picked = false): MotionTemplateConfig => ({
+  ...planMotionSceneForWindow({
+    themeId: motionTemplateEntry(templateId).themeId, templateId, spokenText, captionText: spokenText, windowIndex: 0, totalWindows: 2,
+  }),
+  ...(picked ? { catalogSample: { title: "ตัวอย่าง" } } : {}),
+});
+
+// What the helper promises has to be on the drawn card, for every template.
+let promised = 0;
+MOTION_TEMPLATE_IDS.forEach((templateId, n) => {
+  for (const picked of [false, true]) for (let i = 0; i < 4; i++) {
+    const config = card(templateId, speech[(n + i * 2 + (picked ? 1 : 0)) % speech.length], picked);
+    const texts = motionVisibleCopy(config, 5000);
+    promised += texts.length;
+    for (const at of [800, 2000, 3600, 4900]) {
+      const live = texts.filter(line => at >= line.fromMs && at < line.toMs);
+      if (!live.length) continue;
+      const canvas = createCanvas(270, 480), context = canvas.getContext("2d");
+      let drawn = "";
+      context.fillText = value => { if (context.globalAlpha > .5) drawn += squeeze(value); };
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, at / 5000);
+      for (const line of live) for (const word of line.text.replace(/^\d+[.)]\s*/u, "").split(/\s+|(?<=\d)(?=[^\d.,])|(?<=[^\d.,])(?=\d)/u)) {
+        assert.ok(drawn.includes(squeeze(word)), `${templateId}${picked ? " picked" : ""} at ${at} ms: "${word}" is not on the card (${drawn})`);
+      }
+    }
+  }
+});
+assert.ok(promised > 200, `the cards promise only ${promised} texts`);
+
+// Spoken times of a card: a caption goes when the card shows its words, never before.
+{
+  const config = card("cue.step-checklist", "เตรียมกระเป๋า พับเสื้อ ใส่สายชาร์จ", true);
+  const timed = { ...config, props: { ...config.props, revealAtMs: [0, 1500, 4000] } };
+  assert.deepEqual(motionVisibleCopy(timed, 6000).map(line => line.fromMs), [400, 1500, 4000]);
+  const cards = [{ startMs: 0, endMs: 6000, texts: motionVisibleCopy(timed, 6000) }];
+  const windows = (captions: { text: string; startMs: number; endMs: number }[]) =>
+    previewCaptions(captions, { fps: 30, motionCards: cards, topPercent: 78 }).map(({ dur, startMs, endMs }) => dur ? [Math.round(startMs), Math.round(endMs)] : null);
+  assert.deepEqual(windows([
+    { text: "เตรียมกระเป๋า", startMs: 0, endMs: 1500 }, { text: "พับเสื้อ", startMs: 1500, endMs: 2600 },
+    { text: "ใส่สายชาร์จ", startMs: 2600, endMs: 6000 }, { text: "ไปได้เลย", startMs: 6000, endMs: 7000 },
+  ]), [null, null, [2600, 4000], [6000, 7000]], "the words the card shows late keep their caption until then, once");
+  assert.equal(windows([{ text: "ใส่สายชาร์จแบบเร็ว", startMs: 4200, endMs: 6000 }])[0]?.[0], 4200);
+}
+
+// A card leaves its own copy out when the captions carry it, so exactly one of them speaks.
+{
+  const brandCi = { direction: "product" as const, followFootage: true };
+  const shot = (text: string) => ({ start: 0, end: 4, src: "motion:cue.step-checklist", motionTemplate: { ...card("cue.step-checklist", text), brandCi: { ...card("cue.step-checklist", text).brandCi, ...brandCi } } });
+  for (const text of ["ขาตั้งแบบพับได้ เหมาะกับการพกพา", "ล้างแก้วก่อนชง น้ำร้อน 90 องศา", "ส่ง Reels ทุกวัน คนดูเพิ่มเอง"]) {
+    const captions = text.split(" ").map((_, i, words) => i % 2 ? null : words.slice(i, i + 2).join(" ")).filter((value): value is string => !!value)
+      .map((value, i, all) => ({ text: value, startMs: i * 4000 / all.length, endMs: (i + 1) * 4000 / all.length }));
+    const base = { bgVideos: [shot(text)], durationInFrames: 120 };
+    assert.deepEqual(overlayMotionCards({ ...base, ...captionTrackField(base.bgVideos, captions) })[0].texts, [], text);
+    const settled = previewCaptions(captions, { fps: 30, motionCards: overlayMotionCards({ ...base, ...captionTrackField(base.bgVideos, captions) }), topPercent: 78 });
+    assert.ok(settled.every(caption => caption.dur > 0), "the captions speak for this card");
+  }
+}
+
+// The web preview, the Remotion overlay and the fast burn leave out the same captions at the same height.
+{
+  const picked = card("doodle.before-after-split", "เมื่อก่อนจดมือ ตอนนี้อัดเสียง", true);
+  const base = { bgVideos: [{ start: 3, end: 8, src: "motion:doodle.before-after-split", motionTemplate: picked }], durationInFrames: 300 };
+  const motionCards = overlayMotionCards(base);
+  const captions = [
+    { text: "เปลี่ยนวิธีจดงาน", startMs: 0, endMs: 1500, tag: "body" }, { text: "แล้วชีวิตง่ายขึ้น", startMs: 1500, endMs: 3000, tag: "body" },
+    { text: "เมื่อก่อนจดมือ", startMs: 3000, endMs: 4500, tag: "body" }, { text: "คำที่การ์ดไม่มี", startMs: 4500, endMs: 6200, tag: "body" },
+    { text: "ตอนนี้อัดเสียง", startMs: 6200, endMs: 8000, tag: "body" }, { text: "ลองดูนะ", startMs: 8000, endMs: 10_000, tag: "body" },
+  ];
+  const headlineHook = {
+    enabled: true, headline: "เปลี่ยนวิธีจดงาน", subheadline: "", durationMs: 3000, preset: "viral", topPercent: 30,
+  } as unknown as NonNullable<Parameters<typeof previewCaptions>[1]["headlineHook"]>;
+  const internals = Internals as unknown as Record<string, { Provider: Parameters<typeof createElement>[0] }>;
+  const composition = { id: "overlay", component: SubtitleOverlayComposition, width: 1080, height: 1920, fps: 30, durationInFrames: 300, defaultProps: {}, props: {} };
+  const provide = (name: string, value: unknown, child: ReactElement) => createElement(internals[name].Provider, { value } as object, child);
+  const height = (html: string) => Number(/top:\s*([\d.]+)%/u.exec(html)?.[1]);
+  for (const verticalPos of [78, 62]) {
+    const cfg = { ...DEFAULT_V2_SUB, verticalPos };
+    const burn = { ...buildV2BurnConfig("base.mp4", captions, 10_000, cfg, 30, {}, undefined, undefined, headlineHook), motionCards };
+    const dims = { width: 1080, height: 1920, fps: 30, durationInFrames: 300 };
+    const plan = computeBurnRenderPlan(burn, dims), schedule = computeOverlayFrameSchedule(burn, dims);
+    const seen = captions.map((caption, index) => {
+      const frame = Math.round((caption.startMs + caption.endMs) / 2 * .03);
+      const remotion = renderToStaticMarkup(createElement(internals.CanUseRemotionHooksProvider as unknown as Parameters<typeof createElement>[0], null,
+        provide("CompositionManager", { compositions: [composition], folders: [], currentCompositionMetadata: composition, canvasContent: { type: "composition", compositionId: "overlay" } },
+          provide("ResolveCompositionContext", { overlay: { type: "success", result: composition } },
+            provide("TimelineContext", { frame: { overlay: frame }, playing: false, rootId: "root", playbackRate: 1, imperativePlaying: { current: false }, audioAndVideoTags: { current: [] } },
+              createElement(SubtitleOverlayComposition, { ...burn, omitBaseVideo: true })))))).replace(/<style[\s\S]*?<\/style>/gu, "");
+      const web = previewCaptions(captions, { fps: 30, headlineHook, motionCards, topPercent: verticalPos })[index];
+      const inWeb = web.dur > 0, inBurn = schedule.leaderFrames[frame] !== -1 && plan.actions[frame].kind !== "transparent";
+      const times = squeeze(remotion.replace(/<[^>]*>/gu, "")).split(squeeze(caption.text)).length - 1;
+      const inRemotion = times > (frame < 90 && headlineHook.headline === caption.text ? 1 : 0);
+      assert.equal(inRemotion, inWeb, `Remotion overlay and web preview differ: ${caption.text} at ${verticalPos}`);
+      if (inRemotion) assert.equal(height(remotion.slice(remotion.lastIndexOf("top:", remotion.lastIndexOf("translateY(-50%)")))), web.topPercent);
+      // While the title is up, every frame of the fast burn is drawn for the title.
+      if (frame >= 90) assert.equal(inBurn, inWeb, `fast burn and web preview differ: ${caption.text} at ${verticalPos}`);
+      return inWeb ? web.topPercent : null;
+    });
+    assert.deepEqual(seen, verticalPos === 78 ? [null, 78, null, 74, null, 78] : [null, 62, null, 62, null, 62],
+      "a caption keeps a height the customer chose, and moves off the art otherwise");
+  }
+  // The editor's own layer, at the start of a clip that opens on the card.
+  const opening = overlayMotionCards({ ...base, bgVideos: [{ ...base.bgVideos[0], start: 0, end: 5 }] });
+  const layer = (text: string, verticalPos = 78) => renderToStaticMarkup(createElement(V2CaptionOverlay, {
+    captions: [{ text, startMs: 0, endMs: 2000, tag: "body" as const }], overrides: {}, cfg: { ...DEFAULT_V2_SUB, verticalPos },
+    videoRef: { current: null }, playing: false, onVerticalPos() {}, motionCards: opening,
+  }));
+  assert.match(layer("เมื่อก่อนจดมือ"), /^<div class="hidden">/u);
+  assert.equal(height(layer("คำที่การ์ดไม่มี")), 74);
+  assert.equal(height(layer("คำที่การ์ดไม่มี", 40)), 40);
+  assert.deepEqual(captions.map(caption => caption.endMs), [1500, 3000, 4500, 6200, 8000, 10_000]);
+}
+console.log("PASS one voice on screen: captions, titles and motion cards in all three render paths");

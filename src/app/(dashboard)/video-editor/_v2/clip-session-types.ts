@@ -225,6 +225,8 @@ export type ClipPlayback = Pick<
   | "plannedStatCards"
   /** No subtitles before this time: the headline stands there. */
   | "subtitleSuppressionEndMs"
+  /** What the motion cards in the picture say, so the subtitles do not say it twice. */
+  | "motionCards"
 > & {
   /** The file of the clip did not load. */
   onVideoError: () => void;

@@ -12,6 +12,7 @@ import {
   normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri,
 } from "@/lib/motion-broll-catalog";
+import { captionsSpeakForCard, captionTrackPopups } from "@/lib/motion-visible-copy";
 import { MotionBackdropLayer } from "@/remotion/MotionBackdrop";
 import { paintMotionBrollCanvas } from "@/remotion/MotionBrollScene";
 import { stagedBrollOverlayAt, type StagedBrollSpan } from "@/lib/staged-broll-preview";
@@ -107,11 +108,17 @@ export function StagedBrollPreview({
   }, [src, offsetSec, playing, isMotion]);
 
   const progress = Math.max(0, Math.min(1, offsetSec / Math.max(0.2, durationSec)));
+  const startFrame = Math.round((timeMs / 1000 - offsetSec) * 30);
+  // The new base video is made the same way: a card leaves its words to the captions.
+  const coveredByCaptions = useMemo(() => captionsSpeakForCard(
+    motionConfig, captionTrackPopups((config as { captionTrack?: unknown } | null)?.captionTrack, 30),
+    startFrame, startFrame + Math.round(durationSec * 30), 30,
+  ), [config, durationSec, motionConfig, startFrame]);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !motionConfig) return;
-    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop, durationMs: durationSec * 1000 });
-  }, [motionConfig, progress, backdrop, durationSec]);
+    paintMotionBrollCanvas(canvas, motionConfig, progress, { overFootage: !!backdrop, coveredByCaptions, durationMs: durationSec * 1000 });
+  }, [motionConfig, progress, backdrop, coveredByCaptions, durationSec]);
 
   if (!overlay) return null;
   if (isMotion && motionConfig) {

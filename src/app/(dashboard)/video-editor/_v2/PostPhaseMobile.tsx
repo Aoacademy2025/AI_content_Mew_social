@@ -553,6 +553,7 @@ export function PostPhaseMobile({
             playing={ed.playing}
             onVerticalPos={(p) => ed.set("verticalPos", p)}
             suppressUntilMs={ed.subtitleSuppressionEndMs}
+            motionCards={ed.motionCards}
             statCards={plannedStatCards}
             headlineHook={previewTitle}
           />
