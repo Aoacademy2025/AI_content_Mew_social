@@ -14,6 +14,7 @@ import {
 import { HEADLINE_HOOK_PRESETS, type HeadlineHookPreset } from "@/lib/headline-hook";
 import { normalizeHexColor } from "@/lib/hex-color";
 import type { LogoOverlayConfig } from "@/lib/logo-overlay";
+import { takesPointNumbers } from "@/lib/numbered-points";
 import {
   MOTION_TEMPLATE_IDS,
   normalizeMotionTemplateConfig,
@@ -698,6 +699,12 @@ export function toPublicStyleCommunityDetail(
       ...recipe.subtitle,
       preset: "box-white", textColor: "#111827", accentColor: "#075985", shadow: false,
     };
+  }
+  // List and how-to styles number the points a script announces. A style applied before
+  // this keeps what it saved.
+  if (recipe.kind === "clip_style" && summary.fitTags.narrativeStructures.includes("numbered_list")
+    && takesPointNumbers(recipe.subtitle)) {
+    recipe.subtitle = { ...recipe.subtitle, numberPoints: true };
   }
   // A published karaoke caption insert was stored with the bounce effect, which
   // moves the whole card and lights no word. Rows that are out keep their old

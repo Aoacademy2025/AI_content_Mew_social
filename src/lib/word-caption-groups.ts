@@ -64,7 +64,7 @@ const CAPTION_PAIRS = new Map([
 // Single dictionary words the segmenter returns as two tokens.
 const CAPTION_WORDS = new Set((
   "ล้ม|เหลว ผิด|หวัง ผิด|พลาด ผิด|ปกติ พก|พา ต่อ|เนื่อง ต่อ|รอง ต่อ|เติม แข็ง|แรง เหนื่อย|ล้า ไข|มัน กล้าม|เนื้อ กำลัง|กาย เบา|หวาน เบา|หวิว "
-  + "น้ำ|หนัก น้ำ|ร้อน น้ำ|เย็น น้ำ|แข็ง น้ำ|ท่วม ผล|ไม้ ผ้า|อ้อม ตู้|เย็น มือ|ถือ ผิว|หน้า กลาง|คืน กลาง|วัน เมื่อ|วาน เมื่อ|คืน เช้า|นี้ เย็น|นี้ คืน|นี้ สุด|สัปดาห์ "
+  + "น้ำ|หนัก น้ำ|ร้อน น้ำ|เย็น น้ำ|แข็ง น้ำ|ท่วม น้ำ|ทิ้ง น้ำ|ดื่ม น้ำ|เปล่า น้ำ|หวาน น้ำ|พริก ไข่|เค็ม ไข่|ดาว ไข่|เจียว ไข่|ต้ม ไข่|แดง ไข่|ขาว ผล|ไม้ ผ้า|อ้อม ตู้|เย็น มือ|ถือ ผิว|หน้า กลาง|คืน กลาง|วัน เมื่อ|วาน เมื่อ|คืน เช้า|นี้ เย็น|นี้ คืน|นี้ สุด|สัปดาห์ "
   + "คำ|ตอบ คำ|สั่ง คำ|พูด คำ|แนะนำ บัตร|เครดิต เครื่อง|บิน สนาม|บิน ท่อง|เที่ยว เดิน|ทาง พัก|ผ่อน ติด|ตั้ง แลก|เปลี่ยน เปรียบ|เทียบ ตัดสิน|ใจ เร่ง|ด่วน ไฟ|ไหม้ คุ้ม|ค่า เจ้า|นาย ลูก|น้อง ยัง|ไง "
   + "ข้าง|ล่าง มือ|ใหม่ ข้าง|ใน ข้าง|นอก ข้าง|ทาง ข้าง|หน้า ข้าง|หลัง "
   + "ขา|ตั้ง ยอม|แพ้ ปวด|หลัง ทาง|เข้า ทาง|ออก ริม|น้ำ หน้า|จอ ยอด|ขาย ยอด|วิว คุณ|แม่ คุณ|พ่อ ห้อง|น้ำ ห้อง|นอน ห้อง|ครัว ลิ้น|มังกร พลู|ด่าง นัก|ประดิษฐ์ แกะ|กล่อง"
@@ -123,6 +123,8 @@ export function bindsCaptionPair(text: string, edge: number, left: string, right
 
 interface CaptionUnit { first: number; last: number; word: string; startChar: number; endChar: number; count: number }
 
+const COUNTED_POINT_RE = /^(?:จุด|ข้อ|อย่าง|เรื่อง|วิธี|ขั้นตอน|สิ่ง)$/u;
+
 /** How much a reader loses when a card ends between two words of one phrase. */
 function phraseCutCost(left: CaptionUnit, right: CaptionUnit, gap: string, afterRight: string, opensPhrase: boolean, n: number): number {
   const spaced = /\s/u.test(gap);
@@ -130,6 +132,7 @@ function phraseCutCost(left: CaptionUnit, right: CaptionUnit, gap: string, after
   if (!spaced && THAI_COUNT_RE.test(left.word) && right.word === "อย่าง") return CUT_INSIDE_VALUE;
   if (!spaced && (right.word === "ละ" || left.word === "ละ" && THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
   if (THAI_NUMERAL_RE.test(left.word) && (THAI_NUMBER_UNITS.has(right.word) || THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
+  if (n > 1 && /[0-9๐-๙]$/u.test(left.word) && COUNTED_POINT_RE.test(right.word)) return CUT_INSIDE_VALUE;
   // One word per card is what the customer asked for: only a true function word leans there.
   const leaning = n === 1 ? CUT_PLAIN : CUT_BOUND;
   if (THAI_QUANTIFIERS.has(left.word)) return THAI_BINDS_NEXT.has(left.word) ? CUT_BOUND : leaning;
@@ -153,10 +156,18 @@ function phraseCutCost(left: CaptionUnit, right: CaptionUnit, gap: string, after
   return CUT_PLAIN + (thai && Math.max(baseGraphemeCount(left.word), baseGraphemeCount(right.word)) <= 3 ? 1 : 0);
 }
 
+const GLANCE_WIDTH = 16;
+/** Up to this much is a leftover (ดีไหม, หนาไหม), not a card of its own. */
+const TAIL_WIDTH = 6;
+/** A phrase longer than this reads better in two parts, even when it fits on the line. */
+const WHOLE_WIDTH = 18;
+
 /** Readability of one card holding `count` words when the customer asked for `n`. */
 function cardLengthCost(count: number, width: number, n: number, alone: boolean, repeated: boolean): number {
   const over = count - n;
-  const long = over <= 0 ? 0
+  // A short phrase is read in one glance, however many small words it is made of.
+  const glance = alone && n >= 3 && over <= 2 && width <= GLANCE_WIDTH;
+  const long = over <= 0 || glance ? 0
     : n === 1 ? 6 * over
     : over === 1 ? 1.5
     : over === 2 ? (n < 4 && width <= 12 ? 0.5 : width <= 18 ? 3.5 : 6)
@@ -278,8 +289,18 @@ export function groupTimedCaptionWords(
         if (cost < best[end]) { best[end] = cost; from[end] = start; }
       }
     }
-    const cards: [number, number][] = [];
-    for (let end = phrase.length; end > 0; end = from[end]) cards.unshift([phrase[from[end]].first, phrase[end - 1].last]);
+    const cuts: number[] = [];
+    for (let end = phrase.length; end > 0; end = from[end]) cuts.unshift(from[end]);
+    // The end of a phrase is not left alone on a card when it fits beside the words it completes.
+    if (n > 1 && cuts.length > 1) {
+      const tail = phrase.slice(cuts[cuts.length - 1]);
+      const pair = phrase.slice(cuts[cuts.length - 2]);
+      const spoken = (part: CaptionUnit[]) => part.reduce((sum, unit) => sum + unit.count, 0);
+      const last = phrase[phrase.length - 1];
+      if (spoken(tail) <= 2 && spoken(pair) <= n + 3 && !last.word.endsWith("ๆ")
+        && width(tail[0].first, last.last) <= TAIL_WIDTH && width(pair[0].first, last.last) <= Math.min(oneLine, WHOLE_WIDTH)) cuts.pop();
+    }
+    const cards = cuts.map((start, index) => [phrase[start].first, phrase[(cuts[index + 1] ?? phrase.length) - 1].last]);
     for (const [first, last] of cards) {
       const text = cardText(first, last);
       if (text) out.push({ text, startMs: words[first].startMs, endMs: words[last].endMs });

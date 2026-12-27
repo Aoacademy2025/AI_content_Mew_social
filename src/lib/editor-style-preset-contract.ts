@@ -47,6 +47,8 @@ export type SubtitleStylePresetConfig = {
   outlineSize: number;
   verticalPos: number;
   highlightKeywords?: boolean;
+  /** Number the captions of a list the script announces ("สามจุด"). */
+  numberPoints?: boolean;
   statCards?: boolean;
   sfxMode?: "none" | "subtle";
 };
@@ -202,6 +204,7 @@ export function normalizeSubtitleStylePresetConfig(
     || !isFiniteNumberInRange(value.outlineSize, 1, 8)
     || !isFiniteNumberInRange(value.verticalPos, 10, 95)
     || (value.highlightKeywords !== undefined && typeof value.highlightKeywords !== "boolean")
+    || (value.numberPoints !== undefined && typeof value.numberPoints !== "boolean")
     || (value.statCards !== undefined && typeof value.statCards !== "boolean")
     || (value.sfxMode !== undefined && value.sfxMode !== "none" && value.sfxMode !== "subtle")
   ) {
@@ -225,6 +228,7 @@ export function normalizeSubtitleStylePresetConfig(
     ...(typeof value.highlightKeywords === "boolean"
       ? { highlightKeywords: value.highlightKeywords }
       : {}),
+    ...(value.numberPoints ? { numberPoints: true } : {}),
     ...(typeof value.statCards === "boolean"
       ? { statCards: value.statCards }
       : {}),
