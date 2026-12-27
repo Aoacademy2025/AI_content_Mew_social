@@ -11,10 +11,12 @@ import {
 } from "@/lib/style-community-window-overrides";
 import {
   motionCopyWindows,
+  wholeClipStarter,
   placeStyleMotionCard,
   styleMotionPlan,
   writePickedInsertsFromScript,
 } from "@/lib/style-motion-card";
+import { planInsertWindows, retimeMotionWindows, timeMotionWindows } from "@/lib/motion-insert-copy";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
 import path from "node:path";
@@ -1447,6 +1449,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // every window procedurally from the script + Brand CI at the config stage.
     const motionThemeId = isMotionThemeId(input.motionThemeId) ? input.motionThemeId : undefined;
     const motionStarter = Boolean(motionThemeId && input.styleCommunityWindowOverrides?.["0"]?.scope === "starter");
+    // An untouched starter is the picture of the whole clip, not only of its first window.
+    const wholeStarter = motionStarter && !input.storyBgVideos?.length && input.brollSource !== "external"
+      ? wholeClipStarter(input.styleCommunityWindowOverrides) : null;
     const motionMascot = isMotionMascotId(input.motionMascot) ? input.motionMascot : undefined;
     // Motion scenes take the applied clip style's colours. An MCP job already sends them as
     // `brandPalette`; a job started on the website does not, so read the snapshot frozen at
@@ -1971,7 +1976,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // customer-adjusted cut points and uploaded clips are never split or rebalanced.
       const rrBaseConfig: Record<string, unknown> = {
         ...(preview.config as Record<string, unknown>),
-        bgVideos: mergeRes.bgVideos,
+        bgVideos: retimeMotionWindows(mergeRes.bgVideos, preview.words, preview.captions),
         keywordPopups: [] as unknown[],
         // EP5 #11: a new project default lives in the base config, so every later re-render
         // and export (which burns onto this base) keeps it. Absent = the source's own value.
@@ -3023,7 +3028,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // An insert the customer picked but never edited still carries the catalog's sample
       // text; it is written from what is said in its window, exactly as on the script path.
       const upWindowOverrides = writePickedInsertsFromScript(
-        normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
+        wholeStarter
+          ? Object.fromEntries(upWindows.flatMap((window, i) =>
+              visibleBrollRanges.has(`${window.startMs}:${window.endMs}`) ? [[String(i), wholeStarter]] : []))
+          : normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
         upWindows,
       );
       const upPlacedBgVideos =
@@ -3052,7 +3060,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         ...(splitScreenNews ? { splitScreenNews: true } : {}),
         ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
         ...(effectiveUpConfiguredBgVideos || (upLook && upBaseBgVideos)
-          ? { bgVideos: directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook) } : {}),
+          ? { bgVideos: timeMotionWindows(
+              directMotionWindows(effectiveUpConfiguredBgVideos ?? upBaseBgVideos, upLook), upWords, upCaps) } : {}),
         keywordPopups: [] as unknown[],
         ...(input.bgmFile
           ? {
@@ -3876,6 +3885,17 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
         ? 3_000
         : 0;
+    // One card for the script when the starter's layout holds every phrase, otherwise the
+    // same layout again from where the last card stopped.
+    const starterWindows = wholeStarter && manualBrollCount === 0 && !narrativeAlignedWindows
+      ? planInsertWindows({
+          templateId: wholeStarter.motionTemplate.templateId,
+          script: input.script ?? "",
+          captions: timedCaptionInput,
+          words: capRes.words,
+          audioEndMs: durMs,
+        })
+      : null;
     const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
       && !narrativeAlignedWindows && Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0
       && !input.storyBgVideos?.length && input.brollSource !== "external"
@@ -3887,7 +3907,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           cadenceMultiplier: scriptCadenceMultiplier,
         })
       : null;
-    const rawBrollWindows = scriptedMotionWindows ?? (brollDisabled
+    const rawBrollWindows = starterWindows ?? scriptedMotionWindows ?? (brollDisabled
       ? capFillYourselfBrollWindows(brollWindowsRaw, timedCaptionInput)
       : scriptShouldCapAuto && brollWindowsRaw.length > 0
         ? capAutoBrollWindows(
@@ -3919,7 +3939,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       clipLook: look,
       windows: motionCopyWindows(rawBrollWindows, input.script),
       headlineEndMs: scriptHeadlineHookEndMs,
-      explicitOverrides: input.styleCommunityWindowOverrides,
+      explicitOverrides: wholeStarter
+        ? Object.fromEntries(rawBrollWindows.map((_, i) => [String(i), wholeStarter]))
+        : input.styleCommunityWindowOverrides,
       brandPalette: motionPalette,
       fontFamily: resolvedSubtitleDesign.fontFamily,
       accentColor: resolvedSubtitleDesign.accentColor,
@@ -4072,7 +4094,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         })
       );
     const scriptForwardedBrollPacingWindow: { minSec: number; maxSec: number } | false =
-      scriptShouldForwardPacingWindow
+      scriptShouldForwardPacingWindow && !starterWindows
         ? {
             minSec: (narrativeAlignedWindows ? narrativeMinWindowMs : AUTO_BROLL_MIN_WINDOW_MS) / 1000,
             maxSec: narrativeAlignedWindows
@@ -4181,7 +4203,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             ...(storyScaled.shotFaceZones.length > 0 ? { shotFaceZones: storyScaled.shotFaceZones } : {}),
           }
         : effectiveScriptConfiguredBgVideos || (look && scriptBaseBgVideos)
-          ? { bgVideos: directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look) }
+          ? { bgVideos: timeMotionWindows(
+              directMotionWindows(effectiveScriptConfiguredBgVideos ?? scriptBaseBgVideos, look),
+              capRes.words, captions) }
           : {}),
       ...(standaloneStoryOverlays.length > 0 ? { storyOverlays: standaloneStoryOverlays } : {}),
       ...(input.dualTikTokExport ? { dualTikTokExport: true } : {}),

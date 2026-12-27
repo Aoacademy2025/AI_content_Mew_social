@@ -14,6 +14,7 @@
  */
 
 import { directionForInsert } from "@/lib/motion-direction";
+import { timeMotionCard } from "@/lib/motion-insert-copy";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { emptyWindowHint, offWindowHint, pickTurnsWindowOn, seedSearchKeyword, windowSourceLabelOverride } from "@/lib/broll-window-ux";
@@ -692,6 +693,8 @@ export function BrollWindowInspector({
       mascot: motionMascot,
       brandCi: currentBrandCi(),
       typed,
+      span: span ?? undefined,
+      speech: [ed.preview?.words, ed.captions],
     });
     if (!config) toast.error("ช่วงนี้ไม่มีคำพูด พิมพ์ข้อความในการ์ดหรือเลือกช่วงอื่น");
     return config;
@@ -699,12 +702,12 @@ export function BrollWindowInspector({
 
   function buildActiveMotionConfig() {
     return scriptedMotionConfig(selectedMotionTemplateId, {
-      headerText: motionHeader.slice(0, 60),
+      headerText: motionHeader.slice(0, 64),
       title: motionTitle.slice(0, 80),
-      subtitle: motionSubtitle.slice(0, 90),
-      badgeText: motionBadge.slice(0, 48),
-      leftText: motionLeft.slice(0, 48),
-      rightText: motionRight.slice(0, 48),
+      subtitle: motionSubtitle.slice(0, 140),
+      badgeText: motionBadge.slice(0, 40),
+      leftText: motionLeft.slice(0, 64),
+      rightText: motionRight.slice(0, 64),
     });
   }
 
@@ -731,14 +734,14 @@ export function BrollWindowInspector({
       return;
     }
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const planned = planMotionSceneForWindow({
+    const planned = timeMotionCard(planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-    });
+    }), span, ed.preview?.words, ed.captions);
     const tpl = motionTemplate(planned.templateId);
     setMotionThemeFilter(planned.themeId);
     setSelectedMotionTemplateId(planned.templateId);
@@ -767,14 +770,14 @@ export function BrollWindowInspector({
     const updates = spans.flatMap((s, posIdx) => {
       const captionText = captionTextForSpan(s);
       if (!captionText) return [];
-      const planned = planMotionSceneForWindow({
+      const planned = timeMotionCard(planMotionSceneForWindow({
         themeId,
         windowIndex: posIdx,
         totalWindows: spans.length,
         captionText,
         mascot: motionMascot,
         brandCi,
-      });
+      }), s, ed.preview?.words, ed.captions);
       const tpl = motionTemplate(planned.templateId);
       const turnsOn = pickTurnsWindowOn({
         currentlyEnabled: ed.isBrollWindowEnabled(s.index),

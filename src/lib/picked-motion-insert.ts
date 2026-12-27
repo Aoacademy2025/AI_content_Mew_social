@@ -7,6 +7,7 @@ import {
   type MotionTemplateConfig,
   type MotionTemplateId,
 } from "@/lib/motion-broll-catalog";
+import { timeMotionCard, type SpokenToken } from "@/lib/motion-insert-copy";
 import { motionCopyWindows, writePickedInsertsFromScript } from "@/lib/style-motion-card";
 
 type EditedCopy = Pick<MotionSceneProps, "headerText" | "title" | "subtitle" | "badgeText" | "leftText" | "rightText">;
@@ -40,6 +41,9 @@ export function pickedMotionInsert(input: {
   brandCi?: Partial<MotionBrandCi>;
   mascot?: MotionMascotId;
   typed?: EditedCopy;
+  /** Where the window sits, and what is said when (words first, then captions). */
+  span?: Span;
+  speech?: readonly (readonly SpokenToken[] | null | undefined)[];
 }): MotionTemplateConfig | null {
   const template = normalizeMotionTemplateConfig(typeof input.template === "string"
     ? { templateId: input.template } : input.template);
@@ -53,7 +57,7 @@ export function pickedMotionInsert(input: {
     { [input.index]: { motionTemplate: sample } },
     Array.from({ length: input.count }, (_, index) => ({ text: index === input.index ? text : "" })),
   )?.[input.index]?.motionTemplate : undefined;
-  return normalizeMotionTemplateConfig({
+  const card = normalizeMotionTemplateConfig({
     templateId: template.templateId,
     brandCi,
     catalogSample: sample.catalogSample,
@@ -64,4 +68,5 @@ export function pickedMotionInsert(input: {
       copySource: "script",
     },
   });
+  return card && input.span ? timeMotionCard(card, input.span, ...input.speech ?? []) : card;
 }

@@ -1,3 +1,4 @@
+import { timeMotionCard } from "@/lib/motion-insert-copy";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { clipDirection, directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
@@ -1611,6 +1612,8 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       count: spans.length,
       brandCi,
       mascot: args.motionMascot,
+      span: targetSpan,
+      speech: [loaded.state.draft.words, loaded.state.draft.captions],
       typed: {
         headerText: args.motionHeaderText,
         title: args.motionTitle,
@@ -1633,6 +1636,9 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       mascot: args.motionMascot ?? autoPlanned.mascot,
       brandCi: autoPlanned.brandCi,
     });
+    if (plannedMotion) plannedMotion = timeMotionCard(
+      plannedMotion, targetSpan, loaded.state.draft.words, loaded.state.draft.captions,
+    );
     if (!plannedMotion) return editToolFailure(
       "invalid_input", "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด", "ระบุ motionTitle หรือเลือกช่วงที่มีคำพูด",
     );
@@ -2239,6 +2245,8 @@ export async function applyStyleCommunityItemTool(
           index: position,
           count: spans.length,
           brandCi: look ?? recipe.motionTemplate.brandCi,
+          span,
+          speech: [draft.words, draft.captions],
         });
         if (!picked) return {
           ok: false, code: "invalid_input",

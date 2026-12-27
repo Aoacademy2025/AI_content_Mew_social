@@ -146,6 +146,14 @@ export type MotionSceneProps = {
   /** Optional custom HTML/SVG/GSAP snippet for HyperFrames adapter scenes. */
   hyperframeCode?: string;
   /**
+   * When each text of the card is spoken, in ms from the start of the card. Aligned with
+   * [title?, ...items], [title?, leftText, rightText] on a two-sided card, or
+   * [title?, badgeText, ...items] on a number card. Absent = reveal at an even pace.
+   */
+  revealAtMs?: number[];
+  /** Steps already shown on earlier cards of the same insert, so numbering continues. */
+  stepOffset?: number;
+  /**
    * "script" = every line on this card was taken from the customer's script. A field
    * the script did not fill stays empty and its element is not drawn — the catalog's
    * sample text is never used to fill the gap. Absent = a catalog preview.
@@ -172,6 +180,8 @@ export type MotionTemplateConfig = {
   backgroundVariant?: "sky-desert" | "cream-dots" | "dark-grid";
   mascot?: MotionMascotId;
   hyperframeCode?: string;
+  revealAtMs?: number[];
+  stepOffset?: number;
   copySource?: "script";
   /**
    * The clip's headline is on screen while this card plays, so the card leaves out its
@@ -935,6 +945,13 @@ export function normalizeMotionSceneProps(
   const mascotRaw = pick("mascot");
   const mascot = isMotionMascotId(mascotRaw) ? mascotRaw : defaults.mascot;
   const hyperframeCode = cleanShortString(pick("hyperframeCode"), 4000);
+  const revealRaw = pick("revealAtMs");
+  const revealAtMs = fromScript && Array.isArray(revealRaw) && revealRaw.length > 0 && revealRaw.length <= 9
+    && revealRaw.every(ms => typeof ms === "number" && Number.isFinite(ms) && ms >= 0)
+    ? revealRaw.map(ms => Math.round(ms)) : undefined;
+  const stepRaw = pick("stepOffset");
+  const stepOffset = fromScript && typeof stepRaw === "number" && Number.isInteger(stepRaw) && stepRaw > 0 && stepRaw < 100
+    ? stepRaw : undefined;
 
   return {
     ...(headerText ? { headerText } : {}),
@@ -950,6 +967,8 @@ export function normalizeMotionSceneProps(
     backgroundVariant,
     ...(mascot ? { mascot } : {}),
     ...(hyperframeCode ? { hyperframeCode } : {}),
+    ...(revealAtMs ? { revealAtMs } : {}),
+    ...(stepOffset ? { stepOffset } : {}),
     ...(fromScript ? { copySource: "script" as const } : {}),
   };
 }
@@ -1000,6 +1019,7 @@ export function fillMotionCatalogCopy(config: MotionTemplateConfig, planned: Mot
       (props as Record<string, unknown>)[field] = planned.props?.[field];
     }
   }
+  if (planned.props?.stepOffset && props.items === planned.props.items) props.stepOffset = planned.props.stepOffset;
   return { ...config, ...props, props };
 }
 
@@ -1174,7 +1194,7 @@ const DEFAULT_CUE_STEP_STACK = [
 
 /** Lossless body groups: unlike visual keywords these retain speakers, scope and
  * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
-function scriptBodyGroups(text: string): string[] {
+export function scriptBodyGroups(text: string): string[] {
   const quantities = motionQuantities(text);
   const groups: string[] = [];
   let start = 0;
@@ -1195,7 +1215,7 @@ function scriptBodyGroups(text: string): string[] {
   return groups;
 }
 
-function checklistRows(text: string, groups: string[]): string[] {
+export function scriptStepRows(text: string, groups: string[]): string[] {
   // Explicit step markers delimit whole actions, even when an action contains spaces.
   const steps = text.split(/\s+(?=(?:[0-9๐-๙]+[.)]|(?:ขั้น(?:ตอน)?|ข้อ)(?:แรก|(?:ที่)?\s*(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|[0-9๐-๙]+)))\s+)/u);
   if (steps.length > 1) return steps;
@@ -1524,7 +1544,7 @@ export function planMotionSceneForWindow(input: {
       items: chatBody,
     } : templateId === "cue.step-checklist" ? {
       title: cleanHeader || undefined,
-      items: scoped ? [text] : checklistRows(text, bodyGroups),
+      items: scoped ? [text] : scriptStepRows(text, bodyGroups),
     } : {};
   const props = normalizeMotionSceneProps(
     {

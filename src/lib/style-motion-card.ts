@@ -11,9 +11,11 @@ import {
   type MotionTemplateId,
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
+import { motionInsertCopy } from "./motion-insert-copy";
 import { narrativeMotionDirection } from "./motion-narrative";
 import {
   normalizeStyleCommunityWindowOverrides,
+  type StyleCommunityWindowOverrideEntry,
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
 
@@ -129,6 +131,14 @@ function scriptForCard(
   return { spokenText, phrases };
 }
 
+/** The starter of a whole look, untouched since it was picked: the script decides its cards. */
+export function wholeClipStarter(overrides: unknown): StyleCommunityWindowOverrideEntry | null {
+  const map = normalizeStyleCommunityWindowOverrides(overrides);
+  const entry = map?.["0"];
+  return entry?.scope === "starter" && Object.keys(map!).length === 1
+    && motionCopyIsCatalogSample(entry.motionTemplate) ? entry : null;
+}
+
 /** One card, every line of it taken from `spokenText`. */
 function cardFromScript(input: {
   templateId: MotionTemplateId;
@@ -136,8 +146,14 @@ function cardFromScript(input: {
   totalWindows: number;
   spokenText: string;
   brandCi: Partial<MotionBrandCi> | undefined;
+  /** An earlier card of the same insert carries the heading and this many steps. */
+  continued?: boolean;
+  stepOffset?: number;
 }): MotionTemplateConfig {
   const themeId = motionTemplateEntry(input.templateId).themeId;
+  const continued = input.continued === true;
+  const copy = motionInsertCopy(input.templateId, input.spokenText, { continued })
+    ?? motionInsertCopy(input.templateId, input.spokenText, { continued, crowded: true });
   return planMotionSceneForWindow({
     themeId,
     templateId: input.templateId,
@@ -149,6 +165,11 @@ function cardFromScript(input: {
       // "STEP 3/8" counts the windows of a whole motion clip; one card among stock
       // footage is not step three of anything.
       ...(themeId === "cue-step-board" ? { headerText: undefined } : {}),
+      ...copy,
+      // Without a label the amount is the first thing said. The sentence must not
+      // stand above it as one.
+      ...(copy?.badgeText && !copy.title ? { subtitle: undefined } : {}),
+      ...(input.stepOffset ? { stepOffset: input.stepOffset } : {}),
     },
   });
 }
@@ -158,6 +179,9 @@ function cardFromScript(input: {
  * what is said in its window. Individually authored fields and visual styling survive.
  * An unedited insert on a window where nothing is said is dropped — the window keeps
  * its normal B-roll rather than showing text the customer never wrote.
+ *
+ * A starter that runs over several windows is one card told in parts: only the first
+ * part has the heading, and steps keep counting.
  */
 export function writePickedInsertsFromScript(
   overrides: StyleCommunityWindowOverrideMap | undefined,
@@ -165,6 +189,8 @@ export function writePickedInsertsFromScript(
 ): StyleCommunityWindowOverrideMap | undefined {
   if (!overrides) return undefined;
   const out: StyleCommunityWindowOverrideMap = {};
+  type Part = { templateId: MotionTemplateId; steps: number };
+  let part = null as Part | null;
   for (const [key, entry] of Object.entries(overrides)) {
     if (entry.motionTemplate.copySource === "script" || entry.motionTemplate.props?.copySource === "script") {
       out[key] = entry;
@@ -174,14 +200,21 @@ export function writePickedInsertsFromScript(
     // A picked insert belongs to this window. Silence must not borrow the next claim.
     const spokenText = (windows[index]?.text ?? "").trim();
     if (!spokenText && motionCopyIsCatalogSample(entry.motionTemplate)) continue;
+    const templateId = entry.motionTemplate.templateId;
+    const earlier: Part | null = entry.scope === "starter" && part?.templateId === templateId ? part : null;
     const planned = spokenText ? cardFromScript({
-      templateId: entry.motionTemplate.templateId,
+      templateId,
+      continued: Boolean(earlier),
+      stepOffset: earlier?.steps,
       windowIndex: index,
       totalWindows: windows.length,
       spokenText,
       brandCi: entry.motionTemplate.brandCi,
     }) : { ...entry.motionTemplate, props: { copySource: "script" as const } };
     out[key] = { ...entry, motionTemplate: fillMotionCatalogCopy(entry.motionTemplate, planned) };
+    if (entry.scope === "starter") {
+      part = { templateId, steps: (earlier?.steps ?? 0) + (planned.props?.items?.length ?? 0) };
+    }
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
