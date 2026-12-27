@@ -28,7 +28,7 @@ export type ValueScene = {
   art: NumberArt;
 };
 export type PriceSide = { label: string; value: string; note: string; parts: NumberParts };
-export type PriceScene = { kind: "price"; title: string; before: PriceSide; after: PriceSide; lower: boolean; baht: boolean };
+export type PriceScene = { kind: "price"; title: string; before: PriceSide; after: PriceSide; lower: boolean; baht: boolean; /** Baht off, when both amounts are surely prices of one thing. */ saved?: string };
 export type VersusSide = { name: string; reason: string; text: string };
 export type VersusScene = { kind: "versus"; title: string; left: VersusSide; right: VersusSide };
 export type SavingScene = {
@@ -106,6 +106,19 @@ function side(text: string): PriceSide | undefined {
   return label.length > 28 || note.length > 20 ? undefined : { label, value: found[0].trim(), note, parts };
 }
 
+const SAME_PRICE = /ราคา|จาก|เดิม|ปกติ|เต็ม|พิเศษ|โปรโมชั่น|โปร|ตอนนี้|วันนี้|เดือนนี้|ขาย|ลด|เหลือ|เพียง|แค่|ใหม่|เท่านั้น|เอง|ถ้วน|แล้ว|อยู่|ที่|เป็น|มา|ก็|ค่ะ|คะ|ครับ|จ้า|นะ|\s/gu;
+const PART_PRICE = /ผ่อน|งวด|ดาวน์|มัดจำ|จอง|(?<!ตัด)ต่อ|ละ(?:\s|$)|ราย(?:วัน|เดือน|ปี)|เฉลี่ย|รวม|คู่|แพ็ก|เซ็ต|ชุด|ที่สอง|อีก|ส่วนลด/u;
+/** The difference of two prices. Undefined unless the new amount can only be the price of the thing named before it. */
+function savedBaht(title: string, before: PriceSide, after: PriceSide): string | undefined {
+  const off = before.parts.amount - after.parts.amount, words = [title, before.label, before.note, after.label, after.note].join(" ");
+  if (!(off > 0) || ![before, after].every(({ parts }) => parts.unit === "บาท" && !parts.head && latin(parts.digits) === parts.digits) || !/ราคา/u.test(before.label)
+    // "ลดราคา 140 บาท" is the discount itself, "ลดเหลือ 650 บาท" the new price.
+    || !(/เหลือ/u.test(after.label) || !/ลด/u.test(after.label) && /ราคา|เพียง|แค่|เป็น/u.test(after.label)) || new RegExp(`[${DIGIT}]`, "u").test(words) || PART_PRICE.test(words) || LOOSE.test(words)
+    || [before.note, after.label, after.note].some(text => text.replace(SAME_PRICE, ""))) return;
+  const digits = Math.max(before.parts.decimals, after.parts.decimals);
+  return off.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
 const opening = (text: string) => text.trim().replace(/^(?:ส่วน|แต่|และ|กับ|หรือ|(?:ใน)?ขณะที่|เทียบกับ|vs\.?(?=\s))\s*(?=\S{3})/iu, "");
 /** "iPhone 16" and "MacBook Air M4" are one name. "Netflix 4 จอ" is a name and an amount. */
 function latinName(words: readonly string[]): number {
@@ -139,8 +152,10 @@ function twoSided(props: MotionSceneProps): PriceScene | VersusScene | undefined
     const lower = size(after) < size(before);
     const was = /เดิม|จาก|ปกติ|เคย|ก่อน|เต็ม/u.test(before.label);
     const now = /เหลือ|ลด|ตอนนี้|พิเศษ|เพียง|แค่|ใหม่|เป็น|วันนี้/u.test(after.label);
-    if (was && now && size(before) !== size(after))
-      return { kind: "price", title, before, after, lower, baht: /บาท$/u.test(before.parts.unit) };
+    if (was && now && size(before) !== size(after)) {
+      const saved = savedBaht(title, before, after);
+      return { kind: "price", title, before, after, lower, baht: /บาท$/u.test(before.parts.unit), ...(saved ? { saved } : {}) };
+    }
   }
   const reasons = props.leftText && props.rightText ? items.filter(item => !spoken.includes(squash(item))) : [];
   const [left, right] = pair.map((text, i) => versusSide(text, reasons.length === 2 ? reasons[i] : undefined));
@@ -180,6 +195,14 @@ export function savingLineTimes({ starts, count }: SavingScene, at: (i: number, 
     const i = Math.floor(start), from = at(i, count);
     return start > i ? from + (at(i + 1, count) - from) * (start - i) : from;
   });
+}
+
+/** The line that says the saving is done ("ครบสิบวัน"): from there on the total is the final one. -1 without such a line. */
+export function savingDoneLine({ lines }: SavingScene): number {
+  const amount = lines.findIndex(line => new RegExp(`[${DIGIT}]`, "u").test(line)), last = lines.length - 2;
+  const done = lines.findIndex((line, i) => i > amount && i <= last && !/ทุก|ละ(?:\s|$)|บาท/u.test(line)
+    && /ครบ|ผ่าน|สิ้น|จบ|ถึง|ภายใน|หลังจาก|วัน|สัปดาห์|เดือน|ปี/u.test(line));
+  return done >= 0 ? done : last > amount && !/บาท/u.test(lines[last]) ? last : -1;
 }
 
 /** The first line above the total that a card brings in once its headline has gone. The lines
