@@ -14,6 +14,7 @@ import {
 import { HEADLINE_HOOK_PRESETS, type HeadlineHookPreset } from "@/lib/headline-hook";
 import { normalizeHexColor } from "@/lib/hex-color";
 import type { LogoOverlayConfig } from "@/lib/logo-overlay";
+import { CURRENT_LOOK } from "@/lib/look";
 import { takesPointNumbers } from "@/lib/numbered-points";
 import {
   MOTION_TEMPLATE_IDS,
@@ -712,6 +713,12 @@ export function toPublicStyleCommunityDetail(
   if (recipe.kind === "motion_insert" && recipe.insertKind === "subtitle_style"
     && recipe.subtitle?.preset === "karaoke-box" && recipe.subtitle.effect === "bounce") {
     recipe.subtitle = { ...recipe.subtitle, effect: "karaoke", fontSize: Math.max(recipe.subtitle.fontSize ?? 0, 84) };
+  }
+  // A style applied now gets today's drawing. One applied before is read from its own snapshot.
+  if (recipe.kind === "clip_style" || recipe.insertKind === "subtitle_style") {
+    recipe.subtitle = { ...recipe.subtitle, look: CURRENT_LOOK };
+  } else if (recipe.insertKind === "headline_hook") {
+    recipe.headline = { ...recipe.headline, look: CURRENT_LOOK };
   }
 
   return {

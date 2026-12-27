@@ -1,4 +1,5 @@
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
+import { isFirstLookText } from "./look";
 import { motionQuantities } from "./thai-quantities";
 
 /** Shared by editor regrouping and pipeline captions. Offsets reference the
@@ -55,10 +56,13 @@ const CUT_INSIDE_VALUE = 24;
 
 // Observed whole-token compounds, not substring substitutions. Keep the small
 // lexical repairs shared with sentence cuts; never infer a new timed boundary.
-const CAPTION_PAIRS = new Map([
+const FIRST_CAPTION_PAIRS = new Map([
   ["ถ่าย", "รูป"], ["แผ่น", "กรอง"], ["หน้า", "ร้าน"], ["ขาย", "ดี"],
   ["ข้าง", "บน"], ["ลด", "ลง"], ["ซิ", "งก์"],
-  ["ใบ", "เสร็จ"], ["พรุ่ง", "นี้"], ["วัน", "นี้"], ["ทุก", "วัน"], ["ต้น", "ตำรับ"],
+  ["ใบ", "เสร็จ"],
+]);
+const CAPTION_PAIRS = new Map([
+  ...FIRST_CAPTION_PAIRS, ["พรุ่ง", "นี้"], ["วัน", "นี้"], ["ทุก", "วัน"], ["ต้น", "ตำรับ"],
   ["ไม่", "ได้"], ["พ่าย", "แพ้"],
 ]);
 // Single dictionary words the segmenter returns as two tokens.
@@ -72,6 +76,7 @@ const CAPTION_WORDS = new Set((
 
 /** Two neighbouring tokens that are really one dictionary word. */
 export function isCaptionWordPair(left: string, right: string): boolean {
+  if (isFirstLookText()) return FIRST_CAPTION_PAIRS.get(left) === right;
   return CAPTION_PAIRS.get(left) === right || CAPTION_WORDS.has(`${left}|${right}`);
 }
 
@@ -79,6 +84,7 @@ export function isCaptionWordPair(left: string, right: string): boolean {
 // Block only interior cuts; preserve both source offsets and the word clock.
 export function captionQuantityEdges(text: string): Set<number> {
   const edges = new Set<number>();
+  if (isFirstLookText()) return edges;
   for (const match of motionQuantities(text)) {
     const start = match.index!;
     for (let i = 1; i < match[0].length; i++) edges.add(start + i);
@@ -90,9 +96,11 @@ export function captionQuantityEdges(text: string): Set<number> {
 // turn a space/pause written into the script into a compound.
 export function bindsCaptionPair(text: string, edge: number, left: string, right: string) {
   if (isCaptionWordPair(left, right)) return true;
-  if (left === "ทุกวัน" && right === "นี้") return true;
-  if (left === "สูตร" && right === "ต้น" && text.startsWith("ต้นตำรับ", edge)) return true;
-  if (left === "สูตรต้น" && right === "ตำรับ") return true;
+  if (!isFirstLookText()) {
+    if (left === "ทุกวัน" && right === "นี้") return true;
+    if (left === "สูตร" && right === "ต้น" && text.startsWith("ต้นตำรับ", edge)) return true;
+    if (left === "สูตรต้น" && right === "ตำรับ") return true;
+  }
   // Preserve the alternate locative readings: เนื้อในหม้อ and กระดาษด้านหน้า.
   // Bind the observed content noun before its predicate, or at a phrase end.
   const afterRight = text.slice(edge + right.length);

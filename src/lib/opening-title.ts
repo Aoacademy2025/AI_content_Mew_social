@@ -335,6 +335,20 @@ const NO_OTHER_SIDE = /^ส่วน(?:ใหญ่|มาก|น้อย|ล�
 /** "ร้านแรก ขาย 120 บาท" and "แพ็กเล็ก เดือนละ 99 บาท" are about the shop and the pack. */
 const PRICED = /\s*(?:(?:ขาย|ราคา|เริ่มต้น|เริ่ม|เพียง|แค่|อยู่|ค่าตัว)(?:ที่)?|(?:วัน|คืน|เดือน|ปี|ชั่วโมง|ชิ้น|คน|ครั้ง)ละ)$/u;
 
+/** "รุ่นเล็กใช้ได้" with "3 วัน" after it: the name runs on into what is said about it. */
+const RUNS_ON = /(?:ได้|ละ|ใช้|จุ|หนัก|ยาว|สูง|กว้าง|หนา|ลึก|นาน|อยู่|เหลือ|กิน|วิ่ง|ทน|ลด|เพิ่ม|มี|แถม|รับ|ผ่อน|เก็บ|ขาย|ราคา|แค่|เพียง|ถึง|ประมาณ|เกือบ|ราว|กว่า|เกิน|รอ|ใส่|ทำ|เป็น|คือ|ให้|ต้อง|ไม่)$/u;
+
+/** Where both names go on with the same words, those words are not part of either name. */
+function withoutSharedEnding(names: [string, string]): [string, string] {
+  const starts = names.map((name) => new Set(wordsOf(name).map(({ index }) => name.length - index)));
+  const [a, b] = names;
+  let same = 0;
+  for (let i = 1; i < Math.min(a.length, b.length) && a.at(-i) === b.at(-i); i++) {
+    if (starts.every((offsets) => offsets.has(i))) same = i;
+  }
+  return same ? [a.slice(0, -same).trimEnd(), b.slice(0, -same).trimEnd()] : names;
+}
+
 /**
  * The title over a comparison: both sides as a question, "ขาตั้งแบบพับได้" over "หรือแบบปรับสูง?",
  * so it does not give one of the answers away. Null when "or" would not be true of the two, or when
@@ -342,11 +356,14 @@ const PRICED = /\s*(?:(?:ขาย|ราคา|เริ่มต้น|เร�
  */
 export function pairQuestion(left: ComparedSide, right: ComparedSide): Required<OpeningTitle> | null {
   if (!left.reason || !right.reason || NO_OTHER_SIDE.test(right.text) || !/[\u0E00-\u0E7F]/u.test(left.text + right.text)) return null;
-  const [first, second] = [left, right].map(({ name, reason }) => {
-    let named = name.trim();
-    if (/^[0-9๐-๙]/u.test(reason)) while (PRICED.test(named)) named = named.replace(PRICED, "");
+  const counted = [left, right].map(({ reason }) => /^[0-9๐-๙]/u.test(reason));
+  const names: [string, string] = [left.name.trim(), right.name.trim()];
+  const [first, second] = (counted.every(Boolean) ? withoutSharedEnding(names) : names).map((name, side) => {
+    let named = name;
+    if (counted[side]) while (PRICED.test(named)) named = named.replace(PRICED, "");
     return named;
   });
+  if ([first, second].some((name, side) => counted[side] && RUNS_ON.test(name))) return null;
   const kinds = first.match(KIND) ?? [];
   if (!kinds.some((kind) => second.includes(kind))
     && !WEIGHED.some((word) => left.reason.includes(word) && right.reason.includes(word))) return null;

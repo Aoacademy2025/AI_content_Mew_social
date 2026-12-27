@@ -866,7 +866,7 @@ async function main() {
           const fullText = "one two three four five six";
           const preview = {
             captions: [{ text: fullText, startMs: 0, endMs: 3000 }],
-            config: {}, voiceUrl: "voice.mp3", audioDurationMs: 3000, fullText,
+            config: { look: 2 }, voiceUrl: "voice.mp3", audioDurationMs: 3000, fullText,
             words: [...fullText.matchAll(/\S+/g)].map(([word], i) => ({
               word, startChar: fullText.indexOf(word), endChar: fullText.indexOf(word) + word.length,
               startMs: i * 500, endMs: (i + 1) * 500,
@@ -883,6 +883,9 @@ async function main() {
             fresh.captions.length === 2 && fresh.captions[0].tag === "hook"
               && fresh.captions[1].tag === "cta" && fresh.captions[1].startMs === 1500
               && fresh.originalCaptions.length === 1 && fresh.originalCaptions[0].text === fullText);
+          const before = seedPendingEditDraft({ ...seed, base: { ...seed.base, preview: { ...preview, config: {} } } });
+          check("a clip from before `look` is exported with the captions it had",
+            JSON.stringify(before.captions) === JSON.stringify(preview.captions));
           const edited = [{ text: "edited", startMs: 120, endMs: 2710, tag: "body" }];
           const restored = seedPendingEditDraft({ ...seed, webDraft: { ...fresh, captions: edited } });
           check("an edited caption keeps its text, timing and tag",

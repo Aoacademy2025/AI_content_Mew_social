@@ -322,6 +322,7 @@ export function useBrandStage({ draft, library, basePackLabel }: {
             outline: subtitleConfig.outline,
             outlineSize: subtitleConfig.outlineSize,
             lineBudgetSize: subtitleConfig.fontSize,
+            look: subtitleConfig.look,
           },
         )}
       </div>

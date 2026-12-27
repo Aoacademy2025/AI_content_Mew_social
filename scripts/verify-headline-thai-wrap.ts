@@ -66,6 +66,7 @@ function makeHook(
       preset: opts.preset ?? "viral",
       durationMs: opts.durationMs ?? 5_000,
       topPercent: opts.topPercent ?? 20,
+      look: 2,
       ...opts,
     },
     30_000,
@@ -91,7 +92,7 @@ function makeHook(
   // A caption stays away while any title, in any style, already shows all of its words.
   for (const title of [custom, { ...custom, artDirection: "thai-history" as const }, { ...custom, preset: "bold" as HeadlineHookConfig["preset"] }]) {
     const drawn = (text: string, startMs: number, endMs: number) => previewCaptions(
-      [{ text, startMs, endMs }, { text: "ตอนจบ", startMs: 20_000, endMs: 22_000 }], { fps: 30, headlineHook: title, topPercent: 78 })[0].dur > 0;
+      [{ text, startMs, endMs }, { text: "ตอนจบ", startMs: 20_000, endMs: 22_000 }], { fps: 30, headlineHook: title, topPercent: 78, look: 2 })[0].dur > 0;
     assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", 0, 1600));
     assert.ok(drawn("ราคาใหม่ เริ่มวันนี้เท่านั้น", 0, 1600), "a word the title leaves out keeps its caption");
     assert.ok(drawn("ราคาใหม่", title.durationMs, title.durationMs + 1600));
@@ -142,6 +143,23 @@ function makeHook(
   assert.deepEqual(rows(paper).map((row) => row.color), ["#1C1917", ...rows(paper).slice(1).map(() => "#7A3E00")]);
   assert.ok(!/text-stroke/u.test(paper), "dark ink on paper needs no outline");
   assert.ok(!from({ leadText: undefined }).includes("data-title-tiers"), "a title without the new field keeps its old layout");
+}
+
+// ── 0a. Without `look` the title keeps its saved drawing; the badge never cuts a phrase in two ──
+{
+  const view = (hook: HeadlineHookConfig) => renderToStaticMarkup(React.createElement(HeadlineHookView, { hook }));
+  const lines = (markup: string) => extractParagraphs(markup).map(({ rawText }) => stripInvisibleControls(rawText.replace(/<[^>]*>/gu, "")));
+  for (const preset of ["viral", "stat-burst"] as const) {
+    const old = view(makeHook("ขายดีขึ้น 300% ใน 7 วัน", { preset, look: undefined }));
+    assert.ok(!/data-viral-pill|data-title-tiers|data-title-shade/u.test(old), `${preset}: nothing of the later design`);
+  }
+  assert.notEqual(view(makeHook("เปิดร้านวันแรก", { look: undefined })), view(makeHook("เปิดร้านวันแรก")));
+  for (const title of ["ออมเงินไม่ได้", "ลดค่าไฟยังไง", "กินดึกอ้วนไหม", "แมวไม่กินข้าว", "ปวดหลังทำไงดี", "ตื่นสายทุกวัน", "ขายของออนไลน์", "นอนไม่หลับ"]) {
+    const markup = view(makeHook(title));
+    assert.ok(markup.includes("data-viral-pill"), title);
+    assert.deepEqual(lines(markup), [title], `${title}: one phrase, one line`);
+  }
+  assert.deepEqual(lines(view(makeHook("ปิดร้านเร็ว ลูกค้าหาย"))), ["ปิดร้านเร็ว", "ลูกค้าหาย"], "two phrases are two tiers");
 }
 
 // ── 0b. A badge leads: a short line under it is narrower and smaller, a long one fills the width ──

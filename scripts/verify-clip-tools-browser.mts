@@ -132,7 +132,8 @@ state("ซับ: the three looks and the three sizes hand over exactly their va
   assert.deepEqual(await choices(page), ["ปกติ *", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง *", "ใหญ่"]);
   assert.deepEqual(await heads(page), ["หน้าตาซับ", "ขนาด กลาง"]);
   assert.equal(await now(page, "subtitle"), "ปกติ");
-  for (const [word, look] of [["เน้นคำ", WORDS], ["ไม่มีกรอบ", BARE], ["ปกติ", PLAIN]] as const) {
+  // The clip was made before the looks were redrawn: another look is today's, its own is drawn as it was.
+  for (const [word, look] of [["เน้นคำ", { ...WORDS, look: 2 }], ["ไม่มีกรอบ", { ...BARE, look: 2 }], ["ปกติ", PLAIN]] as const) {
     const before = (await handed(clip, "setLook")).length;
     await pick(page, word);
     assert.deepEqual(await handed(clip, "setLook", before), [look], word);
@@ -170,6 +171,12 @@ state("ซับ: a look and a size of none of the choices stay, and the look of
   await clip.change({ session: { look: { ...made, textColor: "#FF0000" } } });
   assert.deepEqual(await choices(page), ["แบบของคลิปนี้", "ปกติ", "เน้นคำ", "ไม่มีกรอบ", "เล็ก", "กลาง", "ใหญ่"]);
   assert.equal(await now(page, "subtitle"), "");
+  // A clip of today has its own look back as today's.
+  const today = { ...made, look: 2 as const };
+  await clip.change({ session: { look: { ...today, ...PLAIN }, madeLook: today } });
+  const before = (await handed(clip, "setLook")).length;
+  await pick(page, "แบบของคลิปนี้");
+  assert.deepEqual(await handed(clip, "setLook", before), [{ preset: "beast", effect: "pop", textColor: "#FFFFFF", accentColor: "#FFE500", highlightKeywords: true, look: 2 }]);
 });
 
 // ── พาดหัว ─────────────────────────────────────────────────────────────────

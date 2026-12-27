@@ -1,8 +1,8 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 import {
-  STAT_CARD_DEFAULT_TOP_PERCENT,
   findActiveStatCard,
+  statCardTop,
   type StatCardItem,
 } from "../lib/stat-cards";
 import {
@@ -32,7 +32,7 @@ export function StatCardOverlay({
 
   const elapsedMs = Math.max(0, currentMs - active.startMs);
   const durationMs = Math.max(1, active.endMs - active.startMs);
-  const motion = statCardMotionAt(elapsedMs, durationMs);
+  const motion = statCardMotionAt(elapsedMs, durationMs, active.look);
   const frameScale = width / 1080;
 
   return (
@@ -42,7 +42,7 @@ export function StatCardOverlay({
           position: "absolute",
           left: "6%",
           right: "6%",
-          top: `${topPercent ?? active.topPercent ?? STAT_CARD_DEFAULT_TOP_PERCENT}%`,
+          top: `${topPercent ?? statCardTop(active)}%`,
           transform: "translateY(-50%)",
           display: "flex",
           justifyContent: "center",

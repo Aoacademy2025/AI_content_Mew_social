@@ -76,6 +76,7 @@ import { useBgm } from "./_hooks/useBgm";
 import { useCreditsQuota, CREDITS_LIVE_CLIENT } from "./_hooks/useCreditsQuota";
 import { useDraftAutosave } from "./_hooks/useDraftAutosave";
 import { WaveformCanvas } from "./_components/WaveformCanvas";
+import { withLookText } from "@/lib/look";
 import { snapPointsFromSilence, snapPointsFromPeaks, snapToNearest } from "./_components/waveform-snap";
 import { parseTtsProvider, visibleTtsProvider, type TtsProvider } from "@/lib/tts-providers";
 
@@ -3271,7 +3272,7 @@ function LegacyVideoEditorPage() {
       let frameCursor = 0;
       const rawKeywordPopups = currentCaps.flatMap(c => {
         if (frameCursor >= durationInFrames) return [];
-        const displayText = formatSubtitleCardDisplayText(c.text, subFontSize);
+        const displayText = withLookText(undefined, () => formatSubtitleCardDisplayText(c.text, subFontSize));
         if (!displayText) return [];
         const popup = {
           text: displayText,

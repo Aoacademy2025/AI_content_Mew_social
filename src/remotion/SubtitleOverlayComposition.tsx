@@ -53,6 +53,7 @@ export function SubtitleOverlayComposition({
   omitBaseVideo = false,
   fastBurnStaticCardFrames,
   thaiWordBreaks,
+  look,
 }: SubtitleOverlayConfig) {
   if (thaiWordBreaks) {
     setDynamicLoanwords(thaiWordBreaks.loanwords, thaiWordBreaks.denylist);
@@ -93,6 +94,7 @@ export function SubtitleOverlayComposition({
         })),
         {
           enabled: true,
+          look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs: (baseDurationInFrames / fps) * 1000,
           shots: faceSafePlacement ? shotFaceZones : undefined,
@@ -125,7 +127,7 @@ export function SubtitleOverlayComposition({
     headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  }), { fps, headlineHook, hookEndFrame, motionCards });
+  }), { fps, headlineHook, hookEndFrame, motionCards, look });
 
   // HERO-150 fast-burn static master mode: render ONLY the requested resting subtitle card
   // (without logo/hook/stat layers) so Node can synthesize its 2D entrance/exit animation frames.
@@ -152,6 +154,7 @@ export function SubtitleOverlayComposition({
             highlightKeywords={subtitleHighlightKeywords}
             sequenceStartFrame={entry.visibleStart}
             staticResting
+            look={look}
           />
         )}
       </AbsoluteFill>
@@ -292,6 +295,7 @@ export function SubtitleOverlayComposition({
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
               statCards={plannedStatCards}
+              look={look}
             />
           </Sequence>
         );

@@ -19,10 +19,12 @@ import {
   normalizeHeadlineHookDraft,
   normalizeHeadlineHookSuggestions,
   resolveInitialHeadlineHookFromJobInput,
+  resolveInitialPostPhaseHeadlineHook,
   scriptHeadline,
   visibleCaptionRangeAfterHeadline,
 } from "@/lib/headline-hook";
 import { keyLines, pairQuestion } from "@/lib/opening-title";
+import { titleForPreview } from "@/lib/title-placement";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
 import { coordinateSubtitlePopups, subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import { headlineHookMotionAt } from "@/remotion/HeadlineHookView";
@@ -116,7 +118,7 @@ assert.equal(generatedDefault.durationMs, 10_000);
 // Fresh clip styles get a short opening beat, including an upload that
 // only acquires its text after the initial job is created.
 for (const durationMs of [3_000, 7_250]) {
-  const waiting = { enabled: false, headline: "", headlineFromScript: true, preset: "clean", durationMs };
+  const waiting = { enabled: false, headline: "", headlineFromScript: true, preset: "clean", durationMs, look: 2 };
   const upload = resolveInitialHeadlineHookFromJobInput({ headlineHook: waiting }, 18_000, 78, "เปิดร้านวันนี้\nประโยคที่สอง");
   assert.equal(upload?.headline, "เปิดร้านวันนี้");
   assert.equal(upload?.enabled, true);
@@ -457,6 +459,12 @@ for (const [name, reason, otherName, otherReason, question] of [
   ["รุ่น 128GB", "เหมาะกับคนถ่ายรูป", "รุ่น 256GB", "เหมาะกับคนถ่ายคลิป", "รุ่น 128GB หรือรุ่น 256GB?"],
   ["Canva", "เหมาะกับมือใหม่", "Photoshop", "เหมาะกับมือโปร", "Canva หรือ Photoshop?"],
   ["แพ็กเล็ก เดือนละ", "99 บาท", "แพ็กใหญ่ เดือนละ", "199 บาท", "แพ็กเล็ก หรือแพ็กใหญ่?"],
+  ["รุ่นเล็กใช้ได้", "3 วัน", "รุ่นใหญ่ใช้ได้", "7 วัน", "รุ่นเล็ก หรือรุ่นใหญ่?"],
+  ["เกรดเอขายกิโลละ", "180 บาท", "เกรดบีขายกิโลละ", "120 บาท", "เกรดเอ หรือเกรดบี?"],
+  ["แบบเล็กจุได้", "5 คน", "แบบใหญ่จุได้", "9 คน", "แบบเล็ก หรือแบบใหญ่?"],
+  ["ห้องเล็กอยู่ได้", "2 คน", "ห้องใหญ่อยู่ได้", "4 คน", "ห้องเล็ก หรือห้องใหญ่?"],
+  ["รุ่นเล็กทาได้", "10 วัน", "รุ่นใหญ่ใช้ได้", "2 เดือน", null],
+  ["แบบเล็กหนัก", "1.2 กิโล", "แบบใหญ่จุได้", "9 คน", null],
   ["แบบเดิม", "ใช้เวลาทั้งวัน", "แบบใหม่", "ใช้เวลาชั่วโมงเดียว", null],
   ["เมื่อก่อน", "เหมาะกับร้านเล็ก", "ตอนนี้", "เหมาะกับร้านใหญ่", null],
   ["เพราะแบบนี้", "ลูกค้าหาย", "ร้านแบบนั้น", "เลยขายดี", null],
@@ -475,4 +483,39 @@ const typedTitle = applyHeadlineHookPatchWithFallback(automatic, { headline: "�
 assert.equal(typedTitle.typed, true);
 assert.equal(normalizeHeadlineHook(JSON.parse(JSON.stringify(typedTitle)), 12_000)?.typed, true, "it survives a save");
 assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from the script is not marked");
+
+// A title without `look` is drawn, placed and timed as it was saved, until another style is chosen.
+{
+  const saved = { enabled: true, headline: "ร้านเปิดแล้ววันนี้", preset: "viral" as const, durationMs: 5_000, topPercent: automatic.topPercent };
+  const change = (patch: Parameters<typeof applyHeadlineHookPatchWithFallback>[1], from: Parameters<typeof applyHeadlineHookPatchWithFallback>[0] = saved) =>
+    applyHeadlineHookPatchWithFallback(from, patch, "สคริปต์ของคลิปนี้", 20_000)!;
+  for (const patch of [
+    { headline: "ร้านปิดแล้ว" }, { subheadline: "ถึงสองทุ่ม" }, { preset: "viral" as const }, { fontSize: 90 }, { topPercent: 40 }, { durationMs: 7_000 },
+  ]) assert.ok(!("look" in change(patch)), `${Object.keys(patch)[0]} alone keeps the saved drawing`);
+  const restyled = change({ preset: "banner" });
+  assert.equal(restyled.look, 2, "another preset is a title of today");
+  assert.equal(change({ headline: "คำใหม่" }, restyled).look, 2, "and new words keep it");
+  assert.ok(!("look" in change({ ...saved, look: undefined }, restyled)), "undo and an older saved style bring their own drawing back");
+  assert.equal(change({ artDirection: "thai-history" }).look, 2);
+  assert.equal(createDefaultHeadlineHook("เปิดร้านวันนี้", 20_000).look, 2);
+  for (const [look, kept] of [[2, 2], [1, undefined], [3, undefined], ["2", undefined], [true, undefined], [undefined, undefined]] as const) {
+    const normal = normalizeHeadlineHook({ ...saved, look }, 20_000)!;
+    assert.equal(normal.look, kept, `look ${String(look)}`);
+    assert.equal("look" in normal, kept === 2, "an old title gets no new field");
+    assert.equal(resolveInitialHeadlineHookFromJobInput({ headlineHook: { ...saved, look } }, 20_000, 78, "")?.look, kept);
+  }
+  const place = (look?: 2) => titleForPreview({ ...saved, ...(look ? { look } : {}) }, { bgVideos: [{ start: 0, end: 6, faceBoxes: [{ x: 0.2, y: 0.02, width: 0.6, height: 0.24 }] }] }, 78,
+    [{ text: saved.headline, startMs: 0, endMs: 1_900 }], []);
+  assert.deepEqual(place(), saved, "an old title is not moved, shaded or cut short");
+  assert.equal(place(2).topPercent, 40, "a title of today leaves the face free");
+
+  // A clip from before opens with the automatic title it had.
+  const open = (firstLook: boolean, script = "ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ แล้วค่อยนอน") => resolveInitialPostPhaseHeadlineHook({
+    captions: [{ text: script, startMs: 0, endMs: 4_000, tag: "hook" }], enabledByEnv: true,
+    headlineSourceText: script, totalDurationMs: 20_000, subtitleVerticalPos: 78, firstLook,
+  });
+  const [then, now] = [open(true), open(false)];
+  assert.ok(then && !("look" in then) && !("leadText" in then), "no new field on an old clip");
+  assert.equal(now?.look, 2);
+}
 console.log("headline-hook: all checks passed including HERO-178");

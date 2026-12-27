@@ -3,6 +3,7 @@
 /** ซับ: the look of the clip, three other looks, three sizes. Font, height on the clip and card length stay as they are. */
 import { useId } from "react";
 import type { V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { CURRENT_LOOK } from "@/lib/look";
 import type { ClipTool, SubtitleToolProps } from "../clip-props";
 import { Seg } from "./seg";
 import { SUBTITLE_LOOKS, SUBTITLE_SIZES } from "./subtitle-looks";
@@ -11,12 +12,16 @@ import "./tools.css";
 const MADE = "แบบของคลิปนี้";
 
 /** What the choices here set; the rest of a look is not theirs. */
-const parts = ({ preset, effect, textColor, accentColor, highlightKeywords }: V2SubConfig): Partial<V2SubConfig> =>
-  ({ preset, effect, textColor, accentColor, highlightKeywords: Boolean(highlightKeywords) });
+const parts = ({ preset, effect, textColor, accentColor, highlightKeywords, look }: V2SubConfig): Partial<V2SubConfig> =>
+  ({ preset, effect, textColor, accentColor, highlightKeywords: Boolean(highlightKeywords), look });
 const same = (look: V2SubConfig, patch: Partial<V2SubConfig>) => Object.entries(patch).every(([key, value]) => {
   const has = look[key as keyof V2SubConfig];
-  return typeof value === "string" ? String(has).toLowerCase() === value.toLowerCase() : Boolean(has) === value;
+  return typeof value === "string" ? String(has).toLowerCase() === value.toLowerCase() : Boolean(has) === Boolean(value);
 });
+
+/** Back on the clip's own choice it is drawn as the clip was made, not as that choice is drawn today. */
+const drawnAs = (madeLook: V2SubConfig, patch: Partial<V2SubConfig>): Partial<V2SubConfig> =>
+  ({ ...patch, look: same(madeLook, patch) ? madeLook.look : CURRENT_LOOK });
 
 /** The marked look, and the choice of the clip's own when it is none of the three. */
 function looks({ look, madeLook }: Pick<SubtitleToolProps, "look" | "madeLook">) {
@@ -43,7 +48,7 @@ function SubtitlePanel(props: SubtitleToolProps) {
           face: <><span>{value === "words" ? <>เน้น<b>คำ</b></> : words}</span><Tick /></>,
           name: words,
         }))}
-        onChoose={(value) => onChange(SUBTITLE_LOOKS.find((one) => one.value === value)!.patch)}
+        onChoose={(value) => onChange(drawnAs(props.madeLook, SUBTITLE_LOOKS.find((one) => one.value === value)!.patch))}
       />
       <h2 id={sizeTitle}>{size ? <>ขนาด <span className="tl-now">{size.words}</span></> : "ขนาดของคลิปนี้"}</h2>
       <Seg

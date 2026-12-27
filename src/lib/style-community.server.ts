@@ -40,6 +40,7 @@ import {
   scriptHeadline,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
 import { prisma } from "@/lib/prisma";
 import { buildStylePackProjectLookSnapshot, type ProjectLookSnapshot } from "@/lib/project-look.server";
@@ -672,6 +673,7 @@ export function statCardSubtitlePreset(insert: { fontFamily: string; accentColor
     outline: false,
     outlineSize: 2,
     verticalPos: 78,
+    look: CURRENT_LOOK,
   };
 }
 
@@ -749,7 +751,9 @@ export async function applyStyleCommunityItemToProject(
       nextDraft.styleCommunityWindowOverrides = existingOverrides;
       if (starter) {
         nextDraft.motionThemeId = snapshot.recipe.motionTemplate.themeId;
-        nextDraft.brandSubtitleDefault = motionThemeDefaultSubtitlePreset(snapshot.recipe.motionTemplate.themeId);
+        nextDraft.brandSubtitleDefault = {
+          ...motionThemeDefaultSubtitlePreset(snapshot.recipe.motionTemplate.themeId), look: CURRENT_LOOK,
+        };
       }
     } else if (snapshot.recipe.insertKind === "stat_card") {
       const existingSub =

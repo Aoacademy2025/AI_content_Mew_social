@@ -22,7 +22,8 @@ import { getFfmpegPath } from "@/lib/ffmpeg-path";
 import { headlineHookEndFrame, titleEnterMs } from "@/lib/headline-hook";
 import { settleCaptions } from "@/lib/overlay-caption-placement";
 import { positionOpeningTitle } from "@/lib/title-placement";
-import { getSubtitleMotion } from "@/lib/subtitle-motion";
+import { isCurrentLook, type Look } from "@/lib/look";
+import { getFirstLookMotion, getSubtitleMotion } from "@/lib/subtitle-motion";
 import { logoOverlayFrame } from "@/lib/logo-overlay";
 import { findActiveStatCard, planStatCardsForCaptions } from "@/lib/stat-cards";
 import { normalizeStoryOverlays, planStoryOverlaySfxCues } from "@/lib/story-overlays";
@@ -85,8 +86,9 @@ export function evalSubtitleTransformAt(params: {
   fps: number;
   contiguousPrev?: boolean;
   contiguousNext?: boolean;
+  look?: Look;
 }): SubtitleTransform2D {
-  const { scale, translateY, opacity } = getSubtitleMotion(params);
+  const { scale, translateY, opacity } = (isCurrentLook(params.look) ? getSubtitleMotion : getFirstLookMotion)(params);
   return { scale, translateY, opacity };
 }
 
@@ -202,6 +204,7 @@ export function computeOverlayFrameSchedule(
         })),
         {
           enabled: true,
+          look: cfg.look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
@@ -232,7 +235,7 @@ export function computeOverlayFrameSchedule(
       : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards });
+  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
 
   const leaderFrames = new Int32Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -409,6 +412,7 @@ export function computeBurnRenderPlan(
         })),
         {
           enabled: true,
+          look: cfg.look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
@@ -439,7 +443,7 @@ export function computeBurnRenderPlan(
       : cfg.headlineHook,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards });
+  }), { fps, headlineHook: cfg.headlineHook, hookEndFrame, motionCards: cfg.motionCards, look: cfg.look });
 
   const actions: BurnFrameAction[] = new Array(totalFrames);
   const uniqueSet = new Set<number>();
@@ -543,6 +547,7 @@ export function computeBurnRenderPlan(
           fps,
           contiguousPrev: sub.popup.contiguousPrev,
           contiguousNext: sub.popup.contiguousNext,
+          look: cfg.look,
         });
 
         // Invisible frame (e.g. frame 0 fade-in when !contiguousPrev) -> 0 work!

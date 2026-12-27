@@ -1,5 +1,6 @@
 import React from "react";
 import { baseGraphemeCount } from "../lib/card-line-budget";
+import { isCurrentLook, type Look } from "../lib/look";
 import type { StatCardItem } from "../lib/stat-cards";
 import { OverlayGlint } from "./OverlayGlint";
 
@@ -28,11 +29,14 @@ const PUNCH_FROM_MS = 120;
 const landedMs = (durationMs: number) => Math.min(1000, Math.max(STAT_CARD_ENTER_MS, durationMs * 0.45));
 
 /** Shared by browser preview and Remotion so stat cards enter/exit identically. */
-export function statCardMotionAt(elapsedMs: number, durationMs: number): StatCardMotion {
+export function statCardMotionAt(elapsedMs: number, durationMs: number, look?: Look): StatCardMotion {
   const enter = clamp01(elapsedMs / STAT_CARD_ENTER_MS);
   const exitStart = Math.max(0, durationMs - STAT_CARD_EXIT_MS);
   const exit = elapsedMs <= exitStart ? 0 : clamp01((elapsedMs - exitStart) / STAT_CARD_EXIT_MS);
   const opacity = Math.min(enter, 1 - exit);
+  if (!isCurrentLook(look)) {
+    return { opacity, scale: 0.88 + 0.12 * easeOutBack(enter) - 0.06 * exit, translateY: (1 - enter) * 18 - exit * 10 };
+  }
   const scale = 0.76 + 0.24 * easeOutBack(enter) - 0.08 * exit;
   const translateY = (1 - enter) * 36 - exit * 16;
   // The amount is the script's own from the first frame: a counter would open on a wrong sum.
@@ -51,6 +55,7 @@ export function statCardPreviewElapsedMs(
   elapsedMs: number,
   durationMs: number,
   playing: boolean,
+  look?: Look,
 ): number {
   const clamped = Math.max(0, Math.min(durationMs, elapsedMs));
   if (playing) return clamped;
@@ -58,7 +63,7 @@ export function statCardPreviewElapsedMs(
   if (exitStart <= STAT_CARD_ENTER_MS) {
     return durationMs / 2;
   }
-  return Math.min(exitStart, Math.max(landedMs(durationMs), clamped));
+  return Math.min(exitStart, Math.max(isCurrentLook(look) ? landedMs(durationMs) : STAT_CARD_ENTER_MS, clamped));
 }
 
 /** The number leads and a spelled-out unit follows it in a smaller size. */
@@ -84,9 +89,45 @@ export function StatCardBadge({
   motion?: StatCardMotion;
   fontFamily?: string;
 }) {
-  const accent = card.accentColor || "#FACC15";
   const resolvedFont = fontFamily || "'Kanit', 'Noto Sans Thai', sans-serif";
   const px = (n: number) => `${n * frameScale}px`;
+  if (!isCurrentLook(card.look)) return (
+    <div
+      data-stat-card="true"
+      data-stat-value={card.valueText}
+      style={{
+        display: "inline-flex", alignItems: "center", gap: px(18), padding: `${px(16)} ${px(26)}`, borderRadius: px(24),
+        background: "linear-gradient(135deg, rgba(10, 12, 24, 0.92) 0%, rgba(24, 20, 44, 0.88) 100%)",
+        border: `${Math.max(1.5, 2.5 * frameScale)}px solid rgba(251, 191, 36, 0.65)`,
+        boxShadow: `0 ${px(14)} ${px(36)} rgba(0, 0, 0, 0.52), 0 0 ${px(24)} rgba(251, 191, 36, 0.18)`,
+        backdropFilter: "blur(12px)",
+        opacity: motion.opacity,
+        transform: `translateY(${motion.translateY * frameScale}px) scale(${motion.scale})`,
+        transformOrigin: "center top", maxWidth: "88%", fontFamily: resolvedFont,
+      }}
+    >
+      <span
+        data-stat-card-number="true"
+        style={{
+          fontSize: px(56), fontWeight: 900, lineHeight: 1, letterSpacing: px(-1), whiteSpace: "nowrap",
+          color: card.accentColor || "#FBBF24", textShadow: `0 ${px(3)} ${px(12)} rgba(0, 0, 0, 0.65)`,
+        }}
+      >
+        {card.valueText}
+      </span>
+      <div style={{
+        width: `${Math.max(1, 2 * frameScale)}px`, alignSelf: "stretch", borderRadius: 999,
+        background: "rgba(255, 255, 255, 0.18)",
+      }} />
+      <span
+        data-stat-card-label="true"
+        style={{ fontSize: px(30), fontWeight: 600, lineHeight: 1.2, color: "#F8FAFC", textAlign: "left" }}
+      >
+        {card.labelText}
+      </span>
+    </div>
+  );
+  const accent = card.accentColor || "#FACC15";
   // Work in 1080px units so preview and export choose the same type scale.
   // Grouping separators and Thai tone marks take less space than full digits.
   const { number, unit } = statValueLines(card.valueText);

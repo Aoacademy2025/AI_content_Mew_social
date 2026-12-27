@@ -150,3 +150,50 @@ export function subtitleMotionStyle(params: SubtitleMotionParams, pixelScale = 1
     : `translateY(${translateY * pixelScale}px) scale(${scale})`;
   return { transform, opacity };
 }
+
+// The entrances of caption designs saved without a `look`.
+const FIRST_LOOK_SPRINGS = {
+  pop: [{ mass: 0.6, damping: 10, stiffness: 180 }, 12],
+  bounce: [{ mass: 0.5, damping: 6, stiffness: 220 }, 18],
+  quick: [{ mass: 0.4, damping: 18, stiffness: 400 }, 6],
+  slide: [{ mass: 0.7, damping: 14, stiffness: 140 }, 16],
+  flip: [{ mass: 0.6, damping: 12, stiffness: 160 }, 14],
+} as const;
+
+/** Scale, shift and light of a design without a `look`. A turn and a glow are added by its style. */
+export function getFirstLookMotion({
+  textEffect, localFrame: frame, captionDurFrames, fps, contiguousPrev, contiguousNext,
+}: SubtitleMotionParams) {
+  if (frame < 0) return resting;
+  const spring = (name: keyof typeof FIRST_LOOK_SPRINGS) =>
+    evalSubtitleSpring(frame, fps, FIRST_LOOK_SPRINGS[name][0], FIRST_LOOK_SPRINGS[name][1]);
+  const ramp = (frames: number) => Math.min(1, frame / frames);
+  const exit = contiguousNext ? 1 : Math.max(0, Math.min(1, (captionDurFrames - frame) / 4));
+  const opacity = Math.min(contiguousPrev ? 1 : ramp(5), exit);
+  const enter = (value: number, shrink: number, lift: number) =>
+    ({ ...resting, scale: 1 - (1 - value) * shrink, translateY: (1 - value) * lift, opacity });
+  switch (textEffect) {
+    case "pop": return enter(spring("pop"), 0.24, 6);
+    case "bounce": return enter(spring("bounce"), 0.5, 14);
+    case "quick": return enter(spring("quick"), 0.4, 8);
+    case "fade": return { ...resting, opacity: Math.min(ramp(8), exit) };
+    case "slide": return { ...enter(spring("slide"), 0, 40), opacity: Math.min(ramp(8), exit) };
+    case "flip": return { ...resting, rotateX: (1 - spring("flip")) * 90, opacity: Math.min(ramp(6), exit) };
+    case "glow-pulse": return { ...resting, opacity };
+    case "highlight": return enter(spring("pop"), 0.08, 0);
+    default: return enter(spring("pop"), 0.08, 4);
+  }
+}
+
+export function firstLookMotionStyle(params: SubtitleMotionParams, pixelScale = 1) {
+  const { scale, translateY, rotateX, opacity } = getFirstLookMotion(params);
+  const { textEffect, localFrame, fps } = params;
+  if (localFrame >= 0 && textEffect === "flip") {
+    return { transform: `perspective(${600 * pixelScale}px) rotateX(${rotateX}deg)`, transformOrigin: "center top", opacity };
+  }
+  return {
+    transform: `translateY(${translateY * pixelScale}px) scale(${scale})`, opacity,
+    ...(localFrame >= 0 && textEffect === "glow-pulse"
+      ? { filter: `brightness(${1 + 0.3 * Math.sin((localFrame / fps) * Math.PI * 3)})` } : {}),
+  };
+}

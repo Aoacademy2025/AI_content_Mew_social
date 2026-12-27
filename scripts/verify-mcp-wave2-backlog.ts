@@ -219,7 +219,7 @@ async function main() {
     );
     const lit = (text: string) => {
       const html = renderToStaticMarkup(React.createElement(React.Fragment, null, renderSubtitle(
-        text, "#FFFFFF", 62, false, "box-rounded", "Kanit", 700, -1, 60, "pop", "#FACC15", { highlightKeywords: true },
+        text, "#FFFFFF", 62, false, "box-rounded", "Kanit", 700, -1, 60, "pop", "#FACC15", { look: 2, highlightKeywords: true },
       ))).replace(/[\u2060\u200B]/gu, "").replace(/\u00A0/gu, " ");
       return [...html.matchAll(/data-keyword-highlight="true"[^>]*>([^<]+)</gu)].map((match) => match[1]).join("+");
     };

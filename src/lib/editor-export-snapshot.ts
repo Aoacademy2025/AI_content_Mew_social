@@ -1,5 +1,6 @@
 import type { VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { clampTailHoldMs } from "@/lib/tail-hold";
+import { lookField, type Look } from "@/lib/look";
 
 export type EditorExportCardLen = "sentence" | "1" | "2" | "3" | "4";
 
@@ -18,6 +19,7 @@ export type EditorExportSubtitleConfig = {
   verticalPos: number;
   highlightKeywords?: boolean;
   numberPoints?: boolean;
+  look?: Look;
   statCards?: boolean;
   sfxMode?: "none" | "subtle";
 };
@@ -157,6 +159,7 @@ function normalizeSubtitleConfig(value: unknown): EditorExportSubtitleConfig | n
     verticalPos,
     ...(typeof input.highlightKeywords === "boolean" ? { highlightKeywords: input.highlightKeywords } : {}),
     ...(typeof input.numberPoints === "boolean" ? { numberPoints: input.numberPoints } : {}),
+    ...lookField(input.look),
     ...(typeof input.statCards === "boolean" ? { statCards: input.statCards } : {}),
     ...(input.sfxMode === "none" || input.sfxMode === "subtle" ? { sfxMode: input.sfxMode } : {}),
   };

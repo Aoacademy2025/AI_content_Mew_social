@@ -23,6 +23,7 @@ import {
   type HeadlineHookFontWeight,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
+import { lookField, type Look } from "@/lib/look";
 
 export const EDITOR_STYLE_PRESET_KINDS = ["subtitle", "headline", "logo"] as const;
 export type EditorStylePresetKind = (typeof EDITOR_STYLE_PRESET_KINDS)[number];
@@ -49,6 +50,8 @@ export type SubtitleStylePresetConfig = {
   highlightKeywords?: boolean;
   /** Number the captions of a list the script announces ("สามจุด"). */
   numberPoints?: boolean;
+  /** The drawing it was saved with, see `look.ts`. */
+  look?: Look;
   statCards?: boolean;
   sfxMode?: "none" | "subtle";
 };
@@ -73,6 +76,7 @@ export type LogoEditorStylePreset = {
 
 export type HeadlineStylePresetConfig = {
   preset: HeadlineHookPreset;
+  look?: Look;
   durationMs: number;
   topPercent: number;
   fontFamily?: HeadlineHookFontFamily;
@@ -231,6 +235,7 @@ export function normalizeSubtitleStylePresetConfig(
     ...(typeof value.numberPoints === "boolean"
       ? { numberPoints: value.numberPoints }
       : {}),
+    ...lookField(value.look),
     ...(typeof value.statCards === "boolean"
       ? { statCards: value.statCards }
       : {}),
@@ -277,6 +282,7 @@ export function normalizeHeadlineStylePresetConfig(
 
   return {
     preset: value.preset as HeadlineHookPreset,
+    ...lookField(value.look),
     durationMs: Math.round(value.durationMs),
     topPercent: Math.round(value.topPercent),
     ...(fontFamily !== undefined ? { fontFamily: fontFamily as HeadlineHookFontFamily } : {}),

@@ -23,7 +23,7 @@ import type {
 } from "./clip-session-types";
 import { PICTURE_KEYS, webPendingWindowEdits } from "./pending-edit-view";
 import { PICTURES_DRAFT_RESTORE_COPY, SUBTITLE_DRAFT_RESTORE_COPY } from "./subtitle-draft-storage";
-import { enforceV2ExportCardLineBudget, type V2Caption } from "./subtitle-style";
+import { enforceV2ExportCardLineBudget, restyleSubtitles, type V2Caption } from "./subtitle-style";
 import { usePendingEditDraft } from "./usePendingEditDraft";
 import { usePostPhaseEditor, type PostPhaseEditor, type WindowEdit } from "./usePostPhaseEditor";
 import { useV2Job } from "./useV2Job";
@@ -566,7 +566,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
         });
         return landed;
       }) satisfies ClipSessionFromHook["moveJoint"],
-      setLook: ((patch) => change((editor) => editor.setCfg((look) => ({ ...look, ...patch })))) satisfies ClipSessionFromHook["setLook"],
+      setLook: ((patch) => change((editor) => editor.setCfg((look) => restyleSubtitles(look, patch)))) satisfies ClipSessionFromHook["setLook"],
       setHeadline: ((patch) => change((editor) => editor.setHeadlineHook(patch))) satisfies ClipSessionFromHook["setHeadline"],
       setLogo: ((next) => change((editor) => editor.setLogoOverlay(next ?? undefined))) satisfies ClipSessionFromHook["setLogo"],
       upload: (async (file) => {

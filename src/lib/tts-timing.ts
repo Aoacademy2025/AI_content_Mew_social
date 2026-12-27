@@ -9,6 +9,7 @@
 // bundle via renderSubtitle.tsx's cardCutBoundaries import, and @remotion/bundler's
 // webpack config (run-render.ts, webpackOverride: config => config) has no alias
 // resolution configured. A relative path resolves to the identical file under tsc/Next.
+import { isFirstLookText } from "./look";
 import { loanwordSpans } from "./thai-loanwords";
 import { bindsCaptionPair, captionQuantityEdges } from "./word-caption-groups";
 import { baseGraphemeCount, cardLineCount, maxCardCharsFor } from "./card-line-budget";
@@ -190,7 +191,8 @@ export function wordBoundaries(fullText: string): number[] {
   // the gap where isValidThaiWordStart only re-glued garan clusters, not loanwords.
   const tokens = [...seg.segment(fullText)];
   const segmenterEdges = new Set([...tokens.map((token) => token.index), fullText.length]);
-  const initials = spelledInitialSpans(fullText, segmenterEdges);
+  const firstLook = isFirstLookText();
+  const initials = firstLook ? [] : spelledInitialSpans(fullText, segmenterEdges);
   const spans = [...loanwordSpans(fullText), ...initials];
   const insideLoanword = (i: number) => spans.some((s) => i > s.start && i < s.end);
   const set = new Set<number>([0, fullText.length]);
@@ -235,8 +237,8 @@ export function wordBoundaries(fullText: string): number[] {
   // occurrences, but no catalog entry may force a token edge before a Thai
   // combining/garan cluster even if a future span source bypasses that guard.
   for (const s of spans) {
-    if (s.start > 0 && isValidThaiWordStart(fullText, s.start) && !insideLoanword(s.start)) set.add(s.start);
-    if (s.end < fullText.length && isValidThaiWordStart(fullText, s.end) && !insideLoanword(s.end)) set.add(s.end);
+    if (s.start > 0 && isValidThaiWordStart(fullText, s.start) && (firstLook || !insideLoanword(s.start))) set.add(s.start);
+    if (s.end < fullText.length && isValidThaiWordStart(fullText, s.end) && (firstLook || !insideLoanword(s.end))) set.add(s.end);
   }
   return [...set].sort((a, b) => a - b);
 }

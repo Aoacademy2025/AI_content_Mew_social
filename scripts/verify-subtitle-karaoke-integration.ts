@@ -48,7 +48,7 @@ async function verifyPausedEditorPreview(): Promise<void> {
             overrides={{}}
             cfg={{
               preset: "karaoke-box", effect: "karaoke", fontFamily: "Arial, sans-serif", bold: true, fontSize: 66,
-              textColor: "#FFFFFF", accentColor: "#F59E0B", shadow: false, outline: false, outlineSize: 2, verticalPos: 50,
+              textColor: "#FFFFFF", accentColor: "#F59E0B", shadow: false, outline: false, outlineSize: 2, verticalPos: 50, look: 2,
             }}
             videoRef={spokenRef}
             playing={false}

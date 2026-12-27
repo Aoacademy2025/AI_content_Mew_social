@@ -61,11 +61,11 @@ for (const size of [80, 60]) {
   cards.forEach(({ text, index }) => {
     // The burn: ShortVideoComposition passes the configured size on the 1080-wide frame.
     const burn = displayedText(renderSubtitle(
-      text, "#FFFFFF", size, false, "stroke", "Kanit", 900, 0, 1, "pop", "#FFE500", {},
+      text, "#FFFFFF", size, false, "stroke", "Kanit", 900, 0, 1, "pop", "#FFE500", { look: 2 },
     ));
     // The editor previews: renderSubEl scales the font to the preview frame.
     const previews = PREVIEW_SCALES.map((scale) => displayedText(renderSubEl(
-      text, "#FFFFFF", "#FFE500", false, "stroke", "Kanit", size, 900, scale, "pop", -1, 1,
+      text, "#FFFFFF", "#FFE500", false, "stroke", "Kanit", size, 900, scale, "pop", -1, 1, false, false, 2, false, undefined, undefined, 2,
     )));
     // What the burn should break at: the size actually drawn on the 1080 frame.
     const atDrawnSize = applyDisplayLineBreak(text, resolveSubtitleFontSize(text, size));

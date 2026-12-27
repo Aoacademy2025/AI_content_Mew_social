@@ -12,6 +12,7 @@ import {
 } from "@/lib/mcp/auth";
 import { isInBandError, recordToolCall } from "@/lib/mcp/audit";
 import { isInternalAiTester } from "@/lib/internal-ai-access";
+import { CURRENT_LOOK } from "@/lib/look";
 import { createStoryFilmPresenterUploadGrant } from "@/lib/story-film-presenter-upload-grant.server";
 import {
   decideStoryFilm,
@@ -218,6 +219,7 @@ const handler = createMcpHandler(
                 fontSize: z.number().int().min(52).max(120).optional(),
                 fontWeight: z.union([z.literal(400), z.literal(600), z.literal(900)]).optional(),
                 subheadlineFontSize: z.number().int().min(32).max(88).optional(),
+                look: z.literal(CURRENT_LOOK).optional(),
               }),
               textOverlays: z.array(z.object({
                 sceneKey: z.string().regex(/^scene-\d{2}$/u),

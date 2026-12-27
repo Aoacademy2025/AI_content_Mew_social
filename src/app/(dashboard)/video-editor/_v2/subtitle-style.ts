@@ -6,6 +6,7 @@ import {
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
 import { captionPointNumbers } from "@/lib/numbered-points";
+import { CURRENT_LOOK, lookField, withLookText, type Look } from "@/lib/look";
 import { enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
@@ -90,6 +91,8 @@ export interface V2SubConfig {
   numberPoints?: boolean;
   /** EP5 #6: Animated Infographics / Stat Cards on scenes with salient numbers/stats */
   statCards?: boolean;
+  /** Set when the design is made or restyled. Without it the captions keep their former drawing. */
+  look?: Look;
   /** EP5 #3: Subtle transition sound effects ("none" | "subtle") */
   sfxMode?: SfxMode;
 }
@@ -111,6 +114,22 @@ export const DEFAULT_V2_SUB: V2SubConfig = {
   statCards: false,
 };
 
+/**
+ * The look after a change: another preset or effect is a new design, everything else (and the
+ * same choice again) keeps the drawing it has. A patch that names a look brings its own.
+ */
+export function subtitleLookAfter(current: V2SubConfig, patch: Partial<V2SubConfig>): { look?: Look } {
+  if ("look" in patch) return lookField(patch.look);
+  const isNew = (patch.preset && patch.preset !== current.preset) || (patch.effect && patch.effect !== current.effect);
+  return lookField(isNew ? CURRENT_LOOK : current.look);
+}
+
+export function restyleSubtitles(current: V2SubConfig, patch: Partial<V2SubConfig>): V2SubConfig {
+  const next = { ...current, ...patch };
+  delete next.look;
+  return { ...next, ...subtitleLookAfter(current, patch) };
+}
+
 export function isSmartViralDefaultsEnabled(
   envValue: string | undefined = typeof process !== "undefined" && process.env
     ? process.env.NEXT_PUBLIC_SMART_VIRAL_DEFAULTS
@@ -119,6 +138,9 @@ export function isSmartViralDefaultsEnabled(
   return envValue !== "0";
 }
 
+/** Styles that showed stat cards by default before `look`; their older clips still do. */
+const FIRST_LOOK_STAT_CARD_PACKS: ReadonlySet<string> = new Set(["thai-history", "life-drama", "true-crime"]);
+
 export type ResolveSmartDefaultV2SubInput = {
   /** Saved Post-Phase subtitle config (`pendingDraft.subtitleConfig` / `editSnapshot.subtitleConfig`). Always wins verbatim. */
   savedSubtitleConfig?: V2SubConfig | null;
@@ -126,6 +148,7 @@ export type ResolveSmartDefaultV2SubInput = {
   brandSubtitleConfig?: SubtitleStylePresetConfig;
   /** Active Style Pack recipe when selected on the project/job (`thai-history`, `health-simple`, `shop-review`, etc.). */
   activeStylePack?: {
+    id?: string;
     highlightKeywords: boolean;
     statCards: boolean;
     sfxMode: SfxMode;
@@ -134,6 +157,8 @@ export type ResolveSmartDefaultV2SubInput = {
   previewSfxMode?: unknown;
   /** Override for `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"` (defaults to env). */
   enabledByEnv?: boolean;
+  /** The clip was made before designs carried `look`: its default captions keep that drawing. */
+  firstLook?: boolean;
 };
 
 /**
@@ -168,7 +193,7 @@ export function resolveSmartDefaultV2Sub(
       ?? config.fontFamily;
     baseCfg = { ...config, fontFamily: matchedFont };
   } else {
-    baseCfg = { ...DEFAULT_V2_SUB };
+    baseCfg = { ...DEFAULT_V2_SUB, look: CURRENT_LOOK };
   }
 
   const pack = input.activeStylePack ?? null;
@@ -183,7 +208,7 @@ export function resolveSmartDefaultV2Sub(
       : fallbackHighlight;
 
   const statCards = pack
-    ? pack.statCards
+    ? pack.statCards || Boolean(input.firstLook && FIRST_LOOK_STAT_CARD_PACKS.has(pack.id ?? ""))
     : typeof brand?.statCards === "boolean"
       ? brand.statCards
       : fallbackStatCards;
@@ -197,8 +222,10 @@ export function resolveSmartDefaultV2Sub(
     ?? (pack ? pack.sfxMode : undefined)
     ?? fallbackSfx;
 
+  const { look, ...design } = baseCfg;
   return {
-    ...baseCfg,
+    ...design,
+    ...lookField(input.firstLook ? undefined : look),
     highlightKeywords,
     statCards,
     ...(sfxMode !== undefined ? { sfxMode } : {}),
@@ -432,7 +459,8 @@ export function buildV2BurnConfig(
         .map((c, idx) => ({
           c,
           idx,
-          displayText: typeof c.text === "string" ? formatSubtitleCardDisplayText(c.text, cfg.fontSize) : "",
+          displayText: typeof c.text === "string"
+            ? withLookText(cfg.look, () => formatSubtitleCardDisplayText(c.text, cfg.fontSize)) : "",
         }))
         .filter(({ displayText }) => displayText.length > 0)
     : [];
@@ -512,6 +540,7 @@ export function buildV2BurnConfig(
     subtitleShadow: cfg.shadow,
     subtitleOutline: cfg.outline,
     subtitleOutlineSize: cfg.outlineSize,
+    ...lookField(cfg.look),
     ...(cfg.highlightKeywords ? { subtitleHighlightKeywords: true } : {}),
     ...(cfg.statCards ? { subtitleStatCards: true } : {}),
     ...(resolvedSfxMode === "subtle" ? { sfxMode: "subtle" as const } : {}),

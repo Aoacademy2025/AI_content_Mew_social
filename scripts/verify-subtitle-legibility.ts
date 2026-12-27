@@ -29,7 +29,7 @@ for (const textEffect of effects) {
     const keywordPopups = [{
       start: 0, end: durationInFrames, text, tag: "body" as const, size: 80, color: "#fff", isHighlight: false,
     }];
-    const cfg = { videoUrl: "test.mp4", subtitleTextEffect: textEffect, keywordPopups, durationInFrames };
+    const cfg = { videoUrl: "test.mp4", look: 2 as const, subtitleTextEffect: textEffect, keywordPopups, durationInFrames };
     const schedule = computeOverlayFrameSchedule(cfg, dims);
     const plan = computeBurnRenderPlan(cfg, dims);
     const synthetic = isSyntheticSubtitleEffect(textEffect);
@@ -46,7 +46,7 @@ for (const textEffect of effects) {
       assert.deepEqual(getSubtitleMotion({ ...params, localFrame: schedule.leaderFrames[localFrame] }), motion,
         `${textEffect} at ${fps}fps reuses only identical frames`);
       if (isSyntheticSubtitleEffect(textEffect)) {
-        const tf = evalSubtitleTransformAt({ ...params, textEffect });
+        const tf = evalSubtitleTransformAt({ ...params, textEffect, look: 2 });
         assert.deepEqual(tf, { scale: motion.scale, translateY: motion.translateY, opacity: motion.opacity });
         assert.equal(preview.transform, `translateY(${tf.translateY / 4}px) scale(${tf.scale})`);
         const action = plan.actions[localFrame];
@@ -73,7 +73,7 @@ assert.deepEqual([57, 58, 59].map(fadeAt), [0.75, 0.5, 0.25], "the way out is un
 
 function markup(preset: SubtitleStylePreset, textEffect: SubtitleTextEffect = "pop", frame = 0, size = 80) {
   return renderToStaticMarkup(renderSubtitle(text, "#FFFFFF", size, false, preset, "Kanit", 900, frame, 60,
-    textEffect, "#FFE500", { lineBudgetSize: 80 }));
+    textEffect, "#FFE500", { look: 2, lineBudgetSize: 80 }));
 }
 for (const preset of ["glow", "neon-blue", "neon-green", "neon-red", "pastel", "bold-shadow", "retro", "beast", "hormozi"] as const) {
   const full = markup(preset);
@@ -85,7 +85,7 @@ for (const effect of ["highlight", "karaoke", "typewriter", "glow-pulse"] as con
   assert.match(markup("box-white", effect), /background:#FFFFFF/);
   assert.match(markup("karaoke-box", effect), /background:rgba/);
 }
-const tour = renderToStaticMarkup(renderSubtitle("เดินชมย่านเก่า", "#111827", 62, false, "box-white", "Kanit", 900, 10, 60, "quick", "#075985"));
+const tour = renderToStaticMarkup(renderSubtitle("เดินชมย่านเก่า", "#111827", 62, false, "box-white", "Kanit", 900, 10, 60, "quick", "#075985", { look: 2 }));
 assert.match(tour, /background:#FFFFFF/);
 assert.match(tour, /border-radius:1em/);
 assert.match(tour, /color:#111827/);
@@ -161,7 +161,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   assert.deepEqual(motionVisibleCopy(timed, 6000).map(line => line.fromMs), [400, 1500, 4000]);
   const cards = [{ startMs: 0, endMs: 6000, texts: motionVisibleCopy(timed, 6000) }];
   const windows = (captions: { text: string; startMs: number; endMs: number }[]) =>
-    previewCaptions(captions, { fps: 30, motionCards: cards, topPercent: 78 }).map(({ dur, startMs, endMs }) => dur ? [Math.round(startMs), Math.round(endMs)] : null);
+    previewCaptions(captions, { fps: 30, motionCards: cards, topPercent: 78, look: 2 }).map(({ dur, startMs, endMs }) => dur ? [Math.round(startMs), Math.round(endMs)] : null);
   assert.deepEqual(windows([
     { text: "เตรียมกระเป๋า", startMs: 0, endMs: 1500 }, { text: "พับเสื้อ", startMs: 1500, endMs: 2600 },
     { text: "ใส่สายชาร์จ", startMs: 2600, endMs: 6000 }, { text: "ไปได้เลย", startMs: 6000, endMs: 7000 },
@@ -181,7 +181,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   assert.deepEqual(held, [4000, 6000], "lines said under the headline stay with the captions");
   const cards = (texts: ReturnType<typeof motionVisibleCopy>) => [{ startMs: 0, endMs: 8000, texts }];
   const left = previewCaptions([{ text: "ออมวันละ 20 บาท", startMs: 3300, endMs: 4000 }, { text: "ครบสิบวัน", startMs: 4000, endMs: 5000 }],
-    { fps: 30, topPercent: 78, motionCards: cards(motionVisibleCopy(config, 8000, { suppressTopHeader: true, titleUntilMs: 3000 })) });
+    { fps: 30, topPercent: 78, look: 2, motionCards: cards(motionVisibleCopy(config, 8000, { suppressTopHeader: true, titleUntilMs: 3000 })) });
   assert.deepEqual(left.map(caption => caption.dur > 0), [true, false], "only the line that the card shows leaves the captions");
 }
 
@@ -194,7 +194,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
       .map((value, i, all) => ({ text: value, startMs: i * 4000 / all.length, endMs: (i + 1) * 4000 / all.length }));
     const base = { bgVideos: [shot(text)], durationInFrames: 120 };
     assert.deepEqual(overlayMotionCards({ ...base, ...captionTrackField(base.bgVideos, captions) })[0].texts, [], text);
-    const settled = previewCaptions(captions, { fps: 30, motionCards: overlayMotionCards({ ...base, ...captionTrackField(base.bgVideos, captions) }), topPercent: 78 });
+    const settled = previewCaptions(captions, { fps: 30, motionCards: overlayMotionCards({ ...base, ...captionTrackField(base.bgVideos, captions) }), topPercent: 78, look: 2 });
     assert.ok(settled.every(caption => caption.dur > 0), "the captions speak for this card");
   }
 }
@@ -217,7 +217,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   const provide = (name: string, value: unknown, child: ReactElement) => createElement(internals[name].Provider, { value } as object, child);
   const height = (html: string) => Number(/top:\s*([\d.]+)%/u.exec(html)?.[1]);
   for (const verticalPos of [78, 62]) {
-    const cfg = { ...DEFAULT_V2_SUB, verticalPos };
+    const cfg = { ...DEFAULT_V2_SUB, verticalPos, look: 2 as const };
     const burn = { ...buildV2BurnConfig("base.mp4", captions, 10_000, cfg, 30, {}, undefined, undefined, headlineHook), motionCards };
     const dims = { width: 1080, height: 1920, fps: 30, durationInFrames: 300 };
     const plan = computeBurnRenderPlan(burn, dims), schedule = computeOverlayFrameSchedule(burn, dims);
@@ -228,7 +228,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
           provide("ResolveCompositionContext", { overlay: { type: "success", result: composition } },
             provide("TimelineContext", { frame: { overlay: frame }, playing: false, rootId: "root", playbackRate: 1, imperativePlaying: { current: false }, audioAndVideoTags: { current: [] } },
               createElement(SubtitleOverlayComposition, { ...burn, omitBaseVideo: true })))))).replace(/<style[\s\S]*?<\/style>/gu, "");
-      const web = previewCaptions(captions, { fps: 30, headlineHook, motionCards, topPercent: verticalPos })[index];
+      const web = previewCaptions(captions, { fps: 30, headlineHook, motionCards, topPercent: verticalPos, look: 2 })[index];
       const inWeb = web.dur > 0, inBurn = schedule.leaderFrames[frame] !== -1 && plan.actions[frame].kind !== "transparent";
       const times = squeeze(remotion.replace(/<[^>]*>/gu, "")).split(squeeze(caption.text)).length - 1;
       const inRemotion = times > (frame < 90 && headlineHook.headline === caption.text ? 1 : 0);
@@ -244,7 +244,7 @@ assert.ok(promised > 200, `the cards promise only ${promised} texts`);
   // The editor's own layer, at the start of a clip that opens on the card.
   const opening = overlayMotionCards({ ...base, bgVideos: [{ ...base.bgVideos[0], start: 0, end: 5 }] });
   const layer = (text: string, verticalPos = 78) => renderToStaticMarkup(createElement(V2CaptionOverlay, {
-    captions: [{ text, startMs: 0, endMs: 2000, tag: "body" as const }], overrides: {}, cfg: { ...DEFAULT_V2_SUB, verticalPos },
+    captions: [{ text, startMs: 0, endMs: 2000, tag: "body" as const }], overrides: {}, cfg: { ...DEFAULT_V2_SUB, verticalPos, look: 2 as const },
     videoRef: { current: null }, playing: false, onVerticalPos() {}, motionCards: opening,
   }));
   assert.match(layer("เมื่อก่อนจดมือ"), /^<div class="hidden">/u);

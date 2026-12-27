@@ -463,6 +463,7 @@ async function main() {
       headline: "เลิกนั่งหา B-Roll เองทีละซีน!",
       subheadline: "เปลี่ยน 5 ขั้นตอนวุ่นวาย ให้จบในที่เดียว",
       preset: "banner",
+      look: 2,
     },
     30_000,
   )!;
@@ -640,6 +641,9 @@ async function main() {
         false,
         2,
         true,
+        undefined,
+        undefined,
+        2,
       ),
     ),
   );

@@ -17,7 +17,8 @@ import {
   useVideoConfig,
 } from "remotion";
 import type { ShortVideoConfig, SubtitleStylePreset, SubtitleTextEffect } from "./types";
-import { subtitleMotionStyle } from "../lib/subtitle-motion";
+import { firstLookMotionStyle, subtitleMotionStyle } from "../lib/subtitle-motion";
+import { isCurrentLook, type Look } from "../lib/look";
 import { renderSubtitle } from "./renderSubtitle";
 import { BROLL_SEQUENCE_GUARD_FRAMES } from "../lib/broll-coverage";
 import { isStillBroll, resolveBrollPlaybackPlan } from "../lib/broll-playback";
@@ -715,6 +716,7 @@ export function AnimatedSubtitle({
   sequenceStartFrame,
   statCards,
   staticResting = false,
+  look,
 }: {
   popup: NonNullable<ShortVideoConfig["keywordPopups"]>[number];
   preset: SubtitleStylePreset;
@@ -731,6 +733,7 @@ export function AnimatedSubtitle({
   /** Fast-burn static master render (HERO-150): draw the settled resting frame (scale=1,
    *  translateY=-50%, opacity=1) so Node can synthesize 2D entrance/exit animation frames. */
   staticResting?: boolean;
+  look?: Look;
 }) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
@@ -741,7 +744,7 @@ export function AnimatedSubtitle({
   );
   if (topPercent === null) return null;
 
-  const motion = subtitleMotionStyle({
+  const { transform, ...motion } = (isCurrentLook(look) ? subtitleMotionStyle : firstLookMotionStyle)({
     textEffect,
     localFrame: staticResting ? -1 : frame,
     captionDurFrames,
@@ -757,9 +760,9 @@ export function AnimatedSubtitle({
         top: `${topPercent}%`,
         left: 0,
         right: 0,
-        transform: `translateY(-50%) ${motion.transform}`,
+        transform: `translateY(-50%) ${transform}`,
         transformOrigin: "center center",
-        opacity: motion.opacity,
+        ...motion,
         display: "flex",
         justifyContent: "center",
         alignItems: "center",
@@ -774,6 +777,7 @@ export function AnimatedSubtitle({
             outline,
             outlineSize,
             highlightKeywords,
+            look,
             pointNumber: popup.pointNumber,
             ...(popup.words?.length
               ? {
@@ -838,6 +842,7 @@ export function ShortVideoComposition({
   brollTransition,
   thaiWordBreaks,
   captionTrack,
+  look,
 }: ShortVideoConfig) {
   if (thaiWordBreaks) {
     setDynamicLoanwords(thaiWordBreaks.loanwords, thaiWordBreaks.denylist);
@@ -897,7 +902,7 @@ export function ShortVideoComposition({
   const spokenCaptions = placedSubtitles.length ? placedSubtitles : captionTrackPopups(captionTrack, fps);
   const motionCards = placedSubtitles.length
     ? overlayMotionCards({ bgVideos, durationInFrames }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
-  const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards });
+  const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
   const plannedStatCards = subtitleStatCards
     ? planStatCardsForCaptions(
         keywordPopups.map((p) => ({
@@ -908,6 +913,7 @@ export function ShortVideoComposition({
         })),
         {
           enabled: true,
+          look,
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs,
           shots: faceSafePlacement ? bgVideos : undefined,
@@ -1172,6 +1178,7 @@ export function ShortVideoComposition({
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
               statCards={plannedStatCards}
+              look={look}
             />
           </Sequence>
         );

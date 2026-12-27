@@ -1,4 +1,5 @@
 import { clampTailHoldMs } from "@/lib/tail-hold";
+import { lookField } from "@/lib/look";
 import { NO_PICTURES, picturesDiff, readPicturesPatch, type DraftPictures, type PicturesPatch } from "./pending-edit-view";
 import type {
   V2Caption,
@@ -194,6 +195,7 @@ function subtitleConfigEquals(
     && left.verticalPos === right.verticalPos
     && Boolean(left.highlightKeywords) === Boolean(right.highlightKeywords)
     && Boolean(left.numberPoints) === Boolean(right.numberPoints)
+    && left.look === right.look
     && Boolean(left.statCards) === Boolean(right.statCards)
     && (left.sfxMode ?? "none") === (right.sfxMode ?? "none")
   );
@@ -306,6 +308,7 @@ function normalizeStoredConfig(value: unknown): V2SubConfig | null {
     verticalPos,
     ...(typeof value.highlightKeywords === "boolean" ? { highlightKeywords: value.highlightKeywords } : {}),
     ...(typeof value.numberPoints === "boolean" ? { numberPoints: value.numberPoints } : {}),
+    ...lookField(value.look),
     ...(typeof value.statCards === "boolean" ? { statCards: value.statCards } : {}),
     ...(value.sfxMode === "none" || value.sfxMode === "subtle" ? { sfxMode: value.sfxMode } : {}),
   };

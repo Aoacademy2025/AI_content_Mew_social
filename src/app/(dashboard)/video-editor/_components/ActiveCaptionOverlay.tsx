@@ -1,7 +1,7 @@
 "use client";
 
 import React, { memo } from "react";
-import { subtitleMotionStyle } from "@/lib/subtitle-motion";
+import { firstLookMotionStyle } from "@/lib/subtitle-motion";
 import { renderSubEl } from "./subtitle-renderer";
 import type { Caption, SubPreset, SubTextEffect } from "./types";
 import { usePlaybackMsDisplay } from "../_lib/playback-time";
@@ -38,7 +38,7 @@ export interface ActiveCaptionOverlayProps {
  * re-renders 60×/sec during playback (usePlaybackMsDisplay). It is a leaf:
  * each commit is just this small subtree, not the 4,000-line page.
  *
- * The motion curve is shared with AnimatedSubtitle and fast burn.
+ * This editor saves no look mark, so its captions move as in the first look.
  */
 export const ActiveCaptionOverlay = memo(function ActiveCaptionOverlay({
   cap, playing, subPosition, subDragRef,
@@ -63,7 +63,7 @@ export const ActiveCaptionOverlay = memo(function ActiveCaptionOverlay({
   // typewriter). -1 when paused = resting/fully-visible.
   const frame = playing ? Math.round((elapsedMs / 1000) * PREVIEW_FPS) : -1;
 
-  const motion = subtitleMotionStyle({
+  const motion = firstLookMotionStyle({
     textEffect: subEffect,
     localFrame: frame,
     captionDurFrames: capDurFrames,

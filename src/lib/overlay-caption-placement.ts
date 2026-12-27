@@ -1,8 +1,9 @@
 import type { CoordinatedSubtitlePopup } from "./face-safe-placement";
+import { isCurrentLook, type Look } from "./look";
 import type { OverlayMotionCard } from "./motion-visible-copy";
 import { headlineHookEndFrame, type HeadlineHookConfig } from "./headline-hook";
 import { shownPieces, textKey, TITLE_TAIL_MS, type VisibleText } from "./shown-text";
-import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, STAT_CARD_DEFAULT_TOP_PERCENT, type StatCardItem } from "./stat-cards";
+import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, statCardTop, type StatCardItem } from "./stat-cards";
 
 const compact = (text: string) => text.replace(/[\s\u200B\u2060]/gu, "");
 
@@ -15,7 +16,7 @@ export function overlayCaptionTop(
   cards?: readonly StatCardItem[],
 ): number | null {
   const card = cards?.length ? findActiveStatCard(cards, timeMs) : null;
-  if (!card) return topPercent;
+  if (!card || !isCurrentLook(card.look)) return topPercent;
   if (!card.labelText.endsWith("…") && !isAmbiguousStatCaption(text)) {
     const label = compact(card.labelText);
     const source = compact(text).replace(/(?:เปอร์เซ็นต์|percent)(?![A-Za-z])/giu, "%");
@@ -26,7 +27,7 @@ export function overlayCaptionTop(
     if (at >= 0 && source.slice(0, at) + source.slice(at + card.valueText.length) === label) return null;
   }
   // An abbreviated label or overlapping dialogue still needs a readable caption.
-  const center = card.topPercent ?? STAT_CARD_DEFAULT_TOP_PERCENT;
+  const center = statCardTop(card);
   if (Math.abs(topPercent - center) < 24) {
     return center > 50 || (center === 50 && topPercent < center) ? 22 : 78;
   }
@@ -47,6 +48,8 @@ type Surfaces = {
   headlineHook?: { enabled?: boolean; headline?: string; subheadline?: string; topPercent?: number } | null;
   hookEndFrame?: number;
   motionCards?: readonly OverlayMotionCard[] | null;
+  /** Omitted: a caption design from before this step. Its captions stay as they come. */
+  look?: Look;
 };
 
 /** The picture may bring a word this much later than the voice does. */
@@ -133,8 +136,9 @@ export function previewCaptions(
  */
 export function settleCaptions<T extends CaptionPopup>(
   captions: CoordinatedSubtitlePopup<T>[],
-  { fps, headlineHook, hookEndFrame = 0, motionCards }: Surfaces,
+  { fps, headlineHook, hookEndFrame = 0, motionCards, look }: Surfaces,
 ): CoordinatedSubtitlePopup<T>[] {
+  if (!isCurrentLook(look)) return captions;
   const surfaces: (VisibleText & { title?: boolean })[] = [];
   if (headlineHook?.enabled && hookEndFrame > 0) {
     for (const text of [headlineHook.headline, headlineHook.subheadline]) {

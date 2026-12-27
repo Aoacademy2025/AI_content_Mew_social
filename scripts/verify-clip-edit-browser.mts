@@ -349,11 +349,14 @@ state("phone: the next row while the keyboard is up", "ready", async ({ page, ca
   await page.keyboard.type("ก");
   assert.equal((await calls("edits.setRowText")).at(-1)?.[1], 2);
 }, { size: PHONE });
-state("the subtitles of a very small clip stand in it as in a large one", "ready", async ({ page }) => {
+for (const [made, look] of [["before the looks were redrawn", undefined], ["today", 2]] as const) state(`the subtitles of a very small clip stand in it as in a large one: made ${made}`, "ready", async ({ page, now, change }) => {
+  const { session } = await now();
+  await change({ session: { look: { ...session.look, look } } });
   /** The box of the words, in parts of the clip. */
   const box = () => page.evaluate(() => {
     const film = document.querySelector(".cl-film")!.getBoundingClientRect();
-    const plate = document.querySelector<HTMLElement>('.cl-subs [data-subtitle-plate="box-rounded"]');
+    const plate = document.querySelector<HTMLElement>('.cl-subs [data-subtitle-plate="box-rounded"]')
+      ?? [...document.querySelectorAll<HTMLElement>(".cl-subs div")].find((node) => node.style.display === "inline-block" && getComputedStyle(node).backgroundColor !== "rgba(0, 0, 0, 0)");
     if (!plate?.textContent?.trim() || getComputedStyle(plate).backgroundColor === "rgba(0, 0, 0, 0)") {
       throw new Error("Expected a caption with text on a visible rounded background");
     }

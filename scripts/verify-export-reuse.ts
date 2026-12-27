@@ -339,6 +339,9 @@ async function main() {
       ["sound effects", { ...base, overlay: { ...base.overlay, sfxMode: "subtle", sfxCues: [{ atMs: 0, kind: "pop" }] } }],
       ["a transition", { ...base, overlay: { ...base.overlay, transition: "fade" } }],
       ["the base video", { ...base, overlay: { ...base.overlay, videoUrl: "/api/renders/other-base.mp4" } }],
+      ["captions in the later look", { ...base, overlay: { ...base.overlay, look: 2 }, snapshot: { subtitleConfig: { ...STYLE, look: 2 } } }],
+      ["captions in the later look, in the burn config only", { ...base, overlay: { ...base.overlay, look: 2 } }],
+      ["a title in the later look", { ...base, overlay: { headlineHook: { ...HEADLINE, look: 2 } } }],
       ["a field nobody knows", { ...base, overlay: { ...base.overlay, somethingNew: 1 } }],
       ["a second file for TikTok", { ...base, overlay: { ...base.overlay, dualTikTokExport: true } }],
     ];

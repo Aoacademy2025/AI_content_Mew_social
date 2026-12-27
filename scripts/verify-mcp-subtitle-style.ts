@@ -76,7 +76,7 @@ console.log("B) resolveMcpSubtitleDesign resolution order");
 
   const noArgsNoBrand = resolveMcpSubtitleDesign({}, null);
   check("no args, no brand → DEFAULT_V2_SUB, cardLen sentence",
-    JSON.stringify(noArgsNoBrand.design) === JSON.stringify(DEFAULT_V2_SUB) && noArgsNoBrand.cardLen === "sentence");
+    JSON.stringify(noArgsNoBrand.design) === JSON.stringify({ ...DEFAULT_V2_SUB, look: 2 }) && noArgsNoBrand.cardLen === "sentence");
 
   const brandOnly = resolveMcpSubtitleDesign({}, brandStyle);
   check("brand only (no explicit args) → brand's design + brand's cardLen",

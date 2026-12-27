@@ -11,6 +11,7 @@ import type { SubtitleCardLen, SubtitleStylePresetConfig } from "@/lib/editor-st
 import { isMotionThemeId, type MotionThemeId } from "@/lib/motion-broll-catalog";
 import { motionThemeDefaultSubtitlePreset } from "@/lib/motion-subtitle-preset";
 import type { VideoJobPreviewData } from "@/lib/mcp/video-job";
+import { CURRENT_LOOK, lookField } from "@/lib/look";
 import {
   DEFAULT_V2_SUB,
   regroupCaptions,
@@ -366,6 +367,7 @@ export function v2SubConfigToHeroDesign(cfg: V2SubConfig): HeroSubtitleDesign {
     ...(cfg.highlightKeywords ? { highlightKeywords: true } : {}),
     ...(cfg.numberPoints ? { numberPoints: true } : {}),
     ...(cfg.statCards ? { statCards: true } : {}),
+    ...lookField(cfg.look),
   };
 }
 
@@ -412,6 +414,8 @@ export function resolveMcpSubtitleDesign(
   const design: V2SubConfig = {
     ...base,
     ...(quickStyle ? { preset: quickStyle.preset, effect: quickStyle.effect } : {}),
+    // A saved brand style keeps the drawing it was saved with until another style is chosen.
+    ...(!brandStyle || quickStyle || args.motionThemeId ? { look: CURRENT_LOOK } : {}),
     ...(args.subtitleSize !== undefined ? { fontSize: args.subtitleSize } : {}),
     ...(args.subtitleColor ? { textColor: args.subtitleColor } : {}),
     ...(args.subtitleAccentColor ? { accentColor: args.subtitleAccentColor } : {}),

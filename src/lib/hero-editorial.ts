@@ -1,5 +1,6 @@
 import { matchCaptionTimedWords } from "@/lib/caption-timed-words";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
+import { lookField, withLookText, type Look } from "@/lib/look";
 import { captionPointNumbers } from "@/lib/numbered-points";
 import {
   formatSubtitleCardDisplayText,
@@ -35,6 +36,7 @@ export type HeroSubtitleDesign = {
   highlightKeywords?: boolean;
   numberPoints?: boolean;
   statCards?: boolean;
+  look?: Look;
 };
 
 export type HeroTimedWord = {
@@ -73,7 +75,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
     .map((caption, index) => ({
       caption,
       pointNumber: pointNumbers.get(index),
-      displayText: formatSubtitleCardDisplayText(caption.text.trim(), design.fontSize),
+      displayText: withLookText(design.look, () => formatSubtitleCardDisplayText(caption.text.trim(), design.fontSize)),
     }))
     .filter(({ displayText }) => displayText.length > 0);
   const canReserveTailFrames = durationInFrames >= visibleCaptions.length;
@@ -147,6 +149,7 @@ export function buildHeroSubtitleOverlayConfig(input: {
     ...(design.outlineSize !== undefined ? { subtitleOutlineSize: design.outlineSize } : {}),
     ...(design.highlightKeywords ? { subtitleHighlightKeywords: true } : {}),
     ...(design.statCards ? { subtitleStatCards: true } : {}),
+    ...lookField(design.look),
     ...(resolvedSfxMode === "subtle" ? { sfxMode: "subtle" } : {}),
     ...(resolvedSfxMode === "subtle" && input.sfxCues?.length ? { sfxCues: input.sfxCues } : {}),
   };

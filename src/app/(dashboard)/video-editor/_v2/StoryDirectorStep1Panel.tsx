@@ -12,6 +12,7 @@ import type {
   StoryDirectorPlan,
   StoryVoiceMode,
 } from "@/lib/story-director-planner";
+import { CURRENT_LOOK } from "@/lib/look";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, BtnSecondary } from "./ui";
 import type { V2Project } from "./useV2Project";
@@ -134,6 +135,7 @@ export function StoryDirectorStep1Panel({
           headline: plan.headline,
           subheadline: plan.subheadline,
           preset: p.headlineHook?.preset ?? "viral",
+          look: CURRENT_LOOK,
           durationMs: 3600,
           topPercent: p.headlineHook?.topPercent ?? 18,
         }) ?? undefined,

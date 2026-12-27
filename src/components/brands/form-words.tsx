@@ -14,6 +14,7 @@ import { GEMINI_VOICE_STYLES } from "@/lib/gemini-voice-styles";
 import { HEADLINE_HOOK_PRESETS } from "@/lib/headline-hook";
 import { MUSIC_MOODS } from "@/lib/style-pack-catalog";
 import { CTA_STYLES } from "@/lib/viral-frameworks";
+import { CURRENT_LOOK } from "@/lib/look";
 import { renderSubtitle } from "@/remotion/renderSubtitle";
 import type { FormProps } from "./brand-form";
 import { Dot } from "./form-look";
@@ -102,7 +103,7 @@ export function SubtitleSection({ kit, desk, disabled }: FormProps) {
           <button key={style.key} type="button" className="bw-sub" aria-pressed={subtitleConfig.preset === style.preset} disabled={disabled} onClick={() => desk.selectQuickStyle(style)}>
             <span className="bw-sub-s" aria-hidden="true">
               {renderSubtitle("ตัวอย่างซับ", style.textColor, 19, false, style.preset, subtitleConfig.fontFamily, subtitleConfig.fontWeight, -1, 60, style.effect, style.accentColor, {
-                shadow: style.shadow, outline: style.outline, outlineSize: subtitleConfig.outlineSize, lineBudgetSize: subtitleConfig.fontSize,
+                shadow: style.shadow, outline: style.outline, outlineSize: subtitleConfig.outlineSize, lineBudgetSize: subtitleConfig.fontSize, look: CURRENT_LOOK,
               })}
             </span>
             <span>{style.label}</span>

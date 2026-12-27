@@ -119,6 +119,18 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(titled(...shop, undefined, { durationMs: 5000 }).leaveAtMs, undefined, "a chosen duration wins");
   assert.equal(titled("คำที่พิมพ์เอง", "", two).leaveAtMs, undefined, "words nobody says keep the standard beat");
   assert.deepEqual(titleForPreview(saved, { bgVideos: [footage] }, 78, two), saved, "and so does a title saved before");
+  // It must be the whole title that is said. One that only starts like the script is someone's own line.
+  for (const [headline, ...parts] of [
+    ["ร้านนี้เปิดถึงกี่โมง ใครอยู่แถวนี้ต้องแวะ", "ร้านนี้เปิดถึง", "สี่ทุ่มทุกวัน", "มีที่จอดรถ"],
+    ["ครีมกันแดดตัวนี้หน้าไม่วอกจริงเหรอ", "ครีมกันแดดตัวนี้", "ราคา 390 บาท", "ทาแล้วหน้าไม่วอก"],
+    ["iPhone 16 คุ้มไหม สำหรับคนใช้รุ่นเก่า", "iPhone 16", "คุ้มไหม", "ในราคานี้"],
+    ["5 เมนูไข่ ที่เด็กยอมกินผัก", "5 เมนูไข่", "เมนูแรก ไข่ตุ๋น", "เมนูที่สอง ไข่ม้วน"],
+  ]) {
+    const said = lines(...parts.map((text, i): [string, number] => [text, 1500 * (i + 1)]));
+    assert.equal(titled(headline, "", said, [footage]).leaveAtMs, undefined, `${headline}: keeps the standard beat`);
+    assert.equal(titled(headline, "", said, [footage, footageFrom(2.4)], { typed: true }).leaveAtMs, undefined, `${headline}: typed`);
+  }
+  assert.equal(titled(...shop, [footage], { typed: true }).leaveAtMs, undefined, "typed words keep their time even when the voice says them");
   const face = (y: number, height: number) => ({ faceBoxes: [{ x: 0.2, y, width: 0.5, height }] });
   const busy = [{ ...footage, end: 3 }, { ...footageFrom(3), ...face(0, 1) }];
   assert.equal(titled(...shop, busy).leaveAtMs, 3000, "no clear place in the next shot: it stays with its own");
@@ -150,8 +162,8 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(titled(...shop, [cardAt(0, 9)]).shade, undefined, "a card is not darkened");
 }
 const numeric = { startMs: 5000, endMs: 8000, text: "เพิ่มขึ้น 35%" };
-assert.equal(planStatCardsForCaptions([numeric], { enabled: true }).length, 1);
+assert.equal(planStatCardsForCaptions([numeric], { enabled: true, look: 2 }).length, 1);
 for (const text of ["เรื่องผีตอนกลางคืน", "ประวัติศาสตร์อยุธยา", "ละครชีวิต"]) {
-  assert.deepEqual(planStatCardsForCaptions([{ startMs: 0, endMs: 3000, text }, numeric], { enabled: true }), []);
+  assert.deepEqual(planStatCardsForCaptions([{ startMs: 0, endMs: 3000, text }, numeric], { enabled: true, look: 2 }), []);
 }
 console.log(`PASS ${packs.length} template directions, editor parity, manual controls, face placement and stat cues`);

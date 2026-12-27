@@ -34,6 +34,7 @@ import * as geminiVoiceStylesModule from "../src/lib/gemini-voice-styles";
 import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
 import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
+import * as lookModule from "../src/lib/look";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
 import { minutesFromSeconds } from "../src/lib/minute-round";
 import * as minuteRoundModule from "../src/lib/minute-round";
@@ -369,6 +370,7 @@ async function invokeRealJobsPostRoute(body: Record<string, unknown>) {
     if (specifier === "@/lib/motion-broll-catalog") return motionBrollCatalogModule;
     if (specifier === "@/lib/story-director-planner") return storyDirectorPlannerModule;
     if (specifier === "@/lib/headline-hook") return headlineHookModule;
+    if (specifier === "@/lib/look") return lookModule;
     if (specifier === "@/lib/broll-fill-yourself") return brollFillYourselfModule;
     if (specifier === "@/lib/editor-style-preset-contract") return editorStylePresetContract;
     if (specifier === "@/lib/mcp/orchestrator-steps") return orchestratorSteps;
