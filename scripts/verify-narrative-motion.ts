@@ -136,7 +136,7 @@ function painted(templateId: string, props: Record<string, unknown>, seconds: nu
   const spokenText = [props.title, props.leftText, props.rightText, ...((props.items as string[]) ?? [])].filter(Boolean).join(" ");
   const base = planMotionSceneForWindow({ ...windowInput, themeId: "paper-cutout-doc", templateId: templateId as never, spokenText });
   const config = { ...base, catalogSample: {}, props: { copySource: "script", subtitle: spokenText, backgroundVariant: base.props?.backgroundVariant, ...props } } as typeof base;
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, seconds / total, { durationMs: total * 1000 });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, seconds / total, { look: 2, durationMs: total * 1000 });
   return texts;
 }
 const key = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}]/gu, "");
@@ -208,7 +208,7 @@ for (const [items, last, total, rings] of [
   const red = (seconds: number) => {
     const canvas = createCanvas(540, 960), revealAtMs = [0, ...items.map((_, i) => 1000 * (last - (items.length - 1 - i) * .9))];
     const base = planMotionSceneForWindow({ ...windowInput, themeId: "paper-cutout-doc", templateId: "paper.evidence-dossier", spokenText: items.join(" ") });
-    paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, { ...base, catalogSample: {}, props: { copySource: "script", subtitle: items.join(" "), title: "ปริศนา", items: [...items], revealAtMs } } as typeof base, seconds / total, { durationMs: total * 1000 });
+    paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, { ...base, catalogSample: {}, props: { copySource: "script", subtitle: items.join(" "), title: "ปริศนา", items: [...items], revealAtMs } } as typeof base, seconds / total, { look: 2, durationMs: total * 1000 });
     const { data } = canvas.getContext("2d").getImageData(0, 0, 540, 960);
     let count = 0;
     for (let i = 0; i < data.length; i += 4) if (data[i] > 170 && data[i + 1] < 75 && data[i + 2] < 75) count++;

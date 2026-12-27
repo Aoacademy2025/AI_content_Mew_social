@@ -104,17 +104,17 @@ test("caller copy, captionless scenes, and authored labels survive subject selec
       const canvas = createCanvas(540, 960), ctx = canvas.getContext("2d");
       const labels: string[] = []; ctx.fillText = s => { labels.push(s); };
       const before = JSON.stringify(config);
-      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .8, { artContext: context });
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .8, { look: 2, artContext: context });
       assert.equal(JSON.stringify(config), before);
       assert.ok(labels.join("").replace(/\s/g, "").includes((authored ? "หัวข้อเฉพาะ" : text).replace(/\s/g, "")), text);
       if (authored) assert.ok(labels.join("").includes("12"));
       if (authored) {
         const withContext = canvas.toBuffer("image/png");
-        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .8);
+        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .8, { look: 2 });
         assert.ok(withContext.equals(canvas.toBuffer("image/png")), "context overrode authored layout");
       } else {
         labels.length = 0;
-        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .8, { artContext: context, coveredByCaptions: true });
+        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .8, { look: 2, artContext: context, coveredByCaptions: true });
         assert.equal(labels.length, 0, "covered captions duplicated on artwork");
       }
     }
@@ -148,15 +148,15 @@ if (process.env.HERO_PREVIEW_INPUTS) test("actual planned scenes retain copy and
       const ctx = canvas.getContext("2d"), labels: string[] = [];
       const fill = ctx.fillText.bind(ctx); ctx.fillText = (s, x, y, w) => { labels.push(s); fill(s,x,y,w); };
       for (const [k,p] of [.08,.5,.95].entries()) {
-        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { artContext, suppressTopHeader });
+        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { look: 2, artContext, suppressTopHeader });
         sheet.getContext("2d").drawImage(canvas, j * 300, k * 534);
       }
       const last = canvas.toBuffer("image/png");
-      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .12, { artContext, suppressTopHeader });
-      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .95, { artContext, suppressTopHeader });
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .12, { look: 2, artContext, suppressTopHeader });
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .95, { look: 2, artContext, suppressTopHeader });
       assert.ok(last.equals(canvas.toBuffer("image/png")));
       assert.ok(labels.join("").replace(/\s/g, "").includes(context[j].replace(/\s/g, "")));
-      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .95, { artContext, suppressTopHeader, coveredByCaptions: true });
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .95, { look: 2, artContext, suppressTopHeader, coveredByCaptions: true });
       coveredSheet.getContext("2d").drawImage(canvas, j * 300, 0);
     }
     writeFileSync(resolve(out, `candidate-${i}.png`), sheet.toBuffer("image/png"));
@@ -183,8 +183,8 @@ for (const [text, context] of contextRegressions) test(`scope through planner/pa
   const selected = motionSubject("editorial", config.props!.subtitle!, context);
   for (const coveredByCaptions of [false, true]) {
     const actual = createCanvas(300, 534), fallback = createCanvas(300, 534);
-    paintMotionBrollCanvas(actual as unknown as HTMLCanvasElement, config, .95, { artContext: context, coveredByCaptions });
-    paintMotionBrollCanvas(fallback as unknown as HTMLCanvasElement, config, .95, { coveredByCaptions });
+    paintMotionBrollCanvas(actual as unknown as HTMLCanvasElement, config, .95, { look: 2, artContext: context, coveredByCaptions });
+    paintMotionBrollCanvas(fallback as unknown as HTMLCanvasElement, config, .95, { look: 2, coveredByCaptions });
     assert.ok(actual.toBuffer("image/png").equals(fallback.toBuffer("image/png")), "unrelated context changed artwork");
   }
   assert.equal(selected, undefined, "unsupported completed subject");
@@ -201,8 +201,8 @@ test("explicit local topics win over stale context", () => {
     const config = planMotionSceneForWindow({themeId:"paper-cutout-doc",templateId:"paper.headline-highlighter",
       windowIndex:0,totalWindows:1,spokenText:text,brandCi:{direction}});
     const a=createCanvas(300,534), b=createCanvas(300,534);
-    paintMotionBrollCanvas(a as unknown as HTMLCanvasElement,config,.95,{artContext:context});
-    paintMotionBrollCanvas(b as unknown as HTMLCanvasElement,config,.95);
+    paintMotionBrollCanvas(a as unknown as HTMLCanvasElement,config,.95,{ look: 2, artContext:context});
+    paintMotionBrollCanvas(b as unknown as HTMLCanvasElement,config,.95, { look: 2 });
     assert.ok(a.toBuffer("image/png").equals(b.toBuffer("image/png")));
   }
 });

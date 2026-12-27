@@ -291,7 +291,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       set: (target, key: string, next) => { target[key] = next; return true; },
     });
     const config = normalizeMotionTemplateConfig({ templateId, props: { copySource: "script", ...props }, catalogSample: {}, ...(study ? { brandCi: { study, direction: "neutral" } } : {}), ...(titleUntilMs ? { suppressTopHeader: true, titleUntilMs } : {}) })!;
-    paintMotionBrollCanvas({ width: 540, height: 960, getContext: () => context } as unknown as HTMLCanvasElement, config, seconds / total, { durationMs: total * 1000 });
+    paintMotionBrollCanvas({ width: 540, height: 960, getContext: () => context } as unknown as HTMLCanvasElement, config, seconds / total, { look: 2, durationMs: total * 1000 });
     return drawn.filter(row => row.alpha > 0.05);
   };
   const cases: [MotionTemplateId, MotionSceneProps, number, [string, number][]][] = [

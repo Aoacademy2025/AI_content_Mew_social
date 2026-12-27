@@ -97,7 +97,7 @@ async function main() {
           const left=ctx.textAlign==='center'?x-m.width*squeeze/2:ctx.textAlign==='right'?x-m.width*squeeze:x;
           draws.push({text,effective:size*t.a*375/1080*squeeze,alpha:ctx.globalAlpha,rect:[(left*t.a+t.e)*375/1080,((y-m.actualBoundingBoxAscent)*t.d+t.f)*375/1080,m.width*squeeze*t.a*375/1080,(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent)*t.d*375/1080]});original(text,x,y,max);
         };
-        a.paintMotionBrollCanvas(canvas,config,test.progress ?? .7,{coveredByCaptions:captions,suppressTopHeader:hidden});ctx.fillText=original;
+        a.paintMotionBrollCanvas(canvas,config,test.progress ?? .7,{ look: 2, coveredByCaptions:captions,suppressTopHeader:hidden});ctx.fillText=original;
         const captionRects=window.roleCaption(captions?test.text:'');
         return {name:test.name,text:test.text,captions,hidden,config,draws,captionRects,unchanged:JSON.stringify(config)===saved,caps:[capped.title?.length,capped.items?.[0].length]};
       },{test,captions,hidden});

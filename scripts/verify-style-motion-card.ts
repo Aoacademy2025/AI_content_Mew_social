@@ -110,7 +110,7 @@ function drawnText(
     height: 1920,
     getContext: (kind: string) => (kind === "2d" ? ctx : null),
   } as unknown as HTMLCanvasElement;
-  for (const progress of progresses) paintMotionBrollCanvas(canvas, config, progress);
+  for (const progress of progresses) paintMotionBrollCanvas(canvas, config, progress, { look: 2 });
   return [...new Set(lines)];
 }
 

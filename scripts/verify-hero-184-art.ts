@@ -73,7 +73,7 @@ function runtimeArt(id: number, text: string, captions: boolean) {
   ctx.fillRect = (x, y, w, h) => { blocks.push([x, y, w, h]); fillRect(x, y, w, h); };
   ctx.lineTo = (x, y) => { lines.push([x, y]); lineTo(x, y); };
   ctx.fillText = (t, x, y, max) => { labels.push(t); fillText(t, x, y, max); };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, { coveredByCaptions: captions });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, .9, { look: 2, coveredByCaptions: captions });
   if (!captions) assert.ok(labels.join("").replace(/\s/gu, "").includes(text.replace(/\s/gu, "")), text);
   return { loads: blocks.filter(r => r[2] === 38 && r[3] === 32).length,
     crossing: lines.some(([x, y]) => x === 484 && y === 409) };
@@ -220,7 +220,7 @@ check("all 50 runtime scenes retain copy and deterministic phone frames", () => 
     const text: string[] = [];
     const fillText = ctx.fillText.bind(ctx);
     ctx.fillText = (s, x, y, max) => { text.push(s); fillText(s, x, y, max); };
-    const paint = (p: number) => paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p);
+    const paint = (p: number) => paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { look: 2 });
     for (const [i, p] of [.15, .5, .9].entries()) { paint(p); sheet.getContext("2d").drawImage(canvas, i * 375, 0); }
     const last = canvas.toBuffer("image/png");
     paint(.2); paint(.9);
@@ -234,7 +234,7 @@ check("all 50 runtime scenes retain copy and deterministic phone frames", () => 
     }
     if (selected.includes(index + 1)) {
       for (const [i, p] of [.15, .5, .9].entries()) {
-        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { coveredByCaptions: true, suppressTopHeader: true });
+        paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, p, { look: 2, coveredByCaptions: true, suppressTopHeader: true });
         sheet.getContext("2d").drawImage(canvas, i * 375, 0);
       }
       if (out) writeFileSync(resolve(out, `row-${index + 1}-caption-space.png`), sheet.toBuffer("image/png"));

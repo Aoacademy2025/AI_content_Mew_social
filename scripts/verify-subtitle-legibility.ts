@@ -145,7 +145,7 @@ MOTION_TEMPLATE_IDS.forEach((templateId, n) => {
       const canvas = createCanvas(270, 480), context = canvas.getContext("2d");
       let drawn = "";
       context.fillText = value => { if (context.globalAlpha > .5) drawn += squeeze(value); };
-      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, at / 5000);
+      paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, at / 5000, { look: 2 });
       for (const line of live) for (const word of line.text.replace(/^\d+[.)]\s*/u, "").split(/\s+|(?<=\d)(?=[^\d.,])|(?<=[^\d.,])(?=\d)/u)) {
         assert.ok(drawn.includes(squeeze(word)), `${templateId}${picked ? " picked" : ""} at ${at} ms: "${word}" is not on the card (${drawn})`);
       }
@@ -163,7 +163,7 @@ for (const templateId of MOTION_TEMPLATE_IDS) for (const durationMs of [3000, 90
   const canvas = createCanvas(270, 480), context = canvas.getContext("2d");
   let drawn = "";
   context.fillText = value => { if (context.globalAlpha > .5) drawn += squeeze(value); };
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, first.fromMs / durationMs, { durationMs });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, config, first.fromMs / durationMs, { look: 2, durationMs });
   assert.ok(drawn.includes(squeeze(first.text)), `${templateId} ${kind}: "${first.text}" is not drawn at ${first.fromMs} of ${durationMs} ms`);
 }
 

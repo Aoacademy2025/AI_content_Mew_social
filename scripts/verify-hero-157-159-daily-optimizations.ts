@@ -23,7 +23,7 @@ import {
 } from "../src/lib/headline-hook";
 import { MANAGED_STOCK_MAX_QUERIES_PER_KEYWORD, selectManagedKeywordQueries } from "../src/lib/managed-stock";
 import { validateSubtitleQuality } from "../src/lib/mcp/subtitle-quality";
-import { clipEndsWithoutFade } from "../src/lib/motion-visible-copy";
+import { clipEnding, motionCardsField } from "../src/lib/motion-visible-copy";
 import {
   applyPrerenderedMotionWindows,
   checkFastBrollRenderEligibility,
@@ -109,10 +109,39 @@ check("HERO-157: planFastBrollMotionHybrid accepts mixed stock + motion config a
   assert.equal(rewritten.bgVideos[1]!.fit, "cover");
   assert.equal(rewritten.bgVideos[1]!.transition, undefined);
   // The stitched card no longer says it is a card, so its unfaded ending is kept as a cut.
-  const last = { ...cfg, bgVideos: cfg.bgVideos.slice(0, 2) };
-  const ending = applyPrerenderedMotionWindows(last, new Map([[1, { mp4Path: "card.mp4", durationSec: 4 }]]));
+  const stitched = new Map([[1, { mp4Path: "card.mp4", durationSec: 4 }]]);
+  const last: ShortVideoConfig = { ...cfg, look: 2, bgVideos: cfg.bgVideos.slice(0, 2) };
+  const ending = applyPrerenderedMotionWindows(last, stitched);
   assert.equal(ending.bgVideos[1]!.transition, "cut");
-  assert.equal(clipEndsWithoutFade(ending.bgVideos, ending.brollTransition), clipEndsWithoutFade(last.bgVideos, last.brollTransition));
+  assert.deepEqual(clipEnding(ending), { cut: true, fadeFrames: 8 });
+  assert.deepEqual(clipEnding(last), clipEnding(ending));
+  assert.deepEqual(clipEnding({ ...cfg, look: 2 }), { cut: false, fadeFrames: 8 });
+  // A clip from before looks were numbered fades out as it did, after a card too.
+  const older: ShortVideoConfig = { ...last, look: undefined };
+  assert.deepEqual(clipEnding(older), { cut: false, fadeFrames: 12 });
+  assert.equal(applyPrerenderedMotionWindows(older, stitched).bgVideos[1]!.transition, undefined);
+  assert.deepEqual(clipEnding({ ...older, brollTransition: "cut" }), { cut: true, fadeFrames: 12 });
+});
+
+check("HERO-157: a card window is drawn and cached in the look of its clip", () => {
+  const card = { src: "motion://doodle.hook-character", start: 4, end: 7, clipOffset: 0, brollEnabled: true, provider: "motion" as const,
+    motionTemplate: { templateId: "doodle.hook-character", props: { copySource: "script" as const, title: "ทดสอบ" } } };
+  const stock = { src: "/api/stocks/a.mp4", start: 0, end: 4, clipOffset: 0, clipDuration: 10, brollEnabled: true };
+  const windowOf = (look?: 2) => {
+    const plan = planFastBrollMotionHybrid(
+      { bgVideos: [stock, card, { ...stock, start: 7, end: 12 }], keywordPopups: [], voiceFile: "/api/renders/voice.wav", voiceVolume: 1, durationInFrames: 360, ...(look ? { look } : {}) },
+      { width: 1080, height: 1920, fps: 30, durationInFrames: 360 },
+    );
+    assert.ok(plan.eligible);
+    return plan.windows[0]!;
+  };
+  assert.equal(windowOf(2).singleWindowShortConfig.look, 2);
+  assert.equal("look" in windowOf().singleWindowShortConfig, false);
+  // The key an older clip had: its drawn segments are still the right ones.
+  assert.equal(windowOf().cacheKey, "12ed70af228ae44de729c3538ae5f182");
+  assert.notEqual(windowOf(2).cacheKey, windowOf().cacheKey);
+  assert.deepEqual(motionCardsField({ bgVideos: [stock, card] }), {}, "captions stay whole over cards of an older clip");
+  assert.equal(motionCardsField({ look: 2, bgVideos: [stock, card] }).motionCards?.length, 1);
 });
 
 check("HERO-157: planFastBrollMotionHybrid respects DOM overlay blockers, env opt-out, and frame share cap", () => {

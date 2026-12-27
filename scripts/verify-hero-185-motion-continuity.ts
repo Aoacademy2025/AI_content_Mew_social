@@ -23,7 +23,7 @@ function card(styleSlug = "clip-health-simple", spokenText = "ปิดไฟก
 const read = async () => ({ color: "#857651", texture: 0.3, movement: 0.2 });
 function draw(v: BrollVideo, p: number, overlay: boolean) {
   const canvas = createCanvas(540, 960);
-  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, v.motionTemplate!, p, { overFootage: overlay });
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, v.motionTemplate!, p, { look: 2, overFootage: overlay });
   return canvas.getContext("2d");
 }
 async function main() {
