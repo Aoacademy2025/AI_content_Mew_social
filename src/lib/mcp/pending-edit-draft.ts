@@ -31,6 +31,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { titleForPreview } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES, MAX_EDITOR_PROJECT_DRAFT_REVISION } from "@/lib/editor-projects";
@@ -1014,7 +1015,8 @@ export function toBurnConfig(draft: PendingEditDraft, base: Pick<PendingEditBase
     exportOverrides,
     draft.logoOverlay,
     undefined,
-    draft.headlineHook,
+    draft.headlineHook
+      && titleForPreview(draft.headlineHook, base.preview.config, exportCaptions.length ? draft.subtitleConfig.verticalPos : null),
     draft.tailHoldMs,
     effectiveSfx,
     base.preview.words,

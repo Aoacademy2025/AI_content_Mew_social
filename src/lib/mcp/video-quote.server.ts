@@ -28,7 +28,7 @@ import {
   type ResolvedMcpAppliedStyleMeta,
   type ResolvedMcpStyleForQuote,
 } from "./style-community-job.server";
-import { directTemplateTitle, normalizeHeadlineHook, createDefaultHeadlineHook, resolveInitialHeadlineHookFromJobInput, SMART_DEFAULT_HEADLINE_DURATION_MS } from "@/lib/headline-hook";
+import { directTemplateTitle, normalizeHeadlineHook, resolveInitialHeadlineHookFromJobInput, scriptHeadline, SMART_DEFAULT_HEADLINE_DURATION_MS } from "@/lib/headline-hook";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveBgm, resolveMusicMoodTrack, isNoneInput } from "./bgm-resolve";
@@ -454,24 +454,27 @@ async function resolveQuoteExecution(
   // The script comes first: `title` names the job in the customer's list and is often a
   // working label, so it is the seed only when there is no script to read (a presenter
   // clip, whose words are not known until it is transcribed).
-  const fallbackHookSeed =
+  const fallbackTitle =
     !input.headlineHook
     && !input.visualHook
     && !brandHookDisabled
     && (templatePack || clipDefaults || styleResolution.headlineInsertConfig || brandVd?.headlineHookEnabled)
-      ? createDefaultHeadlineHook(input.script?.trim() || input.title?.trim() || styleResolution.headlineInsertConfig?.headline || "", 60_000).headline.trim()
-      : "";
+      ? scriptHeadline(input.script?.trim() || input.title?.trim() || styleResolution.headlineInsertConfig?.headline || "")
+      : undefined;
   // A presenter upload may have no words until transcription. Keep the
   // chosen style and timing ready for the first export, before any edits.
-  const baseHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+  const requestedHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     {
       ...input,
-      ...(fallbackHookSeed ? { headlineHook: fallbackHookSeed } : {}),
+      ...(fallbackTitle?.headline ? { headlineHook: fallbackTitle.headline } : {}),
       ...(resolvedHeadlineHookStyle ? { headlineHookStyle: resolvedHeadlineHookStyle } : {}),
     },
     60_000,
     subtitle.design.verticalPos,
-  ) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
+  );
+  const baseHeadlineHook = (requestedHeadlineHook && fallbackTitle?.headline
+    ? { ...requestedHeadlineHook, leadText: fallbackTitle.leadText }
+    : requestedHeadlineHook) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
     ? normalizeHeadlineHook({
         enabled: false, headline: "", headlineFromScript: true,
         preset: resolvedHeadlineHookStyle, subheadline: input.headlineHookSubtext,
@@ -487,6 +490,7 @@ async function resolveQuoteExecution(
             || input.visualHook?.trim()
             || baseHeadlineHook?.headline
             || styleResolution.headlineInsertConfig.headline,
+          ...(fallbackTitle?.headline ? { leadText: fallbackTitle.leadText } : {}),
           ...(input.headlineHookSubtext !== undefined
             ? { subheadline: input.headlineHookSubtext.trim() || undefined }
             : {}),
@@ -503,7 +507,7 @@ async function resolveQuoteExecution(
         subtitle.design.verticalPos,
       ) ?? baseHeadlineHook)
     : baseHeadlineHook && !input.headlineHookStyle && !input.visualHookStyle && (clipDefaults?.titleDirection || !brandVd?.headlineHookPreset)
-      ? normalizeHeadlineHook({ ...baseHeadlineHook, ...directTemplateTitle(null, clipDefaults?.titleDirection ?? effectiveTemplateId) },
+      ? normalizeHeadlineHook({ ...baseHeadlineHook, ...directTemplateTitle(null, clipDefaults?.titleDirection ?? effectiveTemplateId, baseHeadlineHook.preset) },
           60_000, subtitle.design.verticalPos) ?? baseHeadlineHook
       : baseHeadlineHook;
   const resolvedPunchZoom = input.punchZoom ?? clipDefaults?.punchZoom ?? brandVd?.punchZoom ?? templatePack?.punchZoom;

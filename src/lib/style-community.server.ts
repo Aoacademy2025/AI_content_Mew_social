@@ -37,6 +37,7 @@ import {
   createDefaultHeadlineHook,
   SMART_DEFAULT_HEADLINE_DURATION_MS,
   normalizeHeadlineHook,
+  scriptHeadline,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
@@ -774,18 +775,15 @@ export async function applyStyleCommunityItemToProject(
           : undefined;
       // Text order: the project's own headline, else the script's first line, else none yet
       // (the editor fills it once a script exists). Never the style's catalog title.
-      const headlineText =
-        existingHook?.headline?.trim()
-        || createDefaultHeadlineHook(
-          typeof nextDraft.script === "string" ? nextDraft.script : "",
-          60_000,
-        ).headline;
+      const title = existingHook?.headline?.trim()
+        ? { headline: existingHook.headline.trim(), leadText: existingHook.leadText }
+        : scriptHeadline(typeof nextDraft.script === "string" ? nextDraft.script : "");
       const candidateHook: HeadlineHookConfig = {
         enabled: true,
-        headline: headlineText,
+        ...title,
         ...(existingHook?.subheadline ? { subheadline: existingHook.subheadline } : {}),
         ...snapshot.recipe.headline,
-        ...(headlineText ? {} : { headlineFromScript: true as const }),
+        ...(title.headline ? {} : { headlineFromScript: true as const }),
       };
       nextDraft.headlineHook =
         normalizeHeadlineHook(candidateHook, 60_000, existingSubVertical) ?? candidateHook;
@@ -1092,7 +1090,7 @@ export async function buildClipStyleProject(input: {
     const patched = normalizeHeadlineHook(
       {
         ...existingHook,
-        ...directTemplateTitle(existingHook, resolvedDefaults.titleDirection),
+        ...directTemplateTitle(existingHook, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
         // Create supplies the first line before the style, with no duration.
         // Match MCP's opening beat, never the 60s placeholder clip length.
         durationMs: existingHook.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
@@ -1112,7 +1110,7 @@ export async function buildClipStyleProject(input: {
     const seededHook = applyHeadlineHookPatchWithFallback(
       createDefaultHeadlineHook(scriptForHook, 60_000),
       {
-        ...directTemplateTitle(null, resolvedDefaults.titleDirection),
+        ...directTemplateTitle(null, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
         durationMs: existingHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
         preset: resolvedDefaults.headlineHookPreset, enabled: true,
       },

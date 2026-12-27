@@ -104,6 +104,27 @@ function makeHook(
   assert.equal(positionOpeningTitle(anchored, portraits, null), anchored);
 }
 
+// ── 0. A title from the script: a small first line over one large line in the accent colour ──
+{
+  const from = (opts: Partial<HeadlineHookConfig>) => renderToStaticMarkup(React.createElement(HeadlineHookView, {
+    hook: makeHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", { leadText: "ก่อนนอนคืนนี้", preset: "clean", durationMs: 3_000, ...opts }),
+  }));
+  const rows = (markup: string) => [...markup.matchAll(/<span style="([^"]*)">([^<]*)<\/span>/gu)]
+    .map(([, style, text]) => ({ text: stripInvisibleControls(text), px: Number(/font-size:([\d.]+)px/u.exec(style)?.[1]), color: /(?:^|;)color:([^;]+)/u.exec(style)?.[1] }));
+  for (const opts of [{}, { preset: "banner" }, { artDirection: "thai-history" }, { artDirection: "news-fast" }, { artDirection: "health-simple" }] as const) {
+    const markup = from(opts);
+    const [lead, ...key] = rows(markup);
+    assert.equal([lead.text, ...key.map((row) => row.text)].join(" ").replace(/\s+/gu, ""), "ก่อนนอนคืนนี้ปิดปลั๊กให้ครบ", "every word, once");
+    assert.ok(key.every((row) => row.px >= lead.px * 1.3), "the key words are clearly larger");
+    assert.ok(key.every((row) => row.color === key[0].color) && key[0].color !== lead.color, "one part has the colour");
+    assert.ok(!/radial-gradient|blur\(/u.test(markup), "nothing dark is painted behind the words");
+  }
+  const paper = from({ artDirection: "listicle-fast", paperInk: "#7A3E00" });
+  assert.deepEqual(rows(paper).map((row) => row.color), ["#1C1917", ...rows(paper).slice(1).map(() => "#7A3E00")]);
+  assert.ok(!/text-stroke/u.test(paper), "dark ink on paper needs no outline");
+  assert.ok(!from({ leadText: undefined }).includes("data-title-tiers"), "a title without the new field keeps its old layout");
+}
+
 // ── 1. Source contract: shared helpers, no raw overflowWrap: "anywhere", preview ≡ burn ──
 {
   const viewSource = readFileSync("src/remotion/HeadlineHookView.tsx", "utf8");

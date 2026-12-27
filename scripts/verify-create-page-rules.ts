@@ -85,17 +85,18 @@ function headline() {
   assert.equal(createHeadline(""), "");
   assert.equal(createHeadline(" \n\t\n"), "");
   assert.equal(createHeadline("ใครก็ทำได้ และ\nบรรทัดสอง"), "ใครก็ทำได้ และ", "a line that fits is not changed");
-  for (const [source, expected] of [
+  // The project name keeps up to 44 characters; the title on the clip stops at the first complete thought.
+  for (const [source, expected, title = expected] of [
     ["ร้านขนมเก่าแก่ในย่านชุมชนเมืองที่ส่งต่อสูตรต้นตำรับมาหลายชั่วอายุคน", "ร้านขนมเก่าแก่ในย่านชุมชนเมือง"],
     ["อาณาจักรที่ยิ่งใหญ่ที่สุดในโลกโบราณไม่ได้พ่ายแพ้ในสงครามเพียงคืนเดียว", "อาณาจักรที่ยิ่งใหญ่ที่สุดในโลกโบราณ"],
-    ["ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามาทุกวันครับ", "ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามา"],
+    ["ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามาทุกวันครับ", "ช่างแอร์ขอตอบ 3 เรื่องที่ลูกค้าถามเข้ามา", "ช่างแอร์ขอตอบ 3 เรื่อง"],
     ["อยากเปิดร้านใน Bio ให้ขายของและรับ PromptPay ได้เลยไหม?", "อยากเปิดร้านใน Bio ให้ขายของ"],
     ["รับ PromptPay ได้แล้ว", "รับ PromptPay ได้แล้ว"],
     ["วันนี้ออกไปข้างนอกไม่ได้", "วันนี้ออกไปข้างนอกไม่ได้"],
   ]) {
     const script = source + "\nข้อความต่อมา";
-    assert.equal(createHeadline(script), expected, "web headline ends at a readable phrase");
-    assert.equal(createDefaultHeadlineHook(script, 12_000).headline, expected, "MCP fallback uses the same opening line");
+    assert.equal(createHeadline(script), expected, "the name ends at a readable phrase");
+    assert.equal(createDefaultHeadlineHook(script, 12_000).headline, title, "the title ends at a complete thought");
   }
   for (const [base, rest, clipped] of [
     ["ลองชิมขนม", "สูตรต้นตำรับ", "สูตรต้น"],

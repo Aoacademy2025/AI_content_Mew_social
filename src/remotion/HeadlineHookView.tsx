@@ -1,5 +1,7 @@
 import React from "react";
 import { OverlayGlint } from "./OverlayGlint";
+import { fitTitleLines, OpeningTitleView } from "./OpeningTitleView";
+import { titleLineEm } from "../lib/title-width";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import {
   HEADLINE_HOOK_CANVAS_WIDTH_PX,
@@ -144,6 +146,15 @@ function balancedTitleBreak(text: string): [string, string] | null {
   return selected;
 }
 
+/** The two parts of a title taken from the script, or null for a title that keeps its own layout. */
+function openingTitleParts(hook: HeadlineHookConfig): { lead: string; key: string } | null {
+  if (hook.leadText === undefined || hook.subheadline || hook.headline.includes("\n")
+    || baseGraphemeCount(hook.headline) > 48) return null;
+  const headline = hook.headline.trim();
+  const key = headline.startsWith(hook.leadText) ? headline.slice(hook.leadText.length).trim() : "";
+  return hook.leadText && key ? { lead: hook.leadText, key } : { lead: "", key: headline };
+}
+
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const easeOutQuart = (value: number) => 1 - Math.pow(1 - clamp01(value), 4);
 const easeInQuart = (value: number) => Math.pow(clamp01(value), 4);
@@ -268,6 +279,11 @@ export function HeadlineHookView({
     ...cleanContour(frameScale, hasThai ? 1.0 : 1.8),
   };
 
+  const opening = openingTitleParts(hook);
+  if (opening && (hook.preset !== "viral" || isTitleDirection(hook.artDirection))) {
+    return <OpeningTitleView hook={hook} text={opening} frameScale={frameScale} motion={motion} />;
+  }
+
   if (isTitleDirection(hook.artDirection)) {
     const { accent, layout } = TITLE_DIRECTIONS[hook.artDirection];
     const newsCard = hook.artDirection === "news-fast" && hook.preset === "banner" && hook.anchor === "bottom";
@@ -346,20 +362,26 @@ export function HeadlineHookView({
     // A short, single auto-sized phrase can use both tiers. Never repartition
     // an authored line break, explicit typography or a separate subheading.
     const length = baseGraphemeCount(hook.headline);
-    const split = !subheadlineText && !hook.fontSize && !hook.subheadlineFontSize
+    const split = !opening && !subheadlineText && !hook.fontSize && !hook.subheadlineFontSize
       && !headlineText.includes("\n") && length >= 10 && length <= 19
       ? balancedTitleBreak(headlineText) : null;
-    const lead = split?.[0] ?? headlineText;
-    const follow = split?.[1] ?? subheadlineText;
+    const font = resolvedTitleFont(hook);
+    const pillText = opening && (opening.lead ? { lead: "", key: opening.lead } : opening);
+    const pill = pillText && fitTitleLines(hook, pillText, {
+      width: baseGraphemeCount(pillText.key) <= 11 ? 690 : 760, maxKeyPx: 156, minKeyPx: 84,
+    });
+    const lead = pill?.key.join("\n") ?? split?.[0] ?? headlineText;
+    const follow = opening ? (opening.lead ? opening.key : undefined) : split?.[1] ?? subheadlineText;
     const count = (text: string) => Math.max(1, baseGraphemeCount(text.replace(/[\u2060\u200B]/gu, "")));
     // Wide Latin capitals need more horizontal room than Thai base glyphs.
     const widthUnits = (text: string) => count(text) + (text.match(/[A-Z]/gu)?.length ?? 0) * 0.5
       + (text.match(/[MW]/gu)?.length ?? 0) * 0.5;
     const px = (n: number) => `${n * frameScale}px`;
     const short = count(lead) <= 11 && !lead.includes("\n");
-    const titlePx = hook.fontSize ? sizes.headline : short
+    const titlePx = pill ? pill.keyPx : hook.fontSize ? sizes.headline : short
       ? Math.min(168, 1370 / widthUnits(lead)) : sizes.headline;
-    const followPx = hook.subheadlineFontSize || hook.fontSize || !follow
+    const followPx = opening && follow ? Math.min(hook.fontSize ?? 150, 864 / titleLineEm(follow, font))
+      : hook.subheadlineFontSize || hook.fontSize || !follow
       ? sizes.subheadline : Math.min(122, Math.max(sizes.subheadline, 1460 / widthUnits(follow)));
     return (
       <div

@@ -1,6 +1,8 @@
 import type { ActiveStylePackId } from "./style-pack-catalog";
-import { loanwordSpans } from "./thai-loanwords";
-import { computeProtectedSubtitleSpans, sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
+import { openingTitle, truncateAtWordBoundary } from "./opening-title";
+import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
+
+export { firstHeadlineLine, truncateAtWordBoundary } from "./opening-title";
 
 export const HEADLINE_HOOK_PRESETS = [
   "viral",
@@ -74,6 +76,18 @@ export type HeadlineHookConfig = {
    * ever stored next to a blank `headline` — a headline the creator cleared never carries it.
    */
   headlineFromScript?: true;
+  /**
+   * Set on a title taken from the script: the opening words of `headline` that go on the
+   * small line above the key line. "" means the whole title is the key line. Omitted on older
+   * and hand-made titles, which keep the layout they were saved with.
+   */
+  leadText?: string;
+  /** Ink for the key line when the title opens on a light motion card (`positionOpeningTitle`). */
+  paperInk?: string;
+  /** The title's own shot ends here, so the title leaves with it. */
+  leaveAtMs?: number;
+  /** Where `positionOpeningTitle` put the title. Still there = the creator has not moved it. */
+  placedTop?: number;
 };
 
 export type HeadlineHookSuggestion = {
@@ -85,6 +99,8 @@ type TitleDirection = {
   font: HeadlineHookFontFamily;
   accent: string;
   top: number;
+  /** Where titles saved before the placement change sit. */
+  formerTop?: number;
   layout: "cinema" | "editorial" | "data" | "bulletin" | "ink" | "soft";
   enterMs: number;
 };
@@ -94,14 +110,14 @@ export const TITLE_DIRECTIONS: Record<ActiveStylePackId, TitleDirection> = {
   "thai-history": { font: "Pridi", accent: "#FFDA91", top: 21, layout: "editorial", enterMs: 440 },
   "life-drama": { font: "Sarabun", accent: "#FFE1C9", top: 45, layout: "cinema", enterMs: 420 },
   "finance-clear": { font: "IBM Plex Sans Thai", accent: "#83C5FF", top: 19, layout: "data", enterMs: 250 },
-  "news-fast": { font: "Kanit", accent: "#FF5948", top: 47, layout: "bulletin", enterMs: 170 },
+  "news-fast": { font: "Kanit", accent: "#FF5948", top: 17, formerTop: 47, layout: "bulletin", enterMs: 170 },
   "health-simple": { font: "Prompt", accent: "#99F3CB", top: 17, layout: "soft", enterMs: 320 },
   "premium-product": { font: "Fahkwang", accent: "#FFF0C7", top: 21, layout: "editorial", enterMs: 480 },
-  "comic-story": { font: "K2D", accent: "#FFD978", top: 16, layout: "ink", enterMs: 210 },
-  "shop-review": { font: "Mitr", accent: "#FFF084", top: 17, layout: "bulletin", enterMs: 200 },
+  "comic-story": { font: "K2D", accent: "#FFD978", top: 48, formerTop: 16, layout: "ink", enterMs: 210 },
+  "shop-review": { font: "Mitr", accent: "#FFF084", top: 48, formerTop: 17, layout: "bulletin", enterMs: 200 },
   "listicle-fast": { font: "Kanit", accent: "#FFC367", top: 18, layout: "data", enterMs: 180 },
   "ai-tech-doc": { font: "IBM Plex Sans Thai", accent: "#7EEAFF", top: 19, layout: "data", enterMs: 300 },
-  "true-crime": { font: "Pridi", accent: "#FF9885", top: 46, layout: "bulletin", enterMs: 380 },
+  "true-crime": { font: "Pridi", accent: "#FF9885", top: 17, formerTop: 46, layout: "bulletin", enterMs: 380 },
   "self-growth": { font: "Prompt", accent: "#FFDB8D", top: 20, layout: "cinema", enterMs: 360 },
   "event-mission-vlog": { font: "Mitr", accent: "#93F4DF", top: 18, layout: "ink", enterMs: 220 },
   "proud-moment-highlight": { font: "Fahkwang", accent: "#FFE3AB", top: 22, layout: "editorial", enterMs: 460 },
@@ -112,21 +128,50 @@ export function isTitleDirection(id: unknown): id is ActiveStylePackId {
   return typeof id === "string" && Object.prototype.hasOwnProperty.call(TITLE_DIRECTIONS, id);
 }
 
+/** Whether the title still sits where its direction put it. */
+export function isDirectionTop(id: ActiveStylePackId, topPercent: number | undefined): boolean {
+  const { top, formerTop } = TITLE_DIRECTIONS[id];
+  return topPercent === top || (formerTop !== undefined && topPercent === formerTop)
+    || (id === "news-fast" && topPercent === SPLIT_SCREEN_TITLE_TOP);
+}
+
+/** A card on the line between the two pictures of a split screen. */
+export const SPLIT_SCREEN_TITLE_TOP = 52;
+export function isSplitScreenTitle(hook: { artDirection?: unknown; preset?: unknown }): boolean {
+  return hook.artDirection === "news-fast" && hook.preset === "banner";
+}
+
+function bandAt(topPercent: number): Pick<HeadlineHookConfig, "topPercent" | "anchor" | "offsetPercent"> {
+  const low = topPercent > MAX_HEADLINE_HOOK_TOP_PERCENT;
+  return { topPercent, anchor: low ? "bottom" : undefined, offsetPercent: low ? 100 - topPercent : undefined };
+}
+
+/** The title as its style has it, without the place found for it over other pictures. */
+export function unplacedTitle<T extends Partial<HeadlineHookConfig>>(hook: T): T {
+  const { placedTop, topPercent, anchor, artDirection } = hook;
+  if (placedTop === undefined || placedTop !== topPercent
+    || anchor !== (placedTop > MAX_HEADLINE_HOOK_TOP_PERCENT ? "bottom" : "top")) return hook;
+  const home = !isTitleDirection(artDirection) ? DEFAULT_HEADLINE_HOOK_TOP_PERCENT
+    : isSplitScreenTitle(hook) ? SPLIT_SCREEN_TITLE_TOP : TITLE_DIRECTIONS[artDirection].top;
+  return { ...hook, ...bandAt(home), placedTop: undefined };
+}
+
 /** Only move the generated position. An authored anchor, offset or font wins. */
 export function directTemplateTitle(
-  current: Partial<HeadlineHookConfig> | null | undefined,
+  saved: Partial<HeadlineHookConfig> | null | undefined,
   id: unknown,
+  preset?: HeadlineHookPreset,
 ): Partial<HeadlineHookConfig> {
   if (!isTitleDirection(id)) return { artDirection: undefined };
+  const current = saved && unplacedTitle(saved);
   const previous = current?.artDirection;
-  const priorTop = isTitleDirection(previous) ? TITLE_DIRECTIONS[previous].top : DEFAULT_HEADLINE_HOOK_TOP_PERCENT;
-  if ((current?.topPercent !== undefined && current.topPercent !== priorTop)
-    || (current?.anchor && !previous)) return { artDirection: id };
-  const topPercent = TITLE_DIRECTIONS[id].top;
+  const moved = current?.topPercent !== undefined && !(isTitleDirection(previous)
+    ? isDirectionTop(previous, current.topPercent)
+    : current.topPercent === DEFAULT_HEADLINE_HOOK_TOP_PERCENT);
+  if (moved || (current?.anchor && !previous)) return { artDirection: id };
   return {
-    artDirection: id, topPercent,
-    anchor: topPercent > MAX_HEADLINE_HOOK_TOP_PERCENT ? "bottom" : undefined,
-    offsetPercent: topPercent > MAX_HEADLINE_HOOK_TOP_PERCENT ? 100 - topPercent : undefined,
+    artDirection: id,
+    ...bandAt(isSplitScreenTitle({ artDirection: id, preset }) ? SPLIT_SCREEN_TITLE_TOP : TITLE_DIRECTIONS[id].top),
   };
 }
 
@@ -143,6 +188,9 @@ export const MIN_HEADLINE_HOOK_DURATION_MS = 3_000;
 export const MAX_HEADLINE_HOOK_DURATION_MS = 20_000;
 export const MIN_SMART_DEFAULT_HEADLINE_CLIP_MS = 8_000;
 export const SMART_DEFAULT_HEADLINE_DURATION_MS = 3_000;
+/** A title needs this long to be read, whatever the first shot does. */
+export const MIN_OPENING_SHOT_MS = 1_800;
+export const MAX_OPENING_SHOT_MS = 5_000;
 export const SMART_DEFAULT_HEADLINE_MAX_CLIP_SHARE = 0.35;
 export const MAX_SMART_DEFAULT_HEADLINE_CHARS = 36;
 export const MAX_AUTO_HEADLINE_HOOK_CHARS = 44;
@@ -404,14 +452,15 @@ export function normalizeHeadlineHook(
     offsetPercent = Math.round(anchor === "bottom" ? 100 - topPercent : topPercent);
   }
 
+  const durationMs = clampHeadlineHookDurationMs(
+    finiteOr(input.durationMs, autoHeadlineHookDurationMs(totalDurationMs)),
+    totalDurationMs,
+  );
   return {
     enabled: input.enabled === true && headline.length > 0,
     headline,
     ...(subheadline ? { subheadline } : {}),
-    durationMs: clampHeadlineHookDurationMs(
-      finiteOr(input.durationMs, autoHeadlineHookDurationMs(totalDurationMs)),
-      totalDurationMs,
-    ),
+    durationMs,
     ...(isTitleDirection(input.artDirection) ? { artDirection: input.artDirection } : {}),
     preset: isHeadlineHookPreset(input.preset)
       ? input.preset
@@ -434,6 +483,30 @@ export function normalizeHeadlineHook(
     ...(input.headlineFromScript === true && headline.length === 0
       ? { headlineFromScript: true as const }
       : {}),
+    ...openingTitleFields(input, headline, durationMs, topPercent),
+  };
+}
+
+/** What only a title taken from the script carries. */
+function openingTitleFields(
+  input: Record<string, unknown>,
+  headline: string,
+  durationMs: number,
+  topPercent: number,
+): Pick<HeadlineHookConfig, "leadText" | "paperInk" | "leaveAtMs" | "placedTop"> {
+  if (typeof input.leadText !== "string" || !headline.trim()) return {};
+  const lead = input.leadText.replace(/\s+/gu, " ").trim();
+  // Edited words no longer open with the old lead: the whole title is the key line then.
+  const leadText = headline.startsWith(lead) && headline.slice(lead.length).trim() ? lead : "";
+  return {
+    leadText,
+    ...(typeof input.paperInk === "string" && /^#[0-9a-f]{6}$/iu.test(input.paperInk)
+      ? { paperInk: input.paperInk } : {}),
+    // Only the standard opening beat follows its shot. A chosen duration stays as chosen.
+    ...(typeof input.leaveAtMs === "number" && durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS
+      && input.leaveAtMs >= MIN_OPENING_SHOT_MS && input.leaveAtMs <= MAX_OPENING_SHOT_MS
+      ? { leaveAtMs: Math.round(input.leaveAtMs) } : {}),
+    ...(input.placedTop === topPercent ? { placedTop: topPercent } : {}),
   };
 }
 
@@ -465,88 +538,24 @@ export function normalizeHeadlineHookDraft(
   };
 }
 
-// A caption or a character budget can end immediately after a connector.
-// Match whole tokens so words like "ทะเล" and "ตั้งแต่" are never trimmed by suffix.
-const CONNECTOR = /^(?:และ|หรือ|แต่|เพราะ|เพราะว่า|เพื่อ|เพื่อให้|ซึ่ง|โดย|ถ้า|ว่า|กับ|ของ|ที่|ใน|จาก|เมื่อ|จึง|เช่น|and|or|but|because)$/iu;
-const REQUIRES_COMPLEMENT = /^(?:ทุก|ไม่|ไม่ได้|ไม่ใช่|จะ|กำลัง|ต้อง|ควร|ยัง|ให้|รับ|คือ|เป็น|แค่|เพียง|สำหรับ)$/u;
-
-export function truncateAtWordBoundary(value: string, maxChars: number, kind: "headline" | "message" = "headline"): string {
-  const segmenter = typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter("th", { granularity: "word" })
-    : null;
-  const words = segmenter
-    ? segmenter.segment(value)
-    : Array.from(value.matchAll(/\S+/gu), m => ({ index: m.index, segment: m[0] }));
-  const spans = kind === "headline" ? computeProtectedSubtitleSpans(value) : loanwordSpans(value);
-  const shortening = Array.from(value).length > maxChars;
-  const minClause = Math.floor(maxChars * 0.55);
-  let best = "";
-  let clause = "";
-  for (const { index, segment } of words) {
-    const end = index + segment.length;
-    if (end > maxChars * 2) break;
-    const prefix = value.slice(0, end);
-    if (Array.from(prefix).length > maxChars) break;
-    if (!segment.trim()) {
-      // Prefer an existing phrase break over borrowing a word from the next
-      // line. Retain the previous minimum so a short opening label can grow.
-      if (Array.from(best).length >= minClause) clause = best;
-      continue;
-    }
-    if (THAI_COMBINING_OR_REPEAT_RE.test(value.slice(end))) continue;
-    if (spans.some(span => end > span.start && end < span.end)) continue;
-    // ICU tokenizes ไม่|ได้ and may also return ไม่ได้ as one token. Neither
-    // is a safe endpoint before a predicate. A complete line ending in ได้
-    // (or a creator's manually typed hook) must still be allowed.
-    if (kind === "headline" && shortening && /\S/u.test(value.slice(end))
-      && (REQUIRES_COMPLEMENT.test(segment) || (segment === "ได้" && prefix.endsWith("ไม่ได้")))) continue;
-    if (CONNECTOR.test(segment) && !(kind === "headline" && prefix.endsWith("ขายของ"))) {
-      // Prefer a self-contained subject over half of a relative clause.
-      if (!/^(?:กับ|ของ|ที่|ใน|จาก)$/u.test(segment)
-        || (segment === "ที่" && kind === "headline"
-          && Array.from(best).length >= minClause)) clause = best;
-      continue;
-    }
-    if (/^[,;:·•&/\-–—]+$/u.test(segment)) {
-      clause = best;
-      continue;
-    }
-    if (/^[.!?…ฯ]+$/u.test(segment) && best !== value.slice(0, index).trimEnd()) continue;
-    best = prefix;
-  }
-  if (shortening && clause.length >= 4) return clause;
-  return /[\p{L}\p{N}]/u.test(best) ? best : "";
-}
-
-/** Read only the opening line, even for a full-length narration. */
-export function firstHeadlineLine(text: string): string {
-  const firstWord = text.search(/[^\s#*_`>]/u);
-  if (firstWord < 0) return "";
-  return text.slice(firstWord, firstWord + 400).split(/[\r\n]/u, 1)[0]
-    .replace(/[#*_`>]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function firstMeaningfulExcerpt(text: string): string {
-  const normalized = firstHeadlineLine(text);
-  if (!normalized) return "";
-
-  const sentence = normalized.split(/(?<=[.!?…ฯ])\s+/u)[0] ?? normalized;
-  return truncateAtWordBoundary(sentence, MAX_AUTO_HEADLINE_HOOK_CHARS);
+/** The words and the two lines of an automatic title. Web and MCP both come here. */
+export function scriptHeadline(sourceText: string): { headline: string; leadText?: string } {
+  const { text, lead = "" } = openingTitle(sourceText);
+  return text ? { headline: text, leadText: lead } : { headline: "" };
 }
 
 export function createDefaultHeadlineHook(
   sourceText: string,
   totalDurationMs: number,
 ): HeadlineHookConfig {
-  const headline = firstMeaningfulExcerpt(sourceText);
+  const { headline, leadText } = scriptHeadline(sourceText);
   return {
     enabled: headline.length > 0,
     headline,
     durationMs: autoHeadlineHookDurationMs(totalDurationMs),
     preset: DEFAULT_HEADLINE_HOOK_PRESET,
     topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
+    ...(leadText === undefined ? {} : { leadText }),
   };
 }
 
@@ -565,9 +574,10 @@ export function applyHeadlineHookPatchWithFallback(
   // A manual preset replaces the template layout even if its fallback preset is the same.
   if (patch.preset && !patch.artDirection) delete merged.artDirection;
   if (patch.enabled === true && !merged.headline.trim()) {
-    const fallbackHeadline = createDefaultHeadlineHook(sourceText, totalDurationMs).headline;
-    if (fallbackHeadline) {
-      merged.headline = fallbackHeadline;
+    const fallback = createDefaultHeadlineHook(sourceText, totalDurationMs);
+    if (fallback.headline) {
+      merged.headline = fallback.headline;
+      merged.leadText = fallback.leadText;
     }
   }
   return merged;
@@ -586,10 +596,10 @@ export function fillHeadlineFromScript(
   subtitleVerticalPos?: number,
 ): HeadlineHookConfig {
   if (!hook.headlineFromScript || hook.headline.trim()) return hook;
-  const headline = createDefaultHeadlineHook(sourceText, totalDurationMs).headline;
-  if (!headline) return hook;
+  const fromScript = scriptHeadline(sourceText);
+  if (!fromScript.headline) return hook;
   return normalizeHeadlineHook(
-    { ...hook, headline, enabled: true },
+    { ...hook, ...fromScript, enabled: true },
     totalDurationMs,
     subtitleVerticalPos,
   ) ?? hook;
@@ -607,7 +617,8 @@ export function headlineHookEndMs(
   totalDurationMs: number,
 ): number {
   if (!hook?.enabled || !hook.headline.trim()) return 0;
-  return clampHeadlineHookDurationMs(hook.durationMs, totalDurationMs);
+  const endMs = clampHeadlineHookDurationMs(hook.durationMs, totalDurationMs);
+  return hook.leaveAtMs === undefined ? endMs : Math.min(hook.leaveAtMs, Math.max(endMs, finiteOr(totalDurationMs, 0)));
 }
 
 export function isHeadlineHookActive(
@@ -751,7 +762,6 @@ export function resolveInitialHeadlineHookFromJobInput(
   ) ?? undefined;
 }
 
-const THAI_COMBINING_OR_REPEAT_RE = /^[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E\u0E46]/u;
 const SMART_HEADLINE_QUESTION_RE =
   /[?？]|(?:ทำไม|ยังไง|อย่างไร|ไหม|หรือไม่|จริงไหม|หรือเปล่า|รู้ไหม|เคยไหม)/u;
 
@@ -819,6 +829,7 @@ export function deriveSmartDefaultHeadlineHook(
     MAX_SMART_DEFAULT_HEADLINE_CHARS,
   );
   if (!headline) return undefined;
+  const opening = scriptHeadline(headline);
 
   const durationMs = Math.min(
     SMART_DEFAULT_HEADLINE_DURATION_MS,
@@ -832,6 +843,7 @@ export function deriveSmartDefaultHeadlineHook(
     {
       enabled: true,
       headline,
+      leadText: opening.headline === headline ? opening.leadText : "",
       durationMs,
       preset,
       topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
