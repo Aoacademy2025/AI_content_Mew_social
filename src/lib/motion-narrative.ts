@@ -1,8 +1,12 @@
 /** Shared by automatic inserts, AutoMix and caption overlays. Classify the
  * whole narration once. A date, duration or number alone never sets a genre. */
+import { isFirstLookText } from "./look";
+
 export type NarrativeMotionDirection = "night" | "archive" | "editorial";
 
 export function narrativeMotionDirection(text: string, style?: unknown): NarrativeMotionDirection | undefined {
+  // Story cards came with the numbered looks.
+  if (isFirstLookText()) return undefined;
   const id = typeof style === "string" ? style : "";
   if (/thai-ghost|true-crime|myth-folklore|dark-story|horror|^(?:clip-)?mystery$/iu.test(id)) return "night";
   if (/chronicle|diorama|thai-history|biography|era-comparison|timeline-fast-recap/iu.test(id)) return "archive";

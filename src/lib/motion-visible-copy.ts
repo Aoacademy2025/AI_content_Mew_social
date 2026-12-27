@@ -359,7 +359,7 @@ export function overlayMotionCards(
 }
 
 /** Where a presenter covers the picture. An unknown mode counts as the whole clip. */
-function presenterSpans(presenter: Presenter | null, totalMs: number) {
+export function presenterSpans(presenter: Presenter | null, totalMs: number) {
   const mode = presenter?.avatarModel === "upload-cutaway" && !presenter.cutawayPersonRanges ? "unknown" : presenter?.avatarMode;
   const spans = (presenter?.cutawayPersonRanges ?? []).map(range => ({ startMs: range.start * 1000, endMs: range.end * 1000 }));
   if (!mode || mode === "none") return spans;

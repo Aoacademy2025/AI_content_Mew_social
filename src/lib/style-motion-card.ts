@@ -17,6 +17,7 @@ import {
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
+import { isFirstLookText } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import {
   normalizeStyleCommunityWindowOverrides,
@@ -275,7 +276,7 @@ export function planStyleCard<W extends InsertWindow>(input: {
   const { clock, captions } = input;
   const card = input.card ?? input.comparison ?? null;
   const unchanged = { card: input.card, windows: input.windows };
-  if (!card || input.fixed || !clock || tellsStory(card, clock.phrases.join(" "), input.clipLook)) return unchanged;
+  if (!card || input.fixed || !clock || isFirstLookText() || tellsStory(card, clock.phrases.join(" "), input.clipLook)) return unchanged;
   const around = (place: StyleCardPlace) => {
     const plan = windowsAroundCard({ place, clock, captions, cut: input.cut });
     // More shots than before would order more pictures than the clip was priced for.
@@ -438,7 +439,7 @@ function cardFromScript(input: {
 }): MotionTemplateConfig {
   const themeId = motionTemplateEntry(input.templateId).themeId;
   const continued = input.continued === true;
-  const copy = motionInsertCopy(input.templateId, input.spokenText, { continued })
+  const copy = isFirstLookText() ? undefined : motionInsertCopy(input.templateId, input.spokenText, { continued })
     ?? motionInsertCopy(input.templateId, input.spokenText, { continued, crowded: true });
   return planMotionSceneForWindow({
     themeId,
@@ -556,6 +557,7 @@ export function placeStyleMotionCard(input: {
   if (!card || (!input.at && windows.length < 3)) return undefined;
 
   const headlineEndMs = Math.max(0, input.headlineEndMs);
+  const firstLook = isFirstLookText();
   const story = input.at ? undefined : tellsStory(card, windows.map(w => w.text).join(" "), input.clipLook);
   let index = input.at?.index ?? windows.findIndex(
     (window, i) => i >= 1 && i < windows.length - 1 && window.startMs >= headlineEndMs,
@@ -564,7 +566,7 @@ export function placeStyleMotionCard(input: {
 
   let templateId = input.at?.templateId ?? card.templateId;
   let spokenText = (windows[index]?.text ?? "").trim();
-  if (story) {
+  if (story || firstLook) {
     // The closing window is never borrowed: it is the sign-off, not part of this beat.
     const read = scriptForCard(windows, index, 3, windows.length - 2);
     if (read.phrases.length < 2) return undefined;
@@ -580,7 +582,7 @@ export function placeStyleMotionCard(input: {
     windowIndex: index,
     totalWindows: windows.length,
     spokenText,
-    brandCi: input.clipLook ?? resolveMotionBrandCiFromPalette({
+    brandCi: (firstLook ? undefined : input.clipLook) ?? resolveMotionBrandCiFromPalette({
       themeId,
       palette: card.palette ?? input.brandPalette,
       fontFamily: input.fontFamily,

@@ -21,8 +21,8 @@ const SHAPE = {
   // A list that fills up while it is explained.
   expert: { targetMs: 6_500, minMs: 3_000, rows: 4, rowChars: 44 },
 } as const;
-/** With less between two turns of the presenter there is nothing to show. */
-const MIN_CARDS_MS = 400;
+/** A card on screen for less than this cannot be read. */
+export const MIN_CARDS_MS = 1_500;
 /** What is left of a phrase when the presenter leaves. With less the cards start on the next one. */
 const MIN_REST_MS = 400;
 /** What the presenter may still say of the last row after coming back. */
@@ -41,6 +41,19 @@ const WRAPS_UP = /สรุป|ทบทวน|เท่านี้|แค่�
 const CONTINUES = /^(?:ที่|ให้|ไว้|กับ|ใน|ของ|โดย|ด้วย|ตาม|จาก|คือ|ว่า)/u;
 const LEANS_ON = /^(?:ถ้า|หาก|แม้|เมื่อ|เวลา|พอ|เพราะ|แทนที่จะ)/u;
 
+/** What a presenter who opens, or opens and closes, leaves for the cards. */
+const cardsSpan = (presenter: PresenterSeconds, audioEndMs: number) => ({
+  startMs: presenter.introSecs * 1_000,
+  endMs: audioEndMs - (presenter.mode === "bookend-both" ? presenter.tailSecs * 1_000 : 0),
+});
+
+/** False when the presenter is back, or the clip over, before a card could be read. */
+export function hasRoomForCards(presenter: PresenterSeconds, audioEndMs: number): boolean {
+  if (!presenter.mode?.startsWith("bookend")) return true;
+  const span = cardsSpan(presenter, audioEndMs);
+  return span.endMs - span.startMs >= MIN_CARDS_MS;
+}
+
 /**
  * Cuts a clip of drawn cards where the speaker starts a new phrase, so a card says what is
  * heard while it is up and nothing of the card before it. A presenter keeps exactly the
@@ -58,9 +71,8 @@ export function planStudyCards(input: {
   const { study, captions, audioEndMs, presenter } = input;
   if (!presenter) return cutCards(input, input.clock, null);
   if (study !== "expert" || !presenter.mode?.startsWith("bookend")) return null;
-  const both = presenter.mode === "bookend-both";
-  const span = { startMs: presenter.introSecs * 1_000, endMs: audioEndMs - (both ? presenter.tailSecs * 1_000 : 0) };
-  if (span.endMs - span.startMs < MIN_CARDS_MS) {
+  const span = cardsSpan(presenter, audioEndMs);
+  if (!hasRoomForCards(presenter, audioEndMs)) {
     return { windows: [windowOf(captions, 0, audioEndMs, captions.map((caption) => caption.text.trim()).join(" "))], copy: [null] };
   }
   // A script that cannot be cut into phrases is cut where its captions change.
