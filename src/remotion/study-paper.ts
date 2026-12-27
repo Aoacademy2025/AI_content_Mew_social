@@ -531,6 +531,30 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     stroke(mix(primaryColor, "#fff9ed", .43), 1.6);
     ctx.restore();
   }
+  type Curve = (t: number) => [number, number];
+  const bend = (...points: [number, number][]): Curve => t => {
+    let line = points;
+    while (line.length > 1) line = line.slice(1).map((b, i) => [line[i][0] + (b[0] - line[i][0]) * t, line[i][1] + (b[1] - line[i][1]) * t]);
+    return line[0];
+  };
+  const between = (a: Curve, b: Curve, k: number): Curve => t => {
+    const [x, y] = a(t), [u, v] = b(t);
+    return [x + (u - x) * k, y + (v - y) * k];
+  };
+  /** Red twine along a free curve, drawn from its start up to k. */
+  function twine(curve: Curve, k: number, loose = false) {
+    if (k <= .01) return;
+    ctx.save();
+    ctx.beginPath();
+    for (let j = 0; j <= 48; j++) ctx.lineTo(...curve(k * j / 48));
+    shadow(3, 3);
+    stroke(mix(primary, ink, .33), 5);
+    shadow();
+    ctx.setLineDash([2.4, 3.4]);
+    stroke(mix(primaryColor, "#fff9ed", .4), 2);
+    ctx.restore();
+    if (loose) dot(...curve(k), 4, mix(primary, ink, .33));
+  }
   function photo(i: number, dir: number, t: number) {
     shadow(9, 6);
     box(-101, -8, 202, 183, "#fffef9");
@@ -946,6 +970,9 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       line(-65, 151, 65, 151, ink, 1.4);
       line(-42, 160, 42, 160, ink, 1.4);
     };
+    // One pin holds each print at its corner next to the gutter, so the string can run
+    // from pin to pin beside the pictures.
+    const held: { x: number; y: number; rim: (v: number) => [number, number]; pinned: number }[] = [];
     for (let i = pins.length - 1; i >= 0; i--) {
       const { dir, x, y, text, at: said } = pins[i];
       const noteW = count === 1 ? 400 : 490 - 220 * zoom - 6;
@@ -1006,12 +1033,35 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       }
       tape(dir * 66, 3, dir * .35, 72);
       ctx.restore();
+      const place = (u: number, v: number): [number, number] => [
+        px + size * (u * Math.cos(tilt) - v * Math.sin(tilt)), py + size * (u * Math.sin(tilt) + v * Math.cos(tilt)),
+      ];
+      const [x0, y0] = place(-dir * 87, -85);
+      held[i] = { x: x0, y: y0, rim: v => place(-dir * 97, v), pinned: i ? reveal(said - .02, .24) : reveal(-.3, .3) };
     }
-    for (let i = 1; i < pins.length; i++) {
-      const a = pins[i - 1], b = pins[i];
-      thread(a.x, a.y + 4, b.x, b.y + 4, reveal(b.at - .04, .46));
+    // The string comes in from the edge of the desk, holds the first print and reaches
+    // the next one when the narrator does. Its free end hangs beside the last picture.
+    const lead = held[0];
+    if (lead) {
+      twine(bend([560, start - 34], [470, start + 6], [lead.x + 60, lead.y + 34], [lead.x, lead.y]), 1);
+      held.forEach((from, i) => {
+        const to = held[i + 1];
+        // Down the white rim of the print: clear of the picture and of the words beside it.
+        const [endX, endY] = from.rim(to ? 30 : 12);
+        const hang = bend([from.x, from.y], from.rim(-50), from.rim(-12), [endX + 3 * Math.sin(now * 2.1 + i), endY]);
+        // Around the large print on its right, below it and off the page on the left.
+        const wrap = bend([from.x, from.y], [520, from.y + 90], [498, from.y + 330], [500, floor + 30], [360, floor - 40], [210, floor - 26], [14, floor - 96]);
+        const free = !i && opens && dealt < 1 && count > 1 ? between(wrap, hang, dealt) : hang;
+        if (!to) return twine(free, i ? from.pinned : 1, dealt > .6);
+        const joined = reveal(pins[i + 1].at - .1, .42);
+        const [turnX] = from.rim(88);
+        const down = bend([from.x, from.y], from.rim(-50), from.rim(0), from.rim(66));
+        const over = bend(from.rim(66), from.rim(88), [(turnX + to.x) / 2, to.y + 2], [to.x, to.y]);
+        const link: Curve = t => t < .55 ? down(t / .55) : over((t - .55) / .45);
+        twine(joined ? between(free, link, joined) : free, i ? from.pinned : 1, !joined && dealt > .6);
+      });
     }
-    for (const pinned of pins) pin(pinned.x, pinned.y + 4, reveal(pinned.at + .06, .22));
+    held.forEach(({ x, y, pinned }) => pin(x, y, pinned));
     ctx.restore();
   }
   function clueNote(text: string, w: number, h: number, start: number) {

@@ -82,6 +82,41 @@ const DOUBTFUL = /ไม่|ยัง|หาย|พัง|เสีย|แตก
 const warmMessage = (text: string) => /ขอบคุณ|ขอบใจ|ประทับใจ|ดีใจ|ชอบ|น่ารัก|ถูกใจ|ยินดี|รักเลย|thank/iu.test(text)
   && !/ไม่(?:ค่อย)?(?:ชอบ|ถูกใจ|ประทับใจ)/u.test(text);
 
+const ASKING = /[?？]|(?:ไหม|มั้ย|หรือเปล่า|หรือยัง|รึยัง|เท่าไ(?:ร|หร่)|เมื่อไ(?:ร|หร่)|ที่ไหน|ยังไง|อย่างไร|กี่\S{1,8}|(?<!นะ|น่ะ|ล่ะ)คะ)\s*(?:คะ|ครับ|นะคะ|นะครับ|บ้าง|ดี)?\s*$/u;
+const REPLYING = /^(?:ได้(?:เลย|ค่ะ|ครับ|สิ|แน่นอน)|โอเค|ยินดี|ด้วยความยินดี|รับทราบ|จัดให้|(?:รอ)?สักครู่|มี(?:ค่ะ|ครับ|พร้อมส่ง)|ใช่(?:ค่ะ|ครับ|แล้ว)|ไม่เป็นไร|เดี๋ยว(?:เช็[กค]|ดู|จัด)|ขอโทษ|ขออภัย)/u;
+const VOICES: [RegExp, RegExp] = [
+  /^(?:ลูกค้า|ผู้ซื้อ|คนซื้อ|คนถาม)\s*(?:(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|กลับ)?(?:ว่า)?|ว่า|[:：])/u,
+  /^(?:ร้าน(?:ค้า|เรา)?|แม่ค้า|พ่อค้า|แอดมิน|ทีมงาน|เรา)\s*(?:(?:ถาม|ตอบ|บอก|ทัก|พิมพ์)(?:มา|กลับ)?(?:ว่า)?|ว่า|[:：])/u,
+];
+/**
+ * Who says each message: false for the person who opens the chat, true for the other
+ * one. A message changes sides only when its words show a new speaker: a named speaker,
+ * the other polite particle, an answer to a question or to a request.
+ */
+export function chatSides(texts: readonly string[]): boolean[] {
+  const male = [undefined, undefined] as (boolean | undefined)[];
+  let side = 0, first: number | null = null, asker: number | null = null;
+  return texts.map((text, i) => {
+    const before = texts[i - 1];
+    const named = VOICES.findIndex(voice => voice.test(text));
+    const gender = /ครับ|(?<!เ)ผม(?!ร่วง|หงอก|สวย|เสีย|แห้ง)/u.test(text) ? true : /ค่ะ|(?:^|[^ก-๙])หนู|คะ(?:\s|$|[?？])/u.test(text) ? false : undefined;
+    if (named >= 0) {
+      first ??= i ? (named === 0 ? side : 1 - side) : named;
+      side = named === first ? 0 : 1;
+    } else if (before !== undefined) {
+      const other = 1 - side;
+      if (gender !== undefined && male[side] !== undefined && male[side] !== gender) side = other;
+      else if (ASKING.test(before) && !ASKING.test(text)) side = other;
+      else if (REPLYING.test(text) && !REPLYING.test(before)) side = other;
+      // Whoever asked goes on asking, and thanks for the answer.
+      else if (asker !== null && asker !== side && (ASKING.test(text) || /^(?:งั้น|(?:ขอบคุณ|ขอบใจ)(?!ที่(?:สั่ง|อุดหนุน|ซื้อ|ใช้)|ลูกค้า))/u.test(text))) side = asker;
+    }
+    if (gender !== undefined) male[side] ??= gender;
+    if (ASKING.test(text)) asker = side;
+    return side === 1;
+  });
+}
+
 // A script subtitle is often the entire transcript repeated under its constituent
 // messages. Keep the reported-speech context even when the clip owns the header.
 function chatCopy(config: MotionTemplateConfig) {
@@ -550,8 +585,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const clock = motionClock(config, Math.max(lead + items.length, 1), durationMs);
     const now = p * clock.total;
     const headAt = heading ? clock.at[0] : 0;
+    const sides = notice ? [] : chatSides(rowsOf.map(row => row.text));
     const list = rowsOf.map((row, i) => ({
-      text: row.text, at: clock.at[Math.min(clock.at.length - 1, items.length ? lead + row.index : 0)], right: !notice && i % 2 === 1,
+      text: row.text, at: clock.at[Math.min(clock.at.length - 1, items.length ? lead + row.index : 0)], right: Boolean(sides[i]),
     }));
     // Without spoken times the narration may still be captioned below the card.
     const floor = clock.spoken ? 812 : 668;
@@ -589,15 +625,28 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const k = scaleOf(full);
     const side = 170 / k;
     const seen = (start: number, length = .34) => ease((now - start) / length);
-    const markNow = Math.min(mark, Math.max(0, area / k - full));
+    const z = 1 / k;
+    // The last card said is the one the clip ends on: it opens large while the older
+    // ones step back and the decoration clears away.
+    const final = cards.at(-1);
+    const ends = clock.spoken && final && cards.length > 1 && clock.total - final.at > 1.15;
+    const closing = ends ? ease((now - final.at + .04) / .56) : 0;
+    const markRest = Math.min(mark, Math.max(0, area * z - full));
+    const finaleRoom = area * z - full - (suppress ? 0 : 92);
+    // Opened with its picture, with its words alone, or not at all: whichever has room.
+    const opened = notice && final ? [...(final.stars ? [] : [{ bare: false, more: z * (final.value ? 408 : 218 + final.copy.height * 1.2) - final.height }]),
+      ...(final.value || final.stars ? [{ bare: true, more: z * (final.value ? 262 : 306) - final.height }] : [])].find(size => size.more <= finaleRoom) : undefined;
+    const finale = !ends ? 0 : notice ? Math.max(0, opened?.more ?? 0)
+      : final.height * (Math.max(1, Math.min(1.18, 398 * z / final.width)) - 1);
+    const opens = notice && finale > 40 ? closing : 0;
+    const markNow = notice ? markRest + (Math.min(markRest, area * z - full - finale) - markRest) * opens : markRest * (1 - closing);
     // The first card has the screen to itself until the second one: it opens large
     // and takes its place in the stack as the next arrives.
     const opener = cards[0];
     const wait = (cards[1]?.at ?? Infinity) - (opener?.at ?? 0);
     const alone = clock.spoken && wait > .9 ? 1 - ease((now - (opener?.at ?? 0) - wait + .26) / .42) : 0;
-    const z = 1 / k;
     const big = opener && notice ? Math.min(area * z - markNow - headH,
-      z * (opener.value ? 408 : opener.stars ? 334 : 218) + (opener.value || opener.stars ? 0 : opener.copy.height * 1.2)) : 0;
+      z * (opener.value ? 408 : opener.stars ? 396 : 218) + (opener.value || opener.stars ? 0 : opener.copy.height * 1.2)) : 0;
     const swell = opener && !notice ? Math.max(1, Math.min(1.16, 404 * z / opener.width)) : 1;
     const extra = opener ? alone * Math.max(0, notice ? big - opener.height : opener.height * (swell - 1)) : 0;
     const topic = opener && !notice && clock.spoken && wait > .9 && !DOUBTFUL.test(opener.text) ? chatNoticeKind(opener.text) : "bell";
@@ -605,16 +654,19 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     const spare = area * z - full - markNow - 14;
     const stickerRest = spare >= 96 ? Math.min(128, spare) : 0;
     const stickerNow = hasSticker ? stickerRest + (Math.min(236 * z, Math.max(stickerRest, area * z - markNow - headH - opener.height * swell - 120)) - stickerRest) * alone : 0;
-    const stickerRow = stickerNow ? seen(opener.at + .16, .4) * (stickerNow + 14) : 0;
+    const stickerRow = stickerNow ? seen(opener.at + .16, .4) * (stickerNow + 14) * (1 - closing) : 0;
+    // One person talking: the wordless sticker is the other one's answer.
+    const answers = cards.every(card => !card.right);
     const heights = cards.map((card, i) => {
       const newer = i + 1 < cards.length ? seen(cards[i + 1].at) : 0;
-      return { scale: 1 - (1 - old) * newer, shown: seen(card.at), height: card.height + (i ? 0 : extra) };
+      return { scale: notice ? 1 - (1 - old) * newer : i < cards.length - 1 ? 1 - .14 * closing : 1,
+        shown: seen(card.at), height: card.height + (i ? 0 : extra) + (card === final ? (notice ? finale * opens : finale * closing) : 0) };
     });
     const grown = headH + stickerRow + cards.reduce((sum, _, i) =>
       sum + heights[i].shown * (heights[i].height * heights[i].scale + (i ? gap : 0)), 0);
     const stack = (grown + markNow) * k;
     // Resting place: the finished picture is centred; a young stack starts lower and rises.
-    let y = ceiling + Math.max(0, area - stack) * (notice ? .5 : .42) - Math.max(0, stack - area);
+    let y = ceiling + Math.max(0, area - stack) * (notice ? .5 : .42 + .06 * closing) - Math.max(0, stack - area);
     ctx.save();
     if (stack > area) { ctx.beginPath(); ctx.rect(0, ceiling - 24, 540, 960); ctx.clip(); }
     ctx.translate(270, 0);
@@ -658,31 +710,35 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       ctx.save();
       ctx.globalAlpha *= ease(elapsed / .2);
       if (notice) noticeCard(card, y + h / 2, scale, enter, elapsed, i === cards.length - 1 || now < cards[i + 1].at);
-      else message(card, y + h / 2, enter, elapsed, i === cards.length - 1, i ? 1 : 1 + (swell - 1) * alone);
+      else message(card, y + h / 2, enter, elapsed, i === cards.length - 1, i === cards.length - 1 && i ? 1 + finale / card.height * closing : i ? scale : scale + (swell - 1) * alone,
+        i < cards.length - 1 ? closing : 0);
       ctx.restore();
       y += h * shown;
       if (!i && stickerRow) {
-        const land = pop((elapsed - .24) / .36);
-        at(270 - side + stickerNow * .56, y + 14 + stickerNow * .5, Math.max(0, land), -.05 + .05 * Math.sin(now * 2.1) * alone - .3 * (1 - land));
+        const land = pop((elapsed - .24) / .36) * (1 - closing);
+        const turn = answers ? -1 : 1;
+        if (answers) {
+          at(270 + side, y + 14, 1);
+          ctx.globalAlpha *= 1 - closing;
+          avatar(true, stickerNow - 36, Math.max(0, land));
+          ctx.restore();
+        }
+        at(270 - turn * (side - stickerNow * .56), y + 14 + stickerNow * .5, Math.max(0, land), turn * (-.05 + .05 * Math.sin(now * 2.1) * alone - .3 * (1 - land)));
         sticker(topic, stickerNow * .94);
         ctx.restore();
         y += stickerRow;
       }
     }
-    // A kind last message ends the chat warmly. The hearts rise in the free space
-    // below it and fade before they reach the words.
-    const final = cards.at(-1);
-    if (!notice && final && clock.spoken && warmMessage(final.text)) {
-      const roof = y + 46;
-      for (let i = 0; i < 13; i++) {
-        const t = now - final.at - .3 - i * .09;
-        const from = 1000 / k;
-        if (t <= 0 || roof > from - 80) continue;
-        const rise = ease(t / (1.5 + i * 3 % 4 * .22));
-        const stop = roof + (from - 60 - roof) * (i * 7 % 13) / 13;
-        at(36 + 468 * (i * 5 % 13) / 12 + 13 * Math.sin(now * 1.7 + i), from + (stop - from) * rise, pop(t / .4), .22 * Math.sin(now * 1.4 + i * 2));
-        ctx.globalAlpha *= 1 - .3 * (1 - (stop - roof) / (from - roof));
-        heart(0, 0, 12 + (i * 5 % 4) * 7, i % 4 === 1 ? gradient(0, -20, 0, 20, white, mint) : gradient(0, -22, 0, 20, "#ffb3ae", "#ff4f6e", "#df1f49"));
+    // A kind last message ends the chat warmly: a short trail of hearts rises from it
+    // through the space beside the older messages of the same person.
+    if (!notice && final && ends && warmMessage(final.text) && cards.every(card => card.right === final.right)) {
+      const top = y - final.height - finale * closing;
+      for (let i = 0; i < 4; i++) {
+        const t = clamp((now - final.at - .42 - i * .13) / .6);
+        if (t <= 0) continue;
+        at(270 + (final.right ? -1 : 1) * ([224, 190, 219, 196][i] + 5 * Math.sin(now * 1.8 + i * 2)), top - 24 - i * 56 + 70 * (1 - ease(t)), pop(t), .16 * Math.sin(now * 1.5 + i * 2));
+        ctx.globalAlpha *= 1 - i * .16;
+        heart(0, 0, [21, 16, 13, 9][i], i === 1 ? gradient(0, -20, 0, 20, white, mint) : gradient(0, -22, 0, 20, "#ffb3ae", "#ff4f6e", "#df1f49"));
         ctx.restore();
       }
     }
@@ -694,8 +750,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       let placed = 0;
       // A few pieces gather in the middle, a full drop covers the whole floor.
       const floorSlots = wait > .9 && TOKENS.has(opener.kind) ? [0, 3, 6, 2, 5, 1, 4] : [3, 2, 4, 1, 5, 0, 6];
+      if (closing >= 1) return;
       for (const [i, card] of cards.entries()) {
-        const count = !TOKENS.has(card.kind) ? 0 : i || !(wait > .9) ? 3 : 13;
+        const count = !TOKENS.has(card.kind) || (card === final && ends) ? 0 : i || !(wait > .9) ? 3 : 13;
         if (placed + count > 19) break;
         for (let j = 0; j < count; j++, placed++) {
           const t = now - card.at - .1 - j * .055;
@@ -706,7 +763,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
           const fall = clamp(t / .52), after = Math.max(0, t - .52);
           const hop = Math.abs(Math.sin(after * 11)) * 26 * Math.exp(-6 * after);
           at(270 + ((slot - (row === 0 ? 3 : 2.5)) * 82 + (placed * 7 % 5 - 2) * 5) / k,
-            (-70 + (rest + 70) * fall * fall - hop) / k, 1.42 / k, (placed * 5 % 7 - 3) * .13 + 3 * (1 - fall) * (j % 2 ? 1 : -1));
+            (-70 + (rest + 70) * fall * fall - hop + (170 + j * 9) * closing * closing) / k, 1.42 / k, (placed * 5 % 7 - 3) * .13 + 3 * (1 - fall) * (j % 2 ? 1 : -1));
           shadow(9, 5);
           token(card.kind);
           shadow();
@@ -717,8 +774,8 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     function noticeCard(card: Card, cy: number, scale: number, enter: number, elapsed: number, newest: boolean) {
       at(270, cy + 74 * (1 - enter), scale * (.88 + .12 * enter), .03 * (1 - enter));
       const { width: w, copy } = card;
-      const open = card === opener ? alone : 0;
-      const h = card.height + (open ? extra : 0);
+      const open = card === opener ? alone : card === final ? opens : 0;
+      const h = card.height + (card === opener ? extra : card === final ? finale * opens : 0);
       const to = (row: number, large: number) => row + (large - row) * open;
       const tint = card.kind === "money" ? mint : card.kind === "rating" ? "#ffd45c" : card.kind === "parcel" ? "#f4bd7d" : mix(accent, white, .35);
       const lit = newest ? 1 : 1 - ease((now - cards[cards.indexOf(card) + 1].at) / .4);
@@ -738,8 +795,10 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       const ix = -w / 2 + 70;
       at(ix * (1 - open * open), to(0, -h / 2 + 104 * z), .7 + .3 * pop((elapsed - .06) / .34), .05 * Math.sin(elapsed * 16) * Math.exp(-3.4 * elapsed));
       const tile = 1.08 + ((1.68 + .03 * Math.sin(now * 3)) * z - 1.08) * open * open;
-      ctx.scale(tile, tile);
-      noticeIcon(card.kind);
+      const bare = card === final && card !== opener && Boolean(opened?.bare);
+      const shown = bare ? tile * (1 - open) : tile;
+      ctx.scale(shown, shown);
+      if (shown > .02) noticeIcon(card.kind);
       ctx.restore();
       const x = -w / 2 + 138;
       ctx.textAlign = "left";
@@ -747,9 +806,9 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       ctx.fillStyle = card.value ? "#dbeaff" : white;
       const first = card.value ? -h / 2 + 68 : card.stars ? -h / 2 + 78 : -copy.height / 2 + copy.size * 1.02;
       // Alone, the words stand centred under the picture. On the way to the row they slide and shrink.
-      const grow = to(1, Math.min(1.24 * z, (w - 56) / Math.max(...copy.lines.map(measure))));
+      const grow = to(1, Math.min((bare && card.stars ? 1.6 : 1.24) * z, (w - 56) / Math.max(...copy.lines.map(measure))));
       for (const [j, line] of copy.lines.entries()) {
-        at(to(x, -measure(line) * grow / 2), to(first + j * copy.size * 1.34, -h / 2 + 196 * z + (j + .82) * copy.size * grow * 1.3), grow);
+        at(to(x, -measure(line) * grow / 2), to(first + j * copy.size * 1.34, -h / 2 + (bare ? 34 : 196) * z + (j + .82) * copy.size * grow * 1.3), grow);
         ctx.fillText(line, 0, 0);
         ctx.restore();
       }
@@ -765,28 +824,35 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
         ctx.fillText(card.value, to(x - 2, -measure(card.value) / 2), foot);
         shadow();
       }
-      if (card.stars) givenStars(card.stars, elapsed, to(x + 27, -126), h / 2 - 62);
+      if (card.stars) {
+        at(to(x + 153, 0), h / 2 - to(62, bare ? 92 * z : 74), to(1, 1.34));
+        givenStars(card.stars, elapsed - .12 * open, -126, 0);
+        ctx.restore();
+      }
       ctx.restore();
     }
 
-    function message(card: Card, cy: number, enter: number, elapsed: number, last: boolean, grow: number) {
+    function message(card: Card, cy: number, enter: number, elapsed: number, last: boolean, grow: number, back: number) {
       const { width: w, height: h, right, copy } = card;
       at(270 + (right ? side : -side), cy + 30 * (1 - enter), (.82 + .18 * enter) * grow, (right ? -.04 : .04) * (1 - enter));
       const left = right ? -w : 0;
+      // Messages already read turn to dark glass, so the last one is the bright one.
+      const read = [mix(base, right ? mint : "#b9d6e6", .34), mix(base, right ? mint : "#b9d6e6", .26), mix(base, right ? mint : "#b9d6e6", .2)];
       avatar(right, h / 2 - 34, enter);
       shadow(17, 10);
       box(left, -h / 2, w, h, right ? [34, 34, 8, 34] : [34, 34, 34, 8],
-        right ? gradient(0, -58, 44, 60, mix(mint, white, .44), mint, mix(mint, ink, .11)) : gradient(0, -60, 50, 60, "#ffffff", "#e6f0f3"), "#ffffff99", 1.2);
+        gradient(0, -58, 44, 60, ...(right ? [mix(mint, white, .44), mint, mix(mint, ink, .11)] : ["#ffffff", "#f3f8f9", "#e6f0f3"]).map((tone, i) => mix(tone, read[i], back))),
+        back > .5 ? mint + "66" : "#ffffff99", 1.2);
       shadow();
       ctx.textAlign = "center";
       font(copy.size, copy.weight);
-      ctx.fillStyle = ink;
+      ctx.fillStyle = back > .5 ? "#eefcf8" : ink;
       for (const [j, line] of copy.lines.entries()) {
         ctx.fillText(line, left + w / 2, (j - (copy.lines.length - 1) / 2) * copy.size * 1.34 + copy.size * .35);
       }
-      const reaction = pop((elapsed - .3) / .3);
-      if (reaction > 0) {
-        at(right ? left + 14 : w - 12, h / 2 - 2, reaction, right ? -.12 : .1);
+      const reaction = pop((elapsed - .3) / .3) * (1 - back);
+      if (reaction > .02) {
+        at(right ? left + 14 : w - 12, h / 2 - 2, reaction * (last ? 1 + .2 * closing : 1), right ? -.12 : .1);
         shadow(5, 3);
         dot(0, 0, 24, "#203044", "#ffffff66", 1.4);
         shadow();
