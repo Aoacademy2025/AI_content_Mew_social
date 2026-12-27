@@ -364,6 +364,7 @@ export function v2SubConfigToHeroDesign(cfg: V2SubConfig): HeroSubtitleDesign {
     outline: cfg.outline,
     outlineSize: cfg.outlineSize,
     ...(cfg.highlightKeywords ? { highlightKeywords: true } : {}),
+    ...(cfg.numberPoints ? { numberPoints: true } : {}),
     ...(cfg.statCards ? { statCards: true } : {}),
   };
 }

@@ -3,6 +3,7 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import { matchCaptionTimedWords, type CaptionTimedWordInput } from "@/lib/caption-timed-words";
 import { subtitleMotionStyle } from "@/lib/subtitle-motion";
+import { captionPointNumbers } from "@/lib/numbered-points";
 import { overlayCaptionTop, previewCaptions } from "@/lib/overlay-caption-placement";
 import type { OverlayMotionCard } from "@/lib/motion-visible-copy";
 import type { StatCardItem } from "@/lib/stat-cards";
@@ -46,6 +47,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
     () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos }),
     [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos],
   );
+  const pointNumbers = useMemo(() => captionPointNumbers(captions, cfg), [captions, cfg]);
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
   // usePlaybackMsDisplay ของ v1 แต่ผูกกับ videoRef ตรง ๆ ไม่ใช้ singleton ร่วม)
   const [videoMs, setVideoMs] = useState(0);
@@ -165,7 +167,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),
             scale, cfg.effect, frame, capDurFrames,
             cfg.shadow, cfg.outline, cfg.outlineSize,
-            Boolean(cfg.highlightKeywords), wordTimings,
+            Boolean(cfg.highlightKeywords), wordTimings, pointNumbers.get(activeIdx),
           )}
         </div>
       </div>

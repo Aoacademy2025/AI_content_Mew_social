@@ -5,6 +5,7 @@ import {
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
 import { groupTimedCaptionWords } from "@/lib/word-caption-groups";
+import { captionPointNumbers } from "@/lib/numbered-points";
 import { enforceCardLineBudget, tokenizeWords } from "@/lib/tts-timing";
 /**
  * v2 subtitle styling (จอ 4b) — ใช้ preset/effect/font ชุดเดียวกับ v1 (import จาก
@@ -85,6 +86,8 @@ export interface V2SubConfig {
   verticalPos: number;
   /** EP5 #2: Auto-highlight 1–2 key words/numbers per caption card with accentColor */
   highlightKeywords?: boolean;
+  /** Number the captions of a list the script announces ("สามจุด"). Set by list and how-to styles. */
+  numberPoints?: boolean;
   /** EP5 #6: Animated Infographics / Stat Cards on scenes with salient numbers/stats */
   statCards?: boolean;
   /** EP5 #3: Subtle transition sound effects ("none" | "subtle") */
@@ -423,6 +426,7 @@ export function buildV2BurnConfig(
   let frameCursor = 0;
   const layers = normalizeEditorLayerVisibility(layerVisibility);
   const timedWords = Array.isArray(words) ? words : [];
+  const pointNumbers = captionPointNumbers(captions, cfg);
   const visibleCaptions = layers.subtitles
     ? captions
         .map((c, idx) => ({
@@ -478,6 +482,7 @@ export function buildV2BurnConfig(
       start,
       end,
       ...(matchedWords.length > 0 ? { words: matchedWords } : {}),
+      ...(pointNumbers.has(idx) ? { pointNumber: pointNumbers.get(idx) } : {}),
     }];
   });
   const smoothedPopups = smoothFlashPopupTimings(rawPopups, durationInFrames, fps);

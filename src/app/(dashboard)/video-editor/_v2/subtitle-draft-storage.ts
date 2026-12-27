@@ -193,6 +193,7 @@ function subtitleConfigEquals(
     && left.outlineSize === right.outlineSize
     && left.verticalPos === right.verticalPos
     && Boolean(left.highlightKeywords) === Boolean(right.highlightKeywords)
+    && Boolean(left.numberPoints) === Boolean(right.numberPoints)
     && Boolean(left.statCards) === Boolean(right.statCards)
     && (left.sfxMode ?? "none") === (right.sfxMode ?? "none")
   );
@@ -284,6 +285,7 @@ function normalizeStoredConfig(value: unknown): V2SubConfig | null {
     || typeof value.outline !== "boolean"
     || (fontWeight !== undefined && !VALID_FONT_WEIGHTS.has(fontWeight))
     || (value.highlightKeywords !== undefined && typeof value.highlightKeywords !== "boolean")
+    || (value.numberPoints !== undefined && typeof value.numberPoints !== "boolean")
     || (value.statCards !== undefined && typeof value.statCards !== "boolean")
     || (value.sfxMode !== undefined && value.sfxMode !== "none" && value.sfxMode !== "subtle")
   ) {
@@ -303,6 +305,7 @@ function normalizeStoredConfig(value: unknown): V2SubConfig | null {
     outlineSize,
     verticalPos,
     ...(typeof value.highlightKeywords === "boolean" ? { highlightKeywords: value.highlightKeywords } : {}),
+    ...(value.numberPoints ? { numberPoints: true } : {}),
     ...(typeof value.statCards === "boolean" ? { statCards: value.statCards } : {}),
     ...(value.sfxMode === "none" || value.sfxMode === "subtle" ? { sfxMode: value.sfxMode } : {}),
   };

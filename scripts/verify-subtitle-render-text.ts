@@ -152,24 +152,16 @@ assert(
 );
 assert(boxMarkup("วางถ้วยลง", -1, pour) === boxMarkup("วางถ้วยลง", 0, pour), "a still sample shows the box on its first word");
 
-// The box glides: both edges only move forward, the front one first, and it has arrived before the next word.
-const edges = (html: string, letters: readonly number[]) => {
-  const at = (raw: string) => Number(/\) \* ([\d.]+)/u.exec(raw)?.[1] ?? NaN);
-  const words = html.split(/<span style="position:relative/u).slice(1);
-  let back = NaN, front = NaN, before = 0;
-  words.forEach((word, i) => {
-    const left = /left:calc\(([^;]+)\);/u.exec(word)?.[1], right = /right:calc\(100% - \(([^;]+)\)\);/u.exec(word)?.[1];
-    if (left && !Number.isNaN(at(left))) back = before + at(left) * letters[i]!;
-    if (right && !Number.isNaN(at(right))) front = before + at(right) * letters[i]!;
-    before += letters[i]!;
-  });
-  return [back, front] as const;
-};
-const track = Array.from({ length: 30 }, (_, frame) => edges(boxMarkup("วางถ้วยลง", frame, pour), [3, 5]));
-assert(track.every(([back, front]) => front > back), "the box always has two edges");
-assert(track.every(([back, front], i) => i === 0 || (back >= track[i - 1]![0] && front >= track[i - 1]![1])), "the box never moves back");
-assert(Math.max(...track.map(([, front], i) => i === 0 ? 0 : front - track[i - 1]![1])) < 2.5, "the box glides, it does not jump a word in one frame");
-assert(track[9]![0] === 3 && track[9]![1] === 8, "the box has settled a moment after the word starts");
+// The box changes words in two frames and every box holds a whole word, so no letter is ever cut.
+const boxesAt = (html: string) => html.split(/<span style="position:relative/u).slice(1).map((word) => ({
+  kind: /data-running-box="(\w+)"/u.exec(word)?.[1] ?? "", at: /left:([^;]+);right:([^;]+);/u.exec(word)?.slice(1).join(" ") ?? "",
+}));
+const track = Array.from({ length: 30 }, (_, frame) => boxesAt(boxMarkup("วางถ้วยลง", frame, pour)));
+assert(track.flat().every((box) => !box.kind || box.at === "-0.105em -0.105em"), "a box always runs from gap to gap around one whole word");
+assert(track.slice(0, 7).map((boxes) => boxes.map((box) => box.kind).join("|")).join(" ") === "rest| rest| rest| rest| move|trace trace|move |rest",
+  "the box changes over two frames and is there when the word is heard");
+assert(track.every((boxes) => boxes.filter((box) => box.kind === "rest" || box.kind === "move").length === 1), "exactly one word is fully lit in every frame");
+assert(!boxMarkup("วางถ้วยลง", 4, pour).includes("linear-gradient"), "no word is shown in two inks");
 const quickWords = [["กิน", 0, 2], ["ข้าว", 2, 4], ["เช้า", 4, 30]] as const;
 assert(!/NaN|undefined/u.test(Array.from({ length: 30 }, (_, frame) => boxMarkup("กินข้าวเช้า", frame, quickWords)).join("")), "very short words keep a valid box");
 
@@ -246,5 +238,15 @@ for (const [text, expected] of [
   ["อีกมุมที่คนไม่ค่อยเห็น", ""], ["ลองเปลี่ยนมุมถ่าย", ""], ["ใช้เวลาให้คุ้มที่สุด", "คุ้ม"], ["เจอมุมร่มไม้", "มุมร่มไม้"],
   ["เดินเข้าประตูหิน", "ประตูหิน"], ["ทั้งที่บ้านหลังนี้", "บ้าน"],
 ] as const) assert(lit(text) === expected, `lit in ${text}: ${expected || "nothing"} (got ${lit(text) || "nothing"})`);
+
+// The place in a list is drawn beside the words and only for a real place.
+const numbered = (preset: "box-rounded" | "box-white" | "hormozi" | "stroke", pointNumber?: number, accent = "#F59E0B") => renderToStaticMarkup(
+  renderSubtitle("คอยล์สกปรกไหม", "#FFFFFF", 64, false, preset, "Kanit", 900, 9, 30, "pop", accent, { pointNumber }));
+for (const preset of ["box-rounded", "box-white", "hormozi", "stroke"] as const) {
+  assert(/aria-hidden="true" data-point-number="2"[^>]*>2</u.test(numbered(preset, 2)), `${preset} shows the number`);
+  assert(textContent(numbered(preset, 2)).replace(/^2/u, "").replace(/\u200B/gu, "") === "คอยล์สกปรกไหม", `${preset} keeps the words as they are`);
+  for (const wrong of [0, 8, 1.5, Number.NaN]) assert(numbered(preset, wrong) === numbered(preset), `${preset} ignores ${wrong}`);
+}
+assert(numbered("box-white", 1, "#FFFFFF").includes("background:#111827"), "a number that would not show on the card takes the ink of the card");
 
 console.log("\n✅ SUBTITLE TEXT RENDER CHECKS PASSED");

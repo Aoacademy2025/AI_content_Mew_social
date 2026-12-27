@@ -44,6 +44,10 @@ import {
   type TtsTiming,
 } from "../src/lib/tts-timing";
 import { groupTimedCaptionWords } from "../src/lib/word-caption-groups";
+import { numberedPoints } from "../src/lib/numbered-points";
+import { buildHeroSubtitleOverlayConfig } from "../src/lib/hero-editorial";
+import { v2SubConfigToHeroDesign } from "../src/lib/mcp/orchestrator-steps";
+import { buildV2BurnConfig, DEFAULT_V2_SUB, type V2SubConfig } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { captionsFromTtsTiming } from "../src/app/(dashboard)/video-editor/_components/tts-timing-captions";
 import { regroupCaptions } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { validateSubtitleQuality } from "../src/lib/mcp/subtitle-quality";
@@ -397,6 +401,58 @@ console.log("Mew's 48-card fixture");
 }
 
 // ── E. the orchestrator's final pass (preview mode, the path MCP and the web editor share) ─
+// (f) The end of a phrase is not left alone when the whole phrase fits, and a list the script
+// announces gets its numbers only when the count is certain.
+{
+  const cards = (text: string, n: number, size = 64) => groupTimedCaptionWords(
+    tokenizeWords(text).map((word, i) => ({ ...word, startMs: i * 300, endMs: (i + 1) * 300 })), n, text, size,
+  ).map((card) => card.text);
+  const shows = (text: string, n: number, expected: string, size = 64) => {
+    const got = cards(text, n, size);
+    check(`(f) ${n} words, size ${size}: ${expected}`, got.join(" | ") === expected, got.join(" | "));
+    check(`(f) ${n} words: every card fits one line`, got.every((card) => baseGraphemeCount(card) <= maxCardCharsFor(size)));
+  };
+  shows("แผ่นกรองฝุ่นหนาไหม น้ำทิ้งไหลดีไหม", 2, "แผ่นกรองฝุ่นหนาไหม | น้ำทิ้งไหลดีไหม");
+  shows("ยางหมดอายุหรือยัง แล้วค่อยโอนเงิน", 2, "ยางหมดอายุหรือยัง | แล้วค่อยโอนเงิน");
+  shows("ตรงกลางเป็นไข่เค็ม หอมทั้งร้าน", 3, "ตรงกลางเป็นไข่เค็ม | หอมทั้งร้าน", 62);
+  shows("เก็บกุญแจเข้ากระเป๋า ปิดไฟทุกห้อง", 3, "เก็บกุญแจเข้ากระเป๋า | ปิดไฟทุกห้อง", 62);
+  shows("ลองทำ 3 วิธี แล้วค่อยเลือก", 2, "ลองทำ 3 วิธี | แล้วค่อยเลือก");
+  check("(f) one word per card stays one word per card", cards("น้ำทิ้งไหลดีไหม", 1).length > 2);
+  check("(f) a tail that does not fit keeps its own card", cards("แผ่นกรองฝุ่นหนาไหม", 2, 160).length > 1);
+
+  const numbers = (list: string) => {
+    const captions = list.split("|").map((text) => ({ text: text.trim() }));
+    const points = numberedPoints(captions, 64);
+    return captions.map((_, i) => points.get(i) ?? "-").join("");
+  };
+  for (const [list, expected] of [
+    ["ช่างดูสามจุด | แผ่นกรองหนาไหม | คอยล์สกปรกไหม | น้ำทิ้งไหลดีไหม | เจอแล้วค่อยล้าง", "-123-"],
+    ["เช็ก 4 จุดนี้ | เลขไมล์ตรงไหม | เครื่องรั่วไหม | ยางหมดอายุหรือยัง | เอกสารครบไหม | ค่อยโอนเงิน", "-1234-"],
+    ["3 สิ่ง | ที่ห้ามทำ | อย่ามาสาย | อย่าพูดแทรก | อย่าลืมขอบคุณ", "--123"],
+    ["ออมเงิน ๒ วิธี | ต้องแยกบัญชี | ต้องหักก่อนใช้ | เงินเหลือแน่นอน", "-12-"],
+    // One too many, one too few, no shared form.
+    ["เตรียม 3 อย่าง | เช็กพาสปอร์ต | เช็กตั๋ว | เช็กประกัน | เช็กปลั๊กไฟ", "-----"],
+    ["เช็กสามจุด | ภาพชัดไหม | เสียงดังไหม | แล้วโพสต์เลย", "----"],
+    ["ลดค่าไฟ 3 วิธี | ตั้งแอร์ให้พอดี | เปิดพัดลมช่วย | ปิดไฟห้องว่าง", "----"],
+    // The script numbers them itself, or the number is not a count of what follows.
+    ["ผิวแห้งทำ 2 ข้อ | ข้อแรกต้องดื่มน้ำ | ข้อสองต้องทาครีม", "---"],
+    ["ไข้สามจุดห้า | วัดไข้ไหม | กินยาไหม | ไปหมอไหม", "----"],
+    ["ทั้งสามข้อนี้ | ร้านเปิดไหม | มีที่จอดไหม | จองได้ไหม", "----"],
+    ["มี 23 ข้อ | ร้านเปิดไหม | มีที่จอดไหม | จองได้ไหม", "----"],
+    ["มี 3 ข้อมูล | ร้านเปิดไหม | มีที่จอดไหม | จองได้ไหม", "----"],
+  ] as const) check(`(f) numbers ${expected} for ${list}`, numbers(list) === expected, numbers(list));
+
+  const list = ["เช็กสามจุด", "ภาพชัดไหม", "เสียงดังไหม", "ไฟพอไหม"].map((text, i) => ({ text, startMs: i * 1000, endMs: (i + 1) * 1000, tag: "body" as const }));
+  const popups = (cfg: Partial<V2SubConfig>) => buildV2BurnConfig("x.mp4", list, 4000, { ...DEFAULT_V2_SUB, ...cfg }).keywordPopups as { text: string; pointNumber?: number }[];
+  const web = popups({ numberPoints: true });
+  check("(f) the number is a field of the card, not a part of its text",
+    web.map((popup) => popup.pointNumber ?? 0).join("") === "0123" && web.map((popup) => popup.text).join("|") === list.map((c) => c.text).join("|"));
+  check("(f) a saved style without the setting has no numbers", popups({}).every((popup) => !("pointNumber" in popup)));
+  check("(f) a word by word effect has no numbers", popups({ numberPoints: true, effect: "karaoke" }).every((popup) => !("pointNumber" in popup)));
+  const mcp = buildHeroSubtitleOverlayConfig({ baseVideoUrl: "x.mp4", captions: list, durationMs: 4000, design: v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: true }) });
+  check("(f) the two export builders agree", JSON.stringify((mcp.keywordPopups ?? []).map((popup) => popup.pointNumber)) === JSON.stringify(web.map((popup) => popup.pointNumber)));
+}
+
 async function verifyOrchestratorFinalPass() {
   console.log("E) orchestrator final pass on an LLM-accepted card");
   const dir = mkdtempSync(join(tmpdir(), "cardlinebudget-"));

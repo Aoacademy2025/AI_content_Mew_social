@@ -162,6 +162,8 @@ export interface KeywordPopupItem {
   contiguousPrev?: boolean;
   /** True when the next popup starts within <=2 frames (suppresses fade-out blink). */
   contiguousNext?: boolean;
+  /** Place in a list the script announces (1 to 7). Drawn beside the words, never part of them. */
+  pointNumber?: number;
 }
 
 export interface ThaiWordBreakOverrides {

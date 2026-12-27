@@ -17,6 +17,7 @@ export type EditorExportSubtitleConfig = {
   outlineSize: number;
   verticalPos: number;
   highlightKeywords?: boolean;
+  numberPoints?: boolean;
   statCards?: boolean;
   sfxMode?: "none" | "subtle";
 };
@@ -137,6 +138,7 @@ function normalizeSubtitleConfig(value: unknown): EditorExportSubtitleConfig | n
     || typeof input.outline !== "boolean"
     || (fontWeight !== undefined && !FONT_WEIGHTS.has(fontWeight))
     || (input.highlightKeywords !== undefined && typeof input.highlightKeywords !== "boolean")
+    || (input.numberPoints !== undefined && typeof input.numberPoints !== "boolean")
     || (input.statCards !== undefined && typeof input.statCards !== "boolean")
     || (input.sfxMode !== undefined && input.sfxMode !== "none" && input.sfxMode !== "subtle")
   ) return null;
@@ -154,6 +156,7 @@ function normalizeSubtitleConfig(value: unknown): EditorExportSubtitleConfig | n
     outlineSize,
     verticalPos,
     ...(typeof input.highlightKeywords === "boolean" ? { highlightKeywords: input.highlightKeywords } : {}),
+    ...(input.numberPoints ? { numberPoints: true } : {}),
     ...(typeof input.statCards === "boolean" ? { statCards: input.statCards } : {}),
     ...(input.sfxMode === "none" || input.sfxMode === "subtle" ? { sfxMode: input.sfxMode } : {}),
   };

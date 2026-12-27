@@ -774,6 +774,7 @@ export function AnimatedSubtitle({
             outline,
             outlineSize,
             highlightKeywords,
+            pointNumber: popup.pointNumber,
             ...(popup.words?.length
               ? {
                   wordTimings: popup.words.map((w) => {

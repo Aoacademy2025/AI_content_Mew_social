@@ -1115,6 +1115,7 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
       outlineSize: args.outlineSize !== undefined ? args.outlineSize : current.outlineSize,
       verticalPos: args.verticalPos !== undefined ? args.verticalPos : current.verticalPos,
       highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
+      ...(current.numberPoints ? { numberPoints: true } : {}),
       statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
     };
     const normalized = normalizeSubtitleStylePresetConfig(candidate);
@@ -3105,6 +3106,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         outlineSize: args.outlineSize !== undefined ? args.outlineSize : current.outlineSize,
         verticalPos: args.verticalPos !== undefined ? args.verticalPos : current.verticalPos,
         highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
+        ...(current.numberPoints ? { numberPoints: true } : {}),
         statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
       });
       if (!normalized) {

@@ -611,6 +611,8 @@ export interface SubtitleDecorationOptions {
   lineBudgetSize?: number;
   /** Optional real word timings (relative to this subtitle Sequence's frame 0). */
   wordTimings?: readonly RelativeWordTiming[];
+  /** Place in a list the script announces, drawn beside the words. Absent for every other caption. */
+  pointNumber?: number;
 }
 
 function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | undefined>): string | undefined {
@@ -690,58 +692,32 @@ function thaiInk(fontFamily: string): readonly [half: number, up: number, down: 
 
 // ── The running box of the karaoke-box preset ──────────────────────────────
 // Everything is in em of the caption, so the preview, the overlay and the burn draw the same box.
-const BOX = { side: 0.105, space: 0.08, gap: 0.07, radius: 0.24, glide: 6, lead: 2 };
-type BoxCover = { from: number; to: number; startsHere: boolean; endsHere: boolean };
+const BOX = { side: 0.105, space: 0.08, gap: 0.07, radius: 0.24, lead: 2, trace: 0.42 };
 
 /**
- * The part of every token that lies under the running box at `frame`. The front edge leaves first
- * and slows down over the new word; the back edge follows, so the box stretches and settles
- * instead of jumping. It starts just before the word is said and always arrives before the next.
+ * How strongly each token is boxed at `frame`. The box never slides over letters: for two frames
+ * the next word lights up faintly, then the word before it fades, and every box always holds a
+ * whole word. It starts just before the word is said and has arrived when the word is heard.
  */
-function runningBoxCover(
+function runningBoxAt(
   parts: readonly TokenPart[], frame: number, durFrames: number, wordAt: (frame: number) => number,
-): Map<number, BoxCover> {
+): Map<number, number> {
   const words = parts.flatMap((part, i) => part.isWordLike ? [i] : []);
-  const cover = new Map<number, BoxCover>();
-  if (words.length === 0) return cover;
+  if (words.length === 0) return new Map();
   const at = frame + BOX.lead;
   const word = frame < 0 ? 0 : wordAt(at);
   const to = words[word] ?? words[0]!;
-  let from = to, progress = 1;
-  for (let back = 1; frame >= 0 && back < BOX.glide && at - back >= 0; back++) {
+  for (let back = 1; frame >= 0 && back <= 2 && at - back >= 0; back++) {
     const before = wordAt(at - back);
     if (before === word) continue;
-    let steps = back;
-    while (steps < BOX.glide && frame + steps - back + 1 < durFrames && wordAt(at + steps - back + 1) === word) steps++;
-    if (before < word) { from = words[before] ?? to; progress = back / steps; }
-    break;
+    // A very short word skips the change so that it still gets a frame of its own.
+    let frames = back;
+    while (frames < 3 && frame + frames - back + 1 < durFrames && wordAt(at + frames - back + 1) === word) frames++;
+    const from = before < word ? words[before] : undefined;
+    if (from === undefined || from === to || frames === back) break;
+    return new Map(frames - back === 2 ? [[from, 1], [to, BOX.trace]] : [[from, BOX.trace], [to, 1]]);
   }
-  if (progress >= 1 || from === to) return cover.set(to, { from: 0, to: 1, startsHere: true, endsHere: true });
-
-  const weight = (i: number) => Math.max(0.5, baseGraphemeCount(stripWordControls(parts[i]!.text)));
-  const travel = (first: number, last: number, share: number): [number, number] => {
-    let left = 0;
-    for (let i = first; i <= last; i++) left += weight(i);
-    left *= share;
-    for (let i = first; i < last; i++) {
-      if (left <= weight(i)) return [i, left / weight(i)];
-      left -= weight(i);
-    }
-    return [last, Math.min(1, left / weight(last))];
-  };
-  const [tail, tailShare] = travel(from, to - 1, progress * progress * (3 - 2 * progress));
-  const [head, headShare] = travel(from + 1, to, 1 - (1 - progress) ** 2);
-  for (let i = tail; i <= head; i++) {
-    cover.set(i, { from: i === tail ? tailShare : 0, to: i === head ? headShare : 1, startsHere: i === tail, endsHere: i === head });
-  }
-  return cover;
-}
-
-/** The x of a box edge inside a token of width `full`; `out` is -1 for the back edge, 1 for the front. */
-function boxEdge(share: number, out: -1 | 1, isWord: boolean, full = "100%"): string {
-  const space = isWord ? BOX.space : 0;
-  const shift = out * (BOX.side - BOX.space) - space;
-  return `${shift.toFixed(3)}em + (${full} + ${(2 * space).toFixed(3)}em) * ${share.toFixed(4)}`;
+  return new Map([[to, 1]]);
 }
 
 type PlateRoom = { top: number; bottom: number };
@@ -854,7 +830,34 @@ export function renderSubtitle(
     top: (wordBar ? wordUp : barUp) + barGap - lineHeight / 2,
     bottom: (wordBar ? wordDown : barDown) + barGap - lineHeight / 2,
   });
-  const wrap = (inner: React.ReactNode) => plate ? <div data-subtitle-plate={preset} style={plate}>{inner}</div> : inner;
+  const pointNumber = Number.isInteger(decorations.pointNumber) && decorations.pointNumber! >= 1 && decorations.pointNumber! <= 7
+    ? decorations.pointNumber : undefined;
+  // The number sits in the accent colour, or in the card's own ink where that would not show.
+  const pointStyle = (ground: number): React.CSSProperties => {
+    const own = luminanceOf(accentColor);
+    const stands = (Math.max(own, ground) + 0.05) / (Math.min(own, ground) + 0.05) >= 2;
+    const cell = stands ? accentColor : ground > 0.5 ? "#111827" : "#ffffff";
+    return { background: cell, color: contrastEdge(cell), fontFamily, fontWeight: 700, fontStyle: "normal" };
+  };
+  // Inside the plate's border the corner is smaller by the border's width.
+  const plateCorner = `${+Math.max(0, parseFloat(String(plate?.borderRadius ?? 0)) - (plate?.border ? 0.04 : 0)).toFixed(3)}em`;
+  const wrap = (inner: React.ReactNode) => plate
+    ? <div data-subtitle-plate={preset} style={pointNumber ? { ...plate, position: "relative", paddingLeft: "1.36em" } : plate}>
+        {pointNumber ? <span aria-hidden="true" data-point-number={pointNumber} style={{
+          ...pointStyle(preset === "box-white" ? 1 : preset === "box-yellow" ? 0.77 : 0.01),
+          position: "absolute", inset: "0 auto 0 0", width: "1.06em", display: "flex", alignItems: "center", justifyContent: "center",
+          borderTopLeftRadius: plateCorner, borderBottomLeftRadius: plateCorner,
+        }}>{pointNumber}</span> : null}
+        {inner}
+      </div>
+    : pointNumber
+      ? <div style={{ fontSize: scaledSize, display: "flex", alignItems: "center", justifyContent: "center", gap: "0.2em", maxWidth: "100%" }}>
+          <span aria-hidden="true" data-point-number={pointNumber} style={{
+            ...pointStyle(0.01), flex: "none", minWidth: "1.2em", lineHeight: 1.2, textAlign: "center", borderRadius: "0.22em",
+          }}>{pointNumber}</span>
+          <div style={{ minWidth: 0 }}>{inner}</div>
+        </div>
+      : inner;
   const ink = "#050609";
   const edge = contrastEdge(color);
   const drop = "0 0.045em 0.085em rgba(0,0,0,0.7)";
@@ -985,8 +988,8 @@ export function renderSubtitle(
     const parts = lines.flatMap((line) => line.parts);
     // A token too long for one line can wrap inside itself; there the lit word keeps a plain bar.
     if (runningBox && parts.every((part) => baseGraphemeCount(stripWordControls(part.text)) <= MAX_PROTECTED_SEGMENT_GRAPHEMES)) {
-      const cover = runningBoxCover(parts, frame, captionDurFrames, wordAt);
-      const resting = cover.size === 1;
+      const boxes = runningBoxAt(parts, frame, captionDurFrames, wordAt);
+      const resting = boxes.size === 1;
       let index = -1;
       return wrap(
         <span style={{ ...style, position: "relative", isolation: "isolate" }}>
@@ -994,33 +997,19 @@ export function renderSubtitle(
             <React.Fragment key={lineIdx}>
               {line.parts.map((part, partIdx) => {
                 index++;
-                const word = part.isWordLike, under = cover.get(index);
-                if (!word && !under) return <React.Fragment key={partIdx}>{part.text}</React.Fragment>;
-                // A box that runs on to the next line ends on this one and starts again there.
-                const starts = Boolean(under && (under.startsHere || partIdx === 0));
-                const ends = Boolean(under && (under.endsHere || partIdx === line.parts.length - 1));
-                const left = under && (starts ? boxEdge(under.from, -1, word) : `${word ? -BOX.space : 0}em - 0.03em`);
-                const right = under && (ends ? boxEdge(under.to, 1, word) : `100% + ${word ? BOX.space : 0}em + 0.03em`);
-                const radius = `${BOX.radius}em`;
-                const whole = Boolean(under && under.from === 0 && under.to === 1);
-                const inside = (share: number, out: -1 | 1) => `calc(0.05em + ${boxEdge(share, out, word, "100% - 0.1em")})`;
-                const words: React.CSSProperties = !under ? { color: fill } : whole ? { color: accentEdge, textShadow: "none", WebkitTextStroke: "0px transparent" } : {
-                  // While an edge crosses the word, its letters change colour exactly at that edge.
-                  backgroundImage: `linear-gradient(90deg, ${fill} ${inside(under.from, -1)}, ${accentEdge} ${inside(under.from, -1)}, ${accentEdge} ${inside(under.to, 1)}, ${fill} ${inside(under.to, 1)})`,
-                  backgroundClip: "text", WebkitBackgroundClip: "text", color: "transparent",
-                  padding: "0.4em 0.05em", margin: "0 -0.05em", textShadow: "none", WebkitTextStroke: "0px transparent",
-                };
+                if (!part.isWordLike) return <React.Fragment key={partIdx}>{part.text}</React.Fragment>;
+                const strength = boxes.get(index), lit = strength === 1;
                 return (
-                  <span key={partIdx} style={{ position: "relative", ...(word ? { margin: `0 ${BOX.space}em` } : {}) }}>
-                    {under ? (
-                      <span aria-hidden="true" data-running-box={whole && resting ? "rest" : "move"} style={{
-                        position: "absolute", zIndex: -1, background: accent,
+                  <span key={partIdx} style={{ position: "relative", margin: `0 ${BOX.space}em` }}>
+                    {strength ? (
+                      <span aria-hidden="true" data-running-box={resting ? "rest" : lit ? "move" : "trace"} style={{
+                        position: "absolute", zIndex: -1, background: accent, ...(lit ? {} : { opacity: strength }),
                         top: `calc(50% - ${+barUp.toFixed(3)}em)`, height: `${+(barUp + barDown).toFixed(3)}em`,
-                        left: `calc(${left})`, right: `calc(100% - (${right}))`,
-                        borderRadius: `${starts ? radius : 0} ${ends ? radius : 0} ${ends ? radius : 0} ${starts ? radius : 0}`,
+                        left: `-${BOX.side}em`, right: `-${BOX.side}em`, borderRadius: `${BOX.radius}em`,
                       }} />
                     ) : null}
-                    <span data-active-word={whole && resting ? "true" : undefined} style={words}>{part.text}</span>
+                    <span data-active-word={lit && resting ? "true" : undefined}
+                      style={lit ? { color: accentEdge, textShadow: "none", WebkitTextStroke: "0px transparent" } : { color: fill }}>{part.text}</span>
                   </span>
                 );
               })}
@@ -1088,7 +1077,8 @@ export function renderSubtitle(
 
   // EP5 #2: Auto-highlight 1–2 salient keywords/numbers per card with accentColor.
   const renderContent = (): React.ReactNode => {
-    if (!decorations.highlightKeywords) return text;
+    // On a numbered point the number is the one thing in colour, the same on every point.
+    if (!decorations.highlightKeywords || pointNumber) return text;
     // Keep conjunctions/particles separate so keyword highlighting never colors adjacent "และ"/"หรือ"/"ที่".
     const lines = tokenLines(text, false);
     const allParts = lines.flatMap((line) => line.parts);
