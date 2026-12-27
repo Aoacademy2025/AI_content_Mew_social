@@ -36,6 +36,18 @@ assert.equal(stockSceneFit("ancient stone tablet", "inscription", "จารึ�
 // Broad searches and shared pools are common when only a few stock queries
 // are available. The Thai line distinguishes scenes within the same topic.
 const neutral = { ...terms, direction: undefined };
+// A stock model may prefer the right action with the wrong banknotes.
+const cash = ["US dollar banknotes in a jar", "Thai baht banknotes in a jar"];
+const sortedCash = (caption: string) => cash.map((title, index) => ({
+  index, ...stockSceneFit(title, "savings", caption, neutral),
+})).sort((a, b) => compareStockShots(a, b, 0));
+assert.equal(sortedCash("ออมเงินวันละ 50 บาท")[0].index, 1);
+assert.equal(sortedCash("เก็บธนบัตรไทยไว้ในขวด")[0].index, 1);
+assert.equal(sortedCash("แลกดอลลาร์เป็นเงินบาท")[0].index, 0);
+assert.equal(sortedCash("เริ่มออมเงินวันนี้")[0].index, 0);
+assert.equal(stockSceneFit("USD and THB", "savings", "เงินบาท", neutral).conflict, false);
+assert.equal(stockSceneFit("Paper money", "savings", "เงินบาท", neutral).conflict, false);
+assert.equal(stockSceneFit("USD bills", "savings", "ออมเงินทีละน้อย", terms).conflict, false);
 for (const [caption, subject, alternative] of [
   ["คืนนั้นมีเสียงเคาะ ประตู", "old wooden door", "old wooden chair"],
   ["กองเรือสำเภาออกจากท่า", "historic sailing ship", "historic palace"],

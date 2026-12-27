@@ -81,6 +81,8 @@ const atmosphere = {
 const thaiPlace = /\b(thai|thailand|bangkok|ayutthaya|sukhothai|chiang mai|phuket|siam)\b/i;
 const otherPlace = /\b(new york|london|paris|tokyo|kyoto|seoul|eiffel tower|times square)\b|นิวยอร์ก|ลอนดอน|ปารีส|โตเกียว|เกียวโต|โซล/i;
 const presentDay = /ปัจจุบัน|ทุกวันนี้|สมัยใหม่|\b(today|present day|modern|nowadays)\b/i;
+const baht = /เงินบาท|ธนบัตรไทย|[0-9๐-๙]\s*บาท|฿|\b(?:thb|baht)\b/i;
+const dollars = /ดอลลาร์|ดอลล่าร์|\b(?:usd|dollars?)\b|\$/i;
 
 // The keyword can describe the whole pool ("business", "night"). Use the
 // concrete subject of this Thai caption as a second signal when providers
@@ -142,9 +144,11 @@ export function stockSceneFit(title: string, keyword: string, subtitle: string, 
   const context = `${keyword} ${subtitle}`;
   const { genre, thaiSetting } = terms.direction ?? {};
   let score = scoreCandidateSoft(title, context, terms) + captionSubjectScore(title, subtitle);
-  let conflict = false;
+  // Only explicit currency evidence overrides a model pick. A generic cash
+  // shot remains usable, as does a currency comparison in the narration.
+  let conflict = baht.test(subtitle) && !dollars.test(subtitle) && dollars.test(title) && !baht.test(title);
   if (genre && !(genre === "history" && presentDay.test(context))) {
-    conflict = conflicts[genre].some((cue) => cue.test(title) && !cue.test(context));
+    conflict ||= conflicts[genre].some((cue) => cue.test(title) && !cue.test(context));
     if (atmosphere[genre].test(title)) score += 1;
   }
   if (thaiSetting) {

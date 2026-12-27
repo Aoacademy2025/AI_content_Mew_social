@@ -78,6 +78,21 @@ function bindTrailingThaiOrphans(segmented: string, oneLineBudget: number): stri
   if (!prepared.includes(ZERO_WIDTH_SPACE)) return prepared;
   const maxTailGraphemes = Math.max(7, Math.min(12, Math.floor(oneLineBudget * 0.54)));
 
+  // Keep a short noun with its whole-unit phrase (บ้านทั้งหลัง, รถทั้งคัน).
+  // Only join automatic boundaries within the clause, never authored spaces.
+  const bindWholeUnits = (clause: string) => {
+    const words = clause.split(ZERO_WIDTH_SPACE);
+    for (let i = 1; i + 1 < words.length; i++) {
+      if (words[i].replaceAll(WORD_JOINER, "") !== "ทั้ง") continue;
+      const unit = words[i + 1].replaceAll(WORD_JOINER, "");
+      if (!/^(?:หลัง|คัน|เล่ม|ใบ|ห้อง|เมือง|ประเทศ)$/u.test(unit)) continue;
+      const noun = words[i - 1].replaceAll(WORD_JOINER, "");
+      if (!/^[ก-๙]+$/u.test(noun) || baseGraphemeCount(noun + "ทั้ง" + unit) > maxTailGraphemes) continue;
+      words.splice(i - 1, 3, words.slice(i - 1, i + 2).join(WORD_JOINER));
+    }
+    return words.join(ZERO_WIDTH_SPACE);
+  };
+
   const bindClauseEndOrphan = (clause: string, isLineEnd: boolean): string => {
     const lastZws = clause.lastIndexOf(ZERO_WIDTH_SPACE);
     if (lastZws <= 0) return clause;
@@ -103,7 +118,7 @@ function bindTrailingThaiOrphans(segmented: string, oneLineBudget: number): stri
         .map((part, idx) => {
           if (!part || /^\s+$/u.test(part)) return part;
           const isLastClause = idx === parts.length - 1;
-          return bindClauseEndOrphan(part, isLastClause && !hasMultipleClauses);
+          return bindClauseEndOrphan(bindWholeUnits(part), isLastClause && !hasMultipleClauses);
         })
         .join("");
     })
