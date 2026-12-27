@@ -30,12 +30,17 @@ export type StatCaptionInput = {
   tag?: string;
 };
 
+export type ShownMotionCard = { startMs: number; endMs: number; texts?: readonly { text: string }[] };
+
 export type PlanStatCardsOptions = {
   enabled?: boolean;
   /** End timestamp (ms) of an active opening `headlineHook` so stat cards never overlap it. */
   headlineHookEndMs?: number;
   totalDurationMs?: number;
   shots?: readonly OverlayShot[];
+  /** Motion cards of the base video with the texts they show. A shot that carries its own
+   * motion card says it by itself. */
+  motionCards?: readonly ShownMotionCard[] | null;
   /** Explicit spacing wins over the normal 3s gap and short comparison timing. */
   minGapMs?: number;
   /** Maximum stat cards across a short video (default 4). */
@@ -190,6 +195,38 @@ export function extractStatCalloutFromText(rawText: string): { valueText: string
   return best ? { valueText: best.valueText, labelText: best.labelText } : null;
 }
 
+type CardShot = OverlayShot & {
+  motionTemplate?: {
+    props?: { copySource?: string; title?: string; badgeText?: string; items?: string[]; leftText?: string; rightText?: string };
+  } | null;
+};
+
+function shownMotionCards({ motionCards, shots }: PlanStatCardsOptions): ShownMotionCard[] {
+  if (motionCards) return [...motionCards];
+  if (!Array.isArray(shots)) return [];
+  return (shots as readonly CardShot[]).flatMap(shot => {
+    const props = shot?.brollEnabled === false ? undefined : shot?.motionTemplate?.props;
+    if (props?.copySource !== "script") return [];
+    const texts = [props.title, props.badgeText, ...props.items ?? [], props.leftText, props.rightText]
+      .flatMap(text => text ? [{ text }] : []);
+    return [{ startMs: shot.startMs ?? (shot.start ?? 0) * 1000, endMs: shot.endMs ?? (shot.end ?? 0) * 1000, texts }];
+  });
+}
+
+/** Whether `text` shows this amount. "20บาท" is not shown by "120 บาท". */
+function showsAmount(text: string, valueText: string): boolean {
+  const plain = (raw: string) => toAsciiDigits(raw).replace(/\s+/gu, "").replace(/เปอร์เซ็นต์|percent/giu, "%").toLowerCase();
+  const shown = plain(text), amount = plain(valueText);
+  for (let at = shown.indexOf(amount); at >= 0; at = shown.indexOf(amount, at + 1)) {
+    if (!/\d[.,]?$/u.test(shown.slice(0, at))) return true;
+  }
+  return false;
+}
+
+/** The words left beside a split amount are a label only when they name something:
+ * not a closing particle of another sentence, and not a lone joining word. */
+const NOT_A_LABEL_RE = /(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า|จ้ะ)$|^(?:และ|หรือ|แต่|ก็|คือ|ที่|ของ|ได้|มี|เป็น|กับ|แล้ว|แค่|เพียง|and|or|the|is)$/iu;
+
 /** A word-count editor can put a short label and its entire amount in
  * separate captions. Reconstruct only an exact pair for display planning,
  * without changing the source captions, timing, or per-word overrides. */
@@ -201,11 +238,27 @@ function joinedStatBeat(first: StatCaptionInput, second: StatCaptionInput): Stat
   if (!left || !right || /[.!?…]$/u.test(left)) return null;
   const text = left + " " + right;
   const stat = extractStatCalloutFromText(text);
-  if (!stat || /[0-9๐-๙]/u.test(stat.labelText)) return null;
+  if (!stat || /[0-9๐-๙]/u.test(stat.labelText) || NOT_A_LABEL_RE.test(stat.labelText)) return null;
   const matches = (label: string, amount: string) =>
     label.replace(/\s+/gu, " ") === stat.labelText && compactStatValue(amount) === stat.valueText;
   return matches(left, right) || matches(right, left)
     ? { text, startMs: first.startMs, endMs: second.endMs } : null;
+}
+
+type StatBeat = { index: number; joined: boolean; caption: StatCaptionInput };
+
+/** The captions as the viewer hears them: a label and its amount count as one beat. */
+function statBeats(captions: readonly StatCaptionInput[]): StatBeat[] {
+  const beats: StatBeat[] = [];
+  const join = (i: number) => captions[i] && captions[i + 1] ? joinedStatBeat(captions[i], captions[i + 1]) : null;
+  for (let i = 0; i < captions.length; i++) {
+    const pair = join(i);
+    // "20 บาท | ครบปีได้ | 7,300 บาท": the middle words belong to the amount after them.
+    const labelled = pair && !(/[0-9๐-๙]/u.test(captions[i].text) && join(i + 1));
+    beats.push({ index: i, joined: Boolean(labelled), caption: labelled ? pair : captions[i] });
+    if (labelled) i++;
+  }
+  return beats;
 }
 
 /**
@@ -226,16 +279,14 @@ export function planStatCardsForCaptions(
   const headlineHookEndMs = typeof opts.headlineHookEndMs === "number" && opts.headlineHookEndMs > 0
     ? opts.headlineHookEndMs
     : 0;
-  // A two-beat comparison has no intervening narration. Both values need
-  // a full reading beat and must be distinct. Keep normal pacing elsewhere.
-  const [first, second] = captions;
-  const shortPair = captions.length === 2 && first && second
-    && (opts.totalDurationMs ?? second.endMs) <= 6000 && second.endMs <= 6000
-    && second.startMs >= first.endMs && second.startMs - first.endMs <= 500;
-  const joined = shortPair ? joinedStatBeat(first, second) : null;
-  const beats = joined ? [joined] : captions;
-  const comparison = shortPair && !joined
-    && first.endMs - first.startMs >= 1500 && second.endMs - second.startMs >= 1500;
+  const beats = statBeats(captions);
+  // A short clip built on two amounts shows both. Each needs a full reading beat and
+  // they must differ. Keep normal pacing elsewhere.
+  const lastEnd = Math.max(...captions.map(c => c?.endMs ?? 0));
+  const short = lastEnd <= 6000 && (opts.totalDurationMs ?? lastEnd) <= 6000;
+  const amounts = short ? beats.filter(({ caption }) => typeof caption?.text === "string" && extractStatCalloutFromText(caption.text)) : [];
+  const comparison = amounts.length === 2 && amounts[1].caption.startMs >= amounts[0].caption.endMs
+    && amounts.every(({ caption }) => caption.endMs - caption.startMs >= 1500);
   const minGapMs = typeof opts.minGapMs === "number" && opts.minGapMs >= 0
     ? opts.minGapMs
     : comparison ? 0 : 3_000;
@@ -245,11 +296,13 @@ export function planStatCardsForCaptions(
 
   const cards: StatCardItem[] = [];
   const zones = overlayFaceZones(opts.shots);
-  let lastEndMs = -Infinity;
+  const motionCards = shownMotionCards(opts);
+  // In a longer clip a joined beat only fills free time: it never takes the place of an
+  // amount whose caption already carries its own label.
+  const queue = short ? beats : [...beats.filter(beat => !beat.joined), ...beats.filter(beat => beat.joined)];
 
-  for (let i = 0; i < beats.length; i++) {
+  for (const { index: i, caption: cap } of queue) {
     if (cards.length >= maxCards) break;
-    const cap = beats[i];
     if (!cap || typeof cap.text !== "string") continue;
 
     // Avoid overlapping the opening headline hook
@@ -257,8 +310,6 @@ export function planStatCardsForCaptions(
     // Compare on the same millisecond grid: adjacent frames at 24/30/60fps
     // may otherwise look like a sub-millisecond overlap.
     const startMs = Math.max(0, Math.round(cap.startMs));
-    if (startMs - lastEndMs < minGapMs) continue;
-
     const extracted = extractStatCalloutFromText(cap.text);
     if (!extracted || isAmbiguousStatCaption(cap.text)) continue;
     if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) continue;
@@ -268,6 +319,12 @@ export function planStatCardsForCaptions(
 
     const durationMs = Math.min(Math.max(rawDuration, 1200), 3200);
     const endMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
+
+    if (!cards.every(card => startMs - card.endMs >= minGapMs || card.startMs - endMs >= minGapMs)) continue;
+
+    // The picture is already a card about this amount.
+    if (motionCards.some(card => card.startMs < endMs && card.endMs > startMs
+      && card.texts?.some(({ text }) => showsAmount(text, extracted.valueText)))) continue;
 
     const faces = facesDuringOverlay(zones, startMs, endMs);
     // Reserve 16% either side for the rim, entrance overshoot and a wrapped
@@ -284,10 +341,9 @@ export function planStatCardsForCaptions(
       ...(topPercent === STAT_CARD_DEFAULT_TOP_PERCENT ? {} : { topPercent }),
       ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
     });
-    lastEndMs = endMs;
   }
 
-  return cards;
+  return cards.sort((a, b) => a.startMs - b.startMs);
 }
 
 export const STAT_CARD_DEFAULT_TOP_PERCENT = 50;
@@ -310,6 +366,7 @@ export type EditorStatCardsPlanInput = {
   headlineHookEndMs?: number;
   totalDurationMs?: number;
   shots?: readonly OverlayShot[];
+  motionCards?: readonly ShownMotionCard[] | null;
   accentColor?: string;
 };
 
@@ -369,6 +426,7 @@ export function planEditorStatCards({
   headlineHookEndMs = 0,
   totalDurationMs,
   shots,
+  motionCards,
   accentColor = "#FFE500",
 }: EditorStatCardsPlanInput): EditorStatCardsPlan {
   const resolvedAccent = accentColor || "#FFE500";
@@ -377,6 +435,7 @@ export function planEditorStatCards({
     headlineHookEndMs,
     totalDurationMs,
     shots,
+    motionCards,
     accentColor: resolvedAccent,
   });
   const activeCards = enabled && subtitlesVisible ? detectedCards : [];

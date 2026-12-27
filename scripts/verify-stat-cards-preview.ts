@@ -8,6 +8,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
+import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
+import { countDigits, numberParts, readNumberScene } from "../src/lib/motion-number-scene";
+import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { computeBurnRenderPlan, computeOverlayFrameSchedule } from "../src/lib/render/burn-overlay-compositor";
 import {
   STAT_CARD_DEFAULT_TOP_PERCENT,
@@ -88,8 +91,189 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.equal(plan("80").length, 0, "do not promote a bare number");
   assert.equal(plan("20 เปอร์เซ็นต์")[0]?.valueText, "20%");
   assert.equal(planStatCardsForCaptions(split, { ...opts, headlineHookEndMs: 3000 }).length, 0);
-  assert.equal(planStatCardsForCaptions(split, { ...opts, totalDurationMs: 16000 }).length, 0);
+  assert.deepEqual(planStatCardsForCaptions(split, { ...opts, totalDurationMs: 16000 }), planStatCardsForCaptions(split, opts), "a split label joins its amount in a longer clip too");
   assert.deepEqual(split.map(c => c.endMs), [1667, 5000]);
+}
+
+// Two amounts, one or both split from their labels, each get a card in the same place.
+{
+  const beats = (...texts: string[]) => texts.map((text, i) => ({ text, startMs: i * 1100, endMs: (i + 1) * 1100 }));
+  const show = (captions: ReturnType<typeof beats>, totalDurationMs = 5800) =>
+    planStatCardsForCaptions(captions, { enabled: true, totalDurationMs }).map(c => `${c.labelText}|${c.valueText}|${c.topPercent ?? 50}`);
+  const saved = [
+    { text: "เก็บวันละ", startMs: 0, endMs: 900 }, { text: "20 บาท", startMs: 900, endMs: 1900 },
+    { text: "ครบปีได้ 7,300 บาท", startMs: 1900, endMs: 4400 },
+  ];
+  assert.deepEqual(show(saved, 4400), ["เก็บวันละ|20บาท|50", "ครบปีได้|7,300บาท|50"]);
+  assert.deepEqual(show(beats("ปีที่แล้วขาย", "120 กล่อง", "ปีนี้ขาย", "480 กล่อง")), ["ปีที่แล้วขาย|120กล่อง|50", "ปีนี้ขาย|480กล่อง|50"]);
+  assert.deepEqual(show(beats("ค่าส่ง", "฿40", "ซื้อครบ", "฿300")), ["ค่าส่ง|฿40|50", "ซื้อครบ|฿300|50"]);
+  assert.deepEqual(show(beats("ลดน้ำหนัก", "5 กิโล", "ไม่ต้องอดข้าว")), ["ลดน้ำหนัก|5กิโล|50"]);
+  assert.deepEqual(show(beats("20 บาท", "ครบปีได้", "7,300 บาท")), ["ครบปีได้|7,300บาท|50"], "middle words label the amount after them");
+  for (const words of [["สวัสดีครับ", "20 บาท"], ["แค่", "20 บาท"], ["วันนี้ดีไหม?", "50%"], ["ตอนที่", "12"], ["ไม่ได้ลด", "20%"]]) {
+    assert.deepEqual(show(beats(...words)), [], `no card for ${words.join(" ")}`);
+  }
+  // In a longer clip the joined card never pushes out an amount that has its own label.
+  assert.deepEqual(show(saved, 20_000), ["ครบปีได้|7,300บาท|50"]);
+  const later = [...saved.slice(0, 2), { text: "แล้วทำแบบนี้ทุกวัน", startMs: 1900, endMs: 5200 }, { text: "ครบปีได้ 7,300 บาท", startMs: 5200, endMs: 7800 }];
+  assert.deepEqual(show(later, 20_000), ["เก็บวันละ|20บาท|50", "ครบปีได้|7,300บาท|50"]);
+
+  const cards = planStatCardsForCaptions(saved, { enabled: true, totalDurationMs: 4400 });
+  assert.deepEqual([overlayCaptionTop("เก็บวันละ", 78, 400, cards), overlayCaptionTop("20 บาท", 78, 1500, cards), overlayCaptionTop(saved[2].text, 78, 3000, cards)], [null, null, null]);
+  const dims = { fps: 30, durationInFrames: 132, width: 1080, height: 1920 };
+  const cfg = { videoUrl: "test.mp4", durationInFrames: 132, subtitleStatCards: true, keywordPopups: saved.map(c => ({
+    start: Math.round(c.startMs * 0.03), end: Math.round(c.endMs * 0.03), text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
+  })) };
+  const plan = computeBurnRenderPlan(cfg, dims), schedule = computeOverlayFrameSchedule(cfg, dims);
+  for (const frame of [6, 15, 40, 70, 80]) {
+    assert.equal(plan.actions[frame].kind, "chromium_direct", "the counting card is drawn frame by frame");
+    assert.equal(schedule.leaderFrames[frame], frame);
+  }
+}
+
+// A motion card that already shows the amount keeps the screen to itself, in every render path.
+{
+  const captions = [{ text: "ก็มีเงิน", startMs: 6000, endMs: 6700 }, { text: "200 บาท", startMs: 6700, endMs: 8000 }];
+  const count = (extra: object) => planStatCardsForCaptions(captions, { enabled: true, totalDurationMs: 8000, ...extra }).length;
+  const on = (text: string, startMs = 0, endMs = 8000) => ({ motionCards: [{ startMs, endMs, texts: [{ text }] }] });
+  assert.equal(count({}), 1);
+  for (const text of ["ก็มีเงิน 200 บาท", "200 บาท", "๒๐๐ บาท"]) assert.equal(count(on(text)), 0, text);
+  for (const text of ["ก็มีเงิน 1,200 บาท", "20 บาท", "ครบสิบวัน"]) assert.equal(count(on(text)), 1, text);
+  assert.equal(count(on("200 บาท", 0, 6000)), 1, "the card has left");
+  assert.equal(count({ motionCards: [{ startMs: 0, endMs: 8000 }] }), 1);
+  const shot = (props: object, brollEnabled = true) => ({ shots: [{ start: 0, end: 8, brollEnabled, motionTemplate: { props } }] });
+  assert.equal(count(shot({ copySource: "script", items: ["ก็มีเงิน 200 บาท"] })), 0, "the editor reads the shot's own card");
+  assert.equal(count(shot({ copySource: "script", items: ["ก็มีเงิน 200 บาท"] }, false)), 1);
+  assert.equal(count(shot({ copySource: "script", subtitle: "ก็มีเงิน 200 บาท" })), 1, "an illustration does not show its sentence");
+  assert.equal(planEditorStatCards({ captions, enabled: true, totalDurationMs: 8000, ...on("200 บาท") }).activeCards.length, 0);
+  const cfg = { videoUrl: "test.mp4", durationInFrames: 240, subtitleStatCards: true, keywordPopups: captions.map(c => ({
+    start: c.startMs * 0.03, end: c.endMs * 0.03, text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
+  })) };
+  const dims = { fps: 30, durationInFrames: 240, width: 1080, height: 1920 };
+  const burnt = (extra: object) => computeBurnRenderPlan({ ...cfg, ...extra }, dims).actions[215].kind;
+  assert.equal(burnt({}), "chromium_direct");
+  assert.notEqual(burnt({ motionCards: [{ startMs: 0, endMs: 8000, texts: [{ text: "ก็มีเงิน 200 บาท", fromMs: 6000, toMs: 8000 }] }] }), "chromium_direct");
+}
+
+// What a script-written number card says, for scripts that are not in the gallery.
+{
+  const read = (id: MotionTemplateId, props: MotionSceneProps) => readNumberScene(id, { copySource: "script", ...props });
+  const value = (props: MotionSceneProps, id: MotionTemplateId = "bento.glass-metrics") => {
+    const scene = read(id, props);
+    assert.equal(scene?.kind, "value");
+    return scene as Extract<typeof scene, { kind: "value" }>;
+  };
+  // The ring stands for the share that is said, and only when it is one.
+  for (const [title, badgeText, cells, filled] of [["โครงการนี้ เสร็จไปแล้ว", "60%", 5, 3], ["งานวันนี้เสร็จแล้ว", "3 จาก 5", 5, 3], ["ส่งของแล้ว", "75%", 4, 3], ["อ่านจบ", "100%", 4, 4], ["ตอบแชตแล้ว", "37 เปอร์เซ็นต์", 10, 3.7]] as const) {
+    const { share } = value({ title, badgeText });
+    assert.deepEqual([share?.cells, Math.round((share?.filled ?? 0) * 10) / 10], [cells, filled], badgeText);
+  }
+  for (const [title, badgeText] of [["มีคนสมัครแล้ว", "1,200 คน"], ["ยอดขายโตขึ้น", "35%"], ["ดอกเบี้ย", "5%"], ["งานยังไม่เสร็จ", "60%"], ["เป้าเดือนนี้", "80%"], ["ยอดรวม", "150%"]]) {
+    assert.equal(value({ title, badgeText }).share, undefined, `${title} ${badgeText}`);
+  }
+  // A guess, a bound or a question never gets an exact picture.
+  for (const [title, badgeText, item] of [["เสร็จไปแล้วราว", "60%"], ["เสร็จไปแล้วราว ๆ", "60%"], ["เสร็จไปแล้วสัก", "60%"], ["เสร็จไปแล้ว", "60%", "เหรอ"], ["เสร็จไปแล้ว", "60%", "โดยประมาณ"], ["ควรเสร็จ", "60%"], ["แบตเตอรี่เหลือ", "37%", "เป็นอย่างต่ำ"], ["ทำไมแบตเตอรี่เหลือ", "37%"], ["ยอดขายลดลงสัก", "15%"], ["ยอดขายลดลง", "15%", "จากปีก่อนโดยประมาณ"]]) {
+    const scene = value({ title, badgeText, ...(item ? { items: [item] } : {}) });
+    assert.deepEqual([scene.share, scene.trend], [undefined, undefined], `${title} ${badgeText} ${item ?? ""}`);
+  }
+  assert.equal(value({ title: "แบตเตอรี่เหลือ", badgeText: "37%" }).art, "battery");
+  assert.equal(value({ title: "ยอดขายลดลง", badgeText: "15%", items: ["จากปีก่อน"] }).trend, "down");
+  const books = value({ title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม" }, "hyperframe.kinetic-stat");
+  assert.deepEqual([books.label, books.value, books.art, books.order], ["เดือนนี้ อ่านหนังสือจบ", "8 เล่ม", "books", { value: 1, count: 2 }]);
+  const noted = value({ title: "ปีนี้วิ่งไปแล้ว", badgeText: "420 กิโลเมตร", items: ["เหลืออีก 80 กิโลเมตร"] }, "hyperframe.kinetic-stat");
+  assert.deepEqual([noted.label, noted.value, noted.note], ["ปีนี้วิ่งไปแล้ว", "420 กิโลเมตร", "เหลืออีก 80 กิโลเมตร"]);
+
+  const price = (leftText: string, rightText: string) => read("bento.pricing-verdict", { leftText, rightText });
+  for (const [left, right, lower] of [["จากราคา 790 บาท", "ลดเหลือ 650 บาท", true], ["เดิม 1,290 บาท", "วันนี้เหลือ 990 บาท", true], ["เดิม 2 ชั่วโมง", "ตอนนี้เหลือ 45 นาที", true], ["เดิม 20 คน", "ตอนนี้เป็น 80 คน", false]] as const) {
+    const scene = price(left, right);
+    assert.ok(scene?.kind === "price" && scene.lower === lower, left);
+  }
+  assert.equal(price("ร้านแรกขาย 120 บาท", "ร้านที่สองขาย 95 บาท")?.kind, "versus", "two shops are not a price cut");
+  const stand = read("cue.before-after-split", { leftText: "ขาตั้งแบบพับได้ เหมาะกับการพกพา", rightText: "ส่วนแบบปรับสูง เหมาะกับโต๊ะทำงาน" });
+  assert.ok(stand?.kind === "versus");
+  assert.deepEqual([stand.left.name, stand.left.reason, stand.right.name, stand.right.reason], ["ขาตั้งแบบพับได้", "เหมาะกับการพกพา", "แบบปรับสูง", "เหมาะกับโต๊ะทำงาน"]);
+
+  const save = (props: MotionSceneProps) => {
+    const scene = read("hyperframe.kinetic-stat", props);
+    return scene?.kind === "saving" ? { lines: scene.lines, coins: scene.coins, count: scene.count } : scene?.kind;
+  };
+  assert.deepEqual(save({ title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"] }),
+    { lines: ["สมมติว่าเรา", "ออมวันละ 20 บาท", "ครบสิบวัน", "ก็มีเงิน 200 บาท"], coins: 10, count: 4 });
+  assert.deepEqual(save({ title: "ออมวันละ", badgeText: "20 บาท", items: ["ครบหกวัน", "ก็มีเงิน 120 บาท"] }),
+    { lines: ["ออมวันละ 20 บาท", "ครบหกวัน", "ก็มีเงิน 120 บาท"], coins: 6, count: 4 }, "20 is not read off 120");
+  assert.deepEqual(save({ title: "เก็บเดือนละ", badgeText: "500 บาท", items: ["ครบปีมี 6,000 บาท"] }), { lines: ["เก็บเดือนละ 500 บาท", "ครบปีมี 6,000 บาท"], coins: 12, count: 3 });
+  assert.equal(save({ title: "ออมวันละ", badgeText: "20 บาท", items: ["ก็ยังไม่พอ", "ต้องใช้ 200 บาท"] }), "value");
+
+  // A card that was not written from the script keeps its own layout.
+  assert.equal(readNumberScene("bento.glass-metrics", { title: "เสร็จแล้ว", badgeText: "60%" }), undefined);
+
+  const parts = numberParts("1,290 บาท")!;
+  assert.deepEqual([countDigits(parts, 0), countDigits(parts, 0.5), countDigits(parts, 1)], ["0", "645", "1,290"]);
+  assert.equal(countDigits(numberParts("๕๐ บาท")!, 0.5), "๒๕");
+}
+
+// Nothing is shown before it is said, everything stays, and the end holds still.
+{
+  type Drawn = { text: string; alpha: number; at: string };
+  const draw = (templateId: MotionTemplateId, props: MotionSceneProps, seconds: number, total: number) => {
+    const drawn: Drawn[] = [];
+    const state: Record<string, unknown> = { globalAlpha: 1, font: "10px x" }, stack: Record<string, unknown>[] = [];
+    const own: Record<string, unknown> = {
+      save: () => stack.push({ ...state }), restore: () => Object.assign(state, stack.pop()),
+      measureText: (text: string) => {
+        const width = text.replace(/[\u0e31\u0e34-\u0e3a\u0e47-\u0e4e]/gu, "").length * Number(/([\d.]+)px/u.exec(String(state.font))?.[1]) * 0.55;
+        return { width, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 4, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width };
+      },
+      fillText: (text: string, x: number, y: number) => { drawn.push({ text, alpha: Number(state.globalAlpha), at: `${Math.round(x)},${Math.round(y)} ${state.font}` }); },
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+    };
+    const gradient = { addColorStop() {} };
+    const context = new Proxy(state, {
+      get: (target, key: string) => own[key] ?? (key in target ? target[key] : /^create/u.test(key) ? () => gradient : () => undefined),
+      set: (target, key: string, next) => { target[key] = next; return true; },
+    });
+    const config = normalizeMotionTemplateConfig({ templateId, props: { copySource: "script", ...props }, catalogSample: {} })!;
+    paintMotionBrollCanvas({ width: 540, height: 960, getContext: () => context } as unknown as HTMLCanvasElement, config, seconds / total, { durationMs: total * 1000 });
+    return drawn.filter(row => row.alpha > 0.05);
+  };
+  const cases: [MotionTemplateId, MotionSceneProps, number, [string, number][]][] = [
+    ["bento.pricing-verdict", { leftText: "จากราคา 790 บาท", rightText: "ลดเหลือ 650 บาท", revealAtMs: [0, 3000] }, 6, [["790", 0], ["650", 3]]],
+    ["bento.pricing-verdict", { leftText: "จากเดิม 1,500 บาท", rightText: "เหลือแค่ 900 บาท", revealAtMs: [2400, 0] }, 5, [["900", 0], ["1,500", 2.4]]],
+    ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [0, 2600] }, 6, [["กาแฟดำ", 0], ["ชานม", 2.6]]],
+    ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [2600, 0] }, 6, [["ชานม", 0], ["กาแฟดำ", 2.6]]],
+    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 2667, 4000, 6000] }, 8, [["สมมติว่าเรา", 0], ["ครบสิบวัน", 4], ["200", 6]]],
+    ["hyperframe.kinetic-stat", { title: "ปีนี้วิ่งไปแล้ว", badgeText: "420 กิโลเมตร", items: ["เหลืออีก 80 กิโลเมตร"], revealAtMs: [0, 1500, 3000] }, 6, [["ปีนี้วิ่งไปแล้ว", 0], ["420", 1.5], ["เหลืออีก", 3]]],
+    ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 3333] }, 5, [["โครงการนี้", 0], ["60%", 3.3]]],
+  ];
+  for (const [id, props, total, texts] of cases) {
+    const at = (seconds: number) => draw(id, props, seconds, total);
+    const shows = (seconds: number, text: string) => at(seconds).map(row => row.text).join(" ").includes(text);
+    for (const [text, said] of texts) {
+      if (said > 0.2) assert.ok(!shows(said - 0.15, text), `${id}: ${text} waits for the voice`);
+      for (let t = said + 0.75; t <= total; t += 0.4) assert.ok(shows(t, text), `${id}: ${text} is on screen at ${t.toFixed(1)}`);
+    }
+    assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still`);
+  }
+
+  // Steps are ticked when they are said, and a later card keeps counting.
+  const steps = { title: "เตรียมถ่ายคลิป", items: ["จัดไฟ", "เช็กเสียง", "กดอัด"], revealAtMs: [0, 1250, 2500, 3750] };
+  const open = (seconds: number, props: MotionSceneProps = steps) => draw("cue.step-checklist", props, seconds, 5).map(row => row.text).filter(text => /^\d\d$/u.test(text));
+  assert.deepEqual([open(1), open(1.8), open(3), open(4.6)], [["01", "02", "03"], ["02", "03"], ["03"], []]);
+  assert.deepEqual(open(0.3, { items: ["ตัดต่อ", "ใส่ซับ"], stepOffset: 3, revealAtMs: [800, 2400] }), ["04", "05"]);
+}
+
+// The amount counts up, then stays the script's own amount. A small unit keeps its space.
+{
+  const text = (valueText: string, elapsed: number, durationMs = 2500) => renderToStaticMarkup(React.createElement(StatCardBadge, {
+    card: { id: "a", valueText, labelText: "ครบปีได้", startMs: 0, endMs: durationMs }, motion: statCardMotionAt(elapsed, durationMs),
+  })).replace(/^.*data-stat-card-number[^>]*>/u, "").replace(/<div.*$/u, "").replace(/<[^>]*>/gu, "|");
+  assert.equal(text("7,300บาท", 0), "0|บาท||");
+  assert.match(text("7,300บาท", 300), /^[1-6],\d{3}\|บาท/u);
+  for (const [value, shown] of [["7,300บาท", "7,300|บาท||"], ["฿990", "฿990|"], ["300%", "300%|"], ["4.8/5", "4.8/5|"], ["๕๐บาท", "๕๐|บาท||"], ["1.5ล้าน", "1.5|ล้าน||"], ["10x", "10x|"]]) {
+    for (const elapsed of [1000, 1800, 2300]) assert.equal(text(value, elapsed), shown);
+  }
+  assert.equal(text("4.8/5", 200), "4.8/5|", "a rating does not count through other ratings");
+  assert.equal(text("7,300บาท", statCardPreviewElapsedMs(10, 2500, false)), "7,300|บาท||", "a paused editor shows the final amount");
+  assert.equal(text("7,300บาท", statCardPreviewElapsedMs(10, 700, false), 700), "7,300|บาท||");
 }
 
 // Never present a question or a competing number as one unqualified claim.

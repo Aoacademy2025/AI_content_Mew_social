@@ -83,6 +83,7 @@ export function paintStudyDoodle(
   config: MotionTemplateConfig,
   p: number,
   suppress: boolean,
+  durationMs?: number,
 ): void {
   const c = ctx,
     props = config.props ?? config,
@@ -861,6 +862,13 @@ export function paintStudyDoodle(
     const rows = [...new Set(steps.map((v, i) => v.replace(new RegExp("^0?" + (i + 1) + "[.)]\\s+"), "")))];
     const heading = introLine ? items[0] : title && !rows.includes(title) ? title : "";
     if (!rows.length && subtitle && subtitle !== heading) rows.push(subtitle);
+    // Each step is ticked when it is said. The ticks stay evenly spaced without those times.
+    const { revealAtMs = [], stepOffset = 0 } = config.props ?? {};
+    const lengthMs = durationMs || 5000;
+    const spoken = revealAtMs.slice(-rows.length);
+    const timed = rows.length === items.length - (introLine ? 1 : 0) && revealAtMs.length === rows.length + (heading ? 1 : 0);
+    const last5 = 5 - (1100 / lengthMs) * 5;
+    const tickAt = (i: number) => timed ? Math.min(last5, (spoken[i] / lengthMs) * 5) : 0.55 + (2.36 * i) / Math.max(1, rows.length - 1);
     const strip = header && ![heading, ...rows].includes(header) ? header : "";
     const base = background === "#0f172a" ? background : mix(background, "#060a15", 0.55);
     rect(
@@ -898,7 +906,7 @@ export function paintStudyDoodle(
       }
       const count = strip ? 24 : 36;
       for (let i = 0; i < count; i++)
-        rect(509 - count * 10 + i * 10, 48, 6, 18, i / count < t / 4.1 ? lime : "#445471", 1);
+        rect(509 - count * 10 + i * 10, 48, 6, 18, i / count < t / (timed ? Math.max(1, tickAt(rows.length - 1) + 0.35) : 4.1) ? lime : "#445471", 1);
     }
     const sc = 1 + 0.04 * (1 - ease(ramp(0, 0.45)));
     if (heading)
@@ -918,16 +926,25 @@ export function paintStudyDoodle(
       line(`M30 ${top + 56}V${top + 16}L46 ${top}H119 M414 ${bottom}H484L509 ${bottom - 25}v-30`, ice, 3);
       for (let i = 0; i < 3; i++) line("M" + (457 + i * 9) + " " + (top + 10) + "l16 16", lime, 3);
       rect(80, first, 3, last - first, "#304460");
-      glow(lime, 7, () => rect(80, first, 3, (last - first) * ease(ramp(0.4, 3.36)), lime));
+      // The line reaches a step together with its tick.
+      let reached = ease(ramp(0.4, 3.36));
+      if (timed && rows.length > 1) {
+        reached = 0;
+        for (let i = 1; i < rows.length; i++) reached += ease(ramp(Math.max(tickAt(i - 1), tickAt(i) - 0.5), tickAt(i) + 0.05)) / (rows.length - 1);
+      }
+      glow(lime, 7, () => rect(80, first, 3, (last - first) * reached, lime));
+      // Short steps are set larger, so a brief list still fills its panel.
+      setFont(46, 700);
+      const brief = timed && Boolean(heading) && rows.every(row => c.measureText(row).width < 300);
       rows.forEach((str, i) => {
         const y = first + step * i,
-          start = 0.55 + (2.36 * i) / Math.max(1, rows.length - 1),
+          start = tickAt(i),
           v = ramp(start, start + 0.38),
           intro = ease(ramp(0.17 + i * 0.15, 0.55 + i * 0.15)),
           hit = sin(PI * v);
         if (i) rect(129, y - step / 2, 335, 1, "#48617a");
         const featured = !heading && i === 0 && step > 115;
-        const size = Math.min(featured ? 54 : heading ? 31 : 37, step * 0.56);
+        const size = Math.min(featured ? 54 : brief ? 46 : heading ? 31 : 37, step * 0.56);
         setFont(size, featured ? 900 : 700);
         const [a, b] = c.measureText(str).width > (featured ? 350 : 435) ? divide(str) : [str, ""];
         fade(0.8 + 0.2 * intro, () => {
@@ -940,7 +957,7 @@ export function paintStudyDoodle(
         group(82, y, Math.min(1, step / 68) * (1 + 0.17 * hit), 0, () => {
           halo(0, 0, 52, lime + (v > 0.25 ? "39" : "10"));
           disc(0, 0, 25, "#112338", v > 0.05 ? lime : "#64839e", 2);
-          if (v < 0.45) txt("0" + (i + 1), 0, 0, 20, 41, ice, 700);
+          if (v < 0.45) txt(String(i + 1 + stepOffset).padStart(2, "0"), 0, 0, 20, 41, ice, 700);
           if (v > 0) disc(0, 0, 25 * ease(v), lime);
           if (v > 0.24) check(0, 0, 23, ramp(0.24, 0.92, v), "#091425", 5);
         });

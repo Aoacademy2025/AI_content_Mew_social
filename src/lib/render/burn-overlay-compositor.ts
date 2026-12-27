@@ -204,6 +204,7 @@ export function computeOverlayFrameSchedule(
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
+          motionCards: cfg.motionCards,
           accentColor,
         },
       )
@@ -410,6 +411,7 @@ export function computeBurnRenderPlan(
           headlineHookEndMs: (hookEndFrame / fps) * 1000,
           totalDurationMs: ((totalFrames - (cfg.tailHoldFrames ?? 0)) / fps) * 1000,
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
+          motionCards: cfg.motionCards,
           accentColor,
         },
       )

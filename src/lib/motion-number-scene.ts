@@ -1,0 +1,227 @@
+import { motionQuantities } from "./motion-text";
+import { motionTemplateEntry, type MotionSceneProps, type MotionTemplateId } from "./motion-broll-catalog";
+
+/** A quantity taken apart without changing it: "สูงสุด 1,290 บาท" = head, digits, unit. */
+export type NumberParts = {
+  head: string;
+  digits: string;
+  unit: string;
+  /** What the digits stand for, including ล้าน and พัน. */
+  amount: number;
+  decimals: number;
+};
+
+export type NumberArt = "books" | "pages" | "coins" | "clock" | "days" | "tiles" | "battery" | "trend" | "wave";
+export type NumberShare = { part: number; cells: number; filled: number; done: boolean };
+
+export type ValueScene = {
+  kind: "value";
+  label: string;
+  value: string;
+  /** What is said after the value. */
+  note: string;
+  /** Place of the value among the texts of the card, and how many texts there are. */
+  order: { value: number; count: number };
+  parts?: NumberParts;
+  share?: NumberShare;
+  trend?: "up" | "down";
+  art: NumberArt;
+};
+export type PriceSide = { label: string; value: string; note: string; parts: NumberParts };
+export type PriceScene = { kind: "price"; title: string; before: PriceSide; after: PriceSide; lower: boolean; baht: boolean };
+export type VersusSide = { name: string; reason: string; text: string };
+export type VersusScene = { kind: "versus"; title: string; left: VersusSide; right: VersusSide };
+export type SavingScene = {
+  kind: "saving";
+  lines: string[];
+  /** Where each line starts among the texts of the card: 1.5 is halfway through the second. */
+  starts: number[];
+  /** How many texts the card has. */
+  count: number;
+  /** Line that carries the final amount, taken apart. */
+  goal: PriceSide;
+  /** Coins that add up to exactly the final amount, when both amounts allow it. */
+  coins?: number;
+};
+export type NumberScene = ValueScene | PriceScene | VersusScene | SavingScene;
+
+const DIGIT = "0-9๐-๙";
+const squash = (text: string) => text.replace(/\s/gu, "");
+/** Where `part` stands in `text`. "20 บาท" does not stand in "120 บาท". */
+function placeOf(text: string, part: string): number {
+  const number = new RegExp(`^[${DIGIT}]`, "u").test(part), longer = new RegExp(`[${DIGIT}][,.]?$`, "u");
+  let at = text.indexOf(part);
+  while (at > 0 && number && longer.test(text.slice(0, at))) at = text.indexOf(part, at + 1);
+  return at;
+}
+const within = (text: string, part: string) => placeOf(squash(text), squash(part)) >= 0;
+const latin = (text: string) => text.replace(/[๐-๙]/gu, n => String(n.charCodeAt(0) - 0x0e50));
+const DENIED = /ไม่|อย่า(?!ง)|ห้าม|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|ควร|เหมือน|ทำไม|ไหม|มั้ย|มั้ง|เหรอ|กระมัง|หรือ(?:ยัง|เปล่า)|[?？]/u;
+const LOOSE = /(?<!งบ)ประมาณ|คร่าว|เกือบ|ประเมิน|คาด|(?<!เรื่อง)ราว\s*ๆ?\s*$|(?:^|\s)ราว(?:\s|ๆ)|สัก\s*$|สูงสุด|ต่ำสุด|กว่า|เกิน|อย่าง(?:น้อย|มาก|ต่ำ|สูง)|ขั้นต่ำ|ขึ้นไป|ลงมา|เริ่มต้น|ถึง\s*$|เป้า/u;
+const LOOSE_AFTER = /^(?:กว่า|หรือ)|โดยประมาณ|คร่าว|ขึ้นไป|ลงมา|อย่าง(?:น้อย|มาก|ต่ำ|สูง)|ขั้นต่ำ|เป้าหมาย/u;
+const RISING = /เพิ่ม|โต(?!๊)|(?:สูง|มาก|ดี|เร็ว|แพง|ไว)ขึ้น/u;
+const FALLING = /ลด|หดตัว|(?:น้อย|ถูก|ช้า|ต่ำ)ลง|ตก(?!แต่ง|ลง|หลุม)/u;
+const RATE = /กำไร|ดอกเบี้ย|ผลตอบแทน|เงินคืน|คืนเงิน|ภาษี|อัตรา|เร็วกว่า/u;
+const COUNTED = /^(?:คน|ราย|ท่าน|ชิ้น|ครั้ง|ข้อ|เรื่อง|กล่อง|สี|แห่ง|เที่ยว|ดาว|แอป|คลิก|ซีน|ขั้น|ขั้นตอน|ตอน|หน้า|สัปดาห์|เดือน|ปี|เล่ม|บท|แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|ร้าน|รายการ|งาน|รอบ|เครื่อง|คัน|ห้อง|ออร์เดอร์|ออเดอร์|คำ|ภาพ|รูป|คลิป|วิดีโอ|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ต้น|ดอก|ลูก|เม็ด|แพ็ก|มื้อ|ประเทศ|จังหวัด)$/u;
+const SECONDS: Record<string, number> = { วินาที: 1, วิ: 1, นาที: 60, ชั่วโมง: 3600, ชม: 3600, "ชม.": 3600, วัน: 86400, สัปดาห์: 604800, เดือน: 2592000, ปี: 31536000 };
+const SAVING = /ออม|เก็บ|สะสม|หยอด|กระปุก|มีเงิน|เงินก้อน|ฝาก/u;
+
+export function numberParts(value: string): NumberParts | undefined {
+  const match = new RegExp(`^([^${DIGIT}]*?)([+−-]?[${DIGIT}][${DIGIT},]*(?:\\.[${DIGIT}]+)?)\\s*([^${DIGIT}]*)$`, "u").exec(value.trim());
+  if (!match) return;
+  const plain = latin(match[2]).replace(/,/g, "").replace("−", "-");
+  const scale = /^(ล้าน|แสน|หมื่น|พัน)/u.exec(match[3])?.[1];
+  const amount = Number(plain) * (scale ? { ล้าน: 1e6, แสน: 1e5, หมื่น: 1e4, พัน: 1e3 }[scale]! : 1);
+  if (!Number.isFinite(amount)) return;
+  return { head: match[1].trim(), digits: match[2], unit: match[3].trim(), amount, decimals: plain.split(".")[1]?.length ?? 0 };
+}
+
+/** The digits a counter shows on its way. The last step is the script's own text. */
+export function countDigits(parts: NumberParts, progress: number): string {
+  if (progress >= 1) return parts.digits;
+  const target = Number(latin(parts.digits).replace(/,/g, "").replace("−", "-"));
+  const now = target * Math.max(0, progress);
+  const text = now.toLocaleString("en-US", {
+    minimumFractionDigits: parts.decimals, maximumFractionDigits: parts.decimals, useGrouping: parts.digits.includes(","),
+  });
+  return /[๐-๙]/u.test(parts.digits) ? text.replace(/\d/g, n => String.fromCharCode(0x0e50 + Number(n))) : text;
+}
+
+/** Fewest boxes that show the share exactly; ten with one part-filled box otherwise. */
+function shareOf(part: number, whole: number, done: boolean): NumberShare | undefined {
+  if (!(whole > 0) || part < 0 || part > whole) return;
+  const share = part / whole;
+  const exact = (n: number) => Math.abs(share * n - Math.round(share * n)) < 1e-6;
+  const cells = whole >= 2 && whole <= 12 && Number.isInteger(whole) && Number.isInteger(part)
+    ? whole : [4, 5, 6, 8, 10].find(exact) ?? 10;
+  return { part: share, cells, filled: exact(cells) ? Math.round(share * cells) : share * cells, done };
+}
+
+function side(text: string): PriceSide | undefined {
+  const found = motionQuantities(text).at(-1);
+  const parts = found && numberParts(found[0]);
+  if (!parts) return;
+  const label = text.slice(0, found.index).trim();
+  const note = text.slice(found.index! + found[0].length).trim();
+  return label.length > 28 || note.length > 20 ? undefined : { label, value: found[0].trim(), note, parts };
+}
+
+const opening = (text: string) => text.trim().replace(/^(?:ส่วน|แต่|และ|กับ|หรือ)\s*(?=\S{3})/u, "");
+
+function versusSide(text: string, reason?: string): VersusSide {
+  const copy = opening(text);
+  if (reason) return { name: copy, reason, text };
+  const amount = side(text);
+  if (amount?.label && !amount.note) return { name: opening(amount.label), reason: amount.value, text };
+  const words = copy.split(/\s+/u);
+  const head = words.length > 2 && words[0].length < 5 ? 2 : 1;
+  return { name: words.slice(0, head).join(" "), reason: words.slice(head).join(" "), text };
+}
+
+function twoSided(props: MotionSceneProps): PriceScene | VersusScene | undefined {
+  const items = props.items ?? [];
+  const pair = props.leftText && props.rightText ? [props.leftText, props.rightText]
+    : items.length === 2 ? items : undefined;
+  if (!pair) return;
+  const spoken = pair.map(squash).join("");
+  const title = props.title && !spoken.includes(squash(props.title)) ? props.title : "";
+  const [before, after] = pair.map(side);
+  const size = ({ parts }: PriceSide) => parts.amount * (SECONDS[parts.unit] ?? 1);
+  const alike = before && after && (before.parts.unit === after.parts.unit
+    || Boolean(SECONDS[before.parts.unit] && SECONDS[after.parts.unit]));
+  if (alike && !DENIED.test([title, ...pair].join(" "))) {
+    const lower = size(after) < size(before);
+    const was = /เดิม|จาก|ปกติ|เคย|ก่อน|เต็ม/u.test(before.label);
+    const now = /เหลือ|ลด|ตอนนี้|พิเศษ|เพียง|แค่|ใหม่|เป็น|วันนี้/u.test(after.label);
+    if (was && now && size(before) !== size(after))
+      return { kind: "price", title, before, after, lower, baht: /บาท$/u.test(before.parts.unit) };
+  }
+  const reasons = props.leftText && props.rightText ? items.filter(item => !spoken.includes(squash(item))) : [];
+  const [left, right] = pair.map((text, i) => versusSide(text, reasons.length === 2 ? reasons[i] : undefined));
+  return { kind: "versus", title, left, right };
+}
+
+function saving(props: MotionSceneProps): SavingScene | undefined {
+  let lines: string[] = [], starts: number[] | undefined;
+  for (const line of [props.title, ...(props.items ?? []), props.leftText, props.rightText])
+    if (line && !lines.some(shown => within(shown, line))) lines.push(line);
+  if (props.badgeText && !lines.some(line => within(line, props.badgeText!))) {
+    const title = props.title ?? "", items = props.items ?? [];
+    if (title && items.length) {
+      // The amount is said right after the title, so it completes the title's last phrase.
+      const cut = title.lastIndexOf(" ") + 1;
+      lines = [title.slice(0, cut).trim(), `${title.slice(cut)} ${props.badgeText}`, ...items].filter(Boolean);
+      // The voice rests between the phrases, so the last one starts later than its place in the text.
+      starts = [...(cut ? [0] : []), cut ? 1 - 0.7 * (1 - cut / title.length) : 0, ...items.map((_, i) => i + 2)];
+    } else if (items.length) lines = [props.badgeText, ...items];
+    else lines.push(props.badgeText);
+  }
+  const text = lines.join(" ");
+  if (lines.length < 2 || lines.length > 5 || !SAVING.test(text) || /ไม่|อย่า(?!ง)|ห้าม|หนี้|หมด/u.test(text)) return;
+  const goal = side(lines[lines.length - 1]);
+  if (!goal || !/บาท$/u.test(goal.parts.unit) || goal.note) return;
+  const amounts = lines.slice(0, -1).flatMap(line => motionQuantities(line))
+    .map(found => numberParts(found[0])).filter(parts => parts && /บาท$/u.test(parts.unit));
+  if (!amounts.length) return;
+  const times = goal.parts.amount / amounts[0]!.amount;
+  starts ??= lines.map((_, i) => i);
+  return { kind: "saving", lines, starts, count: props.badgeText && props.title && props.items?.length ? props.items.length + 2 : lines.length, goal, ...(Number.isInteger(times) && times >= 2 && times <= 21 ? { coins: times } : {}) };
+}
+
+function value(props: MotionSceneProps): ValueScene | undefined {
+  const badge = props.badgeText?.trim();
+  if (!badge || !new RegExp(`[${DIGIT}]|[ก-๙]`, "u").test(badge)) return;
+  const title = props.title ?? "";
+  const items = props.items ?? [];
+  const inOrder = [title, badge, ...items].filter(Boolean);
+  const sentence = inOrder.join(" ");
+  const of = new RegExp(`([${DIGIT}][${DIGIT},.]*)\\s*([^\\s${DIGIT}]{0,10}?)\\s*(จาก(?:ทั้งหมด)?|ใน)\\s*([${DIGIT}][${DIGIT},.]*)\\s*([^\\s${DIGIT}]{0,12})`, "u").exec(sentence);
+  const counted = of && squash(of[0]).includes(squash(badge))
+    && (of[3] !== "ใน" || (!of[2] && !/วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี/u.test(of[5]))) ? of : null;
+  const shown = counted ? counted[0].trim() : badge;
+  const at = counted ? placeOf(sentence, shown) : title ? title.length + 1 : 0;
+  if (at < 0) return;
+  const label = sentence.slice(0, at).trim();
+  const note = sentence.slice(at + shown.length).trim();
+  if (label.length > 80 || note.length > 90) return;
+  // Every authored field has to be on the card. Anything else keeps the plain layout.
+  const said = squash(sentence);
+  if ([title, ...items, props.leftText, props.rightText].some(text => text && !said.includes(squash(text)))) return;
+  const parts = counted ? undefined : numberParts(shown);
+  const scope = `${label} ${parts?.head ?? ""}`;
+  const plain = !DENIED.test(sentence) && !LOOSE.test(scope) && !LOOSE_AFTER.test(note);
+  const up = RISING.test(label), down = FALLING.test(label);
+  const trend = plain && up !== down ? (up ? "up" as const : "down" as const) : undefined;
+  const done = /เสร็จ|สำเร็จ|ผ่าน|ครบ|คืบหน้า|ทำ|ส่ง|เรียน|ตอบ|เช็ก|ตรวจ|เตรียม|แพ็ก/u.test(sentence);
+  const share = !plain || up || down || RATE.test(label) ? undefined
+    : counted ? shareOf(Number(latin(counted[1]).replace(/,/g, "")), Number(latin(counted[4]).replace(/,/g, "")), true)
+      : parts && /^(?:%|เปอร์เซ็นต์)$/u.test(parts.unit) ? shareOf(parts.amount, 100, done) : undefined;
+  const unit = parts?.unit ?? "";
+  const whole = parts && Number.isInteger(parts.amount) ? parts.amount : 0;
+  const reading = /อ่าน|หนังสือ|นิยาย|การ์ตูน|นิทาน/u.test(sentence);
+  const art: NumberArt = share && /แบต/u.test(label) ? "battery"
+    : /เล่ม$/u.test(shown) && whole > 0 && whole <= 12 ? "books"
+    : reading && /(?:หน้า|บท|ตอน|เล่ม)$/u.test(shown) ? "pages"
+    : trend ? "trend"
+    : /บาท$/u.test(shown) ? "coins"
+    : /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?)$/u.test(shown) ? "clock"
+    : unit === "วัน" && whole > 0 && whole <= 31 ? "days"
+    : COUNTED.test(unit) && whole > 1 && whole <= 60 ? "tiles" : "wave";
+  return { kind: "value", label, value: shown, note, order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), art };
+}
+
+/**
+ * Reads the number, price pair or comparison a script-written card holds. Undefined
+ * means the card keeps its plain layout.
+ */
+export function readNumberScene(templateId: MotionTemplateId, props: MotionSceneProps): NumberScene | undefined {
+  if (props.copySource !== "script" || props.hyperframeCode || props.codeLines?.length || props.stackLabels?.length) return;
+  const { archetypeId, themeId } = motionTemplateEntry(templateId);
+  if (themeId === "paper-cutout-doc" || themeId === "social-chat-sim" || themeId === "doodle-explainer") return;
+  const chart = archetypeId === "chart-vs-reality";
+  if (archetypeId === "before-after-split" || (chart && props.leftText && props.rightText && !props.badgeText)) return twoSided(props);
+  if (chart || templateId === "hyperframe.kinetic-stat" || templateId === "bento.glass-metrics") {
+    if (props.boardStyle && !["terminal-spec", "lufs-meter"].includes(props.boardStyle)) return;
+    return saving(props) ?? value(props);
+  }
+}

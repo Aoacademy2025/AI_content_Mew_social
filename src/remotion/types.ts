@@ -212,6 +212,8 @@ export interface SubtitleOverlayConfig {
   faceSafePlacement?: boolean;
   /** Per-shot face boxes carried from base preview into burn/export (`startMs..endMs`). */
   shotFaceZones?: Array<{ startMs: number; endMs: number; faceBoxes: FaceBox[] }>;
+  /** Motion cards baked into the base video, with the texts they show. */
+  motionCards?: Array<{ startMs: number; endMs: number; texts: Array<{ text: string; fromMs: number; toMs: number }> }>;
   /** Dual Social Export: also mux a companion `_tiktok-nobgm.mp4` (`-c:v copy`, voice + clip audio + SFX at -14 LUFS, no BGM). */
   dualTikTokExport?: boolean;
   bgmFile?: string;
