@@ -1,7 +1,7 @@
 import type { CoordinatedSubtitlePopup } from "./face-safe-placement";
 import type { OverlayMotionCard } from "./motion-visible-copy";
 import { headlineHookEndFrame, type HeadlineHookConfig } from "./headline-hook";
-import { shownPieces, textKey, type VisibleText } from "./shown-text";
+import { shownPieces, textKey, TITLE_TAIL_MS, type VisibleText } from "./shown-text";
 import { compactStatValue, findActiveStatCard, isAmbiguousStatCaption, STAT_CARD_DEFAULT_TOP_PERCENT, type StatCardItem } from "./stat-cards";
 
 const compact = (text: string) => text.replace(/[\s\u200B\u2060]/gu, "");
@@ -63,7 +63,7 @@ const DEFAULT_TOPS: readonly number[] = [72, 74, 76, 77, 78, 80, 82];
 function captionWindow(
   text: string, startMs: number, endMs: number,
   spokenAt: (offset: number, length: number) => number,
-  surfaces: readonly VisibleText[],
+  surfaces: readonly (VisibleText & { title?: boolean })[],
 ): [number, number] | null {
   const near = surfaces.filter(line => line.toMs > startMs && line.fromMs < endMs);
   const pieces = near.length ? shownPieces(text, near.map(line => line.text)) : null;
@@ -71,21 +71,25 @@ function captionWindow(
   const { key } = textKey(text);
   let from = startMs;
   let to = endMs;
+  let tailMs = TAIL_MS;
   for (const piece of pieces) {
     const words = key.slice(piece.from, piece.to);
-    let { fromMs, toMs } = near[piece.index];
+    let { fromMs, toMs, title } = near[piece.index];
     // The next card or the title can carry the same words on.
     for (const line of near) {
       if (line === near[piece.index] || line.fromMs > toMs + GAP_MS || line.toMs < fromMs - GAP_MS) continue;
       if (!textKey(line.text).key.includes(words)) continue;
       fromMs = Math.min(fromMs, line.fromMs);
-      toMs = Math.max(toMs, line.toMs);
+      if (line.toMs > toMs) ({ toMs, title } = line);
     }
     if (fromMs > spokenAt(piece.from, key.length) + LATE_MS) from = Math.max(from, fromMs);
-    if (toMs < spokenAt(piece.to, key.length) - GAP_MS / 2) to = Math.min(to, toMs);
+    if (toMs < spokenAt(piece.to, key.length) - GAP_MS / 2 && toMs < to) {
+      to = toMs;
+      tailMs = title ? TITLE_TAIL_MS : TAIL_MS;
+    }
   }
   const left = endMs - to;
-  const over = left < TAIL_MS || left <= Math.min(TAIL_MS * 1.5, (endMs - startMs) / 4);
+  const over = left < TAIL_MS || left <= tailMs && tailMs > TAIL_MS || left <= Math.min(TAIL_MS * 1.5, (endMs - startMs) / 4);
   if (from > startMs) {
     return over && endMs - from > LEAST_SHOWN_MS ? [startMs, from] : [startMs, endMs];
   }
@@ -127,10 +131,10 @@ export function settleCaptions<T extends CaptionPopup>(
   captions: CoordinatedSubtitlePopup<T>[],
   { fps, headlineHook, hookEndFrame = 0, motionCards }: Surfaces,
 ): CoordinatedSubtitlePopup<T>[] {
-  const surfaces: VisibleText[] = [];
+  const surfaces: (VisibleText & { title?: boolean })[] = [];
   if (headlineHook?.enabled && hookEndFrame > 0) {
     for (const text of [headlineHook.headline, headlineHook.subheadline]) {
-      if (text?.trim()) surfaces.push({ text, fromMs: 0, toMs: hookEndFrame / fps * 1000 });
+      if (text?.trim()) surfaces.push({ text, fromMs: 0, toMs: hookEndFrame / fps * 1000, title: true });
     }
   }
   for (const card of motionCards ?? []) surfaces.push(...card.texts ?? []);

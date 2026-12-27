@@ -1,6 +1,9 @@
 /** A line someone can read on the picture, in ms of the timeline it belongs to. */
 export type VisibleText = { text: string; fromMs: number; toMs: number };
 
+/** The rest of a line the opening title has shown. Up to here it does not come back as a caption. */
+export const TITLE_TAIL_MS = 1_500;
+
 type TextKey = {
   /** Letters, digits and signs only. */
   key: string;
@@ -67,8 +70,8 @@ export function textKey(text: string): TextKey {
 }
 
 /** Whether `key` can be cut at `at` without splitting a word, a number or a Thai vowel. */
-function cleanCut({ key, edges }: TextKey, at: number, taken: number): boolean {
-  if (at <= 0 || at >= key.length) return true;
+function cleanCut({ key, edges, gaps }: TextKey, at: number, taken: number): boolean {
+  if (at <= 0 || at >= key.length || gaps.has(at)) return true;
   const before = key[at - 1], after = key[at];
   if (MARK.test(after) || /[เแโใไ]/u.test(before)) return false;
   if (LATIN.test(before) && LATIN.test(after) || (before === "." || after === ".")) return false;

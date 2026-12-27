@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  headlineHookFontCssFamily, isSplitScreenTitle, isTitleDirection, resolvedTitleFont, TITLE_DIRECTIONS,
+  HEADLINE_HOOK_CANVAS_HEIGHT_PX, headlineHookFontCssFamily, isSplitScreenTitle, isTitleDirection, resolvedTitleFont, TITLE_DIRECTIONS,
   type HeadlineHookConfig, type HeadlineHookPreset,
 } from "../lib/headline-hook";
 import { keyLines } from "../lib/opening-title";
@@ -69,6 +69,39 @@ const PLATE_ACCENT: Record<Exclude<HeadlineHookPreset, "viral">, string> = {
   clean: "#FDE68A", news: "#FF9AA6", banner: "#FDBA74", "stat-burst": "#FEF08A", "question-pill": "#7DD3FC",
 };
 
+/** A title in the middle stands on the subject: a shade there would dirty it. The outline does the work. */
+const hasShade = (hook: HeadlineHookConfig) => Boolean(hook.shade) && (hook.topPercent < 35 || hook.topPercent > 55);
+
+/**
+ * Takes the light down behind a title on footage. It is as wide as the picture, comes in from
+ * its nearest edge and fades over a third of the height, so it reads as the light of the shot
+ * and not as a box or a smudge.
+ */
+export function TitleShade({ hook, frameScale, opacity }: {
+  hook: HeadlineHookConfig; frameScale: number; opacity: number;
+}) {
+  if (!hasShade(hook)) return null;
+  const { topPercent } = hook;
+  const high = topPercent < 35;
+  // A pill has its own ground: only the line under it needs help.
+  const depth = hook.preset === "viral" && !isTitleDirection(hook.artDirection) ? 0.4 : 0.6;
+  const from = high ? 0 : topPercent - 28;
+  const to = high ? topPercent + 28 : 100;
+  // It is full behind the letters and eased out from there: a straight ramp shows its end on a plain sky.
+  const full = ((high ? topPercent : 100 - topPercent) - 1) / (to - from) * 100;
+  const stops = Array.from({ length: 9 }, (_, i) => {
+    const t = i / 8;
+    return `rgba(${DARK}, ${(depth * (1 - t * t * (3 - 2 * t))).toFixed(3)}) ${(full + (100 - full) * t).toFixed(1)}%`;
+  });
+  const height = HEADLINE_HOOK_CANVAS_HEIGHT_PX * frameScale;
+  // The title box starts 6 % in from both sides and is centred on `topPercent`.
+  return <div aria-hidden data-title-shade="true" style={{
+    position: "absolute", left: "-6.9%", right: "-6.9%", pointerEvents: "none", opacity,
+    top: `calc(50% - ${(topPercent - from) / 100 * height}px)`, height: (to - from) / 100 * height,
+    background: `linear-gradient(${high ? 180 : 0}deg, ${stops.join(", ")})`,
+  }} />;
+}
+
 /** A title taken from the script: a small lead line over one large key line. */
 export function OpeningTitleView({
   hook, text, frameScale, motion,
@@ -112,9 +145,13 @@ export function OpeningTitleView({
   const leadColor = paper ? PAPER_LEAD : seam ? "#0A1935" : display ? "#FFF5DF" : "#FFFFFF";
   // One plain line on a plate already stands out; colour there is for the half that matters.
   const keyColor = plated && !lines.lead && !seam && !direction ? "#FFFFFF" : accent;
+  const shaded = hasShade(hook) && !paper && !plated && !ink;
   // The outline and the shadow follow the letters, so nothing dark shows beside them.
   const letters: React.CSSProperties = paper || plated ? { textShadow: "none" } : ink ? {
     WebkitTextStroke: `${px(18)} rgb(${DARK})`, textShadow: `0 ${px(9)} 0 rgb(${DARK})`,
+  } : shaded ? {
+    WebkitTextStroke: `${px(display ? 3 : 4)} rgba(${DARK}, 0.6)`,
+    textShadow: `0 ${px(3)} ${px(8)} rgba(${DARK}, 0.7), 0 ${px(6)} ${px(26)} rgba(${DARK}, 0.5)`,
   } : {
     WebkitTextStroke: `${px(display ? 4 : 7)} rgba(${DARK}, 0.88)`,
     textShadow: `0 ${px(3)} ${px(5)} rgba(${DARK}, 0.9), 0 ${px(6)} ${px(20)} rgba(${DARK}, 0.62), 0 0 ${px(44)} rgba(${DARK}, 0.45)`,
@@ -128,13 +165,15 @@ export function OpeningTitleView({
   };
 
   return (
+    <>
+    {shaded && <TitleShade hook={hook} frameScale={frameScale} opacity={motion.opacity} />}
     <div
       data-headline-hook-text="true"
       data-headline-hook-preset={hook.preset}
       data-title-direction={hook.artDirection}
       data-title-tiers={lines.lead ? 2 : 1}
       style={{
-        width: "100%", minWidth: 0, boxSizing: "border-box", textAlign: left ? "left" : "center",
+        position: "relative", width: "100%", minWidth: 0, boxSizing: "border-box", textAlign: left ? "left" : "center",
         paddingLeft: left ? px(43) : undefined,
         opacity: motion.opacity,
         transform: `translateY(${px(motion.translateY + (lines.key.length > 1 && hook.topPercent < 30 ? 24 : 0))}) scale(${motion.scale})`,
@@ -144,7 +183,7 @@ export function OpeningTitleView({
       <div style={{
         display: "inline-block", boxSizing: "border-box", maxWidth: "100%", textAlign: "inherit",
         transform: ink ? "rotate(-2deg)" : undefined,
-        ...(bar ? { borderLeft: `${px(11)} solid ${accent}`, padding: `${px(4)} 0 ${px(8)} ${px(28)}` } : {}),
+        ...(bar ? { borderLeft: `${px(11)} solid ${accent}`, padding: `${px(4)} 0 0 ${px(28)}` } : {}),
         ...plate,
       }}>
         <p style={{
@@ -156,9 +195,12 @@ export function OpeningTitleView({
           {lines.key.map((line, index) => <span key={index} style={{
             ...row, color: keyColor, fontSize: px(lines.keyPx), fontWeight: weight,
             marginTop: index === 0 && lines.lead && STACKED_MARKS.test(line) ? "0.1em" : undefined,
+            // The bar ends with the letters, not with the empty foot of their line.
+            marginBottom: bar && index === lines.key.length - 1 ? "-0.1em" : undefined,
           }}>{line}</span>)}
         </p>
       </div>
     </div>
+    </>
   );
 }

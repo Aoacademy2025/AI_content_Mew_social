@@ -1,7 +1,7 @@
 import {
-  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, isDirectionTop, isSplitScreenTitle, isTitleDirection,
-  MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_SHOT_MS, MIN_OPENING_SHOT_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
-  unplacedTitle, type HeadlineHookConfig,
+  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, HEADLINE_HOOK_HALF_HEIGHT_PERCENT, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
+  MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
+  resolvedTitleFont, SUBTITLE_BAND_HALF_HEIGHT_PERCENT, unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
 import { baseGraphemeCount } from "./card-line-budget";
 import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
@@ -10,33 +10,51 @@ import {
   parseMotionTemplateIdFromUri,
 } from "./motion-broll-catalog";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
+import { shownPieces, textKey, TITLE_TAIL_MS } from "./shown-text";
+import { titleLineEm } from "./title-width";
 
 /** The cuts under the title, as the preview knows them. */
 export type OpeningScene = OverlayShot & { src?: unknown; motionTemplate?: unknown; motionBackdrop?: unknown };
 
+/** A caption as it is spoken. */
+export type SpokenLine = { text: string; startMs: number; endMs: number };
+
 /** The same title for the web preview and for every export of that preview. */
-export function titleForPreview(hook: HeadlineHookConfig, config: unknown, subtitleTop: number | null): HeadlineHookConfig {
+export function titleForPreview(
+  hook: HeadlineHookConfig, config: unknown, subtitleTop: number | null, captions?: readonly SpokenLine[],
+): HeadlineHookConfig {
   const { shotFaceZones, bgVideos, faceSafePlacement } = (config ?? {}) as {
     shotFaceZones?: readonly OverlayShot[]; bgVideos?: readonly OpeningScene[]; faceSafePlacement?: boolean;
   };
   if (faceSafePlacement === false) return hook;
-  return positionOpeningTitle(hook, shotFaceZones?.length ? shotFaceZones : bgVideos, subtitleTop, bgVideos);
+  return positionOpeningTitle(hook, shotFaceZones?.length ? shotFaceZones : bgVideos, subtitleTop, bgVideos, captions);
 }
 
-/** Where the title lands over these pictures, for the cards that have to make room for it. */
-export function titleTopOver(
+/** Where the title lands over these pictures and when it is gone, for the cards that make room for it. */
+export function titleOver(
   hook: HeadlineHookConfig | undefined, bgVideos: readonly OpeningScene[], subtitleTop: number,
-): number {
-  return hook ? titleForPreview(hook, { bgVideos }, subtitleTop).topPercent : DEFAULT_HEADLINE_HOOK_TOP_PERCENT;
+  captions?: readonly SpokenLine[],
+): { topPercent: number; endMs?: number } {
+  if (!hook?.enabled) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT };
+  const placed = titleForPreview(hook, { bgVideos }, subtitleTop, captions);
+  return { topPercent: placed.topPercent, endMs: headlineHookEndMs(placed, Number.MAX_SAFE_INTEGER) };
 }
 
 /** The empty band a motion card leaves for the title when it gives up its own header. */
 const CARD_TITLE_TOP = 17;
 /** Above the face of a person who talks to the camera. */
 const PLATE_TITLE_TOP = 17;
-/** Below the face of a person at a desk, and as low as the captions leave room for. */
-const PILL_TITLE_TOP = 60;
+/** Below the chin and the hands of a person at a desk. */
+const PILL_TITLE_TOP = 64;
+/** A title of one line hangs from the same height as one of two, so it keeps off the hair too. */
+const ONE_LINE_LIFT = 3;
+const isOneLine = (hook: HeadlineHookConfig) => hook.leadText === ""
+  && titleLineEm(hook.headline, resolvedTitleFont(hook)) < 8.6;
 const READ_MS_PER_LETTER = 70;
+/** Up to here a title waits for its last words. Past it, only when they are nearly over. */
+const LONG_TITLE_MS = 5_500;
+/** A cut this close to the last word takes the title with it. */
+const NEAR_CUT_MS = 350;
 
 const channels = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
 const luminance = (hex: string) => {
@@ -65,6 +83,71 @@ function paperInkOf(scene: OpeningScene): string | undefined {
   return ink;
 }
 
+const isCard = (scene: OpeningScene) => Boolean(scene.motionTemplate) || isMotionBrollUri(scene.src);
+const startOf = (scene: OpeningScene) => scene.startMs ?? (scene.start ?? 0) * 1000;
+
+/** The moments the title can leave without cutting its own line short, the last word of it last. */
+function spokenEnds(headline: string, captions: readonly SpokenLine[]): number[] {
+  const { key } = textKey(headline);
+  const ends: number[] = [];
+  let read = 0;
+  for (const { text, startMs, endMs } of captions) {
+    const said = textKey(text).key;
+    if (!said) continue;
+    if (read + said.length <= key.length + 2 && shownPieces(text, [headline])) {
+      if (!ends.length) read = Math.max(0, key.indexOf(said));
+      ends.push(endMs);
+      read += said.length;
+      continue;
+    }
+    const rest = key.slice(read);
+    const at = !rest ? -1 : ends.length ? (said.startsWith(rest) ? 0 : -1) : said.indexOf(rest);
+    // A greeting can come before the line the title is made of.
+    if (!ends.length && at < 0 && endMs < SMART_DEFAULT_HEADLINE_DURATION_MS) continue;
+    // This caption finishes the title and goes on. It is read as a caption, unless the title
+    // would be gone too soon without it.
+    if (at >= 0 && !((ends.at(-1) ?? 0) >= MIN_OPENING_TITLE_MS)) {
+      ends.push(startMs + (endMs - startMs) * (at + rest.length) / said.length);
+    }
+    break;
+  }
+  return ends;
+}
+
+/**
+ * When a title taken from the script leaves: with the last of its own words. Then it never
+ * covers the next line, and its own line never comes back as a caption.
+ */
+function openingTitleEnd(
+  headline: string, scenes: readonly OpeningScene[], captions: readonly SpokenLine[] | undefined, fixedMs: number,
+): number | undefined {
+  const first = scenes.find((scene) => startOf(scene) < 100);
+  const card = first && isCard(first) ? first : undefined;
+  const cuts = scenes.filter((scene) => scene !== first).sort((a, b) => startOf(a) - startOf(b));
+  const ends = captions?.length ? spokenEnds(headline, captions) : [];
+  const said = ends.at(-1);
+  if (said === undefined) {
+    // Its words are not in the captions. It leaves with the shot it opened on once it can be read,
+    // sooner for a card with its own message. On a card of its own it stays until that card ends.
+    const readMs = Math.max(1_800, baseGraphemeCount(headline) * READ_MS_PER_LETTER);
+    const cut = cuts.find((scene) => startOf(scene) >= (isCard(scene) ? 1_800 : readMs) && startOf(scene) < fixedMs)
+      ?? (card && cuts[0] && startOf(cuts[0]) >= fixedMs ? cuts[0] : undefined);
+    return cut && startOf(cut) <= 5_000 ? startOf(cut) : undefined;
+  }
+  const between = (from: number, to: number) => ends.filter((end) => end >= from && end <= to).at(-1);
+  let end = Math.max(MIN_OPENING_TITLE_MS, said <= MAX_OPENING_TITLE_MS ? said
+    : between(MIN_OPENING_TITLE_MS, LONG_TITLE_MS) ?? LONG_TITLE_MS);
+  // A card has its own message, and the ink for a paper card cannot be read off it.
+  const limit = cuts.find((scene) => startOf(scene) >= MIN_OPENING_TITLE_MS && (card || isCard(scene)));
+  if (limit && startOf(limit) < end) {
+    const cut = startOf(limit);
+    // More than a short rest of the line would come back: that caption keeps all of its time.
+    end = end - cut > TITLE_TAIL_MS ? between(MIN_OPENING_TITLE_MS, cut) ?? cut : cut;
+  }
+  const near = cuts.map(startOf).find((at) => at >= MIN_OPENING_TITLE_MS && at < end && end - at <= NEAR_CUT_MS);
+  return near ?? end;
+}
+
 /**
  * Pick one stable band for the entire opening, including cuts. Never track
  * faces frame by frame or relocate an author's custom placement.
@@ -78,6 +161,8 @@ export function positionOpeningTitle(
   subtitleTop: number | null = 76,
   /** Only where the cuts are known: the preview, and the export settings made from it. */
   scenes?: readonly OpeningScene[],
+  /** The spoken lines of the whole clip. Without them the title follows the cuts only. */
+  captions?: readonly SpokenLine[],
 ): HeadlineHookConfig {
   if (!requested.enabled) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
@@ -92,30 +177,31 @@ export function positionOpeningTitle(
   let rest = hook.topPercent;
   if (generated && Array.isArray(scenes)) {
     const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
-    const isCard = (scene: OpeningScene) => Boolean(scene.motionTemplate) || isMotionBrollUri(scene.src);
-    const startOf = (scene: OpeningScene) => scene.startMs ?? (scene.start ?? 0) * 1000;
     const first = visible.find((scene) => startOf(scene) < 100);
     const card = first && isCard(first) ? first : undefined;
-    // The title leaves with the shot it opened on once it can be read, sooner for a card with
-    // its own message. On a card of its own it stays until that card ends.
-    const readMs = Math.max(MIN_OPENING_SHOT_MS, baseGraphemeCount(hook.headline) * READ_MS_PER_LETTER);
-    const cuts = visible.filter((scene) => scene !== first).sort((a, b) => startOf(a) - startOf(b));
-    const cut = cuts.find((scene) => startOf(scene) >= (isCard(scene) ? MIN_OPENING_SHOT_MS : readMs)
-      && startOf(scene) < hook.durationMs)
-      ?? (card && cuts[0] && startOf(cuts[0]) >= hook.durationMs ? cuts[0] : undefined);
-    const leaveAtMs = cut && hook.durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS
-      && startOf(cut) <= MAX_OPENING_SHOT_MS ? Math.round(startOf(cut)) : undefined;
+    // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
+    const end = hook.durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS
+      ? openingTitleEnd(hook.headline, visible, captions, hook.durationMs) : undefined;
     const paperInk = card && paperInkOf(card);
     placed = { ...hook };
     delete placed.paperInk;
     delete placed.leaveAtMs;
+    delete placed.shade;
     if (paperInk) placed.paperInk = paperInk;
-    if (leaveAtMs) placed.leaveAtMs = leaveAtMs;
+    if (end) placed.leaveAtMs = Math.round(end);
+    if (first && !card) placed.shade = true;
     if (card && (autoDirection || untouched) && !isSplitScreenTitle(hook)) rest = CARD_TITLE_TOP;
-    else if (untouched) {
-      rest = hook.preset !== "viral" ? PLATE_TITLE_TOP
-        : Math.min(PILL_TITLE_TOP, (subtitleTop ?? 100) - HEADLINE_SUBTITLE_COLLISION_PERCENT);
+    else {
+      // While it says what is spoken there is no caption under it to keep away from.
+      const gone = end ?? hook.durationMs;
+      const alone = captions?.length && spokenEnds(hook.headline, captions).some((said) => said >= gone - NEAR_CUT_MS);
+      const low = Math.min(PILL_TITLE_TOP, (subtitleTop ?? 100) - (alone
+        ? HEADLINE_HOOK_HALF_HEIGHT_PERCENT + SUBTITLE_BAND_HALF_HEIGHT_PERCENT : HEADLINE_SUBTITLE_COLLISION_PERCENT));
+      if (untouched) rest = hook.preset === "viral" ? low : PLATE_TITLE_TOP;
+      // A drawn panel has its subject in the middle.
+      else if (autoDirection && alone && hook.artDirection === "comic-story" && rest > 40) rest = low;
     }
+    if (!card && (untouched || autoDirection) && rest < 30 && isOneLine(hook)) rest -= ONE_LINE_LIFT;
   }
   const at = (topPercent: number): HeadlineHookConfig => (topPercent === hook.topPercent ? placed : {
     ...placed, topPercent,
@@ -125,17 +211,28 @@ export function positionOpeningTitle(
   });
   if (!(autoPill || autoDirection || rest !== hook.topPercent)) return placed;
 
-  const faces = facesDuringOverlay(overlayFaceZones(shots), 0, hook.durationMs);
-  if (!faces.length) return at(rest);
-
   const radius = autoPill ? 13 : hook.subheadline ? 17 : 13;
-  const overlaps = (center: number) => faces.some((f) =>
-    center + radius > f.y * 100 && center - radius < (f.y + f.height) * 100);
-  if (!overlaps(rest)) return at(rest);
+  const zones = overlayFaceZones(shots);
+  const clearUntil = (endMs: number) => {
+    const faces = facesDuringOverlay(zones, 0, endMs);
+    return (center: number) => !faces.some((f) =>
+      center + radius > f.y * 100 && center - radius < (f.y + f.height) * 100);
+  };
+  const endMs = placed.leaveAtMs ?? hook.durationMs;
+  const isClear = clearUntil(endMs);
+  if (isClear(rest)) return at(rest);
 
   const candidates = [16, 20, 25, 30, 35, 40, 44, 48, ...(autoPill ? [54, 60, 66, 72] : [])]
     .filter((p) => p >= radius + 3 && (autoPill && subtitleTop === null
       || Math.abs((subtitleTop ?? 76) - p) >= HEADLINE_SUBTITLE_COLLISION_PERCENT))
     .sort((a, b) => Math.abs(a - rest) - Math.abs(b - rest));
-  return at(candidates.find((p) => !overlaps(p)) ?? rest);
+  const clear = candidates.find(isClear);
+  if (clear !== undefined || placed.leaveAtMs === undefined) return at(clear ?? rest);
+  // No band is clear of the faces in every shot. The title then stays with the first of them.
+  const cut = zones.map((zone) => zone.startMs).sort((a, b) => a - b)
+    .find((startMs) => startMs >= MIN_OPENING_TITLE_MS && startMs < endMs);
+  const first = cut === undefined ? undefined : [rest, ...candidates].find(clearUntil(cut));
+  if (first === undefined) return at(rest);
+  placed = { ...placed, leaveAtMs: Math.round(cut!) };
+  return at(first);
 }

@@ -1,6 +1,6 @@
 import React from "react";
 import { OverlayGlint } from "./OverlayGlint";
-import { fitTitleLines, OpeningTitleView } from "./OpeningTitleView";
+import { fitTitleLines, OpeningTitleView, TitleShade } from "./OpeningTitleView";
 import { titleLineEm } from "../lib/title-width";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import {
@@ -384,11 +384,13 @@ export function HeadlineHookView({
       : hook.subheadlineFontSize || hook.fontSize || !follow
       ? sizes.subheadline : Math.min(122, Math.max(sizes.subheadline, 1460 / widthUnits(follow)));
     return (
+      <>
+      {opening && <TitleShade hook={hook} frameScale={frameScale} opacity={motion.opacity} />}
       <div
         data-headline-hook-text="true"
         data-headline-hook-preset={hook.preset}
         style={{
-          width: "100%", minWidth: 0, textAlign: "center",
+          position: "relative", width: "100%", minWidth: 0, textAlign: "center",
           display: "flex", flexDirection: "column", alignItems: "center",
           opacity: motion.opacity,
           transform: `translateY(${px(motion.translateY)}) scale(${motion.scale})`,
@@ -421,6 +423,7 @@ export function HeadlineHookView({
           textShadow: `0 ${px(5)} ${px(3)} #080b24, 0 ${px(8)} ${px(22)} #030520`,
         }}>{follow}</p>}
       </div>
+      </>
     );
   }
 

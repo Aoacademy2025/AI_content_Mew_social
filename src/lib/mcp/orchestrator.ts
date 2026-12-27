@@ -297,7 +297,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
-import { titleForPreview, titleTopOver } from "@/lib/title-placement";
+import { titleForPreview, titleOver } from "@/lib/title-placement";
 import {
   effectiveSfxMode,
   planTransitionSfxCues,
@@ -1816,7 +1816,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             checkpoint.audioDurationMs,
             heroSubtitleDesign,
             RENDER_FPS,
-            avatarHook && titleForPreview(avatarHook, checkpoint.baseConfig, resolvedSubtitleDesign.verticalPos),
+            avatarHook && titleForPreview(avatarHook, checkpoint.baseConfig, resolvedSubtitleDesign.verticalPos, captions),
             avatarSfxMode,
             avatarSfxCues,
           ),
@@ -3093,9 +3093,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             )
           : upConfiguredBgVideos;
       // A motion card in the opening seconds gives up its own header to the headline.
+      const upTitle = titleOver(upHeadlineHook, upPlacedBgVideos ?? [], resolvedSubtitleDesign.verticalPos, upCaps);
       const effectiveUpConfiguredBgVideos =
-        upPlacedBgVideos && titleTopOver(upHeadlineHook, upPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
-          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upHeadlineHookEndMs)
+        upPlacedBgVideos && upTitle.topPercent <= 45
+          ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upTitle.endMs ?? upHeadlineHookEndMs)
           : upPlacedBgVideos;
       const upBgmDuckSegments = input.bgmFile
         ? speechSegments({ words: upWords, captions: upCaps })
@@ -4253,9 +4254,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
+    const scriptTitle = titleOver(scriptInitialHook, scriptPlacedBgVideos ?? [], resolvedSubtitleDesign.verticalPos, captions);
     const effectiveScriptConfiguredBgVideos =
-      scriptPlacedBgVideos && titleTopOver(scriptInitialHook, scriptPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
-        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptHeadlineHookEndMs)
+      scriptPlacedBgVideos && scriptTitle.topPercent <= 45
+        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitle.endMs ?? scriptHeadlineHookEndMs)
         : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)
@@ -4478,7 +4480,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       durMs,
       heroSubtitleDesign,
       RENDER_FPS,
-      scriptHook && titleForPreview(scriptHook, baseConfig, resolvedSubtitleDesign.verticalPos),
+      scriptHook && titleForPreview(scriptHook, baseConfig, resolvedSubtitleDesign.verticalPos, captions),
       resolvedSfxMode,
       scriptSfxCues,
       capRes.words,

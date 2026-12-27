@@ -48,11 +48,11 @@ const cardAt = (start: number, end: number, themeId = "creator-violet") =>
   ({ src: "motion://quote-highlight", start, end, motionTemplate: { templateId: "quote-highlight", themeId } });
 const plain = { ...base, artDirection: undefined, topPercent: 20, anchor: undefined, offsetPercent: undefined, durationMs: 3000, preset: "clean" as const };
 const place = (hook: typeof plain | typeof base, bgVideos: object[], subtitleTop: number | null = 78) => titleForPreview(hook, { bgVideos }, subtitleTop);
-assert.equal(place(plain, [footage]).topPercent, 17, "a plate sits above the face of a presenter");
+assert.equal(place(plain, [footage]).topPercent, 14, "a plate sits above the face of a presenter");
 assert.equal(place({ ...plain, preset: "viral" }, [footage]).topPercent, 50, "a pill sits below it, clear of the captions");
-assert.equal(place({ ...plain, preset: "viral" }, [footage], null).topPercent, 60);
+assert.equal(place({ ...plain, preset: "viral" }, [footage], null).topPercent, 64);
 assert.equal(place({ ...plain, preset: "viral" }, [cardAt(0, 4)]).topPercent, 17, "a card leaves room at the top");
-assert.equal(place(base, [footage]).topPercent, base.topPercent, "footage keeps the band of the direction");
+assert.equal(place(base, [footage]).topPercent, base.topPercent - 3, "footage keeps the band of the direction, one line hangs as high as two");
 assert.equal(place(base, [cardAt(0, 4)]).topPercent, 17);
 assert.equal(place({ ...plain, durationMs: 3000 }, [cardAt(0, 4), footageFrom(4)]).leaveAtMs, 4000, "the title stays until its own card ends");
 assert.equal(place(plain, [footage, cardAt(2.4, 5)]).leaveAtMs, 2400, "and leaves when a card brings its own message");
@@ -67,7 +67,7 @@ for (const hook of [plain, base]) {
   assert.equal(titleForPreview(hook, { bgVideos: [cardAt(0, 4)], faceSafePlacement: false }, 78), hook);
 }
 const lowPill = place({ ...plain, preset: "viral" }, [footage]);
-assert.equal(place({ ...lowPill, preset: "clean" }, [footage]).topPercent, 17, "another look finds its own place");
+assert.equal(place({ ...lowPill, preset: "clean" }, [footage]).topPercent, 14, "another look finds its own place");
 assert.equal(place(lowPill, [cardAt(0, 4)]).topPercent, 17, "and so does another picture");
 assert.equal(directTemplateTitle(lowPill, "thai-history").topPercent, TITLE_DIRECTIONS["thai-history"].top, "a style picked later puts it where it belongs");
 assert.equal(directTemplateTitle({ ...lowPill, topPercent: 30, anchor: "top", offsetPercent: 30 }, "thai-history").topPercent, undefined, "unless the creator moved it");
@@ -80,12 +80,56 @@ assert.equal(place(byHand, [cardAt(0, 4)]).topPercent, 33, "a title the creator 
 const saved = { ...plain, leadText: undefined };
 assert.equal(titleForPreview(saved, { bgVideos: [cardAt(0, 4)] }, 78), saved, "a title saved before keeps its place");
 // A project saved where a direction used to put its title still counts as untouched.
-for (const id of ["news-fast", "true-crime", "comic-story", "shop-review"] as const) {
+for (const id of ["news-fast", "true-crime", "comic-story", "shop-review", "thai-history"] as const) {
   const { formerTop, top } = TITLE_DIRECTIONS[id];
-  assert.equal(directTemplateTitle({ ...base, artDirection: id, topPercent: formerTop }, "thai-history").topPercent, TITLE_DIRECTIONS["thai-history"].top, id);
+  assert.equal(directTemplateTitle({ ...base, artDirection: id, topPercent: formerTop }, "finance-clear").topPercent, TITLE_DIRECTIONS["finance-clear"].top, id);
   assert.notEqual(formerTop, top);
 }
 assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "on the line between the two pictures");
+
+// A title from the script is gone with the last of its own words.
+{
+  const lines = (...parts: [string, number][]) => {
+    let at = 0;
+    return parts.map(([text, endMs]) => ({ text, startMs: at, endMs: (at = endMs) }));
+  };
+  const titled = (headline: string, leadText: string, captions: ReturnType<typeof lines>, bgVideos: object[] = [footage, footageFrom(4)], more = {}) =>
+    titleForPreview({ ...plain, headline, leadText, ...more }, { bgVideos }, 78, captions);
+  for (const [headline, lead, captions, end, why] of [
+    ["ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", "ก่อนนอนคืนนี้", lines(["ก่อนนอนคืนนี้", 2270], ["ปิดปลั๊กให้ครบ", 4500], ["ไฟจะได้ไม่รั่ว", 6800]), 4500, "across a cut, to the end of its second line"],
+    ["ร้านเงียบไปไหม", "", lines(["ร้านเงียบไปไหม", 1930], ["ลองเปลี่ยนมุมถ่าย", 3900]), 1930, "and not into the next line"],
+    ["หยุด! อย่าเพิ่งโอนเงิน", "หยุด!", lines(["หยุด อย่าเพิ่งโอนเงิน", 1100], ["ถ้าเจอข้อความแบบนี้", 3300]), 1600, "never too short to read"],
+    ["iPhone 17 Pro แบตอึดขึ้นจริงไหม", "iPhone 17 Pro", lines(["iPhone", 700], ["17 Pro", 1400], ["แบตอึดขึ้นจริงไหม", 3400], ["ผมลองใช้มา 7 วัน", 5200]), 3400, "one word on each card"],
+    ["ออมวันละ 20 บาท", "ออมวันละ", lines(["ออมวันละ 20", 1900], ["บาทครบ 1 ปี", 3800]), 1900, "the caption that finishes it goes on alone"],
+    ["วันนี้มาทำไข่เจียวให้ฟูกรอบ", "วันนี้มาทำ", lines(["วันนี้มาทำไข่เจียวให้ฟูกรอบแบบร้านอาหารตามสั่ง", 6000]), 3522, "or, all in one card, once it is said"],
+    ["วันนี้พาไปดูตลาดเช้าเชียงใหม่", "วันนี้พาไป", lines(["สวัสดีครับ", 1200], ["วันนี้พาไปดูตลาดเช้าเชียงใหม่", 5200], ["ของกินเพียบ", 6900]), 5200, "after a greeting"],
+    ["ทำไมร้านนี้ขายดี ทั้งที่แพงกว่า", "ทำไมร้านนี้ขายดี", lines(["ทำไมร้านนี้ขายดี", 4600], ["ทั้งที่แพงกว่า", 7600]), 4600, "a slow voice: it leaves between two lines"],
+  ] as const) {
+    const placed = titled(headline, lead, captions as ReturnType<typeof lines>);
+    assert.ok(Math.abs(placed.leaveAtMs! - end) <= 40, `${headline}: ${why} (${placed.leaveAtMs})`);
+    assert.deepEqual(titleForPreview(placed, { bgVideos: [footage, footageFrom(4)] }, 78, captions as ReturnType<typeof lines>), placed, "placing it again changes nothing");
+    assert.equal(normalizeHeadlineHook(JSON.parse(JSON.stringify(placed)), 15_000)!.leaveAtMs, placed.leaveAtMs, "saved and opened again");
+  }
+  const two = lines(["ขายของในไบโอ", 1900], ["เริ่มจากลิงก์เดียว", 3830], ["เลือกรูปสินค้า", 5700]);
+  const shop = ["ขายของในไบโอ เริ่มจากลิงก์เดียว", "ขายของในไบโอ", two] as const;
+  assert.equal(titled(...shop, [cardAt(0, 2.8), cardAt(2.8, 6)]).leaveAtMs, 2800, "a card brings its own message");
+  assert.equal(titled(...shop, [footage, cardAt(2, 6)]).leaveAtMs, 1900, "a long rest is left to its caption");
+  assert.equal(titled(...shop, [cardAt(0, 9)]).leaveAtMs, 3830, "over one long card it still goes with the voice");
+  assert.equal(titled(...shop, [footage, footageFrom(3.6)]).leaveAtMs, 3600, "a cut on its last word takes it along");
+  assert.equal(titled(...shop, undefined, { durationMs: 5000 }).leaveAtMs, undefined, "a chosen duration wins");
+  assert.equal(titled("คำที่พิมพ์เอง", "", two).leaveAtMs, undefined, "words nobody says keep the standard beat");
+  assert.deepEqual(titleForPreview(saved, { bgVideos: [footage] }, 78, two), saved, "and so does a title saved before");
+  const face = (y: number, height: number) => ({ faceBoxes: [{ x: 0.2, y, width: 0.5, height }] });
+  const busy = [{ ...footage, end: 3 }, { ...footageFrom(3), ...face(0, 1) }];
+  assert.equal(titled(...shop, busy).leaveAtMs, 3000, "no clear place in the next shot: it stays with its own");
+  const low = titled(...shop, undefined, { preset: "viral" });
+  assert.equal(low.topPercent, 59, "no caption under it: a pill goes below the chin");
+  const lowSaved = JSON.parse(JSON.stringify(low));
+  assert.deepEqual(normalizeHeadlineHook(lowSaved, 15_000, 78), lowSaved, "and the export keeps it there");
+  assert.equal(titled("ร้านเงียบไปไหม", "", lines(["ร้านเงียบไปไหม", 1930])).topPercent, 14, "one line hangs as high as two do");
+  assert.equal(low.shade, true);
+  assert.equal(titled(...shop, [cardAt(0, 9)]).shade, undefined, "a card is not darkened");
+}
 const numeric = { startMs: 5000, endMs: 8000, text: "เพิ่มขึ้น 35%" };
 assert.equal(planStatCardsForCaptions([numeric], { enabled: true }).length, 1);
 for (const text of ["เรื่องผีตอนกลางคืน", "ประวัติศาสตร์อยุธยา", "ละครชีวิต"]) {

@@ -84,8 +84,10 @@ export type HeadlineHookConfig = {
   leadText?: string;
   /** Ink for the key line when the title opens on a light motion card (`positionOpeningTitle`). */
   paperInk?: string;
-  /** The title's own shot ends here, so the title leaves with it. */
+  /** The title is gone from this moment on: its last word was spoken (`positionOpeningTitle`). */
   leaveAtMs?: number;
+  /** The title stands on footage: a wide soft shade goes with it (`positionOpeningTitle`). */
+  shade?: true;
   /** Where `positionOpeningTitle` put the title. Still there = the creator has not moved it. */
   placedTop?: number;
 };
@@ -107,7 +109,7 @@ type TitleDirection = {
 
 export const TITLE_DIRECTIONS: Record<ActiveStylePackId, TitleDirection> = {
   "thai-ghost": { font: "Chonburi", accent: "#FF674B", top: 24, layout: "cinema", enterMs: 520 },
-  "thai-history": { font: "Pridi", accent: "#FFDA91", top: 21, layout: "editorial", enterMs: 440 },
+  "thai-history": { font: "Pridi", accent: "#FFDA91", top: 17, formerTop: 21, layout: "editorial", enterMs: 440 },
   "life-drama": { font: "Sarabun", accent: "#FFE1C9", top: 45, layout: "cinema", enterMs: 420 },
   "finance-clear": { font: "IBM Plex Sans Thai", accent: "#83C5FF", top: 19, layout: "data", enterMs: 250 },
   "news-fast": { font: "Kanit", accent: "#FF5948", top: 17, formerTop: 47, layout: "bulletin", enterMs: 170 },
@@ -117,7 +119,7 @@ export const TITLE_DIRECTIONS: Record<ActiveStylePackId, TitleDirection> = {
   "shop-review": { font: "Mitr", accent: "#FFF084", top: 48, formerTop: 17, layout: "bulletin", enterMs: 200 },
   "listicle-fast": { font: "Kanit", accent: "#FFC367", top: 18, layout: "data", enterMs: 180 },
   "ai-tech-doc": { font: "IBM Plex Sans Thai", accent: "#7EEAFF", top: 19, layout: "data", enterMs: 300 },
-  "true-crime": { font: "Pridi", accent: "#FF9885", top: 17, formerTop: 46, layout: "bulletin", enterMs: 380 },
+  "true-crime": { font: "Pridi", accent: "#FF9885", top: 16, formerTop: 46, layout: "bulletin", enterMs: 380 },
   "self-growth": { font: "Prompt", accent: "#FFDB8D", top: 20, layout: "cinema", enterMs: 360 },
   "event-mission-vlog": { font: "Mitr", accent: "#93F4DF", top: 18, layout: "ink", enterMs: 220 },
   "proud-moment-highlight": { font: "Fahkwang", accent: "#FFE3AB", top: 22, layout: "editorial", enterMs: 460 },
@@ -189,8 +191,8 @@ export const MAX_HEADLINE_HOOK_DURATION_MS = 20_000;
 export const MIN_SMART_DEFAULT_HEADLINE_CLIP_MS = 8_000;
 export const SMART_DEFAULT_HEADLINE_DURATION_MS = 3_000;
 /** A title needs this long to be read, whatever the first shot does. */
-export const MIN_OPENING_SHOT_MS = 1_800;
-export const MAX_OPENING_SHOT_MS = 5_000;
+export const MIN_OPENING_TITLE_MS = 1_600;
+export const MAX_OPENING_TITLE_MS = 6_500;
 export const SMART_DEFAULT_HEADLINE_MAX_CLIP_SHARE = 0.35;
 export const MAX_SMART_DEFAULT_HEADLINE_CHARS = 36;
 export const MAX_AUTO_HEADLINE_HOOK_CHARS = 44;
@@ -493,7 +495,7 @@ function openingTitleFields(
   headline: string,
   durationMs: number,
   topPercent: number,
-): Pick<HeadlineHookConfig, "leadText" | "paperInk" | "leaveAtMs" | "placedTop"> {
+): Pick<HeadlineHookConfig, "leadText" | "paperInk" | "leaveAtMs" | "shade" | "placedTop"> {
   if (typeof input.leadText !== "string" || !headline.trim()) return {};
   const lead = input.leadText.replace(/\s+/gu, " ").trim();
   // Edited words no longer open with the old lead: the whole title is the key line then.
@@ -502,9 +504,10 @@ function openingTitleFields(
     leadText,
     ...(typeof input.paperInk === "string" && /^#[0-9a-f]{6}$/iu.test(input.paperInk)
       ? { paperInk: input.paperInk } : {}),
-    // Only the standard opening beat follows its shot. A chosen duration stays as chosen.
+    ...(input.shade === true ? { shade: true as const } : {}),
+    // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
     ...(typeof input.leaveAtMs === "number" && durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS
-      && input.leaveAtMs >= MIN_OPENING_SHOT_MS && input.leaveAtMs <= MAX_OPENING_SHOT_MS
+      && input.leaveAtMs >= MIN_OPENING_TITLE_MS && input.leaveAtMs <= MAX_OPENING_TITLE_MS
       ? { leaveAtMs: Math.round(input.leaveAtMs) } : {}),
     ...(input.placedTop === topPercent ? { placedTop: topPercent } : {}),
   };

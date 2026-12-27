@@ -657,7 +657,7 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
     v2SubConfigToHeroDesign(design),
     RENDER_FPS,
     initialHeadlineHook
-      && titleForPreview(initialHeadlineHook, sourcePreview.config, captions.length ? design.verticalPos : null),
+      && titleForPreview(initialHeadlineHook, sourcePreview.config, captions.length ? design.verticalPos : null, captions),
     sfxMode,
     sfxCues,
     sourcePreview.words,

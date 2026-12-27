@@ -94,6 +94,9 @@ function makeHook(
     assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", 0, 1600));
     assert.ok(drawn("ราคาใหม่ เริ่มวันนี้เท่านั้น", 0, 1600), "a word the title leaves out keeps its caption");
     assert.ok(drawn("ราคาใหม่", title.durationMs, title.durationMs + 1600));
+    const over = title.durationMs;
+    assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1200), "the short rest of its line does not come back");
+    assert.ok(drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1900), "a long rest does");
   }
   assert.ok(headlineHookMotionAt(120, 5000, hook).scale > 1);
   assert.deepEqual(headlineHookMotionAt(240, 5000, hook), headlineHookMotionAt(4700, 5000, hook));
@@ -122,8 +125,18 @@ function makeHook(
     assert.equal([lead.text, ...key.map((row) => row.text)].join(" ").replace(/\s+/gu, ""), "ก่อนนอนคืนนี้ปิดปลั๊กให้ครบ", "every word, once");
     assert.ok(key.every((row) => row.px >= lead.px * 1.3), "the key words are clearly larger");
     assert.ok(key.every((row) => row.color === key[0].color) && key[0].color !== lead.color, "one part has the colour");
-    assert.ok(!/radial-gradient|blur\(/u.test(markup), "nothing dark is painted behind the words");
+    assert.ok(!/radial-gradient|blur\(|data-title-shade/u.test(markup), "nothing dark is painted behind the words");
   }
+  // Over footage the light goes down across the whole picture, from its nearest edge.
+  const shadeOf = (opts: Partial<HeadlineHookConfig>) => /data-title-shade="true" style="([^"]*)"/u.exec(from({ shade: true, ...opts }))?.[1];
+  for (const opts of [{ artDirection: "thai-history", topPercent: 17 }, { preset: "viral", topPercent: 17 }] as const) {
+    assert.match(shadeOf(opts) ?? "", /left:-6\.9%;right:-6\.9%.*linear-gradient\(180deg/u);
+  }
+  assert.match(shadeOf({ preset: "viral", topPercent: 64, anchor: "bottom", offsetPercent: 36 }) ?? "", /linear-gradient\(0deg/u);
+  for (const opts of [
+    { artDirection: "comic-story", topPercent: 48 }, { preset: "clean", topPercent: 17 }, { preset: "banner", topPercent: 17 },
+    { artDirection: "listicle-fast", topPercent: 17, paperInk: "#7A3E00" }, { artDirection: "thai-history", topPercent: 17, shade: undefined },
+  ] as const) assert.equal(shadeOf(opts), undefined, "not in the middle of a face, not behind a plate, not on paper");
   const paper = from({ artDirection: "listicle-fast", paperInk: "#7A3E00" });
   assert.deepEqual(rows(paper).map((row) => row.color), ["#1C1917", ...rows(paper).slice(1).map(() => "#7A3E00")]);
   assert.ok(!/text-stroke/u.test(paper), "dark ink on paper needs no outline");

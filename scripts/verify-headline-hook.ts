@@ -434,15 +434,18 @@ assert.deepEqual(keyLines("เริ่มวันละ 20 บาท"), ["เ�
 assert.deepEqual(keyLines("ส่งฟรี"), ["ส่งฟรี"], "too short to divide");
 
 const automatic = createDefaultHeadlineHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", 12_000);
-const opening = { ...automatic, durationMs: 3_000, paperInk: "#7A3E00", leaveAtMs: 4_200 };
+const opening = { ...automatic, durationMs: 3_000, paperInk: "#7A3E00", leaveAtMs: 4_200, shade: true as const };
 assert.deepEqual(normalizeHeadlineHook(JSON.parse(JSON.stringify(opening)), 12_000), { ...opening, durationMs: 3_000 });
 assert.equal(normalizeHeadlineHook({ ...opening, headline: "คำใหม่ที่พิมพ์เอง" }, 12_000)?.leadText, "", "edited words drop the old first line");
-for (const key of ["leadText", "paperInk", "leaveAtMs"]) {
+for (const key of ["leadText", "paperInk", "leaveAtMs", "shade"]) {
   assert.ok(!(key in normalizeHeadlineHook({ ...opening, leadText: undefined }, 12_000)!), `${key}: only on a title from the script`);
 }
 assert.equal(normalizeHeadlineHook({ ...opening, durationMs: 6_000 }, 60_000)?.leaveAtMs, undefined, "a chosen duration stays as chosen");
 assert.equal(normalizeHeadlineHook({ ...opening, paperInk: "red" }, 12_000)?.paperInk, undefined);
-assert.equal(headlineHookEndMs(opening, 12_000), 4_200, "the title leaves with its own shot");
+for (const [leaveAtMs, kept] of [[1_600, 1_600], [6_500, 6_500], [900, undefined], [9_000, undefined]] as const) {
+  assert.equal(normalizeHeadlineHook({ ...opening, leaveAtMs }, 12_000)?.leaveAtMs, kept, "long enough to read, and never half the clip");
+}
+assert.equal(headlineHookEndMs(opening, 12_000), 4_200, "the title leaves with its own words");
 assert.equal(headlineHookEndMs({ ...opening, leaveAtMs: 2_000 }, 12_000), 2_000);
 assert.equal(headlineHookEndMs({ ...opening, leaveAtMs: undefined }, 12_000), 3_000);
 console.log("headline-hook: all checks passed including HERO-178");

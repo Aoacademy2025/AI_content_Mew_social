@@ -641,8 +641,8 @@ export function usePostPhaseEditor(
     return base?.shotFaceZones?.length ? base.shotFaceZones : base?.bgVideos;
   }, [preview?.config]);
   const resolvedHeadlineHook = useMemo(() => titleForPreview(
-    requestedTitle, preview?.config, captions.length ? cfg.verticalPos : null,
-  ), [requestedTitle, preview?.config, captions.length, cfg.verticalPos]);
+    requestedTitle, preview?.config, captions.length ? cfg.verticalPos : null, captions,
+  ), [requestedTitle, preview?.config, captions, cfg.verticalPos]);
 
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 
