@@ -857,7 +857,7 @@ export function ShortVideoComposition({
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
   const headlineHook = requestedTitle && faceSafePlacement
-    ? positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null)
+    ? positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos)
     : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
 

@@ -66,6 +66,7 @@ import {
   applyHeadlineHookPatchWithFallback,
   directTemplateTitle,
   createDefaultHeadlineHook,
+  scriptHeadline,
   SMART_DEFAULT_HEADLINE_DURATION_MS,
   HEADLINE_HOOK_ANCHORS,
   HEADLINE_HOOK_CANVAS_HEIGHT_PX,
@@ -2272,11 +2273,9 @@ export async function applyStyleCommunityItemTool(
         const candidateHook: HeadlineHookConfig = {
           enabled: true,
           // Never the style's catalog title: fall back to the clip's own opening line.
-          headline: draft.headlineHook?.headline?.trim()
-            || createDefaultHeadlineHook(
-              draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim(),
-              totalDurationMs,
-            ).headline,
+          ...(draft.headlineHook?.headline?.trim()
+            ? { headline: draft.headlineHook.headline.trim(), leadText: draft.headlineHook.leadText }
+            : scriptHeadline(draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim())),
           ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
           ...recipe.headline,
         };
@@ -2389,7 +2388,7 @@ export async function applyStyleCommunityItemTool(
       const patched = normalizeHeadlineHook(
         {
           ...draft.headlineHook,
-          ...directTemplateTitle(draft.headlineHook, resolvedDefaults.titleDirection),
+          ...directTemplateTitle(draft.headlineHook, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
           preset: resolvedDefaults.headlineHookPreset,
           enabled: true,
         },
@@ -2401,7 +2400,7 @@ export async function applyStyleCommunityItemTool(
       const seededHook = applyHeadlineHookPatchWithFallback(
         createDefaultHeadlineHook(sourceText, totalDurationMs),
         {
-          ...directTemplateTitle(null, resolvedDefaults.titleDirection),
+          ...directTemplateTitle(null, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
           durationMs: draft.headlineHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
           preset: resolvedDefaults.headlineHookPreset, enabled: true,
         },

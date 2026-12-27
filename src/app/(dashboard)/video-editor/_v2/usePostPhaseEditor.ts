@@ -62,7 +62,7 @@ import {
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
-import { positionOpeningTitle } from "@/lib/title-placement";
+import { titleForPreview } from "@/lib/title-placement";
 import { motionCardsField } from "@/lib/motion-visible-copy";
 import { overlayFaceZones, type OverlayShot } from "@/lib/overlay-face-zones";
 import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
@@ -640,9 +640,9 @@ export function usePostPhaseEditor(
     if (base?.faceSafePlacement === false) return undefined;
     return base?.shotFaceZones?.length ? base.shotFaceZones : base?.bgVideos;
   }, [preview?.config]);
-  const resolvedHeadlineHook = useMemo(() => positionOpeningTitle(
-    requestedTitle, overlayShots, captions.length ? cfg.verticalPos : null,
-  ), [requestedTitle, overlayShots, captions.length, cfg.verticalPos]);
+  const resolvedHeadlineHook = useMemo(() => titleForPreview(
+    requestedTitle, preview?.config, captions.length ? cfg.verticalPos : null,
+  ), [requestedTitle, preview?.config, captions.length, cfg.verticalPos]);
 
   const headlineSuggestionAbortRef = useRef<AbortController | null>(null);
 

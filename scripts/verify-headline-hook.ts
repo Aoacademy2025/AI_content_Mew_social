@@ -7,9 +7,11 @@ import {
   clampHeadlineHookCenterPercent,
   createDefaultHeadlineHook,
   deriveSmartDefaultHeadlineHook,
+  fillHeadlineFromScript,
   headlineHookDraftFragment,
   headlineHookFontCssFamily,
   headlineHookEndFrame,
+  headlineHookEndMs,
   headlineHookFontSizes,
   headlineHookFontWeights,
   headlineHookOffsetPercent,
@@ -17,8 +19,10 @@ import {
   normalizeHeadlineHookDraft,
   normalizeHeadlineHookSuggestions,
   resolveInitialHeadlineHookFromJobInput,
+  scriptHeadline,
   visibleCaptionRangeAfterHeadline,
 } from "@/lib/headline-hook";
+import { keyLines } from "@/lib/opening-title";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
 import { coordinateSubtitlePopups, subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import { headlineHookMotionAt } from "@/remotion/HeadlineHookView";
@@ -395,4 +399,50 @@ assert.match(
   readFileSync("src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts", "utf8"),
   /subtitleSuppressionEndMs = subtitleWaitsForHeadline\(cfg\.verticalPos, resolvedHeadlineHook\) \? headlineEndMs : 0/,
 );
+
+// An automatic title is one complete thought from the script, with its opening words on a small line of their own.
+for (const [script, headline, leadText] of [
+  ["ร้านข้าวมันไก่ใต้ตึก ขายหมดก่อนเที่ยง\nทุกวันมีคนต่อคิวยาว", "ร้านข้าวมันไก่ใต้ตึก", "ร้านข้าวมันไก่"],
+  // Words that only set the scene bring the next phrase with them.
+  ["ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ แล้วค่อยพัก", "ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", "ก่อนนอนคืนนี้"],
+  ["รู้ไหม คนนอนน้อยหิวง่ายกว่า", "รู้ไหม คนนอนน้อยหิวง่ายกว่า", "รู้ไหม"],
+  // An amount at the end is the point, so it has the large line to itself.
+  ["รู้ไหม แมวนอนวันละ 16 ชั่วโมง", "รู้ไหม แมวนอนวันละ 16 ชั่วโมง", "รู้ไหม แมวนอนวันละ"],
+  ["ร้านเรา ลดเหลือ 1,290 บาท", "ร้านเรา ลดเหลือ 1,290 บาท", "ร้านเรา ลดเหลือ"],
+  ["ก่อนอายุ 30 เก็บเงินได้ 1 ล้าน", "ก่อนอายุ 30 เก็บเงินได้ 1 ล้าน", "ก่อนอายุ 30 เก็บเงินได้"],
+  ["วันนี้ เปิดร้านวันที่ 5 มกราคม", "วันนี้ เปิดร้านวันที่ 5 มกราคม", "วันนี้"],
+  ["โปรเดือนนี้ ซื้อ 2 แถม 1", "โปรเดือนนี้ ซื้อ 2 แถม 1", "โปรเดือนนี้"],
+  ["สวัสดีครับ วันนี้พาไปดูบ้านไม้เก่า", "วันนี้พาไปดูบ้านไม้เก่า", "วันนี้พาไป"],
+  // A question stays whole, and a space after its mark changes nothing.
+  ["ใช้เงินเท่าไหร่? ถึงจะเที่ยวได้ทั้งเดือน", "ใช้เงินเท่าไหร่?", ""],
+  ["ใช้เงินเท่าไหร่?ถึงจะเที่ยวได้ทั้งเดือน", "ใช้เงินเท่าไหร่?", ""],
+  ["คนที่ประสบความสำเร็จส่วนใหญ่ตื่นก่อนหกโมงเช้าจริงหรือเปล่า", "คนที่ประสบความสำเร็จส่วนใหญ่ตื่นก่อนหกโมงเช้าจริงหรือเปล่า", ""],
+  // Without spaces it still ends where a clause ends, and keeps a number with its unit.
+  ["หมาจรจัดตัวหนึ่งนั่งรอเจ้าของหน้าสถานีรถไฟทุกวัน", "หมาจรจัดตัวหนึ่งนั่งรอเจ้าของ", "หมาจรจัดตัวหนึ่ง"],
+  ["ตลาดหุ้นไทยวันนี้ปิดลบ 12 จุดท่ามกลางแรงขายหุ้นธนาคาร", "ตลาดหุ้นไทยวันนี้ปิดลบ 12 จุด", "ตลาดหุ้นไทยวันนี้ปิดลบ"],
+  ["iPhone 17 Pro ดีจริงไหม ใช้มาแล้วสามเดือน", "iPhone 17 Pro ดีจริงไหม", "iPhone 17 Pro"],
+  ["Stop scrolling. This one habit saves an hour a day.", "Stop scrolling", ""],
+] as const) {
+  assert.deepEqual(scriptHeadline(script), { headline, leadText }, script);
+  const seeded = createDefaultHeadlineHook(script, 20_000);
+  assert.deepEqual([seeded.headline, seeded.leadText], [headline, leadText], "the hook carries both lines");
+  const filled = fillHeadlineFromScript({ ...seeded, headline: "", leadText: undefined, headlineFromScript: true }, script, 20_000);
+  assert.deepEqual([filled.headline, filled.leadText], [headline, leadText], "and so does one that waited for the script");
+}
+assert.deepEqual(scriptHeadline("???"), { headline: "" });
+assert.deepEqual(keyLines("เริ่มวันละ 20 บาท"), ["เริ่มวันละ", "20 บาท"], "a number stays with its unit on the second line");
+assert.deepEqual(keyLines("ส่งฟรี"), ["ส่งฟรี"], "too short to divide");
+
+const automatic = createDefaultHeadlineHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", 12_000);
+const opening = { ...automatic, durationMs: 3_000, paperInk: "#7A3E00", leaveAtMs: 4_200 };
+assert.deepEqual(normalizeHeadlineHook(JSON.parse(JSON.stringify(opening)), 12_000), { ...opening, durationMs: 3_000 });
+assert.equal(normalizeHeadlineHook({ ...opening, headline: "คำใหม่ที่พิมพ์เอง" }, 12_000)?.leadText, "", "edited words drop the old first line");
+for (const key of ["leadText", "paperInk", "leaveAtMs"]) {
+  assert.ok(!(key in normalizeHeadlineHook({ ...opening, leadText: undefined }, 12_000)!), `${key}: only on a title from the script`);
+}
+assert.equal(normalizeHeadlineHook({ ...opening, durationMs: 6_000 }, 60_000)?.leaveAtMs, undefined, "a chosen duration stays as chosen");
+assert.equal(normalizeHeadlineHook({ ...opening, paperInk: "red" }, 12_000)?.paperInk, undefined);
+assert.equal(headlineHookEndMs(opening, 12_000), 4_200, "the title leaves with its own shot");
+assert.equal(headlineHookEndMs({ ...opening, leaveAtMs: 2_000 }, 12_000), 2_000);
+assert.equal(headlineHookEndMs({ ...opening, leaveAtMs: undefined }, 12_000), 3_000);
 console.log("headline-hook: all checks passed including HERO-178");

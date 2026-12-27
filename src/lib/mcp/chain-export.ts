@@ -13,6 +13,7 @@ import {
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
 import { resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import { titleForPreview } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
 import { isPaid } from "@/lib/plan-limits";
 import { planTransitionSfxCues } from "@/lib/transition-sfx";
@@ -655,7 +656,8 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
     sourcePreview.audioDurationMs,
     v2SubConfigToHeroDesign(design),
     RENDER_FPS,
-    initialHeadlineHook,
+    initialHeadlineHook
+      && titleForPreview(initialHeadlineHook, sourcePreview.config, captions.length ? design.verticalPos : null),
     sfxMode,
     sfxCues,
     sourcePreview.words,

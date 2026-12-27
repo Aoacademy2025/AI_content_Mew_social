@@ -297,6 +297,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { titleForPreview, titleTopOver } from "@/lib/title-placement";
 import {
   effectiveSfxMode,
   planTransitionSfxCues,
@@ -1815,7 +1816,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             checkpoint.audioDurationMs,
             heroSubtitleDesign,
             RENDER_FPS,
-            avatarHook,
+            avatarHook && titleForPreview(avatarHook, checkpoint.baseConfig, resolvedSubtitleDesign.verticalPos),
             avatarSfxMode,
             avatarSfxCues,
           ),
@@ -3093,7 +3094,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           : upConfiguredBgVideos;
       // A motion card in the opening seconds gives up its own header to the headline.
       const effectiveUpConfiguredBgVideos =
-        upPlacedBgVideos && (upHeadlineHook?.topPercent ?? 20) <= 45
+        upPlacedBgVideos && titleTopOver(upHeadlineHook, upPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
           ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upHeadlineHookEndMs)
           : upPlacedBgVideos;
       const upBgmDuckSegments = input.bgmFile
@@ -4253,7 +4254,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
     const effectiveScriptConfiguredBgVideos =
-      scriptPlacedBgVideos && (scriptInitialHook?.topPercent ?? 20) <= 45
+      scriptPlacedBgVideos && titleTopOver(scriptInitialHook, scriptPlacedBgVideos, resolvedSubtitleDesign.verticalPos) <= 45
         ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptHeadlineHookEndMs)
         : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
@@ -4477,7 +4478,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       durMs,
       heroSubtitleDesign,
       RENDER_FPS,
-      scriptHook,
+      scriptHook && titleForPreview(scriptHook, baseConfig, resolvedSubtitleDesign.verticalPos),
       resolvedSfxMode,
       scriptSfxCues,
       capRes.words,

@@ -36,6 +36,7 @@ async function main() {
   const harness = await startCreatePageHarness("create-prepare");
   const { prisma, state, makeAccount, getPage, postPrepare, postJob } = harness;
   const { CREATE_EXAMPLES, createHeadline, createReceipt, withNumbers } = await import("../src/lib/create-page");
+  const { scriptHeadline } = await import("../src/lib/headline-hook");
   const { buildCreateJobBody, createJobInputFromDraft } = await import("../src/app/(dashboard)/video-editor/_v2/create-job-body");
   const { EDITOR_DEFAULT_DRAFT } = await import("../src/lib/editor-default-draft");
   const { createJobKey } = await import("../src/lib/create-page.server");
@@ -282,7 +283,7 @@ async function main() {
           if (page.aiImages.paidBy === "trial") assert.ok(shown.aiImages <= page.aiImages.left, `${label}: never above what is left`);
           assert.deepEqual([body.startedFrom, body.stockSource], ["create", { "kie-image": "kie-image", automix: "auto-mix", stock: "stock", drawn: "none" }[source]], label);
           if (source === "automix") assert.deepEqual(body.autoMixProviders, providers, label);
-          assert.equal(project.draft.headlineHook?.headline, createHeadline(script), label);
+          assert.equal(project.draft.headlineHook?.headline, scriptHeadline(script).headline, label);
           assert.equal(project.draft.headlineHook?.enabled, true, label);
           const clipMs = estimateScriptPacedDurationSec(script, { ttsSpeed: Number(project.draft.ttsSpeed ?? 1) }) * 1000;
           assert.equal(project.draft.headlineHook?.durationMs, 3_000, `${label}: the clip style uses the same opening beat as MCP`);
@@ -904,7 +905,7 @@ async function main() {
     assert.deepEqual((draft.brandSubtitleDefault as typeof SUBTITLE).accentColor, "#12AB34");
     assert.deepEqual(
       [draft.headlineHook?.headline, draft.headlineHook?.preset, (draft.headlineHook as { fontSize?: number })?.fontSize, "subheadline" in (draft.headlineHook ?? {})],
-      [createHeadline(LONG_SCRIPT), "banner", 88, false],
+      [scriptHeadline(LONG_SCRIPT).headline, "banner", 88, false],
       "the look of its headline with the new words",
     );
     assert.deepEqual([draft.createTile, draft.script], ["last", LONG_SCRIPT]);
