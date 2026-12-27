@@ -1428,7 +1428,7 @@ export function PostPhase({
         onLayerVisibilityChange={ed.setLayerEnabled}
         layerControlsDisabled={ed.exp.phase === "burning" || ed.exp.phase === "saving" || ed.logo.saving}
         headlineHook={ed.headlineHook}
-        onHeadlineHookDurationChange={(durationMs) => ed.setHeadlineHook({ durationMs })}
+        onHeadlineHookDurationChange={(durationMs) => ed.setHeadlineHook({ durationMs, timeChosen: true })}
       />
       {brollEditEnabled && <WindowEditsBottomBar ed={ed} newLook={newLook} />}
       {brollEditEnabled && <PendingBrollChangesDialog ed={ed} />}

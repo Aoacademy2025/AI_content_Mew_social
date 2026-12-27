@@ -38,6 +38,7 @@ import {
   SMART_DEFAULT_HEADLINE_DURATION_MS,
   normalizeHeadlineHook,
   scriptHeadline,
+  timeOfStyle,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { CURRENT_LOOK } from "@/lib/look";
@@ -792,6 +793,7 @@ export async function applyStyleCommunityItemToProject(
         ...title,
         ...(existingHook?.subheadline ? { subheadline: existingHook.subheadline } : {}),
         ...snapshot.recipe.headline,
+        ...timeOfStyle(snapshot.recipe.headline, existingHook),
         ...(title.headline ? {} : { headlineFromScript: true as const }),
       };
       nextDraft.headlineHook =
@@ -1130,7 +1132,9 @@ export async function buildClipStyleProject(input: {
       createDefaultHeadlineHook(scriptForHook, 60_000),
       {
         ...directTemplateTitle(null, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
-        durationMs: existingHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
+        ...timeOfStyle({
+          durationMs: existingHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS, timeChosen: existingHook?.timeChosen,
+        }),
         preset: resolvedDefaults.headlineHookPreset, enabled: true,
       },
       scriptForHook,

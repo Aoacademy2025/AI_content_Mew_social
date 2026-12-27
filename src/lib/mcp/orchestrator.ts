@@ -3555,7 +3555,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       const acousticStarted = Date.now();
       const acousticAttempt = acousticMode !== "off"
         ? (deps.acousticWorker ?? runAcousticSubtitleWorker)({ audioUrl: tts.voiceUrl, text: narrationText,
-            audioDurationMs, mode: acousticMode,
+            audioDurationMs, mode: acousticMode, design: resolvedSubtitleDesign,
             budgetMs: acousticBudgetMs(audioDurationMs, Number(process.env.SUBTITLE_ACOUSTIC_BUDGET_MS) || 45_000,
               Math.min(verifyBudgetMs, ACOUSTIC_BUDGET_CEILING_MS)) })
           .catch(() => ({ evidence: {
@@ -3605,13 +3605,15 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         }
       }
       if (acousticAttempt) {
-        const selection = selectAcousticSubtitleClock({ text: narrationText,
+        const acousticResult = await acousticAttempt;
+        const existingWords = subtitleTimingSource === "forced_alignment" ? capRes.words : undefined;
+        const selection = inLook(() => selectAcousticSubtitleClock({ text: narrationText,
           maxCardChars: maxCardCharsFor(cardBudgetSize), existingTimingSource: subtitleTimingSource,
           silenceIntervals: timingForCards?.silenceIntervals,
-          result: await acousticAttempt,
+          result: acousticResult,
           // Measure the remote alignment against the acoustic clock; telemetry-only in
           // shadow mode, and gates disagreement-proven partial overrides in apply mode.
-          ...(subtitleTimingSource === "forced_alignment" ? { existingWords: capRes.words } : {}) });
+          ...(existingWords ? { existingWords } : {}) }));
         const persistedAcousticEvidence = { ...selection.evidence };
         delete persistedAcousticEvidence.phaseTimingsMs;
         delete persistedAcousticEvidence.timeoutPhase;

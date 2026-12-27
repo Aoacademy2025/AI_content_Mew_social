@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
+  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, followsVoice, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
   MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
   resolvedTitleFont, unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
@@ -233,10 +233,9 @@ export function positionOpeningTitle(
     const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
     const first = visible.find((scene) => startOf(scene) < 100);
     const card = first && isCard(first) ? first : undefined;
-    // Only the standard opening beat follows the voice. A chosen duration and words someone
-    // wrote stay as long as they were given.
+    // A chosen duration and words someone wrote stay as long as they were given.
     const pair = openingPair(visible);
-    const end = hook.typed || hook.durationMs !== SMART_DEFAULT_HEADLINE_DURATION_MS ? undefined
+    const end = !followsVoice(hook, hook.durationMs) ? undefined
       : pair?.text === hook.headline ? Math.max(readMs(hook.headline), Math.min(pair.untilMs, MAX_OPENING_TITLE_MS))
       : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words);
     // The ink is for that card only, so not for a title that outlives it.

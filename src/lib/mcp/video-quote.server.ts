@@ -485,6 +485,7 @@ async function resolveQuoteExecution(
         enabled: false, headline: "", headlineFromScript: true, look: CURRENT_LOOK,
         preset: resolvedHeadlineHookStyle, subheadline: input.headlineHookSubtext,
         durationMs: input.headlineHookDurationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
+        ...(input.headlineHookDurationMs !== undefined ? { timeChosen: true } : {}),
       }, 60_000, subtitle.design.verticalPos) ?? undefined
     : undefined);
   const initialHeadlineHook = titleInLook(styleResolution.headlineInsertConfig
@@ -501,7 +502,7 @@ async function resolveQuoteExecution(
             ? { subheadline: input.headlineHookSubtext.trim() || undefined }
             : {}),
           ...(input.headlineHookDurationMs !== undefined
-            ? { durationMs: input.headlineHookDurationMs }
+            ? { durationMs: input.headlineHookDurationMs, timeChosen: true }
             : {}),
           preset:
             input.headlineHookStyle

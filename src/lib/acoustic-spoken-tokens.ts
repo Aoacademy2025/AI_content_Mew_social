@@ -3,6 +3,7 @@ import {
   HERO_VOICE_SPEECH_NORMALIZER_VERSION,
   prepareHeroVoiceSpeechText,
 } from "@/lib/hero-voice-speech";
+import { withLookText } from "@/lib/look";
 import { tokenizeWords } from "@/lib/tts-timing";
 
 export const ACOUSTIC_SPOKEN_NORMALIZER_VERSION =
@@ -685,4 +686,10 @@ export function buildSpokenSpansForAcousticAlignment(
   }
 
   return spans;
+}
+
+/** The words as the caption design divides them, so that the clock and the cards agree. */
+export function spokenSpansForDesign(text: string, design?: { look?: unknown }): AcousticSpokenSpan[] {
+  const spans = () => buildSpokenSpansForAcousticAlignment(text);
+  return design ? withLookText(design.look, spans) : spans();
 }

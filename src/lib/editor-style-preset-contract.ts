@@ -78,6 +78,7 @@ export type HeadlineStylePresetConfig = {
   preset: HeadlineHookPreset;
   look?: Look;
   durationMs: number;
+  timeChosen?: true;
   topPercent: number;
   fontFamily?: HeadlineHookFontFamily;
   fontSize?: number;
@@ -284,6 +285,7 @@ export function normalizeHeadlineStylePresetConfig(
     preset: value.preset as HeadlineHookPreset,
     ...lookField(value.look),
     durationMs: Math.round(value.durationMs),
+    ...(value.timeChosen === true ? { timeChosen: true as const } : {}),
     topPercent: Math.round(value.topPercent),
     ...(fontFamily !== undefined ? { fontFamily: fontFamily as HeadlineHookFontFamily } : {}),
     ...(fontSize !== undefined ? { fontSize: Math.round(fontSize as number) } : {}),

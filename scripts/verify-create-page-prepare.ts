@@ -924,6 +924,18 @@ async function main() {
     });
     const { draft: current } = await prepared(user, last());
     assert.deepEqual([looksOf(current), (current.brandSubtitleDefault as { numberPoints?: boolean }).numberPoints], [[2, 2], false], "as chosen today, with its numbers off");
+    const typed = {
+      ...source.headlineHook, look: 2, leadText: "", typed: true, durationMs: 3_000, timeChosen: true, leaveAtMs: 2_000, shade: true, paperInk: "#7A3E00",
+    };
+    await prisma.editorProject.update({
+      where: { id: applied.projectId }, data: { draftJson: JSON.stringify({ ...source, brandSubtitleDefault: { ...SUBTITLE, look: 2 }, headlineHook: typed }) },
+    });
+    const automatic = (await prepared(user, last())).draft.headlineHook as Partial<HeadlineHookConfig>;
+    assert.deepEqual(
+      [automatic.preset, automatic.durationMs, automatic.timeChosen, automatic.typed, automatic.leaveAtMs, automatic.shade, automatic.paperInk],
+      ["banner", 3_000, true, undefined, undefined, undefined, undefined],
+      "the style and the time somebody chose; the new words are automatic and get their own place and ink",
+    );
     await prisma.editorProject.update({ where: { id: applied.projectId }, data: { draftJson: JSON.stringify(source) } });
     assert.equal(input.maxAiImages, shown.aiImages);
     const row = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });

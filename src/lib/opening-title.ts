@@ -325,9 +325,23 @@ export function openingTitle(source: string): OpeningTitle {
 /** One side of a comparison: "แบบปรับสูง" + "เหมาะกับโต๊ะทำงาน", with the whole line it comes from. */
 export type ComparedSide = { name: string; reason: string; text: string };
 
-/** Kinds of things people choose between, and words that weigh one against the other. */
-const KIND = /แบบ|รุ่น|สี|ไซ[ซส]์|ขนาด|ทรง|เนื้อ|แบรนด์|ยี่ห้อ|เกรด|สูตร|โหมด|แพ็[กค]|คอร์ส|แพลน|ร้าน|เครื่อง|ห้อง|ตัว(?=เล็ก|ใหญ่|ถูก|แพง|บาง|หนา)/gu;
-const WEIGHED = ["เหมาะ", "กว่า", "เด่น", "เน้น", "ถนัด"];
+/** "แบบพับได้", "รุ่น 128GB": the thing, the word for its kind, which one. Some of these words also open or end another word. */
+const PICKED = /^(.*?)(?<!วัย|ต้น|รูป|กล้าม|เลียน|ตาม)(แบบ(?!ฝึก|ทดสอบ|สอบ|ฟอร์ม|แผน|อย่าง|จำลอง|เรียน)|รุ่น(?!พี่|น้อง|ลูก|หลาน|พ่อ|แม่|ปู่|ย่า)|ไซ[ซส]์|ทรง(?!ตัว|พลัง|จำ|คุณ)|เนื้อ(?!หา|ที่|เพลง|เรื่อง|ความ|คู่|เยื่อ|ตัว)|แบรนด์(?!เนม)|ยี่ห้อ|เกรด(?!เฉลี่ย)|สูตร(?!คูณ|โกง|ลับ)|โหมด|แพ็[กค](?!กระเป๋า|ของ)(?:เกจ)?|คอร์ส|แพลน)\s*(.+)$/u;
+/** These name different things as often ("ห้องน้ำ", "สีทาบ้าน"), so only a size, a colour or the like after them counts. */
+const SIZES = "เล็ก|กลาง|ใหญ่|จิ๋ว|มินิ|ยักษ์|พกพา|ปกติ|มาตรฐาน|ธรรมดา|พิเศษ|บาง|หนา|สั้น|ยาว|กว้าง|แคบ|เตี้ย|สูง|เบา|หนัก|ถูก|แพง|เดี่ยว|คู่|รวม|[A-Za-z0-9๐-๙].*";
+const ORDINALS = "แรก|หนึ่ง|สอง|สาม|ที่\\s*(?:หนึ่ง|สอง|สาม|[0-9๐-๙]+)";
+const COLOURS = "ดำ|ขาว|แดง|น้ำเงิน|ฟ้า|เขียว|เหลือง|ชมพู|เทา|น้ำตาล|ม่วง|ส้ม|ทอง|เงิน|ครีม|เบจ|นู้ด|กรม|อ่อน|เข้ม|สด|ด้าน|เงา|พาสเทล";
+const SIZED = new RegExp(`^(.*?)(?:(ขนาด)\\s*(${SIZES})|(สี)\\s*((?:${COLOURS})+)|(ห้อง)\\s*(${SIZES}|แอร์|พัดลม)|(ร้าน)\\s*(${SIZES}|${ORDINALS}|ออนไลน์|ใกล้บ้าน|ในห้าง|ข้างทาง)|(เครื่อง|ตัว)\\s*(${SIZES}|${ORDINALS}))$`, "u");
+const ORDINAL = new RegExp(`^(?:${ORDINALS})$`, "u");
+/** Whose it is, or how it went, does not say which one to take. */
+const NOT_WHICH = /^(?:ที่(?!\s*(?:หนึ่ง|สอง|สาม|[0-9๐-๙]))|คน|ผม(?!สั้น|ยาว|หยิก|ตรง|ม้า)|ฉัน|หนู|เขา|เธอ|เพื่อน|แฟน|แม่|พ่อ|พี่|น้อง|ลูก|หลาน|ยาย|ป้า|ลุง)/u;
+const TOLD = /กับ|และ|หรือ|แต่(?!ง|ละ)|[,/+&]|ได้ผล|เวิร์[กค]|พัง|สำเร็จ|ล้มเหลว|ลอง/u;
+/** People, parts of the body, times and medicines are described side by side, not chosen. */
+const NOT_THINGS = /^(?:คน|ลูกค้า|ผู้|เด็ก|เพื่อน|พ่อ|แม่(?!พิมพ์)|พี่|น้อง|ลูก(?!ชิ้น|อม|บอล|ประคบ)|แฟน|สามี|ภรรยา|นัก|ช่าง|หมอ(?!น)|ครู|พนักงาน|หัวหน้า|ชาย|หญิง|ผิว|กล้าม|แขน|ขา(?!ตั้ง)|หน้า(?:ร้อน|หนาว|ฝน|มัน|แห้ง)|วัน|วัย|ช่วง|เช้า|เที่ยง|บ่าย|เย็น|กลาง(?:วัน|คืน)|คืน|เดือน|ปี|ฤดู|ยา(?![งวยนม]|สี|สระ))/u;
+/** Alone, a shared one of these says nothing: "เครื่องดื่ม" and "เครื่องสำอาง", "ค่าน้ำ" and "ค่าไฟ". */
+const TOO_WIDE = /^(?:เครื่อง|ของ|ห้อง|ร้าน|โรง|การ|ความ|ที่|น้ำ|งาน|ค่า|ยอด|เงิน|ราคา|บัตร|สี|ขนาด|ตัว)/u;
+const SUITS = /^(?:ไม่)?เหมาะ(?:สม)?(?:กับ|สำหรับ|แก่)?\s*/u;
+const COMPARES = ["กว่า", "เด่น", "เน้น", "ถนัด"];
 /** The same thing at two moments, a cause with its result, a condition, or one thing already pointed at. */
 const NO_CHOICE = /ก่อน|หลัง|เดิม|เก่า|ใหม่|เคย|อดีต|ปัจจุบัน|เดี๋ยว|วันนี้|ตอนนี้|ตอนแรก|ที่แล้ว|ทำให้|เพราะ|นี้|นั้น|เรา(?!ะ)|ไหน|ไหม|อะไร|ใคร|[?？]|^(?:ถ้า|หาก|เมื่อ|พอ|จึง|เลย|แล้ว|ดังนั้น|สุดท้าย|ผล|ไม่|อย่า(?!ง)|ห้าม|ต้อง|ควร|จะ|อยาก|อีก|ทั้ง|ทุก|บาง|คือ|เป็น|มี|ยัง|ก็)|\b(?:before|after|old|new|then|now)\b/iu;
 /** "ส่วนลด" and "ส่วนใหญ่" do not open the other side. */
@@ -349,10 +363,46 @@ function withoutSharedEnding(names: [string, string]): [string, string] {
   return same ? [a.slice(0, -same).trimEnd(), b.slice(0, -same).trimEnd()] : names;
 }
 
+/** The same kind of thing with another word after it: "ขาตั้งแบบพับได้" and "แบบปรับสูง". */
+function isOneOfTwo(names: readonly [string, string], isWeighed: boolean): boolean {
+  return [PICKED, SIZED].some((pattern) => {
+    const [a, b] = names.map((name) => {
+      const [, thing = "", ...rest] = pattern.exec(name) ?? [];
+      const [kind, which] = rest.filter(Boolean);
+      return { thing: thing.trim(), kind: kind?.replace("แพ็ค", "แพ็ก").replace("ไซส์", "ไซซ์"), which: which ?? "" };
+    });
+    if (!a.kind || a.kind !== b.kind || (a.thing && b.thing && a.thing !== b.thing)) return false;
+    // "รอบแรก" and "รอบสอง" of one story: only a price or a reason to take it makes two of them a choice.
+    return ![a, b].some(({ which }) => NOT_WHICH.test(which) || (!isWeighed && ORDINAL.test(which)));
+  });
+}
+
+/** "แก้วฝาปิด" and "แก้วหูจับ" are both a "แก้ว". */
+function hasSharedHead(a: string, b: string): boolean {
+  let same = 0;
+  while (same < Math.min(a.length, b.length) && a[same] === b[same]) same++;
+  const [ofA, ofB] = [a, b].map((name) => new Set(wordsOf(name).map(({ index }) => index)));
+  const wide = TOO_WIDE.exec(a)?.[0].length ?? 0;
+  for (let at = same; at >= 3 && at > wide; at--) {
+    if (wide ? ofA.has(at) && ofB.has(at) : ofA.has(at) || ofB.has(at)) return true;
+  }
+  return false;
+}
+
+/** Without a word for their kind, two things are only a choice when both are weighed in the same way. */
+function isWeighedPair(names: readonly [string, string], left: ComparedSide, right: ComparedSide): boolean {
+  if (names.every((name) => TOO_WIDE.test(name)) && !hasSharedHead(...names)) return false;
+  const [forA, forB] = [left, right].map(({ reason }) => SUITS.test(reason) ? reason.replace(SUITS, "") : "");
+  // "คนขับรถ" and "คนทำงาน", "มือใหม่" and "มือโปร": for the same sort of need.
+  if (forA && forB) return hasSharedHead(...names) || wordsOf(forA)[0]?.segment === wordsOf(forB)[0]?.segment;
+  return COMPARES.some((word) => left.reason.includes(word) && right.reason.includes(word))
+    && (hasSharedHead(...names) || names.every((name) => /^[A-Za-z]/u.test(name)));
+}
+
 /**
  * The title over a comparison: both sides as a question, "ขาตั้งแบบพับได้" over "หรือแบบปรับสูง?",
- * so it does not give one of the answers away. Null when "or" would not be true of the two, or when
- * a name is too long for its line.
+ * so it does not give one of the answers away. Null when it is not clear that people choose between the two, or
+ * when a name is too long for its line.
  */
 export function pairQuestion(left: ComparedSide, right: ComparedSide): Required<OpeningTitle> | null {
   if (!left.reason || !right.reason || NO_OTHER_SIDE.test(right.text) || !/[\u0E00-\u0E7F]/u.test(left.text + right.text)) return null;
@@ -364,9 +414,9 @@ export function pairQuestion(left: ComparedSide, right: ComparedSide): Required<
     return named;
   });
   if ([first, second].some((name, side) => counted[side] && RUNS_ON.test(name))) return null;
-  const kinds = first.match(KIND) ?? [];
-  if (!kinds.some((kind) => second.includes(kind))
-    && !WEIGHED.some((word) => left.reason.includes(word) && right.reason.includes(word))) return null;
+  if ([first, second].some((name) => NOT_THINGS.test(name) || TOLD.test(name))) return null;
+  const isWeighed = [left, right].every(({ reason }) => /เหมาะ|กว่า|บาท/u.test(reason));
+  if (!isOneOfTwo([first, second], isWeighed) && !isWeighedPair([first, second], left, right)) return null;
   // "แก้ว 1" + "ลิตร เหมาะกับบ้าน" and "แก้ว" + "500 มล. เหมาะกับบ้าน": the size was cut off the name.
   if ([left, right].some(({ name, reason }) => (/(?<![A-Za-z]\s*)[0-9๐-๙]$/u.test(name) || /^[0-9๐-๙]/u.test(reason)) && /\s\D{4}/u.test(reason))) return null;
   const [a, b] = [first, second].map((name) => name.replace(/\s/gu, "").toLowerCase());

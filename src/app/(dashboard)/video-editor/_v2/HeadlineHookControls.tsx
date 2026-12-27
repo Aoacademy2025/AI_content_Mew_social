@@ -355,7 +355,7 @@ export function HeadlineHookControls({
             step={500}
             value={hook.durationMs}
             aria-label="ระยะเวลาพาดหัว"
-            onChange={(event) => editor.setHeadlineHook({ durationMs: Number(event.target.value) })}
+            onChange={(event) => editor.setHeadlineHook({ durationMs: Number(event.target.value), timeChosen: true })}
             style={{ width: "100%", accentColor: "#F97316" }}
           />
           <div className="flex items-center justify-between gap-3">
@@ -363,7 +363,7 @@ export function HeadlineHookControls({
             <button
               type="button"
               aria-pressed={isAutoDuration}
-              onClick={() => editor.setHeadlineHook({ durationMs: autoDuration })}
+              onClick={() => editor.setHeadlineHook({ durationMs: autoDuration, timeChosen: true })}
               style={{
                 flex: "none",
                 padding: "4px 8px",

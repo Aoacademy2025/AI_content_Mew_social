@@ -80,6 +80,7 @@ import {
   MIN_HEADLINE_HOOK_DURATION_MS,
   MIN_HEADLINE_HOOK_OFFSET_PERCENT,
   normalizeHeadlineHook,
+  timeOfStyle,
   titleInLook,
   type HeadlineHookConfig,
   type HeadlineHookFontFamily,
@@ -1162,7 +1163,7 @@ function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShap
   if (args.enabled !== undefined) fields.enabled = args.enabled;
   if (args.headline !== undefined) Object.assign(fields, { headline: args.headline, typed: true });
   if (args.subheadline !== undefined) fields.subheadline = args.subheadline;
-  if (args.durationMs !== undefined) fields.durationMs = args.durationMs;
+  if (args.durationMs !== undefined) Object.assign(fields, { durationMs: args.durationMs, timeChosen: true });
   if (args.preset !== undefined) {
     fields.preset = args.preset;
     fields.artDirection = undefined;
@@ -2326,6 +2327,7 @@ export async function applyStyleCommunityItemTool(
             : scriptHeadline(draft.fullText?.trim() || draft.captions.map((c) => c.text).join(" ").trim())),
           ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
           ...recipe.headline,
+          ...timeOfStyle(recipe.headline, draft.headlineHook),
         };
         draft.headlineHook =
           normalizeHeadlineHook(candidateHook, totalDurationMs, draft.subtitleConfig.verticalPos)
@@ -2452,7 +2454,7 @@ export async function applyStyleCommunityItemTool(
         createDefaultHeadlineHook(sourceText, totalDurationMs),
         {
           ...directTemplateTitle(null, resolvedDefaults.titleDirection, resolvedDefaults.headlineHookPreset),
-          durationMs: draft.headlineHook?.durationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
+          ...timeOfStyle(draft.headlineHook ?? { durationMs: SMART_DEFAULT_HEADLINE_DURATION_MS }),
           preset: resolvedDefaults.headlineHookPreset, enabled: true,
         },
         sourceText,
@@ -3198,7 +3200,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       }
       if (args.headlineHookSubtext !== undefined) patch.subheadline = args.headlineHookSubtext;
       if (args.headlineHookPreset !== undefined) patch.preset = args.headlineHookPreset;
-      if (args.headlineHookDurationMs !== undefined) patch.durationMs = args.headlineHookDurationMs;
+      if (args.headlineHookDurationMs !== undefined) Object.assign(patch, { durationMs: args.headlineHookDurationMs, timeChosen: true });
 
       const merged: Partial<HeadlineHookConfig> = {
         ...titleInLook(nextDraft.headlineHook, nextDraft.subtitleConfig.look),

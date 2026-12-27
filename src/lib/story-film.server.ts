@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import {
   createDefaultStoryFilmEditorialConfig,
   parseStoryFilmEditorialConfig,
+  storyFilmEditInOneLook,
   validateStoryFilmEditorialConfig,
   type StoryFilmEditorialConfig,
 } from "@/lib/story-film-editorial";
@@ -837,10 +838,11 @@ export async function decideStoryFilm(
             ? await resolveMusic(input.target?.musicSource, input.target?.musicTrackId)
             : currentMusic();
           if (!selectedMusic) throw new StoryFilmError("invalid_input", "Final Render ยังไม่ได้เลือกเพลง", currentView);
-          finalRenderEditorial = editorial ?? parseStoryFilmEditorialConfig(
+          const savedEditorial = parseStoryFilmEditorialConfig(
             priorStageData.editorial,
             project.narrationDurationMs ?? project.durationLimitMs,
           );
+          finalRenderEditorial = editorial ? storyFilmEditInOneLook(editorial, savedEditorial) : savedEditorial;
           nextStage = "final_render";
           nextStatus = "waiting_generation";
           awaitingApproval = false;
@@ -1010,10 +1012,11 @@ export async function decideStoryFilm(
             ? await resolveMusic(input.target?.musicSource, input.target?.musicTrackId)
             : currentMusic();
           if (!selectedMusic) throw new StoryFilmError("invalid_input", "Final Render ยังไม่ได้เลือกเพลง", currentView);
-          finalRenderEditorial = editorial ?? parseStoryFilmEditorialConfig(
+          const savedEditorial = parseStoryFilmEditorialConfig(
             priorStageData.editorial ?? priorFinalRenderPayload.editorial,
             project.narrationDurationMs ?? project.durationLimitMs,
           );
+          finalRenderEditorial = editorial ? storyFilmEditInOneLook(editorial, savedEditorial) : savedEditorial;
           nextStage = sceneKeys?.length ? (repairLayer === "video" ? "videos" : "keyframes") : "final_render";
           nextStatus = "waiting_generation";
           awaitingApproval = false;

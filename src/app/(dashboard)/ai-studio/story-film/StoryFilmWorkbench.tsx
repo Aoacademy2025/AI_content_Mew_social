@@ -22,7 +22,7 @@ import {
   Video,
 } from "lucide-react";
 import { toast } from "sonner";
-import { lookField, type Look } from "@/lib/look";
+import { DEFAULT_EDITORIAL_DRAFT, editorialDraftOf, type EditorialDraft } from "./editorial-draft";
 import type {
   StoryFilmDecisionKind,
   StoryFilmPresentationMode,
@@ -114,50 +114,6 @@ type FinalScene = {
   sourceExcerpt: string;
   mediaPlan: "video" | "image_with_motion";
   visualOwner: "broll" | "presenter";
-};
-
-type EditorialDraft = {
-  subtitlesEnabled: boolean;
-  subtitleMode: "sentence" | "1" | "2" | "3" | "4";
-  subtitleStylePreset: "stroke" | "classic-yellow" | "bold-shadow" | "box-rounded" | "news";
-  subtitleTextEffect: "pop" | "fade" | "quick" | "highlight" | "karaoke" | "typewriter";
-  subtitlePosition: "top" | "middle" | "bottom";
-  subtitleFontFamily: "Kanit" | "Prompt" | "Sarabun" | "Mitr" | "Noto Sans Thai";
-  subtitleFontSize: number;
-  subtitleFontWeight: 400 | 500 | 600 | 700 | 800 | 900;
-  headlineHook: {
-    enabled: boolean;
-    headline: string;
-    subheadline?: string;
-    durationMs: number;
-    preset: "viral" | "news" | "clean";
-    topPercent: number;
-    fontFamily?: "Kanit" | "Prompt" | "Sarabun" | "Mitr" | "Noto Sans Thai";
-    fontSize?: number;
-    fontWeight?: 400 | 600 | 900;
-    subheadlineFontSize?: number;
-    look?: Look;
-  };
-};
-
-const DEFAULT_EDITORIAL_DRAFT: EditorialDraft = {
-  subtitlesEnabled: true,
-  subtitleMode: "sentence",
-  subtitleStylePreset: "stroke",
-  subtitleTextEffect: "pop",
-  subtitlePosition: "bottom",
-  subtitleFontFamily: "Kanit",
-  subtitleFontSize: 60,
-  subtitleFontWeight: 600,
-  headlineHook: {
-    enabled: false,
-    headline: "",
-    durationMs: 8_000,
-    preset: "viral",
-    topPercent: 20,
-    fontFamily: "Kanit",
-    fontWeight: 600,
-  },
 };
 
 type VisualQa = {
@@ -736,45 +692,12 @@ export default function StoryFilmWorkbench({ initialProjectId }: { initialProjec
   }, [selected?.id, selected?.revision, selected?.stage, selected?.awaitingApproval]);
 
   useEffect(() => {
-    const rawEditorial = selected?.stageData.editorial;
-    const value = rawEditorial && typeof rawEditorial === "object" ? rawEditorial as Record<string, unknown> : {};
-    const headline = value.headlineHook && typeof value.headlineHook === "object"
-      ? value.headlineHook as Record<string, unknown>
-      : {};
-    setEditorialDraft({
-      subtitlesEnabled: value.subtitlesEnabled !== false,
-      subtitleMode: ["sentence", "1", "2", "3", "4"].includes(String(value.subtitleMode))
-        ? value.subtitleMode as EditorialDraft["subtitleMode"] : "sentence",
-      subtitleStylePreset: ["stroke", "classic-yellow", "bold-shadow", "box-rounded", "news"].includes(String(value.subtitleStylePreset))
-        ? value.subtitleStylePreset as EditorialDraft["subtitleStylePreset"] : "stroke",
-      subtitleTextEffect: ["pop", "fade", "quick", "highlight", "karaoke", "typewriter"].includes(String(value.subtitleTextEffect))
-        ? value.subtitleTextEffect as EditorialDraft["subtitleTextEffect"] : "pop",
-      subtitlePosition: ["top", "middle", "bottom"].includes(String(value.subtitlePosition))
-        ? value.subtitlePosition as EditorialDraft["subtitlePosition"] : "bottom",
-      subtitleFontFamily: ["Kanit", "Prompt", "Sarabun", "Mitr", "Noto Sans Thai"].includes(String(value.subtitleFontFamily))
-        ? value.subtitleFontFamily as EditorialDraft["subtitleFontFamily"] : "Kanit",
-      subtitleFontSize: typeof value.subtitleFontSize === "number"
-        ? Math.min(96, Math.max(44, Math.round(value.subtitleFontSize))) : 60,
-      subtitleFontWeight: [400, 500, 600, 700, 800, 900].includes(Number(value.subtitleFontWeight))
-        ? Number(value.subtitleFontWeight) as EditorialDraft["subtitleFontWeight"] : 600,
-      headlineHook: {
-        enabled: headline.enabled === true,
-        headline: typeof headline.headline === "string" ? headline.headline : "",
-        ...(typeof headline.subheadline === "string" ? { subheadline: headline.subheadline } : {}),
-        durationMs: typeof headline.durationMs === "number" ? headline.durationMs : 8_000,
-        preset: headline.preset === "news" || headline.preset === "clean" ? headline.preset : "viral",
-        topPercent: typeof headline.topPercent === "number" ? headline.topPercent : 20,
-        fontFamily: ["Kanit", "Prompt", "Sarabun", "Mitr", "Noto Sans Thai"].includes(String(headline.fontFamily))
-          ? headline.fontFamily as EditorialDraft["subtitleFontFamily"] : "Kanit",
-        ...(typeof headline.fontSize === "number" ? { fontSize: headline.fontSize } : {}),
-        fontWeight: headline.fontWeight === 400 || headline.fontWeight === 900 ? headline.fontWeight : 600,
-        ...(typeof headline.subheadlineFontSize === "number" ? { subheadlineFontSize: headline.subheadlineFontSize } : {}),
-        ...lookField(headline.look),
-      },
-    });
+    const savedEditorial = selected?.stageData.editorial;
+    setEditorialDraft(editorialDraftOf(savedEditorial));
+    const savedOverlays = (savedEditorial as { textOverlays?: unknown } | null | undefined)?.textOverlays;
     const overlays: Record<string, string> = {};
-    if (Array.isArray(value.textOverlays)) {
-      value.textOverlays.forEach((item) => {
+    if (Array.isArray(savedOverlays)) {
+      savedOverlays.forEach((item) => {
         if (!item || typeof item !== "object") return;
         const overlay = item as Record<string, unknown>;
         if (typeof overlay.sceneKey === "string" && typeof overlay.text === "string") overlays[overlay.sceneKey] = overlay.text;

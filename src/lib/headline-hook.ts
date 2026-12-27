@@ -42,6 +42,8 @@ export type HeadlineHookConfig = {
   headline: string;
   subheadline?: string;
   durationMs: number;
+  /** Somebody set `durationMs`, also when it is the standard time: the title stays exactly that long. */
+  timeChosen?: true;
   preset: HeadlineHookPreset;
   /** Set when a title is made or restyled. Without it the title keeps the drawing, place and
    * time it was saved with. New words alone never set it. */
@@ -497,6 +499,7 @@ export function normalizeHeadlineHook(
     headline,
     ...(subheadline ? { subheadline } : {}),
     durationMs,
+    ...(input.timeChosen === true ? { timeChosen: true as const } : {}),
     ...lookField(input.look),
     ...(isTitleDirection(input.artDirection) ? { artDirection: input.artDirection } : {}),
     preset: isHeadlineHookPreset(input.preset)
@@ -524,6 +527,23 @@ export function normalizeHeadlineHook(
   };
 }
 
+/** The standard opening beat that nobody set: a title from the script then leaves with its last word. */
+export function followsVoice(hook: { typed?: unknown; timeChosen?: unknown }, durationMs: number): boolean {
+  return hook.typed !== true && hook.timeChosen !== true && durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS;
+}
+
+/**
+ * The time a saved style, or the title that was there before, hands on. It counts as set by somebody
+ * when it was so there, or when the title already had that same time from somebody.
+ */
+export function timeOfStyle(
+  style: { durationMs: number; timeChosen?: true },
+  current?: Partial<HeadlineHookConfig> | null,
+): Pick<HeadlineHookConfig, "durationMs" | "timeChosen"> {
+  const { durationMs } = style;
+  return { durationMs, timeChosen: style.timeChosen ?? (current?.durationMs === durationMs ? current.timeChosen : undefined) };
+}
+
 /** What only a title taken from the script carries. */
 function openingTitleFields(
   input: Record<string, unknown>,
@@ -542,7 +562,7 @@ function openingTitleFields(
       ? { paperInk: input.paperInk } : {}),
     ...(input.shade === true ? { shade: true as const } : {}),
     // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
-    ...(typeof input.leaveAtMs === "number" && durationMs === SMART_DEFAULT_HEADLINE_DURATION_MS
+    ...(typeof input.leaveAtMs === "number" && followsVoice(input, durationMs)
       && input.leaveAtMs >= MIN_OPENING_TITLE_MS && input.leaveAtMs <= MAX_OPENING_TITLE_MS
       ? { leaveAtMs: Math.round(input.leaveAtMs) } : {}),
     ...(input.placedTop === topPercent ? { placedTop: topPercent } : {}),
@@ -647,6 +667,7 @@ export function applyHeadlineHookPatchWithFallback(
     delete merged.leadText;
   }
   if (patch.headline?.trim() && patch.headline !== current.headline && !("typed" in patch)) merged.typed = true;
+  if (patch.durationMs !== undefined && patch.durationMs !== current.durationMs && !("timeChosen" in patch)) merged.timeChosen = true;
   if (patch.enabled === true && !merged.headline.trim()) {
     const current = hasCurrentTitleLook(merged);
     const fallback = current ? createDefaultHeadlineHook(sourceText, totalDurationMs) : firstLookDefault(sourceText, totalDurationMs);
@@ -831,9 +852,9 @@ function readJobTitle(
       ? "banner"
       : DEFAULT_HEADLINE_HOOK_PRESET;
 
-  const durationMs = typeof input.headlineHookDurationMs === "number" && Number.isFinite(input.headlineHookDurationMs)
+  const askedMs = typeof input.headlineHookDurationMs === "number" && Number.isFinite(input.headlineHookDurationMs)
     ? input.headlineHookDurationMs
-    : MIN_HEADLINE_HOOK_DURATION_MS;
+    : undefined;
 
   return normalizeHeadlineHook(
     {
@@ -844,7 +865,8 @@ function readJobTitle(
         : {}),
       preset,
       ...lookField(input.look),
-      durationMs,
+      durationMs: askedMs ?? MIN_HEADLINE_HOOK_DURATION_MS,
+      ...(askedMs === undefined ? {} : { timeChosen: true }),
       topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
     },
     totalDurationMs,
