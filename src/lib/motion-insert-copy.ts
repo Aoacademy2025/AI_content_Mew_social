@@ -117,6 +117,7 @@ function continues(prev: string, row: string): boolean {
   if (/[.!?…。]$/u.test(prev) || /[,;]$/u.test(prev)) return false;
   if (/^[0-9๐-๙]+[.)](?![0-9๐-๙])/u.test(row)) return false;
   if (ENDS_IN_AMOUNT.test(prev) && STARTS_PERIOD.test(row)) return false;
+  if (/^ๆ/u.test(row)) return true;
   if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
   if (/^(?:แต่|ส่วน|เพราะ|ถ้า|หาก|คือ|เช่น|แล้วก็|ก็|พอ|โดย)$/u.test(prev)) return true;
   if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|เป็น)$/u.test(prev)) return true;
@@ -134,14 +135,16 @@ const STEP_MARK = /^(?:[0-9๐-๙]+[.)]|ขั้น(?:ตอน)?(?:แรก|
 const TOPIC = /^ของ(?=ที่|ใช้|เข้า|ฝาก)|วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|สูตร|เช็กลิสต์|รายการ|สิ่งที่|(?:[0-9๐-๙]+|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*(?:ข้อ|อย่าง|ขั้น|สเต็ป|วิธี|สิ่ง|จุด|เรื่อง)|^(?:ก่อน|หลัง|เวลา|อยาก|ใคร|ทำไม|มา(?=ทำ|ดู|ลอง))|^เตรียม(?:ตัว|พร้อม|ถ่าย|ออก|เดิน|เปิด|ทำ|ไป|นอน|สอบ|ขาย|ไลฟ์|สัมภาษณ์|พรีเซนต์|ประชุม|เที่ยว|ย้าย|แต่ง|จัด|รับ|ส่ง|เข้า)|[?？:]$/u;
 const ACTION = /^(?:แล้ว|จากนั้น|ค่อย|ก็|อย่าลืม|ห้ามลืม)*(?:จัด|จับ|เช็[กค]|ตรวจ|กด|เล่า|พูด|บอก|สรุป|ถาม|คุย|ใช้|ขอ|ยก|แก้|ปรับ|เปลี่ยน|ขึ้น|ลง|เซ็[ตท]|อัป|โหลด|เติม|หมัก|ตี|คั่ว|ละลาย|เคี่ยว|ตัก|เกริ่น|คิด|เริ่ม|วิเคราะห์|ทดสอบ|ทวน|ติดตั้ง|สั่ง|เปิด|ปิด|ล้าง|หั่น|ใส่|เท(?!ศ)|ผสม|ต้ม|ทอด|นวด|พัก|วาง(?!แผน)|ตั้ง|เลือก|พิมพ์|เขียน|ถ่าย|อัด|ตัด|ต่อ|โพสต์|แชร์|ดู|อ่าน|ฟัง|จด|คลิก|แตะ|เสียบ|ถอด|เช็ด|เก็บ|หยิบ|พับ|ม้วน|แพ็[กค]|ส่ง|โทร|นัด|จอง|ซื้อ|ชั่ง|ตวง|วัด|บด|ชง|คน(?=ให้|ส่วน)|กรอง|รอ|ปล่อย|ทา|ฉีด|ขัด|ย้าย|ลาก|หมุน|บันทึก|สมัคร|กรอก|ยืนยัน|โอน|จ่าย|ยืด|วิ่ง|เดิน|หายใจ|ลุก|นั่ง|ดื่ม|กิน|ลบ|เพิ่ม|ลด|แยก|รวม|เข้า|สแกน|ปัก|แช่|อบ|นึ่ง|ปอก|โรย|เตรียม|ลอง|หา|รีด|กวาด|ถู|พก)/u;
 
+export const isStep = (row: string) => ACTION.test(row) || STEP_MARK.test(row);
+
 /** A list of things to do, in order. One row may add to the step before it. */
 export function listsActions(rows: readonly string[]): boolean {
-  const acts = rows.map(row => ACTION.test(row) || STEP_MARK.test(row));
+  const acts = rows.map(isStep);
   return acts.length > 1 && acts[0] && acts.filter(act => !act).length <= (acts.length > 2 ? 1 : 0);
 }
 
 /** Names what comes next, and is no step itself. */
-export const namesTopic = (phrase: string) => TOPIC.test(phrase) && !ACTION.test(phrase) && !STEP_MARK.test(phrase);
+export const namesTopic = (phrase: string) => TOPIC.test(phrase) && !isStep(phrase);
 
 /** How many phrases from the start the title on screen already says. */
 export function phrasesInTitle(phrases: readonly string[], title: string | undefined): number {
@@ -492,7 +495,7 @@ const EDGE_MS = 180;
 /**
  * Stamps when each text of a card is said, in ms from the card's own start. Only a card
  * that carries everything said while it is on screen gets times: a card that leaves words
- * out keeps its even spacing and its caption.
+ * out keeps its even spacing and its caption, unless it was drawn with room for one.
  */
 export function timeMotionCard(
   config: MotionTemplateConfig,
@@ -517,7 +520,7 @@ export function timeMotionCard(
     }
     if (!heard) continue;
     const { from, to, times } = heard;
-    const leftOut = speech.key.length > 0 && speech.start.some((start, i) => (i < from || i >= to)
+    const leftOut = !props.captionBelow && speech.key.length > 0 && speech.start.some((start, i) => (i < from || i >= to)
       && start >= span.startMs + EDGE_MS && speech.end[i] <= span.endMs - EDGE_MS);
     if (leftOut || times.some(time => time > span.endMs) || speech.end[to - 1] <= span.startMs + EDGE_MS) continue;
     const onCard = (time: number) => Math.max(0, Math.round(time - span.startMs));

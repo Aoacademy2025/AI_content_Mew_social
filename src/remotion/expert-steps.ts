@@ -284,6 +284,8 @@ function wrapped(c: Canvas, text: string, width: number, font: (size: number) =>
   }
 }
 
+const CAPTION_LINE = 682;
+
 /** The lines of an expert's card: each lights up as it is said, with its own picture above. */
 export function paintExpertSteps(
   c: Canvas, b: Brushes, glass: Glass, config: MotionTemplateConfig, p: number,
@@ -303,11 +305,18 @@ export function paintExpertSteps(
   const font = (size: number) => `700 ${size}px "${family}", "Kanit", "Noto Sans Thai", sans-serif`;
 
   const headed = heading > 0 || options.titleAbove;
-  const rowH = count <= 2 ? 104 : count === 3 ? 94 : count === 4 ? 80 : count === 5 ? 66 : 56;
   const gap = count > 4 ? 10 : 13;
-  const panelH = (count <= 2 ? 330 : count === 3 ? 290 : count === 4 ? 240 : 200) - (headed ? 36 : 0);
+  let rowH = count <= 2 ? 104 : count === 3 ? 94 : count === 4 ? 80 : count === 5 ? 66 : 56;
+  let panelH = (count <= 2 ? 330 : count === 3 ? 290 : count === 4 ? 240 : 200) - (headed ? 36 : 0);
+  let top = headed ? 262 : 0;
+  if (props.captionBelow) {
+    // Everything ends above the usual line of the captions.
+    const room = CAPTION_LINE - (top || 112) - 18 - (count - 1) * gap;
+    rowH = Math.min(rowH, (room - (headed ? 140 : 200)) / count);
+    panelH = Math.min(panelH, room - count * rowH);
+  }
   const high = panelH + 18 + count * rowH + (count - 1) * gap;
-  const top = headed ? 262 : Math.max(120, 474 - high / 2);
+  if (!headed) top = props.captionBelow ? 112 + (CAPTION_LINE - 112 - high) / 2 : Math.max(120, 474 - high / 2);
   const open = ease(t, 0, .5);
 
   c.save();

@@ -72,6 +72,7 @@ function captionWindow(
   let from = startMs;
   let to = endMs;
   let tailMs = TAIL_MS;
+  let atCut = false;
   for (const piece of pieces) {
     const words = key.slice(piece.from, piece.to);
     let { fromMs, toMs, title } = near[piece.index];
@@ -82,7 +83,10 @@ function captionWindow(
       fromMs = Math.min(fromMs, line.fromMs);
       if (line.toMs > toMs) ({ toMs, title } = line);
     }
-    if (fromMs > spokenAt(piece.from, key.length) + LATE_MS) from = Math.max(from, fromMs);
+    if (fromMs > spokenAt(piece.from, key.length) + LATE_MS && fromMs > from) {
+      from = fromMs;
+      atCut = !!near[piece.index].atCut;
+    }
     if (toMs < spokenAt(piece.to, key.length) - GAP_MS / 2 && toMs < to) {
       to = toMs;
       tailMs = title ? TITLE_TAIL_MS : TAIL_MS;
@@ -91,7 +95,7 @@ function captionWindow(
   const left = endMs - to;
   const over = left < TAIL_MS || left <= tailMs && tailMs > TAIL_MS || left <= Math.min(TAIL_MS * 1.5, (endMs - startMs) / 4);
   if (from > startMs) {
-    return over && endMs - from > LEAST_SHOWN_MS ? [startMs, from] : [startMs, endMs];
+    return over && (atCut || endMs - from > LEAST_SHOWN_MS) ? [startMs, from] : [startMs, endMs];
   }
   return over ? null : [to, endMs];
 }

@@ -1,5 +1,6 @@
-/** A line someone can read on the picture, in ms of the timeline it belongs to. */
-export type VisibleText = { text: string; fromMs: number; toMs: number };
+/** A line someone can read on the picture, in ms of the timeline it belongs to.
+ * `atCut`: it is there from the first frame of its picture. */
+export type VisibleText = { text: string; fromMs: number; toMs: number; atCut?: boolean };
 
 /** The rest of a line the opening title has shown. Up to here it does not come back as a caption. */
 export const TITLE_TAIL_MS = 1_500;

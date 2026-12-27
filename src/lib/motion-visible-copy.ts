@@ -163,7 +163,8 @@ export function motionVisibleCopy(
     const lines = [title, ...items].filter((text): text is string => !!text);
     const headed = options.suppressTopHeader || config.suppressTopHeader;
     const { at } = motionClock(config, lines.length, durationMs);
-    return lines.flatMap((text, i) => headed && (brand.study === "shop" || title && !i) ? [] : until(text, at[i] * 1000 / durationMs));
+    return lines.flatMap((text, i) => headed && (brand.study === "shop" || title && !i) ? []
+      : { ...until(text, at[i] * 1000 / durationMs), ...(at[i] ? {} : { atCut: true }) });
   }
   if (study) {
     const line = title || props.headerText || subtitle || items[0];

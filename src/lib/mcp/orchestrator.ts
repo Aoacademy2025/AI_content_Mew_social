@@ -4030,7 +4030,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     // Fail-open: an unreadable project means no card, never a failed render.
     const styleMotionCard = planStyleCard({
       card: stylePlan.card,
-      comparison: motionThemeId && !studyPlan?.presenter ? stylePlan.comparison : null,
+      comparison: motionThemeId && !studyPlan?.copy.includes(null) ? stylePlan.comparison : null,
       windows: rawBrollWindows,
       fixed: stylePlan.picked || cutsAreFixed,
       clock: scriptClock,
@@ -4358,13 +4358,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       // malformed job rather than generating with avatarModel=undefined.
       if (!input.avatarId) throw new Error("avatar job missing avatarId");
       await step("avatar", 80);
-      // A look made of presenter, card, presenter spends the approved seconds on both ends.
-      const avatarMode = studyPlan?.presenter?.mode ?? input.avatarMode;
-      const introSecs = studyPlan?.presenter?.introSecs ?? input.avatarIntroSecs ?? 5;
-      const tailSecs = studyPlan?.presenter?.tailSecs ?? input.avatarTailSecs ?? 5;
+      const introSecs = input.avatarIntroSecs ?? 5;
+      const tailSecs = input.avatarTailSecs ?? 5;
       const preparedAudio = await prepareAvatarAudio(caller, {
         ttsAudioUrl: tts.voiceUrl,
-        avatarMode,
+        avatarMode: input.avatarMode,
         introSecs,
         tailSecs,
       });
@@ -4387,7 +4385,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         subtitleVerification,
         baseConfig,
         avatar: {
-          mode: avatarMode,
+          mode: input.avatarMode,
           id: input.avatarId,
           engine: input.avatarEngine ?? "avatar_iii",
           apiVersion: input.avatarEngine === "avatar_iv" || input.avatarEngine === "avatar_v" ? "v3" : "v2",

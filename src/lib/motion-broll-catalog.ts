@@ -160,6 +160,8 @@ export type MotionSceneProps = {
   stepOffset?: number;
   /** The card shows its items one by one as they are said: numbered steps, or plain lines. */
   listStyle?: "steps" | "lines";
+  /** The card stays above the usual place of the captions: something is said that is not on it. */
+  captionBelow?: boolean;
   /**
    * "script" = every line on this card was taken from the customer's script. A field
    * the script did not fill stays empty and its element is not drawn — the catalog's
@@ -191,6 +193,7 @@ export type MotionTemplateConfig = {
   statementAtMs?: number[];
   stepOffset?: number;
   listStyle?: "steps" | "lines";
+  captionBelow?: boolean;
   copySource?: "script";
   /**
    * The clip's headline is on screen while this card plays, so the card leaves out its
@@ -988,6 +991,7 @@ export function normalizeMotionSceneProps(
     ...(statementAtMs?.length === 2 ? { statementAtMs } : {}),
     ...(stepOffset ? { stepOffset } : {}),
     ...(listStyle ? { listStyle } : {}),
+    ...(listStyle && pick("captionBelow") === true ? { captionBelow: true } : {}),
     ...(fromScript ? { copySource: "script" as const } : {}),
   };
 }

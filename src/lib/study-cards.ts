@@ -2,7 +2,7 @@ import { baseGraphemeCount } from "./card-line-budget";
 import { MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS } from "./headline-hook";
 import type { MotionSceneProps } from "./motion-broll-catalog";
 import {
-  listsActions, namesTopic, opensWithHeading, phrasesInTitle, type InsertWindow, type PhraseClock,
+  CALL_TO_ACTION, isStep, listsActions, namesTopic, opensWithHeading, phrasesInTitle, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 
 /** The two looks that draw their own heading and picture: the shop mascot and the glass expert. */
@@ -12,8 +12,6 @@ export type StudyPlan = {
   windows: InsertWindow[];
   /** Copy of each window's card. `null`: the presenter is on screen, no card. */
   copy: (Partial<MotionSceneProps> | null)[];
-  /** How long the presenter is really on screen. Never more seconds than were asked for. */
-  presenter?: { mode: "bookend-both"; introSecs: number; tailSecs: number };
 };
 type Caption = { startMs: number; endMs: number; text: string };
 
@@ -23,20 +21,30 @@ const SHAPE = {
   // A list that fills up while it is explained.
   expert: { targetMs: 6_500, minMs: 3_000, rows: 4, rowChars: 44 },
 } as const;
-const MIN_TURN_MS = 1_200;
-const MIN_MIDDLE_MS = 2_000;
+/** With less between two turns of the presenter there is nothing to show. */
+const MIN_CARDS_MS = 400;
+/** What is left of a phrase when the presenter leaves. With less the cards start on the next one. */
+const MIN_REST_MS = 400;
+/** What the presenter may still say of the last row after coming back. */
+const MAX_REST_MS = 800;
+/** The clip may end on a phrase this long that is a caption under the last card. */
+const MAX_CLOSING_MS = 4_000;
+/** Voice and picture may be this far apart. */
+const EDGE_MS = 180;
 /** A shorter caption is a piece of a phrase, not a row of a card. */
 const MIN_ROW_LETTERS = 5;
 /** What a card can store: rows, and letters in one row. */
 const MAX_ROWS = 6;
 const MAX_ROW = 80;
 const LEANS_BACK = /^(?:แล้ว|ก่อน|ก็|ซึ่ง|และ|เพราะ|แต่|หรือ|จน|ทำให้|เลย|จึง)/u;
+const WRAPS_UP = /สรุป|ทบทวน|เท่านี้|แค่นี้|เพียงเท่านี้/u;
+const CONTINUES = /^(?:ที่|ให้|ไว้|กับ|ใน|ของ|โดย|ด้วย|ตาม|จาก|คือ|ว่า)/u;
 const LEANS_ON = /^(?:ถ้า|หาก|แม้|เมื่อ|เวลา|พอ|เพราะ|แทนที่จะ)/u;
 
 /**
  * Cuts a clip of drawn cards where the speaker starts a new phrase, so a card says what is
- * heard while it is up and nothing of the card before it. With a presenter who opens and
- * closes the clip, the cards get the middle.
+ * heard while it is up and nothing of the card before it. A presenter keeps exactly the
+ * seconds that were chosen, and the cards get the rest.
  */
 export function planStudyCards(input: {
   study: StudyLook;
@@ -47,30 +55,78 @@ export function planStudyCards(input: {
   title?: string;
   presenter?: PresenterSeconds | null;
 }): StudyPlan | null {
-  const { captions } = input;
-  // Phrases too long for the presenter's seconds are cut where their captions change.
+  const { study, captions, audioEndMs, presenter } = input;
+  if (!presenter) return cutCards(input, input.clock, null);
+  if (study !== "expert" || !presenter.mode?.startsWith("bookend")) return null;
+  const both = presenter.mode === "bookend-both";
+  const span = { startMs: presenter.introSecs * 1_000, endMs: audioEndMs - (both ? presenter.tailSecs * 1_000 : 0) };
+  if (span.endMs - span.startMs < MIN_CARDS_MS) {
+    return { windows: [windowOf(captions, 0, audioEndMs, captions.map((caption) => caption.text.trim()).join(" "))], copy: [null] };
+  }
+  // A script that cannot be cut into phrases is cut where its captions change.
   const wholeRows = captions.length > 0 && captions.every((caption) => baseGraphemeCount(caption.text.trim()) >= MIN_ROW_LETTERS);
-  const byCaption: PhraseClock | null = input.presenter && wholeRows ? {
+  const byCaption: PhraseClock | null = wholeRows ? {
     phrases: captions.map((caption) => caption.text.trim()),
-    at: [0, ...captions.slice(1).map((caption) => Math.round(caption.startMs)), input.audioEndMs],
+    at: [0, ...captions.slice(1).map((caption) => Math.round(caption.startMs)), audioEndMs],
   } : null;
-  return cutCards(input, input.clock, captions) ?? cutCards(input, byCaption, captions);
+  const oneBreath = input.clock?.phrases.length === 1 ? input.clock : null;
+  return cutCards(input, oneBreath ? null : input.clock, span) ?? cutCards(input, byCaption, span) ?? cutCards(input, oneBreath, span);
+}
+
+function windowOf(captions: readonly Caption[], startMs: number, endMs: number, text: string): InsertWindow {
+  const inside = captions.flatMap((caption, index) => {
+    const middle = (caption.startMs + caption.endMs) / 2;
+    return middle >= startMs && middle < endMs ? [index] : [];
+  });
+  const near = Math.max(0, captions.findIndex((caption) => caption.endMs > startMs));
+  return { startMs, endMs, text, captionStartIdx: inside[0] ?? near, captionEndIdx: inside.at(-1) ?? near };
 }
 
 function cutCards(
-  input: { study: StudyLook; title?: string; presenter?: PresenterSeconds | null },
+  input: { study: StudyLook; title?: string; captions: readonly Caption[] },
   clock: PhraseClock | null,
-  captions: readonly Caption[],
+  /** The part of the clip between the presenter's turns. */
+  free: { startMs: number; endMs: number } | null,
 ): StudyPlan | null {
-  const { study } = input;
-  if (!clock || clock.phrases.length < 2 || clock.phrases.some((phrase) => !phrase || phrase.length > MAX_ROW)) return null;
+  if (!clock || !free && clock.phrases.length < 2) return null;
   const { phrases, at } = clock;
+  if (phrases.some((phrase) => !phrase || phrase.length > MAX_ROW)) return null;
   const count = phrases.length;
   const said = phrasesInTitle(phrases, input.title);
-  const turns = study === "expert" ? presenterTurns(clock, said, input.presenter) : null;
-  if (input.presenter && !turns) return null;
+  if (!free) {
+    const cards = cardsOf(input, clock, said, { from: 0, to: count });
+    return cards && { windows: cards.map((card) => card.window), copy: cards.map((card) => card.copy) };
+  }
 
-  const from = turns?.from ?? 0, to = turns?.to ?? count;
+  const { from, to } = phrasesBetween(clock, said, free);
+  // Steps the presenter has said already are shown as done where they fit, or counted.
+  let before = from;
+  while (before > said && isStep(phrases[before - 1])) before--;
+  const done = from - before;
+  const ends = (start: number) => to === count && free.endMs === at[count] && leavesLastToCaption(clock, start) ? to - 1 : to;
+  const between = (start: number, stepOffset = 0) => ends(start) > start
+    ? cardsOf(input, clock, said, { from: start, to: ends(start), stepOffset, ...free }) : null;
+  const recap = done && done < SHAPE.expert.rows ? between(before) : null;
+  const cards = recap?.every((card) => card.copy.listStyle === "steps") ? recap : between(from, done);
+  if (!cards) return null;
+  const presenter = (startMs: number, endMs: number) => windowOf(input.captions, startMs, endMs,
+    phrases.filter((_, i) => at[i] < endMs && at[i + 1] > startMs).join(" "));
+  const closes = free.endMs < at[count];
+  return {
+    windows: [presenter(0, free.startMs), ...cards.map((card) => card.window), ...(closes ? [presenter(free.endMs, at[count])] : [])],
+    copy: [null, ...cards.map((card) => card.copy), ...(closes ? [null] : [])],
+  };
+}
+
+/** Cards for the phrases `from` up to `to`. With `startMs` and `endMs` they fill exactly that time. */
+function cardsOf(
+  { study, captions }: { study: StudyLook; captions: readonly Caption[] },
+  { phrases, at: spokenAt }: PhraseClock,
+  said: number,
+  { from, to, startMs = 0, endMs = spokenAt[to], stepOffset: earlier = 0 }: { from: number; to: number; startMs?: number; endMs?: number; stepOffset?: number },
+) {
+  const count = phrases.length;
+  const at = spokenAt.map((ms, i) => i <= from ? startMs : i >= to ? endMs : Math.min(endMs, Math.max(startMs, ms)));
   const { targetMs, minMs, rows, rowChars } = SHAPE[study];
   // The shop's title leaves with the first picture, so the next card starts on fresh words.
   const opening = study === "shop" && said < count && at[said] >= MIN_OPENING_TITLE_MS && at[said] <= MAX_OPENING_TITLE_MS ? said : 0;
@@ -84,7 +140,7 @@ function cutCards(
     if (opening && a < opening && (a > 0 || b !== opening)) return Infinity;
     const ms = at[b] - at[a];
     const shown = b - a - heading(a, b);
-    if (shown > MAX_ROWS) return Infinity;
+    if (shown > MAX_ROWS || ms <= 0) return Infinity;
     const long = phrases.slice(a, b).some((phrase) => baseGraphemeCount(phrase) > rowChars);
     return ((ms - targetMs) / targetMs) ** 2
       + (ms < minMs ? 4 : 0)
@@ -107,68 +163,49 @@ function cutCards(
   const cuts = [to];
   while (cuts[0] > from) cuts.unshift(back[cuts[0]]);
 
-  const span = (a: number, b: number): InsertWindow => {
-    const inside = captions.flatMap((caption, index) => {
-      const middle = (caption.startMs + caption.endMs) / 2;
-      return middle >= at[a] && middle < at[b] ? [index] : [];
-    });
-    const near = Math.max(0, captions.findIndex((caption) => caption.endMs > at[a]));
-    return {
-      startMs: at[a], endMs: at[b], text: phrases.slice(a, b).join(" "),
-      captionStartIdx: inside[0] ?? near, captionEndIdx: inside.at(-1) ?? near,
-    };
-  };
   const rowsOf = (b: number, i: number) => phrases.slice(cuts[i] + heading(cuts[i], b), b);
   // Numbers run through the whole clip, or there are none.
   const listStyle = study === "expert" && cuts.slice(1).every((b, i) => listsActions(rowsOf(b, i))) ? "steps" as const : "lines" as const;
-  let steps = 0;
-  const cards = cuts.slice(1).map((b, i) => {
+  // Some of what is said meanwhile is on no card, so its caption needs a place.
+  const captionBelow = spokenAt[from] - startMs > EDGE_MS || endMs - spokenAt[to] > EDGE_MS;
+  let steps = earlier;
+  return cuts.slice(1).map((b, i) => {
     const a = cuts[i];
     const items = rowsOf(b, i);
     const title = phrases.slice(a, b - items.length).join(" ");
     const stepOffset = listStyle === "steps" ? steps : 0;
     steps += items.length;
-    const window = span(a, b);
+    const window = windowOf(captions, at[a], at[b], phrases.slice(a, b).join(" "));
     return { window, copy: {
       title: title || undefined, headerText: undefined, badgeText: undefined, leftText: undefined, rightText: undefined,
       items, listStyle, subtitle: window.text.length <= 120 ? window.text : undefined,
       ...(stepOffset ? { stepOffset } : {}),
+      ...(captionBelow ? { captionBelow } : {}),
     } };
   });
-  const windows = cards.map((card) => card.window);
-  const copy = cards.map((card) => card.copy);
-  if (!turns) return { windows, copy };
-  return {
-    windows: [span(0, from), ...windows, span(to, count)],
-    copy: [null, ...copy, null],
-    presenter: { mode: "bookend-both", introSecs: at[from] / 1_000, tailSecs: (at[count] - at[to]) / 1_000 },
-  };
 }
 
-/**
- * The phrases the presenter opens and closes with. An opening-only presenter shares the
- * seconds that were asked for between both ends.
- */
-function presenterTurns(
-  { phrases, at }: PhraseClock,
-  said: number,
-  presenter: PresenterSeconds | null | undefined,
-): { from: number; to: number } | null {
-  if (!presenter?.mode?.startsWith("bookend")) return null;
-  const count = at.length - 1, total = at[count];
-  const both = presenter.mode === "bookend-both";
-  const introMs = presenter.introSecs * 1_000;
-  const tailMs = (both ? presenter.tailSecs : presenter.introSecs) * 1_000;
-  let found: { from: number; to: number; score: number } | null = null;
-  for (let from = 1; from < count - 1; from++) for (let to = from + 1; to < count; to++) {
-    const opens = at[from], closes = total - at[to];
-    if (opens < MIN_TURN_MS || closes < MIN_TURN_MS || opens > introMs || closes > tailMs) continue;
-    if (!both && opens + closes > introMs || opens + closes > total * 2 / 3 || at[to] - at[from] < MIN_MIDDLE_MS) continue;
-    // Both ends as long as they may be, the opening through the words of its title. The card
-    // gets half of the time where the phrases allow it, and starts on a phrase of its own.
-    const score = opens + closes - .5 * Math.abs(opens - closes) - 3 * Math.max(0, opens + closes - total / 2)
-      - (from < said ? 1_000 : 0) - (LEANS_BACK.test(phrases[from]) ? 2_000 : 0);
-    if (!found || score > found.score) found = { from, to, score };
+/** The phrases said between the presenter's turns, who may stop in the middle of one. */
+function phrasesBetween(
+  { phrases, at }: PhraseClock, said: number, { startMs, endMs }: { startMs: number; endMs: number },
+): { from: number; to: number } {
+  const count = phrases.length;
+  let from = at.findLastIndex((ms, i) => i < count && ms <= startMs);
+  if (from + 1 < count && at[from + 1] - startMs < MIN_REST_MS && !LEANS_BACK.test(phrases[from + 1])) from++;
+  let to = count;
+  if (endMs < at[count]) {
+    to = at.findLastIndex((ms, i) => i < count && ms < endMs) + 1;
+    // Mostly heard with the presenter back on screen: that phrase is a caption.
+    const rest = at[to] - endMs;
+    if (to - 1 > from && rest > MAX_REST_MS && rest > .4 * (at[to] - at[to - 1])) to--;
   }
-  return found;
+  return { from: said > from && said < to ? said : from, to };
+}
+
+/** A clip that ends on a card may sum up in a caption under it, once the list above is complete. */
+function leavesLastToCaption({ phrases, at }: PhraseClock, from: number): boolean {
+  const last = phrases.length - 1, phrase = phrases[last];
+  if (last - from < 2 || at[last + 1] - at[last] > MAX_CLOSING_MS) return false;
+  return WRAPS_UP.test(phrase) || CALL_TO_ACTION.test(phrase)
+    || listsActions(phrases.slice(from, last)) && !isStep(phrase) && !LEANS_BACK.test(phrase) && !CONTINUES.test(phrase);
 }

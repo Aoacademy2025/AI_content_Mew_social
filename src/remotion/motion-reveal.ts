@@ -22,7 +22,9 @@ export function motionClock(config: MotionTemplateConfig, count: number, duratio
   const total = durationMs && Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : 5;
   const raw = (config.props as { revealAtMs?: unknown } | undefined)?.revealAtMs;
   const times = Array.isArray(raw) ? raw.filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0) : [];
-  const latest = Math.max(total * 0.45, total - FINISH_SECONDS);
+  // A short list may start complete, so its last line can always be read.
+  const least = config.props?.listStyle ? Math.min(total * 0.45, Math.max(0, total - 1)) : total * 0.45;
+  const latest = Math.max(least, total - FINISH_SECONDS);
   const spoken = count > 0 && times.length === count && times.every((n, i) => !i || n >= times[i - 1]);
   const at = Array.from({ length: count }, (_, i) => spoken
     ? Math.min(latest, Math.max(0, times[i] / 1000 - LEAD_SECONDS))
