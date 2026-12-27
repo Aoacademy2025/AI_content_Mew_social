@@ -1062,6 +1062,21 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       });
     }
     held.forEach(({ x, y, pinned }) => pin(x, y, pinned));
+    // The last clue gets the last word: the pencil rings it.
+    const last = pins[pins.length - 1];
+    if (last && clock.spoken && count > 1 && clock.total - last.at > 1.35) {
+      const hit = Math.min(last.at + .5, clock.total - 1.2);
+      const cx = last.x, cy = last.y + 66 * zoom;
+      const drawn = clamp((now - hit) / .38);
+      if (drawn) {
+        ctx.beginPath();
+        for (let j = 0; j <= 80 * drawn; j++) {
+          const a = -2.2 + j / 80 * tau * 1.16, grow = 1 + .05 * Math.sin(a * 2.3) + .07 * j / 80;
+          ctx.lineTo(cx + Math.cos(a) * 92 * zoom * grow, cy + Math.sin(a) * 66 * zoom * grow);
+        }
+        stroke(primaryColor, 7);
+      }
+    }
     ctx.restore();
   }
   function clueNote(text: string, w: number, h: number, start: number) {
