@@ -15,31 +15,7 @@ export function inkFor(hex: string) {
 }
 
 // Rely on the visible subtitle track only when it carries the entire line.
-// Never persist this choice. A captionless export still needs its own copy.
-export function captionCoversMotion(
-  sentence: string | undefined,
-  captions: readonly { popup: { text: string }; visibleStart: number; dur: number }[],
-  start: number, end: number, fps: number,
-) {
-  if (!sentence?.trim() || !captions.length || end <= start) return false;
-  const margin = Math.ceil(fps * .5);
-  let until = start;
-  let shown = "";
-  let duration = 0;
-  for (const {popup,visibleStart,dur} of captions) {
-    const stop = visibleStart + dur;
-    if (stop <= start || visibleStart >= end) continue;
-    if (visibleStart < until || stop > end || visibleStart - until > margin || dur < fps * .2) return false;
-    shown += popup.text;
-    duration += dur;
-    until = stop;
-  }
-  // Allow a short hold after speech, but don't give a fleeting caption
-  // responsibility for a long card.
-  const minDuration = Math.min((end-start)*.6, Math.max(fps*1.3,(end-start)*.45));
-  return duration >= minDuration && end-until <= fps*1.5
-    && shown.replace(/\s/gu,"") === sentence.replace(/\s/gu,"");
-}
+export { captionCoversMotion } from "../lib/motion-visible-copy";
 
 export function paintClipMotionArt(
   ctx: Context, template: MotionTemplateId, props: MotionSceneProps, brand: MotionBrandCi, p: number,
@@ -354,7 +330,7 @@ export function paintClipMotionArt(
   }
   const steps = props.items ?? [];
   if (direction === "illustrated" && /checklist|progression|flow-diagram/.test(template)
-      && steps.length >= 2 && !/\d/.test(text)
+      && steps.length >= 2 && !/\d/.test(text) && !(coveredByCaptions && automatic)
       && props.title === steps[0] && steps.length <= 3) {
     // Draw a notebook and reveal the actual steps in order. No red crosses
     // or success marks that suggest the speaker has judged the outcome.
@@ -651,6 +627,7 @@ export function paintClipMotionArt(
 
   // Keep the headline and caption zones clear. Numbers are typeset verbatim,
   // never converted into a percentage or an invented scale.
+  if (coveredByCaptions && automatic) return;
   ctx.textBaseline = "middle";
   if (automatic && (/\d/.test(full) || !props.items?.length)) {
     // Short titles and extracted list items can drop a unit, a second price or
@@ -658,7 +635,7 @@ export function paintClipMotionArt(
     // every label. Keep a separate path for an explicitly authored comparison.
     const reveal = rise(0);
     ctx.globalAlpha = .35 + .65 * reveal;
-    if (!coveredByCaptions) label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
+    label(full, 616 + (1 - reveal) * 8, full.length > 32 ? 35 : 42, ink, full.length > 32 ? 3 : 2);
     return;
   }
   if (/versus|before-after|pricing-verdict/.test(template) && props.leftText && props.rightText

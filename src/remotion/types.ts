@@ -6,6 +6,7 @@ import type { SfxMode, TransitionSfxCue } from "../lib/transition-sfx";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import type { FaceBox } from "../lib/face-safe-placement";
 import type { StoryOverlayItem } from "../lib/story-overlays";
+import type { CaptionTrackItem, OverlayMotionCard } from "../lib/motion-visible-copy";
 
 export type SceneEffect =
   | "zoom-in" | "zoom-out"
@@ -212,6 +213,9 @@ export interface SubtitleOverlayConfig {
   faceSafePlacement?: boolean;
   /** Per-shot face boxes carried from base preview into burn/export (`startMs..endMs`). */
   shotFaceZones?: Array<{ startMs: number; endMs: number; faceBoxes: FaceBox[] }>;
+  /** Motion cards baked into the base video, with the texts they show (`overlayMotionCards`).
+   *  A caption is not drawn while its words can be read on one of them. Absent = always drawn. */
+  motionCards?: OverlayMotionCard[];
   /** Dual Social Export: also mux a companion `_tiktok-nobgm.mp4` (`-c:v copy`, voice + clip audio + SFX at -14 LUFS, no BGM). */
   dualTikTokExport?: boolean;
   bgmFile?: string;
@@ -245,6 +249,9 @@ export interface ShortVideoConfig {
   /** EP5 #11 project default for every window without its own `transition`. Absent = "dissolve". */
   brollTransition?: BrollTransition;
   keywordPopups: KeywordPopupItem[];
+  /** What the captions of the finished clip will say. The base video has no captions of its
+   *  own; an illustration card leaves its words to them. Absent = the card keeps its text. */
+  captionTrack?: CaptionTrackItem[];
   headlineHook?: HeadlineHookConfig | null;
   voiceFile: string;
   voiceVolume: number;

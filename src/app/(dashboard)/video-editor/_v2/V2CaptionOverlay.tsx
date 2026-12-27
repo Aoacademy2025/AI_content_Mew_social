@@ -1,8 +1,9 @@
 "use client";
 
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import { subtitleMotionStyle } from "@/lib/subtitle-motion";
-import { overlayCaptionTop } from "@/lib/overlay-caption-placement";
+import { overlayCaptionTop, previewCaptions } from "@/lib/overlay-caption-placement";
+import type { OverlayMotionCard } from "@/lib/motion-visible-copy";
 import type { StatCardItem } from "@/lib/stat-cards";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import { renderSubEl } from "../_components/subtitle-renderer";
@@ -20,7 +21,7 @@ import { subtitlePreviewEffectFrame } from "./subtitle-preview-frame";
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook,
+  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -32,7 +33,14 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   suppressUntilMs?: number;
   statCards?: readonly StatCardItem[];
   headlineHook?: HeadlineHookConfig | null;
+  /** What the motion cards of the base video say. */
+  motionCards?: readonly OverlayMotionCard[];
 }) {
+  const PREVIEW_FPS = 30;
+  const shown = useMemo(
+    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos }),
+    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos],
+  );
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
   // usePlaybackMsDisplay ของ v1 แต่ผูกกับ videoRef ตรง ๆ ไม่ใช้ singleton ร่วม)
   const [videoMs, setVideoMs] = useState(0);
@@ -63,46 +71,40 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   const [dragging, setDragging] = useState(false);
   function onPointerDown(e: React.PointerEvent) {
     e.preventDefault();
-    dragRef.current = { startY: e.clientY, startPos: cfg.verticalPos };
+    dragRef.current = { startY: e.clientY, startPos: shown[activeIdx]?.topPercent ?? cfg.verticalPos };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setDragging(true);
   }
   function onPointerMove(e: React.PointerEvent) {
     const d = dragRef.current;
     const frame = rootRef.current?.parentElement;
     if (!d || !frame) return;
+    setDragging(true);
     const dpct = ((e.clientY - d.startY) / frame.clientHeight) * 100;
     onVerticalPos(Math.min(95, Math.max(10, Math.round(d.startPos + dpct))));
   }
   function onPointerUp() { dragRef.current = null; setDragging(false); }
 
-  const activeIdx = videoMs < suppressUntilMs
-    ? -1
-    : captions.findIndex((c) => videoMs >= c.startMs && videoMs < c.endMs);
+  const activeIdx = shown.findIndex((c) => c.dur > 0 && videoMs >= c.startMs && videoMs < c.endMs);
   const cap = activeIdx >= 0 ? captions[activeIdx] : null;
   if (!cap) return <div ref={rootRef} className="hidden" />;
-  const topPercent = overlayCaptionTop(cap.text, cfg.verticalPos, videoMs, statCards, headlineHook);
+  const topPercent = overlayCaptionTop(cap.text, dragging ? cfg.verticalPos : shown[activeIdx].topPercent, videoMs, statCards);
   if (topPercent === null) return <div ref={rootRef} className="hidden" />;
 
-  const PREVIEW_FPS = 30;
-  const visibleStartMs = Math.max(cap.startMs, suppressUntilMs);
-  const capDurMs = Math.max(1, cap.endMs - visibleStartMs);
+  const { startMs: visibleStartMs, endMs: visibleEndMs, popup } = shown[activeIdx];
+  const capDurMs = Math.max(1, visibleEndMs - visibleStartMs);
   const capDurFrames = Math.max(1, Math.round((capDurMs / 1000) * PREVIEW_FPS));
   const elapsedMs = Math.max(0, Math.min(capDurMs, videoMs - visibleStartMs));
   // Keep frame-based text effects frozen at the playhead while paused so the
   // preview stays pixel-consistent with the frame that will be burned.
   const frame = subtitlePreviewEffectFrame({ elapsedMs, fps: PREVIEW_FPS });
 
-  const prev = captions[activeIdx - 1];
-  const next = captions[activeIdx + 1];
-  const toFrame = (ms: number) => Math.round(ms * PREVIEW_FPS / 1000);
   const motion = subtitleMotionStyle({
     textEffect: cfg.effect,
     localFrame: frame,
     captionDurFrames: capDurFrames,
     fps: PREVIEW_FPS,
-    contiguousPrev: Boolean(prev && toFrame(cap.startMs) - toFrame(prev.endMs) <= 2),
-    contiguousNext: Boolean(next && toFrame(next.startMs) - toFrame(cap.endMs) <= 2),
+    contiguousPrev: popup.contiguousPrev,
+    contiguousNext: popup.contiguousNext,
   }, scale);
 
   const ov = overrides[activeIdx] ?? {};
@@ -129,7 +131,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
         style={{ border: "1px dashed rgba(139,92,246,.55)" }} />
       <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 pointer-events-none whitespace-nowrap rounded bg-black/70 px-1.5 py-0.5 opacity-0 group-hover:opacity-100 transition-opacity"
         style={{ fontSize: 9, color: "#a78bfa" }}>
-        ↕ ลากปรับตำแหน่ง · {cfg.verticalPos}%
+        ↕ ลากปรับตำแหน่ง · {topPercent}%
       </div>
       <div style={{ width: "100%", textAlign: "center" }}>
         <div style={{ ...motion, display: "flex", justifyContent: "center", alignItems: "center" }}>

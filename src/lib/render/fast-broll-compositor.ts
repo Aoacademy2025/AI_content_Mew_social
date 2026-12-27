@@ -17,6 +17,7 @@ import {
   type SafeInputDemuxer,
 } from "@/lib/media-probe-args";
 import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
+import { captionsSpeakForCard, captionTrackPopups } from "@/lib/motion-visible-copy";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
@@ -350,6 +351,7 @@ export function computeMotionWindowCacheKey(args: {
   motionTemplate: unknown;
   motionBackdrop?: ShortVideoConfig["bgVideos"][number]["motionBackdrop"];
   thaiWordBreaks?: unknown;
+  captionTrack?: unknown;
 }): string {
   return createHash("sha256")
     .update(
@@ -365,6 +367,7 @@ export function computeMotionWindowCacheKey(args: {
         fallbackTemplateId: args.fallbackTemplateId,
         motionTemplate: args.motionTemplate ?? null,
         thaiWordBreaks: args.thaiWordBreaks ?? null,
+        captionTrack: args.captionTrack,
       }),
     )
     .digest("hex")
@@ -486,6 +489,10 @@ export function planFastBrollMotionHybrid(
     const durationSec = totalWindowFrames / fps;
     const fallbackTemplateId = parseMotionTemplateIdFromUri(item.seg.src) ?? "doodle.hook-character";
     const resolvedWordBreaks = opts.thaiWordBreaks ?? cfg.thaiWordBreaks;
+    // The window is rendered on its own clock. Hand it the answer for its place in the clip.
+    const captionTrack = captionsSpeakForCard(
+      item.seg.motionTemplate, captionTrackPopups(cfg.captionTrack, fps), item.startFrame, item.endFrame, fps,
+    ) ? [{ text: item.seg.motionTemplate!.props!.subtitle!, startMs: 0, endMs: segDurFrames / fps * 1000 }] : undefined;
     const cacheKey = computeMotionWindowCacheKey({
       width,
       height,
@@ -496,6 +503,7 @@ export function planFastBrollMotionHybrid(
       motionTemplate: item.seg.motionTemplate,
       motionBackdrop: item.seg.motionBackdrop,
       thaiWordBreaks: resolvedWordBreaks,
+      captionTrack,
     });
     const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
     const singleWindowShortConfig: ShortVideoConfig = {
@@ -516,6 +524,7 @@ export function planFastBrollMotionHybrid(
       kenBurns: false,
       watermark: false,
       ...(resolvedWordBreaks ? { thaiWordBreaks: resolvedWordBreaks } : {}),
+      ...(captionTrack ? { captionTrack } : {}),
     };
     windows.push({
       bgVideoIndex: item.bgVideoIndex,

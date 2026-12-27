@@ -63,6 +63,7 @@ import {
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
 import { positionOpeningTitle } from "@/lib/title-placement";
+import { motionCardsField } from "@/lib/motion-visible-copy";
 import { overlayFaceZones, type OverlayShot } from "@/lib/overlay-face-zones";
 import { subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import type { SubmitExportInput, SubmitResult, V2JobState } from "./useV2Job";
@@ -84,6 +85,7 @@ import {
   type CutawayBrollSegment,
 } from "@/lib/cutaway-plan";
 import {
+  mergeWindowEdits,
   resolveBrollExportSource,
   type BrollExportSource,
 } from "@/lib/broll-rerender";
@@ -3416,6 +3418,15 @@ export function usePostPhaseEditor(
     onNewProject();
   }
 
+  const { motionCards } = useMemo(() => {
+    const base = previewConfig as { bgVideos?: unknown[] } | null;
+    const merged = windowEdits.size && Array.isArray(base?.bgVideos) ? mergeWindowEdits(
+      base.bgVideos, Array.from(windowEdits, ([index, e]) => ({ ...e, index, start: e.startSec, end: e.endSec })),
+    ) : null;
+    return motionCardsField(merged && !("error" in merged) ? { ...base, bgVideos: merged.bgVideos } : base, {
+      presenter: preview && effectiveLayerVisibility.avatar ? { ...preview, cutawayPersonRanges } : null,
+    });
+  }, [cutawayPersonRanges, effectiveLayerVisibility.avatar, preview, previewConfig, windowEdits]);
   const headlineEndMs = headlineHookEndMs(resolvedHeadlineHook, totalDurationMs);
   // As in the file: subtitles are hidden under the headline only where the two would touch.
   const subtitleSuppressionEndMs = subtitleWaitsForHeadline(cfg.verticalPos, resolvedHeadlineHook) ? headlineEndMs : 0;
@@ -3467,6 +3478,7 @@ export function usePostPhaseEditor(
     totalDurationMs,
     headlineSourceText,
     subtitleSuppressionEndMs,
+    motionCards,
     plannedStatCards: statCardsPlan.activeCards,
     detectedStatCards: statCardsPlan.detectedCards,
     statCardsStatus: statCardsPlan.status,

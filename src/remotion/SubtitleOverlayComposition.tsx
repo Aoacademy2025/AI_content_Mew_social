@@ -1,4 +1,5 @@
 import { positionOpeningTitle } from "../lib/title-placement";
+import { settleCaptions } from "../lib/overlay-caption-placement";
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Img, OffthreadVideo, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
 import { logoOverlayFrame } from "../lib/logo-overlay";
@@ -43,6 +44,7 @@ export function SubtitleOverlayComposition({
   storyOverlays,
   faceSafePlacement = true,
   shotFaceZones,
+  motionCards,
   bgmFile,
   bgmVolume = 0.12,
   audioMix,
@@ -114,7 +116,7 @@ export function SubtitleOverlayComposition({
   const storySfxCues = planStoryOverlaySfxCues(resolvedStoryOverlays, baseDurationInFrames / fps);
   const activeSfxCues = [...baseSfxCues, ...storySfxCues];
   const hookEndMs = headlineHook?.enabled && hookEndFrame > 0 ? (hookEndFrame / fps) * 1000 : 0;
-  const coordinatedSubtitles = coordinateSubtitlePopups({
+  const coordinatedSubtitles = settleCaptions(coordinateSubtitlePopups({
     popups: keywordPopups,
     fps,
     faceSafePlacement: faceSafePlacement !== false,
@@ -122,7 +124,7 @@ export function SubtitleOverlayComposition({
     headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
     hookEndFrame,
     storyOverlays: resolvedStoryOverlays,
-  });
+  }), { fps, headlineHook, hookEndFrame, motionCards });
 
   // HERO-150 fast-burn static master mode: render ONLY the requested resting subtitle card
   // (without logo/hook/stat layers) so Node can synthesize its 2D entrance/exit animation frames.
@@ -272,6 +274,7 @@ export function SubtitleOverlayComposition({
 
       {/* Subtitles — use the same coordinated Sequence + AnimatedSubtitle as ShortVideoComposition */}
       {coordinatedSubtitles.map(({ popup: adjustedPopup, visibleStart, dur }) => {
+        if (dur <= 0) return null;
         const capPreset = adjustedPopup.stylePreset ?? preset;
         return (
           <Sequence key={`sub-${adjustedPopup.start}-${adjustedPopup.end}-${visibleStart}`} from={visibleStart} durationInFrames={dur} layout="none">
@@ -288,7 +291,6 @@ export function SubtitleOverlayComposition({
               highlightKeywords={subtitleHighlightKeywords}
               sequenceStartFrame={visibleStart}
               statCards={plannedStatCards}
-              headlineHook={headlineHook}
             />
           </Sequence>
         );

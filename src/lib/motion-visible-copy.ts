@@ -1,0 +1,336 @@
+import {
+  motionTemplateEntry, normalizeMotionBrandCi, normalizeMotionSceneProps, normalizeMotionTemplateConfig,
+  parseMotionTemplateIdFromUri, type MotionTemplateConfig, type MotionTemplateId,
+} from "./motion-broll-catalog";
+import { shownPieces, type VisibleText } from "./shown-text";
+
+type Layout = {
+  /** Lines below the title that stay in view together. */
+  rows: number;
+  /** More lines than `rows` turn into pages: only the title stays, or nothing at all. */
+  pages?: "title" | "none";
+  sides?: true;
+  badge?: true;
+  /** A longer line than this is drawn too small to stand in for a caption. */
+  chars?: number;
+};
+
+const PAGED: Layout = { rows: 3, pages: "title", sides: true, badge: true };
+/** What the drawn cards are sure to keep on screen. A layout that is not listed drops or
+ * replaces texts, so nothing is promised for it and the captions stay. */
+const LAYOUTS: Partial<Record<MotionTemplateId, Layout>> = {
+  "doodle.hook-character": PAGED,
+  "doodle.step-checklist": PAGED,
+  "doodle.three-cards-progression": PAGED,
+  "doodle.flow-diagram": PAGED,
+  "doodle.before-after-split": { rows: 2, sides: true },
+  "cue.step-checklist": { rows: 3, pages: "title" },
+  "cue.before-after-split": { rows: 2 },
+  "cue.chart-vs-reality": { rows: 2, badge: true },
+  "cue.price-slash-cta": { rows: 2 },
+  "hyperframe.kinetic-stat": { rows: 3, pages: "title", badge: true },
+  "hyperframe.flow-diagram": { rows: 2 },
+  "paper.headline-highlighter": { rows: 3 },
+  "paper.evidence-dossier": { rows: 2, pages: "none" },
+  "paper.quote-stamp": { rows: 2 },
+  "paper.chronicle-timeline": { rows: 3 },
+  "chat.dm-conversation": { rows: 4, pages: "none" },
+  "chat.notification-stack": { rows: 4, pages: "none" },
+  "chat.viral-comment-reply": { rows: 3, chars: 50 },
+  "bento.glass-metrics": PAGED,
+  "bento.feature-matrix": PAGED,
+  "bento.pricing-verdict": { rows: 2, sides: true },
+  "bento.era-versus-card": { rows: 3 },
+};
+/** Templates built around one amount. */
+const NUMBER_CARDS = new Set<MotionTemplateId>(["cue.chart-vs-reality", "hyperframe.kinetic-stat", "bento.glass-metrics"]);
+/** Templates with a picture of their own for a card the customer picked. */
+const PICKED = new Set<MotionTemplateId>([
+  "chat.notification-stack", "chat.dm-conversation", "paper.headline-highlighter", "paper.evidence-dossier",
+  "paper.quote-stamp", "doodle.hook-character", "doodle.before-after-split", "cue.step-checklist",
+]);
+/** Free space for a caption that stays, where the usual place lies on the picture or its text (percent from the top). */
+const CAPTION_TOP: Partial<Record<MotionTemplateId, number>> = {
+  "doodle.before-after-split": 74,
+  "cue.step-checklist": 62,
+};
+/** The heading's place on a study card that starts under the clip's title. */
+const EMPTY_HEADING_TOP = 18;
+/** Share of the card by which an older layout has drawn its title and each next line. */
+const DRAWN_BY = [.1, .25, .38, .52, .52];
+const LAST_HOLD_MS = 1_200;
+const LINE_CHARS = 70;
+/** A text needs this long to come in. */
+const ENTER_MS = 400;
+/** "ราคาเดิม 990 บาท ลดเหลือ 590 บาท" keeps its amounts on the card. */
+const PRICE_CHANGE = /^ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท\s*(?:ลด)?เหลือ\s*\d[\d,.]*\s*บาท$/u;
+
+type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader">;
+
+function readCard(config: Card) {
+  const props = normalizeMotionSceneProps(config, config.templateId);
+  const brand = normalizeMotionBrandCi(config.brandCi, config.themeId);
+  const script = props.copySource === "script";
+  const raw = (config.props as { revealAtMs?: unknown } | undefined)?.revealAtMs;
+  let times = script && Array.isArray(raw) && raw.length && raw.every(ms =>
+    typeof ms === "number" && Number.isFinite(ms) && ms >= 0) ? raw as number[] : null;
+  const inTurn = !!times?.every((ms, i) => !i || ms >= times![i - 1]);
+  // These layouts put a spoken amount or a comparison up as their picture, with every word of it.
+  const { archetypeId, themeId } = motionTemplateEntry(config.templateId);
+  const counted = !["paper-cutout-doc", "social-chat-sim", "doodle-explainer"].includes(themeId) && times ? times.length - (props.title ? 1 : 0) : 0;
+  const amounts = NUMBER_CARDS.has(config.templateId);
+  const figures = amounts ? inTurn && /[0-9๐-๙]/u.test(props.badgeText ?? "") && counted === 1 + (props.items?.length ?? 0)
+    : archetypeId === "before-after-split" && !!props.leftText && !!props.rightText && counted === 2
+      // Only two sides on their own can be said in the other order.
+      && (inTurn || !props.title);
+  if (!inTurn && !figures) times = null;
+  const study = !!brand.study && config.templateId.startsWith("bento.");
+  const picture = !!brand.direction && script && !props.hyperframeCode && !config.catalogSample && !study && !figures;
+  return { props, brand, script, times, figures, amounts, study, picture };
+}
+
+/** Whether the captions on screen carry a card's whole sentence, nearly word for word. */
+export function captionCoversMotion(
+  sentence: string | undefined,
+  captions: readonly { popup: { text: string }; visibleStart: number; dur: number }[],
+  start: number, end: number, fps: number,
+): boolean {
+  if (!sentence?.trim() || !captions.length || end <= start) return false;
+  const near = captions.flatMap(({ popup, visibleStart, dur }) => {
+    const from = Math.max(start, visibleStart);
+    const to = Math.min(end, visibleStart + dur);
+    return to > from ? [{ text: popup.text, from, to }] : [];
+  });
+  const pieces = shownPieces(sentence, near.map(caption => caption.text));
+  if (!pieces) return false;
+  const first = pieces[0].index, last = pieces[pieces.length - 1].index;
+  let until = start;
+  let duration = 0;
+  for (const [i, { from, to }] of near.entries()) {
+    if (i > last) break;
+    // Captions of the shot before may still be up when the card comes in.
+    if (from < until || from - until > Math.ceil(fps * .5)) return false;
+    until = to;
+    if (i < first) continue;
+    if (to - from < fps * .2) return false;
+    duration += to - from;
+  }
+  // Allow a short hold after speech, but don't give a fleeting caption
+  // responsibility for a long card.
+  const least = Math.min((end - start) * .6, Math.max(fps * 1.3, (end - start) * .45));
+  return duration >= least && end - until <= fps * 1.5;
+}
+
+/** Whether a card is drawn as a picture without words, because the captions say them.
+ * Every render of the card and every caption placed over it asks this same question. */
+export function captionsSpeakForCard(
+  config: Card | null | undefined,
+  captions: Parameters<typeof captionCoversMotion>[1],
+  start: number, end: number, fps: number,
+): boolean {
+  if (!config || !captions.length) return false;
+  const { props, brand, picture } = readCard(config);
+  if (!picture || brand.direction === "editorial" && config.templateId === "paper.quote-stamp") return false;
+  const sentence = props.subtitle?.trim();
+  if (!sentence || [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []].some(text => text && !sentence.includes(text))) return false;
+  return !PRICE_CHANGE.test(sentence) && captionCoversMotion(sentence, captions, start, end, fps);
+}
+
+/**
+ * The texts a card keeps on screen, in reading order, with the ms from the card's start at
+ * which each one can be read. Only what every version of the drawing shows is listed: a
+ * text that is shortened, swapped for the next one or left out is not.
+ */
+export function motionVisibleCopy(
+  config: Card,
+  durationMs: number,
+  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean } = {},
+): VisibleText[] {
+  if (options.silent || !(durationMs > 0)) return [];
+  const { props, brand, script, times, figures, amounts, study, picture } = readCard(config);
+  if (props.hyperframeCode || props.codeLines?.length || props.stackLabels?.length) return [];
+  const { title, subtitle, items = [], leftText, rightText, badgeText } = props;
+  const until = (text: string, from: number, to = 1): VisibleText => ({ text, fromMs: Math.round(durationMs * from), toMs: Math.round(durationMs * to) });
+  const picked = !!config.catalogSample || !script && !brand.direction;
+
+  if (options.overFootage && !picture) return [];
+  if (study) {
+    const line = title || props.headerText || subtitle || items[0];
+    const whole = subtitle?.trim();
+    return !line || options.suppressTopHeader || config.suppressTopHeader ? []
+      : [until(whole && whole.startsWith(line) && whole.length <= 80 ? whole : line, 0)];
+  }
+  const stamp = config.templateId === "paper.quote-stamp" && brand.direction === "editorial";
+  if (picture && !stamp) {
+    const sentence = subtitle?.trim();
+    const from = .14, to = options.overFootage ? .91 : 1;
+    if (!sentence || [title, badgeText, leftText, rightText, ...items].some(text => text && !sentence.includes(text))) {
+      return title && !leftText ? [until(title, from, to)] : [];
+    }
+    // Three short instructions can take turns on the card.
+    if (sentence.split(/\s+/u).length === 3) return [];
+    if (/\d/u.test(sentence) || !items.length) return [until(sentence, from, to)];
+    return title ? [until(title, from, to)] : [];
+  }
+
+  const layout = LAYOUTS[config.templateId];
+  const ownPicture = picked && PICKED.has(config.templateId) || stamp;
+  if (!layout && !figures) return [];
+  // Under a title on screen the older layouts drop their own heading, and a chat turns into pages.
+  const headed = options.suppressTopHeader || config.suppressTopHeader;
+  if (headed && !figures && (!ownPicture || config.templateId.startsWith("chat.") && items.length > 2)) return [];
+  const sides = leftText && rightText && (figures || ownPicture || layout?.sides) ? [leftText, rightText] : [];
+  const badge = badgeText && (figures || layout?.badge) ? [badgeText] : [];
+  const readable = (text: string) => ownPicture || figures || text.length <= (layout?.chars ?? LINE_CHARS);
+  if (ownPicture && config.templateId === "doodle.hook-character") {
+    // The line is brought in breath by breath, and a long one turns the page.
+    if (!title || items.length || sides.length || !times && (title.length > 36 || /[?？]\s*\S/u.test(title))) return [];
+    const start = times?.[0] ?? 0, speech = durationMs - start - ENTER_MS;
+    const breaths = [...title.matchAll(/\S+/gu)];
+    const at = breaths.map(({ index }) => Math.max(ENTER_MS, start + speech * index / title.length));
+    const together = title.length <= 36 && breaths.length <= 3;
+    return breaths.map(([text], i) => ({ text, fromMs: Math.round(at[i]), toMs: Math.round(together ? durationMs : at[i + 1] ?? durationMs) }));
+  }
+  let texts: (string | undefined)[];
+  if (times) {
+    // The planner counts [title?, left, right], [title?, badge, ...items] or [title?, ...items].
+    const orders = [[title, ...sides], [title, badgeText, ...items], [title, ...items]]
+      .map(order => order.filter((text): text is string => !!text));
+    const order = orders.find((order, i) => order.length === times.length && (i || sides.length));
+    if (!order) return [];
+    const latest = Math.max(durationMs * .45, durationMs - LAST_HOLD_MS);
+    // Without an amount these cards bring their lines in at a pace of their own.
+    const rows = ownPicture || figures ? 9 : amounts ? 0 : layout?.rows ?? 0;
+    if (!ownPicture && !figures && (items.length > rows && layout?.pages || badgeText && !badge.length || leftText && !sides.length)) return [];
+    return order.slice(0, rows + (title ? 1 : 0) + badge.length)
+      .map((text, i) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, Math.min(latest, times[i]))), toMs: Math.round(durationMs) }))
+      .filter(({ text }) => readable(text)).sort((a, b) => a.fromMs - b.fromMs);
+  }
+  if (ownPicture) {
+    if (layout?.pages === "none" && items.length > 4) return [];
+    texts = [title, ...(sides.length ? sides : items)];
+  } else {
+    const paged = items.length > layout!.rows && layout!.pages;
+    if (paged === "none") return [];
+    const both = sides.length > 0 && !sides.every(side => items.includes(side));
+    const lines = paged || both && items.length ? [] : items.slice(0, layout!.rows);
+    texts = [title, ...badge, ...(items.length ? lines : sides)];
+  }
+  const shown = texts.filter((text): text is string => !!text);
+  return shown.flatMap((text, i) => !readable(text) ? [] : until(text, Math.max(
+    // The quote is written out word by word.
+    ownPicture ? (config.templateId === "paper.quote-stamp" ? .22 : .06) : DRAWN_BY[Math.min(i, DRAWN_BY.length - 1)],
+    // Newer drawings bring the lines in at an even pace.
+    shown.length > 1 ? .62 * i / (shown.length - 1) : 0,
+  )));
+}
+
+/** One card of the base video, as the captions drawn over it need to know it. */
+export type OverlayMotionCard = {
+  startMs: number;
+  endMs: number;
+  /** In ms of the clip. */
+  texts: VisibleText[];
+  /** Where a caption stays clear of this card, when the usual place does not. */
+  captionTop?: number;
+};
+
+export type CaptionTrackItem = { text: string; startMs: number; endMs: number };
+type Shot = {
+  src?: string; start?: number; end?: number; brollEnabled?: boolean; motionTemplate?: MotionTemplateConfig | null;
+  timelineAligned?: boolean; provider?: string;
+};
+type Presenter = {
+  avatarModel?: string | null; avatarMode?: string | null; avatarIntroSecs?: number | null; avatarTailSecs?: number | null;
+  cutawayPersonRanges?: readonly { start: number; end: number }[] | null;
+};
+
+/** The captions a base video was made with, in the shape the compositions use. */
+export function captionTrackPopups(track: unknown, fps: number) {
+  if (!Array.isArray(track)) return [];
+  return track.flatMap((item: Partial<CaptionTrackItem> | null) => {
+    if (typeof item?.text !== "string" || !Number.isFinite(item.startMs) || !Number.isFinite(item.endMs)) return [];
+    const visibleStart = Math.round(item.startMs! * fps / 1000);
+    const dur = Math.round(item.endMs! * fps / 1000) - visibleStart;
+    return dur > 0 ? [{ popup: { text: item.text }, visibleStart, dur }] : [];
+  });
+}
+
+/** `captionTrack` for a base video that has motion cards, so a card can leave the words to the captions. */
+export function captionTrackField(shots: unknown, captions: readonly CaptionTrackItem[]): { captionTrack?: CaptionTrackItem[] } {
+  if (!Array.isArray(shots) || !captions.length || !(shots as Shot[]).some(hasCard)) return {};
+  return { captionTrack: captions.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })) };
+}
+
+const hasCard = (shot: Shot | null | undefined) => !!shot && (!!shot.motionTemplate || !!shot.src?.startsWith("motion:"));
+
+/** `motionCards` for the captions that are drawn over this base video. */
+export function motionCardsField(...args: Parameters<typeof overlayMotionCards>): { motionCards?: OverlayMotionCard[] } {
+  const motionCards = overlayMotionCards(...args);
+  return motionCards.length ? { motionCards } : {};
+}
+
+function shotCard(shot: Shot): MotionTemplateConfig | null {
+  const id = parseMotionTemplateIdFromUri(shot.src);
+  return shot.motionTemplate || id ? normalizeMotionTemplateConfig(shot.motionTemplate, id ?? undefined) : null;
+}
+
+/** The motion cards a base video shows full screen, and what can be read on them. */
+export function overlayMotionCards(
+  base: unknown,
+  { presenter, captions, titleEndMs = 0, fps = 30 }: {
+    presenter?: Presenter | null;
+    /** The captions the cards were drawn with. Default: the base video's `captionTrack`. */
+    captions?: ReturnType<typeof captionTrackPopups>;
+    titleEndMs?: number;
+    fps?: number;
+  } = {},
+): OverlayMotionCard[] {
+  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown; durationInFrames?: number };
+  const shots = Array.isArray(config.bgVideos) ? config.bgVideos as Shot[] : [];
+  if (!shots.some(hasCard)) return [];
+  const track = captions ?? captionTrackPopups(config.captionTrack, fps);
+  const totalMs = Number(config.durationInFrames) > 0 ? Number(config.durationInFrames) / fps * 1000
+    : Math.max(...shots.map(shot => (shot?.end ?? 0) * 1000));
+  const hidden = presenterSpans(presenter ?? null, totalMs);
+  return shots.flatMap((shot, i) => {
+    if (!shot || shot.brollEnabled === false) return [];
+    const startMs = (shot.start ?? 0) * 1000, endMs = (shot.end ?? 0) * 1000;
+    if (!(endMs > startMs)) return [];
+    const covered = hidden.filter(span => Math.min(span.endMs, endMs) - Math.max(span.startMs, startMs) > 300);
+    // The presenter may stand in front of the start or the end of a card.
+    const openMs = Math.max(startMs, ...covered.filter(span => span.startMs <= startMs + 300).map(span => span.endMs));
+    const closeMs = Math.min(endMs, ...covered.filter(span => span.startMs > startMs + 300).map(span => span.startMs));
+    if (!(closeMs > openMs)) return [];
+    const card = shotCard(shot);
+    if (!card) return [];
+    const silent = captionsSpeakForCard(card, track, Math.round(startMs * fps / 1000), Math.round(endMs * fps / 1000), fps);
+    const before = shots[i - 1], after = shots[i + 1];
+    const { study, picture } = readCard(card);
+    const picked = !!card.catalogSample || !card.brandCi?.direction;
+    const captionTop = study ? (startMs < titleEndMs || card.suppressTopHeader ? EMPTY_HEADING_TOP : undefined)
+      : picked && !picture ? CAPTION_TOP[card.templateId] : undefined;
+    const texts = motionVisibleCopy(card, endMs - startMs, {
+      silent,
+      suppressTopHeader: startMs < titleEndMs,
+      // Between two halves of one uploaded shot the card may be drawn over the footage.
+      overFootage: card.brandCi?.followFootage === true && !!before?.timelineAligned && before.src === after?.src,
+    }).map(text => ({
+      ...text,
+      fromMs: Math.round(Math.max(openMs, startMs + text.fromMs)),
+      toMs: Math.round(Math.min(closeMs, startMs + text.toMs)),
+    })).filter(text => text.toMs > text.fromMs);
+    return [{ startMs: Math.round(openMs), endMs: Math.round(closeMs), texts, ...(captionTop ? { captionTop } : {}) }];
+  });
+}
+
+/** Where a presenter covers the picture. An unknown mode counts as the whole clip. */
+function presenterSpans(presenter: Presenter | null, totalMs: number) {
+  const mode = presenter?.avatarModel === "upload-cutaway" && !presenter.cutawayPersonRanges ? "unknown" : presenter?.avatarMode;
+  const spans = (presenter?.cutawayPersonRanges ?? []).map(range => ({ startMs: range.start * 1000, endMs: range.end * 1000 }));
+  if (!mode || mode === "none") return spans;
+  if (!mode.startsWith("bookend")) return [{ startMs: 0, endMs: Infinity }];
+  spans.push({ startMs: 0, endMs: (Number(presenter?.avatarIntroSecs) || 5) * 1000 });
+  if (mode === "bookend-both") spans.push({ startMs: totalMs - (Number(presenter?.avatarTailSecs) || 5) * 1000, endMs: Infinity });
+  return spans;
+}
