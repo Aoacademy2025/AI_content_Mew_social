@@ -9,6 +9,7 @@ import { build } from "esbuild";
 import type { BrandProfile, LibraryResponse } from "../src/app/(dashboard)/brands/_components/types";
 import { brandColour, brandInUse, brandLetter, brandLogo, brandPayload, brandSubtitle, brandVoice, firstBrandRequest, isAutomaticBrand, onColour } from "../src/components/style-community/paper/brand-view";
 import { createBlankBrandProfileSeed } from "../src/lib/brand-profile-seed";
+import { examples, examplesFor, featuredStylePreview, galleryFor, styleTypeSample } from "../src/lib/style-showcase";
 
 // The tabs bring their stylesheet; node has no use for it.
 createRequire(import.meta.url).extensions[".css"] = () => {};
@@ -83,6 +84,31 @@ await check("the paper tabs: each page once, the closed ones only for the team",
   const everyone = paperTabs(false, false).map((tab) => tab.id);
   assert.ok(everyone.includes("styles") && everyone.includes("brands") && !everyone.includes("templates"), everyone.join());
   assert.deepEqual(paperTabs(true, true).map((tab) => tab.href), ["/styles", "/templates", "/my-templates", "/brands"]);
+});
+
+await check("style studies replace only the preview of a listed release and stay out of the classic gallery", () => {
+  const original = { version: "v1.0.0", previewVideoUrl: "/original.mp4", previewPosterUrl: "/original.jpg" };
+  const studies = ["clip-thai-ghost", "clip-avatar-expert-bento", "motion-chat-customer-social-proof", "insert-stat-card-pop"];
+  for (const slug of studies) {
+    const item = Object.freeze({ ...original, slug, recipe: { kind: "unchanged" }, access: { canApply: false } });
+    const preview = featuredStylePreview(item);
+    assert.equal(preview.exampleId, "study");
+    assert.deepEqual(preview.media, { ...item, previewVideoUrl: `/style-studies/${slug}.mp4`, previewPosterUrl: `/style-studies/${slug}.jpg` });
+    assert.deepEqual(examplesFor(slug), []);
+    const later = { ...item, version: "v1.0.1" };
+    assert.equal(featuredStylePreview(later).media, later);
+    assert.equal(styleTypeSample(later), null);
+  }
+  assert.deepEqual(galleryFor(studies.map((slug) => ({ ...original, slug }))), []);
+  for (const slug of ["clip-unknown", "constructor", "__proto__", "../clip-thai-ghost", "clip-thai-ghost/extra"]) {
+    const item = { ...original, slug };
+    assert.equal(featuredStylePreview(item).media, item);
+  }
+  assert.equal(examples.length, 17);
+  assert.equal(featuredStylePreview({ ...original, slug: "clip-news-fast" }).exampleId, "new-route");
+  const ghost = { ...original, slug: "clip-thai-ghost", previewVideoUrl: null };
+  assert.equal(featuredStylePreview(ghost).exampleId, "study");
+  assert.equal(styleTypeSample(ghost)?.previewVideoUrl, "/style-type/thai-ghost.mp4");
 });
 
 /** Everything that is loaded together with a file; what stands behind import() is left out. */

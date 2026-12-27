@@ -27,16 +27,20 @@ function clock(at: number): string {
 export default function StylePage({ item, constituents, viewer, autoApply = false, initialExample }: Props) {
   const one = useStyleDetail({ item, viewer, autoApply, initialExample, look: "poster" });
   const { examples, applying } = one;
+  const featured = featuredStylePreview(item);
   const typeSample = styleTypeSample(item);
-  const choices = [
-    ...examples,
-    ...(typeSample ? [{ id: "typography", title: "พาดหัวและซับ" }] : []),
-    ...(item.previewVideoUrl || item.previewPosterUrl ? [{ id: "original", title: item.previewVideoUrl ? "ต้นฉบับ" : "ภาพต้นฉบับ" }] : []),
+  const previews = [
+    ...(featured.exampleId === "study" ? [{ id: "study", title: "ตัวอย่างสไตล์", media: featured.media }] : []),
+    ...(typeSample ? [{ id: "typography", title: "พาดหัวและซับ", label: "ตัวอย่างพาดหัวและซับ ไม่มีเสียง", media: typeSample }] : []),
+    ...(item.previewVideoUrl || item.previewPosterUrl ? [{
+      id: "original", title: item.previewVideoUrl ? "ต้นฉบับ" : "ภาพต้นฉบับ", label: "ตัวอย่างต้นฉบับ", media: item,
+    }] : []),
   ];
-  const selected = choices.find((clip) => clip.id === one.selected)?.id ?? featuredStylePreview(item).exampleId;
+  const choices = [...examples, ...previews];
+  const selected = choices.find((clip) => clip.id === one.selected)?.id ?? featured.exampleId;
   const example = examples.find((clip) => clip.id === selected);
+  const preview = previews.find((clip) => clip.id === selected);
   const silent = selected === "typography";
-  const original = silent && typeSample ? typeSample : item;
   const [opener, setOpener] = useState<HTMLElement | null>(null);
   const script = item.starterScriptBlueprint;
   const [from, to] = item.fitTags.recommendedDurationSec;
@@ -65,18 +69,18 @@ export default function StylePage({ item, constituents, viewer, autoApply = fals
 
         <div className="st-clip">
           <LibraryStage><div className="st-print st-big">
-            {example || original.previewVideoUrl ? (
+            {example || preview?.media.previewVideoUrl ? (
               <ExampleVideo
                 key={`${item.slug}:${selected}`}
                 example={example}
                 slug={item.slug}
                 surface="detail"
-                original={original.previewVideoUrl ? { video: original.previewVideoUrl, poster: original.previewPosterUrl } : undefined}
-                silent={silent}
+                preview={preview}
               />
             ) : <Poster item={item} />}
           </div></LibraryStage>
           {silent && <p className="st-soft">ตัวอย่างพาดหัวและซับ · ไม่มีเสียง</p>}
+          {selected === "study" && <p className="st-soft">ตัวอย่างนี้ผ่านการตัดต่อเพิ่มเติม</p>}
           {choices.length > 1 && (
             <div className="st-grp" role="group" aria-label="เลือกตัวอย่างของสไตล์นี้">
               {choices.map((clip) => (

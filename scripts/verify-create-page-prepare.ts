@@ -193,6 +193,13 @@ async function main() {
     const featured = page.tiles.find((tile) => tile.id === news);
     assert.equal(featured?.media.bigClip, "/style-examples/new-route.mp4");
     assert.equal(featured?.media.bigPicture, "/style-examples/new-route.jpg");
+    const study = "catalog:clip-thai-ghost";
+    const studyPage = (await getPage(user, undefined, study)).body;
+    assert.equal(studyPage.selectedId, study);
+    assert.deepEqual(studyPage.tiles.find((tile) => tile.id === study)?.media, {
+      smallClip: null, bigClip: "/style-studies/clip-thai-ghost.mp4",
+      smallPicture: "/style-studies/clip-thai-ghost.jpg", bigPicture: "/style-studies/clip-thai-ghost.jpg",
+    });
     assert.equal((await projectsOf(user)).length, 0);
     const result = await press(user, id, "ประวัติศาสตร์ไทยในหนึ่งนาที");
     assert.equal(result.tile.kind, "catalog");

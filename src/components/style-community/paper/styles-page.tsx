@@ -61,7 +61,7 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
   useEffect(() => { if (asked && moves) start.current(true); }, [moves, asked]);
   useLibraryPreview(videoRef, previewFailed ? null : media.previewVideoUrl);
   const locked = isLocked(item);
-  const examples = examplesFor(item.slug, item.version).length + Number(Boolean(styleTypeSample(item)));
+  const examples = examplesFor(item.slug, item.version).length + Number(exampleId === "study") + Number(Boolean(styleTypeSample(item)));
   const watch = media.previewVideoUrl && !previewFailed;
   return (
     <div className="st-pick">
@@ -99,6 +99,7 @@ function Chosen({ item, guest, asked, saved, busy, onSave, onUse }: {
         )}
         <button type="button" onClick={() => viewer.current?.close()}>ปิด</button>
         {silent && <span>พาดหัวและซับ · ไม่มีเสียง</span>}
+        {exampleId === "study" && <span>ตัวอย่างนี้ผ่านการตัดต่อเพิ่มเติม</span>}
       </dialog>
       <div className="st-tx">
         <h3>{item.thaiTitle}</h3>

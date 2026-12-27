@@ -645,12 +645,64 @@ check("curated preview follows the versioned style from the wall to the detail p
   await c.close();
 });
 
-check("a still-only clip style previews its typography without hiding cost or implying sound", async () => {
+check("a style study stays consistent on the wall, enlarged and in detail, with both alternatives available", async () => {
   const ghost = clips.find((row) => row.slug === "clip-thai-ghost")!;
-  const a = await open({ width: 390, height: 844, still: true });
+  const study = "/style-studies/clip-thai-ghost";
+  const a = await open({ still: true });
   const tile = '.st-smp[data-style-slug="clip-thai-ghost"]';
   await a.page.click(tile);
-  await a.page.waitForSelector('.st-big img[src="/style-type/thai-ghost.jpg"]');
+  await a.page.waitForSelector(`.st-big img[src="${study}.jpg"]`);
+  assert.equal(await a.page.$eval(tile + " img", (node) => node.getAttribute("src")), study + ".jpg");
+  await a.page.click(".st-enlarge");
+  await a.page.waitForSelector(`dialog[open] video[src="${study}.mp4"][poster="${study}.jpg"]`);
+  assert.match(await a.page.$eval("dialog[open]", (node) => node.textContent ?? ""), /ตัดต่อเพิ่มเติม/);
+  await becomes(() => events(a.page, "style_preview_played"), [{ slug: ghost.slug, example: "study", surface: "library" }]);
+  await a.close();
+
+  // The public release has a film, while the seed only has a poster.
+  const published = { ...ghost, previewVideoUrl: "/showcase/showcase-3.mp4" };
+  const b = await open({ what: one(published) });
+  const source = () => b.page.$eval("video.st-watch", (node) => node.getAttribute("src"));
+  assert.equal(await source(), study + ".mp4");
+  assert.match(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ตัดต่อเพิ่มเติม/);
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /Gemini|ไม่มีเสียง/);
+  await b.page.$eval("video.st-watch", (video) => (video as HTMLVideoElement).play());
+  await becomes(() => events(b.page, "style_preview_played"), [{ slug: ghost.slug, example: "study", surface: "detail" }]);
+  await press(b.page, "พาดหัวและซับ");
+  assert.equal(await source(), "/style-type/thai-ghost.mp4");
+  await press(b.page, "ต้นฉบับ");
+  assert.equal(await source(), published.previewVideoUrl);
+  assert.doesNotMatch(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ตัดต่อเพิ่มเติม/);
+  await press(b.page, "ตัวอย่างสไตล์");
+  assert.equal(await source(), study + ".mp4");
+  await b.close();
+
+  const c = await open({ what: one({ ...published, version: "v2.0.0" }, "PRO", { initialExample: "study" }) });
+  assert.equal(await c.page.$eval("video.st-watch", (node) => node.getAttribute("src")), published.previewVideoUrl);
+  assert.equal(await c.page.$(".st-grp"), null);
+  await c.close();
+
+  const classic = await open({ what: one(published), look: "classic" });
+  await classic.page.waitForSelector(`video[src="${published.previewVideoUrl}"]`);
+  assert.equal(await classic.page.$('[src^="/style-studies/"]'), null);
+  await classic.close();
+});
+
+check("an insert study keeps the original poster available", async () => {
+  const stat = rows.find((row) => row.slug === "insert-stat-card-pop")!;
+  const { page, close } = await open({ what: one(stat) });
+  await page.waitForSelector('video.st-watch[src="/style-studies/insert-stat-card-pop.mp4"]');
+  await press(page, "ภาพต้นฉบับ");
+  assert.equal(await page.$eval(".st-big img", (node) => node.getAttribute("src")), stat.previewPosterUrl);
+  await close();
+});
+
+check("a still-only clip style previews its typography without hiding cost or implying sound", async () => {
+  const documentary = clips.find((row) => row.slug === "clip-ai-tech-doc")!;
+  const a = await open({ width: 390, height: 844, still: true });
+  const tile = '.st-smp[data-style-slug="clip-ai-tech-doc"]';
+  await a.page.click(tile);
+  await a.page.waitForSelector('.st-big img[src="/style-type/ai-tech-doc.jpg"]');
   assert.match(await a.page.$eval(".st-pick .st-tx", (node) => node.textContent ?? ""), /ใช้เครดิตภาพ AI/);
   assert.equal(await a.page.$eval(".st-pick video", (node) => node.hasAttribute("src")), false);
   await a.page.click(".st-enlarge");
@@ -666,8 +718,8 @@ check("a still-only clip style previews its typography without hiding cost or im
   await a.page.click(".st-viewer button");
   await a.page.waitForSelector(".st-viewer video", { hidden: true });
   await a.close();
-  const b = await open({ what: one(ghost) });
-  await b.page.waitForSelector('video.st-watch[src="/style-type/thai-ghost.mp4"]');
+  const b = await open({ what: one(documentary) });
+  await b.page.waitForSelector('video.st-watch[src="/style-type/ai-tech-doc.mp4"]');
   assert.match(await b.page.$eval(".st-clip", (node) => node.textContent ?? ""), /ไม่มีเสียง/);
   await b.close();
 });

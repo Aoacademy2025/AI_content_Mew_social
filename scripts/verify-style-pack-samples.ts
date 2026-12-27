@@ -31,7 +31,8 @@ async function main() {
     const film = readFileSync(`public${typeSample.previewVideoUrl}`);
     assert.equal(film.toString("ascii", 4, 8), "ftyp");
     assert.ok(film.length <= 512 * 1024);
-    if (preview.silent) {
+    if (preview.exampleId === "typography") {
+      assert.equal(preview.silent, true);
       assert.equal(style.previewVideoUrl, null);
       assert.equal(preview.media.previewVideoUrl, typeSample.previewVideoUrl);
       const updated = { ...style, previewVideoUrl: "/publisher.mp4" };

@@ -1926,9 +1926,10 @@ check("catalog style: selected on arrival, still selected after a reload, one pr
 });
 
 check("catalog style: the script excerpt disappears during real playback", async () => {
+  const study = "/style-studies/clip-3d-diorama-world-history";
   const tile: CreateTileData = {
     ...example("ayutthaya"), id: "catalog:clip-3d-diorama-world-history", kind: "catalog", short: "ประวัติศาสตร์ไทย",
-    media: { bigClip: "/create/ayutthaya/big.mp4", smallClip: null, smallPicture: "/home/clips/ayutthaya-rest.webp", bigPicture: "/home/clips/ayutthaya-rest.webp" },
+    media: { bigClip: study + ".mp4", smallClip: null, smallPicture: study + ".jpg", bigPicture: study + ".jpg" },
   };
   const data = { ...paid, tiles: [tile, ...paid.tiles], selectedId: tile.id };
   const { page, close } = await open({ data, query: `?style=${encodeURIComponent(tile.id)}` });
@@ -1937,6 +1938,7 @@ check("catalog style: the script excerpt disappears during real playback", async
     const video = document.querySelector<HTMLVideoElement>(".cr-sheet[data-place='0'] video");
     return video && !video.paused && video.currentTime > .1 && !document.querySelector(".cr-hook");
   });
+  assert.equal(await page.$eval(".cr-sheet[data-place='0'] video", (video) => new URL((video as HTMLVideoElement).currentSrc).pathname), tile.media.bigClip);
   await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await page.waitForFunction(() => !document.querySelector(".cr-sheet video") && !!document.querySelector(".cr-hook"));
   await close();

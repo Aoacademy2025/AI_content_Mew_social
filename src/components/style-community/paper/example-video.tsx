@@ -3,14 +3,18 @@
 import { useExampleVideo } from "../use-example-video";
 
 /** Give each film its own key so a play is counted once per example. */
-export function ExampleVideo({ slug, example, original, surface, silent = false }: {
+export function ExampleVideo({ slug, example, preview, surface }: {
   slug: string;
-  silent?: boolean;
   example?: { id: string; title: string };
-  original?: { video: string; poster?: string | null };
+  preview?: {
+    id: string;
+    title: string;
+    label?: string;
+    media: { previewVideoUrl: string | null; previewPosterUrl: string | null };
+  };
   surface: "detail" | "showcase";
 }) {
-  const { failed, retry, videoEvents } = useExampleVideo(slug, silent ? "typography" : example?.id, surface);
+  const { failed, retry, videoEvents } = useExampleVideo(slug, example?.id ?? preview?.id, surface);
   if (failed) {
     return (
       <span className="st-broken" role="alert">
@@ -22,9 +26,9 @@ export function ExampleVideo({ slug, example, original, surface, silent = false 
   return (
     <video
       className="st-watch"
-      aria-label={silent ? "ตัวอย่างพาดหัวและซับ ไม่มีเสียง" : example?.title ?? "ตัวอย่างต้นฉบับ"}
-      src={example ? `/style-examples/${example.id}.mp4` : original?.video}
-      poster={example ? `/style-examples/${example.id}.jpg` : (original?.poster ?? undefined)}
+      aria-label={example?.title ?? preview?.label ?? preview?.title}
+      src={example ? `/style-examples/${example.id}.mp4` : (preview?.media.previewVideoUrl ?? undefined)}
+      poster={example ? `/style-examples/${example.id}.jpg` : (preview?.media.previewPosterUrl ?? undefined)}
       {...videoEvents}
       controls
       playsInline

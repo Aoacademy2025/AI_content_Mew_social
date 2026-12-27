@@ -113,6 +113,33 @@ export function examplesFor(slug: string, version = catalogVersion) {
   return version === catalogVersion ? examples.filter((example) => example.slug === slug) : [];
 }
 
+// Local studies for this catalog release only. Keep them out of the narrated
+// showcase and the classic UI, which both use examplesFor / galleryFor.
+const studySlugs = new Set([
+  "clip-thai-ghost",
+  "clip-pixza-bio-shop-promo",
+  "clip-creator-cutaway-painpoint",
+  "clip-walking-neighborhood-tour",
+  "clip-split-screen-news-take",
+  "clip-technician-3-tips-authority",
+  "clip-heritage-streetfood-story",
+  "clip-avatar-expert-bento",
+  "motion-doodle-hook-character",
+  "motion-doodle-before-after-split",
+  "motion-cue-step-checklist",
+  "motion-paper-headline-highlighter",
+  "motion-paper-evidence-dossier",
+  "motion-chat-notification-stack",
+  "insert-stat-card-pop",
+  "insert-headline-viral-hook",
+  "clip-3d-diorama-world-history",
+  "clip-2d-chronicle-legend",
+  "clip-2d-biography-turning-point",
+  "clip-tiktok-affiliate-unboxing",
+  "clip-podcast-dual-cutaway",
+  "motion-chat-customer-social-proof",
+]);
+
 // Silent type samples show the applicable title and subtitle treatment.
 const typeStudies = new Set([
   "clip-thai-history", "clip-finance-clear", "clip-news-fast", "clip-health-simple",
@@ -136,14 +163,14 @@ export function featuredStylePreview<T extends {
   const original = { media: item, exampleId: "original", silent: false };
   if (item.version !== catalogVersion) return original;
   const example = examplesFor(item.slug, item.version)[0];
-  if (!example) {
+  if (!example && !studySlugs.has(item.slug)) {
     const sample = !item.previewVideoUrl && styleTypeSample(item);
     return sample ? { media: { ...item, ...sample }, exampleId: "typography", silent: true } : original;
   }
-  const path = `/style-examples/${example.id}`;
+  const path = example ? `/style-examples/${example.id}` : `/style-studies/${item.slug}`;
   return {
     media: { ...item, previewVideoUrl: `${path}.mp4`, previewPosterUrl: `${path}.jpg` },
-    exampleId: example.id,
+    exampleId: example?.id ?? "study",
     silent: false,
   };
 }
