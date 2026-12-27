@@ -26,6 +26,7 @@ import { setDynamicCompounds } from "../src/lib/thai-compounds";
 import { HeadlineHookView, headlineHookMotionAt } from "../src/remotion/HeadlineHookView";
 import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { positionOpeningTitle } from "../src/lib/title-placement";
+import { titleLineEm } from "../src/lib/title-width";
 import {
   hasExtremeUnbreakableToken,
   protectSubtitleWordBreaks,
@@ -141,6 +142,35 @@ function makeHook(
   assert.deepEqual(rows(paper).map((row) => row.color), ["#1C1917", ...rows(paper).slice(1).map(() => "#7A3E00")]);
   assert.ok(!/text-stroke/u.test(paper), "dark ink on paper needs no outline");
   assert.ok(!from({ leadText: undefined }).includes("data-title-tiers"), "a title without the new field keeps its old layout");
+}
+
+// ── 0b. A badge leads: a short line under it is narrower and smaller, a long one fills the width ──
+{
+  const drawn = (opts: Partial<HeadlineHookConfig> & { headline: string }) => {
+    const hook = makeHook(opts.headline, { preset: "viral", durationMs: 3_000, ...opts });
+    const markup = renderToStaticMarkup(React.createElement(HeadlineHookView, { hook }));
+    const [pill, line] = extractParagraphs(markup).map(({ style, rawText }) => {
+      const px = Number(/font-size:([\d.]+)px/u.exec(style)?.[1]);
+      return { px, wide: px * titleLineEm(stripInvisibleControls(rawText), "Kanit") };
+    });
+    const [top, sides] = (/data-viral-pill="true" style="[^"]*?padding:([\d.]+)(?:px)? ([\d.]+)px/u.exec(markup) ?? []).slice(1).map(Number);
+    return { line, top, badge: pill.wide + 2 * (sides + 8) };
+  };
+  for (const [leadText, key] of [
+    ["เห็นแล้ว", "ลืมตอบไหม"], ["รอทั้งคืน", "คุยกับใครอยู่?"], ["เปิดร้าน", "กาแฟวันแรก"], ["เลิกกันแล้ว", "ยังตามอยู่"],
+    ["อย่าเพิ่งซื้อ", "iPhone 17"], ["กินข้าวเย็นดึก", "อ้วนจริงไหม"],
+  ]) {
+    const { line, badge } = drawn({ headline: `${leadText} ${key}`, leadText });
+    // Widths are those of the bold weight; the line is set lighter, about a tenth narrower.
+    assert.ok(line.wide * 0.9 <= badge * 0.81, `${key}: narrower than its badge`);
+    assert.ok(line.px >= 84 && line.px <= 122, `${key}: readable, and never as large as a short badge`);
+  }
+  const long = drawn({ headline: "รู้ไหม ทำไมแมวชอบนอนกล่อง", leadText: "รู้ไหม" });
+  assert.ok(Math.abs(long.line.wide - 864) < 1, "a long line still fills the width");
+  const typed = drawn({ headline: "ลดค่าไฟ", subheadline: "ทำตามสามข้อนี้ทุกวัน", subheadlineFontSize: 88 });
+  assert.equal(typed.line.px, 88, "a size the customer chose stays");
+  assert.equal(drawn({ headline: "เห็นแล้ว ลืมตอบไหม", leadText: "เห็นแล้ว" }).top, 0);
+  assert.ok(drawn({ headline: "รอทั้งคืน คุยกับใครอยู่?", leadText: "รอทั้งคืน" }).top > 10, "room for a tone mark over a vowel");
 }
 
 // ── 1. Source contract: shared helpers, no raw overflowWrap: "anywhere", preview ≡ burn ──

@@ -21,3 +21,21 @@ export function titleLineEm(text: string, font: HeadlineHookFontFamily): number 
   }
   return em * FONT_WIDTH[font];
 }
+
+/** The second line is set in a lighter weight than the bold one the widths above are for. */
+const LIGHT_WEIGHT = 0.9;
+/** Under a badge a short line stays this much narrower: at the same width the two compete. */
+const UNDER_PILL_SHARE = 0.8;
+/** Smaller than this is hard to read on a phone. */
+const UNDER_PILL_MIN_PX = 84;
+
+/**
+ * The size of the line under a badge. `fitPx` is the largest that fits the frame. A line too long
+ * to stay inside the badge at a readable size keeps it.
+ */
+export function underPillPx(
+  line: string, font: HeadlineHookFontFamily, pillWidthPx: number, fitPx: number,
+): number {
+  const px = pillWidthPx * UNDER_PILL_SHARE / (titleLineEm(line, font) * LIGHT_WEIGHT);
+  return px >= UNDER_PILL_MIN_PX ? Math.min(fitPx, px) : fitPx;
+}
