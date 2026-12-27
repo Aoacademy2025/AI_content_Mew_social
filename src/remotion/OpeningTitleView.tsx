@@ -10,7 +10,7 @@ import { titleLineEm } from "../lib/title-width";
 const LINE_WIDTH_PX = 864;
 const DARK = "5, 8, 15";
 /** A tone mark over a vowel reaches up to the line above. */
-const STACKED_MARKS = /[\u0E31\u0E34-\u0E37\u0E47\u0E4D][\u0E48-\u0E4C]|[\u0E48-\u0E4B]\u0E33/u;
+export const STACKED_MARKS = /[\u0E31\u0E34-\u0E37\u0E47\u0E4D][\u0E48-\u0E4C]|[\u0E48-\u0E4B]\u0E33/u;
 const PAPER_LEAD = "#1C1917";
 
 export type TitleLines = { lead: string; key: string[]; leadPx: number; keyPx: number };

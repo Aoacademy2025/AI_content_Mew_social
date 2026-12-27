@@ -1,7 +1,7 @@
 import React from "react";
 import { OverlayGlint } from "./OverlayGlint";
-import { fitTitleLines, OpeningTitleView, TitleShade } from "./OpeningTitleView";
-import { titleLineEm } from "../lib/title-width";
+import { fitTitleLines, OpeningTitleView, STACKED_MARKS, TitleShade } from "./OpeningTitleView";
+import { titleLineEm, underPillPx } from "../lib/title-width";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import {
   HEADLINE_HOOK_CANVAS_WIDTH_PX,
@@ -367,9 +367,8 @@ export function HeadlineHookView({
       ? balancedTitleBreak(headlineText) : null;
     const font = resolvedTitleFont(hook);
     const pillText = opening && (opening.lead ? { lead: "", key: opening.lead } : opening);
-    const pill = pillText && fitTitleLines(hook, pillText, {
-      width: baseGraphemeCount(pillText.key) <= 11 ? 690 : 760, maxKeyPx: 156, minKeyPx: 84,
-    });
+    const pill = pillText && fitTitleLines(hook, pillText, baseGraphemeCount(pillText.key) <= 11
+      ? { width: 690, maxKeyPx: 168, minKeyPx: 84 } : { width: 760, maxKeyPx: 156, minKeyPx: 84 });
     const lead = pill?.key.join("\n") ?? split?.[0] ?? headlineText;
     const follow = opening ? (opening.lead ? opening.key : undefined) : split?.[1] ?? subheadlineText;
     const count = (text: string) => Math.max(1, baseGraphemeCount(text.replace(/[\u2060\u200B]/gu, "")));
@@ -380,9 +379,16 @@ export function HeadlineHookView({
     const short = count(lead) <= 11 && !lead.includes("\n");
     const titlePx = pill ? pill.keyPx : hook.fontSize ? sizes.headline : short
       ? Math.min(168, 1370 / widthUnits(lead)) : sizes.headline;
-    const followPx = opening && follow ? Math.min(hook.fontSize ?? 150, 864 / titleLineEm(follow, font))
+    const [padX, borderPx] = [short ? 74 : 38, 8];
+    // Room for a tone mark over a vowel, so it does not run into the rim.
+    const padTop = !short ? 14 : STACKED_MARKS.test(lead) ? titlePx * 0.1 : 0;
+    const pillPx = Math.min(HEADLINE_CONTAINER_WIDTH_PX, 2 * (padX + borderPx)
+      + titlePx * Math.max(...lead.split("\n").map((line) => titleLineEm(line, font))));
+    const fitPx = opening && follow ? Math.min(hook.fontSize ?? 122, 864 / titleLineEm(follow, font))
       : hook.subheadlineFontSize || hook.fontSize || !follow
       ? sizes.subheadline : Math.min(122, Math.max(sizes.subheadline, 1460 / widthUnits(follow)));
+    const ownSize = hook.fontSize || (!opening && hook.subheadlineFontSize);
+    const followPx = follow && !ownSize ? underPillPx(follow, font, pillPx, fitPx) : fitPx;
     return (
       <>
       {opening && <TitleShade hook={hook} frameScale={frameScale} opacity={motion.opacity} />}
@@ -398,10 +404,10 @@ export function HeadlineHookView({
       >
         <div data-viral-pill="true" style={{
           position: "relative", boxSizing: "border-box", maxWidth: "100%",
-          padding: short ? `0 ${px(74)}` : `${px(14)} ${px(38)}`,
+          padding: `${px(padTop)} ${px(padX)} ${px(short ? 0 : 14)}`,
           borderRadius: short ? px(160) : px(74),
           background: "linear-gradient(180deg, #ff6b72, #f52b53 32%, #dc123a 65%, #ad0335)",
-          border: `${px(8)} solid #fffbed`,
+          border: `${px(borderPx)} solid #fffbed`,
           boxShadow: `0 0 0 ${px(6)} #080b24, 0 ${px(14)} 0 ${px(6)} #080b24, 0 ${px(25)} ${px(48)} #03052099, inset 0 ${px(8)} ${px(14)} #ffffff38`,
         }}>
           <div aria-hidden style={{
