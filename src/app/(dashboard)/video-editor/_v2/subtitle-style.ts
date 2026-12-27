@@ -36,6 +36,7 @@ import {
 } from "@/lib/editor-layer-visibility";
 import {
   normalizeHeadlineHook,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { clampTailHoldMs } from "@/lib/tail-hold";
@@ -115,13 +116,13 @@ export const DEFAULT_V2_SUB: V2SubConfig = {
 };
 
 /**
- * The look after a change: another preset or effect is a new design, everything else (and the
- * same choice again) keeps the drawing it has. A patch that names a look brings its own.
+ * The look after a change. Whoever chooses a preset, also the one that is already there, gets it
+ * as it is drawn today. Everything else, an effect included, keeps the drawing the captions have.
+ * A patch that names a look brings its own.
  */
 export function subtitleLookAfter(current: V2SubConfig, patch: Partial<V2SubConfig>): { look?: Look } {
   if ("look" in patch) return lookField(patch.look);
-  const isNew = (patch.preset && patch.preset !== current.preset) || (patch.effect && patch.effect !== current.effect);
-  return lookField(isNew ? CURRENT_LOOK : current.look);
+  return lookField(patch.preset ? CURRENT_LOOK : current.look);
 }
 
 export function restyleSubtitles(current: V2SubConfig, patch: Partial<V2SubConfig>): V2SubConfig {
@@ -157,7 +158,8 @@ export type ResolveSmartDefaultV2SubInput = {
   previewSfxMode?: unknown;
   /** Override for `NEXT_PUBLIC_SMART_VIRAL_DEFAULTS !== "0"` (defaults to env). */
   enabledByEnv?: boolean;
-  /** The clip was made before designs carried `look`: its default captions keep that drawing. */
+  /** The clip was made before designs carried `look`: its default captions keep that drawing.
+   *  A style chosen for the project since then brings its own. */
   firstLook?: boolean;
 };
 
@@ -225,7 +227,7 @@ export function resolveSmartDefaultV2Sub(
   const { look, ...design } = baseCfg;
   return {
     ...design,
-    ...lookField(input.firstLook ? undefined : look),
+    ...lookField(input.firstLook && !brand ? undefined : look),
     highlightKeywords,
     statCards,
     ...(sfxMode !== undefined ? { sfxMode } : {}),
@@ -573,7 +575,7 @@ export function buildV2BurnConfig(
     };
   });
   const normalizedLogo = normalizeLogoOverlayConfig(logoOverlay);
-  const normalizedHeadlineHook = normalizeHeadlineHook(headlineHook, durMs, cfg.verticalPos);
+  const normalizedHeadlineHook = titleInLook(normalizeHeadlineHook(headlineHook, durMs, cfg.verticalPos), cfg.look);
   const tailHoldFrames = Math.round((clampTailHoldMs(tailHoldMs) / 1000) * fps);
   const resolvedSfxMode = effectiveSfxMode(sfxMode ?? cfg.sfxMode);
   return {

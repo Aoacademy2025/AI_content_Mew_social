@@ -55,10 +55,13 @@ import {
 } from "@/lib/editor-layer-visibility";
 import {
   applyHeadlineHookPatchWithFallback,
+  hasCurrentTitleLook,
   headlineHookEndMs,
+  isTitleStylePick,
   normalizeHeadlineHookDraft,
   normalizeHeadlineHookSuggestions,
   resolveInitialPostPhaseHeadlineHook,
+  titleInLook,
   type HeadlineHookConfig,
   type HeadlineHookSuggestion,
 } from "@/lib/headline-hook";
@@ -72,8 +75,8 @@ import type { ParsedVideoJobOutput } from "@/lib/mcp/video-job";
 import type { ProjectMediaState } from "@/lib/media-retention";
 import { clampTailHoldMs } from "@/lib/tail-hold";
 import { planEditorStatCards } from "@/lib/stat-cards";
-import { captionPointNumbers } from "@/lib/numbered-points";
-import { isFirstLookClip } from "@/lib/look";
+import { captionPointNumbers, numbersStayOff } from "@/lib/numbered-points";
+import { CURRENT_LOOK, isCurrentLook, isFirstLookClip } from "@/lib/look";
 import { findActiveCaptionIdx } from "../_lib/find-active-caption";
 import {
   buildLogoTelemetryProperties,
@@ -110,6 +113,7 @@ import {
 } from "@/lib/broll-growth-funnel";
 import type { MotionTemplateConfig } from "@/lib/motion-broll-catalog";
 import { useEditorStylePresets } from "./useEditorStylePresets";
+import { sameStyle, swapStyle, type StyleInUse } from "./style-step";
 import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import type { EditorNarrativeSourceKind } from "@/lib/editor-default-draft";
 import {
@@ -231,6 +235,8 @@ type CaptionEditSnapshot = {
   overrides: V2CardOverrides;
   selected: number;
   cardLen: V2CardLen;
+  /** Only in a step that chose a style. */
+  style?: StyleInUse;
 };
 
 function cloneCaptions(captions: readonly V2Caption[]): V2Caption[] {
@@ -604,7 +610,7 @@ export function usePostPhaseEditor(
   ), [captions, effectiveFullText, script]);
   const requestedTitle = useMemo(
     () =>
-      resolveInitialPostPhaseHeadlineHook({
+      titleInLook(resolveInitialPostPhaseHeadlineHook({
         headlineOverride,
         initialHeadlineHook: headlineHook,
         hasSavedSnapshot: Boolean(editSnapshot || agentDraft),
@@ -619,7 +625,7 @@ export function usePostPhaseEditor(
         subtitleVerticalPos: cfg.verticalPos,
         accentColor: cfg.accentColor,
         firstLook: isFirstLookClip(preview),
-      }),
+      }), cfg.look),
     [
       headlineOverride,
       headlineHook,
@@ -631,6 +637,7 @@ export function usePostPhaseEditor(
       totalDurationMs,
       cfg.verticalPos,
       cfg.accentColor,
+      cfg.look,
       preview,
     ],
   );
@@ -664,9 +671,47 @@ export function usePostPhaseEditor(
       totalDurationMs,
       cfg.verticalPos,
     );
+    // A chosen title style brings the captions along: one clip has one look.
+    if (next && ("look" in patch || isTitleStylePick(patch))) {
+      const inUse = styleInUse();
+      const look = hasCurrentTitleLook(next) ? CURRENT_LOOK : undefined;
+      chooseStyle({
+        ...inUse, title: next,
+        cfg: isCurrentLook(inUse.cfg.look) === isCurrentLook(look) ? inUse.cfg : restyleSubtitles(inUse.cfg, { look }),
+      });
+      return;
+    }
+    putTitle(next ?? undefined);
+  }
+
+  function putTitle(next: HeadlineHookConfig | undefined) {
     touchTool("headlineHook");
-    setHeadlineOverrideState(next ?? undefined);
-    onHeadlineHookChange(next ?? undefined);
+    setHeadlineOverrideState(next);
+    onHeadlineHookChange(next);
+  }
+
+  /** The newest of the style, also for a key that was bound in an earlier render. */
+  const styleRef = useRef({ title: headlineOverride ?? headlineHook, templateId: activeTemplateId, putTitle, onTemplateSelect });
+  styleRef.current = { title: headlineOverride ?? headlineHook, templateId: activeTemplateId, putTitle, onTemplateSelect };
+  function styleInUse(): StyleInUse {
+    return { cfg: currentSubtitleStateRef.current.cfg, title: styleRef.current.title, templateId: styleRef.current.templateId };
+  }
+
+  function putStyle(next: StyleInUse) {
+    const now = styleInUse();
+    if (next.cfg !== now.cfg) setCfg(next.cfg);
+    if (next.title !== now.title) styleRef.current.putTitle(next.title);
+    if (next.templateId !== now.templateId) {
+      setActiveTemplateId(next.templateId);
+      styleRef.current.onTemplateSelect?.(next.templateId ?? undefined);
+    }
+  }
+
+  /** Somebody chose a style: it is one step of Undo, with everything it brought. A clip page keeps its own steps. */
+  function chooseStyle(next: StyleInUse, words?: { captions: V2Caption[]; cardLen: V2CardLen }) {
+    if (words) commitCaptionChange(words.captions, {}, 0, words.cardLen, next);
+    else if (clip) putStyle(next);
+    else commitCaptionChange(cloneCaptions(captions), overrides, selected, cardLen, next);
   }
 
   const changedMusic = musicOverride ?? backgroundMusic;
@@ -737,11 +782,11 @@ export function usePostPhaseEditor(
     subtitleCardLen: cardLen,
     headlineConfig: resolvedHeadlineHook,
     logoConfig: logoOverlay,
-    onApplySubtitle: (config, presetCardLen) => {
-      setCfg(config);
-      applyCardLen(presetCardLen);
-    },
-    // A saved title style keeps the look it was saved with.
+    // A saved style keeps the look it was saved with.
+    onApplySubtitle: (config, presetCardLen) => chooseStyle({ ...styleInUse(), cfg: numbersStayOff<V2SubConfig>(config, cfg) }, {
+      captions: regroupCaptions(originalCapsRef.current, presetCardLen, effectiveWords, effectiveFullText, cfg.fontSize, config),
+      cardLen: presetCardLen,
+    }),
     onApplyHeadline: (config) => setHeadlineHook({ ...config, look: config.look }),
     onApplyLogo: onLogoOverlayChange,
     canApplyLogo: canRunProjectOperation,
@@ -2642,7 +2687,9 @@ export function usePostPhaseEditor(
     setRedoLen(history.future.length);
   }
 
-  function applyCaptionSnapshot(snapshot: CaptionEditSnapshot) {
+  /** `from`: the other end of the same step. */
+  function applyCaptionSnapshot(snapshot: CaptionEditSnapshot, from: CaptionEditSnapshot | undefined) {
+    if (snapshot.style && from?.style) putStyle(swapStyle(styleInUse(), from.style, snapshot.style));
     const nextCaptions = cloneCaptions(snapshot.captions);
     committedRef.current = cloneCaptions(nextCaptions);
     setCaptions(nextCaptions);
@@ -2746,17 +2793,22 @@ export function usePostPhaseEditor(
     nextOverrides: V2CardOverrides = overrides,
     nextSelected = selected,
     nextCardLen = cardLen,
+    nextStyle?: StyleInUse,
   ): number | null {
     const normalizedSelected = Math.max(0, Math.min(nextSelected, nextCaptions.length - 1));
     const hasCaptionChange = !captionsMatch(committedRef.current, nextCaptions);
     const hasOverrideChange = JSON.stringify(overrides) !== JSON.stringify(nextOverrides);
     const hasCardLenChange = cardLen !== nextCardLen;
 
+    const style = styleInUse();
+    const newStyle = nextStyle && !sameStyle(style, nextStyle) ? nextStyle : undefined;
+
     setCaptions(nextCaptions);
     setOverrides(nextOverrides);
     setSelected(normalizedSelected);
     setCardLen(nextCardLen);
-    if (!hasCaptionChange && !hasOverrideChange && !hasCardLenChange) return null;
+    if (newStyle) putStyle(newStyle);
+    if (!hasCaptionChange && !hasOverrideChange && !hasCardLenChange && !newStyle) return null;
 
     const entry = {
       id: ++historyIdRef.current,
@@ -2765,12 +2817,14 @@ export function usePostPhaseEditor(
         overrides: cloneOverrides(overrides),
         selected,
         cardLen,
+        ...(newStyle ? { style } : {}),
       },
       after: {
         captions: cloneCaptions(nextCaptions),
         overrides: cloneOverrides(nextOverrides),
         selected: normalizedSelected,
         cardLen: nextCardLen,
+        ...(newStyle ? { style: newStyle } : {}),
       },
     };
     const nextHistory = commitCaptionHistory(historyRef.current, entry);
@@ -2803,7 +2857,7 @@ export function usePostPhaseEditor(
       return false;
     }
     historyRef.current = result.history;
-    applyCaptionSnapshot(result.snapshot);
+    applyCaptionSnapshot(result.snapshot, result.entry?.after);
     syncHistoryCounts(result.history);
     return true;
   }
@@ -2814,7 +2868,7 @@ export function usePostPhaseEditor(
     const result = redoCaptionHistory(historyRef.current);
     if (!result.snapshot) return false;
     historyRef.current = result.history;
-    applyCaptionSnapshot(result.snapshot);
+    applyCaptionSnapshot(result.snapshot, result.entry?.before);
     syncHistoryCounts(result.history);
     return true;
   }
@@ -2873,7 +2927,13 @@ export function usePostPhaseEditor(
   }, []);
 
   function set<K extends keyof V2SubConfig>(k: K, v: V2SubConfig[K]) {
-    setCfg((c) => restyleSubtitles(c, { [k]: v }));
+    if (k === "preset") chooseSubtitles({ [k]: v });
+    else setCfg((c) => restyleSubtitles(c, { [k]: v }));
+  }
+
+  /** A caption style somebody tapped, the one the clip has included. */
+  function chooseSubtitles(patch: Partial<V2SubConfig>) {
+    chooseStyle({ ...styleInUse(), cfg: restyleSubtitles(cfg, patch) });
   }
 
   /** สี text/accent เคารพ scope: ทั้งคลิป = config กลาง · การ์ดนี้ = override รายใบ */
@@ -2910,16 +2970,21 @@ export function usePostPhaseEditor(
       totalDurationMs,
     });
     const matchedFont = subtitleFontOption(resolved.subtitleConfig.fontFamily);
-    const nextCfg: V2SubConfig = {
+    const nextCfg = numbersStayOff<V2SubConfig>({
       ...resolved.subtitleConfig,
       fontFamily: matchedFont,
       highlightKeywords: resolved.highlightKeywords,
       statCards: resolved.statCards,
       sfxMode: resolved.sfxMode,
-    };
-    setCfg(nextCfg);
-    commitCaptionChange(
-      regroupCaptions(
+    }, cfg);
+    chooseStyle({
+      cfg: nextCfg,
+      title: resolved.headlineHook
+        ? normalizeHeadlineHookDraft(resolved.headlineHook, totalDurationMs, nextCfg.verticalPos) ?? undefined
+        : styleInUse().title,
+      templateId: nextTemplateId,
+    }, {
+      captions: regroupCaptions(
         originalCapsRef.current,
         resolved.cardLen,
         effectiveWords,
@@ -2927,24 +2992,12 @@ export function usePostPhaseEditor(
         nextCfg.fontSize,
         nextCfg,
       ),
-      {},
-      0,
-      resolved.cardLen,
-    );
-    if (resolved.headlineHook) {
-      const nextHook = normalizeHeadlineHookDraft(
-        resolved.headlineHook,
-        totalDurationMs,
-        nextCfg.verticalPos,
-      );
-      setHeadlineOverrideState(nextHook ?? undefined);
-      onHeadlineHookChange(nextHook ?? undefined);
-    }
+      cardLen: resolved.cardLen,
+    });
+    onTemplateSelect?.(nextTemplateId);
     if (brollEditAvailable) {
       setBrollTransitionDefault(resolved.brollTransition);
     }
-    setActiveTemplateId(nextTemplateId);
-    onTemplateSelect?.(nextTemplateId);
     trackEvent("editor_video_template_applied", {
       status: "done",
       properties: { surface, templateId: nextTemplateId },
@@ -3563,6 +3616,7 @@ export function usePostPhaseEditor(
     resumeFollow,
     editCaptionFromTimeline,
     set,
+    chooseSubtitles,
     setColorScoped,
     applyCardLen,
     activeTemplateId,

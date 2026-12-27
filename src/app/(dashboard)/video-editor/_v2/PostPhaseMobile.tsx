@@ -28,7 +28,7 @@ import { useStudioLook } from "@/lib/use-studio-look";
 import { color, font, radius, themed } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Chip, GroupLabel, Segmented } from "./ui";
 import {
-  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, restyleSubtitles, subtitleFontOption,
+  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, subtitleFontOption,
   EDITABLE_EFFECT_PRESETS_DATA, BUILT_IN_EFFECT_PRESETS_DATA,
   V2_TEXT_COLORS, V2_ACCENT_COLORS,
   LOCKED_EFFECT_PRESETS, LOCKED_COLOR_PRESETS, LOCKED_ACCENT_PRESETS,
@@ -1233,7 +1233,7 @@ export function PostPhaseMobile({
                 return (
                   <button
                     key={s.key}
-                    onClick={() => ed.setCfg((c) => restyleSubtitles(c, { preset: s.preset, effect: s.effect }))}
+                    onClick={() => ed.chooseSubtitles({ preset: s.preset, effect: s.effect })}
                     className="flex flex-col items-start gap-1 text-left"
                     style={{ borderRadius: radius.card, padding: "11px 12px", background: active ? color.selectedBg : color.cardBg, border: `1px solid ${active ? color.selectedBorder : color.cardBorder}`, cursor: "pointer" }}
                   >

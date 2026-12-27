@@ -44,7 +44,7 @@ import {
   type TtsTiming,
 } from "../src/lib/tts-timing";
 import { groupTimedCaptionWords } from "../src/lib/word-caption-groups";
-import { numberedPoints } from "../src/lib/numbered-points";
+import { numberedPoints, numbersStayOff } from "../src/lib/numbered-points";
 import { buildHeroSubtitleOverlayConfig } from "../src/lib/hero-editorial";
 import { v2SubConfigToHeroDesign } from "../src/lib/mcp/orchestrator-steps";
 import { buildV2BurnConfig, DEFAULT_V2_SUB, type V2SubConfig } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -372,6 +372,20 @@ const B_DURATION_MS = 6_000;
     JSON.stringify(web.map((c) => c.text)) === JSON.stringify(cardsByWordCount(words, 3, B_TEXT).map((c) => c.text)));
   const server = [{ text: "การ์ดจากเซิร์ฟเวอร์ที่ยาวมากเกินหนึ่งบรรทัดแน่นอนเลยครับ", startMs: 0, endMs: 900, tag: "hook" as const }];
   const sentence = regroupCaptions(server, "sentence", words, B_TEXT);
+  // Older clips never saved their cards: opened again, they are grouped as they were on screen then.
+  const firstCards: [string, Record<"4" | "3" | "2", string>][] = [
+    ["ต้มน้ำ 90 องศาแล้วรอ 3 นาทีก่อนชงกาแฟดริป", { "4": "ต้มน้ำ 90 องศา|แล้วรอ 3 นาที|ก่อนชงกาแฟดริป", "3": "ต้มน้ำ 90|องศาแล้วรอ|3 นาทีก่อน|ชงกาแฟดริป", "2": "ต้มน้ำ|90 องศา|แล้วรอ|3 นาที|ก่อนชง|กาแฟดริป" }],
+    ["งบ 1,500 บาทต่อเดือนก็เริ่มออมเงินฉุกเฉินได้แล้ว", { "4": "งบ 1,500 บาทต่อ|เดือนก็เริ่มออม|เงินฉุกเฉินได้แล้ว", "3": "งบ 1,500 บาท|ต่อเดือนก็|เริ่มออมเงิน|ฉุกเฉินได้แล้ว", "2": "งบ 1,500|บาทต่อ|เดือนก็|เริ่มออม|เงินฉุกเฉิน|ได้แล้ว" }],
+    ["เปิดแอป Google Maps แล้วกดบันทึกร้านโปรดไว้ก่อนออกเดินทาง", { "4": "เปิดแอป Google Maps|แล้วกดบันทึกร้าน|โปรดไว้ก่อนออก|เดินทาง", "3": "เปิดแอป Google|Maps แล้วกด|บันทึกร้านโปรด|ไว้ก่อนออก|เดินทาง", "2": "เปิดแอป|Google Maps|แล้วกด|บันทึกร้าน|โปรดไว้|ก่อนออก|เดินทาง" }],
+    ["วิ่งวันละ 5 กิโลเมตรติดต่อกัน 21 วันแล้วเกิดอะไรขึ้น", { "4": "วิ่งวันละ 5|กิโลเมตรติดต่อกัน 21|วันแล้วเกิดอะไร|ขึ้น", "3": "วิ่งวันละ|5 กิโลเมตรติดต่อ|กัน 21 วัน|แล้วเกิดอะไร|ขึ้น", "2": "วิ่งวัน|ละ 5|กิโลเมตรติดต่อ|กัน 21|วันแล้ว|เกิดอะไร|ขึ้น" }],
+  ];
+  const cardsOf = (text: string, len: "4" | "3" | "2", design?: { look?: number }) =>
+    regroupCaptions([{ text, startMs: 0, endMs: 4000 }], len, undefined, text, 86, design).map((card) => card.text).join("|");
+  for (const [text, cards] of firstCards) for (const len of ["4", "3", "2"] as const) {
+    check(`(b) without a look the ${len}-word cards of "${text.slice(0, 18)}…" stay as they were`, cardsOf(text, len, {}) === cards[len], cardsOf(text, len, {}));
+    check(`(b) and look 2 groups them by the current rules`, cardsOf(text, len, { look: 2 }) !== cards[len]);
+  }
+
   check("(b) web regroupCaptions sentence mode returns the server cards unchanged",
     JSON.stringify(sentence) === JSON.stringify(server) && sentence[0] !== server[0]);
   const film = captionsForStoryFilmEditorial({
@@ -484,6 +498,10 @@ console.log("Mew's 48-card fixture");
   check("(f) the number is a field of the card, not a part of its text",
     web.map((popup) => popup.pointNumber ?? 0).join("") === "0123" && web.map((popup) => popup.text).join("|") === list.map((c) => c.text).join("|"));
   check("(f) a saved style without the setting has no numbers", popups({}).every((popup) => !("pointNumber" in popup)));
+  check("(f) numbers switched off in a clip stay off with every style, and nothing else switches them off",
+    numbersStayOff({ numberPoints: true }, { numberPoints: false }).numberPoints === false
+    && numbersStayOff<{ numberPoints?: boolean }>({}, { numberPoints: false }).numberPoints === false
+    && [undefined, null, {}, { numberPoints: true }].every((clip) => numbersStayOff({ numberPoints: true }, clip).numberPoints));
   check("(f) a word by word effect has no numbers", popups({ numberPoints: true, effect: "karaoke" }).every((popup) => !("pointNumber" in popup)));
   const mcp = buildHeroSubtitleOverlayConfig({ baseVideoUrl: "x.mp4", captions: list, durationMs: 4000, design: v2SubConfigToHeroDesign({ ...DEFAULT_V2_SUB, numberPoints: true }) });
   check("(f) the two export builders agree", JSON.stringify((mcp.keywordPopups ?? []).map((popup) => popup.pointNumber)) === JSON.stringify(web.map((popup) => popup.pointNumber)));

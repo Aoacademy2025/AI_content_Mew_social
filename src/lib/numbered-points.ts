@@ -138,6 +138,11 @@ export function takesPointNumbers(style: { preset: string; effect: string; cardL
   return style.preset !== "karaoke-box" && !["karaoke", "highlight", "typewriter"].includes(style.effect) && style.cardLen !== "1";
 }
 
+/** Numbers somebody switched off in a clip stay off when another style, or the same one again, is put on it. */
+export function numbersStayOff<Style extends { numberPoints?: boolean }>(style: Style, clip: { numberPoints?: unknown } | null | undefined): Style {
+  return clip?.numberPoints === false ? { ...style, numberPoints: false } : style;
+}
+
 /** The number each caption shows in this style; empty for every style that did not ask for it. */
 export function captionPointNumbers(
   captions: readonly { text: string }[],

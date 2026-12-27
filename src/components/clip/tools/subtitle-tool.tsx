@@ -3,7 +3,7 @@
 /** ซับ: the look of the clip, three other looks, three sizes. Font, height on the clip and card length stay as they are. */
 import { useId } from "react";
 import type { V2SubConfig } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
-import { CURRENT_LOOK } from "@/lib/look";
+import { CURRENT_LOOK, isCurrentLook } from "@/lib/look";
 import type { ClipTool, SubtitleToolProps } from "../clip-props";
 import { Seg } from "./seg";
 import { SUBTITLE_LOOKS, SUBTITLE_SIZES } from "./subtitle-looks";
@@ -19,16 +19,13 @@ const same = (look: V2SubConfig, patch: Partial<V2SubConfig>) => Object.entries(
   return typeof value === "string" ? String(has).toLowerCase() === value.toLowerCase() : Boolean(has) === Boolean(value);
 });
 
-/** Back on the clip's own choice it is drawn as the clip was made, not as that choice is drawn today. */
-const drawnAs = (madeLook: V2SubConfig, patch: Partial<V2SubConfig>): Partial<V2SubConfig> =>
-  ({ ...patch, look: same(madeLook, patch) ? madeLook.look : CURRENT_LOOK });
-
 /** The marked look, and the choice of the clip's own when it is none of the three. */
 function looks({ look, madeLook }: Pick<SubtitleToolProps, "look" | "madeLook">) {
-  // Drawn only when it is a fourth one: else it would be a second button for one of the three.
-  const made = SUBTITLE_LOOKS.some(({ patch }) => same(madeLook, patch)) ? null : parts(madeLook);
+  // Drawn only when it is a fourth one: else it would be a second button for one of the three. An older clip has
+  // one of the three as it was drawn then, and the button here draws it as it is today.
+  const made = isCurrentLook(madeLook.look) && SUBTITLE_LOOKS.some(({ patch }) => same(madeLook, patch)) ? null : parts(madeLook);
   const named = SUBTITLE_LOOKS.find(({ patch }) => same(look, patch));
-  return { made, chosen: named ? named.value : made && same(look, made) ? "made" as const : null };
+  return { made, chosen: made && same(look, made) ? "made" as const : named ? named.value : null };
 }
 
 function SubtitlePanel(props: SubtitleToolProps) {
@@ -42,13 +39,13 @@ function SubtitlePanel(props: SubtitleToolProps) {
       <h2 id={title}>หน้าตาซับ</h2>
       {made && <Seg className="tl-seg tl-made" labelledBy={title} chosen={chosen === "made" ? chosen : null} choices={[{ value: "made" as const, face: <span>{MADE}</span> }]} onChoose={() => onChange(made)} />}
       <Seg
-        className="tl-looks" labelledBy={title} chosen={chosen === "made" ? null : chosen}
+        className="tl-looks" labelledBy={title} chosen={chosen === "made" ? null : chosen} again={!isCurrentLook(look.look)}
         choices={SUBTITLE_LOOKS.map(({ value, words }) => ({
           value,
           face: <><span>{value === "words" ? <>เน้น<b>คำ</b></> : words}</span><Tick /></>,
           name: words,
         }))}
-        onChoose={(value) => onChange(drawnAs(props.madeLook, SUBTITLE_LOOKS.find((one) => one.value === value)!.patch))}
+        onChoose={(value) => onChange({ ...SUBTITLE_LOOKS.find((one) => one.value === value)!.patch, look: CURRENT_LOOK })}
       />
       <h2 id={sizeTitle}>{size ? <>ขนาด <span className="tl-now">{size.words}</span></> : "ขนาดของคลิปนี้"}</h2>
       <Seg

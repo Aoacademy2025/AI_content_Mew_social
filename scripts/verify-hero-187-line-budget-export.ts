@@ -192,8 +192,8 @@ console.log("HERO-187: Editor V2 regroupCaptions & export Card Line Budget");
     `cfgIdx=${cfgIdx}, regroupIdx=${regroupIdx}`,
   );
   check(
-    "3b. computeInitialSubtitleState passes cfg.fontSize into regroupCaptions",
-    /regroupCaptions\(\s*raw,\s*cardLen,\s*preview\?\.words,\s*preview\?\.fullText,\s*cfg\.fontSize,?\s*\)/.test(fnBody),
+    "3b. computeInitialSubtitleState passes the text size and the whole style into regroupCaptions",
+    /regroupCaptions\(\s*raw,\s*cardLen,\s*preview\?\.words,\s*preview\?\.fullText,\s*cfg\.fontSize,\s*cfg,?\s*\)/.test(fnBody),
   );
 }
 

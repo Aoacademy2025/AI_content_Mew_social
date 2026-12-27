@@ -359,9 +359,19 @@ export function useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, lib
       accentColor: style.accentColor,
       shadow: style.shadow,
       outline: style.outline,
-      // The style it already has keeps the drawing the brand was saved with.
-      ...(style.preset !== subtitleConfig.preset || style.effect !== subtitleConfig.effect ? { look: CURRENT_LOOK } : {}),
+      look: CURRENT_LOOK,
     });
+  }
+
+  /** A clip has one look, so a title style chosen now takes the brand's own captions along. */
+  function selectTitleStyle(headlineHookPreset: HeadlineHookPreset) {
+    patchDraft((current) => ({
+      ...current,
+      ...(typeof current.subtitle.config?.preset === "string"
+        ? { subtitle: { ...current.subtitle, config: { ...current.subtitle.config, look: CURRENT_LOOK } } }
+        : {}),
+      videoDefaults: { ...current.videoDefaults, headlineHookEnabled: true, headlineHookPreset },
+    }));
   }
 
   /** Any value that is not a saved preset goes back to the style above; the motion choice stays. */
@@ -396,7 +406,7 @@ export function useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, lib
     subtitleConfig, headlineEnabled, headlinePreset, activeMusicMood, activeTtsSpeed, activeSfxMode,
     activeBrollTransition, highlightKeywords, statCards, punchZoom, patchBrand, patchBrandMark, patchVoice,
     patchScript, setName, setVoice, selectBrandMark, selectTreatmentPolicy, setTransitionSound,
-    setHighlightKeywords, setStatCards, selectQuickStyle, selectSubtitlePreset, selectVisualMode,
+    setHighlightKeywords, setStatCards, selectQuickStyle, selectTitleStyle, selectSubtitlePreset, selectVisualMode,
     selectMotionTheme, selectMotionMascot, updateSubtitleConfig, updateVideoDefaults, runScriptAnalyze,
     runNicheDrilldown, addBannedWord, removeBannedWord, helperDisabled, proposedFormatLabel,
   };

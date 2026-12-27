@@ -430,6 +430,56 @@ async function main() {
         "getEditStateTool surfaces updated subtitleStyle.statCards=false and sfxMode='none'",
         state2.subtitleStyle?.statCards === false && state2.sfxMode === "none",
       );
+
+      // A clip from before today's look, with its numbers switched off, through every chat tool that
+      // can touch a style. Whoever chooses a style gets today's look for the captions and the title
+      // together; everything else keeps the look there was, and numbers that are off stay off.
+      const tools = await import("../src/lib/mcp/edit-tools");
+      const { ensureFoundingStyleCommunitySeeded } = await import("../src/lib/style-community.server");
+      await ensureFoundingStyleCommunitySeeded(prisma, now);
+      const jobId = created.jobId;
+      const { subtitleDesign: _design, headlineHook: _hook, ...jobInput } = JSON.parse((await prisma.videoJob.findUniqueOrThrow({ where: { id: jobId } })).inputJson) as Record<string, unknown>;
+      const oldCaptions = { ...DEFAULT_V2_SUB, numberPoints: false };
+      const oldTitle = { enabled: true, headline: "ยอดขายโตแล้ว", preset: "viral", durationMs: 4000, topPercent: 12 };
+      await prisma.videoJob.update({ where: { id: jobId }, data: { inputJson: JSON.stringify({ ...jobInput, subtitleDesign: oldCaptions, headlineHook: oldTitle }) } });
+      const shop = (slug: string) => () => tools.applyStyleCommunityItemTool(user, { jobId, slug });
+      const actions: Array<[string, 2 | undefined, () => Promise<unknown>]> = [
+        ...[{ fontSize: 66 }, { textColor: "#FFEEAA" }, { verticalPos: 60 }, { effect: "pop" as const }, { shadow: false }, { highlightKeywords: true }]
+          .map((edit): [string, undefined, () => Promise<unknown>] => [`set_subtitle_style ${Object.keys(edit)[0]}`, undefined, () => setSubtitleStyleTool(user.id, { jobId, ...edit })]),
+        ["set_subtitle_style, the preset it has", 2, () => setSubtitleStyleTool(user.id, { jobId, preset: "stroke" })],
+        ["set_subtitle_style, another preset", 2, () => setSubtitleStyleTool(user.id, { jobId, preset: "news" })],
+        ...[{ headline: "ลูกค้ากลับมาซื้อ" }, { fontSize: 90 }, { topPercent: 20 }, { durationMs: 3000 }]
+          .map((edit): [string, undefined, () => Promise<unknown>] => [`set_headline_hook ${Object.keys(edit)[0]}`, undefined, () => tools.setHeadlineHookTool(user.id, { jobId, ...edit })]),
+        ["set_headline_hook, the preset it has", 2, () => tools.setHeadlineHookTool(user.id, { jobId, preset: "viral" })],
+        ["set_headline_hook, another preset", 2, () => tools.setHeadlineHookTool(user.id, { jobId, preset: "banner" })],
+        ["apply_video_template", 2, () => tools.applyVideoTemplateTool(user, { jobId, templateId: "listicle-fast" })],
+        ["batch_edit_video, words and size", undefined, () => batchEditVideoTool(user, { jobId, captionIndices: [0], captionTexts: ["ยอดขายดีมาก"], fontSize: 66 })],
+        ["batch_edit_video, effect", undefined, () => batchEditVideoTool(user, { jobId, subtitleEffect: "pop" })],
+        ["batch_edit_video, caption preset", 2, () => batchEditVideoTool(user, { jobId, subtitlePreset: "stroke" })],
+        ["batch_edit_video, title preset", 2, () => batchEditVideoTool(user, { jobId, headlineHookPreset: "viral" })],
+        ["batch_edit_video, title words", undefined, () => batchEditVideoTool(user, { jobId, headlineHookText: "ลูกค้ากลับมาซื้อ" })],
+        ["batch_edit_video, template", 2, () => batchEditVideoTool(user, { jobId, templateId: "listicle-fast" })],
+        ["regroup_captions", undefined, () => tools.regroupCaptionsTool(user.id, { jobId, cardLen: "3" })],
+        ["style shop, captions", 2, shop("insert-subtitle-hormozi")],
+        ["style shop, stat card", 2, shop("insert-stat-card-pop")],
+        ["style shop, title", 2, shop("insert-headline-viral-hook")],
+        ["style shop, a whole style that numbers a list", 2, shop("clip-health-simple")],
+      ];
+      type Saved = { subtitleConfig: { look?: number; numberPoints?: boolean }; headlineHook?: { look?: number } } | null;
+      const savedDraft = async () => JSON.parse((await prisma.editorProject.findFirstOrThrow({ where: { id: created.projectId } })).pendingEditJson ?? "null") as Saved;
+      for (const [name, look, act] of actions) {
+        await tools.discardEditsTool(user.id, jobId);
+        const answer = await act() as { ok?: boolean };
+        const draft = await savedDraft();
+        check(`${name}: captions and title are ${look ? "in today's look" : "as they were"}`,
+          answer.ok === true && draft?.subtitleConfig.look === look && Boolean(draft?.headlineHook) && draft?.headlineHook?.look === look
+          && (look !== undefined || !("look" in draft!.subtitleConfig)), JSON.stringify([answer.ok ? "" : answer, draft?.subtitleConfig, draft?.headlineHook]));
+        check(`${name}: numbers stay off`, draft?.subtitleConfig.numberPoints === false);
+        await tools.discardEditsTool(user.id, jobId);
+        await setSubtitleStyleTool(user.id, { jobId, fontSize: 67 });
+        const back = await savedDraft();
+        check(`${name}: discard brings the look back`, back !== null && !("look" in back.subtitleConfig) && !("look" in (back.headlineHook ?? {})), JSON.stringify(back));
+      }
     }
   } finally {
     await prisma.$disconnect();

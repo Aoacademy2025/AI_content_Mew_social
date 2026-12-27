@@ -29,6 +29,7 @@ import {
   fillHeadlineFromScript,
   normalizeHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { isFirstLookClip } from "@/lib/look";
@@ -339,6 +340,7 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
   const logoOverlay = input.logoOverlay === undefined ? undefined : normalizeLogoOverlayConfig(input.logoOverlay);
   const backgroundMusic = input.backgroundMusic === undefined ? undefined : normalizeBackgroundMusicEdit(input.backgroundMusic);
   if (headlineHook === null || logoOverlay === null || backgroundMusic === null) return null;
+  const subtitleConfig = editor.subtitleConfig as V2SubConfig;
   if (input.brollTransition !== undefined && !isBrollTransition(input.brollTransition)) return null;
   if (input.punchZoom !== undefined && typeof input.punchZoom !== "boolean") return null;
   if (input.sfxMode !== undefined && !isSfxMode(input.sfxMode)) return null;
@@ -352,9 +354,9 @@ export function parsePendingEditDraft(raw: string | null | undefined): PendingEd
     ...(words ? { words } : {}),
     ...(fullText !== undefined ? { fullText } : {}),
     cardLen: editor.cardLen,
-    subtitleConfig: editor.subtitleConfig as V2SubConfig,
+    subtitleConfig,
     captionOverrides: editor.captionOverrides,
-    ...(headlineHook ? { headlineHook } : {}),
+    ...(headlineHook ? { headlineHook: titleInLook(headlineHook, subtitleConfig.look) } : {}),
     ...(logoOverlay ? { logoOverlay } : {}),
     ...(backgroundMusic ? { backgroundMusic } : {}),
     tailHoldMs: clampTailHoldMs(editor.tailHoldMs),
@@ -513,7 +515,7 @@ export function seedPendingEditDraft(input: {
   const projectHeadlineHook = projectDraft.headlineHook !== undefined
     ? normalizeHeadlineHook(projectDraft.headlineHook, totalDurationMs, subtitleConfig.verticalPos)
     : undefined;
-  const requestedHook = projectDraft.headlineHook !== undefined
+  const requestedHook = titleInLook(projectDraft.headlineHook !== undefined
     ? projectHeadlineHook && fillHeadlineFromScript(
         projectHeadlineHook,
         fullText?.trim() || captions.map((caption) => caption.text).join(" ").trim(),
@@ -525,7 +527,7 @@ export function seedPendingEditDraft(input: {
         totalDurationMs,
         subtitleConfig.verticalPos,
         fullText?.trim() || captions.map(c => c.text).join(" "),
-      );
+      ), subtitleConfig.look);
   // The agent reads and edits the words the picture shows.
   const { bgVideos, faceSafePlacement } = (preview.config ?? {}) as { bgVideos?: OpeningScene[]; faceSafePlacement?: boolean };
   const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos) : requestedHook;
@@ -792,6 +794,7 @@ export async function updatePendingEditDraft(
     if (!mutation.ok) return { ok: false, code: mutation.code, message: mutation.message };
     const { webOnly, ...before } = state.draft;
     delete mutation.draft.webOnly;
+    if (mutation.draft.headlineHook) mutation.draft.headlineHook = titleInLook(mutation.draft.headlineHook, mutation.draft.subtitleConfig.look);
     mutation.draft.windowEdits = keepWebWindowFields(before, mutation.draft, mutation.takenBack);
     const current = state.stored && !webOnly
       ? await agentChangesOf(userId, state.projectId, before, state.base)

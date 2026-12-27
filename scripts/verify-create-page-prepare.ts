@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { User } from "@prisma/client";
 import { startCreatePageHarness, type AccountKind, type AccountOptions } from "./create-page-harness";
 import type { CreateAdjust, CreateNumbers, CreatePageData, CreateTileData } from "../src/lib/create-page";
+import type { HeadlineHookConfig } from "../src/lib/headline-hook";
 import type { Attempt, ClipRequest } from "../src/components/create/start-clip";
 
 type Draft = Record<string, unknown> & { headlineHook?: { headline?: string; enabled?: boolean; preset?: string; durationMs?: number; headlineFromScript?: boolean } };
@@ -36,7 +37,7 @@ async function main() {
   const harness = await startCreatePageHarness("create-prepare");
   const { prisma, state, makeAccount, getPage, postPrepare, postJob } = harness;
   const { CREATE_EXAMPLES, createHeadline, createReceipt, withNumbers } = await import("../src/lib/create-page");
-  const { scriptHeadline } = await import("../src/lib/headline-hook");
+  const { scriptHeadline, titleInLook } = await import("../src/lib/headline-hook");
   const { buildCreateJobBody, createJobInputFromDraft } = await import("../src/app/(dashboard)/video-editor/_v2/create-job-body");
   const { EDITOR_DEFAULT_DRAFT } = await import("../src/lib/editor-default-draft");
   const { createJobKey } = await import("../src/lib/create-page.server");
@@ -88,6 +89,11 @@ async function main() {
       isAdmin: user.role === "ADMIN" && isInternalAiTester(user),
     }));
   }
+  /** How the captions and the title of a new project are drawn: 1 is before looks were numbered. */
+  const looksOf = (draft: { brandSubtitleDefault?: unknown; headlineHook?: unknown }) => {
+    const captions = (draft.brandSubtitleDefault as { look?: number } | null | undefined)?.look;
+    return [captions ?? 1, (titleInLook(draft.headlineHook as HeadlineHookConfig | undefined, captions))?.look ?? 1];
+  };
   /** The whole way of one press: page, prepare, job. Compares what was shown with what was asked and accepted. */
   async function press(user: User, tileId: string, script: string, adjust: CreateAdjust = {}, more: Record<string, unknown> = {}) {
     const { body: page } = await getPage(user, undefined, tileId.includes(":") ? tileId : undefined);
@@ -103,7 +109,10 @@ async function main() {
       return [row.appliedStyleSlug, row.projectLookJson, row.draftJson, row.brandProfileRevisionId];
     };
     const before = await ofTheExample();
-    if (tileId in CREATE_EXAMPLES) assert.equal(before[0], CREATE_EXAMPLES[tileId as keyof typeof CREATE_EXAMPLES].styleSlug, `${tileId}: its own style`);
+    if (tileId in CREATE_EXAMPLES) {
+      assert.equal(before[0], CREATE_EXAMPLES[tileId as keyof typeof CREATE_EXAMPLES].styleSlug, `${tileId}: its own style`);
+      assert.deepEqual(looksOf(project.draft), [2, 2], `${tileId}: captions and title are drawn as today`);
+    }
     const answer = await postJob(user, body);
     assert.equal(answer.status, 200, `${tileId}: ${JSON.stringify(answer.body)}`);
     assert.deepEqual(await ofTheExample(), before, `${tileId}: the project keeps the look, subtitles and voice of its example`);
@@ -903,12 +912,19 @@ async function main() {
     );
     assert.deepEqual([draft.musicTrack, draft.musicTrackKind, input.bgmFile], ["own-last.mp3", "user", "/api/music/own-last.mp3"]);
     assert.deepEqual((draft.brandSubtitleDefault as typeof SUBTITLE).accentColor, "#12AB34");
+    assert.deepEqual(looksOf(draft), [1, 1], "captions saved before looks were numbered are drawn as then, and the title with them");
     assert.deepEqual(
       [draft.headlineHook?.headline, draft.headlineHook?.preset, (draft.headlineHook as { fontSize?: number })?.fontSize, "subheadline" in (draft.headlineHook ?? {})],
       [scriptHeadline(LONG_SCRIPT).headline, "banner", 88, false],
       "the look of its headline with the new words",
     );
     assert.deepEqual([draft.createTile, draft.script], ["last", LONG_SCRIPT]);
+    await prisma.editorProject.update({
+      where: { id: applied.projectId }, data: { draftJson: JSON.stringify({ ...source, brandSubtitleDefault: { ...SUBTITLE, look: 2, numberPoints: false } }) },
+    });
+    const { draft: current } = await prepared(user, last());
+    assert.deepEqual([looksOf(current), (current.brandSubtitleDefault as { numberPoints?: boolean }).numberPoints], [[2, 2], false], "as chosen today, with its numbers off");
+    await prisma.editorProject.update({ where: { id: applied.projectId }, data: { draftJson: JSON.stringify(source) } });
     assert.equal(input.maxAiImages, shown.aiImages);
     const row = await prisma.editorProject.findUniqueOrThrow({ where: { id: project.projectId } });
     assert.equal(row.appliedStyleSlug, "clip-tiktok-affiliate-unboxing", "the style is on the new project too");

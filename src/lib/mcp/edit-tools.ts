@@ -65,7 +65,6 @@ import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-co
 import { shiftCaptionOverrides } from "@/lib/caption-card-editing";
 import {
   applyHeadlineHookPatchWithFallback,
-  isOtherTitleStyle,
   directTemplateTitle,
   createDefaultHeadlineHook,
   scriptHeadline,
@@ -80,12 +79,14 @@ import {
   MIN_HEADLINE_HOOK_DURATION_MS,
   MIN_HEADLINE_HOOK_OFFSET_PERCENT,
   normalizeHeadlineHook,
+  titleInLook,
   type HeadlineHookConfig,
   type HeadlineHookFontFamily,
   type HeadlineHookFontWeight,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
-import { CURRENT_LOOK } from "@/lib/look";
+import { CURRENT_LOOK, lookField } from "@/lib/look";
+import { numbersStayOff } from "@/lib/numbered-points";
 import { parseVideoJobOutput, type VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-hold";
 import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
@@ -1125,7 +1126,7 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
       // Absent stays absent: a style saved before the numbers does not gain them.
       numberPoints: args.numberPoints !== undefined ? args.numberPoints : current.numberPoints,
       statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
-      ...subtitleLookAfter(current, { preset, effect }),
+      ...subtitleLookAfter(current, { preset: args.preset }),
     };
     const normalized = normalizeSubtitleStylePresetConfig(candidate);
     if (!normalized) {
@@ -1153,11 +1154,6 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
 }
 
 // ── set_headline_hook (G18) ───────────────────────────────────────────────────────────────────
-
-/** Another style, or the first words of a title, make a title of today. New words on an old title do not. */
-function chatTitleLook(current: HeadlineHookConfig | null | undefined, preset: HeadlineHookPreset | undefined, words: string | undefined) {
-  return isOtherTitleStyle(current, { preset }) || (words?.trim() && !current?.headline?.trim()) ? { look: CURRENT_LOOK } : {};
-}
 
 function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShape>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
@@ -1187,11 +1183,9 @@ export async function setHeadlineHookTool(userId: string, args: ShapeArgs<typeof
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
     const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
-    const merged = {
-      ...(draft.headlineHook ?? {}),
-      ...headlineHookPatchFields(args),
-      ...chatTitleLook(draft.headlineHook, args.preset, args.headline),
-    };
+    // A chosen title style brings the captions along: one clip has one look.
+    if (args.preset !== undefined) draft.subtitleConfig.look = CURRENT_LOOK;
+    const merged = { ...titleInLook(draft.headlineHook, draft.subtitleConfig.look), ...headlineHookPatchFields(args) };
     const normalized = normalizeHeadlineHook(merged, totalDurationMs, draft.subtitleConfig.verticalPos);
     if (!normalized) return { ok: false, code: "invalid_input", message: "ค่าพาดหัวไม่ถูกต้อง" };
     draft.headlineHook = normalized;
@@ -2030,10 +2024,10 @@ export async function applyVideoTemplateTool(user: User, args: ShapeArgs<typeof 
       totalDurationMs,
     });
     const canonicalFont = canonicalizeFontFamily(resolved.subtitleConfig.fontFamily) ?? resolved.subtitleConfig.fontFamily;
-    draft.subtitleConfig = {
+    draft.subtitleConfig = numbersStayOff({
       ...(resolved.subtitleConfig as V2SubConfig),
       fontFamily: canonicalFont,
-    };
+    }, draft.subtitleConfig);
     if (draft.cardLen !== resolved.cardLen) {
       draft.captions = regroupCaptions(
         draft.originalCaptions,
@@ -2285,6 +2279,7 @@ export async function applyStyleCommunityItemTool(
       } else if (recipe.insertKind === "stat_card") {
         draft.subtitleConfig = {
           ...draft.subtitleConfig,
+          look: CURRENT_LOOK,
           statCards: true,
           accentColor: recipe.accentColor,
           fontFamily: canonicalizeFontFamily(recipe.fontFamily) ?? draft.subtitleConfig.fontFamily,
@@ -2302,13 +2297,14 @@ export async function applyStyleCommunityItemTool(
         draft.headlineHook =
           normalizeHeadlineHook(candidateHook, totalDurationMs, draft.subtitleConfig.verticalPos)
           ?? candidateHook;
+        draft.subtitleConfig.look = CURRENT_LOOK;
       } else if (recipe.insertKind === "subtitle_style") {
         const converted = brandSubtitleStyleToV2SubConfig(recipe.subtitle);
         const canonicalFont = canonicalizeFontFamily(converted.fontFamily) ?? converted.fontFamily;
-        draft.subtitleConfig = {
+        draft.subtitleConfig = numbersStayOff({
           ...converted,
           fontFamily: canonicalFont,
-        };
+        }, draft.subtitleConfig);
         if (draft.cardLen !== recipe.subtitle.cardLen) {
           draft.captions = regroupCaptions(
             draft.originalCaptions,
@@ -2386,12 +2382,12 @@ export async function applyStyleCommunityItemTool(
 
     const convertedSub = brandSubtitleStyleToV2SubConfig(resolvedDefaults.subtitle);
     const canonicalFont = canonicalizeFontFamily(convertedSub.fontFamily) ?? convertedSub.fontFamily;
-    draft.subtitleConfig = {
+    draft.subtitleConfig = numbersStayOff({
       ...convertedSub,
       fontFamily: canonicalFont,
       highlightKeywords: resolvedDefaults.highlightKeywords,
       statCards: resolvedDefaults.statCards,
-    };
+    }, draft.subtitleConfig);
 
     if (draft.cardLen !== resolvedDefaults.subtitle.cardLen) {
       draft.captions = regroupCaptions(
@@ -2990,10 +2986,10 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         totalDurationMs,
       });
       const canonicalFont = canonicalizeFontFamily(resolved.subtitleConfig.fontFamily) ?? resolved.subtitleConfig.fontFamily;
-      nextDraft.subtitleConfig = {
+      nextDraft.subtitleConfig = numbersStayOff({
         ...(resolved.subtitleConfig as V2SubConfig),
         fontFamily: canonicalFont,
-      };
+      }, nextDraft.subtitleConfig);
       if (nextDraft.cardLen !== resolved.cardLen) {
         nextDraft.captions = regroupCaptions(
           nextDraft.originalCaptions,
@@ -3050,6 +3046,9 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       }
       ops.push(`template:${pack.id}`);
     }
+
+    // A style chosen for the captions or the title is the look of both, and the cards are cut for it.
+    if (args.subtitlePreset !== undefined || args.headlineHookPreset !== undefined) nextDraft.subtitleConfig.look = CURRENT_LOOK;
 
     // (b) Explicit regroupCardLen
     if (args.regroupCardLen !== undefined) {
@@ -3133,7 +3132,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
         numberPoints: args.numberPoints !== undefined ? args.numberPoints : current.numberPoints,
         statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
-        ...subtitleLookAfter(current, { preset, effect }),
+        ...lookField(current.look),
       });
       if (!normalized) {
         const message = "ค่าสไตล์ซับที่ส่งไม่ถูกต้อง — เช็คช่วง fontSize (30-160), outlineSize (1-8), verticalPos (10-95) หรือรูปแบบสี #RRGGBB";
@@ -3168,10 +3167,9 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       if (args.headlineHookPreset !== undefined) patch.preset = args.headlineHookPreset;
       if (args.headlineHookDurationMs !== undefined) patch.durationMs = args.headlineHookDurationMs;
 
-      const merged = {
-        ...(nextDraft.headlineHook ?? {}),
+      const merged: Partial<HeadlineHookConfig> = {
+        ...titleInLook(nextDraft.headlineHook, nextDraft.subtitleConfig.look),
         ...patch,
-        ...chatTitleLook(nextDraft.headlineHook, args.headlineHookPreset, args.headlineHookText),
       };
       if (patch.preset) delete merged.artDirection;
       const normalized = normalizeHeadlineHook(merged, totalDurationMs, nextDraft.subtitleConfig.verticalPos);

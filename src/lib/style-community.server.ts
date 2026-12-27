@@ -1,5 +1,5 @@
 import "server-only";
-import { isSmartViralDefaultsEnabled } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { isSmartViralDefaultsEnabled, resolveSmartDefaultV2Sub } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import {
   buildMotionBrollUri,
   markMotionCatalogSample,
@@ -41,6 +41,7 @@ import {
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { CURRENT_LOOK } from "@/lib/look";
+import { numbersStayOff } from "@/lib/numbered-points";
 import { normalizeStyleCommunityWindowOverrides } from "@/lib/style-community-window-overrides";
 import { prisma } from "@/lib/prisma";
 import { buildStylePackProjectLookSnapshot, type ProjectLookSnapshot } from "@/lib/project-look.server";
@@ -544,6 +545,8 @@ export type ApplyStyleCommunityItemInput = {
   targetWindowIndex?: number;
   useBrandColorsOverride?: boolean;
   replaceScriptWithStarter?: boolean;
+  /** The captions saved for the clip the project holds. */
+  clipCaptions?: { numberPoints?: boolean } | null;
   /** Only for the Create page's fixed examples. See `evaluateStyleCommunityItemAccess`. */
   exampleClip?: boolean;
   now?: Date;
@@ -690,6 +693,7 @@ export async function applyStyleCommunityItemToProject(
         select: {
           id: true,
           title: true,
+          activeJobId: true,
           draftJson: true,
           draftRevision: true,
           projectLookJson: true,
@@ -762,6 +766,7 @@ export async function applyStyleCommunityItemToProject(
           : statCardSubtitlePreset(snapshot.recipe);
       nextDraft.brandSubtitleDefault = {
         ...existingSub,
+        look: CURRENT_LOOK,
         statCards: true,
         accentColor: snapshot.recipe.accentColor,
         fontFamily: snapshot.recipe.fontFamily,
@@ -791,8 +796,16 @@ export async function applyStyleCommunityItemToProject(
       };
       nextDraft.headlineHook =
         normalizeHeadlineHook(candidateHook, 60_000, existingSubVertical) ?? candidateHook;
+      // The captions come along: one clip has one look.
+      if (nextDraft.brandSubtitleDefault && typeof nextDraft.brandSubtitleDefault === "object") {
+        nextDraft.brandSubtitleDefault = { ...nextDraft.brandSubtitleDefault, look: CURRENT_LOOK };
+      } else if (existingProject?.activeJobId) {
+        // The clip's own captions so far. Its sound effects stay the ones it was rendered with.
+        const { sfxMode: _sfx, ...captions } = resolveSmartDefaultV2Sub();
+        nextDraft.brandSubtitleDefault = { ...captions, cardLen: "sentence" };
+      }
     } else if (snapshot.recipe.insertKind === "subtitle_style") {
-      nextDraft.brandSubtitleDefault = { ...snapshot.recipe.subtitle };
+      nextDraft.brandSubtitleDefault = numbersStayOff({ ...snapshot.recipe.subtitle }, input.clipCaptions ?? (baseDraft.brandSubtitleDefault as object | undefined));
     }
 
     const encodedDraft = encodeEditorProjectDraft(nextDraft);
@@ -855,6 +868,7 @@ export async function applyStyleCommunityItemToProject(
       ? parseJsonObject(existingProject.draftJson)
       : { ...EDITOR_DEFAULT_DRAFT, autoMixProviders: [...EDITOR_DEFAULT_DRAFT.autoMixProviders] },
     existingProject,
+    clipCaptions: input.clipCaptions,
     starterScript: !existingProject || input.replaceScriptWithStarter === true ? "always" : "when_empty",
     now,
   });
@@ -991,6 +1005,7 @@ export async function buildClipStyleProject(input: {
   baseDraft: Record<string, unknown>;
   /** null for a new project: its pin then takes the owner's admission of now, and no older one. */
   existingProject: ClipStyleTargetProject | null;
+  clipCaptions?: ApplyStyleCommunityItemInput["clipCaptions"];
   /** Whether the style's sample script goes in the draft. */
   starterScript: "always" | "when_empty" | "never";
   now: Date;
@@ -1019,7 +1034,7 @@ export async function buildClipStyleProject(input: {
     useAvatar: resolvedDefaults.useAvatar,
     brollSource: resolvedDefaults.brollSource,
     mixPreset: resolvedDefaults.mixPreset,
-    brandSubtitleDefault: { ...resolvedDefaults.subtitle },
+    brandSubtitleDefault: numbersStayOff({ ...resolvedDefaults.subtitle }, input.clipCaptions ?? (input.baseDraft.brandSubtitleDefault as object | undefined)),
     pacing: resolvedDefaults.pacing,
     musicMoodDefault: resolvedDefaults.musicMood,
     sfxMode: resolvedDefaults.sfxMode,

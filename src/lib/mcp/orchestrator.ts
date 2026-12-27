@@ -298,6 +298,7 @@ import {
   createDefaultHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
   scriptHeadline,
+  titleInLook,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { isCurrentLook, lookField, withLookText, type Look } from "@/lib/look";
@@ -643,8 +644,8 @@ export function buildLogoExportCompletedTelemetryProperties(
  * A web preview is rendered before it has a title: the editor writes one from the script. The
  * cards under it make room for that one, for as long as it will really stay.
  */
-function titleToCome(script: string, durationMs: number): HeadlineHookConfig | undefined {
-  return durationMs > 0 ? { ...createDefaultHeadlineHook(script, durationMs), durationMs, preset: "banner" } : undefined;
+function titleToCome(script: string, durationMs: number, look: unknown): HeadlineHookConfig | undefined {
+  return durationMs > 0 ? titleInLook({ ...createDefaultHeadlineHook(script, durationMs), durationMs, preset: "banner" }, look) : undefined;
 }
 
 function brollWindowCaptions(windows: BrollWindow[]): OrchCaption[] {
@@ -3124,7 +3125,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             )
           : upConfiguredBgVideos;
       // A motion card in the opening seconds gives up its own header to the headline.
-      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs), timeMotionWindows(upPlacedBgVideos, upWords, upCaps) ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
+      const upTitle = titleOver(upHeadlineHook ?? titleToCome(upFullText, upHeadlineHookEndMs, resolvedSubtitleDesign.look), timeMotionWindows(upPlacedBgVideos, upWords, upCaps) ?? [], resolvedSubtitleDesign.verticalPos, upCaps, upWords);
       const effectiveUpConfiguredBgVideos =
         upPlacedBgVideos && upTitle.topPercent <= 45
           ? yieldMotionHeadersToHeadline(upPlacedBgVideos, upTitle.endMs ?? upHeadlineHookEndMs)
@@ -4305,7 +4306,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
-    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs), timeMotionWindows(scriptPlacedBgVideos, capRes.words, captions) ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
+    const scriptTitleOver = titleOver(scriptInitialHook ?? titleToCome(input.script ?? "", scriptHeadlineHookEndMs, resolvedSubtitleDesign.look), timeMotionWindows(scriptPlacedBgVideos, capRes.words, captions) ?? [], resolvedSubtitleDesign.verticalPos, captions, capRes.words);
     const effectiveScriptConfiguredBgVideos =
       scriptPlacedBgVideos && scriptTitleOver.topPercent <= 45
         ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitleOver.endMs ?? scriptHeadlineHookEndMs)

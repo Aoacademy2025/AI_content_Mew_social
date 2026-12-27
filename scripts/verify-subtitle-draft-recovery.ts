@@ -27,6 +27,7 @@ import {
 import {
   DEFAULT_V2_SUB, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles, type V2SubConfig,
 } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { sameStyle, swapStyle } from "../src/app/(dashboard)/video-editor/_v2/style-step";
 import { createEditorExportSnapshot, parseEditorExportSnapshot } from "../src/lib/editor-export-snapshot";
 import { normalizeSubtitleStylePresetConfig } from "../src/lib/editor-style-preset-contract";
 
@@ -75,15 +76,29 @@ function pass(label: string) {
 console.log("0) The look of a caption design");
 {
   const old: V2SubConfig = { ...DEFAULT_V2_SUB };
-  for (const patch of [{ fontSize: 60 }, { textColor: "#FFFFFF" }, { statCards: true }, { preset: old.preset }, { effect: old.effect }]) {
+  for (const patch of [{ fontSize: 60 }, { textColor: "#FFFFFF" }, { verticalPos: 40 }, { statCards: true }, { effect: old.effect }, { effect: "karaoke" as const }]) {
     assert.ok(!("look" in restyleSubtitles(old, patch)), `${Object.keys(patch)[0]} keeps the saved drawing`);
   }
   const today = restyleSubtitles(old, { preset: old.preset === "box" ? "news" : "box" });
   assert.equal(today.look, 2);
-  assert.equal(restyleSubtitles(old, { effect: "karaoke" }).look, 2);
+  assert.equal(restyleSubtitles(old, { preset: old.preset }).look, 2, "the preset it has, chosen again, is asked for as well");
   assert.equal(restyleSubtitles(today, { fontSize: 60 }).look, 2);
   assert.ok(!("look" in restyleSubtitles(today, { ...old, look: undefined })), "undo and an older saved style bring their own drawing back");
-  pass("another preset or effect is a new design, everything else keeps the drawing");
+  pass("a chosen preset is a new design, everything else keeps the drawing");
+
+  // Undo and Redo of a chosen style, with things changed by hand in between.
+  const words = { enabled: true, headline: "ร้านเปิดแล้ววันนี้", preset: "viral" as const, durationMs: 5_000, topPercent: 12 };
+  const before = { cfg: old, title: words, templateId: null };
+  const after = { cfg: restyleSubtitles(old, { preset: "news" }), title: { ...words, look: 2 as const }, templateId: null };
+  assert.ok(sameStyle(before, { ...before, cfg: { ...old } }) && !sameStyle(before, after));
+  assert.deepEqual(swapStyle(after, after, before), before, "the look that was there, with no new field");
+  assert.deepEqual(swapStyle(before, before, after), after);
+  const edited = { ...after, cfg: { ...after.cfg, fontSize: 61, textColor: "#123456" }, title: { ...after.title, headline: "ร้านปิดแล้ว" } };
+  const undone = swapStyle(edited, after, before);
+  assert.deepEqual(undone, { cfg: { ...old, fontSize: 61, textColor: "#123456" }, title: { ...words, headline: "ร้านปิดแล้ว" }, templateId: null }, "only the style goes back");
+  assert.deepEqual(swapStyle(undone, before, after), edited);
+  assert.equal(swapStyle({ ...after, title: undefined }, after, before).title, undefined, "a title taken off stays off");
+  pass("Undo of a chosen style brings the former look back, and keeps later words, sizes and colours");
 
   const store = new MemoryStorage();
   for (const cfg of [old, today]) {

@@ -19,8 +19,9 @@ import {
 } from "@/lib/mcp/pending-edit-draft";
 import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pending-broll-media.server";
 import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
-import { normalizeHeadlineHook } from "@/lib/headline-hook";
+import { normalizeHeadlineHook, titleInLook } from "@/lib/headline-hook";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
+import { CURRENT_LOOK, isCurrentLook } from "@/lib/look";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
 import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
@@ -239,6 +240,7 @@ export async function saveWebSubtitleDraft(
       ...(merged.ok ? { windowEdits: merged.windowEdits } : {}),
       ...(start.webOnly ? {} : overlays),
     };
+    if (next.headlineHook) next.headlineHook = titleInLook(next.headlineHook, next.subtitleConfig.look);
 
     // Nothing to write. Over an agent's draft only when this page knows its latest revision:
     // the agent may have changed something other than the subtitles, which the page must load. The
@@ -284,6 +286,46 @@ export async function saveWebSubtitleDraft(
     if (written) return answer(project.pendingEditRevision + 1, next);
   }
   return refuse(409, "stale_revision");
+}
+
+/** The captions saved for the clip a project holds: the ones that wait in its draft, else the ones in its last file. */
+export async function savedClipCaptions(userId: string, projectId: string) {
+  const project = await prisma.editorProject.findFirst({
+    where: { id: projectId, userId },
+    select: { activeJobId: true, activeExportJobId: true, pendingEditJson: true, pendingEditRevision: true },
+  });
+  if (!project?.activeJobId) return null;
+  const draft = parsePendingEditDraft(project.pendingEditJson);
+  if (draft && draft.baseJobId !== project.activeJobId) return null;
+  const exported = draft || !project.activeExportJobId ? null : await prisma.videoJob.findFirst({
+    where: {
+      id: project.activeExportJobId, userId, projectId, type: "export", status: "done",
+      inputJson: { contains: `"sourceJobId":"${project.activeJobId}"` },
+    },
+    select: { outputJson: true },
+  });
+  const saved = draft ?? parseVideoJobOutput(exported?.outputJson ?? null)?.editSnapshot;
+  // An agent's own title wins over the project's.
+  return saved ? { saved, baseJobId: project.activeJobId, revision: project.pendingEditRevision, agentTitle: Boolean(draft && !draft.webOnly && draft.headlineHook) } : null;
+}
+
+/**
+ * The style shop put a title style on a clip that is already made. Captions saved for that clip win
+ * over the project's own style, so they are taken along here: one clip has one look.
+ */
+export async function takeSavedCaptionsToCurrentLook(userId: string, projectId: string): Promise<void> {
+  const clip = await savedClipCaptions(userId, projectId);
+  if (!clip || clip.agentTitle || isCurrentLook(clip.saved.subtitleConfig.look)) return;
+  const { saved } = clip;
+  await saveWebSubtitleDraft(userId, projectId, {
+    baseJobId: clip.baseJobId,
+    expectedRevision: clip.revision,
+    captions: saved.captions,
+    captionOverrides: saved.captionOverrides,
+    subtitleConfig: { ...saved.subtitleConfig, look: CURRENT_LOOK },
+    cardLen: saved.cardLen,
+    tailHoldMs: saved.tailHoldMs ?? 0,
+  });
 }
 
 export type DiscardWebPendingEditResult =
