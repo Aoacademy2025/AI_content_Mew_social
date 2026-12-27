@@ -10,6 +10,7 @@ import * as avatarDurationModule from "../src/lib/avatar-duration";
 import * as editorStylePresetContract from "../src/lib/editor-style-preset-contract";
 import * as orchestratorSteps from "../src/lib/mcp/orchestrator-steps";
 import * as headlineHookModule from "../src/lib/headline-hook";
+import * as lookModule from "../src/lib/look";
 import * as sceneContentPolicyModule from "../src/lib/scene-content-policy";
 import * as firstClipPathModule from "../src/lib/first-clip-path";
 import * as mcpChainKeyModule from "../src/lib/mcp/chain-key";
@@ -2728,6 +2729,7 @@ async function runExactReplayRouteScenario(input: {
       return { getRunpodImageCostSnapshot: async () => ({ admitted: true }) };
     }
     if (specifier === "@/lib/headline-hook") return headlineHookModule;
+    if (specifier === "@/lib/look") return lookModule;
     if (specifier === "@/lib/broll-fill-yourself") return brollFillYourselfModule;
     if (specifier === "@/lib/editor-export-snapshot") {
       return { createEditorExportSnapshot: () => null };
