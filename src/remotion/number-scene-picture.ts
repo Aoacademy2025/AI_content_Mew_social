@@ -20,3 +20,24 @@ export function pictureStandsAlone(scene: NumberScene): boolean {
   if (scene.kind === "versus") return versusSubjects(scene).length > 0;
   return scene.kind === "saving" || scene.kind === "value" && (!!scene.share || scene.art !== "wave");
 }
+
+/** What a card needs after the headline: its words come in, then the finished picture is read. */
+const AFTER_HEADLINE_MS = 1_600;
+
+/**
+ * Until when a card keeps its words and its full size back, in ms of the card: the moment the
+ * clip's headline is completely gone. 0 when it does not wait: there is no headline, no drawing to
+ * look at meanwhile, or too little time after the headline. It then stays below it from the start.
+ */
+export function headlineHoldMs(scene: NumberScene, titleUntilMs: number | undefined, durationMs: number): number {
+  return titleUntilMs && titleUntilMs > 0 && titleUntilMs <= durationMs - AFTER_HEADLINE_MS && pictureStandsAlone(scene)
+    ? titleUntilMs : 0;
+}
+
+/** Where a side says it is used. It is scenery behind the product, never a claim about it. */
+export type VersusPlace = "desk" | "bag";
+export function versusPlace(text: string): VersusPlace | undefined {
+  const said = text.split(/ไม่|อย่า(?!ง)|ห้าม|แทนที่จะ|ยกเว้น|ไร้/u)[0];
+  if (/โต๊ะ(?!จีน|แชร์|บอล|พูล|จอง)|ออฟฟิศ|สำนักงาน|ห้องทำงาน|\b(?:desk|office)\b/iu.test(said)) return "desk";
+  if (/กระเป๋า(?!เงิน|สตางค์|ตัง|หนัก|รถ)|(?:สะพาย|ใส่|ใน)เป้|พก(?=พา|ง่าย|สะดวก|ติด|ไป|ใส่|ได้|\s|$)|เดินทาง|\b(?:bag|travel)\b/iu.test(said)) return "bag";
+}
