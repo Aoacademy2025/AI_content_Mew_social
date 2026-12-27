@@ -17,6 +17,7 @@ import {
   isStandaloneSubtitleFunctionWord,
   mergeNumericAffixTokens,
   selectHighlightedTokenIndices,
+  tintNamedColors,
 } from "../lib/subtitle-keyword-highlight";
 
 /**
@@ -636,6 +637,23 @@ function contrastEdge(fill: string) {
   return luminanceOf(fill) > 0.183 ? "#050609" : "#ffffff";
 }
 
+/** Hue in degrees, or null for a grey. */
+function hueOf(color: string): number | null {
+  const { r, g, b } = hexToRgb(color);
+  const max = Math.max(r, g, b), spread = max - Math.min(r, g, b);
+  if (spread < 40) return null;
+  const sixth = max === r ? ((g - b) / spread + 6) % 6 : max === g ? (b - r) / spread + 2 : (r - g) / spread + 4;
+  return sixth * 60;
+}
+
+/** The accent already is the named colour, give or take a shade. */
+function isSameHue(accent: string, tone: string): boolean {
+  const own = hueOf(accent), named = hueOf(tone);
+  if (own === null || named === null) return false;
+  const apart = Math.abs(own - named);
+  return Math.min(apart, 360 - apart) <= 15;
+}
+
 /** The accent with only its lightness moved until it reads at 4.5:1 on a ground of this luminance. */
 function readableAccent(accent: string, ground: number): string {
   const lighter = ground < 0.183;
@@ -1083,25 +1101,28 @@ export function renderSubtitle(
     const lines = tokenLines(text, false);
     const allParts = lines.flatMap((line) => line.parts);
     const baseHighlighted = selectHighlightedTokenIndices(allParts, 2);
-    const highlighted = expandUnitCompanionIndices(allParts, baseHighlighted);
+    const ownColor = !lightPlate && contrastEdge(fill) === ink;
+    const highlighted = tintNamedColors(allParts, expandUnitCompanionIndices(allParts, baseHighlighted),
+      (tone) => isSameHue(accent, tone) ? undefined : ownColor ? tone : null);
     if (highlighted.size === 0) return text;
     const keywordWeight = hasThai ? Math.min(700, opticalWeight + 100) : Math.max(opticalWeight, 800);
     let tokenIdx = 0;
     return lines.map((line, lineIdx) => {
       // A number with its unit or a word with its negation is one emphasis, so one span.
-      const runs: { text: string; lit: boolean }[] = [];
+      const runs: { text: string; lit: boolean; tint?: string }[] = [];
       let gap = "";
       for (const part of line.parts) {
         const lit = part.isWordLike && highlighted.has(tokenIdx);
+        const tint = lit ? highlighted.get(tokenIdx) : undefined;
         if (part.isWordLike) tokenIdx++;
         const last = runs.at(-1);
         if (!part.isWordLike && last?.lit) { gap += part.text; continue; }
-        if (last && last.lit === lit) last.text += gap + part.text;
+        if (last && last.lit === lit && last.tint === tint) last.text += gap + part.text;
         else {
           if (gap) runs.push({ text: gap, lit: false });
           const plain = runs.at(-1);
           if (!lit && plain && !plain.lit) plain.text += part.text;
-          else runs.push({ text: part.text, lit });
+          else runs.push({ text: part.text, lit, tint });
         }
         gap = "";
       }
@@ -1113,7 +1134,7 @@ export function renderSubtitle(
               key={runIdx}
               data-keyword-highlight="true"
               style={{
-                ...accentStyle,
+                ...(run.tint ? { color: run.tint, ...(plate ? { WebkitTextStroke: "0px transparent" } : {}) } : accentStyle),
                 fontWeight: keywordWeight,
               }}
             >

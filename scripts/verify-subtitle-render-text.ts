@@ -239,6 +239,33 @@ for (const [text, expected] of [
   ["เดินเข้าประตูหิน", "ประตูหิน"], ["ทั้งที่บ้านหลังนี้", "บ้าน"],
 ] as const) assert(lit(text) === expected, `lit in ${text}: ${expected || "nothing"} (got ${lit(text) || "nothing"})`);
 
+// A word that names a colour is lit in that colour or stays plain, never in another one.
+const colored = (text: string, preset: "box-rounded" | "news" | "box-white" | "stroke", accent: string) => {
+  const html = renderToStaticMarkup(renderSubtitle(text, preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { highlightKeywords: true }));
+  return [...html.matchAll(/data-keyword-highlight="true" style="([^"]*)">([^<]+)</gu)]
+    .map(([, css, word]) => `${word!.replace(/[\u2060\u200B]/gu, "")} ${/background:/u.test(css!) ? "bar" : /(?:^|;)color:(#[0-9A-Fa-f]{6})/u.exec(css!)?.[1]}`).join("|");
+};
+for (const [text, preset, accent, expected] of [
+  ["ค่อยคนจนเป็นสีเขียว", "box-rounded", "#FACC15", "สีเขียว #4ADE80"],
+  ["ผสมสีน้ำเงินลงไป", "stroke", "#FFE500", "สีน้ำเงิน #60A5FA"],
+  ["ดอกไม้สีม่วงบานแล้ว", "news", "#DC2626", "ดอกไม้สีม่วง #C084FC"],
+  // The accent already is that colour.
+  ["เลือกสีเหลืองสดใส", "box-rounded", "#F59E0B", "สีเหลือง #F59E0B"],
+  ["รถสีแดงคันนี้", "news", "#DC2626", "รถสีแดง bar"],
+  // Not a colour this card can show: the thing keeps the accent, the colour stays plain.
+  ["กระเป๋าสีดำใบเดิม", "box-rounded", "#FACC15", "กระเป๋า #FACC15"],
+  ["เสื้อแดงดำลายใหม่", "box-rounded", "#FACC15", "เสื้อ #FACC15"],
+  ["ดอกไม้สีม่วงบานแล้ว", "box-white", "#075985", "ดอกไม้ #075985"],
+  ["ค่อยคนจนเป็นสีเขียว", "box-white", "#075985", ""],
+  ["หน้าแดงเพราะแดด", "box-white", "#075985", ""],
+  // The letters of a colour in another word.
+  ["แกงเขียวหวานร้านดัง", "box-rounded", "#FACC15", "หวาน #FACC15"],
+  ["ศึกแดงเดือดคืนนี้", "box-rounded", "#FACC15", ""],
+  ["พี่แดงขายผักสด", "box-rounded", "#FACC15", "ผักสด #FACC15"],
+  ["ลดราคาเสื้อสีแดง 50%", "box-rounded", "#FACC15", "50% #FACC15"],
+] as const) assert(colored(text, preset, accent) === expected, `${preset}: ${text} lights ${expected || "nothing"} (got ${colored(text, preset, accent) || "nothing"})`);
+for (const tone of ["#4ADE80", "#60A5FA", "#C084FC", "#FF5C5C"]) assert(contrast(luminance(tone), 0.022) >= 4.5, `${tone} reads on a dark card`);
+
 // The place in a list is drawn beside the words and only for a real place.
 const numbered = (preset: "box-rounded" | "box-white" | "hormozi" | "stroke", pointNumber?: number, accent = "#F59E0B") => renderToStaticMarkup(
   renderSubtitle("คอยล์สกปรกไหม", "#FFFFFF", 64, false, preset, "Kanit", 900, 9, 30, "pop", accent, { pointNumber }));

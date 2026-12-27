@@ -128,7 +128,8 @@ export function getSubtitleMotion({
   const entry = contiguousPrev ? 1 : Math.min(1, (frame + 1) / (ramp + 1));
   const exit = contiguousNext ? 1 : Math.min(1, (captionDurFrames - frame) / (Math.min(3, ramp) + 1));
   const t = Math.min(entry, exit);
-  const opacity = fade ? t : 1 - 0.7 * (1 - t) ** 2;
+  // A soft fade still has to be read: most of the light comes in the first three frames.
+  const opacity = fade ? Math.min(1 - (1 - entry) ** 3, exit) : 1 - 0.7 * (1 - t) ** 2;
   if (!Object.prototype.hasOwnProperty.call(ENTRANCES, textEffect)) return { ...resting, opacity };
 
   const spec = ENTRANCES[textEffect as keyof typeof ENTRANCES];

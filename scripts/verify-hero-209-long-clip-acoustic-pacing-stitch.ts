@@ -508,7 +508,7 @@ async function verifySeamOnlyFastBrollStitch() {
     //   2: 147..222 (75f, cut -> totalWindowFrames = 75)
     //   3: 222..312 (90f, dissolve -> totalWindowFrames = 98, tailStart = 90, 90 % 3 === 0)
     //   4: 312..387 (75f, dissolve -> totalWindowFrames = 83, tailStart = 75, 75 % 3 === 0)
-    //   5: 387..477 (90f, last -> totalWindowFrames = 90, fade-out 12f)
+    //   5: 387..477 (90f, last -> totalWindowFrames = 90, fade-out 8f)
     const boundaries = [0, 73, 147, 222, 312, 387, 477];
     const totalFrames = 477;
     execFileSync(ffmpeg, [
