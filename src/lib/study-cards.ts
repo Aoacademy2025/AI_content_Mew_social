@@ -1,5 +1,5 @@
 import { baseGraphemeCount } from "./card-line-budget";
-import { MAX_OPENING_SHOT_MS, MIN_OPENING_SHOT_MS } from "./headline-hook";
+import { MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS } from "./headline-hook";
 import type { MotionSceneProps } from "./motion-broll-catalog";
 import {
   listsActions, namesTopic, opensWithHeading, phrasesInTitle, type InsertWindow, type PhraseClock,
@@ -73,7 +73,7 @@ function cutCards(
   const from = turns?.from ?? 0, to = turns?.to ?? count;
   const { targetMs, minMs, rows, rowChars } = SHAPE[study];
   // The shop's title leaves with the first picture, so the next card starts on fresh words.
-  const opening = study === "shop" && said < count && at[said] >= MIN_OPENING_SHOT_MS && at[said] <= MAX_OPENING_SHOT_MS ? said : 0;
+  const opening = study === "shop" && said < count && at[said] >= MIN_OPENING_TITLE_MS && at[said] <= MAX_OPENING_TITLE_MS ? said : 0;
   const heading = (a: number, b: number) => {
     if (study === "shop") return 0;
     if (a === 0 && said > 0 && said < b) return said;

@@ -4281,10 +4281,10 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
           )
         : scriptConfiguredBgVideos;
     // A motion card in the opening seconds gives up its own header to the headline.
-    const scriptTitle = titleOver(scriptInitialHook, scriptPlacedBgVideos ?? [], resolvedSubtitleDesign.verticalPos, captions);
+    const scriptTitleOver = titleOver(scriptInitialHook, scriptPlacedBgVideos ?? [], resolvedSubtitleDesign.verticalPos, captions);
     const effectiveScriptConfiguredBgVideos =
-      scriptPlacedBgVideos && scriptTitle.topPercent <= 45
-        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitle.endMs ?? scriptHeadlineHookEndMs)
+      scriptPlacedBgVideos && scriptTitleOver.topPercent <= 45
+        ? yieldMotionHeadersToHeadline(scriptPlacedBgVideos, scriptTitleOver.endMs ?? scriptHeadlineHookEndMs)
         : scriptPlacedBgVideos;
     const standaloneStoryOverlays = !storyScaled && Array.isArray(input.storyOverlays) && input.storyOverlays.length > 0
       ? normalizeStoryOverlays(input.storyOverlays, durMs)
