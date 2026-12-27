@@ -1019,7 +1019,11 @@ export function paintStudyDoodle(
     const work = /เสร็จ|ทัน(?!สมัย|ที|ต)|ค้าง|(?<!พนัก|โรง)งาน(?!แต่ง|เลี้ยง|บุญ|วัด)|เดดไลน์|เส้นตาย|เอกสาร/u.test(story);
     const pressed = low && (work || /เวลา|สาย|รีบ|นาฬิกา/u.test(story));
     const hurry = settle + Math.max(0, total - settle) * 0.28;
-    const panic = pressed ? smooth(sat((now - hurry) / 0.3)) : 0;
+    // The closing beat: the last page lands on its head and it gives up. Then all is still.
+    const spent = pressed && work && total - hurry > 1.6 ? total - 1.15 : Infinity;
+    const slump = smooth(sat((now - spent) / 0.32));
+    const panic = pressed ? smooth(sat((now - hurry) / 0.3)) * (1 - slump) : 0;
+    const rushed = Math.min(total - 0.7, spent);
     const walk = sat(now / Math.min(2.3, wonder + 0.35)), phase = walk * 8 * PI;
     const run = 1 - smooth(sat((walk - 0.8) / 0.2));
     const x = 118 + (pressed ? 30 : 58) * walk, y = 520 - abs(sin(phase)) * 16 * run + 4 * sin(now * 5);
@@ -1033,9 +1037,9 @@ export function paintStudyDoodle(
     const clockX = pressed ? 416 : 398, clockY = pressed ? 438 : 452;
     if (!kind || kind === "clock" || time)
     {
-      if (pressed && work) pile(424, 792, 1.02, 0.01 + 3 * sat((now - wonder) / Math.max(0.3, hurry - wonder)) + 5.98 * sat((now - hurry) / Math.max(0.4, total - 0.7 - hurry)));
+      if (pressed && work) pile(424, 792, 1.02, 0.01 + 3 * sat((now - wonder) / Math.max(0.3, hurry - wonder)) + 5.98 * sat((now - hurry) / Math.max(0.4, rushed - hurry)));
       if (panic) fade(panic, () => { for (let i = 0; i < 14; i++) group(clockX, clockY, 0.86, i * TAU / 14 + 0.1, () => line("M0 -" + (142 + 7 * sin(now * 19 + i * 2)) + "v-" + (i % 2 ? 10 : 19), white, 6)); });
-      const race = pressed ? 1.1 * sat((now - hurry) / Math.max(0.4, total - 0.3 - hurry)) ** 1.6 : 0;
+      const race = pressed ? 1.1 * sat((now - hurry) / Math.max(0.4, (spent < total ? spent : total - 0.3) - hurry)) ** 1.6 : 0;
       alarm(clockX, clockY + lift * (pressed ? 6 : 9), show * (pressed ? 0.9 : 0.98), now, "", { time, rush: panic, spin: time ? ease(sat((now - 0.6) / 1.6)) : smooth(sat(now / (total - 0.5))) + race });
     } else
       group(396, 470 + lift * 9, show, 0.03 * sin(now * 3), () => {
@@ -1050,10 +1054,10 @@ export function paintStudyDoodle(
     }
     oval(x, 802, 116, 14, "#99372e66");
     const wow = now > wonder && now < settle, sad = now >= settle && low, glad = now >= settle && !low && !ask;
-    group(x + 2.5 * panic * sin(now * 41), y, 1.13, 0.08 * run, () => {
+    group(x + 2.5 * panic * sin(now * 41), y + 26 * slump, 1.13, 0.08 * run, () => {
       for (const i of [-1, 1]) {
-        const swing = sin(phase) * run * i, dx = 25 * i + 51 * swing,
-          dy = 231 - abs(swing) * 19 - Math.max(0, cos(phase) * i) * 28 * run;
+        const swing = sin(phase) * run * i, dx = (25 + 14 * slump) * i + 51 * swing,
+          dy = 231 - 23 * slump - abs(swing) * 19 - Math.max(0, cos(phase) * i) * 28 * run;
         line("M" + i * 16 + " 150 Q" + (dx * 0.63 + 20 * run) + " 188 " + dx + " " + dy, ink, 14);
         shoe(dx, dy, -0.19 * swing + 0.44 * run * Math.max(-swing, 0));
       }
@@ -1062,14 +1066,16 @@ export function paintStudyDoodle(
       const point = ease(sat((now - wonder + 0.3) / 0.45)), droop = ease(sat((now - settle) / 0.4));
       if (panic < 0.5) for (const i of [-1, 1]) {
         // Pointing at the object, then a hand to the cheek when the answer is a sorry one.
-        const pose = i === 1 ? point : 0, worry = low ? droop : 0;
+        const pose = i === 1 ? point * (1 - slump) : 0, worry = low ? droop * (1 - slump) : 0;
         const xx = i * (60 + sin(phase) * run * 32 + 40 * pose - 18 * worry), yy = 151 + 20 * cos(phase) * run * i - 91 * pose - (i === 1 ? -6 : 84) * worry;
         line("M" + i * 29 + " 109 Q" + i * (71 - 14 * pose + 22 * worry) + " " + (135 - 20 * pose) + " " + xx + " " + yy, ink, 13);
         disc(xx, yy, 14, white, ink, 5);
       }
-      group(0, 0, 1, -0.1 * ease(sat((now - wonder) / 0.35)) + 0.04 * sin(phase) * run + (sad ? 0.05 * sin(now * 5) : 0), () => {
+      group(0, 0, 1, -0.1 * ease(sat((now - wonder) / 0.35)) + 0.04 * sin(phase) * run + (sad ? 0.05 * sin(now * 5) * (1 - slump) : 0) + 0.13 * slump, () => {
         face(panic > 0.5 ? "wow" : sad ? "sad" : glad ? "happy" : wow || now >= settle ? "wow" : "smile", abs(now - 0.8) < 0.07, 17);
-        if (sad) group(-54, -30 + 8 * sin(now * 5), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
+        const page = sat((now - spent + 0.12) / 0.34);
+        if (page > 0) paperSheet(12, -74 - 200 * (1 - page * page), 1.2, -1.2 - 0.9 * (1 - page));
+        if (sad) group(-54, -30 + 8 * sin(now * 5) * (1 - slump), 1, 0, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));
         if (panic) for (const i of [-1, 1]) {
           const drip = (now * 1.6 + (i + 1) * 0.25) % 1;
           group(i * (98 + 26 * drip), -58 + 60 * drip * drip, panic * (1 - drip * 0.4), -i * 0.5, () => d("M0 -17Q-22 13 -1 13Q16 12 0 -17Z", "#64e5fe", ink, 3));

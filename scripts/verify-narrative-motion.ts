@@ -166,11 +166,31 @@ const sizeOf = (templateId: string, props: Record<string, unknown>, text: string
 for (const [templateId, items] of [
   ["chat.notification-stack", ["มีออเดอร์ใหม่", "แพ็กของแล้ว", "ถึงมือลูกค้า"]],
   ["chat.notification-stack", ["ค่าคอมเข้า 2,300 บาท", "ปิดยอดวันนี้"]],
-  ["chat.dm-conversation", ["สวัสดีค่ะ", "สนใจคอร์สนี้ค่ะ", "เริ่มเมื่อไหร่คะ"]],
 ] as const) {
   const props = { items, revealAtMs: items.map((_, i) => i * 1700) };
   assert.ok(sizeOf(templateId, props, items[0], 1) > 1.1 * sizeOf(templateId, props, items[0], 4.8), `${templateId}: ${items[0]} opens small`);
 }
+// A chat only moves up, and no message changes its size before the last one comes.
+for (const items of [
+  ["ของถึงแล้วค่ะ", "ขอบคุณนะคะ"], ["สวัสดีค่ะ", "สนใจคอร์สนี้ค่ะ", "เริ่มเมื่อไหร่คะ"],
+  ["โอนเงินแล้วนะคะ", "รบกวนเช็กให้หน่อย", "ได้รับแล้วค่ะ", "ขอบคุณมากค่ะ"],
+  ["พัสดุมาแล้ว", "แพ็กมาดีมาก", "ไม่มีบุบเลย", "ส่งไวด้วย", "ไว้สั่งอีกค่ะ"],
+]) {
+  const step = 1300, total = items.length * step / 1000 + 1.5, props = { items, revealAtMs: items.map((_, i) => i * step) };
+  let before: { y: number; size: number } | undefined;
+  for (let t = .6; t < (items.length - 1) * step / 1000 - .2; t += 1 / 30) {
+    const row = painted("chat.dm-conversation", props, t, total).find(line => key(items[0]).startsWith(key(line.text)) && key(line.text));
+    assert.ok(row, `${items[0]} is gone at ${t}`);
+    if (before) {
+      assert.ok(row.y < before.y + .5, `${items.length} messages: the chat falls back at ${t.toFixed(2)}s`);
+      assert.ok(Math.abs(row.size - before.size) < .05, `${items.length} messages: the first one changes size at ${t.toFixed(2)}s`);
+    }
+    before = row;
+  }
+}
+// The coin carries the currency that is spoken of, and baht when none is named.
+for (const [text, sign] of [["ยอดเข้า 850 บาท", "B"], ["เงินเข้าแล้ว", "B"], ["รายได้ 40 ดอลลาร์", "$"], ["รายได้ 1,200 เยน", "¥"]])
+  assert.ok(painted("chat.notification-stack", { items: [text, "ปิดยอดวันนี้"], revealAtMs: [0, 2000] }, 1.2, 5).some(row => row.text === sign), `${text} without ${sign}`);
 for (const [leftText, rightText, title] of [["เมื่อก่อนเดินไปทำงาน", "ตอนนี้ปั่นจักรยาน"], ["ซักมือทุกวัน", "ใช้เครื่องซัก"], ["พูดไม่ได้", "พูดคล่อง", "สามเดือนผ่านไป"]]) {
   const props = { leftText, rightText, ...(title ? { title, revealAtMs: [0, 900, 2200] } : { revealAtMs: [0, 2200] }) };
   const before = sizeOf("doodle.before-after-split", props, leftText, 1.5), after = sizeOf("doodle.before-after-split", props, leftText, 4.8);
@@ -180,5 +200,22 @@ for (const [leftText, rightText, title] of [["เมื่อก่อนเด�
 for (const title of ["งานค้างเยอะ ทำไมทำไม่ทัน", "เวลาหายไปไหน ทำไมยังไม่เสร็จ", "ทำไมแมวชอบกล่อง"]) {
   const words = painted("doodle.hook-character", { title, revealAtMs: [0] }, 4.6, 5).map(row => key(row.text)).join("");
   assert.equal(words, key(title), title);
+}
+// The pencil rings the last clue after it is shown, in time for a still picture, or not at all.
+for (const [items, last, total, rings] of [
+  [["รอยเท้า", "กุญแจ", "รูปถ่าย"], 3.6, 5.2, true], [["รอยเท้า", "กุญแจ"], 2, 5, true], [["รอยเท้า", "กุญแจ"], 2.6, 3.6, false],
+] as const) {
+  const red = (seconds: number) => {
+    const canvas = createCanvas(540, 960), revealAtMs = [0, ...items.map((_, i) => 1000 * (last - (items.length - 1 - i) * .9))];
+    const base = planMotionSceneForWindow({ ...windowInput, themeId: "paper-cutout-doc", templateId: "paper.evidence-dossier", spokenText: items.join(" ") });
+    paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, { ...base, catalogSample: {}, props: { copySource: "script", subtitle: items.join(" "), title: "ปริศนา", items: [...items], revealAtMs } } as typeof base, seconds / total, { durationMs: total * 1000 });
+    const { data } = canvas.getContext("2d").getImageData(0, 0, 540, 960);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 170 && data[i + 1] < 75 && data[i + 2] < 75) count++;
+    return count;
+  };
+  const shown = red(last + .02), held = red(total - .8), end = red(total - .04);
+  assert.equal(held - shown > 900, rings, `${items.length} clues: ${shown} then ${held}`);
+  assert.ok(Math.abs(end - held) < 250, `${items.length} clues still draw at the end: ${held} then ${end}`);
 }
 console.log("PASS script cards: colours, clocks, clues, props, whole words, spoken order and a still ending");
