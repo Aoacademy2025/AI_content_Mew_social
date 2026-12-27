@@ -153,6 +153,8 @@ export type MotionSceneProps = {
   revealAtMs?: number[];
   /** Steps already shown on earlier cards of the same insert, so numbering continues. */
   stepOffset?: number;
+  /** The card shows its items one by one as they are said: numbered steps, or plain lines. */
+  listStyle?: "steps" | "lines";
   /**
    * "script" = every line on this card was taken from the customer's script. A field
    * the script did not fill stays empty and its element is not drawn — the catalog's
@@ -182,6 +184,7 @@ export type MotionTemplateConfig = {
   hyperframeCode?: string;
   revealAtMs?: number[];
   stepOffset?: number;
+  listStyle?: "steps" | "lines";
   copySource?: "script";
   /**
    * The clip's headline is on screen while this card plays, so the card leaves out its
@@ -952,6 +955,8 @@ export function normalizeMotionSceneProps(
   const stepRaw = pick("stepOffset");
   const stepOffset = fromScript && typeof stepRaw === "number" && Number.isInteger(stepRaw) && stepRaw > 0 && stepRaw < 100
     ? stepRaw : undefined;
+  const listRaw = pick("listStyle");
+  const listStyle = fromScript && (listRaw === "steps" || listRaw === "lines") ? listRaw : undefined;
 
   return {
     ...(headerText ? { headerText } : {}),
@@ -969,6 +974,7 @@ export function normalizeMotionSceneProps(
     ...(hyperframeCode ? { hyperframeCode } : {}),
     ...(revealAtMs ? { revealAtMs } : {}),
     ...(stepOffset ? { stepOffset } : {}),
+    ...(listStyle ? { listStyle } : {}),
     ...(fromScript ? { copySource: "script" as const } : {}),
   };
 }

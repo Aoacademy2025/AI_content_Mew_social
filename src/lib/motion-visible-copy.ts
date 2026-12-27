@@ -3,6 +3,7 @@ import {
   parseMotionTemplateIdFromUri, type MotionTemplateConfig, type MotionTemplateId,
 } from "./motion-broll-catalog";
 import { shownPieces, type VisibleText } from "./shown-text";
+import { motionClock } from "../remotion/motion-reveal";
 
 type Layout = {
   /** Lines below the title that stay in view together. */
@@ -154,6 +155,13 @@ export function motionVisibleCopy(
   const picked = !!config.catalogSample || !script && !brand.direction;
 
   if (options.overFootage && !picture) return [];
+  if (study && props.listStyle && items.length) {
+    // The shop's lines are its heading. The expert's rows stand below the place of the title.
+    const lines = [title, ...items].filter((text): text is string => !!text);
+    const headed = options.suppressTopHeader || config.suppressTopHeader;
+    const { at } = motionClock(config, lines.length, durationMs);
+    return lines.flatMap((text, i) => headed && (brand.study === "shop" || title && !i) ? [] : until(text, at[i] * 1000 / durationMs));
+  }
   if (study) {
     const line = title || props.headerText || subtitle || items[0];
     const whole = subtitle?.trim();

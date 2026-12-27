@@ -43,7 +43,12 @@ import {
   applyStyleCommunityWindowOverridesToBgVideos,
   enforceMotionOverrideWindowMinHoldMs,
 } from "../src/lib/style-community-window-overrides";
+import { scriptHeadline } from "../src/lib/headline-hook";
+import { motionVisibleCopy } from "../src/lib/motion-visible-copy";
+import { planStudyCards } from "../src/lib/study-cards";
+import { stepPicture } from "../src/remotion/expert-steps";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
+import { shopScreen } from "../src/remotion/study-shop-screens";
 
 let passed = 0;
 let failed = 0;
@@ -480,6 +485,11 @@ console.log("\n7. The card reaches the render");
       && (scriptPath.match(/styleWindowOverrides/g) ?? []).length >= 7,
     "raw overrides may only protect authored window boundaries and seed explicitOverrides; downstream consumers use the placed card",
   );
+  check(
+    "a job without a title of its own still tells the card what the title will say, own recording or not",
+    (orchestrator.match(/HookEndMs > 0 \? scriptHeadline\(/g) ?? []).length === 2,
+    "the Create page leaves the title to be written from the script",
+  );
 }
 
 console.log("\n8. A card under the headline gives up its own header");
@@ -553,7 +563,7 @@ console.log("\n9. A card replaces footage only when it shows what is said");
     talk: { strategy: "cutaway", featured: ["paper.quote-stamp", "bento.glass-metrics"], palette: ["#111827", "#F59E0B", "#F9FAFB"], person: true },
   } satisfies Record<string, Look>;
 
-  const plan = (name: keyof typeof LOOKS, script: string, fixed = false) => {
+  const plan = (name: keyof typeof LOOKS, script: string, fixed = false, title?: string) => {
     const style: Look = LOOKS[name];
     const base = JSON.parse(snapshotJson("clip-news-fast"));
     const snapshot = JSON.stringify({ ...base, itemSlug: `clip-${name}-test`, recipe: {
@@ -571,7 +581,7 @@ console.log("\n9. A card replaces footage only when it shows what is said");
       : capAutoBrollWindows(buildPacedAutoBrollWindows(part, 4, partEndMs), part, { enforcePacingWindow: true });
     const clipLook = clipDirection({ styleSlug: `clip-${name}-test`, palette: style.palette, text: script, fontFamily: "Mitr" });
     const shared = {
-      captions, clipLook, clock: phraseClock({ script, captions, audioEndMs: endMs }), headlineEndMs: 3_000, headlineOnTop: true,
+      captions, clipLook, clock: phraseClock({ script, captions, audioEndMs: endMs }), headlineEndMs: 3_000, headlineOnTop: true, title,
     };
     const before = style.person
       ? endMs < 10_000 ? buildFixedCountBrollWindows(captions, 1, endMs, 120) : buildBrollWindows(captions, 4, endMs)
@@ -638,6 +648,23 @@ console.log("\n9. A card replaces footage only when it shows what is said");
         && template.brandCi?.fontFamily === "Mitr", JSON.stringify(template.brandCi));
   }
 
+  // The title already says the statement, so the card goes on from there.
+  const AFTER_TITLE: readonly (readonly [string, readonly string[]])[] = [
+    ["ทำแบรนด์เล็ก เริ่มจากฟังลูกค้า เขาติดปัญหาตรงไหน แก้ตรงนั้นให้ได้ก่อน", ["เขาติดปัญหาตรงไหน", "แก้ตรงนั้นให้ได้ก่อน"]],
+    ["อยากขายดี เริ่มจากรู้ต้นทุน จดทุกอย่างที่จ่ายไป แล้วค่อยตั้งราคาขาย ลองทำสัปดาห์เดียว จะเห็นว่ากำไรหายไปไหน แล้วเดือนหน้าจะขายสบายขึ้นมาก", ["จดทุกอย่างที่จ่ายไป", "แล้วค่อยตั้งราคาขาย"]],
+  ];
+  for (const [script, shown] of AFTER_TITLE) {
+    const { headline } = scriptHeadline(script);
+    const { template, windows: planned, index, endMs } = plan("talk", script, false, headline);
+    const texts = template ? motionCardTexts(template) : [];
+    check(`talk: "${script.slice(0, 28)}…" the card brings what the title did not say`,
+      shown.every((text) => texts.join(" ").includes(text)) && !texts.some((text) => spokenKey(headline).includes(spokenKey(text))),
+      `${headline} / ${texts.join("|")}`);
+    check(`talk: "${script.slice(0, 28)}…" the presenter opens and the card keeps the clip covered`,
+      index > 0 && planned[0]!.startMs === 0 && planned.at(-1)!.endMs === endMs
+        && planned[index]!.endMs - planned[index]!.startMs >= 3_000, JSON.stringify(planned.map((w) => [w.startMs, w.endMs])));
+  }
+
   const [, , savings] = CARDS[0]!;
   const waiting = plan("money", savings, true);
   check("pictures already ordered for these cuts keep them",
@@ -660,6 +687,88 @@ console.log("\n9. A card replaces footage only when it shows what is said");
   const orchestrator = readFileSync(path.join(__dirname, "../src/lib/mcp/orchestrator.ts"), "utf8");
   check("behind the cards a styled clip uses the style's colours before the account's",
     /const resolvedBrandPalette = brollDisabled\s*\? \(motionPalette\?\.length \? \[\.\.\.motionPalette\] : await resolveBrandPalette\(\)\)/u.test(orchestrator));
+}
+
+console.log("\n10. A look that draws its own cards cuts them where the speaker starts a phrase");
+{
+  const timed = (rows: readonly string[]) => {
+    let endMs = 0;
+    const captions = rows.map((text) => {
+      const startMs = endMs;
+      endMs += 250 + baseGraphemeCount(text) * 115;
+      return { text, startMs, endMs };
+    });
+    return { captions, endMs };
+  };
+  const plan = (study: "shop" | "expert", script: string, mode?: string, seconds = 5, rows: readonly string[] = spokenPhrases(script)) => {
+    const { captions, endMs } = timed(rows);
+    const title = scriptHeadline(script).headline;
+    const planned = planStudyCards({
+      study, captions, audioEndMs: endMs, title, clock: phraseClock({ script, captions, audioEndMs: endMs }),
+      presenter: mode ? { mode, introSecs: seconds, tailSecs: seconds } : null,
+    });
+    return { planned, endMs, title };
+  };
+  const SCRIPTS = [
+    "สอนให้เข้าใจ เลือกหัวข้อ ยกตัวอย่าง ลองทำตาม แล้วค่อยสรุป",
+    "ทำคลิปสอนให้คนดูจบ เปิดด้วยคำถามที่เขาสงสัย เล่าปัญหาให้เห็นภาพ บอกวิธีแก้ทีละขั้น ยกเคสลูกค้าจริงมาประกอบ แล้วปิดด้วยสรุปสั้น ๆ",
+    "ทำไมคอร์สออนไลน์ถึงขายไม่ออก? เพราะหน้าขายไม่บอกผลลัพธ์ ลองเขียนผลลัพธ์ให้ชัด ใส่รีวิว 3 คน แล้วตั้งราคาที่ 1,990 บาท",
+    "ใช้ AI ช่วยงานเร็วขึ้น เปิด ChatGPT เขียน prompt ให้ชัด ตรวจงานก่อนส่งทุกครั้ง แล้วเก็บ prompt ที่ดีไว้ใช้ต่อ",
+    "เริ่มพูดหน้ากล้องยังไงดี หายใจลึก ๆ ก่อนกดอัด มองเลนส์เหมือนมองเพื่อน พูดช้าลงครึ่งหนึ่ง เว้นจังหวะเมื่อจบประโยค อัดใหม่ได้เสมอ ไม่ต้องสมบูรณ์แบบ ทำทุกวันวันละ 1 คลิป ครบเดือนแล้วกลับมาดูคลิปแรก จะเห็นว่าตัวเองพัฒนาขึ้นเยอะ",
+    "รีวิวหูฟังตัวนี้ เสียงกลางชัด เบสไม่บวม ใส่นานไม่เจ็บหู แบตอยู่ได้ 30 ชั่วโมง คุ้มกับราคานี้",
+  ];
+  for (const script of SCRIPTS) for (const mode of ["bookend", "bookend-both"]) {
+    const { planned, endMs } = plan("expert", script, mode, 7);
+    const name = `${mode}: "${script.slice(0, 26)}…"`;
+    const { windows = [], copy = [], presenter } = planned ?? {};
+    check(`${name} is presenter, cards, presenter`,
+      windows.length > 2 && copy[0] === null && copy.at(-1) === null && copy.slice(1, -1).every((card) => card?.items?.length),
+      JSON.stringify(windows));
+    check(`${name} stays covered and spends no more presenter seconds than asked for`,
+      windows[0]?.startMs === 0 && windows.at(-1)?.endMs === endMs && windows.every((w, i) => !i || w.startMs === windows[i - 1].endMs)
+        && presenter!.introSecs <= 7 && presenter!.tailSecs <= 7
+        && (mode === "bookend-both" || presenter!.introSecs + presenter!.tailSecs <= 7)
+        && presenter!.introSecs === windows[0].endMs / 1_000 && presenter!.tailSecs === (endMs - windows.at(-1)!.startMs) / 1_000,
+      JSON.stringify(presenter));
+    check(`${name} the cards say their part of the script once and in order`,
+      copy.every((card, i) => !card || spokenKey([card.title, ...card.items!].join("")) === spokenKey(windows[i].text)));
+  }
+  const teaching = plan("expert", SCRIPTS[0], "bookend").planned!;
+  check("spoken steps are numbered, statements are not",
+    teaching.copy[1]!.listStyle === "steps" && plan("expert", SCRIPTS[5], "bookend").planned!.copy[1]!.listStyle === "lines");
+  check("every step of a lesson has its own picture",
+    new Set(teaching.copy[1]!.items!.map((step) => stepPicture(step))).size === teaching.copy[1]!.items!.length
+      && teaching.copy[1]!.items!.every(stepPicture));
+  check("a script without a break is cut where its captions change",
+    plan("expert", "วันนี้จะมาแชร์เทคนิคการตั้งเป้าหมายให้ทำได้จริงแบบไม่กดดันตัวเองจนเกินไปนะครับ", "bookend", 5,
+      ["วันนี้จะมาแชร์เทคนิค", "การตั้งเป้าหมายให้ทำได้จริง", "แบบไม่กดดันตัวเอง", "จนเกินไปนะครับ"]).planned?.windows.length === 3);
+  check("no room for both turns, or a presenter for the whole clip, leaves today's plan",
+    !plan("expert", "ลงทุนครั้งแรก ต้องรู้อะไร", "bookend").planned && !plan("expert", SCRIPTS[0], "full").planned);
+
+  const shop = plan("shop", "ขายของในไบโอ เริ่มจากลิงก์เดียว เลือกรูปสินค้า ใส่ราคาขาย ลูกค้าเปิดดู สแกนจ่าย แล้วส่งสลิป");
+  check("a shop card starts on the first words after the title and says only what is heard while it is up",
+    spokenKey(shop.planned!.windows[0].text) === spokenKey(shop.title)
+      && shop.planned!.copy.every((card, i) => spokenKey(card!.items!.join("")) === spokenKey(shop.planned!.windows[i].text) && card!.items!.length <= 3));
+
+  const SHOWS: readonly (readonly [string, string | undefined])[] = [
+    ["สแกนจ่าย", "qr"], ["จ่ายผ่าน PromptPay ได้เลย", "qr"], ["ลูกค้าโอนเงินเข้าบัญชี", "qr"], ["แล้วส่งสลิป", "slip"], ["ใส่ราคาขาย", "price"],
+    ["ตั้งราคา 199 บาท", "price"], ["เลือกรูปสินค้า", "photo"], ["กดสั่งซื้อในตะกร้า", "checkout"], ["เพิ่มสินค้าเข้าร้าน", "grid"],
+    ["ขนมปังอบใหม่ทุกเช้า", undefined], ["ส่งถึงบ้านใน 2 วัน", undefined], ["ผ้าใส่สบายไม่ร้อน", undefined],
+  ];
+  for (const [line, screen] of SHOWS) check(`the phone for "${line}" shows ${screen ?? "no payment, slip or price"}`, shopScreen(line) === screen, String(shopScreen(line)));
+
+  const card = (study: "shop" | "expert", items: string[], suppressTopHeader = false) => normalizeMotionTemplateConfig({
+    templateId: "bento.feature-matrix", themeId: "bento-grid-tech", suppressTopHeader,
+    props: { items, listStyle: "lines", subtitle: items.join(" "), revealAtMs: [0, 2_000], copySource: "script" },
+    brandCi: { study, direction: "neutral" },
+  } as never)!;
+  const shown = motionVisibleCopy(card("shop", ["เลือกรูปสินค้า", "ใส่ราคาขาย"]), 5_000);
+  check("captions know each line from the moment it is drawn",
+    shown.map(({ text }) => text).join("|") === "เลือกรูปสินค้า|ใส่ราคาขาย" && shown[0].fromMs === 0 && shown[1].fromMs > 1_500 && shown[1].fromMs <= 2_000,
+    JSON.stringify(shown));
+  check("under the clip's title the shop leaves its lines to the captions, the expert's rows stay",
+    motionVisibleCopy(card("shop", ["เลือกรูปสินค้า", "ใส่ราคาขาย"], true), 5_000).length === 0
+      && motionVisibleCopy(card("expert", ["เลือกหัวข้อ", "ยกตัวอย่าง"], true), 5_000).length === 2);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
