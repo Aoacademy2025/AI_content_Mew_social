@@ -1,9 +1,10 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
-import { countDigits, readNumberScene, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
+import { countDigits, HELD_STEP_MS, readNumberScene, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { inkFor } from "./ClipMotionArt";
-import { motionSubject, paintAction } from "./MotionAction";
+import { paintAction } from "./MotionAction";
+import { pictureStandsAlone, versusSubjects } from "./number-scene-picture";
 
 type Ctx = CanvasRenderingContext2D;
 type Ink = string | CanvasGradient;
@@ -18,8 +19,18 @@ type Stage = {
   c: Ctx;
   /** Seconds since the card started; stops before the end so the finished picture is still. */
   t: number;
+  /** Seconds since the card started, for the short flourish of a landing. */
+  now: number;
+  /** Length of the card in seconds. */
+  total: number;
   /** When text number `i` of `count` is spoken. */
+  said: (i: number, count: number) => number;
+  /** When that text may be on the card: never while the clip's headline is still over it. */
   at: (i: number, count: number) => number;
+  /** When the headline over the card is gone, 0 without one. */
+  held: number;
+  /** 0 while the picture sits under the headline, 1 once it has the whole card. */
+  free: number;
   /** Latest moment something may still arrive. */
   last: number;
   top: number;
@@ -38,6 +49,16 @@ function ember(color: string) {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   return r > 190 && g > 150 && b < 150 && g > b + 60 ? mix(color, "#F97316", 0.55) : color;
 }
+const luminance = (color: string) => [1, 3, 5].reduce((sum, i, k) => {
+  const v = parseInt(color.slice(i, i + 2), 16) / 255;
+  return sum + [0.2126, 0.7152, 0.0722][k] * (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+}, 0);
+/** The colour itself where it reads on the page, else as little ink as it needs. */
+function legible(color: string, page: string, ink: string) {
+  const contrast = (c: string) => { const [a, b] = [luminance(c), luminance(page)].sort((x, y) => y - x); return (a + 0.05) / (b + 0.05); };
+  for (let part = 0; part < 1; part += 0.1) if (contrast(mix(color, ink, part)) >= 4.5) return mix(color, ink, part);
+  return ink;
+}
 const chroma = (color: string) => {
   const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
   return Math.max(...rgb) - Math.min(...rgb);
@@ -45,6 +66,8 @@ const chroma = (color: string) => {
 
 const HOLD = 0.9;
 const BOTTOM = 738;
+/** First free height below a headline. */
+const UNDER_TITLE = 296;
 
 function box(c: Ctx, x: number, y: number, w: number, h: number, r: number, fill?: Ink, stroke?: Ink, line = 2) {
   c.beginPath();
@@ -166,6 +189,15 @@ function enter(s: Stage, start: number, draw: (shown: number) => void, rise = 18
   s.c.translate(0, rise * (1 - shown));
   draw(shown);
   s.c.restore();
+}
+
+/** Fits a picture that needs the page from `topmost` down under the headline, and lets it grow when that has gone. */
+function underTitle(s: Stage, topmost: number) {
+  if (s.free >= 1) return;
+  const k = 1 - (1 - (BOTTOM - UNDER_TITLE) / (BOTTOM - topmost)) * (1 - s.free);
+  s.c.translate(270, BOTTOM);
+  s.c.scale(k, k);
+  s.c.translate(-270, -BOTTOM);
 }
 
 function backdrop(s: Stage, cy: number) {
@@ -352,6 +384,126 @@ function coins(s: Stage, x: number, y: number, width: number, height: number, to
   });
 }
 
+/** A coin seen from the front, a little from above. */
+function disc(c: Ctx, x: number, y: number, r: number, tilt: number, spin: number, shine = 0) {
+  const [edge, body, bright, face, rim] = GOLD, ry = r * tilt, depth = r * 0.17;
+  c.save();
+  c.translate(x, y);
+  c.rotate(spin);
+  for (let i = 4; i >= 0; i--) oval(c, 0, depth * i / 4, r, ry, i === 4 ? edge : fade(c, -r, 0, r, 0, edge, body, bright, body, edge));
+  oval(c, 0, 0, r, ry, rim);
+  oval(c, 0, -r * 0.015, r * 0.95, ry * 0.95, fade(c, -r, -ry, r, ry, bright, face, body));
+  c.scale(1, tilt);
+  c.strokeStyle = rim;
+  c.lineWidth = r * 0.05;
+  c.beginPath();
+  c.arc(0, 0, r * 0.76, 0, TAU);
+  c.stroke();
+  c.lineWidth = r * 0.1;
+  c.lineCap = "round";
+  c.lineJoin = "round";
+  const u = r * 0.19;
+  c.beginPath();
+  c.moveTo(-u, -u * 2);
+  c.lineTo(-u, u * 2);
+  c.moveTo(-u, -u * 2);
+  c.bezierCurveTo(u * 2, -u * 2.3, u * 2, 0, -u, 0);
+  c.bezierCurveTo(u * 2.6, 0, u * 2.6, u * 2.3, -u, u * 2);
+  c.moveTo(0, -u * 2.8);
+  c.lineTo(0, u * 2.8);
+  c.stroke();
+  c.globalAlpha *= 0.5;
+  c.beginPath();
+  c.arc(0, 0, r * 0.86, Math.PI * 1.05, Math.PI * 1.45);
+  c.strokeStyle = "#FFFFFF";
+  c.lineWidth = r * 0.07;
+  c.stroke();
+  c.restore();
+  if (shine > 0) { c.save(); c.globalAlpha *= shine; c.translate(x, y); c.rotate(spin); oval(c, 0, 0, r, ry, "#FFFFFF"); c.restore(); }
+}
+
+/** A glass jar standing on `y` that holds exactly `total` coins once `landed` reaches it. */
+function jar(s: Stage, x: number, y: number, h: number, total: number, landed: number, color: string, ceiling = 0) {
+  const { c, dark } = s, w = Math.min(430, Math.max(h, Math.min(390, h * 1.6))), left = x - w / 2, top = y - h, lip = h * 0.1, neck = w * 0.39;
+  const body = () => {
+    c.beginPath();
+    c.moveTo(x - neck, top + lip);
+    c.bezierCurveTo(x - neck, top + lip + h * 0.09, left, top + lip + h * 0.07, left, top + lip + h * 0.2);
+    c.lineTo(left, y - w * 0.15);
+    c.quadraticCurveTo(left, y, left + w * 0.15, y);
+    c.lineTo(left + w * 0.85, y);
+    c.quadraticCurveTo(left + w, y, left + w, y - w * 0.15);
+    c.lineTo(left + w, top + lip + h * 0.2);
+    c.bezierCurveTo(left + w, top + lip + h * 0.07, x + neck, top + lip + h * 0.09, x + neck, top + lip);
+    c.closePath();
+  };
+  oval(c, x, y + 4, w * 0.62, h * 0.045, dark ? "#00000066" : "#0000001F");
+  glow(c, x, y - h * 0.32, w * 0.9, h * 0.62, ember(color), (dark ? 0.24 : 0.16) + 0.2 * landed / total);
+  body();
+  c.fillStyle = fade(c, left, 0, left + w, 0, dark ? "#FFFFFF2B" : "#8FB6C833", dark ? "#FFFFFF0D" : "#FFFFFF66", dark ? "#FFFFFF20" : "#8FB6C82B");
+  c.fill();
+  // The jar is open: the far side of the rim, then the coins, then the near side.
+  const rimX = neck + w * 0.035, rimY = Math.min(lip * 0.5, w * 0.06), rim = top + rimY, band = lip * 0.72;
+  const glass = dark ? "#FFFFFFC4" : "#6E93A6", rimLine = Math.max(2.4, h * 0.009);
+  oval(c, x, rim, rimX, rimY, dark ? "#0000005C" : "#8FB6C840");
+  c.beginPath();
+  c.ellipse(x, rim, rimX, rimY, 0, Math.PI, TAU);
+  c.strokeStyle = glass;
+  c.lineWidth = rimLine;
+  c.stroke();
+  // Rows of coins that lean on each other, wide and narrow in turn, up to about two thirds of the jar.
+  const rows: number[] = [], wide = total <= 4 ? 3 : total <= 13 ? 4 : 5;
+  for (let left = total; left > 0; left -= rows[rows.length - 1]) rows.push(Math.min(left, rows.length % 2 ? wide - 1 : wide));
+  const r = Math.min(w * 0.88 / (2 * wide), h * 0.66 / (0.9 + rows.length * 1.1)), step = Math.min(r * 1.5, (h * 0.68 - r * 1.8) / Math.max(1, rows.length - 1));
+  const floor = y - h * 0.035 - r * 0.92;
+  let index = 0;
+  c.save();
+  c.beginPath();
+  c.rect(0, ceiling, 540, 960 - ceiling);
+  c.clip();
+  rows.forEach((count, row) => {
+    for (let i = 0; i < count; i++, index++) {
+      const local = clamp(landed - index);
+      if (local <= 0) continue;
+      const roll = Math.sin(index * 12.9898) * 0.5, full = row % 2 ? wide - 1 : wide;
+      const px = x + (i - (full - 1) / 2) * (w * 0.88 / wide) + roll * r * 0.16, py = floor - row * step + roll * r * 0.2;
+      // It drops through the neck, turns over on the way and settles on the heap.
+      const fall = clamp(local / 0.72) ** 1.8, rest = clamp((local - 0.72) / 0.28);
+      const from = top - r * 0.7, spin = roll * 0.7, tilt = 0.8 + 0.12 * Math.cos(index * 7.3);
+      c.save();
+      c.globalAlpha *= clamp(local * 7);
+      disc(c, x + roll * neck * 0.7 + (px - x - roll * neck * 0.7) * fall ** 1.6, from + (py - from) * fall - r * 0.16 * Math.sin(Math.PI * rest),
+        r, tilt * (1 - 0.7 * Math.abs(Math.sin(Math.PI * 2 * fall)) * (1 - fall)), spin * fall + (1 - fall) * roll * 3, 0.5 * Math.sin(Math.PI * rest));
+      c.restore();
+    }
+  });
+  c.restore();
+  // The front of the glass lies over the coins.
+  c.save();
+  body();
+  c.clip();
+  c.fillStyle = fade(c, 0, y - h * 0.09, 0, y, "#FFFFFF00", dark ? "#FFFFFF2E" : "#FFFFFF66");
+  c.fillRect(left, y - h * 0.09, w, h * 0.09);
+  box(c, left + w * 0.07, top + h * 0.3, w * 0.065, h * 0.5, w * 0.033, fade(c, 0, top + h * 0.3, 0, top + h * 0.8, "#FFFFFFB8", "#FFFFFF14"));
+  box(c, left + w * 0.165, top + h * 0.3, w * 0.02, h * 0.3, w * 0.01, "#FFFFFF66");
+  box(c, left + w * 0.9, top + h * 0.36, w * 0.028, h * 0.42, w * 0.014, "#FFFFFF52");
+  c.restore();
+  body();
+  c.strokeStyle = fade(c, left, top, left + w, y, dark ? "#FFFFFFD9" : "#6E93A6", dark ? "#FFFFFF66" : "#9DBAC7", dark ? "#FFFFFFB0" : "#6E93A6");
+  c.lineWidth = Math.max(3, h * 0.012);
+  c.stroke();
+  c.beginPath();
+  c.ellipse(x, rim, rimX, rimY, 0, Math.PI, 0, true);
+  c.lineTo(x + rimX, rim + band);
+  c.ellipse(x, rim + band, rimX, rimY, 0, 0, Math.PI);
+  c.closePath();
+  c.fillStyle = fade(c, x - neck, 0, x + neck, 0, dark ? "#FFFFFF80" : "#B7D2DE", dark ? "#FFFFFF2E" : "#EAF5FA", dark ? "#FFFFFF6B" : "#B7D2DE");
+  c.fill();
+  c.strokeStyle = glass;
+  c.lineWidth = rimLine;
+  c.stroke();
+}
+
 function clock(s: Stage, x: number, y: number, r: number, scene: ValueScene, q: number) {
   const { c, ink, primary, accent } = s;
   const amount = scene.parts?.amount ?? 0;
@@ -468,26 +620,30 @@ function waves(s: Stage, y: number, h: number, q: number) {
   c.restore();
 }
 
+const numberLands = (s: Stage, spoken: number) => Math.max(1, Math.min(spoken + 0.3, s.total - 1.2));
 function numberProgress(s: Stage, spoken: number) {
   // The counter lands on the exact value while it is being said.
-  const start = 0.2, end = Math.max(spoken + 0.3, start + 0.8);
+  const start = 0.2, end = numberLands(s, spoken);
   const x = clamp((s.t - start) / (end - start));
   return 1 - (1 - x) ** 1.5;
 }
 
 function valueScene(s: Stage, scene: ValueScene) {
   const { c, top, low, primary, accent, ink } = s;
-  const said = s.at(scene.order.value, scene.order.count), noted = s.at(scene.order.value + 1, scene.order.count);
-  const q = numberProgress(s, said), { parts, share } = scene;
+  const place = scene.order.value, said = s.at(place, scene.order.count), noted = s.at(place + 1, scene.order.count);
+  const q = numberProgress(s, s.said(place, scene.order.count)), { parts, share } = scene;
   if (share && scene.art !== "battery") return ringScene(s, scene, q, noted);
   backdrop(s, low ? 470 : 400);
   const labelY = top + (low ? 34 : 78);
   let used = 0;
-  enter(s, 0, () => { used = write(s, scene.label, 270, labelY, 452, low ? 38 : 44, { min: 26, max: 3 }); }, 14);
+  enter(s, s.held, () => { used = write(s, scene.label, 270, labelY, 452, low ? 38 : 44, { min: 26, max: 3 }); }, 14);
   const size = low ? 170 : scene.label ? 262 : 300, y = labelY + used / 2 + (low ? 92 : 148);
   const shown = parts && q < 1 ? countDigits(parts, parts.decimals || Math.abs(parts.amount) > 20 ? Math.max(q, 0.02) : Math.max(1, Math.ceil(q * Math.abs(parts.amount))) / Math.abs(parts.amount)) : parts?.digits ?? scene.value;
   const light = s.dark ? fade(c, 0, y - size * 0.4, 0, y + size * 0.4, "#FFFFFF", mix("#FFFFFF", primary, 0.28)) : ink;
   let numberBottom = y + size * 0.4;
+  c.save();
+  // Under the headline only the picture counts up.
+  if (s.held) c.globalAlpha *= out((s.t - Math.min(said, s.held + HELD_STEP_MS / 1000)) / 0.35);
   if (parts && !s.glass) {
     // Digits and unit share a baseline; the unit is a little under half the digits.
     c.font = `800 100px ${s.font}`;
@@ -531,6 +687,7 @@ function valueScene(s: Stage, scene: ValueScene) {
     c.restore();
     numberBottom = middle + block / 2 - l.size * 0.18;
   }
+  c.restore();
   let artTop = numberBottom + (low ? 26 : 40);
   if (scene.note) {
     const noteStyle = [low ? 30 : 36, low ? 24 : 26] as const, l = layout(c, s.font, scene.note, 448, ...noteStyle, 600, 3);
@@ -538,10 +695,11 @@ function valueScene(s: Stage, scene: ValueScene) {
     enter(s, noted, () => { write(s, scene.note, 270, artTop + tall / 2 - 8, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3, ink: mix(ink, primary, 0.2) }); });
     artTop += tall + 16;
   } else {
-    const w = 118 * out(q * 1.6);
-    box(c, 270 - w / 2, artTop - 8, w, 7, 3.5, accent);
+    const w = 118 * out(q * 1.6) * s.free;
+    if (w > 1) box(c, 270 - w / 2, artTop - 8, w, 7, 3.5, accent);
     artTop += 22;
   }
+  artTop += (UNDER_TITLE + 14 - artTop) * (1 - s.free);
   const h = BOTTOM - artTop, mid = artTop + h / 2, whole = parts ? Math.round(parts.amount) : 0;
   if (h < 96) return;
   if (scene.art === "books") {
@@ -584,9 +742,11 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
   const extra = scene.note ? (low ? 52 : 78) : 0, r = (low ? 118 : 156) - extra * 0.32, labelY = top + (low ? 26 : 74) - extra * 0.3;
   const cy = labelY + (low ? 60 : 86) + r;
   backdrop(s, cy);
+  c.save();
+  underTitle(s, s.glass ? labelY - 58 : cy - r - 40);
   const size = Math.min(low ? 50 : 66, 392 / share.cells - 12), rowY = cy + r + (low ? 62 : 98) - extra * 0.18, noteY = rowY + size / 2 + extra * 0.62;
   if (s.glass) panel(s, 34, labelY - (low ? 40 : 58), 472, rowY + size / 2 + extra + (low ? 22 : 34) - labelY + (low ? 40 : 58), 40);
-  enter(s, 0, () => { write(s, scene.label, 270, labelY + (low ? 0 : 6), 424, low ? 34 : 42, { min: 25 }); }, 14);
+  enter(s, s.held, () => { write(s, scene.label, 270, labelY + (low ? 0 : 6), 424, low ? 34 : 42, { min: 25 }); }, 14);
   const fill = share.part * q, start = -Math.PI / 2;
   // Fine scale around the dial: one mark for every two percent.
   for (let i = 0; i < 50; i++) {
@@ -615,18 +775,34 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
   }
   c.restore();
   const { parts } = scene;
-  const landed = 1 + 0.06 * Math.sin(Math.PI * clamp((q - 0.86) / 0.14));
+  // The amount lights up as it lands and stays lit; a ring of light runs out from it.
+  const since = (s.now - Math.max(numberLands(s, s.said(scene.order.value, scene.order.count)), s.held)) / 0.45, lit = smooth(since * 2);
+  const landed = 1 + 0.08 * lit + 0.12 * Math.sin(Math.PI * clamp(since)) * (1 - 0.4 * clamp(since));
+  if (since > 0 && since < 1) {
+    c.save();
+    c.globalAlpha *= 0.8 * (1 - since);
+    c.beginPath();
+    c.arc(270, cy, r + 14 + 62 * out(since), 0, TAU);
+    c.strokeStyle = accent;
+    c.lineWidth = 7 * (1 - since) + 1;
+    c.stroke();
+    c.restore();
+  }
+  if (lit > 0) glow(c, 270, cy, r * 0.94, r * 0.94, accent, (dark ? 0.42 : 0.2) * lit);
+  const digits = lit ? mix(ink, legible(accent, mix(s.bg, primary, 0.2), ink), lit) : ink;
   c.save();
+  if (s.held) c.globalAlpha *= out((s.t - s.held) / 0.35);
+  if (lit && dark) { c.shadowColor = accent; c.shadowBlur = 12 * lit; }
   c.translate(270, cy + 4);
   c.scale(landed, landed);
   if (parts) {
     c.font = `800 100px ${s.font}`;
     const f = Math.min(low ? 84 : 116, (r * 2 - 58) * 100 / c.measureText(scene.value).width);
-    write({ ...s }, scene.value.replace(parts.digits, countDigits(parts, q)), 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1 });
+    write({ ...s }, scene.value.replace(parts.digits, countDigits(parts, q)), 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
   } else {
     // "3 จาก 5 ข้อ": the first number leads, the whole sits under it.
     const cut = scene.value.search(/จาก|ใน/u), first = scene.value.slice(0, cut).trim(), rest = scene.value.slice(cut).trim();
-    write(s, first, 0, -r * 0.16, r * 1.5, low ? 92 : 128, { min: 40, weight: 800, max: 1 });
+    write(s, first, 0, -r * 0.16, r * 1.5, low ? 92 : 128, { min: 40, weight: 800, max: 1, ink: digits });
     write(s, rest, 0, r * 0.44, r * 1.4, low ? 30 : 38, { min: 24, weight: 600, max: 1, ink: mix(ink, accent, 0.45) });
   }
   c.restore();
@@ -646,6 +822,7 @@ function ringScene(s: Stage, scene: ValueScene, q: number, noted: number) {
     if (share.done && full >= 1) tick(c, x, rowY, size * 0.58, "#FFFFFF", size * 0.11, clamp((on - 0.5) * 2));
   }
   if (scene.note) enter(s, noted, () => { write(s, scene.note, 270, noteY, 424, low ? 28 : 32, { min: 24, weight: 600 }); });
+  c.restore();
 }
 
 function priceTag(s: Stage, x: number, y: number, k: number, angle: number, arrow: number, lower: boolean) {
@@ -685,7 +862,9 @@ function priceTag(s: Stage, x: number, y: number, k: number, angle: number, arro
 function priceScene(s: Stage, scene: PriceScene) {
   const { c, top, low, primary, accent, ink, dark } = s;
   const from = s.at(scene.title ? 1 : 0, scene.title ? 3 : 2), to = s.at(scene.title ? 2 : 1, scene.title ? 3 : 2);
-  const now = (s.t - to) / 0.45, both = (s.t - Math.max(from, to)) / 0.45, settled = smooth(both);
+  // A cut price is on its way before the new amount is said: the old one is crossed out and an empty place opens below it.
+  const wait = to - from, early = scene.lower && wait > 1.6 ? from + Math.max(1, wait * 0.42) : Math.max(from, to);
+  const now = (s.t - to) / 0.45, both = (s.t - early) / 0.45, settled = smooth(both);
   const zoom = 1 - settled, k = (low ? 0.66 : scene.title ? 0.84 : 1.08) * (1 + (low ? 0.1 : 0.28) * zoom);
   // The old price waits in the middle and makes room when the new one is said.
   const shift = (low ? 56 : 78) * zoom;
@@ -693,7 +872,7 @@ function priceScene(s: Stage, scene: PriceScene) {
   backdrop(s, cardY + 130);
   if (scene.title) enter(s, 0, () => { write(s, scene.title, 270, top + (low ? 6 : 40), 452, 38, { min: 26 }); }, 12);
   const sway = 0.24 * Math.exp(-s.t * 0.75) * Math.cos(s.t * 3.4) + (now > 0 ? 0.1 * Math.exp(-(s.t - to) * 2.6) * Math.sin((s.t - to) * 7) : 0);
-  if (scene.baht) priceTag(s, 270, tagTop, k, sway, smooth((s.t - to - 0.1) / 0.5), scene.lower);
+  if (scene.baht) priceTag(s, 270, tagTop, k, sway, smooth((s.t - early - 0.1) / 0.5), scene.lower);
   else {
     const r = 74 * k, y = tagTop + 116 * k, d = scene.lower ? 1 : -1;
     oval(c, 270, y, r + 12, r + 12, `${accent}26`);
@@ -726,9 +905,30 @@ function priceScene(s: Stage, scene: PriceScene) {
       c.restore();
     }
   });
-  if (now <= 0) return;
   // Said before the old price, the new one first stands in its place.
   const y = cardY + (oldH + 20) * (to < from ? settled : 1), grown = pop(now / 1.1);
+  if (early < to && both > 0 && now < 1) {
+    // The empty place breathes and arrows run down into it.
+    const breath = 0.5 + 0.5 * Math.sin((s.t - early) * 5 - 1.2), nx = Math.min(1, both * 1.2);
+    c.save();
+    c.globalAlpha *= smooth(nx) * (1 - clamp(now * 3));
+    glow(c, 270, y + newH / 2, 300, 170, accent, 0.16 + 0.2 * breath);
+    c.setLineDash([16, 13]);
+    c.lineDashOffset = -s.t * 26;
+    box(c, 40, y + 4, 460, newH - 8, 32, `${accent}14`, `${accent}CC`, 3.5);
+    c.setLineDash([]);
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    for (let i = 0; i < 3; i++) {
+      const step = ((s.t - early) * 0.9 + i / 3) % 1, ay = y + newH * (0.2 + 0.52 * step);
+      c.save();
+      c.globalAlpha *= Math.sin(Math.PI * step);
+      trace(c, accent, 11, 270 - 38, ay - 10, 270, ay + 22, 270 + 38, ay - 10);
+      c.restore();
+    }
+    c.restore();
+  }
+  if (now <= 0) return;
   c.save();
   c.globalAlpha *= clamp(now * 3);
   c.translate(270, y + newH / 2 + 40 * (1 - out(now)));
@@ -785,24 +985,16 @@ function foldingStand(s: Stage, color: string, open: number) {
   oval(c, -68, 100, 7, 7, deep);
 }
 
-/** Names such as "แบบปรับสูง" point back to the thing the other side already named. */
-const POINTS_BACK = /^(?:แบบ|รุ่น|อัน|ตัว(?:เล็ก|ใหญ่|ที่|นี้)|สี|ไซซ์|ไซส์|ขนาด|ชนิด)/u;
-function versusSubjects(scene: VersusScene): Parameters<typeof paintAction>[1][] {
-  const find = (text: string) => /ขาตั้ง/u.test(text) ? "stand" as const : motionSubject("product", text);
-  const own = [scene.left, scene.right].map(side => find(side.text)), shared = find(scene.title);
-  const left = own[0] ?? shared ?? (POINTS_BACK.test(scene.left.name) ? own[1] : undefined);
-  const right = own[1] ?? shared ?? (POINTS_BACK.test(scene.right.name) ? own[0] : undefined);
-  return left && right ? [left, right] : [];
-}
-
 function versusScene(s: Stage, scene: VersusScene) {
   const { c, top, low, primary, accent, ink, dark } = s;
   const shift = scene.title ? 1 : 0, from = s.at(shift, 2 + shift), to = s.at(1 + shift, 2 + shift);
   const subjects = versusSubjects(scene), art = subjects.length > 0;
   const head = low ? 22 : scene.title ? 128 : 66, room = BOTTOM - top - head - 4;
-  const h = art ? room : Math.min(room, 452), y = top + head + (room - h) * 0.42;
+  const open = art ? room : Math.min(room, 452), openY = top + head + (room - open) * 0.42;
+  // Under the headline the two pictures share the room below it, and grow when it has gone.
+  const y = openY + (Math.max(openY, UNDER_TITLE) - openY) * (1 - s.free), h = open + (BOTTOM - 4 - UNDER_TITLE - open) * (1 - s.free);
   backdrop(s, y + h * 0.4);
-  if (scene.title) enter(s, 0, () => { write(s, scene.title, 270, top + (low ? -8 : 58) + (room - h) * 0.3, 460, 44, { min: 26 }); }, 12);
+  if (scene.title) enter(s, s.held, () => { write(s, scene.title, 270, top + (low ? -8 : 58) + (room - open) * 0.3, 460, 44, { min: 26 }); }, 12);
   const isAmount = (reason: string) => /^[^0-9๐-๙]{0,8}[0-9๐-๙][0-9๐-๙,.]*\s*\S{0,10}$/u.test(reason);
   // The two sides are peers, so they share one type size.
   const sides = [scene.left, scene.right];
@@ -818,7 +1010,7 @@ function versusScene(s: Stage, scene: VersusScene) {
     const color = i ? primary : second, start = i ? to : from, x = 28 + i * 247, w = 237, cx = x + w / 2;
     // The side being spoken about leads; both are at full strength once both are said.
     const active = i === later ? smooth((s.t - turn) / 0.35) : 1 - 0.3 * smooth((s.t - turn) / 0.3) + 0.3 * smooth((s.t - turn - 1.1) / 0.5);
-    const shown = i === later ? 0.3 + 0.7 * active : active;
+    const shown = s.held ? 1 : i === later ? 0.3 + 0.7 * active : active;
     const { name, reason, text } = sideCopy;
     c.save();
     c.globalAlpha *= out((s.t - (i === later ? 0.12 : 0)) / 0.4);
@@ -829,7 +1021,11 @@ function versusScene(s: Stage, scene: VersusScene) {
     box(c, x, y, w, h, 28, dark ? mix(mix(s.bg, "#000000", 0.25), ember(color), 0.1) : mix(s.bg, color, 0.1));
     c.restore();
     box(c, x, y, w, h, 28, fade(c, 0, y, 0, y + h, `${ember(color)}1F`, `${ember(color)}0A`), color, 3);
-    const artH = h * (art ? 0.56 : 0.5), artY = y + artH * 0.54, life = clamp((s.t - start) / 1.6);
+    const named = s.held ? smooth((s.t - start + 0.1) / 0.5) : 1;
+    const artH = h * (art ? 1 - 0.44 * named : 0.5), artY = y + artH * 0.54;
+    // With a headline above, both things are at work from the start and once more when their side is said.
+    const opens = s.held ? 0.15 + i * 0.7 : start, again = s.held && start - opens > 1.9 ? clamp((s.t - start) / 1.6) : 0;
+    const life = clamp((s.t - opens) / 1.6), dip = Math.sin(Math.PI * smooth(again)), raised = smooth(life) * (1 - 0.8 * dip);
     c.save();
     c.beginPath();
     c.roundRect(x + 2, y + 2, w - 4, h - 4, 26);
@@ -837,7 +1033,7 @@ function versusScene(s: Stage, scene: VersusScene) {
     glow(c, cx, artY, w * 0.62, artH * 0.6, ember(color), dark ? 0.4 : 0.2);
     if (art) {
       const subject = subjects[i], stand = subject === "stand";
-      const k = stand ? Math.min(0.98, artH / 318) : Math.min(0.86, artH / 330);
+      const k = stand ? Math.min(0.88, artH / 318) : Math.min(0.86, artH / 330);
       c.beginPath();
       c.rect(x, y, w, artH);
       c.clip();
@@ -845,11 +1041,11 @@ function versusScene(s: Stage, scene: VersusScene) {
       c.scale(k, k);
       if (stand && /พับ/u.test(text)) {
         c.scale(1.12, 1.12);
-        foldingStand(s, color, 1 - Math.sin(Math.PI * smooth(life)) * 0.92);
+        foldingStand(s, color, 1 - Math.max(Math.sin(Math.PI * smooth(life)), dip) * 0.92);
       } else {
         const rises = stand && /สูง|ยืด|ปรับ/u.test(text);
         c.translate(-270, -350);
-        paintAction(c, rises ? "raise-stand" : subject, rises ? 0.08 + 0.7 * smooth(life) : 0.2 + 0.58 * smooth(life),
+        paintAction(c, rises ? "raise-stand" : subject, rises ? 0.08 + 0.7 * raised : 0.2 + 0.58 * raised,
           { primary: color, accent: second, paper: mix(s.bg, "#000000", dark ? 0.35 : 0), ink }, text);
       }
     } else for (let k = 0; k < 5; k++) {
@@ -883,16 +1079,13 @@ function versusScene(s: Stage, scene: VersusScene) {
 
 function savingScene(s: Stage, scene: SavingScene) {
   const { c, top, low, ink, dark } = s;
-  const { lines, goal, starts, count } = scene, n = lines.length;
-  const said = starts.map(start => {
-    const i = Math.floor(start), from = s.at(i, count);
-    return start > i ? from + (s.at(i + 1, count) - from) * (start - i) : from;
-  }), end = said[n - 1];
+  const { lines, goal } = scene, n = lines.length;
+  const said = savingLineTimes(scene, s.at), end = said[n - 1];
   const hue = chroma(s.accent) > chroma(s.primary) ? s.accent : s.primary;
   backdrop(s, low ? 520 : 430);
   const isAmount = (line: string) => /[0-9๐-๙]/u.test(line);
-  const steps = lines.slice(0, -1), rowH = low ? 44 : 60;
-  let y = top + (low ? 10 : 56);
+  const steps = lines.slice(0, -1), rowH = low ? 44 : s.held ? 54 : 60;
+  let y = top + (low ? 10 : s.held ? 30 : 56);
   steps.forEach((line, i) => {
     enter(s, said[i], () => {
       const lead = isAmount(line);
@@ -902,14 +1095,18 @@ function savingScene(s: Stage, scene: SavingScene) {
   });
   // The total climbs coin by coin and reaches the script's amount as it is said.
   const boxY = y - rowH * 0.5 + (low ? 8 : 18), boxH = low ? 150 : 178;
-  const begin = said[Math.max(0, lines.findIndex(isAmount))] + 0.35, land = Math.max(begin + 0.6, end + 0.35);
+  const spoken = said[Math.max(0, lines.findIndex(isAmount))] + (s.held ? 0.15 : 0.35);
+  // Under the headline the coins fall from the start; the sum joins them when the headline has gone.
+  const begin = s.held ? 0.1 : spoken, land = Math.max(spoken + 0.6, end + 0.35);
   const target = Number(goal.parts.digits.replace(/[^0-9.]/gu, "")), total = scene.coins ?? 15;
   const step = target / total * 10 ** goal.parts.decimals;
   const runs = scene.coins ? Math.abs(step - Math.round(step)) < 1e-6 : target >= 100;
   const landed = s.t < begin ? 0 : Math.min(total, 1 + (total - 1) * clamp((s.t - begin) / (land - begin)) ** 0.9);
-  const shown = out((s.t - (runs ? begin : end)) / 0.35), named = smooth((s.t - (runs ? land - 0.2 : end)) / 0.3);
+  const shown = out((s.t - (runs ? spoken : end)) / 0.35), named = smooth((s.t - (runs ? land - 0.2 : end)) / 0.3);
   if (shown > 0) {
-    const beat = 1 + 0.05 * Math.sin(Math.PI * clamp((s.t - land + 0.12) / 0.45)), mid = boxY + boxH / 2;
+    const beat = 1 + 0.05 * Math.sin(Math.PI * clamp((s.now - land + 0.12) / 0.45)), mid = boxY + boxH / 2;
+    // The sum is reached: the box fills with the light of the coins.
+    const full = s.held ? smooth((s.now - land + 0.05) / 0.3) : 0, onHue = inkFor(hue) === "#000000" ? mix(s.bg, "#000000", 0.35) : "#FFFFFF";
     c.save();
     c.globalAlpha *= shown;
     c.translate(270, mid);
@@ -917,17 +1114,28 @@ function savingScene(s: Stage, scene: SavingScene) {
     c.translate(-270, -mid);
     glow(c, 270, mid, 330, 200, ember(hue), (dark ? 0.2 : 0.12) + 0.2 * named);
     box(c, 40, boxY, 460, boxH, 30, dark ? fade(c, 0, boxY, 0, boxY + boxH, mix(s.bg, ember(hue), 0.16), mix(s.bg, "#000000", 0.2)) : "#FFFFFF", hue, 4);
+    if (full > 0) {
+      c.save();
+      c.globalAlpha *= full;
+      c.shadowColor = dark ? `${hue}99` : "#0000002B";
+      c.shadowBlur = 44;
+      box(c, 40, boxY, 460, boxH, 30, fade(c, 40, boxY, 500, boxY + boxH, mix(hue, "#FFFFFF", 0.38), hue, mix(hue, ember(hue), 0.25)), mix(hue, "#FFFFFF", 0.5), 4);
+      c.restore();
+    }
+    const figures = full > 0.5 ? onHue : ink;
     const text = s.t >= land || !runs ? goal.value : goal.value.replace(goal.parts.digits, countDigits(goal.parts, Math.floor(landed) / total));
     c.font = `800 100px ${s.font}`;
     const size = Math.min(low ? 94 : 112, 41600 / c.measureText(goal.value).width);
-    write(s, text, 270, boxY + boxH * (goal.label ? 0.52 + 0.12 * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1 });
+    write(s, text, 270, boxY + boxH * (goal.label ? 0.52 + 0.12 * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1, ink: figures });
     c.globalAlpha *= named;
-    write(s, goal.label, 270, boxY + boxH * 0.235, 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: mix(ink, hue, 0.35) });
+    write(s, goal.label, 270, boxY + boxH * 0.235, 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: full > 0.5 ? onHue : mix(ink, hue, 0.35) });
     c.restore();
   }
-  const artTop = boxY + boxH + 40;
-  coins(s, 270, BOTTOM - 18, 440, BOTTOM - 18 - artTop, total, landed, true);
-  const cheer = clamp((s.t - land) / 0.7);
+  const artTop = boxY + boxH + (s.held ? 30 : 40);
+  const tall = BOTTOM - 6 - artTop;
+  if (s.held) jar(s, 270, BOTTOM - 6, tall + (BOTTOM - 6 - UNDER_TITLE - 16 - tall) * (1 - s.free), total, landed, hue, (boxY + boxH + 4) * s.free);
+  else coins(s, 270, BOTTOM - 18, 440, BOTTOM - 18 - artTop, total, landed, true);
+  const cheer = clamp((s.now - land) / 0.7);
   if (cheer > 0) [[70, 0.06, 15], [468, 0.02, 19], [436, 0.3, 11], [108, 0.34, 10]].forEach(([x, dy, r], i) =>
     sparkle(c, x, artTop - 6 + dy * 220, r * pop(cheer * 1.6 - i * 0.12), i % 2 ? hue : "#FFFFFF"));
 }
@@ -947,13 +1155,19 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   if (!scene || !brand?.primaryColor || !brand.accentColor || !brand.backgroundColor) return false;
   const total = durationMs && durationMs > 0 ? durationMs / 1000 : 5, latest = Math.max(total * 0.4, total - HOLD - 0.45);
   const ink = inkFor(brand.backgroundColor);
+  // Under a headline whose end is known the card is all picture first, then takes the room the headline leaves.
+  // It starts on that a moment early, while the headline fades, so no frame is left without words.
+  const held = shifted && Number(config.titleUntilMs) > 0 && pictureStandsAlone(scene) ? Math.max(0.01, Math.min(latest, Number(config.titleUntilMs) / 1000 - 0.1)) : 0;
+  const t = Math.min(clamp(p) * total, Math.max(total * 0.8, total - HOLD)), low = shifted && !held;
+  const said = (i: number, count: number) => Math.min(latest, times.length === count ? times[i] / 1000
+    : scene.kind === "value" ? 0 : count < 2 ? 0 : i * Math.min(latest, total * (scene.kind === "saving" ? 0.55 : 0.42)) / (count - 1));
   c.save();
   draw[scene.kind]({
-    c, t: Math.min(clamp(p) * total, Math.max(total * 0.8, total - HOLD)),
-    at: (i, count) => Math.min(latest, times.length === count ? times[i] / 1000
-      : scene.kind === "value" ? 0 : count < 2 ? 0 : i * Math.min(latest, total * (scene.kind === "saving" ? 0.55 : 0.42)) / (count - 1)),
+    c, t, now: clamp(p) * total, total, said, held,
+    at: (i, count) => held ? Math.max(said(i, count), Math.min(latest, held + i * HELD_STEP_MS / 1000)) : said(i, count),
+    free: held ? smooth((t - held + 0.1) / 0.55) : 1,
     last: latest,
-    top: shifted ? 276 : 92, low: shifted,
+    top: low ? 276 : 92, low,
     font: `'${brand.fontFamily}', 'Kanit', 'Noto Sans Thai', sans-serif`,
     bg: brand.backgroundColor, primary: brand.primaryColor, accent: brand.accentColor,
     ink: ink === "#FFFFFF" ? "#F8FAFC" : "#111827", dark: ink === "#FFFFFF",

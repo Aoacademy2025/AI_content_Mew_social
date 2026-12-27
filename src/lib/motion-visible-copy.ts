@@ -2,8 +2,11 @@ import {
   motionTemplateEntry, normalizeMotionBrandCi, normalizeMotionSceneProps, normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri, type MotionTemplateConfig, type MotionTemplateId,
 } from "./motion-broll-catalog";
+import { brollCutAfter } from "./broll-window-style";
+import { HELD_STEP_MS, readNumberScene, savingLineTimes } from "./motion-number-scene";
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
+import { pictureStandsAlone } from "../remotion/number-scene-picture";
 
 type Layout = {
   /** Lines below the title that stay in view together. */
@@ -66,7 +69,7 @@ const ENTER_MS = 400;
 /** "ราคาเดิม 990 บาท ลดเหลือ 590 บาท" keeps its amounts on the card. */
 const PRICE_CHANGE = /^ราคา(?:เดิม)?\s*\d[\d,.]*\s*บาท\s*(?:ลด)?เหลือ\s*\d[\d,.]*\s*บาท$/u;
 
-type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader">;
+type Card = Pick<MotionTemplateConfig, "templateId" | "themeId" | "props" | "brandCi" | "catalogSample" | "copySource" | "suppressTopHeader" | "titleUntilMs">;
 
 function readCard(config: Card) {
   const props = normalizeMotionSceneProps(config, config.templateId);
@@ -145,7 +148,7 @@ export function captionsSpeakForCard(
 export function motionVisibleCopy(
   config: Card,
   durationMs: number,
-  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean } = {},
+  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean; titleUntilMs?: number } = {},
 ): VisibleText[] {
   if (options.silent || !(durationMs > 0)) return [];
   const { props, brand, script, times, figures, amounts, study, picture } = readCard(config);
@@ -210,6 +213,17 @@ export function motionVisibleCopy(
     // Without an amount these cards bring their lines in at a pace of their own.
     const rows = ownPicture || figures ? 9 : amounts ? 0 : layout?.rows ?? 0;
     if (!ownPicture && !figures && (items.length > rows && layout?.pages || badgeText && !badge.length || leftText && !sides.length)) return [];
+    const scene = figures ? readNumberScene(config.templateId, { ...props, revealAtMs: times }) : undefined;
+    if (scene) {
+      // Under the clip's headline a number card is all picture; its words come in one after the other once that has gone.
+      const held = headed && pictureStandsAlone(scene) ? Math.min(latest, options.titleUntilMs ?? config.titleUntilMs ?? 0) : 0;
+      const at = (i: number) => Math.max(Math.min(latest, times[i] ?? 0), held && Math.min(latest, held + i * HELD_STEP_MS));
+      const inPlace = times.length === (scene.kind === "saving" ? scene.count : order.length);
+      const lines = scene.kind === "saving" && inPlace ? savingLineTimes(scene, at).map((ms, i) => ({ text: scene.lines[i], ms }))
+        : order.map((text, i) => ({ text, ms: at(i) }));
+      return lines.map(({ text, ms }) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, ms)), toMs: Math.round(durationMs) }))
+        .sort((a, b) => a.fromMs - b.fromMs);
+    }
     return order.slice(0, rows + (title ? 1 : 0) + badge.length)
       .map((text, i) => ({ text, fromMs: Math.round(Math.max(ENTER_MS, Math.min(latest, times[i]))), toMs: Math.round(durationMs) }))
       .filter(({ text }) => readable(text)).sort((a, b) => a.fromMs - b.fromMs);
@@ -272,6 +286,16 @@ export function captionTrackField(shots: unknown, captions: readonly CaptionTrac
 
 const hasCard = (shot: Shot | null | undefined) => !!shot && (!!shot.motionTemplate || !!shot.src?.startsWith("motion:"));
 
+/**
+ * Whether the clip ends on its last full picture. Footage fades to black unless its window
+ * ends on a cut; a drawn card holds its finished message, unless a fade was chosen for it.
+ */
+export function clipEndsWithoutFade(shots: readonly (Shot & { transition?: unknown })[], brollTransition: unknown): boolean {
+  const last = shots.at(-1);
+  if (!last) return false;
+  return brollCutAfter([last], brollTransition)[0] || last.brollEnabled !== false && last.transition !== "dissolve" && hasCard(last);
+}
+
 /** `motionCards` for the captions that are drawn over this base video. */
 export function motionCardsField(...args: Parameters<typeof overlayMotionCards>): { motionCards?: OverlayMotionCard[] } {
   const motionCards = overlayMotionCards(...args);
@@ -320,7 +344,7 @@ export function overlayMotionCards(
       : picked && !picture ? CAPTION_TOP[card.templateId] : undefined;
     const texts = motionVisibleCopy(card, endMs - startMs, {
       silent,
-      suppressTopHeader: startMs < titleEndMs,
+      ...(startMs < titleEndMs ? { suppressTopHeader: true, titleUntilMs: titleEndMs - startMs } : {}),
       // Between two halves of one uploaded shot the card may be drawn over the footage.
       overFootage: card.brandCi?.followFootage === true && !!before?.timelineAligned && before.src === after?.src,
     }).map(text => ({

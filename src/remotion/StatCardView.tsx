@@ -1,6 +1,5 @@
 import React from "react";
 import { baseGraphemeCount } from "../lib/card-line-budget";
-import { countDigits, numberParts } from "../lib/motion-number-scene";
 import type { StatCardItem } from "../lib/stat-cards";
 import { OverlayGlint } from "./OverlayGlint";
 
@@ -8,8 +7,10 @@ export type StatCardMotion = {
   opacity: number;
   scale: number;
   translateY: number;
-  /** How far the amount has counted up, 0 to 1. Absent = the final amount. */
-  count?: number;
+  /** Size of the amount as it lands, 1 = at rest. */
+  punch?: number;
+  /** Place of the light that runs over the card, 0 to 1. Absent or at an end = none. */
+  sheen?: number;
 };
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -22,9 +23,9 @@ const easeOutBack = (x: number) => {
 
 export const STAT_CARD_ENTER_MS = 240;
 export const STAT_CARD_EXIT_MS = 200;
-const COUNT_FROM_MS = 100;
-/** The count is over early, so the amount itself is what the viewer reads. */
-const countEndMs = (durationMs: number) => Math.min(1000, Math.max(STAT_CARD_ENTER_MS, durationMs * 0.45));
+const PUNCH_FROM_MS = 120;
+/** The landing is over early, so the viewer reads a still amount. */
+const landedMs = (durationMs: number) => Math.min(1000, Math.max(STAT_CARD_ENTER_MS, durationMs * 0.45));
 
 /** Shared by browser preview and Remotion so stat cards enter/exit identically. */
 export function statCardMotionAt(elapsedMs: number, durationMs: number): StatCardMotion {
@@ -34,8 +35,10 @@ export function statCardMotionAt(elapsedMs: number, durationMs: number): StatCar
   const opacity = Math.min(enter, 1 - exit);
   const scale = 0.76 + 0.24 * easeOutBack(enter) - 0.08 * exit;
   const translateY = (1 - enter) * 36 - exit * 16;
-  const count = 1 - (1 - clamp01((elapsedMs - COUNT_FROM_MS) / (countEndMs(durationMs) - COUNT_FROM_MS))) ** 3;
-  return { opacity, scale, translateY, count };
+  // The amount is the script's own from the first frame: a counter would open on a wrong sum.
+  const landing = clamp01((elapsedMs - PUNCH_FROM_MS) / (landedMs(durationMs) - PUNCH_FROM_MS));
+  const punch = 1 + 0.17 * Math.sin(Math.PI * Math.sqrt(landing)) * (1 - landing);
+  return { opacity, scale, translateY, punch, sheen: landing };
 }
 
 /**
@@ -55,14 +58,13 @@ export function statCardPreviewElapsedMs(
   if (exitStart <= STAT_CARD_ENTER_MS) {
     return durationMs / 2;
   }
-  return Math.min(exitStart, Math.max(countEndMs(durationMs), clamped));
+  return Math.min(exitStart, Math.max(landedMs(durationMs), clamped));
 }
 
 /** The number leads and a spelled-out unit follows it in a smaller size. */
-function statValueLines(valueText: string, count: number) {
+function statValueLines(valueText: string) {
   const [, number, unit] = /^(.*[0-9๐-๙])([ก-๛A-Za-z.]{2,})$/u.exec(valueText) ?? [valueText, valueText, ""];
-  const parts = count < 1 ? numberParts(number) : undefined;
-  return { number, unit, shown: parts ? number.replace(parts.digits, countDigits(parts, count)) : number };
+  return { number, unit };
 }
 
 export function StatCardBadge({
@@ -81,7 +83,8 @@ export function StatCardBadge({
   const px = (n: number) => `${n * frameScale}px`;
   // Work in 1080px units so preview and export choose the same type scale.
   // Grouping separators and Thai tone marks take less space than full digits.
-  const { number, unit, shown } = statValueLines(card.valueText, motion.count ?? 1);
+  const { number, unit } = statValueLines(card.valueText);
+  const sheen = motion.sheen ?? 0;
   const units = baseGraphemeCount(number) - (number.match(/[.,]/gu)?.length ?? 0) * 0.6 + (unit ? baseGraphemeCount(unit) * 0.6 + 0.3 : 0);
   const labelLength = baseGraphemeCount(card.labelText);
   const compact = units <= 4.5 && labelLength <= 12;
@@ -110,6 +113,16 @@ export function StatCardBadge({
         fontFamily: resolvedFont,
       }}
     >
+      {sheen > 0 && sheen < 1 && (
+        <div aria-hidden style={{ position: "absolute", inset: 0, overflow: "hidden", borderRadius: "inherit" }}>
+          <div style={{
+            position: "absolute", top: "-30%", bottom: "-30%", left: 0, width: "34%",
+            background: "linear-gradient(90deg, #fff6cf00, #fff6cf5c, #fff6cf00)",
+            opacity: Math.sin(Math.PI * sheen),
+            transform: `translateX(${-120 + 460 * sheen}%) rotate(14deg)`,
+          }} />
+        </div>
+      )}
       <OverlayGlint size={52 * frameScale} style={{ top: px(-28), right: px(38) }} />
       <OverlayGlint size={30 * frameScale} style={{ bottom: px(-9), left: px(22) }} />
       <span
@@ -122,9 +135,10 @@ export function StatCardBadge({
           letterSpacing: "0.012em", fontVariantNumeric: "tabular-nums",
           textShadow: `0 ${px(6)} 0 #573215, 0 ${px(13)} ${px(20)} #040517`,
           maxWidth: "100%", overflowWrap: "break-word",
+          transform: `scale(${motion.punch ?? 1})`,
         }}
       >
-        {shown}
+        {number}
         {unit && <span style={{ fontSize: "0.6em", marginLeft: "0.22em" }}>{unit}</span>}
       </span>
       <div

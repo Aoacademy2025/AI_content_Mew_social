@@ -10,6 +10,8 @@ import { overlayCaptionTop } from "../src/lib/overlay-caption-placement";
 import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
 import { countDigits, numberParts, readNumberScene } from "../src/lib/motion-number-scene";
+import { motionVisibleCopy } from "../src/lib/motion-visible-copy";
+import { boardStepArt } from "../src/remotion/board-step-art";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { computeBurnRenderPlan, computeOverlayFrameSchedule } from "../src/lib/render/burn-overlay-compositor";
 import {
@@ -214,7 +216,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
 // Nothing is shown before it is said, everything stays, and the end holds still.
 {
   type Drawn = { text: string; alpha: number; at: string };
-  const draw = (templateId: MotionTemplateId, props: MotionSceneProps, seconds: number, total: number) => {
+  const draw = (templateId: MotionTemplateId, props: MotionSceneProps, seconds: number, total: number, titleUntilMs?: number) => {
     const drawn: Drawn[] = [];
     const state: Record<string, unknown> = { globalAlpha: 1, font: "10px x" }, stack: Record<string, unknown>[] = [];
     const own: Record<string, unknown> = {
@@ -231,7 +233,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       get: (target, key: string) => own[key] ?? (key in target ? target[key] : /^create/u.test(key) ? () => gradient : () => undefined),
       set: (target, key: string, next) => { target[key] = next; return true; },
     });
-    const config = normalizeMotionTemplateConfig({ templateId, props: { copySource: "script", ...props }, catalogSample: {} })!;
+    const config = normalizeMotionTemplateConfig({ templateId, props: { copySource: "script", ...props }, catalogSample: {}, ...(titleUntilMs ? { suppressTopHeader: true, titleUntilMs } : {}) })!;
     paintMotionBrollCanvas({ width: 540, height: 960, getContext: () => context } as unknown as HTMLCanvasElement, config, seconds / total, { durationMs: total * 1000 });
     return drawn.filter(row => row.alpha > 0.05);
   };
@@ -254,27 +256,58 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still`);
   }
 
+  // Under the clip's headline a number card with a drawing shows only that; the words come in once the headline has gone.
+  const headed: [MotionTemplateId, MotionSceneProps, number, number, string[]][] = [
+    ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 1500, 4000, 6000] }, 8, 3, ["สมมติว่าเรา", "ออมวันละ 20 บาท", "ครบสิบวัน", "ก็มีเงิน", "200 บาท"]],
+    ["cue.before-after-split", { leftText: "ขาตั้งแบบพับ พกง่าย", rightText: "แบบปรับสูง วางบนโต๊ะ", revealAtMs: [0, 4000] }, 7, 3, ["ขาตั้งแบบพับ", "พกง่าย", "แบบปรับสูง", "วางบนโต๊ะ"]],
+    ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 1800] }, 6, 3, ["โครงการนี้", "60%"]],
+    ["hyperframe.kinetic-stat", { title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม", revealAtMs: [0, 1500] }, 6, 3, ["เดือนนี้", "8", "เล่ม"]],
+    // The headline stays longer than this card can wait: the words still get their time.
+    ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 900] }, 3, 3, ["โครงการนี้", "60%"]],
+  ];
+  for (const [id, props, total, gone, words] of headed) {
+    const at = (seconds: number) => draw(id, props, seconds, total, gone * 1000);
+    const written = (seconds: number) => at(seconds).filter(row => /[\u0e00-\u0e7f0-9]/u.test(row.text)).map(row => row.text).join(" ");
+    for (let t = 0; t < Math.min(gone, total - 1.35) - 0.1; t += 0.3) assert.equal(written(t).replaceAll("฿", "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
+    for (const word of words) assert.ok(written(total).includes(word), `${id}: ${word} is on the finished card (${written(total)})`);
+    assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still after a headline`);
+  }
+  // Without a drawing there would be nothing to look at, so the words stay.
+  for (const [id, props, first] of [
+    ["cue.before-after-split", { leftText: "Notion เหมาะกับจดงานทีม", rightText: "Excel เหมาะกับตัวเลข", revealAtMs: [0, 2600] }, "Notion"],
+    ["bento.pricing-verdict", { leftText: "ปกติ 1,290 บาท", rightText: "วันนี้เหลือ 890 บาท", revealAtMs: [0, 3600] }, "1,290 บาท"],
+    ["hyperframe.kinetic-stat", { title: "เดินวันนี้", badgeText: "8,000 ก้าว", revealAtMs: [0, 1200] }, "เดินวันนี้"],
+  ] as [MotionTemplateId, MotionSceneProps, string][]) {
+    assert.ok(draw(id, props, 1.2, 6, 3000).some(row => row.text.includes(first)), `${id}: ${first} is under the headline`);
+    assert.equal(motionVisibleCopy({ templateId: id, props: { copySource: "script", ...props } } as Parameters<typeof motionVisibleCopy>[0], 6000, { suppressTopHeader: true, titleUntilMs: 3000 })[0]?.fromMs, 400, `${id}: the captions know`);
+  }
+
   // Steps are ticked when they are said, and a later card keeps counting.
   const steps = { title: "เตรียมถ่ายคลิป", items: ["จัดไฟ", "เช็กเสียง", "กดอัด"], revealAtMs: [0, 1250, 2500, 3750] };
   const open = (seconds: number, props: MotionSceneProps = steps) => draw("cue.step-checklist", props, seconds, 5).map(row => row.text).filter(text => /^\d\d$/u.test(text));
   assert.deepEqual([open(1), open(1.8), open(3), open(4.6)], [["01", "02", "03"], ["02", "03"], ["03"], []]);
+  assert.deepEqual(open(4, { ...steps, revealAtMs: [0, 1250, 2500, 4900] }), [], "the finished list stays up for a second");
   assert.deepEqual(open(0.3, { items: ["ตัดต่อ", "ใส่ซับ"], stepOffset: 3, revealAtMs: [800, 2400] }), ["04", "05"]);
 }
 
-// The amount counts up, then stays the script's own amount. A small unit keeps its space.
+// The amount is the script's own from the first frame on. A small unit keeps its space.
 {
   const text = (valueText: string, elapsed: number, durationMs = 2500) => renderToStaticMarkup(React.createElement(StatCardBadge, {
     card: { id: "a", valueText, labelText: "ครบปีได้", startMs: 0, endMs: durationMs }, motion: statCardMotionAt(elapsed, durationMs),
   })).replace(/^.*data-stat-card-number[^>]*>/u, "").replace(/<div.*$/u, "").replace(/<[^>]*>/gu, "|");
-  assert.equal(text("7,300บาท", 0), "0|บาท||");
-  assert.match(text("7,300บาท", 300), /^[1-6],\d{3}\|บาท/u);
   for (const [value, shown] of [["7,300บาท", "7,300|บาท||"], ["฿990", "฿990|"], ["300%", "300%|"], ["4.8/5", "4.8/5|"], ["๕๐บาท", "๕๐|บาท||"], ["1.5ล้าน", "1.5|ล้าน||"], ["10x", "10x|"]]) {
-    for (const elapsed of [1000, 1800, 2300]) assert.equal(text(value, elapsed), shown);
+    for (const elapsed of [0, 100, 300, 1000, 1800, 2300]) assert.equal(text(value, elapsed), shown);
   }
-  assert.equal(text("4.8/5", 200), "4.8/5|", "a rating does not count through other ratings");
   assert.equal(text("7,300บาท", statCardPreviewElapsedMs(10, 2500, false)), "7,300|บาท||", "a paused editor shows the final amount");
   assert.equal(text("7,300บาท", statCardPreviewElapsedMs(10, 700, false), 700), "7,300|บาท||");
 }
+
+// The robot shows the thing a step is about, and nothing for a step that leaves it out.
+for (const [step, thing] of [
+  ["จัดไฟ", "light"], ["เปิดไฟหน้าโต๊ะ", "light"], ["หามุมที่แสงสวย", "light"], ["ใช้ไฟอย่างน้อย 2 ดวง", "light"], ["เช็กเสียง", "sound"], ["ใส่หูฟังก่อนฟัง", "sound"], ["ใส่เพลงประกอบ", "sound"],
+  ["กดอัด", "record"], ["อัดวิดีโอ 3 รอบ", "record"], ["เริ่มถ่ายเลย", "record"],
+  ["ส่งไฟล์ให้ลูกค้า", null], ["ขึ้นรถไฟฟ้าไปทำงาน", null], ["ปิดไฟก่อนนอน", null], ["ไม่ต้องใส่เพลง", null], ["เลือกหัวข้อ", null], ["Export เป็น 1080p", null],
+] as const) assert.equal(boardStepArt(step), thing, step);
 
 // Never present a question or a competing number as one unqualified claim.
 for (const text of ["ไม่ได้ลด 20% แต่ลด 10%", "ลดจาก 100 บาท เหลือ 50 บาท", "ยอดโต 20% ไม่ใช่ 50%", "ผลตอบแทน 200%?", "ไม่ได้ลด 20%"]) {

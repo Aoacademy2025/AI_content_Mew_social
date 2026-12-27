@@ -1,5 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
+import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
 
@@ -46,7 +47,7 @@ const PROPS = {
   parcel: /พัสดุ|กล่อง|แพ็[กค]|ส่งของ|ขนส่ง/u,
   bag: /ซื้อ|ช้อป|ตลาด|กระเป๋า|ห้าง|ของขวัญ/u,
   cash: /เงิน|บาท|ขาย|กำไร|ขาดทุน|จ่าย|ราคา|รายได้|หนี้|ยอด|เก็บออม|[฿$]/u,
-  bowl: /กิน(?!กาแฟ|ชา|ยา|น้ำ|ขนม|เวลา|เนื้อที่|ไฟ)|อาหาร|ข้าว|ก๋วยเตี๋ยว|ทำกับข้าว|ต้ม|เมนู|บะหมี่|ซุป|มื้อ/u,
+  bowl: /(?<!เ)กิน(?!กาแฟ|ชา|ยา|น้ำ|ขนม|เวลา|เนื้อที่|ไฟ)|อาหาร|ข้าว|ก๋วยเตี๋ยว|ทำกับข้าว|ต้ม|เมนู|บะหมี่|ซุป|มื้อ/u,
   cup: /กาแฟ|ชา(?:เขียว|เย็น|นม|ร้อน)|คาเฟ่|ลาเต้/u,
   book: /อ่าน|หนังสือ(?!เดินทาง)|เรียน|สอบ|ตำรา/u,
   car: /ขับ|รถ(?!ไฟ|เมล์|เข็น|ถัง)|เดินทาง/u,
@@ -1270,9 +1271,9 @@ export function paintStudyDoodle(
       line("M-11 0l" + 8 * a + " " + 8 * a + " l" + 15 * b + " " + -17 * b, f, l);
     });
   }
-  function bot(t: number) {
+  function bot(t: number, doneAt = 3.29) {
     const shine = sin(t * 3.5),
-      done = smooth(ramp(3.29, 3.68)),
+      done = smooth(ramp(doneAt, doneAt + 0.39)),
       cool = ice,
       dark = "#081329";
     group(270, 749 + 20 * (1 - back(ramp(0, 0.77))), 0.94, 0, () => {
@@ -1389,6 +1390,37 @@ export function paintStudyDoodle(
     });
   }
 
+  /** The step being said, as a thing in a bubble next to the robot. It switches on with its tick. */
+  function stepBubble(rows: string[], tickAt: (i: number) => number, t: number) {
+    const since = (i: number) => (i ? tickAt(i) - 0.24 : 0);
+    let i = 0;
+    while (i < rows.length - 1 && t >= since(i + 1)) i++;
+    const kind = boardStepArt(rows[i]),
+      on = smooth(ramp(tickAt(i) - 0.05, tickAt(i) + 0.22)),
+      hit = sin(PI * ramp(tickAt(i), tickAt(i) + 0.4));
+    group(430, 672 + 5 * sin(t * 2.6), (0.7 + 0.3 * back(ramp(0, 0.4))) * (1 + 0.05 * hit), 0, () => {
+      halo(0, 0, 158, (on > 0.5 ? lime : ice) + "55");
+      d("M-84 26L-128 66L-52 70Z", "#e9f9ff", lime, 5);
+      disc(0, 0, 91, grad(0, -91, 0, 91, "#ffffff", "#dff4fb", "#a9dcec"), lime, 6);
+      d("M-78 30L-116 62L-54 62Z", "#c9ebf5");
+      group(0, 0, back(ramp(since(i), since(i) + 0.32)), 0.05 * sin(t * 3), () => {
+        if (kind === "light" || kind === "sound" || kind === "record") group(0, 0, kind === "record" ? 0.98 : 1.14, 0, () => paintBoardStep(c, kind, t, on, lime));
+        else if (kind) group(0, 54, 0.74, 0, () => prop(kind, t));
+        else {
+          // A step that names no thing keeps to the list itself.
+          rect(-40, -52, 80, 106, white, 12, "#0b1a33", 5.5);
+          rect(-19, -62, 38, 19, ice, 8, "#0b1a33", 5);
+          for (let row = 0; row < 3; row++) line("M-24 " + (-24 + row * 27) + "h48", "#9db4c8", 7);
+          check(0, 2, 34, on, "#0b1a33", 9);
+        }
+      });
+      if (on > 0) group(66, 58, back(on), 0, () => {
+        disc(0, 0, 27, lime, "#0b1a33", 5);
+        check(0, 0, 23, on, "#0b1a33", 6);
+      });
+    });
+  }
+
   function board() {
     const t = T;
     // A numbered list can include an authored introduction in its first item.
@@ -1407,7 +1439,9 @@ export function paintStudyDoodle(
     const lengthMs = durationMs || 5000;
     const spoken = revealAtMs.slice(-rows.length);
     const timed = rows.length === items.length - (introLine ? 1 : 0) && revealAtMs.length === rows.length + (heading ? 1 : 0);
-    const last5 = 5 - (1100 / lengthMs) * 5;
+    // The finished list stays up for a full second.
+    const last5 = 5 - (1400 / lengthMs) * 5;
+    const shown = timed && rows.some(boardStepArt);
     const tickAt = (i: number) => timed ? Math.min(last5, (spoken[i] / lengthMs) * 5) : 0.55 + (2.36 * i) / Math.max(1, rows.length - 1);
     const strip = header && ![heading, ...rows].includes(header) ? header : "";
     const base = background === "#0f172a" ? background : mix(background, "#060a15", 0.55);
@@ -1476,6 +1510,18 @@ export function paintStudyDoodle(
       // Short steps are set larger, so a brief list still fills its panel.
       setFont(46, 700);
       const brief = timed && Boolean(heading) && rows.every(row => c.measureText(row).width < 300);
+      // The first step is lit from the start, the next one when its turn comes.
+      const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
+      if (timed) {
+        let place = 0;
+        for (let i = 1; i < rows.length; i++) place += ease(ramp(turnAt(i), turnAt(i) + 0.26));
+        const leave = 1 - smooth(ramp(tickAt(rows.length - 1) + 0.4, tickAt(rows.length - 1) + 0.7));
+        const y = first + step * place, h = Math.min(step - 10, 92);
+        fade(0.3 + 0.7 * leave, () => {
+          rect(48, y - h / 2, 444, h, grad(48, 0, 492, 0, lime + "40", lime + "0d"), 14, lime + "8c", 2);
+          rect(48, y - h / 2 + 12, 5, h - 24, lime, 3);
+        });
+      }
       rows.forEach((str, i) => {
         const y = first + step * i,
           start = tickAt(i),
@@ -1490,14 +1536,15 @@ export function paintStudyDoodle(
         fade(0.8 + 0.2 * intro, () => {
           const h = b ? Math.min(size, step * 0.35) : size;
           const x = 128 + 17 * (1 - intro),
-            color = v > 0.12 ? white : "#bbccde";
+            color = v > 0.12 || (timed && t >= turnAt(i)) ? white : "#bbccde";
           txt(a, x, b ? y - h * 0.58 : y, h, 350, featured ? lime : color, featured ? 900 : 700, null, 0, 0, "left", h);
           txt(b, x, y + h * 0.58, h, 350, featured ? white : color, featured ? 800 : 700, null, 0, 0, "left", h);
         });
         group(82, y, Math.min(1, step / 68) * (1 + 0.17 * hit), 0, () => {
           halo(0, 0, 52, lime + (v > 0.25 ? "39" : "10"));
-          disc(0, 0, 25, "#112338", v > 0.05 ? lime : "#64839e", 2);
-          if (v < 0.45) txt(String(i + 1 + stepOffset).padStart(2, "0"), 0, 0, 20, 41, ice, 700);
+          const turn = timed && t >= turnAt(i);
+          disc(0, 0, 25, "#112338", v > 0.05 || turn ? lime : "#64839e", turn ? 3.5 : 2);
+          if (v < 0.45) txt(String(i + 1 + stepOffset).padStart(2, "0"), 0, 0, 20, 41, turn ? lime : ice, 700);
           if (v > 0) disc(0, 0, 25 * ease(v), lime);
           if (v > 0.24) check(0, 0, 23, ramp(0.24, 0.92, v), "#091425", 5);
         });
@@ -1508,10 +1555,23 @@ export function paintStudyDoodle(
       });
     }
     const lift = sin(t * 4);
+    if (shown) {
+      c.save();
+      // Smaller and to the left, with the whole desk still in the picture.
+      c.translate(212, 922);
+      c.scale(0.88, 0.88);
+      c.translate(-270, -922);
+      bot(t, tickAt(rows.length - 1) + 0.1);
+      c.restore();
+      stepBubble(rows, tickAt, t);
+      for (let i = 0; i < 3; i++) star([470, 42, 504][i], [830, 640, 884][i] + lift * 6, 10 + sin(t * 6 + i) * 4, i === 1 ? ice : lime);
+      halo(275, 948, 170, "#46adfc26");
+      return;
+    }
     floatIcon(74, 651 + lift * 14, 0.76 + 0.18 * sin(3 * t), -0.27 + 0.12 * lift, 0);
     floatIcon(455, 686 - 16 * lift, 0.9 + 0.22 * sin(4 * t), 0.16 * sin(2 * t), 1);
     floatIcon(76, 803 - 13 * lift, 0.68 + 0.28 * back(ramp(2.85, 3.3)), 0.14 * lift, 2);
-    bot(t);
+    bot(t, timed && rows.length ? tickAt(rows.length - 1) + 0.1 : undefined);
     for (let i = 0; i < 3; i++)
       star([439, 109, 473][i], [599, 714, 791][i] + lift * 6, 10 + sin(t * 6 + i) * 4, i === 1 ? ice : lime);
     halo(275, 948, 170, "#46adfc26");

@@ -283,7 +283,7 @@ export function paintMotionBrollCanvas(
   canvas: HTMLCanvasElement | null,
   config: MotionTemplateConfig,
   progress: number,
-  options?: { suppressTopHeader?: boolean; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; durationMs?: number },
+  options?: { suppressTopHeader?: boolean; titleUntilMs?: number; overFootage?: boolean; coveredByCaptions?: boolean; captionEndChar?: number; artContext?: readonly string[]; durationMs?: number },
 ) {
   const ctx = canvas?.getContext("2d");
   if (!canvas || !ctx) return;
@@ -325,7 +325,7 @@ export function paintMotionBrollCanvas(
   }
   // A card that knows its spoken times paints its own picture. Older cards keep theirs.
   if (fromScript && props.revealAtMs && !options?.overFootage
-      && paintStudyNumbers(ctx, { ...config, props, brandCi: brand }, p, suppressTopHeader, options?.durationMs)) {
+      && paintStudyNumbers(ctx, { ...config, props, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs)) {
     ctx.restore();
     return;
   }
@@ -3057,6 +3057,7 @@ export function MotionBrollScene({
   tailFrames,
   headFrames,
   suppressTopHeader = false,
+  titleUntilMs,
   coveredByCaptions = false,
   captionCues,
   artContext,
@@ -3068,6 +3069,8 @@ export function MotionBrollScene({
   tailFrames: number;
   headFrames: number;
   suppressTopHeader?: boolean;
+  /** Ms from the card's start at which the headline over it is gone. */
+  titleUntilMs?: number;
   coveredByCaptions?: boolean;
   captionCues?: readonly { text: string; from: number }[];
   artContext?: readonly string[];
@@ -3105,8 +3108,8 @@ export function MotionBrollScene({
 
   const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
-    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, durationMs });
-  }, [resolvedConfig, progress, width, height, suppressTopHeader, backdrop, coveredByCaptions, captionEndChar, artContext, durationMs]);
+    paintMotionBrollCanvas(canvasRef.current, resolvedConfig, progress, { suppressTopHeader, titleUntilMs, overFootage: !!backdrop, coveredByCaptions, captionEndChar, artContext, durationMs });
+  }, [resolvedConfig, progress, width, height, suppressTopHeader, titleUntilMs, backdrop, coveredByCaptions, captionEndChar, artContext, durationMs]);
 
   return (
     <AbsoluteFill style={{ opacity }}>

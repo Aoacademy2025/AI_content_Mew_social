@@ -17,7 +17,7 @@ import {
   type SafeInputDemuxer,
 } from "@/lib/media-probe-args";
 import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
-import { captionsSpeakForCard, captionTrackPopups } from "@/lib/motion-visible-copy";
+import { captionsSpeakForCard, captionTrackPopups, clipEndsWithoutFade } from "@/lib/motion-visible-copy";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
@@ -357,7 +357,7 @@ export function computeMotionWindowCacheKey(args: {
     .update(
       canonicalJsonForHash({
         // Identical script props now render content-specific illustrations.
-        version: "motion-hybrid-v6",
+        version: "motion-hybrid-v7",
         motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,
@@ -568,6 +568,8 @@ export function applyPrerenderedMotionWindows(
   cfg: ShortVideoConfig,
   resolvedByBgVideoIndex: ReadonlyMap<number, { mp4Path: string; durationSec: number }>,
 ): ShortVideoConfig {
+  // A drawn card loses its mark below, so its unfaded ending is written down first.
+  const lastIndex = clipEndsWithoutFade(cfg.bgVideos, cfg.brollTransition) ? cfg.bgVideos.length - 1 : -1;
   return {
     ...cfg,
     bgVideos: cfg.bgVideos.map((seg, idx) => {
@@ -587,6 +589,7 @@ export function applyPrerenderedMotionWindows(
         clipOffset: 0,
         clipDuration: resolved.durationSec,
         fit: "cover" as const,
+        ...(idx === lastIndex ? { transition: "cut" as const } : {}),
       };
     }),
   };
@@ -1725,9 +1728,7 @@ export async function renderFastBrollComposition(opts: {
     };
 
     const cutAfter = brollCutAfter(segs, cfg.brollTransition);
-    const endsOnCut =
-      cfg.bgVideos.length > 0 &&
-      brollCutAfter(cfg.bgVideos.slice(-1), cfg.brollTransition)[0] === true;
+    const endsOnCut = clipEndsWithoutFade(cfg.bgVideos, cfg.brollTransition);
 
     const cfAt = (a: number, b: number) =>
       Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
