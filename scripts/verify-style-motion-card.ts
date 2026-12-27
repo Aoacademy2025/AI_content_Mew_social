@@ -32,7 +32,7 @@ import {
 } from "../src/lib/broll-windows";
 import { baseGraphemeCount } from "../src/lib/card-line-budget";
 import { clipDirection } from "../src/lib/motion-direction";
-import { motionCardTexts, phraseClock, spokenKey, spokenPhrases, timeMotionWindows } from "../src/lib/motion-insert-copy";
+import { motionCardTexts, phraseClock, retimeMotionWindows, spokenKey, spokenPhrases, timeMotionWindows } from "../src/lib/motion-insert-copy";
 import { buildScriptedMotionWindows } from "../src/lib/motion-windows";
 import { ALL_SEEDED_STYLE_ITEMS } from "../src/lib/style-community-batch1-data";
 import {
@@ -812,6 +812,47 @@ console.log("\n9b. A clip that is already made keeps its presenter and its own c
     return [{ ...caption, endMs: middle, text: caption.text.slice(0, cut) }, { ...caption, startMs: middle, text: caption.text.slice(cut) }];
   });
   check("captions that are only grouped differently change no card", expert.again({ captions: regrouped }).every((kept) => kept === "stays"));
+
+  // The customer corrects one short caption. The words belong to the row that was spoken then.
+  const correct = (script: string, from: string, to: string, change: (clip: ReturnType<typeof made>) => void = () => {}) => {
+    const clip = made("clip-avatar-expert-bento", script, "none");
+    change(clip);
+    const small = clip.captions.flatMap((caption) => {
+      const words = caption.text.split(/ (?!บาท|องศา|ครั้ง|%)/u), step = (caption.endMs - caption.startMs) / words.length;
+      return words.map((text, i) => ({ ...caption, text, startMs: caption.startMs + i * step, endMs: caption.startMs + (i + 1) * step }));
+    });
+    const typed = small.map((caption) => caption.text === from ? { ...caption, text: to } : caption);
+    const cards = clip.again({ captions: typed }).map((kept, i) => kept === "stays" ? clip.bgVideos[i].motionTemplate as MotionTemplateConfig : kept);
+    return { clip, typed, cards, rows: cards.flatMap((one) => [one?.props?.title, ...one?.props?.items ?? []].filter(Boolean)) };
+  };
+  for (const [script, from, to, want] of [
+    ["เลือกกระเป๋าสองรุ่น รุ่นหนัง 1,290 บาท รุ่นผ้า 290 บาท", "290 บาท", "250 บาท", ["รุ่นหนัง 1,290 บาท", "รุ่นผ้า 250 บาท"]],
+    ["ฝึกหน้าท้องที่บ้าน ยกขา 15 ครั้ง ลุกนั่ง 5 ครั้ง", "5 ครั้ง", "8 ครั้ง", ["ยกขา 15 ครั้ง", "ลุกนั่ง 8 ครั้ง"]],
+    ["เทียบแพ็กเกจเน็ต แพ็กเล็ก 100 บาท แพ็กใหญ่ 2,100 บาท", "2,100 บาท", "2,300 บาท", ["แพ็กเล็ก 100 บาท", "แพ็กใหญ่ 2,300 บาท"]],
+    ["ค่าส่งสองแบบ ส่งธรรมดา 40 บาท ส่งด่วน 40 บาท", "ส่งด่วน", "ส่งไว", ["ส่งธรรมดา 40 บาท", "ส่งไว 40 บาท"]],
+  ] as const) {
+    const { rows, typed, cards, clip } = correct(script, from, to);
+    check(`"${from}" to "${to}" changes that row and no number that only contains it`, want.every((row) => rows.includes(row)), JSON.stringify(rows));
+    // After an export the clip holds the corrected cards and still the captions as they were spoken.
+    const exported = clip.bgVideos.map((row, i) => ({ ...row, motionTemplate: cards[i] ?? row.motionTemplate }));
+    const preview = { ...clip.preview, config: { ...clip.preview.config, bgVideos: exported } };
+    check("... and after an export the corrected card stays, with its times",
+      clip.again({ preview, captions: typed }).every((kept) => kept === "stays")
+        && JSON.stringify(retimeMotionWindows(exported, clip.captions)) === JSON.stringify(exported), JSON.stringify(rows));
+  }
+  {
+    const { rows } = correct("เทียบแพ็กเกจเน็ต แพ็กเล็ก 100 บาท แพ็กใหญ่ 2,100 บาท", "แพ็กใหญ่", "แพ็กใหญ่", (clip) => {
+      // Rows nobody can find in the speech: which of them changed is a guess.
+      const card = clip.bgVideos.find((row) => (row.motionTemplate as MotionTemplateConfig)?.props?.items?.length)!.motionTemplate as MotionTemplateConfig;
+      card.props!.items = card.props!.items!.map((_, i) => `แถว ${i + 1}`);
+    });
+    check("a card nobody corrected stays as it is, whatever its words", rows.includes("แถว 1"), JSON.stringify(rows));
+    const lost = correct("เทียบแพ็กเกจเน็ต แพ็กเล็ก 100 บาท แพ็กใหญ่ 2,100 บาท", "2,100 บาท", "2,300 บาท", (clip) => {
+      for (const row of clip.bgVideos) if ((row.motionTemplate as MotionTemplateConfig)?.props) (row.motionTemplate as MotionTemplateConfig).props!.items = ["แถว 1", "แถว 2"];
+    });
+    check("when the row is not certain the card is planned anew from the captions",
+      lost.rows.includes("แพ็กใหญ่ 2,300 บาท") && !lost.rows.some((row) => /แถว|2,100/u.test(row!)), JSON.stringify(lost.rows));
+  }
   const branded = made("clip-avatar-expert-bento", SCRIPTS[0], "bookend-both", 4, ["#102A43", "#E11D48", "#FDE68A"]);
   const recoloured = expert.again({ brandCi: branded.brandCi, palette: ["#102A43", "#E11D48", "#FDE68A"], stylePalette: false })[at] as MotionTemplateConfig;
   check("brand colours change the colours of a card, not its words",

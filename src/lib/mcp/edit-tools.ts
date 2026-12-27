@@ -129,6 +129,7 @@ import {
   MOTION_TEMPLATE_IDS,
   MOTION_THEME_IDS,
   buildMotionBrollUri,
+  isMotionBrollUri,
   fitCardCopy,
   isMotionMascotId,
   isMotionTemplateId,
@@ -1909,6 +1910,18 @@ const BAD_INCLUDE_MUSIC = editToolFailure(
   "ส่ง includeMusic: true หรือ false",
 );
 
+/** The windows whose picture the customer chose in an earlier export: it is not the clip's first one. */
+function windowsChosenInBase(root: McpChainRow, preview: VideoJobPreviewData): Set<number> {
+  const first = rootPreviewOf(root)?.config;
+  return new Set(previewWindowSpans(preview).map(({ index }) => index).filter((index) => {
+    const now = bgVideoAt(preview.config, index), before = bgVideoAt(first, index);
+    if (!before || typeof now?.src !== "string" || !now.src || now.brollEnabled === false) return false;
+    // An export forgets which cards a style made. Only an insert from the catalog says it was picked.
+    return now.src !== before.src
+      && (!isMotionBrollUri(now.src) || normalizeMotionTemplateConfig(now.motionTemplate)?.catalogSample !== undefined);
+  }));
+}
+
 /**
  * Whole-clip Motion Theme lock: auto-plans every unlocked B-roll window in `preview` with the chosen
  * `motionThemeId` (`"doodle-explainer"` | `"cue-step-board"` | `"hyperframe-kinetic"`) and the draft's
@@ -1938,13 +1951,14 @@ function applyMotionThemeAcrossDraftWindows(
   const madeIn = resolvedMcpSubtitleDesignFromInput(rootInput).design;
   const presenter = presenterWindows(preview, spans, previewDurationMs(preview));
   const own = ownStyleCards({
-    preview, spans, captions: draft.captions, words: draft.words, themeId, brandCi, layouts: style?.layouts, mascot,
+    preview, spans, captions: draft.captions, themeId, brandCi, layouts: style?.layouts, mascot,
     palette: style?.palette, accentColor: draft.subtitleConfig.accentColor, stylePalette: style && !style.lockPalette,
     madeWithTheme: rootInput.motionThemeId === themeId
       && (Boolean(style) || (!templateId || rootInput.templateId === templateId)
         && madeIn.accentColor === draft.subtitleConfig.accentColor && madeIn.textColor === draft.subtitleConfig.textColor
         && fontName(madeIn.fontFamily) === fontName(draft.subtitleConfig.fontFamily)),
   });
+  const chosen = windowsChosenInBase(root, preview);
   const byIndex = new Map<number, PendingEditWindowEdit>(
     draft.windowEdits.map((e) => [e.index, { ...e }]),
   );
@@ -1953,8 +1967,8 @@ function applyMotionThemeAcrossDraftWindows(
     const span = spans[posIdx];
     if (presenterHookLocked(root, preview, span.index)) continue;
     const prev = byIndex.get(span.index);
-    const kept = presenter.has(span.index) ? "presenter" : own[posIdx];
-    if (kept === "stays" || kept === "presenter") {
+    const kept = presenter.has(span.index) ? "presenter" : chosen.has(span.index) ? "chosen" : own[posIdx];
+    if (kept === "stays" || kept === "chosen" || kept === "presenter") {
       // Only a card from an earlier pass goes, never one picked by hand.
       if (prev?.appliedMotionStyle) {
         const windowStyle = windowEditStyle(prev);
@@ -1972,7 +1986,7 @@ function applyMotionThemeAcrossDraftWindows(
       .join(" ")
       .trim();
     if (!sceneText) continue;
-    if (style && prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND) continue;
+    if (prev && prev.replacementKind !== STYLE_ONLY_REPLACEMENT_KIND && (style || prev.replacementKind !== "motion")) continue;
     const baseWindow = bgVideoAt(preview.config, span.index);
     const planned = kept ?? planMotionSceneForWindow({
       themeId,

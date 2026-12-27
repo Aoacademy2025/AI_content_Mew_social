@@ -373,7 +373,7 @@ export function motionCardTexts(config: Pick<MotionTemplateConfig, "templateId" 
 export type SpokenToken = { word?: string; text?: string; startMs: number; endMs: number };
 type Speech = { key: string; start: number[]; end: number[] };
 
-function speechOf(tokens: readonly SpokenToken[]): Speech {
+export function speechOf(tokens: readonly SpokenToken[]): Speech {
   const speech: Speech = { key: "", start: [], end: [] };
   for (const token of tokens) {
     const key = spokenKey(token.word ?? token.text ?? "");
@@ -596,13 +596,18 @@ export function timeMotionWindows<T extends Record<string, unknown>>(
   });
 }
 
-/** After cut points move: only cards that were timed before get new times. */
+/** After cut points move: only cards that were timed before get new times. One with words the
+ * customer corrected is not in the old speech, and keeps the times it has. */
 export function retimeMotionWindows<T extends Record<string, unknown>>(
   windows: readonly T[],
   ...sources: readonly (readonly SpokenToken[] | null | undefined)[]
 ): T[] {
-  return windows.map(row => (row.motionTemplate as MotionTemplateConfig | undefined)?.props?.revealAtMs
-    ? timeMotionWindows([row], ...sources)![0] : row);
+  const said = sources.map(tokens => speechOf(tokens ?? []).key);
+  return windows.map(row => {
+    const card = row.motionTemplate as MotionTemplateConfig | undefined;
+    return card?.props?.revealAtMs && motionCardTexts(card).every(text => said.some(key => key.includes(spokenKey(text))))
+      ? timeMotionWindows([row], ...sources)![0] : row;
+  });
 }
 
 /** The script's phrases on the voice's clock. `at[i]` is when phrase i starts, and the last
