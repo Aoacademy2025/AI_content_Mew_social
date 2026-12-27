@@ -1,6 +1,8 @@
 import React from "react";
 import type { SubtitleStylePreset, SubtitleTextEffect } from "./types";
+import { renderFirstLookSubtitle } from "./first-look-captions";
 import { baseGraphemeCount } from "../lib/card-line-budget";
+import { isCurrentLook, isFirstLookText, withLookText, type Look } from "../lib/look";
 import { cardCutBoundaries, wordBoundaries } from "../lib/tts-timing";
 import { isCaptionWordPair } from "../lib/word-caption-groups";
 import { getActiveLoanwords } from "../lib/thai-loanwords";
@@ -40,7 +42,7 @@ import {
 // making parseInt() return NaN — which would yield an invalid "rgba(...,NaN,...)"
 // textShadow that Chromium silently drops at render time. subtitleColor reaches here
 // unvalidated from the render API, so this normalization is the safety net.
-function hexToRgb(color: string): { r: number; g: number; b: number } {
+export function hexToRgb(color: string): { r: number; g: number; b: number } {
   let hex = (color || "").trim().replace(/^#/, "");
   if (/^[0-9a-fA-F]{3}$/.test(hex)) hex = hex.split("").map((c) => c + c).join("");
   if (!/^[0-9a-fA-F]{6}$/.test(hex)) hex = "ffffff";
@@ -58,7 +60,7 @@ function hexToRgb(color: string): { r: number; g: number; b: number } {
 // locale+granularity at module level instead of constructing per call.
 const segmenterCache = new Map<string, Intl.Segmenter>();
 
-function getSegmenter(locale: string, granularity: "word" | "grapheme" | "sentence"): Intl.Segmenter | null {
+export function getSegmenter(locale: string, granularity: "word" | "grapheme" | "sentence"): Intl.Segmenter | null {
   const Seg = (Intl as unknown as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
   if (!Seg) return null;
   const key = `${locale}|${granularity}`;
@@ -73,14 +75,14 @@ function getSegmenter(locale: string, granularity: "word" | "grapheme" | "senten
   }
 }
 
-const WORD_JOINER = "\u2060";
+export const WORD_JOINER = "\u2060";
 const ZERO_WIDTH_SPACE = "\u200B";
 // Every real Thai word, loanword (longest curated entry is ~12 graphemes),
 // compound, or bound-prefix unit fits comfortably within 20 graphemes. Longer
 // unsegmented runs (e.g. gibberish "กกกก..." > 20 graphemes) stay open to
 // overflow-wrap safety rather than becoming an artificially giant unbreakable run.
 const MAX_PROTECTED_SEGMENT_GRAPHEMES = 20;
-const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
+export const THAI_SCRIPT_CHAR = /[\u0E00-\u0E7F]/u;
 const NONSPACING_MARK = /\p{Mn}/u;
 const WIDE_LATIN_CHAR = /[A-Z@#%&+=~_]/;
 
@@ -98,6 +100,7 @@ export function protectSubtitleWordBreaks(value: string): string {
   const graphemeSegmenter = getSegmenter("th", "grapheme")!;
 
   const graphemes = Array.from(graphemeSegmenter.segment(value));
+  const firstLook = isFirstLookText();
   let spanIndex = 0;
   let output = "";
   for (let index = 0; index < graphemes.length; index++) {
@@ -109,8 +112,9 @@ export function protectSubtitleWordBreaks(value: string): string {
     // Chromium can still wrap an ordinary space flanked by WORD JOINERs.
     // Use a nonbreaking space only for display, keeping the number intact
     // as a separate karaoke token (including its decimal separators).
-    output += bound && current.segment === " " ? "\u00A0" : current.segment;
-    if (bound
+    output += bound && current.segment === " " && !firstLook ? "\u00A0" : current.segment;
+    if (bound && firstLook) output += WORD_JOINER;
+    else if (bound
       && !/^\s/u.test(next.segment)
       && !(/[\p{N}.,]$/u.test(current.segment) && /^[\p{N}.,]/u.test(next.segment))) output += WORD_JOINER;
   }
@@ -202,7 +206,8 @@ function segmentThaiDisplayLine(line: string): string {
 export function segmentThaiDisplayWordBreaks(value: string): string {
   if (!value || !THAI_SCRIPT_CHAR.test(value)) return value;
   ensureSegmentedCacheFresh();
-  const cached = segmentedThaiDisplayCache.get(value);
+  const cacheKey = isFirstLookText() ? `first:${value}` : value;
+  const cached = segmentedThaiDisplayCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
   const result = value
@@ -215,7 +220,7 @@ export function segmentThaiDisplayWordBreaks(value: string): string {
     const oldest = segmentedThaiDisplayCache.keys().next().value;
     if (oldest !== undefined) segmentedThaiDisplayCache.delete(oldest);
   }
-  segmentedThaiDisplayCache.set(value, result);
+  segmentedThaiDisplayCache.set(cacheKey, result);
   return result;
 }
 
@@ -287,7 +292,7 @@ export function applyDisplayLineBreak(text: string, size: number): string {
 // returns the whole line as one token → the entire caption highlights at once
 // (illegible yellow-on-yellow block). Use Intl.Segmenter to split Thai into
 // real words; it also handles spaced scripts (English) correctly.
-type TokenPart = { text: string; isWordLike: boolean };
+export type TokenPart = { text: string; isWordLike: boolean };
 
 // Helpers that are said together with the word after them (ที่บ้าน, ไม่ได้, สักนิด) ...
 const THAI_LEANS_ON_NEXT = new Set((
@@ -303,7 +308,7 @@ const MAX_SPOKEN_WORD_GRAPHEMES = 10;
 
 const WORD_CONTROL_CHAR = /[\u2060\u200B\uFEFF]/u;
 
-function stripWordControls(raw: string): string {
+export function stripWordControls(raw: string): string {
   return raw.replace(/[\u2060\u200B\uFEFF]/gu, "").trim();
 }
 
@@ -404,9 +409,9 @@ function segmentParts(s: string, mergeParticles = true): TokenPart[] {
   );
 }
 
-type TokenLine = { parts: TokenPart[] };
+export type TokenLine = { parts: TokenPart[] };
 
-function splitManualLines(s: string): string[] {
+export function splitManualLines(s: string): string[] {
   return s.replace(/\r\n?/g, "\n").split("\n");
 }
 
@@ -445,14 +450,16 @@ export function resolveSubtitleFontSize(
 const tokenLinesCache = new Map<string, TokenLine[]>();
 const TOKEN_LINES_CACHE_MAX = 256;
 
-function tokenLines(text: string, mergeParticles = true): TokenLine[] {
+const tokenLines = (text: string, mergeParticles = true) => (
+  cachedTokenLines(text, mergeParticles ? "m" : "h", (line) => segmentParts(line, mergeParticles))
+);
+
+export function cachedTokenLines(text: string, reading: string, read: (line: string) => TokenPart[]): TokenLine[] {
   ensureSegmentedCacheFresh();
-  const cacheKey = `${mergeParticles ? "m" : "h"}:${text}`;
+  const cacheKey = `${reading}:${text}`;
   const cached = tokenLinesCache.get(cacheKey);
   if (cached) return cached;
-  const result = splitManualLines(text).map((line) => ({
-    parts: segmentParts(line, mergeParticles),
-  }));
+  const result = splitManualLines(text).map((line) => ({ parts: read(line) }));
   if (tokenLinesCache.size >= TOKEN_LINES_CACHE_MAX) {
     const oldest = tokenLinesCache.keys().next().value; // Map preserves insertion order
     if (oldest !== undefined) tokenLinesCache.delete(oldest);
@@ -461,7 +468,7 @@ function tokenLines(text: string, mergeParticles = true): TokenLine[] {
   return result;
 }
 
-const KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES = 8;
+export const KARAOKE_NUMERIC_MIN_ACTIVE_FRAMES = 8;
 
 export interface RelativeWordTiming {
   word: string;
@@ -491,7 +498,8 @@ function computeRawActiveTokenIndex(
     }
     // Map each wordTiming onto token character ranges when ICU tokenization splits compounds differently.
     // Count only spoken characters: spaces and layout controls take no time.
-    const spoken = (value: string) => Math.max(1, value.replace(/[\s\u2060\u200B\uFEFF]/gu, "").length);
+    const firstLook = isFirstLookText();
+    const spoken = (value: string) => Math.max(1, firstLook ? value.trim().length : value.replace(/[\s\u2060\u200B\uFEFF]/gu, "").length);
     const tokenTotalChars = tokens.reduce((s, p) => s + spoken(p.text), 0) || 1;
     const wordTotalChars = wordTimings.reduce((s, w) => s + spoken(w.word), 0) || 1;
     let activeWordIdx = wordTimings.length - 1;
@@ -567,7 +575,7 @@ function computeRawActiveTokenIndex(
   return activeIdx === -1 ? tokens.length - 1 : activeIdx;
 }
 
-function activeTokenIndex(
+export function activeTokenIndex(
   lines: TokenLine[],
   frame: number,
   captionDurFrames: number,
@@ -612,11 +620,13 @@ export interface SubtitleDecorationOptions {
   lineBudgetSize?: number;
   /** Optional real word timings (relative to this subtitle Sequence's frame 0). */
   wordTimings?: readonly RelativeWordTiming[];
+  /** The design's `look`. Absent draws the caption as it was before the field existed. */
+  look?: Look;
   /** Place in a list the script announces, drawn beside the words. Absent for every other caption. */
   pointNumber?: number;
 }
 
-function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | undefined>): string | undefined {
+export function mergeTextShadow(...parts: Array<React.CSSProperties["textShadow"] | undefined>): string | undefined {
   const values = parts
     .map((part) => typeof part === "string" ? part.trim() : "")
     .filter((part) => part.length > 0 && part !== "none");
@@ -805,6 +815,11 @@ export function renderSubtitle(
   const cleanedText = sanitizeSubtitleDisplayText(text);
   if (!cleanedText) return null;
   text = cleanedText;
+  if (!isCurrentLook(decorations.look)) {
+    return withLookText(undefined, () => renderFirstLookSubtitle(
+      text, color, size, isHighlight, preset, fontFamily, fontWeight, frame, captionDurFrames, textEffect, accentColor, decorations,
+    ));
+  }
   if (typeof color !== "string" || !color.trim()) color = "#ffffff";
   if (typeof accentColor !== "string" || !accentColor.trim()) accentColor = "#FFE500";
 

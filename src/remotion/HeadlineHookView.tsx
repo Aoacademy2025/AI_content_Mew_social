@@ -3,7 +3,9 @@ import { OverlayGlint } from "./OverlayGlint";
 import { fitTitleLines, OpeningTitleView, STACKED_MARKS, TitleShade } from "./OpeningTitleView";
 import { titleLineEm, underPillPx } from "../lib/title-width";
 import { baseGraphemeCount } from "../lib/card-line-budget";
+import { CURRENT_LOOK, isFirstLookText, withLookText } from "../lib/look";
 import {
+  hasCurrentTitleLook,
   HEADLINE_HOOK_CANVAS_WIDTH_PX,
   headlineHookFontCssFamily,
   resolvedTitleFont,
@@ -83,6 +85,7 @@ function bindTrailingThaiOrphans(segmented: string, oneLineBudget: number): stri
   // Keep a short noun with its whole-unit phrase (บ้านทั้งหลัง, รถทั้งคัน).
   // Only join automatic boundaries within the clause, never authored spaces.
   const bindWholeUnits = (clause: string) => {
+    if (isFirstLookText()) return clause;
     const words = clause.split(ZERO_WIDTH_SPACE);
     for (let i = 1; i + 1 < words.length; i++) {
       if (words[i].replaceAll(WORD_JOINER, "") !== "ทั้ง") continue;
@@ -127,10 +130,11 @@ function bindTrailingThaiOrphans(segmented: string, oneLineBudget: number): stri
     .join("\n");
 }
 
-function balancedTitleBreak(text: string): [string, string] | null {
+/** `atSpaces`: only where the writer left a space, for a title that has room to stay whole. */
+function balancedTitleBreak(text: string, atSpaces: boolean): [string, string] | null {
   let selected: [string, string] | null = null;
   let distance = Infinity;
-  for (const match of text.matchAll(/[ \u200B]+/gu)) {
+  for (const match of text.matchAll(atSpaces ? /\u200B* [ \u200B]*/gu : /[ \u200B]+/gu)) {
     const a = text.slice(0, match.index);
     const b = text.slice(match.index + match[0].length);
     if (a.endsWith(WORD_JOINER) || b.startsWith(WORD_JOINER)) continue;
@@ -172,7 +176,7 @@ export function headlineHookMotionAt(
   const exitStart = Math.max(0, durationMs - 220);
   const exit = elapsedMs <= exitStart ? 0 : easeInQuart((elapsedMs - exitStart) / 220);
   // Fast burn reuses the resting frame. Finish the pop before titleEnterMs.
-  if (!direction && hook?.preset === "viral") {
+  if (!direction && hook?.preset === "viral" && hasCurrentTitleLook(hook)) {
     return {
       opacity: Math.min(enter, 1 - exit),
       translateY: 42 * (1 - enter) - 22 * exit,
@@ -192,15 +196,21 @@ const cleanContour = (scale: number, strokePx = 1.4) => ({
   textShadow: `0 ${Math.max(2, 4 * scale)}px ${Math.max(6, 18 * scale)}px rgba(0,0,0,0.86), 0 ${Math.max(1, 2 * scale)}px ${Math.max(2, 5 * scale)}px rgba(0,0,0,0.78)`,
 });
 
-export function HeadlineHookView({
-  hook,
-  frameScale = 1,
-  motion = { opacity: 1, translateY: 0, scale: 1 },
-}: {
+type HeadlineHookViewProps = {
   hook: HeadlineHookConfig;
   frameScale?: number;
   motion?: HeadlineHookMotion;
-}) {
+};
+
+export function HeadlineHookView(props: HeadlineHookViewProps) {
+  return withLookText(hasCurrentTitleLook(props.hook) ? CURRENT_LOOK : undefined, () => drawHeadline(props));
+}
+
+function drawHeadline({
+  hook,
+  frameScale = 1,
+  motion = { opacity: 1, translateY: 0, scale: 1 },
+}: HeadlineHookViewProps) {
   const sizes = headlineHookFontSizes(hook.headline, hook.fontSize, hook.subheadlineFontSize);
   const weights = headlineHookFontWeights(hook.fontWeight);
   const hasThai = THAI_CHAR_RE.test(hook.headline) || THAI_CHAR_RE.test(hook.subheadline ?? "");
@@ -295,11 +305,13 @@ export function HeadlineHookView({
     const dark = "rgba(5, 9, 17, 0.92)";
     const glow = display ? "rgba(14, 8, 5, .81)" : "rgba(3, 9, 20, .82)";
     const width = baseGraphemeCount(hook.headline);
+    const wholeScale = width <= 14 ? 1.14 : width <= 22 ? 1.02 : 0.94;
+    const fitsOneLine = titleLineEm(hook.headline, resolvedTitleFont(hook)) * sizes.headline * wholeScale <= 864;
     // Only use a two-tier title when both halves can stand alone and fit.
     // Keep author line breaks, Thai compounds, model numbers and units intact.
     const split = !hook.subheadline && !hook.fontSize && width <= 19 && !headlineText.includes("\n")
-      ? balancedTitleBreak(headlineText) : null;
-    const scale = hook.fontSize ? 1 : split ? 1.34 : width <= 14 ? 1.14 : width <= 22 ? 1.02 : 0.94;
+      ? balancedTitleBreak(headlineText, fitsOneLine) : null;
+    const scale = hook.fontSize ? 1 : split ? 1.34 : wholeScale;
     const mainSize = headlineSize * scale * (news && split ? 1.12 : 1);
     const shadow = "0 " + (3 * frameScale) + "px " + (12 * frameScale) + "px " + dark;
     return (
@@ -358,15 +370,16 @@ export function HeadlineHookView({
     );
   }
 
-  if (hook.preset === "viral") {
-    // A short, single auto-sized phrase can use both tiers. Never repartition
+  if (hook.preset === "viral" && hasCurrentTitleLook(hook)) {
+    // A short, single auto-sized title of two phrases can use both tiers. Never repartition
     // an authored line break, explicit typography or a separate subheading.
     const length = baseGraphemeCount(hook.headline);
-    const split = !opening && !subheadlineText && !hook.fontSize && !hook.subheadlineFontSize
-      && !headlineText.includes("\n") && length >= 10 && length <= 19
-      ? balancedTitleBreak(headlineText) : null;
+    const single = !opening && !subheadlineText && !hook.fontSize && !hook.subheadlineFontSize
+      && !headlineText.includes("\n") && length >= 10 && length <= 19;
+    const split = single ? balancedTitleBreak(headlineText, true) : null;
     const font = resolvedTitleFont(hook);
-    const pillText = opening && (opening.lead ? { lead: "", key: opening.lead } : opening);
+    const pillText = opening ? (opening.lead ? { lead: "", key: opening.lead } : opening)
+      : single && !split ? { lead: "", key: hook.headline.trim() } : null;
     const pill = pillText && fitTitleLines(hook, pillText, baseGraphemeCount(pillText.key) <= 11
       ? { width: 690, maxKeyPx: 168, minKeyPx: 84 } : { width: 760, maxKeyPx: 156, minKeyPx: 84 });
     const lead = pill?.key.join("\n") ?? split?.[0] ?? headlineText;
@@ -600,6 +613,22 @@ export function HeadlineHookView({
         >
           {subheadlineText}
         </p>
+      )}
+    </div>
+  ) : hook.preset === "viral" ? (
+    // Before the pill: plain letters on a soft shade.
+    <div
+      style={{
+        display: "inline-block",
+        maxWidth: "100%",
+        boxSizing: "border-box",
+        padding: `${16 * frameScale}px ${22 * frameScale}px`,
+        background: "radial-gradient(closest-side, rgba(6, 9, 18, 0.42) 0%, rgba(6, 9, 18, 0.16) 56%, rgba(6, 9, 18, 0) 100%)",
+      }}
+    >
+      <p style={{ ...commonHeadline, fontSize: headlineSize * 0.96 }}>{headlineText}</p>
+      {subheadlineText && (
+        <p style={{ ...commonSubheadline, fontSize: subheadlineSize * 0.96 }}>{subheadlineText}</p>
       )}
     </div>
   ) : (

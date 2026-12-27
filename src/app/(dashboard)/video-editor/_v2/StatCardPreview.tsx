@@ -2,8 +2,8 @@
 
 import React, { memo, useEffect, useRef, useState } from "react";
 import {
-  STAT_CARD_DEFAULT_TOP_PERCENT,
   findActiveStatCard,
+  statCardTop,
   type StatCardItem,
   type StatCardToggleStatus,
 } from "@/lib/stat-cards";
@@ -65,8 +65,8 @@ export const StatCardPreview = memo(function StatCardPreview({
 
   const elapsedMs = Math.max(0, currentMs - active.startMs);
   const durationMs = Math.max(1, active.endMs - active.startMs);
-  const previewElapsed = statCardPreviewElapsedMs(elapsedMs, durationMs, playing);
-  const motion = statCardMotionAt(previewElapsed, durationMs);
+  const previewElapsed = statCardPreviewElapsedMs(elapsedMs, durationMs, playing, active.look);
+  const motion = statCardMotionAt(previewElapsed, durationMs, active.look);
 
   return (
     <div
@@ -78,7 +78,7 @@ export const StatCardPreview = memo(function StatCardPreview({
       style={{
         left: "6%",
         right: "6%",
-        top: `${topPercent ?? active.topPercent ?? STAT_CARD_DEFAULT_TOP_PERCENT}%`,
+        top: `${topPercent ?? statCardTop(active)}%`,
         transform: "translateY(-50%)",
         display: "flex",
         justifyContent: "center",

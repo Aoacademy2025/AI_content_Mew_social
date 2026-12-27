@@ -10,6 +10,7 @@ import {
   hasPlausibleAlignedWordTiming,
 } from "@/lib/mcp/subtitle-quality";
 import type { HeroEditorialCaption, HeroSubtitleDesign } from "@/lib/hero-editorial";
+import { lookField } from "@/lib/look";
 import { splitSentenceCards, type ScriptCard, type TtsTiming, type TimedWord } from "@/lib/tts-timing";
 import { captionsFromTtsTiming } from "@/app/(dashboard)/video-editor/_components/tts-timing-captions";
 import type { SubtitleStylePreset, SubtitleTextEffect } from "@/remotion/types";
@@ -423,5 +424,7 @@ export function storyFilmSubtitleDesign(editorial: StoryFilmEditorialConfig): He
     shadow: editorial.subtitleStylePreset === "bold-shadow",
     outline: editorial.subtitleStylePreset === "stroke" || editorial.subtitleStylePreset === "bold-shadow",
     outlineSize: editorial.subtitleStylePreset === "bold-shadow" ? 4 : 2,
+    // The title tells when these choices were made.
+    ...lookField(editorial.headlineHook.look),
   };
 }

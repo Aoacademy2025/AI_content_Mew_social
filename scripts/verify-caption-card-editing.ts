@@ -402,11 +402,11 @@ assert.match(
 // M6: an inserted but unwritten card must leave no box in preview or export.
 for (const preset of ["box", "box-rounded", "karaoke-box", "box-white", "box-yellow", "news"] as const) {
   for (const effect of ["fade", "karaoke", "highlight", "typewriter"] as const) {
-    const render = (text: string) => renderSubtitle(text, "#FFFFFF", 80, false, preset, "Kanit", 600, 29, 30, effect);
+    const render = (text: string, look?: 2) => renderSubtitle(text, "#FFFFFF", 80, false, preset, "Kanit", 600, 29, 30, effect, undefined, { look });
     for (const empty of ["", " \t\n ", "\u00a0"]) {
-      assert.equal(render(empty), null, `M6: no empty ${preset} with ${effect}`);
+      assert.equal(render(empty) ?? render(empty, 2), null, `M6: no empty ${preset} with ${effect}`);
     }
-    const visible = renderToStaticMarkup(render("หนึ่ง"));
+    const visible = renderToStaticMarkup(render("หนึ่ง", 2));
     assert.ok(visible.includes(`data-subtitle-plate="${preset}"`), `M6: ${preset} draws a plate with ${effect}`);
     assert.match(visible, /หนึ่ง/u, `M6: ${preset} still shows the caption with ${effect}`);
   }

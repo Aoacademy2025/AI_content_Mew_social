@@ -24,7 +24,11 @@ import {
   type StorageLike,
   type SubtitleDraftState,
 } from "../src/app/(dashboard)/video-editor/_v2/subtitle-draft-storage";
-import { DEFAULT_V2_SUB, type V2SubConfig } from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import {
+  DEFAULT_V2_SUB, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles, type V2SubConfig,
+} from "../src/app/(dashboard)/video-editor/_v2/subtitle-style";
+import { createEditorExportSnapshot, parseEditorExportSnapshot } from "../src/lib/editor-export-snapshot";
+import { normalizeSubtitleStylePresetConfig } from "../src/lib/editor-style-preset-contract";
 
 function makeState(overrides: Partial<SubtitleDraftState> = {}): SubtitleDraftState {
   return {
@@ -66,6 +70,48 @@ let checks = 0;
 function pass(label: string) {
   checks += 1;
   console.log(`  PASS  ${label}`);
+}
+
+console.log("0) The look of a caption design");
+{
+  const old: V2SubConfig = { ...DEFAULT_V2_SUB };
+  for (const patch of [{ fontSize: 60 }, { textColor: "#FFFFFF" }, { statCards: true }, { preset: old.preset }, { effect: old.effect }]) {
+    assert.ok(!("look" in restyleSubtitles(old, patch)), `${Object.keys(patch)[0]} keeps the saved drawing`);
+  }
+  const today = restyleSubtitles(old, { preset: old.preset === "box" ? "news" : "box" });
+  assert.equal(today.look, 2);
+  assert.equal(restyleSubtitles(old, { effect: "karaoke" }).look, 2);
+  assert.equal(restyleSubtitles(today, { fontSize: 60 }).look, 2);
+  assert.ok(!("look" in restyleSubtitles(today, { ...old, look: undefined })), "undo and an older saved style bring their own drawing back");
+  pass("another preset or effect is a new design, everything else keeps the drawing");
+
+  const store = new MemoryStorage();
+  for (const cfg of [old, today]) {
+    const { captions } = makeState();
+    const snapshot = createEditorExportSnapshot({
+      draft: { version: 1, captions, originalCaptions: captions, subtitleConfig: cfg, cardLen: "sentence", captionOverrides: {} },
+      sourcePreview: { captions, config: {}, voiceUrl: "voice.mp3", audioDurationMs: 4_500 }, videoUrl: "base.mp4",
+    });
+    const scope = { accountId: "u", projectId: "p", jobId: `job-${cfg.look ?? 1}` };
+    assert.ok(writeSubtitleDraft(store, scope, makeState({ cfg })));
+    for (const [where, kept] of [
+      ["burn", buildV2BurnConfig("base.mp4", captions, 4_500, cfg, 30)],
+      ["export", parseEditorExportSnapshot(JSON.parse(JSON.stringify(snapshot)))?.subtitleConfig],
+      ["browser copy", readSubtitleDraft(store, scope)?.cfg],
+      ["saved style", normalizeSubtitleStylePresetConfig({ ...cfg, cardLen: "sentence" })],
+    ] as const) {
+      assert.ok(kept, where);
+      assert.equal(kept.look, cfg.look, where);
+      assert.equal("look" in kept, "look" in cfg, `${where}: an old design gets no new field`);
+    }
+  }
+  pass("burn, export snapshot, saved style and browser copy keep it");
+
+  const opened = (firstLook: boolean, id = "thai-history", statCards = false) =>
+    resolveSmartDefaultV2Sub({ firstLook, enabledByEnv: true, activeStylePack: { id, highlightKeywords: true, statCards, sfxMode: "none" } });
+  assert.ok(!("look" in opened(true)) && opened(false).look === 2);
+  assert.deepEqual([opened(true).statCards, opened(false).statCards, opened(true, "thai-ghost").statCards], [true, false, false]);
+  pass("a clip from before opens with the defaults it had");
 }
 
 console.log("1) Dirty detection across captions, overrides, cfg, cardLen, tailHoldMs");

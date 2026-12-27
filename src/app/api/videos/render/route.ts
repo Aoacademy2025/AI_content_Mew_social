@@ -1056,7 +1056,7 @@ export async function POST(req: Request) {
       resolvedShortConfig = {
         ...shortVideoConfig,
         ...(Array.isArray(shortVideoConfig.keywordPopups)
-          ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps) }
+          ? { keywordPopups: sanitizeSubtitleOverlayPopups(shortVideoConfig.keywordPopups, shortTotalFrames, fps, undefined, shortVideoConfig) }
           : {}),
         voiceFile: await requiredMediaSrc(toAbsolute(resolveStockUrl(shortVideoConfig.voiceFile)), "audio", "voiceFile"),
         bgmFile: resolvedShortBgm,
@@ -1150,7 +1150,7 @@ export async function POST(req: Request) {
       resolvedSubtitleConfig = {
         ...subtitleOverlayConfig,
         ...(Array.isArray(subtitleOverlayConfig.keywordPopups)
-          ? { keywordPopups: sanitizeSubtitleOverlayPopups(subtitleOverlayConfig.keywordPopups, overlayTotalFrames, fps) }
+          ? { keywordPopups: sanitizeSubtitleOverlayPopups(subtitleOverlayConfig.keywordPopups, overlayTotalFrames, fps, undefined, subtitleOverlayConfig) }
           : {}),
         videoUrl: resolvedUrl,
         bgmFile: resolvedBgm,

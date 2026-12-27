@@ -19,6 +19,7 @@
  */
 
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
+import { isFirstLookText, withLookText } from "./look";
 import { getActiveCompounds } from "./thai-compounds";
 import { getActiveLoanwords, loanwordSpans } from "./thai-loanwords";
 import { motionQuantities } from "./thai-quantities";
@@ -74,6 +75,9 @@ export const THAI_DISPLAY_NO_BREAK_TERMS = [
   "หน้าร้าน",
   "การทำงาน",
 ] as const;
+
+/** Added after `look` existed, so a design saved before it still breaks these where it did. */
+const LATER_NO_BREAK_TERMS: ReadonlySet<string> = new Set(["ทุกวัน", "วันนี้", "พรุ่งนี้", "สูตรต้นตำรับ", "ต้นตำรับ", "ไม่ได้", "พ่ายแพ้"]);
 
 // ── Cached Intl.Segmenter instances ──────────────────────────────────────────
 
@@ -171,8 +175,9 @@ export function computeProtectedSubtitleSpans(value: string): ProtectedSpan[] {
     if (end > start) spans.push({ start, end });
   };
 
-  for (const match of motionQuantities(value)) {
-    addSpan(match.index!, match.index! + match[0].length);
+  const firstLook = isFirstLookText();
+  if (!firstLook) {
+    for (const match of motionQuantities(value)) addSpan(match.index!, match.index! + match[0].length);
   }
 
   for (const match of value.matchAll(/[^\s]+/gu)) {
@@ -187,6 +192,7 @@ export function computeProtectedSubtitleSpans(value: string): ProtectedSpan[] {
   }
 
   for (const term of THAI_DISPLAY_NO_BREAK_TERMS) {
+    if (firstLook && LATER_NO_BREAK_TERMS.has(term)) continue;
     let from = 0;
     let index: number;
     while ((index = value.indexOf(term, from)) !== -1) {
@@ -366,7 +372,7 @@ export function balanceThaiTwoLineWrap(
 ): string {
   if (!text) return text;
   ensureWrapCacheFresh();
-  const cacheKey = `${subtitleSize}\u0000${text}`;
+  const cacheKey = `${isFirstLookText() ? "first" : ""}${subtitleSize}\u0000${text}`;
   const cached = balancedWrapCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
@@ -566,6 +572,8 @@ export function sanitizeSubtitleOverlayPopups<T extends Record<string, unknown>>
   durationInFrames: number,
   fps = 30,
   defaultSize = DEFAULT_CARD_SUBTITLE_SIZE,
+  /** The design's `look`. Left out: the current word rules. */
+  design?: { look?: unknown },
 ): T[] {
   if (!Array.isArray(rawPopups) || rawPopups.length === 0) return [];
   const totalFrames = Math.max(1, Math.round(Number(durationInFrames) || 1));
@@ -580,7 +588,7 @@ export function sanitizeSubtitleOverlayPopups<T extends Record<string, unknown>>
     const rawSize = typeof item.size === "number" && Number.isFinite(item.size) && item.size > 0
       ? item.size
       : defaultSize;
-    const text = formatSubtitleCardDisplayText(rawText, rawSize);
+    const text = design ? withLookText(design.look, () => formatSubtitleCardDisplayText(rawText, rawSize)) : formatSubtitleCardDisplayText(rawText, rawSize);
     if (!text) continue;
 
     const rawStart = Number(item.start);

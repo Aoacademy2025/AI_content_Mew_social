@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
+  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
   MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
   resolvedTitleFont, unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
@@ -218,7 +218,7 @@ export function positionOpeningTitle(
   captions?: readonly SpokenLine[],
   words?: readonly SpokenWord[],
 ): HeadlineHookConfig {
-  if (!requested.enabled) return requested;
+  if (!requested.enabled || !hasCurrentTitleLook(requested)) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
   const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes) : requested;
   const generated = hook.leadText !== undefined;

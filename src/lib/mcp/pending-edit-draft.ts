@@ -31,6 +31,7 @@ import {
   resolveInitialHeadlineHookFromJobInput,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { isFirstLookClip } from "@/lib/look";
 import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
@@ -505,7 +506,7 @@ export function seedPendingEditDraft(input: {
   const subtitleConfig = (edits?.subtitleConfig as V2SubConfig | undefined) ?? { ...design.design };
   // Match the editor's first open, including uploads with sentence-level ASR.
   // Saved edits and snapshots already own their text, tags and timing.
-  const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length
+  const captions = !edits && design.cardLen !== "sentence" && originalCaptions.length && !isFirstLookClip(preview)
     ? freshWordCaptions(preview, design.cardLen, subtitleConfig.fontSize)
     : (edits?.captions ?? originalCaptions).map(caption => ({ ...caption }));
   const totalDurationMs = draftDurationMs(preview, captions);

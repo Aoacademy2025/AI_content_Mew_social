@@ -5,6 +5,7 @@ import { BRAND_PROFILE_CAPS } from "@/lib/brand-profile-limits";
 import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import type { HeadlineHookPreset } from "@/lib/headline-hook";
 import { isMotionMascotId, isMotionThemeId, type MotionMascotId, type MotionThemeId } from "@/lib/motion-broll-catalog";
+import { CURRENT_LOOK } from "@/lib/look";
 import { stylePack, type MusicMood } from "@/lib/style-pack-catalog";
 import { resolveEffectiveBrollSource, type BRAND_SUBTITLE_QUICK_STYLES } from "./brand-kit-constants";
 import type { BrandPayload, LibraryResponse, VisualProposal } from "./types";
@@ -358,6 +359,8 @@ export function useBrandWorkspace({ draft, rawDraft, setDraft, updateVisual, lib
       accentColor: style.accentColor,
       shadow: style.shadow,
       outline: style.outline,
+      // The style it already has keeps the drawing the brand was saved with.
+      ...(style.preset !== subtitleConfig.preset || style.effect !== subtitleConfig.effect ? { look: CURRENT_LOOK } : {}),
     });
   }
 

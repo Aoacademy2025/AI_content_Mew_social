@@ -162,8 +162,8 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(titled(...shop, [cardAt(0, 9)]).shade, undefined, "a card is not darkened");
 }
 const numeric = { startMs: 5000, endMs: 8000, text: "เพิ่มขึ้น 35%" };
-assert.equal(planStatCardsForCaptions([numeric], { enabled: true }).length, 1);
+assert.equal(planStatCardsForCaptions([numeric], { enabled: true, look: 2 }).length, 1);
 for (const text of ["เรื่องผีตอนกลางคืน", "ประวัติศาสตร์อยุธยา", "ละครชีวิต"]) {
-  assert.deepEqual(planStatCardsForCaptions([{ startMs: 0, endMs: 3000, text }, numeric], { enabled: true }), []);
+  assert.deepEqual(planStatCardsForCaptions([{ startMs: 0, endMs: 3000, text }, numeric], { enabled: true, look: 2 }), []);
 }
 console.log(`PASS ${packs.length} template directions, editor parity, manual controls, face placement and stat cues`);

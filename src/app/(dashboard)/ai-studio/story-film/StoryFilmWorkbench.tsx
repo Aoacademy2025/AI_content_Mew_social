@@ -22,6 +22,7 @@ import {
   Video,
 } from "lucide-react";
 import { toast } from "sonner";
+import { lookField, type Look } from "@/lib/look";
 import type {
   StoryFilmDecisionKind,
   StoryFilmPresentationMode,
@@ -135,6 +136,7 @@ type EditorialDraft = {
     fontSize?: number;
     fontWeight?: 400 | 600 | 900;
     subheadlineFontSize?: number;
+    look?: Look;
   };
 };
 
@@ -767,6 +769,7 @@ export default function StoryFilmWorkbench({ initialProjectId }: { initialProjec
         ...(typeof headline.fontSize === "number" ? { fontSize: headline.fontSize } : {}),
         fontWeight: headline.fontWeight === 400 || headline.fontWeight === 900 ? headline.fontWeight : 600,
         ...(typeof headline.subheadlineFontSize === "number" ? { subheadlineFontSize: headline.subheadlineFontSize } : {}),
+        ...lookField(headline.look),
       },
     });
     const overlays: Record<string, string> = {};

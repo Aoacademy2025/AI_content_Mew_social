@@ -134,7 +134,7 @@ type Said = readonly (readonly [string, number, number])[];
 const boxMarkup = (text: string, frame: number, words: Said | null, dur = 30, font = "Kanit") => renderToStaticMarkup(
   renderSubtitle(
     text, "#FFFFFF", 66, false, "karaoke-box", font, 900, frame, dur, "karaoke", "#F59E0B",
-    { highlightKeywords: true, ...(words ? { wordTimings: words.map(([word, startFrame, endFrame]) => ({ word, startFrame, endFrame })) } : {}) },
+    { look: 2, highlightKeywords: true, ...(words ? { wordTimings: words.map(([word, startFrame, endFrame]) => ({ word, startFrame, endFrame })) } : {}) },
   ),
 ).replace(/[\u2060\u200B]/gu, "");
 const activeWord = (html: string) => /data-active-word="true"[^>]*>([^<]+)</u.exec(html)?.[1];
@@ -197,14 +197,14 @@ for (const [font, up, down] of [
   assert(top >= up + 0.02 && height - top >= down + 0.02, `${font}: tone marks and low vowels stay inside the running box`);
   assert(line / 2 + em(html, "padding-top") >= top && line / 2 + em(html, "padding-bottom") >= height - top, `${font}: the plate holds the box`);
   for (const preset of ["news", "box", "box-rounded", "box-white", "karaoke-box"] as const) {
-    const plate = renderToStaticMarkup(renderSubtitle("น้ำผึ้งปู่", preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, font, 900, 9, 30, "pop", "#DC2626", { highlightKeywords: true }));
+    const plate = renderToStaticMarkup(renderSubtitle("น้ำผึ้งปู่", preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, font, 900, 9, 30, "pop", "#DC2626", { look: 2, highlightKeywords: true }));
     assert(0.69 + em(plate, "padding-top") > up && 0.69 + em(plate, "padding-bottom") > down, `${font} on ${preset}: no mark leaves the plate`);
   }
 }
 
 // A dark accent on a dark plate is the bar itself with light text, never a white patch.
 const litWord = (preset: Parameters<typeof renderSubtitle>[4], accent: string) => /style="([^"]*)" data-keyword-highlight|data-keyword-highlight="true" style="([^"]*)"/u.exec(
-  renderToStaticMarkup(renderSubtitle("ไปถึงสถานีรถไฟ", preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { highlightKeywords: true })),
+  renderToStaticMarkup(renderSubtitle("ไปถึงสถานีรถไฟ", preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { look: 2, highlightKeywords: true })),
 )?.slice(1).join("") ?? "";
 assert(/color:#ffffff;background:#DC2626/iu.test(litWord("news", "#DC2626")), "dark red on the news plate is a red bar with white text");
 assert(/color:#FACC15/iu.test(litWord("news", "#FACC15")) && !litWord("news", "#FACC15").includes("background"), "a bright accent on the news plate stays coloured text");
@@ -232,7 +232,7 @@ for (const accent of ["#E11D48", "#F43F5E", "#DC2626", "#7C3AED", "#2563EB", "#0
 assert(/color:#F59E0B/iu.test(litWord("bold-shadow", "#F59E0B")), "an accent that already reads well is not touched");
 
 // A vague thing alone stays plain; with the rest of its name it is lit.
-const lit = (text: string) => [...renderToStaticMarkup(renderSubtitle(text, "#FFFFFF", 66, false, "box", "Kanit", 900, 9, 30, "none", "#FACC15", { highlightKeywords: true }))
+const lit = (text: string) => [...renderToStaticMarkup(renderSubtitle(text, "#FFFFFF", 66, false, "box", "Kanit", 900, 9, 30, "none", "#FACC15", { look: 2, highlightKeywords: true }))
   .matchAll(/data-keyword-highlight="true"[^>]*>([^<]+)</gu)].map((match) => match[1]!.replace(/[\u2060\u200B]/gu, "")).join("|");
 for (const [text, expected] of [
   ["อีกมุมที่คนไม่ค่อยเห็น", ""], ["ลองเปลี่ยนมุมถ่าย", ""], ["ใช้เวลาให้คุ้มที่สุด", "คุ้ม"], ["เจอมุมร่มไม้", "มุมร่มไม้"],
@@ -241,7 +241,7 @@ for (const [text, expected] of [
 
 // A word that names a colour is lit in that colour or stays plain, never in another one.
 const colored = (text: string, preset: "box-rounded" | "news" | "box-white" | "stroke", accent: string) => {
-  const html = renderToStaticMarkup(renderSubtitle(text, preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { highlightKeywords: true }));
+  const html = renderToStaticMarkup(renderSubtitle(text, preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { look: 2, highlightKeywords: true }));
   return [...html.matchAll(/data-keyword-highlight="true" style="([^"]*)">([^<]+)</gu)]
     .map(([, css, word]) => `${word!.replace(/[\u2060\u200B]/gu, "")} ${/background:/u.test(css!) ? "bar" : /(?:^|;)color:(#[0-9A-Fa-f]{6})/u.exec(css!)?.[1]}`).join("|");
 };
@@ -268,7 +268,7 @@ for (const tone of ["#4ADE80", "#60A5FA", "#C084FC", "#FF5C5C"]) assert(contrast
 
 // The place in a list is drawn beside the words and only for a real place.
 const numbered = (preset: "box-rounded" | "box-white" | "hormozi" | "stroke", pointNumber?: number, accent = "#F59E0B") => renderToStaticMarkup(
-  renderSubtitle("คอยล์สกปรกไหม", "#FFFFFF", 64, false, preset, "Kanit", 900, 9, 30, "pop", accent, { pointNumber }));
+  renderSubtitle("คอยล์สกปรกไหม", "#FFFFFF", 64, false, preset, "Kanit", 900, 9, 30, "pop", accent, { look: 2, pointNumber }));
 for (const preset of ["box-rounded", "box-white", "hormozi", "stroke"] as const) {
   assert(/aria-hidden="true" data-point-number="2"[^>]*>2</u.test(numbered(preset, 2)), `${preset} shows the number`);
   assert(textContent(numbered(preset, 2)).replace(/^2/u, "").replace(/\u200B/gu, "") === "คอยล์สกปรกไหม", `${preset} keeps the words as they are`);

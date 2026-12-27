@@ -1,3 +1,4 @@
+import { isCurrentLook, lookField, type Look } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 
@@ -22,8 +23,9 @@ export type StatCardItem = {
   startMs: number;
   endMs: number;
   accentColor?: string;
-  /** Omitted for a centered card. */
+  /** Omitted for a card in the usual place of its look. */
   topPercent?: number;
+  look?: Look;
 };
 
 export type StatCaptionInput = {
@@ -37,6 +39,8 @@ export type ShownMotionCard = { startMs: number; endMs: number; texts?: readonly
 
 export type PlanStatCardsOptions = {
   enabled?: boolean;
+  /** Omitted: the cards of a design saved before the large panel, with their own rules and place. */
+  look?: Look;
   /** End timestamp (ms) of an active opening `headlineHook` so stat cards never overlap it. */
   headlineHookEndMs?: number;
   totalDurationMs?: number;
@@ -282,18 +286,19 @@ export function planStatCardsForCaptions(
     return [];
   }
 
+  const current = isCurrentLook(opts.look);
   // Keep dates, elapsed time and counts inside the narration in story-led clips.
   // Explicitly placed graphics are independent of this automatic planner.
-  if (narrativeMotionDirection(captions.map((c) => c?.text).join(" "))) return [];
+  if (current && narrativeMotionDirection(captions.map((c) => c?.text).join(" "))) return [];
 
   const headlineHookEndMs = typeof opts.headlineHookEndMs === "number" && opts.headlineHookEndMs > 0
     ? opts.headlineHookEndMs
     : 0;
-  const beats = statBeats(captions);
+  const beats = current ? statBeats(captions) : captions.map((caption, index) => ({ index, joined: false, caption }));
   // A short clip built on two amounts shows both. Each needs a full reading beat and
   // they must differ. Keep normal pacing elsewhere.
   const lastEnd = Math.max(...captions.map(c => c?.endMs ?? 0));
-  const short = lastEnd <= 6000 && (opts.totalDurationMs ?? lastEnd) <= 6000;
+  const short = current && lastEnd <= 6000 && (opts.totalDurationMs ?? lastEnd) <= 6000;
   const amounts = short ? beats.filter(({ caption }) => typeof caption?.text === "string" && extractStatCalloutFromText(caption.text)) : [];
   const comparison = amounts.length === 2 && amounts[1].caption.startMs >= amounts[0].caption.endMs
     && amounts.every(({ caption }) => caption.endMs - caption.startMs >= 1500);
@@ -305,8 +310,8 @@ export function planStatCardsForCaptions(
     : 4;
 
   const cards: StatCardItem[] = [];
-  const zones = overlayFaceZones(opts.shots);
-  const motionCards = shownMotionCards(opts);
+  const zones = current ? overlayFaceZones(opts.shots) : [];
+  const motionCards = current ? shownMotionCards(opts) : [];
   // In a longer clip a joined beat only fills free time: it never takes the place of an
   // amount whose caption already carries its own label.
   const queue = short ? beats : [...beats.filter(beat => !beat.joined), ...beats.filter(beat => beat.joined)];
@@ -321,7 +326,7 @@ export function planStatCardsForCaptions(
     // may otherwise look like a sub-millisecond overlap.
     const startMs = Math.max(0, Math.round(cap.startMs));
     const extracted = extractStatCalloutFromText(cap.text);
-    if (!extracted || isAmbiguousStatCaption(cap.text)) continue;
+    if (!extracted || (current && isAmbiguousStatCaption(cap.text))) continue;
     if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) continue;
 
     const rawDuration = cap.endMs - cap.startMs;
@@ -330,7 +335,9 @@ export function planStatCardsForCaptions(
     const durationMs = Math.min(Math.max(rawDuration, 1200), 3200);
     const endMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
 
-    if (!cards.every(card => startMs - card.endMs >= minGapMs || card.startMs - endMs >= minGapMs)) continue;
+    if (current
+      ? !cards.every(card => startMs - card.endMs >= minGapMs || card.startMs - endMs >= minGapMs)
+      : cap.startMs - (cards.at(-1)?.endMs ?? -Infinity) < minGapMs) continue;
 
     // The picture is already a card about this amount.
     if (motionCards.some(card => card.startMs < endMs && card.endMs > startMs
@@ -346,11 +353,12 @@ export function planStatCardsForCaptions(
       id: `stat-${i}-${startMs}`,
       valueText: extracted.valueText,
       labelText: extracted.labelText,
-      ...(extracted.aboveText ? { aboveText: extracted.aboveText } : {}),
+      ...(current && extracted.aboveText ? { aboveText: extracted.aboveText } : {}),
       startMs,
       endMs,
       ...(topPercent === STAT_CARD_DEFAULT_TOP_PERCENT ? {} : { topPercent }),
       ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
+      ...lookField(opts.look),
     });
   }
 
@@ -358,6 +366,9 @@ export function planStatCardsForCaptions(
 }
 
 export const STAT_CARD_DEFAULT_TOP_PERCENT = 50;
+const FIRST_LOOK_TOP_PERCENT = 18;
+export const statCardTop = (card: StatCardItem) =>
+  card.topPercent ?? (isCurrentLook(card.look) ? STAT_CARD_DEFAULT_TOP_PERCENT : FIRST_LOOK_TOP_PERCENT);
 const STAT_CENTERS = [STAT_CARD_DEFAULT_TOP_PERCENT, 45, 55, 40, 60, 35, 65, 30, 70, 25, 20];
 
 export const STAT_CARD_ZERO_MATCH_HINT =
@@ -379,6 +390,7 @@ export type EditorStatCardsPlanInput = {
   shots?: readonly OverlayShot[];
   motionCards?: readonly ShownMotionCard[] | null;
   accentColor?: string;
+  look?: Look;
 };
 
 export type EditorStatCardsPlan = {
@@ -439,10 +451,12 @@ export function planEditorStatCards({
   shots,
   motionCards,
   accentColor = "#FFE500",
+  look,
 }: EditorStatCardsPlanInput): EditorStatCardsPlan {
   const resolvedAccent = accentColor || "#FFE500";
   const detectedCards = planStatCardsForCaptions(captions, {
     enabled: true,
+    look,
     headlineHookEndMs,
     totalDurationMs,
     shots,

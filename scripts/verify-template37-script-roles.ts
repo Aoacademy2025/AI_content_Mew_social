@@ -65,7 +65,7 @@ async function main() {
     import React from 'react'; import {createRoot} from 'react-dom/client'; import {flushSync} from 'react-dom';
     import {renderSubEl} from './src/app/(dashboard)/video-editor/_components/subtitle-renderer';
     const root=createRoot(document.getElementById('caption'));
-    window.roleCaption=text=>{flushSync(()=>root.render(text?renderSubEl(text,'#fff','#FFE500',false,'box-rounded','Kanit',62,700):null));return [...document.getElementById('caption').children].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(v=>v*375/1080);});};
+    window.roleCaption=text=>{flushSync(()=>root.render(text?renderSubEl(text,'#fff','#FFE500',false,'box-rounded','Kanit',62,700,1,'pop',-1,1,false,false,2,false,undefined,undefined,2):null));return [...document.getElementById('caption').children].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(v=>v*375/1080);});};
     window.roleApi={markMotionCatalogSample,normalizeMotionTemplateConfig,planMotionSceneForWindow,paintMotionBrollCanvas,writePickedInsertsFromScript,normalizeStyleCommunityWindowOverrides};
   `,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',platform:'browser',define:{'process.env.NODE_ENV':'"production"','process.env.NEXT_PUBLIC_SUBTITLE_FIT_V2':'"1"'},logLevel:'silent'});
   const chrome='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';

@@ -53,6 +53,7 @@ import { requiresFirstClipScript } from "@/lib/first-clip-path";
 import { FIRST_CLIP_AUTOMATIC_BRAND, resolveFirstClipPath } from "@/lib/first-clip-path.server";
 import { GEMINI_VOICES, resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { autoHeadlineHookDurationMs, normalizeHeadlineHook, scriptHeadline } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import { resolveHeroScriptAccess } from "@/lib/hero-script-rollout.server";
 import { heroScriptGenerationLimit, SCRIPT_WINDOW_DAYS } from "@/lib/hero-script.server";
 import { isInternalAiTester, resolveHeroAiImageAccess } from "@/lib/internal-ai-access";
@@ -758,7 +759,7 @@ function lastHeadline(source: Draft, draft: Draft) {
   const enabled = old?.enabled !== false;
   const verticalPos = asObject(draft.brandSubtitleDefault)?.verticalPos;
   return normalizeHeadlineHook(
-    { ...old, enabled, ...title, subheadline: "", headlineFromScript: enabled && !title.headline ? true : undefined },
+    { ...(old ?? { look: CURRENT_LOOK }), enabled, ...title, subheadline: "", headlineFromScript: enabled && !title.headline ? true : undefined },
     60_000,
     typeof verticalPos === "number" ? verticalPos : undefined,
   );

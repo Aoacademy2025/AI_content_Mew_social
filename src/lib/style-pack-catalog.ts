@@ -3,6 +3,7 @@ import type { TreatmentPresetId } from "@/lib/brand-treatment-catalog";
 import type { BrollTransition } from "@/lib/broll-window-style";
 import type { SubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import type { HeadlineHookPreset } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import type { SfxMode } from "@/lib/transition-sfx";
 
 /** Style Pack catalog V2 (HERO-94 Styled Video Templates) — extends docs/audits/2026-09-02-brands-review.md §8
@@ -779,6 +780,7 @@ export function stylePackSubtitlePreset(pack: StylePack): SubtitleStylePresetCon
     highlightKeywords: pack.highlightKeywords,
     statCards: pack.statCards,
     sfxMode: pack.sfxMode,
+    look: CURRENT_LOOK,
   };
 }
 

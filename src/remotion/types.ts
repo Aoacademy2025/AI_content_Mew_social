@@ -1,4 +1,5 @@
 import type { SubtitleAudioMix } from "../lib/background-music";
+import type { Look } from "../lib/look";
 import type { LogoPosition } from "../lib/logo-overlay";
 import type { HeadlineHookConfig } from "../lib/headline-hook";
 import type { BrollFit, BrollTransition } from "../lib/broll-window-style";
@@ -175,6 +176,8 @@ export interface ThaiWordBreakOverrides {
 export interface SubtitleOverlayConfig {
   videoUrl: string;
   keywordPopups: KeywordPopupItem[];
+  /** Look of the captions, karaoke and number cards. Absent = saved before the number existed. */
+  look?: Look;
   durationInFrames: number;
   /** DB-backed dynamic Thai loanwords/compounds/denylist hydrated before render so
    *  Chromium line-breaking matches MCP worker and Editor V2 (fail-open to static seeds). */
@@ -270,6 +273,8 @@ export interface ShortVideoConfig {
   subtitleShadow?: boolean;
   subtitleOutline?: boolean;
   subtitleOutlineSize?: number;
+  /** As in `SubtitleOverlayConfig`. */
+  look?: Look;
   subtitleHighlightKeywords?: boolean;
   subtitleStatCards?: boolean;
   sfxMode?: SfxMode;

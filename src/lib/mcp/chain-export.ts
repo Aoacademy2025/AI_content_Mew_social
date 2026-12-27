@@ -13,6 +13,7 @@ import {
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
 import { resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import { isFirstLookClip } from "@/lib/look";
 import { titleForPreview } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
 import { isPaid } from "@/lib/plan-limits";
@@ -619,7 +620,7 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
   }));
   // A direct export skips the editor. Apply its word-count preset here too,
   // keeping the original transcript available for a later sentence-mode edit.
-  const captions = cardLen === "sentence" ? originalCaptions
+  const captions = cardLen === "sentence" || isFirstLookClip(sourcePreview) ? originalCaptions
     : freshWordCaptions(sourcePreview, cardLen, design.fontSize);
   const initialHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     previewInput,

@@ -288,6 +288,8 @@ export async function planStill(
     subtitleShadow: burn.subtitleShadow,
     subtitleOutline: burn.subtitleOutline,
     subtitleOutlineSize: burn.subtitleOutlineSize,
+    // Named even when there is none: the base config below can carry one of its own.
+    look: burn.look,
     ...(burn.headlineHook ? { headlineHook: burn.headlineHook } : {}),
   };
 

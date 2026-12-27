@@ -56,6 +56,7 @@ import {
   mergeCaptionWithNext,
   regroupCaptions,
   resolveV2FontWeight,
+  subtitleLookAfter,
   type V2CardLen,
   type V2SubConfig,
 } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
@@ -64,6 +65,7 @@ import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-co
 import { shiftCaptionOverrides } from "@/lib/caption-card-editing";
 import {
   applyHeadlineHookPatchWithFallback,
+  isOtherTitleStyle,
   directTemplateTitle,
   createDefaultHeadlineHook,
   scriptHeadline,
@@ -83,6 +85,7 @@ import {
   type HeadlineHookFontWeight,
   type HeadlineHookPreset,
 } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import { parseVideoJobOutput, type VideoJobPreviewData } from "@/lib/mcp/video-job";
 import { clampTailHoldMs, TAIL_HOLD_MS_MAX, TAIL_HOLD_MS_MIN } from "@/lib/tail-hold";
 import { resolveTemplatePostEdit } from "@/lib/video-template-apply";
@@ -1117,6 +1120,7 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
       highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
       ...(current.numberPoints ? { numberPoints: true } : {}),
       statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
+      ...subtitleLookAfter(current, { preset, effect }),
     };
     const normalized = normalizeSubtitleStylePresetConfig(candidate);
     if (!normalized) {
@@ -1144,6 +1148,11 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
 }
 
 // ── set_headline_hook (G18) ───────────────────────────────────────────────────────────────────
+
+/** Another style, or the first words of a title, make a title of today. New words on an old title do not. */
+function chatTitleLook(current: HeadlineHookConfig | null | undefined, preset: HeadlineHookPreset | undefined, words: string | undefined) {
+  return isOtherTitleStyle(current, { preset }) || (words?.trim() && !current?.headline?.trim()) ? { look: CURRENT_LOOK } : {};
+}
 
 function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShape>): Record<string, unknown> {
   const fields: Record<string, unknown> = {};
@@ -1173,7 +1182,11 @@ export async function setHeadlineHookTool(userId: string, args: ShapeArgs<typeof
 
   const updated = await updatePendingEditDraft(userId, held.root, (draft, state) => {
     const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
-    const merged = { ...(draft.headlineHook ?? {}), ...headlineHookPatchFields(args) };
+    const merged = {
+      ...(draft.headlineHook ?? {}),
+      ...headlineHookPatchFields(args),
+      ...chatTitleLook(draft.headlineHook, args.preset, args.headline),
+    };
     const normalized = normalizeHeadlineHook(merged, totalDurationMs, draft.subtitleConfig.verticalPos);
     if (!normalized) return { ok: false, code: "invalid_input", message: "ค่าพาดหัวไม่ถูกต้อง" };
     draft.headlineHook = normalized;
@@ -3108,6 +3121,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
         ...(current.numberPoints ? { numberPoints: true } : {}),
         statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
+        ...subtitleLookAfter(current, { preset, effect }),
       });
       if (!normalized) {
         const message = "ค่าสไตล์ซับที่ส่งไม่ถูกต้อง — เช็คช่วง fontSize (30-160), outlineSize (1-8), verticalPos (10-95) หรือรูปแบบสี #RRGGBB";
@@ -3142,7 +3156,11 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
       if (args.headlineHookPreset !== undefined) patch.preset = args.headlineHookPreset;
       if (args.headlineHookDurationMs !== undefined) patch.durationMs = args.headlineHookDurationMs;
 
-      const merged = { ...(nextDraft.headlineHook ?? {}), ...patch };
+      const merged = {
+        ...(nextDraft.headlineHook ?? {}),
+        ...patch,
+        ...chatTitleLook(nextDraft.headlineHook, args.headlineHookPreset, args.headlineHookText),
+      };
       if (patch.preset) delete merged.artDirection;
       const normalized = normalizeHeadlineHook(merged, totalDurationMs, nextDraft.subtitleConfig.verticalPos);
       if (!normalized) {

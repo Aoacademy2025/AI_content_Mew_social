@@ -6,6 +6,7 @@ import { GoButton } from "@/components/create/kit";
 import { useBrandStage } from "@/app/(dashboard)/brands/_components/BrandLiveStage";
 import { BRAND_SUBTITLE_QUICK_STYLES } from "@/app/(dashboard)/brands/_components/brand-kit-constants";
 import type { BrandPayload } from "@/app/(dashboard)/brands/_components/types";
+import { CURRENT_LOOK } from "@/lib/look";
 import { StampCat } from "./art";
 import type { Kit } from "./brand-form";
 import { Print } from "./parts";
@@ -25,7 +26,7 @@ function dressed(brand: BrandPayload): BrandPayload {
   const { preset, effect, textColor, accentColor, shadow, outline } = BRAND_SUBTITLE_QUICK_STYLES[0];
   return {
     ...brand,
-    subtitle: { presetId: null, config: { ...brand.subtitle.config, preset, effect, textColor, accentColor, shadow, outline, fontFamily: "Kanit", fontWeight: 800 } },
+    subtitle: { presetId: null, config: { ...brand.subtitle.config, preset, effect, textColor, accentColor, shadow, outline, fontFamily: "Kanit", fontWeight: 800, look: CURRENT_LOOK } },
     videoDefaults: { ...brand.videoDefaults, headlineHookEnabled: true, headlineHookPreset: "viral" },
   };
 }

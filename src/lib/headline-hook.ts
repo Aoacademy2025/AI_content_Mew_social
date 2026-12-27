@@ -1,3 +1,4 @@
+import { CURRENT_LOOK, isCurrentLook, lookField, withLookText, type Look } from "./look";
 import type { ActiveStylePackId } from "./style-pack-catalog";
 import { openingTitle, truncateAtWordBoundary } from "./opening-title";
 import { sanitizeSubtitleDisplayText } from "./subtitle-text-sanitization";
@@ -42,6 +43,9 @@ export type HeadlineHookConfig = {
   subheadline?: string;
   durationMs: number;
   preset: HeadlineHookPreset;
+  /** Set when a title is made or restyled. Without it the title keeps the drawing, place and
+   * time it was saved with. New words alone never set it. */
+  look?: Look;
   /** Optional for old projects and manually styled hooks. */
   artDirection?: ActiveStylePackId;
   /**
@@ -128,6 +132,11 @@ export const TITLE_DIRECTIONS: Record<ActiveStylePackId, TitleDirection> = {
   "product-beat-showcase": { font: "K2D", accent: "#FFEF86", top: 16, layout: "ink", enterMs: 180 },
 };
 
+/** Whether the title has today's design. A style layout or a lead line never existed before it. */
+export function hasCurrentTitleLook(hook: Partial<HeadlineHookConfig> | null | undefined): boolean {
+  return Boolean(hook) && (isCurrentLook(hook!.look) || isTitleDirection(hook!.artDirection) || hook!.leadText !== undefined);
+}
+
 export function isTitleDirection(id: unknown): id is ActiveStylePackId {
   return typeof id === "string" && Object.prototype.hasOwnProperty.call(TITLE_DIRECTIONS, id);
 }
@@ -166,14 +175,15 @@ export function directTemplateTitle(
   id: unknown,
   preset?: HeadlineHookPreset,
 ): Partial<HeadlineHookConfig> {
-  if (!isTitleDirection(id)) return { artDirection: undefined };
+  if (!isTitleDirection(id)) return { look: CURRENT_LOOK, artDirection: undefined };
   const current = saved && unplacedTitle(saved);
   const previous = current?.artDirection;
   const moved = current?.topPercent !== undefined && !(isTitleDirection(previous)
     ? isDirectionTop(previous, current.topPercent)
     : current.topPercent === DEFAULT_HEADLINE_HOOK_TOP_PERCENT);
-  if (moved || (current?.anchor && !previous)) return { artDirection: id };
+  if (moved || (current?.anchor && !previous)) return { look: CURRENT_LOOK, artDirection: id };
   return {
+    look: CURRENT_LOOK,
     artDirection: id,
     ...bandAt(isSplitScreenTitle({ artDirection: id, preset }) ? SPLIT_SCREEN_TITLE_TOP : TITLE_DIRECTIONS[id].top),
   };
@@ -467,6 +477,7 @@ export function normalizeHeadlineHook(
     headline,
     ...(subheadline ? { subheadline } : {}),
     durationMs,
+    ...lookField(input.look),
     ...(isTitleDirection(input.artDirection) ? { artDirection: input.artDirection } : {}),
     preset: isHeadlineHookPreset(input.preset)
       ? input.preset
@@ -552,6 +563,17 @@ export function scriptHeadline(sourceText: string): { headline: string; leadText
   return text ? { headline: text, leadText: lead } : { headline: "" };
 }
 
+/** The words of an automatic title from before looks were numbered: the first sentence, cut to size. */
+function firstLookHeadline(sourceText: string): string {
+  const plain = sourceText.replace(/[#*_`>]+/g, " ").replace(/\s+/g, " ").trim();
+  const sentence = plain.split(/(?<=[.!?…ฯ])\s+/u)[0] ?? plain;
+  return firstLookExcerpt(sentence, MAX_AUTO_HEADLINE_HOOK_CHARS);
+}
+
+function firstLookExcerpt(text: string, maxChars: number): string {
+  return withLookText(undefined, () => truncateAtWordBoundary(text, maxChars, "message"));
+}
+
 export function createDefaultHeadlineHook(
   sourceText: string,
   totalDurationMs: number,
@@ -562,9 +584,30 @@ export function createDefaultHeadlineHook(
     headline,
     durationMs: autoHeadlineHookDurationMs(totalDurationMs),
     preset: DEFAULT_HEADLINE_HOOK_PRESET,
+    look: CURRENT_LOOK,
     topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
     ...(leadText === undefined ? {} : { leadText }),
   };
+}
+
+function firstLookDefault(sourceText: string, totalDurationMs: number): HeadlineHookConfig {
+  const headline = firstLookHeadline(sourceText);
+  return {
+    enabled: headline.length > 0,
+    headline,
+    durationMs: autoHeadlineHookDurationMs(totalDurationMs),
+    preset: DEFAULT_HEADLINE_HOOK_PRESET,
+    topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
+  };
+}
+
+/** A style other than the one the title has. The same choice again, or new words, is not. */
+export function isOtherTitleStyle(
+  current: Partial<HeadlineHookConfig> | null | undefined,
+  patch: Partial<HeadlineHookConfig>,
+): boolean {
+  if (patch.artDirection) return patch.artDirection !== current?.artDirection;
+  return Boolean(patch.preset && (patch.preset !== current?.preset || current?.artDirection));
 }
 
 /**
@@ -581,12 +624,19 @@ export function applyHeadlineHookPatchWithFallback(
   const merged: HeadlineHookConfig = { ...current, ...patch };
   // A manual preset replaces the template layout even if its fallback preset is the same.
   if (patch.preset && !patch.artDirection) delete merged.artDirection;
-  if (patch.headline?.trim() && patch.headline !== current.headline) merged.typed = true;
+  if ("look" in patch ? isCurrentLook(patch.look) : isOtherTitleStyle(current, patch)) merged.look = CURRENT_LOOK;
+  // A style saved before looks were numbered brings its own drawing along.
+  else if ("look" in patch) {
+    delete merged.look;
+    delete merged.leadText;
+  }
+  if (patch.headline?.trim() && patch.headline !== current.headline && !("typed" in patch)) merged.typed = true;
   if (patch.enabled === true && !merged.headline.trim()) {
     const fallback = createDefaultHeadlineHook(sourceText, totalDurationMs);
     if (fallback.headline) {
       merged.headline = fallback.headline;
       merged.leadText = fallback.leadText;
+      merged.look = CURRENT_LOOK;
       delete merged.typed;
     }
   }
@@ -606,10 +656,10 @@ export function fillHeadlineFromScript(
   subtitleVerticalPos?: number,
 ): HeadlineHookConfig {
   if (!hook.headlineFromScript || hook.headline.trim()) return hook;
-  const fromScript = scriptHeadline(sourceText);
-  if (!fromScript.headline) return hook;
+  const title = hasCurrentTitleLook(hook) ? scriptHeadline(sourceText) : { headline: firstLookHeadline(sourceText) };
+  if (!title.headline) return hook;
   return normalizeHeadlineHook(
-    { ...hook, ...fromScript, enabled: true },
+    { ...hook, ...title, enabled: true },
     totalDurationMs,
     subtitleVerticalPos,
   ) ?? hook;
@@ -711,6 +761,7 @@ export function headlineHookFontSizes(
 }
 
 export type InitialHeadlineHookJobInput = {
+  look?: unknown;
   headlineHook?: HeadlineHookConfig | string | unknown;
   headlineHookSubtext?: string | unknown;
   headlineHookStyle?: string | unknown;
@@ -764,6 +815,7 @@ export function resolveInitialHeadlineHookFromJobInput(
         ? { subheadline: input.headlineHookSubtext }
         : {}),
       preset,
+      ...lookField(input.look),
       durationMs,
       topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
     },
@@ -775,7 +827,7 @@ export function resolveInitialHeadlineHookFromJobInput(
 const SMART_HEADLINE_QUESTION_RE =
   /[?？]|(?:ทำไม|ยังไง|อย่างไร|ไหม|หรือไม่|จริงไหม|หรือเปล่า|รู้ไหม|เคยไหม)/u;
 
-function trimSmartHeadlineAtWordBoundary(raw: string, maxCodePoints: number): string {
+function trimSmartHeadlineAtWordBoundary(raw: string, maxCodePoints: number, firstLook?: boolean): string {
   const cleaned = raw
     .replace(/[\u2060\u200B\uFEFF]/gu, "")
     .replace(/[#*_`>"'“”‘’[\]()]+/gu, " ")
@@ -790,7 +842,7 @@ function trimSmartHeadlineAtWordBoundary(raw: string, maxCodePoints: number): st
     .replace(/[,:;\-–—·•…\s]+$/gu, "")
     .trim();
   const source = Array.from(firstClause).length >= 4 ? firstClause : cleaned;
-  return truncateAtWordBoundary(source, maxCodePoints);
+  return firstLook ? firstLookExcerpt(source, maxCodePoints) : truncateAtWordBoundary(source, maxCodePoints);
 }
 
 export type SmartDefaultHeadlineCaptionInput = {
@@ -806,6 +858,7 @@ export type DeriveSmartDefaultHeadlineHookInput = {
   accentColor?: string;
   subtitleVerticalPos?: number;
   enabledByEnv?: boolean;
+  firstLook?: boolean;
 };
 
 /**
@@ -837,9 +890,10 @@ export function deriveSmartDefaultHeadlineHook(
   const headline = trimSmartHeadlineAtWordBoundary(
     openingCaption.text,
     MAX_SMART_DEFAULT_HEADLINE_CHARS,
+    input.firstLook,
   );
   if (!headline) return undefined;
-  const opening = scriptHeadline(headline);
+  const opening = input.firstLook ? null : scriptHeadline(headline);
 
   const durationMs = Math.min(
     SMART_DEFAULT_HEADLINE_DURATION_MS,
@@ -853,7 +907,7 @@ export function deriveSmartDefaultHeadlineHook(
     {
       enabled: true,
       headline,
-      leadText: opening.headline === headline ? opening.leadText : "",
+      ...(opening ? { leadText: opening.headline === headline ? opening.leadText : "", look: CURRENT_LOOK } : {}),
       durationMs,
       preset,
       topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT,
@@ -876,6 +930,8 @@ export type ResolveInitialPostPhaseHeadlineHookInput = {
   subtitleVerticalPos?: number;
   accentColor?: string;
   enabledByEnv?: boolean;
+  /** The clip was made before titles carried `look`: an automatic title stays the one it had. */
+  firstLook?: boolean;
 };
 
 /**
@@ -905,9 +961,11 @@ export function resolveInitialPostPhaseHeadlineHook(
     );
   }
 
-  const baseDefault = createDefaultHeadlineHook(input.headlineSourceText, input.totalDurationMs);
+  const baseDefault = input.firstLook
+    ? firstLookDefault(input.headlineSourceText, input.totalDurationMs)
+    : createDefaultHeadlineHook(input.headlineSourceText, input.totalDurationMs);
   if (input.activeTemplateHookPreset && input.headlineSourceText.length > 0) {
-    const seeded = applyHeadlineHookPatchWithFallback(
+    const seeded = input.firstLook ? { ...baseDefault, preset: input.activeTemplateHookPreset, enabled: true } : applyHeadlineHookPatchWithFallback(
       baseDefault,
       { ...directTemplateTitle(null, input.activeTemplateId), preset: input.activeTemplateHookPreset, enabled: true },
       input.headlineSourceText,
@@ -927,6 +985,7 @@ export function resolveInitialPostPhaseHeadlineHook(
       accentColor: input.accentColor,
       subtitleVerticalPos: input.subtitleVerticalPos,
       enabledByEnv: input.enabledByEnv,
+      firstLook: input.firstLook,
     });
     if (smartSeeded) {
       return normalizeHeadlineHookDraft(

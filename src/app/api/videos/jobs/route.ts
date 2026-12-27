@@ -123,6 +123,7 @@ import {
   TIGHTEN_MIN_SPEED,
 } from "@/lib/presenter-tighten";
 import { isBrollTransition } from "@/lib/broll-window-style";
+import { CURRENT_LOOK } from "@/lib/look";
 import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { stylePackSnapshotOf } from "@/lib/style-pack-snapshot";
 import { isSfxMode } from "@/lib/transition-sfx";
@@ -1172,6 +1173,7 @@ export async function POST(req: Request) {
               }
             : {}),
           previewMode: true,
+          look: CURRENT_LOOK,
           ...(voiceProvider ? { voiceProvider } : {}),
           ...(voiceId ? { voiceId } : {}),
           ...(geminiVoiceName ? { geminiVoiceName } : {}),

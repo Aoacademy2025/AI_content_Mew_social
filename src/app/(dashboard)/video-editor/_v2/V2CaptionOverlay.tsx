@@ -2,7 +2,8 @@
 
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import { matchCaptionTimedWords, type CaptionTimedWordInput } from "@/lib/caption-timed-words";
-import { subtitleMotionStyle } from "@/lib/subtitle-motion";
+import { firstLookMotionStyle, subtitleMotionStyle } from "@/lib/subtitle-motion";
+import { isCurrentLook } from "@/lib/look";
 import { captionPointNumbers } from "@/lib/numbered-points";
 import { overlayCaptionTop, previewCaptions } from "@/lib/overlay-caption-placement";
 import type { OverlayMotionCard } from "@/lib/motion-visible-copy";
@@ -26,7 +27,7 @@ const toPreviewFrame = (ms: number) => Math.round((ms / 1000) * PREVIEW_FPS);
  * ลากซับขึ้น/ลงบนจอได้เหมือน v1 (pointer drag → verticalPos %)
  */
 export const V2CaptionOverlay = memo(function V2CaptionOverlay({
-  captions, overrides, cfg, videoRef, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words,
+  captions, overrides, cfg, videoRef, playing, onVerticalPos, suppressUntilMs = 0, statCards, headlineHook, motionCards, words,
 }: {
   captions: V2Caption[];
   overrides: V2CardOverrides;
@@ -44,8 +45,8 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   words?: readonly CaptionTimedWordInput[] | null;
 }) {
   const shown = useMemo(
-    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos }),
-    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos],
+    () => previewCaptions(captions, { fps: PREVIEW_FPS, suppressUntilMs, headlineHook, motionCards, topPercent: cfg.verticalPos, look: cfg.look }),
+    [captions, suppressUntilMs, headlineHook, motionCards, cfg.verticalPos, cfg.look],
   );
   const pointNumbers = useMemo(() => captionPointNumbers(captions, cfg), [captions, cfg]);
   // 60fps playback clock — leaf re-render เฉพาะคอมโพเนนต์นี้ (แบบเดียวกับ
@@ -125,9 +126,11 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
   // preview stays pixel-consistent with the frame that will be burned.
   const frame = subtitlePreviewEffectFrame({ elapsedMs, fps: PREVIEW_FPS });
 
-  const motion = subtitleMotionStyle({
+  const currentLook = isCurrentLook(cfg.look);
+  const motion = (currentLook ? subtitleMotionStyle : firstLookMotionStyle)({
     textEffect: cfg.effect,
-    localFrame: frame,
+    // The first look shows a paused caption at rest.
+    localFrame: currentLook || playing ? frame : -1,
     captionDurFrames: capDurFrames,
     fps: PREVIEW_FPS,
     contiguousPrev: popup.contiguousPrev,
@@ -167,7 +170,7 @@ export const V2CaptionOverlay = memo(function V2CaptionOverlay({
             cfg.preset as SubPreset, cfg.fontFamily, cfg.fontSize, resolveV2FontWeight(cfg),
             scale, cfg.effect, frame, capDurFrames,
             cfg.shadow, cfg.outline, cfg.outlineSize,
-            Boolean(cfg.highlightKeywords), wordTimings, pointNumbers.get(activeIdx),
+            Boolean(cfg.highlightKeywords), wordTimings, pointNumbers.get(activeIdx), cfg.look,
           )}
         </div>
       </div>

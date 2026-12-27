@@ -22,8 +22,9 @@ import {
   STAT_CARD_ZERO_MATCH_HINT,
   findActiveStatCard,
   formatStatCardToggleStatus,
-  planEditorStatCards,
-  planStatCardsForCaptions,
+  planEditorStatCards as planEditorCards,
+  planStatCardsForCaptions as planCards,
+  statCardTop,
   type StatCardItem,
 } from "../src/lib/stat-cards";
 import {
@@ -50,6 +51,10 @@ import {
 } from "../src/app/(dashboard)/video-editor/_v2/StatCardPreview";
 
 const FPS = 30;
+
+// These checks are about the current look; a design saved without `look` is checked at the end.
+const planStatCardsForCaptions: typeof planCards = (captions, opts) => planCards(captions, { look: 2, ...opts });
+const planEditorStatCards: typeof planEditorCards = (opts) => planEditorCards({ look: 2, ...opts });
 
 /**
  * Mirrors SubtitleOverlayComposition's exact stat card planning logic from a burn config.
@@ -127,7 +132,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   const cards = planStatCardsForCaptions(saved, { enabled: true, totalDurationMs: 4400 });
   assert.deepEqual([overlayCaptionTop("เก็บวันละ", 78, 400, cards), overlayCaptionTop("20 บาท", 78, 1500, cards), overlayCaptionTop(saved[2].text, 78, 3000, cards)], [null, null, null]);
   const dims = { fps: 30, durationInFrames: 132, width: 1080, height: 1920 };
-  const cfg = { videoUrl: "test.mp4", durationInFrames: 132, subtitleStatCards: true, keywordPopups: saved.map(c => ({
+  const cfg = { videoUrl: "test.mp4", durationInFrames: 132, look: 2 as const, subtitleStatCards: true, keywordPopups: saved.map(c => ({
     start: Math.round(c.startMs * 0.03), end: Math.round(c.endMs * 0.03), text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
   })) };
   const plan = computeBurnRenderPlan(cfg, dims), schedule = computeOverlayFrameSchedule(cfg, dims);
@@ -135,6 +140,18 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     assert.equal(plan.actions[frame].kind, "chromium_direct", "the counting card is drawn frame by frame");
     assert.equal(schedule.leaderFrames[frame], frame);
   }
+}
+
+// A design saved without `look` keeps its own rules, its small card and its place.
+{
+  const split = [{ text: "เก็บวันละ", startMs: 0, endMs: 900 }, { text: "20 บาท", startMs: 900, endMs: 1900 }, { text: "ครบปีได้ 7,300 บาท", startMs: 1900, endMs: 4400 }];
+  const plan = (look?: 2) => planCards(split, { enabled: true, totalDurationMs: 4400, look });
+  assert.deepEqual(plan().map((card) => [card.labelText, card.valueText, "look" in card, statCardTop(card)]), [["ครบปีได้", "7,300บาท", false, 18]]);
+  assert.deepEqual(plan(2).map((card) => [card.look, statCardTop(card)]), [[2, 50], [2, 50]]);
+  assert.equal(overlayCaptionTop(split[2]!.text, 78, 3000, plan()), 78, "its caption stays under it");
+  const drawn = (look?: 2) => renderToStaticMarkup(React.createElement(StatCardBadge, { card: { ...plan()[0]!, look } }));
+  assert.ok(drawn().includes("display:inline-flex") && drawn().includes("font-size:56px"), "a small card, the amount beside its words");
+  assert.ok(drawn(2).includes("flex-direction:column"));
 }
 
 // A motion card that already shows the amount keeps the screen to itself, in every render path.
@@ -152,7 +169,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   assert.equal(count(shot({ copySource: "script", items: ["ก็มีเงิน 200 บาท"] }, false)), 1);
   assert.equal(count(shot({ copySource: "script", subtitle: "ก็มีเงิน 200 บาท" })), 1, "an illustration does not show its sentence");
   assert.equal(planEditorStatCards({ captions, enabled: true, totalDurationMs: 8000, ...on("200 บาท") }).activeCards.length, 0);
-  const cfg = { videoUrl: "test.mp4", durationInFrames: 240, subtitleStatCards: true, keywordPopups: captions.map(c => ({
+  const cfg = { videoUrl: "test.mp4", durationInFrames: 240, look: 2 as const, subtitleStatCards: true, keywordPopups: captions.map(c => ({
     start: c.startMs * 0.03, end: c.endMs * 0.03, text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
   })) };
   const dims = { fps: 30, durationInFrames: 240, width: 1080, height: 1920 };
@@ -400,7 +417,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
 
 // The label reads in the order it is said: words before the amount above it, words after it below.
 {
-  const read = (card: Pick<StatCardItem, "valueText" | "labelText" | "aboveText">) => renderToStaticMarkup(React.createElement(StatCardBadge, { card: { id: "a", startMs: 0, endMs: 2500, ...card } }))
+  const read = (card: Pick<StatCardItem, "valueText" | "labelText" | "aboveText">) => renderToStaticMarkup(React.createElement(StatCardBadge, { card: { id: "a", startMs: 0, endMs: 2500, look: 2, ...card } }))
     .replace(/<[^>]*>/gu, "|").split(/\|+/u).filter(Boolean).join("|");
   for (const [said, shown] of [
     ["ครบปีได้ 7,300 บาท", "ครบปีได้|7,300|บาท"],
@@ -422,7 +439,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
 // The amount is the script's own from the first frame on. A small unit keeps its space.
 {
   const text = (valueText: string, elapsed: number, durationMs = 2500) => renderToStaticMarkup(React.createElement(StatCardBadge, {
-    card: { id: "a", valueText, labelText: "ครบปีได้", startMs: 0, endMs: durationMs }, motion: statCardMotionAt(elapsed, durationMs),
+    card: { id: "a", valueText, labelText: "ครบปีได้", startMs: 0, endMs: durationMs, look: 2 }, motion: statCardMotionAt(elapsed, durationMs),
   })).replace(/^.*data-stat-card-number[^>]*>/u, "").replace(/<div.*$/u, "").replace(/<[^>]*>/gu, "|");
   for (const [value, shown] of [["7,300บาท", "7,300|บาท||"], ["฿990", "฿990|"], ["300%", "300%|"], ["4.8/5", "4.8/5|"], ["๕๐บาท", "๕๐|บาท||"], ["1.5ล้าน", "1.5|ล้าน||"], ["10x", "10x|"]]) {
     for (const elapsed of [0, 100, 300, 1000, 1800, 2300]) assert.equal(text(value, elapsed), shown);
@@ -475,7 +492,7 @@ for (const text of ["ไม่ได้ลด 20% แต่ลด 10%", "ลด�
       start: Math.round(c.startMs * fps / 1000), end: Math.round(c.endMs * fps / 1000),
       text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
     }));
-    const cfg = { videoUrl: "test.mp4", durationInFrames: dims.durationInFrames, keywordPopups, subtitleStatCards: true };
+    const cfg = { videoUrl: "test.mp4", durationInFrames: dims.durationInFrames, look: 2 as const, keywordPopups, subtitleStatCards: true };
     const plan = computeBurnRenderPlan(cfg, dims);
     const schedule = computeOverlayFrameSchedule(cfg, dims);
     for (const frame of [fps, 3 * fps]) {

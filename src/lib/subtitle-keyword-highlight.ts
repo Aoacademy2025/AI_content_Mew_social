@@ -1,4 +1,5 @@
 import { baseGraphemeCount } from "./card-line-budget";
+import { isFirstLookText } from "./look";
 import { motionQuantities } from "./thai-quantities";
 import { isSpelledInitials } from "./tts-timing";
 
@@ -335,11 +336,11 @@ const COMPOUND_POWER_ROOTS = [
 
 const NUMERIC_TOKEN_RE = /[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*(?:%|x|X|เท่า|บาท|วิ|วินาที|นาที|ชั่วโมง|ชม\.?|วัน|สัปดาห์|เดือน|ปี|คน|ข้อ|ขั้นตอน|แอป|คลิก|ซีน|เฟรม|แบบ|ล้าน|แสน|หมื่น|พัน)?|[฿$€¥]\s*[\d\u0E50-\u0E59]+/u;
 const THAI_SPOKEN_QUANTITY_RE = /^(?:(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)+(?:ชั่วโมง|ชม|นาที|วินาที|วิ|วัน|สัปดาห์|เดือน|ปี|เท่า|เปอร์เซ็นต์|บาท|แอป|คลิก|ขั้นตอน|ข้อ|ซีน|เฟรม|คลิป|หัวข้อ)|คลิกเดียว|ที่เดียว|คำต่อคำ)$/u;
-const UNIT_CLASSIFIER_RE = /^(?:ชั่วโมง|ชม\.?|นาที|วินาที|วิ|วัน|สัปดาห์|เดือน|ปี|บาท|เท่า|เปอร์เซ็นต์|แอป|คลิก|ขั้นตอน|ข้อ|ซีน|เฟรม|คลิป|คน|หัวข้อ)$/u;
-const PURE_NUMERIC_OR_THAI_NUM_RE = /^(?:[+-]?[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)$/u;
+export const UNIT_CLASSIFIER_RE = /^(?:ชั่วโมง|ชม\.?|นาที|วินาที|วิ|วัน|สัปดาห์|เดือน|ปี|บาท|เท่า|เปอร์เซ็นต์|แอป|คลิก|ขั้นตอน|ข้อ|ซีน|เฟรม|คลิป|คน|หัวข้อ)$/u;
+export const NUMBER_WORD_RE = /^(?:[+-]?[\d\u0E50-\u0E59]+(?:[.,][\d\u0E50-\u0E59]+)*|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|สามสิบ|ห้าสิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)$/u;
 const LATIN_ACRONYM_OR_TERM_RE = /^[A-Za-z][A-Za-z0-9+-]{1,}$/u;
 
-function cleanToken(raw: string): string {
+export function cleanToken(raw: string): string {
   return raw
     .replace(/[\u2060\u200B\uFEFF]/gu, "")
     .replace(/^[^\p{L}\p{M}\p{N}฿$€¥%]+|[^\p{L}\p{M}\p{N}%]+$/gu, "")
@@ -371,7 +372,9 @@ export function scoreSubtitleTokenForHighlight(rawToken: string): number {
     return 0;
   }
 
-  if (POWER_WORDS.has(token) || POWER_WORDS.has(lower)) {
+  // Alone it has no number, so it is only lit in a design saved when it still was.
+  const firstLook = isFirstLookText();
+  if (POWER_WORDS.has(token) || POWER_WORDS.has(lower) || firstLook && token === "เท่า") {
     return 85 + Math.min(10, baseGraphemeCount(token));
   }
 
@@ -379,7 +382,7 @@ export function scoreSubtitleTokenForHighlight(rawToken: string): number {
     return 80 + Math.min(10, baseGraphemeCount(token));
   }
 
-  if (LATIN_ACRONYM_OR_TERM_RE.test(token) && token.length >= 2 || isSpelledInitials(token)) {
+  if (LATIN_ACRONYM_OR_TERM_RE.test(token) && token.length >= 2 || !firstLook && isSpelledInitials(token)) {
     return 78 + Math.min(10, token.length);
   }
 
@@ -451,7 +454,7 @@ export function selectHighlightedTokenIndices(
   const counted = new Set<number>();
   for (const [first, last] of quantityRuns(parts, words)) {
     for (let i = first; i <= last; i++) {
-      if (PURE_NUMERIC_OR_THAI_NUM_RE.test(words[i]!.clean)) { counted.add(i); break; }
+      if (NUMBER_WORD_RE.test(words[i]!.clean)) { counted.add(i); break; }
     }
   }
   const candidates: { at: number; length: number; rank: number; score: number }[] = [];
@@ -519,7 +522,7 @@ export function expandUnitCompanionIndices(
     }
     const word = words[at], next = words[at + 1];
     if (!word) continue;
-    if (PURE_NUMERIC_OR_THAI_NUM_RE.test(word.clean)) {
+    if (NUMBER_WORD_RE.test(word.clean)) {
       const between = next ? parts.slice(word.partIdx + 1, next.partIdx).map((p) => p.text).join("") : "";
       if (next && UNIT_CLASSIFIER_RE.test(next.clean) && /^\s*$/u.test(between.replace(/[\u2060\u200B\uFEFF]/gu, ""))) expanded.add(at + 1);
       // A number that finishes a name: SPF 50, iPhone 15.

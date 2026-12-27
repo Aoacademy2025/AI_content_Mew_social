@@ -3,6 +3,7 @@ import {
   formatSubtitleCardDisplayText,
   smoothFlashPopupTimings,
 } from "@/lib/subtitle-text-sanitization";
+import { withLookText } from "@/lib/look";
 
 export type Cap = { text: string; startMs: number; endMs: number; tag?: "hook" | "body" | "cta" };
 export type KeywordPopupOpts = {
@@ -62,7 +63,7 @@ export function buildKeywordPopups(popupCaptions: Cap[], opts: KeywordPopupOpts)
     popupCaptions.flatMap((c) => {
       const prelim = c.text.trim();
       const { color, size } = detectStyle(prelim, subtitleSize, primaryColor);
-      const text = formatSubtitleCardDisplayText(prelim, size);
+      const text = withLookText(undefined, () => formatSubtitleCardDisplayText(prelim, size));
       if (!text) return [];
       const isHighlight = c.tag === "hook";
       const singleColor = subtitleStylePreset === "karaoke-box";

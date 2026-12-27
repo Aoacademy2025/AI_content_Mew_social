@@ -300,6 +300,7 @@ import {
   scriptHeadline,
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
+import { lookField, withLookText, type Look } from "@/lib/look";
 import { titleForPreview, titleOver } from "@/lib/title-placement";
 import {
   effectiveSfxMode,
@@ -365,6 +366,8 @@ interface CreateInput {
   brollSource?: "external";
   cutawayLayout?: "auto" | "fillYourself";
   webPendingEditRevision?: number;
+  /** Set when the job is made. A job without it was made before looks were numbered. */
+  look?: Look;
   script: string; title?: string; voiceProvider?: "gemini" | "elevenlabs" | "omnivoice"; voiceId?: string;
   narrationPlan?: NarrationPlanV1;
   /** OmniVoice voice_id — defaults to voice_01 only for legacy saved jobs. */
@@ -733,7 +736,7 @@ function retimeSubtitleOverlayConfig(
     const popupSize = typeof candidateRec.size === "number" && Number.isFinite(candidateRec.size) && candidateRec.size > 0
       ? candidateRec.size
       : undefined;
-    const displayText = formatSubtitleCardDisplayText(caption.text, popupSize);
+    const displayText = withLookText(subtitleOverlayConfig.look, () => formatSubtitleCardDisplayText(caption.text, popupSize));
     if (!displayText) continue;
     const rawStart = Math.round((caption.startMs / 1_000) * fps);
     const rawEnd = Math.round((caption.endMs / 1_000) * fps);
@@ -3122,6 +3125,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         : [];
       const upBaseConfig = {
         ...rawUpConfig,
+        ...lookField(input.look),
         ...(splitScreenNews ? { splitScreenNews: true } : {}),
         ...(upLook ? { motionLook: upLook, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
         ...(effectiveUpConfiguredBgVideos || (upLook && upBaseBgVideos)
@@ -4304,6 +4308,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const bakeSfxIntoBase = Boolean(input.previewMode) && resolvedSfxMode === "subtle";
     const baseConfig = {
       ...rawScriptConfig,
+      ...lookField(input.look),
       ...(look ? { motionLook: look, motionLookTemplateId: input.templateSnapshot?.id ?? input.templateId } : {}),
       ...(realMomentsStoryMode ? { voiceFile: "" } : {}),
       ...(storyScaled

@@ -29,6 +29,7 @@ import {
   type ResolvedMcpStyleForQuote,
 } from "./style-community-job.server";
 import { directTemplateTitle, normalizeHeadlineHook, resolveInitialHeadlineHookFromJobInput, scriptHeadline, SMART_DEFAULT_HEADLINE_DURATION_MS } from "@/lib/headline-hook";
+import { CURRENT_LOOK } from "@/lib/look";
 import { resolveGeminiVoiceStyle } from "@/lib/gemini-voice-styles";
 import { resolveGeminiVoiceId } from "@/lib/gemini-voices";
 import { resolveBgm, resolveMusicMoodTrack, isNoneInput } from "./bgm-resolve";
@@ -468,6 +469,7 @@ async function resolveQuoteExecution(
       ...input,
       ...(fallbackTitle?.headline ? { headlineHook: fallbackTitle.headline } : {}),
       ...(resolvedHeadlineHookStyle ? { headlineHookStyle: resolvedHeadlineHookStyle } : {}),
+      look: CURRENT_LOOK,
     },
     60_000,
     subtitle.design.verticalPos,
@@ -476,7 +478,7 @@ async function resolveQuoteExecution(
     ? { ...requestedHeadlineHook, leadText: fallbackTitle.leadText }
     : requestedHeadlineHook) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
     ? normalizeHeadlineHook({
-        enabled: false, headline: "", headlineFromScript: true,
+        enabled: false, headline: "", headlineFromScript: true, look: CURRENT_LOOK,
         preset: resolvedHeadlineHookStyle, subheadline: input.headlineHookSubtext,
         durationMs: input.headlineHookDurationMs ?? SMART_DEFAULT_HEADLINE_DURATION_MS,
       }, 60_000, subtitle.design.verticalPos) ?? undefined
@@ -600,6 +602,7 @@ async function resolveQuoteExecution(
     : null;
   const jobInput: VideoJobInput = {
     script: presenter || isStoryRealMoments ? (input.script ?? "") : input.script!, title: input.title,
+    look: CURRENT_LOOK,
     ...(templatePack && templateSnapshot ? { templateId: templatePack.id, templateSnapshot } : {}),
     ...(resolvedMotionThemeId ? { motionThemeId: resolvedMotionThemeId } : {}),
     ...(resolvedMotionMascot ? { motionMascot: resolvedMotionMascot } : {}),

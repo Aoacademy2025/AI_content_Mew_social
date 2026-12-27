@@ -1,4 +1,5 @@
 // T2: relative import — see tts-timing.ts's own import comment (Remotion bundle-safety).
+import { isFirstLookText } from "./look";
 import { getActiveCompounds } from "./thai-compounds";
 
 // Thai loanwords / transliterations that Intl.Segmenter("th",{granularity:"word"})
@@ -181,5 +182,6 @@ export function loanwordSpansForTerms(text: string, terms: Iterable<string>): Lo
 // `text`. Compounds (thai-compounds.ts) flow through this exact same merge so they
 // stay whole in wordBoundaries on both the MCP + web paths — see getActiveCompounds.
 export function loanwordSpans(text: string): LoanwordSpan[] {
-  return loanwordSpansForTerms(text, [...getActiveLoanwords(), ...getActiveCompounds()]);
+  const words = isFirstLookText() ? getActiveLoanwords().filter((word) => word !== "แบต") : getActiveLoanwords();
+  return loanwordSpansForTerms(text, [...words, ...getActiveCompounds()]);
 }

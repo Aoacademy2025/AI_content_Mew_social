@@ -26,7 +26,7 @@ import { useStudioLook } from "@/lib/use-studio-look";
 import { color, font, radius } from "./tokens";
 import { BtnPrimary, BtnSecondary, BtnGhost, Card, GroupLabel, Segmented } from "./ui";
 import {
-  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, subtitleFontOption,
+  V2_QUICK_STYLES, PRESETS_DATA, EFFECTS_DATA, FONTS_LIST, restyleSubtitles, subtitleFontOption,
   EDITABLE_EFFECT_PRESETS_DATA, BUILT_IN_EFFECT_PRESETS_DATA,
   V2_TEXT_COLORS, V2_ACCENT_COLORS,
   LOCKED_EFFECT_PRESETS, LOCKED_COLOR_PRESETS, LOCKED_ACCENT_PRESETS,
@@ -983,7 +983,7 @@ export function PostPhase({
                 return (
                   <button
                     key={s.key}
-                    onClick={() => ed.setCfg((c) => ({ ...c, preset: s.preset, effect: s.effect }))}
+                    onClick={() => ed.setCfg((c) => restyleSubtitles(c, { preset: s.preset, effect: s.effect }))}
                     className="flex flex-col items-start gap-1 text-left"
                     style={{
                       borderRadius: radius.card, padding: "10px 12px",

@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast as sonnerToast, type ExternalToast } from "sonner";
 import {
-  DEFAULT_V2_SUB, subtitleFontOption, buildV2BurnConfig, resolveSmartDefaultV2Sub,
+  DEFAULT_V2_SUB, subtitleFontOption, buildV2BurnConfig, resolveSmartDefaultV2Sub, restyleSubtitles,
   mergeCaptionWithNext, splitCaption, regroupCaptions, enforceV2ExportCardLineBudget,
   type V2CardLen, type V2SubConfig, type V2Caption, type V2CardOverrides,
 } from "./subtitle-style";
@@ -72,6 +72,7 @@ import type { ParsedVideoJobOutput } from "@/lib/mcp/video-job";
 import type { ProjectMediaState } from "@/lib/media-retention";
 import { clampTailHoldMs } from "@/lib/tail-hold";
 import { planEditorStatCards } from "@/lib/stat-cards";
+import { isFirstLookClip } from "@/lib/look";
 import { findActiveCaptionIdx } from "../_lib/find-active-caption";
 import {
   buildLogoTelemetryProperties,
@@ -350,6 +351,7 @@ function computeInitialSubtitleState(input: {
     brandSubtitleConfig: initialSubtitleConfig,
     activeStylePack: activePack,
     previewSfxMode: previewSfx,
+    firstLook: isFirstLookClip(preview),
   });
 
   const cardLen: V2CardLen = pendingDraft?.cardLen
@@ -614,6 +616,7 @@ export function usePostPhaseEditor(
         totalDurationMs,
         subtitleVerticalPos: cfg.verticalPos,
         accentColor: cfg.accentColor,
+        firstLook: isFirstLookClip(preview),
       }),
     [
       headlineOverride,
@@ -626,6 +629,7 @@ export function usePostPhaseEditor(
       totalDurationMs,
       cfg.verticalPos,
       cfg.accentColor,
+      preview,
     ],
   );
   const [headlineSuggestions, setHeadlineSuggestions] = useState<HeadlineHookSuggestion[]>([]);
@@ -735,7 +739,8 @@ export function usePostPhaseEditor(
       setCfg(config);
       applyCardLen(presetCardLen);
     },
-    onApplyHeadline: setHeadlineHook,
+    // A saved title style keeps the look it was saved with.
+    onApplyHeadline: (config) => setHeadlineHook({ ...config, look: config.look }),
     onApplyLogo: onLogoOverlayChange,
     canApplyLogo: canRunProjectOperation,
     enabled: !clip,
@@ -2866,7 +2871,7 @@ export function usePostPhaseEditor(
   }, []);
 
   function set<K extends keyof V2SubConfig>(k: K, v: V2SubConfig[K]) {
-    setCfg((c) => ({ ...c, [k]: v }));
+    setCfg((c) => restyleSubtitles(c, { [k]: v }));
   }
 
   /** สี text/accent เคารพ scope: ทั้งคลิป = config กลาง · การ์ดนี้ = override รายใบ */
@@ -3440,11 +3445,13 @@ export function usePostPhaseEditor(
       shots: overlayShots,
       motionCards,
       accentColor: cfg.accentColor,
+      look: cfg.look,
     }),
     [
       captions,
       cfg.statCards,
       cfg.accentColor,
+      cfg.look,
       effectiveLayerVisibility.subtitles,
       headlineEndMs,
       totalDurationMs,
