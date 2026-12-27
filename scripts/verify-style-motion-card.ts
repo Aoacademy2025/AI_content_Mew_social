@@ -50,7 +50,7 @@ import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { hasRoomForCards, planStudyCards } from "../src/lib/study-cards";
 import { CURRENT_LOOK, withLookText } from "../src/lib/look";
 import { ownStyleCards, presenterWindows } from "../src/lib/restyled-cards";
-import { stepPicture } from "../src/remotion/expert-steps";
+import { closingMarks, stepPicture } from "../src/remotion/expert-steps";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { shopScreen } from "../src/remotion/study-shop-screens";
 
@@ -932,6 +932,21 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
   check("every step of a lesson has its own picture",
     new Set(teaching.copy[1]!.items!.map((step) => stepPicture(step))).size === teaching.copy[1]!.items!.length
       && teaching.copy[1]!.items!.every(stepPicture));
+  const closings = SPOKEN.flatMap((script) => [.7, 1, 1.6, 3].flatMap((pace) => [2, 3, 5].flatMap((seconds) => {
+    const { planned, endMs } = plan("expert", script, "bookend", seconds, undefined, pace);
+    return (planned?.copy ?? []).flatMap((copy, i) => {
+      if (!copy) return [];
+      const { startMs } = planned!.windows[i], total = (planned!.windows[i].endMs - startMs) / 1_000;
+      const at = copy.items!.map((_, row) => row * Math.max(0, total - 1.2) / copy.items!.length);
+      return [{ marks: closingMarks(at, total, copy.items!.at(-1)!), at, total, endMs }];
+    });
+  })));
+  check("the closing marks of a finished list come in order, after its last line was heard, and leave the picture still for 0.8 s",
+    closings.some(({ marks }) => marks) && closings.every(({ marks, at, total }) => !marks
+      || marks.length === at.length && marks[0] >= at.at(-1)! + 1.2 - 1e-6 && marks.at(-1)! + .5 <= total - .8 + 1e-6
+        && marks.every((mark, i) => !i || mark - marks[i - 1] >= .26 - 1e-6)),
+    JSON.stringify(closings.find(({ marks }) => marks)));
+  check("a card that leaves soon after its last line gets no closing", closingMarks([0, 1.5, 3], 5, "ลองทำตาม") === null);
   check("a script without a break is cut where its captions change",
     plan("expert", "วันนี้จะมาแชร์เทคนิคการตั้งเป้าหมายให้ทำได้จริงแบบไม่กดดันตัวเองจนเกินไปนะครับ", "bookend", 5,
       ["วันนี้จะมาแชร์เทคนิค", "การตั้งเป้าหมายให้ทำได้จริง", "แบบไม่กดดันตัวเอง", "จนเกินไปนะครับ"]).planned?.copy[1]?.items?.join("|") === "แบบไม่กดดันตัวเอง|จนเกินไปนะครับ");
