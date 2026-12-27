@@ -445,8 +445,11 @@ export async function resolveMcpStyleForQuote(params: {
         && input.insertWindowIndex === undefined && input.cutawayLayout !== "fillYourself";
       if (starter) starterMotionThemeId = insertRecipe.motionTemplate.themeId;
       if (appliedStyle.snapshot.itemKind === "motion_insert") appliedStyle.snapshot.motionThemeFromStyle = starter;
+      const unplaced = !starter && input.insertWindowIndex === undefined
+        && (hasPresenter || input.avatarMode === "bookend" || input.avatarMode === "bookend-both");
       warnings.push(starter
         ? "ใช้ธีมโมชันทั้งคลิป วางการ์ดที่เลือกในช่วงแรก ถ้าช่วงนั้นไม่มีคำพูดจะข้ามการ์ด"
+        : unplaced ? "วางการ์ดโมชันในช่วงแรกที่ไม่ใช่ช่วงของพิธีกร ถ้าช่วงนั้นไม่มีคำพูดจะข้ามการ์ด"
         : `วางการ์ดโมชันเฉพาะช่วงที่ ${targetIdx + 1} ถ้าไม่มีช่วงนี้หรือไม่มีคำพูดจะข้ามการ์ด`);
       insertWindowOverrides = normalizeStyleCommunityWindowOverrides({
         [String(targetIdx)]: {
@@ -454,6 +457,7 @@ export async function resolveMcpStyleForQuote(params: {
           itemSlug: insertDetail.slug,
           version: insertDetail.version,
           scope: starter ? "starter" : "window",
+          ...(unplaced ? { unplaced } : {}),
         },
       });
     } else if (insertRecipe.insertKind === "stat_card") {

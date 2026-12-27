@@ -6,7 +6,8 @@ import type { StoryMomentCaption, StoryVoiceMode } from "@/lib/story-director-pl
 import {
   applyStyleCommunityWindowOverridesToBgVideos,
   enforceMotionOverrideWindowMinHoldMs,
-  normalizeStyleCommunityWindowOverrides,
+  firstClearWindow,
+  placeUnplacedInsert,
   type StyleCommunityWindowOverrideMap,
 } from "@/lib/style-community-window-overrides";
 import {
@@ -209,7 +210,7 @@ import {
   capFillYourselfBrollWindows,
   type BrollWindow,
 } from "@/lib/broll-windows";
-import { captionTrackField, motionCardsField } from "@/lib/motion-visible-copy";
+import { captionTrackField, motionCardsField, presenterSpans } from "@/lib/motion-visible-copy";
 import { buildScriptedMotionWindows } from "@/lib/motion-windows";
 import {
   buildCutawayBackgroundTimeline,
@@ -3118,7 +3119,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         wholeStarter
           ? Object.fromEntries(upWindows.flatMap((window, i) =>
               visibleBrollRanges.has(`${window.startMs}:${window.endMs}`) ? [[String(i), wholeStarter]] : []))
-          : normalizeStyleCommunityWindowOverrides(input.styleCommunityWindowOverrides),
+          : placeUnplacedInsert(input.styleCommunityWindowOverrides,
+              upWindows.findIndex((window) => visibleBrollRanges.has(`${window.startMs}:${window.endMs}`))),
         upWindows,
       ));
       const upPlacedBgVideos =
@@ -4012,6 +4014,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       ? planStudyCards({
           study: look.study, clock: scriptClock, captions: timedCaptionInput, audioEndMs: durMs, title: scriptTitle,
           presenter: input.avatarMode?.startsWith("bookend") ? presenterSeconds : null,
+          numbers: resolvedSubtitleDesign.numberPoints !== false,
         })
       : null;
     const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
@@ -4082,7 +4085,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       headlineEndMs: scriptHeadlineHookEndMs,
       explicitOverrides: wholeStarter
         ? Object.fromEntries(rawBrollWindows.map((_, i) => [String(i), wholeStarter]))
-        : input.styleCommunityWindowOverrides,
+        : placeUnplacedInsert(input.styleCommunityWindowOverrides, styleMotionCard.windows.indexOf(firstClearWindow(
+            styleMotionCard.windows, input.avatarMode?.startsWith("bookend") ? presenterSpans(input, durMs) : [],
+          )!)),
       brandPalette: motionPalette,
       fontFamily: resolvedSubtitleDesign.fontFamily,
       accentColor: resolvedSubtitleDesign.accentColor,

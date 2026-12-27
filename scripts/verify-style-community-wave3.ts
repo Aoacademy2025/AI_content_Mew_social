@@ -1067,6 +1067,34 @@ async function main() {
             JSON.stringify(stock),
           );
 
+          // Nobody chose a window: the card goes past the presenter's own, for a finished clip and for a new one.
+          {
+            const madeOutput = JSON.parse(heldRow.outputJson ?? "{}") as { preview: Json & { config: { bgVideos: Json[] } } };
+            const withPresenter = (introSecs: number) => prisma.videoJob.update({ where: { id: heldRow.id }, data: { outputJson: JSON.stringify({
+              ...madeOutput, preview: { ...madeOutput.preview, avatarMode: "bookend", avatarIntroSecs: introSecs },
+            }) } });
+            await withPresenter(Number(madeOutput.preview.config.bgVideos[0].end));
+            const placed = await callTool(proToken, "apply_style_community_item", { jobId: heldRow.id, slug: "motion-bento-glass-metrics" });
+            check("a card without windowIndex lands on the first window that is not the presenter's",
+              placed.ok === true && placed.windowIndex === 1, JSON.stringify(placed));
+            await withPresenter(600);
+            const covered = await callTool(proToken, "apply_style_community_item", { jobId: heldRow.id, slug: "motion-bento-glass-metrics" });
+            check("no window beside the presenter: the tool says so and places nothing", covered.error === "window_locked_presenter_hook", JSON.stringify(covered));
+            await prisma.videoJob.update({ where: { id: heldRow.id }, data: { outputJson: heldRow.outputJson } });
+
+            const placeOf = async (extra: Json) => {
+              const { resolveMcpStyleForQuote } = await import("../src/lib/mcp/style-community-job.server");
+              const resolved = await resolveMcpStyleForQuote({
+                user: await prisma.user.findUniqueOrThrow({ where: { id: proCustomer.id } }), effectivePlan: "PRO",
+                input: { script: SCRIPT, insertSlug: "motion-bento-glass-metrics", styleSlug: "clip-finance-clear", ...extra } as never,
+                explicitBrollSource: false, hasPresenter: false, hasStoryFootage: false, now: new Date(), toolName: "prepare_video_job",
+              });
+              return "error" in resolved ? JSON.stringify(resolved) : Object.entries(resolved.insertWindowOverrides ?? {}).map(([at, { unplaced }]) => `${at}${unplaced ? " open" : ""}`).join();
+            };
+            const orders = [await placeOf({ avatarMode: "bookend" }), await placeOf({ avatarMode: "bookend", insertWindowIndex: 0 }), await placeOf({})];
+            check("an ordered card stays open for the clip to place only with a presenter and without insertWindowIndex", orders.join("|") === "0 open|0|0", orders.join("|"));
+          }
+
           // A style whose picture is its cards: what the job stores decides how they look.
           for (const [slug, look] of [["clip-avatar-expert-bento", 2], ["clip-avatar-expert-bento", undefined], ["clip-faceless-doodle-explainer", 2], ["clip-faceless-doodle-explainer", undefined]] as const) {
             const args = { script: SCRIPT, styleSlug: slug, exportMode: "hold", ...(slug.includes("avatar") ? { avatarMode: "none" } : {}) };

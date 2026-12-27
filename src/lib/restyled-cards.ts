@@ -12,6 +12,7 @@ import {
 } from "./motion-broll-catalog";
 import { spokenKey, timeMotionCard, type SpokenToken } from "./motion-insert-copy";
 import { presenterSpans } from "./motion-visible-copy";
+import { firstClearWindow } from "./style-community-window-overrides";
 import { MIN_CARDS_MS } from "./study-cards";
 
 /** What applying a style again does to a clip that is already made: its presenter and its own cards stay. */
@@ -37,6 +38,14 @@ export function presenterWindows(preview: Preview, spans: readonly Span[], total
     || seconds.some(({ startMs, endMs }) =>
       span.endMs - span.startMs - (Math.min(span.endMs, endMs) - Math.max(span.startMs, startMs)) <= SEEN_MS))
     .map((span) => span.index));
+}
+
+/** Where a card nobody gave a window goes: the first one the presenter leaves long enough to read. */
+export function firstCardWindow(preview: Preview, spans: readonly Span[], totalMs: number): number | undefined {
+  const presenter = presenterWindows(preview, spans, totalMs);
+  const seconds = preview?.avatarMode?.startsWith("bookend") ? presenterSpans({ ...preview, cutawayPersonRanges: null }, totalMs) : [];
+  const free = spans.filter((span) => !presenter.has(span.index));
+  return (firstClearWindow(free, seconds) ?? free[0])?.index;
 }
 
 /** Captions whose words were changed after the clip was made, with what was said there. */

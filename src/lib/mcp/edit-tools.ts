@@ -1,5 +1,5 @@
 import { timeMotionCard } from "@/lib/motion-insert-copy";
-import { fontName, ownStyleCards, presenterWindows } from "@/lib/restyled-cards";
+import { firstCardWindow, fontName, ownStyleCards, presenterWindows } from "@/lib/restyled-cards";
 import { motionWindowCopy, pickedMotionInsert } from "@/lib/picked-motion-insert";
 import { clipDirection, directionForInsert } from "@/lib/motion-direction";
 import { externalWindowStates, externalMediaPlan, previewWindowOwner, isPresenterHookWindow, firstUnlockedCutawayWindowIndex } from "@/lib/external-media";
@@ -128,6 +128,7 @@ import {
   MOTION_TEMPLATE_IDS,
   MOTION_THEME_IDS,
   buildMotionBrollUri,
+  fitCardCopy,
   isMotionMascotId,
   isMotionTemplateId,
   isMotionThemeId,
@@ -1637,7 +1638,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
         leftText: args.motionLeftText,
         rightText: args.motionRightText,
       },
-    }) : normalizeMotionTemplateConfig({
+    }) : normalizeMotionTemplateConfig(fitCardCopy({
       ...autoPlanned.props,
       templateId: finalTemplateId,
       themeId: autoPlanned.themeId,
@@ -1650,7 +1651,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       items: autoPlanned.items,
       mascot: args.motionMascot ?? autoPlanned.mascot,
       brandCi: autoPlanned.brandCi,
-    });
+    }));
     if (plannedMotion) plannedMotion = timeMotionCard(
       plannedMotion, targetSpan, loaded.state.draft.words, loaded.state.draft.captions,
     );
@@ -2262,9 +2263,16 @@ export async function applyStyleCommunityItemTool(
         }
         targetWindowIndex = args.windowIndex;
       } else {
-        const autoIdx = spans.find((span) => !presenterHookLocked(root, base.preview, span.index))?.index;
-        if (autoIdx === undefined) return windowLockedFailure(root, base.preview);
-        targetWindowIndex = autoIdx;
+        const open = spans.filter((span) => !presenterHookLocked(root, base.preview, span.index));
+        if (!open.length) return windowLockedFailure(root, base.preview);
+        const free = firstCardWindow(base.preview, open, previewDurationMs(base.preview));
+        // A bookend presenter covers the card. In an uploaded clip the card takes the speaker's place.
+        if (free === undefined && base.preview.avatarMode?.startsWith("bookend")) return editToolFailure(
+          "window_locked_presenter_hook",
+          "ทุกช่วงของคลิปนี้เป็นช่วงของพิธีกร การ์ดที่วางจะมองไม่เห็น",
+          "ระบุ windowIndex เองถ้าต้องการวางการ์ดในช่วงของพิธีกร",
+        );
+        targetWindowIndex = free ?? open[0].index;
       }
     }
 
