@@ -2,14 +2,14 @@ import { baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
 import { tokenizeWords } from "./tts-timing";
 
 const THAI_NUMBERS = ["สอง", "สาม", "สี่", "ห้า", "หก", "เจ็ด"];
-const ANY_NUMBER = "[0-9๐-๙]|ศูนย์|หนึ่ง|เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน";
+const ANY_NUMBER = "[0-9๐-๙]|ศูนย์|หนึ่ง|เอ็ด|สอง|สาม|สี่|ห้า(?!ม|ง)|หก|เจ็ด|แปด|เก้า|สิบ|ร้อย|พัน";
 
 // "ช่างดูสามจุด", "ลดค่าไฟ 3 วิธี". Not a part of a longer number, not a look back at a list
 // that is already over (ทั้งสามข้อ), and not a word that only starts like a counting word.
 const ANNOUNCES = new RegExp(
   "(?<![0-9๐-๙.,:/-]|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|ยี่|เท่า)(?<!(?:ทั้ง|ครบ|ที่|ข้อ|เรื่อง|วิธี|ขั้นตอน)\\s*)"
   + `([2-7๒-๗]|${THAI_NUMBERS.join("|")})\\s*`
-  + `(?:จุด(?!\\s*(?:${ANY_NUMBER}))|ข้อ(?!มูล|ความ|ต่อ|เท้า|มือ|ศอก|เข่า|นิ้ว|พับ|สอบ)|อย่าง|เรื่อง|วิธี|ขั้นตอน|สิ่ง)`
+  + `(?:จุด(?!\\s*(?:${ANY_NUMBER}))|ข้อผิดพลาด|ข้อ(?!มูล|ความ|ต่อ|เท้า|มือ|ศอก|เข่า|นิ้ว|พับ|สอบ)|เหตุผล|สาเหตุ|เคล็ดลับ|เทคนิค|สัญญาณ|อย่าง|เรื่อง|วิธี|ขั้นตอน|สิ่ง)`
   + "(?!\\s*(?:แรก|สุดท้าย|ก่อนหน้า|ที่แล้ว|ที่ผ่านมา|ข้างต้น))",
   "gu",
 );
@@ -47,10 +47,63 @@ function announcedCount(text: string): number {
   return digit > 0 ? digit : Number(raw);
 }
 
+// ── Does the list teach or advise? A story that only mentions a count gets no numbers. ──
+const LIST_NAME = /วิธี|ขั้นตอน|เคล็ดลับ|เทคนิค|ทริค|เหตุผล|สาเหตุ|สัญญาณ|บทเรียน|ข้อ(?:ผิดพลาด|ห้าม|ควร)/u;
+const RULE = /ควร|ห้าม|อย่า(?!ง)|ที่(?:เรา|คุณ)?ต้อง(?!การ|สงสัย)/u;
+const CHECK = "เช็[กค]|ตรวจ|สังเกต|สำรวจ|ดู(?!แล|ด)";
+const ADVISE = "เตรียม|พก|ระวัง|(?:หลีก)?เลี่ยง|งด|จำ(?!เป็น|นวน|กัด|นำ|ได้)|ต้อง(?:รู้|มี|ทำ|ระวัง|เลี่ยง|เตรียม|พก|จำ)";
+const DIRECTIVES = ["อย่า", "ห้าม", "ควร", "ต้อง", "เช็ก", "เช็ค", "ตรวจ", "ดู", "เตรียม", "พก", "ระวัง", "เลี่ยง", "งด", "ลอง"];
+// Said to the viewer ("เช็กสามจุด", "ก่อนซื้อให้เช็ก…") or by an expert who shows how; any other subject may be a story.
+const toViewer = (verbs: string) => new RegExp(
+  `^(?:แค่|ให้|ก็|คุณ|ต้อง|ควร|ลอง|อย่าลืม|ช่าง|หมอ|เชฟ|โค้ช)*(?:${verbs})|^(?:ก่อน|ถ้า|หาก|เวลา|ไป(?!ถึง|เจอ|เห็น|หา|${verbs})|อยาก(?!${verbs})).+(?:${verbs})`, "u",
+);
+const CHECKS_FOR_VIEWER = toViewer(CHECK);
+const ADVISES_VIEWER = toViewer(ADVISE);
+const ENDS_ON_CHECK = new RegExp(`(?:${CHECK})$`, "u");
+const ACTS_FOR_VIEWER = /^(?:ก่อน|ถ้า|หาก|เวลา|อยาก).+ทำ$/u;
+const ASKS_OPEN = /(?:ไหน|อะไร|เท่าไร|เท่าไหร่|ยังไง|อย่างไร|ใคร|ทำไม|เมื่อไร|เมื่อไหร่)$|\?\s*$/u;
+const STORY_TIME = /เมื่อ(?:วาน|คืน|เช้า|กี้)|(?:วัน|คืน|ตอน|ปี|เช้า)นั้น|(?:วัน|คืน|ครั้ง)หนึ่ง|จู่\s*ๆ|ทันใด|ในที่สุด/u;
+const SPEECH = /ถาม|บอก|พูด|ตอบ|เล่า|สั่ง|ฝาก|ขอร้อง|ตะโกน|กระซิบ|โทรมา|ทักมา/u;
+const NOT_A_PERSON = /แม่(?:บ้าน|ครัว|เหล็ก|กุญแจ)|เส้นผม|(?:สระ|ดูแล|บำรุง|ย้อม)ผม|ผม(?:ร่วง|แห้ง|เสีย|หงอก|บาง|มัน)/gu;
+const PEOPLE = new Set((
+  "เขา เธอ ผม ฉัน ดิฉัน หนู กู พวกเขา แม่ พ่อ คุณแม่ คุณพ่อ ยาย ปู่ ย่า ลุง ป้า น้า อา พี่ น้อง เพื่อน สามี ภรรยา เมีย ผัว ครู คุณครู "
+  + "หัวหน้า เจ้านาย พนักงาน ตำรวจ นักสืบ สายลับ โจร คนร้าย ยาม ทหาร พยาน เจ้าหน้าที่ พระเอก นางเอก"
+).split(" "));
+// Advice is often about them ("ลูกไม่กินผัก ทำ 3 ข้อนี้"); they tell a story only as the one who acts.
+const CLOSE_ONES = new Set("ลูก ลูกชาย ลูกสาว เด็ก ลูกค้า แฟน หมา แมว ทีม คนไข้".split(" "));
+
+const namesAny = (text: string, people: ReadonlySet<string>) =>
+  tokenizeWords(text.replace(NOT_A_PERSON, " ")).some(({ word }) => people.has(word));
+
+/** `said` is the whole announcement, `around` the captions next to the list, `asks` a list of questions. */
+function listTeaches(said: string, items: readonly string[], shared: readonly string[], around: readonly string[], asks: boolean): boolean {
+  const found = [...said.matchAll(ANNOUNCES)].pop();
+  if (!found) return false;
+  const lead = said.slice(0, found.index).trim();
+  const phrase = lead.slice(lead.lastIndexOf(" ") + 1);
+  const showsList = /^\s*(?:ต่อไป)?นี้/u.test(said.slice(found.index + found[0].length));
+
+  if ([said, ...items].some((text) => STORY_TIME.test(text) || namesAny(text, PEOPLE)) || namesAny(phrase, CLOSE_ONES)) return false;
+  if (around.some((text) => STORY_TIME.test(text) || /เขา(?!ใหญ่|ค้อ)|เธอ/u.test(text) || (SPEECH.test(text) && namesAny(text, PEOPLE)))) return false;
+  if (/(?:แล้ว|มา|เคย\S*|เหลือ\S*|มีเหตุผล)$/u.test(phrase) || (/ลอง/u.test(phrase) && !showsList)) return false;
+  if (["พบ", "เจอ", "เห็น", "โดน", "ถูก"].some((word) => shared.includes(`first:${word}`))) return false;
+
+  // "ดูสามเรื่อง" is as often three films as three things to look at.
+  const checks = showsList ? CHECKS_FOR_VIEWER.test(phrase) || ENDS_ON_CHECK.test(phrase)
+    : CHECKS_FOR_VIEWER.test(phrase) && !(phrase.endsWith("ดู") && found[0].endsWith("เรื่อง"));
+  if (asks) {
+    return checks || /ถามตัวเอง|(?:ต้อง|ควร)ถาม/u.test(phrase) || /สัญญาณ/u.test(said);
+  }
+  const directs = DIRECTIVES.some((word) => shared.includes(`first:${word}`));
+  return LIST_NAME.test(said) || RULE.test(said) || ADVISES_VIEWER.test(phrase) || ACTS_FOR_VIEWER.test(phrase)
+    || (checks && (showsList || directs)) || (showsList && (directs || /(?:ทำ|ลอง|ใช้)$/u.test(phrase)));
+}
+
 /**
  * The points of a list the script itself announces: caption index → 1, 2, 3 …
  * "ช่างดูสามจุด | แผ่นกรองหนาไหม | คอยล์สกปรกไหม | น้ำทิ้งไหลดีไหม". Only when exactly that many
- * captions of one form follow straight after it; in any doubt there are no numbers at all.
+ * captions of one form follow straight after it and the list teaches or advises; in any doubt
+ * there are no numbers at all.
  */
 export function numberedPoints(captions: readonly { text: string }[], subtitleSize: number): Map<number, number> {
   const points = new Map<number, number>();
@@ -69,6 +122,11 @@ export function numberedPoints(captions: readonly { text: string }[], subtitleSi
     const shared = [...forms[0]!].filter((form) => forms.every((set) => set.has(form)));
     if (!shared.length || shared.some((form) => after.has(form))) continue;
     if (new Set(items).size !== count) continue;
+    // "ให้เช็กเลย | 4 จุดนี้": a caption that is only the count belongs to the one before it.
+    const opens = at > 0 && texts[at]!.search(ANNOUNCES) === 0 ? at - 1 : at;
+    const around = [...texts.slice(Math.max(0, opens - 2), opens), texts[first + count] ?? ""];
+    const asks = items.some((text, index) => ASKS.test(text) || ASKS_OPEN.test(text) || ASKS_OPEN.test(captions[first + index]!.text));
+    if (!listTeaches(texts.slice(opens, first).join(" "), items, shared, around, asks)) continue;
     items.forEach((_, index) => points.set(first + index, index + 1));
     at = first + count - 1;
   }

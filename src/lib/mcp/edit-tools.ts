@@ -235,6 +235,7 @@ export const setSubtitleStyleInputShape = {
   verticalPos: z.number().int().describe("ตำแหน่งแนวตั้งของซับ 10-95 (% จากขอบบน)").optional(),
   highlightKeywords: z.boolean().optional().describe("เปิด/ปิดไฮไลต์คำสำคัญหรือตัวเลขเด่น 1–2 คำต่อการ์ดซับอัตโนมัติด้วยสีเน้น (accentColor)"),
   statCards: z.boolean().optional().describe("เปิด/ปิดการ์ดสถิติแอนิเมชันมุมบนขวาอัตโนมัติในฉากที่มีตัวเลข/เปอร์เซ็นต์สำคัญ"),
+  numberPoints: z.boolean().optional().describe("เปิด/ปิดเลขลำดับบนซับ (1, 2, 3) — ขึ้นเฉพาะเมื่อสคริปต์บอกจำนวนข้อแล้วไล่ทีละข้อ"),
 } satisfies z.ZodRawShape;
 
 const HEADLINE_HOOK_FONT_VALUES = HEADLINE_HOOK_FONTS.map((font) => font.value);
@@ -371,6 +372,8 @@ export const batchEditVideoInputShape = {
     .describe("เปิด/ปิดไฮไลต์คำสำคัญหรือตัวเลขเด่นอัตโนมัติ"),
   statCards: z.boolean().optional()
     .describe("เปิด/ปิดการ์ดสถิติแอนิเมชันมุมบนขวาอัตโนมัติ"),
+  numberPoints: z.boolean().optional()
+    .describe("เปิด/ปิดเลขลำดับบนซับ (1, 2, 3) — ขึ้นเฉพาะเมื่อสคริปต์บอกจำนวนข้อแล้วไล่ทีละข้อ"),
   verticalPos: z.number().int().optional()
     .describe("ตำแหน่งแนวตั้งของซับ 10-95 (% จากขอบบน)"),
   headlineHookEnabled: z.boolean().optional()
@@ -618,6 +621,7 @@ function subtitleStyleView(config: V2SubConfig) {
     verticalPos: config.verticalPos,
     highlightKeywords: Boolean(config.highlightKeywords),
     statCards: Boolean(config.statCards),
+    numberPoints: Boolean(config.numberPoints),
   };
 }
 
@@ -1115,7 +1119,8 @@ export async function setSubtitleStyleTool(userId: string, args: ShapeArgs<typeo
       outlineSize: args.outlineSize !== undefined ? args.outlineSize : current.outlineSize,
       verticalPos: args.verticalPos !== undefined ? args.verticalPos : current.verticalPos,
       highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
-      ...(current.numberPoints ? { numberPoints: true } : {}),
+      // Absent stays absent: a style saved before the numbers does not gain them.
+      numberPoints: args.numberPoints !== undefined ? args.numberPoints : current.numberPoints,
       statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
     };
     const normalized = normalizeSubtitleStylePresetConfig(candidate);
@@ -2562,6 +2567,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     || args.outlineSize !== undefined
     || args.highlightKeywords !== undefined
     || args.statCards !== undefined
+    || args.numberPoints !== undefined
     || args.verticalPos !== undefined;
 
   const hasHeadlinePatch =
@@ -2740,6 +2746,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
     ["outline", args.outline],
     ["highlightKeywords", args.highlightKeywords],
     ["statCards", args.statCards],
+    ["numberPoints", args.numberPoints],
   ] as const) {
     if (flag !== undefined && typeof flag !== "boolean") {
       return editToolFailure("invalid_input", `ตั้งค่า ${label} ต้องเป็น true หรือ false`, NEXT_BATCH);
@@ -3106,7 +3113,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         outlineSize: args.outlineSize !== undefined ? args.outlineSize : current.outlineSize,
         verticalPos: args.verticalPos !== undefined ? args.verticalPos : current.verticalPos,
         highlightKeywords: args.highlightKeywords !== undefined ? args.highlightKeywords : Boolean(current.highlightKeywords),
-        ...(current.numberPoints ? { numberPoints: true } : {}),
+        numberPoints: args.numberPoints !== undefined ? args.numberPoints : current.numberPoints,
         statCards: args.statCards !== undefined ? args.statCards : Boolean(current.statCards),
       });
       if (!normalized) {

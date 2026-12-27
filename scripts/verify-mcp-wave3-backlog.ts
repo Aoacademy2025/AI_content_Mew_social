@@ -52,6 +52,7 @@ async function main() {
 
   const { prisma } = await import("../src/lib/prisma");
   const {
+    batchEditVideoTool,
     getEditStateTool,
     setBrollStyleInputShape,
     setBrollStyleTool,
@@ -63,6 +64,7 @@ async function main() {
   const { buildV2BurnConfig, DEFAULT_V2_SUB } = await import("../src/app/(dashboard)/video-editor/_v2/subtitle-style");
   const { normalizeSubtitleStylePresetConfig } = await import("../src/lib/editor-style-preset-contract");
   const { normalizeEditorExportDraft } = await import("../src/lib/editor-export-snapshot");
+  const { parseStoredSubtitleDraft, SUBTITLE_DRAFT_VERSION } = await import("../src/app/(dashboard)/video-editor/_v2/subtitle-draft-storage");
   const {
     buildBurnConfig,
     resolveMcpSubtitleDesign,
@@ -259,6 +261,40 @@ async function main() {
       );
     }
 
+    // The number switch: on, off, and "saved before it existed" each survive every saved form, and
+    // only "on" puts numbers on the captions, in the web export and in the chat export alike.
+    const listCaptions = ["เช็กสามจุด", "ภาพชัดไหม", "เสียงดังไหม", "ไฟพอไหม"]
+      .map((text, i) => ({ text, startMs: i * 1000, endMs: (i + 1) * 1000, tag: "body" as const }));
+    for (const numberPoints of [undefined, false, true]) {
+      const saved = { ...DEFAULT_V2_SUB, ...(numberPoints === undefined ? {} : { numberPoints }) };
+      const preset = normalizeSubtitleStylePresetConfig({ ...saved, cardLen: "sentence" });
+      const snapshot = normalizeEditorExportDraft({
+        version: 1, captions: listCaptions, originalCaptions: listCaptions, subtitleConfig: saved, cardLen: "sentence", captionOverrides: {},
+      })?.subtitleConfig;
+      const pending = parsePendingEditDraft(JSON.stringify({
+        version: 1, rootJobId: "job_root", baseJobId: "job_root", captions: listCaptions, originalCaptions: listCaptions, words: [],
+        fullText: "", cardLen: "sentence", subtitleConfig: saved, captionOverrides: {}, tailHoldMs: 0, windowEdits: [], sfxMode: "none",
+      }))?.subtitleConfig;
+      const stored = parseStoredSubtitleDraft({
+        version: SUBTITLE_DRAFT_VERSION, jobId: "job_root", savedAt: 1, captions: listCaptions, overrides: {}, cfg: saved, cardLen: "sentence", tailHoldMs: 0,
+      }, "job_root")?.cfg;
+      for (const [name, config] of [["preset", preset], ["export snapshot", snapshot], ["chat draft", pending], ["browser draft", stored]] as const) {
+        check(`numberPoints ${numberPoints} survives the ${name}`,
+          config !== undefined && config !== null && config.numberPoints === numberPoints && ("numberPoints" in config) === (numberPoints !== undefined), JSON.stringify(config));
+      }
+      const expected = numberPoints ? "0123" : "0000";
+      const drawn = (popups: unknown) => (popups as { pointNumber?: number }[]).map((popup) => popup.pointNumber ?? 0).join("");
+      check(`numberPoints ${numberPoints}: web export draws ${expected}`,
+        drawn(buildV2BurnConfig("x.mp4", listCaptions, 4000, snapshot ?? DEFAULT_V2_SUB).keywordPopups) === expected);
+      check(`numberPoints ${numberPoints}: chat export draws ${expected}`,
+        drawn(buildBurnConfig("x.mp4", listCaptions, 4000, v2SubConfigToHeroDesign(pending ?? DEFAULT_V2_SUB)).keywordPopups) === expected);
+    }
+    for (const file of ["PostPhase.tsx", "PostPhaseMobile.tsx"]) {
+      const source = fs.readFileSync(path.join(ROOT, "src/app/(dashboard)/video-editor/_v2", file), "utf8");
+      check(`${file} shows the number switch only for a clip with numbers`,
+        /\{ed\.hasPointNumbers && \([\s\S]{0,500}ed\.set\("numberPoints", e\.target\.checked\)[\s\S]{0,200}เลขลำดับบนซับ/.test(source));
+    }
+
     // End-to-end Held Preview MCP quote + edit tools (`set_subtitle_style` + `set_broll_style` + `get_edit_state`)
     const { prepareVideoQuote, decideVideoQuote } = await import("../src/lib/mcp/video-quote.server");
     const { requestVideoJob } = await import("../src/lib/mcp/video-budget.server");
@@ -357,6 +393,25 @@ async function main() {
         "setSubtitleStyleTool toggles statCards to false",
         "ok" in subUpdated && subUpdated.ok === true && subUpdated.subtitleStyle.statCards === false,
       );
+
+      const savedNumberPoints = async () => {
+        const project = await prisma.editorProject.findFirstOrThrow({ where: { userId: user.id }, orderBy: { updatedAt: "desc" } });
+        return (JSON.parse(project.pendingEditJson ?? "{}") as { subtitleConfig?: { numberPoints?: boolean } }).subtitleConfig?.numberPoints;
+      };
+      await setSubtitleStyleTool(user.id, { jobId: created.jobId, fontSize: 70 });
+      check("another style edit gives an older clip no numbers", (await savedNumberPoints()) === undefined);
+      const numbersOn = await setSubtitleStyleTool(user.id, { jobId: created.jobId, numberPoints: true });
+      check("set_subtitle_style turns the numbers on",
+        "ok" in numbersOn && numbersOn.ok === true && numbersOn.subtitleStyle.numberPoints === true && (await savedNumberPoints()) === true);
+      await setSubtitleStyleTool(user.id, { jobId: created.jobId, fontSize: 72 });
+      check("another style edit keeps them on", (await savedNumberPoints()) === true);
+      const numbersOff = await batchEditVideoTool(user, { jobId: created.jobId, numberPoints: false });
+      check("batch_edit_video turns the numbers off",
+        "ok" in numbersOff && numbersOff.ok === true && (await savedNumberPoints()) === false, JSON.stringify(numbersOff));
+      await setSubtitleStyleTool(user.id, { jobId: created.jobId, fontSize: 74 });
+      const numbersState = (await getEditStateTool(user.id, created.jobId)) as { subtitleStyle: { numberPoints: boolean } };
+      check("they stay off, and get_edit_state says so",
+        numbersState.subtitleStyle?.numberPoints === false && (await savedNumberPoints()) === false);
 
       const brollUpdated = await setBrollStyleTool(user, {
         jobId: created.jobId,

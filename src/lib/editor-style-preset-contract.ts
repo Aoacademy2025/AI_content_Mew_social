@@ -228,7 +228,9 @@ export function normalizeSubtitleStylePresetConfig(
     ...(typeof value.highlightKeywords === "boolean"
       ? { highlightKeywords: value.highlightKeywords }
       : {}),
-    ...(value.numberPoints ? { numberPoints: true } : {}),
+    ...(typeof value.numberPoints === "boolean"
+      ? { numberPoints: value.numberPoints }
+      : {}),
     ...(typeof value.statCards === "boolean"
       ? { statCards: value.statCards }
       : {}),

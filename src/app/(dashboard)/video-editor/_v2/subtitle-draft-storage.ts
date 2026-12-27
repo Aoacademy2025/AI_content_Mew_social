@@ -305,7 +305,7 @@ function normalizeStoredConfig(value: unknown): V2SubConfig | null {
     outlineSize,
     verticalPos,
     ...(typeof value.highlightKeywords === "boolean" ? { highlightKeywords: value.highlightKeywords } : {}),
-    ...(value.numberPoints ? { numberPoints: true } : {}),
+    ...(typeof value.numberPoints === "boolean" ? { numberPoints: value.numberPoints } : {}),
     ...(typeof value.statCards === "boolean" ? { statCards: value.statCards } : {}),
     ...(value.sfxMode === "none" || value.sfxMode === "subtle" ? { sfxMode: value.sfxMode } : {}),
   };

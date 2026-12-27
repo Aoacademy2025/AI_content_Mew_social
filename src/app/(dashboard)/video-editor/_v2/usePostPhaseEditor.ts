@@ -72,6 +72,7 @@ import type { ParsedVideoJobOutput } from "@/lib/mcp/video-job";
 import type { ProjectMediaState } from "@/lib/media-retention";
 import { clampTailHoldMs } from "@/lib/tail-hold";
 import { planEditorStatCards } from "@/lib/stat-cards";
+import { captionPointNumbers } from "@/lib/numbered-points";
 import { findActiveCaptionIdx } from "../_lib/find-active-caption";
 import {
   buildLogoTelemetryProperties,
@@ -3452,6 +3453,11 @@ export function usePostPhaseEditor(
       motionCards,
     ],
   );
+  // The switch is there only while this style numbers a list in this clip, on or off.
+  const hasPointNumbers = useMemo(
+    () => cfg.numberPoints !== undefined && captionPointNumbers(captions, { ...cfg, numberPoints: true }).size > 0,
+    [captions, cfg],
+  );
 
   return {
     preview,
@@ -3484,6 +3490,7 @@ export function usePostPhaseEditor(
     plannedStatCards: statCardsPlan.activeCards,
     detectedStatCards: statCardsPlan.detectedCards,
     statCardsStatus: statCardsPlan.status,
+    hasPointNumbers,
     headlineSuggestions,
     headlineSuggestionState,
     headlineSuggestionError,

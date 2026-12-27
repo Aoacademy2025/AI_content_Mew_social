@@ -1407,6 +1407,17 @@ export function PostPhaseMobile({
                   enabled={Boolean(ed.cfg.statCards)}
                 />
               </label>
+              {ed.hasPointNumbers && (
+                <label className="flex cursor-pointer items-center gap-1.5" style={{ minHeight: 30 }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(ed.cfg.numberPoints)}
+                    onChange={(e) => ed.set("numberPoints", e.target.checked)}
+                    style={{ accentColor: color.primary500, width: 18, height: 18 }}
+                  />{" "}
+                  เลขลำดับบนซับ
+                </label>
+              )}
               <label className="flex cursor-pointer items-center gap-1.5" style={{ minHeight: 30 }}>
                 <input
                   type="checkbox"
