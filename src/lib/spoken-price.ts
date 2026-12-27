@@ -89,7 +89,7 @@ function valueOf(text: string): number {
  * at all: another shop's, tomorrow's, a price that is denied or asked about.
  */
 export type MoneyUse = "final" | "price" | "old" | "off" | "spared" | "aside" | "other" | "unknown";
-const ITEM = "ตัว|ชิ้น|อัน|ชุด|คู่|กล่อง|รุ่น|เล่ม|ใบ|เซ็ต|เซต|แก้ว|จาน|ชาม|ถุง|ขวด|แพ็[กค]|แผ่น|ผืน|ดอก|ต้น|ลูก|เม็ด|ซอง|หลอด|กระปุก|กระป๋อง|เครื่อง|คัน|เส้น|วง|ก้อน|ไม้|กิโล(?:กรัม|เมตร)?|ขีด|โหล|ห่อ|มัด|ช่อ|คอร์ส|เมนู|แท่ง|ตลับ|ลัง|พวง|เมตร|ม้วน|บาน|ตู้|เรือน|หลัง|ฉบับ|ถาด|หม้อ|แผง|ห้อง|แบบ|สี|อย่าง|ไซ[ซส]์|รายการ|แพ็[กค]เกจ|โต๊ะ|เตียง|ฟอง|ลิตร|คลาส|ภาพ|รูป";
+const ITEM = "ตัว|ชิ้น|อัน|ชุด|คู่|กล่อง|รุ่น|เล่ม|ใบ|เซ็ต|เซต|แก้ว|จาน|ชาม|ถุง|ขวด|แพ็[กค]|แผ่น|ผืน|ดอก|ต้น|ลูก|เม็ด|ซอง|หลอด|กระปุก|กระป๋อง|เครื่อง|คัน|เส้น|วง|ก้อน|ไม้|กิโล(?:กรัม|เมตร)?|ขีด|โหล|ห่อ|มัด|ช่อ|คอร์ส|เมนู|แท่ง|ตลับ|ลัง|พวง|เมตร|ม้วน|บาน|ตู้|เรือน|หลัง|ฉบับ|ถาด|หม้อ|แผง|ห้อง|แบบ|สี|อย่าง|ไซ[ซส]์|รายการ|แพ็[กค]เกจ|โต๊ะ|เตียง|ฟอง|ลิตร|คลาส|ภาพ|รูป|ถ้วย|ถัง|เข่ง|กอง|ด้าม|สาย|ไห|ปี๊บ";
 const TIME = "วัน|เดือน|ปี|สัปดาห์|อาทิตย์|ชั่วโมง|ชม\\.?|นาที|งวด|คืน|ครั้ง|รอบ|มื้อ";
 const MANY = "(?:(?<![0-9๐-๙.])(?:[2-9๒-๙]|[1-9๑-๙][0-9๐-๙]+)|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)";
 const NOW = "(?:เฉพาะ|ภายใน|แค่)?(?:วัน|ตอน|เดี๋ยว|ขณะ|ช่วง|ไลฟ์|รอบ|เดือน|สัปดาห์|อาทิตย์|คืน|ปี|โปร)นี้(?:เท่านั้น)?|(?:เฉพาะ|ช่วง)?ในไลฟ์(?:นี้)?";
@@ -114,7 +114,7 @@ const STEP = [
 const LEAD = new RegExp(`(?:(?=(?<step>${STEP}))\\k<step>)+$`, "u"), TOKEN = new RegExp(STEP, "gu");
 
 /** Someone else's price, and prices of things that are not sold here. */
-const ELSE = "อื่น|คู่แข่ง|(?:ท้อง|ตาม|ราคา|ใน)ตลาด|ราคากลาง|ทั่วไป(?!ทย)|ข้างนอก|(?:ใน|ตาม|บน)ห้าง|เซเว่น|โลตัส|(?:แบรนด์|ร้าน|เจ้า|ยี่ห้อ)[^|]{0,12}(?:ดัง|ใหญ่|หรู|เนม|นอก)|(?:บาง|หลาย)(?:ร้าน|ที่|เจ้า|คน)|^ร้าน(?!เรา|นี้|ของเรา)|(?<=\\|)ร้าน(?!เรา|นี้|ของเรา)|เพื่อน|เขา(?!ใหญ่|ค้อ)|แม่ค้า|พ่อค้า|คนขาย|คนส่วนใหญ่|หุ้น|กองทุน|คริปโต|(?:ราคา|ค่า)(?:ทอง|น้ำมัน|เหรียญ|บิต)|รับซื้อ|ประกันราคา|ขาย(?:ต่อ|คืน)|จำนำ|ประมูล|ตีราคา|ประเมิน";
+const ELSE = "อื่น|ปลอม|ก๊อป|เลียนแบบ|เคาน์เตอร์|คู่แข่ง|(?:ท้อง|ตาม|ราคา|ใน)ตลาด|ราคากลาง|ทั่วไป(?!ทย)|ข้างนอก|(?:ใน|ตาม|บน)ห้าง|เซเว่น|โลตัส|(?:แบรนด์|ร้าน|เจ้า|ยี่ห้อ)[^|]{0,12}(?:ดัง|ใหญ่|หรู|เนม|นอก)|(?:บาง|หลาย)(?:ร้าน|ที่|เจ้า|คน)|^ร้าน(?!เรา|นี้|ของเรา)|(?<=\\|)ร้าน(?!เรา|นี้|ของเรา)|เพื่อน|เขา(?!ใหญ่|ค้อ)|แม่ค้า|พ่อค้า|คนขาย|คนส่วนใหญ่|หุ้น|กองทุน|คริปโต|(?:ราคา|ค่า)(?:ทอง|น้ำมัน|เหรียญ|บิต)|รับซื้อ|ประกันราคา|ขาย(?:ต่อ|คืน)|จำนำ|ประมูล|ตีราคา|ประเมิน";
 const BLOCKS: readonly (readonly [MoneyUse, RegExp])[] = [
   ["aside", new RegExp([
     "ค่า(?!ย)", "ภาษี|(?<![a-z])vat(?![a-z])|✗|ธรรมเนียม", "(?<!ขาย|ราคา|พร้อม)ส่ง(?!เสริม|ผล)", "ทิป(?!ส์)", "ปรับ(?=คน|$)|โดนปรับ",
@@ -123,7 +123,7 @@ const BLOCKS: readonly (readonly [MoneyUse, RegExp])[] = [
     "ครบ(?!ชุด|เซ็ต|เครื่อง|จบ|ทุก|วงจร|รส|สูตร|ทั้ง)|ขั้นต่ำ|เกิน|ตั้งแต่|(?:มาก|น้อย|ต่ำ|สูง)กว่า|อย่าง(?:น้อย|มาก|ต่ำ)|สูงสุด|ต่ำสุด|ถึง(?=[|เป็นที่]*$)",
     "แจก|แถม|มูลค่า|รางวัล|โบนัส|เครดิต|พอยต์|แต้ม|คะแนน|ชิง(?!ช้า)|ลุ้น|(?<!สำ|ตำ)รับ(?!ประกัน|รอง|ประทาน|หน้า|มือ|แดด|เลย|ไปเลย)",
     "ยอด(?!นิยม|เยี่ยม|ฮิต|มะพร้าว|ดอย|อ่อน)|ขาย(?:ได้|ไป|ดี|ออก|หมด|ของ)|ราย(?:ได้|จ่าย|รับ|$)|กำไร|ขาดทุน|ทุน|งบ|เงิน(?:เดือน|เก็บ|ออม|ก้อน|ฝาก|สด|เหลือ|คืน|เข้า|ออก|ทอน)|(?:เหลือ|มี|ได้|ใช้|เสีย|หา|เติม|เพิ่ม|พก|ยืม|กด)เงิน|(?:คง|ที่|ยอด|ส่วน)เหลือ|เหลือ(?:เก็บ|อีก|ใช้|กำไร|ทุน|กิน|ติด)",
-    "เก็บ(?=[|วันเดือนไว้ได้ออมแค่เพียง]*$|ออม|วันละ)|(?<![ก-๙])ออม(?!เล็ต)|ออมเงิน|หยอด|สะสม|โอน|เติม(?=$|เกม)|กู้(?!ผิว|หน้า|ผม|คืน)|หนี้|บิล|บัญชี|เงินเดือน|สิ้นเดือน|กระเป๋า(?:เงิน|ตังค์|สตางค์)(?=[|เหลือมี]*$)|คอม(?:มิช|มิส)?(?:ชั่น|ชัน)|(?<=ค่า)คอม|บริจาค|ทำบุญ|เดิมพัน|แทง|ฝาก|ถอน|แลก|(?:รับ|ซื้อ|เหมา)มา|(?:ทำ|ชง|ผสม|ปลูก)(?:กิน|ใช้)?เอง|ตก(?=ลง|มา|[|]|$|แค่|เพียง|เป็น|ชิ้น|ตัว|แก้ว|ซอง|ขวด|เม็ด|กล่อง|อัน|แผ่น|คน|ที่)|เฉลี่ย|คิดเป็น|เท่ากับ|แบงก์",
+    "เก็บ(?=[|วันเดือนไว้ได้ออมแค่เพียง]*$|ออม|วันละ)|(?<![ก-๙])ออม(?!เล็ต)|ออมเงิน|หยอด|สะสม|โอน|เติม(?=$|เกม)|กู้(?!ผิว|หน้า|ผม|คืน)|หนี้|บิล|บัญชี|เงินเดือน|สิ้นเดือน|กระเป๋า(?:เงิน|ตังค์|สตางค์)(?=[|เหลือมี]*$)|คอม(?:มิช|มิส)?(?:ชั่น|ชัน)|(?<=ค่า)คอม|บริจาค|ทำบุญ|เดิมพัน|แทง|ฝาก|ถอน|แลก|(?:รับ|ซื้อ|เหมา)มา|(?:ทำ|ชง|ผสม|ปลูก)(?:กิน|ใช้)?เอง|ตก(?=ลง|มา|[|]|$|แค่|เพียง|เป็น|ชิ้น|ตัว|แก้ว|ซอง|ขวด|เม็ด|กล่อง|อัน|แผ่น|คน|ที่)|เฉลี่ย|คิดเป็น|เท่ากับ|(?<!เวอร์)แบงก์",
     "ประมาณ|(?<!เรื่อง)ราว[ๆ|]*$|เกือบ|หลัก(?=$|ร้อย|พัน|สิบ|หมื่น|แสน)|สัก$",
     "(?<!น้ำหนัก|ความ|ผู้|ลด)เพิ่ม(?!ความ|น้ำหนัก|พลัง|กล้าม|ผิว|ภูมิ|ขน|ส่วนสูง|ยอด|ลูกค้า|รส|พื้นที่|เติม)|บวก|(?<!ลด|ลดเพิ่ม)อีก(?=[|]?(?:แค่|เพียง|$))|อัป(?:เกรด|ไซ)|แลกซื้อ",
     `ซื้อ(?:คู่|${MANY}$)|ยก(?:โหล|ลัง|แพ็[กค]|เซ็ต)|(?:${ITEM})(?:ที่(?:${MANY}|สุดท้าย)|แรก|ต่อไป|สอง(?!สี))`, "สมาชิก|นักเรียน|นักศึกษา|(?:^|\\|)เด็ก|ผู้ใหญ่|ผู้สูงอายุ|ตัวแทน|ดีลเลอร์|ลูกค้า(?:ใหม่|เก่า|เดิม|ประจำ)|(?<![a-z])vip|เมื่อ(?:ซื้อ|สั่ง|ครบ|สมัคร)|ทดลอง|ตัวอย่าง|เทสเตอร์|ขายส่ง|ราคาส่ง",
@@ -148,9 +148,11 @@ const blocked = (words: string) => find(BLOCKS, words);
 /** The phrase before "ราคา 590 บาท" that makes it another thing's price. */
 const NAMES = new RegExp(`^(?:ส่วน|แต่|และ|มี|คิด)?ค่า(?!ย)[^|]{1,20}$|(?:ผ่อน(?:ชำระ|จ่าย|สบาย)*|ดาวน์|มัดจำ|จอง|ประหยัด|ส่วนลด|ลด(?:ไป)?|คูปอง|โค้ด(?:ส่วนลด|ลด)?|มูลค่า|กำไร|ทุน|ครบ|ขั้นต่ำ|ไม่(?:ใช่|ได้|ต้อง|ถึง|เกิน)(?:จ่าย|ซื้อ)?|(?:อย่า|หยุด|เลิก)(?:จ่าย|ซื้อ)|สมาชิก|นักเรียน|นักศึกษา|ตัวแทน|พรุ่งนี้|หลังจากนั้น|หลังจากนี้|ถัดไป|ต่อไป|หน้า|(?:${ITEM})(?:ที่)?(?:${MANY}|แรก))$|แถม[^|]{0,14}$|^(?:ถ้า|หาก|เมื่อ|พอ|สมมติ|ยอด|หลัง)|หมดโปร|(?:ใคร|นึก|คิด|เดา)[^|]*ว่า$`, "u");
 const others = new RegExp(ELSE, "u");
-/** Something is done with the money here, so a price is not certain. */
-const DOING = /ให้|ได้|(?<!สำ|ตำ)รับ|เอา|แบ่ง|เก็บ|จ่าย|เสีย|ซื้อ|โดน|ปล่อย|คิด|เหมา|สอย|สมัคร|เช่า|หมด|ลงทุน|ต้อง|อยาก|เริ่ม/u;
+/** Something is done or happens here, so the words are not just the name of a thing. */
+const DOING = /ขึ้น|ลง(?!สี)|ทั้งนั้น|ไป|กิน(?!เล่น|ได้)|ดื่ม|(?<!ของ)ใช้|ขอ(?![งบ])|เจอ|หาย|เห็น|เคย|ยัง|ถาม|บอก|ช่วย|ทุก|ให้|ได้|(?<!สำ|ตำ)รับ|เอา|แบ่ง|เก็บ|จ่าย|เสีย|ซื้อ|โดน|ปล่อย|คิด|เหมา|สอย|สมัคร|เช่า|หมด|ลงทุน|ต้อง|อยาก|เริ่ม/u;
 const THING = new RegExp(`^${THINGS}`, "u");
+/** "เสื้อยืดขาย 250 บาท" sells the shirt; a longer row of words may name who sells it. */
+const sells = (own: string) => EMPTY.test(own) || /นี้$/u.test(own) || THING.test(own) && own.replace(THING, "").length <= 10;
 const EMPTY = /^(?:เฉพาะ|ของ|เรา|ทาง|ช่วง|ส่วน|พร้อม|(?:สั่ง)?ซื้อได้|จัดไป|รับไปเลย|รับเลย|คุณ|ลูกค้า|ไลฟ์|สด|พบกับ|ออนไลน์|ในตะกร้า|หน้าเว็บ|วันเดียว|สินค้า|มี|flash|จับจองได้)*$/u;
 
 /** What a line says once the harmless words are out of the way; "|" stands between phrases. */
@@ -159,6 +161,8 @@ function plainWords(text: string): string {
   const words = (/^\s/u.test(text) && joined ? "|" : "") + joined.replace(/\|?([0-9๐-๙][0-9๐-๙.%]*)\|?/gu, "$1").replace(/\|*ๆ/gu, "ๆ") + (/\s$/u.test(text) && joined ? "|" : "");
   return words
     .replace(new RegExp(`(?:ซื้อ)?[0-9๐-๙]+(?:${ITEM})?\\|?(?:แถม(?:ฟรี)?|ฟรี|\\+)\\|?[0-9๐-๙]+(?:(?:${ITEM})(?!ละ))?`, "gu"), "โปร")
+    .replace(/รับ(?=ทำ|สอน|ออกแบบ|จัด|สร้าง|ติดตั้ง|ซ่อม|เขียน|ถ่าย|ตัด|ผลิต|พิมพ์|ล้าง|ดูแล|แปล)/gu, "")
+    .replace(/(?<!ค่า|เงิน|มัด)จอง[^|0-9¤]{0,14}\|?เหลือ/gu, "¤")
     .replace(/(?:ช่วย)?ลด(?=ริ้ว|เลือน|สิว|น้ำหนัก|ไขมัน|รอย|ความ|กลิ่น|พุง|หุ่น|อาการ|ปวด|บวม|ผม|ฝ้า|กระ(?!หน่ำ)|ผด|ผื่น|เสียง|เหงื่อ|หย่อน|แรงกระแทก|แรงดัน|ฝุ่น|โลกร้อน|เครียด|ไข้|เหนื่อย|เมื่อย|น้ำตาล|แคล|เค็ม|หวาน|พลาสติก|ขยะ|สัดส่วน|หน้า|มัน|คัน|อักเสบ|แดง|ร้อน|อุณหภูมิ|เชื้อ|คราบ|เวลา|การ|ผิว|เซลลูไล|จุด|ต้นขา|ระคาย|แสบ|ถุงใต้ตา|หมอง|ควัน|สาร)/gu, "")
     .replace(/(?:ส่ง|จัดส่ง)ฟรี|ฟรี(?:ค่า)?(?:จัด)?ส่ง|พร้อม(?:จัด)?ส่ง|free\|?shipping|(?:คุ้ม|คุณ|เลอ|ล้ำ)ค่า|เก็บ(?:เงิน)?ปลายทางได้|รับประกัน|ประกันศูนย์|(?:ยัง)?ไม่(?:ได้)?รวม(?:ค่า)?(?:จัด)?ส่ง|(?:ไม่|ไร้)แพง(?!เกิน)/gu, found => /แพง/u.test(found) ? "ไม่แพง" : "")
     .replace(/(?:(?:ยัง)?ไม่(?:ได้)?|ก่อน)(?:รวม)?\|?(?:ค่า)?\|?(?:vat|แวต|ภาษี)(?:มูลค่าเพิ่ม)?/gu, "✗")
@@ -169,7 +173,7 @@ function plainWords(text: string): string {
 }
 
 const ASKED = new RegExp(`^\\|?(?:อยู่|จริง|ใช่|ถูก(?:ต้อง)?|แพง)*\\|?(?:เหรอ|หรอ|ไหม|มั้ย|หรือ(?:เปล่า|ไม่|ยัง)|รึเปล่า|ปะ|[?？])|^\\|?(?:ไม่ใช่|ผิด|ไม่จริง|แพง(?:ไป|เกิน|มาก)|เกินไป|ไม่ไหว|มาก่อน|มาตลอด)`, "u");
-const PART = new RegExp(`^\\|?(?:บาท)?(?:(?:/|ต่อ|ทุก|per|a(?=\\|))\\|?(?:ห้อง|คน)?(?:/|\\|?ต่อ)?\\|?(?:${TIME}|บิล|ออ|(?:month|year|week|day)(?![a-z]))|(?:month|week|year)ly|ขึ้นไป|กว่า|แรก|(?:ไปจน)?ถึง(?=$|[|0-9๐-๙])|[-–—~]|(?:${TIME})(?:แรก|ละ)|(?:เป็น|คือ|เฉพาะ)?(?:มัดจำ|เงินดาวน์|ดาวน์|เงินจอง|ค่ามัดจำ|ค่าจอง|ค่าส่ง(?!ฟรี))$|✗|ไม่รวม(?:vat|ภาษี)|(?:\\+|บวก)(?:vat|ภาษี)|เฉพาะ(?:สมาชิก|นักเรียน|นักศึกษา|ลูกค้า|ผู้)|สำหรับ(?:สมาชิก|นักเรียน|นักศึกษา|เด็ก|ลูกค้า|ไซ[ซส]์|รุ่น|ผู้|คนที่|ชุด)|[0-9๐-๙]{1,2}\\|?สตางค์)|(?:^|\\|)(?:ส่วน|ยอด)?ที่เหลือ(?=$|\\||[0-9]|ผ่อน|จ่าย|โอน|ชำระ|อีก|ค่อย)`, "u");
+const PART = new RegExp(`^\\|?(?:บาท)?(?:(?:/|ต่อ|ทุก|per|a(?=\\|))\\|?(?:ห้อง|คน)?(?:/|\\|?ต่อ)?\\|?(?:${TIME}|บิล|ออ|(?:month|year|week|day)(?![a-z]))|(?:month|week|year)ly|ขึ้นไป|กว่า|แรก|(?:ไปจน)?ถึง(?=$|[|0-9๐-๙])|[-–—~]|(?:${TIME})(?:แรก|ละ)(?!ฟรี)|(?:เป็น|คือ|เฉพาะ)?(?:มัดจำ|เงินดาวน์|ดาวน์|เงินจอง|ค่ามัดจำ|ค่าจอง|ค่าส่ง(?!ฟรี))$|✗|ไม่รวม(?:vat|ภาษี)|(?:\\+|บวก)(?:vat|ภาษี)|เฉพาะ(?:สมาชิก|นักเรียน|นักศึกษา|ลูกค้า|ผู้)|สำหรับ(?:สมาชิก|นักเรียน|นักศึกษา|เด็ก|ลูกค้า|ไซ[ซส]์|รุ่น|ผู้|คนที่|ชุด)|[0-9๐-๙]{1,2}\\|?สตางค์)|(?:^|\\|)(?:ส่วน|ยอด)?ที่เหลือ(?=$|\\||[0-9]|ผ่อน|จ่าย|โอน|ชำระ|อีก|ค่อย)`, "u");
 /** "99 บาท เมื่อซื้อครบ": an amount with a condition. "ถ้าซื้อ 3 ตัวเหลือ 900 บาท" on the next line is an offer of its own. */
 const WHEN = /^\|?(?:บาท)?(?:ต่อ?เมื่อ|เมื่อ|ถ้า|หาก|กรณี)(?:คุณ)?(?:ซื้อ|สั่ง|ครบ|ใช้|สมัคร|โอน|ชำระ|จ่าย|เป็น|จอง|รับ)/u;
 const TAKEN = /^\|?(?:off(?![a-z])|ลด(?!เหลือ|(?:ลง|มา|ราคา)*(?:เหลือ|จาก)|แล้ว|[|]|$)|ส่วนลด|คืน(?!สินค้า)|cashback|discount)/u;
@@ -203,7 +207,7 @@ export function moneyUse(before: string, after = "", { last, priced = false, sal
   let order = "";
   for (const { groups } of run.matchAll(TOKEN)) for (const name in groups) if (groups[name] !== undefined) { cues.add(name); order = name === "was" ? "was" : /now|left|net|all/u.test(name) ? "now" : order; }
   const has = (...names: string[]) => names.some(name => cues.has(name));
-  const stop = blocked(phrase) ?? find(NEAR, phrase) ?? (new RegExp(`(?<!(?:เซ็ต|เซต|ชุด|แพ็[กค]|กล่อง|โหล|ถุง|มี|บรรจุ|ครบ|ทั้ง|รวม|ละ)\\|?)${MANY}(?:${ITEM})\\|?$`, "u").test(lead) ? "aside" : undefined);
+  const stop = blocked(phrase) ?? find(NEAR, phrase) ?? (new RegExp(`(?<!(?:เซ็ต|เซต|ชุด|แพ็[กค]|กล่อง|โหล|ถุง|มี|บรรจุ|ครบ|ทั้ง|รวม|ละ)(?:นี้)?\\|?)${MANY}(?:${ITEM})\\|?$`, "u").test(lead) ? "aside" : undefined);
   const other = others.test(far) ? "other" as const : undefined, heard = far.slice(far.lastIndexOf("|") + 1);
   if (order === "was") return stop && stop !== "off" ? stop : other ?? "old";
   if (stop) return stop;
@@ -227,13 +231,14 @@ export function moneyUse(before: string, after = "", { last, priced = false, sal
   if (has("left")) return cut || has("now", "only") && sale ? "final" : "unknown";
   if (has("pay")) return has("only") || cut || /จริง|สุทธิ/u.test(run) ? "final" : "unknown";
   if (has("only")) return "final";
+  if (has("sell") && !sells(own)) return "unknown";
   if (has("sell", "every", "own", "start")) return has("now") ? "final" : "price";
   if (has("now")) return known || last === "other" || !last && sale ? "final" : "unknown";
   if (has("ours")) return known || last === "other" ? "price" : "unknown";
   return !words && /^\|?(?:เท่านั้น|ขาดตัว|ถ้วน|\/?(?:ต่อ)?\|?(?:ชิ้น|ตัว|กล่อง|ขวด|ใบ|อัน)|only)/u.test(tail) ? "price" : "unknown";
 }
 
-type Said = { text: string; bare?: string; use: MoneyUse; value: number; to: number };
+type Said = { text: string; bare?: string; use: MoneyUse; value: number; to: number; words: string };
 /** A price without its unit: "ลดเหลือ 890 จาก 1,290 บาท". */
 const BARE = new RegExp(`(?<![0-9๐-๙,.a-z])${DIGITS}(?=\\s*(?:$|จาก|เท่านั้น|\\())`, "giu");
 const SELLS = /ราคา|โปร|ลด|ปกติ|ตะกร้า|สั่งซื้อ|สั่งเลย|ส่งฟรี|ทัก(?:แช|มา|เลย|อิน)|ซื้อ|จำนวนจำกัด|สินค้า|(?<![a-z])sale/u;
@@ -261,7 +266,7 @@ function readMoney(lines: readonly string[]): Said[][] {
       // "จาก 500 บาท เป็น 5,000 บาท" is growth.
       if (use === "unknown" && previous?.use === "old" && /^\s*เป็น\s*(?:เพียง|แค่)?\s*$/u.test(words) && value < previous.value) use = "final";
       const start = /เริ่ม(?:ต้น)?(?=(?:ที่|เพียง|แค่|\s)*$)/u.exec(words)?.[0];
-      said.push({ text: bare ? "" : start ? `${start} ${text}` : text, ...(bare ? { bare: text } : {}), use, value, to });
+      said.push({ text: bare ? "" : start ? `${start} ${text}` : text, ...(bare ? { bare: text } : {}), use, value, to, words });
       open = []; from = to; last = use; priced ||= use === "price" || use === "final";
     }
     open = [...open, line.slice(from)].slice(-4);
@@ -269,6 +274,11 @@ function readMoney(lines: readonly string[]): Said[][] {
   });
   // "ลดเหลือ 890 จาก 1,290 บาท": the unit is said once, for both.
   const row = all.flat();
+  // "คอร์สนี้ 1,500 บาท | จากราคาปกติ 3,000 บาท": what stands against a higher former price is the price.
+  for (const [i, one] of row.entries()) {
+    const next = row[i + 1];
+    if (one.use === "unknown" && one.text && next?.use === "old" && next.value > one.value && /^\s*\(?\s*(?:ลด(?:ราคา)?(?:มา|ลง)?)?จาก/u.test(next.words) && !DOING.test(plainWords(one.words)) && !blocked(plainWords(one.words))) one.use = "final";
+  }
   for (const [i, one] of row.entries()) if (one.bare && (one.use === "final" || one.use === "price") && [row[i - 1], row[i + 1]].some(near => near?.use === "old" && near.text)) one.text = one.bare;
   return all;
 }
@@ -300,7 +310,7 @@ export type PriceTag = { amount: string; sign: string };
  * changes nothing, and words that leave the price open take the amount away.
  */
 export function priceTags(lines: readonly string[]): PriceTag[] {
-  let standing: Price | undefined, several = false, cut = false;
+  let standing: Price | undefined, several = false, cut = false, vague = false;
   const money = readMoney(lines);
   return lines.map((line, i) => {
     const said = money[i], price = priceIn(line, said), paid = standing && standing.use !== "old";
@@ -311,12 +321,13 @@ export function priceTags(lines: readonly string[]): PriceTag[] {
       several = Boolean(other);
     } else if (price === null) standing = paid && standing!.use === "final" && said.every(({ use }) => use === "off") && SPARED.test(line) ? standing : undefined;
     // "ลด 50% | จากราคา 1,000 บาท": the old price is not the one to pay.
-    else if (price) standing = paid ? standing : cut || /ลด|ฟรี|‰/u.test(plainWords(`${said.length && i && !money[i - 1].length ? lines[i - 1] : ""} ${line}`).replace(/ก่อนลด/gu, "")) ? undefined : price;
+    else if (price) standing = paid ? standing : vague || cut || /ลด|ฟรี|‰/u.test(plainWords(`${said.length && i && !money[i - 1].length ? lines[i - 1] : ""} ${line}`).replace(/ก่อนลด/gu, "")) ? undefined : price;
     else if (!paid) standing = undefined;
     else if (!said.length) {
       const words = plainWords(line);
       if (several || /ลด|โค้ด|คูปอง|‰|¤/u.test(words) && (standing!.use === "price" || /อีก|เพิ่ม|โค้ด/u.test(line)) || /(?<!แถม|ของ|รับ|ค่า)ฟรี(?!ค่า|ของ|ถุง)/u.test(words)) standing = undefined;
     }
+    vague = !(price && price.use !== "old") && (vague || said.some(({ use }) => use === "unknown"));
     cut = said.length ? said.at(-1)!.use === "off" : cut;
     return { amount: standing?.text ?? "", sign: currencySign(standing?.text || line, lines) };
   });
