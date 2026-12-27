@@ -216,9 +216,15 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   for (const [left, right, saved] of [
     ["จากราคา 790 บาท", "ลดเหลือ 650 บาท", "140"], ["ราคาเดิม 1,290.50 บาท", "ตอนนี้เหลือ 990 บาท", "300.50"], ["หูฟังตัวนี้ จากราคา 2,590 บาท", "วันนี้เหลือเพียง 1,190 บาท", "1,400"],
     ["ราคาปกติ 590 บาท", "ราคาพิเศษ 490 บาท เท่านั้น", "100"],
-    ["จากราคา 790 บาท", "ลดราคา 140 บาท"], ["จากราคา 790 บาท", "ลดแค่ 140 บาท"], ["จากราคา 790 บาท", "ลดเหลือวันละ 65 บาท"], ["ราคาเต็ม 12,000 บาท", "ผ่อนเหลือ 1,000 บาท"],
-    ["ราคาเต็ม 12,000 บาท", "เหลือ 1,000 บาท ต่อเดือน"], ["จากเงินเดือน 30,000 บาท", "ตอนนี้เหลือ 5,000 บาท"], ["ราคาปกติไซซ์ใหญ่ 790 บาท", "ไซซ์เล็กเหลือ 650 บาท"],
-    ["จากราคา 790 บาท", "ซื้อ 2 ชิ้นเหลือ 650 บาท"], ["จากราคาเกือบ 790 บาท", "ลดเหลือ 650 บาท"], ["จากราคา 650 บาท", "ตอนนี้เป็น 790 บาท"], ["เดิม 2 ชั่วโมง", "ตอนนี้เหลือ 45 นาที"],
+    // A discount, a rate, a deposit or another thing's price is not the new price: the two amounts stand side by side.
+    ["จากราคา 790 บาท", "ลดราคา 140 บาท", "no price"], ["จากราคา 790 บาท", "ลดแค่ 140 บาท", "no price"], ["จากราคา 790 บาท", "ลดเหลือวันละ 65 บาท", "no price"], ["ราคาเต็ม 12,000 บาท", "ผ่อนเหลือ 1,000 บาท", "no price"],
+    ["ราคาเต็ม 12,000 บาท", "เหลือ 1,000 บาท ต่อเดือน", "no price"], ["จากเงินเดือน 30,000 บาท", "ตอนนี้เหลือ 5,000 บาท", "no price"], ["ราคาปกติไซซ์ใหญ่ 790 บาท", "ไซซ์เล็กเหลือ 650 บาท", "no price"],
+    ["จากราคา 790 บาท", "ซื้อ 2 ชิ้นเหลือ 650 บาท", "no price"], ["กาแฟราคาปกติ 120 บาท", "เค้กวันนี้เหลือ 80 บาท", "no price"], ["แชมพูปกติ 329 บาท", "ครีมนวดลดเหลือ 199 บาท", "no price"],
+    ["เสื้อเดิม 390 บาท", "กางเกงลดเหลือ 290 บาท", "no price"], ["ราคาเต็ม 1,990 บาท", "ส่วนลดวันนี้ 300 บาท", "no price"], ["จากราคา 1,590 บาท", "ลดพิเศษ 200 บาท", "no price"], ["ราคาเดิม 450 บาท", "ประหยัดแค่ 50 บาท", "no price"],
+    ["จากเดิม 1,500 บาท", "ตอนนี้ค่าส่ง 50 บาท", "no price"], ["ร้านอื่นเคยขาย 590 บาท", "ร้านเราวันนี้ 390 บาท", "no price"], ["รุ่นเดิม 5,900 บาท", "รุ่นใหม่ 4,900 บาท", "no price"], ["เคยหนัก 80 กิโลกรัม", "ลดไปแล้ว 12 กิโลกรัม", "no price"],
+    ["เค้กปกติ 95 บาท", "เหลือ 80 บาท เฉพาะสมาชิก", "no price"], ["ราคาปกติ 100 บาท", "วันนี้เหลือ 180 บาท", "no price"], ["ราคาปกติ 20 ดอลลาร์", "ลดราคา 5 ดอลลาร์", "no price"],
+    ["กาแฟราคาปกติ 120 บาท", "กาแฟวันนี้เหลือ 80 บาท"], ["ปกติชิ้นละ 59 บาท", "วันนี้ชิ้นละ 39 บาท"], ["เซ็ตนี้ปกติ 1,290 บาท", "โปรวันนี้ 990 บาท"], ["เดิมใช้เวลา 3 ชั่วโมง", "ตอนนี้ทำเสร็จใน 20 นาที"],
+    ["จากราคาเกือบ 790 บาท", "ลดเหลือ 650 บาท"], ["จากราคา 650 บาท", "ตอนนี้เป็น 790 บาท"], ["เดิม 2 ชั่วโมง", "ตอนนี้เหลือ 45 นาที"],
   ]) {
     const scene = price(left, right);
     assert.equal(scene?.kind === "price" ? scene.saved : "no price", saved, `${left} ${right}`);
@@ -237,6 +243,12 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     { lines: ["ออมวันละ 20 บาท", "ครบหกวัน", "ก็มีเงิน 120 บาท"], coins: 6, count: 4 }, "20 is not read off 120");
   assert.deepEqual(save({ title: "เก็บเดือนละ", badgeText: "500 บาท", items: ["ครบปีมี 6,000 บาท"] }), { lines: ["เก็บเดือนละ 500 บาท", "ครบปีมี 6,000 บาท"], coins: 12, count: 3 });
   assert.equal(save({ title: "ออมวันละ", badgeText: "20 บาท", items: ["ก็ยังไม่พอ", "ต้องใช้ 200 บาท"] }), "value");
+  // What the money is spent on, or what is missing, is no sum the saving adds up to.
+  for (const [title, badgeText, item] of [["เก็บเงิน", "100 บาท", "แล้วเอาไปซื้อขนม 30 บาท"], ["ออมเงินไว้", "5,000 บาท", "จ่ายค่าเทอม 3,000 บาท"], ["ฝากเงิน", "10,000 บาท", "ได้ดอกเบี้ย 150 บาท"], ["เก็บเงินมาทั้งปี", "9,000 บาท", "ใช้ไปเที่ยว 12,000 บาท"],
+    ["เก็บเดือนละ", "2,000 บาท", "อยากได้กล้อง 24,000 บาท"], ["มีเงินเก็บ", "50,000 บาท", "ถอนออกมา 60,000 บาท"], ["เก็บเงินได้", "800 บาท", "ขาดอีก 1,200 บาท"]])
+    assert.equal(save({ title, badgeText, items: [item] }), "value", `${title} ${badgeText} ${item}`);
+  for (const [title, badgeText, item] of [["เก็บเงินวันละ", "40 บาท", "ครบเดือนได้ 1,200 บาท"], ["หยอดกระปุกวันละ", "15 บาท", "สิ้นปีมี 5,475 บาท"], ["เก็บเงินเดือนละ", "3,000 บาท", "ปีละ 36,000 บาท"]])
+    assert.equal(read("hyperframe.kinetic-stat", { title, badgeText, items: [item] })?.kind, "saving", `${title} ${badgeText} ${item}`);
   for (const [title, badgeText, items, done] of [
     ["ออมวันละ", "20 บาท", ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], "ครบสิบวัน"], ["ออมวันละ", "50 บาท", ["ทุกวัน", "ผ่านไป 1 ปี", "มีเงิน 18,250 บาท"], "ผ่านไป 1 ปี"],
     ["หยอดกระปุกวันละ", "10 บาท", ["แค่นี้เอง", "สิ้นเดือน", "ได้ 300 บาท"], "สิ้นเดือน"], ["ฝากเดือนละ", "1,000 บาท", ["แบบนี้", "ก็มีเงินเก็บ 12,000 บาท"], "แบบนี้"],
@@ -258,7 +270,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
 // Nothing is shown before it is said, everything stays, and the end holds still.
 {
   type Drawn = { text: string; alpha: number; at: string };
-  const draw = (templateId: MotionTemplateId, props: MotionSceneProps, seconds: number, total: number, titleUntilMs?: number) => {
+  const draw = (templateId: MotionTemplateId, props: MotionSceneProps, seconds: number, total: number, titleUntilMs?: number, study?: "shop") => {
     const drawn: Drawn[] = [];
     const state: Record<string, unknown> = { globalAlpha: 1, font: "10px x" }, stack: Record<string, unknown>[] = [];
     const own: Record<string, unknown> = {
@@ -275,7 +287,7 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
       get: (target, key: string) => own[key] ?? (key in target ? target[key] : /^create/u.test(key) ? () => gradient : () => undefined),
       set: (target, key: string, next) => { target[key] = next; return true; },
     });
-    const config = normalizeMotionTemplateConfig({ templateId, props: { copySource: "script", ...props }, catalogSample: {}, ...(titleUntilMs ? { suppressTopHeader: true, titleUntilMs } : {}) })!;
+    const config = normalizeMotionTemplateConfig({ templateId, props: { copySource: "script", ...props }, catalogSample: {}, ...(study ? { brandCi: { study, direction: "neutral" } } : {}), ...(titleUntilMs ? { suppressTopHeader: true, titleUntilMs } : {}) })!;
     paintMotionBrollCanvas({ width: 540, height: 960, getContext: () => context } as unknown as HTMLCanvasElement, config, seconds / total, { durationMs: total * 1000 });
     return drawn.filter(row => row.alpha > 0.05);
   };
@@ -297,6 +309,42 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
     }
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still`);
   }
+
+  // However short the card is, its last six frames show the finished amount.
+  for (const [props, digits] of [
+    [{ title: "ยอดขายวันนี้", badgeText: "1,250 บาท" }, "1,250"], [{ title: "ลูกค้ากลับมาซื้อซ้ำ", badgeText: "87.5%" }, "87.5%"], [{ title: "อ่านวันละ", badgeText: "200 หน้า" }, "200"], [{ title: "อ่านหนังสือ", badgeText: "12 เล่ม" }, "12"],
+    [{ title: "มีคนเข้าร้าน", badgeText: "9,840 คน" }, "9,840"], [{ title: "เก็บเงินวันละ", badgeText: "25 บาท", items: ["ครบ 30 วันได้ 750 บาท"] }, "750"],
+  ] as [MotionSceneProps, string][]) for (const total of [0.8, 1.1, 1.2, 1.3, 1.4, 1.5, 2.2]) for (const gone of [undefined, 800]) {
+    const parts = props.items ? 3 : 2, revealAtMs = Array.from({ length: parts }, (_, i) => Math.round(i * total * 1000 / parts));
+    for (let frame = 6; frame > 0; frame--) {
+      const words = draw("hyperframe.kinetic-stat", { ...props, revealAtMs }, total - frame / 30, total, gone).map(row => row.text).join(" ");
+      assert.ok(words.includes(digits), `${digits} is final ${frame} frames before the end of a ${total} s card (${words})`);
+    }
+  }
+
+  // A title as long as a card takes stays readable: lines of about the same length, never one tiny one.
+  const LONG = "ชุดบำรุงผิวหน้าสูตรอ่อนโยนสำหรับคนผิวแพ้ง่ายที่อยากให้หน้าใสขึ้นโดยไปคลินิกน้อย", TAGGED = "หูฟังไร้สายรุ่นใหม่ตัดเสียงรบกวนได้ดีมากแบตเตอรี่อยู่ได้นานทั้งวันใส่สบายหู";
+  for (const title of [LONG, TAGGED, "คอร์สสอนตัดต่อวิดีโอด้วยมือถือสำหรับแม่ค้าออนไลน์เรียนจบใน 7 วันทำได้จริง"]) for (const [id, props] of [
+    ["bento.pricing-verdict", { leftText: "ราคาปกติ 790 บาท", rightText: "วันนี้เหลือ 590 บาท" }], ["bento.pricing-verdict", { leftText: "ทำเอง ใช้เวลา 3 ชั่วโมง", rightText: "ใช้ระบบ เสร็จใน 5 นาที" }],
+    ["bento.glass-metrics", { badgeText: "60%" }], ["bento.glass-metrics", { badgeText: "1,250 บาท" }], ["hyperframe.kinetic-stat", { badgeText: "12 เล่ม" }],
+  ] as [MotionTemplateId, MotionSceneProps][]) for (const gone of [undefined, 1200]) {
+    const count = props.badgeText ? 2 : 3, rows = draw(id, { ...props, title, revealAtMs: Array.from({ length: count }, (_, i) => i * 900) }, 5, 5, gone);
+    const lines = rows.filter(row => row.text.length > 5 && title.includes(row.text)), sizes = lines.map(row => Number(/([\d.]+)px/u.exec(row.at)![1])), lengths = lines.map(row => row.text.length);
+    assert.equal(lines.map(row => row.text).join("").replace(/\s/gu, ""), title.replace(/\s/gu, ""), `${id}: the whole title is there`);
+    assert.ok(lines.length > 1 && Math.min(...sizes) >= 22, `${id}: ${lines.length} lines of ${sizes} px`);
+    assert.ok(Math.min(...lengths) >= Math.max(...lengths) * 0.4, `${id}: ${lines.map(row => row.text).join(" | ")}`);
+  }
+
+  // The tag on the shop's phone turns to the amount to pay when that is said, and never shows a discount.
+  for (const [items, tags] of [
+    [["ราคาปกติ 1,200 บาท", "วันนี้ราคา 890 บาท", "ทักมาได้เลย"], ["1,200 บาท", "890 บาท", "890 บาท"]],
+    [["เสื้อตัวละ 390 บาท", "ใส่โค้ดลดราคา 50 บาท", "จ่ายแค่ 340 บาท"], ["390 บาท", "฿", "340 บาท"]],
+    [["ราคาเพียง 20 ดอลลาร์", "ใส่โค้ดลดอีก 5 ดอลลาร์", "เหลือ 15 ดอลลาร์"], ["20 ดอลลาร์", "$", "15 ดอลลาร์"]],
+  ] as const) tags.forEach((tag, i) => {
+    const rows = draw("bento.feature-matrix", { items: [...items], listStyle: "lines", subtitle: items.join(" "), revealAtMs: [0, 2000, 4000] }, i * 2 + 1.6, 6, undefined, "shop");
+    // The lines are centred on the page; what hangs on the phone is drawn around its own middle.
+    assert.equal(rows.filter(row => row.at.startsWith("0,")).map(row => row.text).join(" "), tag, `the tag at "${items[i]}"`);
+  });
 
   // A line that says the saving is done only stands next to the final total, with a headline or without.
   for (const [items, times, final] of [

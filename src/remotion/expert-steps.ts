@@ -1,5 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionTextBoundaries } from "../lib/motion-text";
+import { currencySign, spokenMoney } from "../lib/spoken-price";
 import { motionClock } from "./motion-reveal";
 import { remindedText } from "./object-art";
 import type { Brushes } from "./study-bento";
@@ -43,11 +44,11 @@ export type StepPicture = typeof PICTURES[number][0];
 
 export function stepPicture(phrase: string): StepPicture | undefined {
   const words = remindedText(phrase);
-  return PICTURES.find(([, named]) => named.test(words))?.[0];
+  return PICTURES.find(([kind, named]) => named.test(words) || kind === "money" && spokenMoney(words).length > 0)?.[0];
 }
 
-/** One line picture inside a circle of radius 60 around the origin. `t` keeps it alive, in seconds. */
-function paintPicture(c: Canvas, b: Brushes, kind: StepPicture, ink: Ink, w: number, t: number) {
+/** One line picture inside a circle of radius 60 around the origin. `t` keeps it alive, in seconds; `sign` goes on the coin. */
+function paintPicture(c: Canvas, b: Brushes, kind: StepPicture, ink: Ink, w: number, t: number, sign: string) {
   const { box, oval, line, stroke, fill, star } = b;
   const body = "#121d3c70", none = "transparent";
   const sheet = (x: number, y: number, width: number, height: number, r = 9) => { box(x, y, width, height, r, body); stroke(ink, w); };
@@ -205,7 +206,8 @@ function paintPicture(c: Canvas, b: Brushes, kind: StepPicture, ink: Ink, w: num
     c.textBaseline = "middle";
     c.font = '800 40px "Kanit", "Noto Sans Thai", sans-serif';
     c.fillStyle = ink;
-    c.fillText("฿", 0, 3);
+    if (sign) c.fillText(sign, 0, 3);
+    else oval(0, 0, 12, 12, ink);
   } else if (kind === "time") {
     ring(0, 0, 42);
     for (let i = 0; i < 4; i++) line(ink, w * .8, 33 * Math.cos(i * turn / 4), 33 * Math.sin(i * turn / 4), 36 * Math.cos(i * turn / 4), 36 * Math.sin(i * turn / 4));
@@ -351,7 +353,7 @@ export function paintExpertSteps(
     c.save();
     c.globalAlpha *= alpha;
     c.scale(1.28 * scale, 1.28 * scale);
-    if (kind || !steps) paintPicture(c, b, kind ?? "voice", ink, 5, t);
+    if (kind || !steps) paintPicture(c, b, kind ?? "voice", ink, 5, t, currencySign(items[i], items));
     else {
       c.textAlign = "center";
       c.textBaseline = "middle";
@@ -406,7 +408,7 @@ export function paintExpertSteps(
       c.translate(456, middle);
       const small = rowH / 190;
       c.scale(small, small);
-      paintPicture(c, b, kind, "#cfe6ff", 6.4, 0);
+      paintPicture(c, b, kind, "#cfe6ff", 6.4, 0, currencySign(text, items));
       c.restore();
     }
     const from = left + r + 18, width = (kind ? 420 : 476) - from;

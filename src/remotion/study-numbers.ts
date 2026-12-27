@@ -1,7 +1,7 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
 import { countDigits, HELD_STEP_MS, readNumberScene, savingDoneLine, savingLinesFrom, savingLineTimes, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
-import { motionTextBoundaries } from "../lib/motion-text";
+import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
 import { inkFor } from "./ClipMotionArt";
 import { paintAction } from "./MotionAction";
 import { headlineHoldMs, versusPlace, versusSubjects, type VersusPlace } from "./number-scene-picture";
@@ -37,6 +37,8 @@ type Stage = {
   free: number;
   /** Latest moment something may still arrive. */
   last: number;
+  /** Latest moment a count may still run: the finished amount stands from here on, also on a very short card. */
+  settle: number;
   top: number;
   low: boolean;
   font: string;
@@ -134,6 +136,46 @@ function tick(c: Ctx, x: number, y: number, s: number, ink: Ink, width: number, 
 
 const weightFor = (text: string, weight: number) => /[\u0E00-\u0E7F]/u.test(text) ? Math.min(weight, 700) : weight;
 
+/** A long text at its smallest is still this large. */
+const READABLE = 22;
+/**
+ * Balanced lines for a text that does not fit at its usual size: more lines if the place has them,
+ * then a little smaller. Cuts stand between words and never inside an amount.
+ */
+function packed(c: Ctx, font: string, copy: string, width: number, min: number, heavy: number, max: number) {
+  const known = new Set(motionTextBoundaries(copy)), amounts = motionQuantities(copy);
+  const words = [...new Intl.Segmenter("th", { granularity: "word" }).segment(copy)].filter(({ segment }) => !/^[ๆ\s.,!?:;)”"']/u.test(segment)).map(({ index }) => index);
+  const cuts = [0, ...new Set([...known, ...words])].filter((cut, i) => !i || cut > 0 && !amounts.some(found => cut > found.index! && cut < found.index! + found[0].length)).sort((a, b) => a - b);
+  cuts.push(copy.length);
+  c.font = `${heavy} 100px ${font}`;
+  const wide = cuts.map((a, i) => cuts.map((b, j) => j > i ? c.measureText(copy.slice(a, b).trim()).width : 0)), whole = wide[0][cuts.length - 1];
+  const split = (n: number) => {
+    // Least squares over every way to cut; a cut inside a phrase costs a little more.
+    const cost = cuts.map((_, j) => j ? wide[0][j] ** 2 : 0), from: number[][] = [];
+    let best = cost;
+    for (let row = 1; row < n; row++) {
+      const last: number[] = [];
+      best = cuts.map((_, j) => {
+        let least = Infinity;
+        for (let i = row; i < j; i++) {
+          const next = best[i] + wide[i][j] ** 2 + (known.has(cuts[i]) ? 0 : 0.12 * (whole / n) ** 2);
+          if (next < least) { least = next; last[j] = i; }
+        }
+        return least;
+      });
+      from.push(last);
+    }
+    if (!Number.isFinite(best[cuts.length - 1])) return;
+    const ends = [cuts.length - 1];
+    for (let row = n - 2; row >= 0; row--) ends.unshift(from[row][ends[0]]);
+    const starts = [0, ...ends.slice(0, -1)];
+    return { rows: ends.map((end, i) => copy.slice(cuts[starts[i]], cuts[end]).trim()), size: Math.floor(100 * width / Math.max(...ends.map((end, i) => wide[starts[i]][end]))) };
+  };
+  const tries = Array.from({ length: max }, (_, i) => split(i + 2)).flatMap((found, i) => found ? [{ rows: found.rows, size: Math.min(found.size, i + 2 > max ? Math.min(min, READABLE) : min) }] : []);
+  const enough = tries.find(({ size }) => size >= min);
+  tries.sort((a, b) => b.size - a.size);
+  return enough ?? tries.find(({ size, rows }) => size >= READABLE && rows.length <= max) ?? tries[0];
+}
 /** One line when a little smaller is enough, else balanced lines cut at phrase or word edges. */
 function layout(c: Ctx, font: string, text: string, width: number, size: number, min: number, weight: number, max: number) {
   const copy = text.replace(/\s+/gu, " ").trim();
@@ -145,6 +187,12 @@ function layout(c: Ctx, font: string, text: string, width: number, size: number,
   const known = motionTextBoundaries(copy);
   // Thai without a known phrase edge still wraps between words rather than turning tiny.
   const words = [...new Intl.Segmenter("th", { granularity: "word" }).segment(copy)].map(word => word.index).slice(1);
+  // Phrase edges that force much smaller type, or leave a stub between two long lines, give way to even lines.
+  const balanced = (rows: string[], s: number) => {
+    const w = rows.map(measure), stub = rows.length > 2 && Math.min(...w) < Math.max(...w) * 0.5;
+    const even = stub || s < size * 0.8 ? packed(c, font, copy, width, Math.max(s, Math.floor(size * 0.8)), heavy, max) : undefined;
+    return even && even.rows.length <= max && even.size >= s * (stub ? 1 : 1.15) ? { ...even, weight: heavy } : { rows, size: s, weight: heavy };
+  };
   for (const cuts of single >= min ? [known] : [known, words]) for (let s = size; s >= min; s -= 1) {
     c.font = `${heavy} ${s}px ${font}`;
     const phrase = cuts.filter(cut => /\s/u.test(copy[cut - 1] ?? "") || /\s/u.test(copy[cut] ?? ""));
@@ -157,16 +205,17 @@ function layout(c: Ctx, font: string, text: string, width: number, size: number,
         const w = rows.map(measure);
         if (rows.every(Boolean) && Math.max(...w) <= width && Math.abs(w[0] - w[1]) < spread) { best = rows; spread = Math.abs(w[0] - w[1]); }
       }
-      if (best) return { rows: best, size: s, weight: heavy };
+      if (best) return balanced(best, s);
       if (max > 2) for (const a of edges) for (const b of edges) if (b > a) {
         const rows = [copy.slice(0, a).trim(), copy.slice(a, b).trim(), copy.slice(b).trim()];
         const w = rows.map(measure);
         if (rows.every(Boolean) && Math.max(...w) <= width && Math.max(...w) - Math.min(...w) < spread) { best = rows; spread = Math.max(...w) - Math.min(...w); }
       }
-      if (best) return { rows: best, size: s, weight: heavy };
+      if (best) return balanced(best, s);
     }
   }
-  return { rows: [copy], size: Math.max(12, single), weight: heavy };
+  const tight = packed(c, font, copy, width, Math.min(size, min), heavy, max);
+  return tight && tight.size > single ? { ...tight, weight: heavy } : { rows: [copy], size: Math.max(12, single), weight: heavy };
 }
 /** Draws centred on `y` and returns the height used. */
 function write(
@@ -624,11 +673,11 @@ function waves(s: Stage, y: number, h: number, q: number) {
   c.restore();
 }
 
-const numberLands = (s: Stage, spoken: number) => Math.max(1, Math.min(spoken + 0.3, s.total - 1.2));
+const numberLands = (s: Stage, spoken: number) => Math.min(s.settle, Math.max(1, Math.min(spoken + 0.3, s.total - 1.2)));
 function numberProgress(s: Stage, spoken: number, start = 0.2) {
   // The counter lands on the exact value while it is being said.
   const end = numberLands(s, spoken);
-  const x = clamp((s.t - start) / (end - start));
+  const x = end > start ? clamp((s.t - start) / (end - start)) : 1;
   return 1 - (1 - x) ** 1.5;
 }
 
@@ -886,15 +935,21 @@ function priceScene(s: Stage, scene: PriceScene) {
   // A cut price is on its way before the new amount is said: the old one is crossed out and an empty place opens below it.
   const wait = to - from, early = scene.lower && wait > 1.6 ? from + Math.max(1, wait * 0.42) : Math.max(from, to);
   const now = (s.t - to) / 0.45, both = (s.t - early) / 0.45, settled = smooth(both);
-  const zoom = 1 - settled, k = (low ? 0.66 : scene.title ? 0.84 : 1.08) * (1 + (low ? 0.1 : 0.28) * zoom);
+  // Two rows of title push the tag down; its string starts below them.
+  const wide = scene.title ? layout(c, s.font, scene.title, 452, 38, 26, 700, 2) : undefined, twoRows = low && wide && wide.rows.length > 1;
+  const titleSize = twoRows ? 30 : 38, titleY = top + (twoRows ? -4 : low ? 6 : 40);
+  const titleEnd = wide ? titleY + wide.rows.length * Math.min(titleSize, wide.size) * 0.66 : 0;
+  const zoom = 1 - settled, k = (twoRows ? 0.5 : low ? 0.66 : scene.title ? 0.84 : 1.08) * (1 + (low ? 0.1 : 0.28) * zoom);
   // The old price waits in the middle and makes room when the new one is said.
   const shift = (low ? 56 : 78) * zoom;
-  const tagTop = top + (low ? -14 : scene.title ? 78 : 14) + shift, cardY = tagTop + 214 * k + 22;
+  const tagTop = top + (twoRows ? 34 : low ? -14 : scene.title ? 78 : 14) + shift, cardY = tagTop + 214 * k + 22;
   backdrop(s, cardY + 130);
-  if (scene.title) enter(s, 0, () => { write(s, scene.title, 270, top + (low ? 6 : 40), 452, 38, { min: 26 }); }, 12);
+  if (scene.title) enter(s, 0, () => { write(s, scene.title, 270, titleY, 452, titleSize, { min: 26 }); }, 12);
   const sway = 0.24 * Math.exp(-s.t * 0.75) * Math.cos(s.t * 3.4) + (now > 0 ? 0.1 * Math.exp(-(s.t - to) * 2.6) * Math.sin((s.t - to) * 7) : 0);
   // Once both prices are read the card has one more beat: the tag turns over, or light runs over the new price.
   const read = Math.max(from, to), next = Math.min(read + 1.05, s.total - HOLD - 0.65), more = next > read + 0.7 ? clamp((s.t - next) / 0.6) : 0;
+  c.save();
+  if (titleEnd) { c.beginPath(); c.rect(0, titleEnd, 540, 960); c.clip(); }
   if (scene.baht) priceTag(s, 270, tagTop, k, sway, smooth((s.t - early - 0.1) / 0.5), scene.lower, scene.saved, scene.saved ? smooth(more) : 0);
   else {
     const r = 74 * k, y = tagTop + 116 * k, d = scene.lower ? 1 : -1;
@@ -906,6 +961,7 @@ function priceScene(s: Stage, scene: PriceScene) {
     trace(c, mark, 12 * k, 270 - 26 * k, y + d * (36 * reach - 26) * k, 270, y + d * 36 * k * reach, 270 + 26 * k, y + d * (36 * reach - 26) * k);
     c.restore();
   }
+  c.restore();
   const oldH = low ? 116 : 138, newH = low ? 172 : 222;
   enter(s, from, () => {
     const grown = 1 + 0.09 * zoom;
@@ -1061,7 +1117,8 @@ function versusScene(s: Stage, scene: VersusScene) {
   const { c, top, low, primary, accent, ink, dark } = s;
   const shift = scene.title ? 1 : 0, from = s.at(shift, 2 + shift), to = s.at(1 + shift, 2 + shift);
   const subjects = versusSubjects(scene), art = subjects.length > 0;
-  const head = low ? 22 : scene.title ? 128 : 66, room = BOTTOM - top - head - 4;
+  const twoRows = low && scene.title && layout(c, s.font, scene.title, 460, 44, 26, 700, 2).rows.length > 1;
+  const head = twoRows ? 54 : low ? 22 : scene.title ? 128 : 66, room = BOTTOM - top - head - 4;
   const open = art ? room : Math.min(room, 452), openY = top + head + (room - open) * 0.42;
   // Under the headline the two pictures share the room below it, and grow when it has gone.
   const y = openY + (Math.max(openY, UNDER_TITLE) - openY) * (1 - s.free), h = open + (BOTTOM - 4 - UNDER_TITLE - open) * (1 - s.free);
@@ -1169,19 +1226,23 @@ function savingScene(s: Stage, scene: SavingScene) {
   const from = s.held && s.timed(scene.count) ? savingLinesFrom(scene, s.said, s.held) : 0;
   let y = top + (low ? 10 : s.held ? 6 : 56);
   // "ครบสิบวัน" names the finished saving, so it comes in with the last coin and stands next to the final total only.
-  const spoken = said[Math.max(0, lines.findIndex(isAmount))] + (s.held ? 0.04 : 0.35);
+  const spoken = Math.min(said[Math.max(0, lines.findIndex(isAmount))] + (s.held ? 0.04 : 0.35), s.settle - 0.6);
   const target = Number(goal.parts.digits.replace(/[^0-9.]/gu, "")), total = scene.coins ?? 15;
   const step = target / total * 10 ** goal.parts.decimals;
   const runs = scene.coins ? Math.abs(step - Math.round(step)) < 1e-6 : target >= 100;
   const done = runs ? savingDoneLine(scene) : -1;
-  const land = Math.max(spoken + (done >= 0 && s.held ? 0.3 : 0.6), done >= 0 ? Math.min(said[done] + 0.4, end + 0.35) : end + 0.35);
-  const paid = done >= 0 ? Math.max(land, end + 0.1) : land;
+  // The sum is final, and its name is written, before the picture rests.
+  const rest = s.settle - 0.3;
+  const land = Math.min(rest, Math.max(spoken + (done >= 0 && s.held ? 0.3 : 0.6), done >= 0 ? Math.min(said[done] + 0.4, end + 0.35) : end + 0.35));
+  const paid = done >= 0 ? Math.min(rest, Math.max(land, end + 0.1)) : land;
   lines.slice(from, -1).forEach((line, i) => {
-    enter(s, done >= 0 && from + i >= done ? Math.max(land, said[from + i]) : said[from + i], () => {
-      const lead = isAmount(line);
-      write(s, line, 270, y, 460, lead ? (low ? 38 : 50) : low ? 31 : 40, { min: 25, max: 1, weight: lead ? 700 : 600, ink: lead ? mix(hue, "#FFFFFF", dark ? 0.12 : 0) : ink });
-    }, 14);
-    y += rowH;
+    const lead = isAmount(line), size = lead ? (low ? 38 : 50) : low ? 31 : 40, weight = lead ? 700 : 600;
+    // A long line takes a second row before it turns too small to read.
+    const max = layout(c, s.font, line, 460, size, 25, weight, 1).size < 24 ? 2 : 1, tall = max > 1 ? rowH * 0.42 : 0;
+    y += tall / 2;
+    enter(s, done >= 0 && from + i >= done ? Math.max(land, said[from + i]) : said[from + i], () =>
+      write(s, line, 270, y, 460, max > 1 ? Math.min(size, 30) : size, { min: 24, max, lead: 1.2, weight, ink: lead ? mix(hue, "#FFFFFF", dark ? 0.12 : 0) : ink }), 14);
+    y += rowH + tall / 2;
   });
   // The total climbs coin by coin and reaches the script's amount as it is said.
   const boxY = y - rowH * 0.5 + (low ? 8 : s.held ? 12 : 18), boxH = low ? 150 : s.held ? 168 : 178;
@@ -1246,7 +1307,7 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
   // Under a headline whose end is known the card is all picture first. It takes the room of the
   // headline, and brings in its words, from the first frame without it.
   const held = shifted ? headlineHoldMs(scene, config.titleUntilMs, total * 1000) / 1000 : 0;
-  const t = Math.min(clamp(p) * total, Math.max(total * 0.8, total - HOLD)), low = shifted && !held;
+  const stop = Math.max(total * 0.8, total - HOLD), t = Math.min(clamp(p) * total, stop), low = shifted && !held;
   const said = (i: number, count: number) => Math.min(latest, times.length === count ? times[i] / 1000
     : scene.kind === "value" ? 0 : count < 2 ? 0 : i * Math.min(latest, total * (scene.kind === "saving" ? 0.55 : 0.42)) / (count - 1));
   c.save();
@@ -1257,7 +1318,7 @@ export function paintStudyNumbers(c: Ctx, config: MotionTemplateConfig, p: numbe
     at: (i, count) => held ? Math.max(said(i, count), held + i * HELD_STEP_MS / 1000) : said(i, count),
     // The jar of a savings card gets smaller, so it can make room for the sum while the headline fades.
     free: held ? smooth((t - held + (scene.kind === "saving" ? 0.2 : 0)) / 0.5) : 1,
-    last: Math.max(latest, held),
+    last: Math.max(latest, held), settle: Math.min(stop, total - 0.25),
     top: low ? 276 : 92, low,
     font: `'${brand.fontFamily}', 'Kanit', 'Noto Sans Thai', sans-serif`,
     bg: brand.backgroundColor, primary: brand.primaryColor, accent: brand.accentColor,

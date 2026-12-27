@@ -1,5 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
+import { currencySign, spokenMoney } from "../lib/spoken-price";
 import { cardCutBoundaries } from "../lib/tts-timing";
 import { motionClock } from "./motion-reveal";
 
@@ -51,7 +52,7 @@ const NOTICE_KINDS: [NoticeKind, RegExp][] = [
 
 /** The picture of a notice follows what the notice says, never its position. */
 export function chatNoticeKind(text: string): NoticeKind {
-  return NOTICE_KINDS.find(([, words]) => words.test(text))?.[0] ?? "bell";
+  return NOTICE_KINDS.find(([kind, words]) => words.test(text) || kind === "money" && spokenMoney(text).length > 0)?.[0] ?? "bell";
 }
 
 const STAR_WORDS: Record<string, number> = { หนึ่ง: 1, สอง: 2, สาม: 3, สี่: 4, ห้า: 5 };
@@ -68,15 +69,14 @@ export function chatStars(text: string): number {
 
 /** A trailing amount is the news of its notice, so it can be set large under its label. */
 function noticeValue(text: string): [string, string] {
-  const last = [...motionQuantities(text)].at(-1);
-  const cut = last && last.index! + last[0].length === text.length ? last.index! : 0;
+  const last = [...motionQuantities(text)].at(-1), money = spokenMoney(text).at(-1);
+  const cut = last && last.index! + last[0].length === text.length ? last.index! : money && money.index + money.text.length === text.length ? money.index : 0;
   const label = text.slice(0, cut).trim();
   const value = text.slice(cut).trim();
-  return label && value.length <= 13 && /^[+−-]?[฿$]?[0-9๐-๙]/u.test(value) ? [label, value] : [text, ""];
+  return label && value.length <= 13 && /^[+−-]?[฿$€£¥]?[0-9๐-๙]/u.test(value) ? [label, value] : [text, ""];
 }
 
 const TOKENS = new Set<NoticeKind>(["money", "parcel", "rating", "heart"]);
-const CURRENCIES: [string, RegExp][] = [["$", /\$|ดอลลาร์|\busd\b/iu], ["€", /€|ยูโร/u], ["¥", /¥|เยน|หยวน/u]];
 /** A question, a problem or something still missing is no moment for a cheerful sticker. */
 const DOUBTFUL = /ไม่|ยัง|หาย|พัง|เสีย|แตก|ผิด|ช้า|ร้องเรียน|คืน(?:เงิน|ของ)|[?？]|ไหม|มั้ย|หรือเปล่า|รึ|เมื่อไ|ทำไม|กี่|เท่าไ/u;
 
@@ -160,7 +160,7 @@ function chatCopy(config: MotionTemplateConfig) {
 function wrap(ctx: Context, text: string, maxWidth: number) {
   const width = (s: string) => ctx.measureText(s).width;
   if (!text || width(text) <= maxWidth) return text ? [text] : [];
-  const quantities = [...motionQuantities(text),
+  const quantities = [...motionQuantities(text), ...spokenMoney(text).map(({ text: amount, index }) => ({ 0: amount, index })),
     ...text.matchAll(/[+−-]?[฿$]?[0-9๐-๙]+(?:[.,][0-9๐-๙]+)*(?:\s*(?:ชุด|รายการ|กล่อง|ครั้ง|บาท|ชิ้น|%))?/gu)];
   const loans = [...text.matchAll(/แช[ตท]|แพ[็]?[กค]|คอมเม[น้]*[ทต]?์?|เม้นท?์?|อินบ็อกซ์/gu)];
   const safe = (cut: number) => !loans.some(q => cut > q.index! && cut < q.index! + q[0].length) && !quantities.some(q => cut > q.index! && cut < q.index! + q[0].length)
@@ -418,17 +418,24 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
   }
 
   /** The thing itself, about 44 units wide. Kinds without a thing of their own draw nothing. */
-  function token(kind: NoticeKind, text = "") {
+  function token(kind: NoticeKind, text = "", others: readonly string[] = []) {
     if (kind === "money") {
       // A two-metal coin like the ten baht piece: an all-gold one reads as Bitcoin.
-      const sign = CURRENCIES.find(([, words]) => words.test(text))?.[0];
+      const sign = currencySign(text, others);
       dot(0, 0, 21, gradient(-10, -20, 10, 20, "#ffffff", "#dfe6ec", "#98a5b2"), "#ffffff", 1.2);
       dot(0, 0, 15, gradient(-8, -14, 8, 14, "#fff3b8", "#ffd75a", "#eba91f"), "#8d97a2", 1.2);
+      if (!sign) {
+        // Money without a sign of its own: a plain coin with a raised rim.
+        dot(0, 0, 9.4, null, "#b67c12", 1.8);
+        dot(0, 0, 3.4, "#b67c12");
+        return;
+      }
+      const baht = sign === "฿";
       font(21, 600);
       ctx.textAlign = "center";
       ctx.fillStyle = "#7a4a05";
-      ctx.fillText(sign ?? "B", sign ? 0 : .6, 7.3);
-      if (!sign) path("M0 -11.5 V11.5", null, "#7a4a05", 2.2);
+      ctx.fillText(baht ? "B" : sign, baht ? .6 : 0, 7.3);
+      if (baht) path("M0 -11.5 V11.5", null, "#7a4a05", 2.2);
     } else if (kind === "parcel") {
       path("M0 -21 L22 -11 L0 0 L-22 -11Z", "#fff0d6");
       path("M-22 -11 L0 0 V24 L-22 13Z", "#f7cf97");
@@ -489,7 +496,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
   }
 
   /** One tile per meaning, drawn large enough to read at phone size. */
-  function noticeIcon(kind: NoticeKind, text: string) {
+  function noticeIcon(kind: NoticeKind, text: string, others: readonly string[]) {
     const tile: Record<NoticeKind, string> = {
       money: primary, parcel: "#d98a3d", rating: "#f5a611", order: accent, person: accent,
       heart: "#f0476b", calendar: mix(blue, "#ba53fb", .66), chat: accent, bell: mix(blue, "#ba53fb", .5),
@@ -502,7 +509,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.scale(1.28, 1.28);
     if (kind === "money") {
       dot(3, 4, 21, mix(color, ink, .55));
-      token(kind, text);
+      token(kind, text, others);
     } else if (kind === "parcel") {
       token(kind);
     } else if (kind === "rating") {
@@ -767,7 +774,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
         at(270 + (slot - 3) * 78 / k, (-70 + (996 + (j * 5 % 4) * 3) * fall * fall - hop + (150 + j * 12) * away * away) / k,
           1.42 / k, (j * 5 % 7 - 3) * .05 + 3 * (1 - fall) * (j % 2 ? 1 : -1));
         shadow(9, 5);
-        token(opener.kind, opener.text);
+        token(opener.kind, opener.text, cards.map(card => card.text));
         shadow();
         ctx.restore();
       }
@@ -799,7 +806,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
       const bare = card === final && card !== opener && Boolean(opened?.bare);
       const shown = bare ? tile * (1 - open) : tile;
       ctx.scale(shown, shown);
-      if (shown > .02) noticeIcon(card.kind, card.text);
+      if (shown > .02) noticeIcon(card.kind, card.text, cards.map(other => other.text));
       ctx.restore();
       const x = -w / 2 + 138;
       ctx.textAlign = "left";

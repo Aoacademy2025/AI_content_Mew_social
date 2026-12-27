@@ -1,4 +1,5 @@
 import { motionQuantities } from "./motion-text";
+import { moneyUse } from "./spoken-price";
 import { motionTemplateEntry, type MotionSceneProps, type MotionTemplateId } from "./motion-broll-catalog";
 
 /** A quantity taken apart without changing it: "สูงสุด 1,290 บาท" = head, digits, unit. */
@@ -119,6 +120,25 @@ function savedBaht(title: string, before: PriceSide, after: PriceSide): string |
   return off.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+/** What may stand next to a new amount without naming another thing. */
+const FILLER = /^(?:ใช้|เวลา|ทำ|เสร็จ|ได้|มี|ใน|ภายใน|จะ|ทั้งหมด|ทันที|เร็ว|ขึ้น|ลง|กลาย|เรา|ร้าน|จ่าย|จริง|ซื้อ|รับ|ไป|เลย|สุทธิ|หลัง|ช่วง|รอบ|ไลฟ์|นี้|เดียว|ทุก|คน|เงิน|ยัง|ถึง|กับ|ให้|คุณ|แต่|และ|โปร|ต่ำ|กว่า|ประมาณ|เกือบ|ราว|ๆ)$/u;
+const RENEWED = /(?:รุ่น|แบบ|สูตร|ร้าน|สาขา|เจ้า|ที่|งาน|บ้าน|ตัว|อัน|ชุด|กล่อง|เครื่อง|แพ็กเกจ|เมนู|คน)(?:ใหม่|เดิม|เก่า|อื่น)|คู่แข่ง|(?:ท้อง|ราคา)ตลาด|ทั่วไป/u;
+const wordsOf = new Intl.Segmenter("th", { granularity: "word" });
+/**
+ * Whether the second amount takes the place of the first. A discount, a fee or a rate is
+ * no new price, and what costs 80 baht has to be the thing that cost 120.
+ */
+function replaces(title: string, before: PriceSide, after: PriceSide, lower: boolean): boolean {
+  if (moneyUse(after.label, after.note) === "off" || /ลด/u.test(before.label.replace(/ก่อนลด/gu, "")) || !lower && /เหลือ|ลด|เพียง|แค่/u.test(after.label)) return false;
+  if ([before, after].some(({ label, note }) => RENEWED.test(`${label} ${note}`)) || /เฉพาะ|สำหรับ|เมื่อ|(?<!ตัด)ต่อ(?!เนื่อง)|ละ(?:\s|$)/u.test(after.note)) return false;
+  if (/บาท$/u.test(after.parts.unit)) {
+    const plain = (label: string) => label.replace(/เกือบ|ประมาณ|(?<!เรื่อง)ราว/gu, "");
+    if (!["old", "price"].includes(moneyUse(plain(before.label))) || !["final", "price"].includes(moneyUse(plain(after.label), after.note)) || /ผ่อน|งวด|ดาวน์|มัดจำ|จอง/u.test(after.label)) return false;
+  }
+  const known = squash(`${title} ${before.label}`);
+  return [...wordsOf.segment(after.label.replace(SAME_PRICE, " "))].every(({ segment, isWordLike }) => !isWordLike || FILLER.test(segment) || known.includes(segment));
+}
+
 const opening = (text: string) => text.trim().replace(/^(?:ส่วน|แต่|และ|กับ|หรือ|(?:ใน)?ขณะที่|เทียบกับ|vs\.?(?=\s))\s*(?=\S{3})/iu, "");
 /** "iPhone 16" and "MacBook Air M4" are one name. "Netflix 4 จอ" is a name and an amount. */
 function latinName(words: readonly string[]): number {
@@ -152,7 +172,7 @@ function twoSided(props: MotionSceneProps): PriceScene | VersusScene | undefined
     const lower = size(after) < size(before);
     const was = /เดิม|จาก|ปกติ|เคย|ก่อน|เต็ม/u.test(before.label);
     const now = /เหลือ|ลด|ตอนนี้|พิเศษ|เพียง|แค่|ใหม่|เป็น|วันนี้/u.test(after.label);
-    if (was && now && size(before) !== size(after)) {
+    if (was && now && size(before) !== size(after) && replaces(title, before, after, lower)) {
       const saved = savedBaht(title, before, after);
       return { kind: "price", title, before, after, lower, baht: /บาท$/u.test(before.parts.unit), ...(saved ? { saved } : {}) };
     }
@@ -162,6 +182,8 @@ function twoSided(props: MotionSceneProps): PriceScene | VersusScene | undefined
   return { kind: "versus", title, left, right };
 }
 
+const RESULT = /มี|ได้|เป็น|ครบ|รวม|เก็บ|ออม|สะสม|เงินก้อน|ถึง|เป้า|เท่ากับ|ยอด|เหลือ|(?:วัน|สัปดาห์|เดือน|ปี)ละ/u;
+const SPENT = /ซื้อ|จ่าย|(?<!เงิน|ไว้)ใช้|กิน|(?<!มูล)ค่า|ถอน|ดอกเบี้ย|อยาก|ราคา|ลด|เสีย|โอน|(?<!ทำ)ให้|บริจาค|ยืม|หาย|ขาด|อีก/u;
 function saving(props: MotionSceneProps): SavingScene | undefined {
   let lines: string[] = [], starts: number[] | undefined;
   for (const line of [props.title, ...(props.items ?? []), props.leftText, props.rightText])
@@ -185,6 +207,8 @@ function saving(props: MotionSceneProps): SavingScene | undefined {
     .map(found => numberParts(found[0])).filter(parts => parts && /บาท$/u.test(parts.unit));
   if (!amounts.length) return;
   const times = goal.parts.amount / amounts[0]!.amount;
+  // What the money is spent on, or a smaller amount, is not what the saving adds up to.
+  if (!(times > 1) || SPENT.test(goal.label) || goal.label && !RESULT.test(goal.label)) return;
   starts ??= lines.map((_, i) => i);
   return { kind: "saving", lines, starts, count: props.badgeText && props.title && props.items?.length ? props.items.length + 2 : lines.length, goal, ...(Number.isInteger(times) && times >= 2 && times <= 21 ? { coins: times } : {}) };
 }

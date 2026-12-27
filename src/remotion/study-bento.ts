@@ -1,5 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionTextBoundaries } from "../lib/motion-text";
+import { priceTags } from "../lib/spoken-price";
 import { paintExpertSteps } from "./expert-steps";
 import { motionClock } from "./motion-reveal";
 import { paintShopScreen, shopScreen, type ShopScreen } from "./study-shop-screens";
@@ -577,6 +578,7 @@ function shopTurns(c: Canvas, b: Brushes, t: number, at: number[], total: number
     else scenes.push({ from: i, to: i + 1 });
   });
   const start = (i: number) => i ? at[i] : 0;
+  const tags = priceTags(items);
   const drawScene = ({ from, to }: { from: number; to: number }) => {
     const p = clamp((t - start(from)) / ((to < items.length ? at[to] : total) - start(from)));
     if (shows[from] === "scene") return shopScene(c, b, p, orange, ink, items.slice(from, to).join(" "));
@@ -587,13 +589,22 @@ function shopTurns(c: Canvas, b: Brushes, t: number, at: number[], total: number
     b.glow(225, 510, 430, 370, "#fffdf3");
     b.glow(540 - x, 818, 207, 28, "#67321177");
     b.glow(x, 848, 164, 26, "#633a2270");
+    // The picture stays up over several lines; its tag follows the one being heard.
+    const tagAt = (up: number) => {
+      let line = up, changed = up;
+      while (line + 1 < to && shows[line + 1] === shows[up] && t >= at[line + 1]) {
+        line += 1;
+        if (tags[line].amount !== tags[line - 1].amount || tags[line].sign !== tags[line - 1].sign) changed = line;
+      }
+      return { ...tags[line], ...(changed > up ? { before: tags[changed - 1], since: t - at[changed] } : {}) };
+    };
     const screen = (i: number) => {
       const show = shows[i] as ShopScreen;
       const next = shows.findIndex((other, j) => j > i && other !== show);
       const local = t - start(i), length = (next > 0 ? at[next] : total) - start(i);
       if (show === "grid") productGrid(c, b, clamp(local / length), orange);
       else if (show === "checkout") checkout(c, b, clamp(local / length), orange);
-      else paintShopScreen(c, b, show, local, orange, items[i], (kind, px, py, scale, tilt = 0) => {
+      else paintShopScreen(c, b, show, local, orange, tagAt(i), (kind, px, py, scale, tilt = 0) => {
         c.save();
         c.translate(px, py);
         c.rotate(tilt);

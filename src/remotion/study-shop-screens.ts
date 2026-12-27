@@ -1,4 +1,4 @@
-import { motionQuantities } from "../lib/thai-quantities";
+import { spokenMoney, type PriceTag } from "../lib/spoken-price";
 import { remindedText } from "./object-art";
 import type { Brushes } from "./study-bento";
 
@@ -15,7 +15,7 @@ const SCREENS: readonly (readonly [ShopScreen, RegExp])[] = [
 ];
 export function shopScreen(phrase: string): ShopScreen | undefined {
   const words = remindedText(phrase);
-  return SCREENS.find(([, named]) => named.test(words))?.[0];
+  return SCREENS.find(([screen, named]) => named.test(words) || screen === "price" && spokenMoney(words).length > 0)?.[0];
 }
 
 type Canvas = CanvasRenderingContext2D;
@@ -28,9 +28,12 @@ const pop = (t: number, start: number, span = .4) => {
   return k <= 0 ? 0 : 1 + 2.4 * (k - 1) ** 3 + 1.4 * (k - 1) ** 2;
 };
 
+/** The tag of the line being heard. After a change: what stood there before and the seconds since. */
+export type ShownTag = PriceTag & { before?: PriceTag; since?: number };
+
 /** Paints one screen of the shop's phone, 188 × 372 around its middle. `t`: seconds since it came up. */
 export function paintShopScreen(
-  c: Canvas, b: Brushes, kind: Exclude<ShopScreen, "grid" | "checkout">, t: number, orange: string, phrase: string, product: Draw,
+  c: Canvas, b: Brushes, kind: Exclude<ShopScreen, "grid" | "checkout">, t: number, orange: string, tag: ShownTag, product: Draw,
 ): void {
   const { box, oval, line, linear, stroke, fill, glow, star } = b;
   const tick = (x: number, y: number, r: number, color: string, k: number) => {
@@ -86,13 +89,15 @@ export function paintShopScreen(
     glow(0, -42, 54, 8, "#93502383");
     product("bag", 0, -84, .86);
     const drop = pop(t, .08, .5), swing = .16 * Math.exp(-2.1 * t) * Math.cos(6.4 * t);
-    const amount = motionQuantities(phrase).find((found) => /บาท|฿/u.test(found[0]))?.[0].trim() ?? "฿";
+    // A new amount is on the other side of the tag: it turns over as the amount is said.
+    const turned = tag.before ? clamp((tag.since ?? 1) / .34) : 1, { amount, sign } = turned < .5 ? tag.before! : tag;
+    const flip = Math.max(.04, Math.abs(Math.cos(Math.PI * turned))), bump = 1 + .1 * Math.sin(Math.PI * clamp(((tag.since ?? 1) - .12) / .4)) * (tag.before ? 1 : 0);
     c.save();
     c.translate(0, -58);
     c.rotate(swing);
     line("#8c4a1c", 3, 0, 0, 0, 40);
     c.translate(0, 34);
-    c.scale(.6 + .4 * drop, .6 + .4 * drop);
+    c.scale((.6 + .4 * drop) * bump * flip, (.6 + .4 * drop) * bump);
     // A swing tag: cut corners, a metal eyelet and the amount only when it is said.
     for (const [dy, ink] of [[6, "#a83b06"], [0, linear(-70, 0, 70, 118, "#ffa84a", orange, "#e4560a")]] as const) {
       c.beginPath();
@@ -114,11 +119,23 @@ export function paintShopScreen(
     c.textAlign = "center";
     c.textBaseline = "middle";
     c.fillStyle = "#fffdf4";
-    let size = amount === "฿" ? 78 : 46;
-    c.font = `800 ${size}px "Kanit", "Noto Sans Thai", sans-serif`;
-    size *= Math.min(1, 136 / c.measureText(amount).width);
-    c.font = `800 ${size}px "Kanit", "Noto Sans Thai", sans-serif`;
-    c.fillText(amount, 0, 75);
+    const print = (text: string, y: number, most: number) => {
+      c.font = `800 ${most}px "Kanit", "Noto Sans Thai", sans-serif`;
+      const size = most * Math.min(1, 136 / c.measureText(text).width);
+      c.font = `800 ${size}px "Kanit", "Noto Sans Thai", sans-serif`;
+      c.fillText(text, 0, y);
+    };
+    c.font = '800 46px "Kanit", "Noto Sans Thai", sans-serif';
+    const words = amount.split(" "), cut = Math.max(1, words.findIndex((word) => /[0-9๐-๙]/u.test(word)));
+    if (!amount) {
+      // Money without a sign of its own gets the shop's star.
+      if (sign) print(sign, 75, 78);
+      else star(0, 76, 30, "#fffdf4");
+    } else if (words.length > 1 && c.measureText(amount).width > 250) {
+      const led = /[0-9๐-๙]/u.test(words[0]);
+      print(words.slice(0, cut).join(" "), 58, led ? 40 : 26);
+      print(words.slice(cut).join(" "), 94, led ? 26 : 38);
+    } else print(amount, 75, 46);
     c.restore();
     star(70, -20, 11 * drop, "#ffcf6e");
   } else if (kind === "qr") {
@@ -143,7 +160,8 @@ export function paintShopScreen(
     c.textBaseline = "middle";
     c.fillStyle = "#ffffff";
     c.font = '800 21px "Kanit", "Noto Sans Thai", sans-serif';
-    c.fillText("฿", 0, -61);
+    if (tag.sign) c.fillText(tag.sign, 0, -61);
+    else star(0, -62, 11, "#ffffff");
     // The camera's frame closes in and its light runs over the code.
     const near = 1 + .16 * (1 - ease(t, .05, .4));
     c.save();

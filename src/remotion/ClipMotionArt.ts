@@ -599,7 +599,7 @@ export function paintClipMotionArt(
       ctx.scale(rise(.02), rise(.02));
       dot(0, 0, 132, accent + "66");
       ctx.translate(0, 62 + 5 * sway); ctx.scale(1.34, 1.34);
-      paintDoodleProp(ctx, thing, p * (durationMs ? durationMs / 1000 : 4), brand);
+      paintDoodleProp(ctx, thing, p * (durationMs ? durationMs / 1000 : 4), brand, full);
       ctx.restore();
       ctx.translate(112, 376);
       ctx.scale(.92, .92);

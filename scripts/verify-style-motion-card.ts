@@ -47,6 +47,7 @@ import { scriptHeadline } from "../src/lib/headline-hook";
 import { motionVisibleCopy, overlayMotionCards } from "../src/lib/motion-visible-copy";
 import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { planStudyCards } from "../src/lib/study-cards";
+import { currencySign, priceTags } from "../src/lib/spoken-price";
 import { stepPicture } from "../src/remotion/expert-steps";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { shopScreen } from "../src/remotion/study-shop-screens";
@@ -823,9 +824,31 @@ console.log("\n10. A look that draws its own cards cuts them where the speaker s
   const SHOWS: readonly (readonly [string, string | undefined])[] = [
     ["สแกนจ่าย", "qr"], ["จ่ายผ่าน PromptPay ได้เลย", "qr"], ["ลูกค้าโอนเงินเข้าบัญชี", "qr"], ["แล้วส่งสลิป", "slip"], ["ใส่ราคาขาย", "price"],
     ["ตั้งราคา 199 บาท", "price"], ["เลือกรูปสินค้า", "photo"], ["กดสั่งซื้อในตะกร้า", "checkout"], ["เพิ่มสินค้าเข้าร้าน", "grid"],
+    ["เพียง 20 ดอลลาร์", "price"], ["แค่ £15 เท่านั้น", "price"], ["เค้ก 2 ปอนด์ อบสด", undefined],
     ["ขนมปังอบใหม่ทุกเช้า", undefined], ["ส่งถึงบ้านใน 2 วัน", undefined], ["ผ้าใส่สบายไม่ร้อน", undefined],
   ];
   for (const [line, screen] of SHOWS) check(`the phone for "${line}" shows ${screen ?? "no payment, slip or price"}`, shopScreen(line) === screen, String(shopScreen(line)));
+
+  // What the tag says while each line is heard: an amount somebody pays for the thing, else only the sign.
+  const TAGS: readonly (readonly [string, string])[] = [
+    ["ราคาปกติ 1,200 บาท|วันนี้ราคา 890 บาท|ทักมาได้เลย", "1,200 บาท|890 บาท|890 บาท"], ["เสื้อตัวละ 390 บาท|ใส่โค้ดลดราคา 50 บาท|จ่ายแค่ 340 บาท", "390 บาท|฿|340 บาท"],
+    ["จากราคา 590 บาท ลดเหลือ 290 บาท", "290 บาท"], ["ลดจาก 890 บาท เป็น 490 บาท", "490 บาท"], ["ราคาหลังลด 720 บาท", "720 บาท"], ["ราคา 290 บาท ค่าส่ง 40 บาท", "290 บาท"],
+    ["กระเป๋าใบนี้ 1,590 บาท|สั่งครบ 2,000 บาท ส่งฟรี", "1,590 บาท|1,590 บาท"], ["สั่งครบ 500 บาท|รับส่วนลด 50 บาท", "฿|฿"], ["ค่าส่ง 40 บาท ทั่วประเทศ", "฿"], ["เก็บคูปอง 100 บาท|ใช้ได้ถึงสิ้นเดือน", "฿|฿"],
+    ["ครีมหลอดละ 250 บาท|ค่าส่ง 30 บาท", "250 บาท|250 บาท"], ["เดิม 990 บาท|เหลือเพียง 690 บาท|ลดไปเลย 300 บาท", "990 บาท|690 บาท|690 บาท"], ["หูฟังรุ่นนี้ราคา 1,290 บาท|วันนี้ลดทันที 200 บาท", "1,290 บาท|฿"],
+    ["มัดจำ 500 บาท|รับของค่อยจ่ายส่วนที่เหลือ", "฿|฿"], ["ผ่อนเดือนละ 990 บาท|ราคาเต็ม 9,900 บาท", "฿|9,900 บาท"], ["งบไม่ถึง 300 บาท|ก็ซื้อได้", "฿|฿"], ["ร้านอื่นขาย 590 บาท|ร้านเราขาย 390 บาท", "฿|390 บาท"],
+    ["เสื้อราคา 290 บาท กางเกงราคา 390 บาท", "฿"], ["ราคา 590 บาท ใช้โค้ดลดอีก 100 บาท", "฿"], ["ไม่ต้องจ่าย 1,500 บาท|วันนี้จ่ายเพียง 990 บาท", "฿|990 บาท"], ["เค้ก 2 ปอนด์ ราคา 650 บาท", "650 บาท"],
+    ["ถูกกว่าเดิม 100 บาท", "฿"], ["ประหยัดไป 150 บาท|จ่ายจริง 350 บาท", "฿|350 บาท"], ["จ่ายมัดจำ 300 บาท|ที่เหลือ 700 บาทจ่ายวันรับของ", "฿|฿"], ["ซื้อ 1 แถม 1 เพียง 259 บาท", "259 บาท"], ["ลดแค่ 140 บาท", "฿"],
+    ["แถมถุงผ้ามูลค่า 250 บาท", "฿"], ["เก็บปลายทาง 390 บาท", "฿"], ["ตัวละห้าร้อยบาท", "ห้าร้อยบาท"], ["ราคาไม่เกิน 500 บาท", "฿"], ["ราคาเพียง 45 ยูโร", "45 ยูโร"], ["ลดราคา 5 ดอลลาร์", "$"], ["ส่วนลด 1,000 วอน", ""],
+  ];
+  for (const [lines, want] of TAGS) {
+    const got = priceTags(lines.split("|")).map(({ amount, sign }) => amount || sign).join("|");
+    check(`the tag for "${lines}" says ${want || "nothing"}`, got === want, got);
+  }
+  // The sign follows the words; a currency without a sign of its own gets none.
+  for (const [text, sign, ...others] of [
+    ["ยอดเข้า 100 ปอนด์", "£"], ["ได้รับ £80", "£"], ["เงินเข้า 1,000 วอน", ""], ["เงินเข้า 30 EUR", "€"], ["โอนแล้ว 250 USD", "$"], ["ยอดขาย 1,200 เยน", "¥"], ["ค่าของ 500 รูปี", ""], ["ยอดเข้า 850 บาท", "฿"],
+    ["เงินเข้าแล้ว", "฿"], ["เงินเข้าแล้ว", "€", "ยอดขาย 40 ยูโร"], ["แลก 100 ดอลลาร์ เป็น 3,500 บาท", ""],
+  ]) check(`the coin for "${text}" carries ${sign || "no sign"}`, currencySign(text, others) === sign, currencySign(text, others));
 
   const card = (study: "shop" | "expert", items: string[], suppressTopHeader = false) => normalizeMotionTemplateConfig({
     templateId: "bento.feature-matrix", themeId: "bento-grid-tech", suppressTopHeader,

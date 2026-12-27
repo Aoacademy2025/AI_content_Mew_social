@@ -1,4 +1,5 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
 import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
@@ -128,8 +129,8 @@ function grain(ctx: CanvasRenderingContext2D) {
 }
 
 /** One object of this style on its own, standing on the origin, about 180 wide. */
-export function paintDoodleProp(ctx: CanvasRenderingContext2D, kind: DoodleProp, seconds: number, brand: NonNullable<MotionTemplateConfig["brandCi"]>): void {
-  paintStudyDoodle(ctx, { templateId: "doodle.hook-character", themeId: "doodle-explainer", brandCi: brand } as MotionTemplateConfig, 0, false, undefined, { kind, seconds });
+export function paintDoodleProp(ctx: CanvasRenderingContext2D, kind: DoodleProp, seconds: number, brand: NonNullable<MotionTemplateConfig["brandCi"]>, words = ""): void {
+  paintStudyDoodle(ctx, { templateId: "doodle.hook-character", themeId: "doodle-explainer", brandCi: brand, props: { title: words } } as MotionTemplateConfig, 0, false, undefined, { kind, seconds });
 }
 
 /** The caller owns the 540 × 960 transform. All beats use a five-second design timeline. */
@@ -745,7 +746,9 @@ export function paintStudyDoodle(
       group(63, -14 + 5 * beat, Math.max(0.2, abs(cos(t * 2.6))), 0, () => {
         disc(3, 3, 29, ink);
         disc(0, 0, 28, yellow, ink, 5);
-        txt("฿", 0, 1, 34, 40, "#8a5a00", 900);
+        const sign = currencySign([title, subtitle, badge, props.leftText, props.rightText, ...items].filter(Boolean).join(" "));
+        if (sign) txt(sign, 0, 1, 34, 40, "#8a5a00", 900);
+        else star(0, 0, 13, "#8a5a00");
       }, 1);
     } else if (kind === "parcel") {
       d("M-66 -66H66V16H-66Z", "#e8a65c", ink, 6);
