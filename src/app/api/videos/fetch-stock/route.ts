@@ -1843,7 +1843,11 @@ async function handleFetchStock(req: Request) {
         })
       : planSemanticAutoMixSources(activeIdx.length, weights, activeSceneTexts);
     activeIdx.forEach((ki, j) => {
-      const src = plan[j] ?? "video";
+      const planned = plan[j] ?? "video";
+      // A card covers this window, so no paid picture is made for it.
+      const src = planned === "ai" && windowOverrides?.[String(ki)]
+        ? weights.video > 0 ? "video" : weights.photo > 0 ? "photo" : planned
+        : planned;
       if (src === "ai") autoMixAiSlots.add(ki);
       else if (src === "photo") autoMixPhotoSlots.add(ki);
       else if (src === "motion") autoMixMotionSlots.add(ki);

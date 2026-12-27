@@ -90,11 +90,19 @@ export function spokenValues(text: string): Value[] {
   return out;
 }
 
+const AMOUNT_END = "(?:บาท|฿|%|เปอร์เซ็นต์)";
+const PERIOD_START = "(?:[0-9๐-๙][0-9๐-๙,.]*|(?:ครึ่ง|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่|เอ็ด|ร้อย)+)\\s*(?:นาที|ชั่วโมง|วัน|สัปดาห์|อาทิตย์|เดือน|ปี)(?=[ก-ฮเ-ไ])";
+/** "วันละ 20 บาท | สิบวันได้ 200 บาท": after an amount, a stretch of time with its own verb is news. */
+const NEXT_PERIOD = new RegExp(`(?<=${AMOUNT_END})\\s+(?=${PERIOD_START})`, "u");
+const ENDS_IN_AMOUNT = new RegExp(`${AMOUNT_END}$`, "u");
+const STARTS_PERIOD = new RegExp(`^${PERIOD_START}`, "u");
+
 /** The speaker's own phrases. A space inside an English name, before a counter, after
  * "ถ้า…" or before a closing particle does not start a new line on a card. */
 export function spokenPhrases(text: string): string[] {
   const rows = scriptStepRows(text, scriptBodyGroups(text))
-    .flatMap(row => row.split(/(?<=[0-9๐-๙])\s+(?=(?:วัน|เดือน|ปี)(?:นี้|นั้น|ก่อน))/u));
+    .flatMap(row => row.split(/(?<=[0-9๐-๙])\s+(?=(?:วัน|เดือน|ปี)(?:นี้|นั้น|ก่อน))/u))
+    .flatMap(row => row.split(NEXT_PERIOD));
   const out: string[] = [];
   for (const row of rows) {
     const prev = out[out.length - 1];
@@ -107,6 +115,7 @@ export function spokenPhrases(text: string): string[] {
 function continues(prev: string, row: string): boolean {
   if (/[.!?…。]$/u.test(prev) || /[,;]$/u.test(prev)) return false;
   if (/^[0-9๐-๙]+[.)](?![0-9๐-๙])/u.test(row)) return false;
+  if (ENDS_IN_AMOUNT.test(prev) && STARTS_PERIOD.test(row)) return false;
   if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
   if (/^(?:แต่|ส่วน|เพราะ|ถ้า|หาก|คือ|เช่น|แล้วก็|ก็|พอ|โดย)$/u.test(prev)) return true;
   if (/(?:คือ|เช่น|ว่า|ได้แก่|กับ|และ|หรือ|เป็น)$/u.test(prev)) return true;
@@ -149,6 +158,14 @@ function gather(rows: readonly string[], limit: number): string[] {
 const BEFORE = /(?:เมื่อก่อน|แต่ก่อน|ก่อน(?:หน้านี้|ปรับ|แก้|ใช้|ทำ|ซ่อม|เริ่ม)|แบบเดิม|ของเดิม|เดิม(?:ที)?|ราคา(?:เดิม|เต็ม|ปกติ)|จาก(?:ราคา)?(?=\s*[0-9๐-๙]))/u;
 const AFTER = /(?:ตอนนี้|เดี๋ยวนี้|ทุกวันนี้|ปัจจุบัน|หลัง(?:จาก|ปรับ|แก้|ใช้|ทำ|ซ่อม|เริ่ม)|แบบใหม่|ของใหม่|(?:ลด|เพิ่ม|ขึ้น|กลาย)?(?:ลง|ขึ้น)?(?:เหลือ|เป็น)|วันนี้(?=.*[0-9๐-๙]))/u;
 const OTHER_SIDE = /^(?:ส่วน|แต่|แทนที่จะ|เทียบกับ|กับ|อีก(?:แบบ|ตัว|รุ่น|ฝั่ง|อัน)|vs\.?)/iu;
+/** What two compared things are called: "แบบพับ" and "แบบสูง", "รุ่นเล็ก" and "รุ่นใหญ่". */
+const SORT = /แบบ|รุ่น|ตัว|สี|ไซซ์|ขนาด|แบรนด์|ยี่ห้อ|เครื่อง|แพ็กเกจ|ฝั่ง|ร้าน|คอร์ส|สูตร|กลุ่ม|สาย/u;
+
+/** The phrase before `right` that names the other thing of the same sort, or -1. */
+function sameSort(phrases: readonly string[], right: number): number {
+  const sort = phrases[right].match(SORT)?.[0];
+  return sort ? phrases.slice(0, right).map(phrase => phrase.includes(sort)).lastIndexOf(true) : -1;
+}
 
 /** Two sides in the speaker's own words. `at` counts the phrases before each side. */
 function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftText" | "rightText"> | null {
@@ -173,6 +190,7 @@ function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftTex
     if (right < 0) right = phrases.length - 1;
     if (right === phrases.length - 1 && phrases.length === 3 && !OTHER_SIDE.test(phrases[right])) left = 1;
     if (right < 0 || (phrases.length > 3 && !OTHER_SIDE.test(phrases[right]) && right !== after)) return null;
+    if (OTHER_SIDE.test(phrases[right])) left = Math.max(left, sameSort(phrases, right));
   }
   const said = (from: number, to: number) => phrases.slice(from, to).join(" ").trim();
   const sides = [said(left, right), said(right, phrases.length)];
@@ -184,7 +202,7 @@ function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftTex
 }
 
 /** One changed amount: the new figure is the news, the old one stays in the sentence. */
-const CHANGED = /จาก.*(?:เหลือ|เป็น|ถึง|ไป)/u;
+const CHANGED = /(?:จาก|(?:ราคา|แบบ|ของ)เดิม|ราคา(?:เต็ม|ปกติ)).*(?:เหลือ|เป็น|ถึง|ไป)/u;
 
 /** An amount under a denial, a condition or a guess is not a result to put up large. */
 const UNSURE = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|คาดคะเน|ไหม|มั้ย|หรือ|เป้าหมาย|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|คร่าว|(?:^|\s)ราว|ขึ้นไป|อย่างต่ำ|อย่างสูง|[?？]/u;
@@ -324,6 +342,116 @@ function heardAt(texts: readonly string[], speech: Speech, aroundMs: number) {
   return { from, to: cursor, times };
 }
 
+/** Counting what comes next is not a result: "3 วิธี" opens a list. */
+const LIST_COUNT = /(?:ข้อ|อย่าง|จุด|วิธี|เรื่อง|ขั้น(?:ตอน)?|สเต็ป|สิ่ง|สูตร|แบบ|ประเภท)$/u;
+const statesAmount = (text: string) => spokenValues(text).some(value => /[0-9๐-๙]/u.test(value.text)
+  && !LIST_COUNT.test(value.text) && !UNSURE.test(scopeOf(text, value)));
+
+const COMPARED = /^(?:ส่วน(?!ใหญ่|มาก|น้อย|ตัว|ลด|ผสม|สูง|ประกอบ|เกิน|บุคคล|กลาง|แบ่ง|รวม)|เทียบกับ|(?:ใน)?ขณะที่|อีก(?:แบบ|ตัว|รุ่น|ฝั่ง|อัน|เจ้า|ยี่ห้อ|ร้าน)|vs\.?(?=\s|$))/iu;
+const JUDGED = ["เหมาะ", "กว่า", "เด่น", "เน้น", "ถนัด"] as const;
+const HYPOTHESIS = /ถ้า|หาก|อาจ(?!ารย์)|ไหม|มั้ย|หรือ(?:เปล่า|ยัง|ไม่)|[?？]/u;
+
+/** Two named things, each with its own reason. A new topic that opens with "ส่วน" is not one. */
+function comparedBeat(phrases: readonly string[]): Beat[] {
+  for (let right = 1; right < phrases.length; right++) {
+    if (!COMPARED.test(phrases[right])) continue;
+    let left = sameSort(phrases, right);
+    if (left < 0) {
+      const reach = Math.min(2, right, phrases.length - right);
+      const said = (from: number) => phrases.slice(from, from + reach).join(" ");
+      if (!JUDGED.some(word => said(right - reach).includes(word) && said(right).includes(word))) continue;
+      left = right - reach;
+    }
+    const to = Math.min(phrases.length, 2 * right - left);
+    if (right - left <= 3 && !HYPOTHESIS.test(phrases.slice(left, to).join(" "))) return [{ from: left, to, builds: true, edge: "end" }];
+  }
+  return [];
+}
+
+/** The same thing before and after. */
+function changedBeat(phrases: readonly string[]): Beat[] {
+  const at = (pattern: RegExp) => phrases.findIndex(phrase => phrase.search(pattern) === 0);
+  const before = at(BEFORE);
+  const after = phrases.findIndex((phrase, i) => i !== before && phrase.search(AFTER) === 0);
+  if (before < 0 || after < 0 || Math.abs(before - after) > 3) return [];
+  const from = Math.min(before, after);
+  const right = Math.max(before, after);
+  const to = Math.min(phrases.length, 2 * right - from);
+  return HYPOTHESIS.test(phrases.slice(from, to).join(" ")) ? [] : [{ from, to, builds: true, edge: "end" }];
+}
+
+const unitOf = (text: string) => spokenValues(text).at(-1)!.text.replace(/[0-9๐-๙.,\s]|ล้าน|แสน|หมื่น|พัน/gu, "");
+
+/** Amounts of the same thing said close together grow or shrink on one card. */
+function amountBeats(phrases: readonly string[]): Beat[] {
+  const stated = phrases.flatMap((phrase, i) => statesAmount(phrase) ? [i] : []);
+  const groups: number[][] = [];
+  for (const i of stated) {
+    const group = groups[groups.length - 1];
+    const last = group?.[group.length - 1] ?? 0;
+    if (group && i - last <= 3 && unitOf(phrases[i]) === unitOf(phrases[last])) group.push(i);
+    else groups.push([i]);
+  }
+  return groups.flatMap(group => [
+    ...(group.length > 1 ? [{ from: group[0], to: group[group.length - 1] + 1, builds: true }] : []),
+    ...group.map(i => ({ from: i, to: i + 1 })),
+  ]);
+}
+
+export const CALL_TO_ACTION = /กดติดตาม|ติดตาม(?:ไว้|ช่อง|เรา)|คอมเมนต์|กดไลก์|กดแชร์|แชร์(?:คลิป|ให้เพื่อน)|ทักแชต|ลิงก์|พิมพ์คำว่า|สั่งซื้อ|จองเลย/u;
+const CLAIM = /^(?:หัวใจ|เคล็ดลับ|เริ่ม(?:จาก|ที่|ด้วย)|อย่า(?!ง)|ต้อง|จำไว้|คนเรา|ความ(?:สำเร็จ|ลับ|สุข|จริง)|บทเรียน)|สำคัญ|ที่สุด|เสมอ|ไม่ใช่|เชื่อว่า|ไม่มีใคร|ทุกคน(?:ต้อง|ควร)/u;
+const LINKED = /^(?:แล้ว|ก็|ซึ่ง|ที่(?!สำคัญ)|และ|เพราะ|แต่|หรือ|กับ|จน|ทำให้|เลย)/u;
+
+/** A statement worth reading again, between the opening and the sign-off. */
+function quoteBeats(phrases: readonly string[]): Beat[] {
+  const beats: Beat[] = [];
+  for (let from = 1; from < phrases.length - 1; from++) for (const rows of [2, 1, 3]) {
+    const to = from + rows;
+    if (to >= phrases.length || LINKED.test(phrases[from]) || !CLAIM.test(phrases[from])) continue;
+    if (!phrases.slice(from, to).some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) beats.push({ from, to, edge: "start" });
+  }
+  return beats;
+}
+
+/**
+ * Phrases `from` up to `to`. `builds`: they only make sense shown together, from the first one.
+ * `edge`: the side where no other phrase may join them, because it would change what they say.
+ */
+export type Beat = { from: number; to: number; builds?: boolean; edge?: "start" | "end" };
+
+/**
+ * The phrases a layout was made for, best first: an amount for a number card, two named sides
+ * for a comparison, a statement for a quote, and for every other layout something the card can
+ * really draw. Empty when the script has none, so whatever is on screen can stay.
+ */
+export function cardBeats(
+  templateId: MotionTemplateId,
+  phrases: readonly string[],
+  draws: (text: string) => boolean,
+): Beat[] {
+  const { kind } = LAYOUTS[templateId];
+  if (kind === "number") return amountBeats(phrases);
+  if (kind === "sides") {
+    // These two strike one side out, which is only right for something that really changed.
+    const judges = templateId === "bento.pricing-verdict" || templateId === "doodle.before-after-split";
+    const changed = changedBeat(phrases);
+    return judges || changed.length ? changed : comparedBeat(phrases);
+  }
+  if (templateId === "paper.quote-stamp") return quoteBeats(phrases);
+  return phrases.flatMap((phrase, i) => i > 0 && draws(phrase) ? [{ from: i, to: i + 1 }] : []);
+}
+
+/** The copy of a card made for a beat, or null when the layout lost what it was chosen for. */
+export function beatCopy(templateId: MotionTemplateId, text: string, draws: (text: string) => boolean): CardCopy | null {
+  const { kind } = LAYOUTS[templateId];
+  if (kind === "planned") return draws(text) ? {} : null;
+  const copy = motionInsertCopy(templateId, text) ?? motionInsertCopy(templateId, text, { crowded: true });
+  if (!copy) return null;
+  if (kind === "number") return copy.badgeText ? copy : null;
+  if (kind === "sides") return copy.leftText && copy.rightText ? copy : null;
+  return templateId === "paper.quote-stamp" || draws(text) ? copy : null;
+}
+
 const EDGE_MS = 180;
 
 /**
@@ -385,6 +513,26 @@ export function retimeMotionWindows<T extends Record<string, unknown>>(
     ? timeMotionWindows([row], ...sources)![0] : row);
 }
 
+/** The script's phrases on the voice's clock. `at[i]` is when phrase i starts, and the last
+ * one is the end of the audio. Null when the words heard are not the words written. */
+export type PhraseClock = { phrases: string[]; at: number[] };
+
+export function phraseClock(input: {
+  script: string;
+  captions: readonly SpokenToken[];
+  words?: readonly SpokenToken[] | null;
+  audioEndMs: number;
+}): PhraseClock | null {
+  const script = input.script.trim();
+  if (!script || !input.captions.length || !(input.audioEndMs > 0)) return null;
+  const phrases = spokenPhrases(script);
+  const heard = [input.words, input.captions].reduce<ReturnType<typeof heardAt>>((found, tokens) =>
+    found ?? (tokens?.length ? heardAt(phrases, speechOf(tokens), 0) : null), null);
+  return heard && {
+    phrases, at: [0, ...heard.times.slice(1).map(time => Math.round(time)), input.audioEndMs],
+  };
+}
+
 export type InsertWindow = {
   startMs: number; endMs: number; captionStartIdx: number; captionEndIdx: number; text: string;
 };
@@ -406,15 +554,12 @@ export function planInsertWindows(input: {
   words?: readonly SpokenToken[] | null;
   audioEndMs: number;
 }): InsertWindow[] | null {
-  const script = input.script.trim();
   const { templateId, captions, audioEndMs } = input;
-  if (!script || !captions.length || !(audioEndMs > 0)) return null;
-  const phrases = spokenPhrases(script);
-  const clock = [input.words, captions].reduce<ReturnType<typeof heardAt>>((found, tokens) =>
-    found ?? (tokens?.length ? heardAt(phrases, speechOf(tokens), 0) : null), null);
+  const clock = phraseClock(input);
   if (!clock) return null;
+  const { phrases, at } = clock;
   const count = phrases.length;
-  const edge = (i: number) => i <= 0 ? 0 : i >= count ? audioEndMs : Math.round(clock.times[i]);
+  const edge = (i: number) => at[Math.max(0, Math.min(count, i))];
   const planned = LAYOUTS[templateId].kind === "planned";
   const fits = (from: number, to: number) => {
     const ms = edge(to) - edge(from);
