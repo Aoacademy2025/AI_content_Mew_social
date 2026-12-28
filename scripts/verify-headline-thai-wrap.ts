@@ -125,6 +125,19 @@ function makeHook(
   assert.equal(positionOpeningTitle(anchored, portraits, null), anchored);
 }
 
+// A title that names one colour is written in it on light paper, and in the colour of the card otherwise.
+{
+  const ink = (headline: string, primaryColor = "#EF4444") => positionOpeningTitle(
+    { ...makeHook(headline, { leadText: "", artDirection: "comic-story", durationMs: 2_000 }), look: 2 }, undefined, 78,
+    [{ src: "motion://doodle.hook-character", start: 0, end: 4, brollEnabled: true, motionTemplate: { templateId: "doodle.hook-character", themeId: "doodle-explainer", archetypeId: "hook-character", props: { title: headline, backgroundVariant: "cream-dots" }, brandCi: { primaryColor, accentColor: "#FACC15", backgroundColor: "#FDF8EC", fontFamily: "Kanit", direction: "illustrated", followFootage: true } } }] as never,
+  ).paperInk?.toLowerCase();
+  const own = ink("ทำไมฝนถึงตก");
+  assert.ok(own, "light paper has an ink");
+  assert.equal(ink("ทำไมฟ้าถึงเป็นสีฟ้า"), "#1673c4");
+  assert.equal(ink("ทำไมใบไม้ถึงเป็นสีเขียว"), "#1f7a3d");
+  assert.equal(ink("เสื้อสีฟ้ากับสีแดงใส่อันไหนดี"), own, "two colours name none");
+}
+
 // ── 0. A title from the script: a small first line over one large line in the accent colour ──
 {
   const from = (opts: Partial<HeadlineHookConfig>) => renderToStaticMarkup(React.createElement(HeadlineHookView, {

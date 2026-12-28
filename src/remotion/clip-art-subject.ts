@@ -45,6 +45,13 @@ export function sceneSubject(direction: Direction, text: string): string | undef
 export const sceneHas = (subject: "house" | "river", direction: Direction, text: string): boolean =>
   SCENES.some(([name, directions, words]) => name === subject && !!direction && directions.includes(direction) && words.test(pictureWords(text)));
 
+/** The place of an old story named only in the last of three phrases or more: its picture would stand over all that was said before. */
+function namedLast(direction: Direction, text: string): boolean {
+  if (direction !== "archive" || isFirstLookText()) return false;
+  const phrases = text.split(/\s+/u).filter(phrase => (phrase.match(/\p{L}/gu)?.length ?? 0) > 3);
+  return phrases.length > 2 && phrases.findIndex(phrase => sceneSubject(direction, phrase)) === phrases.length - 1;
+}
+
 /**
  * What a clip style's own card would draw for these words, or null when it knows no
  * fitting picture and would fall back to a generic one. Keep the footage on null.
@@ -55,6 +62,6 @@ export function clipArtSubject(direction: Direction, text: string, context: read
   if (!direction || !full) return null;
   return (direction === "archive" ? archiveEvent(full) : undefined)
     ?? motionAction(direction, full) ?? motionSubject(direction, full, context)
-    ?? (direction === "illustrated" ? doodleProp(full) : undefined)
-    ?? sceneSubject(direction, full) ?? null;
+    ?? (direction === "illustrated" ? doodleProp(full, true) : undefined)
+    ?? (namedLast(direction, full) ? undefined : sceneSubject(direction, full)) ?? null;
 }

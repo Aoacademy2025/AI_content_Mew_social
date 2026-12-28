@@ -5,6 +5,7 @@ import { lineCuts } from "../lib/phrase-breaks";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
 import { readableEarly, startsLate, withoutOwnMark } from "../lib/waiting-rows";
+import { AMOUNT_SOFT, amountSaid } from "./amount-said";
 import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
@@ -61,7 +62,19 @@ const PROPS = {
   house: /(?<!หลัง|งาน|ขนม)บ้าน(?!เรา(?=$|\s))/u,
   clock: /(?:เสีย|ประหยัด|ไม่มี|มี|ใช้|หมด|ตรง|เหลือ|ลด|จัด|บริหาร|คุ้ม|ตาม|ถึง|กำหนด|ดึง|ซื้อ|เซฟ|เปลือง|รักษา|แบ่ง|หา|คืน|จับ|ตั้ง|ทัน|กับ|ให้|เท่ากับ|คือ|ขอ|รอ)เวลา|เวลา(?=$|\s|ไป|หาย|ไหน|ผ่าน|เหลือ|หมด|เดิน|ทำงาน|พัก|นอน|เปิด|ปิด|เท่าไ|·|กี่|น้อย|มาก|ไม่|คือ|เป็น|ต่างหาก|\d)|นาฬิกา|ชั่วโมง|นาที|ตื่น|เข้านอน|(?:มา|ตื่น|ไป|เข้างาน|เข้าเรียน|ออก)สาย|สาย(?:แล้ว|ตลอด|ทุก)|ทันไหม/u,
 } as const;
-export type DoodleProp = keyof typeof PROPS;
+/** What a story about nature is about. The guide points at it; nobody carries it and no step is done with it. */
+const NATURE = {
+  hole: /หลุมดำ|\bblack\s?holes?\b/iu,
+  planet: /ดาว(?:เคราะห์|อังคาร|เสาร์|พฤหัส|ศุกร์|พุธ|ยูเรนัส|เนปจูน)|อวกาศ|(?<!นาง|นางงาม)จักรวาล|เอกภพ|กาแล็?กซี่?|ระบบสุริยะ/u,
+  moon: /(?:ดวง|(?<!ไหว้|ขนมไหว้)พระ)จันทร์(?!ทรา)|จันทรุปราคา|จันทร์เสี้ยว/u,
+  sunset: /(?:พระ|ดวง)อาทิตย์(?:ตก|ขึ้น|ลับ|กำลังตก)|ตะวันตกดิน|(?:ตอน|ยาม)เย็น(?=.*ฟ้า.*สี(?:ส้ม|แดง))|(?:ท้อง)?ฟ้า(?:เป็น|กลายเป็น)?สี(?:ส้ม|แดง)|แสง(?:อาทิตย์|แดด|ตะวัน).*สี(?:ส้ม|แดง)|🌅|🌇/u,
+  sky: /ท้องฟ้า|ทำไมฟ้า(?=ถึง|เป็น|จึง)|(?<![ก-๎])ฟ้า(?=ถึง|เป็นสี|ใส)|สีฟ้ากระจาย/u,
+  sun: /แสงแดด|(?:พระ|ดวง)อาทิตย์|(?<!กัน|บัง|หลบ|เลี่ยง|ตาก)แดด(?!เดียว)/u,
+  eye: /(?<![ก-๎])ตา(?:เรา|คน(?=เรา|มอง|เห็น|รับ))|ดวงตา|นัยน์ตา|จอ(?:ประสาท)?ตา|สายตา(?=เรา|คน|สั้น|ยาว|เอียง|ล้า)|(?:ปวด|แสบ|เคือง)ตา/u,
+  half: /(?:เหลือ|ลดลง|หายไป)(?:อยู่)?(?:แค่|เพียง)?ครึ่ง(?:เดียว|หนึ่ง|นึง)/u,
+  piggy: /ออม(?!แรง|ชอม)|หยอดกระปุก|กระปุก(?:ออมสิน|หมู)/u,
+} as const;
+export type DoodleProp = keyof typeof PROPS | keyof typeof NATURE;
 
 const EARNS = /กำไร|รายได้|ขาย|ออม|ยอด(?:เงิน|โอน|เข้า)|เงิน(?:เก็บ|เหลือ|เข้า|เดือน|ฝาก)|(?:เก็บ|ได้|มี)เงิน/u;
 const SPENDS = /จ่าย|เสีย|ค่า|ราคา|\d\s*บาท|[฿$]|ผ่อน|เช่า|หนี้|ขาดทุน/u;
@@ -72,15 +85,23 @@ export function heldProp(copy: string): DoodleProp | null {
   return doodleProp(copy.replace(new RegExp(PROPS.cash, "gu"), said => "·".repeat(said.length)));
 }
 
+/** Where a story takes place: cards after the one that named it, with no thing of their own, are still there. */
+export function doodleScene(before: readonly string[]): DoodleProp | null {
+  return [...before].reverse().map(text => doodleProp(text, true)).find(kind => kind === "hole" || kind === "planet" || kind === "moon") ?? null;
+}
+/** "…40 / นาที อากาศหนาว": a unit left at the head of the next card belongs to the number before it. */
+const LEFT_UNIT = /^\s*(?:นาที|ชั่วโมง|บาท|วินาที)(?=\s)/u;
 /** The thing a phrase is about, or null when it names none this style can draw. */
-export function doodleProp(copy: string): DoodleProp | null {
+export function doodleProp(copy: string, nature = false): DoodleProp | null {
   // "ก่อนใช้แอป" tells of the time without it.
-  const text = pictureWords(copy).replace(/ก่อน(?:จะ|ที่จะ)?(?:ใช้|มี|รู้จัก)\s*(?:แอป|ระบบ|โปรแกรม|เทมเพล[ตท]|เว็บ|มือถือ|AI|เอไอ)/giu, said => "·".repeat(said.length));
+  const plain = nature && !isFirstLookText() ? copy.replace(LEFT_UNIT, said => "·".repeat(said.length)) : copy;
+  const text = pictureWords(plain).replace(/ก่อน(?:จะ|ที่จะ)?(?:ใช้|มี|รู้จัก)\s*(?:แอป|ระบบ|โปรแกรม|เทมเพล[ตท]|เว็บ|มือถือ|AI|เอไอ)/giu, said => "·".repeat(said.length));
   const absent = text.search(/ไม่(?:ต้อง|ใช้|มี|พก|เคย|ใช่)|เลิก|หยุด|ไร้/u);
   let found: DoodleProp | null = null;
   let first = Infinity;
-  for (const kind of Object.keys(PROPS) as DoodleProp[]) {
-    const at = text.search(PROPS[kind]);
+  const known: Partial<Record<DoodleProp, RegExp>> = nature && !isFirstLookText() ? { ...NATURE, ...PROPS } : PROPS;
+  for (const kind of Object.keys(known) as DoodleProp[]) {
+    const at = text.search(known[kind]!);
     if (at >= 0 && at < first && (absent < 0 || at < absent)) {
       first = at;
       found = kind;
@@ -118,6 +139,9 @@ const EARLIER = /^(?:แต่|ส่วน)?\s*(?:เมื่อก่อน|�
 const LATER = /^(?:แต่|ส่วน|พอ)?\s*(?:ตอนนี้|เดี๋ยวนี้|ทุกวันนี้|วันนี้|ปัจจุบัน|หลัง|แบบใหม่|ของใหม่|(?:ปี|เดือน|อาทิตย์|สัปดาห์)นี้|after|now)/iu;
 /** Desk work by hand is what a new way takes away. A thing made by hand is not. */
 const BY_HAND = /(?:จด|เขียน|พิมพ์|กรอก|นับ|คิดเลข|คัดลอก)(?:ด้วย|เอง)?\s*มือ|(?:write|count|type|copy)\S* by hand/iu;
+/** All was for nothing, and the thing is one's own in the end: said of one side alone, both tell who lost. */
+const LOST = /ไม่(?:ได้|เหลือ)อะไร(?=เลย|สักอย่าง|กลับ|$|\s)|สูญเปล่า|เสียเปล่า/u;
+const OWNED = /เป็นของ(?:เรา|ตัวเอง|คุณ|ผม|ฉัน)/u;
 type Mood = "sad" | "happy" | "calm";
 /**
  * How the two sides of a comparison feel. One of them is the loser only when the words say so:
@@ -130,14 +154,16 @@ export function sideMoods(left: string, right: string): { left: Mood; right: Moo
   }
   // Good and bad in one breath is no clear word.
   const sure = (copy: string) => {
+    if (LOST.test(copy)) return "sad";
+    if (OWNED.test(copy)) return "happy";
     const mood = doodleMood(copy);
     return mood === "happy" && BAD.test(pictureWords(copy).replace(RELIEF, " ").replace(GOOD, " ")) ? null : mood;
   };
   const [a, b] = [sure(left), sure(right)];
   const turned = EARLIER.test(left) && LATER.test(right);
   const eased = turned && !a && (b === "happy" || !b && BY_HAND.test(left) && !BY_HAND.test(right));
-  if (a === "sad" && b !== "sad" && (b || turned) || eased) return { left: "sad", right: "happy", turned };
-  if (b === "sad" && a !== "sad" && (a || turned)) return { left: "happy", right: "sad", turned };
+  if (a === "sad" && b !== "sad" && (b || turned || LOST.test(left)) || eased) return { left: "sad", right: "happy", turned };
+  if (b === "sad" && a !== "sad" && (a || turned || LOST.test(right))) return { left: "happy", right: "sad", turned };
   return { left: "calm", right: "calm", turned };
 }
 
@@ -799,6 +825,20 @@ export function paintStudyDoodle(
           });
         }
       });
+    } else if (kind === "camera" && !isFirstLookText() && /(?:รูป|ภาพ(?!ยนตร์|เคลื่อน))/u.test(wordsOfCard()) && !/คลิป|วิดีโอ|วีดีโอ|video|หนัง|ภาพยนตร์|ไลฟ์/iu.test(wordsOfCard())) {
+      // A photo is taken with a photo camera, a clip with a film camera.
+      const flash = sat(1 - abs((t % 2.2) - 1.5) / 0.12);
+      group(0, -30, 1, 0.03 * beat, () => {
+        rect(-30, -66, 58, 24, "#9488b7", 7, ink, 6);
+        rect(-76, -46, 152, 94, "#66d7ed", 14, ink, 6);
+        rect(-76, -14, 152, 20, ink);
+        rect(44, -36, 22, 13, flash > 0 ? white : yellow, 3, ink, 4);
+        rect(-66, -57, 24, 12, red, 4, ink, 5);
+        disc(0, 2, 36, white, ink, 6);
+        disc(0, 2, 23, "#38385c", ink, 4);
+        disc(-8, -7, 7, white);
+        if (flash > 0) fade(flash, () => star(56, -32, 38 * flash, white, ink, 0.3));
+      });
     } else if (kind === "camera") {
       group(0, -34, 1, 0.03 * beat, () => {
         rect(-74, -44, 112, 82, "#66d7ed", 13, ink, 6);
@@ -918,7 +958,142 @@ export function paintStudyDoodle(
       rect(-46, -32, 23, 23, yellow, 2, ink, 4);
       rect(28, -32, 20, 23, yellow, 2, ink, 4);
       disc(8, -3, 2.6, ink);
-    } else alarm(0, -46, 0.62, t, "", { time: null, spin: t * 0.12 });
+    } else if (kind === "clock") alarm(0, -46, 0.62, t, "", { time: null, spin: t * 0.12 });
+    else nature(kind, t);
+  }
+  const wordsOfCard = () => [title, subtitle, badge, props.leftText, props.rightText, ...items].filter(Boolean).join(" ");
+  function nature(kind: DoodleProp, t: number) {
+    const words = wordsOfCard(), turn = t * 0.25;
+    const shine = (x: number, y: number, r: number, colors: string[]) => {
+      for (let i = 0; i < 14; i++) group(x, y, 1, i * TAU / 14 + turn, () => {
+        const far = "M0 -" + (r + 11) + "V-" + (r + (i % 2 ? 24 : 34) + 3 * sin(t * 4 + i));
+        line(far, ink, 12);
+        line(far, colors[i % colors.length], 6);
+      });
+      disc(x, y, r, yellow, ink, 6);
+    };
+    if (kind === "sun") {
+      // "เจ็ดสี": the light carries all its colours.
+      const many = /(?:เจ็ด|7|หลาย|ทุก)\s*สี|สี(?:รุ้ง|ต่างๆ)|สเปกตรัม/u.test(words);
+      shine(0, -46, 44, many ? ["#ff5a52", "#ff9a3d", "#ffe04a", "#59c98a", "#66d7ed", "#4f7df0", "#a46be8"] : ["#ff9a3d", yellow]);
+      line("M-24 -62Q-16 -76 -2 -77", white, 6);
+    } else if (kind === "sky") {
+      c.save();
+      c.beginPath();
+      c.roundRect(-92, -124, 184, 140, 26);
+      c.clip();
+      rect(-92, -124, 184, 140, grad(0, -124, 0, 16, "#1e90e8", "#7fdcff"));
+      disc(58, -92, 21, yellow, ink, 5);
+      for (let i = 0; i < 26; i++) disc(-90 + random(i) * 184 + 4 * sin(t * 2 + i), -120 + random(i + 40) * 128, 2.2 + 2 * random(i + 80), i % 3 ? "#ffffff99" : "#2f6fe0");
+      cloud(-34 + 8 * sin(t * 0.7), -52, 0.5);
+      cloud(48 - 8 * sin(t * 0.7), -14, 0.4);
+      c.restore();
+      c.beginPath();
+      c.roundRect(-92, -124, 184, 140, 26);
+      paint(null, ink, 6);
+    } else if (kind === "sunset") {
+      c.save();
+      c.beginPath();
+      c.roundRect(-92, -124, 184, 140, 26);
+      c.clip();
+      rect(-92, -124, 184, 140, grad(0, -124, 0, -20, "#e8475f", "#ff8a3d", "#ffc65c"));
+      disc(0, -34 + 5 * sin(t * 0.8), 34, "#ffe04a", ink, 5);
+      for (const [y, x] of [[-92, -40], [-78, 34], [-64, -58]]) line("M" + (x - 26 + 5 * sin(t + y)) + " " + y + "h52", "#ffd9b0", 7);
+      rect(-92, -26, 184, 44, "#8a3b6b");
+      line("M-92 -26H92", ink, 5);
+      for (let i = 0; i < 4; i++) line("M" + (-24 + i * 5) + " " + (-16 + i * 9) + "h" + (48 - i * 10), "#ffc65c", 4);
+      c.restore();
+      c.beginPath();
+      c.roundRect(-92, -124, 184, 140, 26);
+      paint(null, ink, 6);
+    } else if (kind === "eye") {
+      const look = 9 * sin(t * 1.4), shut = t % 3.1 < 0.14;
+      for (let i = -2; i <= 2; i++) group(0, -40, 1, i * 0.36, () => line("M0 -56v-20", ink, 7));
+      if (shut) line("M-84 -46Q0 0 84 -46", ink, 8);
+      else {
+        d("M-88 -46Q0 -128 88 -46Q0 30 -88 -46Z", white, ink, 7);
+        disc(look, -47, 31, /สีฟ้า|ท้องฟ้า/u.test(words) ? "#4fb7ff" : "#9a6a3c", ink, 5);
+        disc(look, -47, 14, ink);
+        disc(look - 8, -57, 6, white);
+      }
+    } else if (kind === "planet") {
+      for (const [x, y, r] of [[-78, -108, 9], [80, -112, 12], [-84, 0, 11], [82, -6, 8]]) star(x, y, r + 2 * sin(t * 4 + x), yellow, ink, 0.2);
+      disc(0, -48, 46, "#ff9a5c", ink, 6);
+      line("M-36 -64Q0 -50 40 -68M-43 -42Q0 -26 43 -44M-30 -20Q0 -10 28 -20", "#d9603f", 6);
+      group(0, -48, 1, -0.32, () => {
+        for (const [color, width] of [[ink, 17], ["#ffe39a", 8]] as const) {
+          c.beginPath();
+          c.ellipse(0, 0, 82, 19, 0, -0.32, PI + 0.32);
+          paint(null, color, width);
+        }
+      });
+    } else if (kind === "moon") {
+      for (const [x, y, r] of [[-82, -104, 11], [84, -96, 9], [-88, 4, 8], [78, 6, 12]]) star(x, y, r + 2 * sin(t * 4 + x), yellow, ink, 0.2);
+      disc(0, -48, 62, "#f4efe0", ink, 6);
+      c.save();
+      c.beginPath();
+      c.arc(0, -48, 59, 0, TAU);
+      c.clip();
+      disc(-24, -64, 74, "#fffbef");
+      for (const [x, y, r] of [[-24, -72, 14], [22, -40, 18], [-18, -22, 9], [24, -84, 8], [-42, -44, 7]]) {
+        disc(x, y, r, "#cfc7b4");
+        disc(x + r * 0.16, y + r * 0.18, r * 0.8, "#ded7c5");
+      }
+      c.restore();
+    } else if (kind === "hole") {
+      const ring = (from: number, to: number) => {
+        for (const [color, width, r] of [[ink, 30, 80], ["#ff7a3d", 21, 80], ["#ffe04a", 8, 76]] as const) {
+          c.beginPath();
+          c.ellipse(0, 0, r, 23, 0, from, to);
+          paint(null, color, width);
+        }
+      };
+      group(10, -38, 1, -0.2, () => {
+        ring(PI, TAU);
+        disc(0, 0, 47, "#12101f", ink, 5);
+        disc(0, 0, 47, null, "#ffb35c", 3);
+        ring(-0.02, PI + 0.02);
+        for (let i = 0; i < 7; i++) {
+          const a = i * TAU / 7 + t * 1.6;
+          fade(sin(a) > -0.2 ? 1 : 0, () => disc(80 * cos(a), 23 * sin(a), 3.4, white));
+        }
+      });
+      // Someone falling in: pulled long, or hanging still, when the words say so.
+      const long = /ยืด|ถูกดึง|เป็นเส้น/u.test(words), still = /ค้าง|ช้าลง|หยุดนิ่ง/u.test(words), fall = still ? 0.35 : (t * 0.34) % 1;
+      group(-78 + 52 * fall, -150 + 62 * fall, 0.86 - 0.42 * fall, -0.7 + (still ? 0 : 0.12 * sin(t * 6)), () => {
+        const s = long ? 1.5 + 0.9 * fall : 1;
+        for (const [color, width] of [[ink, 11], [white, 4]] as const) {
+          line("M0 14V" + 44 * s + "M0 " + 44 * s + "L-11 " + (44 * s + 27 * s) + "M0 " + 44 * s + "L11 " + (44 * s + 27 * s) + "M0 24L-24 " + (still ? 26 : 6) + "M0 24L24 " + (still ? 26 : 6), color, width);
+        }
+        disc(0, 0, 17, white, ink, 5);
+        disc(-6, -1, 2.6, ink); disc(6, -1, 2.6, ink);
+        oval(0, 8, 3.4, 4.4, ink);
+      });
+    } else if (kind === "half") {
+      // One coin, of which half is left.
+      const gone = ease(sat(t / 0.7 - 0.5)), side = (from: number, to: number) => { c.beginPath(); c.arc(0, 0, 60, from, to); c.closePath(); };
+      fade(1 - 0.65 * gone, () => group(14 + 12 * gone, -46 + 5 * gone, 1, 0.16 * gone, () => { side(-PI / 2, PI / 2); paint(white, ink, 6); }));
+      group(-6 * gone, -46, 1, 0, () => {
+        side(PI / 2, PI * 1.5);
+        paint(yellow, ink, 6);
+        c.beginPath();
+        c.arc(0, 0, 45, PI * 0.62, PI * 1.38);
+        paint(null, "#c98e10", 5);
+      });
+    } else {
+      // A coin drops into the pig, again and again.
+      const drop = (t * 0.7) % 1;
+      if (drop < 0.62) disc(4, -150 + 74 * (drop / 0.62) ** 2, 15, yellow, ink, 5);
+      for (const x of [-38, 34]) rect(x - 11, -8, 23, 26, "#f78fb0", 5, ink, 5);
+      d("M58 -46C74 -56 84 -40 74 -34", null, ink, 5);
+      oval(0, -42, 64, 45, "#ffa9c4", ink, 6);
+      d("M-44 -76L-50 -100L-22 -84Z", "#f78fb0", ink, 5);
+      oval(-60, -40, 14, 18, "#f78fb0", ink, 5);
+      disc(-64, -40, 2.8, ink); disc(-56, -40, 2.8, ink);
+      disc(-34, -54, 4.6, ink);
+      line("M-10 -83H20", ink, 7);
+      line("M-8 -26Q14 -12 38 -30", "#e2698f", 5);
+    }
   }
   /** The mascot with the thing the words name, or gesturing on its own when they name none. */
   function mascot(kind: DoodleProp | null, mood: Mood, t: number) {
@@ -961,8 +1136,38 @@ export function paintStudyDoodle(
     setFont(size, 900);
     return c.measureText(text).width;
   };
+  type Amount = { from: number; to: number; said: number };
+  /** The amounts of a phrase that starts at `at`, each with the second it is said. */
+  function amountsOf(text: string, at: number, next: number): Amount[] {
+    if (isFirstLookText()) return [];
+    return [...text.matchAll(/[฿$]?\d+(?:[.,:]\d+)*(?:\s*ใน\s*\d+)?(?:\s?(?:%|ล้าน|แสน|หมื่น|พัน|บาท|คน|ครั้ง|นาที|ชั่วโมง|ชม\.?|วัน|เดือน|ปี|เท่า|กิโล))*/gu)]
+      // A bus line or a room is a name, not an amount to wait for.
+      .filter(({ index, 0: found }) => !(/^\d+$/u.test(found) && /(?:สาย|ห้อง|เบอร์|หมายเลข|เลขที่|ซอย|รุ่น)\s*$/u.test(text.slice(0, index))))
+      .map(({ index, 0: found }) => ({ from: index, to: index + found.length, said: amountSaid(text, index, at, next) }))
+      .filter(({ said }) => said > at);
+  }
+  /** A centred line whose amounts stand softly until they are said. `start` is its place in the phrase. */
+  function amountLine(value: string, start: number, amounts: readonly Amount[], now: number, x: number, y: number, size: number, max: number,
+    f: string, s: string | null | undefined, l: number, depth: number, height: number) {
+    const waits = start < 0 ? [] : amounts.map(item => ({ ...item, from: Math.max(0, item.from - start), to: Math.min(value.length, item.to - start) }))
+      .filter(item => item.from < item.to && now < item.said + 0.12);
+    const wide = typeWidth(size), left = x - wide(value) / 2;
+    if (!waits.length || wide(value) > max) return txt(value, x, y, size, max, f, 900, s, l, depth, "center", height);
+    const piece = (from: number, to: number, soft = false) => {
+      if (value.slice(from, to).trim()) txt(value.slice(from, to), left + wide(value.slice(0, from)), y, size, max, soft && s ? white : f, 900, soft ? undefined : s, l, soft ? 0 : depth, "left", height);
+    };
+    let done = 0;
+    for (const { from, to, said } of waits) {
+      const full = sat((now - said + 0.1) / 0.22);
+      if (full < 1) fade(AMOUNT_SOFT, () => piece(from, to, true));
+      if (full > 0) fade(full, () => piece(from, to));
+      piece(done, from);
+      done = to;
+    }
+    piece(done, value.length);
+  }
   /** One side of a comparison: its time word on the page, the news on a ribbon. */
-  function ribbonSet(text: string, h: number, w: number, max = 72) {
+  function ribbonSet(text: string, h: number, w: number, max = 72, amounts: readonly Amount[] = []) {
     const lead = timeHead(text), head = lead.trim();
     const body = head ? text.slice(lead.length).trim() : text;
     // A long line needs the room more than its time word does.
@@ -970,9 +1175,11 @@ export function paintStudyDoodle(
     const set = breakLines(body, typeWidth(max), { width: w - 66, height: h - headSize * 1.25 - 20, max, lines: 3, leading: 1.24 });
     const step = set.size * 1.24, band = set.lines.length * step + 18;
     const half = Math.min(w / 2, Math.max(...set.lines.map(typeWidth(set.size))) / 2 + 36);
-    return { head, headSize, w, lines: set.lines, size: set.size, step, band, half, reach: Math.max(half, typeWidth(headSize)(head) / 2), total: headSize * 1.2 + band };
+    let from = text.length - body.length;
+    const starts = set.lines.map(line => { const at = text.indexOf(line, from); if (at >= 0) from = at + line.length; return at; });
+    return { head, headSize, w, lines: set.lines, starts, amounts, size: set.size, step, band, half, reach: Math.max(half, typeWidth(headSize)(head) / 2), total: headSize * 1.2 + band };
   }
-  function ribbon(set: ReturnType<typeof ribbonSet>, x: number, y: number, tone: string, k: number, tilt: number, rays = 1) {
+  function ribbon(set: ReturnType<typeof ribbonSet>, x: number, y: number, tone: string, k: number, tilt: number, rays = 1, now = Infinity) {
     if (k <= 0) return;
     const { head, headSize, w, step, band, half, total } = set;
     group(x, y, k, tilt, () => {
@@ -985,7 +1192,7 @@ export function paintStudyDoodle(
       flag(0, 0, tone, ink);
       const light = foreground(tone) === white || tone === red;
       set.lines.forEach((value, i) =>
-        txt(value, 0, cy + (i - (set.lines.length - 1) / 2) * step, set.size, 2 * half - 40, light ? white : ink, 900, light ? ink : undefined, 6, 2, "center", step));
+        amountLine(value, set.starts[i], set.amounts, now, 0, cy + (i - (set.lines.length - 1) / 2) * step, set.size, 2 * half - 40, light ? white : ink, light ? ink : undefined, 6, 2, step));
       const edge = half + 15;
       fade(rays, () => line(`M${-edge} ${cy - 8}l-26 -9M${-edge} ${cy + 12}l-24 9M${edge} ${cy - 11}l24 -12M${edge + 2} ${cy + 8}l25 3`, foreground(paper), 5));
     });
@@ -1013,7 +1220,8 @@ export function paintStudyDoodle(
     const win = bands && !calm && (!worse || isFirstLookText()) && timed.total - turn > 2 ? smooth(sat((now - wins) / 0.55)) : 0;
     const sep = 640 - 370 * open - 112 * win, cx = 270 - 138 * open - 66 * win;
     // The old label ends as a small tag in the corner over its own side.
-    const oldSet = bands ? ribbonSet(said(left, leftAt, turn), 196, 500) : null;
+    const leftAmounts = timed.spoken ? amountsOf(left, leftAt, rightAt) : [], rightAmounts = timed.spoken ? amountsOf(right, rightAt, timed.total) : [];
+    const oldSet = bands ? ribbonSet(said(left, leftAt, turn), 196, 500, undefined, leftAmounts) : null;
     const tag = oldSet ? Math.min(1, 150 / oldSet.total, Math.max(0.56, 34 / oldSet.size)) : 1;
     const tagFoot = oldSet ? 46 + oldSet.total * tag : 0;
     const top = bands ? 230 + (tagFoot - 12 - 230) * open : heading ? 232 : suppress ? 268 : 96;
@@ -1067,9 +1275,13 @@ export function paintStudyDoodle(
       const y = bottom - (bottom - top) * 0.135;
       const inside = (text: string, x: number, w: number, after: boolean, k: number) => {
         if (k <= 0) return;
+        let from = 0;
         const set = breakLines(text, typeWidth(54), { width: w, height: (bottom - top) * 0.29, max: 54, lines: 4, leading: 1.2 });
-        group(x, y, 0.5 + 0.5 * k, -0.045, () => set.lines.forEach((value, i) =>
-          txt(value, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, w, after ? ink : white, 900, after ? white : ink, after ? 7 : 8, after ? 0 : 4, "center", set.size * 1.16)));
+        group(x, y, 0.5 + 0.5 * k, -0.045, () => set.lines.forEach((value, i) => {
+          const start = text.indexOf(value, from);
+          if (start >= 0) from = start + value.length;
+          amountLine(value, start, after ? rightAmounts : leftAmounts, now, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, w, after ? ink : white, after ? white : ink, after ? 7 : 8, after ? 0 : 4, set.size * 1.16);
+        }));
       };
       inside(said(left, leftAt, turn), 270 - 144 * open, 440 - 214 * open, false, back(sat((now - leftAt + 0.3) / 0.36)) * (1 - 0.24 * quiet));
       inside(said(right, rightAt, timed.total), 402 + 150 * (1 - open), 232, true, back(sat((now - turn) / 0.42)));
@@ -1080,8 +1292,8 @@ export function paintStudyDoodle(
       const enter = (at: number, length: number) => { const k = back(sat((now - at) / length)); return k > 0 ? 0.55 + 0.45 * k : 0; };
       const settled = smooth(open);
       ribbon(oldSet, 270 + (34 + (oldSet.reach + 6) * tag - 270) * settled, 136 + (tagFoot - oldSet.total * tag / 2 - 136) * settled, red,
-        enter(leftAt - 0.3, 0.36) * (1 + (tag - 1) * settled), -0.05, 1 - settled);
-      ribbon(ribbonSet(said(right, rightAt, timed.total), 214, 500, 94), 270, 798, yellow, enter(turn, 0.42) * (1 + 0.05 * sin(PI * sat((now - wins - 0.2) / 0.42))), -0.05);
+        enter(leftAt - 0.3, 0.36) * (1 + (tag - 1) * settled), -0.05, 1 - settled, now);
+      ribbon(ribbonSet(said(right, rightAt, timed.total), 214, 500, 94, rightAmounts), 270, 798, yellow, enter(turn, 0.42) * (1 + 0.05 * sin(PI * sat((now - wins - 0.2) / 0.42))), -0.05, 1, now);
     } else if (heading) {
       const set = breakLines(heading, typeWidth(76), { width: 470, height: 172, max: 76, lines: 2, leading: 1.2 });
       const after = suppress ? headingAfterMs(config.titleUntilMs, timed.total * 1000) : -300;
@@ -1116,7 +1328,7 @@ export function paintStudyDoodle(
     const walk = sat(now / Math.min(2.3, wonder + 0.35)), phase = walk * 8 * PI;
     const run = 1 - smooth(sat((walk - 0.8) / 0.2));
     const x = 118 + (pressed ? 30 : 58) * walk, y = 520 - abs(sin(phase)) * 16 * run + 4 * sin(now * 5);
-    const kind = doodleProp(story);
+    const kind = doodleProp(story, true);
     const time = spokenClock(story);
     desert(now * 5 / Math.max(5, total));
     c.save();
@@ -1207,14 +1419,18 @@ export function paintStudyDoodle(
       let cy = top + (room - height) / 2;
       group(270 + 605 * (1 - enter) - 605 * leave, 0, 1, 0, () => sets.forEach((set, i) => {
         const k = i || set.at > 0.2 ? back(sat((now - set.at) / 0.36)) : back(sat((now + 0.16) / 0.4));
+        const amounts = timed.spoken ? amountsOf(set.text, set.at, parts[parts.indexOf(page[i]) + 1]?.at ?? total) : [];
+        let from = 0;
         set.lines.forEach((value, j) => {
+          const start = set.text.indexOf(value, from);
+          if (start >= 0) from = start + value.length;
           const step = set.size * 1.16, line1 = page.length === 1 && set.lines.length > 1 && j < set.lines.length - 1;
           // The opening phrase fills the page until the next one is said.
           const alone = i || !sets[1] ? 0 : 1 - smooth(sat((now - sets[1].at + 0.3) / 0.36));
           const grow = 1 + alone * (Math.min(1.7, room / (set.lines.length * step), 458 / Math.max(...set.lines.map(typeWidth(set.size)))) - 1);
           const home = cy + step / 2, free = top + room / 2 + (j - (set.lines.length - 1) / 2) * step * grow;
           if (k > 0) group(0, home + (free - home) * alone + 16 * (1 - k), (0.7 + 0.3 * k) * grow, -0.045, () =>
-            txt(value, 0, 0, set.size, 470, set.loud && !line1 ? yellow : white, 900, ink, 13, 7, "center", step * 1.02));
+            amountLine(value, start, amounts, now, 0, 0, set.size, 470, set.loud && !line1 ? yellow : white, ink, 13, 7, step * 1.02));
           cy += step;
         });
       }));
