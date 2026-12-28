@@ -1670,6 +1670,10 @@ withLookText(CURRENT_LOOK, () => {
   const cut = planInsertWindows({ templateId: "bento.glass-metrics", script: said.join(" "), captions: heard, audioEndMs: 9_000 });
   check("the sentence after a share gets a card of its own", Boolean(cut?.some((window) => /320 คน$/u.test(window.text))), JSON.stringify(cut?.map((window) => window.text)));
 
+  check("a change told later does not hold two other facts on one number",
+    !sureInsert("bento.glass-metrics", "ปั่นครบ 20 วันแล้ว ระยะรวม 310 กิโลเมตร เอวลดจาก 92 เหลือ 85 เซนติเมตร")
+      && sureInsert("bento.glass-metrics", "เอวลดจาก 92 เหลือ 85 เซนติเมตร"));
+
   // Only quoted words are messages.
   const never = () => false;
   const voices = (text: string) => { const phrases = spokenPhrases(text); return phrases.map((phrase, i) => `${chatVoices(phrases, never)?.[i]}:${phrase}`).join("|"); };

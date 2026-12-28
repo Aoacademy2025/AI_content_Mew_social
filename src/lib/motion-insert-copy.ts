@@ -566,9 +566,11 @@ export function sureInsert(templateId: MotionTemplateId, text: string): boolean 
   // "ลดจาก 78 | เหลือ 66 ครั้ง" is one statement, from the phrase that names the old amount on.
   const old = !isFirstLookText() && CHANGED.test(text) ? phrases.slice(0, at).findLastIndex(phrase => /จาก|เดิม|ราคาเต็ม|ปกติ/u.test(phrase)) : -1;
   if (old >= 0) at = old;
+  // The change has to be the one the number tells: "วิ่งครบ 30 วัน | ระยะรวม 142 กิโล | ลดจาก 78 เหลือ 66" says it later.
+  const changes = CHANGED.test(isFirstLookText() ? text : text.slice(0, text.indexOf(copy.badgeText, copy.title?.length ?? 0) + copy.badgeText.length));
   const before = phrases.slice(0, at).filter(phrase => TIME.exec(phrase)?.[0] !== phrase), lead = phrases[at] ?? "";
   return !before.length || !before.some(phrase => CLOSED.test(phrase) || QUESTION.test(phrase) || FORBIDS.test(phrase))
-    && (CHANGED.test(text) && old < 0 || before.length === 1 && !/[0-9๐-๙]/u.test(before[0]) && baseGraphemeCount(before[0]) <= 30
+    && (changes && old < 0 || before.length === 1 && !/[0-9๐-๙]/u.test(before[0]) && baseGraphemeCount(before[0]) <= 30
       && (/^(?:ลด|เหลือ|ราคา|แค่|เพียง|เริ่มต้น|พิเศษ|ขาย|ประหยัด|จ่าย)/u.test(lead) || namesThing(before[0])));
 }
 
