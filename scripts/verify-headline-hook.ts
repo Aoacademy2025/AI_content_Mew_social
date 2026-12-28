@@ -651,6 +651,8 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
   const line = "ร้านนี้เปิดมาแปดปี วันนี้ลดทั้งร้าน";
   assert.equal(lineCuts(line), lineCuts(line), "remembered");
   assert.ok(Object.isFrozen(lineCuts(line)), "and nobody can change it");
+  const [chapter, first] = ["พวกเขาเริ่มจาก", "พวกเขาเริ่มจากบท"].map((before) => lineCuts("พวกเขาเริ่มจากบทแรกใหม่หมดเลย").find(({ index }) => index === before.length)?.cost ?? 9);
+  assert.ok(chapter < first, "a line too long for any good place keeps 'บทแรก' whole");
 }
 
 // A title is a whole thought from the opening of the script, in its own words.

@@ -447,7 +447,7 @@ export type LineCut = Readonly<{ index: number; cost: number }>;
 // The cards ask for the same texts in every size of every frame. Shared, so nobody may change a list.
 const rememberedCuts = new Map<string, readonly LineCut[]>();
 
-/** Where a card may start a new line, from 0 (between phrases) to `LAST_RESORT` (between words that belong together). */
+/** Where a card may start a new line, from 0 (between phrases) to `LAST_RESORT` and more (between words that belong together). */
 export function lineCuts(text: string): readonly LineCut[] {
   const known = rememberedCuts.get(text);
   if (known) return known;
@@ -490,7 +490,10 @@ function cutsOf(text: string): LineCut[] {
     for (const index of starts) {
       if (index <= from || index >= to || amounts.some(({ start, end }) => index > start && index < end)) continue;
       if (/(?:[0-9๐-๙] ?|กด|แอด|ไร้|เมล็ด)$/u.test(text.slice(0, index)) || TIED.some(([first, second]) => first.test(text.slice(0, index)) && second.test(text.slice(index)))) continue;
-      if (/^[\p{L}\p{N}฿$@#(“"]/u.test(text.slice(index)) && !/^(?:ๆ|[\u0E30-\u0E3A\u0E45-\u0E4E])/u.test(text.slice(index))) cuts.push({ index, cost: LAST_RESORT });
+      if (/^[\p{L}\p{N}฿$@#(“"]/u.test(text.slice(index)) && !/^(?:ๆ|[\u0E30-\u0E3A\u0E45-\u0E4E])/u.test(text.slice(index))) {
+        // "จากบท|แรก": worst of all before a word that ends a phrase.
+        cuts.push({ index, cost: LAST_RESORT + (CLOSES.test(text.slice(index)) ? 0.3 : 0) });
+      }
     }
   }
   return cuts.sort((a, b) => a.index - b.index);
