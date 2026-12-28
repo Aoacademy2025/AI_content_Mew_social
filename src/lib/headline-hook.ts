@@ -706,6 +706,10 @@ export function applyHeadlineHookPatchWithFallback(
       merged.headline = fallback.headline;
       if (current) merged.leadText = fallback.leadText;
       delete merged.typed;
+    } else if (!isTitleStylePick(patch)) {
+      // No safe short title in this script, but somebody switched one on: give them words to edit.
+      merged.headline = firstLookHeadline(sourceText);
+      if (merged.headline) delete merged.typed;
     }
   }
   return merged;
@@ -935,6 +939,8 @@ export type SmartDefaultHeadlineCaptionInput = {
 
 export type DeriveSmartDefaultHeadlineHookInput = {
   captions: ReadonlyArray<SmartDefaultHeadlineCaptionInput>;
+  /** The whole script. One caption is often only a part of the sentence. */
+  sourceText?: string;
   totalDurationMs: number;
   accentColor?: string;
   subtitleVerticalPos?: number;
@@ -968,13 +974,15 @@ export function deriveSmartDefaultHeadlineHook(
     ) ?? input.captions.find((cap) => typeof cap?.text === "string" && cap.text.trim().length > 0);
   if (!openingCaption) return undefined;
 
-  const headline = trimSmartHeadlineAtWordBoundary(
+  const source = input.firstLook ? "" : input.sourceText?.trim() ?? "";
+  const whole = source ? scriptHeadline(source.slice(Math.max(0, source.indexOf(openingCaption.text.trim())))) : null;
+  const headline = whole ? whole.headline : trimSmartHeadlineAtWordBoundary(
     openingCaption.text,
     MAX_SMART_DEFAULT_HEADLINE_CHARS,
     input.firstLook,
   );
   if (!headline) return undefined;
-  const opening = input.firstLook ? null : scriptHeadline(headline);
+  const opening = input.firstLook ? null : whole ?? scriptHeadline(headline);
 
   const durationMs = Math.min(
     SMART_DEFAULT_HEADLINE_DURATION_MS,
@@ -1062,6 +1070,7 @@ export function resolveInitialPostPhaseHeadlineHook(
   if (!input.hasSavedSnapshot) {
     const smartSeeded = deriveSmartDefaultHeadlineHook({
       captions: input.captions,
+      sourceText: input.headlineSourceText,
       totalDurationMs: input.totalDurationMs,
       accentColor: input.accentColor,
       subtitleVerticalPos: input.subtitleVerticalPos,

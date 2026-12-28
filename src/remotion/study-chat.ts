@@ -1,5 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
-import { motionQuantities, motionTextBoundaries } from "../lib/motion-text";
+import { motionQuantities } from "../lib/motion-text";
+import { lineCuts } from "../lib/phrase-breaks";
 import { currencySign, spokenMoney } from "../lib/spoken-price";
 import { cardCutBoundaries } from "../lib/tts-timing";
 import { motionClock } from "./motion-reveal";
@@ -165,8 +166,8 @@ function wrap(ctx: Context, text: string, maxWidth: number) {
   const loans = [...text.matchAll(/แช[ตท]|แพ[็]?[กค]|คอมเม[น้]*[ทต]?์?|เม้นท?์?|อินบ็อกซ์/gu)];
   const safe = (cut: number) => !loans.some(q => cut > q.index! && cut < q.index! + q[0].length) && !quantities.some(q => cut > q.index! && cut < q.index! + q[0].length)
     && !(text.slice(0, cut).endsWith("ราย") && text.slice(cut).startsWith("ละเอียด"));
-  const preferred = new Set(motionTextBoundaries(text));
-  const cuts = [0, ...cardCutBoundaries(text).filter(safe), text.length];
+  const breaks = lineCuts(text).filter(({ index }) => safe(index));
+  const cuts = [0, ...breaks.map(({ index }) => index), text.length];
   const cost = cuts.map(() => Infinity);
   const next = cuts.map(() => cuts.length - 1);
   cost[cost.length - 1] = 0;
@@ -176,8 +177,7 @@ function wrap(ctx: Context, text: string, maxWidth: number) {
       if (!line) continue;
       const ratio = width(line) / maxWidth;
       if (ratio > 1 && j > i + 1) break;
-      const penalty = j === cuts.length - 1 ? 0 : /\s/u.test(text.slice(cuts[j] - 1, cuts[j] + 1))
-        ? 0 : preferred.has(cuts[j]) ? .08 : .4;
+      const penalty = breaks[j - 1]?.cost ?? 0;
       const score = cost[j] + 1 + (1 - ratio) ** 2 + penalty + 50 * Math.max(0, ratio - 1);
       if (score < cost[i]) {
         next[i] = j;

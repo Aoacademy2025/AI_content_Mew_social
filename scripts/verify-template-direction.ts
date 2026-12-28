@@ -190,6 +190,8 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(accent(cards("#0EA5E9"), { artDirection: "life-drama", topPercent: 45 }), undefined, "cream goes with everything");
   assert.equal(accent(cards("#1F2937", "#F5F5F4"), { preset: "question-pill" }), undefined, "ink and paper are no accent");
   assert.equal(accent([{ ...footage }], { preset: "question-pill" }), undefined);
+  assert.equal(accent(cards("#F59E0B", "#F9FAFB", 4.5), { preset: "question-pill" }), "#F59E0B", "the first card comes as the title leaves");
+  assert.equal(accent(cards("#F59E0B", "#F9FAFB", 21), { preset: "question-pill" }), undefined, "a card nobody sees next to the title has no say");
   assert.equal(accent(gold, { preset: "question-pill", presetChosen: true }), undefined, "a colour somebody chose stays");
   const violet = accent(cards("#6D28D9"), { artDirection: "shop-review", topPercent: 48 })!;
   assert.match(violet, /^#[0-9a-f]{6}$/u);

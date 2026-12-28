@@ -229,6 +229,7 @@ async function main() {
       data: { userId: owner.id, stripeSessionId: "cs_owner", plan: "PRO", amount: 59_900, status: "PAID", periodDays: 30, paidAt: new Date() },
     });
     type Order = Omit<Parameters<typeof service.prepareVideoQuote>[1], "script" | "brandProfileId">;
+    const picks = new Map<string, unknown[]>();
     const look = async (order: Order) => {
       const quote = await service.prepareVideoQuote(paid, {
         script: "คนไทย 7 ใน 10 ไม่มีเงินสำรองพอใช้ 3 เดือน เริ่มเก็บวันละ 50 บาท ครบปีมี 18,250 บาท",
@@ -239,6 +240,7 @@ async function main() {
       assert.ok("quoteId" in quote, `${JSON.stringify(order)}: ${JSON.stringify(quote)}`);
       const input = (await service.getVideoQuoteReview(owner.id, quote.quoteId))!.execution.jobInput;
       assert.ok(input.headlineHook, `${JSON.stringify(order)}: the clip has a title`);
+      picks.set(JSON.stringify(order), [input.headlineHook.preset, input.headlineHook.presetChosen]);
       return [input.subtitleDesign?.look ?? 1, input.headlineHook.look ?? 1];
     };
     const kept: Order[] = [{}, { subtitleSize: 96 }, { subtitleColor: "#00FF00" }, { subtitlePosition: "top" }, { subtitleMode: "2" },
@@ -248,6 +250,11 @@ async function main() {
       { insertSlug: "insert-headline-viral-hook" }];
     for (const order of kept) assert.deepEqual(await look(order), [1, 1], `${JSON.stringify(order)} keeps the brand's saved drawing`);
     for (const order of chosen) assert.deepEqual(await look(order), [2, 2], `${JSON.stringify(order)} asks for today's, for captions and title`);
+    // The brand's preset is as much a choice as one in the order: cards do not recolour it. A style brings its own, which follows its cards.
+    for (const [order, preset, isPicked] of [
+      [{ subtitleStyle: "viral" }, "banner", true], [{ templateId: "finance-clear" }, "banner", true],
+      [{ headlineHookStyle: "viral" }, "viral", true], [{ styleSlug: "clip-health-simple" }, "question-pill", undefined],
+    ] as const) assert.deepEqual(picks.get(JSON.stringify(order)), [preset, isPicked], JSON.stringify(order));
 
     // Cross-user brandProfileId fails closed with brand_not_found
     const crossUserQuote = await service.prepareVideoQuote(other, {

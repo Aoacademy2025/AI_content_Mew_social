@@ -802,7 +802,7 @@ export function usePostPhaseEditor(
       captions: regroupCaptions(originalCapsRef.current, presetCardLen, effectiveWords, effectiveFullText, cfg.fontSize, config),
       cardLen: presetCardLen,
     }),
-    onApplyHeadline: (config) => setHeadlineHook({ ...config, look: config.look, ...timeOfStyle(config, resolvedHeadlineHook) }),
+    onApplyHeadline: (config) => setHeadlineHook({ ...config, look: config.look, presetChosen: config.presetChosen, ...timeOfStyle(config, resolvedHeadlineHook) }),
     onApplyLogo: onLogoOverlayChange,
     canApplyLogo: canRunProjectOperation,
     enabled: !clip,

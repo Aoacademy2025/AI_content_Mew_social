@@ -130,6 +130,13 @@ async function main() {
     "headline preset never carries project-specific copy or layer state",
   );
 
+  const picked = await saveEditorStylePreset({
+    userId: owner.id, plan: owner.plan, kind: "headline", name: "พาดหัวข่าว",
+    config: { ...HEADLINE_CONFIG, presetChosen: true },
+  });
+  ok(headline.kind === "headline" && !("presetChosen" in headline.config), "an automatic preset is not saved as a choice");
+  ok(picked.kind === "headline" && picked.config.presetChosen === true, "a picked preset is saved as picked, so it keeps its own colour");
+
   await prisma.editorStylePreset.create({
     data: {
       userId: owner.id,

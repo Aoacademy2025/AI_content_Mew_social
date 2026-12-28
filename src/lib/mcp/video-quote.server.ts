@@ -456,6 +456,10 @@ async function resolveQuoteExecution(
     ?? styleResolution.headlineInsertConfig?.preset
     ?? clipDefaults?.headlineHookPreset
     ?? (!brandHookDisabled ? (brandVd?.headlineHookPreset ?? templatePack?.headlineHookPreset ?? undefined) : undefined);
+  // Somebody picked this preset, for this clip or for the brand. One that a template brings follows its cards.
+  const isPresetChosen = Boolean(input.headlineHookStyle || input.visualHookStyle)
+    || (resolvedHeadlineHookStyle !== undefined && !styleResolution.headlineInsertConfig?.preset
+      && !clipDefaults?.headlineHookPreset && brandVd?.headlineHookPreset === resolvedHeadlineHookStyle);
   // The script comes first: `title` names the job in the customer's list and is often a
   // working label, so it is the seed only when there is no script to read (a presenter
   // clip, whose words are not known until it is transcribed).
@@ -468,7 +472,7 @@ async function resolveQuoteExecution(
       : undefined;
   // A presenter upload may have no words until transcription. Keep the
   // chosen style and timing ready for the first export, before any edits.
-  const requestedHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+  const askedHeadlineHook = resolveInitialHeadlineHookFromJobInput(
     {
       ...input,
       ...(fallbackTitle?.headline ? { headlineHook: fallbackTitle.headline } : {}),
@@ -478,11 +482,10 @@ async function resolveQuoteExecution(
     60_000,
     subtitle.design.verticalPos,
   );
+  const requestedHeadlineHook = askedHeadlineHook && isPresetChosen
+    ? { ...askedHeadlineHook, presetChosen: true as const } : askedHeadlineHook;
   const baseHeadlineHook = (requestedHeadlineHook && fallbackTitle?.headline
-    ? {
-        ...requestedHeadlineHook, leadText: fallbackTitle.leadText,
-        ...(input.headlineHookStyle || input.visualHookStyle ? { presetChosen: true as const } : {}),
-      }
+    ? { ...requestedHeadlineHook, leadText: fallbackTitle.leadText }
     : requestedHeadlineHook) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
     ? normalizeHeadlineHook({
         enabled: false, headline: "", headlineFromScript: true, look: CURRENT_LOOK,

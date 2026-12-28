@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { baseGraphemeCount } from "../src/lib/card-line-budget";
 import { planAutoMixMotionBeatIndices, planSemanticAutoMixSources } from "../src/lib/automix-plan";
 import { MOTION_THEME_IDS, normalizeMotionTemplateConfig, planMotionSceneForWindow } from "../src/lib/motion-broll-catalog";
 import { clipDirection, directionForInsert } from "../src/lib/motion-direction";
@@ -8,6 +9,7 @@ import { placeStyleMotionCard } from "../src/lib/style-motion-card";
 import { spokenClock } from "../src/lib/thai-clock";
 import { clipArtSubject } from "../src/remotion/clip-art-subject";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
+import { motionQuantities, motionTextBoundaries } from "../src/lib/motion-text";
 import { breakLines } from "../src/remotion/motion-lines";
 import { chatNoticeKind, chatSides, chatStars } from "../src/remotion/study-chat";
 import { doodleMood, doodleProp } from "../src/remotion/study-doodle";
@@ -119,6 +121,25 @@ for (const text of ["เมื่อก่อนต้องนั่งตอ�
   for (const word of ["แชต", "ลูกค้า", "ห้องสมุด", "น้ำเงิน", "TikTok"])
     if (text.includes(word)) assert.ok(lines.some(line => line.includes(word)), `${word} is cut: ${lines.join("|")}`);
 }
+
+// A line ends where a phrase ends. "หน้าสกปรกหมอ | ขอแนะนำ" would say that the doctor is dirty.
+for (const [text, ...expected] of [
+  ["สิวขึ้นซ้ำที่เดิมไม่ใช่เพราะหน้าสกปรกหมอขอแนะนำสามข้อ", "สิวขึ้นซ้ำที่เดิม", "ไม่ใช่เพราะหน้าสกปรก", "หมอขอแนะนำสามข้อ"],
+  ["แอปจดบัญชีด้วยสมุดเงินหายเดือนละสามพัน", "แอปจดบัญชีด้วยสมุด", "เงินหาย", "เดือนละสามพัน"],
+  ["ลูกค้าถามราคาแล้วหายไปเลย", "ลูกค้าถามราคา", "แล้วหายไปเลย"],
+  ["ก่อนล็อกบ้าน เก็บกุญแจเข้ากระเป๋า", "ก่อนล็อกบ้าน", "เก็บกุญแจ", "เข้ากระเป๋า"],
+] as const) {
+  assert.deepEqual(breakLines(text, line => baseGraphemeCount(line) * 24, { width: 300, height: 260, max: 54 })?.lines, expected);
+}
+for (const [text, inside] of [
+  ["หน้าสกปรกหมอขอแนะนำสามข้อ", "หมอขอแนะนำ"], ["บริษัทเสียเวลากับงานเอกสาร", "เสียเวลา"], ["ปีนี้ร้านเราขายกล้วยทอดไปแล้ว", "ไปแล้ว"],
+  ["ลูกค้ามาถึงแล้วได้นั่งทันที", "มาถึงแล้ว"], ["เก็บเงินได้เดือนละสามพันบาท", "เดือนละสามพันบาท"],
+] as const) {
+  const at = text.indexOf(inside);
+  assert.ok(motionTextBoundaries(text).every((edge) => edge <= at || edge >= at + inside.length), `${inside} stays whole`);
+}
+// A year and a floor count nothing.
+assert.deepEqual(motionQuantities("เปิดปี 2475 คนต่อแถว 300 คน ถึงชั้น 13 คืนนั้น").map(([found]) => found), ["300 คน"]);
 
 // A line without a fitting picture says so, and the caller keeps the footage.
 for (const [direction, text, subject] of [

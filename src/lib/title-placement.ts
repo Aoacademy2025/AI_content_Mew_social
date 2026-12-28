@@ -115,14 +115,19 @@ const sameHue = (a: string, b: string) => {
   return Math.min(gap, 360 - gap) <= SAME_HUE_DEGREES;
 };
 
+/** A card that begins this early belongs to the opening, also when the title has just left. */
+const OPENING_CARDS_MS = 6_000;
+
 /**
- * One clip has one accent: a title takes the colour of the cards that come with it, light enough
- * for its dark ground. Undefined when its own colour already goes with them.
+ * The opening has one accent: a title takes the colour of the cards that come with it, light enough
+ * for its dark ground. Undefined when its own colour already goes with them. A card later in the
+ * clip is never seen next to the title and has no say.
  */
-function accentOfCards(hook: HeadlineHookConfig, scenes: readonly OpeningScene[]): string | undefined {
+function accentOfCards(hook: HeadlineHookConfig, scenes: readonly OpeningScene[], titleEndMs: number): string | undefined {
   const own = titleAccent(hook);
   if (hook.presetChosen || !isAccent(own)) return undefined;
   for (const scene of scenes) {
+    if (startOf(scene) >= Math.max(titleEndMs, OPENING_CARDS_MS)) continue;
     const card = isCard(scene) && normalizeMotionTemplateConfig(scene.motionTemplate, parseMotionTemplateIdFromUri(scene.src) ?? undefined);
     if (!card) continue;
     const brand = normalizeMotionBrandCi(card.brandCi, card.themeId);
@@ -288,7 +293,7 @@ export function positionOpeningTitle(
     delete placed.leaveAtMs;
     delete placed.shade;
     if (paperInk) placed.paperInk = paperInk;
-    const accent = accentOfCards(hook, visible);
+    const accent = accentOfCards(hook, visible, gone);
     if (accent) placed.accent = accent;
     if (end) placed.leaveAtMs = Math.round(end);
     // A presenter is no scene of its own: with nothing else on the screen, it is footage too.
