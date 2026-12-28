@@ -794,6 +794,7 @@ export async function applyStyleCommunityItemToProject(
         ...(existingHook?.subheadline ? { subheadline: existingHook.subheadline } : {}),
         ...snapshot.recipe.headline,
         ...timeOfStyle(snapshot.recipe.headline, existingHook),
+        presetChosen: true,
         ...(title.headline ? {} : { headlineFromScript: true as const }),
       };
       nextDraft.headlineHook =

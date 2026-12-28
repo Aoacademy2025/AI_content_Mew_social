@@ -45,6 +45,8 @@ export type HeadlineHookConfig = {
   /** Somebody set `durationMs`, also when it is the standard time: the title stays exactly that long. */
   timeChosen?: true;
   preset: HeadlineHookPreset;
+  /** Somebody picked this preset for the title, so it keeps the colour it was picked with. */
+  presetChosen?: true;
   /** Set when a title is made or restyled. Without it the title keeps the drawing, place and
    * time it was saved with. New words alone never set it. */
   look?: Look;
@@ -92,6 +94,8 @@ export type HeadlineHookConfig = {
   typed?: true;
   /** Ink for the key line when the title opens on a light motion card (`positionOpeningTitle`). */
   paperInk?: string;
+  /** Colour of the key line when the cards of the clip have another one (`positionOpeningTitle`). */
+  accent?: string;
   /** The title is gone from this moment on: its last word was spoken (`positionOpeningTitle`). */
   leaveAtMs?: number;
   /** The title stands on footage: a wide soft shade goes with it (`positionOpeningTitle`). */
@@ -133,6 +137,16 @@ export const TITLE_DIRECTIONS: Record<ActiveStylePackId, TitleDirection> = {
   "proud-moment-highlight": { font: "Fahkwang", accent: "#FFE3AB", top: 22, layout: "editorial", enterMs: 460 },
   "product-beat-showcase": { font: "K2D", accent: "#FFEF86", top: 16, layout: "ink", enterMs: 180 },
 };
+
+const PLATE_ACCENT: Record<Exclude<HeadlineHookPreset, "viral">, string> = {
+  clean: "#FDE68A", news: "#FF9AA6", banner: "#FDBA74", "stat-burst": "#FEF08A", "question-pill": "#7DD3FC",
+};
+
+/** The colour of the key line as the title's own design has it. */
+export function titleAccent(hook: Pick<HeadlineHookConfig, "artDirection" | "preset">): string {
+  return isTitleDirection(hook.artDirection) ? TITLE_DIRECTIONS[hook.artDirection].accent
+    : PLATE_ACCENT[hook.preset === "viral" ? "clean" : hook.preset];
+}
 
 /** Whether the title has today's design. A style layout or a lead line never existed before it. */
 export function hasCurrentTitleLook(hook: Partial<HeadlineHookConfig> | null | undefined): boolean {
@@ -180,7 +194,7 @@ export function titleInLook<T extends HeadlineHookConfig | null | undefined>(hoo
   if (isCurrentLook(look)) return { ...hook, look };
   const {
     look: _look, artDirection, leadText: _lead, typed: _typed, paperInk: _ink, leaveAtMs: _leave, shade: _shade,
-    placedTop: _placed, anchor, offsetPercent, topPercent, ...title
+    accent: _accent, presetChosen: _chosen, placedTop: _placed, anchor, offsetPercent, topPercent, ...title
   } = unplacedTitle<HeadlineHookConfig>(hook);
   const moved = !isTitleDirection(artDirection) || !isDirectionTop(artDirection, topPercent);
   return {
@@ -197,15 +211,16 @@ export function directTemplateTitle(
   id: unknown,
   preset?: HeadlineHookPreset,
 ): Partial<HeadlineHookConfig> {
-  if (!isTitleDirection(id)) return { look: CURRENT_LOOK, artDirection: undefined };
+  const design: Partial<HeadlineHookConfig> = { look: CURRENT_LOOK, presetChosen: undefined };
+  if (!isTitleDirection(id)) return { ...design, artDirection: undefined };
   const current = saved && unplacedTitle(saved);
   const previous = current?.artDirection;
   const moved = current?.topPercent !== undefined && !(isTitleDirection(previous)
     ? isDirectionTop(previous, current.topPercent)
     : current.topPercent === DEFAULT_HEADLINE_HOOK_TOP_PERCENT);
-  if (moved || (current?.anchor && !previous)) return { look: CURRENT_LOOK, artDirection: id };
+  if (moved || (current?.anchor && !previous)) return { ...design, artDirection: id };
   return {
-    look: CURRENT_LOOK,
+    ...design,
     artDirection: id,
     ...bandAt(isSplitScreenTitle({ artDirection: id, preset }) ? SPLIT_SCREEN_TITLE_TOP : TITLE_DIRECTIONS[id].top),
   };
@@ -505,6 +520,7 @@ export function normalizeHeadlineHook(
     preset: isHeadlineHookPreset(input.preset)
       ? input.preset
       : DEFAULT_HEADLINE_HOOK_PRESET,
+    ...(input.presetChosen === true ? { presetChosen: true as const } : {}),
     topPercent,
     ...(anchor ? { anchor } : {}),
     ...(offsetPercent !== undefined ? { offsetPercent } : {}),
@@ -555,13 +571,15 @@ export function timeOfStyle(
   return { durationMs, timeChosen: style.timeChosen ?? (current?.durationMs === durationMs ? current.timeChosen : undefined) };
 }
 
+const isHexColor = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/iu.test(value);
+
 /** What only a title taken from the script carries. */
 function openingTitleFields(
   input: Record<string, unknown>,
   headline: string,
   durationMs: number,
   topPercent: number,
-): Pick<HeadlineHookConfig, "leadText" | "typed" | "paperInk" | "leaveAtMs" | "shade" | "placedTop"> {
+): Pick<HeadlineHookConfig, "leadText" | "typed" | "paperInk" | "accent" | "leaveAtMs" | "shade" | "placedTop"> {
   if (typeof input.leadText !== "string" || !headline.trim()) return {};
   const lead = input.leadText.replace(/\s+/gu, " ").trim();
   // Edited words no longer open with the old lead: the whole title is the key line then.
@@ -569,8 +587,8 @@ function openingTitleFields(
   return {
     leadText,
     ...(input.typed === true ? { typed: true as const } : {}),
-    ...(typeof input.paperInk === "string" && /^#[0-9a-f]{6}$/iu.test(input.paperInk)
-      ? { paperInk: input.paperInk } : {}),
+    ...(isHexColor(input.paperInk) ? { paperInk: input.paperInk } : {}),
+    ...(isHexColor(input.accent) ? { accent: input.accent } : {}),
     ...(input.shade === true ? { shade: true as const } : {}),
     // Only the standard opening beat follows the voice. A chosen duration stays as chosen.
     ...(typeof input.leaveAtMs === "number" && followsVoice(input, durationMs)
@@ -677,6 +695,8 @@ export function applyHeadlineHookPatchWithFallback(
     delete merged.look;
     delete merged.leadText;
   }
+  // A template names its layout next to the preset, and undo hands back a whole title. A person only picks the preset.
+  if (patch.preset && !("artDirection" in patch) && !("look" in patch)) merged.presetChosen = hasCurrentTitleLook(merged) || undefined;
   if (patch.headline?.trim() && patch.headline !== current.headline && !("typed" in patch)) merged.typed = true;
   if (patch.durationMs !== undefined && patch.durationMs !== current.durationMs && !("timeChosen" in patch)) merged.timeChosen = true;
   if (patch.enabled === true && !merged.headline.trim()) {

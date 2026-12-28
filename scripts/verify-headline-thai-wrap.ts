@@ -143,6 +143,40 @@ function makeHook(
     { artDirection: "comic-story", topPercent: 48 }, { preset: "clean", topPercent: 17 }, { preset: "banner", topPercent: 17 },
     { artDirection: "listicle-fast", topPercent: 17, paperInk: "#7A3E00" }, { artDirection: "thai-history", topPercent: 17, shade: undefined },
   ] as const) assert.equal(shadeOf(opts), undefined, "not in the middle of a face, not behind a plate, not on paper");
+  // Letters without a box carry their own dark along, at any height, also words somebody typed.
+  for (const artDirection of ["thai-ghost", "news-fast", "shop-review", "life-drama", "ai-tech-doc", "true-crime"] as const) {
+    for (const topPercent of [17, 45, 67]) {
+      const darkest = (opts: Partial<HeadlineHookConfig>) => [...from({ artDirection, topPercent, ...opts }).matchAll(/text-shadow:([^;"]*)/gu)]
+        .map(([, shadow]) => (shadow.match(/rgba\(5, 8, 15, (?:1|0\.[89]\d*)\)/gu) ?? []).length);
+      for (const opts of [{ shade: true }, { leadText: undefined }] as const) {
+        assert.ok(darkest(opts).every((layers) => layers >= 5), `${artDirection} at ${topPercent}: dark enough for a white wall`);
+      }
+    }
+    assert.ok(!/radial-gradient/u.test(from({ artDirection, leadText: undefined })), "no dark oval beside the words");
+  }
+  // The shade is still full at the last line, however many lines there are.
+  for (const headline of ["ร้านเงียบไปไหม", "เที่ยงคืนพอดี เทียนเล่มนั้นดับเอง", "ลดค่าไฟเดือนละ 500 บาท ทำตามสามข้อนี้ได้เลย"]) {
+    const hook = makeHook(headline, { artDirection: "listicle-fast", leadText: "", shade: true, durationMs: 3_000, topPercent: 18 });
+    const markup = renderToStaticMarkup(React.createElement(HeadlineHookView, { hook }));
+    const [, height, full] = /data-title-shade="true" style="[^"]*height:([\d.]+)px;[^"]*?0\.500\) ([\d.]+)%/u.exec(markup)!.map(Number);
+    const words = rows(markup).reduce((sum, row) => sum + row.px * 1.3, 0);
+    assert.ok(height * full / 100 >= 0.18 * 1920 + words / 2 - rows(markup).at(-1)!.px * 0.25, `${headline}: dark behind the last line`);
+    assert.ok(height < 1920 * 0.55, `${headline}: and gone above the eyes of a presenter`);
+  }
+  const tinted = from({ artDirection: "finance-clear", accent: "#FACC15" });
+  assert.deepEqual(rows(tinted).slice(1).map((row) => row.color), rows(tinted).slice(1).map(() => "#FACC15"));
+  assert.ok(!/125, 211, 252/u.test(from({ preset: "question-pill", accent: "#F59E0B" })), "the edge of the plate goes with the letters");
+  // It comes and goes without a jump: nothing of it is left to cut off in its last frame.
+  for (const opts of [{ preset: "viral" }, { preset: "clean" }, { artDirection: "thai-ghost" }, { artDirection: "news-fast" }] as const) {
+    const hook = makeHook("ก่อนนอนคืนนี้", { durationMs: 3_000, ...opts });
+    const frames = Array.from({ length: 90 }, (_, i) => headlineHookMotionAt(i * 1000 / 30, 3_000, hook));
+    assert.ok(frames.at(-1)!.opacity < 0.01 && frames.at(-1)!.shade! < 0.01, "gone in its last frame");
+    const jumps = frames.slice(1).map((frame, i) => Math.abs(frame.shade! - frames[i].shade!));
+    assert.ok(Math.max(...jumps) <= 0.3, `the dark never jumps (${Math.max(...jumps)})`);
+    assert.deepEqual(headlineHookMotionAt(2_779, 3_000, hook), headlineHookMotionAt(1_500, 3_000, hook), "and rests in between");
+  }
+  const former = headlineHookMotionAt(2_900, 3_000, makeHook("ก่อนนอนคืนนี้", { look: undefined, durationMs: 3_000 }));
+  assert.deepEqual(former, { opacity: 1 - (120 / 220) ** 4, translateY: -8 * (120 / 220) ** 4, scale: 1 }, "a saved title moves as it did");
   const paper = from({ artDirection: "listicle-fast", paperInk: "#7A3E00" });
   assert.deepEqual(rows(paper).map((row) => row.color), ["#1C1917", ...rows(paper).slice(1).map(() => "#7A3E00")]);
   assert.ok(!/text-stroke/u.test(paper), "dark ink on paper needs no outline");

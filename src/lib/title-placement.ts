@@ -1,7 +1,7 @@
 import {
   DEFAULT_HEADLINE_HOOK_TOP_PERCENT, followsVoice, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
   MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
-  resolvedTitleFont, unplacedTitle, type HeadlineHookConfig,
+  resolvedTitleFont, titleAccent, unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
 import { baseGraphemeCount } from "./card-line-budget";
 import { HEADLINE_SUBTITLE_COLLISION_PERCENT } from "./face-safe-placement";
@@ -80,6 +80,7 @@ const contrast = (a: string, b: string) => {
   const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
   return (high + 0.05) / (low + 0.05);
 };
+const toHex = (rgb: number[]) => "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 const isHex = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/iu.test(value);
 
 /** The card's own colour, dark enough to read on its paper. Undefined on a dark card or over footage. */
@@ -93,9 +94,48 @@ function paperInkOf(scene: OpeningScene): string | undefined {
   if (!isHex(brand.primaryColor)) return "#1C1917";
   let ink = brand.primaryColor;
   for (let shade = 0.95; contrast(ink, paper) < 4.6 && shade > 0; shade -= 0.05) {
-    ink = "#" + channels(brand.primaryColor).map((v) => Math.round(v * shade).toString(16).padStart(2, "0")).join("");
+    ink = toHex(channels(brand.primaryColor).map((v) => v * shade));
   }
   return ink;
+}
+
+/** Below this a colour is paper, ink or cream: it goes with everything. */
+const MIN_ACCENT_CHROMA = 72;
+/** Two colours this near on the colour wheel read as one accent. */
+const SAME_HUE_DEGREES = 32;
+const TITLE_GROUND = "#0A0E18";
+const isAccent = (value: unknown): value is string => isHex(value)
+  && Math.max(...channels(value)) - Math.min(...channels(value)) >= MIN_ACCENT_CHROMA;
+const hue = (hex: string) => {
+  const [r, g, b] = channels(hex);
+  return Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180 / Math.PI;
+};
+const sameHue = (a: string, b: string) => {
+  const gap = Math.abs(hue(a) - hue(b)) % 360;
+  return Math.min(gap, 360 - gap) <= SAME_HUE_DEGREES;
+};
+
+/**
+ * One clip has one accent: a title takes the colour of the cards that come with it, light enough
+ * for its dark ground. Undefined when its own colour already goes with them.
+ */
+function accentOfCards(hook: HeadlineHookConfig, scenes: readonly OpeningScene[]): string | undefined {
+  const own = titleAccent(hook);
+  if (hook.presetChosen || !isAccent(own)) return undefined;
+  for (const scene of scenes) {
+    const card = isCard(scene) && normalizeMotionTemplateConfig(scene.motionTemplate, parseMotionTemplateIdFromUri(scene.src) ?? undefined);
+    if (!card) continue;
+    const brand = normalizeMotionBrandCi(card.brandCi, card.themeId);
+    const colors = [brand.primaryColor, brand.accentColor].filter(isAccent);
+    if (!colors.length) continue;
+    if (colors.some((color) => sameHue(color, own))) return undefined;
+    let accent = colors[0];
+    for (let light = 0.05; contrast(accent, TITLE_GROUND) < 6.5 && light < 1; light += 0.05) {
+      accent = toHex(channels(colors[0]).map((v) => v + (255 - v) * light));
+    }
+    return accent;
+  }
+  return undefined;
 }
 
 const isCard = (scene: OpeningScene) => Boolean(scene.motionTemplate) || isMotionBrollUri(scene.src);
@@ -244,11 +284,15 @@ export function positionOpeningTitle(
       ? paperInkOf(card) : undefined;
     placed = { ...hook };
     delete placed.paperInk;
+    delete placed.accent;
     delete placed.leaveAtMs;
     delete placed.shade;
     if (paperInk) placed.paperInk = paperInk;
+    const accent = accentOfCards(hook, visible);
+    if (accent) placed.accent = accent;
     if (end) placed.leaveAtMs = Math.round(end);
-    if (first && !card) placed.shade = true;
+    // A presenter is no scene of its own: with nothing else on the screen, it is footage too.
+    if (!card) placed.shade = true;
     if (card && (autoDirection || untouched) && !isSplitScreenTitle(hook)) rest = CARD_TITLE_TOP;
     else {
       // While it says what is spoken there is no caption under it to keep away from.
