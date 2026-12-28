@@ -9,6 +9,7 @@ import {
   isMotionBrollUri, motionTemplateEntry, normalizeMotionBrandCi, normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri,
 } from "./motion-broll-catalog";
+import { wordsUnderTitle } from "./motion-visible-copy";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { readNumberScene } from "./motion-number-scene";
 import { pairQuestion } from "./opening-title";
@@ -34,16 +35,18 @@ export function titleForPreview(
     shotFaceZones?: readonly OverlayShot[]; bgVideos?: readonly OpeningScene[]; faceSafePlacement?: boolean;
   };
   if (faceSafePlacement === false) return hook;
-  return positionOpeningTitle(hook, shotFaceZones?.length ? shotFaceZones : bgVideos, subtitleTop, bgVideos, captions, words);
+  return positionOpeningTitle(hook, shotFaceZones?.length ? shotFaceZones : bgVideos, subtitleTop, bgVideos, captions, words, false);
 }
 
-/** Where the title lands over these pictures and when it is gone, for the cards that make room for it. */
+/** Where the title lands over these pictures and when it is gone, for the cards that make room for it.
+ * `endMs` 0: there will be no title, and the cards keep their place. */
 export function titleOver(
   hook: HeadlineHookConfig | undefined, bgVideos: readonly OpeningScene[], subtitleTop: number,
   captions?: readonly SpokenLine[], words?: readonly SpokenWord[],
 ): { topPercent: number; endMs?: number } {
-  if (!hook?.enabled) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT };
-  const placed = titleForPreview(hook, { bgVideos }, subtitleTop, captions, words);
+  if (!hook) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT };
+  const placed = positionOpeningTitle(hook, bgVideos, subtitleTop, bgVideos, captions, words);
+  if (!placed.enabled) return { topPercent: DEFAULT_HEADLINE_HOOK_TOP_PERCENT, endMs: 0 };
   return { topPercent: placed.topPercent, endMs: headlineHookEndMs(placed, Number.MAX_SAFE_INTEGER) };
 }
 
@@ -235,15 +238,40 @@ function openingPair(scenes: readonly OpeningScene[]) {
   return { ...question, said: textKey(inTurn.map((side) => side.text).join(" ")).key, untilMs: startOf(scene) + until };
 }
 
+const cardOf = (scene: OpeningScene) => isCard(scene)
+  ? normalizeMotionTemplateConfig(scene.motionTemplate, parseMotionTemplateIdFromUri(scene.src) ?? undefined) : null;
+
+const LATE_WORD_MS = 1_000;
+
+/** A heading shorter than this names a thing. It is not yet the line of the title. */
+const MIN_REPEATED = 10;
+
+/** The clip opens on a card that says the line of the title in its own large letters. */
+function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: readonly OpeningScene[]): boolean {
+  const scene = scenes.find((item) => startOf(item) < 100);
+  const card = scene && !scene.motionBackdrop ? cardOf(scene) : null;
+  if (!card) return false;
+  const until = Math.min(...scenes.map(startOf).filter((ms) => ms > 100), scene!.endMs ?? (scene!.end ?? Infinity) * 1000);
+  // It waits for its last word, so it can stay a little longer than planned.
+  const words = wordsUnderTitle(card, durationMs + LATE_WORD_MS, until);
+  const { key } = textKey(headline);
+  if (!key || !words.length) return false;
+  const heading = textKey(words[0]).key;
+  return textKey(words.join(" ")).key.includes(key) || (baseGraphemeCount(words[0]) >= MIN_REPEATED && key.startsWith(heading));
+}
+
 /**
- * A title that only repeats the start of a comparison asks about both sides instead. Words
- * that someone wrote stay, and so does a title over any other picture.
+ * What an automatic title says over the picture the clip opens on. One that only repeats the start
+ * of a comparison asks about both sides instead. One that repeats the heading of a card is not
+ * shown: the card is the title. Words that someone wrote or switched on stay.
  */
 export function titleOfPair(hook: HeadlineHookConfig, scenes: readonly OpeningScene[] | undefined): HeadlineHookConfig {
   if (hook.leadText === undefined || hook.typed || hook.subheadline || !Array.isArray(scenes)) return hook;
-  const pair = openingPair(scenes.filter((scene) => scene && scene.brollEnabled !== false));
+  const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
+  const pair = openingPair(visible);
   const { key } = textKey(hook.headline);
-  return pair && key && pair.said.startsWith(key) ? { ...hook, headline: pair.text, leadText: pair.lead } : hook;
+  if (pair && key && pair.said.startsWith(key)) return { ...hook, headline: pair.text, leadText: pair.lead };
+  return !hook.asked && !pair && cardSaysTitle(hook, visible) ? { ...hook, enabled: false } : hook;
 }
 
 /**
@@ -262,18 +290,27 @@ export function positionOpeningTitle(
   /** The spoken lines of the whole clip. Without them the title follows the cuts only. */
   captions?: readonly SpokenLine[],
   words?: readonly SpokenWord[],
+  /** The cards of a finished preview keep the place they were drawn in. Elsewhere they still make room. */
+  cardsMakeRoom = true,
 ): HeadlineHookConfig {
   if (!requested.enabled || !hasCurrentTitleLook(requested)) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
   const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes) : requested;
+  if (!hook.enabled) return hook;
   const generated = hook.leadText !== undefined;
   const untouched = !hook.artDirection && !hook.anchor
     && hook.offsetPercent === undefined && hook.topPercent === DEFAULT_HEADLINE_HOOK_TOP_PERCENT;
   const autoPill = hook.preset === "viral" && untouched;
   const autoDirection = isTitleDirection(hook.artDirection) && isDirectionTop(hook.artDirection, hook.topPercent);
 
+  const opening = Array.isArray(scenes)
+    ? scenes.find((scene) => scene && scene.brollEnabled !== false && startOf(scene) < 100) : undefined;
+  // A card that made no room has its own words at the top: the title goes below them.
+  const card = !cardsMakeRoom && opening && !opening.motionBackdrop ? cardOf(opening) : null;
+  const full = !!card && card.suppressTopHeader !== true && (untouched || autoDirection) && !isSplitScreenTitle(hook);
+
   let placed = hook;
-  let rest = hook.topPercent;
+  let rest = full ? Math.min(PILL_TITLE_TOP, (subtitleTop ?? 100) - HEADLINE_SUBTITLE_COLLISION_PERCENT) : hook.topPercent;
   if (generated && Array.isArray(scenes)) {
     const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
     const first = visible.find((scene) => startOf(scene) < 100);
@@ -298,8 +335,8 @@ export function positionOpeningTitle(
     if (end) placed.leaveAtMs = Math.round(end);
     // A presenter is no scene of its own: with nothing else on the screen, it is footage too.
     if (!card) placed.shade = true;
-    if (card && (autoDirection || untouched) && !isSplitScreenTitle(hook)) rest = CARD_TITLE_TOP;
-    else {
+    if (card && !full && (autoDirection || untouched) && !isSplitScreenTitle(hook)) rest = CARD_TITLE_TOP;
+    else if (!full) {
       // While it says what is spoken there is no caption under it to keep away from.
       const alone = captions?.length && spokenEnds(hook.headline, captions).some((said) => said >= gone - NEAR_CUT_MS);
       const low = alone ? Math.min(LONE_TITLE_TOP, (subtitleTop ?? 100) - LONE_TITLE_GAP)

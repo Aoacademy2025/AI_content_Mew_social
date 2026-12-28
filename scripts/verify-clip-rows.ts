@@ -47,6 +47,18 @@ const checks: [string, () => void][] = [
     const last = rowsOf({ windows: pictures(0, 2_900, 5_000), captions: [card(2_500, 3_400, "กาแฟ")], durationMs: 5_000 });
     assert.deepEqual([texts(last), last[1].captionIndexes], [["กาแฟ", ""], []], "one word that runs over the border");
   }],
+  ["a saved clip keeps the rows it had, a new one knows more words", () => {
+    // "ภาษาอังกฤษ" was two words when the saved clip was made.
+    const text = "อยากพูดภาษาอังกฤษให้คล่อง";
+    const rows = (border: number, wordLook?: 2) => texts(rowsOf({
+      windows: pictures(0, border, 3_000), captions: [card(0, 3_000, text)], durationMs: 3_000, wordLook,
+    }));
+    const borders = Array.from({ length: 28 }, (_, place) => 100 + place * 100);
+    const cuts = (wordLook?: 2) => new Set(borders.map((border) => rows(border, wordLook)[0]));
+    assert.ok(cuts().has("อยากพูดภาษา"), "a saved clip is cut where it was");
+    assert.ok(!cuts(2).has("อยากพูดภาษา") && cuts(2).has("อยากพูดภาษาอังกฤษ"), "a new clip keeps the word whole");
+    assert.ok(cuts().has("อยากพูดภาษา"), "one does not remember the other's words");
+  }],
   ["a card over three pictures", () => {
     const rows = rowsOf({ windows: pictures(0, 1_000, 2_000, 3_000), captions: [card(0, 3_000, "aaaa bbbb cccc")], durationMs: 3_000 });
     assert.deepEqual([texts(rows), rows.map((row) => row.captionIndexes)], [["aaaa", "bbbb", "cccc"], [[0], [0], [0]]]);

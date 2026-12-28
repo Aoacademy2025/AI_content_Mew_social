@@ -52,6 +52,7 @@ assert.equal(place(plain, [footage]).topPercent, 14, "a plate sits above the fac
 assert.equal(place({ ...plain, preset: "viral" }, [footage]).topPercent, 50, "a pill sits below it, clear of the captions");
 assert.equal(place({ ...plain, preset: "viral" }, [footage], null).topPercent, 64);
 assert.equal(place({ ...plain, preset: "viral" }, [cardAt(0, 4)]).topPercent, 17, "a card leaves room at the top");
+assert.ok(place({ ...plain, preset: "viral" }, [{ src: "motion://paper.quote-stamp", start: 0, end: 4, motionTemplate: { templateId: "paper.quote-stamp" } }]).topPercent >= 45, "over one that did not, the title goes below its words");
 assert.equal(place(base, [footage]).topPercent, base.topPercent - 3, "footage keeps the band of the direction, one line hangs as high as two");
 assert.equal(place(base, [cardAt(0, 4)]).topPercent, 17);
 assert.equal(place({ ...plain, durationMs: 3000 }, [cardAt(0, 4), footageFrom(4)]).leaveAtMs, 4000, "the title stays until its own card ends");

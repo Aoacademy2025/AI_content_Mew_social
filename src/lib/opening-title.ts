@@ -1,7 +1,7 @@
 // The automatic opening title: one complete thought taken from the start of the script,
 // short enough to be read at a glance on a phone. It only ever picks words that are there.
 import { baseGraphemeCount } from "./card-line-budget";
-import { hasMainClause, INTRODUCES, phraseBreaks, startsClause, TELLS, UNKNOWN_BREAK } from "./phrase-breaks";
+import { hasMainClause, INTRODUCES, mainClauseOf, phraseBreaks, startsClause, TELLS, UNKNOWN_BREAK } from "./phrase-breaks";
 import { computeProtectedSubtitleSpans } from "./subtitle-text-sanitization";
 import { loanwordSpans } from "./thai-loanwords";
 
@@ -50,7 +50,7 @@ const LINE_START = /^(?:ที่|ใน|ของ|จาก|ผู้|แบบ
 /** A sentence is over after these. */
 const SAID = /(?:ครับ|ค่ะ|คะ|ไหม|มั้ย|หรือเปล่า|หรือยัง)$/u;
 /** What stands before these is complete without them: a reason, a turn, a time or a place. */
-const STOPS_BEFORE = /^(?:เพราะ|แต่|ซึ่ง|โดยไม่|หลังจาก|ก่อนที่|ตั้งแต่|ทั้งที่|แม้|ถึงแม้|ท่ามกลาง|ตอน(?!นี้|นั้น)|เริ่ม(?:วันที่|วันนี้|พรุ่งนี้| ?[0-9๐-๙]{1,2} ?[ก-ฮ]{3})|หน้า(?:ร้าน|บ้าน|ปากซอย|โรงเรียน|สถานี|ตึก|ประตู|ตลาด|วัด|หมู่บ้าน|โรงงาน|ออฟฟิศ)|(?:because|but|so that|which|and (?:how|i|you|we|they|he|she|it|my|your|our))\s)/iu;
+const STOPS_BEFORE = /^(?:เพราะ|(?:บริษัท|แบรนด์|ร้าน|เมือง|ประเทศ|แอป|เกม|หนัง|ทีม)ที่|แต่|ซึ่ง|โดยไม่|หลังจาก|ก่อนที่|ตั้งแต่|ทั้งที่|แม้|ถึงแม้|ท่ามกลาง|ตอน(?!นี้|นั้น)|เริ่ม(?:วันที่|วันนี้|พรุ่งนี้| ?[0-9๐-๙]{1,2} ?(?:[ก-ฮ]{3}|[ก-ฮ]{1,2}\.[ก-ฮ]\.))|หน้า(?:ร้าน|บ้าน|ปากซอย|โรงเรียน|สถานี|ตึก|ประตู|ตลาด|วัด|หมู่บ้าน|โรงงาน|ออฟฟิศ)|ใจกลาง|กลาง(?:เมือง|กรุง|ป่า|ทะเล)|ย่าน|ริม(?!ฝีปาก)|(?:because|but|so that|which|and (?:how|i|you|we|they|he|she|it|my|your|our))\s)/iu;
 /** "พายุเข้าอ่าวไทยคืนนี้ | สิบจังหวัดเตรียมรับมือ", "ผมร่วงทุกครั้งที่สระผม | อย่าเพิ่งโทษแชมพู": the first one is told. */
 const TOLD_WHEN = /(?:วันนี้|คืนนี้|เช้านี้|เย็นนี้|เมื่อวาน|เมื่อคืน)$/u;
 const ABOUT_SOMEBODY = /^(?:คน|ใคร|ผู้|ลูกค้า|นัก)|ที่(?!สุด)/u;
@@ -60,20 +60,22 @@ const SPEAKS = /^(?:ผม|ดิฉัน|ฉัน|หมอ|ครู|เร�
 /** "อย่าซื้อ | เพราะถูก": without the reason a "not" says something else. */
 const TURNS_ROUND = /อย่า(?!ง)|ห้าม|ไม่(?:ใช่|ได้|ต้อง|เคย|ควร|มี|อยาก|จำเป็น)|\b(?:not|never|no|don't)\b/iu;
 /** Only the first half of a sentence, or only who it is about. */
-const HALF = /^(?:ถ้า|หาก|เมื่อ(?!คืน|วาน|เช้า|ก่อน)|ก่อน(?!อื่น)|หลัง(?!คา)|ตอน(?!นี้|ที่ ?[0-9๐-๙])|เวลา|ระหว่าง|ขณะ|เพราะ|แม้|ถึงแม้|พอ(?!ดี|ใจ|เพียง)|สมมติ|สมมุติ|นอกจาก|แทนที่|ทั้งที่|สำหรับ|(?:คน|ผู้|สิ่ง|เรื่อง|เหตุผล|วัน|อย่างหนึ่ง)ที่|(?:if|when|before|after|while|because)\s)|ไม่ใช่แค่|ไม่ว่า|ยิ่ง(?!ใหญ่)|นอกจาก|ไม่เพียง|\bnot only\b/iu;
+const HALF = /^(?:ถ้า|หาก|เมื่อ(?!คืน|วาน|เช้า|ก่อน)|ก่อน(?!อื่น)|หลัง(?!คา)|ตอน(?!นี้|ที่ ?[0-9๐-๙])|เวลา|ระหว่าง|ขณะ|เพราะ|แม้|ถึงแม้|พอ(?!ดี|ใจ|เพียง)|สมมติ|สมมุติ|นอกจาก|แทนที่|ทั้งที่|สำหรับ|(?:คน|ผู้|สิ่ง|เรื่อง|เหตุผล|วัน|อย่างหนึ่ง)ที่|(?:if|when|before|after|while|because)\s)|ไม่ใช่แค่|(?<!หรือ)ไม่ว่า|ยิ่ง(?!ใหญ่)|นอกจาก|ไม่เพียง|\bnot only\b/iu;
 /** "แขกห้อง 302" is somebody, "ตั้งแต่ปี 2498" and "85,000 บาท" end what is said. */
 const NAMES_ONE = /(?<!ตั้งแต่|ใน|เมื่อ|ตอน|จาก|ถึง|ที่)(?:ห้อง|ชั้น|รุ่น|เบอร์|ข้อ|ปี|อายุ|สาย|ประตู|แถว|วันที่|เลขที่|เดือน|บ้าน) ?[0-9๐-๙]+$/u;
 const IN_YEAR = /(?:ปี|พ\.ศ\.|ค\.ศ\.) ?[0-9๐-๙]{4}$/u;
 /** After the name of a thing: which one it is, or what it did. The name alone is a title too. */
 const TELLS_MORE = /^(?:ที่(?!สุด)|ซึ่ง|ไม่(?:ได้|เคย)|เคย|จะ|ถูก|กำลัง)/u;
 /** What it says about the phrase before it: that one is not a thought without it. */
-const GOES_ON = /^(?:จะ|มัก|ต้อง|ไม่|คือ|เป็น|ยัง|กำลัง|ก็|ทำให้|ช่วยให้|อาจ|ถูก(?!ใจ)|ควร|จึง|เลย|กลายเป็น|ที่(?!สุด)|ใน|ซึ่ง|ของ(?!แถม|ขวัญ)|\S{2,8}(?:ที่สุด|กว่า(?!า))$|(?:is|are|was|were|will|can)\s)/iu;
+const GOES_ON = /^(?:จะ|มัก|ต้อง|ไม่|คือ|เป็น|ยัง|กำลัง|ก็|ทำให้|ช่วยให้|อาจ|ถูก(?!ใจ)|ควร|จึง|เลย|กลายเป็น|ที่(?!สุด)|ใน|ภายใน|จนถึง|ซึ่ง|ของ(?!แถม|ขวัญ)|\S{2,8}(?:ที่สุด|กว่า(?!า))$|(?:is|are|was|were|will|can)\s)/iu;
 
 /** Time, place, condition: these set up what the next phrase says. */
 const SETS_UP = /^(?:หลัง|หลังจาก|ก่อน|เมื่อ|ตอนที่|ตั้งแต่|ระหว่าง|ถ้า|หาก|สมมติ|สมมติว่า|สมมุติ|สมมุติว่า|เพราะ|เวลาที่)$/u;
 const SETS_SCENE = /^(?:ใน|ที่|จาก|บน|ใต้|ตอน|ช่วง|เช้า|สำหรับ)$/u;
 const SETS_TIME = /^(?:วันนี้|วันก่อน|วันหนึ่ง|เมื่อวาน|เมื่อคืน|เมื่อก่อน|คืนนี้|คืนนั้น|คืนหนึ่ง|เช้านี้|เย็นนี้|เที่ยงคืน|สัปดาห์นี้|เดือนนี้|ปีนี้|ทุกวัน|ทุกเช้า|ทุกคืน|(?:คืน|สัปดาห์|อาทิตย์|เดือน|ปี)(?:ที่แล้ว|ก่อน|หน้า|นั้น))/u;
 const OPENER = /^(?:เคย)?(?:รู้|เคย|เชื่อ|ทราบ|จริง|เห็น|สงสัย|เป็น)(?:กัน)?(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|หรือยัง)(?:ครับ|คะ|ค่ะ)?[?？]?$/u;
+/** "รู้หรือไม่ว่าหมึกมีหัวใจ 3 ดวง": what follows is told, not asked. */
+const ASKS_FIRST = /^(?:เคย)?(?:รู้|ทราบ|เชื่อ)(?:กัน)?(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|หรือยัง)(?:ครับ|คะ)?ว่า/u;
 const GREETING = /^(?:สวัสดี|หวัดดี|ฮัลโหล|hello\b|hi\b|hey\b)/iu;
 const QUESTION = /^ทำไม|หรือ[^ ]+ดี$|(?:ไหม|มั้ย|ไหน|อะไร|ทำไม|ยังไง|อย่างไร|หรือเปล่า|หรือยัง|หรือไม่|เมื่อไหร่|เมื่อไร|เท่าไหร่|เท่าไร|ใคร)(?:ดี|กัน|บ้าง|อยู่|แน่|ล่ะ|เนี่ย|นะ|ครับ|คะ|ค่ะ)*$|[?？]$/u;
 /** The next phrase opens another thought, or only makes sense inside its own sentence. */
@@ -150,7 +152,7 @@ export function firstHeadlineLine(text: string): string {
 
 /** "1.", "2)", "①": the first of several things, so what stands before it is over. A bare 1 only counts with a 2 after it. */
 const LIST_MARK = /(?:^|\s+)(?=(?:[0-9๐-๙]{1,2}[.)](?![0-9๐-๙])|[①-⑳]|[0-9]\uFE0F?\u20E3)\s*[^\s0-9๐-๙])/u;
-const BARE_LIST_MARK = /\s+(?=[1๑] [^\s0-9๐-๙](?!.*(?:^|\s)[1๑] ).* [2๒] [^\s0-9๐-๙])/u;
+const BARE_LIST_MARK = /(?<!ที่|ข้อ|ขั้น|ตอน|บท|ชั้น|วัน|step|day|part|ep)\s+(?=[1๑] [^\s0-9๐-๙](?!.*(?:^|\s)[1๑] ).* [2๒] [^\s0-9๐-๙])/iu;
 const LEADING_MARK = /^(?:[0-9๐-๙]{1,2}[.)](?![0-9๐-๙])|[①-⑳]|[0-9]\uFE0F?\u20E3)\s*/u;
 
 /** The line cannot end here: the word needs what comes after it. */
@@ -174,7 +176,25 @@ function belongTogether(before: string, next: string): boolean {
     || next.startsWith("ๆ")
     || (before.endsWith("ๆ") && (units(before) < 6 || /(?:ข้าง|หลาย|ต่าง|อื่น|เพื่อน|เด็ก|พี่|น้อง) ?ๆ$/u.test(before)))
     || PARTICLES.test(next)
+    || (/ปี$/u.test(before) && /^[พค]\.ศ\./u.test(next))
     || hangs(before);
+}
+
+/**
+ * "Put one link in your bio, show your price": the number of words before each comma that ends what is said. A comma in
+ * a list ("red, green, and blue") or after half a sentence ("If you sell online, …") does not.
+ */
+function clausesOf(sentence: string): Set<number> {
+  const clauses = sentence.split(/(?<=[A-Za-z0-9'’],)\s+/u);
+  const ends = new Set<number>();
+  let said = 0;
+  for (let i = 0; i < clauses.length - 1; i++) {
+    const words = clauses[i].trim().split(/\s+/u);
+    said += words.length;
+    if (words.length >= 4 && clauses[i + 1].trim().split(/\s+/u).length >= 3 && !HALF.test(clauses[i])
+      && !/^(?:in|on|at|by|with|since|once|for|from|as)\s/iu.test(clauses[i]) && !/^(?:and|or|which|who|where|then)\s/iu.test(clauses[i + 1])) ends.add(said);
+  }
+  return ends;
 }
 
 function phrasesOf(source: string): Phrase[] {
@@ -182,19 +202,23 @@ function phrasesOf(source: string): Phrase[] {
   const lines = openingOf(source).replace(/[\u200B\u2060\uFEFF]/gu, "").split(/[\r\n]+/u);
   for (const line of lines) {
     const sentences = line.replace(/[#*_`>]+/gu, " ").replace(/\s+/gu, " ").trim()
-      .split(/(?<=[!?！？…。])(?![!?！？…。])\s*|(?<=[\p{L}\p{M}]{4}\.)\s+/u)
+      .split(/(?<=[!?！？…。])(?![!?！？…。])\s*|(?<=[\p{L}\p{M}]{4}\.)\s+|(?<=\s(?!etc|min|max)[a-z]{3}\.)\s+(?=[A-Z])/u)
       .flatMap((sentence) => sentence.split(LIST_MARK)).flatMap((sentence) => sentence.split(BARE_LIST_MARK))
       .map((sentence) => sentence.replace(LEADING_MARK, ""));
     for (const sentence of sentences) {
       const parts: string[] = [];
-      for (const token of sentence.split(/(?<=[A-Za-z0-9'’],)\s+|\s*[,，;；:•·–—](?=\s|$)\s*|\s+-\s+|\s+/u)) {
+      const pauses = HAS_THAI.test(sentence) ? null : clausesOf(sentence);
+      let said = 0;
+      for (const token of sentence.split(/(?<=[A-Za-z0-9'’][,:])\s+|\s*(?:(?<![A-Za-z0-9'’])[,:]|[，;；•·–—])(?=\s|$)\s*|\s+-\s+|\s+/u)) {
         if (!token) continue;
         const before = parts.at(-1);
-        if (before !== undefined && belongTogether(before, token)) parts[parts.length - 1] = before + " " + token;
+        const isPause = pauses?.has(said);
+        said += token.split(" ").length;
+        if (before !== undefined && !isPause && belongTogether(before, token)) parts[parts.length - 1] = before + " " + token;
         else parts.push(token);
       }
       parts.forEach((part, i) => {
-        const text = part.replace(/(?<=[\p{L}\p{M}]{4})\.$|[…,;:]+$/u, "");
+        const text = part.replace(/(?<=[\p{L}\p{M}]{4}|[a-z]{3})\.$|[…,;:]+$/u, "");
         if (/[\p{L}\p{N}]/u.test(text)) phrases.push({ text, units: units(text), closes: i === parts.length - 1 });
       });
     }
@@ -212,8 +236,9 @@ function completeThought(text: string, max: number, longest: number): string {
   const sure: string[] = [];
   const afterNumber: string[] = [];
   let topic = "";
+  let clause = "";
   for (const { index, cost } of phraseBreaks(text)) {
-    const kept = text.slice(0, index).trimEnd();
+    const kept = text.slice(0, index).trimEnd().replace(/[,:]$/u, "");
     const rest = text.slice(index);
     if (cost === UNKNOWN_BREAK || units(kept) < 10 || !isWhole(kept, long)) continue;
     const isOver = cost <= 1 && SAID.test(kept);
@@ -222,17 +247,18 @@ function completeThought(text: string, max: number, longest: number): string {
     if (HAS_THAI.test(kept) && !TELLS.test(kept)) {
       if (units(kept) >= 14 && units(kept) <= max && TELLS_MORE.test(rest)) topic ||= kept;
     } else if (cost > 1) continue;
-    else if (SPEAKS.test(rest) || (STOPS_BEFORE.test(rest) && !TURNS_ROUND.test(kept) && !/(?:มา|รอ|นั่ง|นอน|ยืน|จอด|วาง)$/u.test(kept))) sure.push(kept);
+    else if (SPEAKS.test(rest) || (STOPS_BEFORE.test(rest) && (!TURNS_ROUND.test(kept) || (/^แต่/u.test(rest) && !isWhole(text, long))) && !/(?:มา|รอ|นั่ง|นอน|ยืน|จอด|วาง)$/u.test(kept))) sure.push(kept);
     else if (units(kept) >= 14 && !ABOUT_SOMEBODY.test(kept) && TOLD_WHEN.test(kept) && (SAYS_NUMBER.test(rest) || startsClause(kept, rest))) sure.push(kept);
     else if (units(kept) >= 14 && /^อย่า(?!ง)/u.test(rest) && /ทุกครั้ง/u.test(kept)) sure.push(kept);
+    else if (startsClause(kept, rest) && units(kept) >= 14 && units(kept) <= max && !ABOUT_SOMEBODY.test(kept) && !TURNS_ROUND.test(kept)) clause ||= kept;
     else if (kept.length < index && !GOES_ON.test(rest) && (!NAMES_ONE.test(kept) || SETS_TIME.test(rest) || (IN_YEAR.test(kept) && !/ที่(?!สุด)/u.test(kept)))) afterNumber.push(kept);
   }
   const short = sure.filter((kept) => units(kept) <= max).at(-1);
   // The number is what such a line is about: it stays when it fits.
   const counted = afterNumber.find((kept) => kept.length > (short?.length ?? 0) && DIGITS.test(kept.slice(short?.length ?? 0)));
-  if (counted && units(counted) <= max && !QUESTION.test(text)) return counted;
+  if (counted && units(counted) <= max && !QUESTION.test(text.replace(ASKS_FIRST, ""))) return counted;
   if (isWhole(text, long)) return short && !DIGITS.test(text.slice(short.length)) ? short : text;
-  return counted ?? short ?? sure.at(-1) ?? topic;
+  return counted ?? short ?? sure.at(-1) ?? (topic || clause);
 }
 
 /** Divide one thought into a small lead and the key words, at a natural place only. */
@@ -250,7 +276,7 @@ function leadOf(text: string): string | undefined {
     const lead = text.slice(0, index).trimEnd();
     const key = text.slice(index);
     const [a, b] = [units(lead), units(key)];
-    if (a < 3 || b < 4 || a > (HAS_THAI.test(text) ? MAX_LEAD : MAX_LEAD + 6) || b > MAX_TWO_LINE_KEY) continue;
+    if (a < 3 || b < 4 || a > MAX_LEAD + Math.min(6, (lead.match(/[A-Za-z]/gu)?.length ?? 0) / 4) || b > MAX_TWO_LINE_KEY) continue;
     const spaced = lead.length < index;
     const number = /^[0-9๐-๙]/u.test(key);
     if (number && (DIGITS.test(lead) || (a < 6 && /[0-9๐-๙][^0-9๐-๙]*\s[0-9๐-๙]/u.test(key)))) continue;
@@ -269,8 +295,9 @@ function leadOf(text: string): string | undefined {
       lowest = weight;
     }
   }
-  // The number and what it counts are what people look for: they do not go in the small line.
-  if (best && DIGITS.test(best) && !DIGITS.test(text.slice(best.length))) return "";
+  // The number and what it counts are what people look for: they do not go in the small line,
+  // unless all of it in large letters would be small too.
+  if (best && total <= MAX_TWO_LINE_KEY && DIGITS.test(best) && !IN_YEAR.test(best) && !DIGITS.test(text.slice(best.length))) return "";
   return best ?? (total <= MAX_WHOLE_KEY ? "" : undefined);
 }
 
@@ -292,6 +319,8 @@ export function keyLines(text: string, widthOf: (line: string) => number = units
   for (const { index, cost } of places) {
     const [first, last] = [text.slice(0, index).trimEnd(), text.slice(index)];
     if (units(first) < 4 || units(last) < 3) continue;
+    // "รัชดา | 19 ห้อง", "ราคา | 590 บาท": one short word is no line above its number.
+    if (units(first) <= 5 && !/\s/u.test(first) && /^[0-9๐-๙]/u.test(last)) continue;
     const [a, b] = [widthOf(first), widthOf(last)];
     const weight = Math.abs(a - b) + (a > b ? 1.2 : 0) + penalty[cost];
     if (weight < lowest) {
@@ -313,12 +342,70 @@ function linesOf(text: string): string[] {
 function alone({ text: phrase }: Phrase): OpeningTitle {
   const text = completeThought(phrase, MAX_THOUGHT, MAX_WHOLE_THOUGHT);
   // Too long for one line and no place where it can surely be divided: no title is better than half a word on a line.
-  if (units(text) > MAX_UNBROKEN && !OTHER_LETTERS.test(text) && Math.max(...linesOf(text).map(units)) > MAX_UNBROKEN) return { text: "" };
+  const widest = HAS_THAI.test(text) ? MAX_UNBROKEN : MAX_UNBROKEN + 8;
+  if (units(text) > widest && !OTHER_LETTERS.test(text) && Math.max(...linesOf(text).map(units)) > widest) return { text: "" };
   return { text, ...(text ? { lead: leadOf(text) } : {}) };
+}
+
+/** "ด่วน!", "เด้อ!": a call for attention that says nothing yet. */
+const isCall = (text: string) => units(text) <= 3 || (text.endsWith("!") && units(text) <= 11 && !TELLS.test(text));
+
+const ANNOUNCES = /[0-9๐-๙]+ ?(?:ข้อ|วิธี|อย่าง|เรื่อง|สิ่ง|ขั้น|ท่า|สัญญาณ|เคล็ดลับ|เหตุผล|นิสัย|เมนู|ที่|จุด|ตัว|แบบ|ทฤษฎี|ways|things|steps|reasons|tips|signs)(?![0-9๐-๙])/iu;
+/** A time that only says when. Without a condition the rest says something else, without a time it does not. */
+const WHEN = /^(?:ก่อน(?!อื่น)|หลัง(?!คา)|ตอน(?!นี้)|เมื่อ|เวลา|ระหว่าง|ขณะ)/u;
+const CONDITION = /^(?:ถ้า|หาก|สมมติ|สมมุติ|เพราะ|แม้|ถึงแม้|ไม่ว่า|ยิ่ง|ไม่ใช่แค่|นอกจาก|พอ(?!ดี|ใจ|เพียง))/u;
+const STARTS_VERB = new RegExp(`^(?:เตือน|ทรง|${TELLS.source})`, "u");
+/** One of several steps, or somebody and something named before. */
+const NEEDS_MORE = /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|ข้อ|อันดับ|ขั้น|เบาะแส|อย่างแรก|อย่างที่|มัน|เขา|เธอ|นี่|นั่น|แบบนี้|แบบนั้น|คำตอบ|ปัญหา|สาเหตุ|เคล็ดลับ|วิธีนี้|เริ่มจาก|ลองดู|เช่น|อย่างเช่น|สิ(?=พา|ไป|กิน|มา)|(?:it|he|she|they|this|that|these|those|then|so|and|but|or)\b)|(?:คน|ตัว|อัน|ที่|แบบ)นั้น|จะได้(?=ไม่|มี)|^(?:คัน|ตัว|คน|อัน|ใบ)(?:หลัง|แรก|นี้)/iu;
+/** What to press or whom to call is the end of a clip, not its opening. */
+const CALLS_TO_ACT = /โทร|ทักมา|ทักแชท|ลิงก์|ลิงค์|ลิ้ง|แอดไลน์|คอมเมนต์|คอมเม้น|กดติดตาม|กดไลก์|กดแชร์|สนใจ|พร้อมส่ง|ขอบคุณ|จองคิว|@|\b(?:comment|follow|subscribe|click|dm)\b/iu;
+/** About two sentences are an opening. A list may be announced a little later. */
+const OPENING_UNITS = 90;
+const LIST_UNITS = 130;
+
+/** What is counted, by its first two letters: "10 ปี" and "ปี". */
+const countedIn = (text: string) => Array.from(text.matchAll(/[0-9๐-๙][0-9๐-๙,.]* ?([^\s0-9๐-๙]{2})/gu), ([, unit]) => unit);
+
+/** When the script opens with half a sentence or a long one: a whole short thought from its first two sentences. */
+function laterThought(phrases: Phrase[]): OpeningTitle | null {
+  let best: OpeningTitle | null = null;
+  let highest = 0;
+  let said = 0;
+  for (let i = 0; i < phrases.length && said < LIST_UNITS; said += phrases[i].units, i++) {
+    const [before, phrase, next] = [phrases[i - 1], phrases[i], phrases[i + 1]];
+    let text = phrase.text;
+    if (WHEN.test(text)) {
+      const opens = mainClauseOf(text);
+      if (opens < 0) continue;
+      text = text.slice(opens);
+      // "ตอนขับรถ | อย่าใช้มือถือ": never is not what it says.
+      if (TURNS_ROUND.test(text.replace(/^อย่าลืม/u, ""))) continue;
+    } else if (!i) continue;
+    if (HALF.test(text) || GOES_ON.test(text) || MOVES_ON.test(text) || NEEDS_MORE.test(text) || CALLS_TO_ACT.test(text) || hangs(text)) continue;
+    const asks = QUESTION.test(text), announces = ANNOUNCES.test(text);
+    if (before && !before.closes && !announces && CONDITION.test(before.text) && !hasMainClause(before.text)) continue;
+    const title = alone({ ...phrase, text });
+    if (units(title.text) < 10 || units(title.text) > MAX_THOUGHT) continue;
+    // Its last words are only sure when nothing goes on from them.
+    if (title.text === text && next && !phrase.closes && (GOES_ON.test(next.text) || /^(?:ว่า|จน|แห่ง|โดย)/u.test(next.text)) && !/^(?:ก็|เลย|จึง)/u.test(next.text)) continue;
+    if (!announces && (said >= OPENING_UNITS || (!asks && !TELLS.test(title.text)))) continue;
+    // The second number of a kind is only clear next to the first one.
+    const counted = countedIn(title.text);
+    if (!asks && !announces && phrases.slice(0, i).some((earlier) => countedIn(earlier.text).some((unit) => counted.includes(unit)))) continue;
+    const value = (asks ? 3 : 0) + (announces ? 3 : 0) + (DIGITS.test(title.text) ? 1 : 0) + 2 - said / LIST_UNITS;
+    if (value > highest) [best, highest] = [title, value];
+  }
+  return best;
 }
 
 export function openingTitle(source: string): OpeningTitle {
   const phrases = phrasesOf(source);
+  const title = titleOf([...phrases]);
+  if (title.text && !isCall(title.text)) return title;
+  return laterThought(phrases) ?? { text: "" };
+}
+
+function titleOf(phrases: Phrase[]): OpeningTitle {
   if (phrases.length > 1 && GREETING.test(phrases[0].text) && phrases[0].units <= 16) phrases.shift();
   const [first, second, ...later] = phrases;
   if (!first) return { text: "" };
@@ -331,11 +418,22 @@ export function openingTitle(source: string): OpeningTitle {
       const lead = first.text + " " + before;
       if (units(lead) <= MAX_LEAD) return { text, lead };
     }
-    return { text, lead: DIGITS.test(first.text) && !DIGITS.test(key) ? "" : first.text };
+    return { text, lead: units(text) <= MAX_TWO_LINE_KEY && DIGITS.test(first.text) && !DIGITS.test(key) ? "" : first.text };
   };
 
   const opener = OPENER.test(first.text);
+  // "กรมอุตุฯ | เตือน 18 จังหวัด": who it is about alone says nothing.
+  if (second && !first.closes && first.units <= 10 && !opener && !TELLS.test(first.text) && STARTS_VERB.test(second.text)) {
+    const key = completeThought(second.text, MAX_WHOLE_KEY, MAX_TWO_LINE_KEY);
+    return key ? pair(key) : { text: "" };
+  }
   if (!second || (QUESTION.test(first.text) && !opener)) return alone(first);
+  // "สตีฟ จ็อบส์ | ถูกไล่ออกจาก Apple": a name in two parts, and what happened.
+  if (later[0] && !second.closes && !TELLS.test(first.text) && !TELLS.test(second.text) && (GOES_ON.test(later[0].text) || STARTS_VERB.test(later[0].text))) {
+    const name = first.text + " " + second.text;
+    const key = completeThought(later[0].text, MAX_WHOLE_KEY, MAX_TWO_LINE_KEY);
+    if (units(name) <= MAX_KEY && key && isWhole(name + " " + key, MAX_WHOLE_THOUGHT)) return { text: name + " " + key, lead: name };
+  }
 
   const firstWord = wordsOf(first.text)[0]?.segment ?? "";
   const setsUp = opener
@@ -345,6 +443,7 @@ export function openingTitle(source: string): OpeningTitle {
     || ((SETS_SCENE.test(firstWord) || SETS_TIME.test(first.text)) && first.units <= 16);
   if (setsUp && first.units <= MAX_LEAD) {
     const key = completeThought(second.text, MAX_WHOLE_KEY, MAX_TWO_LINE_KEY);
+    if (HALF.test(key) && !hasMainClause(key)) return { text: "" };
     if (units(key) >= 4 && isWhole(first.text + " " + key, MAX_LATIN_THOUGHT)) return pair(key);
     // Half a sentence, or only "last night", is no title.
     return opener ? alone(second) : HALF.test(first.text) || SETS_TIME.exec(first.text)?.[0] === first.text ? { text: "" } : alone(first);
@@ -363,13 +462,21 @@ export function openingTitle(source: string): OpeningTitle {
     const lead = phrases.slice(0, asks).map((phrase) => phrase.text).join(" ");
     if (units(lead) <= MAX_LEAD) return { text: lead + " " + phrases[asks].text, lead };
   }
-  if (QUESTION.test(second.text) && first.units <= 20 && second.units <= MAX_TWO_LINE_KEY
+  if (QUESTION.test(second.text) && !SAID.test(first.text) && first.units <= 20 && second.units <= MAX_TWO_LINE_KEY
     && isWhole(first.text + " " + second.text, MAX_WHOLE_THOUGHT)) return pair(second.text);
 
   // Several short phrases in a row are steps under a heading; the heading is the title.
   const steps = [second, ...later.slice(0, 2)];
   const heading = steps.length === 3 && steps.every((phrase) => phrase.units <= 11 && !MOVES_ON.test(phrase.text));
   if (first.units <= 13 && second.units <= (ENDS_IN_AMOUNT.test(second.text) ? MAX_WHOLE_KEY : 15) && !heading && !MOVES_ON.test(second.text)) return pair(second.text);
+  // "ครม. | เคาะแจกเงินเกษตรกรไร่ละ 1,000 บาท": a short name alone says nothing.
+  if (first.units <= 10 && !TELLS.test(first.text) && !heading && !MOVES_ON.test(second.text) && !HALF.test(second.text)) {
+    const key = completeThought(second.text, MAX_WHOLE_KEY, MAX_TWO_LINE_KEY);
+    // "เมืองริมน้ำ | เรือสินค้าจากแดนไกล | จอดเทียบท่า": only who, not what happens.
+    const says = hasMainClause(key) || ENDS_IN_AMOUNT.test(key) || (key === second.text && (second.closes || !later[0]));
+    if (key && says && isWhole(first.text + " " + key, MAX_WHOLE_THOUGHT)) return pair(key);
+    if (/^[\u0E00-\u0E7F.]{1,8}\.$/u.test(first.text)) return { text: "" };
+  }
   return alone(first);
 }
 

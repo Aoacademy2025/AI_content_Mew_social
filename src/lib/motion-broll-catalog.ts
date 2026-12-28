@@ -1258,6 +1258,8 @@ const DEFAULT_CUE_STEP_STACK = [
   "โพสต์",
 ] as const;
 
+const ORDINAL_OPEN = /[\u0E00-\u0E7F](?<!วัน(?:จันทร์|อังคาร|พุธ|พฤหัส(?:บดี)?|ศุกร์|เสาร์|อาทิตย์)?)ที่\s*[0-9๐-๙]{1,2}$/u;
+
 /** Lossless body groups: unlike visual keywords these retain speakers, scope and
  * conjunctions. Whitespace inside a quantity, or before its value, is not a row. */
 export function scriptBodyGroups(text: string): string[] {
@@ -1273,7 +1275,9 @@ export function scriptBodyGroups(text: string): string[] {
     // the second half of "ทำไม 90% ถึง..." and the object of "พร้อม CTA".
     if (quantities.some(q => end >= q.index! && end < q.index! + q[0].length || next === q.index!)
       || !firstLook && (/(?:พร้อม|ภายใน|ระหว่าง|ตามด้วย|มาพร้อมกับ|ต้องใช้|ให้คะแนน|ด้วยคำว่า)$/u.test(clause)
-        || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next))))) continue;
+        || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next)))
+        // "เบาะแสที่ 1" says nothing without what it is.
+        || ORDINAL_OPEN.test(clause) || ORDINAL_OPEN.test(`${clause} ${/^[0-9๐-๙]{0,2}(?=\s|$)/u.exec(text.slice(next))?.[0] ?? ""}`))) continue;
     if (clause.trim()) groups.push(clause.trim());
     start = next;
   }

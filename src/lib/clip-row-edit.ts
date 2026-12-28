@@ -3,12 +3,13 @@
  * into the cards it touches. The words of the other rows never change. Pure.
  */
 import type {
-  ApplyRowTextFn, ClipRow, ClipSpan,
+  ApplyRowTextFn, ClipRow, ClipSpan, ClipWords,
 } from "@/app/(dashboard)/video-editor/_v2/clip-session-types";
 import type { V2Caption, V2CardOverrides } from "@/app/(dashboard)/video-editor/_v2/subtitle-style";
 import { MIN_CAPTION_CARD_MS } from "@/lib/caption-card-editing";
 import { baseGraphemeCount } from "@/lib/card-line-budget";
 import { between, cardParts, joinWords, oneLine, wordStarts } from "@/lib/clip-rows";
+import { withLookText } from "@/lib/look";
 import { wordBoundaries } from "@/lib/tts-timing";
 
 /** The server takes no card with more letters. */
@@ -158,7 +159,9 @@ function leaveTimeToRead(cards: Own[], captions: readonly V2Caption[], freeFrom:
   }
 }
 
-export const applyRowText: ApplyRowTextFn = ({ captions, overrides, rows, rowIndex, text }) => {
+export const applyRowText: ApplyRowTextFn = (edit) => withLookText(edit.wordLook, () => rowTextIn(edit));
+
+function rowTextIn({ captions, overrides, rows, rowIndex, text }: Parameters<ApplyRowTextFn>[0]): ClipWords {
   const row = rows[rowIndex];
   const next = rowTextOf(text);
   if (!row || next === row.text) return { captions, overrides };
@@ -203,7 +206,7 @@ export const applyRowText: ApplyRowTextFn = ({ captions, overrides, rows, rowInd
     if (!own || own.changed) changed.set(from, cutAtRows(captions[from], rows, rowIndex, own));
   }
   return wordsWith({ captions, overrides }, changed);
-};
+}
 
 /** Words for a row in which nothing was said: one card in the time that is free there. */
 function firstWords({ captions, overrides, rows, row, text }: {

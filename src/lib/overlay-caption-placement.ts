@@ -226,6 +226,23 @@ function captionParts<T extends CaptionPopup>(
   });
 }
 
+/** When a caption that opens with the last words of the title comes in: after the title, so that nobody reads them twice. */
+function afterTitle(popup: CaptionPopup, fps: number, titles: readonly Surface[]): number | null {
+  const startMs = popup.start / fps * 1000, endMs = popup.end / fps * 1000, text = compact(plainText(popup));
+  const clock = spokenClock(popup, fps);
+  for (const { text: title, toMs } of titles) {
+    if (startMs <= 0 || toMs <= startMs || endMs - toMs < LEAST_SHOWN_MS) continue;
+    let said = "";
+    for (const word of popup.words?.length ? popup.words.map(({ word }) => word) : plainText(popup).trim().split(/\s+/u)) {
+      said += compact(word);
+      if (said.length >= text.length || !text.startsWith(said)) break;
+      // A word that the title does not have may miss its first moment only.
+      if (said.length > 2 && compact(title).endsWith(said) && clock(textKey(said).key.length) >= toMs - BLINK_MS) return toMs;
+    }
+  }
+  return null;
+}
+
 /** The captions of the web preview, laid out like the exported file. `popup.index` is the caption's place in the list. */
 export function previewCaptions(
   captions: readonly { text: string; startMs: number; endMs: number }[],
@@ -302,6 +319,7 @@ export function settleCaptions<T extends CaptionPopup>(
       if (text?.trim()) surfaces.push({ text, fromMs: 0, toMs: hookEndFrame / fps * 1000 });
     }
   }
+  const titles = [...surfaces];
   motionCards?.forEach((motion, card) => surfaces.push(...(motion.texts ?? []).map(line => ({ ...line, card }))));
   const zones = (motionCards ?? []).filter(card => card.captionTop);
   if (!surfaces.length && !zones.length || !list.length) return wholeLists(list);
@@ -324,6 +342,7 @@ export function settleCaptions<T extends CaptionPopup>(
     const { popup, visibleStart, dur } = caption;
     const startMs = popup.start / fps * 1000, endMs = popup.end / fps * 1000;
     const window = captionWindow(plainText(popup), startMs, endMs, spokenClock(popup, fps), surfaces, around[i]);
+    if (window && window[0] === startMs) window[0] = afterTitle(popup, fps, titles) ?? startMs;
     if (window && window[0] === startMs && window[1] === endMs) return caption;
     changed = true;
     const from = Math.max(visibleStart, window ? Math.round(window[0] * fps / 1000) : visibleStart);

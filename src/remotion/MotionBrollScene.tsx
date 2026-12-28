@@ -14,6 +14,7 @@ import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { asksFirst } from "../lib/motion-number-scene";
 import { motionTextBoundaries } from "../lib/motion-text";
+import { lineCuts } from "../lib/phrase-breaks";
 import {
   DEFAULT_THEME_BRAND_CI,
   motionTemplateEntry,
@@ -163,6 +164,8 @@ function wrapCanvasTextLines(
     if (cuts.length === 0) return [text];
 
     if (maxLines === 2) {
+      // An even pair of lines is worth less than a place where a reader pauses.
+      const tears = new Map(isFirstLookText() ? [] : lineCuts(text).map(({ index, cost }) => [index, cost * ctx.measureText(text).width * 0.6]));
       // Pick the most balanced cut where line 1 fits maxWidth (preferring both <= maxWidth)
       const valid = cuts.filter((c) => {
         const l1 = text.slice(0, c).trim();
@@ -175,7 +178,7 @@ function wrapCanvasTextLines(
       for (const c of pool) {
         const w1 = ctx.measureText(text.slice(0, c).trim()).width;
         const w2 = ctx.measureText(text.slice(c).trim()).width;
-        const diff = Math.abs(w1 - w2);
+        const diff = Math.abs(w1 - w2) + (tears.get(c) ?? 0);
         if (diff < bestDiff) {
           bestDiff = diff;
           bestCut = c;
@@ -332,7 +335,7 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
   if (painter && !firstLook && !props.hyperframeCode && !options?.overFootage) {
     const times = (config.props as { revealAtMs?: unknown } | undefined)?.revealAtMs;
     const revealAtMs = Array.isArray(times) && times.length <= 9 && times.every(ms => Number.isFinite(ms) && ms >= 0) ? times as number[] : undefined;
-    painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand }, p, suppressTopHeader, options?.durationMs);
+    painter(ctx, { ...config, props: { ...props, ...(revealAtMs ? { revealAtMs } : {}) }, brandCi: brand, titleUntilMs: options?.titleUntilMs ?? config.titleUntilMs }, p, suppressTopHeader, options?.durationMs);
     ctx.restore();
     return;
   }

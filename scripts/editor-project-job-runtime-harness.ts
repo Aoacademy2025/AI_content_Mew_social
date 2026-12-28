@@ -600,7 +600,7 @@ function mountEditorShell(input: {
     // Its part for the clip pages (`scripts/verify-clip-session.ts`), which the Shell never runs.
     if ([
       "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
-      "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
+      "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/look", "@/lib/mcp/subtitle-quality",
     ].includes(specifier)) return {};
     if (specifier === "./useV2Project") return { useV2Project: input.getProject };
     if (specifier === "./useV2Job") return { useV2Job: () => jobApi };

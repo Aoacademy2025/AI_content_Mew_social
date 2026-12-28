@@ -194,6 +194,18 @@ function wrap(ctx: Context, text: string, maxWidth: number) {
   return lines;
 }
 
+/** How much the worst line end parts what belongs together, as in `lineCuts`. */
+function tornBy(text: string, lines: readonly string[]) {
+  const costs = new Map(lineCuts(text).map(({ index, cost }) => [index, cost]));
+  let from = 0;
+  return Math.max(0, ...lines.map((line, i) => {
+    from = text.indexOf(line, from);
+    const cost = i ? costs.get(from) ?? 0 : 0;
+    from += line.length;
+    return cost;
+  }));
+}
+
 export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: number, suppress: boolean, durationMs?: number): void {
   const notice = config.templateId === "chat.notification-stack";
   const { script, title, subtitle, rows, shortChat, amount, fiveStars } = chatCopy(config);
@@ -575,12 +587,18 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     let lines: string[] = [];
     for (let count = 1; count <= limit; count++) {
       const least = count === limit ? to : Math.max(to, Math.ceil(from * .74));
-      for (size = from; size >= least; size--) {
+      let best: { size: number; lines: string[]; tear: number } | undefined;
+      for (size = from; size >= Math.max(least, best ? best.size * .8 : 0); size--) {
         font(size, weight);
         lines = wrap(ctx, text, width);
-        if (lines.length <= count && lines.every(line => measure(line) <= width)) {
-          return { size, lines, height: lines.length * size * 1.34, weight, fits: true };
-        }
+        if (lines.length > count || lines.some(line => measure(line) > width)) continue;
+        const tear = tornBy(text, lines);
+        if (!best || tear < best.tear - .2) best = { size, lines, tear };
+        if (tear < .2) break;
+      }
+      if (best) {
+        font(best.size, weight);
+        return { size: best.size, lines: best.lines, height: best.lines.length * best.size * 1.34, weight, fits: true };
       }
     }
     return { size: size + 1, lines, height: lines.length * (size + 1) * 1.34, weight, fits: false };

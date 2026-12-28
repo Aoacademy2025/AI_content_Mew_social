@@ -26,6 +26,7 @@ import {
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
 import {
+  automaticHeadlineHook,
   fillHeadlineFromScript,
   normalizeHeadlineHook,
   resolveInitialHeadlineHookFromJobInput,
@@ -33,6 +34,7 @@ import {
   type HeadlineHookConfig,
 } from "@/lib/headline-hook";
 import { isFirstLookClip } from "@/lib/look";
+import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { titleForPreview, titleOfPair, type OpeningScene } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig, type LogoOverlayConfig } from "@/lib/logo-overlay";
 import { normalizeBackgroundMusicEdit, type BackgroundMusicEdit } from "@/lib/background-music";
@@ -500,6 +502,8 @@ export function seedPendingEditDraft(input: {
   const edits = input.webDraft ?? snapshot;
   const preview = input.base.preview;
   const rootInput = (record(parseJson(input.rootInputJson)) ?? {}) as ResolvedMcpSubtitleJobInput;
+  const job = rootInput as Record<string, unknown>;
+  const templateId = isActiveStylePackId(job.templateId) ? job.templateId : undefined;
   const design = resolvedMcpSubtitleDesignFromInput(rootInput);
   const originalCaptions = (edits?.originalCaptions ?? preview.captions).map((caption) => ({ ...caption }));
   const words = snapshot?.preview.words ?? preview.words;
@@ -527,7 +531,10 @@ export function seedPendingEditDraft(input: {
         totalDurationMs,
         subtitleConfig.verticalPos,
         fullText?.trim() || captions.map(c => c.text).join(" "),
-      ), subtitleConfig.look);
+      ) ?? (edits || isFirstLookClip(preview) ? undefined : automaticHeadlineHook({
+        script: job.script, fullText, captions, durationMs: totalDurationMs, design: subtitleConfig,
+        templateId, templatePreset: templateId && stylePack(templateId).headlineHookPreset,
+      })), subtitleConfig.look);
   // The agent reads and edits the words the picture shows.
   const { bgVideos, faceSafePlacement } = (preview.config ?? {}) as { bgVideos?: OpeningScene[]; faceSafePlacement?: boolean };
   const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos) : requestedHook;
@@ -843,6 +850,19 @@ function projectDraftWithHeadline(
   const json = JSON.stringify({ ...draft, ...patch });
   if (Buffer.byteLength(json, "utf8") > MAX_EDITOR_PROJECT_DRAFT_BYTES) return { kind: "blocked", reason: "draft_too_large" };
   return { kind: "write", json };
+}
+
+/** A title an export wrote by itself becomes the project's: the editor and later edits show it again.
+ * What the project already decided about its title stays. */
+export async function keepExportedTitle(userId: string, projectId: string, headlineHook: HeadlineHookConfig): Promise<void> {
+  const project = await prisma.editorProject.findFirst({ where: { id: projectId, userId }, select: { draftJson: true, draftRevision: true } });
+  if (!project || record(parseJson(project.draftJson))?.headlineHook !== undefined) return;
+  const write = projectDraftWithHeadline(project.draftJson, project.draftRevision, { headlineHook });
+  if (write.kind !== "write") return;
+  await withTransientSqliteRetry(() => prisma.editorProject.updateMany({
+    where: { id: projectId, userId, draftRevision: project.draftRevision },
+    data: { draftJson: write.json, draftRevision: { increment: 1 } },
+  }));
 }
 
 const PROJECT_DRAFT_RACE = new Error("pending_edit_project_draft_race");

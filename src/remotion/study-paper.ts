@@ -708,6 +708,8 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     if (time) return { ...time, index: time.index + skip };
     const found = /\d+\s*ใน\s*\d+(?:\s*(?:คน|ร้าน|ราย|ครั้ง|ข้อ|บ้าน))?/u.exec(text) ?? motionQuantities(text)[0]
       ?? /[฿$]?\d[\d.,:]*(?:\s*%|\s?\p{Script=Thai}{1,9}(?=\s|$))?/u.exec(text);
+    // "เบาะแสที่ 2" counts nothing: the number stays in the line.
+    if (found && /(?<!\s|วัน)ที่ ?$/u.test(text.slice(0, skip + found.index!)) && /^\d+$/u.test(found[0].trim())) return null;
     return found ? { text: found[0].trim(), index: skip + found.index! + found[0].length - found[0].trimStart().length } : null;
   }
   function breakLines(text: string, w: number, max: number, h: number) {

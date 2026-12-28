@@ -5,6 +5,7 @@ import {
   applyHeadlineHookPatchWithFallback,
   automaticTitleTime,
   autoHeadlineHookDurationMs,
+  automaticHeadlineHook,
   clampHeadlineHookCenterPercent,
   createDefaultHeadlineHook,
   deriveSmartDefaultHeadlineHook,
@@ -26,8 +27,12 @@ import {
   visibleCaptionRangeAfterHeadline,
   titleInLook,
 } from "@/lib/headline-hook";
-import { keyLines, pairQuestion } from "@/lib/opening-title";
-import { titleForPreview } from "@/lib/title-placement";
+import { withLookText } from "@/lib/look";
+import { scriptBodyGroups } from "@/lib/motion-broll-catalog";
+import { keyLines, openingTitle, pairQuestion } from "@/lib/opening-title";
+import { phraseBreaks } from "@/lib/phrase-breaks";
+import { motionQuantities } from "@/lib/thai-quantities";
+import { titleForPreview, titleOver } from "@/lib/title-placement";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
 import { coordinateSubtitlePopups, subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import { headlineHookMotionAt } from "@/remotion/HeadlineHookView";
@@ -613,5 +618,84 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
   const [then, now] = [open(true), open(false)];
   assert.ok(then && !("look" in then) && !("leadText" in then), "no new field on an old clip");
   assert.equal(now?.look, 2);
+}
+// Where a line may end. `|` in the text is the place in question.
+{
+  const costOf = (marked: string) => {
+    const at = marked.indexOf("|");
+    return phraseBreaks(marked.replace("|", "")).find(({ index }) => index === at)?.cost ?? null;
+  };
+  for (const marked of [
+    "ของหมดสต็|อกแล้วค่ะ", "ของหมด|สต็อกแล้วค่ะ", "เหลืออีก 5 |กล่องสุดท้าย", "วิ่งมาครึ่ง|ทางแล้วเริ่มปวดเข่า", "กลับไป|ทำงานวันจันทร์",
+    "ก็กลัวลูกค้า|หนี", "พ่อกลัวลูก|จมน้ำ", "หม้อใบนี้ใช้|มาสิบปี", "รถคันนี้ขับ|มาแปดปี", "เปิดเมื่อวันที่ 9 |มีนาคม",
+    "เปิดเมื่อวันที่ 9 มีนาคม |2562 ครับ", "ย้ายมาอยู่ตั้งแต่ปี |พ.ศ. 2541", "ทำไมอากาศสีฟ้า|กระจายตัว", "ถามไปไม่ตอบสัก|ข้อ", "ขอพักสัก|ครู่ก่อน", "รื้อทั้งตู้ก็หาไม่|เจอ", "ลูกกินข้าว|ไม่เป็นเวลา", "ในตู้เหลือ|แต่ไข่สองฟอง", "จ่ายครบแล้ว เช่า |12 ปีก็ไม่ได้บ้าน", "ผ้าผืนนี้ขยาย|ตัวได้มาก", "ก่อนนอนเตรียม|ตัวให้พร้อม", "ซื้อคัน|ที่สองลดครึ่งราคา", "ปิดสะพานพระราม |9 ขาออกเมือง", "บ้าน|ริมคลองหลังเก่า", "ตลาดนัดเปิดทุกวัน|เสาร์",
+  ]) assert.equal(costOf(marked), null, `${marked}: never here`);
+  for (const [better, worse] of [
+    ["จะปรับค่าส่ง|ก็กลัวลูกค้าบ่น", "จะปรับ|ค่าส่งก็กลัวลูกค้าบ่น"],
+    ["ผ้า|ผืนเดียวใช้ได้ทั้งบ้าน", "ผ้าผืนเดียว|ใช้ได้ทั้งบ้าน"],
+    ["ทำไมอากาศ|สีฟ้ากระจายตัว", "ทำไมอากาศสีฟ้า|กระจายตัว"],
+    ["เบาะแสที่ 2 |รอยเท้าหน้าบ้าน", "เบาะแสที่ 2 รอย|เท้าหน้าบ้าน"],
+    ["ใช้ครีมนี้|มาสองเดือนแล้ว", "ใช้ครีมนี้มา|สองเดือนแล้ว"],
+    ["ลองใช้ GPT-4 |ตอนเดือนที่แล้ว", "ลองใช้ GPT-4 ตอน|เดือนที่แล้ว"],
+    ["พัดลมสีเทา|ขายหมดแล้ว", "พัดลม|สีเทาขายหมดแล้ว"],
+    ["วันที่ 5 มีนาคม |200 คนแรกรับฟรี", "วันที่ 5 มีนาคม 200 คน|แรกรับฟรี"],
+  ]) {
+    const [good, bad] = [costOf(better), costOf(worse)];
+    assert.ok(good !== null && (bad === null || good < bad), `${better} before ${worse} (${good}, ${bad})`);
+  }
+}
+
+// A title is a whole thought from the opening of the script, in its own words.
+{
+  for (const [script, text, lead] of [
+    ["ลดราคา! ส่งฟรีถึงเที่ยงคืน", "ลดราคา! ส่งฟรีถึงเที่ยงคืน", "ลดราคา!"],
+    ["3 วิธีเก็บผักให้อยู่ได้ทั้งสัปดาห์ เริ่มจากล้างให้สะอาด", "3 วิธีเก็บผักให้อยู่ได้ทั้งสัปดาห์", ""],
+    ["แอป Notion 3.0 เปิดตัวแล้ว มีของใหม่สี่อย่าง", "แอป Notion 3.0 เปิดตัวแล้ว", ""],
+    ["รู้หรือไม่ว่าวัวมีกระเพาะ 4 ห้อง สองห้องแรกไว้หมักหญ้า", "รู้หรือไม่ว่าวัวมีกระเพาะ 4 ห้อง", "รู้หรือไม่ว่าวัวมีกระเพาะ"],
+    ["กกต. เคาะวันเลือกตั้งใหม่ 28 เขต ไม่เกินสิ้นเดือนนี้", "กกต. เคาะวันเลือกตั้งใหม่ 28 เขต", "กกต. เคาะวันเลือกตั้งใหม่"],
+    ["Put your phone away at dinner, your family will notice", "Put your phone away at dinner", "Put your phone away"],
+  ]) assert.deepEqual(openingTitle(script), { text, lead }, script);
+  for (const [script, text] of [
+    ["ริมกำแพงเก่า พ่อค้าผ้าไหมจากต่างเมือง ปูเสื่อรอลูกค้าทุกเช้า", "ริมกำแพงเก่า"],
+    ["ท่าเรือเก่า เรือสำเภาจากเมืองจีน ต้องแวะที่นี่ก่อน", "ท่าเรือเก่า"],
+  ]) assert.equal(openingTitle(script).text, text, "who, without what happens, is not added");
+  assert.notEqual(openingTitle("สปส. ประกาศจ่ายเงินชดเชยรายละ 1,000 บาทเริ่มเดือนหน้าเป็นต้นไป").text, "สปส.", "an abbreviation alone is no title");
+  assert.match(openingTitle("ร้านเปิดเมื่อวันที่ 9 มีนาคม 2562 จนถึงวันนี้").text, /9 มีนาคม 2562/u, "a date is whole");
+  assert.equal(openingTitle("Canva เปิดตัว Magic-3 เมื่อวันที่ 9 มีนาคม 2569 ให้ใช้ฟรีทุกคน แต่ต้องอัปเดตก่อน").text, "Canva เปิดตัว Magic-3", "and never half of one");
+  // "2 หน้าต่าง" counts windows, "3 หน้า" counts pages.
+  assert.deepEqual(motionQuantities("เปิด 2 หน้าต่างพร้อมกัน อ่าน 3 หน้าทุกวัน").map(([found]) => found), ["3 หน้า"]);
+  const clues = "เบาะแสที่ 2 รอยเท้าหน้าบ้าน เบาะแสที่ 3 กุญแจหาย";
+  assert.deepEqual(scriptBodyGroups(clues), ["เบาะแสที่ 2 รอยเท้าหน้าบ้าน", "เบาะแสที่ 3 กุญแจหาย"]);
+  assert.equal(withLookText(undefined, () => scriptBodyGroups(clues)).length, 6, "an old clip keeps its groups");
+}
+
+// The card a clip opens on and its title never say the same line.
+{
+  const card = (title: string, suppressTopHeader = false) => [{
+    start: 0, end: 6, provider: "motion", src: "motion://doodle.before-after-split",
+    motionTemplate: { templateId: "doodle.before-after-split", props: { title, leftText: "จ่ายสด", rightText: "ผ่อน 12 เดือน" }, durationMs: 6_000, suppressTopHeader, catalogSample: true },
+  }];
+  const script = "จ่ายสดหรือผ่อนดีกว่ากัน มาคิดเลขกัน";
+  const title = createDefaultHeadlineHook(script, 20_000);
+  const same = card(title.headline);
+  assert.equal(titleForPreview(title, { bgVideos: same }, 78).enabled, false, "the card is the title");
+  assert.deepEqual(titleOver(title, same, 78).endMs, 0, "and it needs no room");
+  assert.equal(titleForPreview({ ...title, typed: true }, { bgVideos: same }, 78).enabled, true, "typed words stay");
+  const off = applyHeadlineHookPatchWithFallback(title, { enabled: false }, script, 20_000)!;
+  const on = applyHeadlineHookPatchWithFallback(off, { enabled: true }, script, 20_000)!;
+  assert.equal(on.asked, true);
+  assert.equal(normalizeHeadlineHook(JSON.parse(JSON.stringify(on)), 20_000)?.asked, true, "it survives a save");
+  assert.equal(titleForPreview(on, { bgVideos: same }, 78).enabled, true, "so does one somebody switched on");
+  assert.equal(titleForPreview(title, { bgVideos: card("ค่าใช้จ่ายสองแบบ") }, 78).enabled, true, "other words are no copy");
+}
+
+// The tools that finish a clip without the editor write the title the editor would.
+{
+  const script = "3 วิธีเก็บผักให้อยู่ได้ทั้งสัปดาห์ เริ่มจากล้างให้สะอาด";
+  const captions = [{ text: script, startMs: 0, endMs: 5_000, tag: "hook" as const }];
+  const clip = { script, captions, durationMs: 20_000, design: { verticalPos: 78, look: 2 as const } };
+  const web = resolveInitialPostPhaseHeadlineHook({ captions, headlineSourceText: script, totalDurationMs: 20_000, subtitleVerticalPos: 78 });
+  assert.ok(web?.enabled);
+  assert.deepEqual(automaticHeadlineHook(clip), web);
 }
 console.log("headline-hook: all checks passed including HERO-178");

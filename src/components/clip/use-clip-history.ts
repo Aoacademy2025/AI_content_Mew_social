@@ -93,7 +93,7 @@ export function useClipHistory(session: ClipSession): ClipHistory & {
         const typing = open?.in === "row" && open.rowIndex === rowIndex ? open : null;
         const before = typing?.before ?? words;
         const rows = typing?.rows ?? (words.captions === now.captions ? now.rows : clipRows({ ...now, captions: words.captions }));
-        const next = applyRowText({ ...before, rows, rowIndex, text });
+        const next = applyRowText({ ...before, rows, rowIndex, text, wordLook: now.wordLook });
         if (next.captions === words.captions) return;
         if (!typing) remember({ kind: "words", rowIndex, before }, { in: "row", rowIndex, before, rows });
         // Typed back to how it was: nothing is left to go back to.
