@@ -388,10 +388,10 @@ for (const [shown, amount, same] of [
     ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [0, 2600] }, 6, [["กาแฟดำ", 0], ["ชานม", 2.6]]],
     ["cue.before-after-split", { leftText: "กาแฟดำ แคลอรีต่ำ", rightText: "ชานม แคลอรีสูง", revealAtMs: [2600, 0] }, 6, [["ชานม", 0], ["กาแฟดำ", 2.6]]],
     ["hyperframe.kinetic-stat", { title: "สมมติว่าเรา ออมวันละ", badgeText: "20 บาท", items: ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], revealAtMs: [0, 2667, 4000, 6000] }, 8, [["สมมติว่าเรา", 0], ["ครบสิบวัน", 4], ["200", 6], ["ก็มีเงิน", 6]]],
-    ["hyperframe.kinetic-stat", { title: "ปีนี้วิ่งไปแล้ว", badgeText: "420 กิโลเมตร", items: ["เหลืออีก 80 กิโลเมตร"], revealAtMs: [0, 1500, 3000] }, 6, [["ปีนี้วิ่งไปแล้ว", 0], ["420", 1.5], ["เหลืออีก", 3]]],
+    ["hyperframe.kinetic-stat", { title: "ปีนี้วิ่งไปแล้ว", badgeText: "420 กิโลเมตร", items: ["เหลืออีก 80 กิโลเมตร"], revealAtMs: [0, 1500, 3000] }, 6, [["ปีนี้วิ่งไปแล้ว", 0], ["420", 0], ["เหลืออีก", 3]]],
     ["bento.glass-metrics", { title: "โครงการนี้ เสร็จไปแล้ว", badgeText: "60%", revealAtMs: [0, 3333] }, 5, [["โครงการนี้", 0], ["60%", 0]]],
     ["bento.glass-metrics", { title: "หยอดกระปุกวันละ", badgeText: "10 บาท", items: ["ครบหนึ่งปี", "ได้เงิน 3,650 บาท"], revealAtMs: [0, 1500, 3000, 4200] }, 6, [["หยอดกระปุกวันละ", 0], ["ครบหนึ่งปี", 3], ["3,650", 4.2]]],
-    ["bento.glass-metrics", { title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม", revealAtMs: [0, 3333] }, 5, [["เดือนนี้", 0], ["8", 3.3]]],
+    ["bento.glass-metrics", { title: "เดือนนี้ อ่านหนังสือจบ", badgeText: "8 เล่ม", revealAtMs: [0, 3333] }, 5, [["เดือนนี้", 0], ["8", 0]]],
     ["bento.glass-metrics", { title: "ลูกค้าที่กลับมาซื้อซ้ำ", badgeText: "3 จาก 5 คน", revealAtMs: [0, 2600] }, 5, [["ลูกค้าที่กลับมาซื้อซ้ำ", 0], ["3 จาก 5", 0]]],
     ["bento.pricing-verdict", { leftText: "จากราคา 1,290 บาท", rightText: "เหลือ 990 บาท", revealAtMs: [0, 2000] }, 4, [["1,290", 0], ["990", 2]]],
   ];
@@ -406,7 +406,7 @@ for (const [shown, amount, same] of [
   }
 
   // The final amount of a result is never readable before its own phrase, however late that is said.
-  // One amount in a single sentence waits for its word, and is still there for the last second.
+  // One amount that its own words lead to stands there softly until its word, and is bright for the last second.
   for (const [title, badgeText, items, times, total, final] of [
     ["ออมวันละ", "20 บาท", ["ครบสิบวัน", "ก็มีเงิน 200 บาท"], [0, 900, 2000, 3400], 4.2, "200"],
     ["เก็บเงินวันละ", "50 บาท", ["ครบ 30 วัน", "มีเงิน 1,500 บาท"], [0, 700, 1500, 2300], 3.2, "1,500"],
@@ -417,7 +417,8 @@ for (const [shown, amount, same] of [
     const words = (t: number) => draw(id, props, t, total).map(row => row.text).join(" ");
     const readable = (text: string) => new RegExp(`(?<![\\d.,])${final.replace(/\s/gu, "").replace(/[.]/gu, "\\.")}`, "u").test(text.replace(/\s/gu, ""));
     const first = items.length ? said : Math.min(said, total - 1.05);
-    for (let t = 0; t < first - 0.05; t += 1 / 30) assert.ok(!readable(words(t)), `${id}: ${final} at ${t.toFixed(2)}, said at ${said} (${words(t)})`);
+    const light = (t: number) => Math.max(0, ...draw(id, props, t, total).filter(row => final.replace(/\s/gu, "").startsWith(row.text.replace(/\s/gu, ""))).map(row => row.alpha));
+    for (let t = items.length ? 0 : 0.2; t < first - 0.05; t += 1 / 30) assert.ok(items.length ? !readable(words(t)) : readable(words(t)) && light(t) < 0.7, `${id}: ${final} at ${t.toFixed(2)}, said at ${said} (${words(t)})`);
     for (let t = Math.min(said + 0.5, total - 0.2); t <= total; t += 0.1) assert.ok(readable(words(t)), `${id}: ${final} is there at ${t.toFixed(2)} (${words(t)})`);
     // Captions make room for the amount only once it is there.
     const card = normalizeMotionTemplateConfig({ templateId: id, props: { copySource: "script", ...props }, catalogSample: {} })!;
@@ -434,6 +435,12 @@ for (const [shown, amount, same] of [
     });
     const card = normalizeMotionTemplateConfig({ templateId: "hyperframe.kinetic-stat", props: { copySource: "script", ...props }, catalogSample: {} })!;
     assert.deepEqual(motionVisibleCopy(card, total * 1000).slice(2).map(({ fromMs }) => fromMs), times.slice(2).map(ms => Math.min(ms, total * 1000 - 500)), items.join());
+  }
+  // A story, a question or a second amount before it keeps the amount back until it is said.
+  for (const [title, badgeText, first] of [["ภรรยาอยากให้กลับไปทำงาน แต่เขาขอเวลา", "3 เดือน", "3"], ["ขอบคุณลูกค้าทุกคนนะคะ ปีหน้าตั้งเป้า", "60,000 ถุง", "60,000"], ["เดือนนี้ขายได้กี่ชิ้น", "1,250 ชิ้น", "1,250"], ["รับ 20 ที่ คอร์สละ", "4,500 บาท", "4,500"]]) for (const id of ["bento.glass-metrics", "hyperframe.kinetic-stat"] as const) {
+    const there = (t: number) => draw(id, { title, badgeText, revealAtMs: [0, 3000] }, t, 5).some(row => row.text.startsWith(first));
+    for (const t of [0, 1, 2]) assert.ok(!there(t), `${title}: ${first} at ${t}`);
+    assert.ok(there(3.5), `${title}: ${first} is there when it is said`);
   }
   assert.equal(resultStart(readNumberScene("bento.glass-metrics", { copySource: "script", title: "ออมวันละ", badgeText: "20 บาท" }), [], 5000), 0, "without times there is nothing to wait for");
 

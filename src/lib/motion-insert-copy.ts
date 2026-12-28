@@ -220,7 +220,8 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
     if (/^(?:[1-9]|[12][0-9]|3[01])$/u.test(number[0]) && MONTH_NAME.test(row)) return true;
     if (COUNTS_NEXT.test(prev.slice(0, number.index)) && !CLAUSE_START.test(row)) return true;
   }
-  if (/%$/u.test(prev) && /^ของ/u.test(row) || number && /จาก\s*$/u.test(prev.slice(0, number.index)) && /^(?:เป็น|ถึง)/u.test(row)) return true;
+  // "สอบติด 92% | จาก 150 คน": what the share is of. "จาก 500 เหลือ 400" says something of its own.
+  if (/%$/u.test(prev) && (/^ของ/u.test(row) || /^จาก(?:ทั้งหมด)?\s*[0-9๐-๙]/u.test(row) && !/เหลือ|เป็น|ถึง|ไป/u.test(row)) || number && /จาก\s*$/u.test(prev.slice(0, number.index)) && /^(?:เป็น|ถึง)/u.test(row)) return true;
   if (/^[A-Za-z]/u.test(row)) {
     if (NEEDS_NAME.test(prev)) return true;
     // At the end, or before a new clause, the name can only belong to what came before it.

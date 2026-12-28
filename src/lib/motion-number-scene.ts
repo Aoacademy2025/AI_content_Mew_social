@@ -1,3 +1,4 @@
+import { baseGraphemeCount } from "./card-line-budget";
 import { motionQuantities } from "./motion-text";
 import { moneyUse } from "./spoken-price";
 import { motionTemplateEntry, type MotionSceneProps, type MotionTemplateId } from "./motion-broll-catalog";
@@ -30,6 +31,8 @@ export type ValueScene = {
   trend?: "up" | "down";
   /** The words before the amount ask for it, so nothing on the card may give it away early. */
   asks?: boolean;
+  /** One short phrase that leads to the amount, so it may stand there softly before it is said. */
+  leads?: boolean;
   /** The share is what the battery has lost. */
   drains?: boolean;
   art: NumberArt;
@@ -277,6 +280,12 @@ export function savingLinesFrom(scene: SavingScene, said: (i: number, count: num
 /** Lines that waited for the headline to leave come in one after the other, this far apart. */
 export const HELD_STEP_MS = 120;
 
+/** "เดือนนี้ อ่านหนังสือจบ": a name or a time and one phrase. A whole sentence before the last phrase is a story, and its amount waits. */
+function leadsOn(label: string): boolean {
+  const before = label.slice(0, Math.max(0, label.lastIndexOf(" ")));
+  return label !== "" && !ASKS.test(label) && !new RegExp(`[${DIGIT}]`, "u").test(before) && baseGraphemeCount(before) <= 12;
+}
+
 function value(props: MotionSceneProps): ValueScene | undefined {
   const badge = props.badgeText?.trim();
   if (!badge || !new RegExp(`[${DIGIT}]|[ก-๙]`, "u").test(badge)) return;
@@ -285,7 +294,7 @@ function value(props: MotionSceneProps): ValueScene | undefined {
   const inOrder = [title, badge, ...items].filter(Boolean);
   const sentence = inOrder.join(" ");
   const of = new RegExp(`([${DIGIT}][${DIGIT},.]*)\\s*([^\\s${DIGIT}]{0,10}?)\\s*(จาก(?:ทั้งหมด)?|ใน)\\s*([${DIGIT}][${DIGIT},.]*)\\s*([^\\s${DIGIT}]{0,12})`, "u").exec(sentence);
-  const counted = of && squash(of[0]).includes(squash(badge))
+  const counted = of && of[2] !== "%" && squash(of[0]).includes(squash(badge))
     && (of[3] !== "ใน" || (!of[2] && !/วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี/u.test(of[5]))) ? of : null;
   const shown = counted ? counted[0].trim() : badge;
   const at = counted ? placeOf(sentence, shown) : title ? title.length + 1 : 0;
@@ -316,7 +325,7 @@ function value(props: MotionSceneProps): ValueScene | undefined {
     : /(?:วินาที|วิ|นาที|ชั่วโมง|ชม\.?)$/u.test(shown) ? "clock"
     : unit === "วัน" && whole > 0 && whole <= 31 ? "days"
     : plain && COUNTED.test(unit) && whole > 1 && whole <= 60 ? "tiles" : "wave";
-  return { kind: "value", label, value: shown, note, ...(items.length > 1 && note === items.join(" ") ? { notes: items } : {}), order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), ...(ASKS.test(label) ? { asks: true } : {}),
+  return { kind: "value", label, value: shown, note, ...(items.length > 1 && note === items.join(" ") ? { notes: items } : {}), order: { value: title ? 1 : 0, count: inOrder.length }, ...(parts ? { parts } : {}), ...(share ? { share } : {}), ...(trend ? { trend } : {}), ...(ASKS.test(label) ? { asks: true } : leadsOn(label) ? { leads: true } : {}),
     ...(art === "battery" && DRAINS.test(label.split(/\s+/u).at(-1)!) && !REMAINS.test(label.split(/\s+/u).at(-1)!) ? { drains: true } : {}), art };
 }
 

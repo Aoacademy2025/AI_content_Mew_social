@@ -718,13 +718,16 @@ function numberProgress(s: Stage, spoken: number, from = 0.2) {
   return 1 - (1 - x) ** 1.5;
 }
 
-/** An amount never counts up: every step on the way would be a wrong fact in a stopped frame. It comes in whole, as it is said, and grows into place. */
-const amountComes = (s: Stage, spoken: number) => {
-  const start = Math.min(s.settle - LANDED, Math.max(s.result, spoken));
-  return { start, shown: out((s.t - start) / 0.25), size: 0.78 + 0.22 * out((s.t - start) / 0.4) };
-};
-/** How bright the amount of a gauge stands before it is said. */
+/** How bright an amount stands before it is said. */
 const SOFT = 0.5;
+/**
+ * An amount never counts up: every step on the way would be a wrong fact in a stopped frame. The real one
+ * grows into place as it is said. Until then it stands there softly when its words lead to it, or not at all.
+ */
+const amountComes = (s: Stage, spoken: number, leads = false) => {
+  const start = Math.min(s.settle - LANDED, Math.max(s.result, spoken)), x = (s.t - start) / 0.4;
+  return leads ? { start, shown: Math.max(SOFT * out(s.t / 0.4), smooth(x * 1.6)), size: 0.88 + 0.12 * out(x) } : { start, shown: out(x * 1.6), size: 0.78 + 0.22 * out(x) };
+};
 /**
  * A gauge is never filled without its amount. Its words lead to the amount, so that is there from the
  * first frame and lights up when it is said. When the words ask for it, both wait for the answer.
@@ -751,10 +754,10 @@ function valueScene(s: Stage, scene: ValueScene) {
   const place = scene.order.value, said = s.at(place, scene.order.count);
   const { parts, share } = scene, spoken = s.said(place, scene.order.count);
   // The dial is already on its way in the first frame.
-  const comes = amountComes(s, spoken), dial = share && gauge(s, scene, spoken);
+  const comes = amountComes(s, spoken, scene.leads), dial = share && gauge(s, scene, spoken);
   if (dial && scene.art !== "battery") return ringScene(s, scene, dial);
   const pile = scene.art === "books" && parts ? bookPile(s, spoken, parts.amount) : undefined;
-  const q = pile ? pile.count / parts!.amount : numberProgress(s, spoken), early = dial && !scene.asks;
+  const q = pile ? pile.count / parts!.amount : numberProgress(s, spoken), early = dial ? !scene.asks : scene.leads && Boolean(parts);
   backdrop(s, low ? 470 : 400);
   const labelY = top + (low ? 34 : 78);
   let used = 0;
@@ -775,7 +778,7 @@ function valueScene(s: Stage, scene: ValueScene) {
   if (s.held) c.globalAlpha *= out((s.t - Math.min(said, s.held + HELD_STEP_MS / 1000)) / 0.35);
   if (parts) {
     c.globalAlpha *= dial ? dial.shown : comes.shown;
-    if (!early) { c.translate(270, y); c.scale(comes.size, comes.size); c.translate(-270, -y); }
+    if (!dial || scene.asks) { c.translate(270, y); c.scale(comes.size, comes.size); c.translate(-270, -y); }
   }
   if (parts && !s.glass) {
     // Digits and unit share a baseline; the unit is a little under half the digits.
@@ -825,7 +828,7 @@ function valueScene(s: Stage, scene: ValueScene) {
     writeNote(s, scene, 270, artTop + tall / 2 - 8, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3, ink: mix(ink, primary, 0.2) });
     artTop += tall + 16;
   } else {
-    const w = 118 * out(!parts ? q * 1.6 : (s.t - (early ? 0 : comes.start)) / 0.4) * s.free;
+    const w = 118 * out(!parts ? q * 1.6 : (s.t - (dial && early ? 0 : comes.start)) / 0.4) * s.free;
     if (w > 1) box(c, 270 - w / 2, artTop - 8, w, 7, 3.5, accent);
     artTop += 22;
   }
@@ -875,9 +878,9 @@ function valueScene(s: Stage, scene: ValueScene) {
     }
     if (w > 2) box(c, x + 16, y0 + 16, w, bh - 32, Math.min(14, w / 2), fade(c, x, 0, x + bw, 0, primary, accent));
     // Under the headline the amount stands in the battery until there is room above it.
-    if (early && s.free < 1) {
+    if (dial && early && s.free < 1) {
       c.save();
-      c.globalAlpha *= dial!.shown * (1 - s.free);
+      c.globalAlpha *= dial.shown * (1 - s.free);
       write(s, scene.value, 262, mid + 2, bw - 60, 84, { min: 40, weight: 800, max: 1, ink });
       c.restore();
     }
