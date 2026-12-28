@@ -1,6 +1,6 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { mixFrameColor as mix } from "../lib/motion-frames";
-import { countDigits, countsUp, HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingDoneLine, savingLinesFrom, savingLineTimes, SIGN, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
+import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom, savingLineTimes, SIGN, type NumberScene, type PriceScene, type SavingScene, type ValueScene, type VersusScene } from "../lib/motion-number-scene";
 import { motionTextBoundaries } from "../lib/motion-text";
 import { lineCuts } from "../lib/phrase-breaks";
 import { inkFor } from "./ClipMotionArt";
@@ -627,8 +627,8 @@ function calendar(s: Stage, x: number, y: number, w: number, h: number, days: nu
   }
 }
 
-function tiles(s: Stage, x: number, y: number, w: number, h: number, total: number, q: number, person: boolean) {
-  const { c, primary, accent, ink } = s;
+function tiles(s: Stage, x: number, y: number, w: number, h: number, total: number, q: number, unit: string) {
+  const { c, primary, accent, ink } = s, person = /(?:คน|ราย|ท่าน)$/u.test(unit), leaf = /(?:สัปดาห์|เดือน|ปี)$/u.test(unit), star = /ดาว$/u.test(unit);
   let cols = 1;
   while (Math.ceil(total / cols) * (w / cols) > h && cols < 14) cols++;
   cols = Math.min(cols, total);
@@ -638,14 +638,24 @@ function tiles(s: Stage, x: number, y: number, w: number, h: number, total: numb
     const cx = x + (i % cols - (inRow - 1) / 2) * cell, cy = y + h / 2 + (row - (rows - 1) / 2) * cell, on = pop(q * (total + 1) - i), size = cell * 0.76;
     if (person) {
       c.save(); c.globalAlpha *= 0.16; oval(c, cx, cy - size * 0.24, size * 0.2, size * 0.2, ink); box(c, cx - size * 0.32, cy + size * 0.02, size * 0.64, size * 0.44, size * 0.22, ink); c.restore();
-    } else box(c, cx - size / 2, cy - size / 2, size, size, size * 0.24, `${ink}12`, `${ink}2A`, 1.4);
+    }
     if (q * (total + 1) <= i) continue;
     c.save();
     c.translate(cx, cy);
     c.scale(on, on);
     const fill = fade(c, 0, -size / 2, 0, size / 2, mix(i % 5 === 4 ? accent : primary, "#FFFFFF", 0.3), i % 5 === 4 ? accent : primary);
     if (person) { oval(c, 0, -size * 0.24, size * 0.2, size * 0.2, fill); box(c, -size * 0.32, size * 0.02, size * 0.64, size * 0.44, size * 0.22, fill); }
-    else box(c, -size / 2, -size / 2, size, size, size * 0.24, fill);
+    else if (leaf) {
+      // A leaf of a calendar: a head with two rings and the days as dots, never a number of its own.
+      box(c, -size / 2, -size / 2, size, size, size * 0.16, "#F8FAFC");
+      box(c, -size / 2, -size / 2, size, size * 0.27, [size * 0.16, size * 0.16, 0, 0] as unknown as number, fill);
+      for (const side of [-1, 1]) box(c, side * size * 0.24 - size * 0.035, -size * 0.58, size * 0.07, size * 0.2, size * 0.035, ink);
+      for (let k = 0; k < 12; k++) oval(c, (k % 4 - 1.5) * size * 0.2, -size * 0.08 + Math.floor(k / 4) * size * 0.19, size * 0.05, size * 0.05, mix("#F8FAFC", primary, 0.55));
+    } else if (star) sparkle(c, 0, 0, size * 0.56, i % 5 === 4 ? primary : accent);
+    else {
+      box(c, -size / 2, -size / 2, size, size, size * 0.24, fill);
+      tick(c, 0, 0, size * 0.5, inkFor(i % 5 === 4 ? accent : primary), Math.max(2, size * 0.09), 1);
+    }
     c.restore();
   }
 }
@@ -700,7 +710,7 @@ function waves(s: Stage, y: number, h: number, q: number) {
   c.restore();
 }
 
-/** The counter is on the exact value when that is said: from then on no caption has to say it. One said at once counts in quickly. */
+/** When the amount stands bright: the moment it is said. From then on no caption has to say it. */
 const numberLands = (s: Stage, spoken: number) => Math.min(s.settle - LANDED, Math.max(0.3, s.result, spoken));
 function numberProgress(s: Stage, spoken: number, from = 0.2) {
   const end = numberLands(s, spoken), start = Math.min(from, end - 0.4);
@@ -708,16 +718,25 @@ function numberProgress(s: Stage, spoken: number, from = 0.2) {
   return 1 - (1 - x) ** 1.5;
 }
 
-/** A counter that runs is through its wrong amounts in this many seconds. */
-const RUN = 0.35;
-/** Whether an amount may run up. Everything else comes in whole, as it is said: a stopped frame with "2 เดือน" for 3 is a wrong fact. */
-const amountComes = (s: Stage, scene: ValueScene, spoken: number) => {
-  // One said right away has no time to run.
-  const said = Math.max(s.result, spoken), runs = countsUp(scene) && said > 0.5, lands = Math.min(s.settle - LANDED, said);
-  const start = runs ? lands - RUN : lands, x = clamp((s.t - start) / RUN);
-  // The steps on the way stay half lit: only the real amount stands bright.
-  return { start, run: runs ? 1 - (1 - x) ** 1.5 : 1, shown: out((s.t - start) / (runs ? 0.12 : 0.25)) * (runs && x < 1 ? 0.5 : 1) };
+/** How bright an amount stands before it is said. */
+const SOFT = 0.5;
+/**
+ * An amount never counts up: every step on the way would be a wrong fact in a stopped frame. The real one
+ * grows into place as it is said. Until then it stands there softly when its words lead to it, or not at all.
+ */
+const amountComes = (s: Stage, spoken: number, leads = false) => {
+  const start = Math.min(s.settle - LANDED, Math.max(s.result, spoken)), x = (s.t - start) / 0.4;
+  return leads ? { start, shown: Math.max(SOFT * out(s.t / 0.4), smooth(x * 1.6)), size: 0.88 + 0.12 * out(x) } : { start, shown: out(x * 1.6), size: 0.78 + 0.22 * out(x) };
 };
+/**
+ * A gauge is never filled without its amount. Its words lead to the amount, so that is there from the
+ * first frame and lights up when it is said. When the words ask for it, both wait for the answer.
+ */
+function gauge(s: Stage, scene: ValueScene, spoken: number) {
+  const lands = numberLands(s, spoken), from = scene.asks ? Math.max(lands - 0.1, s.held) : -0.35, end = scene.asks ? from + Math.min(0.6, Math.max(0.1, s.settle - from)) : Math.min(1.1, Math.max(0.4, s.settle));
+  const x = clamp((s.t - from) / (end - from)), lit = smooth((s.now - lands) / 0.22);
+  return { lands, fill: 1 - (1 - x) ** 1.8, shown: scene.asks ? out((s.t - from) / 0.25) : SOFT + (1 - SOFT) * lit };
+}
 
 /** Finished books and the open one on top. A book counts once it lies in the pile, the last one as the amount is said; `next` is the way of the one coming in. */
 function bookPile(s: Stage, spoken: number, whole: number) {
@@ -735,38 +754,37 @@ function valueScene(s: Stage, scene: ValueScene) {
   const place = scene.order.value, said = s.at(place, scene.order.count);
   const { parts, share } = scene, spoken = s.said(place, scene.order.count);
   // The dial is already on its way in the first frame.
-  const comes = amountComes(s, scene, spoken);
-  if (share && scene.art !== "battery") return ringScene(s, scene, numberProgress(s, spoken, -0.35), comes);
+  const comes = amountComes(s, spoken, scene.leads), dial = share && gauge(s, scene, spoken);
+  if (dial && scene.art !== "battery") return ringScene(s, scene, dial);
   const pile = scene.art === "books" && parts ? bookPile(s, spoken, parts.amount) : undefined;
-  const q = pile ? pile.count / parts!.amount : numberProgress(s, spoken);
+  const q = pile ? pile.count / parts!.amount : numberProgress(s, spoken), early = dial ? !scene.asks : scene.leads && Boolean(parts);
   backdrop(s, low ? 470 : 400);
   const labelY = top + (low ? 34 : 78);
   let used = 0;
   const size = low ? 170 : scene.label ? 262 : 300, below = low ? 92 : 148;
-  // Books that are being read count with the pile.
-  const counts = pile && countsUp(scene);
   // Until the amount is said its words stand in the room for both.
-  const alone = counts || s.held ? 0 : 1 - smooth((s.t - (parts ? comes.start : Math.max(said, s.result)) + 0.3) / 0.35);
+  const alone = early || s.held ? 0 : 1 - smooth((s.t - (parts ? comes.start : Math.max(said, s.result)) + 0.3) / 0.35);
   enter(s, s.held, () => {
     c.translate(270, labelY + (below + size * 0.2) * 0.5 * alone);
     c.scale(1 + 0.12 * alone, 1 + 0.12 * alone);
     used = write(s, scene.label, 0, 0, 452, low ? 38 : 44, { min: 26, max: 3 });
   }, 14);
-  const y = labelY + used / 2 + below, run = counts ? q : comes.run;
-  const sign = parts && SIGN.test(parts.head) ? parts.head : "", shown = parts ? sign + countDigits(parts, Math.max(run, 0.02)) : scene.value;
+  const y = labelY + used / 2 + below;
+  const sign = parts && SIGN.test(parts.head) ? parts.head : "", shown = parts ? sign + parts.digits : scene.value;
   const light = s.dark ? fade(c, 0, y - size * 0.4, 0, y + size * 0.4, "#FFFFFF", mix("#FFFFFF", primary, 0.28)) : ink;
   let numberBottom = y + size * 0.4;
   c.save();
-  // Under the headline only the picture counts up.
+  // Under the headline there is only the picture.
   if (s.held) c.globalAlpha *= out((s.t - Math.min(said, s.held + HELD_STEP_MS / 1000)) / 0.35);
-  if (parts && !counts) c.globalAlpha *= comes.shown;
+  if (parts) {
+    c.globalAlpha *= dial ? dial.shown : comes.shown;
+    if (!dial || scene.asks) { c.translate(270, y); c.scale(comes.size, comes.size); c.translate(-270, -y); }
+  }
   if (parts && !s.glass) {
     // Digits and unit share a baseline; the unit is a little under half the digits.
     c.font = `800 100px ${s.font}`;
     const widest = Math.max(...[parts.digits, parts.digits.replace(/[0-9]/g, "0")].map(text => c.measureText(sign + text).width)) / 100;
-    // The number grows from the middle: its slot widens with the count.
-    const reach = Math.abs(parts.amount) >= 10 && !parts.decimals ? (1 + Math.log10(Math.max(1, run * Math.abs(parts.amount)))) / (1 + Math.log10(Math.abs(parts.amount))) : 1;
-    const digits = run < 1 ? widest * reach : c.measureText(sign + parts.digits).width / 100;
+    const digits = c.measureText(sign + parts.digits).width / 100;
     c.font = `700 100px ${s.font}`;
     const unit = parts.unit ? c.measureText(parts.unit).width / 100 : 0;
     const stacked = Boolean(parts.unit) && widest > 2.4, ratio = !parts.unit || stacked ? 0 : widest > 1.8 ? 0.5 : 0.44, gap = ratio && !/^%/.test(parts.unit) ? 0.09 : ratio ? 0.02 : 0;
@@ -793,13 +811,12 @@ function valueScene(s: Stage, scene: ValueScene) {
     } else if (parts.unit) c.fillText(parts.unit, left + f * (digits + gap), base);
     numberBottom = stacked ? base + small * 1.3 : base;
   } else {
-    const text = parts ? scene.value.replace(sign + parts.digits, shown) : scene.value;
     const l = layout(c, s.font, scene.value, 452, Math.min(size, parts ? 168 : 128), 44, 800, 2);
     const block = l.rows.length * l.size * 1.2, middle = l.rows.length > 1 ? labelY + used / 2 + block / 2 + (low ? 10 : 28) : y - (low ? 0 : 24);
     c.save();
     c.shadowColor = s.dark ? `${primary}88` : "#00000022";
     c.shadowBlur = 30;
-    if (parts || s.t >= Math.max(said, s.result)) write(s, text, 270, middle, 452, l.size, { min: Math.min(44, l.size), weight: 800, ink: light, lead: 1.2 });
+    if (parts || s.t >= Math.max(said, s.result)) write(s, scene.value, 270, middle, 452, l.size, { min: Math.min(44, l.size), weight: 800, ink: light, lead: 1.2 });
     c.restore();
     numberBottom = middle + block / 2 - l.size * 0.18;
   }
@@ -811,7 +828,7 @@ function valueScene(s: Stage, scene: ValueScene) {
     writeNote(s, scene, 270, artTop + tall / 2 - 8, 448, noteStyle[0], { min: noteStyle[1], weight: 600, max: 3, ink: mix(ink, primary, 0.2) });
     artTop += tall + 16;
   } else {
-    const w = 118 * out(counts || !parts ? q * 1.6 : (s.t - comes.start) / 0.4) * s.free;
+    const w = 118 * out(!parts ? q * 1.6 : (s.t - (dial && early ? 0 : comes.start)) / 0.4) * s.free;
     if (w > 1) box(c, 270 - w / 2, artTop - 8, w, 7, 3.5, accent);
     artTop += 22;
   }
@@ -840,18 +857,37 @@ function valueScene(s: Stage, scene: ValueScene) {
     coins(s, 270, BOTTOM - 16, 430, h - 10, 15, q * 15);
   } else if (scene.art === "clock") clock(s, 270, mid, Math.min(120, h / 2 - 14), scene, q);
   else if (scene.art === "days") calendar(s, 270, artTop + 14, Math.min(420, h * 1.8), h - 14, whole, q);
-  else if (scene.art === "tiles") tiles(s, 270, artTop, 440, h, whole, q, /(?:คน|ราย|ท่าน)$/u.test(scene.value));
+  // What is counted comes with its amount: before that it would be a row of empty boxes.
+  else if (scene.art === "tiles") tiles(s, 270, artTop, 440, h, whole, clamp((s.t - comes.start) / Math.max(0.12, Math.min(0.6, s.settle - comes.start))), scene.parts?.unit ?? "");
   else if (scene.art === "trend") trendBars(s, 270, artTop + 6, 400, h - 6, scene.trend === "up", q);
   else if (scene.art === "battery") {
     const bh = Math.min(150, h - 20), bw = 330, x = 262 - bw / 2, y0 = mid - bh / 2;
     box(c, x, y0, bw, bh, 26, `${ink}10`, ink, 7);
     box(c, x + bw + 8, mid - 28, 15, 56, 6, ink);
-    const w = (bw - 32) * share!.part * q;
+    // A battery that is being used up starts full and loses the share; the lost part stays marked.
+    const room = bw - 32, part = share!.part, w = room * (scene.drains ? 1 - part * dial!.fill : part * dial!.fill);
+    if (scene.drains) {
+      const left = x + 16 + w;
+      c.save();
+      c.beginPath();
+      c.roundRect(x + 16, y0 + 16, room, bh - 32, 14);
+      c.clip();
+      box(c, left, y0 + 16, room - w, bh - 32, 0, "#FF4D5E2E");
+      for (let i = 0; i < 24; i++) { const at = x + 16 + room - i * 22; if (at > left - bh) trace(c, "#FF4D5E88", 5, Math.max(left, at), y0 + 16 + Math.max(0, left - at), at + bh - 32, y0 + bh - 16); }
+      c.restore();
+    }
     if (w > 2) box(c, x + 16, y0 + 16, w, bh - 32, Math.min(14, w / 2), fade(c, x, 0, x + bw, 0, primary, accent));
+    // Under the headline the amount stands in the battery until there is room above it.
+    if (dial && early && s.free < 1) {
+      c.save();
+      c.globalAlpha *= dial.shown * (1 - s.free);
+      write(s, scene.value, 262, mid + 2, bw - 60, 84, { min: 40, weight: 800, max: 1, ink });
+      c.restore();
+    }
   } else waves(s, artTop, Math.min(h, 220), Math.max(q, 0.35));
 }
 
-function ringScene(s: Stage, scene: ValueScene, q: number, comes: ReturnType<typeof amountComes>) {
+function ringScene(s: Stage, scene: ValueScene, dial: ReturnType<typeof gauge>) {
   const { c, top, low, primary, accent, ink, dark } = s, share = scene.share!;
   // A closing phrase gets its own line in the panel, so the dial gives up some room.
   const extra = scene.note ? (low ? 52 : 78) : 0, r = (low ? 118 : 156) - extra * 0.32, labelY = top + (low ? 26 : 74) - extra * 0.3;
@@ -864,7 +900,7 @@ function ringScene(s: Stage, scene: ValueScene, q: number, comes: ReturnType<typ
   const size = Math.min(low ? 50 : 66, 392 / share.cells - 12), rowY = cy + r + (low ? 62 : 98) - extra * 0.18, noteY = rowY + size / 2 + extra * 0.62;
   if (s.glass) panel(s, 34, labelY - (low ? 40 : 58) - more, 472, rowY + size / 2 + extra + (low ? 22 : 34) - labelY + (low ? 40 : 58) + more, 40);
   enter(s, s.held, () => { write(s, scene.label, 270, labelY + (low ? 0 : 6) - more * 0.6, 424, (low ? 34 : 42) - (two ? 6 : 0), { min: 25 }); }, 14);
-  const fill = share.part * q, start = -Math.PI / 2;
+  const fill = share.part * dial.fill, start = -Math.PI / 2;
   // Fine scale around the dial: one mark for every two percent.
   for (let i = 0; i < 50; i++) {
     const a = start + TAU * i / 50, lit = i / 50 < fill - 1e-6, inner = r + 22, len = i % 5 ? 6 : 12;
@@ -878,6 +914,19 @@ function ringScene(s: Stage, scene: ValueScene, q: number, comes: ReturnType<typ
   c.lineWidth = 24;
   c.stroke();
   glow(c, 270, cy, r * 0.96, r * 0.96, primary, dark ? 0.32 : 0.1);
+  // A light runs around the dial for as long as the amount is awaited.
+  const waits = 1 - smooth((s.t - dial.lands + 0.3) / 0.3);
+  if (waits > 0) {
+    const a = start + s.t * 2.4;
+    c.save();
+    c.globalAlpha *= 0.55 * waits;
+    c.beginPath();
+    c.arc(270, cy, r + 19, a, a + 0.5);
+    c.strokeStyle = accent;
+    c.lineWidth = 5;
+    c.stroke();
+    c.restore();
+  }
   if (fill > 0.002) {
     c.shadowColor = dark ? `${accent}AA` : "transparent";
     c.shadowBlur = 22;
@@ -893,7 +942,7 @@ function ringScene(s: Stage, scene: ValueScene, q: number, comes: ReturnType<typ
   c.restore();
   const { parts } = scene;
   // The amount lights up as it lands and stays lit; a ring of light runs out from it.
-  const since = (s.now - Math.max(numberLands(s, s.said(scene.order.value, scene.order.count)), s.held)) / 0.45, lit = smooth(since * 2);
+  const since = (s.now - (scene.asks ? Math.max(dial.lands, s.held) : dial.lands)) / 0.45, lit = smooth(since * 2);
   const landed = 1 + 0.08 * Math.sin(Math.PI * clamp(since)) * (1 - 0.4 * clamp(since));
   if (since > 0 && since < 1) {
     c.save();
@@ -909,20 +958,18 @@ function ringScene(s: Stage, scene: ValueScene, q: number, comes: ReturnType<typ
   // On a dark dial the amount stays light, and the accent is its glow.
   const digits = dark ? mix(ink, accent, 0.1 * lit) : lit ? mix(ink, legible(accent, mix(s.bg, primary, 0.2), ink), lit) : ink;
   c.save();
-  if (s.held) c.globalAlpha *= out((s.t - s.held) / 0.35);
   if (lit && dark) { c.shadowColor = accent; c.shadowBlur = 20 * lit; }
   c.translate(270, cy + 4);
   c.scale(landed, landed);
   if (parts) {
-    // The dial fills all the while; next to it a passing amount would be read as the real one.
-    c.globalAlpha *= comes.shown;
+    c.globalAlpha *= dial.shown;
     c.font = `800 100px ${s.font}`;
     const f = Math.min(low ? 84 : 116, (r * 2 - 62) * 100 / c.measureText(scene.value).width);
-    write({ ...s }, scene.value.replace(parts.digits, countDigits(parts, comes.run)), 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
+    write(s, scene.value, 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
   } else {
     // "3 จาก 5 ข้อ": the first number leads, the whole sits under it.
     const cut = scene.value.search(/จาก|ใน/u), first = scene.value.slice(0, cut).trim(), rest = scene.value.slice(cut).trim();
-    c.globalAlpha *= comes.shown;
+    c.globalAlpha *= dial.shown;
     write(s, first, 0, -r * 0.16, r * 1.5, low ? 92 : 128, { min: 40, weight: 800, max: 1, ink: digits });
     write(s, rest, 0, r * 0.44, r * 1.4, low ? 30 : 38, { min: 24, weight: 600, max: 1, ink: mix(ink, accent, 0.45) });
   }
@@ -991,14 +1038,15 @@ function priceScene(s: Stage, scene: PriceScene) {
   // A cut price is on its way before the new amount is said: the old one is crossed out and an empty place opens below it.
   const wait = to - from, early = scene.lower && wait > 1.6 ? from + Math.max(1, wait * 0.42) : Math.max(from, to);
   const now = (s.t - to) / 0.45, both = (s.t - early) / 0.45, settled = smooth(both);
-  // Two rows of title push the tag down; its string starts below them.
+  // Below a title the tag hangs from that title: its hole and its string are always whole.
   const wide = scene.title ? layout(c, s.font, scene.title, 452, 38, 26, 700, 2) : undefined, twoRows = low && wide && wide.rows.length > 1;
   const titleSize = twoRows ? 30 : 38, titleY = top + (twoRows ? -4 : low ? 6 : 40);
   const titleEnd = wide ? titleY + wide.rows.length * Math.min(titleSize, wide.size) * 0.66 : 0;
-  const zoom = 1 - settled, k = (twoRows ? 0.5 : low ? 0.66 : scene.title ? 0.84 : 1.08) * (1 + (low ? 0.1 : 0.28) * zoom);
+  const hung = low && titleEnd > 0;
+  const zoom = 1 - settled, k = (hung ? twoRows ? 0.42 : 0.46 : low ? 0.66 : scene.title ? 0.84 : 1.08) * (1 + (low ? 0.1 : 0.28) * zoom);
   // The old price waits in the middle and makes room when the new one is said.
   const shift = (low ? 56 : 78) * zoom;
-  const tagTop = top + (twoRows ? 34 : low ? -14 : scene.title ? 78 : 14) + shift, cardY = tagTop + 214 * k + 22;
+  const tagTop = (hung ? titleEnd + 12 : top + (low ? -14 : scene.title ? 78 : 14)) + shift, cardY = tagTop + 214 * k + 22;
   backdrop(s, cardY + 130);
   if (scene.title) enter(s, 0, () => { write(s, scene.title, 270, titleY, 452, titleSize, { min: 26 }); }, 12);
   const sway = 0.24 * Math.exp(-s.t * 0.75) * Math.cos(s.t * 3.4) + (now > 0 ? 0.1 * Math.exp(-(s.t - to) * 2.6) * Math.sin((s.t - to) * 7) : 0);
@@ -1294,17 +1342,13 @@ function savingScene(s: Stage, scene: SavingScene) {
   const from = s.held && s.timed(scene.count) ? savingLinesFrom(scene, s.said, s.held) : 0;
   let y = top + (low ? 10 : s.held ? 6 : 56);
   const spoken = Math.min(said[Math.max(0, lines.findIndex(isAmount))] + (s.held ? 0.04 : 0.35), s.settle - 0.6);
-  const target = Number(goal.parts.digits.replace(/[^0-9.]/gu, "")), total = scene.coins ?? 15;
-  const step = target / total * 10 ** goal.parts.decimals;
-  // "ครบสิบวัน" next to a running total is wrong, and next to the final one gives the result away:
-  // with such a line the coins fall alone and the total comes in with its own phrase.
-  const waits = savingDoneLine(scene) >= 0;
-  const runs = !waits && (scene.coins ? Math.abs(step - Math.round(step)) < 1e-6 : target >= 100);
-  // The sum is final before the picture rests, and never before its phrase.
+  const total = scene.coins ?? 15;
+  // The coins fall alone and the total comes in with its own phrase: a sum on its way would be read as the total.
+  // The last coin lies before the picture rests, and never before that phrase.
   const land = Math.min(s.settle, Math.max(Math.min(s.settle - 0.3, spoken + 0.6), end)), paid = land;
   const boxH = low ? 150 : s.held ? 184 : 178, gap = low ? 8 : s.held ? 12 : 18;
   // Until the total comes in, its lines stand larger in the middle of the free room.
-  const alone = waits ? 1 - smooth((s.t - end + 0.25) / 0.35) : 0;
+  const alone = 1 - smooth((s.t - end + 0.25) / 0.35);
   c.save();
   if (alone) {
     const middle = y + rowH * (lines.length - 2 - from) / 2, grown = 1 + 0.16 * alone;
@@ -1322,12 +1366,11 @@ function savingScene(s: Stage, scene: SavingScene) {
     y += rowH + tall / 2;
   });
   c.restore();
-  // The total climbs coin by coin and reaches the script's amount as it is said.
   const boxY = y - rowH * 0.5 + gap;
-  // Under the headline the coins fall from the start; the sum joins them when the headline has gone.
+  // Under the headline the coins fall from the start.
   const begin = s.held ? 0.1 : spoken;
   const landed = s.t < begin ? 0 : Math.min(total, 1 + (total - 1) * clamp((s.t - begin) / (land - begin)) ** 0.9);
-  const shown = out((s.t - (runs ? spoken : end)) / 0.35), named = smooth((s.t - (runs ? paid : end)) / 0.3);
+  const shown = out((s.t - end) / 0.35), named = smooth((s.t - end) / 0.3);
   if (shown > 0) {
     const beat = 1 + 0.05 * Math.sin(Math.PI * clamp((s.now - paid + 0.12) / 0.45)), mid = boxY + boxH / 2;
     // The amount is said: the box fills with the light of the coins.
@@ -1348,12 +1391,9 @@ function savingScene(s: Stage, scene: SavingScene) {
       c.restore();
     }
     const figures = full > 0.5 ? onHue : ink;
-    // A coin counts from the moment it lies on the others, a little before it stops moving in the jar.
-    const touch = s.held ? 0.28 : 0;
-    const text = s.t >= land || !runs ? goal.value : goal.value.replace(goal.parts.digits, countDigits(goal.parts, Math.min(total - 1, Math.floor(landed + touch)) / total));
     c.font = `800 100px ${s.font}`;
     const size = Math.min(low ? 94 : 112, 41600 / c.measureText(goal.value).width);
-    write(s, text, 270, boxY + boxH * (goal.label ? 0.52 + (s.held ? 0.135 : 0.12) * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1, ink: figures });
+    write(s, goal.value, 270, boxY + boxH * (goal.label ? 0.52 + (s.held ? 0.135 : 0.12) * named : 0.52), 430, size, { min: Math.min(40, size), weight: 800, max: 1, ink: figures });
     c.globalAlpha *= named;
     write(s, goal.label, 270, boxY + boxH * (s.held ? 0.255 : 0.235), 400, low ? 29 : 36, { min: 24, weight: 600, max: 1, ink: full > 0.5 ? onHue : mix(ink, hue, 0.35) });
     c.restore();

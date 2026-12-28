@@ -8,7 +8,7 @@ import {
 import { stripNonMetricDatesAndClockTimes } from "./motion-narrative";
 import { baseGraphemeCount } from "./card-line-budget";
 import { readNumberScene } from "./motion-number-scene";
-import { motionQuantities } from "./thai-quantities";
+import { motionQuantities, THEN_RE } from "./thai-quantities";
 import { isFirstLookText } from "./look";
 import { TELLS, TIME } from "./phrase-breaks";
 
@@ -273,7 +273,8 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
     if (/^(?:[1-9]|[12][0-9]|3[01])$/u.test(number[0]) && MONTH_NAME.test(row)) return true;
     if (COUNTS_NEXT.test(prev.slice(0, number.index)) && !CLAUSE_START.test(row)) return true;
   }
-  if (/%$/u.test(prev) && /^ของ/u.test(row) || number && /จาก\s*$/u.test(prev.slice(0, number.index)) && /^(?:เป็น|ถึง)/u.test(row)) return true;
+  // "สอบติด 92% | จาก 150 คน": what the share is of. "จาก 500 เหลือ 400" says something of its own.
+  if (/%$/u.test(prev) && (/^ของ/u.test(row) || /^จาก(?:ทั้งหมด)?\s*[0-9๐-๙]/u.test(row) && !/เหลือ|เป็น|ถึง|ไป/u.test(row)) || number && /จาก\s*$/u.test(prev.slice(0, number.index)) && /^(?:เป็น|ถึง)/u.test(row)) return true;
   if (/^[A-Za-z]/u.test(row)) {
     if (NEEDS_NAME.test(prev)) return true;
     // At the end, or before a new clause, the name can only belong to what came before it.
@@ -600,12 +601,18 @@ function mainAmount(text: string, values: readonly Value[]): Value {
 
 /** "จากปกติ 2,490 บาท": an old price is no news. It stays in the sentence. */
 const isOldPrice = (text: string, value: Value) => /บาท|฿/u.test(value.text) && /(?:ปกติ|เดิม|เต็ม)\s*$/u.test(text.slice(0, value.start));
+/** "เมื่อวาน 62 บาท วันนี้ 71 บาท": the first amount is no news next to the second. */
+function isPastAmount(text: string, values: readonly Value[], i: number): boolean {
+  const then = (at: number) => THEN_RE.test(text.slice(values[at - 1]?.end ?? 0, values[at].start));
+  return then(i) && values.some((_, at) => at !== i && !then(at) && unitOf(values[at].text) === unitOf(values[i].text));
+}
 /** "ราคา 1,590 บาท | จากปกติ 2,490 บาท": the second phrase means nothing without the first. */
 const namesOldPrice = (phrase: string, prev: string) => MONEY.test(prev) && spokenValues(phrase).some(value => isOldPrice(phrase, value));
 
 function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | null {
   const phrases = phrasesOf(text);
-  const sure = spokenValues(text).filter(value => !UNSURE.test(scopeOf(text, value)) && !isOldPrice(text, value));
+  const said = spokenValues(text);
+  const sure = said.filter((value, i) => !UNSURE.test(scopeOf(text, value)) && !isOldPrice(text, value) && !isPastAmount(text, said, i));
   // "รวมสองเดือน 305,000 บาท": the time in which an amount came together is no amount of its own.
   const values = sure.some(value => MONEY.test(value.text)) ? sure.filter(value => MONEY.test(value.text) || !PERIOD.test(value.text)) : sure;
   if (!values.length) return topicCopy(phrases, rows, crowded);
@@ -787,7 +794,9 @@ const unitOf = (text: string) => spokenValues(text).at(-1)!.text.replace(/[0-9�
 
 /** Amounts of the same thing said close together grow or shrink on one card. */
 function amountBeats(phrases: readonly string[]): Beat[] {
-  const stated = phrases.flatMap((phrase, i) => statesAmount(phrase) ? [i] : []);
+  // "3 อย่างที่คนชอบลืม": a card for the amount of one point alone would leave the others out.
+  const points = new Set(phrases.flatMap((phrase, at) => Array.from({ length: announcedList(phrase)?.count ?? 0 }, (_, i) => at + 1 + i)));
+  const stated = phrases.flatMap((phrase, i) => !points.has(i) && statesAmount(phrase) ? [i] : []);
   const groups: number[][] = [];
   for (const i of stated) {
     const group = groups[groups.length - 1];

@@ -18,6 +18,7 @@ import {
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
+import { clipArtSubject } from "@/remotion/clip-art-subject";
 import { checklistMarks, marksInScript } from "./spoken-list";
 import { isFirstLookText } from "./look";
 import { narrativeMotionDirection, type NarrativeMotionDirection } from "./motion-narrative";

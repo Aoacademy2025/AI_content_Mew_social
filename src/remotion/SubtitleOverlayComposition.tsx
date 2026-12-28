@@ -101,6 +101,7 @@ export function SubtitleOverlayComposition({
           shots: faceSafePlacement ? shotFaceZones : undefined,
           motionCards,
           presenterTurns,
+          titleTopPercent: headlineHook?.enabled ? headlineHook.topPercent : undefined,
           accentColor,
         },
       )

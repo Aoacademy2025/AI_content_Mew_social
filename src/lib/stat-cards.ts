@@ -1,6 +1,9 @@
 import { isCurrentLook, lookField, type Look } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
+import { phraseBreaks } from "./phrase-breaks";
+import { THEN_RE } from "./thai-quantities";
+import { mendWordEdges } from "./thai-word-pieces";
 
 /**
  * EP5/S2 Backlog #6 — Animated Infographics / Stat Cards (`statCards: boolean`).
@@ -60,6 +63,8 @@ export type PlanStatCardsOptions = {
   motionCards?: readonly ShownMotionCard[] | null;
   /** When a presenter is on screen. */
   presenterTurns?: readonly { startMs: number; endMs: number }[];
+  /** Where the title of the clip stands. A low title leaves the upper frame to the person in it, and so does a card. */
+  titleTopPercent?: number;
   /** Explicit spacing wins over the normal 3s gap and short comparison timing. */
   minGapMs?: number;
   /** Maximum stat cards across a short video (default 4). */
@@ -125,14 +130,66 @@ export type StatCallout = Pick<StatCardItem, "valueText" | "labelText" | "aboveT
 /** Words that only join: "ใน 12 เดือน" does not say what takes twelve months. */
 const JOINING_LABEL_RE = /^(?:ก็|แค่|เพียง|คือ|ที่|ของ|ภายใน|ใน|จาก|ถึง|ต่อ|กับ|และ|หรือ|แต่|แล้ว|อีก|ทั้ง|เป็น|มี|ได้|จะ|ให้|ว่า|โดย|ด้วย|เพราะ|เมื่อ|ตอน|เอา|ไป|มา|อยู่|เกือบ|กว่า|ราว|ราวๆ|ประมาณ|ตั้ง|นี้|นั้น|นี่|นั่น|เลย|เอง|ครับ|ค่ะ|คะ|นะ|\s|\b(?:in|at|on|of|for|to|and|or|but|just|only|the|a|an|is|about)\b)+$/iu;
 
-/** The start of a text up to its last whole word within `max` letters. */
-function wholeWords(text: string, max: number): string {
-  let end = 0;
-  for (const { index, segment } of new Intl.Segmenter("th", { granularity: "word" }).segment(text)) {
-    if (index + segment.length > max) break;
-    end = index + segment.length;
+const MAX_LABEL_CHARS = 28;
+/** The words around an amount that fit on a card, from the start of a phrase to the end of one. Null when only a cut phrase would fit: the caption says it whole. */
+function wholePhrases(before: string, after: string): [string, string] | null {
+  if (before.length + after.length < MAX_LABEL_CHARS) return [before, after];
+  if (before && before.length <= MAX_LABEL_CHARS) return [before, ""];
+  const places = phraseBreaks(before || after).filter(({ cost }) => cost <= 1).map(({ index }) => index);
+  const start = places.find(index => before.length - index <= MAX_LABEL_CHARS), end = places.findLast(index => index <= MAX_LABEL_CHARS);
+  if (before) return start === undefined ? null : [before.slice(start).trim(), ""];
+  return end === undefined ? null : ["", after.slice(0, end).trim()];
+}
+
+/** After a space, only such words still speak of the amount before them. */
+const STAYS_WITH_AMOUNT_RE = /^(?:ต่อ|ละ|เท่านั้น|เอง|แรก|สุดท้าย|เต็ม|ถ้วน|พอดี|โดย|ใน|ภายใน|จาก|ของ|ทั้ง|ทุก|ขึ้นไป|กว่า)/u;
+
+/** Said right before an amount, such a word is read with it: "ภายใน 24 ชั่วโมง", "เพิ่มเป็น 28%". */
+const LEADS_AMOUNT = ["มากกว่า", "น้อยกว่า", "ไม่เกิน", "ประมาณ", "ภายใน", "อยู่ที่", "เกือบ", "เพียง", "ตั้งแต่", "ราวๆ", "ราว", "กว่า", "เกิน", "แค่", "เป็น", "ถึง", "จาก", "เหลือ", "เมื่อ", "อีก", "ให้", "มี", "ใน", "ที่"];
+/** Such words say nothing next to an amount. */
+const EMPTY_BEFORE_AMOUNT = ["ก็", "คือ", "ว่า", "นะ", "และ", "แต่", "หรือ", "กับ", "ของ", "ทั้ง", "ตั้ง"];
+/** "4 อย่างนี้", "3 ปีกว่า": the end of the amount itself. */
+const ENDS_AMOUNT_RE = /^(?:นี้|นั้น|กว่าๆ|กว่า|แรก|สุดท้าย|ขึ้นไป|ครึ่ง|ถ้วน|เต็ม|เท่านั้น|ๆ)(?=\s|$|[ก-ฮเ-ไ])/u;
+/** "แพงกว่า 500 บาท" is dearer by that much, not more than that much; "เข้าถึง" and "เรื่องราว" are one word. */
+const KEEPS_ITS_END_RE = /(?:(?:แพง|ถูก|เร็ว|ช้า|ดี|เยอะ|แย่|คุ้ม|ประหยัด|เก่ง)กว่า|(?:เข้า|คิด|นึก|พูด|กล่าว)ถึง|เรื่องราว)$/u;
+let wordEdges: Intl.Segmenter | undefined;
+function startsWord(text: string, at: number): boolean {
+  if (!at || /\s/u.test(text[at - 1])) return true;
+  wordEdges ??= new Intl.Segmenter("th", { granularity: "word" });
+  return mendWordEdges(text, [...[...wordEdges.segment(text)].map(({ index }) => index), text.length]).includes(at);
+}
+const splitLabels = new Map<string, { above: string; lead: string }>();
+/** Takes the joining words off the end of a label: they are drawn with the amount, so the label ends on a word that says something. */
+function leadOf(aboveText: string): { above: string; lead: string } {
+  const known = splitLabels.get(aboveText);
+  if (known) return known;
+  let above = aboveText.trim(), lead = "";
+  for (let more = true; more && above && !KEEPS_ITS_END_RE.test(above);) {
+    more = false;
+    for (const word of [...LEADS_AMOUNT, ...EMPTY_BEFORE_AMOUNT]) {
+      const at = above.length - word.length;
+      // The dictionary reads "มากว่า" as "มาก|ว่า".
+      if (at < 0 || !above.endsWith(word) || word !== "กว่า" && !startsWord(above, at)) continue;
+      const kept = LEADS_AMOUNT.includes(word);
+      if (kept && lead.length + word.length > 10) break;
+      if (kept || lead) lead = word + lead;
+      above = above.slice(0, at).trimEnd();
+      more = true;
+      break;
+    }
   }
-  return text.slice(0, end || max);
+  const split = { above, lead };
+  if (splitLabels.size > 200) splitLabels.clear();
+  splitLabels.set(aboveText, split);
+  return split;
+}
+
+/** The label in the order it is said: words before the amount stand above it, joining words right beside it. */
+export function statLabelLines({ labelText, aboveText = "" }: Pick<StatCardItem, "labelText" | "aboveText">) {
+  const before = labelText.startsWith(aboveText) ? aboveText : "";
+  const after = labelText.slice(before.length).trim();
+  const tail = ENDS_AMOUNT_RE.exec(after)?.[0] ?? "";
+  return { ...leadOf(before), below: after.slice(tail.length).trim(), tail };
 }
 
 const LABEL_START_RE = /^[!?:;,\-–—·•]+/u;
@@ -160,7 +217,7 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
     const compactRaw = rawMatched.replace(/\s+/g, "").trim();
     if (!compactRaw) continue;
 
-    const before = text.slice(0, matchIndex).trim();
+    let before = text.slice(0, matchIndex).trim();
     let after = text.slice(matchIndex + rawMatched.length).trim();
 
     // Reject numbers embedded in clock times (14:30) or ISO/slash dates (2026-12-03, 15/03/2026)
@@ -211,7 +268,13 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
     const valueText = compactStatValue(compactRaw);
 
     // "ได้ 18,250 บาท เอาไป | เที่ยวญี่ปุ่น": the start of the next phrase says nothing about the amount.
-    if (isCurrentLook(look) && before && (JOINING_LABEL_RE.test(after) || !/[\p{L}\p{N}]/u.test(after))) after = "";
+    if (isCurrentLook(look) && before && !(after && text.endsWith(rawMatched.trim() + after) && ENDS_AMOUNT_RE.test(after)) && (JOINING_LABEL_RE.test(after) || !/[\p{L}\p{N}]/u.test(after)
+      || /\s$/u.test(text.slice(0, text.length - after.length)) && /^[ก-๛]/u.test(after) && !STAYS_WITH_AMOUNT_RE.test(after))) after = "";
+    if (isCurrentLook(look)) {
+      const whole = wholePhrases(before, after);
+      if (!whole) continue;
+      [before, after] = whole;
+    }
     const combinedLabel = [before, after]
       .filter((part) => part.length > 0)
       .join(" ")
@@ -220,9 +283,8 @@ export function extractStatCalloutFromText(rawText: string, look?: Look): StatCa
 
     if (combinedLabel.length < 2) continue;
 
-    const maxLabelChars = 28;
-    const labelText = combinedLabel.length > maxLabelChars
-      ? `${(isCurrentLook(look) ? wholeWords(combinedLabel, maxLabelChars - 1) : combinedLabel.slice(0, maxLabelChars - 1)).trim()}…`
+    const labelText = combinedLabel.length > MAX_LABEL_CHARS
+      ? `${combinedLabel.slice(0, MAX_LABEL_CHARS - 1).trim()}…`
       : combinedLabel;
 
     const tier = scoreStatMatchTier(valueText);
@@ -270,6 +332,8 @@ export function showsAmount(text: string, valueText: string): boolean {
   return false;
 }
 
+/** A number and its label are read in about this long. A shorter card only flashes. */
+const SHORTEST_CARD_MS = 1150;
 /** A longer wait than this would show the amount well after it is said. */
 const LONGEST_WAIT_MS = 400;
 /**
@@ -284,12 +348,15 @@ function clearOfCards(cards: readonly ShownMotionCard[], startMs: number, endMs:
     if (cameMs <= startMs) fromMs = Math.max(fromMs, goneMs);
     else toMs = Math.min(toMs, cameMs);
   }
-  return fromMs - startMs <= LONGEST_WAIT_MS && toMs - fromMs >= 700 ? { fromMs, endMs: toMs } : null;
+  return fromMs - startMs <= LONGEST_WAIT_MS && toMs - fromMs >= SHORTEST_CARD_MS ? { fromMs, endMs: toMs } : null;
 }
 
 /** The words left beside a split amount are a label only when they name something:
  * not a closing particle of another sentence, and not a lone joining word. */
 const NOT_A_LABEL_RE = /(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า|จ้ะ)$|^(?:และ|หรือ|แต่|ก็|คือ|ที่|ของ|ได้|มี|เป็น|กับ|แล้ว|แค่|เพียง|and|or|the|is)$/iu;
+
+/** Two captions as one text. Thai writes a phrase without a space, and without a rest in the voice the cut was only there to fit the line. */
+const joinSaid = (left: string, right: string, gapMs: number) => left + (gapMs <= 40 && /[ก-๛]$/u.test(left) && /^[ก-๛]/u.test(right) ? "" : " ") + right;
 
 /** A word-count editor can put a short label and its entire amount in
  * separate captions. Reconstruct only an exact pair for display planning,
@@ -300,7 +367,7 @@ function joinedStatBeat(first: StatCaptionInput, second: StatCaptionInput): Stat
   const left = first.text.trim();
   const right = second.text.trim();
   if (!left || !right || /[.!?…]$/u.test(left)) return null;
-  const text = left + " " + right;
+  const text = joinSaid(left, right, second.startMs - first.endMs);
   const stat = extractStatCalloutFromText(text, 2);
   if (!stat || /[0-9๐-๙]/u.test(stat.labelText) || NOT_A_LABEL_RE.test(stat.labelText) || JOINING_LABEL_RE.test(stat.labelText)) return null;
   const matches = (label: string, amount: string) =>
@@ -319,11 +386,31 @@ const OPENS_LABEL_RE = /^(?:ราคา|ยอด|รวม|ทั้งหม�
 /** Such words stand in the middle of a phrase themselves. */
 const MID_PHRASE_RE = /^(?:สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ที่|ให้|ขึ้น|ลง|ไป|มา|ไว้|ของ|ได้|ด้วย|ใน|กับ|ว่า|และ|หรือ|ๆ)/u;
 /** "ผู้สูงอายุ | ไทยมีมากกว่า 13 ล้านคน": cut off from its first words a label can say something else, so they come back when there is room. */
-function wholeLabel(stat: StatCallout, before: StatCaptionInput | undefined, startMs: number): StatCallout {
+function wholeLabel(stat: StatCallout, before: StatCaptionInput | undefined, startMs: number, listed: boolean): StatCallout {
   const lead = typeof before?.text === "string" ? before.text.trim() : "";
-  if (!lead || !stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || OPENS_LABEL_RE.test(stat.labelText) || MID_PHRASE_RE.test(lead)
+  if (!lead || !stat.aboveText || !stat.labelText.startsWith(stat.aboveText) || stat.labelText.endsWith("…") || !listed && OPENS_LABEL_RE.test(stat.labelText) || MID_PHRASE_RE.test(lead)
     || startMs - before!.endMs > 120 || /[0-9๐-๙.!?…]|(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|เลย|แล้ว)$/u.test(lead) || lead.length + 1 + stat.labelText.length > 28) return stat;
-  return { ...stat, labelText: `${lead} ${stat.labelText}`, aboveText: `${lead} ${stat.aboveText}` };
+  const aboveText = joinSaid(lead, stat.aboveText, startMs - before!.endMs);
+  return { ...stat, labelText: aboveText + stat.labelText.slice(stat.aboveText.length), aboveText };
+}
+
+/** "ถ้าไม่ | เกิน 3 วัน": without the caption before it the card would say the opposite, or start inside a phrase. */
+function losesItsStart(before: StatCaptionInput | undefined, startMs: number): boolean {
+  const lead = typeof before?.text === "string" ? before.text.trim() : "";
+  if (!lead || startMs - before!.endMs > 40) return false;
+  return /(?:ไม่|อย่า|ห้าม|หยุด|เลิก|งด|ไม่ได้|ไม่ใช่|ไม่ถึง|ไม่มี|\b(?:not|never|no))$/iu.test(lead);
+}
+
+/** The amounts that only say what was, while the clip also says what is now. */
+function oldAmounts(beats: readonly StatBeat[], captions: readonly StatCaptionInput[]): Set<StatBeat> {
+  const amounts = amountBeats(beats).map((amount) => {
+    const before = captions[amount.beat.index - 1], near = before && typeof before.text === "string" && amount.beat.caption.startMs - before.endMs <= 400 && !/[0-9๐-๙]/u.test(before.text);
+    const said = amount.beat.caption.text;
+    // The words after the amount may be about the next one: "130 บาท วันนี้เหลือ".
+    return { ...amount, then: THEN_RE.test(`${near && /^\S{0,12}\s?[0-9๐-๙]/u.test(said) ? before.text : ""} ${said.replace(/(?<=[0-9๐-๙]).*$/u, "")}`) };
+  });
+  return new Set(amounts.filter(({ then, unit, size, beat }) => then && amounts.some((other) => !other.then && other.unit === unit && other.size !== size
+    && Math.abs(other.beat.index - beat.index) <= 4 && Math.max(other.beat.caption.startMs - beat.caption.endMs, beat.caption.startMs - other.beat.caption.endMs) <= 5000)).map(({ beat }) => beat));
 }
 
 type StatBeat = { index: number; joined: boolean; caption: StatCaptionInput };
@@ -342,8 +429,8 @@ function statBeats(captions: readonly StatCaptionInput[]): StatBeat[] {
   return beats;
 }
 
-/** What a sum comes to: a total, what is left, what a month or a year makes of it. */
-const RESULT_RE = /รวม|ทั้งหมด|ทั้งสิ้น|สรุป|ครบ(?=\s*(?:ปี|เดือน|หนึ่ง|[0-9๐-๙]))|เหลือ|เงินเก็บ|คุ้มทุน|คืนทุน|เท่ากับ|กลายเป็น|\b(?:total|adds up|left over)\b/iu;
+/** What a sum comes to: a total, what is left, what a month or a year makes of it. "ที่เหลือ" is one more part. */
+const RESULT_RE = /รวม|ทั้งหมด|ทั้งสิ้น|สรุป|ครบ(?=\s*(?:ปี|เดือน|หนึ่ง|[0-9๐-๙]))|(?<!(?:^|\s)(?:ส่วน)?ที่)เหลือ|เงินเก็บ|คุ้มทุน|คืนทุน|เท่ากับ|กลายเป็น|\b(?:total|adds up|left over)\b/iu;
 /** These name a result only when no amount comes after them. */
 const LAST_RESULT_RE = /ประหยัด|กำไร|เก็บได้|\b(?:save|profit)\b/iu;
 const MONEY_RE = /[$฿€¥]|บาท|ดอลลาร์/u;
@@ -356,17 +443,33 @@ function amountOf(valueText: string): { size: number; unit: string } {
   return { size: parseLeadingNumber(valueText) * (SCALES[scale.toLowerCase()] ?? 1), unit: MONEY_RE.test(valueText) ? "money" : rest };
 }
 
+const amountBeats = (beats: readonly StatBeat[]) => beats.flatMap((beat) => {
+  if (typeof beat.caption?.text !== "string" || isAmbiguousStatCaption(beat.caption.text)) return [];
+  const stat = extractStatCalloutFromText(beat.caption.text, 2);
+  return stat ? [{ beat, label: stat.labelText, ...amountOf(stat.valueText) }] : [];
+});
+
+/** Amounts that are said as a list or against each other: "เข้า 4 วินาที, กลั้น 7 วินาที, ออก 8 วินาที". One of them alone tells half of it. */
+function series(beats: readonly StatBeat[], result: StatBeat | undefined, old: ReadonlySet<StatBeat>, fromMs: number): StatBeat[][] {
+  const runs: ReturnType<typeof amountBeats>[] = [];
+  for (const amount of amountBeats(beats)) {
+    // One that is still read when the headline goes belongs to the list, though it has no room for a card.
+    if (amount.beat === result || old.has(amount.beat) || amount.beat.caption.endMs <= fromMs) continue;
+    const run = runs.at(-1), last = run?.at(-1);
+    const between = last && amount.beat.index - last.beat.index - (last.beat.joined ? 2 : 1);
+    if (last && last.unit === amount.unit && between! <= 1 && amount.beat.caption.startMs - last.beat.caption.endMs <= 2000) run!.push(amount);
+    else runs.push([amount]);
+  }
+  return runs.filter(run => run.length > 2 || run.length === 2 && run[0].label === run[1].label && run[0].size !== run[1].size).map(run => run.map(({ beat }) => beat));
+}
+
 /**
  * The beat with the number the viewer waits for: what the sum comes to. It says so itself or in the
  * words right around it, or it is the last and largest of its kind. Undefined without one.
  */
-function resultBeat(beats: readonly StatBeat[], captions: readonly StatCaptionInput[]): StatBeat | undefined {
-  const amounts = beats.flatMap((beat) => {
-    if (typeof beat.caption?.text !== "string" || isAmbiguousStatCaption(beat.caption.text)) return [];
-    const stat = extractStatCalloutFromText(beat.caption.text, 2);
-    return stat ? [{ beat, ...amountOf(stat.valueText) }] : [];
-  });
-  if (amounts.length < 2) return undefined;
+function resultBeat(beats: readonly StatBeat[], captions: readonly StatCaptionInput[], old: ReadonlySet<StatBeat>, fromMs: number): { result?: StatBeat; lists: StatBeat[][] } {
+  const amounts = amountBeats(beats).filter(({ beat }) => !old.has(beat));
+  if (amounts.length < 2) return { lists: [] };
   // Words next to it count when they are said in one breath and are not about an amount of their own.
   const near = (from: number, to: number) => {
     const text = captions[from]?.text, gap = (captions[to]?.startMs ?? 0) - (captions[from]?.endMs ?? 0);
@@ -379,10 +482,13 @@ function resultBeat(beats: readonly StatBeat[], captions: readonly StatCaptionIn
     return RESULT_RE.test(said) || i === amounts.length - 1 && LAST_RESULT_RE.test(said) || unit === "money" && SPAN_RESULT_RE.test(said)
       || /^(?:ก็|แล้วก็|จึง)/u.test(next) && !/[0-9๐-๙]/u.test(next) && RESULT_RE.test(next);
   };
-  return amounts.findLast((amount, i) => {
+  const named = amounts.findLast(says)?.beat, lists = series(beats, named, old, fromMs);
+  const largest = amounts.findLast((amount, i) => {
     const same = amounts.filter((other) => other !== amount && other.unit === amount.unit);
-    return says(amount, i) || same.length > 0 && same.every((other) => amounts.indexOf(other) < i && other.size < amount.size);
+    return same.length > 0 && same.every((other) => amounts.indexOf(other) < i && other.size < amount.size) && !lists.some(list => list.includes(amount.beat));
   })?.beat;
+  const result = [named, largest].reduce((last, beat) => !last || beat && beat.index > last.index ? beat : last, undefined);
+  return { ...(result ? { result } : {}), lists: lists.filter(list => !list.includes(result!)) };
 }
 
 /**
@@ -420,31 +526,34 @@ export function planStatCardsForCaptions(
     : 4;
 
   const cards: StatCardItem[] = [];
+  const inLists = new Set<string>();
   const zones = current ? overlayFaceZones(opts.shots) : [];
   const motionCards = current ? shownMotionCards(opts) : [];
   // In a longer clip a joined beat only fills free time: it never takes the place of an
   // amount whose caption already carries its own label.
   // The number a sum comes to goes before all others.
-  const result = current && !comparison ? resultBeat(beats, captions) : undefined;
-  const others = beats.filter(beat => beat !== result);
-  const queue = [...result ? [result] : [], ...short ? others : [...others.filter(beat => !beat.joined), ...others.filter(beat => beat.joined)]];
+  const old = current && !comparison ? oldAmounts(beats, captions) : new Set<StatBeat>();
+  const { result, lists } = current && !comparison ? resultBeat(beats, captions, old, headlineHookEndMs) : { result: undefined, lists: [] };
+  const others = beats.filter(beat => beat !== result && !old.has(beat) && !lists.some(list => list.includes(beat)));
+  const single = (beat: StatBeat) => [beat];
+  const queue: StatBeat[][] = [...result ? [[result]] : [], ...lists, ...(short ? others : [...others.filter(beat => !beat.joined), ...others.filter(beat => beat.joined)]).map(single)];
 
-  for (const { index: i, joined, caption: cap } of queue) {
-    if (cards.length >= maxCards) break;
-    if (!cap || typeof cap.text !== "string") continue;
+  const cardFor = ({ index: i, joined, caption: cap }: StatBeat, list: readonly StatBeat[], others: readonly StatCardItem[]): StatCardItem | undefined => {
+    if (!cap || typeof cap.text !== "string") return;
 
     // Avoid overlapping the opening headline hook
-    if (headlineHookEndMs > 0 && cap.startMs < headlineHookEndMs) continue;
+    if (headlineHookEndMs > 0 && cap.startMs < headlineHookEndMs) return;
     // Compare on the same millisecond grid: adjacent frames at 24/30/60fps
     // may otherwise look like a sub-millisecond overlap.
     const startMs = Math.max(0, Math.round(cap.startMs));
     const found = extractStatCalloutFromText(cap.text, opts.look);
-    const extracted = found && current && !joined ? wholeLabel(found, captions[i - 1], cap.startMs) : found;
-    if (!extracted || (current && (isAmbiguousStatCaption(cap.text) || JOINING_LABEL_RE.test(extracted.labelText)))) continue;
-    if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) continue;
+    const extracted = found && current && !joined ? wholeLabel(found, captions[i - 1], cap.startMs, list.length > 1) : found;
+    if (!extracted || (current && (isAmbiguousStatCaption(cap.text) || JOINING_LABEL_RE.test(extracted.labelText)))) return;
+    if (current && losesItsStart(captions[i - 1], cap.startMs) && !extracted.labelText.startsWith(captions[i - 1].text.trim())) return;
+    if (comparison && opts.minGapMs === undefined && cards[0]?.valueText === extracted.valueText) return;
 
     const rawDuration = cap.endMs - cap.startMs;
-    if (rawDuration < 700) continue;
+    if (rawDuration < (current ? SHORTEST_CARD_MS : 700)) return;
 
     // Its caption comes back when the card goes. A rest too short to read stays with the card.
     const longestMs = current && rawDuration < 3800 ? 3800 : 3200;
@@ -452,16 +561,20 @@ export function planStatCardsForCaptions(
     const fullEndMs = Math.max(startMs + 700, Math.round(Math.min(cap.endMs, startMs + durationMs)));
     const clear = opts.motionCards && current ? clearOfCards(motionCards, startMs, fullEndMs) : { fromMs: startMs, endMs: fullEndMs };
     // Without room between two cards the amount stays in its caption.
-    if (!clear) continue;
+    if (!clear) return;
     const { endMs } = clear;
 
     if (current
-      ? !cards.every(card => startMs - card.endMs >= minGapMs || card.startMs - endMs >= minGapMs)
-      : cap.startMs - (cards.at(-1)?.endMs ?? -Infinity) < minGapMs) continue;
+      ? !others.every(card => {
+        // What is said in one breath as a list, or as a list and its sum, follows without a rest.
+        const gapMs = opts.minGapMs === undefined && (list.length > 1 || inLists.has(card.id) && cap === result?.caption) ? 0 : minGapMs;
+        return startMs - card.endMs >= gapMs || card.startMs - endMs >= gapMs;
+      })
+      : cap.startMs - (cards.at(-1)?.endMs ?? -Infinity) < minGapMs) return;
 
     // The picture is already a card about this amount.
     if (motionCards.some(card => card.startMs < endMs && card.endMs > startMs
-      && [...card.texts?.map(({ text }) => text) ?? [], ...card.said ?? []].some(text => showsAmount(text, extracted.valueText)))) continue;
+      && [...card.texts?.map(({ text }) => text) ?? [], ...card.said ?? []].some(text => showsAmount(text, extracted.valueText)))) return;
 
     const faces = facesDuringOverlay(zones, startMs, endMs);
     // Reserve 16% either side for the rim, entrance overshoot and a wrapped
@@ -469,11 +582,10 @@ export function planStatCardsForCaptions(
     const presenter = current && opts.presenterTurns?.some(turn => turn.startMs < endMs && turn.endMs > startMs);
     // Over a drawing it stands below it, in the place of its own caption.
     const drawnTo = Math.max(0, ...motionCards.map(card => card.startMs < endMs && card.endMs > startMs ? card.drawnTo ?? 0 : 0));
-    if (drawnTo && extracted.labelText.endsWith("…")) continue;
-    const topPercent = (presenter ? ABOVE_PRESENTER : drawnTo ? BELOW_DRAWING.filter(center => center - 13 >= drawnTo) : STAT_CENTERS).find(center => faces.every(face =>
+    const topPercent = (presenter ? ABOVE_PRESENTER : current && !zones.length && (opts.titleTopPercent ?? 0) >= LOW_TITLE_FROM ? LOW_TITLE : drawnTo ? BELOW_DRAWING.filter(center => center - 13 >= drawnTo) : STAT_CENTERS).find(center => faces.every(face =>
       center + 16 <= face.y * 100 || center - 16 >= (face.y + face.height) * 100));
-    if (topPercent === undefined) continue;
-    cards.push({
+    if (topPercent === undefined) return;
+    return {
       id: `stat-${i}-${startMs}`,
       valueText: extracted.valueText,
       labelText: extracted.labelText,
@@ -484,7 +596,17 @@ export function planStatCardsForCaptions(
       ...(topPercent === STAT_CARD_DEFAULT_TOP_PERCENT ? {} : { topPercent }),
       ...(opts.accentColor ? { accentColor: opts.accentColor } : {}),
       ...lookField(opts.look),
-    });
+    };
+  };
+  for (const list of queue) {
+    if (cards.length + list.length > maxCards) continue;
+    // The cards of one list follow each other as they are said. A list that is not whole is not shown.
+    const own = list.map(beat => cardFor(beat, list, cards));
+    if (own.every((card): card is StatCardItem => card !== undefined)
+      && (own.length < 2 || new Set(own.map(card => card.labelText)).size === own.length)) {
+      cards.push(...own);
+      if (own.length > 1) own.forEach(card => inLists.add(card.id));
+    }
   }
 
   return cards.sort((a, b) => a.startMs - b.startMs);
@@ -497,6 +619,8 @@ export const statCardTop = (card: StatCardItem) =>
 /** Above the face of a presenter, where the title stands too. */
 const ABOVE_PRESENTER = [17];
 const BELOW_DRAWING = [67];
+const LOW_TITLE = [67];
+const LOW_TITLE_FROM = 60;
 const STAT_CENTERS = [STAT_CARD_DEFAULT_TOP_PERCENT, 45, 55, 40, 60, 35, 65, 30, 70, 25, 20];
 
 export const STAT_CARD_ZERO_MATCH_HINT =
@@ -518,6 +642,7 @@ export type EditorStatCardsPlanInput = {
   shots?: readonly OverlayShot[];
   motionCards?: readonly ShownMotionCard[] | null;
   presenterTurns?: PlanStatCardsOptions["presenterTurns"];
+  titleTopPercent?: number;
   accentColor?: string;
   look?: Look;
 };
@@ -580,6 +705,7 @@ export function planEditorStatCards({
   shots,
   motionCards,
   presenterTurns,
+  titleTopPercent,
   accentColor = "#FFE500",
   look,
 }: EditorStatCardsPlanInput): EditorStatCardsPlan {
@@ -592,6 +718,7 @@ export function planEditorStatCards({
     shots,
     motionCards,
     presenterTurns,
+    titleTopPercent,
     accentColor: resolvedAccent,
   });
   const activeCards = enabled && subtitlesVisible ? detectedCards : [];

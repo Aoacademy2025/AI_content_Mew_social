@@ -2,7 +2,7 @@ import { isFirstLookText } from "../lib/look";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
-import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
+import { readableEarly, startsLate, withoutOwnMark } from "../lib/waiting-rows";
 import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
@@ -1604,9 +1604,9 @@ export function paintStudyDoodle(
       d(framePath, grad(0, top, 0, bottom, "#17283eee", "#091127f9", "#0d1b32f2"), "#52718a", 1.6);
       line(`M30 ${top + 56}V${top + 16}L46 ${top}H119 M414 ${bottom}H484L509 ${bottom - 25}v-30`, ice, 3);
       for (let i = 0; i < 3; i++) line("M" + (457 + i * 9) + " " + (top + 10) + "l16 16", lime, 3);
-      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i))) : rows.length;
+      const early = timed ? readableEarly(rows, (i) => Boolean(markOf(i)), tickAt(0)) : rows.length;
       // The first step is lit from the start, the next one when its turn comes.
-      const turnAt = (i: number) => (i ? tickAt(i) - 0.24 : -1);
+      const turnAt = (i: number) => (i || !early || timed && !heading && startsLate(tickAt(0)) ? tickAt(i) - 0.24 : -1);
       const shownAt = (i: number) => i < early ? 1 : ramp(turnAt(i), turnAt(i) + 0.2);
       rect(80, first, 3, step * rows.reduce((sum, _, i) => sum + (i ? shownAt(i) : 0), 0), "#304460");
       // The line reaches a step together with its tick.

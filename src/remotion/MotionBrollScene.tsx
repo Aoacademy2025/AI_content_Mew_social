@@ -12,6 +12,7 @@ import type { CardBefore } from "../lib/motion-session";
 import type { CardDip } from "../lib/motion-visible-copy";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
+import { asksFirst } from "../lib/motion-number-scene";
 import { motionTextBoundaries } from "../lib/motion-text";
 import {
   DEFAULT_THEME_BRAND_CI,
@@ -1073,8 +1074,12 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
         ctx.stroke();
       }
     }
+    // Below a question the lines wait until they are said, so the card does not give the answer away.
+    const total = options?.durationMs ?? 0, spoken = !firstLook && pages === 1 && total > 0 && asksFirst(lead) ? props.revealAtMs?.slice(-rows.length) ?? [] : [];
     slots.forEach((line, i) => {
-      const enter = reveal(page / pages + .09 + i * .09);
+      const enter = spoken.length === rows.length
+        ? easeOutCubic(clamp01((p * total - Math.min(spoken[i] - 140, total - 1000)) / 400))
+        : reveal(page / pages + .09 + i * .09);
       if (!enter) return;
       const y = start + step * (i + .5);
       const metric = line === badge && glass;
@@ -2450,7 +2455,8 @@ function paintCard(canvas: HTMLCanvasElement | null, config: MotionTemplateConfi
       // Written from the script, the unit is the one the script states — a bare number
       // is not turned into a percentage, and no "100%" appears when no number was said.
       const unitSuffix = metricMatch?.[2] ? ` ${metricMatch[2]}` : sample("%");
-      const animatedVal = Math.max(1, Math.round(sweep * targetNum));
+      // The steps of a counter are wrong amounts, so only a clip of the first look still has one.
+      const animatedVal = firstLook ? Math.max(1, Math.round(sweep * targetNum)) : targetNum;
       const formattedMetric =
         fromScript && !hasMetric
           ? ""

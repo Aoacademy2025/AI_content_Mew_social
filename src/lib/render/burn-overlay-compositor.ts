@@ -210,6 +210,7 @@ export function computeOverlayFrameSchedule(
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           motionCards: cfg.motionCards,
           presenterTurns: cfg.presenterTurns,
+          titleTopPercent: cfg.headlineHook?.enabled ? cfg.headlineHook.topPercent : undefined,
           accentColor,
         },
       )
@@ -419,6 +420,7 @@ export function computeBurnRenderPlan(
           shots: cfg.faceSafePlacement === false ? undefined : cfg.shotFaceZones,
           motionCards: cfg.motionCards,
           presenterTurns: cfg.presenterTurns,
+          titleTopPercent: cfg.headlineHook?.enabled ? cfg.headlineHook.topPercent : undefined,
           accentColor,
         },
       )
