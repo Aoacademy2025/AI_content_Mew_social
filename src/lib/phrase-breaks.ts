@@ -6,6 +6,7 @@ import { baseGraphemeCount } from "./card-line-budget";
 import { getActiveCompounds } from "./thai-compounds";
 import { getActiveLoanwords, loanwordSpansForTerms } from "./thai-loanwords";
 import { motionQuantities } from "./thai-quantities";
+import { compoundSpans, mendWordEdges } from "./thai-word-pieces";
 
 /** 0 between two phrases, 1 before a word that opens one, 2 likely, 4 not known. */
 export type BreakCost = 0 | 1 | 2 | 4;
@@ -47,14 +48,17 @@ const CAN_REST = list(`ร้าน คน ตัว หัว ลูก แม�
 const BODY_BACK = /(?:ปวด|เจ็บ|เมื่อย|นวด|แผ่น|ด้าน|ข้าง|ภาย|เบื้อง|ย้อน|บ้าน|ตึก|อาคาร|ห้อง|หนึ่ง|สอง|สาม|[0-9๐-๙]) ?$/u;
 
 /** Nothing on a new line may start with these: they finish the words before them. */
-const CLOSES = new RegExp(`^(?:ๆ|นี้|นั้น|โน้น|นั่น|ไหน|ได้|เลย|กัน(?!แดด|กระแทก|ยุง|น้ำ|ฝน)|อยู่|มา|ไป|ขึ้น|ลง|เข้า|ออก|ไว้|เอง|ดี|มาก|ละ|ล่ะ|แรก|สุดท้าย|ทัน|กว่า|ที่สุด|ยังไง|อย่างไร|อะไร|ไหม|มั้ย|ใช่ไหม|จริงไหม|ได้ไหม|ดีไหม|หรือเปล่า|หรือยัง(?!ไม่|มี|ต้อง|เป็น|ไง)|หรือไม่(?!ก็|มี|ใช่)|เท่าไหร่|เท่าไร|เมื่อไหร่|เมื่อไร|กี่|ที่ไหน|ที่สุด|เท่านั้น|จริง|ทันที|เสมอ|บ้าง|หน่อย|สักที|พอดี|ก็|ว่า|ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|ฮะ|เนี่ย|ออนไลน์|ใหม่|เก่า|เล็ก|ใหญ่|เดียว|ต่อ|แทน|ครบ|หมด|เสร็จ|อีก(?:เลย|แล้ว|ครับ|ค่ะ|$)|ด้วย(?:$|กัน|ครับ|ค่ะ|คะ|นะ|เลย|ซ้ำ)|แบบ(?:นี้|นั้น)|แค่(?:ไหน|นี้|นั้น)|ขนาด(?:ไหน|นี้|นั้น)|ก่อน(?:เสมอ|ใคร|เพื่อน)|ถึง ?[0-9๐-๙]|แล้ว(?!ก็|ค่อย|คุณ|เรา|ผม|นัด|ลอง|รีบ|เอา|กด|จะ|พบ|เจอ|เกิด|กลับ|ทำไม|จ่าย|หาย)|ใคร(?!รับผิดชอบ|ต้อง|จ่าย|ควร|เคย|ไม่|อยาก|ยัง|มี|ชอบ|กำลัง|จะ|ที่|ก็|เป็น))`, "u");
+const CLOSES = new RegExp(`^(?:ๆ|นี้|นั้น|โน้น|นั่น|ไหน|ได้(?!ยิน|รับ|กลิ่น)|เลย|กัน(?!แดด|กระแทก|ยุง|น้ำ|ฝน)|อยู่|มา|ไป|ขึ้น|ลง|เข้า|ออก|ไว้|เอง|ดี|มาก|ละ|ล่ะ|แรก|สุดท้าย|ทัน|กว่า|ที่สุด|ยังไง|อย่างไร|อะไร|ไหม|มั้ย|ใช่ไหม|จริงไหม|ได้ไหม|ดีไหม|หรือเปล่า|หรือยัง(?!ไม่|มี|ต้อง|เป็น|ไง)|หรือไม่(?!ก็|มี|ใช่)|เท่าไหร่|เท่าไร|เมื่อไหร่|เมื่อไร|กี่|ที่ไหน|ที่สุด|เท่านั้น|จริง|ทันที|เสมอ|บ้าง|หน่อย|สักที|พอดี|ก็|ว่า|ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|ฮะ|เนี่ย|ออนไลน์|ใหม่|เก่า|เล็ก|ใหญ่|เดียว|ต่อ|แทน|ครบ|หมด|เสร็จ|อีก(?:เลย|แล้ว|ครับ|ค่ะ|$)|ด้วย(?:$|กัน|ครับ|ค่ะ|คะ|นะ|เลย|ซ้ำ)|แบบ(?:นี้|นั้น)|แค่(?:ไหน|นี้|นั้น)|ขนาด(?:ไหน|นี้|นั้น)|ก่อน(?:เสมอ|ใคร|เพื่อน)|ถึง ?[0-9๐-๙]|แล้ว(?!ก็|ค่อย|คุณ|เรา|ผม|นัด|ลอง|รีบ|เอา|กด|จะ|พบ|เจอ|เกิด|กลับ|ทำไม|จ่าย|หาย)|ใคร(?!รับผิดชอบ|ต้อง|จ่าย|ควร|เคย|ไม่|อยาก|ยัง|มี|ชอบ|กำลัง|จะ|ที่|ก็|เป็น))`, "u");
 
 /** These open a phrase, whatever stands before them. */
 const OPENS = /^(?:เพราะ|แต่(?!ละ|ง)|และ|ซึ่ง|เพื่อ|หาก|ถ้า|เมื่อ|ตั้งแต่|ระหว่าง|ภายใน|หลังจาก|ก่อนที่|ทั้งที่|ขณะที่|ในขณะที่|ตอน|สำหรับ|ทำไม|จนกว่า|จนถึง|จนกระทั่ง|ถึงแม้|แม้|โดย|ท่ามกลาง|คือ|ไม่ใช่|ไม่ต้อง|ไม่มี|ไม่เคย|ไม่ควร|ไม่อยาก|มากกว่า|น้อยกว่า|อย่างน้อย|ไม่เกิน|ร้อยละ|วันละ|คืนละ|เดือนละ|ปีละ|สัปดาห์ละ|ครั้งละ|คนละ|ชิ้นละ|แก้วละ|ชามละ|จานละ|กิโลละ|ตัวละ|ถุงละ|กล่องละ|ใบละ|คู่ละ|ชุดละ|มื้อละ|หัวละ|เหลือแค่|เหลือเพียง|พร้อมกับ|เป็นเวลา|แล้วก็|แล้วค่อย|แล้วคุณ|แล้วเรา|แล้วผม|แล้วเกิด|แล้วกลับ|แล้วหาย|แล้วทำไม|เดี๋ยว(?!นี้)|เริ่ม(?:วันที่|วันนี้|พรุ่งนี้| ?[0-9๐-๙]{1,2} ?(?:มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา))|อย่าลืม|อย่า(?!ง))/u;
+const MONTHS = "มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา|[ก-ฮ]{1,2}\\.[ก-ฮ]\\.";
 /** A relative clause, an owner, a purpose: good places, unless the verb before them needs them. */
 const OPENS_AFTER: Array<[RegExp, RegExp]> = [
-  [/^ที่(?!สุด|ไหน|ดิน|นอน|นั่ง|จอด|พัก|ปรึกษา|อยู่|ชาร์จ|รัก|ว่าการ)/u, /(?:ครั้ง|ตอน|วัน|คน|ข้อ|ชั้น|อันดับ|ขั้น|เล่ม|ปี|เดือน|บท|ภาค|หน้า|พื้น|สถาน|เจ้าหน้า|อยู่|ไว้|ทันที|เท่า|กว่า|เรื่อง|สิ่ง|อย่าง|ไป|มา|ก่อน|หลังจาก|ขณะ|ทั้ง|เวลา)$/u],
+  [new RegExp(`^เริ่ม ?(?:วันที่|วันนี้|พรุ่งนี้|[${DIGIT}]{1,2} ?(?:${MONTHS}))`, "u"), /(?:จะ|ไม่|ให้|เพิ่ง|กำลัง|ต้อง|และ|หรือ|ที่|ก็)$/u],
+  [/^ที่(?!สุด|ไหน|ดิน|นอน|นั่ง|จอด|พัก|ปรึกษา|อยู่|ชาร์จ|รัก|ว่าการ)/u, /(?:แรก|ครั้ง|ตอน|วัน|คน|ข้อ|ชั้น|อันดับ|ขั้น|เล่ม|ปี|เดือน|บท|ภาค|หน้า|พื้น|สถาน|เจ้าหน้า|อยู่|ไว้|ทันที|เท่า|กว่า|เรื่อง|สิ่ง|อย่าง|ไป|มา|ก่อน|หลังจาก|ขณะ|ทั้ง|เวลา)$/u],
   [/^ของ/u, /(?:ใช้|เปลี่ยน|ทิ้ง|แถม|ลืม|แบ่ง|ย้าย|กิน|เอา|ขาย|ซื้อ|เก็บ|ส่ง|ทำ|เจ้า|รับ|มี|เป็น|จัด|แพ็ก|แพ็ค|เลือก|ขน|ยก|สั่ง|หา|ฝาก|ให้|หยิบ|วาง)$/u],
+  [/^(?:ใจกลาง|ย่าน|ริม(?!ฝีปาก)|กลาง(?:เมือง|กรุง|ป่า|ทะเล|ถนน|หมู่บ้าน))/u, /(?:อยู่|ที่|ใน|จาก|ถึง|ไป|มา|คือ|เป็น|มี|แถว)$/u],
   [/^(?:บน|ใต้|ใน)/u, /(?:ข้าง|ด้าน|ภาย|ชั้น|อยู่|ห้อง|เบื้อง|ส่วน)$/u],
   [/^ผู้/u, /(?:ให้|เป็น|หา|ของ|ที่|กับ|จาก|มี)$/u],
   [/^จาก/u, /(?:(?<!ลา)ออก|หลัง|มา|ได้|เริ่ม|เกิด|นอก|ห่าง|ต่าง|พ้น|กลับ)$/u],
@@ -64,7 +68,7 @@ const OPENS_AFTER: Array<[RegExp, RegExp]> = [
   [/^ลอง/u, /(?:ไม่|จะ|ได้|เคย|ผม|ฉัน|เรา|เขา|อยาก|ควร|ต้อง|ให้|มา|ไป|คน|ขอ|ก็|แค่|เพิ่ง|กำลัง|ที่)$/u],
   [/^(?:แค่|เพียง)(?!ไหน|นี้|นั้น)/u, /(?:ใช่|เหลือ|ใช้|มี|ขาด|ต้อง|เป็น|อีก|ทำ|กิน|จ่าย|ราคา|ละ|นอน|ขอ|ได้|ห่าง|อยู่|ไหน|มาก|น้อย|นาน|ไม่|คือ)$/u],
   [/^ก่อน(?!ถึง|ก็|แล้ว|ค่อย|เลย|นะ|เสมอ|ใคร|เพื่อน|ครับ|ค่ะ|คะ|$)/u, /(?:เมื่อ|วัน|ปี|เดือน|คืน)$/u],
-  [/^หลัง(?!คา|บ้าน|นี้|นั้น|แรก|ใหญ่|เล็ก|$)/u, BODY_BACK],
+  [/^หลัง(?!คา|อาน|บ้าน|นี้|นั้น|แรก|ใหญ่|เล็ก|$)/u, BODY_BACK],
   [/^จน(?!จะ|$)/u, /(?:ยาก|คน|รวย|ความ)$/u],
   [/^ด้วย/u, /(?:ไป|มา|อยู่|นั่ง|นอน|กิน|ช่วย|เล่น)$/u],
   [/^หน้า(?:ร้าน|บ้าน|ปากซอย|โรงเรียน|สถานี|ตึก|ประตู|ตลาด|วัด|หมู่บ้าน|โรงงาน|ออฟฟิศ|ฝน|หนาว|ร้อน)/u, /(?:ไป|มา|ที่|ใบ|จัด|แต่ง|เปิด)$/u],
@@ -79,42 +83,64 @@ const SAYS = "จะ|ก็|เลย|ไม่|ต้อง|เคย|อยา
 const SOMEBODY = new RegExp(`^(?:(?:${SUBJECTS})(?:${SAYS})|ใคร(?:รับผิดชอบ|จ่าย))`, "u");
 const TAKES_PERSON = /(?:บอก|ถาม|ให้|ช่วย|หา|พบ|รัก|เตือน|สอน|เห็น|เชื่อ|เชิญ|เรียก|ฟัง|รอ|คุย|พา|พวก|ไทย|รุ่น|บ้าน|ร้าน|ทีม|บริษัท|เมือง|ตัว|ใจ|เส้น|ทรง|ตัด|สระ|สี|ดูแล|คุณ|ไป|มา|คน|เพื่อน|แฟน|ลูก|สำหรับ)$/u;
 const PRONOUN = /^(?:ใคร|ผม|ฉัน|ดิฉัน|เขา|เธอ|คุณ|เรา|มัน)$/u;
+/** "แม่ค้า | อย่างเรา | จะอยู่ยังไง": who somebody is like. "ทุกอย่าง | เราจัดให้" is not that. */
+const LIKE = /(?<!ทุก|หลาย|บาง|บ้าง|แต่ละ|สอง|สาม|สี่|ห้า|[0-9๐-๙] ?)อย่าง$/u;
+const LIKE_WHOM = /^อย่าง(?:ผม|ฉัน|ดิฉัน|เขา|เธอ|คุณ|เรา|พวกเรา)/u;
 /** Money, sales, people that change by themselves: "ด้วยสมุด | เงินหายเดือนละสามพัน". */
-const THING_CHANGES = /^(?:เงิน(?:เก็บ|เดือน|ออม)?|ยอด(?:ขาย|ขายของ|วิว|โอน)?|รายได้|กำไร|ราคา|ลูกค้า|ต้นทุน|ค่าไฟ|ค่าใช้จ่าย|หนี้|น้ำหนัก|ผิว|ผม|สิว|รถ|แอร์|แบต|เน็ต|ของ|ชีวิต|ร่างกาย|สมอง|กล้ามเนื้อ|หัวใจ|สุขภาพ)(?:ของ)?(?:ฉัน|ผม|เรา|คุณ|เขา|เธอ)?(?:ก็)?(?:หาย|หมด|เหลือ|เพิ่ม|ลด|ตก|พุ่ง|โต|ขึ้น|หนี|ไม่|พัง|เสีย|ดับ|ร่วง|เข้า|กลับมา|เปลี่ยน|เกิด|จะ|ยัง|เริ่ม|ถึง)/u;
+const THING_CHANGES = /^(?:เงิน(?:เก็บ|เดือน|ออม)?|ยอด(?:ขาย|ขายของ|วิว|โอน)?|รายได้|กำไร|ราคา|ลูกค้า|ต้นทุน|อุณหภูมิ|ระดับน้ำ|ดอกเบี้ย|ค่าเงิน|ค่าเช่า|ค่าโดยสาร|ค่าไฟ|ค่าใช้จ่าย|หนี้|น้ำหนัก|ผิว|ผม|สิว|รถ|แอร์|แบต|เน็ต|ของ|ชีวิต|ร่างกาย|สมอง|กล้ามเนื้อ|หัวใจ|สุขภาพ)(?:ของ)?(?:ฉัน|ผม|เรา|คุณ|เขา|เธอ)?(?:ก็)?(?:หาย|หมด|เหลือ|เพิ่ม|ลด|ตก|พุ่ง|โต|ขึ้น|หนี|ไม่|พัง|เสีย|ดับ|ร่วง|เข้า|กลับมา|เปลี่ยน|เกิด|จะ|ยัง|เริ่ม|ถึง)/u;
 const MAKES_THING = /(?:ทำ|หา|ได้|เก็บ|ให้|เห็น|เพิ่ม|ดัน|ดู|นับ|โอน|ยืม|ถอน|ฝาก|กลัว|รู้|เจอ|พบ|แก้|ซ่อม|มี|ใช้|ใส่|เสีย|เล่น|ขับ|เปิด|ปิด|ซื้อ|ขาย|เจ้า|เป็น|กัน|ลด|คุม|จ่าย|ปลด|ใช้)$/u;
 /** What happens to something or what somebody will do: it can go below who or what it is about. */
-const HAPPENS = /^(?:จะ|กำลัง|ต้อง|ควร|ยัง|เคย|ไม่|ถูก|เพิ่ง|หาย|เกิด(?!ใหม่|เหตุ)|ลาออก|ขาดทุน|ดับ|พัง|หนี|โกง|ทำให้|กลายเป็น|เสียเวลา|ใช้เวลา|เสียเงิน|ต่างกัน|แพง|เหลือ|ลดลง|เพิ่มขึ้น|ขายดี|มี(?!ด))/u;
+const HAPPENS = /^(?:จะ|กำลัง|ต้อง|ควร|ยัง|เคย|ไม่|ถูก|เพิ่ง|หาย|เกิด(?!ใหม่|เหตุ)|ลาออก|ขาดทุน|ดับ|พัง|หนี|โกง|ทำให้|กลายเป็น|เสียเวลา|ใช้เวลา|เสียเงิน|ต่างกัน|แพง|เหลือ|ลดลง|ลดเหลือ|พุ่ง|ร่วง|เพิ่มขึ้น|ขายดี|มี(?!ด))/u;
 /** It says something about somebody, so it can be a whole thought. */
-export const TELLS = /(?:เปิด|ปิด|เดิน|นั่ง|นอน|ตื่น|หยุด|เริ่ม|เลือก|เก็บ|ลด|เพิ่ม|ใช้|ซื้อ|ขาย|ส่ง|บอก|ถาม|รอ|กลับ|พบ|เจอ|ลอง|ช่วย|ดัง|ปรับ|ได้|ทำ|สร้าง|หัน|ชนะ|แพ้|กิน|ทิ้ง|เขียน|เล่า|สอน|หาย|จะ|กำลัง|ต้อง|ควร|ยัง|เคย|ไม่|ถูก|เกิด|ลาออก|ขาดทุน|ดับ|พัง|หนี(?!้)|โกง|แพง|เหลือ|มี|เป็น|คือ|ขึ้น|ลง|ออก|เข้า|มา|ไป|ห้าม|อยาก|อยู่|เสีย|จ่าย|รับ|คิด|รู้|ชอบ|รัก|กลัว|เรียน|ดี|แตก|ตก|เห็น|พูด|วิ่ง|เที่ยว|ดู|ฟัง|อ่าน|เล่น|ปวด|เจ็บ|ป่วย|ตาย|เกษียณ|แต่งงาน|ย้าย)/u;
+export const TELLS = /(?:เปิด|ปิด|เดิน|นั่ง|นอน|ตื่น|หยุด|เริ่ม|เลือก|เก็บ|ลด|เพิ่ม|ใช้|ซื้อ|ขาย|ส่ง|บอก|ถาม|รอ|กลับ|พบ|เจอ|ลอง|ช่วย|ดัง|ปรับ|ได้|ทำ|สร้าง|หัน|ชนะ|แพ้|กิน|ทิ้ง|เขียน|เล่า|สอน|หาย|จะ|กำลัง|ต้อง|ควร|ยัง|เคย|ไม่|ถูก|เกิด|ลาออก|ขาดทุน|ดับ|พัง|หนี(?!้)|โกง|แพง|เหลือ|มี|เป็น|คือ|ขึ้น|ลง|ออก|เข้า|มา|ไป|ห้าม|อยาก|อยู่|เสีย|จ่าย|รับ|คิด|รู้|ชอบ|รัก|กลัว|เรียน|ดี|แตก|ตก|เห็น|พูด|วิ่ง|เที่ยว|ดู|ฟัง|อ่าน|เล่น|ปวด|เจ็บ|ป่วย|ตาย|เกษียณ|แต่งงาน|ย้าย|ยื่น|จอง|สมัคร|โอน|ผ่อน|แจ้ง|ประกาศ|ลงทะเบียน)/u;
 /** After a person, or after "this one", an everyday verb opens what they do. After another word it may be one name: "ร้านสะดวก|ซื้อ". */
 const DOES = /^(?:เปิด|ปิด|เดิน(?!ทาง)|นั่ง|นอน|ตื่น|หยุด|เริ่ม|เลือก|เก็บ|ลด|เพิ่ม|ใช้|ซื้อ|ส่ง|บอก|ถาม|รอ|กลับ|พบ|เจอ|ลอง|ช่วย|ดัง|ปรับ|ได้|ทำ|สร้าง|หัน|ชนะ|แพ้|เช็[กค]|กิน|ทิ้ง|เขียน|เล่า|หาย)/u;
-const WHO = /(?:นี้|นั้น|หนึ่ง|คนเดียว|วันนี้|เมื่อคืน|เมื่อวาน|ลูกค้า|พนักงาน|แม่ค้า|พ่อค้า|เจ้าของ|เจ้าของร้าน|ตำรวจ|คนไทย|ชาวบ้าน|นัก\S{3,12}|คุณ(?:ยาย|ตา|ย่า|ปู่|แม่|พ่อ|หมอ|ครู)|เพื่อน|แฟน|หัวหน้า|เด็ก ?ๆ|หลายคน|ทุกคน|ส่วนใหญ่)$/u;
+const PEOPLE = String.raw`นี้|นั้น|หนึ่ง|คนเดียว|วันนี้|เมื่อคืน|เมื่อวาน|ลูกค้า|พนักงาน|แม่ค้า|พ่อค้า|เจ้าของ|เจ้าของร้าน|ตำรวจ|คนไทย|ชาวบ้าน|นัก\S{3,12}|คุณ(?:ยาย|ตา|ย่า|ปู่|แม่|พ่อ|หมอ|ครู)|เพื่อน|แฟน|หัวหน้า|เด็ก ?ๆ|หลายคน|ทุกคน|ส่วนใหญ่`;
+const WHO = new RegExp(`(?:${PEOPLE})$`, "u");
+/** "กลัวลูกค้าหนี", "ให้พนักงานหยุด": who does it is part of what is feared or wished. */
+const OF_WHOM = new RegExp(`(?:กลัว|ห่วง|กังวล|ให้)(?:คน|เขา|เรา|ลูก|${PEOPLE})$`, "u");
+/** "ถ้าอยากได้ผิวใส | ก็ต้องทาทุกวัน": the first half is over. */
+const FIRST_HALF = /(?:^|\s)(?:จะ|ถ้า|พอ|ถึง|แม้|หาก)\S{8,}$/u;
+const SECOND_HALF = /^ก็(?!ได้|ดี|ตาม|เลย|คือ|แล้ว|พอ|$)\S{3,}/u;
+const WHICH_ONE = /^(?:ผืน|ใบ|คัน|อัน|ขวด|เล่ม|เครื่อง|แผ่น|ด้าม|ชิ้น|กระปุก|กล่อง|ซอง|หลัง)(?:เดิม|เดียว|นี้|นั้น|ไหน|แรก|ใหม่)/u;
+const RUN_OUT = /^(?:สต[็๊]อ[กค]|อายุ|เวลา|แรง|ตัว|เงิน|สิทธิ|โปร|หวัง|ไฟ|กำลัง|แก้ว|ขวด)/u;
 /** A verb after these is part of a name or of a longer verb. */
 const HOLDS_VERB = /(?:การ|ความ|วิธี|คน|ผู้|ที่|นัก|ช่าง|ร้าน|ห้อง|ของ|เครื่อง|ไม่|จะ|ให้|ได้|ต้อง|อยาก|กำลัง|ยัง|เคย|มา|ไป|เพิ่ง|แล้ว|ก็|จน|ๆ|ถึง|รถ|ตู้|โต๊ะ|เตียง|เก้าอี้|เสื้อ|ชุด|ปุ่ม|เงิน|ตัว|ใจ|หัว|ปาก|มือ|ตา|หู|อย่า|เพื่อ|เริ่ม|หยุด|ลอง|ช่วย|รอ|นั่ง|นอน|กลับ|เดิน)$/u;
 
 /** After these the subject follows, so it can stand on its own line. */
-export const INTRODUCES = /(?:(?<!ต่อ|เปลือง|เนื้อ|รู้|ได้|หา)เรื่อง|(?<!ไม่)ว่า|(?<=^|มา|จะ|ขอ(?=แนะ)|วันนี้|ครับ|ค่ะ|คะ|\s)(?:แนะนำ|พูดถึง|รีวิว|แจก|รวม|ตอบ|สอน|พาไป|พามา|แกะกล่อง|ตำนาน|เปิดตัว)|(?<!ไม่มี|หลาย|[0-9๐-๙] ?)วิธี|รู้ไหม|รู้มั้ย|รู้หรือไม่)$/u;
+export const INTRODUCES = /(?:(?<!ต่อ|เปลือง|เนื้อ|รู้|ได้|หา)เรื่อง|(?<!ไม่)ว่า|(?<=^|มา|จะ|ขอ(?=แนะ)|วันนี้|ครับ|ค่ะ|คะ|\s)(?:แนะนำ|พูดถึง|รีวิว|แจก|รวม|ตอบ|สอน|พาไป|พามา|แกะกล่อง|ตำนาน|เปิดตัว)|(?<=[ก-ฮ]\.)ประกาศ|(?<!ไม่มี|หลาย|[0-9๐-๙] ?)วิธี|รู้ไหม|รู้มั้ย|รู้หรือไม่)$/u;
 /** A phrase that is over: a polite word, a question word, "since last night". */
 /** "เก็บกุญแจ | เข้ากระเป๋า": where something is put. */
 const INTO = /^(?:เข้า|ลง|ขึ้น)(?:ใน)?(?:กระเป๋า|บ้าน|ตู้|บัญชี|ห้อง|กล่อง|รถ|อ่าวไทย|เน็ต|โซเชียล|ถัง|หม้อ|กระทะ|แก้ว|ตะกร้า|ระบบ|เครื่อง)/u;
 const GOES = /(?:เดิน|กลับ|วิ่ง|ขับ|พา|ไป|มา|จะ|ได้|ไม่|ต้อง|อยาก|คน|ลูกค้า|ห้าม|ให้|ผม|เรา|เขา|เธอ|คุณ|ก่อน|หลัง|ตอน|ที่|เพิ่ง|กำลัง|แอบ|ขโมย|ใคร|แล้ว|โยน|ใส่|เท|ปีน|ก้าว|เลื่อน|ย้าย)$/u;
 const AFTER_LOSS = /^(?:ทำ|แจ้ง|ต้อง|ใคร|หาที่ไหน|ตาม|ไม่ต้อง)/u;
 const PHRASE_OVER = /(?:ครับ|ค่ะ|คะ|นะ|จ้า|ไหม|มั้ย|หรือเปล่า|หรือยัง|ที่สุด|เท่านั้น|แล้ว|(?:ได้|ไป|กัน|มาก|ดี|หมด|นี้|ไว้)เลย|ทันที)$/u;
+/** "สมัคร | Fitness": the name in Latin letters is what it is about. */
+const TAKES_NAME = /^(?:สมัคร|โหลด|ดาวน์โหลด|ติดตั้ง|อัปเดต|เล่น|ผ่าน|ย้าย|แชร์|คุย|สั่ง|เปลี่ยน|ชื่อ|ร้าน|แอป|เว็บ|เพจ|ไอดี|ไลน์|แบรนด์|ยี่ห้อ)$/u;
+const HALF_MORE = /(?:ชั่วโมง|วัน|คืน|เดือน|ปี|เท่า|นาที|โล|กิโล|ขีด|สัปดาห์|อาทิตย์|ล้าน|แสน|หมื่น|พัน|ร้อย|บาท|[0-9๐-๙]) ?ครึ่ง$/u;
+const WENT = /(?:กลับ|ออก|เข้า|ลง|ขึ้น|เดิน|วิ่ง|ขับ)(?:ไป|มา)$/u;
+const COLOURLESS = /(?:อากาศ|ลม|ความ\S{1,8}|กลิ่น|รส|เวลา)$/u;
 const NUMBER_WORD = /(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ยี่|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน)$/u;
 const STARTS_NUMBER = /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|ยี่สิบ|สิบ|ร้อย|พัน|หมื่น|แสน|ล้าน|ครึ่ง|หลาย)/u;
 /** What a number counts: "48,250 ถุง". It never starts a line of its own. */
 const COUNTED = /^(?:ล้าน|แสน|หมื่น|พัน|ร้อย|สิบ|ถุง|ขวด|กล่อง|ชิ้น|อัน|ใบ|ตัว|คน|ราย|เล่ม|แก้ว|จาน|ชาม|คู่|ชุด|เม็ด|ซอง|แผ่น|ก้อน|ลูก|ต้น|ดอก|คัน|หลัง|เครื่อง|เรื่อง|ข้อ|วิธี|อย่าง|แบบ|ประเภท|ชนิด|ขั้น|ครั้ง|รอบ|หน้า|บท|ตอน(?!อายุ|ที่|นั้น|นี้|กลาง|เช้า|เย็น|ดึก|ตี|เริ่ม|สิ้น)|กิโล|กก|กรัม|ขีด|ลิตร|มล|เมตร|ซม|มม|ไร่|ตารางเมตร|ตร\.?ม|โมง|ทุ่ม|นาฬิกา|น\.|นาที|วินาที|ชั่วโมง|วัน|คืน|สัปดาห์|เดือน|ปี|บาท|สตางค์|ดอลลาร์|เท่า|เปอร์เซ็นต์|%|องศา|วัตต์|โวลต์|นิ้ว|ฟุต|กลุ่ม|ทีม|ห้อง|ชั้น|สาขา|ร้าน|ที่นั่ง|ที่(?=$|\s)|มื้อ|คำ|ประโยค|คลิป|โพสต์|วิว|ไลก์|ออเดอร์|รายการ|บิล|แห่ง|เม้นท์|คะแนน|แต้ม|กะรัต|เส้น|ม้วน|กระปุก|หลอด|ห่อ|แพ็[กค]|โหล|ลัง|ฟอง|หยด|ช้อน|ถ้วย|ไม้|ลำ|สาย|ฉบับ|ประเทศ|จังหวัด|เมนู|สูตร|เทคนิค|เคล็ดลับ|สัญญาณ|เหตุผล|ข้อดี|ข้อเสีย|สิ่ง|ไอเดีย|คำถาม)/u;
+const MORE = /^อีก ?(?:[0-9๐-๙]|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|ครึ่ง|หลาย)/u;
 /** "ใช้ครีมนี้ | มาสองเดือนแล้ว": for how long. */
 const HOW_LONG = /^มา(?:ได้|แล้ว|เกือบ|กว่า|เป็น)? ?(?:[0-9๐-๙]+|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|ยี่สิบ|หลาย|ครึ่ง)[0-9๐-๙ก-๛]{0,8}? ?(?:วัน|คืน|เดือน|ปี|ชั่วโมง|นาที|อาทิตย์|สัปดาห์)/u;
 const EVERY = "ทุกวัน(?!นี้)|ทุกคืน|ทุกเช้า|ทุกเย็น|ทุกเดือน|ทุกปี|ทุกครั้ง|ทุกสัปดาห์|ทุกอาทิตย์";
 const isCounted = (after: string) => COUNTED.test(after) && !/^[\u0E00-\u0E7F]{1,9}?ละ/u.test(after);
 const TIME = /^(?:สมัยก่อน|วันนี้|วันก่อน|วันหนึ่ง|เมื่อวาน|เมื่อคืน|เมื่อเช้า|เมื่อก่อน|คืนนี้|คืนหนึ่ง|เช้านี้|เย็นนี้|พรุ่งนี้|สัปดาห์นี้|เดือนนี้|ปีนี้|ตอนนี้|ทุกวันนี้|เดือนที่แล้ว|ปีที่แล้ว|เดือนหน้า|ปีหน้า)/u;
 
+/** "คืนแรก | ได้ยินเสียง…": a time that opens a text is over before what happened. */
+const OPENING_TIME = /^(?:คืน|วัน|เช้า|เย็น|ปี|เดือน|สัปดาห์|อาทิตย์|ชั่วโมง|นาที)(?:แรก|นั้น|ต่อมา|สุดท้าย|ถัดมา)$/u;
 /** A number after these names which one it is: "ห้อง 407", "ปี 2498", "อายุ 25". */
-const NAMED_BY_NUMBER = /(?:ห้อง|ข้อ|ตอน|ชั้น|อายุ|เบอร์|ขั้น|บท|ภาค|เวอร์ชัน|รุ่น|อันดับ|วันที่|ที่|ปี|พ\.ศ\.|ค\.ศ\.|เวลา|สาย|ประตู|แถว|เลข|รหัส|กิโลเมตร|มาตรา|เดือน|ทาง|แผ่น|หน้า|โซน|กลุ่ม|ลำดับ|ครั้ง|โมง|เที่ยว|ขบวน|[A-Za-z]) ?$/u;
+const NAMED_BY_NUMBER = /(?<!ตลอด|ทั้ง|ทุก|หลาย)(?:ห้อง|ข้อ|ตอน|ชั้น|อายุ|วัย|เบอร์|ขั้น|บท|ภาค|เวอร์ชัน|รุ่น|อันดับ|วันที่|ที่|ปี|พ\.ศ\.|ค\.ศ\.|เวลา|สาย|ประตู|แถว|เลข|รหัส|กิโลเมตร|มาตรา|เดือน|ทาง|แผ่น|หน้า|โซน|กลุ่ม|ลำดับ|ครั้ง|โมง|เที่ยว|ขบวน|[A-Za-z]) ?$/u;
 const LIST_NUMBER = new RegExp(`^(?:[${DIGIT}]{1,2}[.)](?![${DIGIT}])|[①-⑳]|[${DIGIT}]\\uFE0F?\\u20E3)`, "u");
 /** "ชั้น 13 คืนนั้น", "ปี 2475 คนสมัยนั้น": the number belongs to the word before it and counts nothing. */
 const NUMBERED = new RegExp(`(?:(?:(?<![${DIGIT}] ?)ชั้น|เบอร์|รุ่น|เลขที่|(?:ตัว|คน|วัน|ข้อ|อันดับ|ชั้น|รอบ|ครั้ง|ตอน|บท|ขั้น)ที่) ?[${DIGIT}]+|ห้อง ?[${DIGIT}]{3,}|(?:ปี|พ\\.?ศ\\.?|ค\\.?ศ\\.?) ?(?:19|20|24|25|๑๙|๒๐|๒๔|๒๕)[${DIGIT}]{2})$`, "u");
+
+/** "เบาะแสที่ 1 | หน้าต่างเปิดอยู่": which one it is, then what it is. */
+const ORDER = new RegExp(`(?<=[\\u0E00-\\u0E7F])(?<!วัน)ที่ ?[${DIGIT}]{1,2}$`, "u");
 
 /** The amounts of a text that really count something. */
 export function countedOnly(text: string, amounts: RegExpMatchArray[]): RegExpMatchArray[] {
@@ -124,7 +150,8 @@ export function countedOnly(text: string, amounts: RegExpMatchArray[]): RegExpMa
   });
 }
 
-const DATE = new RegExp(`^[${DIGIT}]{1,2} ?(?:มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา|[ก-ฮ]{1,2}\\.[ก-ฮ]\\.)`, "u");
+const DATE = new RegExp(`^[${DIGIT}]{1,2} ?(?:${MONTHS})`, "u");
+const MONTH = new RegExp(`^(?:${MONTHS})`, "u");
 const AFTER_AMOUNT = /^(?:แรก|สุดท้าย|นี้|หน้า|ก่อน|ละ|ต่อ|กว่า|ขึ้นไป|ไทย|เต็ม|ครึ่ง|ติด)/u;
 
 const ENGLISH_HANGS = /(?:^|\s)(?:a|an|the|of|to|in|on|at|for|from|by|with|and|or|but|nor|so|if|as|than|that|my|your|his|her|its|our|their|this|these|those|is|are|was|were|be|been|am|do|does|did|not|no|never|every|each|i|we|you|he|she|it|they|will|can|could|should|would|have|has|had|more|most|very|too|how|what|why|when|where|who|which|because|into|per|one)$/iu;
@@ -142,6 +169,13 @@ function amountsIn(text: string): Array<{ start: number; end: number }> {
   });
 }
 
+const isInsideWord = (text: string, at: number) => {
+  const run = /^[\u0E00-\u0E7F]*/u.exec(text.slice(at))![0];
+  if (!run || !segmenter) return false;
+  const before = /[\u0E00-\u0E7F]*$/u.exec(text.slice(0, at))![0];
+  return ![...segmenter.segment(before + run)].some(({ index }) => index === before.length);
+};
+
 function wordsIn(text: string): Words {
   const starts = new Set<number>();
   // Latin letters and numbers stay whole, and end where Thai begins: the dictionary glues "ว่าAIจะ".
@@ -155,9 +189,14 @@ function wordsIn(text: string): Words {
       if (/มายัง$/u.test(run[0].slice(0, index)) && /^ไม่/u.test(run[0].slice(index))) starts.add(run.index + index - 3);
     }
   }
+  const edges = new Set([0, ...starts, text.length]);
+  for (const { index } of text.matchAll(/(?<=\S)\s/gu)) edges.add(index);
+  starts.clear();
+  for (const edge of mendWordEdges(text, [...edges].sort((a, b) => a - b))) if (edge < text.length && !/\s/u.test(text[edge])) starts.add(edge);
   const whole = [
     ...loanwordSpansForTerms(text, [...getActiveLoanwords(), ...getActiveCompounds(), ...WHOLE])
       .filter(({ start }) => starts.has(start)),
+    ...compoundSpans(text, (at) => starts.has(at) || at === text.length || /\s/u.test(text[at])).map(([start, end]) => ({ start, end })),
     ...amountsIn(text),
   ];
   for (const span of whole) {
@@ -174,13 +213,25 @@ export const startsClause = (before: string, after: string) => (SOMEBODY.test(af
 
 const hangsAt = (last: string) => HANGS.has(last) && !CAN_REST.has(last);
 
+/** A straight quote looks the same on both sides: the second of a pair closes. After a number it means inches. */
+function isQuoted(text: string): boolean {
+  let open = false;
+  for (const { index } of text.matchAll(/"/gu)) if (open || !/[0-9๐-๙]/u.test(text[index - 1] ?? "")) open = !open;
+  return open;
+}
+
 function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap<number, number>): BreakCost | null {
   const before = text.slice(0, i).trimEnd();
   const after = text.slice(i);
   const isSpaced = before.length < i;
   if (!before || !/^[\p{L}\p{N}฿$@#+“"'(\[]/u.test(after) || /^[\u0E31\u0E33-\u0E3A\u0E47-\u0E4E\u0E46]/u.test(after)) return null;
-  if (/[“"'(\[]$/u.test(before)) return null;
+  const quoted = isQuoted(before);
+  if (quoted && after.startsWith('"')) return null;
+  if (!before.endsWith('"') || quoted ? /[“"'(\[]$/u.test(before) : !isSpaced) return null;
+  if (before.endsWith('"') && (!CLOSES.test(after) || /^แล้ว[ก-ฮเ-ไ]/u.test(after))) return 1;
   if (LIST_NUMBER.test(after)) return 0;
+  // "ก.พ.", "ตร.ม.": one short form.
+  if (!isSpaced && /[ก-ฮ]\.$/u.test(before) && /^[ก-ฮ]{1,3}\./u.test(after)) return null;
   if (new RegExp(`(?:^|\\s)[${DIGIT}]{1,2}[.)]$`, "u").test(before)) return null;
   if (/[!?！？…。、]$/u.test(before)) return 0;
   // The last word of the line, back to where it starts.
@@ -212,25 +263,43 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   }
   if (endsNumber) {
     const [, noun = "", digits = ""] = new RegExp(`(\\S*?) ?([${DIGIT}][${DIGIT},.:]*)$`, "u").exec(before) ?? [];
-    if (isCounted(after) && !(isSpaced && NUMBERED.test(before))) return null;
+    const counted = COUNTED.exec(after)?.[0].length ?? 0;
+    if (isSpaced && ORDER.test(before) && !MONTH.test(after) && !CLOSES.test(after) && (!counted || isInsideWord(text, i + counted) || NUMBERED.test(before))) return 2;
+    if (MONTH.test(after) || (/^(?:นอน|น้ำ)/u.test(after) && /(?:ห้อง|นอน)$/u.test(noun)) || (isCounted(after) && !(isSpaced && NUMBERED.test(before)))) return null;
     // "3 วิธี", "5 ของที่ต้องมี": the number counts what follows.
     if (digits.length <= 2 && !NAMED_BY_NUMBER.test(noun)) return null;
     return CLOSES.test(after) ? null : isSpaced ? 0 : 2;
   }
+  if (new RegExp(`^ที่ ?[${DIGIT}]`, "u").test(after)) return null;
   if (NUMBER_WORD.test(last) && (isCounted(after) || /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ครึ่ง)/u.test(after))) return null;
-  if (/^จริง(?:ไหม|มั้ย|หรือ)/u.test(after)) return /(?:ดี|ได้|ไม่|ของ)$/u.test(before) ? null : 1;
+  // "ครึ่ง|ทาง" is one thing, "ชั่วโมงครึ่ง" is over.
+  if (last === "ครึ่ง" && !HALF_MORE.test(before)) return null;
+  // "กลับไป | ทำงาน": where somebody goes and what for.
+  if (WENT.test(before) && DOES.test(after)) return null;
+  // Air has no colour: what follows is what the colour does.
+  if (/^สี\S/u.test(after) && COLOURLESS.test(before)) return 1;
+  if (/^จริง(?:ไหม|มั้ย|หรือ)/u.test(after)) return /(?:ดี|ได้|ไม่|ของ|มี|เป็น|อยู่)$/u.test(before) ? null : 1;
   if (/^ก่อน(?:หรือ|ถึง|ก็|แล้ว|ค่อย|เลย|นะ|ครับ|ค่ะ|คะ|เดี๋ยว|$)/u.test(after)) return null;
   if (last === "ก่อน" && /^(?:ถึง|ก็|แล้ว|ค่อย)/u.test(after)) return 1;
   // "จ่ายบ้าง | แล้วจ่ายที่ไหน": here it opens the next question.
   if (/^แล้ว/u.test(after) && /(?:บ้าง|ไหม|อะไร|ไหน|หรือยัง)$/u.test(before)) return 1;
   if (last === "แล้ว" && /(?:บ้าง|ไหม|อะไร|ไหน|หรือยัง)แล้ว$/u.test(before)) return null;
   if (/^ก็/u.test(after) && /(?:เท่าไหร่|เท่าไร|ไหน|ใคร|อะไร|ยังไง|อย่างไร|เมื่อไหร่)$/u.test(before)) return 1;
-  if (HOW_LONG.test(after)) return hangsAt(last) ? null : 1;
+  if (SECOND_HALF.test(after) && FIRST_HALF.test(before)) return 2;
+  if (/หมด$/u.test(before) && RUN_OUT.test(after)) return null;
+  // "สั่งเพิ่ม | อีก 3 กระปุก"
+  if (MORE.test(after)) return /(?:เหลือ|มี|ขาด|ต้อง|รอ|จะ|ไม่|ได้)$/u.test(before) ? 4 : 2;
+  // "วิ่งไป | ครึ่งทาง": how far, how much.
+  if (/^ครึ่ง[ก-ฮเ-ไ]/u.test(after) && !isSpaced && !/แล้ว$/u.test(before)) return null;
+  if (HOW_LONG.test(after)) return HANGS.has(last) || DOES.test(last) || /^(?:ขับ|เลี้ยง|อยู่|คบ|ปวด|สะสม)$/u.test(last) ? null : 1;
   if (/^(?:เข้า|ลง|ขึ้น)$/u.test(last) && INTO.test(last + after)) return null;
   if (INTO.test(after) && !hangsAt(last) && !GOES.test(before)) return 2;
   if (CLOSES.test(after) || (isSpaced && /^(?:ๆ|ครับ|ค่ะ|คะ|นะ)/u.test(after))) return null;
-  if (isLatin) return introduces ? 1 : hangsAt(last) ? null : isSpaced ? 2 : 4;
+  if (isLatin) return introduces ? 1 : hangsAt(last) || TAKES_NAME.test(last) ? null : isSpaced ? 2 : 4;
   if (introduces) return 1;
+  if (LIKE.test(before) && LIKE_WHOM.test(last + after)) return null;
+  if (LIKE_WHOM.test(after) && LIKE.test(before + "อย่าง")) return 2;
+  if (PRONOUN.test(last) && LIKE.test(before.slice(0, from)) && !isSpaced) return /^(?:นี่|เอง|ด้วย)/u.test(after) ? null : 2;
   const hangs = HANGS.has(last);
   if (hangsAt(last)) return null;
   if (isSpaced) return hangs && !/ๆ$/u.test(before) ? 1 : 0;
@@ -246,16 +315,24 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   // "เปิดร้านมา | ยังไม่เคยขายหมด".
   if (/^ยังไม่/u.test(after) && /(?:มา|แล้ว|นาน)$/u.test(before)) return 1;
   if (amounts.has(i) && /แล้ว$/u.test(before)) return 2;
+  // "ได้ยินเสียง | คนลากเก้าอี้": a sound, then who or what makes it.
+  if (/(?:ยิน|มี)เสียง$/u.test(before) && /^(?:คน|เด็ก|ผู้|ใคร|หมา|แมว|เคาะ|เดิน|ร้อง|กรี๊ด|หัวเราะ|ฝีเท้า)/u.test(after)) return 2;
   // "พัสดุหาย | ทำยังไง": what happened first, then what to do.
   if (/(?<!แล้ว)หาย(?:ไป)?$/u.test(before) && AFTER_LOSS.test(after)) return 1;
   if (/^หาย/u.test(after) && AFTER_LOSS.test(after.slice(3))) return null;
   // "เปิดมา 12 ปี | วันนี้ขอปิด".
   if (/วันนี้$/u.test(before) && [...amounts.values()].includes(before.length - 6)) return 4;
   if (PHRASE_OVER.test(before) || TIME.exec(before)?.[0] === before) return 1;
+  if (OPENING_TIME.test(before) && !/^(?:ของ|ที่|ใน|หลัง|ก่อน|แห่ง|นี้|นั้น|ๆ)/u.test(after)) return 1;
   // "ขัดทุกวัน | ปัญหาอาจอยู่ตรงนี้": when something happens goes with what happens.
   if (new RegExp(`(?:${EVERY}|พรุ่งนี้|วันนี้|คืนนี้|เช้านี้|เย็นนี้|เมื่อวาน|เมื่อคืน)$`, "u").test(before)) return 1;
   if (TIME.test(after) || new RegExp(`^(?:${EVERY})`, "u").test(after)) return /(?:สิ้น|ต้น|กลาง|ปลาย|ถึง|ของ|ก่อน)$/u.test(before) ? null : 2;
   if (PRONOUN.test(last)) return null;
+  // "กระต่ายตัวหนึ่ง | ท้าเต่าวิ่งแข่ง": who it is about ends with one.
+  if (/(?:ตัว|คน|ใบ|คัน|หลัง|แห่ง|เรื่อง|ร้าน|บ้าน|เมือง|วัน|คืน)หนึ่ง$/u.test(before) && !AFTER_AMOUNT.test(after)) return 2;
+  // "ผ้าขนหนู | ผืนเดิมกี่วัน": which one it is.
+  if (WHICH_ONE.test(after) && !hangs) return 2;
+  if (OF_WHOM.test(before) && (/^ไม่/u.test(after) || HAPPENS.test(after) || DOES.test(after))) return null;
   if (/^ไม่/u.test(after) || (HAPPENS.test(after) && !HOLDS_VERB.test(before))) return 2;
   if (DOES.test(after) && WHO.test(before) && !HOLDS_VERB.test(before)) return 2;
   if (/อายุ ?[0-9๐-๙ก-๛]{0,8}$/u.test(before) && NUMBER_WORD.test(last) && !/^(?:ต้น|กว่า|ปลาย|ขึ้น)/u.test(after)) return 1;
@@ -311,6 +388,7 @@ export function lineCuts(text: string): Array<{ index: number; cost: number }> {
     if (baseGraphemeCount(text.slice(from, to)) <= LONGEST_RUN) continue;
     for (const index of starts) {
       if (index <= from || index >= to || amounts.some(({ start, end }) => index > start && index < end)) continue;
+      if (/[0-9๐-๙] ?$/u.test(text.slice(0, index))) continue;
       if (/^[\p{L}\p{N}฿$@#(“"]/u.test(text.slice(index)) && !/^(?:ๆ|[\u0E30-\u0E3A\u0E45-\u0E4E])/u.test(text.slice(index))) cuts.push({ index, cost: LAST_RESORT });
     }
   }
@@ -318,6 +396,13 @@ export function lineCuts(text: string): Array<{ index: number; cost: number }> {
 }
 
 /** "ก่อนใช้แอป … | เงินหายเดือนละสามพัน": what is said about the time or the condition it opens with. */
-export function hasMainClause(text: string): boolean {
-  return phraseBreaks(text).some(({ index, cost }) => cost <= 1 && startsClause(text.slice(0, index).trimEnd(), text.slice(index)));
+export const hasMainClause = (text: string): boolean => mainClauseOf(text) > 0;
+
+/** Where that starts, or -1. "ถ้าเปิดร้านมาปีหนึ่งแล้ว | ยอดขายไม่ขยับ" is still the condition. */
+export function mainClauseOf(text: string): number {
+  const isCondition = /^(?:ถ้า|หาก)/u.test(text);
+  return phraseBreaks(text).find(({ index, cost }) => {
+    const [before, after] = [text.slice(0, index).trimEnd(), text.slice(index)];
+    return cost <= 1 && !(isCondition && /(?:แล้ว|และ|แต่)$/u.test(before)) && (startsClause(before, after) || /^(?:อย่า(?!ง)|ห้าม|ต้อง|ควร)/u.test(after));
+  })?.index ?? -1;
 }

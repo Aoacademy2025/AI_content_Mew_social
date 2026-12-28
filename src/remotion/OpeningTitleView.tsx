@@ -127,6 +127,13 @@ export function letterShade(frameScale: number): string {
     .map(([y, blur, alpha]) => `0 ${y * frameScale}px ${blur * frameScale}px rgba(${DARK}, ${alpha})`).join(", ");
 }
 
+/** Mitr crosses its zero: at a price it reads as another letter. Its numbers come from Kanit, as on the number cards. */
+function withPlainZeros(line: string, hook: HeadlineHookConfig): React.ReactNode {
+  if (hook.fontFamily || resolvedTitleFont(hook) !== "Mitr" || !line.includes("0")) return line;
+  return line.split(/([0-9]+(?:[.,:][0-9]+)*)/u).map((part, index) => (index % 2
+    ? <span key={index} style={{ fontFamily: headlineHookFontCssFamily("Kanit") }}>{part}</span> : part));
+}
+
 /** A title taken from the script: a small lead line over one large key line. */
 export function OpeningTitleView({
   hook, text, frameScale, motion,
@@ -224,13 +231,13 @@ export function OpeningTitleView({
         }}>
           {lines.lead && <span style={{
             ...row, color: leadColor, fontSize: px(lines.leadPx), fontWeight: hook.fontWeight ?? (display ? 500 : 600),
-          }}>{lines.lead}</span>}
+          }}>{withPlainZeros(lines.lead, hook)}</span>}
           {lines.key.map((line, index) => <span key={index} style={{
             ...row, color: keyColor, fontSize: px(lines.keyPx), fontWeight: weight,
             marginTop: index === 0 && lines.lead && STACKED_MARKS.test(line) ? "0.1em" : undefined,
             // The bar ends with the letters, not with the empty foot of their line.
             marginBottom: bar && index === lines.key.length - 1 ? "-0.1em" : undefined,
-          }}>{line}</span>)}
+          }}>{withPlainZeros(line, hook)}</span>)}
         </p>
       </div>
     </div>

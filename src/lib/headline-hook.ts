@@ -92,6 +92,8 @@ export type HeadlineHookConfig = {
   leadText?: string;
   /** Words someone wrote over such a title. They are never exchanged for another automatic one. */
   typed?: true;
+  /** Somebody switched it on: it stays, also over a card that says the same. */
+  asked?: true;
   /** Ink for the key line when the title opens on a light motion card (`positionOpeningTitle`). */
   paperInk?: string;
   /** Colour of the key line when the cards of the clip have another one (`positionOpeningTitle`). */
@@ -193,7 +195,7 @@ export function titleInLook<T extends HeadlineHookConfig | null | undefined>(hoo
   if (!hook || isCurrentLook(look) === hasCurrentTitleLook(hook)) return hook;
   if (isCurrentLook(look)) return { ...hook, look };
   const {
-    look: _look, artDirection, leadText: _lead, typed: _typed, paperInk: _ink, leaveAtMs: _leave, shade: _shade,
+    look: _look, artDirection, leadText: _lead, typed: _typed, asked: _asked, paperInk: _ink, leaveAtMs: _leave, shade: _shade,
     accent: _accent, presetChosen: _chosen, placedTop: _placed, anchor, offsetPercent, topPercent, ...title
   } = unplacedTitle<HeadlineHookConfig>(hook);
   const moved = !isTitleDirection(artDirection) || !isDirectionTop(artDirection, topPercent);
@@ -579,7 +581,7 @@ function openingTitleFields(
   headline: string,
   durationMs: number,
   topPercent: number,
-): Pick<HeadlineHookConfig, "leadText" | "typed" | "paperInk" | "accent" | "leaveAtMs" | "shade" | "placedTop"> {
+): Pick<HeadlineHookConfig, "leadText" | "typed" | "asked" | "paperInk" | "accent" | "leaveAtMs" | "shade" | "placedTop"> {
   if (typeof input.leadText !== "string" || !headline.trim()) return {};
   const lead = input.leadText.replace(/\s+/gu, " ").trim();
   // Edited words no longer open with the old lead: the whole title is the key line then.
@@ -587,6 +589,7 @@ function openingTitleFields(
   return {
     leadText,
     ...(input.typed === true ? { typed: true as const } : {}),
+    ...(input.asked === true ? { asked: true as const } : {}),
     ...(isHexColor(input.paperInk) ? { paperInk: input.paperInk } : {}),
     ...(isHexColor(input.accent) ? { accent: input.accent } : {}),
     ...(input.shade === true ? { shade: true as const } : {}),
@@ -699,6 +702,8 @@ export function applyHeadlineHookPatchWithFallback(
   if (patch.preset && !("artDirection" in patch) && !("look" in patch)) merged.presetChosen = hasCurrentTitleLook(merged) || undefined;
   if (patch.headline?.trim() && patch.headline !== current.headline && !("typed" in patch)) merged.typed = true;
   if (patch.durationMs !== undefined && patch.durationMs !== current.durationMs && !("timeChosen" in patch)) merged.timeChosen = true;
+  if (patch.enabled === true && !current.enabled && !isTitleStylePick(patch)) merged.asked = true;
+  else if (patch.enabled === false && !("asked" in patch)) delete merged.asked;
   if (patch.enabled === true && !merged.headline.trim()) {
     const current = hasCurrentTitleLook(merged);
     const fallback = current ? createDefaultHeadlineHook(sourceText, totalDurationMs) : firstLookDefault(sourceText, totalDurationMs);
@@ -1087,5 +1092,28 @@ export function resolveInitialPostPhaseHeadlineHook(
   }
 
   return { ...baseDefault, enabled: false };
+}
+
+/** The title the editor writes for a clip nobody titled, for the tools that finish one without opening it. */
+export function automaticHeadlineHook(clip: {
+  script?: unknown;
+  fullText?: string;
+  captions: ReadonlyArray<SmartDefaultHeadlineCaptionInput>;
+  durationMs: number;
+  design: { verticalPos: number; accentColor?: string; look?: Look };
+  templateId?: string;
+  templatePreset?: HeadlineHookPreset;
+}): HeadlineHookConfig | undefined {
+  const script = typeof clip.script === "string" ? clip.script.trim() : "";
+  const title = titleInLook(resolveInitialPostPhaseHeadlineHook({
+    captions: clip.captions,
+    headlineSourceText: script || clip.fullText?.trim() || clip.captions.map((caption) => caption?.text ?? "").join(" ").trim(),
+    totalDurationMs: clip.durationMs,
+    subtitleVerticalPos: clip.design.verticalPos,
+    accentColor: clip.design.accentColor,
+    activeTemplateId: clip.templateId,
+    activeTemplateHookPreset: clip.templatePreset,
+  }), clip.design.look);
+  return title?.enabled ? title : undefined;
 }
 

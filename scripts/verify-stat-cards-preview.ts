@@ -602,7 +602,7 @@ for (const [shown, amount, same] of [
     assert.equal(titleOfPair(own, stand.scenes()), own, "a title with other words stays");
     assert.equal(titleOfPair(stand.hook, [{ start: 0, end: 9, src: "https://example.com/a.mp4" }] as unknown as Scenes), stand.hook, "only over the comparison itself");
     const change = opening(["เมื่อก่อนตัดคลิปเอง", "ใช้เวลา 3 ชั่วโมง", "ตอนนี้ใช้ระบบช่วย", "เหลือ 10 นาที"], "เมื่อก่อนตัดคลิปเอง ใช้เวลา 3 ชั่วโมง", "ตอนนี้ใช้ระบบช่วย เหลือ 10 นาที");
-    assert.equal(change.titled, change.hook, "before and after is no choice");
+    assert.deepEqual(change.titled, { ...change.hook, enabled: false }, "before and after is no choice, and the card itself says the line");
 
     // The statement comes with its own words, not with the name.
     const says = (props: MotionSceneProps, seconds: number, words: string) => draw("cue.before-after-split", props, seconds, 9, over.endMs).some(row => row.text.includes(words));

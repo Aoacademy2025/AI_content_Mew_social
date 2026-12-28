@@ -444,6 +444,15 @@ export function paintClipMotionArt(
     });
     return;
   }
+  // Under a title the guide and what it shows stand lower, off its last line, and glide back when it is gone.
+  const under = firstLook || direction !== "illustrated" ? 0 : suppressTopHeader ? 1 : last?.underTitle ? 1 - slide : 0;
+  if (under && (suppressTopHeader ? coveredByCaptions : last?.captioned)) ctx.translate(0, 88 * under);
+  else if (under) {
+    // Words of the card itself stand right below: there is only room for a smaller picture.
+    ctx.translate(270, 548);
+    ctx.scale(1 - .24 * under, 1 - .24 * under);
+    ctx.translate(-270, -548);
+  }
   const scene = sceneSubject(direction, text);
   const named = firstLook ? text : pictureWords(text);
   const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full) : null;

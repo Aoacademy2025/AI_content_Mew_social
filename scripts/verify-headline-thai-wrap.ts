@@ -103,6 +103,13 @@ function makeHook(
     const over = title.durationMs;
     assert.ok(!drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 300), "a rest nobody notices does not come back");
     assert.ok(drawn("ราคาใหม่ เริ่มวันนี้", over - 2000, over + 1200), "words said after the title has gone do");
+    // A caption that opens with the last words of the title waits until the title is gone.
+    const comesIn = (text: string, startMs: number, endMs: number) => previewCaptions(
+      [{ text: "ประกาศจากร้าน", startMs: 0, endMs: startMs }, { text, startMs, endMs }], { fps: 30, headlineHook: title, topPercent: 78, look: 2 })
+      .find(({ popup, dur }) => popup.index === 1 && dur > 0)?.visibleStart;
+    assert.equal(comesIn("เริ่มวันนี้ ถึงสิ้นเดือน", over - 500, over + 1500), over * 30 / 1000);
+    assert.equal(comesIn("ถึงสิ้นเดือน เริ่มวันนี้", over - 500, over + 1500), (over - 500) * 30 / 1000, "not when it opens with other words");
+    assert.ok(comesIn("เริ่มวันนี้ ถึงสิ้นเดือน", over - 2500, over + 1500)! < over * 30 / 1000, "nor when it goes on well before the title leaves");
   }
   assert.ok(headlineHookMotionAt(120, 5000, hook).scale > 1);
   assert.deepEqual(headlineHookMotionAt(240, 5000, hook), headlineHookMotionAt(4700, 5000, hook));

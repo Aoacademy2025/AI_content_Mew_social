@@ -1,10 +1,12 @@
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
+import { lineCuts } from "../lib/phrase-breaks";
 import { currencySign } from "../lib/spoken-price";
 import { spokenClock, type SpokenClock } from "../lib/thai-clock";
 import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
 import { boardStepArt, paintBoardStep } from "./board-step-art";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
+import { headingAfterMs } from "./number-scene-picture";
 import { pictureWords } from "./picture-words";
 
 type Paint = string | CanvasGradient;
@@ -18,19 +20,17 @@ const back = (v: number) => 1 + 2.45 * (v - 1) ** 3 + 1.45 * (v - 1) ** 2;
 const smooth = (v: number) => v * v * (3 - 2 * v);
 const random = (n: number) => (((sin(n * 76.13) * 391.56) % 1) + 1) % 1;
 
-// Split only at the start of a word. Never split digits, Thai vowels or tone marks.
-const words = new Intl.Segmenter("th", { granularity: "word" });
+// Split where a line may break: never inside a word, an amount or a name.
 function divide(value: string, ratio = 0.5): [string, string] {
   const target = ratio * value.length;
   let best = 0;
   let penalty = Infinity;
-  for (const { index, isWordLike } of words.segment(value)) {
-    if (!isWordLike || !index || /[+−\-฿$]$/u.test(value.slice(0, index))) continue;
+  for (const { index, cost: tears } of lineCuts(value)) {
     const prefix = value.slice(0, index).trimEnd();
     // Keep short Thai connectors with the phrase they introduce, and prefer an
     // authored pause near the intended break over a word inside the phrase.
     const cost =
-      abs(index - target) +
+      abs(index - target) + tears * value.length * 0.6 +
       (/(?:ที่|เพื่อ|หรือ|และ|แต่|จน|ภายใน|พร้อม|ทั้ง)$/u.test(prefix) ? 6 : 0) -
       (/\s/u.test(value[index - 1]) ? Math.min(4, value.length * 0.14) : 0);
     if (cost < penalty) {
@@ -980,7 +980,8 @@ export function paintStudyDoodle(
       ribbon(ribbonSet(right, 214, 500, 94), 270, 798, yellow, enter(turn, 0.42) * (1 + 0.05 * sin(PI * sat((now - wins - 0.2) / 0.42))), -0.05);
     } else if (heading) {
       const set = breakLines(heading, typeWidth(76), { width: 470, height: 172, max: 76, lines: 2, leading: 1.2 });
-      group(270, suppress ? 190 : 134, back(sat((now + 0.3) / 0.36)) * (suppress ? 0.7 : 1), -0.05, () => set.lines.forEach((value, i) =>
+      const after = suppress ? headingAfterMs(config.titleUntilMs, timed.total * 1000) : -300;
+      if (after !== undefined) group(270, 134, back(sat((now - after / 1000) / 0.36)), -0.05, () => set.lines.forEach((value, i) =>
         txt(value, 0, (i - (set.lines.length - 1) / 2) * set.size * 1.2, set.size, 480, foreground(paper), 900, undefined, 0, 0, "center", set.size * 1.16)));
     }
   }

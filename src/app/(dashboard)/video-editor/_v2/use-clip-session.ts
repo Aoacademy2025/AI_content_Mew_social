@@ -5,6 +5,7 @@ import { authenticatedFetch } from "@/lib/authenticated-fetch";
 import { isStillBroll } from "@/lib/broll-playback";
 import { HERO_AI_IMAGE_CREDITS } from "@/lib/credit-costs";
 import { customerSentence } from "@/lib/customer-api-error";
+import { CURRENT_LOOK, isFirstLookClip } from "@/lib/look";
 import { isInlineFixableSubtitleCode, subtitleQualityInlineCopy } from "@/lib/mcp/subtitle-quality";
 import { MOTION_URI_PREFIX, isMotionBrollUri, normalizeMotionTemplateConfig, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import type { PendingWindowMedia } from "@/lib/pending-broll-media";
@@ -648,6 +649,7 @@ function useSessionOfClip({ projectId, savePictures = false }: ClipSessionOption
     moveJoint: actions.moveJoint,
     presenterSpans: ready ? presenterSpans : NO_SPANS,
 
+    wordLook: isFirstLookClip({ config: previewConfig }) ? undefined : CURRENT_LOOK,
     look: editor.cfg,
     madeLook: editor.madeLook,
     setLook: actions.setLook,

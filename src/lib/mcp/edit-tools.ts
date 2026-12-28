@@ -1190,7 +1190,10 @@ export async function setHeadlineHookTool(userId: string, args: ShapeArgs<typeof
     const totalDurationMs = draftDurationMs(state.base.preview, draft.captions);
     // A chosen title style brings the captions along: one clip has one look.
     if (args.preset !== undefined) draft.subtitleConfig.look = CURRENT_LOOK;
-    const merged = { ...titleInLook(draft.headlineHook, draft.subtitleConfig.look), ...headlineHookPatchFields(args) };
+    const merged = {
+      ...titleInLook(draft.headlineHook, draft.subtitleConfig.look), ...headlineHookPatchFields(args),
+      ...(args.enabled === true && !draft.headlineHook?.enabled ? { asked: true } : {}),
+    };
     const normalized = normalizeHeadlineHook(merged, totalDurationMs, draft.subtitleConfig.verticalPos);
     if (!normalized) return { ok: false, code: "invalid_input", message: "ค่าพาดหัวไม่ถูกต้อง" };
     draft.headlineHook = normalized;

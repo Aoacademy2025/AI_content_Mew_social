@@ -12,6 +12,7 @@ import type { WindowEdit as ServerWindowEdit } from "@/lib/broll-rerender";
 import type { BrollRegionPreference } from "@/lib/broll-preferences";
 import type { HeadlineHookConfig } from "@/lib/headline-hook";
 import type { LogoOverlayConfig } from "@/lib/logo-overlay";
+import type { Look } from "@/lib/look";
 import type { ProjectMediaState } from "@/lib/media-retention";
 import type { MeData } from "@/lib/use-me";
 import type { ProjectStylePack } from "./project-style-pack";
@@ -82,6 +83,8 @@ export type ClipRowsFn = (input: {
   captions: readonly V2Caption[];
   durationMs: number;
   presenterSpans: readonly ClipSpan[];
+  /** The word rules the clip was made with. Without it a card is cut where it was before there were any. */
+  wordLook?: Look;
 }) => ClipRow[];
 
 /** `src/lib/clip-row-edit.ts`. The words of the other rows never change. */
@@ -89,6 +92,8 @@ export type ApplyRowTextFn = (input: ClipWords & {
   rows: readonly ClipRow[];
   rowIndex: number;
   text: string;
+  /** As the rows were made (`ClipRowsFn`). */
+  wordLook?: Look;
 }) => ClipWords;
 
 /** What the picture picker hands over. The session keeps a joint, `fit` and `transition` the window already has. */
@@ -302,6 +307,9 @@ export type ClipSession = {
   moveJoint: PostPhaseEditor["moveBrollBoundary"];
   /** Where the presenter fills the screen. */
   presenterSpans: ClipSpan[];
+
+  /** For `ClipRowsFn` and `ApplyRowTextFn`. */
+  wordLook?: Look;
 
   // The four tools
   look: V2SubConfig;

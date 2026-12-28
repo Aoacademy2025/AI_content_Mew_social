@@ -649,6 +649,13 @@ function titleToCome(script: string, durationMs: number, jobLook: unknown, title
   return isCurrentLook(jobLook) && durationMs > 0 ? titleInLook({ ...createDefaultHeadlineHook(script, durationMs), durationMs, preset: "banner" }, titleLook) : undefined;
 }
 
+/** How long that title is planned for. A template or a clip style brings one at any length, any other clip has one from 8 seconds. */
+function titleToComeMs(input: { previewMode?: boolean; look?: unknown; templateId?: string }, script: string, durationMs: number, hasClipStyle: boolean): number {
+  const current = isCurrentLook(input.look);
+  if (!input.previewMode || durationMs < 8_000 && !(current && (hasClipStyle || isActiveStylePackId(input.templateId)))) return 0;
+  return current && !scriptHeadline(script).headline ? 0 : 3_000;
+}
+
 function brollWindowCaptions(windows: BrollWindow[]): OrchCaption[] {
   return windows.map((w, i) => ({
     text: w.text,
@@ -2790,9 +2797,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         && input.headlineHook.enabled === false;
       const upHeadlineHookEndMs = upHeadlineHook?.enabled
         ? upHeadlineHook.durationMs
-        : !upExplicitHookDisabled && input.previewMode && upDurMs >= 8_000
-          ? 3_000
-          : 0;
+        : upExplicitHookDisabled ? 0 : titleToComeMs(input, upFullText, upDurMs, !!clipStyleSlug);
       const upLook = directionFor([currentLook && input.title, ...upCaps.map(c => c.text)].filter(Boolean).join(" "), resolvedSubtitleDesign.fontFamily);
       // Only the news split recipe pairs the speaker with its first real
       // cutaway. Keep this intent on the preview so subsequent edits re-plan
@@ -3975,9 +3980,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       && input.headlineHook.enabled === false;
     const scriptHeadlineHookEndMs = scriptInitialHook?.enabled
       ? scriptInitialHook.durationMs
-      : !scriptExplicitHookDisabled && input.previewMode && durMs >= 8_000
-        ? 3_000
-        : 0;
+      : scriptExplicitHookDisabled ? 0 : titleToComeMs(input, input.script ?? "", durMs, !!clipStyleSlug);
     const scriptStockIsPaced = !brollDisabled && shouldCapAutoBrollWindows({
       brollDisabled,
       brollSource: input.brollSource,

@@ -35,6 +35,14 @@ export function headlineHoldMs(scene: NumberScene, titleUntilMs: number | undefi
     ? titleUntilMs : 0;
 }
 
+/**
+ * When the heading of a card comes in while the clip's headline stands in its place: once that is
+ * gone. Undefined when there would be no time left to read it, and it is left out.
+ */
+export function headingAfterMs(titleUntilMs: number | undefined, durationMs: number): number | undefined {
+  return titleUntilMs && titleUntilMs > 0 && titleUntilMs <= durationMs - AFTER_HEADLINE_MS ? titleUntilMs : undefined;
+}
+
 /** Where a side says it is used. It is scenery behind the product, never a claim about it. */
 export type VersusPlace = "desk" | "bag";
 export function versusPlace(text: string): VersusPlace | undefined {

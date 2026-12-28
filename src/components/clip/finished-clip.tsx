@@ -15,10 +15,10 @@ const PARTS = { FileStatus: ClipFileStatus, OfferStrip };
 
 function OpenedClip({ projectId }: { projectId: string }) {
   const clip = useClipSession({ projectId, forClip: true, savePictures: true });
-  const { windows, captions, durationMs, presenterSpans } = clip;
+  const { windows, captions, durationMs, presenterSpans, wordLook } = clip;
   const rows = useMemo(
-    () => clipRows({ windows, captions, durationMs, presenterSpans }),
-    [windows, captions, durationMs, presenterSpans],
+    () => clipRows({ windows, captions, durationMs, presenterSpans, wordLook }),
+    [windows, captions, durationMs, presenterSpans, wordLook],
   );
   const session: ClipSession = { ...clip, rows };
   const surface = usePhone() ? "finished_mobile" : "finished_desktop";

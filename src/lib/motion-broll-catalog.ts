@@ -1270,7 +1270,9 @@ export function scriptBodyGroups(text: string): string[] {
     // the second half of "ทำไม 90% ถึง..." and the object of "พร้อม CTA".
     if (quantities.some(q => end >= q.index! && end < q.index! + q[0].length || next === q.index!)
       || !firstLook && (/(?:พร้อม|ภายใน|ระหว่าง|ตามด้วย|มาพร้อมกับ|ต้องใช้|ให้คะแนน|ด้วยคำว่า)$/u.test(clause)
-        || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next))))) continue;
+        || (/^ทำไม/u.test(clause) && /^ถึง/u.test(text.slice(next)))
+        // "เบาะแสที่ 1" says nothing without what it is.
+        || /[\u0E00-\u0E7F](?<!วัน)ที่\s*[0-9๐-๙]{1,2}$/u.test(clause) || /ที่$/u.test(clause) && /^[0-9๐-๙]/u.test(text.slice(next)))) continue;
     if (clause.trim()) groups.push(clause.trim());
     start = next;
   }

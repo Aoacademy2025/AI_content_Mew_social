@@ -8,7 +8,7 @@ import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom,
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
 import { motionAction, motionSubject } from "../remotion/MotionAction";
-import { headlineHoldMs } from "../remotion/number-scene-picture";
+import { headingAfterMs, headlineHoldMs } from "../remotion/number-scene-picture";
 
 type Layout = {
   /** Lines below the title that stay in view together. */
@@ -204,6 +204,27 @@ export function captionsSpeakForCard(
   return !PRICE_CHANGE.test(sentence) && captionCoversMotion(sentence, captions, start, end, fps);
 }
 
+/** The page of the mascot's line each breath stands on: a number stays with its words, and a page
+ * holds three phrases of 46 letters together. The same grouping as `hookCard` in study-doodle. */
+function mascotPages(breaths: string[]): number[] {
+  const phrases: { text: string; count: number }[] = [];
+  for (const breath of breaths) {
+    const last = phrases.at(-1);
+    if (last && (/[A-Za-z0-9๐-๙]$/u.test(last.text) || last.text.length < 4
+      || /^(?:[A-Za-z0-9๐-๙]|(?:ไหม|มั้ย|นะ|คะ|ค่ะ|ครับ|แล้ว|ๆ|[?？!]+)$)/u.test(breath))) {
+      last.text += " " + breath;
+      last.count += 1;
+    } else phrases.push({ text: breath, count: 1 });
+  }
+  let page = 0, held = 0, letters = 0;
+  return phrases.flatMap(({ text, count }) => {
+    if (held && (held === 3 || letters + text.length > 46)) { page += 1; held = 0; letters = 0; }
+    held += 1;
+    letters += text.length;
+    return Array<number>(count).fill(page);
+  });
+}
+
 /**
  * The texts a card keeps on screen, in reading order, with the ms from the card's start at
  * which each one can be read. Only what every version of the drawing shows is listed: a
@@ -271,7 +292,11 @@ export function motionVisibleCopy(
     const breaths = [...title.matchAll(/\S+/gu)];
     const at = breaths.map(({ index }) => Math.max(ENTER_MS, start + speech * index / title.length));
     const together = title.length <= 36 && breaths.length <= 3;
-    return breaths.map(([text], i) => ({ text, fromMs: Math.round(at[i]), toMs: Math.round(together ? durationMs : at[i + 1] ?? durationMs) }));
+    const pages = options.amountsInWords === false ? breaths.map((_, i) => i) : mascotPages(breaths.map(([text]) => text));
+    return breaths.map(([text], i) => {
+      const turned = pages.findIndex((page) => page > pages[i]);
+      return { text, fromMs: Math.round(at[i]), toMs: Math.round(together || turned < 0 ? durationMs : at[turned]) };
+    });
   }
   let texts: (string | undefined)[];
   if (times) {
@@ -292,6 +317,14 @@ export function motionVisibleCopy(
       const last = Math.max(latest, noteStart(scene, times, durationMs), resultStart(scene, times, durationMs, props.statementAtMs));
       const at = (i: number) => Math.max(Math.min(last, times[i] ?? 0), held && held + i * HELD_STEP_MS);
       const inPlace = times.length === (scene.kind === "saving" ? scene.count : order.length);
+      // The two sides of a drawn story stand below the clip's headline. Their heading waits until it is gone.
+      if (headed && title && ownPicture && scene.kind === "versus") {
+        const free = headingAfterMs(options.titleUntilMs ?? config.titleUntilMs, durationMs);
+        return order.flatMap((text, i) => {
+          const from = i ? Math.min(last, times[i]) : free;
+          return from === undefined ? [] : [{ text, fromMs: Math.round(Math.max(ENTER_MS, from)), toMs: Math.round(durationMs) }];
+        }).sort((a, b) => a.fromMs - b.fromMs);
+      }
       const from = held && scene.kind === "saving" && inPlace ? savingLinesFrom(scene, i => Math.min(last, times[i] ?? 0), held - 100) : 0;
       const lines = scene.kind === "saving" && inPlace ? savingLineTimes(scene, at).map((ms, i) => ({ text: scene.lines[i], ms })).slice(from)
         : order.map((text, i) => ({ text, ms: at(i) }));
@@ -320,6 +353,16 @@ export function motionVisibleCopy(
     // Newer drawings bring the lines in at an even pace.
     shown.length > 1 ? .62 * i / (shown.length - 1) : 0,
   )));
+}
+
+/** What a card says in its own heading and picture, also under the clip's title, in reading order.
+ * Empty for the layouts that leave the words to the title. */
+export function wordsUnderTitle(config: Card): string[] {
+  const { props, brand, script, figures, study, picture } = readCard(config);
+  const picked = !!config.catalogSample || !script && !brand.direction;
+  if (study || picture || props.hyperframeCode || !figures && !(picked && PICKED.has(config.templateId))) return [];
+  return [props.title, figures ? props.badgeText : undefined, props.leftText, props.rightText, ...props.items ?? []]
+    .filter((text): text is string => !!text?.trim());
 }
 
 /** One card of the base video, as the captions drawn over it need to know it. */

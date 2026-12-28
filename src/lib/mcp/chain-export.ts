@@ -12,7 +12,8 @@ import {
   type OrchCaption,
   type ResolvedMcpSubtitleJobInput,
 } from "@/lib/mcp/orchestrator-steps";
-import { resolveInitialHeadlineHookFromJobInput } from "@/lib/headline-hook";
+import { automaticHeadlineHook, resolveInitialHeadlineHookFromJobInput, type HeadlineHookConfig } from "@/lib/headline-hook";
+import { keepExportedTitle } from "@/lib/mcp/pending-edit-draft";
 import { isFirstLookClip } from "@/lib/look";
 import { titleForPreview } from "@/lib/title-placement";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
@@ -38,7 +39,7 @@ import {
 } from "@/lib/project-look.server";
 import { buildFreshProjectBrandVisualJobAcceptance } from "@/lib/brand-visual-job-acceptance.server";
 import { getStarterAiImageAllowanceStatus } from "@/lib/starter-ai-image-allowance.server";
-import { isActiveStylePackId } from "@/lib/style-pack-catalog";
+import { isActiveStylePackId, stylePack } from "@/lib/style-pack-catalog";
 import { isSfxMode } from "@/lib/transition-sfx";
 import { isBrollTransition } from "@/lib/broll-window-style";
 
@@ -570,6 +571,8 @@ type ChainExportPlan =
       /** The editor-native draft `enqueueEditorExport` turns into the export's editSnapshot. */
       editorSnapshot: Record<string, unknown>;
       exportScript?: string;
+      /** Nobody gave the clip a title: this one was written for it. */
+      automaticTitle?: HeadlineHookConfig;
     }
   | { ok: false; code: string; message: string };
 
@@ -622,12 +625,19 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
   // keeping the original transcript available for a later sentence-mode edit.
   const captions = cardLen === "sentence" || isFirstLookClip(sourcePreview) ? originalCaptions
     : freshWordCaptions(sourcePreview, cardLen, design);
-  const initialHeadlineHook = resolveInitialHeadlineHookFromJobInput(
+  const templateId = isActiveStylePackId(previewInput.templateId) ? previewInput.templateId : undefined;
+  const orderedTitle = resolveInitialHeadlineHookFromJobInput(
     previewInput,
     sourcePreview.audioDurationMs,
     design.verticalPos,
     sourcePreview.fullText?.trim() || captions.map(c => c.text).join(" "),
   );
+  const automaticTitle = orderedTitle || isFirstLookClip(sourcePreview) ? undefined : automaticHeadlineHook({
+    script: previewInput.script, fullText: sourcePreview.fullText, captions,
+    durationMs: sourcePreview.audioDurationMs, design,
+    templateId, templatePreset: templateId && stylePack(templateId).headlineHookPreset,
+  });
+  const initialHeadlineHook = orderedTitle ?? automaticTitle;
   const rawBgVideos = Array.isArray((sourcePreview.config as { bgVideos?: unknown } | undefined)?.bgVideos)
     ? ((sourcePreview.config as { bgVideos: Array<{ start?: number; brollEnabled?: boolean; src?: string }> }).bgVideos)
     : [];
@@ -692,6 +702,7 @@ async function planChainExport(preview: ChainPreviewRow): Promise<ChainExportPla
       ...(inheritedLogo?.enabled ? { logoOverlay: inheritedLogo } : {}),
     },
     ...(script.trim() ? { exportScript: script } : {}),
+    ...(automaticTitle ? { automaticTitle } : {}),
   };
 }
 
@@ -815,6 +826,10 @@ export async function enqueueMcpChainExport(input: {
       );
     }
     exportJob = result.job;
+    if (plan.automaticTitle && preview.projectId) {
+      await keepExportedTitle(preview.userId, preview.projectId, plan.automaticTitle)
+        .catch(() => console.warn(`[mcp-chain] title of job ${preview.id} not kept in its project`));
+    }
   } catch (error) {
     const code = errorCodeOf(error);
     if (code === "P2002") {
