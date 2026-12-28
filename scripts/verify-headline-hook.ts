@@ -30,9 +30,9 @@ import {
 import { withLookText } from "@/lib/look";
 import { scriptBodyGroups } from "@/lib/motion-broll-catalog";
 import { keyLines, openingTitle, pairQuestion } from "@/lib/opening-title";
-import { phraseBreaks } from "@/lib/phrase-breaks";
+import { lineCuts, phraseBreaks } from "@/lib/phrase-breaks";
 import { motionQuantities } from "@/lib/thai-quantities";
-import { titleForPreview, titleOver } from "@/lib/title-placement";
+import { titleForPreview, titleOfPair, titleOver } from "@/lib/title-placement";
 import { createEditorProjectAutosaveCandidate } from "@/lib/editor-project-autosave-lineage";
 import { coordinateSubtitlePopups, subtitleWaitsForHeadline } from "@/lib/face-safe-placement";
 import { headlineHookMotionAt } from "@/remotion/HeadlineHookView";
@@ -629,6 +629,7 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
     "ของหมดสต็|อกแล้วค่ะ", "ของหมด|สต็อกแล้วค่ะ", "เหลืออีก 5 |กล่องสุดท้าย", "วิ่งมาครึ่ง|ทางแล้วเริ่มปวดเข่า", "กลับไป|ทำงานวันจันทร์",
     "ก็กลัวลูกค้า|หนี", "พ่อกลัวลูก|จมน้ำ", "หม้อใบนี้ใช้|มาสิบปี", "รถคันนี้ขับ|มาแปดปี", "เปิดเมื่อวันที่ 9 |มีนาคม",
     "เปิดเมื่อวันที่ 9 มีนาคม |2562 ครับ", "ย้ายมาอยู่ตั้งแต่ปี |พ.ศ. 2541", "ทำไมอากาศสีฟ้า|กระจายตัว", "ถามไปไม่ตอบสัก|ข้อ", "ขอพักสัก|ครู่ก่อน", "รื้อทั้งตู้ก็หาไม่|เจอ", "ลูกกินข้าว|ไม่เป็นเวลา", "ในตู้เหลือ|แต่ไข่สองฟอง", "จ่ายครบแล้ว เช่า |12 ปีก็ไม่ได้บ้าน", "ผ้าผืนนี้ขยาย|ตัวได้มาก", "ก่อนนอนเตรียม|ตัวให้พร้อม", "ซื้อคัน|ที่สองลดครึ่งราคา", "ปิดสะพานพระราม |9 ขาออกเมือง", "บ้าน|ริมคลองหลังเก่า", "ตลาดนัดเปิดทุกวัน|เสาร์",
+    "ข่าวฝนถล่ม 9 จังหวัดภาค|ใต้วันนี้", "บ้านสองชั้น 4 |ห้องนอน", "คอนโด 1 ห้อง 3 |เตียง", "แจกฟรี เฉพาะ |30 คนแรก",
   ]) assert.equal(costOf(marked), null, `${marked}: never here`);
   for (const [better, worse] of [
     ["จะปรับค่าส่ง|ก็กลัวลูกค้าบ่น", "จะปรับ|ค่าส่งก็กลัวลูกค้าบ่น"],
@@ -638,11 +639,20 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
     ["ใช้ครีมนี้|มาสองเดือนแล้ว", "ใช้ครีมนี้มา|สองเดือนแล้ว"],
     ["ลองใช้ GPT-4 |ตอนเดือนที่แล้ว", "ลองใช้ GPT-4 ตอน|เดือนที่แล้ว"],
     ["พัดลมสีเทา|ขายหมดแล้ว", "พัดลม|สีเทาขายหมดแล้ว"],
+    ["ลด 20 |เฉพาะ 30 คนแรก", "ลด |20 เฉพาะ 30 คนแรก"],
+    ["กระถางไร้ต้น |ระเบียงดูโล่ง", "กระถาง|ไร้ต้น ระเบียงดูโล่ง"],
+    ["ก่อนใช้ระบบ|เขียนใบเสร็จด้วยมือ", "ก่อนใช้|ระบบเขียนใบเสร็จด้วยมือ"],
     ["วันที่ 5 มีนาคม |200 คนแรกรับฟรี", "วันที่ 5 มีนาคม 200 คน|แรกรับฟรี"],
   ]) {
     const [good, bad] = [costOf(better), costOf(worse)];
     assert.ok(good !== null && (bad === null || good < bad), `${better} before ${worse} (${good}, ${bad})`);
   }
+  // The cards ask in every frame and share the answer.
+  const line = "ร้านนี้เปิดมาแปดปี วันนี้ลดทั้งร้าน";
+  assert.equal(lineCuts(line), lineCuts(line), "remembered");
+  assert.ok(Object.isFrozen(lineCuts(line)), "and nobody can change it");
+  const [chapter, first] = ["พวกเขาเริ่มจาก", "พวกเขาเริ่มจากบท"].map((before) => lineCuts("พวกเขาเริ่มจากบทแรกใหม่หมดเลย").find(({ index }) => index === before.length)?.cost ?? 9);
+  assert.ok(chapter < first, "a line too long for any good place keeps 'บทแรก' whole");
 }
 
 // A title is a whole thought from the opening of the script, in its own words.
@@ -653,6 +663,10 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
     ["แอป Notion 3.0 เปิดตัวแล้ว มีของใหม่สี่อย่าง", "แอป Notion 3.0 เปิดตัวแล้ว", ""],
     ["รู้หรือไม่ว่าวัวมีกระเพาะ 4 ห้อง สองห้องแรกไว้หมักหญ้า", "รู้หรือไม่ว่าวัวมีกระเพาะ 4 ห้อง", "รู้หรือไม่ว่าวัวมีกระเพาะ"],
     ["กกต. เคาะวันเลือกตั้งใหม่ 28 เขต ไม่เกินสิ้นเดือนนี้", "กกต. เคาะวันเลือกตั้งใหม่ 28 เขต", "กกต. เคาะวันเลือกตั้งใหม่"],
+    ["ก่อนลงแอป 4 ชั่วโมง หลังลงแอป 20 นาที มาดูกันว่าทำยังไง", "ก่อนลงแอป 4 ชั่วโมง หลังลงแอป 20 นาที", "ก่อนลงแอป 4 ชั่วโมง"],
+    ["ไม่ใช่ 20% แต่เป็น 45% ที่ร้านเราประหยัดได้", "ไม่ใช่ 20% แต่เป็น 45%", "ไม่ใช่ 20%"],
+    ["ราคามังคุดหน้าสวนจันทบุรีวันนี้ลดลงเหลือกิโลละ 25 บาทจากเมื่อวาน 40 บาท ชาวสวนเริ่มกังวล", "ราคามังคุดหน้าสวนจันทบุรีวันนี้ลดลงเหลือกิโลละ 25 บาท", "ราคามังคุดหน้าสวนจันทบุรีวันนี้"],
+    ["Sony just launched PlayStation 6 Pro. It costs less than you think.", "Sony just launched PlayStation 6 Pro", "Sony just launched"],
     ["Put your phone away at dinner, your family will notice", "Put your phone away at dinner", "Put your phone away"],
   ]) assert.deepEqual(openingTitle(script), { text, lead }, script);
   for (const [script, text] of [
@@ -687,6 +701,15 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
   assert.equal(normalizeHeadlineHook(JSON.parse(JSON.stringify(on)), 20_000)?.asked, true, "it survives a save");
   assert.equal(titleForPreview(on, { bgVideos: same }, 78).enabled, true, "so does one somebody switched on");
   assert.equal(titleForPreview(title, { bgVideos: card("ค่าใช้จ่ายสองแบบ") }, 78).enabled, true, "other words are no copy");
+  // A finished card prints its heading, unless it made room for the title.
+  const drawn = (suppressTopHeader: boolean) => [{
+    start: 0, end: 6, provider: "motion", src: "motion://bento.glass-metrics",
+    motionTemplate: { templateId: "bento.glass-metrics", props: { copySource: "script", title: title.headline }, durationMs: 6_000, suppressTopHeader },
+  }];
+  assert.equal(titleOfPair(title, drawn(false)).enabled, true, "a plan can still make room");
+  assert.equal(titleOfPair(title, drawn(false), true).enabled, false, "a drawn card says it already");
+  assert.equal(titleOfPair(title, drawn(true), true).enabled, true, "nobody else says it");
+  assert.equal(titleOfPair({ ...title, typed: true }, drawn(false), true).enabled, true, "typed words stay");
 }
 
 // The tools that finish a clip without the editor write the title the editor would.

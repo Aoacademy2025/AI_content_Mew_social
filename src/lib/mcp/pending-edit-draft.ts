@@ -537,7 +537,7 @@ export function seedPendingEditDraft(input: {
       })), subtitleConfig.look);
   // The agent reads and edits the words the picture shows.
   const { bgVideos, faceSafePlacement } = (preview.config ?? {}) as { bgVideos?: OpeningScene[]; faceSafePlacement?: boolean };
-  const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos) : requestedHook;
+  const headlineHook = requestedHook && faceSafePlacement !== false ? titleOfPair(requestedHook, bgVideos, true) : requestedHook;
   const logoOverlay = normalizeLogoOverlayConfig(projectDraft.logoOverlay);
   const backgroundMusic = normalizeBackgroundMusicEdit(projectDraft.backgroundMusic);
   return {

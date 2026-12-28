@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, followsVoice, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
+  DEFAULT_HEADLINE_HOOK_TOP_PERCENT, followsShot, followsVoice, hasCurrentTitleLook, headlineHookEndMs, isDirectionTop, isSplitScreenTitle, isTitleDirection,
   MAX_HEADLINE_HOOK_TOP_PERCENT, MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS, SMART_DEFAULT_HEADLINE_DURATION_MS,
   resolvedTitleFont, titleAccent, unplacedTitle, type HeadlineHookConfig,
 } from "./headline-hook";
@@ -9,7 +9,7 @@ import {
   isMotionBrollUri, motionTemplateEntry, normalizeMotionBrandCi, normalizeMotionTemplateConfig,
   parseMotionTemplateIdFromUri,
 } from "./motion-broll-catalog";
-import { wordsUnderTitle } from "./motion-visible-copy";
+import { motionVisibleCopy, wordsUnderTitle } from "./motion-visible-copy";
 import { facesDuringOverlay, overlayFaceZones, type OverlayShot } from "./overlay-face-zones";
 import { readNumberScene } from "./motion-number-scene";
 import { pairQuestion } from "./opening-title";
@@ -63,6 +63,14 @@ const LONE_TITLE_GAP = 11;
 const ONE_LINE_LIFT = 3;
 const isOneLine = (hook: HeadlineHookConfig) => hook.leadText === ""
   && titleLineEm(hook.headline, resolvedTitleFont(hook)) < 8.6;
+/** A plate of two lines has the room to hang there too, and then ends above the fringe. */
+const isTwoLines = (hook: HeadlineHookConfig) => {
+  const font = resolvedTitleFont(hook);
+  return !!hook.leadText && titleLineEm(hook.leadText, font) < 12
+    && titleLineEm(hook.headline.slice(hook.leadText.length).trim(), font) < 9.7;
+};
+/** A title over open footage stays this long, also when its words are said sooner. */
+const SHORT_TITLE_MS = 2_000;
 const READ_MS_PER_LETTER = 70;
 const readMs = (headline: string) => Math.max(1_800, baseGraphemeCount(headline) * READ_MS_PER_LETTER);
 /** The question over a comparison is gone this long before the first answer, so the card can grow. */
@@ -189,7 +197,7 @@ function spokenEnds(headline: string, captions: readonly SpokenLine[]): number[]
  */
 function openingTitleEnd(
   headline: string, scenes: readonly OpeningScene[], captions: readonly SpokenLine[] | undefined, fixedMs: number,
-  words: readonly SpokenWord[] | undefined,
+  words: readonly SpokenWord[] | undefined, minMs: number,
 ): number | undefined {
   const first = scenes.find((scene) => startOf(scene) < 100);
   const card = first && isCard(first) ? first : undefined;
@@ -204,7 +212,7 @@ function openingTitleEnd(
     return cut && startOf(cut) <= 5_000 ? startOf(cut) : undefined;
   }
   const between = (from: number, to: number) => ends.filter((end) => end >= from && end <= to).at(-1);
-  let end = Math.max(MIN_OPENING_TITLE_MS, said <= MAX_OPENING_TITLE_MS ? said
+  let end = Math.max(minMs, said <= MAX_OPENING_TITLE_MS ? said
     : between(MIN_OPENING_TITLE_MS, LONG_TITLE_MS) ?? LONG_TITLE_MS);
   // A card has its own message, and the ink for a paper card cannot be read off it.
   const limit = cuts.find((scene) => startOf(scene) >= MIN_OPENING_TITLE_MS && (card || isCard(scene)));
@@ -215,11 +223,25 @@ function openingTitleEnd(
   }
   // In the pause after its last word it goes with its picture: at the cut, not a moment later
   // over the next shot, and not a moment before it.
-  const saidBy = words?.filter((word) => word.startMs < end).at(-1)?.endMs ?? end;
+  const saidBy = words?.filter((word) => word.startMs < Math.min(said, end)).at(-1)?.endMs ?? end;
   const next = captions?.find((caption) => caption.startMs >= end)?.startMs ?? Infinity;
   return cuts.map(startOf).find((at) => at >= MIN_OPENING_TITLE_MS && at <= MAX_OPENING_TITLE_MS && (at < end
     ? end - at <= NEAR_CUT_MS || (at >= saidBy - LAST_SOUND_MS && end - at <= TITLE_TAIL_MS)
     : at <= next && at - end <= NEAR_CUT_MS)) ?? end;
+}
+
+/**
+ * A low title is placed for the person in the first shot. Nobody knows where the face is in the
+ * next one, so it leaves at that cut, once its words are said, and sooner when a caption needs its room.
+ */
+function shotTitleEnd(
+  headline: string, scenes: readonly OpeningScene[], captions: readonly SpokenLine[] | undefined, fixedMs: number,
+): number | undefined {
+  const said = (captions?.length ? spokenEnds(headline, captions).at(-1) : undefined) ?? readMs(headline);
+  const cut = scenes.map(startOf).sort((a, b) => a - b)
+    .find((at) => at >= Math.max(SHORT_TITLE_MS, said - LAST_SOUND_MS) && at < fixedMs);
+  const next = captions?.find((caption) => caption.startMs >= said)?.startMs;
+  return cut !== undefined && next !== undefined && cut - next > NEAR_CUT_MS ? Math.max(MIN_OPENING_TITLE_MS, next) : cut;
 }
 
 /** The two sides of a comparison written from the script, when the clip opens on that card. */
@@ -247,7 +269,7 @@ const LATE_WORD_MS = 1_000;
 const MIN_REPEATED = 10;
 
 /** The clip opens on a card that says the line of the title in its own large letters. */
-function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: readonly OpeningScene[]): boolean {
+function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: readonly OpeningScene[], isDrawn: boolean): boolean {
   const scene = scenes.find((item) => startOf(item) < 100);
   const card = scene && !scene.motionBackdrop ? cardOf(scene) : null;
   if (!card) return false;
@@ -255,6 +277,8 @@ function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: rea
   // It waits for its last word, so it can stay a little longer than planned.
   const words = wordsUnderTitle(card, durationMs + LATE_WORD_MS, until);
   const { key } = textKey(headline);
+  // A card that was drawn without room for a title shows its heading, whatever its layout.
+  if (key && isDrawn && card.suppressTopHeader !== true && textKey(motionVisibleCopy(card, until)[0]?.text ?? "").key.startsWith(key)) return true;
   if (!key || !words.length) return false;
   const heading = textKey(words[0]).key;
   return textKey(words.join(" ")).key.includes(key) || (baseGraphemeCount(words[0]) >= MIN_REPEATED && key.startsWith(heading));
@@ -265,13 +289,17 @@ function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: rea
  * of a comparison asks about both sides instead. One that repeats the heading of a card is not
  * shown: the card is the title. Words that someone wrote or switched on stay.
  */
-export function titleOfPair(hook: HeadlineHookConfig, scenes: readonly OpeningScene[] | undefined): HeadlineHookConfig {
+export function titleOfPair(
+  hook: HeadlineHookConfig, scenes: readonly OpeningScene[] | undefined,
+  /** The cards of a finished preview: they make no more room. */
+  isDrawn = false,
+): HeadlineHookConfig {
   if (hook.leadText === undefined || hook.typed || hook.subheadline || !Array.isArray(scenes)) return hook;
   const visible = scenes.filter((scene) => scene && scene.brollEnabled !== false);
   const pair = openingPair(visible);
   const { key } = textKey(hook.headline);
   if (pair && key && pair.said.startsWith(key)) return { ...hook, headline: pair.text, leadText: pair.lead };
-  return !hook.asked && !pair && cardSaysTitle(hook, visible) ? { ...hook, enabled: false } : hook;
+  return !hook.asked && !pair && cardSaysTitle(hook, visible, isDrawn) ? { ...hook, enabled: false } : hook;
 }
 
 /**
@@ -295,7 +323,7 @@ export function positionOpeningTitle(
 ): HeadlineHookConfig {
   if (!requested.enabled || !hasCurrentTitleLook(requested)) return requested;
   // A title that was placed before is placed again: the pictures or the style may have changed.
-  const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes) : requested;
+  const hook = Array.isArray(scenes) ? titleOfPair(unplacedTitle(requested), scenes, !cardsMakeRoom) : requested;
   if (!hook.enabled) return hook;
   const generated = hook.leadText !== undefined;
   const untouched = !hook.artDirection && !hook.anchor
@@ -317,9 +345,12 @@ export function positionOpeningTitle(
     const card = first && isCard(first) ? first : undefined;
     // A chosen duration and words someone wrote stay as long as they were given.
     const pair = openingPair(visible);
-    const end = !followsVoice(hook, hook.durationMs) ? undefined
+    // A low title gives its room to the caption that comes after its words.
+    const high = !card && !autoPill && hook.topPercent < 40;
+    const end = followsShot(hook, hook.durationMs) ? shotTitleEnd(hook.headline, visible, captions, hook.durationMs)
+      : !followsVoice(hook, hook.durationMs) ? undefined
       : pair?.text === hook.headline ? Math.max(readMs(hook.headline), Math.min(pair.untilMs, MAX_OPENING_TITLE_MS))
-      : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words);
+      : openingTitleEnd(hook.headline, visible, captions, hook.durationMs, words, high ? SHORT_TITLE_MS : MIN_OPENING_TITLE_MS);
     // The ink is for that card only, so not for a title that outlives it.
     const gone = end ?? hook.durationMs;
     const paperInk = card && !(hook.typed && visible.some((scene) => scene !== card && startOf(scene) < gone))
@@ -341,7 +372,7 @@ export function positionOpeningTitle(
       const alone = captions?.length && spokenEnds(hook.headline, captions).some((said) => said >= gone - NEAR_CUT_MS);
       const low = alone ? Math.min(LONE_TITLE_TOP, (subtitleTop ?? 100) - LONE_TITLE_GAP)
         : Math.min(PILL_TITLE_TOP, (subtitleTop ?? 100) - HEADLINE_SUBTITLE_COLLISION_PERCENT);
-      if (untouched) rest = hook.preset === "viral" ? low : PLATE_TITLE_TOP;
+      if (untouched) rest = hook.preset === "viral" ? low : PLATE_TITLE_TOP - (isTwoLines(hook) ? ONE_LINE_LIFT : 0);
       // A drawn panel has its subject in the middle.
       else if (autoDirection && alone && hook.artDirection === "comic-story" && rest > 40) rest = low;
     }
