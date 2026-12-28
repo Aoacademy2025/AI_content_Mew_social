@@ -44,14 +44,18 @@ function motionCards(value: unknown) {
 const COLOUR_KEY = /(?:colou?rs?|^accent|^paperInk)$/i;
 const PLAIN_COLOUR = /^\s*(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|hsl)a?\([\d\s.,%/+-]+(?:deg[\d\s.,%/+-]+)?\)|[a-z]*)\s*$/i;
 
+/** No part of a config lies deeper. What does is dropped: it would only use up the call stack. */
+const MOST_LEVELS = 60;
+
 /**
  * The same config without any colour that is more than a colour. A renderer puts them into CSS,
  * where `url(…)` would open an address. A part with nothing to drop is returned as it is.
  */
-export function plainColours<T>(value: T, inColour = false): T {
+export function plainColours<T>(value: T, inColour = false, level = 0): T {
+  if (level > MOST_LEVELS && value && typeof value === "object") return (Array.isArray(value) ? [] : {}) as T;
   if (Array.isArray(value)) {
     const kept = value.filter((item) => !(inColour && typeof item === "string" && !isPlainColour(item)));
-    const out = kept.map((item) => plainColours(item, inColour));
+    const out = kept.map((item) => plainColours(item, inColour, level + 1));
     return out.length === value.length && out.every((item, at) => item === value[at]) ? value : out as T;
   }
   if (!isRecord(value)) return value;
@@ -65,7 +69,7 @@ export function plainColours<T>(value: T, inColour = false): T {
       delete out[key];
       continue;
     }
-    const clean = plainColours(item, colour);
+    const clean = plainColours(item, colour, level + 1);
     if (clean !== item) (out ??= { ...value })[key] = clean;
   }
   return (out ?? value) as T;
@@ -83,6 +87,21 @@ const MOST_LETTERS_IN_A_CAPTION = 5_000;
 const MOST_LETTERS = 100_000;
 /** Of all lists of words together; a word counts as one letter more, so empty ones have an end too. */
 const MOST_LETTERS_IN_WORDS = 400_000;
+
+/** Of all cards together: every caption is held against every text on them. Half an hour of cards has about 5,000. */
+const MOST_CARD_TEXTS = 10_000;
+const MOST_CARD_WORDS_SAID = 20_000;
+
+function tooManyCardTexts(cards: unknown): boolean {
+  if (!Array.isArray(cards)) return false;
+  let shown = 0, said = 0;
+  for (const card of cards.slice(0, MAX_CARDS)) {
+    if (!isRecord(card)) continue;
+    if (Array.isArray(card.texts)) shown += Math.min(card.texts.length, MAX_CARD_TEXTS);
+    if (Array.isArray(card.said)) said += Math.min(card.said.length, MAX_CARD_TEXTS);
+  }
+  return shown > MOST_CARD_TEXTS || said > MOST_CARD_WORDS_SAID;
+}
 
 const lettersOf = (value: unknown): number => typeof value === "string" ? value.length : 0;
 
@@ -109,6 +128,7 @@ export function oversizedRenderList(config: unknown): string | null {
     const list = config[name];
     if (Array.isArray(list) && (list.length > most || tooMuchText(list))) return name;
   }
+  if (tooManyCardTexts(config.motionCards)) return "motionCards";
   const breaks = config.thaiWordBreaks;
   if (isRecord(breaks) && Object.values(breaks).some((list) => Array.isArray(list)
     && (list.length > MOST_BREAK_WORDS || list.some((word) => typeof word === "string" && word.length > 200)))) return "thaiWordBreaks";

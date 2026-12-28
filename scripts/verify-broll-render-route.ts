@@ -93,6 +93,16 @@ function checkClientConfig(): void {
     "empty words without end": rows(400, { text: "ก", words: rows(1_001, { word: "" }) }),
     "captions without end": rows(8_001, { text: "ก" }),
   })) assert.equal(oversizedRenderList({ keywordPopups: popups }), "keywordPopups", why);
+  // Every caption is held against every text of every card, so these have an end together.
+  const cards = (count: number, texts: number, said = 0) => ({ motionCards: rows(count, {
+    startMs: 0, endMs: 1_000, texts: rows(texts, { text: "คำ", fromMs: 0, toMs: 900 }), said: rows(said, "คำ"),
+  }) });
+  assert.equal(oversizedRenderList(cards(600, 12, 12)), null, "the cards of half an hour are rendered");
+  assert.equal(oversizedRenderList(cards(1_000, 60)), "motionCards", "card texts without end");
+  assert.equal(oversizedRenderList(cards(1_000, 1, 60)), "motionCards", "spoken words of cards without end");
+  // A config nested without end is cut, and does not use up the call stack.
+  const nested = JSON.parse(`${'{"a":'.repeat(6_000)}{"color":"url(x)"}${"}".repeat(6_000)}`) as Record<string, unknown>;
+  assert.ok(JSON.stringify(clientRenderConfig(nested)).length < 1_000, "what lies too deep is dropped");
 
   // A colour goes into CSS, where anything more than a colour could open an address.
   const colours = ["#fff", "#ffff", "#8b5cf6", "#8b5cf6cc", "rgb(1, 2, 3)", "rgba(1,2,3,.5)", "rgb(1 2 3 / 50%)",

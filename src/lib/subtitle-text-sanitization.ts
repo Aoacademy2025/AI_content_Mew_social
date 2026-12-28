@@ -154,8 +154,9 @@ export function sanitizeSubtitleDisplayText(raw: string): string {
     .map((line) => line.replace(/ {2,}/g, " ").trim())
     .filter((line) => line.length > 0);
 
-  // A mark can meet its letter only now, when what stood between them is gone.
-  return lines.join("\n").normalize("NFC");
+  // A mark can meet its letter only now, when what stood between them is gone. A clip from before keeps its text.
+  const clean = lines.join("\n");
+  return isFirstLookText() ? clean : clean.normalize("NFC");
 }
 
 // ── 2. Protected Spans & Thai Widow-Safe Balanced Line Break ─────────────────
