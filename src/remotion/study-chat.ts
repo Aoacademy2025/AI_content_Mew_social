@@ -57,7 +57,9 @@ const NOTICE_KINDS: [NoticeKind, RegExp][] = [
 
 /** Money that has come in. A price, and a question about one, bring none. */
 const PAID_IN = /โอน(?=เงิน|แล้ว|เข้า|มา|มัดจำ|ค่า|\s|$|\d)|มัดจำแล้ว|เงิน(?:เดือน|โอน)?(?:เข้า|ออก)|เข้าบัญชี|ยอด(?:โอน|เข้า|ขาย|รับ)|(?:ชำระ|จ่าย)(?:เงิน|มัดจำ)?(?:แล้ว|เข้ามา|มาแล้ว)|ได้รับ(?:เงิน|ยอด|ค่า)|รายได้|กำไร/u;
-export const chatPaidIn = (text: string): boolean => PAID_IN.test(pictureWords(text)) && !DOUBTFUL.test(text) && !/รอ(?:โอน|ชำระ|จ่าย)|ถาม|โอนคืน/u.test(text);
+/** A warning, a fraud and sales that fall tell of money too, but none of it has come in. */
+const NOT_PAID_IN = /รอ(?:โอน|ชำระ|จ่าย)|ถาม|โอนคืน|อย่า|ห้าม|หลอก|โกง|มิจฉา|ขาดทุน|(?:ยอด|รายได้|กำไร).{0,12}?(?:ตก|ลด|หาย|หด|ร่วง|น้อยลง)/u;
+export const chatPaidIn = (text: string): boolean => PAID_IN.test(pictureWords(text)) && !DOUBTFUL.test(text) && !NOT_PAID_IN.test(text);
 
 /** The picture of a notice follows what the notice says, never its position. */
 export function chatNoticeKind(text: string): NoticeKind {

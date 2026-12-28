@@ -33,7 +33,7 @@ export function chatVoices(phrases: readonly string[], ends: (phrase: string) =>
   const voices: ChatVoice[] = phrases.map(() => "note");
   const told = phrases.slice(0, first);
   const politeTeller = told.some((phrase) => POLITE.test(phrase));
-  let side: ChatVoice = "left", who = "", own: RegExp | null = null;
+  let side: ChatVoice = "left", who = "", own: RegExp | null = null, tellerSpoke = false;
   for (let i = first; i < phrases.length; i++) {
     if (!leads[i]) {
       // "วันนี้หนูได้ 71 คะแนน", after the narrator: the one who was quoted speaks again.
@@ -41,7 +41,12 @@ export function chatVoices(phrases: readonly string[], ends: (phrase: string) =>
       continue;
     }
     const name = phrases[i].match(LEAD)![1].trim();
-    if (OWN_SIDE.test(name)) side = "right";
+    if (OWN_SIDE.test(name)) {
+      side = "right";
+      tellerSpoke = true;
+    }
+    // The right is the narrator's. Everybody else they name is on the other side.
+    else if (name && tellerSpoke) side = "left";
     else if (who && (name && name !== who || !name && /^ตอบ/u.test(leads[i]))) side = side === "left" ? "right" : "left";
     else if (!who) side = "left";
     who = name || who || "?";

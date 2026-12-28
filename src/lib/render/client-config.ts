@@ -91,6 +91,40 @@ const MOST_LETTERS_IN_WORDS = 400_000;
 /** Of all cards together: every caption is held against every text on them. Half an hour of cards has about 5,000. */
 const MOST_CARD_TEXTS = 10_000;
 const MOST_CARD_WORDS_SAID = 20_000;
+/** How often a caption and a text of a card stand on the picture together. Half an hour with one word a caption and eight texts a card has about 64,000. */
+const MOST_CAPTIONS_ON_CARDS = 200_000;
+
+function tooManyTogether(captions: unknown, cards: unknown, fps: number): boolean {
+  if (!Array.isArray(captions) || !Array.isArray(cards)) return false;
+  const from: number[] = [], to: number[] = [];
+  for (const card of cards.slice(0, MAX_CARDS)) {
+    if (!isRecord(card) || !Array.isArray(card.texts)) continue;
+    for (const line of card.texts.slice(0, MAX_CARD_TEXTS)) {
+      if (!isRecord(line) || !ms(line.fromMs) || !ms(line.toMs) || line.toMs <= line.fromMs) continue;
+      from.push(line.fromMs);
+      to.push(line.toMs);
+    }
+  }
+  const up = (a: number, b: number) => a - b;
+  from.sort(up);
+  to.sort(up);
+  /** How many of the sorted times lie before `time`. */
+  const before = (times: number[], time: number) => {
+    let low = 0, high = times.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (times[middle] < time) low = middle + 1; else high = middle;
+    }
+    return low;
+  };
+  let together = 0;
+  for (const caption of captions) {
+    if (!isRecord(caption) || typeof caption.start !== "number" || typeof caption.end !== "number") continue;
+    together += Math.max(0, before(from, caption.end / fps * 1000) - before(to, caption.start / fps * 1000));
+    if (together > MOST_CAPTIONS_ON_CARDS) return true;
+  }
+  return false;
+}
 
 function tooManyCardTexts(cards: unknown): boolean {
   if (!Array.isArray(cards)) return false;
@@ -128,7 +162,7 @@ export function oversizedRenderList(config: unknown): string | null {
     const list = config[name];
     if (Array.isArray(list) && (list.length > most || tooMuchText(list))) return name;
   }
-  if (tooManyCardTexts(config.motionCards)) return "motionCards";
+  if (tooManyCardTexts(config.motionCards) || tooManyTogether(config.keywordPopups, config.motionCards, typeof config.fps === "number" && config.fps > 0 ? config.fps : 30)) return "motionCards";
   const breaks = config.thaiWordBreaks;
   if (isRecord(breaks) && Object.values(breaks).some((list) => Array.isArray(list)
     && (list.length > MOST_BREAK_WORDS || list.some((word) => typeof word === "string" && word.length > 200)))) return "thaiWordBreaks";

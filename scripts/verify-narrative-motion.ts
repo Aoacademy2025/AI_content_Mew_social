@@ -215,6 +215,7 @@ for (const [text, kind] of [["เบาะแสที่ 1 หน้าต่�
 for (const [text, paid] of [
   ["คุณแพรโอนมัดจำแล้ว 500 บาท", true], ["ยอดโอนเข้า 2,490 บาท", true], ["เงินเข้า 1,200 บาท", true], ["ลูกค้าจ่ายแล้ว 350 บาท", true],
   ["คุณต้นถามราคาทำสี 1,800 บาท", false], ["ค่าส่ง 40 บาท", false], ["ยังไม่โอนมัดจำ 500 บาท", false], ["รอโอน 990 บาท", false], ["โอนคืนลูกค้า 300 บาท", false],
+  ["อย่าโอนเงินก่อนเห็นของ", false], ["ถูกหลอกให้โอน 20,000 บาท", false], ["ยอดขายตก 15%", false], ["กำไรลดลงครึ่งหนึ่ง", false], ["ตกลงค่ะ โอนแล้ว 700", true],
 ] as const) assert.equal(chatPaidIn(text), paid, text);
 assert.equal(chatNoticeKind("คุณต้นถามราคาทำสี 1,800 บาท"), "chat");
 withLookText(undefined, () => assert.equal(chatNoticeKind("คุณต้นถามราคาทำสี 1,800 บาท"), "money"));

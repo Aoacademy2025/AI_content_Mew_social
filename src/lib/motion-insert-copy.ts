@@ -1126,6 +1126,8 @@ const MAX_FOOTAGE_MS = 6_500;
 const NO_CARD = 4;
 /** A share and the people or things it is counted from. */
 const SHARE_OF = /(?:%|เปอร์เซ็นต์)\s*(?:จาก|ของ)(?:ทั้งหมด)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*[ก-๎]{1,10}$/u;
+/** "รุ่นใหญ่ใช้ในห้อง 45 ตารางเมตร": what follows is about this one. */
+const NAMES_A_MODEL = /^(?:(?:แต่|ส่วน|และ)\s*)?(?:รุ่น|แบบ|ไซ[ซส]์|ขนาด|แพ็[กค]เกจ|สูตร|ตัว)\s*(?:ใหญ่|เล็ก|กลาง|ใหม่|เก่า|เดิม|แรก|ที่?สอง|ท็อป|ถูก|แพง|ธรรมดา|พิเศษ|[A-Za-z0-9])/iu;
 /** A card stays alive while something new arrives on it. */
 const MS_PER_TEXT = 5_000;
 
@@ -1171,7 +1173,9 @@ export function planInsertWindows(input: {
     const moved = layout !== templateId && !oneAmount(text);
     // "สอบติด 92% จาก 150 คน | เปิดรอบใหม่ 6 มกราคม": below the share, the next sentence would read as part of it.
     const runsOn = !isFirstLookText() && phrases.slice(from, to - 1).some((phrase, i) => SHARE_OF.test(phrase) && !LINKED.test(phrases[from + i + 1]));
-    return (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) ? 3 : 0) + (runsOn ? 1.5 : 0)
+    // "กินไฟ 35 วัตต์ | รุ่นใหญ่ใช้ในห้อง 45 ตารางเมตร": the number of one model would read as that of the next.
+    const mixesModels = !isFirstLookText() && amounts[from] > 0 && !NAMES_A_MODEL.test(phrases[from]) && phrases.slice(from + 1, to).some(phrase => NAMES_A_MODEL.test(phrase));
+    return (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) || mixesModels ? 3 : 0) + (runsOn ? 1.5 : 0)
       // One phrase with two amounts cannot be divided any further.
       + (!moved && (calm || to - from === 1 && count > 1) ? 0 : Math.max(1, amounts.slice(from, to).reduce((sum, n) => sum + n, 0) - 1));
   };

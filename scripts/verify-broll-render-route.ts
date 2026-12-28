@@ -100,6 +100,16 @@ function checkClientConfig(): void {
   assert.equal(oversizedRenderList(cards(600, 12, 12)), null, "the cards of half an hour are rendered");
   assert.equal(oversizedRenderList(cards(1_000, 60)), "motionCards", "card texts without end");
   assert.equal(oversizedRenderList(cards(1_000, 1, 60)), "motionCards", "spoken words of cards without end");
+  // Captions and card texts that all stand together for the whole clip would each be held against all others.
+  const together = (count: number, texts: number, ms: number) => ({
+    keywordPopups: rows(count, { text: "คำ", start: 0, end: ms / 1_000 * 30 }),
+    motionCards: rows(texts / 10, { startMs: 0, endMs: ms, texts: rows(10, { text: "คำ", fromMs: 0, toMs: ms }) }),
+  });
+  assert.equal(oversizedRenderList(together(1_000, 1_000, 80_000_000)), "motionCards", "everything at once");
+  assert.equal(oversizedRenderList({
+    keywordPopups: Array.from({ length: 8_000 }, (_, i) => ({ text: "คำ", start: i * 6, end: i * 6 + 6 })),
+    motionCards: Array.from({ length: 600 }, (_, i) => ({ startMs: i * 2_600, endMs: i * 2_600 + 2_600, texts: rows(12, { text: "คำ", fromMs: i * 2_600, toMs: i * 2_600 + 2_600 }) })),
+  }), null, "half an hour with one word a caption is rendered");
   // A config nested without end is cut, and does not use up the call stack.
   const nested = JSON.parse(`${'{"a":'.repeat(6_000)}{"color":"url(x)"}${"}".repeat(6_000)}`) as Record<string, unknown>;
   assert.ok(JSON.stringify(clientRenderConfig(nested)).length < 1_000, "what lies too deep is dropped");

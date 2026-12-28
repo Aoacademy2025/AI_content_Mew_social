@@ -141,7 +141,7 @@ const LATER = /^(?:แต่|ส่วน|พอ)?\s*(?:ตอนนี้|เ�
 const BY_HAND = /(?:จด|เขียน|พิมพ์|กรอก|นับ|คิดเลข|คัดลอก)(?:ด้วย|เอง)?\s*มือ|(?:write|count|type|copy)\S* by hand/iu;
 /** All was for nothing, and the thing is one's own in the end: said of one side alone, both tell who lost. */
 const LOST = /ไม่(?:ได้|เหลือ)อะไร(?=เลย|สักอย่าง|กลับ|$|\s)|สูญเปล่า|เสียเปล่า/u;
-const OWNED = /เป็นของ(?:เรา|ตัวเอง|คุณ|ผม|ฉัน)/u;
+const OWNED = /(?<!ไม่(?:ได้|เคย|มีวัน|มีทาง)?)เป็นของ(?:เรา|ตัวเอง|คุณ|ผม|ฉัน)/u;
 type Mood = "sad" | "happy" | "calm";
 /**
  * How the two sides of a comparison feel. One of them is the loser only when the words say so:

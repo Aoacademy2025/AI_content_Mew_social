@@ -1627,6 +1627,7 @@ withLookText(CURRENT_LOOK, () => {
     ["ก่อนใช้แอปเงินหายทุกเดือน", "หลังใช้เงินเหลือเก็บ", "sad/happy"],
     ["เมื่อก่อนจดด้วยมือ", "ตอนนี้ระบบทำให้", "sad/happy"],
     ["เมื่อก่อนเปิดเก้าโมง", "ตอนนี้เปิดแปดโมง", "calm/calm"],
+    ["เช่าแผง ไม่เป็นของเรา", "ซื้อแผง จ่ายแพง", "calm/calm"],
   ]) check(`"${left}" beside "${right}" looks ${want}`, mood(left, right) === want, mood(left, right));
   check("a time word that leans on the next word stays with it", timeHead("ก่อนใช้แอปเงินหาย") === "" && timeHead("เมื่อก่อน เงินหาย").trim() === "เมื่อก่อน");
 
@@ -1670,6 +1671,12 @@ withLookText(CURRENT_LOOK, () => {
   const cut = planInsertWindows({ templateId: "bento.glass-metrics", script: said.join(" "), captions: heard, audioEndMs: 9_000 });
   check("the sentence after a share gets a card of its own", Boolean(cut?.some((window) => /320 คน$/u.test(window.text))), JSON.stringify(cut?.map((window) => window.text)));
 
+  // A number stands beside the model it belongs to.
+  const models = ["พัดลมรุ่นเล็กใช้ในห้อง 12 ตารางเมตร", "กินไฟ 25 วัตต์", "รุ่นใหญ่ใช้ในห้อง 30 ตารางเมตร", "กินไฟ 55 วัตต์", "รับประกัน 3 ปี"];
+  const sized = models.map((text, i) => ({ text, startMs: i * 2_000, endMs: i * 2_000 + 1_900 }));
+  const byModel = planInsertWindows({ templateId: "hyperframe.kinetic-stat", script: models.join(" "), captions: sized, audioEndMs: 10_000 });
+  check("the number of one model does not open the card of the next", Boolean(byModel?.length) && !byModel!.some((window) => /^กินไฟ 25.*รุ่นใหญ่/u.test(window.text)), JSON.stringify(byModel?.map((window) => window.text)));
+
   check("a change told later does not hold two other facts on one number",
     !sureInsert("bento.glass-metrics", "ปั่นครบ 20 วันแล้ว ระยะรวม 310 กิโลเมตร เอวลดจาก 92 เหลือ 85 เซนติเมตร")
       && sureInsert("bento.glass-metrics", "เอวลดจาก 92 เหลือ 85 เซนติเมตร"));
@@ -1680,6 +1687,8 @@ withLookText(CURRENT_LOOK, () => {
   const quoted = voices('ลูกค้าทักมาว่า "ร้านเปิดไหมคะ" แอดมินตอบว่า "เปิดแปดโมงค่ะ จองคิวไว้ให้ได้" เช้านั้นลูกค้ามาคนแรก');
   check("a quote is one message up to its closing mark, and the narrator is none",
     /^left:/u.test(quoted) && /right:แอดมิน/u.test(quoted) && /right:จองคิวไว้ให้ได้"/u.test(quoted) && /note:เช้านั้น/u.test(quoted), quoted);
+  const family = voices("ผมบอกว่าอยากเปิดร้าน แม่บอกว่าคิดดีแล้วหรือยัง พ่อบอกว่าลองดูสักปี ผมตอบว่าขอบคุณครับ");
+  check("everybody the narrator talks with is on the other side", /right:ผมบอก/u.test(family) && /left:แม่/u.test(family) && /left:พ่อ/u.test(family) && /right:ผมตอบ/u.test(family), family);
   check("a story without a quote has no voices", chatVoices(spokenPhrases("เปิดร้านวันแรก ขายได้สามชิ้น อยากบอกว่าอย่าท้อ"), never) === null);
 });
 // A card made later wears the clothes of the clip that will draw it.
