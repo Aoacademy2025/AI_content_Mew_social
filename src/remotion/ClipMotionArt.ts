@@ -804,6 +804,17 @@ export function paintClipMotionArt(
       dot(0, 0, 100, paper);
       for (let i = 0; i < 12; i++) dot(82 * Math.sin(i * Math.PI / 6), 82 * Math.cos(i * Math.PI / 6), 3, ink);
       line(ink, 7, -33, -31, 0, 0, 68 * Math.cos(p * 4), 68 * Math.sin(p * 4));
+    } else if (direction === "product" && !firstLook && !/พัสดุ|กล่อง|แพ็[กค]|สินค้า|ของขวัญ|จัดส่ง|ส่ง(?:ของ|ฟรี)|ขนส่ง|(?:ซื้อ|สั่ง|ขาย)ของ|\b(?:parcel|package|box|unbox\w*|deliver\w*|products?)\b/iu.test(full ?? text)) {
+      // The words name nothing this style can draw: calm rings, and no thing nobody spoke of.
+      for (let i = 0; i < 3; i++) {
+        const k = rise(.05 * i), turn = p * (i % 2 ? -2.2 : 1.6) + i * 2.1;
+        ctx.lineWidth = 10 - 2 * i;
+        ctx.strokeStyle = (i % 2 ? accent : primary) + (i === 2 ? "66" : "c0");
+        ctx.beginPath();
+        ctx.arc(0, 0, (50 + i * 34) * k, turn, turn + 4.4);
+        ctx.stroke();
+      }
+      dot(0, 0, 21 + 2 * sway, primary);
     } else if (direction === "product") {
       ctx.translate(0, -5);
       line(primary, 0, -100, -57, 0, -108, 100, -57, 0, -5);

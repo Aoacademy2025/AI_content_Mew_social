@@ -962,9 +962,21 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       setFont(58, 800);
       const { lines, size } = breakLines(heading, 436, 58, 128);
       const k = reveal(clock.spoken ? clock.at[0] - .3 : -.3, .3);
+      const said = amountComes(heading, clock.at[0], clock.at[1] ?? clock.total), figure = now < said + .12 ? valueOf(heading)?.text : undefined;
       lines.forEach((text, i) => {
         at(270, start + 12 + (i + .5) * size * 1.3, 0, 1 + .07 * (1 - k), .25 + .75 * k);
-        label(text, 0, 0, 440, size, 800);
+        setFont(size, 800);
+        const from = figure ? text.indexOf(figure) : -1;
+        if (!figure || from < 0 || width(text) > 440) label(text, 0, 0, 440, size, 800);
+        else {
+          // The year after a date is said with it.
+          const whole = figure + (/^\s*\d+/u.exec(text.slice(from + figure.length))?.[0] ?? "");
+          const left = -width(text) / 2, before = text.slice(0, from), upTo = text.slice(0, from + whole.length);
+          const x = left + width(before), after = left + width(upTo);
+          label(before, left, 0, 440, size, 800, ink, true);
+          label(text.slice(upTo.length), after, 0, 440, size, 800, ink, true);
+          softly(true, said, () => label(whole, x, 0, 440, size, 800, ink, true));
+        }
         ctx.restore();
       });
       start += lines.length * size * 1.3 + 22;
@@ -1005,7 +1017,13 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       ctx.translate(91, 66);
       ctx.scale(push, push);
       ctx.translate(-91, -66);
-      if (developed > 0) paintClue(ctx, prints[i] ? prints[i].kind : "papers", prints[i]?.place ?? -1, primaryColor, font, scale);
+      // What the title names lies under the glass, and becomes the first clue on its way to its place.
+      const opening = !i && opens && subject && dealt < 1;
+      if (opening) {
+        paintClue(ctx, subject, -1, primaryColor, font, scale);
+        ctx.globalAlpha *= clamp(dealt * 2 - .6);
+      }
+      if (developed > 0 && (!opening || dealt > .3)) paintClue(ctx, prints[i] ? prints[i].kind : "papers", prints[i]?.place ?? -1, primaryColor, font, scale);
       ctx.restore();
       if (developed < 1) {
         ctx.globalAlpha *= 1 - developed;
@@ -1183,7 +1201,8 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === point;
       if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - struck) / .32));
       parts.forEach((part, j) => {
-        softly(part.value, comes, () => label(part.text, x, y + height / 2, spans[j] + 3, part.size * k, 800, ink, true));
+        // The year after a date comes with it.
+        softly(part.value || /^\d/u.test(part.text), comes, () => label(part.text, x, y + height / 2, spans[j] + 3, part.size * k, 800, ink, true));
         x += spans[j] + gap;
       });
       y += height;

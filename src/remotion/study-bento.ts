@@ -447,17 +447,26 @@ const SHOP_WORDS = /ทำมือ|แฮนด์เมด|โฮมเมด|
 
 const LISTED = /เช็[คก]|ข้อ(?=นี้|ที่|ต้อง|ห้าม|ควร|สำคัญ|\s|$)|ขั้นตอน|รายการ|ลิสต์|สัญญา|เอกสาร|อย่าลืม|จด(?=ไว้|บันทึก|ลง)|\d+\s*(?:ข้อ|เรื่อง|อย่าง|สิ่ง)/u;
 
-/** The guide with something plain: a calendar when a day is named, a question, a sheet of notes for a list, or nothing. */
-function plainScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string, copy: string) {
+type Plain = "day" | "asks" | "list";
+function plainThing(copy: string): Plain | undefined {
+  if (/วันไหน|วันที่|กี่วัน|กำหนดส่ง|เดดไลน์|เส้นตาย|ปฏิทิน|นัด(?:หมาย|วัน|คิว)/u.test(copy)) return "day";
+  if (/[?？]|ไหม|มั้ย|หรือเปล่า|หรือยัง|(?<!ทุก)(?:อะไร|ใคร(?!ๆ)|ที่ไหน|ทำไม|ยังไง|อย่างไร|เท่าไ|กี่)/u.test(copy)) return "asks";
+  return LISTED.test(copy) ? "list" : undefined;
+}
+
+/**
+ * The guide with something plain: a calendar when a day is named, a question, a sheet of notes for a list, or nothing.
+ * `q` runs from the moment its line is said; `p` over the whole card.
+ */
+function plainScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string, thing: Plain | undefined, q = p) {
   const { box, oval, line, linear } = b;
-  const day = /วันไหน|วันที่|กี่วัน|กำหนดส่ง|เดดไลน์|เส้นตาย|ปฏิทิน|นัด(?:หมาย|วัน|คิว)/u.test(copy);
-  const asks = /[?？]|ไหม|มั้ย|หรือเปล่า|หรือยัง|(?<!ทุก)(?:อะไร|ใคร(?!ๆ)|ที่ไหน|ทำไม|ยังไง|อย่างไร|เท่าไ|กี่)/u.test(copy);
+  const day = thing === "day", asks = thing === "asks";
   b.glow(270, 850, 177, 29, "#69280c77");
-  if (!day && !asks && !LISTED.test(copy)) return mascot(c, b, p, orange, 270, 1.5, true);
+  if (!thing) return mascot(c, b, p, orange, 270, 1.5, true);
   c.save();
-  c.translate(270, (day || asks ? 424 : 438) - 24 * enter(p, .02, .21));
+  c.translate(270, (day || asks ? 424 : 438) - 24 * enter(q, .02, .21));
   c.rotate((day ? .06 : -.05) + .02 * Math.sin(turn * p));
-  const size = day ? .96 : asks ? .92 : .8;
+  const size = (day ? .96 : asks ? .92 : .8) * (q === p ? 1 : .6 + .4 * enter(q, 0, .16));
   c.scale(size, size);
   if (day) calendar(c, b, p, orange, ink, false);
   else if (asks) {
@@ -482,7 +491,7 @@ function plainScene(c: Canvas, b: Brushes, p: number, orange: string, ink: strin
     box(-34, -134, 68, 30, 12, "#1960cc");
     oval(0, -128, 7, 7, "#fffdf5");
     for (let i = 0; i < 5; i++) {
-      const k = enter(p, .1 + i * .06, .2);
+      const k = enter(q, .1 + i * .06, .2);
       oval(-56, -62 + i * 34, 7, 7, orange);
       if (k > 0) line("#cc9c76", 8, -36, -62 + i * 34, -36 + (i % 2 ? 72 : 96) * k, -62 + i * 34);
     }
@@ -501,7 +510,7 @@ function calendar(c: Canvas, { box, line, oval, linear }: Brushes, p: number, or
   }
 }
 
-function shopScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string, copy: string) {
+function shopScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string, copy: string, plain?: { thing?: Plain; q: number }) {
   const { linear, glow, stroke, line } = b;
   c.fillStyle = linear(0, 280, 0, 940, "#eedbc000", "#eedbc09a", "#e8d7c3", "#fcf3e800");
   c.fillRect(0, 280, 540, 680);
@@ -587,7 +596,7 @@ function shopScene(c: Canvas, b: Brushes, p: number, orange: string, ink: string
     mascot(c, b, p, orange, 270, 1.06, true);
     return;
   }
-  if (!isFirstLookText() && !SHOP_WORDS.test(copy)) return plainScene(c, b, p, orange, ink, copy);
+  if (!isFirstLookText() && !SHOP_WORDS.test(copy)) return plainScene(c, b, p, orange, ink, plain ? plain.thing : plainThing(copy), plain?.q);
   glow(275, 742, 280, 72, "#80563375");
   glow(225, 849, 207, 35, "#633a2270");
   phone(c, b, "link", p, orange, ink);
@@ -615,7 +624,15 @@ function shopTurns(c: Canvas, b: Brushes, t: number, at: number[], total: number
   const whole = items.join(" ");
   const named = items.map((item) => shopScreen(item) ?? (WHOLE_SCENE.test(item) ? "scene" as const : undefined));
   if (/(?:bio|ไบโอ|โปรไฟล์)/iu.test(whole) && /ลิงก์|ลิงค์|link/iu.test(whole) || !named.some((name) => name && name !== "scene")) {
-    shopScene(c, b, t / total, orange, ink, whole);
+    // Each question has its own picture, from the moment it is asked. A line with none keeps the one that is up.
+    const things: (Plain | undefined)[] = [];
+    items.forEach((item, i) => things.push(plainThing(item) ?? things[i - 1]));
+    const line = Math.max(0, at.findLastIndex((from, i) => i < items.length && from <= t));
+    let from = line, to = line + 1;
+    while (from && things[from - 1] === things[line]) from--;
+    while (to < items.length && things[to] === things[line]) to++;
+    const start = from ? at[from] : 0;
+    shopScene(c, b, t / total, orange, ink, whole, { thing: things[line], q: from || to < items.length ? (t - start) / Math.max(.1, (to < items.length ? at[to] : total) - start) : t / total });
     return;
   }
   // A line that names nothing keeps the picture that is up.

@@ -1,3 +1,4 @@
+import { isFirstLookText } from "../lib/look";
 import type { SpokenClock } from "../lib/thai-clock";
 import { pictureWords } from "./picture-words";
 
@@ -14,7 +15,7 @@ const CLUES = {
   cctv: /กล้องวงจรปิด|กล้องหน้าบ้าน|CCTV/iu,
   camera: /(?<!ข้าว|ส่อง)กล้อง(?!จุลทรรศน์|·|ส่อง|ดูดาว|ผ่าตัด)/u,
   photo: /รูปถ่าย|ภาพถ่าย|รูปเก่า|ภาพเก่า|รูปภาพ|รูปหนึ่งใบ/u,
-  phone: /โทรศัพท์|มือถือ|สมาร์[ตท]โฟน|(?<![a-z])SMS(?![a-z])|โทร(?=แจ้ง|หา|เข้า|มา|กลับ)/iu,
+  phone: /โทรศัพท์|มือถือ|สมาร์[ตท]โฟน/u,
   map: /แผนที่/u,
   receipt: /ใบเสร็จ|สลิป|บิล(?!เลียด|ลี่|บอร์ด|ด์)/u,
   ticket: /ตั๋ว/u,
@@ -37,17 +38,23 @@ const CLUES = {
   candle: /เทียน(?!ไข้)/u,
   bottle: /ขวด/u,
   flower: /ดอกไม้|ดอกกุหลาบ/u,
+} as const;
+/** Clues a clip from before looks were numbered shows as a numbered marker. */
+const NEW_CLUES = {
+  /** A phone at work, not one that was found broken. */
+  call: /(?<![a-z])SMS(?![a-z])|โทร(?=แจ้ง|หา|เข้า|มา|กลับ|สาย(?:ด่วน)?\s*\d)|เบอร์โทร/iu,
   feather: /ขนนก/u,
   window: /หน้าต่าง(?!แอป|โปรแกรม|บราว)/u,
 } as const;
-export type ClueKind = keyof typeof CLUES;
+export type ClueKind = keyof typeof CLUES | keyof typeof NEW_CLUES;
 
 /** The object a clue names, or null when it names none we can draw truthfully. */
 export function clueKind(copy: string): ClueKind | null {
   const text = pictureWords(copy);
   const absent = text.search(/ไม่(?:พบ|มี|เจอ|เห็น|ใช่|ทิ้ง|เหลือ)|ไร้|ปราศจาก/u);
-  const found = (Object.keys(CLUES) as ClueKind[])
-    .map(kind => ({ kind, at: text.search(CLUES[kind]) }))
+  const known: Partial<Record<ClueKind, RegExp>> = isFirstLookText() ? CLUES : { ...CLUES, ...NEW_CLUES };
+  const found = (Object.keys(known) as ClueKind[])
+    .map(kind => ({ kind, at: text.search(known[kind]!) }))
     .filter(({ at }) => at >= 0 && (absent < 0 || at < absent))
     .sort((a, b) => a.at - b.at);
   return found[0]?.kind ?? null;
@@ -181,7 +188,7 @@ export function paintClue(ctx: Surface, kind: ClueKind | "papers" | null, index:
       }
       ctx.restore();
     }
-  } else if (kind === "phone") {
+  } else if (kind === "phone" || kind === "call") {
     at(0, 0, .16);
     cast(9, 6);
     slab(-29, -54, 58, 108, 9, ink);
@@ -189,7 +196,7 @@ export function paintClue(ctx: Surface, kind: ClueKind | "papers" | null, index:
     slab(-25, -46, 50, 90, 4, ramp(-25, -46, 25, 44, "#ece5d2", "#8f887a", "#474239"));
     slab(-19, -35, 38, 14, 4, "#fffdf4");
     slab(-14, -30, 22, 3.4, 2, ink);
-    pen("M25 -20 L6 -8 L12 4 L-8 14 L-3 30 L-14 44 M6 -8 L-16 -14 M12 4 L25 9 M-8 14 L-25 11", "#1d1b1acc", 1.5);
+    if (kind === "phone") pen("M25 -20 L6 -8 L12 4 L-8 14 L-3 30 L-14 44 M6 -8 L-16 -14 M12 4 L25 9 M-8 14 L-25 11", "#1d1b1acc", 1.5);
     oval(0, 49, 2.6, 2.6, "#6a655c");
     ctx.restore();
   } else if (kind === "letter") {

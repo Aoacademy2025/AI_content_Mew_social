@@ -94,8 +94,19 @@ const contrast = (a: string, b: string) => {
 const toHex = (rgb: number[]) => "#" + rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 const isHex = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/iu.test(value);
 
+/** The colours a title can name and be written in on light paper. */
+const NAMED_INKS: readonly (readonly [RegExp, string])[] = [
+  [/สีฟ้า/u, "#1673c4"], [/สีน้ำเงิน/u, "#1d4fb8"], [/สีเขียว/u, "#1f7a3d"], [/สีแดง/u, "#cb3a3a"],
+  [/สีชมพู/u, "#c2367a"], [/สีม่วง/u, "#7a3fb5"], [/สีส้ม/u, "#b85410"], [/สีน้ำตาล/u, "#7a4a21"],
+];
+/** The one colour a title is about: "ทำไมฟ้าถึงเป็นสีฟ้า" is not written in red. */
+function namedInk(title: string): string | undefined {
+  const named = NAMED_INKS.filter(([word]) => word.test(title));
+  return named.length === 1 && !/สี(?:ดำ|ขาว|เหลือง|เทา|ทอง|เงิน)/u.test(title) ? named[0][1] : undefined;
+}
+
 /** The card's own colour, dark enough to read on its paper. Undefined on a dark card or over footage. */
-function paperInkOf(scene: OpeningScene): string | undefined {
+function paperInkOf(scene: OpeningScene, title: string): string | undefined {
   const card = normalizeMotionTemplateConfig(scene.motionTemplate, parseMotionTemplateIdFromUri(scene.src) ?? undefined);
   if (!card || scene.motionBackdrop) return undefined;
   const brand = normalizeMotionBrandCi(card.brandCi, card.themeId);
@@ -103,9 +114,10 @@ function paperInkOf(scene: OpeningScene): string | undefined {
   const paper = brand.direction || brand.study || variant === "cream-dots" ? brand.backgroundColor : undefined;
   if (!isHex(paper) || luminance(paper) < 0.6) return undefined;
   if (!isHex(brand.primaryColor)) return "#1C1917";
-  let ink = brand.primaryColor;
+  const own = namedInk(title) ?? brand.primaryColor;
+  let ink = own;
   for (let shade = 0.95; contrast(ink, paper) < 4.6 && shade > 0; shade -= 0.05) {
-    ink = toHex(channels(brand.primaryColor).map((v) => v * shade));
+    ink = toHex(channels(own).map((v) => v * shade));
   }
   return ink;
 }
@@ -354,7 +366,7 @@ export function positionOpeningTitle(
     // The ink is for that card only, so not for a title that outlives it.
     const gone = end ?? hook.durationMs;
     const paperInk = card && !(hook.typed && visible.some((scene) => scene !== card && startOf(scene) < gone))
-      ? paperInkOf(card) : undefined;
+      ? paperInkOf(card, hook.headline) : undefined;
     placed = { ...hook };
     delete placed.paperInk;
     delete placed.accent;

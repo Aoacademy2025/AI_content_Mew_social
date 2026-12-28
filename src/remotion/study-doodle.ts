@@ -66,6 +66,7 @@ const PROPS = {
 const NATURE = {
   hole: /หลุมดำ|\bblack\s?holes?\b/iu,
   planet: /ดาว(?:เคราะห์|อังคาร|เสาร์|พฤหัส|ศุกร์|พุธ|ยูเรนัส|เนปจูน)|อวกาศ|(?<!นาง|นางงาม)จักรวาล|เอกภพ|กาแล็?กซี่?|ระบบสุริยะ/u,
+  moon: /(?:ดวง|(?<!ไหว้|ขนมไหว้)พระ)จันทร์(?!ทรา)|จันทรุปราคา|จันทร์เสี้ยว/u,
   sunset: /(?:พระ|ดวง)อาทิตย์(?:ตก|ขึ้น|ลับ|กำลังตก)|ตะวันตกดิน|(?:ตอน|ยาม)เย็น(?=.*ฟ้า.*สี(?:ส้ม|แดง))|(?:ท้อง)?ฟ้า(?:เป็น|กลายเป็น)?สี(?:ส้ม|แดง)|แสง(?:อาทิตย์|แดด|ตะวัน).*สี(?:ส้ม|แดง)|🌅|🌇/u,
   sky: /ท้องฟ้า|ทำไมฟ้า(?=ถึง|เป็น|จึง)|(?<![ก-๎])ฟ้า(?=ถึง|เป็นสี|ใส)|สีฟ้ากระจาย/u,
   sun: /แสงแดด|(?:พระ|ดวง)อาทิตย์|(?<!กัน|บัง|หลบ|เลี่ยง|ตาก)แดด(?!เดียว)/u,
@@ -86,12 +87,15 @@ export function heldProp(copy: string): DoodleProp | null {
 
 /** Where a story takes place: cards after the one that named it, with no thing of their own, are still there. */
 export function doodleScene(before: readonly string[]): DoodleProp | null {
-  return [...before].reverse().map(text => doodleProp(text, true)).find(kind => kind === "hole" || kind === "planet") ?? null;
+  return [...before].reverse().map(text => doodleProp(text, true)).find(kind => kind === "hole" || kind === "planet" || kind === "moon") ?? null;
 }
+/** "…40 / นาที อากาศหนาว": a unit left at the head of the next card belongs to the number before it. */
+const LEFT_UNIT = /^\s*(?:นาที|ชั่วโมง|บาท|วินาที)(?=\s)/u;
 /** The thing a phrase is about, or null when it names none this style can draw. */
 export function doodleProp(copy: string, nature = false): DoodleProp | null {
   // "ก่อนใช้แอป" tells of the time without it.
-  const text = pictureWords(copy).replace(/ก่อน(?:จะ|ที่จะ)?(?:ใช้|มี|รู้จัก)\s*(?:แอป|ระบบ|โปรแกรม|เทมเพล[ตท]|เว็บ|มือถือ|AI|เอไอ)/giu, said => "·".repeat(said.length));
+  const plain = nature && !isFirstLookText() ? copy.replace(LEFT_UNIT, said => "·".repeat(said.length)) : copy;
+  const text = pictureWords(plain).replace(/ก่อน(?:จะ|ที่จะ)?(?:ใช้|มี|รู้จัก)\s*(?:แอป|ระบบ|โปรแกรม|เทมเพล[ตท]|เว็บ|มือถือ|AI|เอไอ)/giu, said => "·".repeat(said.length));
   const absent = text.search(/ไม่(?:ต้อง|ใช้|มี|พก|เคย|ใช่)|เลิก|หยุด|ไร้/u);
   let found: DoodleProp | null = null;
   let first = Infinity;
@@ -1023,6 +1027,19 @@ export function paintStudyDoodle(
           paint(null, color, width);
         }
       });
+    } else if (kind === "moon") {
+      for (const [x, y, r] of [[-82, -104, 11], [84, -96, 9], [-88, 4, 8], [78, 6, 12]]) star(x, y, r + 2 * sin(t * 4 + x), yellow, ink, 0.2);
+      disc(0, -48, 62, "#f4efe0", ink, 6);
+      c.save();
+      c.beginPath();
+      c.arc(0, -48, 59, 0, TAU);
+      c.clip();
+      disc(-24, -64, 74, "#fffbef");
+      for (const [x, y, r] of [[-24, -72, 14], [22, -40, 18], [-18, -22, 9], [24, -84, 8], [-42, -44, 7]]) {
+        disc(x, y, r, "#cfc7b4");
+        disc(x + r * 0.16, y + r * 0.18, r * 0.8, "#ded7c5");
+      }
+      c.restore();
     } else if (kind === "hole") {
       const ring = (from: number, to: number) => {
         for (const [color, width, r] of [[ink, 30, 80], ["#ff7a3d", 21, 80], ["#ffe04a", 8, 76]] as const) {

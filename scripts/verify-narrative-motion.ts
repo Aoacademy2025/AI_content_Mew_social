@@ -197,13 +197,19 @@ for (const [text, kind] of [
   ["ถ้าตกลงไปในหลุมดำ", "hole"], ["ดาวเสาร์มีวงแหวนกี่ชั้น", "planet"], ["ทำไมฟ้าถึงเป็นสีฟ้า", "sky"], ["แสงแดดมีเจ็ดสี", "sun"],
   ["ท้องฟ้าสีส้มตอนเย็น", "sunset"], ["ตาเรามองเห็นสีได้ล้านสี", "eye"], ["เริ่มช้าสิบปีจะเหลือแค่ครึ่งเดียว", "half"], ["เริ่มออมตั้งแต่อายุ 25", "piggy"],
   ["ครีมกันแดดต้องทาทุกวัน", null], ["นางงามจักรวาลปีนี้", null], ["แดดเดียวทอดกรอบ", null], ["ผ่าครึ่งแล้วทอด", null], ["ลูกตาลเชื่อม", null],
+  ["ทำไมดวงจันทร์ถึงตามเรามา", "moon"], ["เจอกันวันจันทร์นะ", null], ["นาที อากาศหนาวติดลบ 60 องศา", null], ["พัก 5 นาที", "clock"],
 ] as const) {
   assert.equal(doodleProp(text, true), kind, text);
-  if (kind) assert.ok(!["hole", "planet", "sky", "sun", "sunset", "eye", "half", "piggy"].includes(doodleProp(text) ?? ""), `${text}: only on the page of its own`);
+  if (kind && kind !== "clock") assert.ok(!["moon", "hole", "planet", "sky", "sun", "sunset", "eye", "half", "piggy"].includes(doodleProp(text) ?? ""), `${text}: only on the page of its own`);
   withLookText(undefined, () => assert.equal(doodleProp(text, true), doodleProp(text), `${text}: a clip from before looks were numbered`));
 }
 assert.equal(doodleScene(["ถ้าตกลงไปในหลุมดำ", "ร่างกายจะยืดออก"]), "hole", "the next phrases still happen there");
 assert.equal(doodleScene(["แสงแดดมีเจ็ดสี"]), null);
+// The pictures of the case file added for the new look stay out of older clips.
+for (const [text, kind] of [["เบาะแสที่ 1 หน้าต่างเปิดอยู่", "window"], ["มีขนนกสีดำตกบนพื้น", "feather"], ["โทรแจ้ง 1441 ทันที", "call"]] as const) {
+  assert.equal(clueKind(text), kind, text);
+  withLookText(undefined, () => assert.notEqual(clueKind(text), kind, `${text}: a clip from before looks were numbered`));
+}
 
 // A price somebody asks about is no money: only what came in rains coins.
 for (const [text, paid] of [
