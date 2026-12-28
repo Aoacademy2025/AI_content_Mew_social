@@ -11,7 +11,7 @@ import { overlayFaceZones } from "../src/lib/overlay-face-zones";
 import { normalizeMotionTemplateConfig, type MotionSceneProps, type MotionTemplateId } from "../src/lib/motion-broll-catalog";
 import { countDigits, numberParts, readNumberScene, savingDoneLine } from "../src/lib/motion-number-scene";
 import { versusPlace } from "../src/remotion/number-scene-picture";
-import { motionVisibleCopy } from "../src/lib/motion-visible-copy";
+import { motionCardsField, motionVisibleCopy } from "../src/lib/motion-visible-copy";
 import { timeMotionCard } from "../src/lib/motion-insert-copy";
 import { positionOpeningTitle, titleOfPair, titleOver } from "../src/lib/title-placement";
 import { boardStepArt } from "../src/remotion/board-step-art";
@@ -179,6 +179,48 @@ function planRemotionExportStatCards(burn: ReturnType<typeof buildV2BurnConfig>,
   const burnt = (extra: object) => computeBurnRenderPlan({ ...cfg, ...extra }, dims).actions[215].kind;
   assert.equal(burnt({}), "chromium_direct");
   assert.notEqual(burnt({ motionCards: [{ startMs: 0, endMs: 8000, texts: [{ text: "ก็มีเงิน 200 บาท", fromMs: 6000, toMs: 8000 }] }] }), "chromium_direct");
+}
+
+// While a presenter is on screen the number stands above the face like the title, or not at all, in every render path.
+{
+  const captions = [{ text: "วันนี้มี 3 วิธี", startMs: 1000, endMs: 3000 }, { text: "ประหยัดได้ 500 บาท", startMs: 8000, endMs: 10_000 }];
+  const tops = (extra: object, rows = captions) => planStatCardsForCaptions(rows, { enabled: true, totalDurationMs: 20_000, ...extra }).map(statCardTop);
+  const presenterTurns = [{ startMs: 0, endMs: 5000 }];
+  assert.deepEqual(tops({}), [50, 50]);
+  assert.deepEqual(tops({ presenterTurns }), [17, 50]);
+  assert.deepEqual(tops({ presenterTurns: [{ startMs: 0, endMs: 1000 }, { startMs: 9900, endMs: 20_000 }] }), [50, 17], "a turn counts from its first to its last moment");
+  assert.deepEqual(tops({ presenterTurns, look: undefined }), [18, 18], "an older design stays as it is");
+  const highFace = [{ startMs: 0, endMs: 5000, faceBoxes: [{ x: .3, y: .1, width: .3, height: .25 }] }];
+  assert.deepEqual(tops({ shots: highFace }), [55, 50]);
+  assert.deepEqual(tops({ presenterTurns, shots: highFace }), [50], "no room, no card");
+  const cards = planStatCardsForCaptions(captions, { enabled: true, totalDurationMs: 20_000, presenterTurns });
+  assert.equal(overlayCaptionTop(captions[0].text, 78, 2000, cards), null, "the card takes the place of its caption");
+  const longText = "ถ้าทำตามนี้ทุกวันโดยไม่หยุดเลยคุณจะประหยัดเงินได้ถึง 500 บาท";
+  assert.equal(overlayCaptionTop(longText, 78, 2000, planStatCardsForCaptions([{ text: longText, startMs: 1000, endMs: 4000 }], { enabled: true, presenterTurns })), 78,
+    "a caption the card cannot carry whole stays under the face");
+  assert.deepEqual(planEditorStatCards({ captions, enabled: true, totalDurationMs: 20_000, presenterTurns }).activeCards.map(statCardTop), [17, 50]);
+
+  const base = { durationInFrames: 600, bgVideos: [{ start: 0, end: 20 }] };
+  const turns = (presenter: object | null, config: object = base) => motionCardsField(config, { presenter }).presenterTurns;
+  assert.deepEqual(turns({ avatarMode: "bookend", avatarIntroSecs: 4 }), [{ startMs: 0, endMs: 4000 }]);
+  assert.deepEqual(turns({ avatarMode: "bookend-both", avatarIntroSecs: 4, avatarTailSecs: 3 }), [{ startMs: 0, endMs: 4000 }, { startMs: 17_000, endMs: 20_000 }]);
+  assert.deepEqual(turns({ avatarMode: "full" }), [{ startMs: 0, endMs: 20_000 }], "a number that JSON can carry");
+  assert.deepEqual(turns({ avatarMode: "full" }, { bgVideos: base.bgVideos }), [{ startMs: 0, endMs: 20_000 }]);
+  for (const [presenter, config] of [[null, base], [{ avatarMode: "none" }, base], [{ avatarMode: "full" }, { ...base, faceSafePlacement: false }]] as const) {
+    assert.deepEqual(motionCardsField(config, { presenter }), {}, "nothing is added to the export");
+  }
+
+  const cfg = { videoUrl: "test.mp4", durationInFrames: 600, look: 2 as const, subtitleStatCards: true, shotFaceZones: highFace, keywordPopups: [{ text: longText, startMs: 1000, endMs: 4000 }].map(c => ({
+    start: c.startMs * .03, end: c.endMs * .03, text: c.text, size: 72, color: "#fff", isHighlight: false, tag: "body" as const,
+  })) };
+  const dims = { fps: 30, durationInFrames: 600, width: 1080, height: 1920 };
+  const statFrames = (extra: object) => [computeBurnRenderPlan({ ...cfg, ...extra }, dims).actions[60].kind === "chromium_direct", computeOverlayFrameSchedule({ ...cfg, ...extra }, dims).leaderFrames[60] === 60];
+  assert.deepEqual(statFrames({}), [true, true]);
+  assert.deepEqual(statFrames({ presenterTurns }), [false, false], "the fast burn leaves the same card out");
+  const remotion = readFileSync(path.join(process.cwd(), "src/remotion/SubtitleOverlayComposition.tsx"), "utf8");
+  assert.match(remotion, /planStatCardsForCaptions\([\s\S]*?motionCards,\s*presenterTurns,/, "and so does the full export");
+  const editor = readFileSync(path.join(process.cwd(), "src/app/(dashboard)/video-editor/_v2/usePostPhaseEditor.ts"), "utf8");
+  assert.match(editor, /planEditorStatCards\(\{[\s\S]*?motionCards,\s*presenterTurns,/, "and the preview");
 }
 
 // What a script-written number card says, for scripts that are not in the gallery.

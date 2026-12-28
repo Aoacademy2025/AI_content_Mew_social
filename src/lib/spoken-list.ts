@@ -80,6 +80,15 @@ function pointsOf(phrases: readonly string[], from: number, to: number, count: n
     || !isStep(phrases[next]) && AFTERWARDS.test(phrases[next]) ? first : null;
 }
 
+/** "แก้สองข้อนี้" after a list of two: the points just named, not two new ones. */
+function looksBack(phrases: readonly string[], lists: readonly SpokenList[], i: number): boolean {
+  const said = announcedList(phrases[i]);
+  if (!said?.plain || !lists.some((list) => list.to <= i && list.points.size === said.count)) return false;
+  // "แล้วพก 3 อย่างนี้ พกน้ำ พกยา พกไฟฉาย" does name new ones.
+  const next = phrases.slice(i + 1, i + 1 + said.count);
+  return next.length < said.count || !next.every(isStep) && next.some((phrase) => firstWord(phrase) !== firstWord(next[0]));
+}
+
 /**
  * The lists a script announces, with the number of each point as the speaker counts them.
  * In any doubt about which phrases are the points there is no list, so nothing gets a wrong number.
@@ -95,6 +104,7 @@ export function spokenLists(phrases: readonly string[]): SpokenList[] {
   });
   for (const [h, head] of heads.entries()) {
     const at = head.at;
+    if (looksBack(phrases, lists, at)) continue;
     let from = at + 1;
     while (from < count && REST.test(phrases[from])) from++;
     let to = from;
@@ -110,6 +120,33 @@ export function spokenLists(phrases: readonly string[]): SpokenList[] {
   if (!points) return [];
   const found = [...points.keys()];
   return [{ announced: -1, from: found[0], to: found.at(-1)! + 1, points }];
+}
+
+/** Where two phrases were written as one: a reason and what follows, or a short name in Latin letters. */
+const JOINT = /^(?:เพราะ\S+|(?=.{1,16}\s+[ก-๎])\S*(?: \S+)?[A-Za-z])\s+(?=[ก-๎])/u;
+const partsOf = (phrase: string): string[] => {
+  const first = phrase.match(JOINT)?.[0];
+  return first && !SUPPORTS.test(phrase.slice(first.length)) ? [first.trim(), ...partsOf(phrase.slice(first.length))] : [phrase];
+};
+
+/**
+ * The phrases with the points of a list apart that were written as one: "ดู 3 จุด ค่า SPF เนื้อครีม
+ * วันหมดอายุ". Only when there are too few points without it, and exactly as many as announced with it.
+ */
+export function openListPhrases(phrases: readonly string[]): readonly string[] {
+  const lists = spokenLists(phrases);
+  for (const [at, phrase] of phrases.entries()) {
+    const count = announcedList(phrase)?.count;
+    if (!count || lists.some((list) => list.announced === at || list.points.has(at)) || looksBack(phrases, lists, at)) continue;
+    let to = at + 1;
+    while (to < phrases.length && !announcedList(phrases[to]) && !CLOSES_LIST.test(phrases[to]) && !CALL_TO_ACTION.test(phrases[to])) to++;
+    const own = (some: readonly string[]) => some.filter((one) => !SOFT_CLOSE.test(one) && !REST.test(one) && (isStep(one) || !SUPPORTS.test(one))).length;
+    const closed = phrases.slice(at + 1, to), open = closed.flatMap(partsOf);
+    if (own(closed) >= count || own(open) !== count) continue;
+    const all = [...phrases.slice(0, at + 1), ...open, ...phrases.slice(to)];
+    if (spokenLists(all).some((list) => list.announced === at)) return openListPhrases(all);
+  }
+  return phrases;
 }
 
 /** The marks of a numbered checklist made from `text`, when it announces its points. The other rows get none. */

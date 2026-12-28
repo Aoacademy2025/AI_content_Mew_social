@@ -48,6 +48,8 @@ export type PlanStatCardsOptions = {
   /** Motion cards of the base video with the texts they show. A shot that carries its own
    * motion card says it by itself. */
   motionCards?: readonly ShownMotionCard[] | null;
+  /** When a presenter is on screen. */
+  presenterTurns?: readonly { startMs: number; endMs: number }[];
   /** Explicit spacing wins over the normal 3s gap and short comparison timing. */
   minGapMs?: number;
   /** Maximum stat cards across a short video (default 4). */
@@ -348,7 +350,8 @@ export function planStatCardsForCaptions(
     const faces = facesDuringOverlay(zones, startMs, endMs);
     // Reserve 16% either side for the rim, entrance overshoot and a wrapped
     // label. If every band is occupied, leave the original caption in place.
-    const topPercent = STAT_CENTERS.find(center => faces.every(face =>
+    const presenter = current && opts.presenterTurns?.some(turn => turn.startMs < endMs && turn.endMs > startMs);
+    const topPercent = (presenter ? ABOVE_PRESENTER : STAT_CENTERS).find(center => faces.every(face =>
       center + 16 <= face.y * 100 || center - 16 >= (face.y + face.height) * 100));
     if (topPercent === undefined) continue;
     cards.push({
@@ -371,6 +374,8 @@ export const STAT_CARD_DEFAULT_TOP_PERCENT = 50;
 const FIRST_LOOK_TOP_PERCENT = 18;
 export const statCardTop = (card: StatCardItem) =>
   card.topPercent ?? (isCurrentLook(card.look) ? STAT_CARD_DEFAULT_TOP_PERCENT : FIRST_LOOK_TOP_PERCENT);
+/** Above the face of a presenter, where the title stands too. */
+const ABOVE_PRESENTER = [17];
 const STAT_CENTERS = [STAT_CARD_DEFAULT_TOP_PERCENT, 45, 55, 40, 60, 35, 65, 30, 70, 25, 20];
 
 export const STAT_CARD_ZERO_MATCH_HINT =
@@ -391,6 +396,7 @@ export type EditorStatCardsPlanInput = {
   totalDurationMs?: number;
   shots?: readonly OverlayShot[];
   motionCards?: readonly ShownMotionCard[] | null;
+  presenterTurns?: PlanStatCardsOptions["presenterTurns"];
   accentColor?: string;
   look?: Look;
 };
@@ -452,6 +458,7 @@ export function planEditorStatCards({
   totalDurationMs,
   shots,
   motionCards,
+  presenterTurns,
   accentColor = "#FFE500",
   look,
 }: EditorStatCardsPlanInput): EditorStatCardsPlan {
@@ -463,6 +470,7 @@ export function planEditorStatCards({
     totalDurationMs,
     shots,
     motionCards,
+    presenterTurns,
     accentColor: resolvedAccent,
   });
   const activeCards = enabled && subtitlesVisible ? detectedCards : [];

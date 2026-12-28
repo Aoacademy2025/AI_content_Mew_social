@@ -1,4 +1,4 @@
-import { baseGraphemeCount } from "./card-line-budget";
+import { correctedCard, correctionsOf, plainCard } from "./corrected-cards";
 import { previewWindowOwner } from "./external-media";
 import {
   normalizeMotionBrandCi,
@@ -10,7 +10,7 @@ import {
   type MotionTemplateId,
   type MotionThemeId,
 } from "./motion-broll-catalog";
-import { spokenKey, timeMotionCard, type SpokenToken } from "./motion-insert-copy";
+import type { SpokenToken } from "./motion-insert-copy";
 import { presenterSpans } from "./motion-visible-copy";
 import { firstClearWindow } from "./style-community-window-overrides";
 import { MIN_CARDS_MS } from "./study-cards";
@@ -48,65 +48,6 @@ export function firstCardWindow(preview: Preview, spans: readonly Span[], totalM
   return (firstClearWindow(free, seconds) ?? free[0])?.index;
 }
 
-/** Captions whose words were changed after the clip was made, with what was said there. */
-function retyped(was: { captions: readonly Caption[]; words?: readonly SpokenToken[] | null }, now: readonly Caption[]) {
-  const heard = (caption: Caption) => {
-    const same = was.captions.find((row) => row.startMs === caption.startMs && row.endMs === caption.endMs);
-    if (same) return same.text;
-    return (was.words ?? []).filter((word) => {
-      const middle = (word.startMs + word.endMs) / 2;
-      return middle >= caption.startMs && middle < caption.endMs;
-    }).map((word) => word.word ?? word.text ?? "").join(" ");
-  };
-  const all = spokenKey(was.captions.map((caption) => caption.text).join(" "));
-  // Another grouping of the same words is no change.
-  if (all === spokenKey(now.map((caption) => caption.text).join(" "))) return [];
-  return now.flatMap((caption) => {
-    const before = heard(caption);
-    return spokenKey(before) === spokenKey(caption.text) ? [] : [{ ...caption, before }];
-  });
-}
-
-/** Matches the same letters however they are spaced. */
-const loosely = (text: string) =>
-  [...text.replace(/\s+/gu, "")].map((letter) => letter.replace(/[\\^$.*+?()[\]{}|/]/u, "\\$&")).join("\\s*");
-
-/** `rows` with `before` rewritten as `text`, or null when it cannot be told which row changed. */
-function reword(rows: readonly string[], before: string, text: string): string[] | null {
-  const joined = rows.join("\n"), found = before.trim() ? joined.match(new RegExp(loosely(before), "u")) : null;
-  if (!found) return null;
-  const lines = found[0].split("\n"), head: string[] = [], tail: string[] = [];
-  let left = text.trim();
-  // A caption can end one row and start the next. The part that is the same shows where.
-  while (lines.length > 1) {
-    const start = left.match(new RegExp(`^${loosely(lines[0])}`, "u"));
-    const end = left.match(new RegExp(`${loosely(lines[lines.length - 1])}$`, "u"));
-    if (start) { head.push(lines.shift()!); left = left.slice(start[0].length).trim(); }
-    else if (end) { tail.unshift(lines.pop()!); left = left.slice(0, end.index).trim(); }
-    else return null;
-  }
-  return (joined.slice(0, found.index) + [...head, left, ...tail].join("\n") + joined.slice(found.index! + found[0].length)).split("\n");
-}
-
-/** A study card with the customer's new words in the place of the old ones. */
-function rewordCard(card: MotionTemplateConfig, edits: readonly { before: string; text: string }[]): MotionTemplateConfig | null {
-  const props = card.props ?? {};
-  let rows = [props.title ?? "", ...props.items ?? []];
-  let subtitle = [props.subtitle ?? ""];
-  for (const { before, text } of edits) {
-    // Words the card leaves to the caption need no new card.
-    rows = reword(rows, before, text) ?? rows;
-    subtitle = reword(subtitle, before, text) ?? subtitle;
-  }
-  if (rows.slice(1).some((row) => !row) || rows.some((row) => baseGraphemeCount(row) > 80 || row.length > 80)) return null;
-  const copy = {
-    ...(props.title ? { title: rows[0] } : {}),
-    ...(props.items ? { items: rows.slice(1) } : {}),
-    ...(props.subtitle ? { subtitle: subtitle[0].slice(0, 140) } : {}),
-  };
-  return { ...card, ...copy, props: { ...props, ...copy } };
-}
-
 /** A font is stored by its name in one place and as a CSS stack in another. */
 export const fontName = (font?: string | null) => (font ?? "").split(",")[0].replace(/["']/gu, "").trim().toLowerCase();
 
@@ -119,10 +60,9 @@ const colours = (brand: MotionBrandCi) =>
  * when the window has to be planned.
  */
 export function ownStyleCards(input: {
-  preview: { config: unknown; captions: readonly Caption[]; words?: readonly SpokenToken[] | null };
+  preview: { config: unknown; captions: readonly Caption[]; words?: readonly SpokenToken[] | null; fullText?: string | null };
   spans: readonly Span[];
   captions: readonly Caption[];
-  words?: readonly SpokenToken[] | null;
   themeId: MotionThemeId;
   brandCi: Partial<MotionBrandCi>;
   layouts?: readonly MotionTemplateId[];
@@ -142,7 +82,7 @@ export function ownStyleCards(input: {
   const plain = resolveMotionBrandCiFromPalette({
     themeId, palette: input.palette, fontFamily: look.fontFamily, accentColor: input.accentColor,
   });
-  const edits = retyped(preview, input.captions);
+  const corrections = correctionsOf(preview, input.captions);
   const frozen = config.motionLook ? normalizeMotionBrandCi(config.motionLook, themeId) : null;
   const ownClip = input.madeWithTheme && (frozen
     ? colours(frozen) === colours(look) && frozen.study === look.study && frozen.direction === look.direction : !input.palette);
@@ -159,13 +99,12 @@ export function ownStyleCards(input: {
       && (card.themeId !== themeId || !earlier && layouts?.length && !layouts.includes(card.templateId))) return null;
     const drawnPlain = !brandCi.direction && !brandCi.study && (ownClip && !frozen || colours(brandCi) === colours(plain));
     const sameDesign = brandCi.study === look.study && (brandCi.narrative || brandCi.direction === look.direction);
-    const here = edits.filter((edit) => edit.endMs > span.startMs && edit.startMs < span.endMs);
     if (picked) return sameColours || drawnPlain ? "stays" : null;
-    if (!here.length && (drawnPlain || earlier || sameDesign && sameColours)) return "stays";
-    if (!sameDesign || here.length && !look.study) return null;
-    const coloured = { ...card, brandCi: sameColours ? brandCi : look };
-    if (!here.length) return coloured;
-    const next = rewordCard(coloured, here);
-    return next && timeMotionCard(next, span, input.words, input.captions);
+    // A card may also show what was said before it came up, so its own words decide.
+    const touched = corrections.changes.some((change) => change.endMs > span.startMs && change.startMs < span.endMs);
+    const next = look.study && correctedCard(card, span, corrections)
+      || (!touched ? card : look.study ? plainCard(card, span, corrections) : null);
+    if (next === card && (drawnPlain || earlier || sameDesign && sameColours)) return "stays";
+    return next && sameDesign ? { ...next, brandCi: sameColours ? brandCi : look } : null;
   });
 }

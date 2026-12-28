@@ -335,12 +335,25 @@ export function clipEnding({ bgVideos, brollTransition, look }: {
     : { cut: bgVideos.length > 0 && brollCutAfter(bgVideos.slice(-1), brollTransition)[0], fadeFrames: 12 };
 }
 
-/** `motionCards` for the captions that are drawn over this base video. Cards from before looks
- * were numbered are drawn otherwise, so no caption makes room for what they are thought to show. */
-export function motionCardsField(...args: Parameters<typeof overlayMotionCards>): { motionCards?: OverlayMotionCard[] } {
+function baseLengthMs(base: unknown, fps = 30): number {
+  const { bgVideos, durationInFrames } = (base ?? {}) as { bgVideos?: unknown; durationInFrames?: number };
+  return Number(durationInFrames) > 0 ? Number(durationInFrames) / fps * 1000
+    : Math.max(0, ...(Array.isArray(bgVideos) ? bgVideos as Shot[] : []).map(shot => (shot?.end ?? 0) * 1000));
+}
+
+/** `motionCards` for the captions that are drawn over this base video, and when a presenter stands in front of it.
+ * Cards from before looks were numbered are drawn otherwise, so no caption makes room for what
+ * they are thought to show. */
+export function motionCardsField(
+  ...args: Parameters<typeof overlayMotionCards>
+): { motionCards?: OverlayMotionCard[]; presenterTurns?: { startMs: number; endMs: number }[] } {
   if (!isCurrentLook((args[0] as { look?: unknown } | null | undefined)?.look)) return {};
   const motionCards = overlayMotionCards(...args);
-  return motionCards.length ? { motionCards } : {};
+  const totalMs = baseLengthMs(args[0], args[1]?.fps);
+  const faceSafe = (args[0] as { faceSafePlacement?: boolean } | null | undefined)?.faceSafePlacement !== false;
+  const presenterTurns = presenterSpans(faceSafe ? args[1]?.presenter ?? null : null, totalMs)
+    .map(({ startMs, endMs }) => ({ startMs, endMs: Math.min(endMs, totalMs) }));
+  return { ...(motionCards.length ? { motionCards } : {}), ...(presenterTurns.length ? { presenterTurns } : {}) };
 }
 
 function shotCard(shot: Shot): MotionTemplateConfig | null {
@@ -359,13 +372,11 @@ export function overlayMotionCards(
     fps?: number;
   } = {},
 ): OverlayMotionCard[] {
-  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown; durationInFrames?: number };
+  const config = (base ?? {}) as { bgVideos?: unknown; captionTrack?: unknown };
   const shots = Array.isArray(config.bgVideos) ? config.bgVideos as Shot[] : [];
   if (!shots.some(hasCard)) return [];
   const track = captions ?? captionTrackPopups(config.captionTrack, fps);
-  const totalMs = Number(config.durationInFrames) > 0 ? Number(config.durationInFrames) / fps * 1000
-    : Math.max(...shots.map(shot => (shot?.end ?? 0) * 1000));
-  const hidden = presenterSpans(presenter ?? null, totalMs);
+  const hidden = presenterSpans(presenter ?? null, baseLengthMs(base, fps));
   return shots.flatMap((shot, i) => {
     if (!shot || shot.brollEnabled === false) return [];
     const startMs = (shot.start ?? 0) * 1000, endMs = (shot.end ?? 0) * 1000;

@@ -221,6 +221,8 @@ export interface SubtitleOverlayConfig {
   /** Motion cards baked into the base video, with the texts they show (`overlayMotionCards`).
    *  A caption is not drawn while its words can be read on one of them. Absent = always drawn. */
   motionCards?: OverlayMotionCard[];
+  /** When a presenter is on screen, whose face no number card may cover. */
+  presenterTurns?: { startMs: number; endMs: number }[];
   /** Dual Social Export: also mux a companion `_tiktok-nobgm.mp4` (`-c:v copy`, voice + clip audio + SFX at -14 LUFS, no BGM). */
   dualTikTokExport?: boolean;
   bgmFile?: string;
