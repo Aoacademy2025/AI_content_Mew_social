@@ -4,6 +4,7 @@ import { spokenClock } from "../lib/thai-clock";
 import { isFirstLookText } from "../lib/look";
 import { ownMark } from "../lib/waiting-rows";
 import { breakLines as breakSpoken } from "./motion-lines";
+import { AMOUNT_SOFT, amountSaid } from "./amount-said";
 import { motionClock } from "./motion-reveal";
 import { clueKind, paintClue, paintPressClock, paintPressPicture, pressPicture, pressPlace } from "./study-paper-art";
 
@@ -700,6 +701,18 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
 
   type Line = { text: string; size: number; value: boolean }[];
   /** The figure or time of day a phrase turns on. */
+  /** When the figure of a line is said. Its marks come with the voice, and until then it stands there softly. */
+  function amountComes(text: string, from: number, next: number) {
+    const figure = firstLook || !clock.spoken ? null : valueOf(text);
+    return figure ? amountSaid(text, figure.index, from, next) : from;
+  }
+  function softly(amount: boolean, said: number, draw: () => void) {
+    if (!amount || firstLook || !clock.spoken || now >= said + .12) return draw();
+    ctx.save();
+    ctx.globalAlpha *= AMOUNT_SOFT + (1 - AMOUNT_SOFT) * clamp((now - said + .1) / .22);
+    draw();
+    ctx.restore();
+  }
   function valueOf(whole: string) {
     // "เบาะแสที่ 1 หน้าต่างเปิดอยู่": the row's place in the list is no figure of it.
     const skip = !firstLook && ownMark(whole) ? /^\D*\d+/u.exec(whole)![0].length : 0;
@@ -777,7 +790,8 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       line(52, 144, 487, 144, ink, 4);
       line(52, 150, 487, 150);
     }
-    const blocks = heads.map(item => ({ ...item, lines: typeset(item.text, 424, heads.length > 1 || leads ? 82 : 92, 250) }));
+    const nextAt = (item: { at: number }) => list[list.indexOf(item as typeof list[number]) + 1]?.at ?? clock.total;
+    const blocks = heads.map(item => ({ ...item, said: amountComes(item.text, item.at, nextAt(item)), lines: typeset(item.text, 424, heads.length > 1 || leads ? 82 : 92, 250) }));
     const headH = blocks.reduce((sum, block) => sum + block.lines.reduce((h, l) => h + lineHeight(l), 0), 0);
     const kickerH = leads ? 58 : 0;
     const floor = 838;
@@ -830,14 +844,14 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
           parts.forEach((part, i) => {
             const size = part.size * squeeze;
             const middle = base + (Math.max(...parts.map(q => q.size)) * squeeze - size) * .3;
-            if (part.value) mark(x - 9, middle + 4, spans[i] + 18, size * .96, clamp((now - block.at - .2) / .34));
-            label(part.text, x, middle, spans[i] + 4, size, 800, ink, true);
+            if (part.value) mark(x - 9, middle + 4, spans[i] + 18, size * .96, clamp((now - Math.max(block.at + .2, block.said)) / .34));
+            softly(part.value, block.said, () => label(part.text, x, middle, spans[i] + 4, size, 800, ink, true));
             x += spans[i] + gap;
           });
           ctx.restore();
           x = 270 - (spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1)) / 2;
           parts.forEach((part, i) => {
-            const circle = part.value ? clamp((now - block.at - .42) / .42) : 0;
+            const circle = part.value ? clamp((now - Math.max(block.at + .42, block.said + .22)) / .42) : 0;
             if (circle) {
               const size = part.size * squeeze;
               // The loop leans away from a neighbouring word, never through it.
@@ -902,10 +916,14 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
         const dy = (j - (parts.length - 1) / 2) * step;
         setFont(size, 700);
         const start = value ? s.indexOf(value) : -1;
-        const sweep = clamp((now - item.at - .2) / .36);
+        const said = amountComes(item.text, item.at, nextAt(item)), sweep = clamp((now - Math.max(item.at + .2, said)) / .36);
         if (start >= 0) mark(114 + width(s.slice(0, start)) - 4, dy + 2, width(value) + 9, size, sweep);
         else if (!value && j === parts.length - 1) pencil(114, dy + size * .56, width(s), sweep);
-        label(s, 114, dy, 374, size, 700, ink, true);
+        if (start < 0 || firstLook || now >= said + .12 || width(s) > 374) return label(s, 114, dy, 374, size, 700, ink, true);
+        label(s.slice(0, start), 114, dy, 374, size, 700, ink, true);
+        const from = width(s.slice(0, start)), to = width(s.slice(0, start + value.length));
+        softly(true, said, () => label(value, 114 + from, dy, 374, size, 700, ink, true));
+        label(s.slice(start + value.length), 114 + to, dy, 374, size, 700, ink, true);
       });
       ctx.restore();
     });
@@ -961,6 +979,13 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const x = count === 1 ? 270 : 270 + dir * (246 - 109 * zoom - 6);
       return { ...clue, dir, x, y: start + (i + .5) * unit - (count === 1 ? unit * .13 : 0) - 82 * zoom + 3 };
     });
+    // A print shows what its clue names, or the number the script gives it. A clue with neither is a
+    // sheet of words: a blank marker would show nothing. The first one may show what the title names.
+    const subject = firstLook ? null : clueKind(heading);
+    const prints = only.map((clue, i) => {
+      const kind = clueKind(clue.text), place = firstLook ? i : Number(markOf(i, clue.text) || 0) - 1;
+      return firstLook || kind || place >= 0 ? { kind, place } : !i && subject ? { kind: subject, place } : null;
+    });
     // Until the first clue is said its print lies large under the glass, the rest of the
     // roll behind it. Then every print goes to its place, and develops when it is named.
     const wait = pins[0]?.at ?? 0;
@@ -980,7 +1005,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       ctx.translate(91, 66);
       ctx.scale(push, push);
       ctx.translate(-91, -66);
-      if (developed > 0) paintClue(ctx, clueKind(clue.text), firstLook ? i : Number(markOf(i, clue.text) || 0) - 1, primaryColor, font, scale);
+      if (developed > 0) paintClue(ctx, prints[i] ? prints[i].kind : "papers", prints[i]?.place ?? -1, primaryColor, font, scale);
       ctx.restore();
       if (developed < 1) {
         ctx.globalAlpha *= 1 - developed;
@@ -1003,9 +1028,19 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const noteW = count === 1 ? 400 : 490 - 220 * zoom - 6;
       const noteH = count === 1 ? unit * .24 : Math.min(168, unit * .64);
       const note = reveal(said + .04, .3);
-      if (note) {
+      const sheet = !prints[i] && count > 1;
+      const sheetW = 424, sheetH = Math.min(150, unit * .72), sheetY = start + (i + .5) * unit;
+      if (sheet) {
+        // The empty sheet hangs in its place and is written on when its clue is said.
+        const there = (opens ? dealt : 1) * (.55 + .45 * note);
+        if (there) {
+          at(270, sheetY, -dir * .012, 1, there);
+          clueNote(text, sheetW, sheetH, said, pins[i + 1]?.at ?? clock.total, note);
+          ctx.restore();
+        }
+      } else if (note) {
         at(count === 1 ? 270 : (dir < 0 ? 506 - noteW / 2 - 8 : 36 + noteW / 2 + 8) - dir * 16 * (1 - note), count === 1 ? floor - noteH * .6 : y + 84 * zoom, -dir * .026, 1, note);
-        clueNote(text, noteW, noteH, said);
+        clueNote(text, noteW, noteH, said, pins[i + 1]?.at ?? clock.total);
         ctx.restore();
       }
       const big = count === 1 ? zoom : i ? 1.8 : 2.06;
@@ -1016,7 +1051,20 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       const tilt = dir * .052 + (count === 1 ? 0 : (i ? (i % 2 ? .13 : -.17) : .02) * (1 - dealt));
       const ready = i || !opens ? .3 * clamp((now - said + 1.1) / .8) + .7 * clamp((now - said + .3) / .36) : 1;
       const beat = Math.sin(Math.PI * clamp((now - said + .12) / .36));
-      at(px, py, tilt, size * (1 + .09 * beat));
+      const place = (u: number, v: number): [number, number] => [
+        px + size * (u * Math.cos(tilt) - v * Math.sin(tilt)), py + size * (u * Math.sin(tilt) + v * Math.cos(tilt)),
+      ];
+      const onPrint = { pin: place(-dir * 87, -85), rim: (v: number) => place(-dir * 97, v) };
+      const pinned = i ? reveal(said - .02, .24) : reveal(-.3, .3);
+      if (sheet) {
+        const side = 270 - dir * (sheetW / 2 + 9), corner: [number, number] = [270 - dir * (sheetW / 2 - 16), sheetY - sheetH / 2 + 9];
+        const rim = (v: number): [number, number] => [side, sheetY + v / 66 * sheetH / 2];
+        // Before the first clue its sheet has a print in front of it: the case itself, under the glass.
+        const lies = !i && opens ? dealt : 1, [x0, y0] = between(() => onPrint.pin, () => corner, lies)(0);
+        held[i] = { x: x0, y: y0, rim: v => between(() => onPrint.rim(v), () => rim(v), lies)(0), pinned };
+        if (i || !opens || dealt >= 1) continue;
+      }
+      at(px, py, tilt, size * (1 + .09 * beat), sheet ? 1 - dealt : 1);
       ctx.translate(0, -84);
       shadow(9, 6);
       face(i, ready);
@@ -1058,11 +1106,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
       }
       tape(dir * 66, 3, dir * .35, 72);
       ctx.restore();
-      const place = (u: number, v: number): [number, number] => [
-        px + size * (u * Math.cos(tilt) - v * Math.sin(tilt)), py + size * (u * Math.sin(tilt) + v * Math.cos(tilt)),
-      ];
-      const [x0, y0] = place(-dir * 87, -85);
-      held[i] = { x: x0, y: y0, rim: v => place(-dir * 97, v), pinned: i ? reveal(said - .02, .24) : reveal(-.3, .3) };
+      if (!sheet) held[i] = { x: onPrint.pin[0], y: onPrint.pin[1], rim: onPrint.rim, pinned };
     }
     // The string comes in from the edge of the desk, holds the first print and reaches
     // the next one when the narrator does. Its free end hangs beside the last picture.
@@ -1089,7 +1133,7 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     held.forEach(({ x, y, pinned }) => pin(x, y, pinned));
     // The last clue gets the last word: the pencil rings it.
     const last = pins[pins.length - 1];
-    if (last && clock.spoken && count > 1 && clock.total - last.at > 1.35) {
+    if (last && prints[count - 1] && clock.spoken && count > 1 && clock.total - last.at > 1.35) {
       const hit = Math.min(last.at + .5, clock.total - 1.2);
       const cx = last.x, cy = last.y + 66 * zoom;
       const drawn = clamp((now - hit) / .38);
@@ -1104,8 +1148,19 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     }
     ctx.restore();
   }
-  function clueNote(text: string, w: number, h: number, start: number) {
+  function clueNote(text: string, w: number, h: number, start: number, next: number, written = 1) {
     tear(-w / 2, -h / 2, w, h, "#fffdf2", 6, .53);
+    if (!written) return;
+    ctx.globalAlpha *= written;
+    // "เบาะแสที่ 2" stands over its clue; the mark belongs to the clue.
+    const place = !firstLook && ownMark(text) ? /^\D*\d+[.)]?(?=\s)/u.exec(text)?.[0] ?? "" : "", clue = text.slice(place.length).trim();
+    if (place && clue && !/^\d/u.test(place)) {
+      const size = Math.min(30, h * .24);
+      label(place, 0, -h / 2 + size * .95, w - 40, size, 700, "#5b5142");
+      ctx.translate(0, size * .62);
+      h -= size * 1.24;
+      text = clue;
+    }
     let lines = typeset(text, w - 34, Math.min(54, h * .42), h - 18);
     if (lines.length > 2 && Math.min(...lines.flat().map(part => part.size)) < 30) {
       const set = breakLines(text, w - 30, 40, h - 14);
@@ -1115,16 +1170,20 @@ export function paintStudyPaper(ctx: Surface, config: MotionTemplateConfig, p: n
     const total = lines.reduce((sum, l) => sum + lineHeight(l), 0);
     const k = Math.min(1, (h - 16) / total);
     let y = -total * k / 2;
+    // Without a figure the last line is marked. A word or two left over at the end is not the point.
+    const long = lines.map(l => l.reduce((sum, part) => { setFont(part.size, 800); return sum + width(part.text); }, 0));
+    const point = !firstLook && long[long.length - 1] < Math.max(...long) * .6 ? long.indexOf(Math.max(...long)) : lines.length - 1;
+    const comes = amountComes(text, start, next), struck = Math.max(start + .22, comes);
     lines.forEach((parts, i) => {
       const height = lineHeight(parts) * k;
       const gap = gapOf(parts) * k * .7;
       const spans = parts.map(part => { setFont(part.size * k, 800); return width(part.text); });
       const total = spans.reduce((a, b) => a + b, 0) + gap * (parts.length - 1);
       let x = -total / 2;
-      const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === lines.length - 1;
-      if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - start - .22) / .32));
+      const focus = lines.some(l => l.some(part => part.value)) ? parts.some(part => part.value) : i === point;
+      if (focus) mark(x - 7, y + height / 2 + 4, total + 14, height * .72, clamp((now - struck) / .32));
       parts.forEach((part, j) => {
-        label(part.text, x, y + height / 2, spans[j] + 3, part.size * k, 800, ink, true);
+        softly(part.value, comes, () => label(part.text, x, y + height / 2, spans[j] + 3, part.size * k, 800, ink, true));
         x += spans[j] + gap;
       });
       y += height;

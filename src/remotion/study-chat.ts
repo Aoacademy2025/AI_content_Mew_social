@@ -1,3 +1,4 @@
+import { isFirstLookText } from "../lib/look";
 import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import { motionQuantities } from "../lib/motion-text";
 import { lineCuts } from "../lib/phrase-breaks";
@@ -53,10 +54,15 @@ const NOTICE_KINDS: [NoticeKind, RegExp][] = [
   ["chat", /ข้อความ|แช[ตท]|คอมเมน|ความเห็น|ทัก|ตอบ|ถาม|\b(?:dm|line|chat|inbox)\b/iu],
 ];
 
+/** Money that has come in. A price, and a question about one, bring none. */
+const PAID_IN = /โอน(?=เงิน|แล้ว|เข้า|มา|มัดจำ|ค่า|\s|$|\d)|มัดจำแล้ว|เงิน(?:เดือน|โอน)?(?:เข้า|ออก)|เข้าบัญชี|ยอด(?:โอน|เข้า|ขาย|รับ)|(?:ชำระ|จ่าย)(?:เงิน|มัดจำ)?(?:แล้ว|เข้ามา|มาแล้ว)|ได้รับ(?:เงิน|ยอด|ค่า)|รายได้|กำไร/u;
+export const chatPaidIn = (text: string): boolean => PAID_IN.test(pictureWords(text)) && !DOUBTFUL.test(text) && !/รอ(?:โอน|ชำระ|จ่าย)|ถาม|โอนคืน/u.test(text);
+
 /** The picture of a notice follows what the notice says, never its position. */
 export function chatNoticeKind(text: string): NoticeKind {
   const named = pictureWords(text);
-  return NOTICE_KINDS.find(([kind, words]) => words.test(named) || kind === "money" && spokenMoney(text).length > 0)?.[0] ?? "bell";
+  const asksPrice = !isFirstLookText() && /ถาม|ขอ(?:ราคา|ใบเสนอ)/u.test(named) && !PAID_IN.test(named);
+  return NOTICE_KINDS.find(([kind, words]) => !(asksPrice && kind === "money") && (words.test(named) || kind === "money" && spokenMoney(text).length > 0))?.[0] ?? "bell";
 }
 
 const STAR_WORDS: Record<string, number> = { หนึ่ง: 1, สอง: 2, สาม: 3, สี่: 4, ห้า: 5 };
@@ -783,13 +789,20 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
     ctx.restore();
 
     type Card = (typeof cards)[number];
-    /** What the first notice is about falls in behind its card, and leaves when the next one comes. */
+    /**
+     * What the first notice is about falls in behind its card, and leaves when the next one comes.
+     * Coins fall for the notice that money has come in, wherever it stands.
+     */
     function drops() {
-      if (!(wait > .9) || !TOKENS.has(opener.kind)) return;
-      const away = clamp((now - opener.at - wait + .1) / .42);
+      const firstLook = isFirstLookText();
+      const source = firstLook || TOKENS.has(opener.kind) && opener.kind !== "money" ? opener : cards.find(card => card.kind === "money" && chatPaidIn(card.text));
+      if (!source || !TOKENS.has(source.kind)) return;
+      const next = cards[cards.indexOf(source) + 1]?.at, stays = (next ?? (firstLook ? Infinity : clock.total + 1)) - source.at;
+      if (!(stays > .9)) return;
+      const away = clamp((now - source.at - stays + .1) / .42);
       if (away >= 1) return;
       for (let j = 0; j < 7; j++) {
-        const t = now - opener.at - .1 - j * .07;
+        const t = now - source.at - .1 - j * .07;
         if (t <= 0) continue;
         const slot = [0, 3, 6, 2, 5, 1, 4][j];
         const fall = clamp(t / .52), after = Math.max(0, t - .52);
@@ -797,7 +810,7 @@ export function paintStudyChat(ctx: Context, config: MotionTemplateConfig, p: nu
         at(270 + (slot - 3) * 78 / k, (-70 + (996 + (j * 5 % 4) * 3) * fall * fall - hop + (150 + j * 12) * away * away) / k,
           1.42 / k, (j * 5 % 7 - 3) * .05 + 3 * (1 - fall) * (j % 2 ? 1 : -1));
         shadow(9, 5);
-        token(opener.kind, opener.text, cards.map(card => card.text));
+        token(source.kind, source.text, cards.map(card => card.text));
         shadow();
         ctx.restore();
       }

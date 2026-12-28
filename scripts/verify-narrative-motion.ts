@@ -16,8 +16,10 @@ import { withLookText } from "../src/lib/look";
 import { motionQuantities, motionTextBoundaries } from "../src/lib/motion-text";
 import { breakLines } from "../src/remotion/motion-lines";
 import { paintStudyBento } from "../src/remotion/study-bento";
-import { chatNoticeKind, chatSides, chatStars } from "../src/remotion/study-chat";
-import { doodleMood, doodleProp, heldProp } from "../src/remotion/study-doodle";
+import { amountSaid } from "../src/remotion/amount-said";
+import { rememberedPlan } from "../src/remotion/remembered-plan";
+import { chatNoticeKind, chatPaidIn, chatSides, chatStars } from "../src/remotion/study-chat";
+import { doodleMood, doodleProp, doodleScene, heldProp } from "../src/remotion/study-doodle";
 import { clueKind, pressPicture } from "../src/remotion/study-paper-art";
 import { shopScreen } from "../src/remotion/study-shop-screens";
 import { createCanvas } from "@napi-rs/canvas";
@@ -190,6 +192,49 @@ for (const [kind, texts] of Object.entries(pictures))
   for (const text of texts) assert.equal(doodleProp(text) ?? "none", kind, text);
 assert.equal(doodleProp("แล้วนัดรถ Flash มารับ"), "van", "a parcel is not picked up by a private car");
 assert.equal(doodleProp("รอรถมารับของหน้าบ้าน"), "van");
+// The drawn hero points at the sky, a star or an eye when the words name one, and at nothing wrong otherwise.
+for (const [text, kind] of [
+  ["ถ้าตกลงไปในหลุมดำ", "hole"], ["ดาวเสาร์มีวงแหวนกี่ชั้น", "planet"], ["ทำไมฟ้าถึงเป็นสีฟ้า", "sky"], ["แสงแดดมีเจ็ดสี", "sun"],
+  ["ท้องฟ้าสีส้มตอนเย็น", "sunset"], ["ตาเรามองเห็นสีได้ล้านสี", "eye"], ["เริ่มช้าสิบปีจะเหลือแค่ครึ่งเดียว", "half"], ["เริ่มออมตั้งแต่อายุ 25", "piggy"],
+  ["ครีมกันแดดต้องทาทุกวัน", null], ["นางงามจักรวาลปีนี้", null], ["แดดเดียวทอดกรอบ", null], ["ผ่าครึ่งแล้วทอด", null], ["ลูกตาลเชื่อม", null],
+] as const) {
+  assert.equal(doodleProp(text, true), kind, text);
+  if (kind) assert.ok(!["hole", "planet", "sky", "sun", "sunset", "eye", "half", "piggy"].includes(doodleProp(text) ?? ""), `${text}: only on the page of its own`);
+  withLookText(undefined, () => assert.equal(doodleProp(text, true), doodleProp(text), `${text}: a clip from before looks were numbered`));
+}
+assert.equal(doodleScene(["ถ้าตกลงไปในหลุมดำ", "ร่างกายจะยืดออก"]), "hole", "the next phrases still happen there");
+assert.equal(doodleScene(["แสงแดดมีเจ็ดสี"]), null);
+
+// A price somebody asks about is no money: only what came in rains coins.
+for (const [text, paid] of [
+  ["คุณแพรโอนมัดจำแล้ว 500 บาท", true], ["ยอดโอนเข้า 2,490 บาท", true], ["เงินเข้า 1,200 บาท", true], ["ลูกค้าจ่ายแล้ว 350 บาท", true],
+  ["คุณต้นถามราคาทำสี 1,800 บาท", false], ["ค่าส่ง 40 บาท", false], ["ยังไม่โอนมัดจำ 500 บาท", false], ["รอโอน 990 บาท", false], ["โอนคืนลูกค้า 300 บาท", false],
+] as const) assert.equal(chatPaidIn(text), paid, text);
+assert.equal(chatNoticeKind("คุณต้นถามราคาทำสี 1,800 บาท"), "chat");
+withLookText(undefined, () => assert.equal(chatNoticeKind("คุณต้นถามราคาทำสี 1,800 บาท"), "money"));
+
+// The place named last of three phrases is no picture for the two before it.
+assert.equal(clipArtSubject("archive", "ถ่ายรูปพระในรากไม้ อย่ายืนค้ำหัวพระนะคะ พักกินข้าวริมแม่น้ำ"), null);
+assert.equal(clipArtSubject("archive", "ชาวบ้านล่องเรือออกไป แม่น้ำสายนั้นเงียบมาก ไม่มีใครกลับมา"), "river");
+assert.equal(clipArtSubject("archive", "ร้อยปีก่อน ริมแม่น้ำสายหนึ่ง"), "river");
+
+// An amount waits for the voice; one at the start of its phrase does not.
+assert.equal(amountSaid("8 บาทต่อซอง", 0, 2, 6), 2);
+{
+  const text = "บะหมี่กึ่งสำเร็จรูปขอขึ้นราคาเป็นซองละ 8 บาท", said = amountSaid(text, text.indexOf("8"), 0, 3.2);
+  assert.ok(said > 1.8 && said < 3.2, String(said));
+  assert.ok(amountSaid(text, text.indexOf("8"), 0, 30) < 5, "a pause after the phrase is no part of it");
+}
+
+// A plan is made once for the same inputs, and again for another caption list.
+{
+  let made = 0;
+  const captions = [{ text: "ก" }], plan = (list: unknown) => rememberedPlan("verify", [list, 30], () => ({ made: ++made }));
+  assert.equal(plan(captions), plan(captions));
+  assert.notEqual(plan(captions), plan([...captions]));
+  assert.equal(made, 2);
+}
+
 // Money in the arms says it was earned.
 for (const [text, kind] of [["ล้างรถ 150 บาท", "car"], ["จ่ายเดือนละ 900 บาท", null], ["ขายได้วันละ 900 บาท", "cash"], ["เก็บเงินได้เดือนละสามพันบาท", "cash"]] as const)
   assert.equal(heldProp(text), kind, text);

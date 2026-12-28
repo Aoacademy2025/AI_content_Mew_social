@@ -5,7 +5,7 @@ import type { CardBefore } from "../lib/motion-session";
 import { sceneHas, sceneSubject } from "./clip-art-subject";
 import { OBJECTS } from "./object-art";
 import { pictureWords } from "./picture-words";
-import { doodleProp, paintDoodleProp } from "./study-doodle";
+import { doodleProp, doodleScene, paintDoodleProp } from "./study-doodle";
 import { isFirstLookText } from "../lib/look";
 import { mixesPaint } from "../lib/paint-mix";
 import { mixFrameColor as blend } from "../lib/motion-frames";
@@ -475,7 +475,7 @@ export function paintClipMotionArt(
   }
   const scene = sceneSubject(direction, text);
   const named = firstLook ? text : pictureWords(text);
-  const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full) : null;
+  const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full, true) ?? doodleScene(artContext.slice(0, Math.max(0, artContext.indexOf(full)))) : null;
   // The words name nothing this style can show, so the card is a page with the words on it.
   const wordsAlone = !firstLook && !scene && (night || direction === "archive");
   if (scene === "book") {

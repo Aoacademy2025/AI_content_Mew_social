@@ -1,4 +1,5 @@
 import { positionOpeningTitle } from "../lib/title-placement";
+import { rememberedPlan } from "./remembered-plan";
 import {clipGrade as GRADE_FILTER} from "./MotionBackdrop";
 import React, { useCallback, useRef } from "react";
 import { backgroundGradientCss } from "../lib/render-background";
@@ -851,7 +852,7 @@ export function ShortVideoComposition({
   }
   const { fps, durationInFrames } = useVideoConfig();
   const totalDurationMs = (durationInFrames / fps) * 1000;
-  const resolvedStoryOverlays = normalizeStoryOverlays(storyOverlays, totalDurationMs);
+  const resolvedStoryOverlays = rememberedPlan("stories", [storyOverlays, durationInFrames, fps], () => normalizeStoryOverlays(storyOverlays, totalDurationMs));
   const resolveFaceBoxesAtMs = (ms: number): readonly FaceBox[] | undefined => {
     const sec = ms / 1000;
     const hit = bgVideos.find((v) => v.brollEnabled !== false && sec >= v.start && sec < v.end);
@@ -865,9 +866,9 @@ export function ShortVideoComposition({
   const textEffect: SubtitleTextEffect = subtitleTextEffect ?? "pop";
   const accentColor = subtitleAccentColor ?? "#FFE500";
   const headlineHook = requestedTitle && faceSafePlacement
-    ? positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos,
+    ? rememberedPlan("title", [requestedTitle, bgVideos, keywordPopups, fps], () => positionOpeningTitle(requestedTitle, bgVideos, keywordPopups.length ? keywordPopups[0]?.topPercent : null, bgVideos,
       keywordPopups.map(p => ({ text: p.text, startMs: p.start / fps * 1000, endMs: p.end / fps * 1000 })),
-      keywordPopups.flatMap(p => p.words ?? []).map(w => ({ startMs: w.startFrame / fps * 1000, endMs: w.endFrame / fps * 1000 })))
+      keywordPopups.flatMap(p => p.words ?? []).map(w => ({ startMs: w.startFrame / fps * 1000, endMs: w.endFrame / fps * 1000 }))))
     : requestedTitle;
   const hookEndFrame = headlineHookEndFrame(headlineHook, fps, durationInFrames);
 
@@ -889,41 +890,47 @@ export function ShortVideoComposition({
   const storySfxCues = planStoryOverlaySfxCues(resolvedStoryOverlays, durationInFrames / fps);
   const activeSfxCues = [...baseSfxCues, ...storySfxCues];
   const hookEndMs = headlineHook?.enabled && hookEndFrame > 0 ? (hookEndFrame / fps) * 1000 : 0;
-  const placedSubtitles = coordinateSubtitlePopups({
-    popups: keywordPopups,
-    fps,
-    faceSafePlacement: faceSafePlacement !== false,
-    resolveFaceBoxesAtMs,
-    headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
-    hookEndFrame,
-    storyOverlays: resolvedStoryOverlays,
+  const { placedSubtitles, spokenCaptions, coordinatedSubtitles, plannedStatCards } = rememberedPlan("captions", [
+    keywordPopups, fps, faceSafePlacement, bgVideos, headlineHook, hookEndFrame, resolvedStoryOverlays, captionTrack,
+    durationInFrames, brollTransition, look, subtitleStatCards, accentColor,
+  ], () => {
+    const placedSubtitles = coordinateSubtitlePopups({
+      popups: keywordPopups,
+      fps,
+      faceSafePlacement: faceSafePlacement !== false,
+      resolveFaceBoxesAtMs,
+      headlineHook: headlineHook as { enabled?: boolean; topPercent?: number } | undefined,
+      hookEndFrame,
+      storyOverlays: resolvedStoryOverlays,
+    });
+    // A base video is rendered without captions. `captionTrack` tells its cards what the
+    // captions will say, so a card and the captions over it never repeat each other.
+    const spokenCaptions = placedSubtitles.length || !isCurrentLook(look) ? placedSubtitles : captionTrackPopups(captionTrack, fps);
+    const motionCards = placedSubtitles.length
+      ? overlayMotionCards({ bgVideos, durationInFrames, brollTransition, look }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
+    const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
+    const plannedStatCards = subtitleStatCards
+      ? planStatCardsForCaptions(
+          keywordPopups.map((p) => ({
+            text: p.text,
+            startMs: (p.start / fps) * 1000,
+            endMs: (p.end / fps) * 1000,
+            tag: p.tag,
+          })),
+          {
+            enabled: true,
+            look,
+            headlineHookEndMs: (hookEndFrame / fps) * 1000,
+            totalDurationMs,
+            shots: faceSafePlacement ? bgVideos : undefined,
+            motionCards: motionCards.length ? motionCards : null,
+            titleTopPercent: headlineHook?.enabled ? headlineHook.topPercent : undefined,
+            accentColor,
+          },
+        )
+      : [];
+    return { placedSubtitles, spokenCaptions, coordinatedSubtitles, plannedStatCards };
   });
-  // A base video is rendered without captions. `captionTrack` tells its cards what the
-  // captions will say, so a card and the captions over it never repeat each other.
-  const spokenCaptions = placedSubtitles.length || !isCurrentLook(look) ? placedSubtitles : captionTrackPopups(captionTrack, fps);
-  const motionCards = placedSubtitles.length
-    ? overlayMotionCards({ bgVideos, durationInFrames, brollTransition, look }, { captions: placedSubtitles, fps, titleEndMs: hookEndMs }) : [];
-  const coordinatedSubtitles = settleCaptions(placedSubtitles, { fps, headlineHook, hookEndFrame, motionCards, look });
-  const plannedStatCards = subtitleStatCards
-    ? planStatCardsForCaptions(
-        keywordPopups.map((p) => ({
-          text: p.text,
-          startMs: (p.start / fps) * 1000,
-          endMs: (p.end / fps) * 1000,
-          tag: p.tag,
-        })),
-        {
-          enabled: true,
-          look,
-          headlineHookEndMs: (hookEndFrame / fps) * 1000,
-          totalDurationMs,
-          shots: faceSafePlacement ? bgVideos : undefined,
-          motionCards: motionCards.length ? motionCards : null,
-          titleTopPercent: headlineHook?.enabled ? headlineHook.topPercent : undefined,
-          accentColor,
-        },
-      )
-    : [];
 
   return (
     <AbsoluteFill style={{

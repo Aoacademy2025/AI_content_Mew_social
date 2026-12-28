@@ -14,7 +14,7 @@ const CLUES = {
   cctv: /กล้องวงจรปิด|กล้องหน้าบ้าน|CCTV/iu,
   camera: /(?<!ข้าว|ส่อง)กล้อง(?!จุลทรรศน์|·|ส่อง|ดูดาว|ผ่าตัด)/u,
   photo: /รูปถ่าย|ภาพถ่าย|รูปเก่า|ภาพเก่า|รูปภาพ|รูปหนึ่งใบ/u,
-  phone: /โทรศัพท์|มือถือ|สมาร์[ตท]โฟน/u,
+  phone: /โทรศัพท์|มือถือ|สมาร์[ตท]โฟน|(?<![a-z])SMS(?![a-z])|โทร(?=แจ้ง|หา|เข้า|มา|กลับ)/iu,
   map: /แผนที่/u,
   receipt: /ใบเสร็จ|สลิป|บิล(?!เลียด|ลี่|บอร์ด|ด์)/u,
   ticket: /ตั๋ว/u,
@@ -37,6 +37,8 @@ const CLUES = {
   candle: /เทียน(?!ไข้)/u,
   bottle: /ขวด/u,
   flower: /ดอกไม้|ดอกกุหลาบ/u,
+  feather: /ขนนก/u,
+  window: /หน้าต่าง(?!แอป|โปรแกรม|บราว)/u,
 } as const;
 export type ClueKind = keyof typeof CLUES;
 
@@ -83,7 +85,7 @@ function tools(ctx: Surface) {
 }
 
 /** One evidence photograph in a 182 x 132 gate: a single object under a desk lamp. */
-export function paintClue(ctx: Surface, kind: ClueKind | null, index: number, accent: string, font: string, density: number): void {
+export function paintClue(ctx: Surface, kind: ClueKind | "papers" | null, index: number, accent: string, font: string, density: number): void {
   const { fill, pen, clip, oval, slab, ramp, at } = tools(ctx);
   const steel = () => ramp(-40, -40, 40, 40, "#6b6862", "#2a2826", "#0f0e0e");
   const pale = () => ramp(-40, -40, 30, 50, "#fffdf3", "#e2dccb", "#a9a292");
@@ -433,6 +435,40 @@ export function paintClue(ctx: Surface, kind: ClueKind | null, index: number, ac
     for (let i = 0; i < 8; i++) { at(0, -17, i * tau / 8); oval(0, -17, 9.5, 15, i % 2 ? "#fffdf2" : "#d8d0bc", "#35312a", 1.6); ctx.restore(); }
     oval(0, -17, 10, 10, "#2a2724");
     ctx.restore();
+  } else if (kind === "feather") {
+    at(0, 0, .62);
+    cast(7, 6);
+    fill("M0 -58 C17 -44 23 -12 14 20 L8 14 L9 28 C6 34 3 37 0 40 C-3 37 -6 34 -9 27 L-16 24 L-12 14 C-22 -14 -16 -44 0 -58Z", steel());
+    cast(0, 0);
+    pen("M0 -50 C3 -10 1 24 -4 60", "#efe8d6", 2.6);
+    for (let i = 0; i < 9; i++) pen("M" + (1.5 - i * .15) + " " + (-34 + i * 8) + " l" + (11 - i % 3) + " -9 M" + (1.5 - i * .15) + " " + (-34 + i * 8) + " l" + (i % 3 - 12) + " -8", "#d9d1bd6e", 1.3);
+    ctx.restore();
+  } else if (kind === "window") {
+    cast(8, 5);
+    slab(-46, -54, 92, 100, 2, "#fffaf0");
+    cast(0, 0);
+    slab(-39, -47, 78, 86, 0, ramp(-39, -47, 39, 39, "#1b1a19", "#3d3933"));
+    oval(16, -26, 9, 9, "#fff8e2");
+    // Both wings stand open.
+    for (const s of [-1, 1]) {
+      fill("M" + s * 39 + " -47 L" + s * 72 + " -58 V52 L" + s * 39 + " 39Z", pale());
+      pen("M" + s * 45 + " -42 L" + s * 66 + " -49 V-4 L" + s * 45 + " -3Z M" + s * 45 + " 5 L" + s * 66 + " 5 V43 L" + s * 45 + " 34Z", "#4c473f", 2.4);
+    }
+    slab(-52, 42, 104, 9, 2, "#cfc7b4");
+  } else if (kind === "papers") {
+    // The case itself, before any clue is named: two sheets under a clip.
+    for (const turn of [.13, -.06]) {
+      at(turn > 0 ? 7 : -3, 2, turn);
+      cast(8, 5);
+      slab(-41, -54, 82, 104, 2, turn > 0 ? "#dcd4c0" : "#fffdf4");
+      cast(0, 0);
+      if (turn < 0) {
+        slab(-31, -40, 40, 7, 1, ink);
+        for (let i = 0; i < 7; i++) pen("M-31 " + (-21 + i * 9) + " H" + (30 - i * 17 % 23), "#5a5447", 2.4);
+        pen("M20 -44 V-62 C20 -70 32 -70 32 -62 V-40 C32 -34 25 -34 25 -40 V-58", "#77716a", 2.6);
+      }
+      ctx.restore();
+    }
   } else {
     // Numbered marker: says "a clue is here" without inventing what it looks like.
     cast(9, 7);
