@@ -5,6 +5,12 @@ const COUNTED = ["หนึ่ง", "สอง", "สาม", "สี่", "ห�
 /** A row without the number it was counted with, when `mark` already stands beside it. */
 export function withoutOwnMark(row: string, mark: string): string {
   const word = COUNTED[Number(mark) - 1];
+  if (/^\d+$/u.test(mark) && !isFirstLookText()) {
+    const place = `(?:ที่\\s*)?(?:0?${mark}(?![0-9๐-๙.]\\d?)${word ? `|${word}` : ""})${mark === "1" ? "|แรก" : ""}`;
+    const own = row.replace(/^(?:และ|แล้ว(?:ก็)?(?!แต่|เสร็จ|ไง|ล่ะ))\s*(?=\S)/u, "")
+      .replace(new RegExp(`^(?:ข้อ|ขั้น(?:ตอน)?|สเต็ป|อย่าง|เรื่อง|จุด|วิธี|step)\\s*(?:${place})(?!เอ็ด|สิบ|ร้อย|พัน|ที่|นี้|ของ|และ|กับ|ถึง|[0-9๐-๙])\\s*(?:คือ\\s*)?(?=\\S)`, "iu"), "");
+    if (own !== row) return own;
+  }
   return /^\d+$/u.test(mark) ? row.replace(new RegExp(`^(?:0?${mark}[.)](?![0-9๐-๙])${word ? `|${word}(?=\\s)` : ""})\\s*(?=\\S)`, "u"), "") : row;
 }
 

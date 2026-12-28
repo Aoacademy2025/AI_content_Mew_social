@@ -20,7 +20,7 @@ import {
   styleMotionPlan,
   writePickedInsertsFromScript,
 } from "@/lib/style-motion-card";
-import { phraseClock, planInsertWindows, retimeMotionWindows, timeMotionWindows } from "@/lib/motion-insert-copy";
+import { gluedRow, phraseClock, planInsertWindows, retimeMotionWindows, timeMotionWindows } from "@/lib/motion-insert-copy";
 import { hasRoomForCards, planStudyCards } from "@/lib/study-cards";
 import type { BrollVideo } from "@/remotion/types";
 import fs from "node:fs";
@@ -2812,7 +2812,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
       });
       const upStyleCard = upStylePlan.picked || !currentLook ? null : planPresenterCard({
         card: upStylePlan.card,
-        clock: phraseClock({ script: upFullText, captions: upCaptionWindowsInput, words: upWords, audioEndMs: upDurMs }),
+        clock: inJobLook(() => phraseClock({ script: upFullText, captions: upCaptionWindowsInput, words: upWords, audioEndMs: upDurMs })),
         captions: upCaptionWindowsInput,
         windows: upPlannedWindows,
         headlineEndMs: upHeadlineHookEndMs,
@@ -4008,9 +4008,9 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
         })
       : null;
     const look = directionFor([currentLook && input.title, input.script].filter(Boolean).join(" "), resolvedSubtitleDesign.fontFamily);
-    const scriptClock = phraseClock({
+    const scriptClock = inJobLook(() => phraseClock({
       script: input.script ?? "", captions: timedCaptionInput, words: capRes.words, audioEndMs: durMs,
-    });
+    }));
     const scriptTitle = scriptInitialHook?.enabled ? scriptInitialHook.headline
       : scriptHeadlineHookEndMs > 0 ? scriptHeadline(input.script ?? "").headline : undefined;
     const presenterSeconds = { mode: input.avatarMode, introSecs: input.avatarIntroSecs ?? 5, tailSecs: input.avatarTailSecs ?? 5 };
@@ -4018,11 +4018,11 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const cardsHaveRoom = !currentLook || hasRoomForCards(presenterSeconds, durMs);
     const studyPlan = motionThemeId && automaticTimeline && !stylePlan.picked && !starterWindows && !cutsAreFixed
       && look?.study && !look.narrative
-      ? planStudyCards({
-          study: look.study, clock: scriptClock, captions: timedCaptionInput, audioEndMs: durMs, title: scriptTitle,
+      ? inJobLook(() => planStudyCards({
+          study: look.study!, clock: scriptClock, captions: timedCaptionInput, audioEndMs: durMs, title: scriptTitle,
           presenter: input.avatarMode?.startsWith("bookend") ? presenterSeconds : null,
           numbers: resolvedSubtitleDesign.numberPoints !== false,
-        })
+        }))
       : null;
     const scriptedMotionWindows = motionThemeId && manualBrollCount === 0
       && !narrativeAlignedWindows && Object.keys(input.styleCommunityWindowOverrides ?? {}).length === 0
@@ -4284,7 +4284,8 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
     const rawScriptConfig = input.brollSource === "external"
       ? authorExternalMediaPlan(cfgRes.config)
       : cfgRes.config;
-    // A window that starts or ends inside a phrase shows its picture, and the captions say the words.
+    // A window that starts or ends inside a phrase, or holds one row of several sentences, shows its
+    // picture, and the captions say the words.
     const tornWindows = currentLook ? motionCopyWindows(aligned.windows, input.script).map((window) => window.torn) : [];
     const scriptConfiguredBgVideos = motionThemeId && scriptMotionBrandCi && Array.isArray((rawScriptConfig as { bgVideos?: unknown }).bgVideos)
       ? ((rawScriptConfig as { bgVideos: Array<Record<string, unknown>> }).bgVideos).map((seg, idx, arr) => {
@@ -4309,7 +4310,7 @@ export async function runOrchestrator(jobId: string, userId: string, deps: Orche
             src: buildMotionBrollUri(planned.templateId),
             provider: "motion" as const,
             brollEnabled: true,
-            motionTemplate: tornWindows[idx] ? { ...planned, captionsSpeak: true } : planned,
+            motionTemplate: tornWindows[idx] || currentLook && !studyCopy?.[idx] && planned.props?.items?.some(gluedRow) ? { ...planned, captionsSpeak: true } : planned,
           };
         })
       : undefined;

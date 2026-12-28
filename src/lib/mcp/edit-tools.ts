@@ -1606,7 +1606,7 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
   } else if (args.source === "motion-template") {
     if (await linkedRerenderInFlight(user.id, root, loaded.state.projectId)) return ORIGINAL_DURING_RERENDER;
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const sceneText = motionWindowCopy(spans, loaded.state.draft.captions, base.preview)[posIdx].text;
+    const sceneText = inClipLook(base.preview, () => motionWindowCopy(spans, loaded.state.draft.captions, base.preview))[posIdx].text;
     const baseWindow = bgVideoAt(base.preview.config, index);
     const brandCi = directionForInsert(base.preview.config, null,
       loaded.state.draft.captions.map(c => c.text).join(" "), loaded.state.draft.subtitleConfig) ?? {
@@ -1658,9 +1658,10 @@ export async function replaceBrollWindowTool(user: User, args: z.infer<z.ZodObje
       mascot: args.motionMascot ?? autoPlanned.mascot,
       brandCi: autoPlanned.brandCi,
     })));
-    if (plannedMotion) plannedMotion = timeMotionCard(
-      plannedMotion, targetSpan, loaded.state.draft.words, loaded.state.draft.captions,
-    );
+    const untimed = plannedMotion;
+    if (untimed) plannedMotion = inClipLook(base.preview, () => timeMotionCard(
+      untimed, targetSpan, loaded.state.draft.words, loaded.state.draft.captions,
+    ));
     if (!plannedMotion) return editToolFailure(
       "invalid_input", "ช่วงนี้ไม่มีคำพูดสำหรับทำการ์ด", "ระบุ motionTitle หรือเลือกช่วงที่มีคำพูด",
     );
@@ -2308,7 +2309,7 @@ export async function applyStyleCommunityItemTool(
         const position = spans.findIndex(s => s.index === targetWindowIndex);
         const span = spans[position];
         if (!span) return { ok: false, code: "invalid_input", message: "ไม่พบช่วงที่เลือก กรุณาตรวจสอบช่วงอีกครั้ง" };
-        const captionText = motionWindowCopy(spans, draft.captions, state.base.preview)[position].text;
+        const captionText = inClipLook(state.base.preview, () => motionWindowCopy(spans, draft.captions, state.base.preview))[position].text;
         const look = directionForInsert(state.base.preview.config, null, draft.captions.map(c => c.text).join(" "), draft.subtitleConfig);
         const picked = inClipLook(state.base.preview, () => pickedMotionInsert({
           template: recipe.motionTemplate,
@@ -2318,6 +2319,7 @@ export async function applyStyleCommunityItemTool(
           brandCi: look ?? recipe.motionTemplate.brandCi,
           span,
           speech: [draft.words, draft.captions],
+          fit: true,
         }));
         if (!picked) return {
           ok: false, code: "invalid_input",
@@ -2325,7 +2327,7 @@ export async function applyStyleCommunityItemTool(
         };
         const edit: PendingEditWindowEdit = {
           index: targetWindowIndex,
-          src: buildMotionBrollUri(recipe.motionTemplate.templateId),
+          src: buildMotionBrollUri(picked.templateId),
           replacementKind: "motion",
           motionTemplate: picked,
           ...style,

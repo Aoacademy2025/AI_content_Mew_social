@@ -460,8 +460,8 @@ export function BrollWindowInspector({
   const inClipLook = <T,>(plan: () => T): T => withLookText(clipLook, plan);
 
   const windowCopy = useMemo(() => index != null && Array.isArray(ed.captions)
-    ? motionWindowCopy(spans, ed.captions, ed.preview)
-    : [], [index, spans, ed.captions, ed.preview]);
+    ? withLookText(clipLook, () => motionWindowCopy(spans, ed.captions, ed.preview))
+    : [], [index, spans, ed.captions, ed.preview, clipLook]);
   function captionTextForSpan(targetSpan: typeof span): string {
     return targetSpan ? windowCopy[spans.indexOf(targetSpan)]?.text ?? "" : "";
   }
@@ -741,14 +741,14 @@ export function BrollWindowInspector({
       return;
     }
     const posIdx = Math.max(0, spans.findIndex((s) => s.index === index));
-    const planned = timeMotionCard(inClipLook(() => planMotionSceneForWindow({
+    const planned = inClipLook(() => timeMotionCard(planMotionSceneForWindow({
       themeId,
       windowIndex: posIdx,
       totalWindows: Math.max(1, spans.length),
       captionText: captionTextForSpan(span),
       mascot: motionMascot,
       brandCi: currentBrandCi(),
-    })), span, ed.preview?.words, ed.captions);
+    }), span, ed.preview?.words, ed.captions));
     const tpl = motionTemplate(planned.templateId);
     setMotionThemeFilter(planned.themeId);
     setSelectedMotionTemplateId(planned.templateId);
@@ -777,14 +777,14 @@ export function BrollWindowInspector({
     const updates = spans.flatMap((s, posIdx) => {
       const captionText = captionTextForSpan(s);
       if (!captionText) return [];
-      const planned = timeMotionCard(inClipLook(() => planMotionSceneForWindow({
+      const planned = inClipLook(() => timeMotionCard(planMotionSceneForWindow({
         themeId,
         windowIndex: posIdx,
         totalWindows: spans.length,
         captionText,
         mascot: motionMascot,
         brandCi,
-      })), s, ed.preview?.words, ed.captions);
+      }), s, ed.preview?.words, ed.captions));
       const tpl = motionTemplate(planned.templateId);
       const turnsOn = pickTurnsWindowOn({
         currentlyEnabled: ed.isBrollWindowEnabled(s.index),

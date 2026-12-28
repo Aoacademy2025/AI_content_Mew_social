@@ -1005,7 +1005,7 @@ export function normalizeMotionSceneProps(
   const listStyle = fromScript && (listRaw === "steps" || listRaw === "lines") ? listRaw : undefined;
   const marksRaw = pick("rowMarks");
   const rowMarks = fromScript && Array.isArray(marksRaw) && marksRaw.length === items?.length
-    && marksRaw.every((mark): mark is string => typeof mark === "string" && /^(?:check|[1-9]\d?)?$/u.test(mark)) ? marksRaw : undefined;
+    && marksRaw.every((mark): mark is string => typeof mark === "string" && /^(?:check|note|left|right|[1-9]\d?)?$/u.test(mark)) ? marksRaw : undefined;
 
   return {
     ...(headerText ? { headerText } : {}),

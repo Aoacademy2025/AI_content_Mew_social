@@ -1,4 +1,5 @@
 import { baseGraphemeCount } from "./card-line-budget";
+import { isFirstLookText } from "./look";
 import { MAX_OPENING_TITLE_MS, MIN_OPENING_TITLE_MS } from "./headline-hook";
 import type { MotionSceneProps } from "./motion-broll-catalog";
 import {
@@ -183,6 +184,8 @@ function cardsOf(
   // The shop's title leaves with the first picture, so the next card starts on fresh words.
   const opening = study === "shop" && said < count && at[said] >= MIN_OPENING_TITLE_MS && at[said] <= MAX_OPENING_TITLE_MS ? said : 0;
   const points = new Map(lists.flatMap((list) => [...list.points]));
+  /** Where the shop's lists end. What follows is no point of theirs and stands on its own card. */
+  const over = study === "shop" && !isFirstLookText() ? spokenLists(phrases).map((list) => list.to) : [];
   /** Says how many points come next. That is a heading, never a row of its own. */
   const announces = (i: number) => study === "expert" && !points.has(i) && !!announcedList(phrases[i])?.plain;
   const heading = (a: number, b: number) => {
@@ -217,6 +220,7 @@ function cardsOf(
       + (long && shown > rows / 2 ? 1.5 : 0)
       + (study === "expert" && shown === 1 ? .5 : 0)
       + torn(a, b)
+      + (over.some((end) => a < end && b > end) ? 6 : 0)
       + 100 * phrases.slice(a + heading(a, b), b).filter((_, row) => announces(a + heading(a, b) + row)).length
       + (a > from && LEANS_BACK.test(phrases[a]) ? 1 : 0)
       + (b < count && LEANS_ON.test(phrases[b - 1]) ? 2 : 0)

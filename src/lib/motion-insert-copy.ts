@@ -65,8 +65,8 @@ export const spokenKey = (text: string) => text.replace(/[^\p{L}\p{M}\p{N}%฿]+
 const tidy = (text: string) => text.replace(/[,;]+$/u, "").trim();
 
 // Counted things a customer says that the caption rules do not need to know about.
-const COUNTED = /(?:เฉลี่ย|รวม|กว่า)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*)?(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ล้าน|แสน|หมื่น|พัน)(?![ก-ฮ]{2})/gu;
-const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ฟอง|ช้อน|ซอง|เส้น|หยด|กลีบ|กระป๋อง|ถ้วย|ตารางเมตร|ตารางวา|ตร\.\s?[มว]\.?|ไร่|เมตร|เซนติเมตร|กิโลเมตร|กิโล|มิลลิลิตร|สถานี|ป้าย|องศา|วัตต์|(?:กิโล)?แคล(?:อรี่?)?|(?:มิลลิ)?กรัม|ลิตร|ซีซี|นิ้ว|ฟุต)(?![ก-ฮ]{2})/u;
+const COUNTED = /(?:เฉลี่ย|รวม|กว่า)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*)?(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|มล\.?|ซม\.?|มม\.?|(?:กิโล|เมกะ)?วัตต์|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ล้าน|แสน|หมื่น|พัน)(?![ก-ฮ]{2})/gu;
+const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|มล\.?|ซม\.?|มม\.?|มก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ฟอง|ช้อน|ซอง|เส้น|หยด|กลีบ|กระป๋อง|ถ้วย|ตารางเมตร|ตารางวา|ตร\.\s?[มว]\.?|ไร่|เมตร|เซนติเมตร|กิโลเมตร|กิโล|มิลลิลิตร|สถานี|ป้าย|องศา|วัตต์|(?:กิโล)?แคล(?:อรี่?)?|(?:มิลลิ)?กรัม|ลิตร|ซีซี|นิ้ว|ฟุต)(?![ก-ฮ]{2})/u;
 const MONTH_START = /^(?:(?:มกรา|มีนา|พฤษภา|กรกฎา|สิงหา|ตุลา|ธันวา)(?:คม)?|กุมภา(?:พันธ์)?|(?:เมษา|มิถุนา|กันยา|พฤศจิกา)(?:ยน)?|(?:ม\.?ค|ก\.?พ|มี\.?ค|เม\.?ย|พ\.?ค|มิ\.?ย|ก\.?ค|ส\.?ค|ก\.?ย|ต\.?ค|พ\.?ย|ธ\.?ค)\.)(?!(?!นี้|หน้า|ปี)[ก-ฮ])/u;
 
 const SHARE = /[0-9๐-๙][0-9๐-๙,.]*\s*(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:คน|ครั้ง|ร้าน|ข้อ|วัน(?!นี้|นั้น))?/gu;
@@ -86,6 +86,11 @@ export function spokenValues(text: string): Value[] {
     // "390 วันนี้" is a price followed by a day, not 390 days.
     .filter(value => !/^(?:นี้|นั้น|หน้า|ก่อน|ที่\s*[0-9๐-๙])/u.test(text.slice(value.end)))
     .filter(value => metric.includes(value.text.replace(/\s+/gu, " ")))
+    // "66 ครั้งต่อนาที" is one amount. "%" and prices keep standing by themselves.
+    .map(value => {
+      const per = /ครั้ง$/u.test(value.text) ? text.slice(value.end).match(/^\s?ต่อ(?:วินาที|นาที|ชั่วโมง|วัน|คืน|สัปดาห์|เดือน|ปี)(?![ก-ฮ])/u)?.[0] ?? "" : "";
+      return per ? { ...value, end: value.end + per.length, text: value.text + per } : value;
+    })
     .sort((a, b) => a.start - b.start || b.end - a.end);
   const out: Value[] = [];
   for (const value of found) {
@@ -122,7 +127,7 @@ export function spokenPhrases(text: string): string[] {
     const alike = !isFirstLookText() && before.length > 1 && before.every(part => part.length === 1);
     return parts.flatMap((part, i) => i === 0 && !MARKED.test(rows[0]) || i === last && alike ? part : withoutNextSentence(part, i === last));
   }
-  return joined(rows);
+  return isFirstLookText() ? joined(rows) : asAnnounced(joined(rows));
 }
 
 const CUTS = new Map<string, readonly string[]>();
@@ -203,12 +208,36 @@ function withoutNextSentence(phrases: readonly string[], last: boolean): string[
   const whole = phrases.join(" ");
   const next = phrases.findIndex((phrase, i) => i > 0 && (CALL_TO_ACTION.test(phrase) || NEXT_SENTENCE.test(phrase)
     || /^แล้ว/u.test(phrase) && !ACTION.test(phrase) || QUESTION.test(phrase)));
+  if (last && !isFirstLookText() && baseGraphemeCount((next < 0 ? phrases : phrases.slice(0, next)).join(" ")) > ROW_CHARS) {
+    // Nothing says where the last step ends, and this is more than one row can say.
+    let to = 1;
+    while (to < phrases.length && !OWN_TIME.test(phrases[to]) && baseGraphemeCount(phrases.slice(0, to + 1).join(" ")) <= ONE_ROW) to++;
+    return [phrases.slice(0, to).join(" "), ...phrases.slice(to)];
+  }
   if (next < 0 || !last && baseGraphemeCount(whole) <= ONE_ROW) return [whole];
   return [phrases.slice(0, next).join(" "), ...phrases.slice(next)];
 }
 
+/**
+ * "เช็ค 5 อย่าง", then four rows of which one is two things in one breath. Where the rows have exactly
+ * as many places to divide as there are points missing, every one of them is a point.
+ */
+function asAnnounced(phrases: readonly string[]): string[] {
+  for (const [at, phrase] of phrases.entries()) {
+    const count = announcedList(phrase)?.count;
+    if (!count) continue;
+    let to = at + 1;
+    while (to < phrases.length && !announcedList(phrases[to]) && !CALL_TO_ACTION.test(phrases[to]) && !(to > at + 1 && NEXT_SENTENCE.test(phrases[to]))) to++;
+    const rows = phrases.slice(at + 1, to), open = rows.flatMap(row => row.split(/(?<=[ก-๎])\s+(?=[ก-๎])/u));
+    if (!rows.length || rows.some(row => MARKED.test(row)) || rows.length >= count || open.length !== count) continue;
+    if (open.some(row => baseGraphemeCount(row) < 3 || /^(?:ที่|นี้|เพราะ|ซึ่ง|แต่|ก็|จะ)/u.test(row))) continue;
+    return [...phrases.slice(0, at + 1), ...open, ...asAnnounced(phrases.slice(to))];
+  }
+  return [...phrases];
+}
+
 /** Things counted that only a list can know: "3 กระปุก", "400 บริษัท". */
-const COUNTED_THING = /^(?:นอน(?=\s|$)|ล้าน|แสน|หมื่น|พัน(?!ธ์)|คืน(?!นี้|นั้น|เงิน)|ห้อง(?:นอน|น้ำ|ครัว|พัก|เรียน|ประชุม)|กระปุก|กระสอบ|กระถาง|กระบอก|บริษัท|หลอด|โหล|กล่อง|ตลับ|ม้วน|ผืน|ตาราง(?:วา|เมตร)|เมตร|กิโล|กรัม|ลิตร|มิลลิ|เซน(?:ติ)?|นิ้ว|ฟุต|ไร่|องศา|วัตต์|แคล|เหรียญ|ดอลลาร์|ยูโร|เยน|หยวน|ประเทศ|จังหวัด|อำเภอ|ครอบครัว|ครัวเรือน|โรงเรียน|โรงแรม|โครงการ|หน่วย|ยูนิต|เที่ยว|ไฟล[ท์ต]|บรรทัด|ฉบับ|เล่ม|แท่ง|ก้อน|หุ้น|แพ็[กค]|เซ็[ตท]|ลัง|แบรนด์|สไลด์|เทมเพลต|ฟีเจอร์|บัญชี|ช่องทาง|ภาษา|ธนาคาร|เพจ|แอป|เว็บ|พนักงาน|ไซซ์|ไซส์|รสชาติ|กลิ่น|ตำแหน่ง|เมือง|หมู่บ้าน|เกม|แมตช์|ดาว|เฉดสี|โมเดล|มื้อ|ถัง|ซีซัน|ซีซั่น|ซีน|ฉาก|พาร์ต|แทร็ก|เพลง|เตียง|โต๊ะ|เก้าอี้|หลังคาเรือน|หลัง(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|หน้า(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|สี(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|แบบ(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|ราย(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|ท่าน(?=(?:ใน|ที่|แล้ว|แรก|ต่อ|นะ|ค่ะ|ครับ)|$)|คำถาม)/u;
+const COUNTED_THING = /^(?:นอน(?=\s|$)|ล้าน|แสน|หมื่น|พัน(?!ธ์)|คืน(?!นี้|นั้น|เงิน)|ห้อง(?:นอน|น้ำ|ครัว|พัก|เรียน|ประชุม)|กระปุก|กระสอบ|กระถาง|กระบอก|บริษัท|หลอด|โหล|กล่อง|ตลับ|ม้วน|ผืน|ตาราง(?:วา|เมตร)|เมตร|กิโล|กรัม|ลิตร|มิลลิ|เซน(?:ติ)?|นิ้ว|ฟุต|ไร่|องศา|วัตต์|แคล|เหรียญ|ดอลลาร์|ยูโร|เยน|หยวน|ประเทศ|จังหวัด|อำเภอ|ครอบครัว|ครัวเรือน|โรงเรียน|โรงแรม|โครงการ|หน่วย|ยูนิต|เที่ยว|ไฟล[ท์ต]|บรรทัด|ฉบับ|เล่ม|แท่ง|ก้อน|หุ้น|แพ็[กค]|เซ็[ตท]|ลัง|แบรนด์|สไลด์|เทมเพลต|ฟีเจอร์|บัญชี|ช่องทาง|ภาษา|ธนาคาร|เพจ|แอป|เว็บ|พนักงาน|ไซซ์|ไซส์|รสชาติ|กลิ่น|ตำแหน่ง|เมือง|หมู่บ้าน|เกม|แมตช์|ดาว|เฉดสี|โมเดล|มื้อ|ถัง|ซีซัน|ซีซั่น|ซีน|ฉาก|พาร์ต|แทร็ก|เพลง|เตียง|โต๊ะ|เก้าอี้|หลังคาเรือน|หลัง(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|หน้า(?=(?:ใน|ที่|แล้ว|ต่อ|นะ|ค่ะ|ครับ)|$)|สี(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|แบบ(?=(?:ให้|ที่|ใน|นะ|ค่ะ|ครับ)|$)|(?:ราย|ร้าน|คน|คัน|ครั้ง|สาขา|แห่ง|เจ้า|หลัก|ชิ้น)(?=(?:ใน|ที่|แล้ว|ต่อ|ทั่ว|ภายใน|นะ|ค่ะ|ครับ)|$)|ท่าน(?=(?:ใน|ที่|แล้ว|แรก|ต่อ|นะ|ค่ะ|ครับ)|$)|คำถาม)/u;
 const MONTH_NAME = /^(?:มกรา|กุมภา|มีนา|เมษา|พฤษภา|มิถุนา|กรกฎา|สิงหา|กันยา|ตุลา|พฤศจิกา|ธันวา|[ก-ฮ]{1,2}\.[คพยม]\.)/u;
 const BARE_NUMBER = /(?<![0-9๐-๙.,:/-])[0-9๐-๙][0-9๐-๙,.]*$/u;
 /** A number after one of these still waits for what it counts. */
@@ -222,9 +251,9 @@ const THOUGHT_ENDS = /(?:ครับ|ค่ะ|คะ|นะ|จ้า|เล�
 /** Starts with what an English subject does: "AI ช่วยเขียนได้". */
 const VERB_AFTER_SUBJECT = /^(?:ช่วย|จะ|ได้|ก็|กำลัง|คือ|เป็น|มี|ทำ(?:ให้|ได้|งาน)|ไม่|อาจ|ต้อง|ควร|ออก|เปิดตัว|ประกาศ|ปรับ|เพิ่ม|ลด|ขึ้น|ฟรี|ใช้ได้|ตอบ|เขียน)/u;
 /** Goes on with what was just named in English: "Phrase ที่ใช้จริง", "Flash มารับ". */
-const LEANS_ON_NAME = /^(?:ที่|ให้|มา(?!ดูกัน|ลอง|เริ่ม)|ไป|ไว้|ช่วย|วันละ|เดือนละ|ปีละ|ครั้งละ|ละ|ทุก|ใน|กับ|บน|ลง|แบบ|ได้|เพื่อ|ตาม|ด้วย|โดย|จาก|ผ่าน|ของ(?=เรา|คุณ|ตัว|เขา|ลูก|ร้าน|บริษัท)|ก่อน|หลัง|ตอน(?!นี้|นั้น|แรก)|เป็น|จน|ถึง|นี้|นั้น|เดียว|เดิม|ใหม่|ตัวเอง|อย่าง|ต่อ|เสมอ|เข้า|ออก|อยู่)/u;
+const LEANS_ON_NAME = /^(?:ที่|ให้|มา(?!ดูกัน|ลอง|เริ่ม)|ไป|ไว้|ช่วย|วันละ|เดือนละ|ปีละ|ครั้งละ|ละ|ทุก|ใน|กับ|บน|ลง|แบบ|ได้|เพื่อ|ตาม|ด้วย|โดย|จาก|ผ่าน|ของ(?=เรา|คุณ|ตัว|เขา|ลูก|ร้าน|บริษัท)|ก่อน|หลัง|ตอน(?!นี้|นั้น|แรก)|ตั้งแต่|เป็น|จน|ถึง|นี้|นั้น|เดียว|เดิม|ใหม่|ตัวเอง|อย่าง|ต่อ|เสมอ|เข้า|ออก|อยู่)/u;
 /** Belongs to what was said before it, and says little without it. "ก็มีเงิน 200 บาท" is news with its own moment. */
-const COMPLETES = /^(?:ก็(?!คือ|.*[0-9๐-๙])|กับ|ภายใน(?=\S)|แบบ(?:ไม่|ที่|ง่าย|นี้|สบาย|จัดเต็ม)|โดย(?:ไม่|ที่ไม่)|ต่อ(?:ปี|เดือน|วัน|คน|ครั้ง|ชิ้น|สัปดาห์|ชั่วโมง|คืน)|(?:นี้|นั้น)(?!คือ)|เท่านั้น|อีกด้วย|เหมือนกัน|ด้วยกัน|ตลอด(?:ไป|เวลา|ทั้ง|ปี|ชีวิต)|(?:จริง|มาก|สุด|บ่อย|เรื่อย|ง่าย|ช้า|เบา)\s*ๆ)/u;
+const COMPLETES = /^(?:ก็(?!คือ|.*[0-9๐-๙])|คือ(?!ว่า|ถ้า|เวลา)|กับ|ภายใน(?=\S)|แบบ(?:ไม่|ที่|ง่าย|นี้|สบาย|จัดเต็ม)|โดย(?:ไม่|ที่ไม่)|ต่อ(?:ปี|เดือน|วัน|คน|ครั้ง|ชิ้น|สัปดาห์|ชั่วโมง|คืน)|(?:นี้|นั้น)(?!คือ)|เท่านั้น|อีกด้วย|เหมือนกัน|ด้วยกัน|ตลอด(?:ไป|เวลา|ทั้ง|ปี|ชีวิต)|(?:จริง|มาก|สุด|บ่อย|เรื่อย|ง่าย|ช้า|เบา)\s*ๆ)/u;
 
 /** Numbers that name a thing or a time. They count nothing: "ห้อง 407", "ปี 2498", "แผงละ 142". */
 const NAMED_NUMBER = /(?:ห้อง|สาย|เบอร์|ปี|พ\.ศ\.|ค\.ศ\.|อายุ|ที่|ชั้น|หน้า|ซอย|ถนน|เลข|โทร(?:แจ้ง|หา|ศัพท์)?|แจ้ง|ละ|รุ่น|ไซ[ซส]์|ถึง|หมู่|ตี|เวลา|ช่อง|บท|ตอน|ข้อ|ภาค|เกรด|สูตร|รหัส)\s*$/u;
@@ -234,8 +263,12 @@ const FORBIDS = /^(?:จำไว้\s*)?(?:ห้าม|อย่า(?!ง)|ไ
 /** Those who do something, with nothing said about them yet. */
 const SOMEONE = /^(?:คน|ผู้|ลูกค้า|สมาชิก|ใคร)(?:ที่)?(?:เคย|จะ)?(?:ใช้|ถือ|มี|ซื้อ|สมัคร|จอง|สั่ง|อยู่|เรียน|ทำ|ขับ|เลี้ยง|ชอบ|เป็น|ใส่|เล่น)/u;
 
+/** "บทเรียนข้อแรก", "ข่าวที่สาม": which one comes next, and nothing about it. A day or a year is a time. */
+const NAMES_PLACE = /^(?!.*(?:วัน|คืน|เดือน|ปี|เช้า|เย็น|สัปดาห์|อาทิตย์|ครั้ง|ชั้น|รอบ|มื้อ|นาที|ชั่วโมง|คน|ลูก|ช่วง|ตอน))[ก-๎]{2,14}(?:แรก|ที่(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ))$/u;
+
 /** Half a name, a date or a count: it says nothing until the next word. */
 function unfinished(prev: string, row: string, next: string | undefined): boolean {
+  if (NAMES_PLACE.test(prev) && !announcedList(prev) && baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW) return true;
   if (/^[0-9๐-๙]+$/u.test(prev) && /^[ก-๎]/u.test(row)) return true;
   if (/^(?:[ก-ฮ]{1,4}\.)+$/u.test(prev) || /(?:พ|ค)\.\s?ศ\.$/u.test(prev) || /(?:ปี|เมื่อ|ใน|ตั้งแต่|ช่วง)$/u.test(prev) && /^(?:พ|ค)\.\s?ศ\./u.test(row)) return true;
   if (/[0-9๐-๙]\s*\S+\.$/u.test(prev) && MONTH_START.test(prev.match(/[ก-๎.]+$/u)![0]) && /^(?:2[05])?[0-9]{2}(?![0-9,.])/u.test(row)) return true;
@@ -258,6 +291,10 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
   if (SENTENCE_TAIL.test(row) && !CLOSED.test(prev)) return true;
   if (/^[@#]/u.test(row) && !THOUGHT_ENDS.test(prev)) return true;
   if (/(?:%|เปอร์เซ็นต์)$/u.test(prev) && /^จาก\s*[0-9๐-๙]/u.test(row) && !/^(?:ลด)?(?:ลง)?(?:เหลือ|เป็น)/u.test(next ?? "")) return true;
+  // "ซื้อ 2 | แถม 1", "มา 4 | จ่าย 3": one offer.
+  if (/(?:^|\s)(?:ซื้อ|สั่ง|จอง|มา|ครบ|เลือก)\s*[0-9๐-๙]+(?:\s*[ก-๎]{1,6})?$/u.test(prev) && /^(?:แถม|ฟรี|จ่าย|ได้)\s*[0-9๐-๙]/u.test(`${row} ${next ?? ""}`)) return true;
+  // "ลด 50% | ทุกเมนู": what it holds for.
+  if (/%$/u.test(prev) && /^(?:ทุก(?!คน|วันนี้)|เฉพาะ|ทั้งร้าน)/u.test(row) && baseGraphemeCount(row) <= 14) return true;
   if (/^(?:ได้(?:เลย|นะ|แล้ว|เลยนะ)(?:ค่ะ|คะ|ครับ)?|(?:นะ|เลย)(?:คะ|ครับ|ค่ะ)|ให้)$/u.test(row)) return true;
   if (/(?:บอก|นึก|เรียก)ว่า$/u.test(prev)) return true;
   // "ใครกำลังจะเปิดร้าน | เซฟคลิปนี้ไว้": who is meant, and what they are asked to do.
@@ -275,6 +312,7 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
   }
   // "สอบติด 92% | จาก 150 คน": what the share is of. "จาก 500 เหลือ 400" says something of its own.
   if (/%$/u.test(prev) && (/^ของ/u.test(row) || /^จาก(?:ทั้งหมด)?\s*[0-9๐-๙]/u.test(row) && !/เหลือ|เป็น|ถึง|ไป/u.test(row)) || number && /จาก\s*$/u.test(prev.slice(0, number.index)) && /^(?:เป็น|ถึง)/u.test(row)) return true;
+  if (/^(?:[ก-ฮ]{1,3}\.)+(?=\s|$)/u.test(row) && NEEDS_NAME.test(prev)) return true;
   if (/^[A-Za-z]/u.test(row)) {
     if (NEEDS_NAME.test(prev)) return true;
     // At the end, or before a new clause, the name can only belong to what came before it.
@@ -286,8 +324,10 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
     && !CLOSED.test(prev);
 }
 /** A new moment in the story: "ปีที่สองย้ายร้าน". */
-const OWN_TIME = /^(?:(?:ปี|เดือน|วัน|สัปดาห์|อาทิตย์)(?:ที่|แรก|นี้|ต่อมา|ถัด|ก่อน)|ตอนนี้|ต่อมา|หลังจากนั้น|วันนี้)/u;
+const OWN_TIME = /^(?:(?:ปี|เดือน|วัน|สัปดาห์|อาทิตย์)(?:ที่|แรก|นี้|หน้า|ต่อมา|ถัด|ก่อน)|ตอนนี้|พรุ่งนี้|เมื่อวาน|ต่อมา|หลังจากนั้น|วันนี้)/u;
 const CLOSED = /(?:ครับ|ค่ะ|คะ|นะ|จ้า|ไหม|มั้ย|เลย)$/u;
+/** Another time or another person: the sentence before is over. */
+export const startsAnew = (phrase: string) => OWN_TIME.test(phrase) || NEXT_SENTENCE.test(phrase);
 
 /** "350 มก.": this full stop does not end anything. */
 const ABBREVIATION = /(?:^|[\s0-9])(?:[ก-ฮ]{1,3}\.){1,3}$/u;
@@ -308,7 +348,7 @@ function continues(prev: string, row: string, next?: string): boolean {
   if (/^(?:นี้|นั้น)/u.test(row)) return true;
   if (/[0-9๐-๙]$/u.test(prev) && /^[ก-๎]{2,7}ที่\s*(?:[0-9๐-๙]|$)/u.test(row)) return false;
   if (/\.$/u.test(prev) && unfinished(prev, row, next)) return true;
-  if (/[.!?…。]$/u.test(prev) && !(ABBREVIATION.test(prev) && COMPLETES.test(row)) || /[,;]$/u.test(prev)) return false;
+  if (/[.!?…。]$/u.test(prev) && !(ABBREVIATION.test(prev) && (COMPLETES.test(row) || SENTENCE_TAIL.test(row))) || /[,;]$/u.test(prev)) return false;
   if (/^[0-9๐-๙]+[.)](?![0-9๐-๙])/u.test(row)) return false;
   // "5 tips for better sleep: no coffee": the first point stands by itself.
   if (/[:：]$/u.test(prev) && announcedList(prev)) return false;
@@ -317,14 +357,14 @@ function continues(prev: string, row: string, next?: string): boolean {
   if (ENDS_IN_AMOUNT.test(prev) && STARTS_PERIOD.test(row)) return false;
   if (belongs(prev, row, next)) return true;
   if (/^ๆ/u.test(row)) return true;
-  if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ๆ)$/u.test(row)) return true;
+  if (/^(?:ครับ|ค่ะ|คะ|นะ(?:คะ|ครับ)?|จ้า|จ้ะ|เลย|ด้วย|แล้ว|ไหม(?:คะ|ครับ)?|มั้ย|หรือ(?:ยัง|เปล่า)|ค่า+|ๆ)$/u.test(row)) return true;
   if (/^(?:แต่|ส่วน|เพราะ|ถ้า|หาก|คือ|เช่น|แล้วก็|ก็|พอ|โดย)$/u.test(prev)) return true;
-  if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|(?<!จำ)เป็น)$/u.test(prev)) return true;
+  if (/(?:คือ|เช่น|(?<!ก)ว่า|ได้แก่|กับ|และ|หรือ|ตั้งแต่|(?<!จำ)เป็น)$/u.test(prev)) return true;
   // "พอถึง 60 | จะมีเงิน 1 ล้านบาท": what "จะ" is about was said before it.
   if (/^(?:แต่|แล้ว)?(?:ถ้า|หาก|พอ(?!ดี|ใจ|เพียง))/u.test(prev) && /^(?:ก็)?จะ/u.test(row)
     && baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW) return true;
   // The condition and what follows from it are one statement.
-  if (/^(?:ถ้า|หาก|แม้|เพราะ)/u.test(prev) && !/\s/u.test(prev)) {
+  if (/^(?:ถ้า|หาก|แม้|เพราะ)/u.test(prev) && !/\s/u.test(prev) && !(/^เพราะ/u.test(prev) && /^แต่(?!ละ)/u.test(row))) {
     // One that has said what follows already is over.
     const told = /(?<!อยาก)จะ(?!ต้อง)|ก็/u.test(prev.slice(4)), other = CALL_TO_ACTION.test(row) || OWN_TIME.test(row);
     return baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW ? !(told && other) : !told && !other;
@@ -446,6 +486,18 @@ function sameSort(phrases: readonly string[], right: number): number {
   return sort ? phrases.slice(0, right).map(phrase => phrase.includes(sort)).lastIndexOf(true) : -1;
 }
 
+/** "โต๊ะก่อนจัด … | หลังจัด …": the same deed, before and after it. `lead`: what stands before "ก่อน" in its phrase. */
+function pairedChange(phrases: readonly string[]): { before: number; after: number; lead: string } | null {
+  for (let after = 1; after < phrases.length; after++) {
+    const deed = phrases[after].match(/^หลัง(?:จาก)?([ก-๎]{3})/u)?.[1];
+    if (!deed) continue;
+    const before = phrases.slice(0, after).findLastIndex(phrase => phrase.includes(`ก่อน${deed}`));
+    const lead = before < 0 ? "" : phrases[before].slice(0, phrases[before].indexOf(`ก่อน${deed}`)).trim();
+    if (before >= 0 && baseGraphemeCount(lead) <= 14) return { before, after, lead };
+  }
+  return null;
+}
+
 /** Whether the words name two sides. Any two phrases can stand in two panels, but not every two are a comparison. */
 function contrasts(phrases: readonly string[]): boolean {
   const amount = (from: number, to: number) => phrases.slice(from, to).some(phrase => spokenValues(phrase).length);
@@ -457,7 +509,10 @@ function contrasts(phrases: readonly string[]): boolean {
   const open = (phrase: string) => asks(phrase) && !/(?<!ก|ไหม|มั้ย|หรือไม่|หรือเปล่า|สิ|ซิ)ว่า/u.test(phrase);
   if (!sides || [sides.leftText, sides.rightText].some(side => phrasesOf(side ?? "").some(open))
     || phrases.filter((phrase, i) => i > 0 && /^แต่(?!ละ|ก่อน)/u.test(phrase)).length > 1) return false;
-  return before >= 0 && after >= 0 || phrases.some((phrase, i) => i > 0 && OTHER_SIDE.test(phrase))
+  // "แต่ลมเบากว่า" can still be about the first one: after "but" the other thing has to be named.
+  const names = (phrase: string, i: number) => i > 0 && OTHER_SIDE.test(phrase)
+    && (isFirstLookText() || !/^แต่/u.test(phrase) || sameSort(phrases, i) >= 0 || phrase.replace(/^แต่/u, "").search(AFTER) === 0);
+  return before >= 0 && after >= 0 || Boolean(pairedChange(phrases)) || phrases.some(names)
     || after > 0 && amount(0, after) && amount(after, phrases.length) || phrases.length < 2;
 }
 
@@ -486,6 +541,8 @@ export function sureInsert(templateId: MotionTemplateId, text: string): boolean 
   if (kind === "planned" || kind === "sentence") return true;
   const phrases = withSilentSigns(phrasesOf(text.trim()));
   if (kind === "sides") return contrasts(phrases) || mirrored(phrases) > 0;
+  // Steps without a step are an empty panel under a heading.
+  if (templateId === "hyperframe.flow-diagram" && phrases.length < 2 && !isFirstLookText()) return false;
   if (kind !== "number") return phrases.length < 2 || Boolean(motionInsertCopy(templateId, text) ?? motionInsertCopy(templateId, text, { continued: true }));
   const copy = numberCopy(text.trim(), rows, true);
   // A number card without its number is an empty dial.
@@ -495,9 +552,12 @@ export function sureInsert(templateId: MotionTemplateId, text: string): boolean 
   const end = spokenKey(copy.title ?? "").length;
   while (at < phrases.length && (said + spokenKey(phrases[at])).length <= end) said += spokenKey(phrases[at++]);
   // When it was, or the thing itself, may stand before "ลด 44%". A sentence of its own may not.
+  // "ลดจาก 78 | เหลือ 66 ครั้ง" is one statement, from the phrase that names the old amount on.
+  const old = !isFirstLookText() && CHANGED.test(text) ? phrases.slice(0, at).findLastIndex(phrase => /จาก|เดิม|ราคาเต็ม|ปกติ/u.test(phrase)) : -1;
+  if (old >= 0) at = old;
   const before = phrases.slice(0, at).filter(phrase => TIME.exec(phrase)?.[0] !== phrase), lead = phrases[at] ?? "";
   return !before.length || !before.some(phrase => CLOSED.test(phrase) || QUESTION.test(phrase) || FORBIDS.test(phrase))
-    && (CHANGED.test(text) || before.length === 1 && !/[0-9๐-๙]/u.test(before[0]) && baseGraphemeCount(before[0]) <= 30
+    && (CHANGED.test(text) && old < 0 || before.length === 1 && !/[0-9๐-๙]/u.test(before[0]) && baseGraphemeCount(before[0]) <= 30
       && (/^(?:ลด|เหลือ|ราคา|แค่|เพียง|เริ่มต้น|พิเศษ|ขาย|ประหยัด|จ่าย)/u.test(lead) || namesThing(before[0])));
 }
 
@@ -523,6 +583,9 @@ export function wholePhrases(windows: readonly { text: string; torn?: boolean }[
     return !window.torn && edges.has(from) && edges.has(at);
   });
 }
+
+/** One row that is a small paragraph: several things said, all readable before the first of them is over. */
+export const gluedRow = (row: string) => spokenPhrases(row).length > 2;
 
 /** An amount and nothing to compare. */
 const oneAmount = (text: string) => statesAmount(text) && !contrasts(phrasesOf(text.trim()));
@@ -551,6 +614,15 @@ function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftTex
   let left = 0;
   let right = mirrored(phrases);
   let swap = false;
+  const pair = right > 0 || before >= 0 ? null : pairedChange(phrases);
+  if (pair) {
+    const said = (from: number, to: number) => phrases.slice(from, to).join(" ").trim();
+    const title = [said(0, pair.before), pair.lead].filter(Boolean).join(" ");
+    return {
+      ...(title ? { title } : {}),
+      leftText: said(pair.before, pair.after).slice(pair.lead.length).trim(), rightText: said(pair.after, phrases.length),
+    };
+  }
   if (right > 0) {
     left = 0;
   } else if (before >= 0 && after >= 0) {
@@ -582,6 +654,8 @@ const UNSURE = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|�
 
 /** What the speaker has said up to the end of the phrase around `at`, since the last "แต่". */
 function scopeOf(text: string, value: Value): string {
+  // "รู้ไหมว่ากาแฟแก้วเดียวใช้น้ำ 140 ลิตร" asks nothing about the amount.
+  if (!isFirstLookText()) text = text.replace(/(?:รู้|ทราบ|เชื่อ)(?:หรือไม่|หรือเปล่า|ไหม|มั้ย)(?=ว่า)/u, (asked) => "-".repeat(asked.length));
   const start = Math.max(0, ...[...text.slice(0, value.start).matchAll(/แต่(?!ละ)/gu)].map(match => match.index!));
   return text.slice(/^(?:ถ้า|หาก)/u.test(text) ? 0 : start, value.end) + (text.slice(value.end).match(/^\s?(?!(?:แบบ|โดย)(?:ที่)?ไม่)\S*/u)?.[0] ?? "");
 }
@@ -814,18 +888,32 @@ export const CALL_TO_ACTION = /กดติดตาม|ติดตาม(?:ไ
 const CLAIM = /^(?:หัวใจ|เคล็ดลับ|เริ่ม(?:จาก|ที่|ด้วย)|อย่า(?!ง)|ต้อง|จำไว้|คนเรา|ความ(?:สำเร็จ|ลับ|สุข|จริง)|บทเรียน)|สำคัญ|ที่สุด|เสมอ|ไม่ใช่|เชื่อว่า|ไม่มีใคร|ทุกคน(?:ต้อง|ควร)/u;
 const LINKED = /^(?:แล้ว|ก็|ซึ่ง|ที่(?!สำคัญ)|และ|เพราะ|แต่|หรือ|กับ|จน|ทำให้|เลย)/u;
 
+/** "บทเรียนข้อแรก …", "ข้อสอง …": the place of a phrase in a list that is counted aloud, or 0. */
+const placeAloud = (phrase: string): number => {
+  const own = phrase.match(/^[ก-๎]{0,12}?(?:ข้อ|ขั้น(?:ตอน)?|อย่าง|เรื่อง|บทเรียน)(?:(แรก)|(?:ที่)?\s*(หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ|[1-9](?![0-9])))(?=\s|[ก-๎])/u);
+  return !own ? 0 : own[1] ? 1 : ORDINALS.indexOf(own[2]) + 1 || Number(own[2]);
+};
+
 /** A statement worth reading again, between the opening and the sign-off. */
 function quoteBeats(phrases: readonly string[], said: number): Beat[] {
   const beats: Beat[] = [];
-  for (let from = 1; from < phrases.length - 1; from++) for (const rows of [2, 1, 3]) {
+  const places = phrases.map(placeAloud);
+  // Points counted aloud stand together or not at all.
+  const parted = (from: number, to: number) => places[from] > 1 || places[to] > 1 && places[to] === places[to - 1] + 1;
+  const together = (from: number) => {
+    let to = from + 1;
+    while (places[from] === 1 && places[to] === to - from + 1) to++;
+    return to - from;
+  };
+  for (let from = 1; from < phrases.length - 1; from++) for (const rows of together(from) > 1 ? [together(from)] : [2, 1, 3]) {
     const to = from + rows;
-    if (to >= phrases.length || LINKED.test(phrases[from]) || !CLAIM.test(phrases[from])) continue;
-    if (!phrases.slice(from, to).some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) beats.push({ from, to, edge: "start" });
+    if (to >= phrases.length || rows > 4 || parted(from, to) || !isFirstLookText() && phrases.slice(from + 1, to).some(startsAnew) || LINKED.test(phrases[from]) || !CLAIM.test(phrases[from])) continue;
+    if (!phrases.slice(from, to).some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) beats.push({ from, to, edge: "start", ...(places[from] ? { builds: true } : {}) });
   }
   // The title made the statement. What follows from it is still to be read.
   if (phrases.slice(0, said).some(phrase => CLAIM.test(phrase))) for (const rows of [2, 1, 3]) {
     const next = phrases.slice(said, said + rows);
-    if (next.length === rows && !next.some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) {
+    if (next.length === rows && !parted(said, said + rows) && !(!isFirstLookText() && next.slice(1).some(startsAnew)) && !next.some(phrase => CALL_TO_ACTION.test(phrase) || statesAmount(phrase))) {
       beats.push({ from: said, to: said + rows, edge: "start", closes: true });
     }
   }
@@ -880,7 +968,7 @@ export function beatCopy(templateId: MotionTemplateId, text: string, draws: (tex
   if (kind === "planned") return draws(text) ? {} : null;
   const copy = motionInsertCopy(templateId, text) ?? motionInsertCopy(templateId, text, { crowded: true });
   if (!copy) return null;
-  if (kind === "number") return copy.badgeText ? copy : null;
+  if (kind === "number") return copy.badgeText && (isFirstLookText() || sureInsert(templateId, text)) ? copy : null;
   if (kind === "sides") return copy.leftText && copy.rightText ? copy : null;
   return templateId === "paper.quote-stamp" || draws(text) ? copy : null;
 }
