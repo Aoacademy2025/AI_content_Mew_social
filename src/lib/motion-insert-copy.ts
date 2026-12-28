@@ -295,6 +295,9 @@ function belongs(prev: string, row: string, next: string | undefined): boolean {
   if (/(?:^|\s)(?:ซื้อ|สั่ง|จอง|มา|ครบ|เลือก)\s*[0-9๐-๙]+(?:\s*[ก-๎]{1,6})?$/u.test(prev) && /^(?:แถม|ฟรี|จ่าย|ได้)\s*[0-9๐-๙]/u.test(`${row} ${next ?? ""}`)) return true;
   // "ลด 50% | ทุกเมนู": what it holds for.
   if (/%$/u.test(prev) && /^(?:ทุก(?!คน|วันนี้)|เฉพาะ|ทั้งร้าน)/u.test(row) && baseGraphemeCount(row) <= 14) return true;
+  // "พัดลมไร้ใบ 2,990 กับพัดลมธรรมดา 690 | ต่างกันยังไง": the question is about the pair before it.
+  if (!isFirstLookText() && /.(?:กับ|หรือ|และ)/u.test(prev) && /^(?:ต่างกัน|(?:อันไหน|ตัวไหน|แบบไหน|อะไร)(?:ดี|คุ้ม|ถูก|แพง)?กว่า|เลือก(?:อะไร|อันไหน|ตัวไหน|แบบไหน))/u.test(row)
+    && baseGraphemeCount(row) <= 16 && !CLOSED.test(prev) && baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW) return true;
   if (/^(?:ได้(?:เลย|นะ|แล้ว|เลยนะ)(?:ค่ะ|คะ|ครับ)?|(?:นะ|เลย)(?:คะ|ครับ|ค่ะ)|ให้)$/u.test(row)) return true;
   if (/(?:บอก|นึก|เรียก)ว่า$/u.test(prev)) return true;
   // "ใครกำลังจะเปิดร้าน | เซฟคลิปนี้ไว้": who is meant, and what they are asked to do.
@@ -1095,6 +1098,8 @@ const TARGET_CARD_MS = 5_000;
 const MAX_FOOTAGE_MS = 6_500;
 /** A moment without a card is better than a wrong one, and worse than a crowded one. */
 const NO_CARD = 4;
+/** A share and the people or things it is counted from. */
+const SHARE_OF = /(?:%|เปอร์เซ็นต์)\s*(?:จาก|ของ)(?:ทั้งหมด)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*[ก-๎]{1,10}$/u;
 /** A card stays alive while something new arrives on it. */
 const MS_PER_TEXT = 5_000;
 
@@ -1138,7 +1143,9 @@ export function planInsertWindows(input: {
     const props = calm ?? motionInsertCopy(layout, text, { continued: from > 0, crowded: true });
     if (!props || ms > MS_PER_TEXT * motionCardTexts({ templateId: layout, props }).length + 2_500) return null;
     const moved = layout !== templateId && !oneAmount(text);
-    return (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) ? 3 : 0)
+    // "สอบติด 92% จาก 150 คน | เปิดรอบใหม่ 6 มกราคม": below the share, the next sentence would read as part of it.
+    const runsOn = !isFirstLookText() && phrases.slice(from, to - 1).some((phrase, i) => SHARE_OF.test(phrase) && !LINKED.test(phrases[from + i + 1]));
+    return (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) ? 3 : 0) + (runsOn ? 1.5 : 0)
       // One phrase with two amounts cannot be divided any further.
       + (!moved && (calm || to - from === 1 && count > 1) ? 0 : Math.max(1, amounts.slice(from, to).reduce((sum, n) => sum + n, 0) - 1));
   };
