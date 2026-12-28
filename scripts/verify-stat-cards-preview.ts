@@ -575,7 +575,7 @@ for (const [shown, amount, same] of [
   for (const [id, props, total, gone, words, left = []] of headed) {
     const at = (seconds: number) => draw(id, props, seconds, total, gone * 1000);
     const written = (seconds: number) => at(seconds).filter(row => /[\u0e00-\u0e7f0-9]/u.test(row.text)).map(row => row.text).join(" ");
-    for (let t = 0; t <= gone; t += 0.1) assert.equal(written(t).replaceAll("฿", "").replace(/^60%(?: 60%)*$/u, "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
+    for (let t = 0; t <= gone; t += 0.1) assert.equal(written(t).replaceAll("฿", "").replace(/^60%$/u, "").trim(), "", `${id}: no words under the headline at ${t.toFixed(1)}`);
     for (const word of words) assert.ok(written(total - 1).includes(word), `${id}: ${word} is on the finished card for a second (${written(total - 1)})`);
     for (const word of left) for (let t = gone; t <= total; t += 0.5) assert.ok(!written(t).includes(word), `${id}: ${word} was read under the headline already`);
     assert.deepEqual(at(total - 0.75), at(total), `${id}: the finished picture holds still after a headline`);

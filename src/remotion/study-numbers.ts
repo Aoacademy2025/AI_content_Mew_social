@@ -746,7 +746,6 @@ const SOFT = 0.5;
 /**
  * An amount never counts up: every step on the way would be a wrong fact in a stopped frame. The real one
  * grows into place as it is said. Until then it stands there softly when its words lead to it, or not at all.
- * A dial turns its amount in, each wheel with the true digit on every face (rollIn).
  */
 const amountComes = (s: Stage, spoken: number, leads = false) => {
   const start = Math.min(s.settle - LANDED, Math.max(s.result, spoken)), x = (s.t - start) / 0.4;
@@ -912,30 +911,6 @@ function valueScene(s: Stage, scene: ValueScene) {
   } else waves(s, artTop, Math.min(h, 220), Math.max(q, 0.35));
 }
 
-/** The amount of a dial turns into place like the wheels of a counter. Every face carries the true digit, so a stopped frame never names another amount. */
-function rollIn(s: Stage, value: string, size: number, ink: string, q: number) {
-  const { c } = s, letters = Array.from(value), step = size * 0.86;
-  c.font = `800 ${size}px ${s.font}`;
-  const whole = c.measureText(value).width;
-  let from = -whole / 2, turn = 2;
-  letters.forEach((letter, i) => {
-    const to = c.measureText(letters.slice(0, i + 1).join("")).width - whole / 2, at = /[0-9]/u.test(letter) ? (1 - q) * turn++ : 0;
-    const near = Math.floor(at);
-    for (const face of at ? [near, near + 1] : [0]) {
-      const away = face - at;
-      c.save();
-      c.beginPath();
-      c.rect(i ? from : from - size, -size * 1.6, to - from + (i ? 0 : size) + (i === letters.length - 1 ? size : 0), size * 3.2);
-      c.clip();
-      c.globalAlpha *= 1 - Math.abs(away);
-      c.translate(0, away * step);
-      write(s, value, 0, 0, whole * 2, size, { min: size, weight: 800, max: 1, ink });
-      c.restore();
-    }
-    from = to;
-  });
-}
-
 function ringScene(s: Stage, scene: ValueScene, dial: ReturnType<typeof gauge>) {
   const { c, top, low, primary, accent, ink, dark } = s, share = scene.share!;
   // A closing phrase gets its own line in the panel, so the dial gives up some room.
@@ -1014,10 +989,7 @@ function ringScene(s: Stage, scene: ValueScene, dial: ReturnType<typeof gauge>) 
     c.globalAlpha *= dial.shown;
     c.font = `800 100px ${s.font}`;
     const f = Math.min(low ? 84 : 116, (r * 2 - 62) * 100 / c.measureText(scene.value).width);
-    // The digits stand a moment before the ring does.
-    const turned = 1 - (1 - clamp(dial.fill / 0.9)) ** 1.5;
-    if (turned < 1 && !isFirstLookText()) rollIn(s, scene.value, f, digits, turned);
-    else write(s, scene.value, 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
+    write(s, scene.value, 0, 0, r * 2 - 40, f, { min: Math.min(30, f), weight: 800, max: 1, ink: digits });
   } else {
     // "3 จาก 5 ข้อ": the first number leads, the whole sits under it.
     const cut = scene.value.search(/จาก|ใน/u), first = scene.value.slice(0, cut).trim(), rest = scene.value.slice(cut).trim();
