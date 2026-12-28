@@ -1460,7 +1460,10 @@ function cardEdges(fullText: string): { bounds: number[]; points: ReadonlySet<nu
 /** Letters across that are read in one look: a shorter card only flashes by. */
 const SHORT_CARD_WIDTH = 9;
 
-/** Sentence captions of at most `maxCardChars`, cut where the phrases end over the whole script at once. */
+/** So many characters more are better than a word left alone; marks above and below count as well, so most still fit. */
+const SENTENCE_SLACK = 3;
+
+/** Sentence captions of about `maxCardChars`, cut where the phrases end over the whole script at once. */
 export function splitCaptionCards(fullText: string, maxCardChars = 60): ScriptCard[] {
   if (isFirstLookText() || fullText.length <= maxCardChars) return splitSentenceCards(fullText, maxCardChars);
   const { bounds, points } = cardEdges(fullText);
@@ -1475,12 +1478,12 @@ export function splitCaptionCards(fullText: string, maxCardChars = 60): ScriptCa
     for (let start = end - 1; start >= 0; start--) {
       if (start < end - 1 && rests[start + 1]) crossed++;
       const text = said(cuts[start], cuts[end]), over = text.length - maxCardChars;
-      if (over > 0 && start < end - 1) break;
+      if (over > SENTENCE_SLACK && start < end - 1) break;
       const width = baseGraphemeCount(text);
       const cost = best[start] + 1 + (start ? cutCost(cuts[start]) : 0) + Math.max(0, over)
         // Whole phrases can share a card; the end of one and the start of the next cannot.
         + crossed * (rests[start] && rests[end] ? 0.4 : 2.5)
-        + (width < SHORT_CARD_WIDTH ? (SHORT_CARD_WIDTH - width) * 0.25 : 0);
+        + (width < SHORT_CARD_WIDTH ? (SHORT_CARD_WIDTH - width) * 0.25 + (width < 4 ? 1.5 : 0) : 0);
       if (cost < best[end]) { best[end] = cost; cutFrom[end] = start; }
       // A new line and the next point of a list start a card of their own.
       if (points.has(cuts[start]) || /\n\s*$/u.test(fullText.slice(0, cuts[start]))) break;

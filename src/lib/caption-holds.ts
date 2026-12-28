@@ -138,8 +138,10 @@ const NEW_THOUGHT = /^(?:เพราะ|แต่(?!ละ|ง)|และ|ห�
 const TURNED_WIDTH = 16;
 export const TURNED_WIDTH_OF_ONE = 9;
 
+/** A text that starts with a number, in digits or in words. */
+export const NUMBER_FIRST = new RegExp(`^(?:${DIGIT}|${SPOKEN_NUMBER}(?:$|กว่า|${COUNTED}))`, "u");
 /** These wait for the number behind them. */
-export const AWAITS_NUMBER = /(?:เหลือ|ลด|ราคา|เพียง|แค่|ครบ|เกิน|กว่า|ถึง|ประมาณ|ราว|เกือบ|อีก|รอ|ละ|(?<!ใช้)เวลา|ตั้งแต่|เริ่มต้น|เริ่มต้นที่|เริ่มที่|ไม่เกิน|อายุ|กำไร|รายได้|ยอด|แถม|ซื้อ|จ่าย|ทั้งหมด|รวม|นาน|ไป|มา)\s*$/u;
+export const AWAITS_NUMBER = /(?:เหลือ|ลด|ราคา|เพียง|แค่|ครบ|เกิน|กว่า|ถึง|ประมาณ|ราว|เกือบ|อีก|รอ|ละ|(?<!ใช้)เวลา|ตั้งแต่|เริ่มต้น|เริ่มต้นที่|เริ่มที่|ไม่เกิน|อายุ|กำไร|รายได้|ยอด|ตั้ง|แถม|ซื้อ|จ่าย|ทั้งหมด|รวม|นาน|ไป|มา)\s*$/u;
 
 const valueOf = (digits: string | undefined, spoken?: string) => digits
   ? Number([...digits].map((digit) => THAI_DIGITS.includes(digit) ? THAI_DIGITS.indexOf(digit) : digit).join(""))

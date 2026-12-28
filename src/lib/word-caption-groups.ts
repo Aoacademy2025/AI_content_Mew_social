@@ -1,4 +1,4 @@
-import { AWAITS_NUMBER, TURNED_WIDTH_OF_ONE, captionHolds, countsNothing } from "./caption-holds";
+import { AWAITS_NUMBER, NUMBER_FIRST, TURNED_WIDTH_OF_ONE, captionHolds, countsNothing } from "./caption-holds";
 import { DEFAULT_CARD_SUBTITLE_SIZE, baseGraphemeCount, maxCardCharsFor } from "./card-line-budget";
 import { isFirstLookText } from "./look";
 import { phraseBreaks, type BreakCost } from "./phrase-breaks";
@@ -273,7 +273,7 @@ function phraseCutCost(before: CaptionUnit, right: CaptionUnit, gap: string, lef
   if (!spaced && (right.word === "ละ" || left.word === "ละ" && THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
   if (THAI_NUMERAL_RE.test(left.word) && (THAI_NUMBER_UNITS.has(right.word) || THAI_NUMERAL_RE.test(right.word))) return CUT_INSIDE_VALUE;
   if (n > 1 && /[0-9๐-๙]$/u.test(left.word) && COUNTED_POINT_RE.test(right.word)) return CUT_INSIDE_VALUE;
-  if (/^[0-9๐-๙]/u.test(right.word) && AWAITS_NUMBER.test(left.word)) return n === 1 ? CUT_PLAIN : CUT_BOUND;
+  if (NUMBER_FIRST.test(right.word) && AWAITS_NUMBER.test(left.word)) return n === 1 ? CUT_PLAIN : CUT_BOUND;
   // One word per card is what the customer asked for: only a true function word leans there.
   const leaning = n === 1 ? CUT_PLAIN : CUT_BOUND;
   if (THAI_QUANTIFIERS.has(left.word)) return THAI_BINDS_NEXT.has(left.word) ? CUT_BOUND : leaning;
