@@ -143,7 +143,9 @@ function segmentThaiDisplayLine(line: string): string {
   if (!graphemeSegmenter) return line;
 
   const protectedSpans = computeProtectedSpans(line);
-  const safeCuts = cardCutBoundaries(line).filter(
+  // A caption never ends between "3" and "เทคนิค", but a line may, and each side is a word to protect.
+  const spaces = isFirstLookText() ? [] : [...line.matchAll(/(?<=\S)\s+(?=\S)/gu)].map((gap) => gap.index + gap[0].length);
+  const safeCuts = [...new Set([...cardCutBoundaries(line), ...spaces])].sort((a, b) => a - b).filter(
     (cut) => !protectedSpans.some((span) => cut > span.start && cut < span.end),
   );
   const edges = [0, ...safeCuts, line.length];
