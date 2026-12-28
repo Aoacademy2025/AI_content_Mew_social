@@ -241,14 +241,19 @@ function openingPair(scenes: readonly OpeningScene[]) {
 const cardOf = (scene: OpeningScene) => isCard(scene)
   ? normalizeMotionTemplateConfig(scene.motionTemplate, parseMotionTemplateIdFromUri(scene.src) ?? undefined) : null;
 
+const LATE_WORD_MS = 1_000;
+
 /** A heading shorter than this names a thing. It is not yet the line of the title. */
 const MIN_REPEATED = 10;
 
 /** The clip opens on a card that says the line of the title in its own large letters. */
-function cardSaysTitle(headline: string, scenes: readonly OpeningScene[]): boolean {
+function cardSaysTitle({ headline, durationMs }: HeadlineHookConfig, scenes: readonly OpeningScene[]): boolean {
   const scene = scenes.find((item) => startOf(item) < 100);
   const card = scene && !scene.motionBackdrop ? cardOf(scene) : null;
-  const words = card ? wordsUnderTitle(card) : [];
+  if (!card) return false;
+  const until = Math.min(...scenes.map(startOf).filter((ms) => ms > 100), scene!.endMs ?? (scene!.end ?? Infinity) * 1000);
+  // It waits for its last word, so it can stay a little longer than planned.
+  const words = wordsUnderTitle(card, durationMs + LATE_WORD_MS, until);
   const { key } = textKey(headline);
   if (!key || !words.length) return false;
   const heading = textKey(words[0]).key;
@@ -266,7 +271,7 @@ export function titleOfPair(hook: HeadlineHookConfig, scenes: readonly OpeningSc
   const pair = openingPair(visible);
   const { key } = textKey(hook.headline);
   if (pair && key && pair.said.startsWith(key)) return { ...hook, headline: pair.text, leadText: pair.lead };
-  return !hook.asked && !pair && cardSaysTitle(hook.headline, visible) ? { ...hook, enabled: false } : hook;
+  return !hook.asked && !pair && cardSaysTitle(hook, visible) ? { ...hook, enabled: false } : hook;
 }
 
 /**

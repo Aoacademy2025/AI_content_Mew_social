@@ -60,7 +60,7 @@ const SPEAKS = /^(?:ผม|ดิฉัน|ฉัน|หมอ|ครู|เร�
 /** "อย่าซื้อ | เพราะถูก": without the reason a "not" says something else. */
 const TURNS_ROUND = /อย่า(?!ง)|ห้าม|ไม่(?:ใช่|ได้|ต้อง|เคย|ควร|มี|อยาก|จำเป็น)|\b(?:not|never|no|don't)\b/iu;
 /** Only the first half of a sentence, or only who it is about. */
-const HALF = /^(?:ถ้า|หาก|เมื่อ(?!คืน|วาน|เช้า|ก่อน)|ก่อน(?!อื่น)|หลัง(?!คา)|ตอน(?!นี้|ที่ ?[0-9๐-๙])|เวลา|ระหว่าง|ขณะ|เพราะ|แม้|ถึงแม้|พอ(?!ดี|ใจ|เพียง)|สมมติ|สมมุติ|นอกจาก|แทนที่|ทั้งที่|สำหรับ|(?:คน|ผู้|สิ่ง|เรื่อง|เหตุผล|วัน|อย่างหนึ่ง)ที่|(?:if|when|before|after|while|because)\s)|ไม่ใช่แค่|ไม่ว่า|ยิ่ง(?!ใหญ่)|นอกจาก|ไม่เพียง|\bnot only\b/iu;
+const HALF = /^(?:ถ้า|หาก|เมื่อ(?!คืน|วาน|เช้า|ก่อน)|ก่อน(?!อื่น)|หลัง(?!คา)|ตอน(?!นี้|ที่ ?[0-9๐-๙])|เวลา|ระหว่าง|ขณะ|เพราะ|แม้|ถึงแม้|พอ(?!ดี|ใจ|เพียง)|สมมติ|สมมุติ|นอกจาก|แทนที่|ทั้งที่|สำหรับ|(?:คน|ผู้|สิ่ง|เรื่อง|เหตุผล|วัน|อย่างหนึ่ง)ที่|(?:if|when|before|after|while|because)\s)|ไม่ใช่แค่|(?<!หรือ)ไม่ว่า|ยิ่ง(?!ใหญ่)|นอกจาก|ไม่เพียง|\bnot only\b/iu;
 /** "แขกห้อง 302" is somebody, "ตั้งแต่ปี 2498" and "85,000 บาท" end what is said. */
 const NAMES_ONE = /(?<!ตั้งแต่|ใน|เมื่อ|ตอน|จาก|ถึง|ที่)(?:ห้อง|ชั้น|รุ่น|เบอร์|ข้อ|ปี|อายุ|สาย|ประตู|แถว|วันที่|เลขที่|เดือน|บ้าน) ?[0-9๐-๙]+$/u;
 const IN_YEAR = /(?:ปี|พ\.ศ\.|ค\.ศ\.) ?[0-9๐-๙]{4}$/u;
@@ -74,6 +74,8 @@ const SETS_UP = /^(?:หลัง|หลังจาก|ก่อน|เมื�
 const SETS_SCENE = /^(?:ใน|ที่|จาก|บน|ใต้|ตอน|ช่วง|เช้า|สำหรับ)$/u;
 const SETS_TIME = /^(?:วันนี้|วันก่อน|วันหนึ่ง|เมื่อวาน|เมื่อคืน|เมื่อก่อน|คืนนี้|คืนนั้น|คืนหนึ่ง|เช้านี้|เย็นนี้|เที่ยงคืน|สัปดาห์นี้|เดือนนี้|ปีนี้|ทุกวัน|ทุกเช้า|ทุกคืน|(?:คืน|สัปดาห์|อาทิตย์|เดือน|ปี)(?:ที่แล้ว|ก่อน|หน้า|นั้น))/u;
 const OPENER = /^(?:เคย)?(?:รู้|เคย|เชื่อ|ทราบ|จริง|เห็น|สงสัย|เป็น)(?:กัน)?(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|หรือยัง)(?:ครับ|คะ|ค่ะ)?[?？]?$/u;
+/** "รู้หรือไม่ว่าหมึกมีหัวใจ 3 ดวง": what follows is told, not asked. */
+const ASKS_FIRST = /^(?:เคย)?(?:รู้|ทราบ|เชื่อ)(?:กัน)?(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|หรือยัง)(?:ครับ|คะ)?ว่า/u;
 const GREETING = /^(?:สวัสดี|หวัดดี|ฮัลโหล|hello\b|hi\b|hey\b)/iu;
 const QUESTION = /^ทำไม|หรือ[^ ]+ดี$|(?:ไหม|มั้ย|ไหน|อะไร|ทำไม|ยังไง|อย่างไร|หรือเปล่า|หรือยัง|หรือไม่|เมื่อไหร่|เมื่อไร|เท่าไหร่|เท่าไร|ใคร)(?:ดี|กัน|บ้าง|อยู่|แน่|ล่ะ|เนี่ย|นะ|ครับ|คะ|ค่ะ)*$|[?？]$/u;
 /** The next phrase opens another thought, or only makes sense inside its own sentence. */
@@ -174,6 +176,7 @@ function belongTogether(before: string, next: string): boolean {
     || next.startsWith("ๆ")
     || (before.endsWith("ๆ") && (units(before) < 6 || /(?:ข้าง|หลาย|ต่าง|อื่น|เพื่อน|เด็ก|พี่|น้อง) ?ๆ$/u.test(before)))
     || PARTICLES.test(next)
+    || (/ปี$/u.test(before) && /^[พค]\.ศ\./u.test(next))
     || hangs(before);
 }
 
@@ -253,7 +256,7 @@ function completeThought(text: string, max: number, longest: number): string {
   const short = sure.filter((kept) => units(kept) <= max).at(-1);
   // The number is what such a line is about: it stays when it fits.
   const counted = afterNumber.find((kept) => kept.length > (short?.length ?? 0) && DIGITS.test(kept.slice(short?.length ?? 0)));
-  if (counted && units(counted) <= max && !QUESTION.test(text)) return counted;
+  if (counted && units(counted) <= max && !QUESTION.test(text.replace(ASKS_FIRST, ""))) return counted;
   if (isWhole(text, long)) return short && !DIGITS.test(text.slice(short.length)) ? short : text;
   return counted ?? short ?? sure.at(-1) ?? (topic || clause);
 }
@@ -316,6 +319,8 @@ export function keyLines(text: string, widthOf: (line: string) => number = units
   for (const { index, cost } of places) {
     const [first, last] = [text.slice(0, index).trimEnd(), text.slice(index)];
     if (units(first) < 4 || units(last) < 3) continue;
+    // "รัชดา | 19 ห้อง", "ราคา | 590 บาท": one short word is no line above its number.
+    if (units(first) <= 5 && !/\s/u.test(first) && /^[0-9๐-๙]/u.test(last)) continue;
     const [a, b] = [widthOf(first), widthOf(last)];
     const weight = Math.abs(a - b) + (a > b ? 1.2 : 0) + penalty[cost];
     if (weight < lowest) {
@@ -464,6 +469,11 @@ function titleOf(phrases: Phrase[]): OpeningTitle {
   const steps = [second, ...later.slice(0, 2)];
   const heading = steps.length === 3 && steps.every((phrase) => phrase.units <= 11 && !MOVES_ON.test(phrase.text));
   if (first.units <= 13 && second.units <= (ENDS_IN_AMOUNT.test(second.text) ? MAX_WHOLE_KEY : 15) && !heading && !MOVES_ON.test(second.text)) return pair(second.text);
+  // "ครม. | เคาะแจกเงินเกษตรกรไร่ละ 1,000 บาท": a short name alone says nothing.
+  if (first.units <= 10 && !TELLS.test(first.text) && !heading && !MOVES_ON.test(second.text) && !HALF.test(second.text)) {
+    const key = completeThought(second.text, MAX_WHOLE_KEY, MAX_TWO_LINE_KEY);
+    if (key && isWhole(first.text + " " + key, MAX_WHOLE_THOUGHT)) return pair(key);
+  }
   return alone(first);
 }
 

@@ -356,9 +356,11 @@ export function motionVisibleCopy(
 }
 
 /** What a card says in its own heading and picture, also under the clip's title, in reading order.
- * Empty for the layouts that leave the words to the title. */
-export function wordsUnderTitle(config: Card): string[] {
-  const { props, brand, script, figures, study, picture } = readCard(config);
+ * Empty for the layouts that leave the words to the title, and for a sum that goes on in its place after it. */
+export function wordsUnderTitle(config: Card, titleMs: number, durationMs: number): string[] {
+  const { props, brand, script, times, figures, study, picture } = readCard(config);
+  const sum = figures && times ? readNumberScene(config.templateId, { ...props, revealAtMs: times }) : undefined;
+  if (sum?.kind === "saving" && headlineHoldMs(sum, titleMs, durationMs)) return [];
   const picked = !!config.catalogSample || !script && !brand.direction;
   if (study || picture || props.hyperframeCode || !figures && !(picked && PICKED.has(config.templateId))) return [];
   return [props.title, figures ? props.badgeText : undefined, props.leftText, props.rightText, ...props.items ?? []]
