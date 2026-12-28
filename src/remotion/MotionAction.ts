@@ -221,7 +221,7 @@ export function paintAction(
     path(vein, 1.6, 0, 0, 0, -len * 0.78);
     ctx.restore();
   }
-  if (action === "palette" && !isFirstLookText()) return paintPaintMix(ctx, actionText, [], [], p, 5, colors, { x: 270, y: 345, scale: 0.95, sum: null });
+  if (action === "palette" && !isFirstLookText()) return paintPaintMix(ctx, [{ text: actionText, before: [], after: [], seconds: 5 }], p, colors, { x: 270, y: 345, scale: 0.95, sum: null });
   if (action in OBJECTS) {
     paintObject(ctx, action as ObjectArt, p, colors);
     return;

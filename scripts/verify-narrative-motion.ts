@@ -78,6 +78,11 @@ for (const [text, before, after, expected] of [
   ["สีม่วงได้จากสีแดงกับสีน้ำเงิน", [], [], "red+blue=purple"],
   ["ตักสีเหลือง ใส่สีฟ้า", [], ["คนจนเป็นสีเขียว"], "yellow+sky=?"],
   ["คนจนเป็นสีเขียว", ["ตักสีเหลือง ใส่สีฟ้า"], [], "yellow+sky=green"],
+  // A paint put into a finished colour changes it. The finished colour itself is not another paint.
+  ["แล้วเติมสีขาวผสมลงไป", ["ผสมสีแดงกับสีน้ำเงิน ได้สีม่วง"], ["จะได้สีม่วงอ่อน"], "red+blue+white=?"],
+  ["แล้วเติมสีเหลืองผสมลงไป", ["ผสมสีแดงกับสีน้ำเงิน ได้สีม่วง"], [], "red+blue+yellow=brown"],
+  ["ผสมสีเขียวกับสีแดงจะได้สีน้ำตาล", ["สีเหลืองผสมสีน้ำเงินได้สีเขียว"], [], "yellow+blue+red=brown"],
+  ["ผสมสีเหลืองกับสีน้ำเงิน", ["วันนี้มาทำให้ได้สีเขียว"], [], "yellow+blue=green"],
 ] as const) assert.equal(sum(text, [...before], [...after]), expected, text);
 assert.ok(mixesPaint("ผสมสีแดงกับสีเหลือง") && !mixesPaint("เสื้อสีแดงกับกางเกงสีดำ") && !mixesPaint("ใส่น้ำตาลกับครีมแล้วคน"));
 

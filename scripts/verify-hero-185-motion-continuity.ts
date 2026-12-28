@@ -5,6 +5,8 @@ import { matchMotionFrames } from "../src/lib/motion-frames";
 import { planMotionSceneForWindow } from "../src/lib/motion-broll-catalog";
 import { paintMotionBrollCanvas } from "../src/remotion/MotionBrollScene";
 import { planFastBrollMotionHybrid } from "../src/lib/render/fast-broll-compositor";
+import { cardArtContext, cardsBefore } from "../src/lib/motion-session";
+import { captionsSpeakForCard, captionTrackPopups } from "../src/lib/motion-visible-copy";
 import type { BrollVideo } from "../src/remotion/types";
 
 const left = { src: "/api/stocks/left.mp4", start: 0, end: 2, clipOffset: 1, clipDuration: 10 };
@@ -26,6 +28,27 @@ function draw(v: BrollVideo, p: number, overlay: boolean) {
   paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, v.motionTemplate!, p, { look: 2, overFootage: overlay });
   return canvas.getContext("2d");
 }
+/** A run of drawn cards that follow each other without a break. */
+function run(texts: string[], seconds = 3.5): BrollVideo[] {
+  return texts.map((text, i) => ({
+    ...card("clip-faceless-doodle-explainer", text), start: i * seconds, end: (i + 1) * seconds,
+  }));
+}
+/** One frame of card `i`. `titled` is the number of cards under the title; `alone` hides the cards before it. */
+function pose(clips: BrollVideo[], titled: number, i: number, p: number, { alone = false, look }: { alone?: boolean; look?: number } = { look: 2 }) {
+  const captions = captionTrackPopups(clips.map(c => ({ text: c.motionTemplate!.props!.subtitle!, startMs: c.start * 1000, endMs: c.end * 1000 })), 30);
+  const canvas = createCanvas(270, 480), c = clips[i];
+  paintMotionBrollCanvas(canvas as unknown as HTMLCanvasElement, c.motionTemplate!, p, {
+    look, suppressTopHeader: i < titled, durationMs: (c.end - c.start) * 1000, artContext: cardArtContext(clips, i),
+    coveredByCaptions: captionsSpeakForCard(c.motionTemplate, captions, Math.round(c.start * 30), Math.round(c.end * 30), 30),
+    cardsBefore: alone ? undefined : cardsBefore(clips, i, { fps: 30, captions, titleEndFrame: titled ? Math.round(clips[titled - 1].end * 30) : 0 }),
+  });
+  return canvas.getContext("2d").getImageData(0, 0, 270, 480).data;
+}
+type Pixels = ReturnType<typeof pose>;
+/** Mean difference per channel, 0 to 255. */
+const change = (a: Pixels, b: Pixels) => a.reduce((sum, v, i) => sum + Math.abs(v - b[i]), 0) / a.length;
+const LAST = 104 / 105;
 async function main() {
   const mid = card();
   const rows = await matchMotionFrames([left, mid, right], 30, "cut", read);
@@ -83,9 +106,35 @@ async function main() {
     (await matchMotionFrames([left, stale, right], 30, "cut", async () => null))[1].motionBackdrop,
     undefined,
   );
-  const plan = (bgVideos: BrollVideo[]) =>
+  // A picture that goes on over a card border moves on from where it stood.
+  for (const [titled, texts] of [
+    [1, ["บีบสีเหลือง ผสมสีแดง", "ผสมสีแดง คนต่อจนเป็นสีส้ม"]],
+    [1, ["เริ่มจากบีบสีแดงลงจานสี", "เติมสีเหลืองผสมลงไป", "คนให้เข้ากันจะได้สีส้ม"]],
+    [0, ["ผสมสีแดงกับสีน้ำเงิน ได้สีม่วง", "แล้วเติมสีขาวผสมลงไป", "จะได้สีม่วงอ่อนหวานๆ"]],
+    [1, ["แม่สีน้ำเงินผสมกับสีแดงจะได้สีอะไร", "ลองผสมสีในจานดู", "คำตอบคือสีม่วง"]],
+    [0, ["สีเหลืองผสมสีน้ำเงินได้สีเขียว", "ผสมสีเขียวกับสีแดงจะได้สีน้ำตาล", "ผสมสีน้ำตาลกับสีขาวได้สีครีม"]],
+    [1, ["ผสมสีให้เข้ากันก่อนลงกระดาษ", "ผสมสีทีละน้อย อย่ารีบ"]],
+  ] as const) {
+    const clips = run([...texts]);
+    for (let i = 1; i < clips.length; i++) {
+      const jump = change(pose(clips, titled, i - 1, LAST), pose(clips, titled, i, 0));
+      assert.ok(jump < 2, `${texts[i]} jumps at its border: ${jump.toFixed(2)}`);
+    }
+    if (titled) assert.ok(change(pose(clips, titled, 0, LAST), pose(clips, titled, 1, 0, { alone: true, look: 2 })) > 3, "the check cannot see a jump");
+    assert.equal(change(pose(clips, titled, 1, .3, {}), pose(clips, titled, 1, .3, { alone: true })), 0, "a clip without a look changed");
+  }
+  const folds = run(["พับกระดาษครึ่งแผ่น", "พับกระดาษอีกครั้งให้มุมตรงกัน"]);
+  const jump = (alone: boolean) => change(pose(folds, 1, 0, LAST), pose(folds, 1, 1, 0, { alone, look: 2 }));
+  assert.ok(jump(false) < jump(true) / 2, "the guide changes size at the border");
+  const bare = { fps: 30, captions: [] };
+  const mixing = run(["ผสมสีแดง", "ผสมสีเหลือง", "ได้สีส้ม"]);
+  assert.deepEqual(cardsBefore(mixing, 2, bare).map(c => c.text), ["ผสมสีแดง", "ผสมสีเหลือง"]);
+  assert.deepEqual(cardsBefore([mixing[0], { ...left, start: 3.5, end: 7 }, mixing[2]], 2, bare), [], "footage breaks the run");
+  assert.deepEqual(cardsBefore([mixing[0], { ...mixing[1], end: 6 }, mixing[2]], 2, bare), [], "a gap breaks the run");
+
+  const plan = (bgVideos: BrollVideo[], look?: number) =>
     planFastBrollMotionHybrid(
-      { bgVideos, keywordPopups: [], voiceFile: "", voiceVolume: 1, durationInFrames: 210, brollTransition: "cut" },
+      { bgVideos, keywordPopups: [], voiceFile: "", voiceVolume: 1, durationInFrames: 210, brollTransition: "cut", ...(look ? { look } : {}) },
       { width: 540, height: 960, fps: 30, durationInFrames: 210 },
     );
   const a = plan(rows),
@@ -93,6 +142,13 @@ async function main() {
   assert.ok(a.eligible && b.eligible);
   assert.notEqual(a.windows[0].cacheKey, b.windows[0].cacheKey, "wrong backdrop reused");
   assert.deepEqual(a.windows[0].singleWindowShortConfig.bgVideos[0].motionBackdrop, bg);
+  // A card rendered on its own knows its neighbours, in a clip with the current look only.
+  const pair = (first: string) => [{ ...left, start: 0, end: 5 }, ...[first, "คนจนเป็นสีส้ม"].map((text, i) => ({ ...run([text])[0], start: 5 + i, end: 6 + i }))];
+  const alone = (first: string, look?: number) => plan(pair(first), look).windows[1];
+  assert.deepEqual(alone("ผสมสีแดง", 2).singleWindowShortConfig.cardNeighbours?.cardsBefore.map(c => c.text), ["ผสมสีแดง"]);
+  assert.notEqual(alone("ผสมสีแดง", 2).cacheKey, alone("ผสมสีเหลือง", 2).cacheKey, "wrong neighbour reused");
+  assert.equal(alone("ผสมสีแดง").singleWindowShortConfig.cardNeighbours, undefined);
+  assert.equal(alone("ผสมสีแดง").cacheKey, alone("ผสมสีเหลือง").cacheKey);
   console.log(
     "PASS trimmed plates, transparent subject area, opaque fallback, disabled/gap/contain/stale guards and hybrid cache",
   );

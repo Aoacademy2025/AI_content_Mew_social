@@ -68,36 +68,51 @@ function shade(hex: string, tone?: string) {
 
 /** `before` and `after` are what the neighbouring pictures of the same clip say. */
 export function readPaintMix(text: string, before: readonly string[] = [], after: readonly string[] = []): PaintMix {
-  const scan = (copy: string) => {
+  const has = (list: readonly Paint[], paint: Paint) => list.some(part => part.hex === paint.hex);
+  const scan = (copy: string, opening = "") => {
     const parts: Paint[] = [];
     let result: Paint | null = null;
     for (const match of copy.matchAll(MENTION)) {
       const [, lead, name, tone, next] = match;
       const latin = /^[a-z]/i.test(name);
       if (!lead && !next && !latin || !/^สี/u.test(lead) && NEEDS_LEAD.test(name)) continue;
-      const start = match.index, ahead = copy.slice(0, start);
+      const start = match.index, ahead = opening + copy.slice(0, start);
       if (DENIED.test(ahead + (/^สี/u.test(lead) ? "" : lead))) continue;
       const item = NAMES.find(entry => entry.name === name.toLowerCase())!;
       const paint: Paint = { hue: item.hue, hex: shade(HUES[item.hue][0], tone), at: start / Math.max(1, copy.length) };
       const from = /^\s*(?:ได้|เกิด|มา|ทำ)\s*จาก/u.test(copy.slice(start + match[0].length));
       if (from || RESULT.test(ahead.trimEnd())) result = paint;
-      else if (!parts.some(part => part.hex === paint.hex)) parts.push(paint);
+      else if (!has(parts, paint)) parts.push(paint);
     }
     return { parts, result };
   };
-  const earlier = scan(before.join(" ")), own = scan(text);
-  // Neighbouring windows can repeat a phrase, so a paint already on the palette is not picked twice.
-  const held = earlier.parts;
-  const parts = [...held.map(part => ({ ...part, at: 0 })), ...own.parts.filter(part => !held.some(h => h.hex === part.hex))].slice(0, 4);
-  let result = own.result ?? earlier.result;
+  const held: Paint[] = [];
+  let made: Paint | null = null, late: Paint[] = [];
+  // Neighbouring windows can repeat a phrase, so a paint already on the palette is not picked twice,
+  // and a colour that was mixed here is already in the middle.
+  const fresh = (list: readonly Paint[]) => list.filter(part => !has(held, part) && !(held.length > 1 && part.hex === made?.hex));
+  const opening = (i: number) => before[i] ? before[i] + " " : "";
+  before.forEach((copy, i) => {
+    const said = scan(copy, opening(i - 1)), added = fresh(said.parts);
+    if (said.result) late = []; else if (made && held.length > 1) late.push(...added);
+    made = said.result ?? made;
+    held.push(...added);
+  });
+  const own = scan(text, opening(before.length - 1)), added = fresh(own.parts), was = made as Paint | null;
+  const parts = [...held.map(part => ({ ...part, at: 0 })), ...added].slice(0, 4);
+  // A new paint put into a finished colour changes it, so that colour is no longer the answer.
+  if (was && held.length > 1) late.push(...added);
+  const changed = !own.result && !!was && late.length > 0;
+  let result = own.result ?? (changed ? null : was);
   const open = !result && (/อะไร|สีไหน|ไหม|หรือเปล่า|[?？]/u.test(text)
     || after.some(copy => scan(copy).result || /คน(?:ให้|จน|ไป)|ผสม|สีใหม่/u.test(copy)));
-  if (!result && !open && parts.length === 2) {
-    const [a, b] = parts, hue = pairResult(a.hue, b.hue);
+  const pair = changed ? late.length === 1 ? [was, late[0]] : [] : parts;
+  if (!result && !open && pair.length === 2) {
+    const [a, b] = pair, hue = pairResult(a.hue, b.hue);
     const base = b.hue === "white" || b.hue === "black" ? a : b, other = base === a ? b : a;
     if (hue) result = { hue, hex: HUES[hue][0], at: 1 };
     // White lightens and black darkens any other paint.
     else if (other.hue === "white" || other.hue === "black") result = { hue: base.hue, hex: shade(base.hex, other.hue === "white" ? "อ่อน" : "เข้ม"), at: 1 };
   }
-  return { parts, result, open, held: Math.min(held.length, parts.length), settled: !own.result && !!earlier.result };
+  return { parts, result, open, held: Math.min(held.length, parts.length), settled: !own.result && !changed && !!was };
 }
