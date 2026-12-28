@@ -19,7 +19,7 @@ import {
 import { isMotionBrollUri, parseMotionTemplateIdFromUri } from "@/lib/motion-broll-catalog";
 import { isCurrentLook, lookField } from "@/lib/look";
 import { cardArtContext, cardsBefore } from "@/lib/motion-session";
-import { captionsSpeakForCard, captionTrackPopups, clipEnding, pictureCutAfter } from "@/lib/motion-visible-copy";
+import { cardDips, captionsSpeakForCard, captionTrackPopups, clipEnding, pictureCutAfter } from "@/lib/motion-visible-copy";
 import { sanitizeBackgroundColors } from "@/lib/render-background";
 import {
   effectiveSfxMode,
@@ -355,6 +355,7 @@ export function computeMotionWindowCacheKey(args: {
   thaiWordBreaks?: unknown;
   captionTrack?: unknown;
   cardNeighbours?: unknown;
+  cardDip?: unknown;
   look?: unknown;
 }): string {
   return createHash("sha256")
@@ -362,7 +363,7 @@ export function computeMotionWindowCacheKey(args: {
       canonicalJsonForHash({
         // Identical script props now render content-specific illustrations.
         // A clip without `look` keeps the segments it already has.
-        version: isCurrentLook(args.look) ? "motion-hybrid-v7" : "motion-hybrid-v6",
+        version: isCurrentLook(args.look) ? "motion-hybrid-v8" : "motion-hybrid-v6",
         motionBackdrop: args.motionBackdrop ?? null,
         width: args.width,
         height: args.height,
@@ -374,6 +375,7 @@ export function computeMotionWindowCacheKey(args: {
         thaiWordBreaks: args.thaiWordBreaks ?? null,
         captionTrack: args.captionTrack,
         cardNeighbours: args.cardNeighbours,
+        cardDip: args.cardDip,
       }),
     )
     .digest("hex")
@@ -464,6 +466,7 @@ export function planFastBrollMotionHybrid(
     cfg.brollTransition,
     cfg.look,
   );
+  const dips = cardDips(indexedSegs.map((item) => item.seg), indexedSegs.map((item) => item.endFrame - item.startFrame), cfg.look);
   const cfAt = (a: number, b: number) =>
     Math.min(CROSSFADE_FRAMES, Math.floor(Math.min(a, b) / 3));
 
@@ -517,6 +520,7 @@ export function planFastBrollMotionHybrid(
       thaiWordBreaks: resolvedWordBreaks,
       captionTrack,
       cardNeighbours,
+      cardDip: dips[i],
       look: cfg.look,
     });
     const cachePath = path.join(cacheDir, `motion-${cacheKey}.mp4`);
@@ -528,6 +532,8 @@ export function planFastBrollMotionHybrid(
           end: durationSec,
           brollEnabled: true,
           keepClipAudio: false,
+          // How it meets the next picture is up to the whole clip. On its own it would end in a fade to black.
+          ...(isCurrentLook(cfg.look) ? { transition: "cut" as const } : {}),
         },
       ],
       keywordPopups: [],
@@ -540,6 +546,7 @@ export function planFastBrollMotionHybrid(
       ...(resolvedWordBreaks ? { thaiWordBreaks: resolvedWordBreaks } : {}),
       ...(captionTrack ? { captionTrack } : {}),
       ...(cardNeighbours ? { cardNeighbours } : {}),
+      ...(dips[i] ? { cardDip: dips[i] } : {}),
       ...lookField(cfg.look),
     };
     windows.push({

@@ -9,6 +9,7 @@ import { paintStudyNumbers } from "./study-numbers";
 import { paintStudyPaper, paintStudyQuote } from "./study-paper";
 import { isFirstLookText, withLookText } from "../lib/look";
 import type { CardBefore } from "../lib/motion-session";
+import type { CardDip } from "../lib/motion-visible-copy";
 import React, { useLayoutEffect, useRef } from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import { motionTextBoundaries } from "../lib/motion-text";
@@ -3071,6 +3072,7 @@ export function MotionBrollScene({
   tailFrames,
   headFrames,
   staysUnder = false,
+  dip,
   suppressTopHeader = false,
   titleUntilMs,
   coveredByCaptions = false,
@@ -3087,6 +3089,8 @@ export function MotionBrollScene({
   headFrames: number;
   /** The next picture fades in over this one, so this one does not fade out itself. */
   staysUnder?: boolean;
+  /** A chosen fade between two drawn cards. */
+  dip?: CardDip;
   suppressTopHeader?: boolean;
   /** Ms from the card's start at which the headline over it is gone. */
   titleUntilMs?: number;
@@ -3128,6 +3132,9 @@ export function MotionBrollScene({
         })
       : 1;
   const opacity = Math.min(fadeIn, fadeOut);
+  const clamped = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
+  const dipIn = dip?.in ? interpolate(frame, [0, dip.in.frames], [1, 0], clamped) : 0;
+  const dipOut = dip?.out ? interpolate(frame, [segDurFrames - 1 - dip.out.frames, segDurFrames - 1], [0, 1], clamped) : 0;
 
   const captionEndChar = captionCues?.filter(c => c.from <= frame).reduce((sum, c) => sum + c.text.replace(/\s/gu, "").length, 0);
   useLayoutEffect(() => {
@@ -3144,6 +3151,8 @@ export function MotionBrollScene({
         data-motion-broll-template={resolvedConfig.templateId}
         style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
       />
+      {dipIn > 0 && <AbsoluteFill style={{ background: dip!.in!.color, opacity: dipIn }} />}
+      {dipOut > 0 && <AbsoluteFill style={{ background: dip!.out!.color, opacity: dipOut }} />}
     </AbsoluteFill>
   );
 }

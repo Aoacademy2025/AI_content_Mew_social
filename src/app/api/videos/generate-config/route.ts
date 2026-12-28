@@ -21,7 +21,8 @@ import {
   resolveMotionBrandCiFromPalette,
 } from "@/lib/motion-broll-catalog";
 import { narrativeMotionDirection } from "@/lib/motion-narrative";
-import { withLookText } from "@/lib/look";
+import { clipArtSubject } from "@/remotion/clip-art-subject";
+import { isCurrentLook, withLookText } from "@/lib/look";
 import { recordTelemetryEvent } from "@/lib/telemetry";
 
 export const maxDuration = 120; // 2 min â€” 100+ captions config generation
@@ -792,11 +793,14 @@ export async function POST(req: Request) {
               fontFamily,
               accentColor,
             });
+            const spokenText = overlappingCap?.text || seg.keyword || scenes[0] || "";
+            // A story card without a picture of its words is worse than the same footage once more.
+            if (storyDirection && isCurrentLook(body?.look) && !clipArtSubject(storyDirection, spokenText)) return null;
             const planned = withLookText(body?.look, () => planMotionSceneForWindow({
               themeId: "hyperframe-kinetic",
               windowIndex: idx,
               totalWindows: total,
-              spokenText: overlappingCap?.text || seg.keyword || scenes[0] || "",
+              spokenText,
               brandCi: storyDirection ? { ...brandCi, direction: storyDirection, narrative: true } : brandCi,
             }));
             return {

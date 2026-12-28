@@ -5,6 +5,7 @@ import { readableEarly, withoutOwnMark } from "../lib/waiting-rows";
 import { breakLines } from "./motion-lines";
 import { motionClock } from "./motion-reveal";
 import { remindedText } from "./object-art";
+import { pictureWords } from "./picture-words";
 import type { Brushes } from "./study-bento";
 
 type Canvas = CanvasRenderingContext2D;
@@ -19,7 +20,7 @@ const ease = (t: number, start: number, span: number) => 1 - (1 - clamp((t - sta
 const PICTURES = [
   ["summary", /สรุป|ทบทวน|ทวน(?:อีก|ซ้ำ)|recap|summar/iu],
   ["example", /ตัวอย่าง|เคส(?:จริง|ลูกค้า|ศึกษา)|กรณีศึกษา|example|casestudy/iu],
-  ["try", /ทำตาม|ลองทำ|ลองใช้|ลงมือ|ฝึก|ลอง(?!จิ|กอง)|กดปุ่ม|คลิก|practice|try/iu],
+  ["try", /ทำตาม|ลองทำ|ลองใช้|ลงมือ|ฝึก|(?:ทด)?ลอง(?!จิ|กอง)|กดปุ่ม|คลิก|practice|try/iu],
   ["ai", /\bai\b|เอไอ|chatgpt|gemini|prompt/iu],
   ["choose", /หัวข้อ|เลือก|topic|choose|pick/iu],
   ["question", /คำถาม|ถาม|สงสัย|ทำไม|[?？]|question|ask(?!e)/iu],
@@ -38,15 +39,21 @@ const PICTURES = [
   ["growth", /เพิ่ม|เติบโต|โตขึ้น|ยอด|ผลลัพธ์|สถิติ|วัดผล|พัฒนา|grow|result|measure/iu],
   ["target", /เป้า|โฟกัส|จุดประสงค์|ตรงจุด|goal|target|focus/iu],
   ["search", /ค้น|หาข้อมูล|วิเคราะห์|สำรวจ|สังเกต|research|search|analy/iu],
-  ["plan", /แผน|โครง(?!การ)|ขั้นตอน|ตาราง|จัดลำดับ|เตรียม|plan|outline|prepare/iu],
+  ["plan", /วางแผน|แผน(?!ก)|โครง(?!การ)|ขั้นตอน|ตาราง|จัดลำดับ|เตรียม|plan|outline|prepare/iu],
   ["check", /เช็[กค]|ตรวจ|ยืนยัน|check|review/iu],
   ["idea", /ไอเดีย|คิด|เคล็ดลับ|เทคนิค|เข้าใจ|เรียนรู้|idea|tip|learn/iu],
 ] as const satisfies readonly (readonly [string, RegExp])[];
 export type StepPicture = typeof PICTURES[number][0];
 
+const wordsOf = new Intl.Segmenter("th", { granularity: "word" });
+/** A word inside another one (ภาพ in คุณภาพ, งบ in สงบ) or used in another sense names no picture. */
 export function stepPicture(phrase: string): StepPicture | undefined {
-  const words = remindedText(phrase);
-  return PICTURES.find(([kind, named]) => named.test(words) || kind === "money" && spokenMoney(words).length > 0)?.[0];
+  const words = remindedText(phrase), plain = pictureWords(words);
+  const starts = new Set([...wordsOf.segment(words)].map(({ index }) => index));
+  const opens = (at: number) => starts.has(at) || /[฀-๿]/u.test(words[at - 1]) !== /[฀-๿]/u.test(words[at]) || /\d/.test(words[at - 1]);
+  const names = (named: RegExp, text: string) => [...text.matchAll(new RegExp(named, named.flags + "g"))].some(({ index }) => opens(index));
+  return PICTURES.find(([kind, named]) => names(named, kind === "check" ? words : plain)
+    || kind === "money" && spokenMoney(words).length > 0)?.[0];
 }
 
 /** One line picture inside a circle of radius 60 around the origin. `t` keeps it alive, in seconds; `sign` goes on the coin. */
@@ -412,7 +419,9 @@ export function paintExpertSteps(
     c.save();
     c.globalAlpha *= alpha;
     c.scale(1.28 * scale, 1.28 * scale);
-    if (kind || !numbered(i)) paintPicture(c, b, kind ?? (markOf(i) ? "check" : "voice"), ink, 5, t, currencySign(items[i], items));
+    if (kind || markOf(i) && !numbered(i)) paintPicture(c, b, kind ?? "check", ink, 5, t, currencySign(items[i], items));
+    // Words that name no picture get the star of their row: it says nothing.
+    else if (!numbered(i)) star(0, 0, 50 + 4 * Math.sin(t * 2.2), ink);
     else {
       c.textAlign = "center";
       c.textBaseline = "middle";

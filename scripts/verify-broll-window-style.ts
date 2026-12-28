@@ -14,7 +14,7 @@ import {
   effectiveBrollFit,
   effectiveBrollTransition,
 } from "../src/lib/broll-window-style";
-import { clipEndsWithoutFade, pictureCutAfter } from "../src/lib/motion-visible-copy";
+import { cardDips, clipEndsWithoutFade, pictureCutAfter } from "../src/lib/motion-visible-copy";
 import { readPendingBrollApply, writePendingBrollApply, type PendingBrollApply } from "../src/lib/broll-apply-recovery";
 
 let passed = 0;
@@ -210,10 +210,21 @@ check("two drawn cards in a row change on a cut, so their words never lie on eac
   assert.deepEqual(pictureCutAfter([card, bare, footage, card, card], undefined, 2), [true, false, false, true, false]);
   assert.deepEqual(pictureCutAfter([card, card, footage], "dissolve", 2), [true, false, false]);
   assert.deepEqual(pictureCutAfter([footage, footage, card], "cut", 2), [true, true, true]);
-  assert.deepEqual(pictureCutAfter([{ ...card, transition: "dissolve" }, card], undefined, 2), [false, false], "a fade chosen for this very picture stays");
+  assert.deepEqual(pictureCutAfter([{ ...card, transition: "dissolve" }, card], undefined, 2), [true, false], "a fade chosen for this very picture is a dip");
   assert.deepEqual(pictureCutAfter([card, { ...card, brollEnabled: false }], undefined, 2), [false, false]);
   for (const look of [undefined, null, 1, "2"])
     assert.deepEqual(pictureCutAfter([card, card, { ...footage, transition: "cut" }], undefined, look), [false, false, true], "an older clip keeps its fades");
+});
+
+check("a fade chosen between two drawn cards goes through the colour of the first card", () => {
+  const card = { src: "motion://bento.glass-metrics", motionTemplate: { templateId: "bento.glass-metrics", brandCi: { backgroundColor: "#123456" } } }, footage = { src: "/api/stocks/a.mp4" };
+  const chosen = { ...card, transition: "dissolve" }, dip = { frames: 5, color: "#123456" };
+  assert.deepEqual(cardDips([chosen, card, card], [90, 90, 90], 2), [{ out: dip }, { in: dip }, undefined]);
+  assert.deepEqual(cardDips([chosen, chosen, card], [90, 90, 90], 2), [{ out: dip }, { in: dip, out: dip }, { in: dip }]);
+  assert.deepEqual(cardDips([chosen, card], [90, 6], 2)[1], { in: { ...dip, frames: 2 } }, "a very short card is not eaten by it");
+  assert.deepEqual(cardDips([card, card], [90, 90], 2), [undefined, undefined], "nobody chose a fade here");
+  assert.deepEqual(cardDips([chosen, footage, chosen], [90, 90, 90], 2), [undefined, undefined, undefined], "footage still dissolves");
+  for (const look of [undefined, 1, "2"]) assert.deepEqual(cardDips([chosen, card], [90, 90], look), [undefined, undefined], "an older clip keeps its dissolve");
 });
 
 console.log("browser apply journal");

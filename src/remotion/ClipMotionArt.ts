@@ -2,7 +2,7 @@ import { motionAction, motionSubject, paintAction } from "./MotionAction";
 import { paintArchiveArt } from "./archive-art";
 import { paintPaintMix } from "./paint-mix-art";
 import type { CardBefore } from "../lib/motion-session";
-import { sceneSubject } from "./clip-art-subject";
+import { sceneHas, sceneSubject } from "./clip-art-subject";
 import { OBJECTS } from "./object-art";
 import { pictureWords } from "./picture-words";
 import { doodleProp, paintDoodleProp } from "./study-doodle";
@@ -33,6 +33,17 @@ function thingsInTurn(direction: "editorial" | "product", full: string, context:
     said += phrase.length + 1;
   }
   return out;
+}
+
+/** One of three neutral pictures for a card, by its words, and never the one of the card before it. */
+export function neutralTurn(full: string, context: readonly string[]): number {
+  const own = context.indexOf(full);
+  let turn = -1;
+  for (const text of [...context.slice(0, Math.max(0, own)), full]) {
+    const wish = [...text].reduce((sum, letter) => sum + letter.codePointAt(0)!, 0) % 3;
+    turn = wish === turn ? (wish + 1) % 3 : wish;
+  }
+  return turn;
 }
 
 // Rely on the visible subtitle track only when it carries the entire line.
@@ -104,6 +115,15 @@ export function paintClipMotionArt(
     gradient.addColorStop(1, color.slice(0, 7) + "00");
     ctx.fillStyle = gradient;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  function bareTrees(shadow: string) {
+    for (let i = 0; i < 18; i++) {
+      const x = (i % 2 ? 540 : 0) + (i % 2 ? -1 : 1) * ((i * 29) % 125) + p * 17;
+      const y = 140 + i * 17;
+      line(shadow, 7, x, 510, x - 9, y + 62, x, y);
+      line(shadow, 3, x - 9, y + 96, x + 22, y + 46, x + 21, y + 20);
+      line(shadow, 3, x - 7, y + 72, x - 27, y + 46, x - 40, y + 20);
+    }
   }
   function presenter(focus?: {x:number; y:number}) {
     // The hand points along the ray to the moving subject. Bend the elbow
@@ -447,6 +467,8 @@ export function paintClipMotionArt(
   const scene = sceneSubject(direction, text);
   const named = firstLook ? text : pictureWords(text);
   const thing = !firstLook && direction === "illustrated" && automatic && full ? doodleProp(full) : null;
+  // The words name nothing this style can show, so the card is a page with the words on it.
+  const wordsAlone = !firstLook && !scene && (night || direction === "archive");
   if (scene === "book") {
     glow(270, 357, 260, primary + "45");
     ctx.translate(270, 355);
@@ -460,6 +482,15 @@ export function paintClipMotionArt(
         line(inkFor(accent) + "70", 3, 19, y, 19 + 110 * rise(i * .06), y - 27 * rise(i * .06));
       }
       ctx.restore();
+    }
+  } else if (wordsAlone) {
+    glow(270, 400, 330, (night ? "#B1CDE7" : accent) + "1C");
+    if (night) bareTrees(dark ? paper : ink);
+    else for (const side of [-1, 1]) {
+      const y = side < 0 ? 252 : 612, reach = 150 * rise(.04);
+      line(accent + "B0", 2, 270 - reach, y, 270 - 14, y);
+      line(accent + "B0", 2, 270 + 14, y, 270 + reach, y);
+      line(accent, 0, 270, y - 7, 277, y, 270, y + 7, 263, y);
     }
   } else if (night || direction === "archive") {
     // Parallax, with the furthest layers barely moving. Leave the shadows intact.
@@ -480,7 +511,7 @@ export function paintClipMotionArt(
       ctx.fill();
       ctx.restore();
     }
-    if (/บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(named)) {
+    if (firstLook ? /บ้าน|ห้อง|ประตู|ศาลา|หน้าต่าง|เรือน|house|window/i.test(text) : sceneHas("house", direction, text)) {
       ctx.fillStyle = shadow;
       ctx.fillRect(170, 383, 190, 94);
       line(shadow, 0, 130, 401, 185, 365, 245, 309, 300, 364, 403, 404);
@@ -543,7 +574,7 @@ export function paintClipMotionArt(
         const y = 423 + i * 41 % 81;
         line(accent + "66", 1, x, y, x + 7 + i % 5 * 5, y);
       }
-    } else if (!night && (firstLook ? /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i : /เรือ(?!น)|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i).test(named)) {
+    } else if (!night && (firstLook ? /เรือ|น้ำ|ฝั่ง|ท่า|ทะเล|river|boat/i.test(text) : sceneHas("river", direction, text))) {
       // River, longboat and sail, kept separate from the nocturnal forest.
       ctx.fillStyle = paper;
       ctx.fillRect(0, 415, 540, 120);
@@ -560,13 +591,7 @@ export function paintClipMotionArt(
         line(accent + "66", 1, x, y, x + (i % 6) * 11, y);
       }
     }
-    if (night) for (let i = 0; i < 18; i++) {
-      const x = (i % 2 ? 540 : 0) + (i % 2 ? -1 : 1) * ((i * 29) % 125) + p * 17;
-      const y = 140 + i * 17;
-      line(shadow, 7, x, 510, x - 9, y + 62, x, y);
-      line(shadow, 3, x - 9, y + 96, x + 22, y + 46, x + 21, y + 20);
-      line(shadow, 3, x - 7, y + 72, x - 27, y + 46, x - 40, y + 20);
-    }
+    if (night) bareTrees(shadow);
     for (let i = 0; i < 40; i++) dot((i * 139 + p * 24) % 540, 150 + i * 83 % 345 - p * 15, i % 3 + .3, accent + "66");
     const fog = ctx.createLinearGradient(0, 440, 0, 536);
     fog.addColorStop(0, paper + "00");
@@ -632,6 +657,56 @@ export function paintClipMotionArt(
       ctx.translate(112, 376);
       ctx.scale(.92, .92);
       presenter({x: focus.x - 112 + 98, y: focus.y - 376 + 428});
+    } else if (!firstLook && !/เวลา|นาที|วินาที|ชั่วโมง|วาด|วงกลม/.test(named)) {
+      // The words name nothing to show. A speech bubble, a page and a board take turns: none of them claims a thing.
+      const seconds = p * (durationMs ? durationMs / 1000 : 4), turn = neutralTurn(full ?? text, artContext);
+      const center = {x: turn ? 372 : 384, y: turn ? 352 : 296};
+      ctx.save();
+      ctx.translate(center.x, center.y + 4 * sway);
+      ctx.scale(rise(.02), rise(.02));
+      if (turn === 0) {
+        ctx.beginPath();
+        ctx.roundRect(-82, -52, 164, 104, 44);
+        ctx.fillStyle = accent; ctx.fill();
+        ctx.strokeStyle = ink; ctx.lineWidth = 6; ctx.stroke();
+        line(accent, 0, -58, 34, -86, 78, -22, 48);
+        line(ink, 6, -62, 40, -86, 78, -22, 51);
+        for (let i = -1; i < 2; i++) dot(i * 38, -7 * Math.max(0, Math.sin(seconds * 4 - i)), 10, inkFor(accent));
+      } else if (turn === 1) {
+        ctx.rotate(.05 + .015 * sway);
+        line(primary, 0, -70, -86, 92, -86, 92, 116, -70, 116);
+        line(paper, 0, -82, -98, 80, -98, 80, 104, -82, 104);
+        line(ink, 6, -82, -98, 80, -98, 80, 104, -82, 104, -82, -98);
+        dot(0, -98, 11, primary);
+        for (let i = 0; i < 5; i++) {
+          const k = rise(.08 + i * .07);
+          if (k > 0) line(i ? ink + "70" : ink, i ? 6 : 9, -56, -58 + i * 34, -56 + (i === 4 ? 62 : i ? 112 : 84) * k, -58 + i * 34);
+        }
+      } else {
+        line(ink, 7, -58, 84, -78, 152);
+        line(ink, 7, 58, 84, 78, 152);
+        ctx.beginPath();
+        ctx.roundRect(-108, -92, 216, 176, 12);
+        ctx.fillStyle = paper; ctx.fill();
+        ctx.strokeStyle = ink; ctx.lineWidth = 7; ctx.stroke();
+        // One loose line, drawn while the guide talks.
+        ctx.beginPath();
+        const drawn = rise(.05) * .5 + .5 * Math.min(1, p * 1.6);
+        for (let i = 0; i <= 90 * drawn; i++) {
+          const a = i * .21;
+          ctx.lineTo(-74 + i * 1.62 + 15 * Math.sin(a), -4 - 28 * Math.cos(a));
+        }
+        ctx.strokeStyle = primary; ctx.lineWidth = 7; ctx.stroke();
+      }
+      ctx.restore();
+      if (turn) {
+        ctx.translate(112, 376);
+        ctx.scale(.92, .92);
+        presenter({x: center.x - 112 + 78, y: center.y - 376 + 428});
+      } else {
+        ctx.translate(206, 372 + 4 * sway);
+        presenter();
+      }
     } else {
     ctx.translate(251, 351 + 4 * sway);
     presenter();
@@ -648,7 +723,7 @@ export function paintClipMotionArt(
       ctx.lineWidth = 3;
       ctx.stroke();
     } else line(mark, 4, -7, -1, 0, 7, 9, -4);
-    for (let i = 0; i < 7; i++) {
+    if (firstLook) for (let i = 0; i < 7; i++) {
       ctx.rotate(Math.PI / 4);
       line(primary, 4, 0, 39, 0, 48 + 3 * sway);
     }
@@ -735,6 +810,12 @@ export function paintClipMotionArt(
   // never converted into a percentage or an invented scale.
   if (coveredByCaptions && automatic && !firstLook) return;
   ctx.textBaseline = "middle";
+  if (wordsAlone && automatic) {
+    ctx.globalAlpha = rise(0);
+    label(full, 432 + 10 * (1 - rise(0)), full.length > 60 ? 38 : full.length > 32 ? 44 : 52, ink, 5);
+    return;
+  }
+  if (wordsAlone) ctx.translate(0, -170);
   if (automatic && (/\d/.test(full) || !props.items?.length)) {
     // Short titles and extracted list items can drop a unit, a second price or
     // the end of a Thai compound. Prefer the intact sentence when it covers

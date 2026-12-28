@@ -18,6 +18,7 @@ import {
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
+import { clipArtSubject } from "@/remotion/clip-art-subject";
 import { checklistMarks, marksInScript } from "./spoken-list";
 import { isFirstLookText } from "./look";
 import { narrativeMotionDirection } from "./motion-narrative";
@@ -582,8 +583,11 @@ export function placeStyleMotionCard(input: {
   let spokenText = (windows[index]?.text ?? "").trim();
   if (story || firstLook) {
     // The closing window is never borrowed: it is the sign-off, not part of this beat.
-    const read = scriptForCard(windows, index, 3, windows.length - 2);
-    if (read.phrases.length < 2) return undefined;
+    let read = scriptForCard(windows, index, 3, windows.length - 2);
+    // A story card is a picture first. Words that name nothing it can draw keep their footage.
+    const fits = () => read.phrases.length >= 2 && (firstLook || !story || clipArtSubject(story, windows[index].text) && clipArtSubject(story, read.spokenText));
+    while (!firstLook && !fits() && index < windows.length - 2) read = scriptForCard(windows, ++index, 3, windows.length - 2);
+    if (!fits()) return undefined;
     spokenText = read.spokenText;
   } else if (!input.at) {
     const chosen = fixedWindowForCard(card, windows, index, drawnBy(input.clipLook));

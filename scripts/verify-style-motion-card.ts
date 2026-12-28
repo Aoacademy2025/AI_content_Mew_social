@@ -120,7 +120,7 @@ const squash = (text: string) => text.replace(/[\s….]+/gu, "");
 const windows = [
   { startMs: 0, endMs: 2_600, text: "รู้ไหมว่าอยุธยาล่มเพราะอะไร" },
   { startMs: 2_600, endMs: 5_600, text: "กรุงศรีอยุธยาเคยเป็นเมืองท่าที่รุ่งเรืองที่สุด" },
-  { startMs: 5_600, endMs: 9_000, text: "แต่สงครามครั้งเดียวเปลี่ยนทุกอย่าง จนเหลือเพียงซากปรักหักพัง" },
+  { startMs: 5_600, endMs: 9_000, text: "แต่สงครามครั้งเดียวเผาเมืองริมแม่น้ำ จนเหลือเพียงซากปรักหักพัง" },
   { startMs: 9_000, endMs: 12_400, text: "ผู้คนอพยพลงใต้ แล้วตั้งเมืองใหม่ริมแม่น้ำ" },
   { startMs: 12_400, endMs: 15_500, text: "และนั่นคือจุดเริ่มต้นของกรุงเทพ" },
   { startMs: 15_500, endMs: 18_000, text: "กดติดตามไว้ดูตอนต่อไป" },
@@ -194,6 +194,10 @@ console.log("\n2. Where the card goes");
     placed !== undefined && Object.keys(placed).join(",") === "2",
     JSON.stringify(placed && Object.keys(placed)),
   );
+  const unpictured = windows.map((window, index) => index === 2 ? { ...window, text: "แต่สงครามครั้งเดียวเปลี่ยนทุกอย่าง จนเหลือเพียงซากปรักหักพัง" } : window);
+  const moved = placeStyleMotionCard({ card, windows: unpictured, headlineEndMs: 3_000 });
+  check("words the story card has no picture for keep their footage, and the card takes the next window that has one",
+    Object.keys(moved ?? {}).join(",") === "3", JSON.stringify(moved && Object.keys(moved)));
   const noHeadline = placeStyleMotionCard({ card, windows, headlineEndMs: 0 });
   check(
     "with no headline it takes the window right after the opening hook",

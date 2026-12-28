@@ -42,7 +42,7 @@ import {
 } from "@/lib/broll-coverage";
 import { prepareFilledWindowRenderAssets } from "@/lib/broll-placeholders";
 import { runRender, SupersededError } from "@/lib/render/run-render";
-import { clientRenderConfig } from "@/lib/render/client-config";
+import { clientRenderConfig, oversizedRenderList } from "@/lib/render/client-config";
 import type { ResolvedRenderInput } from "@/lib/render/run-render";
 import { prepareRemotionBundlePublicDir } from "@/lib/render/remotion-public-dir";
 import { resolveMediaBaseUrl } from "@/lib/render/media-base-url";
@@ -296,6 +296,9 @@ export async function POST(req: Request) {
     // This still runs before any heavy work (job cancellation / bundle / render), so the
     // PR-1 fail-fast property is preserved.
     const { scenes, audioUrl, videoDuration, captions, captionSegments, avatarVideoUrl, captionStyleId, positionY, fontSizeOverride, fontWeightOverride, customCaptionStyle, width: customWidth, height: customHeight, shortVideoConfig: sentShortConfig, subtitleOverlayConfig: sentOverlayConfig, fps: requestedFps, jpegQuality: requestedJpegQuality, jobScopeId, videoId, parentJobId, rerenderOf, projectId } = await req.json();
+    if (oversizedRenderList(sentShortConfig) || oversizedRenderList(sentOverlayConfig)) {
+      return NextResponse.json({ error: "render_config_too_large", detail: "คลิปนี้มีฉากหรือซับมากเกินกว่าที่เรนเดอร์ได้ — แบ่งเป็นหลายคลิปแล้วลองใหม่" }, { status: 400 });
+    }
     const shortVideoConfig = clientRenderConfig(sentShortConfig);
     const subtitleOverlayConfig = clientRenderConfig(sentOverlayConfig);
 

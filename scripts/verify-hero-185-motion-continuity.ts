@@ -148,6 +148,12 @@ async function main() {
   assert.deepEqual(alone("ผสมสีแดง", 2).singleWindowShortConfig.cardNeighbours?.cardsBefore.map(c => c.text), ["ผสมสีแดง"]);
   assert.notEqual(alone("ผสมสีแดง", 2).cacheKey, alone("ผสมสีเหลือง", 2).cacheKey, "wrong neighbour reused");
   assert.equal(alone("ผสมสีแดง").singleWindowShortConfig.cardNeighbours, undefined);
+  // A fade chosen between two cards is drawn into both of them.
+  const faded = (look?: number) => plan(pair("ผสมสีแดง").map((row, i) => i === 1 ? { ...row, transition: "dissolve" as const } : row), look).windows;
+  const [out, into] = faded(2).map(window => window.singleWindowShortConfig.cardDip);
+  assert.ok(out?.out && !out.in && into?.in && !into.out);
+  assert.notEqual(faded(2)[1].cacheKey, alone("ผสมสีแดง", 2).cacheKey, "a card without the fade was reused");
+  assert.ok(faded().every(window => !window.singleWindowShortConfig.cardDip));
   assert.equal(alone("ผสมสีแดง").cacheKey, alone("ผสมสีเหลือง").cacheKey);
   console.log(
     "PASS trimmed plates, transparent subject area, opaque fallback, disabled/gap/contain/stale guards and hybrid cache",

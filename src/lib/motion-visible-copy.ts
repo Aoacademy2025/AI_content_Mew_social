@@ -3,11 +3,12 @@ import {
   parseMotionTemplateIdFromUri, type MotionTemplateConfig, type MotionTemplateId,
 } from "./motion-broll-catalog";
 import { brollCutAfter } from "./broll-window-style";
-import { isCurrentLook } from "./look";
+import { CURRENT_LOOK, isCurrentLook } from "./look";
 import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom, savingLineTimes } from "./motion-number-scene";
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
 import { motionAction, motionSubject } from "../remotion/MotionAction";
+import { clipArtSubject } from "../remotion/clip-art-subject";
 import { headlineHoldMs } from "../remotion/number-scene-picture";
 
 type Layout = {
@@ -189,19 +190,25 @@ export function firstLookCaptionCover(
     && shown.replace(/\s/gu,"") === sentence.replace(/\s/gu,"");
 }
 
+/** A story card whose words name nothing to draw. It shows the words themselves, never an empty landscape. */
+const wordsAlone = (direction: string | undefined, sentence: string, look: unknown) =>
+  isCurrentLook(look) && (direction === "night" || direction === "archive") && !clipArtSubject(direction, sentence);
+
 /** Whether a card is drawn as a picture without words, because the captions say them.
  * Every render of the card and every caption placed over it asks this same question. */
 export function captionsSpeakForCard(
   config: Card | null | undefined,
   captions: Parameters<typeof captionCoversMotion>[1],
   start: number, end: number, fps: number,
+  /** The clip's. A card in a clip without one keeps the picture it had. */
+  look: unknown = CURRENT_LOOK,
 ): boolean {
   if (!config || !captions.length) return false;
   const { props, brand, picture } = readCard(config);
   if (!picture || brand.direction === "editorial" && config.templateId === "paper.quote-stamp") return false;
   const sentence = props.subtitle?.trim();
   if (!sentence || [props.title, props.badgeText, props.leftText, props.rightText, ...props.items ?? []].some(text => text && !sentence.includes(text))) return false;
-  return !PRICE_CHANGE.test(sentence) && captionCoversMotion(sentence, captions, start, end, fps);
+  return !PRICE_CHANGE.test(sentence) && !wordsAlone(brand.direction, sentence, look) && captionCoversMotion(sentence, captions, start, end, fps);
 }
 
 /**
@@ -212,7 +219,7 @@ export function captionsSpeakForCard(
 export function motionVisibleCopy(
   config: Card,
   durationMs: number,
-  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean; titleUntilMs?: number; amountsInWords?: boolean } = {},
+  options: { silent?: boolean; overFootage?: boolean; suppressTopHeader?: boolean; titleUntilMs?: number; amountsInWords?: boolean; look?: unknown } = {},
 ): VisibleText[] {
   if (options.silent || !(durationMs > 0)) return [];
   const { props, brand, script, times, figures, amounts, study, picture } = readCard(config, options.amountsInWords);
@@ -249,6 +256,7 @@ export function motionVisibleCopy(
     if (!sentence || [title, badgeText, leftText, rightText, ...items].some(text => text && !sentence.includes(text))) {
       return title && !leftText ? [until(title, from, to)] : [];
     }
+    if (!options.overFootage && wordsAlone(brand.direction, sentence, "look" in options ? options.look : CURRENT_LOOK)) return [until(sentence, from, to)];
     // Three short instructions can take turns on the card.
     if (sentence.split(/\s+/u).length === 3) return [];
     if (/\d/u.test(sentence) || !items.length) return [until(sentence, from, to)];
@@ -369,14 +377,34 @@ export function captionTrackField(shots: unknown, captions: readonly CaptionTrac
 const FADE_FRAMES = 8;
 const hasCard = (shot: Shot | null | undefined) => !!shot && (!!shot.motionTemplate || !!shot.src?.startsWith("motion:"));
 
+/** Both pictures at this place are drawn cards. */
+const cardMeetsCard = (shots: readonly Shot[], i: number) => hasCard(shots[i]) && hasCard(shots[i + 1]) && shots[i + 1].brollEnabled !== false;
+
 /**
  * Which pictures end on a hard cut. Two drawn cards in a row do: both carry words, and half of
- * each on top of the other can not be read. A fade chosen for that very picture stays.
+ * each on top of the other can not be read. A fade chosen for that very picture is a `CardDip`.
  */
 export function pictureCutAfter(shots: readonly Shot[], brollTransition: unknown, look: unknown): boolean[] {
   const cuts = brollCutAfter(shots, brollTransition);
-  return !isCurrentLook(look) ? cuts : cuts.map((cut, i) => cut
-    || shots[i].transition !== "dissolve" && hasCard(shots[i]) && hasCard(shots[i + 1]) && shots[i + 1].brollEnabled !== false);
+  return !isCurrentLook(look) ? cuts : cuts.map((cut, i) => cut || cardMeetsCard(shots, i));
+}
+
+/** A drawn card that comes out of a plain colour, goes into one, or both. */
+export type CardDip = { in?: { frames: number; color: string }; out?: { frames: number; color: string } };
+const DIP_FRAMES = 5;
+
+/**
+ * A fade the customer chose between two drawn cards: the first goes into the colour of its paper
+ * and the next comes out of it. It still reads as a fade, and their words never lie on each other.
+ */
+export function cardDips(shots: readonly Shot[], frames: readonly number[], look: unknown): (CardDip | undefined)[] {
+  const after = shots.map((shot, i) => {
+    if (!isCurrentLook(look) || shot.transition !== "dissolve" || shot.brollEnabled === false || !cardMeetsCard(shots, i)) return undefined;
+    const card = shotCard(shot);
+    const length = Math.min(DIP_FRAMES, Math.floor(Math.min(frames[i], frames[i + 1]) / 3));
+    return card && length > 0 ? { frames: length, color: normalizeMotionBrandCi(card.brandCi, card.themeId).backgroundColor } : undefined;
+  });
+  return shots.map((_, i) => after[i] || after[i - 1] ? { ...(after[i - 1] ? { in: after[i - 1] } : {}), ...(after[i] ? { out: after[i] } : {}) } : undefined);
 }
 
 /**
@@ -457,7 +485,7 @@ export function overlayMotionCards(
     if (!(closeMs > openMs)) return [];
     const card = shotCard(shot);
     if (!card) return [];
-    const silent = captionsSpeakForCard(card, track, Math.round(startMs * fps / 1000), Math.round(endMs * fps / 1000), fps);
+    const silent = captionsSpeakForCard(card, track, Math.round(startMs * fps / 1000), Math.round(endMs * fps / 1000), fps, config.look ?? null);
     const before = shots[i - 1], after = shots[i + 1];
     const read = readCard(card, amountsInWords);
     const { picture, brand, props } = read;
@@ -465,7 +493,7 @@ export function overlayMotionCards(
       ? captionPlace(card, read, startMs < titleEndMs || !!card.suppressTopHeader) : undefined;
     const overFootage = card.brandCi?.followFootage === true && !!before?.timelineAligned && before.src === after?.src;
     const texts = motionVisibleCopy(card, endMs - startMs, {
-      silent, amountsInWords,
+      silent, amountsInWords, look: config.look,
       ...(startMs < titleEndMs ? { suppressTopHeader: true, titleUntilMs: titleEndMs - startMs } : {}),
       // Between two halves of one uploaded shot the card may be drawn over the footage.
       overFootage,

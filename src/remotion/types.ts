@@ -8,7 +8,7 @@ import type { MotionTemplateConfig } from "../lib/motion-broll-catalog";
 import type { FaceBox } from "../lib/face-safe-placement";
 import type { StoryOverlayItem } from "../lib/story-overlays";
 import type { CardNeighbours } from "../lib/motion-session";
-import type { CaptionTrackItem, OverlayMotionCard } from "../lib/motion-visible-copy";
+import type { CaptionTrackItem, CardDip, OverlayMotionCard } from "../lib/motion-visible-copy";
 
 export type SceneEffect =
   | "zoom-in" | "zoom-out"
@@ -264,6 +264,8 @@ export interface ShortVideoConfig {
   captionTrack?: CaptionTrackItem[];
   /** The cards around the only one of this config, when a card is rendered on its own. */
   cardNeighbours?: CardNeighbours;
+  /** How this one card meets the drawn cards next to it, when it is rendered on its own. */
+  cardDip?: CardDip;
   headlineHook?: HeadlineHookConfig | null;
   /** A preview still only: the export's burn, drawn over these pictures. */
   burn?: SubtitleOverlayConfig;
