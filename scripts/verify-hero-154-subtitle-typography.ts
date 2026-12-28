@@ -685,4 +685,65 @@ console.log("\n[5] End-to-End lintClipSample() Zero-Defect Proof (Web Editor, MC
   }
 }
 
+// ── 6. The longest text a render request may carry, and an accent that is no colour ──
+{
+  const sentence = "วันนี้เราจะมาดูวิธีลดน้ำหนักแบบง่ายๆที่ทำได้ทุกวันโดยไม่ต้องอดอาหารและคอมเมนต์ในYouTubeShortsปี2569ราคา1,500บาท";
+  const endless = Array.from({ length: 20 }, (_, i) => ({
+    text: `${sentence.slice(i)}${sentence.repeat(50)}`.slice(0, 4_990), start: i * 30, end: i * 30 + 30, size: 80, words: [],
+  }));
+  for (const look of [undefined, 2]) {
+    const from = performance.now();
+    const cleaned = sanitizeSubtitleOverlayPopups(endless, 600, 30, undefined, { look });
+    const ms = Math.round(performance.now() - from);
+    check(`20 captions of 5,000 letters do not hold the server (look ${look})`, ms < 15_000, `${ms} ms`);
+    check(
+      `their letters stay (look ${look})`,
+      cleaned.every((popup, i) => popup.text.replace(/\s/gu, "") === endless[i].text.replace(/\s/gu, "")),
+    );
+  }
+
+  // One long run inside a word, and thousands of captions that each move the next one.
+  for (const run of [".", "…", "*", " ", "ๆ"]) {
+    const from = performance.now();
+    sanitizeSubtitleOverlayPopups([{ text: "ก", start: 0, end: 30, size: 80, words: [{ word: `ก${run.repeat(80_000)}ข`, startFrame: 0, endFrame: 30 }] }], 30, 30, undefined, { look: 2 });
+    const ms = Math.round(performance.now() - from);
+    check(`a run of 80,000 "${run}" in a word does not hold the server`, ms < 5_000, `${ms} ms`);
+  }
+  const words = Array.from({ length: 45 }, (_, i) => ({ word: "ก", startFrame: i, endFrame: i + 1 }));
+  const crowd = Array.from({ length: 8_000 }, (_, i) => ({ text: "ก", start: i * 4, end: i * 4 + 4, size: 80, words }));
+  const start = performance.now();
+  smoothFlashPopupTimings(crowd, 200_000, 30);
+  const crowdMs = Math.round(performance.now() - start);
+  check("8,000 short captions full of words do not hold the server", crowdMs < 6_000, `${crowdMs} ms`);
+
+  // A caption that is moved more than once keeps its words inside itself, as before.
+  const timed = (...spans: [number, number][]) => spans.map(([startFrame, endFrame]) => ({ word: "ก", startFrame, endFrame }));
+  const moved = smoothFlashPopupTimings([
+    { text: "ก", size: 80, start: 0, end: 4, words: timed([0, 4]) },
+    { text: "ก", size: 80, start: 4, end: 9, words: timed([4, 6], [6, 9]) },
+    { text: "ก", size: 80, start: 9, end: 30, words: timed([9, 15], [28, 30]) },
+    { text: "ก", size: 80, start: 30, end: 33, words: timed([30, 33]) },
+    { text: "ก", size: 80, start: 33, end: 37, words: timed([33, 34], [36, 37]) },
+    { text: "ก", size: 80, start: 37, end: 60, words: timed([37, 50], [59, 60]) },
+  ], 60, 30).map((card) => [card.start, card.end, ...card.words.map((word) => `${word.startFrame}-${word.endFrame}`)].join(" "));
+  check(
+    "captions moved more than once keep the times they always got",
+    moved.join(" | ") === "0 12 0-4 | 12 24 12-13 12-13 | 24 36 24-25 28-30 | 36 44 36-37 | 44 48 44-45 44-45 | 48 60 48-50 59-60",
+    moved.join(" | "),
+  );
+
+  const opened: string[] = [];
+  const presets = ["stroke", "plain", "shadow", "box", "box-rounded", "glow", "outline-only", "bold-shadow", "karaoke-box", "pop-outline",
+    "classic-yellow", "hormozi", "beast", "box-white", "box-yellow", "retro", "sharp-outline", "news", "karaoke", "typewriter"] as const;
+  const effects = ["pop", "bounce", "fade", "quick", "glow-pulse", "slide", "flip", "highlight", "karaoke", "typewriter"] as const;
+  for (const look of [undefined, 2] as const) for (const preset of presets) for (const effect of effects) for (const frame of [0, 12, 40]) {
+    const markup = renderToStaticMarkup(renderSubtitle(
+      "วันนี้ลด 50% ทุกร้าน", "#FFFFFF", 80, true, preset, "Kanit", 900, frame, 60, effect,
+      "url(http://127.0.0.1:1/x.png)", { look, shadow: true, pointNumber: 3 },
+    ));
+    if (/[;"](?:background|background-image|border-image|mask[a-z-]*|filter|cursor|content):[^;"]*url\(/u.test(markup)) opened.push(`${look}/${preset}/${effect}/${frame}`);
+  }
+  check("an accent that is an address is never put where a browser would open it", opened.length === 0, opened.join(", "));
+}
+
 console.log(`\n✅ ALL ${passed} HERO-154 SUBTITLE TYPOGRAPHY CHECKS PASSED!`);

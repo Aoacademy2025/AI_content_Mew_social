@@ -5,8 +5,10 @@
 // The full orchestrator integration lives in verify-mcp-orchestrator.ts; this
 // file exercises the alignment and final subtitle release gate directly.
 
+import { readFileSync } from "node:fs";
 import { captionsFromTtsTiming } from "../src/app/(dashboard)/video-editor/_components/tts-timing-captions";
 import { prepareHeroVoiceSpeechText } from "../src/lib/hero-voice-speech";
+import { CURRENT_LOOK, withLookText } from "../src/lib/look";
 import { tokenizeWords } from "../src/lib/tts-timing";
 import {
   alignTranscriptWordsToSourceDetailed,
@@ -375,6 +377,17 @@ const uploadFallback = resolveUploadTranscriptWords(
 check("upload keeps its acoustic captions when optional word regrouping cannot align", !uploadFallback.regroupingAvailable);
 check("upload fallback exposes why regrouping was disabled", uploadFallback.failureCode === "text_mismatch");
 check("upload fallback does not ship unsafe per-word offsets", uploadFallback.words.length === 0);
+
+// A job stored without a look keeps the word pieces it had when it was made.
+const upText = "พับครึ่ง รีดสัน กางออก";
+const upHeard = ["พับ", "ครึ่ง", "รีด", "สัน", "กาง", "ออก"].map((word, at) => ({ word, startMs: at * 300, endMs: at * 300 + 250 }));
+const upPieces = (look: unknown) => withLookText(look, () => resolveUploadTranscriptWords(upText, upHeard)).words.map((word) => word.word).join("|");
+check("an upload without a look keeps its former word pieces", upPieces(undefined) === "พับ|ครึ่ง|รีด|สัน|กาง|ออก", upPieces(undefined));
+check("an upload of today gets today's word pieces", upPieces(CURRENT_LOOK) === "พับ|ครึ่ง|รีดสัน|กาง|ออก", upPieces(CURRENT_LOOK));
+check(
+  "the job splits its upload words in the look of its captions",
+  /const uploadWords = inLook\(\(\) => resolveUploadTranscriptWords\(/u.test(readFileSync("src/lib/mcp/orchestrator.ts", "utf8")),
+);
 
 const captions = [
   { text: "ประหยัดเงิน", startMs: 100, endMs: 850 },

@@ -12,6 +12,7 @@ import * as headlineHook from "../src/lib/headline-hook";
 import * as subtitleTextSanitization from "../src/lib/subtitle-text-sanitization";
 import { resolveMediaBaseUrl } from "../src/lib/render/media-base-url";
 import * as clientConfig from "../src/lib/render/client-config";
+import { stripDangerousCss } from "../src/lib/sanitize-caption-style";
 import * as rerenderSkipBudget from "../src/lib/rerender-skip-budget";
 
 function compileRenderRoute(source: string): string {
@@ -77,6 +78,50 @@ function checkClientConfig(): void {
     keywordPopups: rows(30_001, {}),
   })) assert.equal(oversizedRenderList({ ...halfHour, [name]: value }), name, `${name} has no end`);
   assert.equal(oversizedRenderList({ keywordPopups: [{ text: "ก".repeat(10_001) }] }), "keywordPopups");
+  // Sentences, titles and lists of words of a 10-minute clip, and the longest caption a saved draft may hold.
+  const caption = "วันนี้เราจะมาดูวิธีเลือกกล้องตัวแรกให้คุ้มกับเงินที่จ่ายไป ".repeat(3);
+  const tenMinutes = {
+    bgVideos: rows(120, { ...plain.bgVideos[0], motionTexts: rows(20, caption) }),
+    keywordPopups: rows(300, { text: caption, words: rows(60, { word: "สวัสดี", startFrame: 0, endFrame: 9 }) }),
+  };
+  assert.equal(oversizedRenderList(tenMinutes), null, "a full 10-minute clip is rendered");
+  assert.equal(oversizedRenderList({ keywordPopups: [{ text: "ก".repeat(4_000) }] }), null, "the longest saved caption is rendered");
+  for (const [why, popups] of Object.entries({
+    "one endless caption": [{ text: "ก".repeat(5_001) }],
+    "endless captions together": rows(101, { text: "ก".repeat(1_000) }),
+    "endless words together": rows(401, { text: "ก", words: rows(1, { word: "ก".repeat(1_000) }) }),
+    "empty words without end": rows(400, { text: "ก", words: rows(1_001, { word: "" }) }),
+    "captions without end": rows(8_001, { text: "ก" }),
+  })) assert.equal(oversizedRenderList({ keywordPopups: popups }), "keywordPopups", why);
+
+  // A colour goes into CSS, where anything more than a colour could open an address.
+  const colours = ["#fff", "#ffff", "#8b5cf6", "#8b5cf6cc", "rgb(1, 2, 3)", "rgba(1,2,3,.5)", "rgb(1 2 3 / 50%)",
+    "hsl(120, 50%, 50%)", "hsla(120deg 50% 50% / 0.4)", "transparent", "White", ""];
+  const coloured = (colour: unknown) => ({
+    subtitleAccentColor: colour,
+    keywordPopups: [{ text: "url(คำของลูกค้า)", color: colour, accentColor: colour }],
+    headlineHook: { headline: "url(x)", accent: colour, paperInk: colour, strokeColor: colour },
+    bgVideos: [{ src: "/a.mp4", motionTemplate: { palette: { colors: [colour, "#000000"] }, textColour: colour } }],
+  });
+  for (const colour of colours) {
+    const config = coloured(colour);
+    assert.deepEqual(clientRenderConfig(config), config, `${colour} is a colour`);
+    assert.equal(clientRenderConfig(config).bgVideos, config.bgVideos, "a list with nothing to drop is the same list");
+  }
+  for (const colour of ["url(http://127.0.0.1:1/x.png)", "#fff url(//x)", "image-set('//x' 1x)", "\\75rl(//x)", "u/**/rl(//x)",
+    "linear-gradient(red, url(//x))", "red;background:url(//x)", "rgb(1,2,3),url(//x)", "var(--x)", "#12345", "#fff\n url(//x)"]) {
+    assert.deepEqual(clientRenderConfig(coloured(colour)), {
+      keywordPopups: [{ text: "url(คำของลูกค้า)" }],
+      headlineHook: { headline: "url(x)" },
+      bgVideos: [{ src: "/a.mp4", motionTemplate: { palette: { colors: ["#000000"] } } }],
+    }, `${colour} is dropped, the words stay`);
+  }
+
+  const box = { boxBackground: "linear-gradient(90deg, #000, rgba(0,0,0,.4))", fontFamily: "'Kanit', sans-serif" };
+  assert.deepEqual(stripDangerousCss(box), box);
+  for (const background of ["url(//x)", "\\75rl(//x)", "image-set('//x' 1x)", "-webkit-image-set('//x' 1x)"]) {
+    assert.equal(stripDangerousCss({ boxBackground: background }).boxBackground, "", background);
+  }
 
   const worker = readFileSync("src/lib/render/run-render.ts", "utf8");
   assert.match(worker, /const resolvedShortConfig = clientRenderConfig\(givenShortConfig\)/u);

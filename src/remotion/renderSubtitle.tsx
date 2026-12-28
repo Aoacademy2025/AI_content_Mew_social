@@ -873,7 +873,7 @@ export function renderSubtitle(
     const own = luminanceOf(accentColor);
     const stands = (Math.max(own, ground) + 0.05) / (Math.min(own, ground) + 0.05) >= 2;
     const cell = stands ? accentColor : ground > 0.5 ? "#111827" : "#ffffff";
-    return { background: cell, color: contrastEdge(cell), fontFamily, fontWeight: 700, fontStyle: "normal" };
+    return { backgroundColor: cell, color: contrastEdge(cell), fontFamily, fontWeight: 700, fontStyle: "normal" };
   };
   // Inside the plate's border the corner is smaller by the border's width.
   const plateCorner = `${+Math.max(0, parseFloat(String(plate?.borderRadius ?? 0)) - (plate?.border ? 0.04 : 0)).toFixed(3)}em`;
@@ -1001,7 +1001,7 @@ export function renderSubtitle(
   const accentNeedsPatch = lightPlate ? accentEdge === ink : accentEdge !== ink;
   // A filled bar behind one word. The margin gives back what the padding takes, so no word moves.
   const bar: React.CSSProperties = {
-    background: accent, color: accentEdge, margin: "0 -0.035em",
+    backgroundColor: accent, color: accentEdge, margin: "0 -0.035em",
     padding: `${+(wordUp - half).toFixed(3)}em 0.035em ${+(wordDown - half).toFixed(3)}em`,
     textShadow: "none", WebkitTextStroke: "0px transparent",
     boxDecorationBreak: "clone", WebkitBoxDecorationBreak: "clone",
@@ -1011,7 +1011,7 @@ export function renderSubtitle(
     ...(!plate && accentEdge !== contrastEdge(fill) ? rim(accentEdge) : {}),
     ...(plate && accentNeedsPatch
       ? lightPlate
-        ? { ...bar, background: accentEdge, color: accent, borderRadius: "0.12em" }
+        ? { ...bar, backgroundColor: accentEdge, color: accent, borderRadius: "0.12em" }
         : { ...bar, borderRadius: preset === "news" ? 0 : "0.1em" }
       : {}),
     ...(plate ? { WebkitTextStroke: "0px transparent" } : {}),
@@ -1041,7 +1041,7 @@ export function renderSubtitle(
                   <span key={partIdx} style={{ position: "relative", margin: `0 ${BOX.space}em` }}>
                     {strength ? (
                       <span aria-hidden="true" data-running-box={resting ? "rest" : lit ? "move" : "trace"} style={{
-                        position: "absolute", zIndex: -1, background: accent, ...(lit ? {} : { opacity: strength }),
+                        position: "absolute", zIndex: -1, backgroundColor: accent, ...(lit ? {} : { opacity: strength }),
                         top: `calc(50% - ${+barUp.toFixed(3)}em)`, height: `${+(barUp + barDown).toFixed(3)}em`,
                         left: `-${BOX.side}em`, right: `-${BOX.side}em`, borderRadius: `${BOX.radius}em`,
                       }} />

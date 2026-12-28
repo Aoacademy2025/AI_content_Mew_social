@@ -240,6 +240,10 @@ async function main() {
     assert.equal(rows[0].appliedStyleSlug, slug);
     assert.equal(JSON.parse(rows[0].appliedStyleSnapshotJson!).useBrandColorsOverride, true);
     assert.equal((await getPage(user, rows[0].id)).body.selectedId, id);
+    await prisma.editorProject.update({ where: { id: rows[0].id }, data: { status: "post" } });
+    const again = await prepared(user, requestOf("last"));
+    const next = await prisma.editorProject.findUniqueOrThrow({ where: { id: again.projectId } });
+    assert.deepEqual([next.appliedStyleSlug, JSON.parse(next.appliedStyleSnapshotJson!).useBrandColorsOverride], [slug, true], "the next clip keeps the colours of the brand");
     state.actingUserId = user.id;
     assert.match((await (await applyFromCatalog({})).json()).redirectUrl, /^\/video-editor\?/);
     const trial = await makeAccount("trial");
