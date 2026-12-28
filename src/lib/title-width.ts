@@ -11,15 +11,41 @@ const NARROW = /[\sเะโใไ.,:;!'()|Iijl]/u;
 const SLIM = /[าำๅรว\-frt]/u;
 const WIDE = /[ฌญณฒ๗MWmw%@]/u;
 const CAPITAL = /[A-Z]/u;
+/** One picture, also when it is made of several: a family, a skin tone, a flag, a number in a box. */
+const EMOJI = /(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)[\uFE0F\u{1F3FB}-\u{1F3FF}]*(?:\u200D\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]*)*|[0-9#*]\uFE0F?\u20E3/gu;
+const EMOJI_EM = 1.4;
+/** Letters as wide as they are high. None of the title fonts has them, so the font does not count. */
+const SQUARE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303F\u30FC\uFF01-\uFF60]/gu;
+const SQUARE_EM = 1.02;
+/** Chinese and Japanese have no spaces: a line can end between any two of their letters. */
+export const HAS_NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
+const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+/** For Arabic and Hebrew, so that the "!" stands at the end of the line. */
+export const textDir = (text: string | undefined): "rtl" | undefined => (FROM_RIGHT.test(text ?? "") ? "rtl" : undefined);
 
 /** Width of one line in em. Slightly generous: a title may be a little small, never cut. */
 export function titleLineEm(text: string, font: HeadlineHookFontFamily): number {
   let em = 0;
-  for (const char of text.normalize("NFC")) {
+  let square = 0;
+  const letters = text.normalize("NFC").replace(EMOJI, () => { square += EMOJI_EM; return ""; })
+    .replace(SQUARE, () => { square += SQUARE_EM; return ""; });
+  for (const char of letters) {
     if (ZERO.test(char)) continue;
     em += 0.01 + (NARROW.test(char) ? 0.36 : SLIM.test(char) ? 0.52 : WIDE.test(char) ? 0.97 : CAPITAL.test(char) ? 0.71 : 0.66);
   }
-  return em * FONT_WIDTH[font];
+  return em * FONT_WIDTH[font] + square;
+}
+
+/** The widest piece without a natural place to end a line: a long English word, a web address, a row of emoji. */
+export function widestWordEm(text: string, font: HeadlineHookFontFamily): number {
+  const words = text.match(/[^\s\u200B\p{Script=Thai}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu) ?? [];
+  return Math.max(0, ...words.map((word) => titleLineEm(word, font)));
+}
+
+/** About how many lines a text takes that wraps by itself. Rather one too many. */
+export function wrappedLines(text: string, font: HeadlineHookFontFamily, sizePx: number, widthPx: number): number {
+  return text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(titleLineEm(line, font) * sizePx / (widthPx * 0.9))), 0);
 }
 
 /** The second line is set in a lighter weight than the bold one the widths above are for. */

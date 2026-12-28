@@ -13,10 +13,14 @@ import { existsSync, readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build } from "esbuild";
-import puppeteer from "puppeteer";
+import puppeteer, { type Browser } from "puppeteer";
 
 import {
   HEADLINE_HOOK_PRESETS,
+  TITLE_DIRECTIONS,
+  applyHeadlineHookPatchWithFallback,
+  createDefaultHeadlineHook,
+  directTemplateTitle,
   normalizeHeadlineHook,
   type HeadlineHookConfig,
   type HeadlineHookPreset,
@@ -26,7 +30,7 @@ import { setDynamicCompounds } from "../src/lib/thai-compounds";
 import { HeadlineHookView, headlineHookMotionAt } from "../src/remotion/HeadlineHookView";
 import { previewCaptions } from "../src/lib/overlay-caption-placement";
 import { positionOpeningTitle } from "../src/lib/title-placement";
-import { titleLineEm } from "../src/lib/title-width";
+import { titleLineEm, widestWordEm } from "../src/lib/title-width";
 import {
   hasExtremeUnbreakableToken,
   protectSubtitleWordBreaks,
@@ -213,9 +217,13 @@ function makeHook(
       && viewSource.includes("./renderSubtitle"),
     "HeadlineHookView.tsx reuses Thai segmentation and break-protection helpers from renderSubtitle.tsx",
   );
+  const breaks = (headline: string, look?: 2) => [...renderToStaticMarkup(React.createElement(HeadlineHookView, {
+    hook: makeHook(headline, { look, preset: "clean", subheadline: headline }),
+  })).matchAll(/word-break:([a-z-]+)/gu)].map(([, rule]) => rule).join();
   check(
-    viewSource.includes('wordBreak: "keep-all"'),
-    'HeadlineHookView.tsx applies wordBreak: "keep-all"',
+    breaks("ปิดปลั๊กให้ครบ") === "keep-all,keep-all" && breaks("ปิดปลั๊กให้ครบ", 2) === "keep-all,keep-all"
+      && breaks("睡觉前关掉插头") === "keep-all,keep-all" && breaks("睡觉前关掉插头", 2) === "normal,normal",
+    "words stay whole; only a new Chinese or Japanese title ends its lines between any two letters",
   );
   check(
     previewSource.includes('import { HeadlineHookView, headlineHookMotionAt } from "@/remotion/HeadlineHookView"')
@@ -505,6 +513,23 @@ for (const preset of HEADLINE_HOOK_PRESETS) {
   }
 }
 
+// ── 4b. Letters that are no Thai and no English ──
+{
+  const em = (text: string) => titleLineEm(text, "Kanit");
+  assert.equal(em("👨‍👩‍👧‍👦"), em("🔥"), "a family is one picture");
+  assert.equal(em("👍🏽"), em("👍"), "a skin tone has no width of its own");
+  assert.ok(em("🔥") > 1.2 && em("今") >= 1 && em("한") >= 1, "emoji and square letters are wider than Thai ones");
+  assert.ok(widestWordEm("今天晚上睡觉前", "Kanit") === 0 && widestWordEm("ปิดปลั๊กให้ครบ", "Kanit") === 0, "these lines end anywhere");
+  assert.ok(widestWordEm("ดู www.example.com/promotion", "Kanit") > 10);
+  const fromScript = (script: string) => createDefaultHeadlineHook(script, 60_000)?.headline ?? "";
+  for (const script of ["مرحبا بكم في متجرنا الجديد", "ברוכים הבאים לחנות החדשה שלנו", "Добро пожаловать в наш магазин", "오늘밤 자기 전에 플러그를 뽑으세요"]) {
+    assert.ok(fromScript(script).split(/\s+/u).length >= 3, `${script}: more than its first word`);
+  }
+  const view = (headline: string, look?: 2) => renderToStaticMarkup(React.createElement(HeadlineHookView, { hook: makeHook(headline, { look, preset: "clean" }) }));
+  assert.ok(view("خصم 50% اليوم!", 2).includes('dir="rtl"') && !view("ลดราคาวันนี้!", 2).includes("dir="));
+  assert.ok(!view("خصم 50% اليوم!").includes("dir="), "a saved title keeps its drawing");
+}
+
 // ── 5. Real headless Chromium layout verification across presets, Thai wrapping & overflow ──
 async function verifyInChromium(): Promise<void> {
   const entryFixture = `
@@ -739,9 +764,70 @@ async function verifyInChromium(): Promise<void> {
     }
 
     await page.close();
+    await verifyOddTitles(browser);
   } finally {
     await browser.close();
   }
+}
+
+/** Whatever someone types, in every style, all of it stays in the picture. In the real title fonts. */
+async function verifyOddTitles(browser: Browser): Promise<void> {
+  const css = readFileSync("src/remotion/render-fonts.css", "utf8").replace(/url\((["']?)\.\/fonts\/([^"')]+)\1\)/gu,
+    (_, _quote, file) => `url(data:font/woff2;base64,${readFileSync(`src/remotion/fonts/${file}`).toString("base64")})`);
+  const styles: Partial<HeadlineHookConfig>[] = [
+    ...HEADLINE_HOOK_PRESETS.map((preset) => ({ preset })),
+    ...(Object.keys(TITLE_DIRECTIONS) as (keyof typeof TITLE_DIRECTIONS)[]).map((id) => {
+      const preset = id === "news-fast" ? "banner" as const : "clean" as const;
+      return { ...directTemplateTitle(null, id, preset), preset };
+    }),
+  ];
+  const titles = [
+    "ก", "A", "🔥", "🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥", "Counterrevolutionaries Misunderstanding", "www.superlongdomainnameshop.com/promotion",
+    "1,000,000,000,000 100% 24/7", "ก่อนนอนคืนนี้ต้องปิดปลั๊กไฟให้ครบทุกตัวเพราะไฟฟ้ารั่วตอนดึกไม่มีใครตื่นมาเห็นและอาจลุกลามไปทั้งบ้าน",
+    "บรรทัดแรก\nบรรทัดที่สองยาวกว่า\nบรรทัดที่สาม", "مرحبا بكم في متجرنا الجديد", "今天晚上睡觉前要记得关掉所有插头因为半夜漏电没有人会醒来", "コンセントを全部抜いてから寝ましょう",
+  ];
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1080, height: 1920, deviceScaleFactor: 0.2 });
+  await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body style="margin:0"></body></html>`);
+  const cases: { name: string; html: string }[] = [];
+  for (const words of titles) for (const style of styles) for (const own of [{}, { fontSize: 120 }, { topPercent: 5 }, { topPercent: 95, subheadline: words }]) {
+    const automatic = applyHeadlineHookPatchWithFallback(createDefaultHeadlineHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", 60_000), { ...style, enabled: true }, "ก่อนนอนคืนนี้", 60_000);
+    const hook = applyHeadlineHookPatchWithFallback(automatic, { headline: words, ...own }, words, 60_000);
+    assert.ok(hook?.enabled, words);
+    cases.push({
+      name: `${style.artDirection ?? style.preset} ${JSON.stringify(own).slice(0, 40)} ${words}`,
+      html: renderToStaticMarkup(React.createElement("div", { style: { position: "absolute", left: "6%", right: "6%", top: `${hook.topPercent}%`, transform: "translateY(-50%)", display: "flex", justifyContent: "center", alignItems: "center" } },
+        React.createElement(HeadlineHookView, { hook }))),
+    });
+  }
+  const outside: string[] = [];
+  for (let from = 0; from < cases.length; from += 100) {
+    const part = cases.slice(from, from + 100);
+    const edges = await page.evaluate(async (html: string[]) => {
+      document.body.innerHTML = html.map((one) => `<div class="f" style="position:relative;width:1080px;height:1920px;overflow:hidden">${one}</div>`).join("");
+      document.body.getBoundingClientRect();
+      await document.fonts.ready;
+      return [...document.querySelectorAll(".f")].map((frame) => {
+        const box = frame.getBoundingClientRect();
+        const edge = [1e9, -1e9, 1e9, -1e9];
+        for (const p of frame.querySelectorAll("p")) {
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          for (const r of range.getClientRects()) if (r.width) {
+            edge[0] = Math.min(edge[0], r.left - box.left); edge[1] = Math.max(edge[1], r.right - box.left);
+            edge[2] = Math.min(edge[2], r.top - box.top); edge[3] = Math.max(edge[3], r.bottom - box.top);
+          }
+        }
+        return edge.map(Math.round);
+      });
+    }, part.map((one) => one.html));
+    edges.forEach(([left, right, top, bottom], i) => {
+      if (left < 20 || right > 1060 || top < 0 || bottom > 1920) outside.push(`${part[i].name}: ${left}-${right} x ${top}-${bottom}`);
+    });
+  }
+  await page.close();
+  assert.deepEqual(outside, [], `${outside.length} of ${cases.length} titles leave the picture`);
+  console.log(`✓ ${cases.length} odd titles stay in the picture`);
 }
 
 verifyInChromium()

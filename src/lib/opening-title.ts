@@ -140,9 +140,14 @@ function hangs(text: string): boolean {
   return CONNECTOR.test(last) || REQUIRES_COMPLEMENT.test(last) || /^(?:ความ|ผู้|นัก|ชาว|น่า|ใกล้|พร้อม)$/u.test(last);
 }
 
+/** In Thai a space begins a new phrase. In Arabic, Hebrew, Russian or Korean it only parts two words. */
+const PARTED_BY_SPACES = /^[^\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\P{L}]/u;
+const OTHER_LETTERS = /[^\p{Script=Thai}\p{Script=Latin}\P{L}]/u;
+
 /** Numbers, English words and a hanging word belong to the words around them. */
 function belongTogether(before: string, next: string): boolean {
   return /[\p{Script=Latin}0-9๐-๙]$/u.test(before)
+    || PARTED_BY_SPACES.test(next)
     || /^[\p{Script=Latin}0-9๐-๙฿$@+-]/u.test(next)
     || next.startsWith("ๆ")
     || (before.endsWith("ๆ") && (units(before) < 6 || /(?:ข้าง|หลาย|ต่าง|อื่น|เพื่อน|เด็ก|พี่|น้อง) ?ๆ$/u.test(before)))
@@ -214,6 +219,8 @@ function shorten(text: string, max: number, whole: number): string {
 function leadOf(text: string): string | undefined {
   const total = units(text);
   if (!/[\u0E00-\u0E7F]/u.test(text) && total <= 16) return "";
+  // Where a thought turns is only known for Thai and English.
+  if (OTHER_LETTERS.test(text)) return total <= MAX_KEY ? "" : undefined;
   const spans = computeProtectedSubtitleSpans(text);
   const words = wordsOf(text);
   let best: string | undefined;
@@ -254,6 +261,8 @@ export function keyLines(text: string, widthOf: (line: string) => number = units
     const last = text.slice(index);
     const spaced = first.length < index;
     if (!/^[\p{L}\p{N}]/u.test(segment) || COMBINING_OR_REPEAT.test(last) || units(first) < 3 || units(last) < 3
+      // 抜いて is one word: the letters after the sign are its ending.
+      || (/^\p{Script=Hiragana}/u.test(last) && /\p{Script=Han}$/u.test(first))
       || (!spaced && LINE_END.test(segment) && !/^(?:มา|ไป|ขึ้น|ลง|เข้า|ออก)$/u.test(segment))
       || spans.some((s) => index > s.start && index < s.end)) continue;
     const number = /^[0-9๐-๙]/u.test(segment);

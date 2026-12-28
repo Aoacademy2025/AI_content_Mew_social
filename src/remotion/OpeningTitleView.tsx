@@ -4,7 +4,7 @@ import {
   type HeadlineHookConfig, type HeadlineHookPreset,
 } from "../lib/headline-hook";
 import { keyLines } from "../lib/opening-title";
-import { titleLineEm } from "../lib/title-width";
+import { textDir, titleLineEm } from "../lib/title-width";
 
 /** The middle 80 % of the frame: phone apps put their own buttons over the rest. */
 const LINE_WIDTH_PX = 864;
@@ -34,6 +34,16 @@ export function fitTitleLines(
     ? Math.round(Math.min(Math.max(keyPx * 0.6, 58), 92, fit([text.lead])))
     : 0;
   return { lead: text.lead, key, leadPx, keyPx };
+}
+
+/** Nearer than this to the top or the bottom a title looks cut. */
+const EDGE_PX = 48;
+
+/** How far a tall title moves so that all of it is in the picture. It hangs on its middle. */
+export function backInFramePx(topPercent: number, heightPx: number): number {
+  const middle = HEADLINE_HOOK_CANVAS_HEIGHT_PX * topPercent / 100;
+  const [above, below] = [middle - heightPx / 2 - EDGE_PX, HEADLINE_HOOK_CANVAS_HEIGHT_PX - EDGE_PX - middle - heightPx / 2];
+  return above < 0 ? -above : below < 0 ? Math.max(below, -above) : 0;
 }
 
 /** The plate of each headline preset. The older single-size layout paints on the same ones. */
@@ -157,6 +167,7 @@ export function OpeningTitleView({
     textShadow: `0 ${px(3)} ${px(5)} rgba(${DARK}, 0.9), 0 ${px(6)} ${px(20)} rgba(${DARK}, 0.62), 0 0 ${px(44)} rgba(${DARK}, 0.45)`,
   };
   const hasThai = /[\u0E00-\u0E7F]/u.test(hook.headline);
+  const heightPx = (lines.leadPx + lines.keyPx * lines.key.length) * (hasThai ? 1.3 : 1.14) + (plated ? 50 : 0);
   const weight = hook.fontWeight ?? (hook.artDirection === "premium-product" ? 500 : display ? 600 : 700);
   const row: React.CSSProperties = {
     display: "block", whiteSpace: "nowrap", paintOrder: "stroke fill", lineHeight: hasThai ? 1.3 : 1.14,
@@ -176,7 +187,7 @@ export function OpeningTitleView({
         position: "relative", width: "100%", minWidth: 0, boxSizing: "border-box", textAlign: left ? "left" : "center",
         paddingLeft: left ? px(43) : undefined,
         opacity: motion.opacity,
-        transform: `translateY(${px(motion.translateY + (lines.key.length > 1 && hook.topPercent < 30 ? 24 : 0))}) scale(${motion.scale})`,
+        transform: `translateY(${px(motion.translateY + Math.max(lines.key.length > 1 && hook.topPercent < 30 ? 24 : 0, backInFramePx(hook.topPercent, heightPx)))}) scale(${motion.scale})`,
         transformOrigin: left ? "left center" : "center",
       }}
     >
@@ -186,7 +197,7 @@ export function OpeningTitleView({
         ...(bar ? { borderLeft: `${px(11)} solid ${accent}`, padding: `${px(4)} 0 0 ${px(28)}` } : {}),
         ...plate,
       }}>
-        <p style={{
+        <p dir={textDir(hook.headline)} style={{
           margin: 0, fontFamily: headlineHookFontCssFamily(resolvedTitleFont(hook)),
         }}>
           {lines.lead && <span style={{
