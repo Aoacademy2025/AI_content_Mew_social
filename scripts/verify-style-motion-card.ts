@@ -1596,6 +1596,8 @@ withLookText(CURRENT_LOOK, () => {
     ["ก่อนใช้แอปเงินหายทุกเดือน หลังใช้รู้ว่าเงินไปไหน", true],
     ["กาแฟร้านนี้หอมมาก", false],
     ["ซักเองกับส่งร้านอันไหนคุ้มกว่า", false],
+    ["แบบไหนดีกว่า ซักเองประหยัดเงิน แต่เสียเวลาทุกวันอาทิตย์", false],
+    ["ซักเองประหยัดเงิน แต่เสียเวลาทุกวันอาทิตย์", true],
     ["ร้านแรกถูก แต่ไกลมาก แต่ของสดกว่า", false],
   ] as [string, boolean][]) check(`"${text}" ${sides ? "has" : "has no"} two sides`, sureInsert("doodle.before-after-split", text) === sides);
   check("one good sentence goes on the plain card", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก") === "doodle.hook-character", layoutFor("doodle.before-after-split", "กาแฟร้านนี้หอมมาก"));

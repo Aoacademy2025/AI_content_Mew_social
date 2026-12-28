@@ -453,7 +453,7 @@ function contrasts(phrases: readonly string[]): boolean {
   // A question is no side, and "but … but …" turns more than once.
   const sides = twoSides(phrases);
   // "รู้ว่าเงินไปไหน" asks nothing.
-  const open = (phrase: string) => asks(phrase) && !/(?<!ไหม|มั้ย|หรือไม่|หรือเปล่า|สิ|ซิ)ว่า/u.test(phrase);
+  const open = (phrase: string) => asks(phrase) && !/(?<!ก|ไหม|มั้ย|หรือไม่|หรือเปล่า|สิ|ซิ)ว่า/u.test(phrase);
   if (!sides || [sides.leftText, sides.rightText].some(side => phrasesOf(side ?? "").some(open))
     || phrases.filter((phrase, i) => i > 0 && /^แต่(?!ละ|ก่อน)/u.test(phrase)).length > 1) return false;
   return before >= 0 && after >= 0 || phrases.some((phrase, i) => i > 0 && OTHER_SIDE.test(phrase))
