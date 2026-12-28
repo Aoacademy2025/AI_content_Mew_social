@@ -39,7 +39,7 @@ const PLACE: readonly TitleKey[] = ["topPercent", "anchor", "offsetPercent", "pl
 const WORDS: readonly TitleKey[] = ["enabled", "headline", "headlineFromScript"];
 const TIME: readonly TitleKey[] = ["durationMs", "timeChosen"];
 /** Follows from the rest of the title, never set by hand. */
-const DERIVED: readonly TitleKey[] = ["leadText", "typed", "paperInk", "leaveAtMs", "shade"];
+const DERIVED: readonly TitleKey[] = ["leadText", "typed", "paperInk", "accent", "leaveAtMs", "shade"];
 
 /** The title of the other end of the step, with everything somebody changed on this one since. */
 function swapTitle(title: HeadlineHookConfig | undefined, from: StyleInUse, to: StyleInUse) {

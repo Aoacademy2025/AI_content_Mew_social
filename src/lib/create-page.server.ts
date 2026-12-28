@@ -759,7 +759,7 @@ function lastHeadline(source: Draft, draft: Draft) {
   const enabled = old?.enabled !== false;
   const verticalPos = asObject(draft.brandSubtitleDefault)?.verticalPos;
   // These belong to the words and the pictures of the last clip, not to how its headline looks.
-  const itsOwn = { typed: undefined, paperInk: undefined, shade: undefined, leaveAtMs: undefined };
+  const itsOwn = { typed: undefined, paperInk: undefined, accent: undefined, shade: undefined, leaveAtMs: undefined };
   return normalizeHeadlineHook(
     {
       ...(old ? unplacedTitle(old) : { look: CURRENT_LOOK }), ...itsOwn, enabled, ...title,

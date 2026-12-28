@@ -104,7 +104,7 @@ const state = () => ({
 const text = (value) => JSON.stringify(value);
 /** Whether a title is saved, and the order of its fields, may differ after later changes. What is on screen may not. */
 const seen = ({ saved, title, ...rest }) => {
-  const { topPercent, anchor, offsetPercent, placedTop, shade, paperInk, leaveAtMs, ...off } = title;
+  const { topPercent, anchor, offsetPercent, placedTop, shade, paperInk, accent, leaveAtMs, ...off } = title;
   // The place of a title is looked for when it is on.
   return text(sorted({ ...rest, title: title.enabled ? title : off }));
 };

@@ -1,6 +1,6 @@
 import React from "react";
 import { OverlayGlint } from "./OverlayGlint";
-import { backInFramePx, fitTitleLines, OpeningTitleView, STACKED_MARKS, TitleShade } from "./OpeningTitleView";
+import { backInFramePx, fitTitleLines, letterShade, OpeningTitleView, STACKED_MARKS, TitleShade } from "./OpeningTitleView";
 import { HAS_NO_SPACES, textDir, titleLineEm, underPillPx, widestWordEm, wrappedLines } from "../lib/title-width";
 import { baseGraphemeCount } from "../lib/card-line-budget";
 import { keyLines } from "../lib/opening-title";
@@ -28,6 +28,8 @@ export type HeadlineHookMotion = {
   opacity: number;
   translateY: number;
   scale: number;
+  /** The dark behind the title comes and goes at its own, calmer pace. */
+  shade?: number;
 };
 
 // HeadlineHookOverlay and HeadlineHookPreview both anchor the headline at
@@ -169,6 +171,11 @@ const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const easeOutQuart = (value: number) => 1 - Math.pow(1 - clamp01(value), 4);
 const easeInQuart = (value: number) => Math.pow(clamp01(value), 4);
 
+const smooth = (value: number) => clamp01(value) ** 2 * (3 - 2 * clamp01(value));
+const TITLE_EXIT_MS = 220;
+/** The last picture with the title is drawn this long before its end. */
+const LAST_FRAME_MS = 34;
+
 /** Shared by browser preview and Remotion so the headline enters/exits identically. */
 export function headlineHookMotionAt(
   elapsedMs: number,
@@ -178,19 +185,25 @@ export function headlineHookMotionAt(
   const direction = isTitleDirection(hook?.artDirection) ? TITLE_DIRECTIONS[hook.artDirection] : null;
   const t = clamp01(elapsedMs / titleEnterMs(hook));
   const dissolve = direction?.layout === "cinema" || direction?.layout === "editorial";
-  const enter = dissolve ? t * t * (3 - 2 * t) : easeOutQuart(t);
-  const exitStart = Math.max(0, durationMs - 220);
-  const exit = elapsedMs <= exitStart ? 0 : easeInQuart((elapsedMs - exitStart) / 220);
+  const enter = dissolve ? smooth(t) : easeOutQuart(t);
+  const exitStart = Math.max(0, durationMs - TITLE_EXIT_MS);
+  if (!hasCurrentTitleLook(hook)) {
+    const exit = elapsedMs <= exitStart ? 0 : easeInQuart((elapsedMs - exitStart) / TITLE_EXIT_MS);
+    return { opacity: Math.min(enter, 1 - exit), translateY: 14 * (1 - enter) - 8 * exit, scale: 0.96 + 0.04 * enter };
+  }
+  // It is gone in its last frame: half a title that is cut off there makes the picture jump in brightness.
+  const exit = smooth((elapsedMs - exitStart) / (TITLE_EXIT_MS - LAST_FRAME_MS));
+  const shown = { opacity: Math.min(enter, 1 - exit), shade: Math.min(smooth(t), 1 - exit) };
   // Fast burn reuses the resting frame. Finish the pop before titleEnterMs.
-  if (!direction && hook?.preset === "viral" && hasCurrentTitleLook(hook)) {
+  if (!direction && hook?.preset === "viral") {
     return {
-      opacity: Math.min(enter, 1 - exit),
+      ...shown,
       translateY: 42 * (1 - enter) - 22 * exit,
       scale: 1 + (t - 1) ** 2 * (0.66 * t - 0.2) - 0.08 * exit,
     };
   }
   return {
-    opacity: Math.min(enter, 1 - exit),
+    ...shown,
     translateY: (direction?.layout === "bulletin" ? 32 : 14) * (1 - enter) - 8 * exit,
     scale: dissolve ? 1.018 - 0.018 * enter : 0.96 + 0.04 * enter,
   };
@@ -319,7 +332,6 @@ function drawHeadline({
     const news = hook.artDirection === "news-fast";
     const ghost = hook.artDirection === "thai-ghost";
     const dark = "rgba(5, 9, 17, 0.92)";
-    const glow = display ? "rgba(14, 8, 5, .81)" : "rgba(3, 9, 20, .82)";
     const width = baseGraphemeCount(hook.headline);
     const wholeScale = width <= 14 ? 1.14 : width <= 22 ? 1.02 : 0.94;
     const fitsOneLine = titleLineEm(hook.headline, resolvedTitleFont(hook)) * sizes.headline * wholeScale <= 864;
@@ -329,7 +341,7 @@ function drawHeadline({
       ? balancedTitleBreak(headlineText, fitsOneLine) : null;
     const scale = hook.fontSize ? 1 : split ? 1.34 : wholeScale;
     const mainSize = headlineSize * scale * (news && split ? 1.12 : 1);
-    const shadow = "0 " + (3 * frameScale) + "px " + (12 * frameScale) + "px " + dark;
+    const shadow = letterShade(frameScale);
     const heightPx = split ? 0 : heightOf(sizes.headline * scale * (newsCard ? 0.89 : 1));
     // Slanted lines lean out of their card: the more of them, the further.
     const leanPx = newsCard && heightPx > 190 ? heightPx * 0.05 : 0;
@@ -347,12 +359,6 @@ function drawHeadline({
           transformOrigin: left ? "left center" : "center",
         }}
       >
-        <div aria-hidden style={{
-          position: "absolute", inset: "-55% -8%", zIndex: -1,
-          background: layout === "soft" ? undefined
-            : "radial-gradient(ellipse 75% 51% at " + (left ? "32%" : "50%") + " 50%, " + glow + " 32%, transparent)",
-          opacity: newsCard ? 0 : hook.artDirection === "premium-product" ? 0.61 : ink ? 0.68 : 1,
-        }} />
         <div style={{
           display: "inline-block", boxSizing: "border-box", maxWidth: "100%",
           padding: (10 * frameScale) + "px " + ((22 + leanPx) * frameScale) + "px",
@@ -369,7 +375,7 @@ function drawHeadline({
             fontWeight: hook.fontWeight ? effectiveHeadlineWeight : display ? (hook.artDirection === "premium-product" ? 500 : 600) : 700,
             color: display ? "#FFF5DF" : "#FFFFFF",
             textShadow: shadow, lineHeight: 1.34, overflowWrap: "break-word",
-            WebkitTextStroke: ink ? (9 * frameScale) + "px " + dark : "0px",
+            WebkitTextStroke: ink ? (9 * frameScale) + "px " + dark : newsCard ? "0px" : (4 * frameScale) + "px rgba(5, 9, 17, 0.7)",
             transform: ink ? "rotate(-2deg)" : news ? "skewX(-6deg)" : undefined,
             ...(newsCard ? { color: "#0A1935", textShadow: "none", fontSize: mainSize * .89 } : {}),
           }}>
@@ -433,7 +439,7 @@ function drawHeadline({
       + (follow ? 22 + rows(follow, followPx, HEADLINE_CONTAINER_WIDTH_PX) : 0);
     return (
       <>
-      {opening && <TitleShade hook={hook} frameScale={frameScale} opacity={motion.opacity} />}
+      {opening && <TitleShade hook={hook} frameScale={frameScale} opacity={motion.shade ?? motion.opacity} />}
       <div
         data-headline-hook-text="true"
         dir={dir}

@@ -439,14 +439,15 @@ assert.deepEqual(keyLines("เริ่มวันละ 20 บาท"), ["เ�
 assert.deepEqual(keyLines("ส่งฟรี"), ["ส่งฟรี"], "too short to divide");
 
 const automatic = createDefaultHeadlineHook("ก่อนนอนคืนนี้ ปิดปลั๊กให้ครบ", 12_000);
-const opening = { ...automatic, durationMs: 3_000, paperInk: "#7A3E00", leaveAtMs: 4_200, shade: true as const };
+const opening = { ...automatic, durationMs: 3_000, paperInk: "#7A3E00", accent: "#F59E0B", leaveAtMs: 4_200, shade: true as const };
 assert.deepEqual(normalizeHeadlineHook(JSON.parse(JSON.stringify(opening)), 12_000), { ...opening, durationMs: 3_000 });
 assert.equal(normalizeHeadlineHook({ ...opening, headline: "คำใหม่ที่พิมพ์เอง" }, 12_000)?.leadText, "", "edited words drop the old first line");
-for (const key of ["leadText", "paperInk", "leaveAtMs", "shade"]) {
+for (const key of ["leadText", "paperInk", "accent", "leaveAtMs", "shade"]) {
   assert.ok(!(key in normalizeHeadlineHook({ ...opening, leadText: undefined }, 12_000)!), `${key}: only on a title from the script`);
 }
 assert.equal(normalizeHeadlineHook({ ...opening, durationMs: 6_000 }, 60_000)?.leaveAtMs, undefined, "a chosen duration stays as chosen");
 assert.equal(normalizeHeadlineHook({ ...opening, paperInk: "red" }, 12_000)?.paperInk, undefined);
+assert.equal(normalizeHeadlineHook({ ...opening, accent: "gold;" }, 12_000)?.accent, undefined);
 for (const [leaveAtMs, kept] of [[1_600, 1_600], [6_500, 6_500], [900, undefined], [9_000, undefined]] as const) {
   assert.equal(normalizeHeadlineHook({ ...opening, leaveAtMs }, 12_000)?.leaveAtMs, kept, "long enough to read, and never half the clip");
 }
@@ -566,9 +567,9 @@ assert.ok(!("typed" in normalizeHeadlineHook(automatic, 12_000)!), "a title from
   assert.equal(titleInLook(undefined, 2), undefined);
   for (const sentence of ["เปิดร้านวันนี้", "กาแฟแก้วนี้ขมไหม ลองทำตาม 3 ข้อ", "ลดค่าไฟเดือนละ 500 บาท", "Notion กับ Trello เลือกอะไรดี"]) {
     const title = createDefaultHeadlineHook(sentence, 20_000);
-    const back = titleInLook({ ...title, shade: true }, undefined);
+    const back = titleInLook({ ...title, shade: true, accent: "#F59E0B", presetChosen: true }, undefined);
     assert.equal(back.headline, title.headline, "every word stays");
-    for (const field of ["look", "artDirection", "leadText", "shade"]) assert.ok(!(field in back), `${field} is of today`);
+    for (const field of ["look", "artDirection", "leadText", "shade", "accent", "presetChosen"]) assert.ok(!(field in back), `${field} is of today`);
   }
   for (const [design, look] of [[{ look: 2 }, 2], [{}, undefined]] as const) {
     for (const hook of [saved, lifted]) {

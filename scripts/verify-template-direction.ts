@@ -161,6 +161,50 @@ assert.equal(directTemplateTitle(null, "news-fast", "banner").topPercent, 52, "o
   assert.equal(titled("ร้านเงียบไปไหม", "", lines(["ร้านเงียบไปไหม", 1930])).topPercent, 14, "one line hangs as high as two do");
   assert.equal(low.shade, true);
   assert.equal(titled(...shop, [cardAt(0, 9)]).shade, undefined, "a card is not darkened");
+  assert.equal(titled(...shop, [cardAt(5, 9)]).shade, true, "a presenter is footage, also without a scene of its own");
+  assert.equal(titled(...shop, []).shade, true);
+}
+// One clip, one accent: the title takes the colour of the cards that come with it.
+{
+  const cards = (primaryColor: string, accentColor = "#F9FAFB", start = 5) => [{ ...footage, end: start }, {
+    src: "motion://paper.quote-stamp", start, end: start + 3,
+    motionTemplate: { templateId: "paper.quote-stamp", brandCi: { primaryColor, accentColor, backgroundColor: "#111827" } },
+  }];
+  const title = (headline: string, leadText: string, bgVideos: object[], opts: object) =>
+    titleForPreview({ ...plain, headline, leadText, ...opts }, { bgVideos }, 78);
+  const gold = cards("#F59E0B");
+  for (const [headline, lead] of [
+    ["ทำแบรนด์เล็ก เริ่มจากดูลูกค้าเลือก", "ทำแบรนด์เล็ก"], ["ออมวันละ 20 บาท", "ออมวันละ"], ["นอนไม่หลับทำไงดี?", ""],
+    ["Notion กับ Trello เลือกอะไรดี", "Notion กับ Trello"], ["ลดค่าไฟ 300 บาทใน 7 วัน", "ลดค่าไฟ"], ["แมวไม่กินข้าว", ""],
+  ]) {
+    const placed = title(headline, lead, gold, { preset: "question-pill" });
+    assert.equal(placed.accent, "#F59E0B", `${headline}: blue letters over gold cards turn gold`);
+    assert.deepEqual(normalizeHeadlineHook(JSON.parse(JSON.stringify(placed)), 15_000)!.accent, placed.accent, "saved and opened again");
+    assert.deepEqual(titleForPreview(placed, { bgVideos: gold }, 78), placed, "placing it again changes nothing");
+    assert.equal(titleForPreview(placed, { bgVideos: [footage] }, 78).accent, undefined, "without the cards it is blue again");
+  }
+  const accent = (bgVideos: object[], opts: object) => title("ออมวันละ 20 บาท", "ออมวันละ", bgVideos, opts).accent;
+  assert.equal(accent(cards("#FACC15"), { artDirection: "finance-clear", topPercent: 19 }), "#FACC15");
+  assert.equal(accent(cards("#8B5CF6", "#38BDF8"), { artDirection: "ai-tech-doc", topPercent: 19 }), undefined, "cyan goes with one of the two");
+  assert.equal(accent(cards("#D97706"), { artDirection: "thai-history", topPercent: 17 }), undefined, "gold and gold");
+  assert.equal(accent(cards("#0EA5E9"), { artDirection: "life-drama", topPercent: 45 }), undefined, "cream goes with everything");
+  assert.equal(accent(cards("#1F2937", "#F5F5F4"), { preset: "question-pill" }), undefined, "ink and paper are no accent");
+  assert.equal(accent([{ ...footage }], { preset: "question-pill" }), undefined);
+  assert.equal(accent(gold, { preset: "question-pill", presetChosen: true }), undefined, "a colour somebody chose stays");
+  const violet = accent(cards("#6D28D9"), { artDirection: "shop-review", topPercent: 48 })!;
+  assert.match(violet, /^#[0-9a-f]{6}$/u);
+  assert.ok(Number.parseInt(violet.slice(3, 5), 16) > 0x60, "a deep colour is lifted off the dark");
+
+  const hook = { ...plain, headline: "ออมวันละ 20 บาท", leadText: "ออมวันละ" };
+  const picked = applyHeadlineHookPatchWithFallback(hook, { preset: "question-pill" }, headlineSourceText, totalDurationMs);
+  assert.equal(picked.presetChosen, true, "picked by hand");
+  assert.equal(normalizeHeadlineHook(picked, totalDurationMs)?.presetChosen, true);
+  assert.equal(applyHeadlineHookPatchWithFallback(picked, { headline: "ใหม่" }, headlineSourceText, totalDurationMs).presetChosen, true);
+  assert.equal(applyHeadlineHookPatchWithFallback(picked, { ...picked, look: 2, presetChosen: undefined }, headlineSourceText, totalDurationMs).presetChosen, undefined, "undo hands back a whole title, it picks nothing");
+  for (const id of ["news-fast", undefined]) {
+    const styled = applyHeadlineHookPatchWithFallback(picked, { ...directTemplateTitle(picked, id), preset: "news" }, headlineSourceText, totalDurationMs);
+    assert.equal(styled.presetChosen, undefined, "a template brings its own colours again");
+  }
 }
 const numeric = { startMs: 5000, endMs: 8000, text: "เพิ่มขึ้น 35%" };
 assert.equal(planStatCardsForCaptions([numeric], { enabled: true, look: 2 }).length, 1);

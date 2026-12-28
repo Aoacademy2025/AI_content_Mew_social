@@ -1167,6 +1167,7 @@ function headlineHookPatchFields(args: ShapeArgs<typeof setHeadlineHookInputShap
   if (args.durationMs !== undefined) Object.assign(fields, { durationMs: args.durationMs, timeChosen: true });
   if (args.preset !== undefined) {
     fields.preset = args.preset;
+    fields.presetChosen = true;
     fields.artDirection = undefined;
   }
   if (args.topPercent !== undefined) fields.topPercent = args.topPercent;
@@ -2346,6 +2347,7 @@ export async function applyStyleCommunityItemTool(
           ...(draft.headlineHook?.subheadline ? { subheadline: draft.headlineHook.subheadline } : {}),
           ...recipe.headline,
           ...timeOfStyle(recipe.headline, draft.headlineHook),
+          presetChosen: true,
         };
         draft.headlineHook =
           normalizeHeadlineHook(candidateHook, totalDurationMs, draft.subtitleConfig.verticalPos)
@@ -3217,7 +3219,7 @@ export async function batchEditVideoTool(user: User, args: ShapeArgs<typeof batc
         }
       }
       if (args.headlineHookSubtext !== undefined) patch.subheadline = args.headlineHookSubtext;
-      if (args.headlineHookPreset !== undefined) patch.preset = args.headlineHookPreset;
+      if (args.headlineHookPreset !== undefined) Object.assign(patch, { preset: args.headlineHookPreset, presetChosen: true });
       if (args.headlineHookDurationMs !== undefined) Object.assign(patch, { durationMs: args.headlineHookDurationMs, timeChosen: true });
 
       const merged: Partial<HeadlineHookConfig> = {

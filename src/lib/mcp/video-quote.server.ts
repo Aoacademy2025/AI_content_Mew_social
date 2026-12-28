@@ -479,7 +479,10 @@ async function resolveQuoteExecution(
     subtitle.design.verticalPos,
   );
   const baseHeadlineHook = (requestedHeadlineHook && fallbackTitle?.headline
-    ? { ...requestedHeadlineHook, leadText: fallbackTitle.leadText }
+    ? {
+        ...requestedHeadlineHook, leadText: fallbackTitle.leadText,
+        ...(input.headlineHookStyle || input.visualHookStyle ? { presetChosen: true as const } : {}),
+      }
     : requestedHeadlineHook) ?? (presenter && clipDefaults && !styleResolution.headlineInsertConfig
     ? normalizeHeadlineHook({
         enabled: false, headline: "", headlineFromScript: true, look: CURRENT_LOOK,
@@ -508,6 +511,7 @@ async function resolveQuoteExecution(
             input.headlineHookStyle
             ?? input.visualHookStyle
             ?? styleResolution.headlineInsertConfig.preset,
+          presetChosen: true,
           enabled: true,
         },
         60_000,
