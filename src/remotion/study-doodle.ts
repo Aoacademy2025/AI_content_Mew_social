@@ -1141,6 +1141,8 @@ export function paintStudyDoodle(
   function amountsOf(text: string, at: number, next: number): Amount[] {
     if (isFirstLookText()) return [];
     return [...text.matchAll(/[฿$]?\d+(?:[.,:]\d+)*(?:\s*ใน\s*\d+)?(?:\s?(?:%|ล้าน|แสน|หมื่น|พัน|บาท|คน|ครั้ง|นาที|ชั่วโมง|ชม\.?|วัน|เดือน|ปี|เท่า|กิโล))*/gu)]
+      // A bus line or a room is a name, not an amount to wait for.
+      .filter(({ index, 0: found }) => !(/^\d+$/u.test(found) && /(?:สาย|ห้อง|เบอร์|หมายเลข|เลขที่|ซอย|รุ่น)\s*$/u.test(text.slice(0, index))))
       .map(({ index, 0: found }) => ({ from: index, to: index + found.length, said: amountSaid(text, index, at, next) }))
       .filter(({ said }) => said > at);
   }
