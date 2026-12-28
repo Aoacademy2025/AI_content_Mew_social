@@ -532,7 +532,8 @@ const oneAmount = (text: string) => statesAmount(text) && !contrasts(phrasesOf(t
  */
 export function layoutFor(templateId: MotionTemplateId, text: string): MotionTemplateId {
   const number = NUMBER_TWIN[templateId], plain = PLAIN_TWIN[templateId];
-  const twin = number && (oneAmount(text) || !motionInsertCopy(templateId, text, { crowded: true })) ? number : templateId;
+  // "มูลค่า 2,990 บาท เหลือเพียง 1,290 บาท ประหยัดไฟ 40%": beside other facts the new price is lost on a side.
+  const twin = number && (oneAmount(text) || changeEnd(text, spokenValues(text).filter(value => !PERIOD.test(value.text))) || !motionInsertCopy(templateId, text, { crowded: true })) ? number : templateId;
   return plain && !sureInsert(twin, text) && motionInsertCopy(plain, text) && sureInsert(plain, text) ? plain : twin;
 }
 
@@ -584,6 +585,12 @@ const factBefore = (text: string, values: readonly Value[], last: Value) => {
   return values.some(value => value.end <= from && !PERIOD.test(value.text) && unitOf(value.text) !== unitOf(last.text));
 };
 
+/** "ลดจาก 82 เหลือ 75 กิโล รอบเอวลด 9 เซนติเมตร": the change ends at 75, and what follows is a fact of its own. */
+const changeEnd = (text: string, values: readonly Value[]) => {
+  const end = values.find(value => CHANGED.test(text.slice(0, value.start)));
+  return end && unitOf(end.text) !== unitOf(values[values.length - 1].text) ? end : undefined;
+};
+
 /** An amount under a denial, a condition or a guess is not a result to put up large. */
 const UNSURE = /ไม่|ห้าม|อย่า(?!ง)|ถ้า|หาก|อาจ(?!ารย์)|น่าจะ|คาดว่า|คาดคะเน|ไหม|มั้ย|หรือ|เป้าหมาย|(?<!งบ)ประมาณ|เกือบ|อย่างน้อย|คร่าว|(?:^|\s)ราว|ขึ้นไป|อย่างต่ำ|อย่างสูง|[?？]/u;
 
@@ -627,7 +634,7 @@ function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | nu
   const last = values[values.length - 1];
   const changed = values.length > 1 && CHANGED.test(text.slice(0, last.start)) && !factBefore(text, values, last);
   if (values.length > 1 && !changed && !crowded) return null;
-  const value = changed ? last : mainAmount(text, values);
+  const value = changed ? changeEnd(text, values) ?? last : mainAmount(text, values);
   if (value.text.length > VALUE_CHARS) return null;
   const title = text.slice(0, value.start).trim();
   const after = text.slice(value.end).trim();

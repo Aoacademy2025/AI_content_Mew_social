@@ -185,6 +185,8 @@ const STAYS_WITH_AMOUNT_RE = /^(?:ต่อ|ละ|เท่านั้น|เ�
 
 /** Said right before an amount, such a word is read with it: "ภายใน 24 ชั่วโมง", "เพิ่มเป็น 28%". */
 const LEADS_AMOUNT = ["ลดเหลือ", "จะมี", "มากกว่า", "น้อยกว่า", "ไม่เกิน", "ประมาณ", "ภายใน", "อยู่ที่", "เกือบ", "เพียง", "ตั้งแต่", "ราวๆ", "ราว", "กว่า", "เกิน", "แค่", "เป็น", "ถึง", "จาก", "เหลือ", "เมื่อ", "อีก", "ให้", "มี", "ใน", "ที่"];
+/** "จะเพิ่มเป็น 28%": how it changes and to what is one thing said. */
+const TURNS_TO_RE = /(?:ปรับ|ขยับ|เพิ่ม|ลด|เติบโต|โต|พุ่ง|กลาย|คิด|ขึ้น|ลง)+(?:ไป)?(?:เป็น|เหลือ|ถึง)$/u;
 /** Such words say nothing next to an amount. */
 const EMPTY_BEFORE_AMOUNT = ["ก็", "คือ", "ว่า", "นะ", "และ", "แต่", "หรือ", "กับ", "ของ", "ทั้ง", "ตั้ง", "จะ"];
 /** "4 อย่างนี้", "3 ปีกว่า": the end of the amount itself. */
@@ -203,6 +205,13 @@ function leadOf(aboveText: string): { above: string; lead: string } {
   const known = splitLabels.get(aboveText);
   if (known) return known;
   let above = aboveText.trim(), lead = "";
+  const turn = KEEPS_ITS_END_RE.test(above) ? null : TURNS_TO_RE.exec(above);
+  if (turn && startsWord(above, turn.index)) {
+    // Too long to stand beside the amount: the label stays whole above it.
+    if (turn[0].length > 10) return { above, lead };
+    lead = turn[0];
+    above = above.slice(0, turn.index).trimEnd();
+  }
   for (let more = true; more && above && !KEEPS_ITS_END_RE.test(above);) {
     more = false;
     for (const word of [...LEADS_AMOUNT, ...EMPTY_BEFORE_AMOUNT]) {
