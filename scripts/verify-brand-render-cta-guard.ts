@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import * as lookModule from "../src/lib/look";
 import * as stylePackCatalogModule from "../src/lib/style-pack-catalog";
 
 const selectorPath = "src/app/(dashboard)/video-editor/_v2/BrandVisualSelector.tsx";
@@ -988,6 +989,7 @@ async function verifyEditorV2ShellBlockedRenderGuards(): Promise<void> {
       "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
       "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
     ].includes(specifier)) return {};
+    if (specifier === "@/lib/look") return lookModule;
     if (specifier === "./useV2Project") return { useV2Project: () => currentProject };
     if (specifier === "./usePendingEditDraft") {
       return { usePendingEditDraft: () => ({ pendingEdit: null, reloadPendingEdit: async () => null }) };

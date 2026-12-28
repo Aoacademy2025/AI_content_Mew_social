@@ -864,6 +864,7 @@ async function verifyUseV2JobAndShellRecovery(): Promise<void> {
         "./usePostPhaseEditor", "./pending-edit-view", "./subtitle-draft-storage", "./subtitle-style",
         "@/lib/broll-playback", "@/lib/credit-costs", "@/lib/mcp/subtitle-quality",
       ].includes(specifier)) return {};
+      if (specifier === "@/lib/look") return lookModule;
       if (specifier === "./useV2Project") return { useV2Project: () => shellProject };
       if (specifier === "./useV2Job") return { useV2Job: () => shellJobApi };
       if (specifier === "./usePendingEditDraft") {
