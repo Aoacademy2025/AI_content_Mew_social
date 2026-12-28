@@ -453,6 +453,12 @@ function wholeLabel(stat: StatCallout, before: StatCaptionInput | undefined, sta
   return { ...stat, labelText: aboveText + stat.labelText.slice(stat.aboveText.length), aboveText };
 }
 
+/** "แท้ๆถ้วยละ 80 บาท": the caption stays for its first words, and with a card the price would be read twice. */
+function pricesOther(text: string): boolean {
+  const before = /^([^0-9๐-๙]+)[0-9๐-๙]/u.exec(withoutTie(text.trim()))?.[1].trim() ?? "";
+  return soldEach(before) !== before;
+}
+
 /** "ครบ 20 ปี | จะมีประมาณ 1.56 ล้านบาท": a time that names what the amount after it is about. */
 const SPAN_RE = /^(?:พอ|เมื่อ)?\s*(?:(?:ครบ|ผ่านไป|อีก|ภายใน|ใน)\s*[0-9๐-๙]+\s*(?:ปี|เดือน|สัปดาห์|วัน)|[0-9๐-๙]+\s*(?:ปี|เดือน|สัปดาห์|วัน)(?:ผ่านไป|ต่อมา))$/u;
 function spanBefore(before: StatCaptionInput | undefined, startMs: number): string {
@@ -619,8 +625,10 @@ export function planStatCardsForCaptions(
       // The sum itself needs no other words. Any other amount says what it is about, or stays a caption.
       const when = joined ? "" : spanBefore(captions[i - 1], cap.startMs), { labelText, aboveText = "" } = extracted;
       if (when && aboveText) extracted = { ...extracted, labelText: `${when} ${labelText}`, aboveText: `${when} ${aboveText}` };
-      else if (cap !== result?.caption || !MONEY_RE.test(extracted.valueText)) return;
+      // "$20 หรือประมาณ 650 บาท" says the last amount once more.
+      else if (cap !== result?.caption || !MONEY_RE.test(extracted.valueText) || /^(?:หรือ|or\b)/iu.test(extracted.labelText)) return;
     }
+    if (current && pricesOther(joined && typeof captions[i + 1]?.text === "string" ? captions[i + 1].text : cap.text)) return;
     // "คนไทย 70% | ไม่มีเงินเก็บ": without the next caption the card says nothing about them.
     const next = captions[i + (joined ? 2 : 1)];
     if (current && extracted.labelText === extracted.aboveText && needsRest(extracted.aboveText, extracted.valueText)

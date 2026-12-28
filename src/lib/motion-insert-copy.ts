@@ -636,7 +636,8 @@ function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | nu
     if (!crowded) return null;
     items = gather(items, rows);
   }
-  if (title.length > TITLE_CHARS) return null;
+  // An amount at the end of three other sentences is not what the card is about.
+  if (title.length > TITLE_CHARS || title.length > 48 && phrasesOf(title).length > 2) return null;
   return { title: title || undefined, badgeText: value.text, items: items.length ? items : undefined };
 }
 

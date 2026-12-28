@@ -147,8 +147,7 @@ export function StatCardBadge({
   const numberSize = Math.min(234, 1210 / Math.max(1, units));
   const labelSize = Math.min(80, Math.max(56, 1180 / Math.max(1, labelLength)));
   const rule: React.CSSProperties = {
-    // The lines give way before the label does.
-    width: px(80), height: px(4), minWidth: 0, flexShrink: 999,
+    width: px(80), height: px(4), minWidth: 0,
     background: "linear-gradient(90deg, transparent, #f7c842)",
   };
   const label = (text: string, place: "above" | "below") => (
@@ -162,7 +161,8 @@ export function StatCardBadge({
       }}
     >
       {ruled && <span aria-hidden style={rule} />}
-      <span style={{ minWidth: 0, overflowWrap: "break-word", textWrap: "balance" }}>{phraseLabel(text)}</span>
+      {/* The lines beside a label give way before it turns. */}
+      <span style={{ minWidth: 0, ...(ruled ? { flexShrink: 0, maxWidth: `calc(100% - ${px(46)})` } : {}), overflowWrap: "break-word", textWrap: "balance" }}>{phraseLabel(text)}</span>
       {ruled && <span aria-hidden style={{ ...rule, transform: "rotate(180deg)" }} />}
     </div>
   );

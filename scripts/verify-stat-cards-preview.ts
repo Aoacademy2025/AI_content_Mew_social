@@ -1163,6 +1163,8 @@ assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'
   assert.deepEqual(cards(["เซ็ตคู่ 159 จาก 198 บาท"]), ["เซ็ตคู่|159|จาก 198 บาท"], "the new price is the news");
   assert.deepEqual(cards(["แต่ดอกเบี้ย 16% ต่อปี"]), ["ดอกเบี้ย|16%|ต่อปี"]);
   assert.deepEqual(cards(["คุณยายเจ้าเก่าแท้ๆ", "ชามละ 60 บาท"]), ["ชามละ|60บาท"], "the price is not that of the cook");
+  assert.deepEqual(cards(["ก๋วยเตี๋ยวเรือคุณยาย", "เจ้าเก่าแท้ๆชามละ 60 บาท"]), [], "nor read twice");
+  assert.deepEqual(cards(["ใช้เต็มที่จ่าย", "เดือนละ $20", "หรือประมาณ 650 บาท"]).filter(card => /650/.test(card)), [], "the same amount once more is no sum");
   assert.deepEqual(cards(["ฝากทุกเดือน", "ครบ 15 ปี", "จะมีประมาณ 1.2 ล้านบาท"]).at(-1), "ครบ 15 ปี|จะมีประมาณ|1.2ล้านบาท");
   assert.deepEqual(planCards([{ text: "เซ็ตคู่ 159 จาก 198 บาท", startMs: 0, endMs: 1800 }], { enabled: true }).map(card => card.valueText), ["198บาท"], "an older clip keeps its card");
 
@@ -1191,6 +1193,7 @@ assert.ok(hiddenLayerHintHtml.includes('data-stat-cards-hint="subtitles-hidden"'
   assert.deepEqual(rates?.kind === "versus" && [rates.left.reason, rates.right.name, rates.right.reason], ["5%", "ร้านใหญ่โดน", "12%"], "two rates of a kind stand side by side");
   assert.equal(resultStart(rates!, [0, 900, 2000], 5000), 2000);
   assert.equal(seen("กำไรเพิ่ม 20% ต้นทุนลด 10%")[0], "20%");
+  assert.equal(motionInsertCopy("hyperframe.kinetic-stat", "พี่ว่าควรพักก่อนนะ แต่น้องอยากไปต่อเลย งั้นคนละครึ่งทางดีไหมคะพี่ เดินต่อ 30%", { crowded: true })?.badgeText, undefined, "three other sentences are no label");
 }
 
 // ── 4. Desktop/mobile wiring and Remotion boundary hygiene ──────────────────────────────────
