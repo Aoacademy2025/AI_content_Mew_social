@@ -75,7 +75,7 @@ const OPENS_AFTER: Array<[RegExp, RegExp]> = [
   [/^หรือ/u, /(?:หรือ)$/u],
 ];
 /** Verb and result, "นอน|ไม่หลับ", stay together. */
-const NOT_RESULT = /^ไม่(?:ได้(?=$|\s|แล้ว|เลย|ครับ|ค่ะ|คะ|นะ|เพราะ|ถ้า|อีก|สัก|จริง|มาก|ก็|แต่)|เป็น(?=$|\s|แล้ว|เลย|สักที)|ออก|หลับ|ทัน|ไหว|ขึ้น|ลง|ถูก|เจอ|เห็น|พอ|หมด|จบ|เสร็จ|อยู่|รอด|ติด|เลิก|สำเร็จ|ถึง|ตรง|เข้า|รู้เรื่อง|ค่อย)/u;
+const NOT_RESULT = /^ไม่(?:ได้(?=$|\s|แล้ว|เลย|ครับ|ค่ะ|คะ|นะ|เพราะ|ถ้า|อีก|สัก|จริง|มาก|ก็|แต่)|เป็น(?=$|\s|แล้ว|เลย|สักที|เวลา|ท่า|ภาษา|ระเบียบ|จังหวะ)|ออก|หลับ|ทัน|ไหว|ขึ้น|ลง|ถูก|เจอ|เห็น|พอ|หมด|จบ|เสร็จ|อยู่|รอด|ติด|เลิก|สำเร็จ|ถึง|ตรง|เข้า|รู้เรื่อง|ค่อย)/u;
 
 const SUBJECTS = "ผม|ดิฉัน|ฉัน|เขา|เธอ|คุณ|มัน|เรา|พวกเรา|หมอ|ครู|ช่าง|ลูกค้า|ใคร|ทุกคน|หลายคน|บางคน|คนไทย|แอดมิน|ทีมงาน|ร้านเรา|แม่|พ่อ|พี่|น้อง|ยาย|ป้า|ลุง|แฟน";
 const SAYS = "จะ|ก็|เลย|ไม่|ต้อง|เคย|อยาก|ขอ|มี|ได้|กำลัง|ยัง|ควร|ว่า|ใช้|คิด|เป็น|อาจ|มัก|ถึง|เพิ่ง|ชอบ|คง|พา|บอก|เล่า|แนะนำ|เจอ|ลอง";
@@ -292,6 +292,9 @@ function costAt(text: string, i: number, { starts }: Words, amounts: ReadonlyMap
   if (NUMBER_WORD.test(last) && (isCounted(after) || /^(?:หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|เอ็ด|ครึ่ง)/u.test(after))) return null;
   // "ครึ่ง|ทาง" is one thing, "ชั่วโมงครึ่ง" is over.
   if (last === "ครึ่ง" && !HALF_MORE.test(before)) return null;
+  // "ไม่ได้สัก|ข้อ", "หาไม่|เจอ": the word before says nothing without the next one.
+  if (last === "สัก" && !isSpaced && (isCounted(after) || /^(?:ครู่|พัก|นิด|หน่อย|ที)/u.test(after))) return null;
+  if (!isSpaced && /(?<!หรือ|หรือว่า|รึ)ไม่$/u.test(before)) return null;
   // "กลับไป | ทำงาน": where somebody goes and what for.
   if (WENT.test(before) && DOES.test(after)) return null;
   // Air has no colour: what follows is what the colour does.
