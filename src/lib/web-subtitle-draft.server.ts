@@ -3,11 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { withTransientSqliteRetry } from "@/lib/sqlite-retry";
 import { normalizeEditorExportDraft, sameSubtitleFields, subtitleFields } from "@/lib/editor-export-snapshot";
 import { MAX_EDITOR_PROJECT_DRAFT_BYTES } from "@/lib/editor-projects";
+import { normalizeSubtitleStylePresetConfig } from "@/lib/editor-style-preset-contract";
 import { resolveMcpChain } from "@/lib/mcp/chain-export";
 import {
   agentChangesOf,
   discardPendingEditDraft,
   firstCreateJob,
+  latestExportSnapshot,
   nextAgentChanges,
   parsePendingEditDraft,
   pendingEditDraftJson,
@@ -21,7 +23,8 @@ import { mergeSentWindows, parseSentWindows, type SentWindow } from "@/lib/pendi
 import { normalizeBackgroundMusicEdit } from "@/lib/background-music";
 import { normalizeHeadlineHook, titleInLook } from "@/lib/headline-hook";
 import { normalizeLogoOverlayConfig } from "@/lib/logo-overlay";
-import { CURRENT_LOOK, isCurrentLook } from "@/lib/look";
+import { CURRENT_LOOK, isCurrentLook, lookField } from "@/lib/look";
+import { resolvedMcpSubtitleDesignFromInput, type ResolvedMcpSubtitleJobInput } from "@/lib/mcp/orchestrator-steps";
 import { parseVideoJobOutput } from "@/lib/mcp/video-job";
 import { VIDEO_JOB_INFLIGHT_STATUSES } from "@/lib/mcp/video-job-status";
 import { effectiveSfxMode, isSfxMode } from "@/lib/transition-sfx";
@@ -96,6 +99,8 @@ type ParsedInput = {
   baseJobId: string;
   expectedRevision: number | null;
   fields: SubtitleFields;
+  /** The page says which look the captions have (`null` = the one from before the numbers). */
+  namesLook: boolean;
   windows: SentWindow[] | undefined;
   /** Only the fields that were sent; undefined in one of them = taken away. */
   overlays: Overlays | undefined;
@@ -133,7 +138,7 @@ function parseInput(value: unknown): ParsedInput | "invalid_draft" | "invalid_wi
   return { ...words, windows, overlays };
 }
 
-function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields"> | null {
+function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expectedRevision" | "fields" | "namesLook"> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const input = value as Record<string, unknown>;
   const { baseJobId, expectedRevision } = input;
@@ -150,7 +155,35 @@ function parseSubtitles(value: unknown): Pick<ParsedInput, "baseJobId" | "expect
     captionOverrides: input.captionOverrides,
     tailHoldMs: input.tailHoldMs,
   });
-  return draft ? { baseJobId, expectedRevision, fields: subtitleFields(draft) as SubtitleFields } : null;
+  return draft ? {
+    baseJobId,
+    expectedRevision,
+    fields: subtitleFields(draft) as SubtitleFields,
+    namesLook: Object.hasOwn(input.subtitleConfig as object, "look"),
+  } : null;
+}
+
+type NewerSettings = { look?: unknown; numberPoints?: boolean };
+
+const parsedObject = (json: string | null | undefined): Record<string, unknown> => {
+  try { return Object(JSON.parse(json ?? "{}")) as Record<string, unknown>; } catch { return {}; }
+};
+
+/** The caption design the page opens a clip with while nobody has a draft of it: its last file's, the
+ *  project's own style, else the one it was made with. */
+async function designOnOpen(userId: string, projectId: string, rootJobId: string, projectDraftJson: string | null): Promise<NewerSettings> {
+  const exported = await latestExportSnapshot(userId, projectId);
+  const style = exported?.subtitleConfig ?? normalizeSubtitleStylePresetConfig(parsedObject(projectDraftJson).brandSubtitleDefault);
+  if (style) return style;
+  const root = await prisma.videoJob.findFirst({ where: { id: rootJobId, userId, projectId }, select: { inputJson: true } });
+  return resolvedMcpSubtitleDesignFromInput(parsedObject(root?.inputJson) as ResolvedMcpSubtitleJobInput).design;
+}
+
+/** A page opened before the last release does not know these two settings, so the clip keeps its own. */
+function fieldsWithOwnDesign(body: unknown, { look, numberPoints }: NewerSettings): SubtitleFields {
+  const sent = body as { subtitleConfig: Record<string, unknown> };
+  const own = { ...lookField(look), ...(numberPoints === undefined ? {} : { numberPoints }) };
+  return parseSubtitles({ ...sent, subtitleConfig: { ...own, ...sent.subtitleConfig } })!.fields;
 }
 
 /** A B-roll re-render that has not ended. When it finishes it moves the draft to its own output by
@@ -171,7 +204,7 @@ export async function saveWebSubtitleDraft(
   if (process.env.EDITOR_SUBTITLE_SERVER_SAVE === "0") return refuse(503, "disabled");
   const input = parseInput(body);
   if (typeof input === "string") return refuse(400, input);
-  const { baseJobId, expectedRevision, fields, windows, overlays } = input;
+  const { baseJobId, expectedRevision, windows, overlays } = input;
   // Off switch for the pictures alone: the page then keeps those in the browser, the words are saved.
   if (windows && process.env.EDITOR_PICTURE_SERVER_SAVE === "0") return refuse(503, "disabled");
 
@@ -180,7 +213,7 @@ export async function saveWebSubtitleDraft(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const project = await prisma.editorProject.findFirst({
       where: { id: projectId, userId, status: { not: "archived" } },
-      select: { activeJobId: true, pendingEditJson: true, pendingEditRevision: true },
+      select: { activeJobId: true, draftJson: true, pendingEditJson: true, pendingEditRevision: true },
     });
     if (!project) return refuse(404, "not_found");
     if (!project.activeJobId) return refuse(409, "no_active_job");
@@ -219,11 +252,13 @@ export async function saveWebSubtitleDraft(
         rootJobId,
         baseJobId,
         originalCaptions: preview.captions,
-        ...fields,
+        ...input.fields,
         windowEdits: [],
         webOnly: true,
       };
     }
+    const fields = input.namesLook ? input.fields : fieldsWithOwnDesign(body, live?.subtitleConfig
+      ?? await designOnOpen(userId, projectId, start.rootJobId, project.draftJson));
     const merged = windows?.length
       ? await mergeSentWindows({
         userId,

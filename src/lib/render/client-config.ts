@@ -41,18 +41,72 @@ function motionCards(value: unknown) {
   });
 }
 
-/** Far above a 30-minute clip with one word a caption. Only a broken or hostile request gets near. */
-const MOST = { bgVideos: 5_000, keywordPopups: 30_000, storyOverlays: 5_000 };
+const COLOUR_KEY = /(?:colou?rs?|^accent|^paperInk)$/i;
+const PLAIN_COLOUR = /^\s*(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|hsl)a?\([\d\s.,%/+-]+(?:deg[\d\s.,%/+-]+)?\)|[a-z]*)\s*$/i;
+
+/**
+ * The same config without any colour that is more than a colour. A renderer puts them into CSS,
+ * where `url(…)` would open an address. A part with nothing to drop is returned as it is.
+ */
+export function plainColours<T>(value: T, inColour = false): T {
+  if (Array.isArray(value)) {
+    const kept = value.filter((item) => !(inColour && typeof item === "string" && !isPlainColour(item)));
+    const out = kept.map((item) => plainColours(item, inColour));
+    return out.length === value.length && out.every((item, at) => item === value[at]) ? value : out as T;
+  }
+  if (!isRecord(value)) return value;
+  let out: Record<string, unknown> | null = null;
+  for (const [key, item] of Object.entries(value)) {
+    // Its keys and words are the customer's own text.
+    if (key === "thaiWordBreaks") continue;
+    const colour = inColour || COLOUR_KEY.test(key);
+    if (colour && typeof item === "string" && !isPlainColour(item)) {
+      out ??= { ...value };
+      delete out[key];
+      continue;
+    }
+    const clean = plainColours(item, colour);
+    if (clean !== item) (out ??= { ...value })[key] = clean;
+  }
+  return (out ?? value) as T;
+}
+
+const isPlainColour = (value: string): boolean => value.length <= 100 && PLAIN_COLOUR.test(value);
+
+/** Above a 30-minute clip with one word a caption. Only a broken or hostile request gets there. */
+const MOST = { bgVideos: 5_000, keywordPopups: 8_000, storyOverlays: 5_000 };
 const MOST_BREAK_WORDS = 20_000;
 const MOST_WORDS_IN_A_CAPTION = 2_000;
+/** A saved caption has at most 4,000 letters. */
+const MOST_LETTERS_IN_A_CAPTION = 5_000;
+/** Of all captions together. Half an hour of speech is about 30,000 letters. */
+const MOST_LETTERS = 100_000;
+const MOST_LETTERS_IN_WORDS = 400_000;
+
+const lettersOf = (value: unknown): number => typeof value === "string" ? value.length : 0;
+
+function tooMuchText(captions: unknown[]): boolean {
+  let letters = 0, inWords = 0;
+  for (const caption of captions) {
+    if (!isRecord(caption)) continue;
+    const own = lettersOf(caption.text);
+    if (own > MOST_LETTERS_IN_A_CAPTION) return true;
+    letters += own;
+    if (Array.isArray(caption.words)) {
+      if (caption.words.length > MOST_WORDS_IN_A_CAPTION) return true;
+      for (const word of caption.words) inWords += isRecord(word) ? lettersOf(word.word) : lettersOf(word);
+    }
+    if (letters > MOST_LETTERS || inWords > MOST_LETTERS_IN_WORDS) return true;
+  }
+  return false;
+}
 
 /** The first list of a sent config that no real clip can fill, or null. The request is refused, never cut. */
 export function oversizedRenderList(config: unknown): string | null {
   if (!isRecord(config)) return null;
   for (const [name, most] of Object.entries(MOST)) {
     const list = config[name];
-    if (Array.isArray(list) && (list.length > most || list.some((item) => isRecord(item)
-      && (typeof item.text === "string" && item.text.length > 10_000 || Array.isArray(item.words) && item.words.length > MOST_WORDS_IN_A_CAPTION)))) return name;
+    if (Array.isArray(list) && (list.length > most || tooMuchText(list))) return name;
   }
   const breaks = config.thaiWordBreaks;
   if (isRecord(breaks) && Object.values(breaks).some((list) => Array.isArray(list)
@@ -64,7 +118,8 @@ export function oversizedRenderList(config: unknown): string | null {
  * A render config as it may come from outside: a request, a chat tool, a saved project or a
  * queued job. `burn`, `cardNeighbours` and `cardDip` belong to the server, which adds its own later; a
  * sent one would make the renderer open any address it names. The fields that only describe
- * the picture are rebuilt from plain texts and times. Everything else is left as it is.
+ * the picture are rebuilt from plain texts and times, and a colour is a plain colour or it is
+ * dropped. Everything else is left as it is.
  */
 export function clientRenderConfig<T>(config: T): T {
   if (!isRecord(config)) return config;
@@ -78,5 +133,5 @@ export function clientRenderConfig<T>(config: T): T {
   if (Array.isArray(out.motionCards)) out.motionCards = motionCards(out.motionCards);
   else delete out.motionCards;
   if (Object.hasOwn(out, "presenterTurns")) out.presenterTurns = turns(out.presenterTurns);
-  return out as T;
+  return plainColours(out) as T;
 }

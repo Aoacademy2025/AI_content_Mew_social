@@ -685,4 +685,35 @@ console.log("\n[5] End-to-End lintClipSample() Zero-Defect Proof (Web Editor, MC
   }
 }
 
+// ── 6. The longest text a render request may carry, and an accent that is no colour ──
+{
+  const sentence = "วันนี้เราจะมาดูวิธีลดน้ำหนักแบบง่ายๆที่ทำได้ทุกวันโดยไม่ต้องอดอาหารและคอมเมนต์ในYouTubeShortsปี2569ราคา1,500บาท";
+  const endless = Array.from({ length: 20 }, (_, i) => ({
+    text: `${sentence.slice(i)}${sentence.repeat(50)}`.slice(0, 4_990), start: i * 30, end: i * 30 + 30, size: 80, words: [],
+  }));
+  for (const look of [undefined, 2]) {
+    const from = performance.now();
+    const cleaned = sanitizeSubtitleOverlayPopups(endless, 600, 30, undefined, { look });
+    const ms = Math.round(performance.now() - from);
+    check(`20 captions of 5,000 letters do not hold the server (look ${look})`, ms < 15_000, `${ms} ms`);
+    check(
+      `their letters stay (look ${look})`,
+      cleaned.every((popup, i) => popup.text.replace(/\s/gu, "") === endless[i].text.replace(/\s/gu, "")),
+    );
+  }
+
+  const opened: string[] = [];
+  const presets = ["stroke", "plain", "shadow", "box", "box-rounded", "glow", "outline-only", "bold-shadow", "karaoke-box", "pop-outline",
+    "classic-yellow", "hormozi", "beast", "box-white", "box-yellow", "retro", "sharp-outline", "news", "karaoke", "typewriter"] as const;
+  const effects = ["pop", "bounce", "fade", "quick", "glow-pulse", "slide", "flip", "highlight", "karaoke", "typewriter"] as const;
+  for (const look of [undefined, 2] as const) for (const preset of presets) for (const effect of effects) for (const frame of [0, 12, 40]) {
+    const markup = renderToStaticMarkup(renderSubtitle(
+      "วันนี้ลด 50% ทุกร้าน", "#FFFFFF", 80, true, preset, "Kanit", 900, frame, 60, effect,
+      "url(http://127.0.0.1:1/x.png)", { look, shadow: true, pointNumber: 3 },
+    ));
+    if (/[;"](?:background|background-image|border-image|mask[a-z-]*|filter|cursor|content):[^;"]*url\(/u.test(markup)) opened.push(`${look}/${preset}/${effect}/${frame}`);
+  }
+  check("an accent that is an address is never put where a browser would open it", opened.length === 0, opened.join(", "));
+}
+
 console.log(`\n✅ ALL ${passed} HERO-154 SUBTITLE TYPOGRAPHY CHECKS PASSED!`);

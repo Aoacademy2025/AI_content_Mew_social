@@ -550,10 +550,10 @@ const said = (sent: Array<{ body: Json }>) => sent.map(({ body }) => [
 
 const PLAIN: Array<{ name: string; run: () => void | Promise<void> }> = [
   {
-    name: "a save without pictures is byte for byte what it always was",
+    name: "a save without pictures is byte for byte what it always was, and says that its captions have no look",
     async run() {
       assert.equal(subtitleSaveBody({ baseJobId: "job", expectedRevision: 4, state: { ...WORDS, pictures: pictures([[1, STOCK("new")]]) } }), JSON.stringify({
-        baseJobId: "job", expectedRevision: 4, captions: WORDS.captions, captionOverrides: {}, subtitleConfig: WORDS.cfg, cardLen: "sentence", tailHoldMs: 0,
+        baseJobId: "job", expectedRevision: 4, captions: WORDS.captions, captionOverrides: {}, subtitleConfig: { ...WORDS.cfg, look: null }, cardLen: "sentence", tailHoldMs: 0,
       }));
     },
   },

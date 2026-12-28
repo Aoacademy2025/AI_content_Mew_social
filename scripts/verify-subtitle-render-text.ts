@@ -144,7 +144,7 @@ assert(
   "karaoke box rests on each spoken word while it is said, and a short helper stays with its word",
 );
 const bar = boxMarkup("วางถ้วยลง", 15, pour);
-assert(/data-running-box="rest"[^>]*background:#F59E0B/u.test(bar) && /data-active-word="true" style="color:#[0-9A-F]{6}/iu.test(bar), "the word being said sits on a box in the accent colour");
+assert(/data-running-box="rest"[^>]*background-color:#F59E0B/u.test(bar) && /data-active-word="true" style="color:#[0-9A-F]{6}/iu.test(bar), "the word being said sits on a box in the accent colour");
 assert(!bar.includes("data-keyword-highlight"), "karaoke has one moving focus, no second lit word");
 assert(
   Array.from({ length: 30 }, (_, frame) => boxMarkup("วางถ้วยลง", frame, pour).replace(/<[^>]+>/gu, "")).every((shown) => shown === "วางถ้วยลง"),
@@ -207,9 +207,9 @@ for (const [font, up, down] of [
 const litWord = (preset: Parameters<typeof renderSubtitle>[4], accent: string) => /style="([^"]*)" data-keyword-highlight|data-keyword-highlight="true" style="([^"]*)"/u.exec(
   renderToStaticMarkup(renderSubtitle("ไปถึงสถานีรถไฟ", preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { look: 2, highlightKeywords: true })),
 )?.slice(1).join("") ?? "";
-assert(/color:#ffffff;background:#DC2626/iu.test(litWord("news", "#DC2626")), "dark red on the news plate is a red bar with white text");
+assert(/color:#ffffff;background-color:#DC2626/iu.test(litWord("news", "#DC2626")), "dark red on the news plate is a red bar with white text");
 assert(/color:#FACC15/iu.test(litWord("news", "#FACC15")) && !litWord("news", "#FACC15").includes("background"), "a bright accent on the news plate stays coloured text");
-assert(/background:#050609/iu.test(litWord("box-white", "#FACC15")), "a bright accent on a white plate keeps its dark patch");
+assert(/background-color:#050609/iu.test(litWord("box-white", "#FACC15")), "a bright accent on a white plate keeps its dark patch");
 
 // A word lit by colour reads at 4.5:1 on its own ground, whatever accent is chosen, and keeps its hue.
 const channels = (hex: string) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255);
@@ -225,7 +225,7 @@ for (const accent of ["#E11D48", "#F43F5E", "#DC2626", "#7C3AED", "#2563EB", "#0
     ["bold-shadow", 0.022], ["shadow", 0.022], ["stroke", 0.022], ["pop-outline", 0.022], ["box", 0.022], ["box-rounded", 0.022],
     ["karaoke-box", 0.022], ["news", 0.008], ["box-white", 1], ["box-yellow", 0.77],
   ] as const) {
-    const css = litWord(preset, accent), color = /(?:^|;)color:(#[0-9a-f]{6})/iu.exec(css)?.[1], own = /background:(#[0-9a-f]{6})/iu.exec(css)?.[1];
+    const css = litWord(preset, accent), color = /(?:^|;)color:(#[0-9a-f]{6})/iu.exec(css)?.[1], own = /background-color:(#[0-9a-f]{6})/iu.exec(css)?.[1];
     assert(color && contrast(luminance(color), own ? luminance(own) : ground) >= 4.45, `${accent} on ${preset} is readable`);
     if (!own) { const turn = Math.abs(hueOf(color) - hueOf(accent)); assert(Math.min(turn, 360 - turn) < 4, `${accent} on ${preset} keeps its hue`); }
   }
@@ -252,7 +252,7 @@ for (const text of ["โทร 1669 ทันที", "กด 45 ฟรี", "�
 const colored = (text: string, preset: "box-rounded" | "news" | "box-white" | "stroke", accent: string) => {
   const html = renderToStaticMarkup(renderSubtitle(text, preset === "box-white" ? "#111827" : "#FFFFFF", 66, false, preset, "Kanit", 900, 9, 30, "none", accent, { look: 2, highlightKeywords: true }));
   return [...html.matchAll(/data-keyword-highlight="true" style="([^"]*)">([^<]+)</gu)]
-    .map(([, css, word]) => `${word!.replace(/[\u2060\u200B]/gu, "")} ${/background:/u.test(css!) ? "bar" : /(?:^|;)color:(#[0-9A-Fa-f]{6})/u.exec(css!)?.[1]}`).join("|");
+    .map(([, css, word]) => `${word!.replace(/[\u2060\u200B]/gu, "")} ${/background-color:/u.test(css!) ? "bar" : /(?:^|;)color:(#[0-9A-Fa-f]{6})/u.exec(css!)?.[1]}`).join("|");
 };
 for (const [text, preset, accent, expected] of [
   ["ค่อยคนจนเป็นสีเขียว", "box-rounded", "#FACC15", "สีเขียว #4ADE80"],
@@ -283,6 +283,6 @@ for (const preset of ["box-rounded", "box-white", "hormozi", "stroke"] as const)
   assert(textContent(numbered(preset, 2)).replace(/^2/u, "").replace(/\u200B/gu, "") === "คอยล์สกปรกไหม", `${preset} keeps the words as they are`);
   for (const wrong of [0, 8, 1.5, Number.NaN]) assert(numbered(preset, wrong) === numbered(preset), `${preset} ignores ${wrong}`);
 }
-assert(numbered("box-white", 1, "#FFFFFF").includes("background:#111827"), "a number that would not show on the card takes the ink of the card");
+assert(numbered("box-white", 1, "#FFFFFF").includes("background-color:#111827"), "a number that would not show on the card takes the ink of the card");
 
 console.log("\n✅ SUBTITLE TEXT RENDER CHECKS PASSED");

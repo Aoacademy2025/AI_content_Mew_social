@@ -3,7 +3,8 @@
 // UNVALIDATED from the render API (and the MCP client), then flows into Remotion inline
 // styles. Preset/generated styles are `url()`-free, so this only ever strips
 // attacker-injected values — degrading gracefully to "no style" rather than rejecting.
-const DANGEROUS_CSS = /url\s*\(|expression\s*\(|@import|javascript:/i;
+// A backslash can spell `url` another way, and `image-set("…")` opens an address without it.
+const DANGEROUS_CSS = /url\s*\(|image(?:-set)?\s*\(|\\|expression\s*\(|@import|javascript:/i;
 
 export function stripDangerousCss<T>(value: T): T {
   if (typeof value === "string") {
