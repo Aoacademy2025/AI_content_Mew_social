@@ -261,7 +261,7 @@ export function sentenceCutCost(text: string): (at: number) => number {
     if (rests(at)) return 0;
     const before = text.slice(Math.max(0, at - 9), at);
     if (THAI_SHORT_FORM_RE.test(before) || AWAITS_REST_RE.test(before) || !spaced && NEEDS_REST_RE.test(before.replace(/^.*(?=ใกล้$)/u, "")) || !spaced && UNFINISHED_RE.test(text.slice(at, at + 12))) return 5;
-    let cost = number ? (spaced ? 3.5 : 5) : k === 1 ? 0.7 : k === 2 ? 1.5 : k === 4 ? (text.startsWith("ไม่", at) ? 1 : 3) : spaced ? 2 : 5;
+    let cost = number ? (spaced ? 3.5 : 5) : k === 1 ? 0.7 : k === 2 ? 1.5 : k === 4 ? (text.startsWith("ไม่", at) && !/(?:ที่|ซึ่ง|จะ|ก็|ว่า|ยัง|ถ้า|แต่)$/u.test(before) ? 1 : 3) : spaced ? 2 : 5;
     for (let from = at - 1; from > 0 && short(from, at); from--) if (rests(from)) { cost += 2.5; break; }
     if (at < text.length) for (let to = at + 1; short(at, to); to++) if (to >= text.length || rests(to)) { cost += 2.5; break; }
     return Math.min(cost, 6);

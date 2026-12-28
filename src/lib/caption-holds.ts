@@ -248,7 +248,7 @@ const DURATION = /^(?:second|minute|hour|day|week|month|year|วินาที|
 const LENGTH = /^(?:มิลลิเมตร|เซน|ซม|เมตร|กิโล|กม|ฟุต|นิ้ว|ไมล์|km|cm|mm|m)/u;
 const PER = `(?:${GAP}ต่อ${GAP}(?:ปี|เดือน|สัปดาห์|วัน|คืน|ชั่วโมง|นาที|คน|ครั้ง|ชิ้น|กล่อง|ขวด|ท่าน|หน่วย|ตัว|ห้อง|ลิตร|กิโล))?`;
 const AT_LEAST = "สูงสุด|ต่ำสุด|เริ่มต้น|มากกว่า|น้อยกว่า|อย่างน้อย|อย่างมาก|ไม่เกิน|ไม่ถึง|ขั้นต่ำ|ขั้นสูง|เกิน|ต่ำกว่า";
-const SHORT_UNIT = "ตร\\.?ม\\.?|ตร\\.?ว\\.?|(?:ชม|มก|กก|ซม|กม|มม|มล|ลบ\\.ม)(?:\\.|(?![ก-๙]))|(?:GB|TB|MB|kg|km|cm|mm|ml|mg|mAh|kW|Hz|fps|MP|W|V|L|g)(?![A-Za-z])";
+const SHORT_UNIT = "ตร\\.?ม\\.?|ตร\\.?ว\\.?|(?:ชม|มก|กก|ซม|กม|มม|มล|ลบ\\.ม)(?:\\.|(?![ก-๙]))|(?:GB|TB|MB|KB|kg|km|cm|mm|ml|cc|mg|mAh|kWh|Wh|kW|Hz|GHz|MHz|fps|bpm|rpm|mph|Mbps|Gbps|MP|px|inch|ft|sqm|oz|lbs?|k?cal|BTU|pcs|W|V|L|g)(?![A-Za-z])";
 const UNITS = `%|เปอร์เซ็นต์|ห้องนอน|ห้องน้ำ|${SHORT_UNIT}|${COUNTED}|${OFTEN_COUNTED}|เที่ยว|ที่นั่ง|โรงงาน|${ENGLISH_UNITS}`;
 const UNTIL = `${GAP}(?:[-–—]|ถึง)${GAP}`;
 const SPAN_OF = (source: string) => `${source}(?:${UNTIL}${source})?`;
@@ -304,7 +304,9 @@ export function readValues(text: string, edges: ReadonlySet<number>): ReadValue[
     const signed = /[฿$€¥]/u.test(match[0]), many = /(?:พัน|หมื่น|แสน|ล้าน|thousand|illion)/u.test(match[0]);
     const unit = UNIT_AFTER.exec(text.slice(end));
     // "ชั้น 1", but "ตลอดสาย 65 บาท" and "อายุ 25 ปี".
-    const labelled = !spoken && LABEL_BEFORE.test(text.slice(0, number)) && !(unit && (/^(?:money|percent|length)$/u.test(kindOfUnit(unit[1], signed)) || /อายุ\s*$/u.test(text.slice(0, number))));
+    const labelled = !spoken && LABEL_BEFORE.test(text.slice(0, number)) && !(unit && (/^(?:money|percent|length)$/u.test(kindOfUnit(unit[1], signed)) || /อายุ\s*$/u.test(text.slice(0, number)) && DURATION.test(unit[1])
+      // "ตั้งเป้าไว้ที่ 60,000 ถุง" aims at an amount.
+      || /(?<!เลข|อันดับ|[ก-๎](?:คน|ครั้ง|วัน|รุ่น|ตอน|ข้อ|ชั้น))ที่\s*$/u.test(text.slice(0, number)) && /^[0-9๐-๙]{3}|^[0-9๐-๙]{1,3},/u.test(text.slice(number))));
     if (unit && !labelled) {
       let to = end + unit[0].length;
       if (!wordEnds(to)) to = end + unit[0].indexOf(unit[1]) + unit[1].length;
