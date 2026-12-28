@@ -49,6 +49,8 @@ export type SavingScene = {
 export type NumberScene = ValueScene | PriceScene | VersusScene | SavingScene;
 
 const DIGIT = "0-9๐-๙";
+/** Such a sign belongs to the digits: "$1,040". */
+export const SIGN = /^[$€£฿]$/u;
 const squash = (text: string) => text.replace(/\s/gu, "");
 /** Where `part` stands in `text`. "20 บาท" does not stand in "120 บาท". */
 function placeOf(text: string, part: string): number {
@@ -92,6 +94,23 @@ export function countDigits(parts: NumberParts, progress: number): string {
     minimumFractionDigits: parts.decimals, maximumFractionDigits: parts.decimals, useGrouping: parts.digits.includes(","),
   });
   return /[๐-๙]/u.test(parts.digits) ? text.replace(/\d/g, n => String.fromCharCode(0x0e50 + Number(n))) : text;
+}
+
+/** Words that make the number after them a name, an age or a place in a row. */
+const NAMES_IT = /(?:อายุ|ชั้น|ข้อ|อันดับ|ลำดับ|(?<!ไว้|อยู่)ที่|รุ่น|เบอร์|หมายเลข|เลข|ตอน|บท|หน้า|ห้อง|ปี|วัน|เวอร์ชัน|โค้ด|รหัส)\s*$/u;
+/** Words about something that grows: savings, sales, a total. */
+const GROWS = /อ่าน|สะสม|เก็บ|ออม|หยอด|ฝาก|ยอด|ขาย(?:ได้|ไป|แล้ว|ครบ)|รวม|ทั้งหมด|กำไร|รายได้|ประหยัด|เพิ่ม|โต(?!๊)|กลายเป็น|ครบ|มีเงิน|ผู้ติดตาม|ก้าว|\b(?:save[ds]?|sold|total|earn(?:ed|s)?|have|made)\b/iu;
+/**
+ * Whether an amount may run up before it stands: money and things that are counted up in the sentence,
+ * with so many steps that nobody reads one of them. Books being read count one by one. A price, a small
+ * number ("69 บาท" on the way to 99), a time, an age, a date or a rank is a fact from the first frame it is seen.
+ */
+export function countsUp({ parts, art, label, note }: ValueScene): boolean {
+  if (!parts || parts.amount < 0) return false;
+  if (art === "books") return parts.amount > 1 && /อ่าน|สะสม/u.test(`${label} ${note}`) && !/อีก|เหลือ|ต้อง|ควร|อยาก|ตั้งใจ|เป้า|ซื้อ|ยืม/u.test(label);
+  const unit = parts.unit.replace(/^(?:ล้าน|แสน|หมื่น|พัน)/u, "");
+  return GROWS.test(`${label} ${parts.unit}`) && !parts.decimals && digitsValue(parts) >= 100 && !SECONDS[unit]
+    && (/^(?:บาท|%|เปอร์เซ็นต์)$/u.test(unit) || SIGN.test(parts.head) && !unit || COUNTED.test(unit) && !NAMES_IT.test(`${label} ${parts.head}`.trim()));
 }
 
 /** Fewest boxes that show the share exactly; ten with one part-filled box otherwise. */

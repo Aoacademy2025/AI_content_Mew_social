@@ -7,6 +7,7 @@ import { isCurrentLook } from "./look";
 import { HELD_STEP_MS, noteStart, readNumberScene, resultStart, savingLinesFrom, savingLineTimes } from "./motion-number-scene";
 import { shownPieces, type VisibleText } from "./shown-text";
 import { motionClock } from "../remotion/motion-reveal";
+import { motionAction, motionSubject } from "../remotion/MotionAction";
 import { headlineHoldMs } from "../remotion/number-scene-picture";
 
 type Layout = {
@@ -59,6 +60,8 @@ const CAPTION_TOP: Partial<Record<MotionTemplateId, number>> = {
   "doodle.before-after-split": 74,
   "cue.step-checklist": 62,
 };
+/** A guide or a scene ends above this height. A drawing of the thing or the action itself reaches lower. */
+const SCENE_DRAWN_TO = 53;
 /** The heading's place on a study card that starts under the clip's title. */
 const EMPTY_HEADING_TOP = 18;
 /** Share of the card by which an older layout has drawn its title and each next line. */
@@ -290,6 +293,8 @@ export type OverlayMotionCard = {
   captionTop?: number;
   /** When its picture has faded into the next one, if that is after `endMs`. */
   goneMs?: number;
+  /** How far down a picture without words reaches (percent from the top), for a number card that looks for room. */
+  drawnTo?: number;
 };
 
 export type CaptionTrackItem = { text: string; startMs: number; endMs: number };
@@ -386,6 +391,7 @@ export function overlayMotionCards(
   if (!shots.some(hasCard)) return [];
   const track = captions ?? captionTrackPopups(config.captionTrack, fps);
   const hidden = presenterSpans(presenter ?? null, baseLengthMs(base, fps));
+  const sentences = shots.flatMap(shot => shot?.motionTemplate?.props?.subtitle ?? []);
   return shots.flatMap((shot, i) => {
     if (!shot || shot.brollEnabled === false) return [];
     const startMs = (shot.start ?? 0) * 1000, endMs = (shot.end ?? 0) * 1000;
@@ -399,15 +405,16 @@ export function overlayMotionCards(
     if (!card) return [];
     const silent = captionsSpeakForCard(card, track, Math.round(startMs * fps / 1000), Math.round(endMs * fps / 1000), fps);
     const before = shots[i - 1], after = shots[i + 1];
-    const { study, picture } = readCard(card);
+    const { study, picture, brand, props } = readCard(card);
     const picked = !!card.catalogSample || !card.brandCi?.direction;
     const captionTop = study ? (startMs < titleEndMs || card.suppressTopHeader ? EMPTY_HEADING_TOP : undefined)
       : picked && !picture ? CAPTION_TOP[card.templateId] : undefined;
+    const overFootage = card.brandCi?.followFootage === true && !!before?.timelineAligned && before.src === after?.src;
     const texts = motionVisibleCopy(card, endMs - startMs, {
       silent,
       ...(startMs < titleEndMs ? { suppressTopHeader: true, titleUntilMs: titleEndMs - startMs } : {}),
       // Between two halves of one uploaded shot the card may be drawn over the footage.
-      overFootage: card.brandCi?.followFootage === true && !!before?.timelineAligned && before.src === after?.src,
+      overFootage,
     }).map(text => ({
       ...text,
       fromMs: Math.round(Math.max(openMs, startMs + text.fromMs)),
@@ -415,11 +422,14 @@ export function overlayMotionCards(
     })).filter(text => text.toMs > text.fromMs);
     // The next picture fades in over this one, for at most a third of the shorter of the two.
     const frames = (part: Shot) => Math.round((part.end ?? 0) * fps) - Math.round((part.start ?? 0) * fps);
+    const direction = brand.direction, sentence = props.subtitle ?? "";
+    const scene = silent && picture && !overFootage && !!direction && !motionAction(direction, sentence) && !motionSubject(direction, sentence, sentences);
     const fades = closeMs === endMs && after && after.brollEnabled !== false && !brollCutAfter([shot], config.brollTransition)[0];
     const fade = fades ? Math.min(FADE_FRAMES, Math.floor(Math.min(frames(shot), frames(after)) / 3)) : 0;
     return [{
       startMs: Math.round(openMs), endMs: Math.round(closeMs), texts, ...(captionTop ? { captionTop } : {}),
       ...(fade > 0 ? { goneMs: Math.round(endMs + fade * 1000 / fps) } : {}),
+      ...(texts.length ? {} : { drawnTo: scene ? SCENE_DRAWN_TO : 100 }),
     }];
   });
 }

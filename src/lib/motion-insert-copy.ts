@@ -64,16 +64,19 @@ const tidy = (text: string) => text.replace(/[,;]+$/u, "").trim();
 
 // Counted things a customer says that the caption rules do not need to know about.
 const COUNTED = /(?:เฉลี่ย|รวม|กว่า)?\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*)?(?:ล้าน|แสน|หมื่น|พัน)?\s*(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ล้าน|แสน|หมื่น|พัน)(?![ก-ฮ]{2})/gu;
-const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ฟอง|ช้อน|ซอง|เส้น|หยด|กลีบ|กระป๋อง)(?![ก-ฮ]{2})/u;
+const COUNTER_START = /^(?:แก้ว|จาน|ชาม|ถุง|ขวด|แผ่น|ใบ|ตัว|คู่|ชุด|สาขา|รายการ|งาน|คะแนน|กม\.?|กก\.?|ก้าว|รอบ|เครื่อง|คัน|ห้อง|ที่นั่ง|ออ(?:ร์)?เดอร์|บท|คำ|ภาพ|รูป|คลิป|โพสต์|สูตร|เมนู|อย่าง|วิธี|จุด|แต้ม|ผู้ติดตาม|ชั้น|ต้น|ดอก|ลูก|เม็ด|แพ็ก|ฟอง|ช้อน|ซอง|เส้น|หยด|กลีบ|กระป๋อง|ถ้วย|ตารางเมตร|ตารางวา|ตร\.\s?[มว]\.?|ไร่|เมตร|เซนติเมตร|กิโลเมตร|กิโล|มิลลิลิตร|สถานี|ป้าย|องศา|วัตต์|(?:กิโล)?แคล(?:อรี่?)?|(?:มิลลิ)?กรัม|ลิตร|ซีซี|นิ้ว|ฟุต)(?![ก-ฮ]{2})/u;
+const MONTH_START = /^(?:(?:มกรา|มีนา|พฤษภา|กรกฎา|สิงหา|ตุลา|ธันวา)(?:คม)?|กุมภา(?:พันธ์)?|(?:เมษา|มิถุนา|กันยา|พฤศจิกา)(?:ยน)?|(?:ม\.?ค|ก\.?พ|มี\.?ค|เม\.?ย|พ\.?ค|มิ\.?ย|ก\.?ค|ส\.?ค|ก\.?ย|ต\.?ค|พ\.?ย|ธ\.?ค)\.)(?!(?!นี้|หน้า|ปี)[ก-ฮ])/u;
 
 const SHARE = /[0-9๐-๙][0-9๐-๙,.]*\s*(?:จาก|ใน)\s*[0-9๐-๙][0-9๐-๙,.]*\s*(?:คน|ครั้ง|ร้าน|ข้อ|วัน(?!นี้|นั้น))?/gu;
+
+const SIGNED = /[$€£]\s?[0-9][0-9,.]*(?<![,.])(?:\s?(?:k|million|billion)\b)?/giu;
 
 type Value = { start: number; end: number; text: string };
 
 /** Amounts that can stand large on a number card. Clock times and dates are not amounts. */
 export function spokenValues(text: string): Value[] {
   const metric = stripNonMetricDatesAndClockTimes(text);
-  const found = [...motionQuantities(text), ...text.matchAll(COUNTED), ...text.matchAll(SHARE)].map(match => {
+  const found = [...motionQuantities(text), ...text.matchAll(COUNTED), ...text.matchAll(SHARE), ...text.matchAll(SIGNED)].map(match => {
     const lead = match[0].length - match[0].trimStart().length;
     const value = match[0].trim();
     return { start: match.index! + lead, end: match.index! + lead + value.length, text: value };
@@ -237,6 +240,8 @@ const ABBREVIATION = /(?:^|[\s0-9])(?:[ก-ฮ]{1,3}\.){1,3}$/u;
 
 function continues(prev: string, row: string, next?: string): boolean {
   if (/^[0-9๐-๙]+[.)]$/u.test(prev)) return true;
+  // "เฉพาะวันที่ 12.12 | นี้เท่านั้น": nobody starts a phrase with "this".
+  if (/^(?:นี้|นั้น)/u.test(row)) return true;
   if (/[.!?…。]$/u.test(prev) && !(ABBREVIATION.test(prev) && COMPLETES.test(row)) || /[,;]$/u.test(prev)) return false;
   if (/^[0-9๐-๙]+[.)](?![0-9๐-๙])/u.test(row)) return false;
   // "5 tips for better sleep: no coffee": the first point stands by itself.
@@ -255,8 +260,8 @@ function continues(prev: string, row: string, next?: string): boolean {
     const told = /(?<!อยาก)จะ(?!ต้อง)|ก็/u.test(prev.slice(4)), other = CALL_TO_ACTION.test(row) || OWN_TIME.test(row);
     return baseGraphemeCount(prev) + baseGraphemeCount(row) <= ONE_ROW ? !(told && other) : !told && !other;
   }
-  if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
-  if (/^[0-9๐-๙]/u.test(row)) return true;
+  if (/[0-9๐-๙]$/u.test(prev) && (COUNTER_START.test(row) || MONTH_START.test(row) || STARTS_LIST.test(row) || /^(?:จาก|ใน|ถึง|ต่อ)(?=\s*[0-9๐-๙]|$)|^(?:น\.|โมง|ทุ่ม|นาฬิกา|[ap]m\b|[KMG]B\b|kg\b|cm\b)/iu.test(row))) return true;
+  if (/^[$€£]?[0-9๐-๙]/u.test(row)) return true;
   const latinEnd = /[A-Za-z]$/u.test(prev);
   if (/^[A-Za-z]/u.test(row)) return latinEnd || !THOUGHT_ENDS.test(prev) && baseGraphemeCount(prev.split(/\s/u).at(-1)!) <= 14;
   // "เปิดแอป Canva | เลือกเทมเพลต" are two things to do, "ใช้ Canva ทำโปสเตอร์" is one.
@@ -369,6 +374,26 @@ function sameSort(phrases: readonly string[], right: number): number {
   return sort ? phrases.slice(0, right).map(phrase => phrase.includes(sort)).lastIndexOf(true) : -1;
 }
 
+/** Whether the words name two sides. Any two phrases can stand in two panels, but not every two are a comparison. */
+function contrasts(phrases: readonly string[]): boolean {
+  const amount = (from: number, to: number) => phrases.slice(from, to).some(phrase => spokenValues(phrase).length);
+  const at = (pattern: RegExp) => phrases.findIndex(phrase => phrase.search(pattern) === 0);
+  const before = at(BEFORE), after = phrases.findIndex((phrase, i) => i !== before && phrase.search(AFTER) === 0);
+  return before >= 0 && after >= 0 || phrases.some((phrase, i) => i > 0 && OTHER_SIDE.test(phrase))
+    || after > 0 && amount(0, after) && amount(after, phrases.length) || phrases.length < 2 && Boolean(twoSides(phrases));
+}
+
+const NUMBER_TWIN: Partial<Record<MotionTemplateId, MotionTemplateId>> = {
+  "bento.pricing-verdict": "bento.glass-metrics", "cue.before-after-split": "cue.chart-vs-reality",
+};
+/** An amount and nothing to compare. */
+const oneAmount = (text: string) => statesAmount(text) && !contrasts(spokenPhrases(text.trim()));
+/** The layout for these words: a card for two sides gives way to the number card of its family when there is one amount and nothing to compare, or when it cannot hold them. */
+export function layoutFor(templateId: MotionTemplateId, text: string): MotionTemplateId {
+  const twin = NUMBER_TWIN[templateId];
+  return twin && (oneAmount(text) || !motionInsertCopy(templateId, text, { crowded: true })) ? twin : templateId;
+}
+
 /** Two sides in the speaker's own words. `at` counts the phrases before each side. */
 function twoSides(phrases: readonly string[]): Pick<CardCopy, "title" | "leftText" | "rightText"> | null {
   if (phrases.length < 2) {
@@ -417,18 +442,38 @@ function scopeOf(text: string, value: Value): string {
   return text.slice(/^(?:ถ้า|หาก)/u.test(text) ? 0 : start, value.end) + (text.slice(value.end).match(/^\s?(?!(?:แบบ|โดย)(?:ที่)?ไม่)\S*/u)?.[0] ?? "");
 }
 
+const MONEY = /บาท|[฿$€£%]|เปอร์เซ็นต์/u;
+const PERIOD = /(?:วินาที|นาที|ชั่วโมง|วัน|คืน|สัปดาห์|อาทิตย์|เดือน|ปี)$/u;
+const TOTAL = /รวม(?!ค่า|ส่ง|แล้ว|ภาษี)|ทั้งหมด|ทั้งสิ้น|สุทธิ|กำไร|จ่ายจริง|เท่ากับ|=|\b(?:total|adds? up|have|makes?)\b/iu;
+
+/** The amount that belongs large, out of more than one: money before a count, and of those what the others add up to. */
+function mainAmount(text: string, values: readonly Value[]): Value {
+  const money = values.filter(value => MONEY.test(value.text)), best = money.length ? money : values;
+  // A savings card tells the whole sum from its first amount on.
+  const total = /ออม|เก็บ|สะสม|หยอด/u.test(text) ? undefined
+    : best.findLast((value, i) => i > 0 && value.start <= TITLE_CHARS && TOTAL.test(text.slice(best[i - 1].end, value.start)));
+  return total ?? best[0];
+}
+
+/** "จากปกติ 2,490 บาท": an old price is no news. It stays in the sentence. */
+const isOldPrice = (text: string, value: Value) => /บาท|฿/u.test(value.text) && /(?:ปกติ|เดิม|เต็ม)\s*$/u.test(text.slice(0, value.start));
+/** "ราคา 1,590 บาท | จากปกติ 2,490 บาท": the second phrase means nothing without the first. */
+const namesOldPrice = (phrase: string, prev: string) => MONEY.test(prev) && spokenValues(phrase).some(value => isOldPrice(phrase, value));
+
 function numberCopy(text: string, rows: number, crowded: boolean): CardCopy | null {
   const phrases = spokenPhrases(text);
-  const values = spokenValues(text).filter(value => !UNSURE.test(scopeOf(text, value)));
+  const sure = spokenValues(text).filter(value => !UNSURE.test(scopeOf(text, value)) && !isOldPrice(text, value));
+  // "รวมสองเดือน 305,000 บาท": the time in which an amount came together is no amount of its own.
+  const values = sure.some(value => MONEY.test(value.text)) ? sure.filter(value => MONEY.test(value.text) || !PERIOD.test(value.text)) : sure;
   if (!values.length) return topicCopy(phrases, rows, crowded);
   const last = values[values.length - 1];
   const changed = values.length > 1 && CHANGED.test(text.slice(0, last.start));
   if (values.length > 1 && !changed && !crowded) return null;
-  const value = changed ? last : values[0];
+  const value = changed ? last : mainAmount(text, values);
   if (value.text.length > VALUE_CHARS) return null;
   const title = text.slice(0, value.start).trim();
   const after = text.slice(value.end).trim();
-  let items = after ? spokenPhrases(after) : [];
+  let items = /[\p{L}\p{N}]/u.test(after) ? spokenPhrases(after) : [];
   if (items.length > rows) {
     if (!crowded) return null;
     items = gather(items, rows);
@@ -820,7 +865,7 @@ export function planInsertWindows(input: {
   captions: readonly { startMs: number; endMs: number; text: string }[];
   words?: readonly SpokenToken[] | null;
   audioEndMs: number;
-}, crowded = false): InsertWindow[] | null {
+}): InsertWindow[] | null {
   const { templateId, captions, audioEndMs } = input;
   const clock = phraseClock(input);
   if (!clock) return null;
@@ -828,37 +873,49 @@ export function planInsertWindows(input: {
   const count = phrases.length;
   const edge = (i: number) => at[Math.max(0, Math.min(count, i))];
   const planned = LAYOUTS[templateId].kind === "planned";
-  const fits = (from: number, to: number) => {
+  const fits = (from: number, to: number, crowded = false) => {
     const ms = edge(to) - edge(from);
     const text = phrases.slice(from, to).join(" ");
     if (ms < Math.min(MIN_CARD_MS, audioEndMs)) return false;
     if (planned) return to - from <= 3 && text.length <= TITLE_CHARS && ms <= 2 * TARGET_CARD_MS;
+    const layout = layoutFor(templateId, text);
+    if (layout !== templateId && !crowded && !oneAmount(text)) return false;
+    const copy = (crowded: boolean) => motionInsertCopy(layout, text, { continued: from > 0, crowded });
     // One phrase with two amounts cannot be divided any further.
-    const props = motionInsertCopy(templateId, text, { continued: from > 0 })
-      ?? (crowded || to - from === 1 && count > 1 ? motionInsertCopy(templateId, text, { continued: from > 0, crowded: true }) : null);
+    const props = copy(false) ?? (crowded || to - from === 1 && count > 1 ? copy(true) : null);
     if (!props) return false;
-    return ms <= MS_PER_TEXT * motionCardTexts({ templateId, props }).length + 2_500;
+    return ms <= MS_PER_TEXT * motionCardTexts({ templateId: layout, props }).length + 2_500;
   };
+  const kindOf = (from: number, to: number) => LAYOUTS[layoutFor(templateId, phrases.slice(from, to).join(" "))].kind;
   // Two panels want two sides: "เมื่อก่อน… | ตอนนี้…" stays together, however long each of them is.
-  const oneSided = (from: number, to: number) => LAYOUTS[templateId].kind === "sides"
+  const oneSided = (from: number, to: number) => kindOf(from, to) === "sides"
     && (from > 0 && phrases[from].search(AFTER) === 0
       || !changedBeat(phrases.slice(from, to)).length && !phrases.slice(from + 1, to).some(phrase => OTHER_SIDE.test(phrase)));
-  let cuts: number[];
-  if (fits(0, count)) cuts = [0, count];
-  else {
+  // A number card for a few words without a number is an empty page: they go along with a neighbour when that has room.
+  const bare = (from: number, to: number) => to - from === 1 && count > 1 && !spokenValues(phrases[from]).length && kindOf(from, to) === "number";
+  // A full card is better than a cut in the middle of a phrase, but only when there is no calm way to divide.
+  const amounts = phrases.map(phrase => spokenValues(phrase).length);
+  const divide = (crowded: boolean): number[] | null => {
     const cost = Array<number>(count + 1).fill(Infinity);
     const back = Array<number>(count + 1).fill(-1);
     cost[0] = 0;
     for (let to = 1; to <= count; to++) for (let from = 0; from < to; from++) {
-      if (!Number.isFinite(cost[from]) || !fits(from, to)) continue;
-      const next = cost[from] + ((edge(to) - edge(from) - TARGET_CARD_MS) / TARGET_CARD_MS) ** 2 + (oneSided(from, to) ? 1 : 0);
+      if (!Number.isFinite(cost[from])) continue;
+      const calm = fits(from, to);
+      if (!calm && !(crowded && fits(from, to, true))) continue;
+      const next = cost[from] + ((edge(to) - edge(from) - TARGET_CARD_MS) / TARGET_CARD_MS) ** 2
+        + (oneSided(from, to) ? 1 : 0) + (bare(from, to) ? 2 : 0)
+        + (from > 0 && namesOldPrice(phrases[from], phrases[from - 1]) ? 3 : 0)
+        + (calm ? 0 : Math.max(1, amounts.slice(from, to).reduce((sum, n) => sum + n, 0) - 1));
       if (next < cost[to]) { cost[to] = next; back[to] = from; }
     }
-    // Two amounts on one card are better than cards cut in the middle of a phrase.
-    if (!Number.isFinite(cost[count])) return crowded ? null : planInsertWindows(input, true);
-    cuts = [count];
+    if (!Number.isFinite(cost[count])) return null;
+    const cuts = [count];
     while (cuts[0] > 0) cuts.unshift(back[cuts[0]]);
-  }
+    return cuts;
+  };
+  const cuts = fits(0, count) ? [0, count] : divide(false) ?? divide(true);
+  if (!cuts) return null;
   return cuts.slice(1).map((to, i) => {
     const startMs = edge(cuts[i]);
     const endMs = edge(to);

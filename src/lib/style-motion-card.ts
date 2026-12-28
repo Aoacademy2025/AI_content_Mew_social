@@ -4,6 +4,7 @@ import {
   motionCopyIsCatalogSample,
   fillMotionCatalogCopy,
   motionTemplateEntry,
+  normalizeMotionTemplateConfig,
   planMotionSceneForWindow,
   resolveMotionBrandCiFromPalette,
   splitMeaningfulPhrases,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/motion-broll-catalog";
 import { parseAppliedStyleSnapshot } from "@/lib/style-community-contract";
 import {
-  CALL_TO_ACTION, beatCopy, cardBeats, motionInsertCopy, phrasesInTitle, spokenKey, spokenPhrases,
+  CALL_TO_ACTION, beatCopy, cardBeats, layoutFor, motionInsertCopy, phrasesInTitle, spokenKey, spokenPhrases,
   type Beat, type InsertWindow, type PhraseClock,
 } from "./motion-insert-copy";
 import { motionAction, motionSubject } from "@/remotion/MotionAction";
@@ -495,17 +496,23 @@ export function writePickedInsertsFromScript(
     if (!spokenText && motionCopyIsCatalogSample(entry.motionTemplate)) continue;
     const templateId = entry.motionTemplate.templateId;
     const earlier: Part | null = entry.scope === "starter" && part?.templateId === templateId ? part : null;
+    // A starter was picked for the clip, not for this window, so its layout may follow the words.
+    const layout = entry.scope === "starter" && spokenText && !isFirstLookText() && motionCopyIsCatalogSample(entry.motionTemplate)
+      ? layoutFor(templateId, spokenText) : templateId;
+    const { brandCi, backgroundVariant, mascot } = entry.motionTemplate;
+    const base = layout === templateId ? entry.motionTemplate
+      : normalizeMotionTemplateConfig({ ...motionTemplateEntry(layout).defaultProps, templateId: layout, brandCi, ...(backgroundVariant ? { backgroundVariant } : {}), ...(mascot ? { mascot } : {}) })!;
     const planned = spokenText ? cardFromScript({
-      templateId,
+      templateId: layout,
       continued: Boolean(earlier),
       stepOffset: earlier?.steps,
       script: entry.scope === "starter" ? windows.map((window) => window.text).join(" ") : undefined,
       windowIndex: index,
       totalWindows: windows.length,
       spokenText,
-      brandCi: entry.motionTemplate.brandCi,
+      brandCi,
     }) : { ...entry.motionTemplate, props: { copySource: "script" as const } };
-    out[key] = { ...entry, motionTemplate: fillMotionCatalogCopy(entry.motionTemplate, planned) };
+    out[key] = { ...entry, motionTemplate: fillMotionCatalogCopy(base, planned) };
     if (entry.scope === "starter") {
       part = { templateId, steps: (earlier?.steps ?? 0) + (planned.props?.items?.length ?? 0) };
     }
